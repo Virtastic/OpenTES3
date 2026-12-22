@@ -8,12 +8,14 @@
 //   2. A turns the crank: A's water rises to 400; A uses the door and lands in the east room (x over 9000).
 //   3. B, who turned nothing, uses the same door: shut.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the two spots below; activate: on a scripted load door runs the
-// script's Activate. RETAIL DATA (Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
+// script's Activate. The ?start= spot is under the content's water (s943: both drowned there within 25 s): each player
+// is lifted out right after their own boot, before the other's. RETAIL DATA (Tribunal) + managed peer + TEST_HOOKS.
+// Unrun at commit time.
 import assert from 'node:assert/strict';
-import { SCRIPT_CLASSES_RULES } from './_phase.mjs';
-import { toughen } from './_journey.mjs';
+import { BOOT, SCRIPT_CLASSES_RULES } from './_phase.mjs';
+import { STEP, toughen } from './_journey.mjs';
 import { snapTo } from './_dayone.mjs';
-import { skipped, pair } from './_trib.mjs';
+import { skipped } from './_trib.mjs';
 
 export const managedPeer = true;
 export const serverRules = SCRIPT_CLASSES_RULES;
@@ -39,12 +41,18 @@ async function tryDoor(ctx, c) {
 
 export default async function run(ctx) {
   if (skipped(ctx)) return;
-  const { a, b } = await pair(ctx, 'trapdoor', START);
-  for (const c of [a, b]) {
+  const enter = async (tag) => {
+    const c = await ctx.launchClient(tag, '', { ...BOOT, startCell: START });
     await snapTo(ctx, c, HIGH_DRY, { cell: START, within: 200, what: 'the high door landing' });
+    return c;
+  };
+  const a = await enter('trapdoor-a'), b = await enter('trapdoor-b');
+  await Promise.all([a, b].map(async (c) => {
+    await c.waitFor('window.omw.state.journalSynced === "true"', STEP, `${c.name}: journal synced`);
     await c.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 180_000, `${c.name}: "${START}" has a holder`);
     await toughen(ctx, c, 3);
-  }
+    await snapTo(ctx, c, HIGH_DRY, { cell: START, within: 200, what: 'the high door landing' });
+  }));
   assert.equal(await tryDoor(ctx, a), false, 'the trap door opened with the water down');
   await snapTo(ctx, a, HIGH_DRY, { cell: START, within: 200, what: 'the high door landing' });
   await a.cmd(`activate:${CRANK}`);

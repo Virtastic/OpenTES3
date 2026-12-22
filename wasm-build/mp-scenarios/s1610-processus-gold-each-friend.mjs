@@ -23,7 +23,10 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
 
 const BODY = 'processus vitellius', GOLD = 'gold_001', RECORD = 'bk_seydaneentaxrecord';
-const SWAMP = '-21000 -70000 400'; // inside exterior cell -3,-9; objpose then finds the body
+// Processus lies at -19517,-67530,182 (cell -3,-9), on land. The first landing was 2900 u off, in the sea (ground
+// at -152): slaughterfish water, for a new character of 40 health. Each friend stands on a side of their own.
+const SIDE = { a: 80, b: -80 };
+const landing = (who) => `${-19517 + SIDE[who]} -67530 260`;
 
 async function pose(c, rec) {
   await c.eval("window.omw.state.objPose = null; 'cleared'");
@@ -32,13 +35,13 @@ async function pose(c, rec) {
   const p = String(await c.eval('window.omw.state.objPose')).split('|');
   return p.length === 7 ? { x: Number(p[4]), y: Number(p[5]), z: Number(p[6]) } : null;
 }
-async function toBody(ctx, c) {
-  await c.cmd(`mwscript:fargoth:Player->Position ${SWAMP} 0`);
+async function toBody(ctx, c, who) {
+  await c.cmd(`mwscript:fargoth:Player->Position ${landing(who)} 0`);
   await ctx.sleep(6_000);
   let p = null;
   for (let i = 0; i < 10 && !p; i++) { p = await pose(c, BODY); if (!p) await ctx.sleep(2_000); }
-  assert.ok(p, `${c.name}: no ${BODY} near the swamp spot (cell -3,-9)`);
-  await c.cmd(`snapto:${Math.round(p.x + 80)},${Math.round(p.y)},${Math.round(p.z + 60)}`);
+  assert.ok(p, `${c.name}: no ${BODY} near where the record puts it (cell -3,-9)`);
+  await c.cmd(`snapto:${Math.round(p.x + SIDE[who])},${Math.round(p.y)},${Math.round(p.z + 60)}`);
   await ctx.sleep(4_000);
 }
 async function loot(ctx, c, item) {
@@ -55,9 +58,9 @@ export default async function run(ctx) {
 
   const a = await ctx.launchClient('px-a', '', BOOT);
   const b = await ctx.launchClient('px-b', '', BOOT);
-  for (const c of [a, b]) {
+  for (const [c, who] of [[a, 'a'], [b, 'b']]) {
     await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 300_000, `${c.name} settled`);
-    await toBody(ctx, c);
+    await toBody(ctx, c, who);
   }
   ctx.log('ok: 1. both stand at the body');
 

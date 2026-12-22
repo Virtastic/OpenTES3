@@ -19,7 +19,8 @@
   for everybody owed one. It is swept when neither the leader nor the asker is there. A pet is its buyer's. The sim
   peer hears a list of keys when a world has spawns under more than one (`AvatarOwn.own`).
 - **Not changed:** a player who joins another party sees that party's world, so what their own script placed before is
-  out of sight until they are on their own again.
+  out of sight until they are on their own again. A pet that follows its buyer is the exception since finding
+  [744](744-pet-lost-when-its-owner-joins-a-party.md).
 - **Proof:** `server/test/owedspawn-party.test.ts` (the first two seen failing before the fix), `privatepet.test.ts`,
   Lua runner (finding 704). Not played. Needs a peer rebuild (server) and an engine rebake for the peer's Lua.
 - **Ticket:** OT3-2099.

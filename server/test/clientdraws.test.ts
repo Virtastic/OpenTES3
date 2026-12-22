@@ -24,9 +24,14 @@ test('draws per frame by renderer and tier; GPU ms where the timer exists; clamp
   srcMatch(out, /omwmp_client_draws_per_frame_bucket\{renderer="webgpu",tier="mid",le="1750"\} 1/);
   srcMatch(out, /omwmp_client_draws_per_frame_count\{renderer="webgl2",tier="unknown"\} 1/, 'an unknown tier is one label, not the client\'s text');
   srcMatch(out, /omwmp_client_draws_per_frame_sum\{renderer="webgl2",tier="unknown"\} 100000/, 'clamped');
-  srcMatch(out, /omwmp_client_gpu_frame_ms_bucket\{tier="high",le="8"\} 1/);
-  srcMatch(out, /omwmp_client_gpu_frame_ms_count\{tier="high"\} 1/);
-  srcNoMatch(out, /omwmp_client_gpu_frame_ms_count\{tier="mid"\}/, 'gpuMs=- files nothing');
+  srcMatch(out, /omwmp_client_gpu_frame_ms_bucket\{renderer="webgl2",tier="high",le="8"\} 1/);
+  srcMatch(out, /omwmp_client_gpu_frame_ms_count\{renderer="webgl2",tier="high"\} 1/);
+  srcNoMatch(out, /omwmp_client_gpu_frame_ms_count\{renderer="webgpu",tier="mid"\}/, 'gpuMs=- files nothing');
+  // OT3-1893: WebGPU's measured time is filed under its own renderer; an estimate is not a measurement.
+  observeClientDraws('[telemetry] fps=40.0 tier=mid renderer=webgpu draws=1674 gpuMs=- gpuEstMs=11.3 cell=x');
+  srcNoMatch(renderMetrics(), /omwmp_client_gpu_frame_ms_count\{renderer="webgpu",tier="mid"\}/);
+  observeClientDraws('[telemetry] fps=40.0 tier=mid renderer=webgpu draws=1674 gpuMs=7.46 gpuMaxMs=12.3 gpuParts=shadow:1.0,before:0.0,scene:4.4,post:1.2,canvas:0.6 cell=x');
+  srcMatch(renderMetrics(), /omwmp_client_gpu_frame_ms_bucket\{renderer="webgpu",tier="mid",le="8"\} 1/);
 });
 
 test('OT3-1108: the actors\' draws per frame by pass and tier; an older page or engine files nothing; clamped', () => {

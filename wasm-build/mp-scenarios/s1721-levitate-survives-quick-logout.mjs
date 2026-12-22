@@ -74,6 +74,9 @@ export default async function run(ctx) {
 
   const id = await castSelf(a, ctx, 'levitate', 40, 120); // two minutes: still running after the relog
   const castAt = Date.now();
+  // The spell's shared name: the next page makes the record anew, under an id of its own.
+  const net = await a.eval(`(Object.entries(JSON.parse(window.omw.state.netRecords||"{}")).find(function (e) { return e[1] === ${JSON.stringify(id)}; })||[])[0]||''`);
+  assert.ok(net, `the minted spell ${id} has no shared record`);
   await climbUp(a, ctx, 3000);
   await a.waitFor(`JSON.parse(window.omw.state.pose||"{}").z > ${ground + 300}`, 15_000, 'risen 300 u');
   const up = (await pose(a)).z;
@@ -85,12 +88,19 @@ export default async function run(ctx) {
   await a.reload();
   await a.waitFor('window.omw.state.state === "Joined"', 300_000, 'back in the world after the relog');
   await a.waitFor('String(window.omw.state.baselineReady||"") === "1"', 60_000, 'the character is restored');
-  await a.eval("if (window.omw.state) window.omw.state.actives = null; 'c';");
-  await a.cmd('actives');
-  await a.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
-  const actives = String(await a.eval('window.omw.state.actives'));
-  ctx.log(`after the relog: actives [${actives}]`);
-  assert.ok(actives.split(',').includes(id), `Levitate (${id}) was not in the saved record: actives [${actives}]`);
+  await a.waitFor(`!!JSON.parse(window.omw.state.netRecords||"{}")[${JSON.stringify(net)}]`, 30_000, 'the spell\'s record is back');
+  const back = await a.eval(`JSON.parse(window.omw.state.netRecords)[${JSON.stringify(net)}]`);
+  let actives = '';
+  for (const until = Date.now() + 10_000; Date.now() < until;) {
+    await a.eval("if (window.omw.state) window.omw.state.actives = null; 'c';");
+    await a.cmd('actives');
+    await a.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
+    actives = String(await a.eval('window.omw.state.actives'));
+    if (actives.split(',').includes(back)) break;
+    await ctx.sleep(500);
+  }
+  ctx.log(`after the relog: ${net} is ${back}; actives [${actives}]`);
+  assert.ok(actives.split(',').includes(back), `Levitate (${net}) was not in the saved record: actives [${actives}]`);
   await ctx.sleep(6_000); // a body without the effect falls in well under this
   const after = (await pose(a)).z;
   ctx.log(`6 s after the restore: z=${after.toFixed(0)} (logged out at ${up.toFixed(0)}, ground ${ground.toFixed(0)}); body ${await hp(a)}`);

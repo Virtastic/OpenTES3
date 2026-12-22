@@ -14,11 +14,13 @@
 #include <map>
 
 #include <components/debug/debuglog.hpp>
+#include <components/misc/strings/algorithm.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/scriptmanager.hpp"
+#include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
 #include "../mwworld/cell.hpp"
@@ -26,6 +28,7 @@
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/containerstore.hpp"
+#include "../mwworld/esmstore.hpp"
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/refdata.hpp"
 #include "../mwworld/scene.hpp"
@@ -604,6 +607,11 @@ namespace MWMP
             static PersonalDispositions<ESM::RefNum> sPersonal;
             return sPersonal;
         }
+        PersonalDispositions<ESM::RefNum>& avatarDreads() // finding 983: the same store, for Flee
+        {
+            static PersonalDispositions<ESM::RefNum> sDreads;
+            return sDreads;
+        }
         std::string keyOf(ESM::RefNum avatar)
         {
             const auto it = avatarKeys().find(avatar);
@@ -626,6 +634,7 @@ namespace MWMP
             return;
         keyBodies().erase(old);
         personalDispositions().rename(old, character);
+        avatarDreads().rename(old, character);
         if (const auto m = crimeMarks().find(old); m != crimeMarks().end())
         {
             const CrimeMarks moved = m->second;
@@ -801,6 +810,17 @@ namespace MWMP
         return personalDispositions().knows(npc) ? personalDispositions().get(npc, keyOf(avatar)) : 0;
     }
 
+    void setAvatarDread(ESM::RefNum npc, ESM::RefNum avatar, int flee)
+    {
+        if (npc.isSet() && avatar.isSet())
+            avatarDreads().set(npc, keyOf(avatar), std::max(0, flee));
+    }
+
+    int avatarDread(ESM::RefNum npc, ESM::RefNum avatar)
+    {
+        return avatarDreads().knows(npc) ? avatarDreads().get(npc, keyOf(avatar)) : 0;
+    }
+
     bool hasWitnessCrimes(ESM::RefNum witness)
     {
         if (witnessCrimes().empty())
@@ -871,6 +891,7 @@ namespace MWMP
         settled().clear();
         witnessCrimes().clear();
         personalDispositions().clear();
+        avatarDreads().clear();
     }
 
     void recordMagicHit(const MagicHit& hit)
@@ -2380,6 +2401,45 @@ namespace MWMP
             ++it->second;
         else if (runs.size() < sMaxScriptRunIds)
             runs.emplace(sRunningScript, 1u);
+    }
+
+    void showMapPlaces(std::string_view name)
+    {
+        // "Will match complete or partial cells, so ShowMap, "Vivec" will show cells Vivec and Vivec, Fred's
+        // House as well." http://www.uesp.net/wiki/Tes3Mod:ShowMap
+        const MWWorld::Store<ESM::Cell>& cells = MWBase::Environment::get().getESMStore()->get<ESM::Cell>();
+        MWBase::WindowManager* winMgr = MWBase::Environment::get().getWindowManager();
+        for (auto it = cells.extBegin(); it != cells.extEnd(); ++it)
+        {
+            if (Misc::StringUtils::ciStartsWith(it->mName, name))
+                winMgr->addVisitedLocation(it->mName, it->getGridX(), it->getGridY());
+        }
+    }
+
+    namespace
+    {
+        std::vector<std::string>& mapShown()
+        {
+            static std::vector<std::string> v;
+            return v;
+        }
+        constexpr std::size_t sMaxMapShown = 512; // between two takes; retail names 77 places
+    }
+
+    void noteMapShown(std::string_view name)
+    {
+        if (!isClient() || name.empty() || mapShown().size() >= sMaxMapShown)
+            return;
+        std::string id = Misc::StringUtils::lowerCase(name);
+        if (std::find(mapShown().begin(), mapShown().end(), id) == mapShown().end())
+            mapShown().push_back(std::move(id));
+    }
+
+    std::vector<std::string> takeMapShown()
+    {
+        std::vector<std::string> out;
+        out.swap(mapShown());
+        return out;
     }
 
     std::vector<std::pair<std::string, unsigned>> takeScriptRuns()

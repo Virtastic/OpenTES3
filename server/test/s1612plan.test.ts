@@ -53,10 +53,7 @@ test('s1612: T0 parser, slow-read split and verdict', { skip }, async () => {
   assert.equal(m.verdict({ cellLoad: loads[0]!, misses: { unnamed: 0, unnamedFiles: [] } }), null);
 });
 
-test('s1612: the T0 line matches what t012-travel-prefetch.diff logs (when the diff is on this box)', async (t) => {
-  const diff = join(process.env.HOME ?? '', 'opentes3-work', 'gfx-diffs-combined', 't012-travel-prefetch.diff');
-  if (skip || !existsSync(diff)) return t.skip('no t012-travel-prefetch.diff here');
-  const d = readFileSync(diff, 'utf8');
-  srcMatch(d, /"\[cell\] load to=" << mTo << " ms=" << static_cast<int>\(ms\)\s*\n\+\s*<< " sfsStallMs="/);
-  srcMatch(d, /pftravel=0/);
+test('s1612: the engine writes the line it reads', { skip: skip || (existsSync(join(ROOT, 'openmw')) ? false : 'openmw/ is not in this build context') }, () => {
+  srcMatch(readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwworld', 'scene.cpp'), 'utf8'),
+    /"\[cell\] load to=" << mTo << " ms=" << static_cast<int>\(ms\)\s*<< " sfsStallMs="/);
 });

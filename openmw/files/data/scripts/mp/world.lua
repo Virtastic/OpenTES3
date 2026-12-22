@@ -154,6 +154,9 @@ local MAP_TILES_PER_MSG = 16 -- the server's cap (server/src/core/maptiles.ts)
 local mapTileDue = {} -- cellKey -> { at=, tries= }
 local mapTileKnown = {} -- cellKey -> the picture the server holds, as far as we know
 local mapTilesWanted = false -- a record with explored cells was restored: ask for their pictures
+-- Finding 558: places ShowMap marked, lowercased: still to send, and known to the server.
+local shownPending, shownKnown = {}, {}
+local SHOWN_PER_MSG = 64
 local mapTilesPainted = false -- once per page: the engine keeps the painted map across a reconnect
 local mapTilesIn = {} -- the parts of the answer so far
 local mapTilesOut = 0 -- pictures sent by this page (s1786)
@@ -993,6 +996,18 @@ handlers.MP_WorldMapExplored = function(data)
     if not mapTilesPainted and #(data.cellKeys or {}) > 0 then mapTilesWanted = true end -- asked for in tickMap
 end
 
+-- Finding 558: places ShowMap marked for this character: the record's at a login, or those beside a
+-- journal stage a friend was just credited with.
+handlers.MP_MapShown = function(data)
+    if not mp.showMap then return end -- an engine without the binding
+    for _, name in ipairs(type(data.names) == 'table' and data.names or {}) do
+        if type(name) == 'string' and name ~= '' then
+            shownKnown[name:lower()] = true
+            mp.showMap(name)
+        end
+    end
+end
+
 -- Finding 723: the pictures of the cells this character explored, in parts; painted in one go.
 handlers.MP_WorldMapTiles = function(data)
     for _, t in ipairs(type(data.tiles) == 'table' and data.tiles or {}) do
@@ -1110,10 +1125,29 @@ local function tickMapTiles(now)
     end
 end
 
+-- Finding 558: "I have marked it on your map" (ShowMap) was this page's only: tell the server the names.
+local function tickMapShown()
+    if not mp.takeMapShown then return end -- an engine without the binding
+    for _, name in ipairs(mp.takeMapShown()) do
+        name = name:lower()
+        if not shownKnown[name] then
+            shownKnown[name] = true
+            shownPending[#shownPending + 1] = name
+        end
+    end
+    while #shownPending > 0 do
+        local names = {}
+        for i = 1, math.min(#shownPending, SHOWN_PER_MSG) do names[i] = shownPending[i] end
+        outbox.send('MapShown', { names = names })
+        for _ = 1, #names do table.remove(shownPending, 1) end -- only once the send went out
+    end
+end
+
 local function tickMap(now)
     if now - lastMapFlush < MAP_FLUSH then return end
     lastMapFlush = now
     guard.step('worldmp.tickMapTiles', tickMapTiles, now)
+    guard.step('worldmp.tickMapShown', tickMapShown)
     local keys = {}
     for key in pairs(exploredPending) do keys[#keys + 1] = key end
     if #keys == 0 then return end
@@ -1285,6 +1319,7 @@ function worldmp.reset()
     -- its picture again. The painted map itself is this page's and stays (mapTilesPainted); an answer
     -- cut off half way is asked for again at the next restore.
     mapTileDue, mapTileKnown, mapTilesIn, mapTilesWanted = {}, {}, {}, false
+    shownPending, shownKnown = {}, {}
 end
 
 -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)

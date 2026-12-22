@@ -70,8 +70,26 @@ export function limitsOf(all) {
   return null;
 }
 
-/** The page log's lines (play/index.html #log). */
-export const pageLines = async (c) => String(await c.eval(PAGE_LOG).catch(() => '')).split('\n');
+/**
+ * newDocScript: keeps the page's own tagged lines as they are appended. #log holds the last 400 lines only (append()
+ * in play/index.html), and a chatty engine is past that before a boot is judged; those lines never reach the console.
+ */
+export const KEEP_PAGE_LINES = `(function(){
+  var kept = window.__pageKept = [], onLog = false;
+  if (typeof MutationObserver === 'undefined') return;
+  var o = new MutationObserver(function(ms){
+    ms.forEach(function(m){ if (m.target.id === 'log') m.addedNodes.forEach(function(n){
+      var t = String(n.textContent || '').replace(/\\n$/, '');
+      if (kept.length < 4000 && /^\\[(gpu|gl|renderer|boot|cfg|resize|tier)\\]/.test(t)) kept.push(t);
+    }); });
+    var log = document.getElementById('log');
+    if (log && !onLog) { onLog = true; o.disconnect(); o.observe(log, { childList: true }); }
+  });
+  o.observe(document, { childList: true, subtree: true });
+})();`;
+/** The page's own lines (play/index.html #log): with KEEP_PAGE_LINES every tagged one of this document, else the last 400. */
+export const pageLines = async (c) => JSON.parse(String(await c.eval(`(function(){ var k = window.__pageKept || [];
+  return JSON.stringify(k.concat((${PAGE_LOG}).split('\\n').filter(function(l){ return !k.length || k.indexOf(l) < 0; }))); })()`).catch(() => '[]')));
 
 /**
  * The page URL with query keys set (appended) or, for a null value, removed, as text: the page
@@ -111,9 +129,13 @@ export async function reloadJoined(ctx, c, { search = null, timeoutMs = 420_000,
 /** A WebGPU run (the WEBGPU=1 image, HARNESS_RENDERER=webgpu|both or a webgpu-* SMOKE_GL), as s1613. */
 export const webgpuRun = (env = process.env) => /^(webgpu|both)$/.test(env.HARNESS_RENDERER ?? '') || /^webgpu-/.test(env.SMOKE_GL ?? '');
 
-/** s988's rendered-scene test on a frameStats() result: '' when it is a scene, else why not. */
+/**
+ * '' when a frameStats() result is a drawn world, else why not. A void (black, one colour, fog) behind the HUD is over 90%
+ * one colour and has up to 206 colours itself, so the colour count tells little (webgpu-walk.mjs isScene): real frames
+ * of any hour and weather were 85 to 385 colours and up to 56% in one.
+ */
 export function notScene(f) {
   if (!f) return 'no frame stats';
-  return f.colours > 200 && f.dominant < 0.5 && f.meanLum > 8 && f.meanLum < 245 ? ''
+  return f.colours > 60 && f.dominant < 0.7 && f.meanLum > 4 && f.meanLum < 245 ? ''
     : `not a rendered scene: ${f.colours} colours, ${Math.round(f.dominant * 100)}% one colour, mean luminance ${Math.round(f.meanLum)}`;
 }

@@ -18,7 +18,7 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; unwritten?: (q: string, i: number) => boolean; pick?: (q: string, i: number) => boolean; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; otherEnding?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; body?: (q: string, i: number) => boolean; journey?: (q: string, i: number) => boolean; clock?: (q: string, i: number) => string | undefined; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
+function harness(opts: { worldGlobals?: string[]; maps?: (q: string, i: number) => readonly string[] | undefined; party?: string[]; busy?: string[]; unwritten?: (q: string, i: number) => boolean; pick?: (q: string, i: number) => boolean; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; otherEnding?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; body?: (q: string, i: number) => boolean; journey?: (q: string, i: number) => boolean; clock?: (q: string, i: number) => string | undefined; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -62,6 +62,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.stages ? { questStages: (q: string) => opts.stages![q] } : {}),
     ...(opts.alt ? { alternativeStages: opts.alt } : {}),
     ...(opts.topics ? { stageTopics: opts.topics } : {}),
+    ...(opts.maps ? { stageMaps: opts.maps } : {}),
     ...(opts.standing ? { stageStanding: opts.standing, factionRanks: (f: string) => (f === 'blades' ? 9 : 10) } : {}),
     ...(opts.globals ? { stageGlobals: opts.globals } : {}),
     ...(opts.finishing ? { finishingStage: opts.finishing } : {}),
@@ -403,6 +404,24 @@ test('party credit hands on the topics the stage\'s own dialogue adds (finding 0
   assert.equal(w.events('far', 'TopicsLearned').length, 0, 'a member not credited learns nothing');
   assert.equal(w.events('lead', 'TopicsLearned').length, 0, 'the writer learned it from their own dialogue');
   assert.equal(w.players.getCached('far')?.topics, undefined);
+  await w.close();
+});
+
+// Finding 558 (OT3-2133): "I have marked it on your map" was said to the friend who asked. The member
+// credited the stage has the same journal and stood beside them: their map gets the mark too.
+test('party credit hands on the places the stage\'s line marks on the map (finding 558)', async () => {
+  const w = harness({ party: ['lead', 'mate', 'far'], rule: 'adjacent', stages: { b7_telvannibook: [1, 50] },
+    maps: (q, i) => (q === 'b7_telvannibook' && i === 50 ? ['tel aruhn', 'tel vos'] : undefined) });
+  const lead = w.add('lead');
+  (w.add('mate') as { lastInputAt?: number }).lastInputAt = Date.now();
+  (w.add('far', '9,9') as { lastInputAt?: number }).lastInputAt = Date.now();
+  for (const a of ['lead', 'mate', 'far']) w.setJournal(a, 'B7_TelvanniBook', 1);
+  w.players.update('mate', (d) => { d.mapShown = ['tel vos']; }, 'now');
+  w.quests.handleEvent(lead, 'JournalEntry', entry('B7_TelvanniBook', 50));
+  assert.deepEqual(w.players.getCached('mate')?.mapShown, ['tel vos', 'tel aruhn'], 'kept on the member\'s doc, each once');
+  assert.deepEqual(w.events('mate', 'MapShown').map((e) => e.body.names), [['tel aruhn', 'tel vos']]);
+  assert.equal(w.events('far', 'MapShown').length + w.events('lead', 'MapShown').length, 0, 'nobody else\'s map');
+  assert.equal(w.players.getCached('far')?.mapShown, undefined);
   await w.close();
 });
 

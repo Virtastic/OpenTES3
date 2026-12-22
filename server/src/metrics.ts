@@ -40,6 +40,15 @@ function seriesKey(labels: Labels): string {
     .join('');
 }
 
+/** Finding 1022: seriesKey for the right labels when there are none or one, without the arrays (some counters move
+ *  for every message sent); \x1e is its separator. Undefined: more labels, or not the right ones; the long way decides. */
+function quickKey(names: readonly string[], labels: Labels): string | undefined {
+  if (names.length > 1) return undefined;
+  let n = 0;
+  for (const k in labels) if (++n > names.length || k !== names[0]) return undefined;
+  return n !== names.length ? undefined : n === 0 ? '' : `${names[0]}\x1e${labels[names[0]!]}`;
+}
+
 // A metric with the wrong label set is a coding bug, but this server has been bitten by
 // silent failures often enough that it warns loudly and drops rather than throwing on a
 // hot path (or, worse, minting a junk series).
@@ -75,12 +84,13 @@ export class Counter extends Metric {
   private series = new Map<string, Series>();
 
   inc(labels: Labels = {}, by = 1): void {
-    if (!checkLabels(this.name, this.labelNames, labels)) return;
+    const quick = quickKey(this.labelNames, labels);
+    if (quick === undefined && !checkLabels(this.name, this.labelNames, labels)) return;
     if (!Number.isFinite(by) || by < 0) {
       log('warn', 'metrics.bad_value', { metric: this.name, value: String(by) });
       return;
     }
-    const key = seriesKey(labels);
+    const key = quick ?? seriesKey(labels);
     const s = this.series.get(key);
     if (s) s.value += by;
     else this.series.set(key, { labels: { ...labels }, value: by });
@@ -119,12 +129,13 @@ export class Histogram extends Metric {
   }
 
   observe(labels: Labels, value: number): void {
-    if (!checkLabels(this.name, this.labelNames, labels)) return;
+    const quick = quickKey(this.labelNames, labels);
+    if (quick === undefined && !checkLabels(this.name, this.labelNames, labels)) return;
     if (!Number.isFinite(value) || value < 0) {
       log('warn', 'metrics.bad_value', { metric: this.name, value: String(value) });
       return;
     }
-    const key = seriesKey(labels);
+    const key = quick ?? seriesKey(labels);
     let s = this.series.get(key);
     if (!s) {
       s = { labels: { ...labels }, counts: new Array<number>(this.buckets.length).fill(0), sum: 0, count: 0 };
@@ -835,6 +846,7 @@ export const metrics = {
   bytesOut: reg(new Counter('opentes3_bytes_out_total', 'Bytes written to player sockets (divide rate() by opentes3_sessions_in_world for bytes/session).', [])),
   bytesIn: reg(new Counter('opentes3_bytes_in_total', 'Bytes read from player sockets.', [])),
   serverCrashes: reg(new Counter('opentes3_server_crashes_total', 'Process-level crashes caught by the last-gasp handler.', ['kind'])),
+  beatFailures: reg(new Counter('opentes3_beat_failures_total', 'Passes of the two-second beat that threw (core/beat.ts); the others ran.', ['pass'])),
   accountsCreated: reg(new Counter('opentes3_accounts_created_total', 'Accounts created (password and SSO).', [])),
   clientErrors: reg(new Counter('opentes3_client_errors_total', 'Error-level lines the page and engine posted to /clientlog.', [])),
   // OT3-586: /clientlog lines past the per-address or whole-endpoint byte budget (not logged).
@@ -861,7 +873,7 @@ export const metrics = {
   clientFrameMsByGpu: reg(new Histogram('opentes3_client_frame_ms_by_gpu', 'Per-client 5 s telemetry window: mean frame ms (frameMs=), by adapter class (igpu, dgpu, apple, sw, unknown) and quality tier.', ['gpu', 'tier'], [8, 12, 16, 20, 25, 33, 50, 75, 100, 200, 500, 1000, 2000])),
   // OT3-1340 (U6): the share of the window's frames spent under water (telemetry uw=), by quality tier.
   clientUnderwater: reg(new Histogram('opentes3_client_underwater_share', 'Per-client 5 s telemetry window: the share of engine frames spent under water, by quality tier.', ['tier'], [0, 0.01, 0.05, 0.1, 0.25, 0.5, 0.9, 1])),
-  clientGpuMs: reg(new Histogram('opentes3_client_gpu_frame_ms', 'Per-client 5 s telemetry window: GPU ms per frame (WebGL2, where the browser has the timer query), by quality tier.', ['tier'], [1, 2, 4, 6, 8, 12, 16, 20, 25, 33, 50, 100])),
+  clientGpuMs: reg(new Histogram('opentes3_client_gpu_frame_ms', 'Per-client 5 s telemetry window: GPU ms per frame (where the browser has the timer query), by renderer and quality tier.', ['renderer', 'tier'], [1, 2, 4, 6, 8, 12, 16, 20, 25, 33, 50, 100])),
   // OT3-1793: WebGPU [telemetry] windows that carry the health fields (kind="all") and those with a miss.
   clientRenderHealthWindows: reg(new Counter('opentes3_client_render_health_windows_total', 'Per-client 5 s telemetry windows carrying the renderer health fields (kind=all), and those with missTextures>0, missModules>0, skippedDraws>0, texSkipped>0 or asyncFail>0, by renderer.', ['renderer', 'kind'])),
   clientMemoryEvents: reg(new Counter('opentes3_client_memory_events_total', 'Client memory events: warn (past the tier budget), critical (1.5x or a failed growth), oom (growth failed or the engine aborted out of memory).', ['kind'])),

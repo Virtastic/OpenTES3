@@ -35,6 +35,8 @@ import { boundedClaws } from './playerstate';
 import { WORLD_SETUP_SCRIPTS, isWorldSetupScript } from './worldsetup';
 import type { KillEffects } from './killeffects';
 import { GreetOwners } from './greetowners';
+import { addShown } from './mapshown';
+import type { SkyRow } from './weather';
 import { metrics, census } from '../metrics';
 import { TokenBucket } from '../net/ratelimit';
 import { fanOut } from '../proto/fanout';
@@ -148,6 +150,7 @@ export type ShareFamily = 'map';
 
 export const QUEST_EVENTS = new Set([
   'JournalEntry',
+  'JournalWritten',
   'GlobalVarUpdate',
   'MemberVarUpdate',
   'FactionUpdate',
@@ -217,7 +220,7 @@ export interface QuestCtx {
   /** OT3-278 (dialogue F6) / OT3-790: is this NPC fighting the talker ('combat': refused), fighting
    *  another player ('fighting') or following/escorting one ('follow': both talked to walking,
    *  never parked)? worldstate.ts npcBusyFor. */
-  npcBusyFor?(refKey: string, player: Player): 'combat' | 'fighting' | 'follow' | undefined;
+  npcBusyFor?(refKey: string, player: Player, copy?: { cellKey: string; vphase: string }): 'combat' | 'fighting' | 'follow' | undefined;
   /** OT3-278: how long one talker may park an NPC for everyone ([sharing] dialogueParkSeconds,
    *  in ms; 0 = no cap). Not renewed by quest traffic or by asking again. */
   dialogueParkMs?(): number;
@@ -257,6 +260,8 @@ export interface QuestCtx {
   // OT3-1063 (finding 085): the topics the stage's own dialogue adds (AddTopic beside its Journal);
   // party credit hands them on with the stage. Lowercased quest id.
   stageTopics?(questId: string, idx: number): readonly string[] | undefined;
+  // Finding 558: the places a ShowMap beside the stage's Journal marks on the map (lowercase names).
+  stageMaps?(questId: string, idx: number): readonly string[] | undefined;
   // OT3-1063 (finding 086): the faction reputation and rank the stage's writers always give with it
   // (ModPCFacRep / PCRaiseRank beside its Journal); party credit hands them on. Lowercased quest id.
   stageStanding?(questId: string, idx: number): { rep: Readonly<Record<string, number>>; raise: readonly string[]; join?: readonly string[] } | undefined;
@@ -292,6 +297,10 @@ export interface QuestCtx {
    *  (A2_3_CorprusCure 50: corprus off, the immunities on), and the hook that applies them to a member. */
   stageSpells?(questId: string, idx: number): { readonly add: readonly string[]; readonly remove: readonly string[] } | undefined;
   creditSpells?(m: Player, add: readonly string[], remove: readonly string[], questId: string, idx: number): void;
+  /** Finding 1000: the sky the stage's writer gives a region with it (C3_DestroyDagoth 20 ends the blight storms over
+   *  Red Mountain), and the hook that makes it a member's own. */
+  stageSky?(questId: string, idx: number): readonly SkyRow[] | undefined;
+  creditSky?(m: Player, sky: readonly SkyRow[]): void;
   /** OT3-1063 (finding 095): put a credited stage's item on a party member (ledgered, AdminGive). */
   creditItem?(m: Player, item: string, count: number, questId: string, idx: number): void;
   /** OT3-1063 (finding 096): the sources that write the stage (`info:..`, `script:..`): an item one of
@@ -620,6 +629,7 @@ export class Quests {
     if (CAUSED_QUEST_EVENTS.has(name)) this.stampCauser(player, name, body);
     switch (name) {
       case 'JournalEntry': this.journal(player, body); break;
+      case 'JournalWritten': this.journal(player, body, true); break;
       case 'GlobalVarUpdate': this.globalVar(player, body); break;
       case 'MemberVarUpdate': this.memberVar(player, body); break;
       case 'FactionUpdate': this.faction(player, body); break;
@@ -1308,7 +1318,9 @@ export class Quests {
 
   // ---------------------------------------------------------------- journal
 
-  private journal(player: Player, body: LTable): void {
+  // `written` (finding 559, JournalWritten): the entry went into the writer's journal below the quest's
+  // stage, which the engine does not report as a change: the log gets it, the stage stays.
+  private journal(player: Player, body: LTable, written = false): void {
     const questId = str(body.get('questId'));
     const idx = index(body.get('index'));
     const actorRefId = body.get('actorRefId');
@@ -1411,6 +1423,11 @@ export class Quests {
     // replay of JournalSync's log (backlog 335) writes nothing.
     const doc0 = this.ctx.players.getCached(player.charId);
     const current = doc0?.journal?.[questId];
+    if (written) {
+      if (player.system || current === undefined || idx > current) return; // only JournalEntry raises a stage
+      this.ctx.players.update(player.charId, (doc) => this.logEntry(doc, questId, idx, speaker), 'debounced');
+      return;
+    }
     if (current === idx) return;
     const regressing = current !== undefined && idx < current;
     if (regressing && !this.ctx.regressAllowed(questId)) {
@@ -1610,7 +1627,11 @@ export class Quests {
     if (!topic || !info) { this.drop(player, 'DialogueMenu', 'bad menu'); return; }
     // A line that took an item before it asked (Caius's package) has no stage of its own.
     if ((t?.get('quest') ?? undefined) === undefined && (t?.get('stage') ?? undefined) === undefined) {
-      this.setOpenMenus(player, (menus) => { delete menus[npc]; menus[npc] = { topic, info }; });
+      const item = str(t?.get('item'), MAX_TOPIC_ID)?.toLowerCase();
+      const left = t?.get('left');
+      const due = item && typeof left === 'number' && Number.isInteger(left) && left >= 0
+        && this.packHolds(player.charId, item) > left ? { item, left } : {};
+      this.setOpenMenus(player, (menus) => { delete menus[npc]; menus[npc] = { topic, info, ...due }; });
       return;
     }
     const quest = str(t?.get('quest'), MAX_TOPIC_ID)?.toLowerCase();
@@ -1627,8 +1648,29 @@ export class Quests {
     }
   }
 
+  private packHolds(charId: string, item: string): number {
+    return (this.ctx.players.getCached(charId)?.inventory ?? []).reduce((n, i) => (i.id.toLowerCase() === item ? n + i.n : n), 0);
+  }
+
+  /** Finding 884: a menu asked after taking an item goes out at once and outlives the page (the outbox); the pack is a
+   *  2 s diff that does neither. A page closed between the two left the record with both: the menu open and the item
+   *  still there (Galms Seles's last question for 1000 gold, and the 1000 gold). So such a menu stands only with its
+   *  payment: this declaration shows it, or the line never took anything and the speaker asks for it again. */
+  packDeclared(player: Player): void {
+    const due = Object.entries(this.ctx.players.getCached(player.charId)?.openMenus ?? {}).filter(([, m]) => m.item !== undefined);
+    if (due.length === 0) return;
+    this.setOpenMenus(player, (menus) => {
+      for (const [npc, { item, left, ...menu }] of due) {
+        if (this.packHolds(player.charId, item!) <= (left ?? 0)) { menus[npc] = menu; continue; }
+        delete menus[npc];
+        log('info', 'quest.open_menu_unpaid', { npc, item, left, from: player.name });
+      }
+    });
+  }
+
   /** At join: the menus still open for this character. One whose quest has moved on is dropped. */
   sendOpenMenus(player: Player): void {
+    this.packDeclared(player); // the record's pack is what the client gets back
     const menus = Object.entries(this.ctx.players.getCached(player.charId)?.openMenus ?? {});
     if (player.system === true || menus.length === 0) return;
     const live = menus.filter(([, m]) => m.quest === undefined || this.storedStage(player.charId, m.quest) === m.stage);
@@ -1746,6 +1788,8 @@ export class Quests {
       // OT3-1063 (finding 087): the story globals the stage's writer sets with it (BM_Smugglers
       // 30's LuciusChosen, TR_Blade 60's BladeFix): the dialogue after the stage filters on them.
       const globals = this.creditGlobals(m, questId, idx);
+      // Finding 558: the places the line marks on the map: the member stood beside it, and is not told again.
+      const maps = this.ctx.stageMaps?.(ql, idx) ?? [];
       this.ctx.players.update(m.charId, (doc) => {
         (doc.journal ??= {})[questId] = idx;
         this.logEntry(doc, questId, idx, speaker);
@@ -1754,6 +1798,7 @@ export class Quests {
           for (const t of topics) set.add(t);
           doc.topics = [...set].slice(-MAX_TOPICS);
         }
+        if (maps.length > 0) addShown(doc, maps);
         for (const [name, value] of globals) putDocGlobal((doc.globals ??= {}), name, value);
       }, 'now');
       m.peer.sendEvent('JournalEntry', { questId, index: idx, ...(speaker ? { actor: speaker } : {}) });
@@ -1762,6 +1807,10 @@ export class Quests {
         m.peer.sendEvent('TopicsLearned', { topics: [...topics] });
         // Logged so a run can tell "never sent" from "sent, not applied" (s1552 on f694ab05 could not).
         log('info', 'quest.party_credit_topics', { questId, index: idx, to: m.name, topics: [...topics] });
+      }
+      if (maps.length > 0) {
+        m.peer.sendEvent('MapShown', { names: [...maps] });
+        log('info', 'quest.party_credit_maps', { questId, index: idx, to: m.name, maps: [...maps] });
       }
       for (const [name, value] of globals) m.peer.sendEvent('GlobalVarUpdate', { name, value });
       if (globals.length > 0) log('info', 'quest.party_credit_globals', { questId, index: idx, to: m.name, globals: Object.fromEntries(globals) });
@@ -1802,6 +1851,13 @@ export class Quests {
       if (sp && (sp.add.length > 0 || sp.remove.length > 0)) {
         this.ctx.creditSpells?.(m, sp.add, sp.remove, questId, idx);
         log('info', 'quest.party_credit_spells', { questId, index: idx, to: m.name, add: [...sp.add], remove: [...sp.remove] });
+      }
+      // Finding 1000: EndGame ran on the writer's engine only, and a script's sky is the character's own: the friend's
+      // journal said the Blight was over and the blight storms over Red Mountain never ended for them.
+      const sky = this.ctx.stageSky?.(ql, idx);
+      if (sky && sky.length > 0) {
+        this.ctx.creditSky?.(m, sky);
+        log('info', 'quest.party_credit_sky', { questId, index: idx, to: m.name, regions: sky.map((r) => r.region) });
       }
       // OT3-1063 (finding 096): the speaker's locals that stop the item line from playing twice
       // (Baladas's givenReward): the writer's own write of them goes onto the member too.
@@ -3078,7 +3134,8 @@ export class Quests {
     // OT3-278 (dialogue F6) / OT3-790: as vanilla, an NPC refuses a talk with the one it is
     // fighting; one fighting ANOTHER player, or following or escorting one, is talked to WALKING:
     // never parked, so their fight or their quest does not stall.
-    let busy = player.system || vphase !== undefined ? undefined : this.ctx.npcBusyFor?.(ref.key, player);
+    // Finding 904: so does the copy of it a private fight or an escort made, by its own foe and leader.
+    let busy = player.system ? undefined : this.ctx.npcBusyFor?.(ref.key, player, vphase !== undefined ? { cellKey, vphase } : undefined);
     // OT3-827 (s716 on 780a3d98): A FORCED GREETING IS NOT AN ACTIVATION. Vanilla refuses a talk
     // with the one an NPC fights in Npc::activate only; mwscript ForceGreeting (OpForceGreeting)
     // opens the window whatever the fight. The client says `forced` when the window is already open
@@ -3135,7 +3192,7 @@ export class Quests {
   // Wander on top of its stack, companion.lua) for as long as the lock is held.
   // `by`: who is talking, so the holder can turn the NPC to face them -- the engine's own
   // greeting turn (actors.cpp updateGreetingState) faces the PEER's dummy player, not them.
-  private holdForDialogue(ref: ObjRef, cellKey: string, hold: boolean, by?: number, vphase?: string): void {
+  private holdForDialogue(ref: ObjRef, cellKey: string, hold: boolean, by?: number, vphase?: string, again = false): void {
     const holderId = this.ctx.holderOf?.(cellKey);
     const holder = holderId === undefined ? undefined : this.ctx.roster.get(holderId);
     // Logged both ways: "they walked away while I talked" is either a hold nobody could take
@@ -3143,7 +3200,19 @@ export class Quests {
     log('info', 'quests.dialogue_hold', { ref: ref.key, cellKey, hold, holder: holder?.inWorld ? holder.name : null, vphase: vphase ?? null });
     if (!holder?.inWorld) return;
     holder.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, epoch: 0, hold, ...(hold && by !== undefined ? { by } : {}),
-      ...(vphase !== undefined ? { vphase } : {}) });
+      ...(vphase !== undefined ? { vphase } : {}), ...(again ? { again } : {}) });
+  }
+  /** Finding 866: the cell has another engine (the peer started again, another one took over): whoever is in a
+   *  conversation there stays parked. `again`: it stands as the snapshot has it, turned to its talker already. */
+  replayHolds(cellKey: string): void {
+    for (const talkers of this.dialogueLocks.values()) {
+      const said = new Set<string | undefined>(); // the original and a private copy are parked apart
+      for (const [playerId, t] of talkers) {
+        if (!t.parked || t.cellKey !== cellKey || said.has(t.vphase)) continue;
+        said.add(t.vphase);
+        this.holdForDialogue(t.ref, cellKey, true, playerId, t.vphase, true);
+      }
+    }
   }
 
   // OT3-278 outbox: a conversation that ended while the connection was already dead sent its
@@ -3267,7 +3336,7 @@ export class Quests {
         if (!t.parked) continue;
         const b = this.parkBudget.get(recentKey(key, playerId));
         const p = this.ctx.roster.get(playerId);
-        const busy = p && t.vphase === undefined ? this.ctx.npcBusyFor?.(key, p) : undefined;
+        const busy = p ? this.ctx.npcBusyFor?.(key, p, t.vphase !== undefined ? { cellKey: t.cellKey, vphase: t.vphase } : undefined) : undefined;
         if (!(busy !== undefined || (cap > 0 && b !== undefined && now - b.since >= cap))) continue;
         t.parked = false;
         log('info', 'quests.dialogue_park_ended', { ref: key, playerId, why: busy ?? 'park_cap' });

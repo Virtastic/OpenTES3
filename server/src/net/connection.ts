@@ -31,13 +31,14 @@ import type { BusyFlags } from '../core/busy';
 import type { Moderation } from '../core/moderation';
 import { TokenBucket, SustainedBucket, IpRateLimiter } from './ratelimit';
 import { socketRttMs, pongTimeoutSilenceMs } from './ws';
+import { TurnWriter } from './turnwriter';
 import { closeFields } from './closeinfo';
 import { netDelayFromEnv } from './netdelay';
 import { MSG_EVENT, MSG_PLAYER_MOVE, MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH, ProtoError, unpackEnvelope, unpackEvent, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
 import { MSG_PLAYER_INPUT, MSG_AVATAR_MOVE_BATCH, MSG_PLAYER_STATE_BATCH, INPUT_PAYLOAD_BYTES, POSE_OBSERVER_BIT, packInputForward, unpackAvatarMoveBatch, packPlayerStateBatch, type AvatarMoveEntry } from '../proto/input';
 import { unpackMove, packMoveBatch } from '../proto/movement';
 import { eventPayload } from '../proto/fanout';
-import { MAX_ABS_COORD , isChargenCell, isChargenArea, parseExterior, cellsVisible, acceptPeerPose, POSE_EDGE_BITS } from '../core/movement';
+import { MAX_ABS_COORD , isChargenCell, isChargenArea, parseExterior, cellsVisible, acceptPeerPose, withPoseEdges } from '../core/movement';
 
 /** Distinct cells one session may enter. Vanilla Morrowind is around 1,800 cells in total and
  *  a long session sees a few hundred, so this is far above honest play — it exists only to
@@ -129,8 +130,9 @@ const LOSSY_KIND: Record<number, string> = {
   [MSG_PLAYER_MOVE_BATCH]: 'move', [MSG_PLAYER_STATE_BATCH]: 'state', [MSG_ACTOR_MOVE_BATCH]: 'actor',
 };
 
-// A PlayerMoveBatch entry is u16 id + the pose (writeMove): flags is pose byte 15.
+// A PlayerMoveBatch entry is u16 id + the pose (writeMove): flags is pose byte 15, animVel byte 16.
 const MOVE_FLAGS_AT = 2 + 15;
+const MOVE_ANIM_AT = 2 + 16;
 
 /** Two pending frames of one lossy stream folded into one: every entry of `newer`, plus each
  *  entry of `older` whose entity `newer` does not carry. A batch is not the whole picture --
@@ -141,7 +143,7 @@ const MOVE_FLAGS_AT = 2 + 15;
  *  OT3-725: `tally` says what the fold cost. `superseded`: older entries whose entity the newer
  *  frame carries -- latest state wins, the receiver still ends at that entity's newest pose, so
  *  nothing is lost. `lost`: older entries cut by the 255 cap, the only entities a fold really
- *  drops. A player pose's one-sample edges (jump/use, POSE_EDGE_BITS) ride over onto the newer
+ *  drops. A player pose's one-sample edges (jump/use, withPoseEdges) ride over onto the newer
  *  entry of the same player (as acceptPeerPose does between ticks), so a superseded jump is not
  *  lost either. `newer` may be shared by every recipient of a broadcast: it is never written. */
 export function mergeLossy(older: Buffer, newer: Buffer, tally?: { superseded: number; lost: number }): Buffer {
@@ -151,15 +153,16 @@ export function mergeLossy(older: Buffer, newer: Buffer, tally?: { superseded: n
   const seen = new Map<string, number>();
   for (let off = h; off + l.size <= newer.length; off += l.size) seen.set(newer.toString('latin1', off, off + l.key), off);
   const parts: Buffer[] = [newer];
-  let edges: [number, number][] | undefined; // [offset in newer, flag bits to OR in]
+  let edges: [number, number, number][] | undefined; // [offset in newer, its flags, its animVel]
   let n = newer[h - 1]!;
   for (let off = h; off + l.size <= older.length; off += l.size) {
     const at = seen.get(older.toString('latin1', off, off + l.key));
     if (at !== undefined) {
       if (tally) tally.superseded++;
       if (type === MSG_PLAYER_MOVE_BATCH) {
-        const carry = older[off + MOVE_FLAGS_AT]! & POSE_EDGE_BITS & ~newer[at + MOVE_FLAGS_AT]!;
-        if (carry !== 0) (edges ??= []).push([at, carry]);
+        const was = older[off + MOVE_FLAGS_AT]!, is = newer[at + MOVE_FLAGS_AT]!;
+        const flags = withPoseEdges(is, was);
+        if (flags !== is) (edges ??= []).push([at, flags, (flags & ~is & 4) !== 0 ? older[off + MOVE_ANIM_AT]! : newer[at + MOVE_ANIM_AT]!]);
       }
       continue;
     }
@@ -173,10 +176,10 @@ export function mergeLossy(older: Buffer, newer: Buffer, tally?: { superseded: n
   if (parts.length === 1 && !edges) return newer;
   const out = Buffer.concat(parts);
   out[h - 1] = n;
-  if (edges) for (const [at, carry] of edges) out[at + MOVE_FLAGS_AT] = out[at + MOVE_FLAGS_AT]! | carry;
+  if (edges) for (const [at, flags, anim] of edges) { out[at + MOVE_FLAGS_AT] = flags; out[at + MOVE_ANIM_AT] = anim; }
   return out;
 }
-import { handleAvatarBlow, handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory, settleHeldReputation, judgeHeldStatRaises } from '../core/playerstate';
+import { handleAvatarBlow, handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendEffectsToPeer, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory, settleHeldReputation, judgeHeldStatRaises } from '../core/playerstate';
 import type { WorldState } from '../core/worldstate';
 import type { Combat } from '../core/combat';
 import type { Downed } from '../core/downed';
@@ -492,6 +495,7 @@ export class Connection implements Peer {
   private internalErrors = 0; // informational for the event tier
   private helloTimer?: NodeJS.Timeout;
   private systemAuthTimer?: NodeJS.Timeout; // OT3-278 (wire F8)
+  private refusedCellTimer?: NodeJS.Timeout; // finding 807 (retryRefusedCell)
   static SYSTEM_AUTH_DEADLINE_MS = 10_000;
   // Server-measured round trips (ws.ts ping stamps, every 5 s), logged as net.rtt every five
   // minutes and on close. There was NO latency number anywhere -- the pong handler computed one
@@ -595,6 +599,7 @@ export class Connection implements Peer {
   private corked = false;
   private corkBase = 0;
   private corkLossy: { waiting: boolean; done: boolean }[] = [];
+  private readonly turn: TurnWriter;
   // The page reported its tab hidden (ClientVisibility): lossy streams wait in `held` until it
   // is shown again, the avatar stands still, and a backlog does not end the session.
   private hidden = false;
@@ -608,6 +613,7 @@ export class Connection implements Peer {
     private readonly ctx: ServerCtx,
     private readonly onClosed: () => void,
   ) {
+    this.turn = new TurnWriter(ws);
     this.msgBucket = new SustainedBucket(ctx.config.limits.msgsPerSec, ctx.config.limits.msgsBurst);
     // Byte budget gets a BURST allowance above the sustained rate. Entering a dense cell is
     // legitimately bursty (the cell's container/object state goes up in one go), and with
@@ -653,7 +659,10 @@ export class Connection implements Peer {
   // socket, and the socket may have closed while a frame waited.
   private wsSend(frame: string | Buffer, opts?: { compress: boolean }): void {
     if (peerFrameCapture && this.player?.system === true) peerFrameCapture.record(frame); // OT3-745: harness only
-    const go = () => { if (this.ws.readyState === this.ws.OPEN) { metrics.bytesOut.inc({}, typeof frame === 'string' ? Buffer.byteLength(frame) : frame.length); this.corkTurn(); this.ws.send(frame, opts ?? {}); } };
+    const go = () => { if (this.ws.readyState === this.ws.OPEN) { metrics.bytesOut.inc({}, typeof frame === 'string' ? Buffer.byteLength(frame) : frame.length); this.corkTurn();
+      if (this.corked && typeof frame !== 'string' && this.turn.add(frame, opts?.compress !== false)) return; // finding 1021
+      this.turn.flush();
+      this.ws.send(frame, opts ?? {}); } };
     if (this.outQ) this.outQ.push(go);
     else go();
   }
@@ -667,6 +676,7 @@ export class Connection implements Peer {
   // (its sendFrame corks/uncorks around header+payload; nested, so ours holds), so message
   // boundaries, order and bytes are what they were; the added latency is the rest of the loop
   // iteration. [limits].coalesceWrites=false turns it off.
+  // Finding 1021: the frames of the turn wait in `turn` and reach the corked socket as one chunk (net/turnwriter.ts).
   private sock(): Socket | undefined {
     return (this.ws as unknown as { _socket?: Socket })._socket;
   }
@@ -685,6 +695,7 @@ export class Connection implements Peer {
   /** @internal uncorkAll only. */
   uncorkTurn(): void {
     this.corked = false;
+    this.turn.flush();
     const s = this.sock();
     if (s && s.writableCorked > 0) s.uncork();
     const lossy = this.corkLossy;
@@ -733,7 +744,7 @@ export class Connection implements Peer {
   private get hardBufferedBytes(): number {
     const backlog = this.bufferedBytes;
     if (!this.corked || backlog === 0 || Connection.bufferedAmountReader?.(this) !== undefined) return backlog;
-    return Math.max(backlog, this.ws.bufferedAmount);
+    return Math.max(backlog, this.ws.bufferedAmount + this.turn.bytes);
   }
 
   // Returns FALSE when the frame was shed (or the socket is gone). Callers that track what
@@ -814,10 +825,11 @@ export class Connection implements Peer {
       const rec = { waiting: false, done: false };
       metrics.bytesOut.inc({}, frame.length);
       this.corkTurn();
-      this.ws.send(frame, { compress: false }, () => {
+      const done = (): void => {
         rec.done = true;
         if (rec.waiting && --this.inflight === 0) this.flushHeld();
-      });
+      };
+      if (!this.corked || !this.turn.add(frame, false, done)) { this.turn.flush(); this.ws.send(frame, { compress: false }, done); }
       // OT3-525: corked over a draining socket, the write is decided at the uncork (uncorkTurn).
       // Corked over a backlog it cannot go straight out: in flight now, so the rest of this turn's
       // lossy frames fold into `held` (latest wins) instead of piling up behind it.
@@ -889,7 +901,7 @@ export class Connection implements Peer {
     this.cleanup();
     // Behind the disconnect frame on the harness FIFO (backlog 339): a synchronous close
     // overtook the delayed frame and the client only ever saw the close code.
-    const close = () => this.ws.close(1000, code);
+    const close = () => { this.turn.flush(); this.ws.close(1000, code); };
     if (this.outQ) this.outQ.push(close); else close();
   }
 
@@ -918,6 +930,7 @@ export class Connection implements Peer {
     }
     clearTimeout(this.helloTimer);
     clearTimeout(this.systemAuthTimer);
+    clearTimeout(this.refusedCellTimer);
     clearTimeout(this.ackTimer);
     this.ctx.sessions.remove(this.sessionToken); // Phase B: no linking after the socket dies
     if (this.contentHeld) this.ctx.content.release();
@@ -1493,6 +1506,7 @@ export class Connection implements Peer {
       log('info', 'conn.leaving', { player: this.player.name });
       this.leftDeliberately = true; // OT3-322 (M4): no resume ticket for a deliberate exit
       this.cleanup();
+      this.turn.flush();
       this.ws.close(1000, 'leaving');
       return;
     }
@@ -1842,6 +1856,8 @@ export class Connection implements Peer {
     // coordinates are another room's. Consumed and dropped, never taken under the old cell.
     if (player.cellRefusedTo !== undefined && !this.isSystem) {
       player.moveSeq = seq;
+      const at = unpackMove(payload);
+      this.refusedCellBody?.set('x', at.x).set('y', at.y).set('z', at.z); // finding 807: where they are taken
       return;
     }
     const pose = unpackMove(payload);
@@ -2075,6 +2091,25 @@ export class Connection implements Peer {
     return true;
   }
 
+  /** OT3-1063 finding 807: A REFUSED CELL CHANGE IS ONLY LATE. The client stands in the new room and says
+   *  so once, so a refusal for good left the server (and the body on the peer) in the old one until the next
+   *  door: moves dropped, the room's NPCs frozen. The same declaration is taken when the cap next has
+   *  room, at the spot the dropped moves have reached; a cell change accepted before that ends it. The
+   *  peer still loads no more than the cap. */
+  private refusedCellBody?: LTable;
+  private retryRefusedCell(player: Player, cellKey: string, body: LTable): void {
+    this.refusedCellBody = new Map(body) as LTable;
+    clearTimeout(this.refusedCellTimer);
+    const cap = this.ctx.config.limits.cellLoadsPer10s;
+    const full = (player.cellHops?.length ?? 0) >= cap * 2 ? player.cellHops! : player.cellLoads ?? [];
+    this.refusedCellTimer = setTimeout(() => {
+      const again = this.refusedCellBody;
+      this.refusedCellBody = undefined;
+      if (again && this.state === 'IN_WORLD' && player.cellRefusedTo === cellKey) this.handleCellChange(again);
+    }, Math.max(0, (full[0] ?? 0) + 10_000 - Date.now()) + 20);
+    this.refusedCellTimer.unref?.();
+  }
+
   /** OT3-388 (decision OT3-426), OBSERVE mode: a load-type cell change to a cell the origin has no
    *  door to (door-links.json), with nothing behind it that moves a player legitimately, is counted
    *  (omwmp_refused_total{check="door_link"}) and let through. Cells the table does not know (mods)
@@ -2203,6 +2238,7 @@ export class Connection implements Peer {
       // until a cell change is accepted, so the saved spot never pairs the old cell with the new
       // room's coordinates (a login inside a wall or the void).
       player.cellRefusedTo = cellKey;
+      this.retryRefusedCell(player, cellKey, body as LTable);
       return;
     }
     player.cellRefusedTo = undefined; // finding 314: the server and the client agree on the cell again
@@ -3366,6 +3402,7 @@ export class Connection implements Peer {
       this.ctx.peerQuarantine?.wrap(peerRegion ?? 'world', this.player.peer); // OT3-278
       // OT3-391: outermost, so an id it leaves out never counts as a message in flight.
       this.ctx.peerGuard?.wrap(this.player.peer);
+      for (const p of this.ctx.roster.inWorld()) if (p.system !== true) sendEffectsToPeer(p, this.player, true); // finding 865
       // Put it to work NOW rather than on the next 5s tick: until it has been given anchors
       // it holds nothing, and every player already here is watching a loading screen until
       // it does. That pass is also what announces readiness — server.ts owns the signal,

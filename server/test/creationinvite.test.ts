@@ -63,6 +63,41 @@ test('589: a block made meanwhile still counts, and finishing creation twice say
   w.stop();
 });
 
+// Finding 1109: "invite" (come to me) is the first button on a friend's row, and it had the same hole.
+test('1109: "come to me", sent to a friend in creation, is told and good when they are out', () => {
+  const store = new SocialStore(':memory:'), players = new Map<string, Player>(), clock = { now: 1_700_000_000_000 };
+  const told: string[] = [];
+  let listed: string[] = [];
+  const add = (acct: string, inChargen: boolean): Player => {
+    const p = { id: players.size + 1, name: acct, accountKey: acct, inWorld: true, cellKey: '0,0', pose: { x: 1, y: 2, z: 3 }, inChargen,
+      peer: { sendEvent: (n: string, b: Record<string, unknown>) => {
+        const v = unwire(social, b) as { fromAcct?: string; invites?: { acct: string }[] };
+        if (acct === 'b' && n === 'InviteReceived') told.push(v.fromAcct!);
+        if (acct === 'b' && n === 'FriendList') listed = v.invites!.map((i) => i.acct);
+      } } } as unknown as Player;
+    players.set(acct, p);
+    return p;
+  };
+  const roster = { activeForAccount: (x: string) => players.get(x), inWorld: () => [...players.values()], findByName: (n: string) => players.get(n) } as unknown as Roster;
+  const social = new Social({ store, roster, displayName: (x) => x, resolveName: (n) => (players.has(n) ? n : undefined), now: () => clock.now, journalOf: () => ({}) });
+  const a = add('a', false), b = add('b', true), c = add('c', false);
+  for (const x of [a, c]) { social.requestFriend(x, 'b'); social.requestFriend(b, x.name); }
+  assert.equal(social.invite(a, 'b'), 'ok');
+  for (let i = 0; i < 25; i++) { clock.now += MIN; social.refreshPresenceViews(); }
+  assert.deepEqual([told, listed], [[], []], 'nothing is said to somebody who cannot see it');
+  assert.equal(social.acceptInvite(b, 'a').ok, false, 'nor can it be taken from in there');
+  b.inChargen = false; social.onCreationDone(b);
+  assert.deepEqual(told, ['a']);
+  clock.now += 5 * MIN; social.refreshPresenceViews();
+  assert.deepEqual(listed, ['a'], 'its card stands');
+  assert.equal(social.acceptInvite(b, 'a').ok, true);
+  assert.equal(social.invite(c, 'b'), 'ok');
+  assert.deepEqual(told, ['a', 'c'], 'an ordinary one is told at once');
+  clock.now += 3 * MIN; social.refreshPresenceViews();
+  assert.deepEqual(listed, [], 'and as short as before');
+  social.stop(); store.close();
+});
+
 const path = join(import.meta.dirname, '..', '..', 'play', 'index.html');
 const html = existsSync(path) ? readFileSync(path, 'utf8') : '';
 test('589: the prompt a new player gets on the way out names who is waiting', html === '' ? { skip: 'play/ is not part of the server image' } : {}, () => {

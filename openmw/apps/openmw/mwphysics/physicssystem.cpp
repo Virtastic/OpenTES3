@@ -106,6 +106,15 @@ namespace
         return rooms.try_emplace(cell->getCell()->getId(), next).first->second;
     }
 
+    // Whose body is this: a player's (phasefilter.hpp avatarBodiesPass)? On the sim peer the avatars
+    // (OT3-505). Finding 688: on a client our own and every other player's copy. Party friends are not
+    // phase-tagged there (their heal bolts must land), so one who stood in a doorway shut it for us.
+    bool isPlayersBody(const MWWorld::Ptr& ptr)
+    {
+        const ESM::RefNum ref = ptr.getCellRef().getRefNum();
+        return MWMP::isAvatar(ref) || MWMP::isPlayerPuppet(ref) || ptr == MWMechanics::getPlayer();
+    }
+
 }
 
 namespace MWPhysics
@@ -533,7 +542,7 @@ namespace MWPhysics
         {
             foundActor->second->setPhaseMask(mask);
             // OT3-505: the avatar flag rides the same refresh (mp.setAvatar calls it).
-            foundActor->second->setAvatarBody(MWMP::isAvatar(ptr.getCellRef().getRefNum()));
+            foundActor->second->setAvatarBody(isPlayersBody(ptr));
         }
         else
             return false;
@@ -644,7 +653,7 @@ namespace MWPhysics
             ptr, shape, mTaskScheduler.get(), canWaterWalk, Settings::game().mActorCollisionShapeType);
 
         actor->setPhaseMask(MWMP::phaseMaskOf(ptr.getCellRef().getRefNum())); // OT3-207
-        actor->setAvatarBody(MWMP::isAvatar(ptr.getCellRef().getRefNum())); // OT3-505
+        actor->setAvatarBody(isPlayersBody(ptr)); // OT3-505
         actor->setRoom(roomOfCell(ptr.getCell())); // OT3-874
         mActors.emplace(ptr.mRef, std::move(actor));
     }

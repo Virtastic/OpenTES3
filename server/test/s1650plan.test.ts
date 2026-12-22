@@ -20,13 +20,13 @@ const ESM = join(MWDATA, 'Morrowind.esm');
 type Mod = { CELL: string; JOBASHA: string; HULEEYA: string; KILLED: string; TALKED: string; OTHERS: string[]; QUEST: string; ANCHOR_HERE: string;
   claimsBy: (l: object[], n: string, from?: number) => object[] };
 
-test('s1650: one scenario of that id; stage 2, kill, persuade, both travel, Jobasha\'s, relog', { skip }, () => {
+test('s1650: one scenario of that id; stage 2, persuade, the fight branch and the kill, both travel, Jobasha\'s, relog', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1650-/.test(f)), ['s1650-huleeya-racists-and-escort.mjs']);
   const s = readFileSync(FILE, 'utf8');
   srcMatch(s, /export const managedPeer = true/);
   const run = s.slice(s.indexOf('export default async function run'));
   const at = (x: string) => run.indexOf(x);
-  const order = [at("topic: 'troublesome fools'"), at('killUntil(ctx, a, KILLED'), at('ensureDisposition(ctx, b, TALKED'), at('converse(ctx, a, HULEEYA'), at('converse(ctx, b, HULEEYA'), at('jump(ctx, c'), at('relogBoth(')];
+  const order = [at("topic: 'troublesome fools'"), at('ensureDisposition(ctx, b, TALKED'), at('converse(ctx, a, HULEEYA'), at('killUntil(ctx, a, n'), at('converse(ctx, b, HULEEYA'), at('jump(ctx, c'), at('relogBoth(')];
   assert.ok(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1]!)), `out of order: ${order}`);
 });
 

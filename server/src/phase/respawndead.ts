@@ -6,7 +6,8 @@
 // dremora, the Mount Kand atronachs, Din) fork like the others now, and vanilla stands them up again
 // once the cell is loaded anew after fCorpseRespawnDelay. So does this: the death's due time is kept in
 // the character's record, and the fact goes on the first pass after it with the character not there
-// (a respawn is never seen happening). Only a fork's death is noted (server.ts forks.onDead).
+// (a respawn is never seen happening). A fork's death is noted (server.ts forks.onDead), and the shared
+// death of an actor a quest counts one by one (finding 985: the clan war's vampires).
 import { log } from '../log';
 import type { CellFacts, Fact } from './facts';
 
@@ -31,7 +32,11 @@ export class RespawnDead {
 
   /** These characters' copy of the actor died in a fight of their own. */
   note(charIds: string[], cellKey: string, refKey: string, recordId: string | undefined): void {
-    if (recordId === undefined || !this.deps.respawns(recordId)) return;
+    if (recordId !== undefined && this.deps.respawns(recordId)) this.due(charIds, cellKey, refKey);
+  }
+
+  /** Finding 985: these characters keep a Respawn-flagged actor dead for as long as vanilla would. */
+  due(charIds: string[], cellKey: string, refKey: string): void {
     for (const c of charIds) this.deps.setDue(c, refKey, { cell: cellKey, atH: this.deps.nowH() + RESPAWN_DEAD_HOURS });
   }
 

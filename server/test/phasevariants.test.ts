@@ -322,6 +322,43 @@ test('wired: teardown when phase K empties; a re-read (restarted) peer rebuilds 
   assert.equal(server.world.variants.size, 0);
 });
 
+test('finding 864 pure: a copy its own script raised can die again on a new peer, which counts its deaths from 1', () => {
+  const r = new VariantRegistry();
+  r.request('c', 'c:1:0', 'K');
+  assert.equal(r.noteDeath('c', 'c:1:0', 'K', 1), true);
+  assert.equal(r.noteRevive('c', 'c:1:0', 'K'), true);
+  assert.equal(r.noteDeath('c', 'c:1:0', 'K', 1), true, 'its second life ends: the kill counts');
+  assert.equal(r.noteDeath('c', 'c:1:0', 'K', 1), false, 'said twice');
+});
+
+test('finding 864 wired: a new peer stands a private copy up where it was, as it was, against whom it was fighting', async (t) => {
+  const { server, peer, epoch, join, peerState, resync } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  for (const c of [a, b]) server.phaseFacts.set(c.charId, CELL, 'c:43:0', { t: 'enabled' });
+  await settle();
+  const K = server.phases.keyOf(a.charId, CELL)!;
+  assert.equal(server.phases.keyOf(b.charId, CELL), K, 'two friends in one private fight');
+  await peerState(() => server.world.requestVariant(CELL, ORIG, K, { combat: a.id }));
+  const row = async () => ((await resync()).state['variants'] as Body[])[0]!;
+  const say = (body: Body) => peer.sendEvent('ActorAI', { ref: R(50), cellKey: CELL, epoch, vphase: K, ...body } as never);
+  assert.equal((await row())['fight'], undefined, 'nothing reported yet: the fight it was forked for');
+
+  const fx = [{ id: 'paralysis', effects: [0], mags: [1], elapsed: 3 }];
+  const copy = { ref: R(50), vphase: K, x: 900, y: 800, z: 70, rotZ: 1.5, ai: { fight: 100, flee: 0, alarm: 0 }, disp: 12, fx };
+  a.c.sendEvent('ActorSnapshot', { cellKey: CELL, epoch, actors: [], copies: [{ ...copy, x: 1 }] } as never); // not a player's to say
+  peer.sendEvent('ActorSnapshot', { cellKey: CELL, epoch, actors: [], copies: [copy, { ...copy, vphase: 'nobody' }, { ...copy, x: 'far' }, 7] } as never);
+  say({ combat: b.id }); // it turned on the friend
+  await settle();
+  const r1 = await row();
+  assert.deepEqual(r1['pose'], { x: 900, y: 800, z: 70, rotZ: 1.5 });
+  assert.deepEqual([r1['ai'], r1['disp'], r1['fx']], [{ fight: 100, flee: 0, alarm: 0 }, 12, fx]);
+  assert.equal(r1['fight'], b.id, 'it goes on with the friend, not with who struck first');
+  say({ combat: false }); // calmed
+  await settle();
+  assert.equal((await row())['fight'], false, 'a calmed copy does not attack again');
+});
+
 test('wired: no variant anywhere = the peer\'s cell state is byte-identical with and without the registry consulted', async (t) => {
   const { server, join, resync } = await world(t);
   const a = await join('Avis');

@@ -12,7 +12,8 @@
 //      line "[gpu] post: a pass is still compiling" is reported too and says the path was taken.
 //   2. DOLL: a set nobody drew is put on (equip:), the inventory opened: shot A after SETTLE_S. The boots come off
 //      and go on again (unequip:, use: the doll is drawn again, now with every pipeline there), shot B. The two must
-//      be the same picture (ssim >= SAME, not measured yet): without the fix a piece is missing from A.
+//      be the same picture where the doll is (DOLL: the world around the windows moves), at most SAME of it
+//      different (a pair of boots is about 1.6% of it): without the fix a piece is missing from A.
 // The world map, which copies minimap tiles once, needs an exterior: s2003. Out: wasm-build/harness-out/s2001/.
 // Needs a TEST_HOOKS OMW_WEBGPU=1 engine and a WebGPU run, else SKIP:
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s2001 ... bash ci/jenkins/run-harness.sh
@@ -32,7 +33,9 @@ export const bootTimeoutMs = 420_000;
 export const windowSize = '1280,720';
 export const FRAMES = 12;
 export const SETTLE_S = 4;
-export const SAME = 0.99;
+export const SAME = 0.005;
+/** The doll in the inventory window at its default place ([Windows] inventory x/y/w/h, settings-default.cfg), of the frame. */
+export const DOLL = { x: 0.015, y: 0.54, w: 0.18, h: 0.38 };
 /** [record, equipment slot]: pieces with env-mapped, glowing and plain materials (all in Morrowind.esm). */
 export const SET = [['glass_cuirass', 1], ['glass_greaves', 2], ['daedric_boots', 7], ['ebony_closed_helm', 0], ['daedric_shield', 17]];
 export const CHAINS = [['bloomlinear'], ['adjustments', 'bloomlinear']];
@@ -42,6 +45,14 @@ export function isBlack(f) {
   if (!f) return 'no frame stats';
   const dark = Math.max(...f.dominantRgb) <= 17;
   return dark && f.dominant >= 0.8 ? `${Math.round(f.dominant * 100)}% black, mean luminance ${Math.round(f.meanLum)}` : '';
+}
+
+/** A part of a decoded picture (fractions of it). Pure. */
+export function part(img, r) {
+  const x = Math.round(img.width * r.x), y = Math.round(img.height * r.y), width = Math.round(img.width * r.w), height = Math.round(img.height * r.h);
+  const data = new Uint8Array(width * height * 4);
+  for (let j = 0; j < height; j++) data.set(img.data.subarray(((y + j) * img.width + x) * 4, ((y + j) * img.width + x + width) * 4), j * width * 4);
+  return { width, height, data };
 }
 
 export default async function run(ctx) {
@@ -82,7 +93,7 @@ export default async function run(ctx) {
     await c.screenshot(join(OUT, name));
     await c.cmd('bot:close');
     await c.waitFor('String(window.omw.state.uiMode||"none") === "none"', 15_000, 'the inventory is closed');
-    return decodePng(readFileSync(join(OUT, name)));
+    return part(decodePng(readFileSync(join(OUT, name))), DOLL);
   };
   const a = await inventory('doll-first.png');
   await c.cmd(`unequip:${SET[2][1]}`);
@@ -90,8 +101,9 @@ export default async function run(ctx) {
   await c.cmd(`use:${SET[2][0]}`); // not equip: again, which grants a second pair and changes the list
   await ctx.sleep(1_500);
   const cmp = compareImages(a, await inventory('doll-again.png'));
-  ctx.log(`DOLL: first opening against the doll drawn again: ssim ${cmp.ssim}, ${Math.round(cmp.diffShare * 1000) / 10}% differ`);
-  if (!(cmp.ssim >= SAME)) failures.push(`the doll's first picture is not the one drawn again (ssim ${cmp.ssim} < ${SAME}): a piece is missing; see doll-first.png and doll-again.png`);
+  const pct = (x) => `${Math.round(x * 1000) / 10}%`;
+  ctx.log(`DOLL: first opening against the doll drawn again: ${pct(cmp.diffShare)} of it differ, ssim ${cmp.ssim}`);
+  if (!(cmp.diffShare <= SAME)) failures.push(`the doll's first picture is not the one drawn again (${pct(cmp.diffShare)} differ, more than ${pct(SAME)}): a piece is missing; see doll-first.png and doll-again.png`);
 
   for (const l of [...new Set(gpuErrors(c))].slice(0, 5)) failures.push(l.trim().slice(0, 200));
   c.close();

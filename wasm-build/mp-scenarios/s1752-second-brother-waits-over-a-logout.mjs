@@ -63,7 +63,7 @@ export default async function run(ctx) {
     await converse(ctx, c, GIVER, [{ topic: TOPIC, expectInfo: INFO.take }], { side });
     await reaches(c, QUEST, 10, `the writ (INFO ${INFO.take})`);
     assert.ok((await countOf(c, WRIT)) >= 1, `${c.name} holds no ${WRIT}`);
-    await toughen(ctx, c, 3);
+    await toughen(ctx, c, 6); // Navil and Ranes (Fight 100, levels 18 and 15) are at them from the moment they stand there
   }
   for (const c of [a, b]) {
     await jump(ctx, c, DOOR[HALL], VILLA, SPOT, 'the walk to the plantation is not played');
@@ -85,7 +85,6 @@ export default async function run(ctx) {
   ctx.log(`ok: ${RANES} waits for A after the logout`);
 
   // --- 3. the second kill and the pay.
-  await toughen(ctx, a, 3);
   const k2 = await killUntil(ctx, a, RANES, { dmg: 400, every: 1_500, budgetMs: 180_000 });
   assert.ok(k2.n >= 0, `A never killed ${RANES} (${k2.how}${k2.why ? `: ${k2.why}` : ''})`);
   const both = await stageAmong(ctx, a, [80, 90], 'both brothers dead');

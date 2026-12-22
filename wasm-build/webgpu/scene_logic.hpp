@@ -35,6 +35,8 @@
 
 #pragma once
 
+#include "wg_gllink.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -716,6 +718,9 @@ namespace OmwWgpu
     // Parses the `.reflect` sidecar of a WGSL module (format in docs/WEBGPU.md "WG5 <-> WG6
     // module contract"). Unknown directives are an error: a newer bake must bump the version.
     bool parseReflection(std::string_view text, Reflection& out, std::string& error);
+    // OT3-2219: the uniforms and samplers of a module its WGSL reads, added to `out` (once each) with their
+    // GL types, as a linked GL program lists its active ones (wg_gllink.hpp).
+    void namesRead(const Reflection& r, std::string_view wgsl, std::vector<omw::wg::gllink::Name>& out);
 
     // Writes `count` source values into a block at `offset` with WGSL layout. Floats come as
     // floats; matrices as GL hands them to glUniformMatrix*fv (column-major, 9 or 16 floats per
@@ -984,6 +989,37 @@ namespace OmwWgpu
         }
     };
 
+    // Finding 827: what waits when the pipeline of a draw does not exist yet.
+    enum class PipelineNeed : std::uint8_t
+    {
+        Appears, // the object was not in this picture yet: it appears once its pipeline has landed
+        OnScreen, // it was (another shader or state now: a glow, a fade), or it is the ground: a hole
+        Now, // the interface, and a picture drawn once
+    };
+    // The formats and conventions a pass gives its pipelines, as one number (never 0).
+    std::uint64_t passSignature(const TexFormat* colors, std::uint8_t colorCount, std::uint8_t opaqueAlpha,
+        std::uint8_t samples, TexFormat depth, bool flipY);
+    // The kinds of pass (passSignature) a geometry was drawn in, the newest three.
+    class SeenPasses
+    {
+    public:
+        bool has(std::uint64_t pass) const
+        {
+            return pass != 0 && (mSeen[0] == pass || mSeen[1] == pass || mSeen[2] == pass);
+        }
+        void add(std::uint64_t pass)
+        {
+            if (has(pass))
+                return;
+            mSeen[mNext] = pass;
+            mNext = static_cast<std::uint8_t>((mNext + 1) % mSeen.size());
+        }
+
+    private:
+        std::array<std::uint64_t, 3> mSeen{};
+        std::uint8_t mNext = 0;
+    };
+
     // Counts pipeline creations and says when one happened after warm-up (acceptance: 0).
     struct PipelineStats
     {
@@ -1004,6 +1040,8 @@ namespace OmwWgpu
         // "page is slowing down" prompt). At most kSyncPerFrame are made synchronously in a frame
         // (so a one-shot render-to-texture still gets its pipeline at once), the rest go async.
         // OT3-2084: two were not enough for the pictures that are drawn once (OneShotPasses below).
+        // Finding 827: and while walking, where new pipelines come one at a time, two a frame meant each
+        // of them on the spot. The budget is for what is on the screen already.
         static constexpr std::uint64_t kSyncPerFrame = 2;
         std::uint64_t syncThisFrame = 0;
         std::uint64_t asyncStarted = 0, asyncPending = 0, asyncFailed = 0;
@@ -1018,8 +1056,10 @@ namespace OmwWgpu
             syncThisFrame = 0;
         }
         // True when the next new pipeline may be created synchronously in this frame.
-        // `now`: a pass that is drawn once with one small program (PassTarget::syncPipelines).
-        bool createSync(bool now = false) const { return now || syncThisFrame < kSyncPerFrame; }
+        bool createSync(PipelineNeed need) const
+        {
+            return need == PipelineNeed::Now || (need == PipelineNeed::OnScreen && syncThisFrame < kSyncPerFrame);
+        }
         void onSyncCreate()
         {
             ++syncThisFrame;
@@ -1370,6 +1410,16 @@ namespace OmwWgpu
     // where OSG takes it, in CullVisitor::apply(osg::Camera&): `previousStage` is that stage's clear
     // (already resolved by OSG), and each inherited bit takes it.
     StageClear clearAtCull(const CameraClearSetting& camera, const StageClear& previousStage);
+
+    // OT3-2145: GL clears a camera's target when its stage is drawn, with draws in it or not. A pass opens (and
+    // clears) here with the first recorded draw, so a stage without any kept its old picture: GlobalMap::clear()
+    // is a camera with nothing but a clear, and indoors the sky's picture is empty. `opened`: how many passes
+    // the recorder had opened before the stage drew, and has now.
+    inline bool clearsUndrawnStage(std::uint32_t clearMask, std::uint64_t opened, std::uint64_t openedNow)
+    {
+        constexpr std::uint32_t depth = 0x100, color = 0x4000; // GL_DEPTH_BUFFER_BIT, GL_COLOR_BUFFER_BIT
+        return (clearMask & (color | depth)) != 0 && opened == openedNow;
+    }
 
     // ---- OT3-963: a render-to-texture pass inside a camera's pass (the distortion bin) -----------
     // GL: MWRender::DistortionCallback (mwrender/distortion.cpp) draws render bin 14 ("Distortion",

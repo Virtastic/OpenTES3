@@ -121,6 +121,51 @@ test('finding 436: a menu whose line took an item has no stage, and is kept unti
   await w.close();
 });
 
+// Finding 884: the menu goes out at once and outlives the page, the pack is a 2 s diff that does not. A page closed
+// between the two left the record with BOTH: Galms Seles's "Continue" for 1000 gold (win: 2000) and the 1000 gold.
+const SHELLS = { topic: 'game of shells', info: '1457824261416116408', item: 'gold_001', left: 500 };
+const CONTINUE = { npc: 'galms seles', topic: SHELLS.topic, info: SHELLS.info };
+const pack = (w: ReturnType<typeof world>, p: Player, n: number) => {
+  w.players.update(p.charId, (d) => { d.inventory = n > 0 ? [{ id: 'gold_001', n }] : []; });
+  w.quests.packDeclared(p);
+};
+
+test('finding 884: a menu whose payment never reached the record is gone at the next join: the item is there, he asks for it again', async () => {
+  const w = world([]);
+  const ann = w.add('ann');
+  pack(w, ann, 1500);
+  w.menu(ann, SHELLS, 'galms seles');
+  w.quests.sendOpenMenus(ann); // the page closed before the pack was declared
+  assert.deepEqual(w.menus('ann'), [], 'no free round');
+  assert.deepEqual(w.kept('ann'), {});
+  await w.close();
+});
+
+test('finding 884: ...nor is it kept for a later join when the pack comes back unpaid', async () => {
+  const w = world([]);
+  const ann = w.add('ann');
+  pack(w, ann, 1500);
+  w.menu(ann, SHELLS, 'galms seles'); // the closed tab's tail, replayed after the join
+  pack(w, ann, 1500); // the restored pack, declared
+  pack(w, ann, 300); // spent elsewhere
+  w.quests.sendOpenMenus(ann);
+  assert.deepEqual(w.menus('ann'), []);
+  await w.close();
+});
+
+for (const order of ['the menu first', 'the pack first'] as const) {
+  test(`finding 884: a paid menu stays, whatever the pack gains afterwards (${order})`, async () => {
+    const w = world([]);
+    const ann = w.add('ann');
+    pack(w, ann, 1500);
+    if (order === 'the menu first') { w.menu(ann, SHELLS, 'galms seles'); pack(w, ann, 500); } else { pack(w, ann, 500); w.menu(ann, SHELLS, 'galms seles'); }
+    pack(w, ann, 5000);
+    w.quests.sendOpenMenus(ann);
+    assert.deepEqual(w.menus('ann'), [CONTINUE]);
+    await w.close();
+  });
+}
+
 test('finding 436: a made-up menu is refused, and the record stays small', async () => {
   const w = world([]);
   const ann = w.add('ann');

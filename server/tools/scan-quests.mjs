@@ -752,10 +752,15 @@ function rolledPlace(text, isGlobal) {
 /** OT3-307: a world-only script that each engine may run for itself: it uses a sound or an
  *  animation group on its own object and nothing else a player could tell apart -- no ref
  *  write, no global write, no StartScript, no command on another ref, no message or 2D sound
- *  (those need a causer), no OnActivate / OnDeath (those are forwarded for one player), and it
- *  is not carried by an actor (the peer animates actors; a client copy is a puppet). */
+ *  (those need a causer), no OnActivate / OnDeath (those are forwarded for one player), and on
+ *  an actor it does not animate (the peer animates actors; a client copy is a puppet).
+ *  Finding 725: a SOUND on an actor is ambience all the same (Sound_Flies, on 192 corpses). The engine
+ *  neither starts nor keeps a loop further than 2000 units from the listener, and the script starts it
+ *  again each time it finds it off. Run by the peer alone the loop was passed on once, when a player
+ *  came in, so every corpse further off than that was silent, and one walked away from stayed so. */
 export function isAmbient(a, onActor) {
-  return (a.cosmetic.length > 0 || a.hazard === true) && a.selfOnly && !onActor && !a.onActivate && !a.onDeath
+  if (onActor && (a.hazard === true || a.cosmetic.some((c) => c === 'playgroup' || c === 'loopgroup'))) return false;
+  return (a.cosmetic.length > 0 || a.hazard === true) && a.selfOnly && !a.onActivate && !a.onDeath
     && a.refWrites.length === 0 && a.globalsWritten.length === 0 && a.starts.length === 0;
 }
 
@@ -813,6 +818,23 @@ export function isDayCounter(a) {
   return a.globalsRead.length > 0 && a.globalsRead.every((g) => CALENDAR_GLOBALS.has(g)) && a.otherRef !== true
     && a.readsPlayer.length === 0 && a.globalsWritten.length === 0 && a.refWrites.length === 0 && a.starts.length === 0
     && !a.onActivate && !a.onDeath && a.cosmetic.length === 0;
+}
+
+/** Finding 724: AN ACTOR'S SCRIPT THAT ONLY KEEPS LOCALS FOR ITS OWN LINES TO READ. It writes nothing but its
+ *  own locals, reads nothing that moves without the player (no clock, no AI, no health, no other object),
+ *  and a dialogue line the actor speaks filters on one of them: Galms Seles's shell game rolls `gamble`
+ *  every frame, the dancers of Desele's House set `dancingGirl` on their first, Baren Alen notes that he
+ *  has the land deed, Creeper's greeting count goes round. The line is judged in the player's own engine.
+ *  On the sim peer the value was one second old at best, stood still for a character once it was filed as
+ *  theirs (the shells then fell the same way at every bet of the same stake), and one set on the first
+ *  frame never left (the peer's watch starts from it). Day counters keep their own switch (OT3-777). */
+const PEER_STATE = /\b(?:get(?!itemcount\b|disabled\b|secondspassed\b)\w+|cellchanged|on(?:death|murder|knockout|activate)|saydone|scriptrunning)\b/i;
+export function talkLocals(text, a) {
+  if (a.readsPlayer.length || a.globalsRead.length || a.globalsWritten.length || a.refWrites.length || a.starts.length
+    || a.otherRef === true || a.onActivate || a.onDeath || a.cosmetic.length) return [];
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim()).filter((l) => !/^(?:begin|end|short|long|float)\b/i.test(l));
+  if (lines.some((l) => PEER_STATE.test(l))) return [];
+  return [...new Set(lines.map((l) => /^set\s+"?([a-z_]\w*)"?\s+to\b/i.exec(l)?.[1].toLowerCase()).filter(Boolean))];
 }
 
 /** OT3-616: a GLOB's value as the engine loads it (components/esm3/variantimp.cpp, Format_Global):
@@ -902,7 +924,7 @@ function alsoAsked(asked, locals, sets) {
 /**
  * Parse a script body into blocks of effects. Returns
  *   { effects: [{ op, ref, args, line, stages: [{quest, index}] }], stagesSet: [{quest,index}],
- *     alternatives: [{quest, a, b}], topics: [{quest, index, topic}] }
+ *     alternatives: [{quest, a, b}], topics: [{quest, index, topic}], maps: [{quest, index, name}] }
  * OT3-1463: `alternatives` are two stages of one quest written in different arms of the same
  * if/elseif/else chain (BILL_MT_WritSaren's OnDeath: "Journal MT_WritSaren 80" if the kill was
  * seen, else 90). One run of the script writes only one of them, so neither is ever a step on the
@@ -911,7 +933,7 @@ function alsoAsked(asked, locals, sets) {
  * enclosing GetJournalIndex conditions).
  */
 export function parseScript(text) {
-  const blocks = [{ journals: [], effects: [], conds: [], gates: [], arms: [], facreps: [] }];
+  const blocks = [{ journals: [], effects: [], conds: [], gates: [], arms: [], facreps: [], maps: [] }];
   let chains = 0;
   const all = [];
   // Enclosing if-frames; each has conds (the stage-attributing GetJournalIndex >=/==/> tests)
@@ -922,7 +944,7 @@ export function parseScript(text) {
   const locals = new Set(), sets = []; // OT3-2004: this script's own variables, and what it sets them to
   const askedNow = () => stack.flatMap((f) => f.asked ?? []);
   const armsNow = () => stack.slice(1).map((f) => [f.chain, f.arm]);
-  const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates, arms: armsNow(), facreps: [] }; blocks.push(cur); };
+  const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates, arms: armsNow(), facreps: [], maps: [] }; blocks.push(cur); };
   const lines = text.split(/\r?\n/);
   lines.forEach((raw, ln) => {
     const line = stripComment(raw).trim();
@@ -991,6 +1013,7 @@ export function parseScript(text) {
       if (Number.isFinite(n) && Number.isInteger(n)) cur.facreps.push({ delta: n, faction: w[2]?.toLowerCase() || null });
       return;
     }
+    if (op === 'showmap') { if (w[1]) cur.maps.push(w[1].toLowerCase()); return; } // finding 558: no world effect either
     if (!op || !EFFECTS.has(op)) return;
     const args = w.slice(1).map((a) => a.toLowerCase());
     if (op === 'set' && args[0] === undefined) return;
@@ -1002,6 +1025,8 @@ export function parseScript(text) {
     cur.effects.push(eff);
     all.push(eff);
   });
+  // Finding 558: the places a ShowMap in the same block marks on the reader's map ("I have marked it").
+  const maps = blocks.flatMap((b) => b.journals.flatMap((j) => [...new Set(b.maps)].map((name) => ({ quest: j.quest, index: j.index, name }))));
   const stagesSet = [];
   // OT3-1063 (finding 085): the topics an AddTopic in the SAME block as a `Journal quest index`
   // adds (EB_Express 20's "delivery for Llaalam Dredil"). Whoever's journal reaches the stage has
@@ -1091,6 +1116,22 @@ export function parseScript(text) {
     }
     for (const j of b.journals) spellGives.push({ quest: j.quest, index: j.index, add, remove });
   }
+  // Finding 1000: per stage written in a block, the sky that block gives a region (EndGame's ModRegion and
+  // ChangeWeather beside C3_DestroyDagoth 20): the end of the Blight is seen by everybody credited with it.
+  const skies = [];
+  for (const b of blocks) {
+    if (b.journals.length === 0) continue;
+    const sky = new Map();
+    for (const e of b.effects) {
+      if ((e.op !== 'modregion' && e.op !== 'changeweather') || !e.args[0]) continue;
+      const n = e.args.slice(1).map(Number);
+      if (n.length === 0 || n.length > 10 || n.some((x) => !Number.isInteger(x) || x < 0 || x > 100)) continue;
+      const row = sky.get(e.args[0]) ?? { region: e.args[0] };
+      if (e.op === 'modregion') row.chances = n; else row.current = n[0];
+      sky.set(e.args[0], row);
+    }
+    for (const j of b.journals) skies.push({ quest: j.quest, index: j.index, sky: [...sky.values()] });
+  }
   const alternatives = [];
   const altSeen = new Set();
   const writes = blocks.flatMap((b) => b.journals.map((j) => ({ ...j, arms: b.arms })));
@@ -1107,7 +1148,7 @@ export function parseScript(text) {
       alternatives.push({ quest: x.quest, a, b });
     }
   }
-  return { effects: all, stagesSet, alternatives, topics, standing, globalSets, itemGives, spellGives };
+  return { effects: all, stagesSet, alternatives, topics, maps, standing, globalSets, itemGives, spellGives, skies };
 }
 
 /**
@@ -2229,7 +2270,7 @@ export function phaseLocks(placed, refs) {
  *  the character (a dialogue result, or a script that reads the player, reads or writes a story
  *  global, or is started from dialogue) reads the player (`member-gate`): client class, and its
  *  object a phase ref (refEffects). Writers: `Set <object>.<gate> to` anywhere, and a bare
- *  `Set <gate> to` in a dialogue result the object itself speaks. */
+ *  `Set <gate> to` in a dialogue result the object itself speaks, or that names no speaker. */
 function memberGates(db, classes, analysis, names, fromDialogue) {
   const results = [];
   for (const dial of db.dials.values()) for (const info of dial.infos.values()) if (info.result) results.push({ text: info.result, actor: info.actor?.toLowerCase() });
@@ -2258,7 +2299,8 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
         writers++;
         if (!mine(sid)) ok = false;
       }
-      for (const r of results) if (re.test(r.text) || (r.actor && on.includes(r.actor) && bare.test(r.text))) writers++;
+      // Finding 726: a line anybody may speak ("get me out": Set prisonerFreed to 1) sets the speaker's own local.
+      for (const r of results) if (re.test(r.text) || ((r.actor ? on.includes(r.actor) : !cross) && bare.test(r.text))) writers++;
       if (!writers) ok = false;
     }
     if (ok) a.readsPlayer = [...new Set([...a.readsPlayer, 'member-gate'])].sort();
@@ -2339,6 +2381,10 @@ function classifyScripts(db, classes, overrides, analysis) {
   }
   memberGates(db, classes, analysis, names, fromDialogue); // finding 116 (OT3-1579)
   const counts = { world: 0, client: 0, both: 0 }, reasons = {};
+  const asked = new Map(); // finding 724: local -> the speakers whose lines filter on it (undefined: anybody's line)
+  for (const dial of db.dials.values()) for (const info of dial.infos.values()) for (const c of info.conds) {
+    if (c.type === '3' || c.type === 'C') (asked.get(c.name) ?? asked.set(c.name, new Set()).get(c.name)).add(info.actor);
+  }
   for (const [id, e] of Object.entries(classes)) {
     const a = analysis.get(id) ?? analyzeScript('', names);
     const story = [...a.globalsRead, ...a.globalsWritten].filter(isStoryGlobal);
@@ -2353,6 +2399,9 @@ function classifyScripts(db, classes, overrides, analysis) {
       if (e.attachedTo.length && e.attachedTo.every((o) => db.kinds.get(o) === 'CONT') && readsOwnContents(db.scripts.get(id) ?? '')) why.push('container-view');
       // finding 700 (OT3-1943): the water a crank moves is the character's own.
       if (e.attachedTo.length && !db.actorAttached.has(id) && watchesWater(db.scripts.get(id) ?? '')) why.push('own-water');
+      // finding 724: locals kept for the actor's own lines, which the player's engine judges.
+      if (db.actorAttached.has(id) && talkLocals(db.scripts.get(id) ?? '', a).some((v) => asked.has(v)
+        && (asked.get(v).has(undefined) || e.attachedTo.some((o) => asked.get(v).has(o))))) why.push('talk-local');
       if (why.length) run = 'client';
       else if (isAmbient(a, db.actorAttached.has(id))) { run = 'both'; why = [a.hazard ? 'hazard' : 'ambient']; }
       else if (isSwing(a, db.actorAttached.has(id))) { run = 'both'; why = ['swing']; } // finding 702
@@ -2901,6 +2950,15 @@ export function scan(files, opts = {}) {
       if (!v.includes(t.topic)) v.push(t.topic);
     }
   }
+  // Finding 558: stage -> the places its writers mark on the map (phase-quests.json `maps`).
+  for (const s of sources) {
+    for (const m of s.parsed.maps ?? []) {
+      const q = quests[m.quest];
+      if (!q) continue;
+      const v = ((q.maps ??= {})[m.index] ??= []);
+      if (!v.includes(m.name)) v.push(m.name);
+    }
+  }
   // Finding 470: and the topics whoever heard that line knows: its own, and those its text links.
   for (const dial of db.dials.values()) {
     if (dial.type === 4) continue;
@@ -3059,6 +3117,22 @@ export function scan(files, opts = {}) {
     const add = every('add').filter((id) => !sick(id)), remove = every('remove');
     if (add.length === 0 && remove.length === 0) continue;
     (quests[quest].spells ??= {})[index] = { ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) };
+  }
+  // Finding 1000: stage -> the sky its writer gives with it (phase-quests.json `sky`: { "<index>": [{ region, chances?,
+  // current? }] }), only where every writer of the stage gives the same one.
+  const skyRows = new Map();
+  for (const s of liveSources) {
+    for (const st of s.parsed.skies ?? []) {
+      if (!quests[st.quest]) continue;
+      const key = `${st.quest}:${st.index}`;
+      if (!skyRows.has(key)) skyRows.set(key, []);
+      skyRows.get(key).push(JSON.stringify(st.sky));
+    }
+  }
+  for (const [key, rows] of skyRows) {
+    if (rows[0] === '[]' || rows.some((r) => r !== rows[0])) continue;
+    const at = key.lastIndexOf(':');
+    (quests[key.slice(0, at)].sky ??= {})[key.slice(at + 1)] = JSON.parse(rows[0]);
   }
   // OT3-1063 (finding 096): the speaker's own locals that keep an item-giving writer from being
   // said twice (Baladas Demnevanni's `givenReward`, Cunius Pelelius's `givenKey`): the writer's

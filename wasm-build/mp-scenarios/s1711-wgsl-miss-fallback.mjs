@@ -26,7 +26,7 @@
 // First run 2026-12-22 (351078be5): the fallback worked, the scenario read the pre-reload line from
 // the console, where page lines never go; it now reads #log.
 import assert from 'node:assert/strict';
-import { LOADING_CLEAR, RETAIL, decision, notScene, pageLines, webgpuRun } from './_wgproof.mjs';
+import { KEEP_PAGE_LINES, LOADING_CLEAR, RETAIL, decision, notScene, pageLines, webgpuRun } from './_wgproof.mjs';
 
 export const bootTimeoutMs = 420_000;
 export const windowSize = '1280,720';
@@ -41,7 +41,7 @@ export default async function run(ctx) {
     ctx.log('SKIP: not a WebGPU run');
     return;
   }
-  const c = await ctx.launchClient('wgmiss', '', { ...RETAIL, renderer: 'webgpu' });
+  const c = await ctx.launchClient('wgmiss', '', { ...RETAIL, renderer: 'webgpu', newDocScript: KEEP_PAGE_LINES });
   const d0 = await decision(c);
   assert.equal(d0 && d0.chosen, 'webgpu', `the client did not boot on WebGPU (${JSON.stringify(d0)})`);
 

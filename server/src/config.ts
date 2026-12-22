@@ -1048,7 +1048,7 @@ export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'f
 
 /** OT3-1065: the outdoor looks: play/index.html omwOutdoorLooks() (keep in step). */
 export const OUTDOOR_FX = [
-  'distland',
+  'distland', 'seastate',
 ] as const;
 /** OT3-1743: the look effects [fx] off may name: play/index.html OMW_FX_EFFECTS (keep in step). */
 export const FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass', ...OUTDOOR_FX] as const;

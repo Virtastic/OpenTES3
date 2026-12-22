@@ -29,7 +29,7 @@
 // one is loaded, written, flushed and released, as factadmin.ts does.
 import type { CellFacts, Fact } from '../phase/facts';
 import type { EffectTables } from '../phase/effectcheck';
-import { RANK } from '../phase/capture';
+import { layer, put, without, withLock } from '../phase/layers';
 
 export interface PhaseRefRow { cellKey: string; refKey: string; stages: readonly string[] }
 
@@ -87,12 +87,15 @@ export function planQuestEffects(tables: EffectTables, refsById: QuestEffectsDep
     if (e.op === 'kill') next = { t: 'dead' };
     else if (e.op === 'disable' || e.op === 'delete') {
       if (cur?.t === 'dead' || cur?.t === 'disabled') { skip(cur.t === 'dead' ? 'already dead' : 'already disabled'); continue; }
-      next = cur?.t === 'enabled' ? undefined : { t: 'disabled' };
+      const own = layer(cur, 'enabled') !== undefined && !layer(cur, 'moved'); // finding 760
+      next = own ? without(cur, 'enabled', 'forked') : put(without(cur, 'forked'), { t: 'disabled' });
     } else if (e.op === 'enable') {
       if (cur?.t !== 'disabled') { skip(cur?.t === 'dead' ? 'contradicts: the ref is dead' : 'base state unknown (no disabled fact to undo)'); continue; }
-      next = undefined;
-    } else next = { t: 'lock', level: 0 };
-    if (next && cur && cur.t !== next.t && RANK[next.t] < RANK[cur.t]) { skip(`contradicts: a ${cur.t} fact outranks it`); continue; }
+      next = without(cur, 'disabled');
+    } else {
+      if (cur?.t === 'dead') { skip('contradicts: a dead fact outranks it'); continue; }
+      next = withLock(cur, 0);
+    }
     w.now = next;
     w.stage = stage; w.op = e.op; w.target = e.target;
   }

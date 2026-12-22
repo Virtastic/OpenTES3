@@ -61,6 +61,31 @@ test('s1711: the page sends the fed objects.frag miss to WebGL2 and leaves the s
   assert.equal(s.FELL_LINE, '[renderer] webgl2 (fallback from webgpu, asked by url: failed-this-tab:wgsl-miss)');
 });
 
+test('s1713: nobody but levelled spots at the default start, and its readers fit the lines', { skip }, async () => {
+  const s = await load(fileOf('s1713'));
+  assert.match('[log] [17:11:09.603 I] Loading cell Ashlands Region (0, 0)', s.DEFAULT_START);
+  assert.doesNotMatch('Loading cell Ashlands Region (0, -1)', s.DEFAULT_START);
+  assert.match(readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwworld', 'scene.cpp'), 'utf8'), /"Loading cell " << cell\.getCell\(\)->getDescription\(\)/);
+  const ev = (event: string, cellKey: string) => JSON.stringify({ ts: 't', level: 'info', event, id: 2, cellKey });
+  assert.deepEqual(s.cellsAfterResume([ev('player.cell_change', '0,0'), ev('player.resume', '-2,-9'), ev('player.cell_change', '-2,-9')].join('\n')), ['-2,-9']);
+  assert.deepEqual(s.cellsAfterResume([ev('player.resume', '-2,-9'), ev('player.cell_change', '0,0')].join('\n')), ['0,0']);
+  const mw = [process.env.OMW_MWDATA, join(ROOT, 'play', 'mwdata')].find((d) => d && existsSync(join(d, 'Morrowind.esm')));
+  if (!mw) return; // the release line is printed only for somebody held (global.lua bootQuietTick)
+  const { readRecords, sub, zstr } = await load(join(ROOT, 'server', 'tools', 'esm-reader.mjs'));
+  const kind = new Map<string, string>(), near: string[] = [];
+  for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of readRecords(join(mw, f))) {
+    if (['NPC_', 'CREA', 'LEVC'].includes(r.type)) kind.set(zstr(sub(r, 'NAME')).toLowerCase(), r.type);
+    if (r.type !== 'CELL') continue;
+    const d = sub(r, 'DATA');
+    if (d.readUInt32LE(0) & 1 || Math.abs(d.readInt32LE(4)) > 1 || Math.abs(d.readInt32LE(8)) > 1) continue;
+    let inRef = false;
+    for (const [n, b] of r.subs) { if (n === 'FRMR') inRef = true; else if (inRef && n === 'NAME') near.push(zstr(b).toLowerCase()); }
+  }
+  const kinds = near.map((id) => kind.get(id)).filter(Boolean);
+  assert.ok(kinds.length > 40, `${kinds.length} actor spots around 0,0`);
+  assert.deepEqual([...new Set(kinds)], ['LEVC']);
+});
+
 test('s1715: the seed lands, and the page drops exactly the expected keys per renderer', { skip }, async () => {
   const s = await load(fileOf('s1715'));
   const c: Record<string, any> = {};
@@ -75,6 +100,15 @@ test('s1715: the seed lands, and the page drops exactly the expected keys per re
   assert.deepEqual([...l.removed], s.PINNED_WEBGL2);
   assert.deepEqual(s.seededLeft(g.txt, s.SEED), []);
   assert.deepEqual(s.seededLeft(l.txt, s.SEED).sort(), ['clamp lighting = true', 'wobbly shores = false']);
+  // The engine's save, which __omwSync asks for first, comments out what it did not load (settings/parser.cpp).
+  assert.match(readFileSync(join(ROOT, 'openmw', 'components', 'settings', 'parser.cpp'), 'utf8'), /finder == written\.end\(\)\)\s*\{\s*ostream << "# invalid setting: "/);
+  let file = '';
+  const page: Record<string, any> = { FS: { mkdirTree: () => 0, writeFile: (_: string, t: string) => { file = t; } }, Module: { _omw_save_settings: () => { file = file.replace(/^(?=\w)/gm, '# invalid setting: '); } } };
+  page.window = page;
+  page.__omwSync = () => page.Module._omw_save_settings();
+  assert.equal(vm.runInNewContext(s.seedExpr(txt), page), 'ok');
+  page.__omwSync(); // as the page goes
+  assert.deepEqual(s.seededLeft(file, s.SEED).sort(), [...s.PINNED_WEBGPU].sort());
 });
 
 test('_wgproof editUrl keeps valueless switches and the fragment', { skip }, async () => {
@@ -83,6 +117,29 @@ test('_wgproof editUrl keeps valueless switches and the fragment', { skip }, asy
     'http://h/index.html?stream&novid&mp=ws%3A&wgprewarm=0#mphome=x');
   assert.equal(w.editUrl('http://h/i?a&wgprewarm=0', { wgprewarm: null }), 'http://h/i?a');
   assert.deepEqual(w.limitsOf(['x', '[gpu] limits: maxTextureDimension2D=16384 (adapter 16384)']), { max: 16384, adapter: 16384, line: '[gpu] limits: maxTextureDimension2D=16384 (adapter 16384)' });
+});
+
+test('_wgproof keeps the page lines #log has dropped, and tells a void from a drawn frame', { skip }, async () => {
+  const w = await load(join(DIR, '_wgproof.mjs'));
+  let seen: ((ms: any[]) => void) | null = null;
+  const watched: string[] = [], logEl = { id: 'log', textContent: '' };
+  class MutationObserver { constructor(f: (ms: any[]) => void) { seen = f; } observe(o: any): void { watched.push(o.id); } disconnect(): void { /* the test calls it */ } }
+  const page: Record<string, any> = { MutationObserver, document: { id: 'document', getElementById: () => logEl }, JSON };
+  page.window = page;
+  vm.runInNewContext(w.KEEP_PAGE_LINES, page);
+  const add = (...t: string[]) => seen!([{ target: logEl, addedNodes: t.map((textContent) => ({ textContent })) }]);
+  add('[renderer] webgl2 (x)\n', 'plain\n');
+  add('[gpu] later\n');
+  logEl.textContent = 'plain\n[gpu] later\n'; // the renderer line is past the 400
+  assert.deepEqual(watched, ['document', 'log']);
+  const c = { eval: async (e: string) => vm.runInNewContext(e, page) };
+  assert.deepEqual(await w.pageLines(c), ['[renderer] webgl2 (x)', '[gpu] later', 'plain', '']);
+  page.__pageKept = undefined;
+  assert.deepEqual(await w.pageLines(c), ['plain', '[gpu] later', '']);
+  assert.match(readFileSync(PAGE, 'utf8'), /while \(logEl\.childNodes\.length > 400\)/);
+  const f = (colours: number, dominant: number, meanLum: number) => w.notScene({ colours, dominant, meanLum });
+  assert.deepEqual([f(85, 0.4, 60), f(199, 0.24, 49), f(241, 0.56, 15.9)], ['', '', '']); // real frames of past runs
+  for (const v of [f(206, 0.93, 6), f(190, 0.95, 120), f(20, 0.5, 30)]) assert.match(v, /not a rendered scene/);
 });
 
 test('s1716: the scan exemplar records are the ones placed', { skip }, async () => {

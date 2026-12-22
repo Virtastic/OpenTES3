@@ -2336,10 +2336,10 @@ namespace MWMechanics
                 // Backlog 348: another player's body is never out of range. The gate below
                 // also hides the actor (setNodeMask(0)), so a friend walked out of the
                 // actors processing range while the server still streamed them at mid/far
-                // LOD. A player puppet (runtime refnum, #143 predicate) runs no AI here, so
-                // keeping its controller live costs an animation tick, not a brain.
-                const ESM::RefNum selfRef = actor.getPtr().getCellRef().getRefNum();
-                const bool playerPuppet = MWMP::isPuppet(selfRef) && !selfRef.hasContentFile();
+                // LOD. A player puppet runs no AI here, so keeping its controller live costs an
+                // animation tick, not a brain. Only a player's (finding 522): a levelled creature
+                // is a runtime puppet too, and out there its holder's copy sleeps at the marker.
+                const bool playerPuppet = MWMP::isPlayerPuppet(actor.getPtr().getCellRef().getRefNum());
                 const bool inRange = isPlayer || alwaysActive || playerPuppet || inSimProcessingRange(actor.getPtr());
                 const int activeFlag = isPlayer ? 2 : 1; // Can be changed back to '2' to keep updating bounding boxes
                                                          // off screen (more accurate, but slower)

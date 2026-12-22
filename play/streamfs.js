@@ -64,6 +64,16 @@
   // -28% stall and -25% bytes. The working set settles at 259 chunks, so 384 is headroom rather
   // than a guess. A miss BLOCKS the main thread (fetchChunkSync spins), so this is frame time.
   let LRU_MAX = _n(/[?&]lru=(\d+)/, 0);
+  // Finding 925: WHILE THE GAME STARTS THE CONTENT FILES FIT. The engine goes over them twice (the load, then a
+  // count of every cell's references), and a cache smaller than they are has thrown each piece out by its second
+  // turn: on a low-memory device (48 pieces, the three retail files are 50) Morrowind.esm was read back from the
+  // store piece by piece, 35 s with the page frozen. preload() sets this, started() ends it when the
+  // loading screen goes. START_SPARE: the first of what else the start reads. Files past START_LIMIT are not worth it: half of them
+  // kept would help neither pass, and the memory is not there.
+  const START_SPARE = 24, START_LIMIT = 96;
+  let startMax = 0;
+  const lruMax = () => Math.max(LRU_MAX, startMax);
+  const evict = () => { while (S.cache.size > lruMax()) { S.cache.delete(S.cache.keys().next().value); ST.evictions++; } }; // the oldest
 
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
@@ -301,8 +311,20 @@
       // of a handle reads or writes synchronously right after its await, so a caller already
       // holding it finishes before the close runs.
       const OPFS_OPEN = 64;
+      // Finding 883: THE BROWSER MAY NEVER ANSWER AN OPEN. Chrome left one file of the boot's 110 unanswered in
+      // 4 of 12 boots (2026-12-22): the boot's download waited for it to its cap of three minutes, with every
+      // byte there. The game's own reads had a deadline (OT3-683), the boot, the cell prefetch and the warm-up had
+      // none. Every caller goes on without the store for that file after OPFS_OPEN_MS, and at once from then on; an
+      // answer that comes later is used. Longer than OPFS_MS, whose late answers count towards switching it off.
+      const OPFS_OPEN_MS = 3000;
       function opfsFile(pkey) {
         if (opfsOff || !pkey) return Promise.resolve(null);
+        const f = opfsOpen(pkey);
+        if (f.answered) return f;
+        if (f.late) return Promise.resolve(null);
+        return Promise.race([f, nap(OPFS_OPEN_MS).then(() => { f.late = true; return null; })]);
+      }
+      function opfsOpen(pkey) {
         let f = opfsFiles.get(pkey);
         if (f) { opfsFiles.delete(pkey); opfsFiles.set(pkey, f); return f; }
         if (opfsFiles.size >= OPFS_OPEN) {
@@ -327,6 +349,7 @@
           if (!(err && err.name === 'NoModificationAllowedError')) { if (!opfsOff) postMessage({ store: 'cache' }); opfsOff = true; }
           return null;
         });
+        f.then(() => { f.answered = true; });
         opfsFiles.set(pkey, f);
         return f;
       }
@@ -961,7 +984,7 @@
     if (missLog.length > MISS_LOG) missLog.splice(0, missLog.length - MISS_LOG);
     S.cache.set(cacheKey, chunk);
     ST.bytes += n;
-    if (S.cache.size > LRU_MAX) { S.cache.delete(S.cache.keys().next().value); ST.evictions++; } // evict oldest
+    evict();
     return chunk;
   }
 
@@ -1352,14 +1375,17 @@
     // Persistable files only (same origin, unsigned); nothing on Save-Data or without a store.
     preload(items, onProgress, maxMs) {
       const files = [];
+      let content = 0; // pieces of content files, all of which the start reads twice (startMax)
       for (const it of items) {
-        const src = S.urlSrcs.get(it.path);
+        const src = S.urlSrcs.get(it.path), whole = !it.offs && /\.(esm|esp|omwaddon)$/i.test(it.path);
+        if (src && src.pkey && whole) content += Math.ceil((src.size || 0) / CHUNK);
         // OT3-523: a content file asked for whole is downloaded whole, compressed (wholeFetch in the
         // worker). Same origin only: a data origin (OT3-44) is a bucket that sends raw bytes.
         if (src && src.pkey && src.size) files.push({ url: src.url, pkey: src.pkey, size: src.size, offs: it.offs || null, key: src.key,
-          whole: !it.offs && /\.(esm|esp|omwaddon)$/i.test(it.path) && new URL(src.url).origin === location.origin });
+          whole: whole && new URL(src.url).origin === location.origin });
       }
       if (!S.worker || !files.length || typeof caches === 'undefined' || (navigator.connection && navigator.connection.saveData)) return Promise.resolve(null);
+      startMax = content + START_SPARE <= START_LIMIT ? content + START_SPARE : 0;
       const id = ++S.nextId;
       return new Promise((resolve) => {
         const end = (v) => { S.preloads.delete(id); resolve(v); };
@@ -1367,7 +1393,7 @@
         // Into the LRU in arrival order while it has room (the content files come first in `items`),
         // under the key readSync looks up. What does not fit stays in the store.
         S.preloads.set(id, (d) => {
-          if (d.buf && S.cache.size < LRU_MAX - 8) { S.cache.set(files[d.fi].key + ':' + d.s, d.buf); ST.preMem = (ST.preMem || 0) + 1; }
+          if (d.buf && S.cache.size < lruMax() - 8) { S.cache.set(files[d.fi].key + ':' + d.s, d.buf); ST.preMem = (ST.preMem || 0) + 1; }
           delete d.buf;
           if (onProgress) try { onProgress(d); } catch (e) {} if (d.end) { clearTimeout(timer); end(d); } });
         S.worker.postMessage({ preload: files.map(({ url, pkey, size, offs, whole }) => ({ url, pkey, size, offs, whole })), chunk: CHUNK, id });
@@ -1391,7 +1417,7 @@
       S.preloads.set(id, (d) => {
         if (d.buf) {
           S.cache.set(key + ':' + d.s, d.buf);
-          if (S.cache.size > LRU_MAX) { S.cache.delete(S.cache.keys().next().value); ST.evictions++; }
+          evict();
         }
         if (!d.end) return;
         S.preloads.delete(id);
@@ -1415,6 +1441,7 @@
     // worker fetches four at a time without standing aside. OT3-762: its textures are urgent too; and
     // a chunk two of its files share is named once. Finding 666: the worker finds those textures itself
     // (sendTexDir), since the page is blocked in the load.
+    // `tag` 'arrival' (finding 924): where the player is put next; arrived() says when all of it is here.
     // `tag` 'area' (OT3-762): the surroundings of a nearby door's exterior landing (counted in
     // stats().pfArea, the chunks it named).
     prefetchPaths(paths, meshes, urgent, tag) {
@@ -1443,8 +1470,10 @@
       if (urgent) {
         const m = { prefetch: 1, urgent: 1, files, chunk: CHUNK, meshes: scan, id: ++S.nextId };
         ST.pfUrgent = (ST.pfUrgent || 0) + 1;
+        if (tag === 'arrival') S.arrival = m.id;
         S.preloads.set(m.id, (d) => {
           S.preloads.delete(m.id);
+          if (S.arrival === m.id) S.arrival = 0;
           ST.pfFetched = (ST.pfFetched || 0) + (d.fetched || 0);
           for (const k of d.named || []) S.pfSeen.add(k);
           for (const k of d.lost || []) S.pfSeen.delete(k);
@@ -1453,12 +1482,18 @@
         S.worker.postMessage(m);
       } else {
         // Finding 668: the cells around the player before the area behind a door (up to 84 cells of it).
-        const area = tag === 'area', first = area ? -1 : S.pfQueue.findIndex((q) => q.area);
-        S.pfQueue.splice(first < 0 ? S.pfQueue.length : first, 0, { prefetch: 1, files, chunk: CHUNK, meshes: scan, area });
+        // OT3-1697: and between the two, where a trip may take them (a Travel window is open, or a Follow card).
+        const rank = tag === 'area' ? 2 : tag === 'trip' ? 1 : 0, first = S.pfQueue.findIndex((q) => q.rank > rank);
+        S.pfQueue.splice(first < 0 ? S.pfQueue.length : first, 0, { prefetch: 1, files, chunk: CHUNK, meshes: scan, rank });
         pfNext();
       }
       return live.reduce((n, f) => n + f.offs.length, 0);
     },
+
+    /** Finding 924: is the place the player is about to be put in (tag 'arrival') here, its textures too? Yes when
+     *  none was named, and when this browser can keep nothing (no file store, the cache given up as too slow):
+     *  waiting would only fetch it all twice. */
+    arrived() { return S.arrival && !(ST.cacheSlow && ST.store !== 'file') ? 0 : 1; },
 
     // Which chunks the engine read while recording, as [{path, offs}] -- the list preload() takes.
     // Recording starts at init and ends with record(false) (index.html: when the boot is released).
@@ -1472,6 +1507,8 @@
       return [...out];
     },
     record(on) { if (on) S.rec = S.rec || new Set(); else if (S.rec) { S.recDone = S.rec; S.rec = null; } },
+    /** Finding 925: the game has started (index.html, the loading screen goes): the content files' room is given back. */
+    started() { startMax = 0; evict(); },
     bootSet() {
       const byUrl = new Map();
       for (const [path, src] of S.urlSrcs) byUrl.set(new URL(src.url).origin + new URL(src.url).pathname, path);

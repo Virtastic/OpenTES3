@@ -168,26 +168,31 @@ local avatarCalms = {}
 local function applyCalms(id, obj)
     if mp.setAvatarCalms then pcall(mp.setAvatarCalms, obj, avatarCalms[string.format('%.0f', id)]) end
 end
-local function applyAvatarDoc(id)
-    local doc = avatarDocs[id]
-    local p = puppets and puppets[id]
-    if not doc or not p or not p.obj or not p.obj:isValid() then return end
-    local obj = p.obj
+-- THE MARKS THE ENGINE KEEPS FOR A REGISTERED BODY ONLY (mwmp/puppets.cpp looks each one up in the
+-- avatar registry). Laid by applyAvatarDoc, and again when the body registers (mpAvatarActive, finding 676).
+local function layMarks(id, obj, doc)
     -- The bounty rides the doc, and the avatar is who the world should hold responsible for it.
     -- Seeded here as well as on live CrimeUpdate, so a player who arrives ALREADY wanted is
     -- pursued on sight instead of only after their next offence.
     -- The NEWEST server statement, not this doc's copy (OT3-278, quests.avatarBountyFor): the
     -- doc is applied a frame after it arrived, and a CrimeUpdate in between is newer.
     pcall(function() mp.setAvatarBounty(obj, quests.avatarBountyFor(id, doc.bounty or 0)) end)
-    -- crime-law F2: this body's crime marks are its CHARACTER's (`ck`), so a relog's new body
-    -- inherits them and a fine paid now calms the witnesses of the old one.
-    if type(doc.ck) == 'string' and doc.ck ~= '' and mp.setAvatarKey then pcall(mp.setAvatarKey, obj, doc.ck) end
     applyCalms(id, obj) -- finding 620
-    if actors.pushPersonals then actors.pushPersonals(id, obj) end -- finding 564: how the NPCs feel about this character
     -- OT3-348: a known werewolf is one to the NPCs here too (their PCKnownWerewolf, never ours).
     if mp.setAvatarKnownWerewolf then pcall(mp.setAvatarKnownWerewolf, obj, doc.kw == 1) end
     -- Finding 596: the claws of its werewolf form (nil = the game's own).
     if mp.setAvatarClawMult then pcall(mp.setAvatarClawMult, obj, tonumber(doc.claw)) end
+end
+local function applyAvatarDoc(id)
+    local doc = avatarDocs[id]
+    local p = puppets and puppets[id]
+    if not doc or not p or not p.obj or not p.obj:isValid() then return end
+    local obj = p.obj
+    layMarks(id, obj, doc)
+    -- crime-law F2: this body's crime marks are its CHARACTER's (`ck`), so a relog's new body
+    -- inherits them and a fine paid now calms the witnesses of the old one.
+    if type(doc.ck) == 'string' and doc.ck ~= '' and mp.setAvatarKey then pcall(mp.setAvatarKey, obj, doc.ck) end
+    if actors.pushPersonals then actors.pushPersonals(id, obj) end -- finding 564: how the NPCs feel about this character
     -- Faction ranks too (#145): an NPC's aggression toward the avatar reads ITS memberships,
     -- and an avatar in no faction was a stranger to every guild hall its owner belongs to.
     if type(doc.factions) == 'table' then
@@ -784,7 +789,8 @@ local function avatarStreamTick(now)
                 local matched = ap and now - ap.at < APPLIED_POSE_FRESH_S
                 local pos = matched and ap or body
                 local walkSpeed = types.Actor.getWalkSpeed(p.obj)
-                local animVel = walkSpeed > 0 and (types.Actor.getCurrentSpeed(p.obj) / walkSpeed) or 0
+                -- 0 in the pose of a jump: there it is a take-off speed (finding 577), which this stream does not know.
+                local animVel = walkSpeed > 0 and not jumpPending[id] and (types.Actor.getCurrentSpeed(p.obj) / walkSpeed) or 0
                 local e = {
                     id = id,
                     lastInputSeq = appliedSeq[id] or 0,
@@ -1163,6 +1169,10 @@ local function avatarEffectsTick(now)
                     local own = reconcile.ownerInstance(known[sp.id], cid, p.obj.id)
                     if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil and own then
                         ownerSeen[sp.activeSpellId] = sp.id
+                        if M.effectsSay[id] then
+                            local e = (sp.effects or {})[1]
+                            M.effectsSay[id][#M.effectsSay[id] + 1] = tostring(sp.id) .. ' ' .. guard.int(e and e.durationLeft) .. 's'
+                        end
                     end
                     if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil
                         and not own then
@@ -1207,6 +1217,13 @@ local function avatarEffectsTick(now)
                     end
                 end
                 avatarOwnerEffectsSeen[id] = ownerSeen
+                -- One line per new body (finding 865): what the ENGINE has running on it, and for how long yet.
+                local say = M.effectsSay[id]
+                if say and #say > 0 then
+                    table.sort(say)
+                    print('[mp] avatar #' .. guard.int(id) .. ' carries on under: ' .. table.concat(say, ', '))
+                    M.effectsSay[id] = nil
+                end
             end
             -- OT3-1063 (finding 264): the caster's half of this player's Absorb hits (combat.lua).
             if M.absorbReport then
@@ -1958,6 +1975,20 @@ M.handlers = {
             if p.obj and p.obj:isValid() then applyCalms(id, p.obj) end
         end
     end,
+    -- Finding 676: avatar.lua, right after it registered its body (its cell is loaded now). Everything said
+    -- about the body before that was dropped by the engine; the "last sent" rows would never say it again.
+    mpAvatarActive = function(d)
+        if not mp.isSystem() or type(d) ~= 'table' or not d.obj then return end
+        for id, p in pairs(puppets) do
+            if p.obj and p.obj:isValid() and p.obj.id == d.obj.id then
+                layMarks(id, p.obj, avatarDocs[id] or {})
+                avatarDryObj[id], avatarWaterSent[id] = nil, nil -- said again by their next tick
+                if downedSet[id] or protectSet[id] then setUnharmed(id, true) end
+                if protectSet[id] or respawnGrace[id] then pcall(mp.setAvatarBusy, p.obj, true) end
+                return
+            end
+        end
+    end,
     MP_AvatarWater = function(data) M.avatarWater(data) end, -- OT3-943: the owner's own water for its cell
     -- OT3-500: the full list each time; pushed to every body at once (and on the policy cadence).
     MP_AvatarCanonical = function(data)
@@ -2042,10 +2073,16 @@ M.avatarItemStatesTick = avatarItemStatesTick
 M.ownerActive = ownerActive
 M.visibleEffectIndexes = visibleEffectIndexes
 M.effectFxOf = effectFxOf
--- OT3-1063 (finding 013): on an observer, what each player is under as the server last said
--- (id -> { op key -> op }), and the puppets that must be given it again (a body spawned or rebuilt).
+-- OT3-1063 (finding 013): what each player is under as the server last said (id -> { op key -> op }),
+-- and the bodies that must be given it again (spawned, rebuilt; on the peer: not simulated yet, finding 865).
 M.observedActives = {}
 M.activesReplay = {}
+M.effectsSay = {} -- id -> list: say what runs on this body at the next effects beat
+--- True while this engine runs the body's effects: it stands in a loaded cell.
+function M.simulated(obj)
+    for _, a in ipairs(world.activeActors) do if a.id == obj.id then return true end end
+    return false
+end
 M.withoutBarCarried = withoutBarCarried
 M.rolledMagnitudes = rolledMagnitudes
 M.avatarSpellsReported = avatarSpellsReported
@@ -2086,7 +2123,7 @@ function M.stuckArrowTick()
     end
 end
 -- OT3-1063 finding 532: the on-strike enchantments the engine kept back for their blow's verdict
--- (mwmp/strikehold.hpp) go to combat.lua onHeldStrike(playerId, victim, item, indexes).
+-- (mwmp/strikehold.hpp) go to combat.lua onHeldStrike(playerId, victim, item, indexes, splash).
 function M.heldStrikeTick(land)
     if not mp.isSystem() or not mp.takeHeldStrikes then return end
     for id, p in pairs(puppets) do
@@ -2094,7 +2131,7 @@ function M.heldStrikeTick(land)
             local ok, list = pcall(mp.takeHeldStrikes, p.obj)
             if ok and type(list) == 'table' then
                 for _, s in ipairs(list) do
-                    local okL, err = pcall(land, id, s.victim, s.item, s.indexes)
+                    local okL, err = pcall(land, id, s.victim, s.item, s.indexes, s.splash)
                     if not okL then print('[mp] held strike failed: ' .. tostring(err)) end
                 end
             end

@@ -244,6 +244,11 @@ namespace MWGui
 
     void LoadingScreen::changeWallpaper()
     {
+        // OT3-1231: not in the browser. A load is one call there: no frame drawn in it is ever shown, and the page has
+        // a loading screen of its own. The picture still cost its 3 MB, read with the game stopped (live
+        // 2026-12-13..22: 36 slow reads, 54.8 s, one of 7.7 s).
+        mSplashImage->setVisible(false);
+#ifndef __EMSCRIPTEN__
         if (!mSplashScreens.empty())
         {
             std::string const& randomSplash = mSplashScreens.at(Misc::Rng::rollDice(mSplashScreens.size()));
@@ -254,6 +259,7 @@ namespace MWGui
             mSplashImage->setVisible(true);
             mSplashImage->setBackgroundImage(randomSplash, true, Settings::gui().mStretchMenuBackground);
         }
+#endif
         mSceneImage->setBackgroundImage({});
         mSceneImage->setVisible(false);
     }

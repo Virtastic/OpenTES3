@@ -13,7 +13,7 @@ export interface ChatContext {
   roster: Roster;
   /** Record a delivered line for SCROLLBACK. Optional so a partial context in a test still
    *  constructs, and absent simply means no history is kept. */
-  history?(player: Player, channel: string, text: string, scope?: string): void;
+  history?(player: Player, channel: string, text: string, scope?: string, at?: number): void;
   // Phase 2.5: mute lookup for chat delivery (see broadcastChat). Optional so a partial
   // context in a test still constructs.
   isMuted?(listenerAcct: string, speakerAcct: string): boolean;
@@ -98,6 +98,16 @@ export const CHAT_REPLAY_LINES = 50;
 export function replayWindow<T extends { ts: number }>(...sources: T[][]): T[] {
   return sources.flat().sort((a, b) => a.ts - b.ts).slice(-CHAT_REPLAY_LINES);
 }
+
+/** Finding 1105: the channels whose lines are kept and sent again on the next join (server.ts chatCtx.history). */
+const REPLAYED = new Set(['world', 'global', 'fellowship', 'faction']);
+let lastChatAt = 0;
+/** When a replayed line was said, in ms, never the same twice: the line carries it live and in the replay, so a
+ *  client that kept its chat over a reload or a redial knows which replayed lines it already shows. */
+function chatAt(): number {
+  lastChatAt = Math.max(Date.now(), lastChatAt + 1);
+  return lastChatAt;
+}
 // GLOBAL reaches every player on the server, so it is held to a tighter budget than say or
 // world chat (OT3-23): a shorter line, one line per account per cooldown -- keyed on the
 // ACCOUNT, so reconnecting does not reset it -- and nothing at all while on probation.
@@ -170,6 +180,9 @@ export type ChatMessageBody = {
   // render "-> Name: text" instead of "Name: text". Absent on the recipient's copy.
   to?: string;
   text: string;
+  // Finding 1105: when a line that is kept for the replay was said (chatAt), and whether this is the replay.
+  at?: number;
+  replay?: boolean;
   // OT3-721: a line the SERVER wrote (a notice, a refusal, a canned emote) also carries its
   // message code and parameters; the client renders it in the player's language and falls back
   // to `text`. Player chat carries none: what a player typed is not translated.
@@ -248,7 +261,7 @@ interface ChatHooks {
   onChat(player: Player, text: string): boolean;
   /** Record a line for SCROLLBACK (distinct from the moderation log, which is an archive
    *  answering a different question). Absent = no history kept. */
-  history?(player: Player, channel: string, text: string): void;
+  history?(player: Player, channel: string, text: string, scope?: string, at?: number): void;
 }
 
 // A4: the durable moderation stream. Slash commands are recorded too (channel 'command')
@@ -422,7 +435,8 @@ export function handleChatSend(
       line = shown;
     }
   }
-  const msg: ChatMessageBody = { channel, from: player.name, fromId: player.id, text: line };
+  const at = REPLAYED.has(channel) ? chatAt() : undefined;
+  const msg: ChatMessageBody = { channel, from: player.name, fromId: player.id, text: line, ...(at !== undefined ? { at } : {}) };
   if (channel === 'world' || channel === 'party' || channel === 'fellowship') {
     // WORLD: the people in your world (server.ts commandCtx). PARTY / FELLOWSHIP: its members
     // here (a member offline reads the channel's scrollback on their next join).
@@ -460,7 +474,7 @@ export function handleChatSend(
     broadcastChat(ctx.roster, msg, ctx.isMuted, player.accountKey);
   }
   // Scrollback, after delivery: a line nobody received is not part of the conversation.
-  ctx.history?.(player, channel, line);
+  ctx.history?.(player, channel, line, undefined, at);
   log('info', 'chat.' + channel, { from: player.name, chars: line.length });
 }
 
@@ -490,7 +504,8 @@ function deliverFaction(ctx: ChatContext, player: Player, factionId: string, raw
       line = shown;
     }
   }
-  const msg: ChatMessageBody = { channel: 'faction', faction: me.id, rank: me.rank, from: player.name, fromId: player.id, text: line };
+  const at = chatAt();
+  const msg: ChatMessageBody = { channel: 'faction', faction: me.id, rank: me.rank, from: player.name, fromId: player.id, text: line, at };
   let heard = 0;
   fanOut(msg, (m) => {
     for (const p of ctx.roster.inWorld()) {
@@ -501,7 +516,7 @@ function deliverFaction(ctx: ChatContext, player: Player, factionId: string, raw
       heard++;
     }
   });
-  ctx.history?.(player, 'faction', line, scope);
+  ctx.history?.(player, 'faction', line, scope, at);
   log('info', 'chat.faction', { from: player.name, faction: me.id, chars: line.length, heard });
 }
 

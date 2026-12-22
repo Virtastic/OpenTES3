@@ -67,7 +67,8 @@ export function crosshairZAt(me, npc, aim, { eye = EYE_Z } = {}) {
  *  stands on another side of it (townsfolk wander; a wall, a bed or the other player can fill one
  *  side: _qmrun.mjs approachSides); after the last, a logged WARP right beside it. A body more
  *  than FELL_DZ above or below us is not followed: that is the world's fault, said as such.
- *  `side` (radians) picks where around the NPC; two players should take different sides. OT3-870. */
+ *  `side` (radians) picks where around the NPC; two players should take different sides. OT3-870.
+ *  ctx.hopMs: the pause after a hop, before the look (s2073 shortens it: a miss is approached again). */
 export async function moveNear(ctx, c, npc, { reach = 160, side = 0, tries = 3, at = null } = {}) {
   const seen = `!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(npc)}]`;
   let t = await probeOf(c, npc);
@@ -89,7 +90,7 @@ export async function moveNear(ctx, c, npc, { reach = 160, side = 0, tries = 3, 
       ctx.log(`  (${c.name}: "${npc}" stands ${Math.round(Math.abs(s.dz))} u ${s.dz < 0 ? 'below' : 'above'} us: ${describeStanding(t, me)})`);
     }
     await snapBeside(ctx, c, t, sd);
-    await ctx.sleep(500);
+    await ctx.sleep(ctx.hopMs ?? 500);
     await look();
   }
   if (!s?.ok && t && !s?.fell) {
@@ -98,7 +99,7 @@ export async function moveNear(ctx, c, npc, { reach = 160, side = 0, tries = 3, 
     const spot = { x: Math.round(t.x + 35 * Math.cos(side)), y: Math.round(t.y + 35 * Math.sin(side)), z: Math.round(t.z + 8) };
     await c.cmd(`snapto:${spot.x},${spot.y},${spot.z}`);
     await c.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${spot.x}),p.y-(${spot.y}),p.z-(${spot.z}))<80;})()`, 10_000, 'the warp landed').catch(() => {});
-    await ctx.sleep(500);
+    await ctx.sleep(ctx.hopMs ?? 500);
     await look();
   }
   if (s?.fell) throw fell();

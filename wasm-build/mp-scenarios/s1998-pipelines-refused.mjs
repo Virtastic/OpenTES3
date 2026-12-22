@@ -23,7 +23,7 @@ export const REFUSE_SCRIPT = `(function(){
 })();`;
 
 export default async function run(ctx) {
-  if (!webgpuRun()) { ctx.log('NOTE: s1998 needs a WebGPU run (HARNESS_RENDERER=webgpu); nothing was tested'); return; }
+  if (!webgpuRun()) { ctx.log('SKIP: not a WebGPU run (HARNESS_RENDERER=webgpu)'); return; }
   const c = await ctx.launchClient('refused', '&wgprewarm=0', { ...RETAIL, renderer: 'webgpu', newDocScript: REFUSE_SCRIPT });
   await c.dismissTour?.();
   const p = JSON.parse(String(await c.eval('window.omw.state.pose||"null"')) || 'null');

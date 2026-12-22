@@ -185,3 +185,22 @@ test('OT3-941: an offer refused inside an open trade is told as open, the state 
   assert.equal(w.sent.filter((x) => x.event === 'TradeEnd' && x.body.why === 'cancelled').every((x) => x.body.open === undefined), true,
     'a real end carries no open flag');
 });
+
+// Finding 1107: two friends who both press Trade each got the other's question. The first to accept opened it, and
+// the second was told "One of you is busy (already trading ...)".
+test('1107: asking somebody who has just asked you opens the trade', () => {
+  const w = world(3);
+  const [a, b, c] = w.players;
+  w.ev(a!, 'TradeRequest', { name: 'P2' });
+  w.ev(b!, 'TradeRequest', { name: 'P1' });
+  const open = (id: number) => w.sent.filter((x) => x.event === 'TradeState' && x.to === id).length;
+  assert.deepEqual([open(1), open(2)], [1, 1]);
+  assert.equal(w.sent.filter((x) => x.event === 'TradeAsk' && x.to === 1).length, 0, 'and asks nothing back');
+  w.ev(a!, 'TradeOffer', { payload: JSON.stringify([{ id: 'gold_001', n: 1 }]) });
+  assert.equal(open(2), 2, 'it is a trade like any other');
+  w.ev(a!, 'TradeCancel');
+  w.ev(b!, 'TradeRequest', { name: 'P1' }); // the first question was used up: this one is new
+  assert.equal(w.sent.filter((x) => x.event === 'TradeAsk' && x.to === 1).length, 1);
+  w.ev(c!, 'TradeRequest', { name: 'P2' });
+  assert.equal(w.sent.filter((x) => x.event === 'TradeAsk' && x.to === 2 && x.body.fromName === 'P3').length, 1, 'somebody else still asks');
+});

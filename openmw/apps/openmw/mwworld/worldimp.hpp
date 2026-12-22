@@ -120,6 +120,8 @@ namespace MWWorld
         int mActivationDistanceOverride;
 
         std::string mStartCell;
+        /// Where a start past the character creation goes; empty: the game's default start.
+        std::string startCellName();
 
         float mSwimHeightScale;
 
@@ -392,6 +394,8 @@ namespace MWWorld
             const MWWorld::ConstPtr& ptr, MWWorld::CellStore* cell, const ESM::Position& pos) override;
         ///< Place an object. Makes a copy of the Ptr.
 
+        osg::Vec3f spotBeside(const MWWorld::ConstPtr& reference, int direction, float distance) const override;
+
         MWWorld::Ptr safePlaceObject(const MWWorld::ConstPtr& ptr, const MWWorld::ConstPtr& referenceObject,
             MWWorld::CellStore* referenceCell, int direction, float distance) override;
         ///< Place an object in a safe place next to \a referenceObject. \a direction and \a distance specify the wanted
@@ -610,6 +614,10 @@ namespace MWWorld
         /// Teleports \a ptr to the closest reference of \a id (e.g. DivineMarker, PrisonMarker, TempleMarker)
         /// @note id must be lower case
         void teleportToClosestMarker(const MWWorld::Ptr& ptr, const ESM::RefId& id) override;
+
+        void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole) override;
+
+        void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos) override;
 
         /// List all references (filtered by \a type) detected by \a ptr. The range
         /// is determined by the current magnitude of the "Detect X" magic effect belonging to \a type.

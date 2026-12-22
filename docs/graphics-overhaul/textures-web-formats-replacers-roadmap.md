@@ -1,5 +1,8 @@
 # Textures: what we ship, web formats, replacer packs and licences, ranked plan (pass 265)
 
+> **Pass 323:** how coarse the retail textures are, and a licence-free way to sharper surfaces (the texture's own grain):
+> [`textures-sharper-up-close.md`](textures-sharper-up-close.md). Texture memory is now computed: 15.5 MB for Balmora with its view, not 80-200 MB.
+
 Area: textures. Notes only (OT3-1065). Multiplayer impact: **none** (textures are local to each client;
 nothing is synced, no server change). Builds on the archived `textures-compression-ktx2-basis.md` and
 `textures-missing-mipmaps.md` and on `memory-budget.md` K2/K8; this pass re-checks them and adds tiers,

@@ -257,6 +257,10 @@ namespace MWMP
      *  quest result), stated whole by the server; added toward that avatar only. */
     void setPersonalDisposition(ESM::RefNum npc, ESM::RefNum avatar, int modifier);
     int personalDisposition(ESM::RefNum npc, ESM::RefNum avatar);
+    /** Finding 983: this NPC's Flee toward that avatar's character (0-100, 0 = none of its own). A greeting's
+     *  ModFlee 100 on the shared NPC made it run from everybody. Read by vanillaRateFlee. */
+    void setAvatarDread(ESM::RefNum npc, ESM::RefNum avatar, int flee);
+    int avatarDread(ESM::RefNum npc, ESM::RefNum avatar);
     /** True while that witness remembers an unpaid crime of any avatar. */
     bool hasWitnessCrimes(ESM::RefNum witness);
     /** OT3-1063 (finding 015): the characters whose unpaid crimes that witness remembers. The
@@ -371,12 +375,14 @@ namespace MWMP
     /** OT3-1063 finding 532 (peer): an avatar's on-strike enchantment on an actor whose blow may be
      *  withheld for a fork (mwmp/strikehold.hpp), not applied: avatars.lua hands it to combat.lua
      *  onHeldStrike, which applies it where the blow went. mItem: the weapon's or projectile's
-     *  serialized RefId; mIndexes: the effects of its enchantment that are the victim's. */
+     *  serialized RefId; mIndexes: the effects of its enchantment that are the victim's; mSplash
+     *  (finding 966): the victim only stood in the blast, so no blow asks for its fork. */
     struct HeldStrike
     {
         ESM::RefNum mVictim;
         std::string mItem;
         std::vector<int> mIndexes;
+        bool mSplash = false;
     };
     void recordHeldStrike(ESM::RefNum avatar, HeldStrike strike);
     std::vector<HeldStrike> takeHeldStrikesFor(ESM::RefNum avatar);
@@ -783,6 +789,12 @@ namespace MWMP
      *  global nobody started. ScriptManager::run calls it inside its ScriptRunScope. At most 2048
      *  ids per session; nothing anywhere else. */
     void noteScriptRun();
+    /** Finding 558 (OT3-2133): ShowMap. `showMapPlaces` puts every named exterior cell whose name
+     *  starts with `name` on this player's world map; `noteMapShown` remembers the name (lowercase,
+     *  a client only) until Lua takes it for the server, which gives it back at the next login. */
+    void showMapPlaces(std::string_view name);
+    void noteMapShown(std::string_view name);
+    std::vector<std::string> takeMapShown();
     /** The runs counted since the last take, per script id (ids with none left out). */
     std::vector<std::pair<std::string, unsigned>> takeScriptRuns();
     /** OT3-290: the WORLD scripts that read OnActivate (ScriptClasses `worldOnActivate`). A

@@ -415,6 +415,17 @@ return guard.script({
                             return false
                         end
                     end
+                    -- Finding 963: A COMPANION IS ITS LEADER'S, AS A SUMMON IS. What reaches this line lands on
+                    -- the shared body: no private copy to fight. Another player's blow does only if the two
+                    -- players may fight (a duel, both flagged, the Arena: the engine's pair rule, which knows
+                    -- a follower's follower and a commanded creature too). A stranger could kill a hireling,
+                    -- and a friend's stray swing hurt it; now neither happened, for the engine either: no
+                    -- damage, no assault, no fight.
+                    local mayFight = require('openmw.mp').sidesMayFight
+                    if attack.attacker and mayFight and mayFight(attack.attacker, self.object) == false then
+                        print(string.format('[mp] companion %s spared a hit from %s', tostring(self.object.recordId), okn and tostring(who) or '?'))
+                        return false
+                    end
                     -- OT3-1220: WHERE IT LANDED, for the watchers' blood (the next bar report carries it).
                     if attack.successful and attack.hitPos and (d.health or 0) > 0 then
                         local p = attack.hitPos

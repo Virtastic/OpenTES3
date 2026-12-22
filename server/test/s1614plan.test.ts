@@ -62,7 +62,7 @@ test('s1614: the spoofed adapter classes igpu and the high tier caps (page funct
   vm.runInNewContext([...vars, ...['omwSoftwareAdapter', 'omwGpuClass', 'omwTierGpuCap'].map(pick)].join('\n') + '\nthis.cls = omwGpuClass; this.cap = omwTierGpuCap;', c);
   assert.equal(c.cls(IGPU_INFO, IGPU_GL), 'igpu');
   assert.equal(c.cls(null, IGPU_GL), 'igpu');
-  const high = { vd: '16384', shadowRes: '4096', godrays: true };
+  const high = vm.runInNewContext(`(${/^ +high: (\{.*\})$/m.exec(html)![1]})`); // the page's own tier row
   assert.equal(c.cap(high, 'igpu', '').cap, CAP);
   assert.equal(c.cap(high, 'igpu', '?igpucap=0').cap, '');
 });

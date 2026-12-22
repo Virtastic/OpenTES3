@@ -177,6 +177,14 @@ local pendingApply = {} -- inbound {q,i,stamp} that arrived before the player ob
 -- never moves a stage below it, and the stages and topics the server lacks are sent again.
 -- An engine never outlives its world or character (both reload the page), so `carry` is only
 -- ever this character's.
+-- Finding 559: AN ENTRY BELOW THE QUEST'S STAGE. The engine reports a write only when it raises the
+-- stage; one that does not still puts its text in the journal (and may finish the quest). So the
+-- journal's own list is read too: what is in it and was neither reported nor applied is told to the
+-- server. Kept across reset(): the engine's journal is this page's, and this character's (see above).
+local written = {} -- "quest:stage" (lowercased) -> true: reported by the engine, applied, or told
+local entriesSeen = 0 -- how many of the journal's entries were looked at
+local entriesDue = {} -- found last beat: the engine's own report comes a frame after the text
+local function writtenKey(questId, stage) return string.lower(questId) .. ':' .. guard.int(stage) end
 local carry = nil -- { journal = questId -> stage, topics = set, epoch = string } from the last session
 local syncEpoch = nil -- the epoch of the JournalSync this session applied
 local baselineTopics = nil -- the engine's topics at its first snapshot: never reported, never resent
@@ -319,6 +327,7 @@ local function applyJournalEntry(questId, index, stamp, regress)
     -- later stages still echo a frame later. Entries expire (APPLIED_ECHO_S) instead.
     applied[questId] = applied[questId] or {}
     applied[questId][index] = core.getRealTime()
+    written[writtenKey(questId, index)] = true
     local player = playerObj()
     if not player then
         pendingApply[#pendingApply + 1] = { q = questId, i = index, stamp = stamp, regress = regress } -- retried from tick()
@@ -395,7 +404,9 @@ local globalCauser = {}
 -- From player.lua's onQuestUpdate engine handler (PLAYER context) via mpQuestUpdate.
 function quests.onQuestUpdate(questId, stage, by)
     stage = asInt(stage)
-    if applying or type(questId) ~= 'string' or stage == nil then return end
+    if type(questId) ~= 'string' or stage == nil then return end
+    written[writtenKey(questId, stage)] = true -- finding 559
+    if applying then return end
     if journal[questId] == stage then return end -- echo of an applied entry
     -- Echo of a replayed log stage -- but only for a moment (1.7.1). The engine reports an
     -- apply a frame later; held for the whole session, the set swallowed a REAL restart to
@@ -451,6 +462,39 @@ function quests.entrySpeaker(questId, stage)
         return quests.speakerOf(types.Player.journal(player).journalTextEntries, rec and rec.infos, stage)
     end)
     return ok and name or nil
+end
+
+-- Finding 559: once a beat, the entries the journal gained that nobody reported (see `written`).
+local function tellWrittenEntries()
+    if not journalSynced or mp.isSystem() then return end
+    local player = playerObj()
+    if not player then return end
+    for _, d in ipairs(entriesDue) do
+        local key = writtenKey(d.questId, d.index)
+        if not written[key] then
+            outbox.send('JournalWritten', d)
+            written[key] = true
+        end
+    end
+    entriesDue = {}
+    local entries = types.Player.journal(player).journalTextEntries
+    local n = #entries
+    if n < entriesSeen then entriesSeen = 0 end -- another journal: `written` still knows ours
+    for i = entriesSeen + 1, n do
+        local e = entries[i]
+        local rec = core.dialogue.journal.records[e.questId]
+        for _, info in ipairs(rec and rec.infos or {}) do
+            local stage = info.id == e.id and asInt(info.questStage)
+            if stage then
+                if not written[writtenKey(e.questId, stage)] then
+                    local who = e.actorName
+                    entriesDue[#entriesDue + 1] = { questId = e.questId, index = stage, actor = type(who) == 'string' and who ~= '' and who or nil }
+                end
+                break
+            end
+        end
+    end
+    entriesSeen = n
 end
 
 -- ================================================================== mwscript globals
@@ -721,6 +765,18 @@ local function freshTopicEntries()
     return out
 end
 quests._freshTopicEntries = freshTopicEntries -- test handle
+-- Finding 599: the engine fills %PCName, %PCRace, %PCClass and %PCRank as an entry is added, and keeps
+-- the text. The sync can land before the record is on the engine (the restore waits for the pack's own
+-- records): the tab then called the character "player" for the session. So the list waits.
+local topicLogDue, restoreGone = nil, 0 -- the list; how many ticks the record has been forwarded for
+local function topicLogTick()
+    if not topicLogDue then return end
+    restoreGone = (deps.restoreOwedFn and deps.restoreOwedFn()) and 0 or restoreGone + 1
+    if deps.restoreOwedFn and restoreGone < 2 then return end -- the player script applies it a frame later
+    local list = topicLogDue
+    topicLogDue = nil
+    quests.applyTopicEntries(list)
+end
 function quests.applyTopicEntries(list)
     if type(list) ~= 'table' then return 0 end
     local n = 0
@@ -788,7 +844,7 @@ end
 
 local function diffTopics()
     local entries = journalSynced and freshTopicEntries() or nil
-    if entries then mp.sendEvent('TopicsLearned', { topics = {}, entries = entries }) end
+    if entries then outbox.send('TopicsLearned', { topics = {}, entries = entries }) end -- finding 608: said once, so kept until it is acknowledged
     local now = topicSet()
     if not now then return end
     -- FIRST SNAPSHOT IS A BASELINE, never a broadcast. A character logs in already knowing
@@ -1326,12 +1382,38 @@ end
 
 local handlers = {}
 
+-- OT3-2151 (finding 784): A STAGE FROM SOMEBODY ELSE CAN LEAVE A CLICK HELD FOR GOOD. A script that asks OnActivate takes
+-- the click on its object until it calls Activate. RigNoteScript asks only while BM_Trial is 20 to 49, and picking
+-- Rigmor's letter up writes 50: the friend who is credited with 50 keeps a letter whose click goes to a script that no
+-- longer asks. So once the scripts have run with the new stage, the loose scripted items let go of their clicks; one
+-- whose script still asks has it back on its next frame.
+-- Finding 785: SadriDoor (MS_Thief 40, writes 50) and WarlordOren (MS_Warlords_a 35, writes 40) do the same with a
+-- trapdoor and a person. Scripts also keep doors shut on purpose, so those let go only when their script reads one of
+-- the quests that moved, which are named here.
+local RELEASE_CLICKS_S = 0.25
+local releaseClicksAt = nil
+local movedQuests, movedSeen = {}, {}
+local function questMoved(questId)
+    local id = string.lower(questId)
+    if not movedSeen[id] then movedSeen[id] = true; movedQuests[#movedQuests + 1] = id end
+end
+local function stageCameFromServer() releaseClicksAt = core.getRealTime() + RELEASE_CLICKS_S end
+local function releaseClicks()
+    if not releaseClicksAt or core.getRealTime() < releaseClicksAt then return end
+    releaseClicksAt = nil
+    local moved = movedQuests
+    movedQuests, movedSeen = {}, {}
+    if mp.releaseItemActivations and not mp.isSystem() then mp.releaseItemActivations(moved) end
+end
+
 handlers.MP_JournalEntry = function(data)
     local index = asInt(data.index)
     if type(data.questId) ~= 'string' or index == nil then return end
     -- OT3-1063 (finding 011): a stage credited from someone else's dialogue names its speaker.
     local stamp = (type(data.actor) == 'string' and data.actor ~= '') and { n = data.actor } or nil
     applyJournalEntry(data.questId, index, stamp, data.regress == true)
+    questMoved(data.questId)
+    stageCameFromServer()
 end
 
 handlers.MP_JournalSync = function(data)
@@ -1340,6 +1422,8 @@ handlers.MP_JournalSync = function(data)
     -- player's campaign is gone, OT3-298: v2 starts on a fresh data dir, no v1 character
     -- can arrive holding a stashed journal.)
     local player = playerObj()
+    local before = {} -- finding 785: what this engine's scripts last ran with
+    for q, i in pairs(carry and carry.journal or journal) do before[q] = i end
     -- OT3-454: the same journal as the session that ended (see `carry`)? Then its stages are
     -- a floor, and what the server lacks goes back to it.
     local epoch = type(data.epoch) == 'string' and data.epoch or nil
@@ -1424,13 +1508,18 @@ handlers.MP_JournalSync = function(data)
     end
     if type(data.topics) == 'table' then guard.entry('JournalSync.topics', quests.applyTopics, data.topics) end
     for _, b in ipairs(outbox.stored('TopicsLearned', data.oseq)) do guard.entry('JournalSync.storedTopics', quests.applyTopics, b.topics) end -- finding 1157
-    if type(data.topicLog) == 'table' then guard.entry('JournalSync.topicLog', quests.applyTopicEntries, data.topicLog) end -- OT3-278 (state F4)
+    if type(data.topicLog) == 'table' then -- OT3-278 (state F4)
+        topicLogDue, restoreGone = data.topicLog, 0
+        if not deps.restoreOwedFn then guard.entry('JournalSync.topicLog', topicLogTick) end
+    end
     if type(data.factionReactions) == 'table' then guard.entry('JournalSync.factionReactions', quests.applyReactions, data.factionReactions) end -- OT3-278 (state F7)
     journalSynced = true
     syncEpoch = epoch
     -- OT3-1669 (finding 186): objects that went active before the journal arrived (a relog into the
     -- Heart chamber) are held now, from the journal just restored.
     guard.entry('JournalSync.stageanims', require('scripts.mp.stageanims').recheck, function(q) return journal[q] end)
+    for q, i in pairs(journal) do if before[q] ~= i then questMoved(q) end end
+    stageCameFromServer()
     carry = nil
     local nResent = 0
     for questId, index in pairs(resend) do
@@ -1631,8 +1720,12 @@ local function readScriptVars(script)
     return out
 end
 
-local function diffScriptVars(ids, fresh)
+-- `withStage` (finding 986): this look was called by a stage this engine wrote. The script that wrote it set
+-- its locals in the same run (WereChangeScript: Journal BM_Ceremony2 10, dreamcount 1), and the pair must not
+-- come apart: with the stage and without the local the quest never moves again. They go the stage's way.
+local function diffScriptVars(ids, fresh, withStage)
     if mp.isSystem() then return end -- the peer's scripts serve everyone; not kept
+    local waiting = outbox.pendingBy('GlobalScriptVars', 'id') -- a later value never overtakes one still held
     for id in pairs(ids) do
         if not pendingScriptVars[id] then
             local script = globalScriptOf(id)
@@ -1648,7 +1741,7 @@ local function diffScriptVars(ids, fresh)
                     -- Finding 1156: a new script's go behind its start (the server files none for a script it
                     -- does not know). The rest stay plain: some tick all the time, and a one-shot costs a disk write.
                     local body = { id = id, vars = changed }
-                    if fresh[id] then outbox.send('GlobalScriptVars', body) else mp.sendEvent('GlobalScriptVars', body) end
+                    if fresh[id] or withStage or waiting[id] then outbox.send('GlobalScriptVars', body) else mp.sendEvent('GlobalScriptVars', body) end
                 end
             end
         end
@@ -1818,7 +1911,7 @@ do
     function quests.itemVarsReset() ready, last, pending, nextAt, eager = false, {}, {}, 0, nil end
 end
 
-local function diffGlobalScripts()
+local function diffGlobalScripts(withStage)
     local ok, list = pcall(mp.runningGlobalScripts)
     if not (ok and type(list) == 'table') then
         if not scriptsReadFailed then
@@ -1865,7 +1958,7 @@ local function diffGlobalScripts()
     end
     local fresh = {}
     for _, id in ipairs(started) do fresh[id] = true end
-    diffScriptVars(now, fresh) -- OT3-278 (after the list: the server files vars only for listed scripts)
+    diffScriptVars(now, fresh, withStage) -- OT3-278 (after the list: the server files vars only for listed scripts)
 end
 
 -- OT3-153: the class table is off, so the engine runs everything; these client-class ids (the inn
@@ -1927,14 +2020,40 @@ function quests.applyStoredTail()
     for id in pairs(want) do
         if type(id) == 'string' and scriptIsCampaign(id) then pcall(mp.startGlobalScript, id, nil, nil, on[id]) end
     end
+    outbox.storedTaken('GlobalVarUpdate', 'GlobalScriptsUpdate') -- finding 678
+    if not next(pendingApply) then outbox.storedTaken('JournalEntry', 'TopicsLearned') end -- (else no player object yet)
+    -- Finding 986: and the locals that go with them, over the server's older copy.
+    for _, b in ipairs(outbox.stored('GlobalScriptVars', storedSince)) do
+        if type(b.id) == 'string' and type(b.vars) == 'table' then
+            local id = string.lower(b.id)
+            local all = {}
+            for k, v in pairs(pendingScriptVars[id] or lastScriptVars[id] or {}) do all[k] = v end
+            for k, v in pairs(b.vars) do all[k] = v end
+            pendingScriptVars[id] = all
+            pendingVarsUntil = core.getRealTime() + 30
+        end
+    end
+    guard.step('quests.restoreScriptVars', restoreScriptVars, core.getRealTime())
 end
 
 handlers.MP_GlobalScriptsSync = function(data)
     if type(data.items) == 'table' and not mp.isSystem() then quests.itemVarsStored(data.items) end -- finding 594
     if type(data.running) ~= 'table' then return end
     if type(data.vars) == 'table' then -- OT3-278
+        -- Finding 986: a rejoin on the same page. The script never stopped here, so its own locals are the newer
+        -- ones and stay; what differs from the server's copy is said again by the next look.
+        local here = {}
+        if away and away.scripts then
+            local okH, list = pcall(mp.runningGlobalScripts)
+            for _, id in ipairs(okH and type(list) == 'table' and list or {}) do
+                if type(id) == 'string' and away.scripts[string.lower(id)] then here[string.lower(id)] = true end
+            end
+        end
         for id, vars in pairs(data.vars) do
-            if type(id) == 'string' and type(vars) == 'table' then pendingScriptVars[string.lower(id)] = vars end
+            if type(id) == 'string' and type(vars) == 'table' then
+                id = string.lower(id)
+                if here[id] then lastScriptVars[id] = vars else pendingScriptVars[id] = vars end
+            end
         end
         pendingVarsUntil = core.getRealTime() + 30
     end
@@ -2191,6 +2310,7 @@ function quests.restoreStanding(record, since)
     for _, b in ipairs(outbox.stored('FactionUpdate', since)) do handlers.MP_FactionUpdate(b) end
     local crimes = outbox.stored('CrimeUpdate', since)
     if #crimes > 0 then handlers.MP_CrimeUpdate({ bounty = crimes[#crimes].bounty }) end
+    outbox.storedTaken('FactionUpdate', 'CrimeUpdate') -- finding 678: here, the record can land after RestoreDone
 end
 
 handlers.MP_DialogueLockResult = function(data)
@@ -2551,24 +2671,27 @@ function quests.tick(now)
     guard.step('quests.exitRepairTick', exitRepairTick, now)
     guard.step('quests.restoreScriptVars', restoreScriptVars, core.getRealTime())
     guard.step('quests.itemVarsTick', quests.itemVarsTick, now) -- finding 594
+    guard.step('quests.topicLogTick', topicLogTick) -- finding 599
     if next(pendingApply) and playerObj() then
         local retry = pendingApply
         pendingApply = {}
         -- OT3-278: each isolated: one that throws must not lose the entries after it.
         for _, e in ipairs(retry) do guard.entry('quests.pendingApply', applyJournalEntry, e.q, e.i, e.stamp, e.regress) end
     end
-    if stageWritten and journalSynced then stageWritten, nextDiffAt, nextScriptsAt = false, 0, 0 end -- finding 1156
+    local withStage = stageWritten and journalSynced
+    if withStage then stageWritten, nextDiffAt, nextScriptsAt = false, 0, 0 end -- finding 1156
     if now >= nextDiffAt then
         nextDiffAt = shared.nextBeat(now, 'diffs')
         guard.step('quests.diffGlobals', diffGlobals)
         guard.step('quests.diffFactions', diffFactions)
         guard.step('quests.diffCrime', diffCrime)
         guard.step('quests.diffTopics', diffTopics)
+        guard.step('quests.tellWrittenEntries', tellWrittenEntries)
     end
     if journalSynced then guard.step('quests.diffReactions', quests.diffReactions, now) end -- OT3-278 (state F7)
     if now >= nextScriptsAt then
         nextScriptsAt = shared.nextBeat(now, 'scripts')
-        guard.step('quests.diffGlobalScripts', diffGlobalScripts)
+        guard.step('quests.diffGlobalScripts', diffGlobalScripts, withStage)
     end
     if lockGrantedAt then
         lockGrantFrames = lockGrantFrames + 1
@@ -2579,6 +2702,7 @@ function quests.tick(now)
         end
     end
     guard.step('quests.tickMemberVars', tickMemberVars, now)
+    guard.step('quests.releaseClicks', releaseClicks)
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     if now - lastMirror >= MIRROR_INTERVAL then
         lastMirror = now
@@ -2599,6 +2723,7 @@ function quests.reset()
     end
     syncEpoch = nil
     knownTopics = nil -- re-baseline on the next world; never replay a set across a switch
+    topicLogDue = nil -- finding 599: the next sync brings it again
     journal = {}
     applied = {}
     journalSent = 0
@@ -2611,6 +2736,7 @@ function quests.reset()
     factions = {}
     factionsSeeded = false
     reportedScripts = nil -- the next world hears the full running list again
+    lastScriptVars = {} -- finding 986: and their locals; what went into a dead link was never heard
     stageWritten = false
     quests.itemVarsReset() -- finding 594
     bounty = nil

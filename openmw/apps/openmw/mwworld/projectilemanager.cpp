@@ -45,6 +45,7 @@
 #include "../mwworld/worldmodel.hpp"
 
 #include "../mwbase/environment.hpp"
+#include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
@@ -72,6 +73,21 @@ namespace
     // OT3-517: a cosmetic projectile (another player's shot) is removed after this many seconds
     // even if it never touches anything. A real arrow lands well inside it.
     constexpr float sCosmeticLifetime = 8.f;
+
+    // Finding 961, sim peer only: the bodies near a player's shot that it flies past (a friend in the
+    // line of fire, a stranger, their summons), so that it reaches the enemy behind them. The radius
+    // is far more than a shot covers in a frame.
+    constexpr float sPassedByRange = 2048.f;
+    std::vector<MWWorld::Ptr> passedBy(const MWWorld::Ptr& caster, const osg::Vec3f& position)
+    {
+        std::vector<MWWorld::Ptr> found;
+        if (!MWMP::isSimPeer() || caster.isEmpty() || !caster.getClass().isActor()
+            || !MWMP::isAvatar(caster.getCellRef().getRefNum()))
+            return found;
+        MWBase::Environment::get().getMechanicsManager()->getActorsInRange(position, sPassedByRange, found);
+        std::erase_if(found, [&](const MWWorld::Ptr& actor) { return !MWMechanics::strikePassesBy(caster, actor); });
+        return found;
+    }
 
     // OT3-517: what the other players' engines need to fly the local player's shot.
     const char* projectileKind(const MWWorld::ConstPtr& projectile)
@@ -680,6 +696,7 @@ namespace MWWorld
             if (!caster.isEmpty() && caster.getClass().isActor() && caster != MWMechanics::getPlayer())
                 caster.getClass().getCreatureStats(caster).getAiSequence().getCombatTargets(targetActors);
             projectile->setValidTargets(targetActors);
+            projectile->setPassedBy(passedBy(caster, projectile->getSimulationPosition()));
         }
     }
 
@@ -719,6 +736,7 @@ namespace MWWorld
             if (!caster.isEmpty() && caster.getClass().isActor() && caster != MWMechanics::getPlayer())
                 caster.getClass().getCreatureStats(caster).getAiSequence().getCombatTargets(targetActors);
             projectile->setValidTargets(targetActors);
+            projectile->setPassedBy(passedBy(caster, projectile->getSimulationPosition()));
         }
     }
 

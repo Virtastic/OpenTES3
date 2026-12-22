@@ -45,3 +45,9 @@ test('Lock offer sends the typed offer first when it differs from the one on the
   assert.ok(onclick.indexOf("cmd('social:TradeConfirm:')") > offer, 'and then the lock');
   assert.ok(html.includes("setB.onclick = function(){ cmd('social:TradeOffer:'+JSON.stringify(typedOffer())); };"), 'Set offer reads the same fields');
 });
+
+// Finding 1102: the trade card and the letter form stopped at the 60th stack of the pack, without a word.
+test('1102: every item of the pack can be offered or sent, not only the first 60', opts, () => {
+  assert.ok(html.includes('lst(tr.inv).forEach(function(i){\n          var r = el('), 'the trade card lists the whole pack');
+  assert.ok(!/(?:tr\.inv|minv)[^\n]{0,120}\.slice\(0, ?60\)/.test(html), 'no list of the pack is cut');
+});

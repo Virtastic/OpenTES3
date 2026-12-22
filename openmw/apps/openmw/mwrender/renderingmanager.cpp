@@ -1074,6 +1074,10 @@ namespace MWRender
 
         const WaterLook::Mixed target = WaterLook::waterAt(classId, mWaterSwampTarget);
         const float t = mWaterLookInit ? dt : 1e6f; // the first frame (and a load) takes the target at once
+        // OT3-2066: the sea's state from the weather's wind (the sky's, eased over a weather change).
+        const int seaLevel = Settings::water().mWebSeaState;
+        mWaterSea.step(seaLevel > 0 ? WaterLook::seaStateFor(mSky->getBaseWindSpeed(), mWaterSwampTarget, interior) : 0.f,
+            dt, !mWaterLookInit);
         for (int i = 0; i < 3; ++i)
         {
             mWaterK[i] = WaterLook::approach(mWaterK[i], target.k[i], t);
@@ -1104,6 +1108,7 @@ namespace MWRender
         look.mDeep = osg::Vec3f(mWaterDeep[0], mWaterDeep[1], mWaterDeep[2]);
         const osg::Vec4f uw = mFog->getFogColor(true);
         look.mUnderwaterColour = osg::Vec3f(uw.x(), uw.y(), uw.z());
+        look.mSea = osg::Vec4f(mWaterSea.mState, static_cast<float>(mWaterSea.mExtra), seaLevel >= 2 && !interior ? 1.f : 0.f, 0.f);
         mWater->setLook(look);
     }
 

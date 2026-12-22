@@ -933,6 +933,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 for slot, item in pairs(eq) do
                     local okr, rid = pcall(function() return item.recordId end)
                     if okr and rid then
+                        rid = deps.toNet and deps.toNet(rid) or rid -- finding 905: a player-made piece
                         slots[slot] = rid
                         parts[#parts + 1] = tostring(slot) .. '=' .. rid
                     end
@@ -1208,6 +1209,12 @@ actors._applyScriptState = applyScriptState -- test handle
 
 -- `live`: the cell's actors, from the caller's ONE scan (finding 612). It looked them up itself, and
 -- that scan goes over every actor of every held cell: once per cell, all in one frame.
+-- Finding 521: { x, y, z } of the spot an actor wanders around, nil for one that does not.
+function actors.homeOf(obj)
+    if not mp.wanderHome then return nil end
+    local ok, x, y, z = pcall(mp.wanderHome, obj)
+    return ok and x and { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5) } or nil
+end
 local function snapshotCell(cellKey, epoch, live)
     local snapActors = {}
     local ownPlayer = world.players[1]
@@ -1220,19 +1227,21 @@ local function snapshotCell(cellKey, epoch, live)
         if ownPlayer and ownPlayer:isValid() and types.NPC.objectIsInstance(obj) then
             pcall(function() disp = types.NPC.getBaseDisposition(obj, ownPlayer) - actors.appliedModOf(obj) end)
         end
+        local at = actors.voidheal.saved(refKeyOf(obj), obj.position, cellKey) -- findings 519, 677
         if addr and not variants.isVariant(obj) then snapActors[#snapActors + 1] = { -- OT3-268: runtime, re-sent by the server
             ref = addr.ref, net = addr.net,
-            x = obj.position.x, y = obj.position.y, z = obj.position.z,
+            x = at.x, y = at.y, z = at.z,
             rotZ = obj.rotation:getYaw(),
             hp = dyn.hp, mp = dyn.mp, ft = dyn.ft,
             dead = types.Actor.isDead(obj),
             disp = disp,
             -- OT3-278 (state F8): deltas only, nil (absent) for an untouched actor.
             ai = aiDelta(obj), travel = travelDelta(obj), fx = effectsDelta(obj),
+            wander = actors.homeOf(obj),
         } end
     end
     actors.keepWaiting(cellKey, live, snapActors) -- finding 862
-    mp.sendEvent('ActorSnapshot', { cellKey = cellKey, epoch = epoch, actors = snapActors })
+    mp.sendEvent('ActorSnapshot', { cellKey = cellKey, epoch = epoch, actors = snapActors, copies = variants.snapshot(cellKey) })
 end
 
 -- --------------------------------------------------------------- non-holder puppets
@@ -1367,6 +1376,12 @@ function actors.applyEntryState(obj, a)
     pcall(function() obj:sendEvent('mpSetStats', { hp = a.hp, mp = a.mp, ft = a.ft,
         ai = type(a.ai) == 'table' and a.ai or nil }) end)
     applyScriptState(obj, a)
+    -- Finding 521: before its first AI step here, which would make the pose it was saved at its home:
+    -- a guard went up to three times its distance from its post in ten starts of the peer.
+    local home = a.wander
+    if mp.setWanderHome and type(home) == 'table' and type(home.x) == 'number' and type(home.y) == 'number' and type(home.z) == 'number' then
+        pcall(mp.setWanderHome, obj, home.x, home.y, home.z)
+    end
     if type(a.disp) == 'number' then
         local ownPlayer = world.players[1]
         if ownPlayer and ownPlayer:isValid() then
@@ -1403,7 +1418,7 @@ function actors.applyWaiting(cellKey, cell, live, frame)
             if not w.carried then actors.applyEntryPose(obj, w.snap, cellKey) end
             if not dying[obj.id] then actors.applyEntryState(obj, w.snap) end
         end
-        for _, what in ipairs({ 'travel', 'follow', 'combat' }) do
+        for _, what in ipairs({ 'travel', 'follow', 'combat', 'hold' }) do
             if w[what] then actors.handlers.MP_ActorAI(w[what]) end
         end
     end) end
@@ -1686,6 +1701,9 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
                     if pendingDeaths[key] then
                         pendingDeaths[key] = nil
                         killRecorded1(obj, key)
+                    else
+                        -- Finding 882: a body the engine cleared is in no list the attach sweep reads.
+                        standIfForgotten(puppetActors[key].cellKey, key, obj)
                     end
                 end
             end
@@ -1980,6 +1998,9 @@ actors.handlers.MP_ActorDisposition = function(data)
     -- about that avatar. Kept here only; never written into the shared value.
     if data.personalFor ~= nil then
         if type(data.personal) == 'number' then actors.notePersonalFor(obj, data.personalFor, data.personal) end
+        -- Finding 983: he runs from that player only ("Get away from me, vampire!" is ModFlee 100).
+        local body = type(data.flee) == 'number' and mp.isSystem() and actors.playerObjOf(data.personalFor)
+        if body and mp.setAvatarDread then pcall(mp.setAvatarDread, obj, body, math.floor(data.flee)) end
         return
     end
     actors.applyCombatMemory(obj, data.cm, deps.ownIdFn and deps.ownIdFn()) -- OT3-505: only a holder's beat carries it
@@ -2969,9 +2990,10 @@ function actors.noteCrimeFoe(obj, data)
 end
 actors.handlers.MP_ActorAI = function(data)
     local obj = actorOf(data)
-    if mp.isSystem() and not (obj and actors.scriptsUp(obj)) and data.position == nil and data.done ~= true and data.hold == nil then
+    if mp.isSystem() and not (obj and actors.scriptsUp(obj)) and data.position == nil and data.done ~= true then
         -- Finding 862: not here yet; its last word of each kind is acted on when it is.
-        local what = type(data.travel) == 'table' and 'travel' or data.combat ~= nil and 'combat' or 'follow'
+        local what = type(data.travel) == 'table' and 'travel' or data.combat ~= nil and 'combat'
+            or data.hold ~= nil and 'hold' or 'follow'
         if actors.awaitActor(data.cellKey, data, what, data) then return end
     end
     if not obj then return end
@@ -2995,7 +3017,9 @@ actors.handlers.MP_ActorAI = function(data)
         -- in that cell, with the talker's body in the same cell and within DIALOGUE_HOLD_REACH,
         -- is parked: a forged lock on a far NPC froze it for everyone. Letting go always passes.
         local talker = data.hold == true and data.by ~= nil and deps.playerObjOf and deps.playerObjOf(data.by) or nil
-        if data.hold == true and (not shared.inClaimedCell(obj, data.cellKey)
+        -- Finding 866: `again`, the server repeating to a new engine a hold it took before: judged then, and the
+        -- actor may be on its way to where it stood this very frame, so it is not measured, nor turned (a move).
+        if data.hold == true and data.again ~= true and (not shared.inClaimedCell(obj, data.cellKey)
             or shared.bodyWithin(talker, obj, actors.DIALOGUE_HOLD_REACH) == false) then
             print('[mp] dialogue hold refused: ' .. tostring(obj.recordId) .. ' is not in reach of player ' .. tostring(data.by))
             return
@@ -3004,7 +3028,7 @@ actors.handlers.MP_ActorAI = function(data)
             -- FACE THE ONE TALKING. In single player the engine turns an NPC to the player on its
             -- greeting (actors.cpp updateGreetingState); here its "player" is the peer's dummy,
             -- so it kept its back to whoever spoke to it. Turned once, in place, toward their body.
-            local body = data.hold == true and data.by ~= nil and deps.playerObjOf and deps.playerObjOf(data.by) or nil
+            local body = data.hold == true and data.again ~= true and data.by ~= nil and deps.playerObjOf and deps.playerObjOf(data.by) or nil
             if body and body:isValid() then
                 local okT, cellArg, pos, yaw = pcall(function()
                     local d = body.position - obj.position
@@ -3128,7 +3152,9 @@ actors.handlers.MP_ActorEquip = function(data)
                 print(string.format('[mp] actor %s werewolf form from its holder: %s (here: %s)', tostring(obj.recordId), tostring(data.ww), tostring(was))) -- s1575
             end)
         end
-        pcall(function() obj:sendEvent('MP_Equip', { slots = data.slots or {} }) end)
+        local slots = {}
+        for slot, id in pairs(data.slots or {}) do slots[slot] = deps.toLocal and deps.toLocal(id) or id end -- finding 905
+        pcall(function() obj:sendEvent('MP_Equip', { slots = slots }) end)
     end
 end
 
@@ -3948,7 +3974,8 @@ function actors.placeHealOne(obj, cellKey, now)
         ph.judge(key, now, nil) -- mid-teleport, dead or fighting: nothing judged, the run restarts
         return
     end
-    local okS, swimming = pcall(types.Actor.isSwimming, obj)
+    -- Finding 520: types.Actor.isSwimming refuses a global script's object, and the refusal read as "dry".
+    local okS, _, swimming = pcall(mp.footing, obj)
     local okW, water = pcall(function() return obj.cell.waterLevel end)
     local verdict, drop = ph.judge(key, now, { x = body.x, y = body.y, z = body.z },
         { x = placed.x, y = placed.y, z = placed.z }, okS and swimming == true, okW and water or nil)
@@ -3974,8 +4001,69 @@ function actors.placeHealTick(now, byCell)
     for cellKey in pairs(held) do
         for _, obj in ipairs(byCell[cellKey] or {}) do
             guard.entry('actors.placeHealOne', actors.placeHealOne, obj, cellKey, now)
+            if mp.footing then guard.entry('actors.voidHealOne', actors.voidHealOne, obj, cellKey, now) end
         end
     end
+    actors.voidheal.sweep(now)
+end
+
+-- Finding 519: ANY LIVING ACTOR OF A HELD CELL WITH NOTHING BELOW IT is put back (voidheal.lua).
+actors.voidheal = require('scripts.mp.voidheal')
+
+-- The spots a lost body can go to, best first: { where it was last over a floor, beside the player it was
+-- made for, its placement, the land above it, beside the nearest player in the cell (never for an actor
+-- in the cell it is placed in) }.
+function actors.voidSpots(obj, key, cellKey)
+    local out, cell, p = {}, obj.cell, obj.position
+    local function add(what, x, y, z, rotation) out[#out + 1] = { what = what, x = x, y = y, z = z, rotation = rotation } end
+    local spot = actors.voidheal.spot(key, cellKey)
+    if spot then add('where it last stood', spot.x, spot.y, spot.z) end
+    local bornFor, near, nearD = actors.voidheal.bornFor(key), nil, nil
+    for id, a in pairs(deps.puppetsFn and deps.puppetsFn() or {}) do
+        local body = a.obj
+        if body and body:isValid() and cellKeyOf(body.cell) == cellKey then
+            local q = body.position
+            local d = id == bornFor and -1 or (q.x - p.x) ^ 2 + (q.y - p.y) ^ 2
+            if not nearD or d < nearD then near, nearD = body, d end
+        end
+    end
+    local function beside()
+        local x, y, z = mp.spotBeside(near, 1, 128)
+        if x then add('beside a player', x, y, z) end
+    end
+    if nearD == -1 then beside() end
+    local placed = obj.contentFile ~= nil and obj.startingCell == cell
+    if placed then
+        local at = obj.startingPosition
+        add('its placement', at.x, at.y, at.z, obj.startingRotation)
+    end
+    if cell.isExterior then add('the land above it', p.x, p.y, 0) end -- onGround starts at the land's height
+    if near and nearD ~= -1 and not placed then beside() end
+    return out
+end
+
+function actors.voidHealOne(obj, cellKey, now)
+    local carried = mp.footing(obj)
+    if carried == nil then return end -- not simulated now: it does not fall
+    local vh, key = actors.voidheal, refKeyOf(obj)
+    if not key then return end
+    if not carried and (obj.count == 0 or retry.pendingTeleport(obj) or types.Actor.isDead(obj)) then return end
+    local pos = obj.position
+    local verdict = vh.judge(key, now, pos, cellKey, carried)
+    if not verdict then return end
+    local line = string.format('[mp] %s (%s) fell out of the world in %s: body at (%.0f,%.0f,%.0f)',
+        tostring(obj.recordId), tostring(key), tostring(cellKey), pos.x, pos.y, pos.z)
+    if verdict == 'gaveup' then
+        print(line .. string.format(' -> put back %s times in %ss already: left for now', guard.int(vh.MAX_HEALS), guard.int(vh.HEAL_WINDOW)))
+        return
+    end
+    local spots = actors.voidSpots(obj, key, cellKey)
+    local to = spots[math.min(vh.heals(key) + 1, #spots)]
+    if not to then return end -- an interior with nobody in it: nobody misses it yet
+    vh.healed(key, now)
+    retry.teleport(obj, obj.cell.isExterior and '' or obj.cell.name, util.vector3(to.x, to.y, to.z), nil,
+        { rotation = to.rotation, onGround = true })
+    print(line .. string.format(' -> %s (%.0f,%.0f,%.0f)', to.what, to.x, to.y, to.z))
 end
 
 -- The cells this process holds, resolved (objects.lua polls their doors, #289).
@@ -4299,6 +4387,8 @@ function actors.init(d)
         aiPackageState = actors.aiPackageState, -- ... and GetTarget, for the phase's clients
         follow = followVariant, -- OT3-271
         takeHitPos = takeHitPos, -- finding 633
+        effectsOf = effectsDelta, applyEffects = function(obj, fx) applyScriptState(obj, { fx = fx }) end, -- finding 864
+        standPose = function(orig, p, cellKey) return actors.grantPose(orig, p, cellKey) end,
     })
     ghosts.init({ playerObjOf = function(id) return deps.playerObjOf and deps.playerObjOf(id) or nil end }) -- OT3-274
 end

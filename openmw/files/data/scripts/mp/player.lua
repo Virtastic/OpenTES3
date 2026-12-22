@@ -81,8 +81,16 @@ local HISTORY_MAX = 8
 local CHAT_LOG_MAX = 50 -- = server CHAT_REPLAY_LINES (server/src/core/chat.ts)
 local chatHistory = {}
 local chatSeq = 0
+local chatSeenAt = 0 -- when the newest kept line was said (server ms)
 
 local function pushMessage(data)
+    -- Finding 1105: the server sends its last lines again on every join. After a redial this log still
+    -- holds them, and the whole conversation stood in the chat twice.
+    local at = tonumber(data.at)
+    if at then
+        if data.replay == true and at <= chatSeenAt then return end
+        chatSeenAt = math.max(chatSeenAt, at)
+    end
     chatHistory[#chatHistory + 1] = {
         channel = tostring(data.channel or 'say'),
         from = data.from and tostring(data.from) or nil,
@@ -92,6 +100,7 @@ local function pushMessage(data)
         -- OT3-650: a faction channel line names its faction and the speaker's rank (1-based).
         faction = type(data.faction) == 'string' and data.faction or nil,
         rank = tonumber(data.rank),
+        at = at, replay = data.replay == true or nil, -- the page keeps lines over a reload and needs the same test
     }
     if #chatHistory > CHAT_LOG_MAX then table.remove(chatHistory, 1) end
     chatSeq = chatSeq + 1

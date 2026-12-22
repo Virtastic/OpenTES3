@@ -64,7 +64,7 @@ export const CHAINS = {
 };
 
 /**
- * s1010's plan. Boot `live` on the default page (chain adjustments) and walks the chain through
+ * s1010's plan. Boot `live` with the chain adjustments and walks the chain through
  * TOGGLES at each view, no reload, back to where it started: `back` must be the picture `start`
  * was (the toggle undoes itself), every step must change the picture (the toggle drew), and each
  * chain's pair must match across the renderers. Boot `msaa`: ?aa=4 with bloom from the URL, MSAA
@@ -74,9 +74,10 @@ export const CHAINS = {
 export const POST_PLAN = {
   views: ['inland', 'street'],
   bloomView: 'inland', // the horizon: the sky band bloomlinear must light (bloomSkyLift)
-  // OT3-1115: ?godrays=0 keeps the boot chain 'adjustments' on the high tier (its default adds the god rays);
-  // ?bloom=0 likewise for the HDR bloom (row 35, on by default on mid/high discrete GPUs since 2026-12-10).
-  live: { name: 'live', query: '&godrays=0&bloom=0', start: 'adjustments',
+  // The page's default chain is ssao, godrays, bloomlinear, adjustments on high (2026-12-09/10): each is off here, so
+  // the boot chain is adjustments. LDR: BLOOM and SAME were measured without the HDR scene, whose eye adaptation
+  // also goes on between two shots.
+  live: { name: 'live', query: '&ssao=0&godrays=0&bloom=0&hdr=0', start: 'adjustments',
     steps: [
       { shot: 'adjustments', chain: 'adjustments', what: 'the default chain (adjustments: gamma, contrast)' },
       { shot: 'bloom', chain: 'bloom', what: 'bloomlinear switched on in front of adjustments' },
@@ -84,7 +85,7 @@ export const POST_PLAN = {
       { shot: 'none', chain: 'none', what: 'every user technique off: internal_distortion alone' },
       { shot: 'back', chain: 'adjustments', what: 'adjustments switched on again: the first picture', same: 'adjustments' },
     ] },
-  msaa: { name: 'msaa', query: '&aa=4&ppchain=bloomlinear,adjustments', start: 'bloom', samples: 4,
+  msaa: { name: 'msaa', query: '&hdr=0&aa=4&ppchain=bloomlinear,adjustments', start: 'bloom', samples: 4,
     steps: [{ shot: 'msaa-bloom', chain: 'bloom', what: 'MSAA 4x with bloomlinear and adjustments from the URL' }] },
 };
 
@@ -361,6 +362,7 @@ export function guiBufferProblems(lines) {
  * (debug: the roof against the sky in the depth the particles fade by).
  */
 export const DEPTH_PLAN = {
+  query: '&hdr=0', // as POST_PLAN: BLOOM is an LDR number
   shots: [
     { view: 'inland', shot: 'depth', chain: 'debug', depthView: true, what: 'the debug depth view at the horizon: the depth bloomlinear\'s sky test reads' },
     { view: 'inland', shot: 'bloom', chain: 'bloom', what: 'bloomlinear at the horizon: the sky blooms at uSkyFactor, the land only above the threshold' },

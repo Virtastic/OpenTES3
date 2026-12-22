@@ -53,9 +53,26 @@ local lastHitTaken = nil -- diagnostic mirror for the scenarios
 local MIND_GATED = { calmhumanoid = true, calmcreature = true, demoralizehumanoid = true, demoralizecreature = true,
     rallyhumanoid = true, rallycreature = true, frenzycreature = true, commandcreature = true }
 local MIND_CLEAR_RANGE = 2048
+-- OT3-1063 findings 962 and 964: ANOTHER PLAYER'S SUMMON, COMPANION OR COMMANDED CREATURE, on the peer:
+-- the body stands on the side of a player `attackerId` may not fight (the engine's one pair rule,
+-- mp.sidesMayFight). False for an actor of the world, one's own, and in a duel.
+function combat.anothers(victim, attackerId)
+    local body = attackerId ~= nil and deps and deps.puppetObjOf and deps.puppetObjOf(tonumber(attackerId)) or nil
+    if not (body and mp.sidesMayFight) then return false end
+    local ok, may = pcall(mp.sidesMayFight, body, victim)
+    return ok and may == false
+end
 function combat.mindRefusal(victim, attackerId, effectId)
     local id = string.lower(tostring(effectId))
     if not MIND_GATED[id] or attackerId == nil then return nil end
+    -- Finding 964: none of these is flagged Harmful, so nothing else stopped them, and a stranger's Command
+    -- Creature led somebody's Golden Saint or pack animal away. Asked before the copies: a bought
+    -- animal is its owner's private one, and a party friend sees it. A friend's Calm, Demoralize
+    -- and Rally stay as they were (an area of theirs reaches the friend's companion too).
+    if combat.anothers(victim, attackerId) and (id == 'commandcreature' or id == 'frenzycreature'
+        or combat.friendlyLeaders(victim, attackerId) ~= 'party') then
+        return 'another player\'s companion'
+    end
     if variants.isVariant(victim) then return nil end
     local okA, actorsMod = pcall(require, 'scripts.mp.actors')
     local foe = okA and actorsMod.combatFoeOf and actorsMod.combatFoeOf(victim) or nil
@@ -544,7 +561,7 @@ local function holdSpell(victim, data)
     if #h < HELD_SPELL_MAX then h[#h + 1] = { at = now, data = data } end
     heldSpells[k] = h
 end
-local landSpell -- below: applies a spell hit to `victim`
+local landSpell, hitOrFork -- below: applies a spell hit to `victim`; asks whether it forks first
 local function landHeld(k, on)
     local h, now = heldSpells[k], core.getRealTime()
     heldSpells[k] = nil
@@ -589,7 +606,11 @@ combat.handlers.MP_CombatSpellHit = function(data)
             tostring(data.spellId), tostring(t.net), tostring(select(2, pcall(function() return t.ref and t.ref.recordId end))), tostring(t.cellKey),
             victim and tostring(select(2, pcall(function() return victim.recordId end))) or 'NO', okh and tostring(hp) or '?'))
     end
-    if not victim then return end
+    if victim then hitOrFork(victim, data) end
+end
+
+-- A player's spell reaches `victim`: it lands, or it waits for the private copy it asks for.
+hitOrFork = function(victim, data)
     if not combat.storyMayHurt(victim, data.attackerId) then
         print(string.format('[mp] story actor %s spared a spell from player %s', tostring(victim.recordId), tostring(data.attackerId)))
         return
@@ -650,10 +671,17 @@ landSpell = function(victim, data)
         -- (server/src/core/combat.ts EFFECTS_NEVER_ON_*, same table).
         local never = (data.target and data.target.playerId ~= nil) and NEVER_ON_PLAYERS or NEVER_ON_ACTORS
         local allowed = {}
+        local others = data.target and data.target.playerId == nil and combat.anothers(victim, data.attackerId)
         for _, i in ipairs(indexes) do
             local e = effects[i + 1]
             local mindWhy = e and data.target and data.target.playerId == nil and combat.mindRefusal(victim, data.attackerId, e.id)
-            if data.strike then
+            if others and (combat.effectHarms(e) or (string.lower(tostring(e.id)) == 'dispel'
+                and combat.friendlyLeaders(victim, data.attackerId) ~= 'party')) then
+                -- Finding 962: the engine refuses the harmful ones too (spelleffects.cpp), and says nothing.
+                -- Finding 965: a Dispel is not flagged harmful: a friend's lands (combat.ts FRIENDS_ONLY).
+                print(string.format('[mp] %s: %s of %s from player %s withheld, another player\'s companion',
+                    tostring(victim.recordId), tostring(e and e.id), tostring(spellId), tostring(data.attackerId)))
+            elseif data.strike then
                 allowed[#allowed + 1] = i -- the peer's own avatar struck: nothing came over the wire
             elseif e and never[string.lower(tostring(e.id))] then
                 print(string.format('[mp] spell %s: effect %s refused on this target', tostring(spellId), tostring(e.id)))
@@ -1032,13 +1060,18 @@ function combat.onForkHit(data)
     if combat.requestFork(data.actor, pid, hp, nil, data.attacker) then combat.askSiders(data.actor, pid, data.leaders) end -- OT3-553, OT3-808
 end
 
+function combat.effectHarms(e) -- an effect nobody can read counts as harm
+    local okH, harmful = pcall(function() return core.magic.effects.records[e.id].harmful end)
+    return not okH or harmful ~= false
+end
+
 -- OT3-550: does this cast carry a harmful effect that would land (the record decides, as the
 -- beneficial filter in MP_CombatSpellHit does)? `effects` = the record's effect list (default:
 -- looked up by the spell id). A cast its sender calls beneficial lands only its harmless effects;
 -- an effect whose record cannot be read counts as harmful (the fork stays the safe side).
 function combat.castHarms(data, effects)
     if type(data) ~= 'table' or data.beneficial == true then return false end
-    effects = effects or sourceEffects(worldmp.toLocal(data.spellId))
+    effects = effects or sourceEffects(data.strike and data.spellId or worldmp.toLocal(data.spellId))
     if type(effects) ~= 'table' then return true end
     local picked = {}
     if type(data.indexes) == 'table' and #data.indexes > 0 then
@@ -1049,8 +1082,7 @@ function combat.castHarms(data, effects)
         for _, e in ipairs(effects) do picked[#picked + 1] = e end
     end
     for _, e in ipairs(picked) do
-        local okH, harmful = pcall(function() return core.magic.effects.records[e.id].harmful end)
-        if not okH or harmful ~= false then return true end
+        if combat.effectHarms(e) then return true end
     end
     return false
 end
@@ -1127,10 +1159,13 @@ end
 -- The blow asks for the fork, with its damage; this never does. On a follower of the striker or of
 -- the striker's party the first three are friendly hits and land; a later one goes the way of the
 -- blow (finding 673: withheld from a friend, held for the copy of the leader's own fork).
-function combat.onHeldStrike(playerId, victim, item, indexes)
+-- `splash` (finding 966): the victim only stood in the blast of an enchantment with an area. No blow
+-- touched it, so none asks for its fork: the blast is an area spell of the player's.
+function combat.onHeldStrike(playerId, victim, item, indexes, splash)
     local okv, valid = pcall(function() return victim:isValid() end)
     if not (okv and valid) or type(item) ~= 'string' then return end
     local data = { attackerId = playerId, spellId = item, indexes = indexes, strike = true, target = {} }
+    if splash then hitOrFork(victim, data); return end
     local info = forkInfo(victim, playerId)
     if not info then return end
     noteFriendly(info, victim, playerId, 'strike')

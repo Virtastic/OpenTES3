@@ -163,9 +163,14 @@ planner (`planCall` in `wg_glquiet.hpp`, host-tested) what to do:
 | `bufferData` on `ARRAY_BUFFER` / `ELEMENT_ARRAY_BUFFER` | empty store; `bufferSubData` on them skipped | nothing draws; UBOs and pixel pack/unpack buffers are forwarded |
 | draws, `clear*`, `blitFramebuffer` | skipped | |
 
+Shader compiles and links are cut too since OT3-2219 (`wg_gllink.hpp`): a program whose shaders are both in the
+WGSL bake gets its source but is neither compiled nor linked, and OSG's questions (linked, active uniforms,
+locations) are answered from the baked modules: a uniform the WGSL reads has a location, one it only declares has
+none. A shader the bake lacks is compiled as before, with the other shaders of its program. `?wgrealgl=1` compiles
+everything (to compare); the `[gpu] hidden GL:` line ends with `programs not linked N, linked M`.
+
 What is **not** cut: GL state calls (`useProgram`, uniforms, binds: the bridge reads OSG's state
-after it is applied), shader compile/link (OSG needs the linked program; a follow-up could stub
-it), and the hidden canvas's default framebuffer: SDL and OSG take the window size and viewport from
+after it is applied), and the hidden canvas's default framebuffer: SDL and OSG take the window size and viewport from
 that canvas, so it keeps the page's size (1920x1080 with `antialias` off, the web default: about
 8 MiB colour + 8 MiB depth/stencil).
 
@@ -882,6 +887,11 @@ inherited bits against it (scene_logic `clearAtCull`) before falling back to the
 Proof on an `OMW_WEBGPU=1` bake: s992 (no `[gpu] error type=` line, no `texture not bindable as
 declared` line for the simple water, the minimap drawn on every exterior view, the hills of
 balmora-port lit; `rtt pass 'SkyCamera'` with the fog colour) and s989.
+
+**A camera with nothing to draw** (OT3-2145). GL clears a stage with or without draws; a pass here opens with the
+first recorded draw, so an empty one kept its old picture: `GlobalMap::clear()` (a camera with only a clear)
+wiped nothing, and indoors the sky blend faded far walls into the last outdoor sky. `ClearUndrawnStage` (the bridge)
+opens the pass after such a stage has drawn nothing (`clearsUndrawnStage`).
 
 **Water at the shore: GL-incomplete depth textures (OT3-1012, 2026-11-30, unbaked).** s989's Seyda
 Neen grazing view on b7c67860: WebGPU drew a dotted bright fringe on the waterline, greyer shallow

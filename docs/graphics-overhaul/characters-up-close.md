@@ -96,3 +96,43 @@ The `actorSkin` define and `ACTOR_SKIN_VALUES` are gone. objects.frag branches o
 branch that costs nothing for non-skin draws. The setting now only gates `MWRender::setSkinAmount`: when it is off, every draw keeps the scene root's 0.
 `permutations.mjs` is untouched, and `expandAll()` gives a corpus key list identical to head (195 keys, 533 sources). It
 **adds 0 WebGPU permutations**. `git apply --check` is clean on e9037927d, syn-hooks are ok both ways, and `node --check` is ok.
+
+## 7. A crowd of 30 people: what it costs, and what makes it cheaper (pass 323)
+
+**What one person costs now.** Live, 216 hours, hotfix 13 (**measured**): 25-27 draws a person, 15-19% of all draws with 4 to 12 people in view. Frame time against
+people in view, session by session: 0.48, 0.54, 0.88 and 0.97 ms of main-thread time a person, in the four sessions where the fit explains 29-56% of the changes.
+Never more than 13 people outdoors and 15 indoors were in view, so **30 people have not been seen live**: at the same rate they are +14 to +29 ms a frame, which is
+30 fps lost to people alone.
+
+**Where it goes.**
+
+| part | a person | known how |
+|---|---|---|
+| draws, 25 at 3-5 us | 0.08-0.13 ms, about the same again with shadows | from the same fits; the shadow half is not measured |
+| skinning on the CPU: 1,122 of 2,298 vertices, 10 of 23 shapes | 0.036 ms natively on the laptop, est. 0.05-0.07 in the browser | measured with the engine's loop and OSG's matrices; counts from all 3,041 retail NPCs as dressed |
+| the rest: scripts, animation, AI, movement and collision | **0.3-0.7 ms** | what is left |
+
+So the scene is **not** where a crowd costs most. This changes two older plans:
+
+- **OT3-1114, one draw per texture for an NPC's body: drop to P3.** Its own gate said "build it above 25% of the draws, drop it below 10%"; live says 15-19%. It would
+  halve the draws (23 shapes share 12 textures, median) and save 11 x 3-5 us = 0.03-0.06 ms, but the joined body must then be skinned on the CPU: +0.02 ms
+  native, 0.03-0.04 in the browser. **Nothing is left.** It is worth it only after GPU skinning.
+- **GPU skinning (C4): P3** as a frame-time item. At 30 people it saves 1.5-2 ms. It is 2-3 weeks of work and touches every shader.
+
+**What makes a crowd cheaper, in order:**
+
+1. **Scripts on people: landed, not live.** `puppet.lua` crossed into the engine 18-34 times a frame a person, now 1-5 (OT3-2038, finding 710); the once-a-second jobs no longer
+   fall in one frame (OT3-2063); the combat music script asks once (OT3-2116).
+2. **Upstream's Lua and Bullet work** (!5506 drafted as `up-5506-lua.diff`, !5790): both aim at exactly these two parts ([`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md)).
+3. **Animate people far away less often.** `Animation::runAnimation` moves the bones of everybody in range (7,168 units) and `RigGeometry::cull` skins everybody in view, on every
+   frame. Beyond 1,500 units a person is under 80 pixels tall at 1080p: every second frame there, every third beyond 3,000, each person on their own frame.
+   *The server's positions still apply every frame*, so nobody slides or lags; only the pose steps. **Not** for anyone who is fighting, casting or being hit, for the
+   player's target, or for friends in the party: a friend's swing must look the same to everybody. How much it saves is not known: it depends on `upd` and on how many stand far off. Engine, a day and a half,
+   P2 **after** the `phases=` numbers say that animation (`upd`) is worth it.
+4. **People's shadows:** on mid and high each person inside the shadow distance is drawn again. Past 1,500 units one merged, unanimated body would do. P3.
+
+**Measure first:** scenario s1770 (30 bots in Seyda Neen) is in the running proof of `0bc4bf81a`, and that build has `phases=` (OT3-1825). Read `lua`, `upd`, `phys` and `rend` with
+and without the crowd before anybody builds step 3.
+
+**First-person hands.** They are a few more skinned shapes for one person, well under 0.1 ms (estimate); no cost worth cutting. Their look is C1 (skin, landed on every tier, `686222f47`).
+**Faces:** 0.14 units a texel, the sharpest surface in the game ([`textures-sharper-up-close.md`](textures-sharper-up-close.md)); a sharper texture would gain little, so OT3-1111 stays P3.

@@ -13,7 +13,7 @@
 // Run: HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s1997 ... bash ci/jenkins/run-harness.sh (a run
 // without WebGPU has nothing to prove and says so). Pinned without a browser by server/test/webgpu-start.test.ts.
 import assert from 'node:assert/strict';
-import { webgpuRun } from './s1613-webgl2-fallback.mjs';
+import { KEEP_PAGE_LINES, pageLines, webgpuRun } from './_wgproof.mjs';
 
 export const ANSWERS = ['null', 'dead', 'good', 'refused', 'good'];
 export const PAGE_WAITS = /^\[renderer\] the GPU is not back yet \((no-adapter|no-device)\): asking again in \d+ ms$/;
@@ -39,11 +39,10 @@ export const GPU_SCRIPT = `(function(){
 })();`;
 const JOIN = 240_000;
 const DECISION = 'JSON.stringify(window.__omwRenderer || null)';
-const PAGE_LOG = '(document.getElementById("log") || {}).textContent || ""';
 
 export default async function run(ctx) {
-  if (!webgpuRun()) { ctx.log('NOTE: s1997 needs a WebGPU run (HARNESS_RENDERER=webgpu); nothing was tested'); return; }
-  const c = await ctx.launchClient('gpu-back', '', { joinTimeoutMs: JOIN, renderer: 'webgpu', newDocScript: GPU_SCRIPT });
+  if (!webgpuRun()) { ctx.log('SKIP: not a WebGPU run (HARNESS_RENDERER=webgpu)'); return; }
+  const c = await ctx.launchClient('gpu-back', '', { joinTimeoutMs: JOIN, renderer: 'webgpu', newDocScript: GPU_SCRIPT + KEEP_PAGE_LINES });
   const before = JSON.parse(await c.eval(DECISION));
   assert.equal(before.chosen, 'webgpu', `the client did not boot on WebGPU (${JSON.stringify(before)})`);
   await c.eval(`sessionStorage.setItem('omwTestGpu', ${JSON.stringify(JSON.stringify(ANSWERS))}); String(1)`);
@@ -52,7 +51,7 @@ export default async function run(ctx) {
     JOIN, 'reloaded after the loss and Joined again');
   const after = JSON.parse(await c.eval(DECISION));
   assert.deepEqual([after.chosen, !!after.fellBack], ['webgpu', false], `a GPU that needed a moment ended on ${JSON.stringify(after)}`);
-  const lines = String(await c.eval(PAGE_LOG)).split('\n');
+  const lines = await pageLines(c);
   assert.equal(lines.filter((l) => PAGE_WAITS.test(l)).length, 2, 'the page waited twice');
   assert.equal(lines.filter((l) => ENGINE_WAITS.test(l)).length, 1, 'the engine asked again once');
   assert.equal(await c.eval('sessionStorage.getItem("omwTestGpu")'), '[]', 'every injected answer was used');

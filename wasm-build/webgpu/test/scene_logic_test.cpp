@@ -265,14 +265,56 @@ int main()
         CHECK(st.takeLogLine().empty()); // logged once
     });
 
+    run("something new on the screen never waits for its shader on the main thread (finding 827)", [] {
+        // Walking and looking around, new pipelines come one at a time: the budget of two made each of
+        // them on the spot, a hitch of the driver's compile time for something nobody had seen yet.
+        PipelineStats st;
+        for (std::uint64_t f = 1; f < 20; ++f)
+        {
+            st.beginFrame(f);
+            CHECK(!st.createSync(PipelineNeed::Appears));
+        }
+        // A person on the screen who gets a glow (another shader): made now, or they vanish until it
+        // lands. In a frame that met new things first too.
+        st.beginFrame(20);
+        for (int i = 0; i < 10; ++i)
+            if (!st.createSync(PipelineNeed::Appears))
+                st.onAsyncStart();
+        CHECK(st.createSync(PipelineNeed::OnScreen));
+        CHECK(st.createSync(PipelineNeed::Now));
+    });
+
+    run("what a geometry was drawn in is remembered by pass (finding 827)", [] {
+        SeenPasses seen;
+        CHECK(!seen.has(7));
+        CHECK(!seen.has(0)); // no pass
+        seen.add(7);
+        seen.add(7);
+        seen.add(8);
+        CHECK(seen.has(7) && seen.has(8) && !seen.has(9));
+        seen.add(9); // the scene, the shadow maps and the water's reflection
+        CHECK(seen.has(7) && seen.has(8) && seen.has(9));
+        seen.add(10); // a fourth takes the oldest one's place
+        CHECK(!seen.has(7) && seen.has(8) && seen.has(9) && seen.has(10));
+        const std::array<TexFormat, 4> rgba{ TexFormat::RGBA8Unorm, TexFormat::RGBA8Unorm };
+        const std::uint64_t a = passSignature(rgba.data(), 1, 0, 1, TexFormat::Depth32Float, true);
+        CHECK(a != 0);
+        CHECK_EQ(a, passSignature(rgba.data(), 1, 0, 1, TexFormat::Depth32Float, true));
+        CHECK(a != passSignature(rgba.data(), 2, 0, 1, TexFormat::Depth32Float, true));
+        CHECK(a != passSignature(rgba.data(), 1, 0, 4, TexFormat::Depth32Float, true));
+        CHECK(a != passSignature(rgba.data(), 1, 1, 1, TexFormat::Depth32Float, true));
+        CHECK(a != passSignature(rgba.data(), 1, 0, 1, TexFormat::Undefined, true));
+        CHECK(a != passSignature(rgba.data(), 1, 0, 1, TexFormat::Depth32Float, false));
+    });
+
     run("new pipelines past the per-frame budget are created async (OT3-1789)", [] {
         PipelineStats st;
         st.beginFrame(1);
-        // A first cell that meets 40 permutations: only kSyncPerFrame block the main thread.
+        // 40 things on the screen that change their shaders at once: only kSyncPerFrame block the main thread.
         std::uint64_t sync = 0, async = 0;
         for (int i = 0; i < 40; ++i)
         {
-            if (st.createSync())
+            if (st.createSync(PipelineNeed::OnScreen))
             {
                 st.onSyncCreate();
                 ++sync;
@@ -289,7 +331,7 @@ int main()
         CHECK_EQ(st.asyncPending, async);
         st.endFrame();
         st.beginFrame(2);
-        CHECK(st.createSync()); // the budget is per frame
+        CHECK(st.createSync(PipelineNeed::OnScreen)); // the budget is per frame
         for (std::uint64_t i = 0; i < async; ++i)
             st.onAsyncDone(i != 0);
         CHECK_EQ(st.asyncPending, 0u);
@@ -378,14 +420,25 @@ int main()
         CHECK(!passes.whole(&tile));
     });
 
+    run("a camera with nothing to draw still clears its texture (OT3-2145)", [] {
+        constexpr std::uint32_t depth = 0x100, stencil = 0x400, color = 0x4000; // GL_*_BUFFER_BIT
+        // GlobalMap::clear(): a camera with no quad at all, there for its clear.
+        CHECK(clearsUndrawnStage(color, 7, 7));
+        CHECK(clearsUndrawnStage(color | depth | stencil, 0, 0)); // the sky's picture indoors
+        CHECK(clearsUndrawnStage(depth, 3, 3)); // a shadow map without casters
+        CHECK(!clearsUndrawnStage(color | depth, 7, 8)); // its first draw opened the pass, which cleared
+        CHECK(!clearsUndrawnStage(0, 7, 7)); // the overlay's other cameras keep what is there
+        CHECK(!clearsUndrawnStage(stencil, 7, 7)); // no target of ours is read for stencil
+    });
+
     run("a one-shot pass of a small program makes its pipeline at once (OT3-2084)", [] {
         PipelineStats st;
         st.beginFrame(1);
         for (std::uint64_t i = 0; i < PipelineStats::kSyncPerFrame; ++i)
             st.onSyncCreate();
-        CHECK(!st.createSync());
-        CHECK(!st.createSync(false));
-        CHECK(st.createSync(true)); // the world map overlay: drawn once, then read back into the save
+        CHECK(!st.createSync(PipelineNeed::Appears));
+        CHECK(!st.createSync(PipelineNeed::OnScreen));
+        CHECK(st.createSync(PipelineNeed::Now)); // the world map overlay: drawn once, then read back into the save
     });
 
     run("pipeline creation is counted per frame after warm-up (OT3-248 acceptance)", [] {
@@ -838,6 +891,29 @@ int main()
         CHECK(r.samplers.size() == 1 && !r.samplers[0].comparison);
         CHECK(r.inputs.size() == 3 && r.inputs[2].slot == VertexSlot::TexCoord && r.inputs[2].index == 0);
         CHECK(r.writesClipDistances);
+
+        // OT3-2219: of those, what the module's WGSL reads (a member it only declares is not), once each.
+        {
+            std::vector<omw::wg::gllink::Name> names;
+            const char* wgsl = "struct A { osg_ProjectionMatrix: mat4x4<f32>, clipPlane: vec4<f32>, }\n"
+                               "struct B { osg_ModelViewMatrix: mat4x4<f32>, osg_NormalMatrix: mat3x3<f32>, }\n"
+                               "var diffuseMap: texture_2d<f32>;\n"
+                               "fn main_1() { let a = u.osg_ProjectionMatrix; let b = v.osg_ModelViewMatrix;\n"
+                               " let c = textureLoad(diffuseMap, p, 0); }\n";
+            namesRead(r, wgsl, names);
+            namesRead(r, wgsl, names); // the other variant of the same source
+            CHECK_EQ(names.size(), 3u);
+            CHECK(names.size() == 3 && names[0].name == "osg_ProjectionMatrix" && names[0].type == 0x8B5C && names[0].size == 1);
+            CHECK(names.size() == 3 && names[1].name == "osg_ModelViewMatrix");
+            CHECK(names.size() == 3 && names[2].name == "diffuseMap" && names[2].type == 0x8B5E);
+            Reflection lights;
+            CHECK(parseReflection("omw-wgsl-reflect 1\nstage fragment\nblock 0 3 2064\nuniform 0 3 0 int 0 PointLightCount\n"
+                                  "uniform 0 3 16 mat4 32 LightBuffer\n", lights, err));
+            names.clear();
+            namesRead(lights, "struct L { PointLightCount: i32, LightBuffer: array<mat4x4<f32>, 32>, }\n"
+                              "fn f() { let m = l.LightBuffer[i]; }", names);
+            CHECK(names.size() == 1 && names[0].name == "LightBuffer" && names[0].size == 32);
+        }
 
         const char* comp = "omw-wgsl-reflect 1\nstage compute\nworkgroup 16 16 1\n"
                            "storage 0 0 0 rgba16float write imageOut\n"

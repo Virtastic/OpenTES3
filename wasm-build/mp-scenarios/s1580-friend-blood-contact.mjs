@@ -11,8 +11,8 @@
 // swings (_realfight.mjs: the peer's avatar swings, so the peer's onHit has a native hitPos) from
 // its EAST flank, then three times from its WEST flank. B stands 300 u south of it facing north,
 // so east is the right half of B's frame and west the left half.
-//   1. Per landed blow (B's probe health drops), B's frame right after it against a control frame
-//      right before it: the blood-red pixels in a box around the creature rise, and the rise is on
+//   1. Per landed blow (B's probe health drops), the reddest of B's frames while A swings against a control
+//      frame right before (the spray is gone in under a second: one frame after the blow missed it): the blood-red pixels in a box around the creature rise, and the rise is on
 //      the struck side (east blows: right half > left half; west blows: the mirror).
 //   2. The contact point: when the peer logs `[mp] OT3-1220 hitpos x,y,z` and B logs
 //      `[mp] OT3-1220 spray x,y,z` (one-line @testhook logs in actors.lua/puppet.lua, test builds only; need a rebake and a peer rebuild),
@@ -22,19 +22,21 @@
 //      no blood on spell damage; puppet.lua's magicFxAt window); (b) a third client C joining
 //      after the blows, whose first MP_Stats lowers the template health (a resync, not a blow),
 //      sees no spray in its first frames.
-// Renderer: S1580_RENDERER=webgpu for the WebGPU run; default WebGL2. The proof is both runs.
+// Renderer: the run's own (HARNESS_RENDERER), or S1580_RENDERER. The proof is both runs.
 // Frames: harness-out/s1580/<renderer>-*.png, kept for OT3-1202's before/after.
 // Needs an engine rebake (puppet.lua) and a peer rebuild (companion.lua, worldstate.ts boundHitPos)
 // of 21b579166 or later. RETAIL DATA + managed peer + TEST_HOOKS (snapto:, face:, equip:, castat:).
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decodePng } from '../image-diff.mjs';
 import { focus, swingUntil, actorTapOf, bodyTarget, bodyInBoth, netBodiesInBoth } from './_realfight.mjs';
+import { toughen } from './_journey.mjs';
 import { partyUp, peerLines } from './_phase.mjs';
 
 export const managedPeer = true;
-export const RENDERER = process.env.S1580_RENDERER === 'webgpu' ? 'webgpu' : 'webgl2';
+// The run's own renderer (HARNESS_RENDERER, which the container sees as SMOKE_GL) unless S1580_RENDERER names one.
+export const RENDERER = (process.env.S1580_RENDERER || process.env.SMOKE_GL || '').startsWith('webgpu') ? 'webgpu' : 'webgl2';
 const QUERY = RENDERER === 'webgpu' ? 'renderer=webgpu' : '';
 const BOOT = { retail: true, joinTimeoutMs: 420_000, renderer: RENDERER };
 const STEP = 30_000;
@@ -42,7 +44,9 @@ const STEP = 30_000;
 // ground south of Pelagiad; A stands 173 u north of it, B 300 u further south (past the guar).
 export const SPOT = process.env.S1580_SPOT || '-3514,-61750,520';
 export const PREFER = ['guar', 'guar_feral', 'kwama forager', 'scrib', 'mudcrab'];
-export const WEAPON = 'iron longsword';
+// 3 or 4 points a blow: the guar has 38 health and must outlive six blows (an iron longsword killed it with the
+// fourth, proof 13), and it is still there for the spell.
+export const WEAPON = 'chitin dagger';
 export const BLOWS = 3; // per side
 export const FLANK = 90; // A's distance from the mark's centre, east or west
 export const WATCH = 300; // B south of the mark
@@ -133,6 +137,7 @@ export default async function run(ctx) {
   // 38 hp: per-character fights by design (fork.ts defaultForkSharers: the attacker and its party).
   // Friends who fight together are a party; B then shares the fork and sees the blows.
   await partyUp(ctx, a, [[b, 'bot-b']]);
+  await toughen(ctx, a, 3); // the guar bites back (1 to 9) for some minutes
   const [sx, sy, sz] = SPOT.split(',').map(Number);
   await a.cmd(`snapto:${sx},${sy},${sz}`);
   await b.cmd(`snapto:${sx},${sy - WATCH},${sz}`);
@@ -149,14 +154,31 @@ export default async function run(ctx) {
   ctx.log(`the mark: "${victim}"${victim.startsWith('guar') ? '' : ' (no guar at the spot: SEAM, the nearest creature)'}`);
 
   await a.cmd(`equip:${WEAPON}:16`);
-  await a.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(WEAPON)}) >= 0`, 15_000, 'the sword is in hand');
-  await a.cmd('setskill:longblade:100');
+  await a.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(WEAPON)}) >= 0`, 15_000, 'the dagger is in hand');
+  await a.cmd('setskill:shortblade:100');
   await a.cmd('stance:weapon');
-  await a.waitFor('window.omw.state.stance === "weapon"', 10_000, 'the sword is drawn');
+  await a.waitFor('window.omw.state.stance === "weapon"', 10_000, 'the dagger is drawn');
 
   const hpOnB = async () => { const r = (await probe(b))[victim]; return r && !r.dead ? Number(r.hp) : null; };
   const markOnA = async () => { const [pr, tap] = [await probe(a), await actorTapOf(a)]; return bodyTarget(pr, tap.last, victim, key, { now: tap.now }); };
   const shot = async (name) => { const f = join(OUT, `${RENDERER}-${name}.png`); await b.screenshot(f); return redHalves(decodePng(readFileSync(f))); };
+  /** Frames of B, facing the mark, until stop(): `best` is the reddest one's halves (kept as <name>-post.png). */
+  const watchBlood = (name, pre) => {
+    let on = true;
+    const best = (async () => {
+      let top = pre;
+      while (on) {
+        try {
+          const row = (await probe(b))[victim];
+          if (row) await b.cmd(face(row));
+          const h = await shot(`${name}-live`);
+          if (top === pre || h.left + h.right > top.left + top.right) { top = h; copyFileSync(join(OUT, `${RENDERER}-${name}-live.png`), join(OUT, `${RENDERER}-${name}-post.png`)); }
+        } catch (e) { ctx.log(`  (a frame of B was missed: ${String(e.message || e).split('\n')[0]})`); await ctx.sleep(300); }
+      }
+      return top;
+    })();
+    return { best, stop: () => { on = false; } };
+  };
   const peerLog0 = peerLines(ctx).length; // the server-managed peer's lines (ctx.peerLogTail is empty with managedPeer)
   const bLog0 = b.logMatches(/./).length;
 
@@ -175,9 +197,15 @@ export default async function run(ctx) {
       const hp0 = await hpOnB();
       await focus(a);
       // One landed blow: swing until B's bar for the mark drops (the watcher's MP_Stats).
-      await swingUntil(ctx, a, markOnA, async () => { const hp = await hpOnB(); return hp !== null && hp0 !== null && hp < hp0; },
-        { reach: 110, budgetMs: 60_000 });
-      const post = await shot(`${side}-${i}-post`);
+      const live = watchBlood(`${side}-${i}`, pre);
+      let landed;
+      try {
+        landed = await swingUntil(ctx, a, markOnA, async () => { const hp = await hpOnB(); return hp !== null && hp0 !== null && hp < hp0; },
+          { reach: 110, budgetMs: 60_000 });
+        await ctx.sleep(500);
+      } finally { live.stop(); }
+      const post = await live.best;
+      assert.ok(landed.done, `${side} blow ${i} never landed: the ${victim}'s health on B stayed ${hp0}${landed.died ? ' (A died)' : ''}`);
       const v = blowVerdict(pre, post, side);
       ctx.log(`${RENDERER} ${side} blow ${i}: hp ${hp0} -> ${await hpOnB()}; red pre L${pre.left}/R${pre.right} post L${post.left}/R${post.right}; rise ${v.rise}, struck ${v.struck}, far ${v.far}`);
       blows.push(v);
@@ -200,8 +228,11 @@ export default async function run(ctx) {
   const spPre = await shot('spell-pre');
   const spHp0 = await hpOnB();
   await a.cmd(`castat:${victim}:${SPELL_MAG}`);
-  await b.waitFor(`(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}];return !!r&&Number(r.hp)<${spHp0};})()`, 20_000, 'the spell dropped the bar on B').catch(() => {});
-  const spPost = await shot('spell-post');
+  const spLive = watchBlood('spell', spPre);
+  const spHit = await b.waitFor(`(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}];return !!r&&Number(r.hp)<${spHp0};})()`, 20_000, 'the spell dropped the bar on B').then(() => true, () => false);
+  await ctx.sleep(1_000);
+  spLive.stop();
+  const spPost = await spLive.best;
   const spell = blowVerdict(spPre, spPost, 'east');
   ctx.log(`${RENDERER} spell: hp ${spHp0} -> ${await hpOnB()}; rise ${spell.rise}`);
 
@@ -228,6 +259,7 @@ export default async function run(ctx) {
   assert.ok(sides.east.ok, `east blows: blood on B ${sides.east.sprayed}/${BLOWS}, struck half ${sides.east.struck} vs far ${sides.east.far}`);
   assert.ok(sides.west.ok, `west blows: blood on B ${sides.west.sprayed}/${BLOWS}, struck half ${sides.west.struck} vs far ${sides.west.far}`);
   if (contact) assert.ok(contact.ok, `a spray is over ${NEAR} u from the peer's contact point: ${contact.d.join(',')}`);
+  assert.ok(spHit, `A's spell never took health from the ${victim} (castAt ${await a.eval('String(window.omw.state.castAt||"")')}): the spell check tested nothing`);
   assert.ok(!spell.sprayed, `spell damage sprayed blood on B (rise ${spell.rise})`);
   assert.ok(joinSpread < 25, `C's first frames after joining show a spray (resync drop bled): ${joins.join(',')}`);
   ctx.log(`PASS ${RENDERER}: friend's blows bleed on the struck side; no blood on spell damage or a resync${contact ? '; sprays at the contact point' : ''}`);

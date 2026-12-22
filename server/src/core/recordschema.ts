@@ -17,11 +17,16 @@
 //
 // Every number must be finite (NaN > cap is false, so the old caps let NaN through) and inside
 // the vanilla bounds (spellmaker/enchanter sliders: magnitude 100, duration 1440 s, area 50,
-// eight effects; retail weapon damage ~50 per swing type).
+// eight effects; retail weapon damage ~50 per swing type). A potion has no slider: brewlimit.ts.
 
 const MAX_EFFECT_MAGNITUDE = 100;
 const MAX_EFFECT_DURATION = 1440;
 const MAX_EFFECT_AREA = 50;
+// OT3-2158 (finding 1120): a brewed potion has no slider (brewlimit.ts). Every potion is inside these
+// two; a new one is judged by what its brewer can make as well (RecordLimits.brew). The magnitude is
+// the largest an active effect may carry (playerstate.ts MAX_ROLLED_MAG).
+const MAX_POTION_MAGNITUDE = 10_000;
+const MAX_POTION_DURATION = 200_000;
 const MAX_EFFECTS = 8;
 // OT3-581: the RETAIL maxima (Morrowind + Tribunal + Bloodmoon records), not multiples of them.
 // A player-made weapon/armour/clothing/book record is an enchanted copy of a base item, so its
@@ -47,7 +52,7 @@ type Rule =
   | { t: 'num'; min: number; max: number; int?: boolean }
   | { t: 'bool'; only?: boolean }
   | { t: 'str'; max: number }
-  | { t: 'model' } | { t: 'icon' } | { t: 'enchant' } | { t: 'effects' };
+  | { t: 'model' } | { t: 'icon' } | { t: 'enchant' } | { t: 'effects'; brewed?: boolean };
 
 const num = (min: number, max: number, int = false): Rule => ({ t: 'num', min, max, int });
 const NAME: Rule = { t: 'str', max: MAX_NAME };
@@ -67,7 +72,7 @@ export const RECORD_SCHEMA: Record<string, Record<string, Rule>> = {
   },
   clothing: { ...ENCHANTABLE, type: num(0, 9, true) },
   book: { ...ENCHANTABLE, text: { t: 'str', max: MAX_TEXT }, isScroll: { t: 'bool' }, skill: { t: 'str', max: MAX_ID } },
-  potion: { ...ITEM, effects: { t: 'effects' }, isAutocalc: { t: 'bool' } },
+  potion: { ...ITEM, effects: { t: 'effects', brewed: true }, isAutocalc: { t: 'bool' } },
   misc: { ...ITEM },
   // The spellmaker makes type 0 (Spell) only, never an always-succeeding or starter spell.
   spell: {
@@ -86,6 +91,9 @@ const EFFECT_RULES: Record<string, Rule> = {
   range: num(0, 2, true), area: num(0, MAX_EFFECT_AREA),
   magnitudeMin: num(0, MAX_EFFECT_MAGNITUDE), magnitudeMax: num(0, MAX_EFFECT_MAGNITUDE),
   duration: num(0, MAX_EFFECT_DURATION),
+};
+const BREWED_EFFECT_RULES: Record<string, Rule> = {
+  ...EFFECT_RULES, magnitudeMin: num(0, MAX_POTION_MAGNITUDE), magnitudeMax: num(0, MAX_POTION_MAGNITUDE), duration: num(0, MAX_POTION_DURATION),
 };
 
 // A VFS path as the engine reports one: relative, no parent hops, no drive or scheme, one of the
@@ -135,7 +143,7 @@ function check(rule: Rule, v: unknown, enchantOk: EnchantCheck | undefined): str
         const ent = Object.entries(e as Record<string, unknown>);
         if (!ent.some(([k]) => k === 'id')) return 'effect without id';
         for (const [k, x] of ent) {
-          const r = EFFECT_RULES[k];
+          const r = (rule.brewed ? BREWED_EFFECT_RULES : EFFECT_RULES)[k];
           if (!r) return `unknown effect field ${k}`;
           const why = check(r, x, enchantOk);
           if (why) return `effect ${k}: ${why}`;
@@ -190,6 +198,8 @@ export interface RecordLimits {
   magic?: MagicCosts;
   /** The enchant points of an existing custom enchantment (the store's record), or undefined. */
   enchantPoints?(id: string): number | undefined;
+  /** OT3-2158: the strongest brew of this potion's author, by an effect's base cost (brewlimit.ts). */
+  brew?(baseCost: number | undefined): { magnitude: number; duration: number };
 }
 const CONSTANT_EFFECT = 3; // ESM::Enchantment::ConstantEffect
 const RANGE_TARGET = 2;
@@ -231,6 +241,17 @@ export function validateRecord(kind: string, data: unknown, enchantOk?: EnchantC
     if (!rule) return { why: `field ${k} not allowed on ${kind}`, beyondCaps: false };
     const why = check(rule, v, enchantOk);
     if (why) return { why: `${k}: ${why}`, beyondCaps: /out of bounds|too many effects/.test(why) };
+  }
+  // OT3-2158 (finding 1120): a potion over the spellmaker's line is judged by what its brewer can make.
+  if (kind === 'potion' && limits?.brew && Array.isArray(d['effects'])) {
+    for (const e of d['effects'] as Record<string, unknown>[]) {
+      const id = String(e['id']).toLowerCase();
+      const cost = limits.magic && Object.hasOwn(limits.magic.costs, id) ? limits.magic.costs[id] : undefined;
+      const max = limits.brew(cost);
+      const over = (k: string, line: number) => typeof e[k] === 'number' && (e[k] as number) > line;
+      if (over('magnitudeMin', Math.max(MAX_EFFECT_MAGNITUDE, max.magnitude)) || over('magnitudeMax', Math.max(MAX_EFFECT_MAGNITUDE, max.magnitude))
+        || over('duration', Math.max(MAX_EFFECT_DURATION, max.duration))) return { why: `effect ${id}: stronger than this character can brew`, beyondCaps: true };
+    }
   }
   if (kind === 'spell' && d['isAutocalc'] !== true && Array.isArray(d['effects']) && d['effects'].length > 0
     && typeof d['cost'] === 'number' && d['cost'] < minSpellCost(d['effects'] as Record<string, unknown>[])) {

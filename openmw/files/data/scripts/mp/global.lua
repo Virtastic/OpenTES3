@@ -409,7 +409,7 @@ end
 -- (MP_AvatarResurrect) a few hundred ms before the owner's own game gets there: until then every
 -- pose the owner sends is still the death spot. Placed on those, the body went straight back to
 -- its killer (and, placed in the same frame, it made the respawn's own teleport refused and
--- retried: live 2026-12-01 04:00:46 and 04:02:13, Control's two deaths). So a respawn holds the
+-- retried: live 2026-12-01, two deaths of one player). So a respawn holds the
 -- placement until the owner's pose comes within RESPAWN_HOLD_NEAR of the respawn point (they
 -- arrived) or RESPAWN_HOLD_S passes (they never did: the poses rule again).
 local RESPAWN_HOLD_S = 10
@@ -880,7 +880,7 @@ local function spawnPuppet(id, pose)
     av.pushAvatarPolicy()
     av.applyAvatarDoc(id) -- Phase 2b: a doc that arrived before the body existed lands now
     -- OT3-1063 (finding 013): what this player is under goes on the new body (once it is placed).
-    if not mp.isSystem() and av.observedActives[id] and next(av.observedActives[id]) then av.activesReplay[id] = true end
+    if av.observedActives[id] and next(av.observedActives[id]) then av.activesReplay[id] = true end
     print('[mp] puppet spawned for ' .. name .. ' (#' .. tostring(id) .. ')')
     -- Identity that arrived before the spawn applies now, so the first visible frame
     -- already has the right look/equipment/health.
@@ -1171,6 +1171,7 @@ end
 -- for a short window and stop as soon as it sticks, rather than trusting a single apply.
 local restoreTarget = nil -- {cellKey=, x=, y=, z=, deadline=}
 local RESTORE_HOLD_SECONDS = 8
+local bootRoom = require('scripts.mp.bootroom') -- finding 924
 local RESTORE_EPSILON = 25 -- units; well inside the ~300u error this exists to catch
 
 local function dist3(a, b)
@@ -1216,13 +1217,52 @@ local function placeDone(why)
     end)
 end
 
+-- finding 924: a returning character waits in the boot room (bootroom.lua). Home is named to the page, and the
+-- teleport the hold below owes is made when its files are here.
+function kit.readHomeAhead(t)
+    mp.prefetchArrival(parseExteriorKey(t.cellKey) and '' or t.cellKey, t.x, t.y, t.z)
+    t.homeSince = core.getRealTime()
+    mp.set('homeWait', '1') -- the page's loading screen waits with us (index.html awaitRestore)
+end
+
+function kit.homeHere(t, now)
+    local here, waited = mp.arrived(), now - t.homeSince
+    if not here and waited < bootRoom.HOME_WAIT_S then return false end
+    t.homeSince = nil
+    t.deadline = now + RESTORE_HOLD_SECONDS
+    mp.set('homeWait', '0')
+    print(string.format('[mp] home %s after %.1f s', here and 'read ahead' or 'still on its way', waited))
+    return true
+end
+
 local function releaseRestoreHold(why)
+    if restoreTarget and restoreTarget.homeSince then
+        -- finding 924: a key pressed behind the loading screen, or a correction of the pose in this room, is no
+        -- reason to stay in it.
+        if why == 'controls' or why == 'snap' then return end
+        mp.set('homeWait', '0')
+    end
     placeDone('hold released: ' .. tostring(why))
     if restoreTarget then
         restoreTarget = nil
         mp.set('restoreHold', '0')
         print('[mp] restore hold released: ' .. tostring(why))
     end
+end
+
+-- OT3-1063 finding 809: THE AMULET OF MAGAS VOLAR WORKS ONCE (amuletDaedraScript: doneonce -1), and no
+-- door leads there. A single-player death in there loads a save from before the trip; here the dead come
+-- back in a town with an amulet that says nothing, and Lord Volar's Crescent Blade out of reach. A move the
+-- server orders out of there (a respawn, /stuck, staff) makes it ask again. His own death takes it away.
+function kit.amuletAgain()
+    pcall(function()
+        local player = playerScript()
+        if string.lower(player.cell.name) ~= 'magas volar' then return end
+        for _, item in ipairs(types.Actor.inventory(player):findAll('daedric_special')) do
+            local script = world.mwscript.getLocalScript(item)
+            if script then script.variables.doneonce, script.variables.reset = 0, 0 end
+        end
+    end)
 end
 
 -- OT3-1063 finding 800: A MOVE THE SERVER ORDERS IS WHERE THE PLAYER BELONGS. The hold above and the
@@ -1235,6 +1275,7 @@ function kit.orderedMove(why)
     releaseRestoreHold(why)
     if pendingRestore then pendingRestore.position = nil end
     if net.playerRecord then net.playerRecord.position = nil end
+    kit.amuletAgain()
     -- Finding 804: a chest or corpse window left open came along, and every take from it was refused.
     toPlayer('MP_OrderedMove', {})
 end
@@ -1303,6 +1344,7 @@ local function restorePositionTick(now)
     if not restoreTarget then return end
     local player = playerScript()
     if not player then return end
+    if restoreTarget.homeSince and not kit.homeHere(restoreTarget, now) then return end
     if now > restoreTarget.deadline then
         if dist3(player.position, restoreTarget) > RESTORE_EPSILON then
             print('[mp] restore position never took hold')
@@ -1345,6 +1387,22 @@ local function bootQuietTick(now)
     end
 end
 
+-- finding 924: joined with no place to go (nothing saved, or the cell is gone): out to the default start.
+local bootRoomState = {}
+function kit.bootRoomTick()
+    local player = playerScript()
+    if not player then return end
+    local what = bootRoom.step(bootRoomState, { system = mp.isSystem(), cellKey = shared.cellKeyOf(player.cell), now = core.getRealTime(),
+        joined = net.state == 'Joined', recordPending = pendingRestore ~= nil, positionPending = restoreTarget ~= nil })
+    if what == 'leave' then
+        mp.set('homeWait', '1')
+        player:teleport('', util.vector3(bootRoom.DEFAULT_START.x, bootRoom.DEFAULT_START.y, 0), { onGround = true })
+    elseif what == 'left' then
+        mp.set('homeWait', '0')
+        placeDone('default start')
+    end
+end
+
 local restoreWaitUntil = nil
 -- Item states waiting for a restore grant to land (restoreTick queues, selfStatesTick applies).
 local pendingSelfStates = nil
@@ -1380,11 +1438,22 @@ local function restoreTick()
     -- Creating the item before its record exists loses it. Wait for the registry, bounded:
     -- a record the server no longer has must not hold the whole restore hostage.
     local now = core.getRealTime()
+    -- Finding 627: every part of the record that names one, not only the pack: with nothing made in
+    -- the pack, a made spell in the book, on a quick key, readied or still running went out under an
+    -- id this engine did not know yet, and was dropped. MP_RestoreDone ends the wait early: the
+    -- server has sent every record it has by then (finding 609).
     restoreWaitUntil = restoreWaitUntil or (now + 8)
-    if now < restoreWaitUntil then
-        for _, entry in ipairs(pendingRestore.inventory or {}) do
-            local id = tostring(entry.id or '')
-            if id:sub(1, 3) == 'mp_' and not worldmp.isNetRecord(id) then return end
+    if now < restoreWaitUntil and not kit.restoreSetIn then
+        local function owed(v)
+            if type(v) == 'string' then return v:sub(1, 3) == 'mp_' and not worldmp.isNetRecord(v) end
+            if type(v) ~= 'table' then return false end
+            for _, x in pairs(v) do
+                if owed(x) then return true end
+            end
+            return false
+        end
+        for _, part in ipairs({ 'inventory', 'equipment', 'spells', 'quickKeys', 'selection', 'actives' }) do
+            if owed(pendingRestore[part]) then return end
         end
     end
     restoreWaitUntil = nil
@@ -1532,14 +1601,14 @@ local function restoreTick()
         if keepLive then print('[mp] restore: warm resume keeps the live position (' .. tostring(keepWhy) .. ')') end
     end
     if record.position and not keepLive then
-        teleportPlayerTo(record.position)
         restoreTarget = {
             cellKey = record.position.cellKey,
             x = record.position.x, y = record.position.y, z = record.position.z,
             deadline = core.getRealTime() + RESTORE_HOLD_SECONDS,
         }
         mp.set('restoreHold', '1')
-    else
+        if bootRoom.here(player) then kit.readHomeAhead(restoreTarget) else teleportPlayerTo(record.position) end
+    elseif keepLive or not bootRoom.here(player) then -- finding 924: else still owed, bootRoomTick
         placeDone(keepLive and 'kept the live spot' or 'no saved spot')
     end
     end)
@@ -1555,6 +1624,10 @@ local function restoreTick()
     -- the map is shared), replayed through the same handler a peer's discovery uses.
     if type(record.explored) == 'table' and #record.explored > 0 then
         worldmp.handlers.MP_WorldMapExplored({ cellKeys = record.explored })
+    end
+    -- Finding 558: and the places somebody marked on it.
+    if type(record.mapShown) == 'table' and worldmp.handlers.MP_MapShown then
+        worldmp.handlers.MP_MapShown({ names = record.mapShown })
     end
     end)
     run('mapIds', function()
@@ -1735,6 +1808,7 @@ local function start()
         phaseHomeFn = objects.phaseHomeOf, -- OT3-1165: the cell whose phase view tagged an actor
         anyPhaseHomeFn = objects.anyPhaseHome,
         avatarPhaseFn = function(id) return avatarPhase[id] end, -- OT3-819: the phase of an avatar a summoner fights
+        puppetsFn = function() return puppets end, -- finding 519
         ownCellKeyFn = function() return ownCellKeyCache end,
         ownIdFn = function() return net.state == 'Joined' and net.playerId or nil end,
         actorDeathFn = function(obj)
@@ -1819,6 +1893,7 @@ local function start()
         farContainersSettledFn = objects.farContainersSettled, -- finding 498 (OT3-1882)
         resolveInCellFn = objects.resolveInCell, -- finding 130 (OT3-1594): cross-cell member-write targets (finding 499: given to actors.init before, so never used)
         charIdFn = function() return net.characterId end, -- finding 594
+        restoreOwedFn = function() return pendingRestore ~= nil end, -- finding 599
         noticeFn = notice,
         phaseRefusedFn = function(target) toPlayer('MP_PhaseRefused', { target = target }) end, -- OT3-273
         rosterNameFn = rosterName,
@@ -1889,6 +1964,7 @@ local function start()
             wasJoined = true
             -- OT3-1063 (finding 022): our id in the engine's party table (PartyState may come first).
             if not mp.isSystem() then pcall(mp.setLocalPlayer, net.playerId or 0) end
+            kit.restoreSetIn = false -- finding 627: this session's records are still to come
             -- OT3-987: whether this welcome carried a record, for identity.lua (player context):
             -- its appearance waits for that record to be applied instead of sending the boot
             -- template's look. Written here, in the call that makes the session Joined, so the
@@ -1897,7 +1973,7 @@ local function start()
                 require('openmw.storage').globalSection('mpSession'):set('recordPending',
                     net.playerRecord ~= nil and not mp.isSystem())
                 -- finding 402: and its placement is owed (placeDone clears it)
-                require('openmw.storage').globalSection('mpSession'):set('placePending', net.playerRecord ~= nil and not mp.isSystem())
+                require('openmw.storage').globalSection('mpSession'):set('placePending', (net.playerRecord ~= nil or bootRoom.here(playerScript())) and not mp.isSystem())
             end)
             -- OT3-278: a fresh character is built in THIS engine; a later resume is warm.
             if not net.playerRecord then net.restoredChar = net.characterId end
@@ -2249,6 +2325,7 @@ local eventHandlers = {
     -- OT3-278 (state F9): the server has sent the whole restore set (after GlobalScriptsSync).
     MP_RestoreDone = function()
         quests.applyStoredTail() -- finding 1157: what this page's storage still held, before the scripts run
+        kit.restoreSetIn = true -- finding 627: no record the login waits for is still on its way
         quests.itemVarsReady() -- finding 594: what an item's script holds is filed from here on
         toPlayer('MP_ScriptGate', { done = true })
         av.holdPreRestoreToggles(false) -- OT3-1580: scripts run on the restored state from here
@@ -2399,7 +2476,9 @@ local eventHandlers = {
         -- body. The catch-up (a resync: the server hands it over whenever that player comes into
         -- view) often lands before the body exists or just before a look rebuilds it, and a
         -- rebuilt body starts bare; spawnPuppet then queues the replay (activesReplayTick).
-        if observer and not data.replay then
+        -- Finding 865: so does the peer, with the moment each one began (`from`).
+        local now = core.getRealTime()
+        if not data.replay then
             local seen = av.observedActives[data.id]
             if data.resync or not seen then seen = {}; av.observedActives[data.id] = seen end
             -- The owner's instance key (a string on the wire; a number keyed as '%.0f').
@@ -2409,7 +2488,10 @@ local eventHandlers = {
                 return type(k) == 'number' and string.format('%.0f', k) or tostring(k)
             end
             for i, sp in ipairs(data.add or {}) do
-                if type(sp) == 'table' then local k = opKey(sp, i); seen[k] = sp end
+                if type(sp) == 'table' then
+                    seen[opKey(sp, i)] = observer and sp
+                        or { key = sp.key, id = sp.id, effects = sp.effects, mags = sp.mags, from = now - (tonumber(sp.elapsed) or 0) }
+                end
             end
             for _, sp in ipairs(data.remove or {}) do
                 if type(sp) == 'table' then
@@ -2431,6 +2513,12 @@ local eventHandlers = {
         end
         local spells = types.Actor.activeSpells(p.obj)
         av.ownerActive[data.id] = av.ownerActive[data.id] or {}
+        -- Finding 865: A BODY THE PEER DOES NOT SIMULATE TAKES NOTHING YET. In a cell it has not loaded the
+        -- engine only queues the spell: it began, at full length, when the player got there, and one that had
+        -- ended meanwhile could not be taken off (a queued spell is not listed). The replay hands it over then.
+        local waits = not observer and not data.replay and not av.simulated(p.obj)
+        if waits and data.add and #data.add > 0 then av.activesReplay[data.id] = true end
+        if not observer and data.replay then av.ownerActive[data.id] = {} end
         -- A RESYNC IS THE WHOLE SET: what the body carries from before goes first (its glows too),
         -- so a set handed over twice is applied once.
         if observer and data.resync then
@@ -2444,7 +2532,7 @@ local eventHandlers = {
             end)
             pcall(function() p.obj:sendEvent('MP_EffectFx', { reset = true }) end)
         end
-        for _, sp in ipairs(data.add or {}) do
+        for _, sp in ipairs(waits and {} or data.add or {}) do
             local localId = sp.id and worldmp.toLocal(sp.id)
             local effects = sp.effects or {}
             if observer and localId then effects = av.visibleEffectIndexes(localId, effects) end
@@ -2455,10 +2543,10 @@ local eventHandlers = {
                 -- #359: the SAME record from the same owner never stacks (a second add refreshes
                 -- the instance): eight "Fortify Health 100" adds of one custom spell were eight
                 -- times the effect. Distinct records still stack (two different potions).
-                local stack = (av.ownerActive[data.id][localId] or 0) <= 1
+                local stack = (av.ownerActive[data.id][localId] or 0) <= 1 and (observer or not data.replay)
                 local ok, err = pcall(function()
                     spells:add({ id = localId, effects = effects, caster = p.obj, stackable = stack,
-                        magnitudes = av.rolledMagnitudes(sp),
+                        magnitudes = av.rolledMagnitudes(sp), elapsed = not observer and tonumber(sp.elapsed) or nil,
                         ignoreResistances = true, ignoreSpellAbsorption = true, ignoreReflect = true, quiet = true })
                 end)
                 if not ok then print('[mp] avatar active effect add failed: ' .. tostring(err)) end
@@ -2779,7 +2867,7 @@ local eventHandlers = {
         end
         despawnPuppet(data.id)
         av.observedActives[data.id] = nil -- OT3-1063: gone for good, and a rejoin is caught up afresh
-        av.activesReplay[data.id] = nil
+        av.activesReplay[data.id], av.effectsSay[data.id] = nil, nil
         actors.forgetFollowers(data.id) -- gone for good: their companions stop being theirs
         actors.forgetPersonals(data.id) -- finding 564
         remoteCell[data.id] = nil
@@ -3703,6 +3791,9 @@ local eventHandlers = {
         -- spellbook diff would lose that race.
         pcall(function() types.Actor.spells(playerScript()):add(spellId) end)
         mp.sendEvent('PlayerSpellbook', { add = { spellId }, remove = {} })
+        -- And the cast itself: a player's press says CombatCast (player.lua), and the server drops a
+        -- spell hit with no cast before it (s1717's first run: both hits, "nothing was tested").
+        combat.onCast({ spellId = spellId })
         local okAdd, err = pcall(function()
             types.Actor.activeSpells(victim):add({
                 id = spellId, effects = { 0 },
@@ -4051,7 +4142,7 @@ local eventHandlers = {
     -- second Staada in front of everyone who already killed theirs.
     mpQuestSpawn = function(data)
         if not data.recordId then return end
-        local cell, pos
+        local cell, pos, anchor
         if type(data.x) == 'number' then
             -- Backlog 214: a client's script placed an actor at a known spot (PlaceAtPC on a
             -- GetPCSleep / OnActivate / dialogue result) and its engine declined to build it;
@@ -4068,7 +4159,6 @@ local eventHandlers = {
         else
             -- On the peer the server names the player it is owed to (forId) and the encounter
             -- is placed beside THEIR avatar, where it is simulated like any other actor.
-            local anchor
             if mp.isSystem() then
                 local p = data.forId ~= nil and puppets[data.forId]
                 anchor = (p and p.obj and p.obj:isValid()) and p.obj or nil
@@ -4084,15 +4174,21 @@ local eventHandlers = {
         -- players' avatars neither meet it nor draw its AI (mwmp/phases.hpp).
         local private = mp.isSystem() and data.private == true and data.forId ~= nil
         local ok, err = pcall(function()
-            for _ = 1, n do
+            for i = 1, n do
+                -- Finding 518: beside a body, where the engine finds room (one direction each).
+                if anchor and mp.spotBeside then
+                    local x, y, z = mp.spotBeside(anchor, (i - 1) % 4, 212)
+                    if x then pos = util.vector3(x, y, z) end
+                end
                 local obj = world.createObject(data.recordId)
+                if mp.isSystem() then actors.voidheal.born('o:' .. obj.id, core.getRealTime(), data.forId) end -- finding 519
                 if private then
                     objects.privateSpawnFor[obj.id] = data.forId
                     if type(data.phase) == 'string' and data.phase ~= '' and mp.setRefPhases then
                         pcall(mp.setRefPhases, obj, { data.phase })
                     end
                 end
-                obj:teleport(cell, pos)
+                obj:teleport(cell, pos, { onGround = true }) -- set down, as vanilla's safePlaceObject does
             end
         end)
         if ok then
@@ -4718,6 +4814,9 @@ I.Activation.addHandlerForType(types.Door, guard.hook('global.doorCellLoad', fun
         return types.Lockable.objectIsInstance(door) and types.Lockable.isLocked(door)
     end)
     if lockOk and locked then return end
+    -- OT3-1063 finding 811: A DOOR IS THE PLAYER'S OWN ACT too. Activate is no movement key, so the
+    -- login's hold (restorePositionTick) stood them back in the room they had just left.
+    if restoreTarget then releaseRestoreHold('door') end
     signalCellLoad()
 end))
 
@@ -4734,18 +4833,27 @@ guard.handlers(eventHandlers, { mpBody = true })
 -- OT3-1063 (finding 013): a body that was spawned or rebuilt, or one the catch-up reached before
 -- it was placed, is given what its player is under as soon as it stands in a cell: the whole set,
 -- as a resync (no landing burst; what it carried goes first, so a second replay changes nothing).
+-- On the peer (finding 865) as soon as the peer simulates it, each effect with the time it has run.
 local function activesReplayTick()
+    if next(av.activesReplay) == nil then return end
+    local now, system = core.getRealTime(), mp.isSystem()
+    if system and now < (av.activesReplayAt or 0) then return end
+    av.activesReplayAt = now + 0.25 -- a far body can wait for minutes: not every frame
     for id in pairs(av.activesReplay) do
         local p = puppets[id]
         local okV, valid = pcall(function() return p and p.obj:isValid() end)
         if not (okV and valid) then
             av.activesReplay[id] = nil
-        elseif p.obj.cell then
+        elseif (system and av.simulated(p.obj)) or (not system and p.obj.cell) then
             av.activesReplay[id] = nil
             local add = {}
-            for _, sp in pairs(av.observedActives[id] or {}) do add[#add + 1] = sp end
+            for _, sp in pairs(av.observedActives[id] or {}) do
+                if system then sp.elapsed = math.max(0, now - sp.from) end
+                add[#add + 1] = sp
+            end
             if #add > 0 then
                 eventHandlers.MP_AvatarActiveSpells({ id = id, add = add, remove = {}, resync = true, replay = true })
+                if system then av.effectsSay[id] = {} end
             end
         end
     end
@@ -4803,6 +4911,7 @@ return guard.script({
             tickStep('bootPackTick', kit.bootPackTick) -- finding 540
             tickStep('restoreTick', restoreTick)
             tickStep('restorePositionTick', function() restorePositionTick(core.getRealTime()) end)
+            tickStep('bootRoomTick', kit.bootRoomTick) -- finding 924
             tickStep('landingTick', kit.landingTick) -- finding 803
             tickStep('bootQuietTick', function() bootQuietTick(core.getRealTime()) end) -- finding 400
             tickStep('puppetTick', puppetTick)

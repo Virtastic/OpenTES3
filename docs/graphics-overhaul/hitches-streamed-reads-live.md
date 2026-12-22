@@ -1,5 +1,10 @@
 # Live hitches are streamed reads, and voice lines lead (passes 321, 322)
 
+> **Pass 323 corrects the counts below.** The page names at most **30 slow reads a page**, and only those over 300 ms; 11 sessions hit
+> that limit, mostly while loading. The rankings are therefore cut short and the totals too low. Telemetry without that limit: the game
+> stood still **448 s in 9.7 visible hours**, in 6,859 reads; the named ones explain about 170 s of it. The "unexplained 0.4 s" is not a sleeping connection
+> (checked). V1 and V2 have landed (`50cbf9048`, `99acc249a`). What removes the rest: [`loading-archive-order.md`](loading-archive-order.md).
+
 OT3-1065, notes only. Live telemetry 2026-12-13..22, hotfix 13: 6346 five-second windows, 24 sessions, 8.8 hours, tab
 visible, more than 2 minutes after load. A hitch is a window whose worst frame is >= 100 ms: 947 windows (15%).
 
@@ -53,7 +58,7 @@ those neighbours. In all 82 such reads they were of one kind, so the kind is a g
 **All archive reads together are more: 82 reads, 95 s.** Rank them again from the first live logs with OT3-2053.
 
 With no cell yet (loading, so no frozen play): archive textures 74 s, splash screens 55 s (worst 7.7 s), game files 36 s, pack meshes
-28 s, archive meshes 23 s, voices 16 s, archive directories 27 s. The splash is a picture nobody needs to wait for: next in line.
+28 s, archive meshes 23 s, voices 16 s, archive directories 27 s. The splash is a picture nobody needs to wait for: fixed on the branch the same day (OT3-1231, `96957270c`), not live.
 
 Counted by file name, 132 reads were voices, in 16 of the 43 sessions that sent streaming telemetry. The time hardly depends on the
 file: it is a round trip, not size. The edge answers this machine in 0.10-0.15 s, so some 0.4 s of each wait is unexplained and was not

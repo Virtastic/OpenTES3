@@ -50,6 +50,8 @@ namespace MWPhysics
 
         void setValidTargets(const std::vector<MWWorld::Ptr>& targets);
         bool isValidTarget(const btCollisionObject* target) const;
+        /// Finding 961: actors this shot goes past whatever the valid targets say.
+        void setPassedBy(const std::vector<MWWorld::Ptr>& actors);
 
         btVector3 getHitPosition() const { return mHitPosition; }
 
@@ -66,6 +68,7 @@ namespace MWPhysics
         btVector3 mHitNormal;
 
         std::vector<const btCollisionObject*> mValidTargets;
+        std::vector<const btCollisionObject*> mPassedBy;
 
         mutable std::mutex mMutex;
 

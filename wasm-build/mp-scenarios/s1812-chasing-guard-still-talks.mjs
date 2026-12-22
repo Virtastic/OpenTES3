@@ -5,11 +5,11 @@
 // every viewer. Put on B's AI-off copy it never ended, and Npc::activate answered B "in combat" for the rest
 // of the visit.
 //   * A takes an owned item with the guard in the room: A is wanted;
-//   * B, wanted for nothing, talks to that guard while A is wanted, and again after A's arrest window
-//     is gone: a dialogue opens both times and offers no jail-or-resist choice.
+//   * B, wanted for nothing, walks up to that guard and talks to him while A is wanted, twice, ten seconds
+//     apart: a dialogue opens both times and offers no jail-or-resist choice.
 // RETAIL DATA (Bloodmoon) + sim peer + TEST_HOOKS. Unrun at commit time (node --check only).
 import assert from 'node:assert/strict';
-import { bot } from './_dialogue.mjs';
+import { bot, talkTo } from './_dialogue.mjs';
 import { scriptMove } from './_contract.mjs';
 
 export const bootTimeoutMs = 420_000;
@@ -48,7 +48,7 @@ export default async function run(ctx) {
   await ctx.sleep(3_000); // the chase has been relayed
 
   for (const when of ['while A is wanted', 'ten seconds later']) {
-    const r = await bot(b, `talk:${GUARD}`, { timeoutMs: 45_000, what: `B talks to the guard ${when}` });
+    const r = await talkTo(ctx, b, GUARD).catch((e) => { throw new Error(`B could not talk to the guard ${when} (finding 561): ${e.message}`); });
     assert.ok(r.info || (r.topics || []).length > 0, `the guard would not talk to B ${when} (finding 561)`);
     assert.ok(!isArrest(r), `B, wanted for nothing, was offered the arrest ${when} (choices ${JSON.stringify(r.choices)})`);
     await bot(b, 'bye', { allowFail: true });

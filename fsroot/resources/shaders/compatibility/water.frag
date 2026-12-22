@@ -53,9 +53,20 @@ const float WOBBLY_SHORE_FADE_DISTANCE = 6200.0;   // fade out wobbly shores to 
 
 // -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -
 
+// OT3-2066: the sea follows the weather's wind (water.cpp, from waterlook.hpp Sea). x: the sea state, 0 calm
+// (Clear, Cloudy) to 1 (Ashstorm, Blight, Blizzard), eased; y: the wave travel the wind added so far, on
+// top of the calm drift; z: 1 = the far sea takes a larger octave (mid and high). All 0 = the calm sea.
+// The travel is summed on the CPU: a speed that changes, times the clock, would race the whole sea
+// sideways for as long as the weather changes.
+uniform vec4 waterSea;
+const float WAVE_CHOPPYNESS_STORM = 0.12;
+const float SEA_FAR_START = 6000.0; // the wave map repeats every 3600 units: from here it reads as a grid
+const float SEA_FAR_END = 16000.0;
+
 vec2 normalCoords(vec2 uv, float scale, float speed, float time, float timer1, float timer2, vec3 previousNormal)
 {
-  return uv * (WAVE_SCALE * scale) + WIND_DIR * time * (WIND_SPEED * speed) -(previousNormal.xy/previousNormal.zz) * WAVE_CHOPPYNESS + vec2(time * timer1,time * timer2);
+  return uv * (WAVE_SCALE * scale) + WIND_DIR * ((time * WIND_SPEED + sign(time) * waterSea.y) * speed)
+      - (previousNormal.xy/previousNormal.zz) * mix(WAVE_CHOPPYNESS, WAVE_CHOPPYNESS_STORM, waterSea.x) + vec2(time * timer1,time * timer2);
 }
 
 uniform sampler2D rippleMap;
@@ -184,14 +195,23 @@ void main(void)
     float distortionLevel = 2.0;
     rippleAdd += distortionLevel * vec3(texture2D(rippleMap, rippleMapUV).ba * blendFar * blendClose, 0.0);
 
-    vec2 bigWaves = BIG_WAVES;
-    vec2 midWaves = mix(MID_WAVES, MID_WAVES_RAIN, rainIntensity);
+    vec2 bigWaves = BIG_WAVES * (1.0 + 1.5 * waterSea.x);
+    vec2 midWaves = mix(MID_WAVES, MID_WAVES_RAIN, rainIntensity) * (1.0 + waterSea.x);
     vec2 smallWaves = mix(SMALL_WAVES, SMALL_WAVES_RAIN, rainIntensity);
-    float bump = mix(BUMP,BUMP_RAIN,rainIntensity);
+    float bump = max(mix(BUMP,BUMP_RAIN,rainIntensity), BUMP * (1.0 + 1.2 * waterSea.x));
 
     vec3 normal = (normal0 * bigWaves.x + normal1 * bigWaves.y + normal2 * midWaves.x +
                    normal3 * midWaves.y + normal4 * smallWaves.x + normal5 * smallWaves.y + rippleAdd);
     normal = normalize(vec3(-normal.x * bump, -normal.y * bump, normal.z));
+
+    // OT3-2066: far out only the two largest octaves survive the mipmaps, and their repeat shows as rows.
+    // Blend them toward one octave four times larger and as steep as they are.
+    if (waterSea.z > 0.5)
+    {
+        vec3 normalFar = 2.0 * texture2D(normalMap, normalCoords(UV, 0.0125, 0.02, waterTimer, -0.004, -0.0015, vec3(0.0, 0.0, 1.0))).rgb - 1.0;
+        float seaFar = 0.85 * smoothstep(SEA_FAR_START, SEA_FAR_END, distance(position.xyz, (gl_ModelViewMatrixInverse * vec4(0.0, 0.0, 0.0, 1.0)).xyz));
+        normal = normalize(mix(normal, normalize(vec3(-normalFar.xy * bump * 0.35, 1.0)), seaFar));
+    }
 
     vec3 sunWorldDir = normalize((gl_ModelViewMatrixInverse * sun.position).xyz);
     vec3 cameraPos = (gl_ModelViewMatrixInverse * vec4(0,0,0,1)).xyz;

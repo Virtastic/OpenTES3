@@ -80,8 +80,8 @@ test('engine: every scope of the frame feeds a phase, plus the update and render
 });
 
 // phases= is an average over 5 s: one frame of a second in it reads as a few ms. The parts of the
-// window's longest frame are said on their own (live, 2026-12-13..22: 267 of 809 windows with a frame
-// over 200 ms showed no stream wait and no pipeline that explained it).
+// window's longest frame are said on their own (live, 2026-12-13..22: in 232 of the 809 windows with a
+// frame over 200 ms neither stream waits nor pipelines made up half of it; 123 changed cell, 109 did not).
 test('page: long= names the parts of the longest frame of the window, once', pageOpts, () => {
   const m = /\n function omwLongFrame\(f\)\{[\s\S]*?\n \}\n/.exec(page);
   assert.ok(m, 'omwLongFrame is defined');

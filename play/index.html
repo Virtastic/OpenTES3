@@ -571,7 +571,7 @@ function omwBootResourceMarks(entries){
      programsNew: (b.programsNew || 0) - (a.programsNew || 0), linkMs: (b.linkMs || 0) - (a.linkMs || 0), linkMaxMs: b.linkMaxMs || 0 };
  }
  // The [telemetry] fields: the same names on both renderers (WebGPU from its recorder's 5 s window;
- // it has no program or texture-bind counts and no GPU timer here). '' when nothing was published.
+ // it has no program or texture-bind counts). '' when nothing was published.
  // OT3-1547: memory actually in use in the wasm heap. heapMb is the wasm memory's size, which
  // rarely moves off its initial reservation, so it says nothing about per-tier use. usedMb is the
  // allocator's break, sbrk(0) (exported by link-openmw.sh): every byte below it has been handed to
@@ -593,6 +593,52 @@ function omwBootResourceMarks(entries){
      return ' usedMb=' + Math.round(top / 1048576);
    } catch (e) { return ''; }
  }
+ // OT3-1137: GRAPHICS MEMORY, WebGPU only. No browser says how much a page holds, so this counts what the
+ // page asked the device for and has not destroyed (every object of the engine is made through these two
+ // calls). An estimate: the driver's padding and the canvas's own textures are not in it, and an object
+ // that was dropped without destroy() stays counted, which is what finding 1041 was about.
+ /*GPUMEM*/
+ var omwGpuMem = (function(){
+   var n = { tex: 0, buf: 0, on: false };
+   // Bytes per 4x4 block, or per pixel.
+   function level(format, w, h){
+     if (/^(bc|etc2|eac|astc-4x4)/.test(format))
+       return Math.ceil(w / 4) * Math.ceil(h / 4) * (/^(bc1|bc4|etc2-rgb8|eac-r11)/.test(format) ? 8 : 16);
+     var px = /^(r8|stencil8)/.test(format) ? 1 : /^(rg8|r16|depth16)/.test(format) ? 2
+       : /^(rgba32)/.test(format) ? 16 : /^(rgba16|rg32|depth32float-stencil8)/.test(format) ? 8 : 4;
+     return w * h * px;
+   }
+   function textureBytes(d){
+     var s = d.size || {}, w = s.width || s[0] || 1, h = s.height || s[1] || 1, sum = 0;
+     for (var i = 0; i < (d.mipLevelCount || 1); i++) sum += level(String(d.format), Math.max(1, w >> i), Math.max(1, h >> i));
+     return sum * (s.depthOrArrayLayers || s[2] || 1) * (d.sampleCount || 1);
+   }
+   function count(make, kind, key, bytes){
+     var D = window.GPUDevice.prototype, O = window[kind].prototype, create = D[make], destroy = O.destroy;
+     D[make] = function(d){
+       var o = create.apply(this, arguments);
+       try { n[key] += (o.__omwBytes = Number(bytes(d)) || 0); } catch (e) {}
+       return o;
+     };
+     O.destroy = function(){
+       if (this.__omwBytes) { n[key] -= this.__omwBytes; this.__omwBytes = 0; }
+       return destroy.apply(this, arguments);
+     };
+   }
+   try {
+     if (window.GPUDevice && window.GPUTexture && window.GPUBuffer) {
+       count('createTexture', 'GPUTexture', 'tex', textureBytes);
+       count('createBuffer', 'GPUBuffer', 'buf', function(d){ return d.size; });
+       n.on = true;
+     }
+   } catch (e) {}
+   return n;
+ })();
+ function omwGpuMemTelemetry(renderer){
+   if (!omwGpuMem.on || renderer !== 'webgpu') return '';
+   return ' gpuMb=' + Math.round((omwGpuMem.tex + omwGpuMem.buf) / 1048576) + ' gpuBufMb=' + Math.round(omwGpuMem.buf / 1048576);
+ }
+ /*END GPUMEM*/
  // OT3-1793: why a WebGPU frame lacks a texture or a mesh, summed over the 5 s window (wgpu_scene.cpp
  // HealthWindow; not per frame): draws missing a WGSL module / a texture / a uniform GL has, draws
  // skipped, kept draws, async pipelines still pending at the window end (OT3-1789), async creations
@@ -608,7 +654,11 @@ function omwBootResourceMarks(entries){
    var r = function(v, d){ return typeof v === 'number' && isFinite(v) ? v.toFixed(d) : '-'; };
    // OT3-1074 follow-up: the 5 s window's new pipelines and the ms spent creating them (an engine
    // that publishes them; an older one sends the line as before).
-   if (chosen === 'webgpu') return wgpu ? ' draws=' + r(wgpu.draws, 0) + ' gpuMs=-'
+   // OT3-1893: the GPU's ms per frame, measured by timestamps (wg_gputime.hpp) with the parts of it by pass, or
+   // '-' and gpuEstMs=, an estimate from above, on a device without them.
+   if (chosen === 'webgpu') return wgpu ? ' draws=' + r(wgpu.draws, 0) + ' gpuMs=' + r(wgpu.gpuMs, 2)
+     + (typeof wgpu.gpuMs === 'number' ? ' gpuMaxMs=' + r(wgpu.gpuMaxMs, 1) + ' gpuParts=' + ['Shadow', 'Before', 'Scene', 'Post', 'Canvas'].map(function(p){ return p.toLowerCase() + ':' + r(wgpu['gpu' + p], 1); }).join(',')
+       : typeof wgpu.gpuEstMs === 'number' ? ' gpuEstMs=' + r(wgpu.gpuEstMs, 1) : '')
      + (typeof wgpu.pipelinesNew === 'number' ? ' pipelinesNew=' + r(wgpu.pipelinesNew, 0) + ' pipelineMs=' + r(wgpu.pipelineMs, 1) : '')
      + omwWgpuHealthTelemetry(wgpu) : '';
    if (!gl || !gl.frames) return '';
@@ -1460,6 +1510,7 @@ function omwBootResourceMarks(entries){
      var line = '[telemetry] fps=' + (frames / secs).toFixed(1) + ' worstFrameMs=' + Math.round(worstGap)
        + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + ' cores=' + ((window.__omwTier && window.__omwTier.cores) || '-') + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
        + omwUsedHeapTelemetry(window.Module) // OT3-1547: MB below the allocator's break ('' on an older engine)
+       + omwGpuMemTelemetry(window.__omwRenderer && window.__omwRenderer.chosen) // OT3-1137: '' on WebGL2
        + (window.__omwRendererTelemetry ? window.__omwRendererTelemetry() : '') // OT3-258: '' unless the renderer was opted into
        + omwRtTelemetry(window.__omwRt) // OT3-1822: '' on WebGL2
        // OT3-1074: draws, program switches, texture binds and GPU ms per frame (5 s window).
@@ -1647,7 +1698,7 @@ function omwBootResourceMarks(entries){
      if (boot) {
        boot = false;
        // Where this player's boot went, once per page: ms from navigation start (see __omwMark).
-       try { if (window.StreamFS && window.StreamFS.record) window.StreamFS.record(false); } catch (e) {}
+       try { if (window.StreamFS && window.StreamFS.record) window.StreamFS.record(false); window.StreamFS.started(); } catch (e) {}
        try { if (window.__omwMark) window.__omwMark('released');
          var B = window.__omwBoot || {};
          // A WORLD SWITCH, end to end: wall time from the click (rebootIntoWorld) to holding the
@@ -2555,7 +2606,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // so the tests' cut of the page (server/test/pagecut.ts) carries it.
  function omwOutdoorLooks(){
    return {
-     distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m }
+     distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m },
+     seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web sea state = [12]$/m }
    };
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
@@ -3163,6 +3215,23 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        + (plan.lighter ? ', lighter (R' + omwRtRung(mask) + ')' : '') + (plan.snap ? ', canvas height in 128s' : ''), 'err');
      gpuReloadSame('Graphics context lost', 'The browser lost the graphics card for a moment. Your game is safe. Reloading…');
    };
+   // Finding 1043: no room on the graphics card for an ordinary texture or buffer (type 3,
+   // WGPUErrorType_OutOfMemory; a render target steps down in place, omwWebGpuRtOom). What was made is
+   // invalid, every frame that names it is refused and the picture stands still, so this does not wait for
+   // a burst: the reload gives all of the memory back, and WebGPU starts again lighter, as after a lost
+   // device. Only when that did not cure it does this tab go on with WebGL2; it is never remembered.
+   function gpuFull(detail){
+     if (failing) return;
+     var rt = window.__omwRt, now = Date.now(), rec = null;
+     try { rec = JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null'); } catch (e) { rec = null; }
+     var plan = omwGpuLostPlan({ message: detail, runMs: -1, hidden: false, rtMs: 0, rec: rec, now: now });
+     if (!plan.retry) { window.omwWebGpuFail('gpu-oom', detail); return; }
+     sess('set', 'opentes3.gpuRetry', JSON.stringify({ n: (rec && rec.n > 0 ? rec.n : 0) + 1, at: now }));
+     var mask = (rt ? rt.mask : 0) | OMW_RT_LIGHTER;
+     rtKeep(mask);
+     append('[renderer] webgpu out of memory (' + detail + ') -- reloading on webgpu, lighter (R' + omwRtRung(mask) + ')', 'err');
+     gpuReloadSame('Adjusting graphics', 'Your graphics card is short of memory. Your game is safe. Reloading with lighter graphics…');
+   }
    // The engine's uncaptured-error callback (omw_webgpu.cpp onUncapturedError); the engine has
    // already printed the error itself as a [gpu] error line.
    var errTimes = [];
@@ -3170,7 +3239,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var r = window.__omwRenderer;
      if (!r || r.chosen !== 'webgpu') return;
      r.gpuErr = (r.gpuErr | 0) + 1;
-     if (omwGpuErrorFatal(type, message))
+     if (type === 3) gpuFull(String(message || '').slice(0, 160));
+     else if (omwGpuErrorFatal(type, message))
        window.omwWebGpuFail('gpu-errors-pipeline', 'type=' + type + ': ' + String(message || '').slice(0, 160));
      else if (omwGpuErrorTrip(errTimes, Date.now(), OMW_GPU_ERROR_LIMIT))
        window.omwWebGpuFail('gpu-errors', errTimes.length + ' in ' + (OMW_GPU_ERROR_LIMIT.windowMs / 1000) + ' s, last type='
@@ -3750,6 +3820,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  window.__omwSyncfs = function(){
    try {
      if (typeof FS === 'undefined' || !FS.syncfs) return;
+     if (window.__omwStoreLoading) return; // finding 1081: memory is half filled; the load ends with a flush
      if (window.__omwSyncing) { window.__omwSyncAgain = true; return; }
      window.__omwSyncing = true;
      var st = window.__omwSyncStats, t0 = Date.now();
@@ -3868,8 +3939,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            window.__omwNewGame = true;
            return ['--skip-menu', '--new-game'];
          }
-         // Returning character: the default start, behind __omwAwaitRestore's held loading
-         // screen until the server's record has teleported us (no --start: backlog 406).
+         // Returning character: behind __omwAwaitRestore's held loading screen until the server's record
+         // has teleported us (no --start: backlog 406). Finding 924: they wait in a small room, not at the
+         // default start, whose surroundings (162 MB) nobody sees; World::startCellName asks for this flag,
+         // because translated game files may not have that room. ?bootroom=0: the default start (A/B).
+         window.__omwBootRoom = !/[?&]bootroom=0\b/.test(location.search);
          return ['--skip-menu'];
        }
      } catch (e) {}
@@ -3895,8 +3969,15 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    __omwPrefetch: function(text, mode){
      try {
        if (mode === 2 && /[?&]pfarea=0\b/.test(location.search)) return;
-       if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, mode === 1, mode === 2 ? 'area' : undefined);
+       // OT3-1697: mode 3 = where a trip may take the player: the rows of the Travel window, the Recall mark, the
+       // place a party leader went to (Scene::prefetchDestination). ?pftravel=0 drops them (A/B).
+       if (mode === 3 && /[?&]pftravel=0\b/.test(location.search)) return;
+       if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, mode === 1 || mode === 4, mode === 2 ? 'area' : mode === 3 ? 'trip' : mode === 4 ? 'arrival' : undefined);
      } catch (e) {}
+   },
+   // Finding 924: mode 4 = the place a returning character is put in next; the engine waits for this (bootroom.lua).
+   __omwArrived: function(){
+     return window.StreamFS && StreamFS.arrived ? StreamFS.arrived() : 1;
    },
    monitorRunDependencies: function(left){
      window.__omwDepsLeft = left;
@@ -4680,6 +4761,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            'web caustics = ' + (/[?&]caustics=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.caustics ? 'true' : 'false')) + '\n' +
            'web water colour = ' + (/[?&]uwcolor=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? '2' : '0') : String(REALWATER_TIER_DEFAULTS ? TIER.waterColour : Math.min(TIER.waterColour, 1))) + '\n' +
            'web shore foam = ' + (/[?&]foam=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.foam ? 'true' : 'false')) + '\n' +
+           // OT3-2066: the waves follow the weather's wind on every tier (arithmetic only); mid and high also
+           // break up the far sea's repeat (one more read of the wave map a water pixel). No new shader.
+           'web sea state = ' + (__outdoor('seastate') ? (__tier === 'low' ? '1' : '2') : '0') + '\n' +
            // OT3-1174: the wake ripple map, 512 texels (5 units a texel, 30 Hz) on low, 1024 (2.5, 60 Hz)
            // on mid and high: the same area and wave speed, an eighth of the work on low. ?ripplemap=512|1024
            // overrides (QA). The map sleeps after 4 s without a wake (engine default); ?ripplesleep=0
@@ -4818,6 +4902,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // in MP with a "Saving is disabled in multiplayer" message box. Off at the baseline
            // so the box never pops; singleplayer keeps the engine default.
            (ENV.OPENMW_MP_URL ? '[Saves]\nautosave = false\n' : '') +
+           // Finding 1040: the engine keeps the navigation mesh of the places left behind, 256 MB of it by
+           // its own count and 2.4 times that in the heap (measured on the retail land), and that heap is
+           // never given back. A smaller cache only means a place walked again is built again, in the
+           // background. Online it matters in character creation alone (mwmp/clientnavmesh.hpp).
+           (__tier === 'high' ? '' : '[Navigator]\nmax nav mesh tiles cache size = ' + (__tier === 'low' ? 32 : 64) * 1048576 + '\n') +
+           // OT3-1654: decoded sounds kept for the next time they are heard. The engine counts them as 16-bit
+           // samples; in the browser they are 32-bit AudioBuffers outside its heap, so its 64 MB is 128.
+           (__tier === 'low' ? '[Sound]\nbuffer cache min = 16\nbuffer cache max = 24\n' : '') +
            '[Shaders]\n' +
            // OT3-1104 (QA only; nothing is written without the parameter, so the engine default
            // stands: on, half an 8-bit step of noise on the scene write and on the gamma pass's output,
@@ -5077,6 +5169,22 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        // key bindings and settings run against IndexedDB directly; a failure there never holds
        // the boot (the player plays with what is there and the move retries next time).
        var __userRoot = '/userdata';
+       /*SPTAB*/
+       // Finding 1080: a second tab of the same single-player game waits for the first (two running
+       // copies would write over each other's saves). The loading screen says so, over the download
+       // lines that go on behind it, and the game starts by itself once the other tab is closed.
+       var __spTabWait = (function(){
+         var iv = 0;
+         function say(){
+           window.__omwLoading.set(null, window.OmwSpSaves.sourceLabel(window.__omwSpSource) + ' is open in another tab',
+             'Close that tab and the game starts here. Only one tab at a time can use your saves.');
+         }
+         return {
+           on: function(){ if (iv) return; append('[sp] waiting: this game is open in another tab', 'warn'); say(); iv = setInterval(say, 500); },
+           off: function(){ if (!iv) return; clearInterval(iv); iv = 0; window.__omwLoading.set(null, 'Loading', ''); }
+         };
+       })();
+       /*END SPTAB*/
        if (!window.__omwMPEnabled && window.OmwSpSaves) {
          window.__omwSpSource = window.OmwSpSaves.sourceOf(location.search);
          __userRoot = window.OmwSpSaves.spPaths(window.__omwSpSource).root;
@@ -5093,8 +5201,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // The "single player running" lock before the mount: an import from the front page
            // refuses while it is held (spsaves.js holdRunning), and one already writing
            // finishes before this tab reads the store.
-           .then(function(){ return window.OmwSpSaves.holdRunning(window.__omwSpSource); })
-           .then(function(held){ if (held === false) append('[sp] no Web Locks here: an import in another tab is not blocked while this game runs'); },
+           .then(function(){ return window.OmwSpSaves.holdRunning(window.__omwSpSource, null, __spTabWait.on); })
+           .then(function(held){ __spTabWait.off(); if (held === false) append('[sp] no Web Locks here: an import in another tab is not blocked while this game runs'); },
                  function(){})
            .then(function(){ __mountUserStore(); removeRunDependency('sp-store'); });
        } else __mountUserStore();
@@ -5266,6 +5374,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          };
        }
        /*END SPSYNCFAIL*/
+       // Finding 1081: a save that could not be read is missing from the Load menu. Said once, when the
+       // game is on the screen.
+       function __spTellUnread(r){
+         var n = r.unread.filter(function(k){ return /\.omwsave$/i.test(k); }).length;
+         if (!r.failed && !n) return;
+         if (!(window.__omwBoot && window.__omwBoot.firstFrame !== undefined)) { setTimeout(function(){ __spTellUnread(r); }, 1000); return; }
+         __spToast((r.failed ? 'Your saves could not be read from this browser\u2019s storage.'
+                             : n === 1 ? 'One of your saves could not be read from this browser\u2019s storage.'
+                                       : n + ' of your saves could not be read from this browser\u2019s storage.')
+           + ' Nothing was deleted. Reload the page to try again.');
+       }
        function __spToast(msg){
          try {
            var t = document.createElement('div');
@@ -5338,6 +5457,51 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          document.body.appendChild(b);
        })();
        // ---- OT3-293 SP DOWNLOAD SAVE (end) ----
+       /*STOREGUARD*/
+       // Finding 1081: A FLUSH NEVER DELETES WHAT THIS PAGE DID NOT GET TO READ. FS.syncfs writes the
+       // store in memory over IndexedDB and deletes there every file memory lacks. So an entry the
+       // browser could not read was deleted by the first flush, and so was a whole store that did not
+       // open at first. Here the load leaves an unreadable entry out and brings in the others, a
+       // store that does not open is asked again, and what is still missing is hidden from the flushes
+       // (until this game writes a file of that name). done gets { failed, unread: [paths] }.
+       function __loadUserStore(root, done){
+         var IDBFS = FS.filesystems.IDBFS, r = { failed: false, unread: [] }, hidden = {}, hideAll = false, tries = 0;
+         var remote0 = IDBFS.getRemoteSet, read0 = IDBFS.loadRemoteEntry, store0 = IDBFS.storeLocalEntry;
+         function skip(path){ if (r.unread.indexOf(path) < 0) r.unread.push(path); hidden[path] = 1; }
+         // Not calling back is how an entry is left out: reconcile ends with its transaction.
+         IDBFS.loadRemoteEntry = function(store, path, cb){
+           return read0.call(IDBFS, store, path, function(err, entry){ if (err || !entry) skip(path); else cb(null, entry); });
+         };
+         IDBFS.storeLocalEntry = function(path, entry, cb){
+           return store0.call(IDBFS, path, entry, function(err){ if (err) skip(path); else cb(null); });
+         };
+         IDBFS.getRemoteSet = function(mount, cb){
+           return remote0.call(IDBFS, mount, function(err, set){
+             if (err || window.__omwStoreLoading || mount.mountpoint !== root) return cb(err, set);
+             if (hideAll) { hideAll = false; Object.keys(set.entries).forEach(function(k){ hidden[k] = 1; }); }
+             Object.keys(hidden).forEach(function(k){ if (FS.analyzePath(k).exists) delete hidden[k]; else delete set.entries[k]; });
+             cb(null, set);
+           });
+         };
+         window.__omwStoreLoading = true;
+         (function read(){
+           r.unread = []; hidden = {};
+           FS.syncfs(true, function(err){
+             if (err && ++tries < 3) {
+               append('[idbfs] the store could not be read, trying again: ' + err, 'warn');
+               try { if (IDBFS.dbs[root]) IDBFS.dbs[root].close(); } catch(e){}
+               delete IDBFS.dbs[root];
+               return setTimeout(read, 400 * tries);
+             }
+             window.__omwStoreLoading = false;
+             r.failed = hideAll = !!err;
+             if (err) append('[idbfs load err] ' + err, 'err');
+             if (r.unread.length) append('[idbfs load err] ' + r.unread.length + ' stored file(s) could not be read; kept as they are', 'err');
+             done(r);
+           });
+         })();
+       }
+       /*END STOREGUARD*/
        function __mountUserStore(){
        // ---- OT3-293 SP STORAGE (end) ----
        try {
@@ -5346,8 +5510,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            FS.mkdirTree(__userRoot);
            FS.mount(IDBFS, {}, __userRoot);
            addRunDependency('idbfs-load');
-           FS.syncfs(true, function(err){
-             if (err) append('[idbfs load err] '+err,'err'); else append('[idbfs] loaded persistent /userdata');
+           __loadUserStore(__userRoot, function(stored){
+             if (!stored.failed) append('[idbfs] loaded persistent /userdata');
+             if (window.__omwSpSource) __spTellUnread(stored);
              try {
                // Dirs must be created AFTER the mount+load (before = hidden by the mount).
                FS.mkdirTree(__userRoot + '/data');            // openmw.cfg data-local
@@ -6335,6 +6500,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          var getHandle = function(){ return idb('readonly', function(st){ return st.get('mwdata'); }); };
          var putHandle = function(h){ return idb('readwrite', function(st){ return st.put(h, 'mwdata'); }); };
 
+         // Finding 1085: Windows keeps browsers out of Program Files, and Steam puts the game there.
+         var WIN_HINT = /win/i.test(navigator.platform || navigator.userAgent || '') && !/darwin/i.test(navigator.platform || '')
+           ? ' Windows does not let a browser open folders under Program Files, where Steam puts the game: copy the Data Files folder to Documents and choose the copy.' : '';
+         var NOT_THERE = 'Morrowind.esm and Morrowind.bsa were not found there. Pick the "Data Files" folder inside your Morrowind install.' + WIN_HINT;
+
          // The chooser panel, in the page's own dialog style (fatalOverlay's box).
          var wrap, note;
          function panel(remembered){
@@ -6375,7 +6545,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              if (!window.showDirectoryPicker) { dirInput.click(); return; }
              var h;
              try { h = await window.showDirectoryPicker({ id: 'mwdata', mode: 'read' }); }
-             catch(e){ if (e && e.name === 'AbortError') return; say('The folder could not be opened (' + (e && e.message || e) + ').'); return; }
+             catch(e){
+               // Finding 1085. A second press while the picker is open is nothing to tell. Chrome answers a folder
+               // under Program Files with its own "system files" box, and closing that arrives here as a cancel.
+               if (/already active/i.test((e && e.message) || '')) return;
+               if (e && e.name === 'AbortError') { if (WIN_HINT) say('No folder was chosen.' + WIN_HINT); return; }
+               if (e && e.name === 'SecurityError') { say('The browser would not open that folder.' + WIN_HINT); return; }
+               say('The folder could not be opened (' + (e && e.message || e) + ').'); return;
+             }
              try { await putHandle(h); } catch(e){ /* remembering is a convenience */ }
              fromHandle(h);
            };
@@ -6384,13 +6561,39 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          function say(m){ if (note) note.textContent = m; append('[local] ' + m, 'err'); }
          function busy(on){ if (wrap) wrap.querySelectorAll('button').forEach(function(b){ b.disabled = on; }); }
 
-         // A Morrowind install root (with "Data Files" inside) is accepted as well as Data Files.
+         // Data Files itself, the install around it, or a folder up to three above it (finding 1085: live,
+         // no player told "not found there" got in that session). Only folder names are read on the way, level by level.
+         async function findData(root){
+           for (var level = [root], d = 0; d <= 3 && level.length; d++) {
+             var next = [], only = null;
+             for (const h of level) {
+               var esm = false, bsa = false;
+               try {
+                 for await (const ent of h.entries()) {
+                   var n = ent[0].toLowerCase();
+                   if (ent[1].kind === 'directory') { if (n === 'data files') next.unshift(ent[1]); else if (next.length < 500) next.push(ent[1]); }
+                   else if (n === 'morrowind.esm') esm = true;
+                   else if (n === 'morrowind.bsa') bsa = true;
+                 }
+               } catch(e){ if (h === root) throw e; }
+               if (esm && bsa) return h;
+               if (esm && !only) only = h;
+             }
+             if (only) return only;
+             level = next;
+           }
+           return null;
+         }
+         function readFailed(e){
+           busy(false);
+           say(e && e.name === 'NotFoundError' ? 'The folder, or a file in it, is no longer there. Choose the folder again.'
+             : 'Reading the folder failed: ' + (e && e.message || e));
+         }
          async function fromHandle(root){
            busy(true);
            try {
-             var top = {};
-             for await (const ent of root.entries()) top[ent[0].toLowerCase()] = ent[1];
-             if (!top['morrowind.esm'] && top['data files'] && top['data files'].kind === 'directory') root = top['data files'];
+             root = await findData(root);
+             if (!root) { busy(false); say(NOT_THERE); return; }
              var list = [];
              async function walk(h, prefix){
                for await (const ent of h.entries()){
@@ -6410,7 +6613,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              }
              await mountAll(sized.map(function(f){ return { rel: f.rel, size: f.size, blob: function(){ return f.handle.getFile(); },
                mount: function(p){ StreamFS.mountLocal(p, f.handle, f.size); } }; }));
-           } catch(e){ busy(false); say('Reading the folder failed: ' + (e && e.message || e)); }
+           } catch(e){ readFailed(e); }
          }
          async function fromFiles(files){
            busy(true);
@@ -6419,14 +6622,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              var rel = String(f.webkitRelativePath || f.name).split('/').slice(1).join('/') || f.name;
              return { rel: rel, file: f };
            });
-           if (!arr.some(function(f){ return /^morrowind\.esm$/i.test(f.rel); })) {
-             var sub = arr.filter(function(f){ return /^data files\//i.test(f.rel); });
-             if (sub.length) arr = sub.map(function(f){ return { rel: f.rel.slice('data files/'.length), file: f.file }; });
-           }
+           // The same search as findData, over the list the browser made.
+           var at = null;
+           arr.forEach(function(f){
+             var m = /^((?:[^/]+\/){0,3})morrowind\.esm$/i.exec(f.rel);
+             if (m && (at === null || m[1].split('/').length < at.split('/').length)) at = m[1];
+           });
+           if (at) arr = arr.filter(function(f){ return f.rel.indexOf(at) === 0; }).map(function(f){ return { rel: f.rel.slice(at.length), file: f.file }; });
            try {
              await mountAll(arr.map(function(f){ return { rel: f.rel, size: f.file.size, blob: function(){ return Promise.resolve(f.file); },
                mount: function(p){ StreamFS.mountBlob(p, f.file, f.file.size); } }; }));
-           } catch(e){ busy(false); say('Reading the folder failed: ' + (e && e.message || e)); }
+           } catch(e){ readFailed(e); }
          }
 
          // OT3-1495: a loose plugin whose master is not in the folder (live: TR_Mainland.esm without
@@ -6458,7 +6664,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            files.forEach(function(f){ if (f.rel.indexOf('/') < 0) rootFiles.set(f.rel.toLowerCase(), f.rel); });
            if (!rootFiles.has('morrowind.esm') || !rootFiles.has('morrowind.bsa')) {
              busy(false);
-             say('Morrowind.esm and Morrowind.bsa were not found there. Pick the "Data Files" folder inside your Morrowind install.');
+             say(NOT_THERE);
              return;
            }
            if (!skip) {
@@ -6745,6 +6951,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    ['/mwdata/Sound/Fx/envrn/boat_waves.wav', [0]],
                    ['/mwdata/Sound/Vo/Misc/chargenname1.mp3', [0]]
                  ].forEach(function(f){ pre.push({ path: f[0], offs: f[1].map(function(i){ return i * StreamFS.chunk; }) }); });
+                 // Finding 924: A RETURNING PLAYER'S START, TOO. These pieces were fetched ahead for a new character
+                 // only; on a device that did not hold them the start read each one with the page frozen (first
+                 // frame after 32 to 75 s, live 2026-12). The archives' directories, the sky, water, weather,
+                 // menus and the body, as the slow reads of live returning starts named them, and the room the
+                 // player waits in (mwmp/bootroom.hpp). returningstart.test.ts checks it against the archives.
+                 if (window.__omwBootRoom) [
+                   ['/mwdata/Morrowind.bsa', [0,2,3,7,11,12,13,89,91,98,101,105,106,107,109,112,118,119,122,123,124,129,130,132,141,144]],
+                   ['/mwdata/Tribunal.bsa', [0,26,30]],
+                   ['/mwdata/Bloodmoon.bsa', [0,41,46,49,53,56]],
+                   ['/mods/openmw-web-assets.bsa', [0,5,7,12,13,34,38,48]]
+                 ].forEach(function(f){ pre.push({ path: f[0], offs: f[1].map(function(i){ return i * StreamFS.chunk; }) }); });
                  // ...and every line the chargen guide speaks on the boat, the dock and in the census
                  // office: 35 files, 1.9 MB, each a 0.4-0.6 s stall when it played cold (prod
                  // 2026-10-21, [sfs] slow read CharGen Class2.mp3, chargenboat1.mp3, ...).
@@ -6770,12 +6987,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                  }, 180000).then(function(d){
                    window.__omwPreload = d;
                    if (d) append('[mw] preloaded ' + d.done + '/' + d.total + ' chunks, ' + Math.round(d.bytes / 1048576) + ' MB fetched of ' + Math.round((d.have || 0) / 1048576) + ' MB, ' + (StreamFS.stats().preMem || 0) + ' in memory');
-                   // THE SPLASH SCREENS, AFTER THE BOOT'S OWN DATA. Every loading screen picks one at
-                   // random and read it cold (prod 2026-10-23: splash .tga in the slow reads). Retail has
-                   // 11 of 3 MB each, 33 MB: too much to hold the boot for, so the prefetch fetches them
-                   // into the store behind the game's own reads.
-                   // The explore music first (18 MB): a track starts on arrival and read cold (mx_explore_2).
-                   // The HUD and sky textures ahead of both: every session reads them, few chunks (prod
+                   // THE EXPLORE MUSIC (18 MB), AFTER THE BOOT'S OWN DATA: a track starts on arrival and read cold
+                   // (mx_explore_2). The splash pictures (33 MB) used to follow it; nobody ever sees one (OT3-1231).
+                   // The HUD and sky textures ahead of it: every session reads them, few chunks (prod
                    // 2026-10-24: scroll, sun and stormy-sky .dds among the slow reads no prefetch named).
                    try { StreamFS.prefetchPaths(['scroll', 'compass', 'door_icon', 'tx_cursor', 'target', 'tx_sun_05', 'tx_sun_flash_grey_05', 'tx_sky_stormy', 'tx_stars'].map(function(n){ return 'textures/' + n + '.dds'; }), false); } catch (e) {}
                    // Finding 662: WHAT A NEW CHARACTER'S MENUS SHOW, before the music: the race menu on the
@@ -6786,7 +7000,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    try {
                      if (window.__omwNewGame) StreamFS.prefetchPaths(StreamFS.packed(/^(meshes\/(x?base_animkna\.(nif|kf)|b\/b_n_[^/]*\.nif)|textures\/(levelup|birthsigns)\/[^/]*\.dds)$/));
                    } catch (e) {}
-                   try { StreamFS.prefetchPaths(StreamFS.mounted(/^\/mwdata\/music\/explore\//i).concat(StreamFS.mounted(/^\/mwdata\/splash\//i)).map(function(p){ return p.slice(8); }), false); } catch (e) {}
+                   // Finding 926: what is heard without warning, before the music: the weather's own sounds, doors,
+                   // spells, items (7 MB). The fill after the release got to the rain after 24 to 35 MB at a quarter
+                   // of the line, so the first drop stopped the game (live 2026-12: rainHVY.wav 1.5 s).
+                   try { StreamFS.prefetchPaths(StreamFS.mounted(/^\/mwdata\/sound\/fx\/((envrn\/(rain(hvy)?|wind_(lt|hvy)|blight|thndr_(cls3|far2))|_thunder[01])\.wav$|(trans|item|magic(?!\/old))\/)/i).map(function(p){ return p.slice(8); }), false); } catch (e) {}
+                   try { StreamFS.prefetchPaths(StreamFS.mounted(/^\/mwdata\/music\/explore\//i).map(function(p){ return p.slice(8); }), false); } catch (e) {}
                    release();
                  }, release);
                } catch (e) { release(); }
@@ -8085,6 +8303,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // whole ceiling (s196-server-down waited 300 s behind it, #105).
       if ((st.state || '') === 'Failed') { settled(); return; }
       if ((st.state || '') === 'Joined') { if (!joinedAt) joinedAt = Date.now(); } else joinedAt = 0;
+      // Finding 924: nothing settles while the player waits for home to be fetched: the clocks start there.
+      if (st.homeWait === '1') { readyAt = 0; until = Date.now() + (ceilingMs || 30000); if (window.__omwMark) window.__omwMark('homeWait'); setTimeout(poll, 250); return; }
       if (!ready) {
         readyAt = 0;   // lost it again (a redial, a peer restart): the grace starts over
         warm = false;
@@ -8460,8 +8680,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   var chatPrior = [];
   try { chatPrior = JSON.parse(sessionStorage.getItem('opentes3:chatlog') || '[]') || []; } catch(e){ chatPrior = []; }
   var lastChatAt = Date.now();
+  /*CHATKEPT*/
+  // Finding 1105: the server sends its last lines again on every join, and a reload kept them here as well:
+  // the whole conversation stood in the chat twice. log without the replayed lines that prior already has.
+  function omwChatNew(prior, log){
+    var seen = 0;
+    prior.forEach(function(l){ if (l && l.at > seen) seen = l.at; });
+    return log.filter(function(l){ return !(l && l.replay && l.at <= seen); });
+  }
+  /*END CHATKEPT*/
   function chatLines(){
-    var all = chatPrior.concat(pj(mpState().chatLog) || []);
+    var all = chatPrior.concat(omwChatNew(chatPrior, pj(mpState().chatLog) || []));
     // OT3-370: in character creation the feed shows whispers only.
     return chatReady ? all : all.filter(function(l){ return l && l.channel === 'whisper'; });
   }
@@ -8487,14 +8716,25 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var t = Number(at) || 0;
     return !(t > 0 && now - t >= 0 && now - t < OMW_NOTICE_MS);
   }
+  // Finding 1108: the 10 s are for reading. While the feed is not on screen they stand still (the stamp moves on
+  // with the clock), or an invite that came in a dialogue was over before the dialogue was. last = the sweep before.
+  function omwNoticeHold(at, last, now, unseen){
+    var t = Number(at) || 0;
+    return (unseen && t > 0 && last - t < OMW_NOTICE_MS) ? Math.min(now, t + (now - last)) : t;
+  }
   /*END NOTICELIFE*/
+  var noticeSwept = Date.now(), feedWaiting = 0; // feedWaiting: lines that came before the chat was there
   // Stamps a feed element with when it was first shown; a rebuild keeps the stamp of the line
   // with the same text (prev: text -> at), anything else counts as old.
   function noticeStamp(el, at){ if (el && el.classList && el.classList.contains('c-server')) el.setAttribute('data-at', String(at || 0)); }
   function noticeSweep(){
-    var now = Date.now(), ls = feed.querySelectorAll('.ln.c-server');
+    var now = Date.now(), ls = feed.querySelectorAll('.ln.c-server'), last = noticeSwept;
+    // Off screen: an engine window over it, the loading screen, another browser tab.
+    var unseen = document.hidden || !!window.__omwMPSettling || (!chatOpen && document.body.classList.contains('omw-engine-window'));
+    noticeSwept = now;
     for (var i = 0; i < ls.length; i++){
       var e = ls[i];
+      if (unseen) noticeStamp(e, omwNoticeHold(e.getAttribute('data-at'), last, now, true));
       if (!omwNoticeGone(true, e.getAttribute('data-at'), now, chatOpen)){ e.classList.remove('gone', 'shut'); continue; }
       if (!e.classList.contains('gone')){ e.classList.add('gone'); e.setAttribute('data-gone', String(now)); }
       else if (now - (Number(e.getAttribute('data-gone')) || 0) >= 1200) e.classList.add('shut'); // after the 1.2 s fade
@@ -8531,13 +8771,24 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   }
   // OT3-124: a new message appends its own line(s) instead of rebuilding the whole feed.
   function appendFeed(n){
-    if (!chatReady){ renderFeed(); applyChatVisibility(); return; }
-    var log = chatLines(), keep = chatOpen ? log.length : IDLE_LINES;
-    var fresh = log.slice(-Math.min(n, log.length)), now = Date.now();
+    if (!chatReady){ feedWaiting += n; renderFeed(); applyChatVisibility(); return; }
+    var raw = pj(mpState().chatLog) || [], keep = chatOpen ? chatLines().length : IDLE_LINES;
+    var fresh = omwChatNew(chatPrior, raw.slice(-Math.min(n, raw.length))), now = Date.now(); // the n newest, less what a reload kept (1105)
     feed.insertAdjacentHTML('beforeend', fresh.map(lineHtml).join(''));
-    for (var c = feed.lastElementChild, k = 0; c && k < fresh.length; c = c.previousElementSibling, k++) noticeStamp(c, now); // OT3-976
+    stampNewest(fresh.length, now);
     while (feed.childElementCount > keep) feed.removeChild(feed.firstElementChild);
     feed.scrollTop = feed.scrollHeight;
+  }
+  function stampNewest(n, now){
+    for (var c = feed.lastElementChild, k = 0; c && k < n; c = c.previousElementSibling, k++) noticeStamp(c, now); // OT3-976
+  }
+  // Finding 1108: the chat appears once the character is there, some seconds after the join. What came with the
+  // join (an invite sent meanwhile) counted as old by then and was never on screen: its time starts here.
+  function feedReady(){
+    renderFeed();
+    if (feedWaiting) stampNewest(omwChatNew(chatPrior, (pj(mpState().chatLog) || []).slice(-feedWaiting)).length, Date.now());
+    feedWaiting = 0;
+    noticeSweep();
   }
   // Persisted once on the way out (a world switch is a navigation), not re-encoded per line.
   window.addEventListener('pagehide', persistChat);
@@ -8546,6 +8797,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     chansEl.innerHTML = chans().map(function(c){
       return '<button type="button" role="tab" aria-selected="'+(c===chChan?'true':'false')+'" tabindex="'+(c===chChan?'0':'-1')+'" class="chan'+(c===chChan?' on':'')+'" data-c="'+esc(c)+'">'+esc(chanTab(c))+'</button>'; }).join('');
     clab.textContent = chanLabel(chChan);
+    tx.maxLength = omwChatMax(chChan);
     clab.style.color = 'var(--c-'+(String(chChan).indexOf('f:') === 0 ? 'faction' : chChan)+')';
     wto.style.display = (chChan === 'whisper') ? '' : 'none';
     if (chChan === 'whisper'){
@@ -8603,6 +8855,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // The same command is behind Social > Settings > Stuck?.
   function omwStuckLine(line){ return /^\/(?:stuck|unstuck|unstick)\s*$/i.test(line); }
   /*END STUCK*/
+  /*CHATLEN*/
+  // Finding 1103: what a channel carries (server chat.ts: MAX_GLOBAL_CHARS for the ones many hear, MAX_CHAT_CHARS).
+  // The field took 1024 for all of them and the server cut the end off without a word.
+  function omwChatMax(chan){ return /^(whisper|party|fellowship|novice)$/.test(chan) ? 1024 : 256; }
+  // [what goes now, what stays in the field]: a line typed for one channel can be too long for the next.
+  function omwChatSplit(t, max){
+    if (t.length <= max) return [t, ''];
+    var at = t.lastIndexOf(' ', max);
+    return at > 0 ? [t.slice(0, at), t.slice(at + 1)] : [t.slice(0, max), t.slice(max)];
+  }
+  /*END CHATLEN*/
   function sendChat(){
     var t = tx.value.trim(); if (!t){ closeChat(); return; }
     if (omwStuckLine(t)){ cmd('stuck'); tx.value = ''; return; } // never a chat line
@@ -8616,9 +8879,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       t = rp.text;
     }
     var to = (chChan === 'whisper') ? (chWhisper||'') : '';
+    var parts = omwChatSplit(t, omwChatMax(chChan)); t = parts[0]; tx.value = parts[1];
     // OT3-650: a faction tab sends on 'faction' with the faction's id where a whisper names its target.
-    if (String(chChan).indexOf('f:') === 0){ cmd('chatx:faction:'+chChan.slice(2)+':'+t); tx.value = ''; return; }
-    cmd('chatx:'+(WIRE[chChan]||chChan)+':'+to+':'+t); tx.value = '';
+    if (String(chChan).indexOf('f:') === 0){ cmd('chatx:faction:'+chChan.slice(2)+':'+t); return; }
+    cmd('chatx:'+(WIRE[chChan]||chChan)+':'+to+':'+t);
   }
   // Named so the window-capture shield can run it directly. The shield must stop the event
   // before it reaches this field (or SDL, listening on the same node, steals the keystroke),
@@ -8918,6 +9182,42 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var x = el('button','btn',pageT('page.social.close')); x.onclick = function(){ closedInspectSeq = ins.seq; renderSocial(); };
     c.appendChild(x); sec.appendChild(c);
   }
+  /*PLAYERREL*/
+  // Finding 1104: where I stand with a player of the roster, which carries an id and a name only (OT3-76).
+  function omwPlayerRel(p, friends, reqs){
+    var name = String(p.name || '').toLowerCase();
+    var isP = function(o){ return !!o && ((o.playerId != null && String(o.playerId) === String(p.id)) || String(o.name || '').toLowerCase() === name); };
+    return { friend: (friends || []).some(isP), reqIn: (reqs || []).some(isP) };
+  }
+  /*END PLAYERREL*/
+  /*PANELFIELDS*/
+  // Finding 1106: renderSocial builds the panel anew whenever something it shows changes (the other side's
+  // offer, a friend in another cell), and what was being typed went with the old fields. A field gets a name
+  // here once its value is set; keep = its text exists nowhere else. The letter form has its own draft: cursor only.
+  function omwField(x, name, keep){
+    x.setAttribute('data-f', name);
+    if (keep) x.setAttribute('data-was', String(x.value));
+    return x;
+  }
+  function omwFieldsTake(root, active){
+    var kept = { typed: {}, focus: null };
+    Array.prototype.forEach.call(root.querySelectorAll('[data-f]'), function(x){
+      var name = x.getAttribute('data-f'), was = x.getAttribute('data-was');
+      if (was !== null && x.value !== was) kept.typed[name] = x.value;
+      if (x === active) kept.focus = { name: name, from: x.selectionStart, to: x.selectionEnd };
+    });
+    return kept;
+  }
+  function omwFieldsPut(root, kept){
+    Array.prototype.forEach.call(root.querySelectorAll('[data-f]'), function(x){
+      var name = x.getAttribute('data-f'), f = kept.focus;
+      if (Object.prototype.hasOwnProperty.call(kept.typed, name)) x.value = kept.typed[name];
+      if (!f || f.name !== name) return;
+      x.focus({ preventScroll: true });
+      if (f.from !== null && f.from !== undefined) x.setSelectionRange(f.from, f.to); // null: a number field has none
+    });
+  }
+  /*END PANELFIELDS*/
   var lastSocialSig = null;
   function renderSocial(force){
     if (!socialOpen) return;
@@ -8995,6 +9295,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         sNav.appendChild(d);
       });
     // content
+    var keptFields = omwFieldsTake(sBody, document.activeElement); // finding 1106
     sBody.innerHTML = '';
     var sec = el('div');
     if (sTab === 'friends'){
@@ -9023,10 +9324,11 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         mineCol.appendChild(el('div','st',pageT('page.trade.you_give', { stage: stage(tr.myStage) })));
         var offered = {}; lst(tr.mine).forEach(function(i){ offered[String(i.id).toLowerCase()] = i.n; });
         var inputs = [];
-        lst(tr.inv).slice(0, 60).forEach(function(i){
+        lst(tr.inv).forEach(function(i){
           var r = el('div'); r.style.cssText = 'display:flex;justify-content:space-between;gap:6px;margin:2px 0';
           var q = document.createElement('input'); q.type = 'number'; q.min = 0; q.max = i.n; q.style.width = '4.5em';
           q.value = offered[String(i.id).toLowerCase()] || 0;
+          omwField(q, 'trade:' + tr.with + ':' + String(i.id).toLowerCase(), true);
           q.onkeydown = function(e){ e.stopPropagation(); };
           r.appendChild(el('span',null,esc(i.name)+(i.n > 1 ? ' ('+i.n+')' : ''))); r.appendChild(q);
           inputs.push([i.id, q]); mineCol.appendChild(r); });
@@ -9148,6 +9450,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       var add = el('div','addrow'); var ai = el('input'); ai.placeholder = pageT('page.social.add_ph'); ai.setAttribute('aria-label',pageT('page.social.add_ph'));
       var ab = el('button','btn pri',pageT('page.social.add')); ab.onclick = function(){ if (ai.value.trim()){ cmd('social:FriendRequest:'+ai.value.trim()); setStatus(pageT('page.social.friend_sent_to', { name: ai.value.trim() })); ai.value=''; } };
       ai.onkeydown = function(e){ e.stopPropagation(); if (e.key === 'Enter') ab.onclick(); };
+      omwField(ai, 'addfriend', true);
       add.appendChild(ai); add.appendChild(ab); sec.appendChild(add);
     } else if (sTab === 'players'){
       inspectCard(sec, m);
@@ -9176,19 +9479,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         sec.appendChild(el('div','note',pageT('page.social.capped', { n: PLAYER_ROWS, total: others.length })));
       }
       others.slice(0, PLAYER_ROWS).forEach(function(p){
-        // WHERE YOU STAND, from the server. Rows carry relationship flags because the panel
-        // only knows display names — an account key is the login identifier and is not on the
-        // wire — so this used to offer "add friend" to everyone, including people you were
-        // already friends with and people whose request you had already sent.
-        var acts = [];
-        if (p.friend) { /* already friends: nothing to ask for */ }
-        else if (p.reqIn) acts.push([pageT('page.social.accept_friend'), function(){
+        // WHERE YOU STAND, so a friend is not offered "add friend" and a waiting request can be
+        // accepted here (finding 1104). A request already sent is not known: asking again is answered.
+        var acts = [], rel = omwPlayerRel(p, friends, reqs);
+        if (rel.friend) { /* already friends: nothing to ask for */ }
+        else if (rel.reqIn) acts.push([pageT('page.social.accept_friend'), function(){
           cmd('social:FriendAccept:'+p.name); setStatus(pageT('page.social.friend_accepted')); }, true]);
-        else if (!p.reqOut) acts.push([pageT('page.social.add_friend'), function(){
+        else acts.push([pageT('page.social.add_friend'), function(){
           cmd('social:FriendRequest:'+p.name); setStatus(pageT('page.social.friend_sent')); }, true]);
         if (canInvite && !inParty[String(p.name).toLowerCase()]) acts.push(partyInviteAct(p.name));
         if (m.inspectMode === 'all' || (m.inspectMode && m.inspectMode !== 'off' && inParty[String(p.name).toLowerCase()])
-          || (m.inspectMode === 'friends' && p.friend)) acts.push([pageT('page.social.inspect'), function(){ cmd('social:InspectName:'+p.name); }]); // OT3-450
+          || (m.inspectMode === 'friends' && rel.friend)) acts.push([pageT('page.social.inspect'), function(){ cmd('social:InspectName:'+p.name); }]); // OT3-450
         acts.push([pageT('page.social.trade'), function(){ cmd('social:TradeRequest:'+p.name); setStatus(pageT('page.social.asked_trade', { name: p.name })); }]);
         // OT3-163: one button both challenges and accepts (a challenge back starts the duel).
         acts.push([pageT('page.social.duel'), function(){ cmd('social:DuelRequest:'+p.name); setStatus(pageT('page.social.asked_duel', { name: p.name })); }]);
@@ -9207,9 +9508,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
           });
         }]);
         // A row with no add-friend button reads as broken unless it says why.
-        var note = p.friend ? pageT('page.social.st_friend')
-          : p.reqOut ? pageT('page.social.st_req_out')
-          : p.reqIn ? pageT('page.social.st_req_in') : null;
+        var note = rel.friend ? pageT('page.social.st_friend') : rel.reqIn ? pageT('page.social.st_req_in') : null;
         sec.appendChild(personRow(p.name, note, false, acts));
       });
     } else if (sTab === 'mail'){
@@ -9254,14 +9553,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       subI.oninput = function(){ mailDraft.subject = subI.value; }; field(pageT('page.mail.subject'), subI);
       var bodyI = stopKeys(document.createElement('textarea')); bodyI.value = mailDraft.body; bodyI.rows = 4; bodyI.maxLength = 1000; bodyI.style.width = '100%';
       bodyI.oninput = function(){ mailDraft.body = bodyI.value; }; wc.appendChild(bodyI);
+      omwField(toI, 'mail:to', false); omwField(subI, 'mail:subject', false); omwField(bodyI, 'mail:body', false);
       var goldHave = 0; minv.forEach(function(i){ if (String(i.id).toLowerCase() === 'gold_001') goldHave += Number(i.n) || 0; });
       var goldI = stopKeys(document.createElement('input')); goldI.type = 'number'; goldI.min = 0; goldI.max = goldHave; goldI.style.width = '7em';
       goldI.value = mailDraft.gold; goldI.oninput = function(){ mailDraft.gold = goldI.value; }; field(pageT('page.mail.gold_of', { n: goldHave }), goldI);
+      omwField(goldI, 'mail:gold', false);
       wc.appendChild(el('div','st',pageT('page.mail.attach')));
-      minv.filter(function(i){ return String(i.id).toLowerCase() !== 'gold_001'; }).slice(0, 60).forEach(function(i){
+      minv.filter(function(i){ return String(i.id).toLowerCase() !== 'gold_001'; }).forEach(function(i){
         var r = el('div'); r.style.cssText = 'display:flex;justify-content:space-between;gap:6px;margin:2px 0';
         var q = stopKeys(document.createElement('input')); q.type = 'number'; q.min = 0; q.max = i.n; q.style.width = '4.5em';
         q.value = mailDraft.qty[i.id] || 0; q.oninput = function(){ mailDraft.qty[i.id] = q.value; };
+        omwField(q, 'mail:item:' + String(i.id).toLowerCase(), false);
         r.appendChild(el('span',null,esc(i.name)+(i.n > 1 ? ' ('+i.n+')' : ''))); r.appendChild(q); wc.appendChild(r); });
       var sendB = el('button','btn pri',pageT('page.mail.send'));
       sendB.onclick = function(){
@@ -9376,6 +9678,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       });
     }
     sBody.appendChild(sec);
+    omwFieldsPut(sBody, keptFields);
   }
 
   // ================================ FEATURE TOUR ================================
@@ -10444,7 +10747,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       chatReady = ready;
       applyChatVisibility();
       // The lines carried across a world switch are on screen before anyone speaks.
-      if (ready && chatPrior.length) renderFeed();
+      if (ready && (chatPrior.length || feedWaiting)) feedReady();
       if (ready) cmd('plates:' + (platesOn() ? 'on' : 'off')); // OT3-99: the saved choice reaches the engine
       // The moment multiplayer unlocks, walk a first-timer through what just appeared.
       if (ready && !tourSeen('unlocked')) openTour('unlocked');
@@ -10662,6 +10965,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // ends (Jiub speaks one second later). Held for a record that never comes, the screen covered
     // his first words for 3 to 6 s in 8 of 9 live boots.
     if (window.__omwNewGame && window.__omwBoot && window.__omwBoot.videoEnd !== undefined) return false;
+    // Finding 924: the player is still in the room they wait in; home is being fetched (bootroom.lua ends it).
+    if (window.omw.state.homeWait === '1') { restoreDeadline = Date.now() + 20000; return true; }
     if (restoreDeadline === 0) restoreDeadline = Date.now() + 20000;
     if (Date.now() > restoreDeadline) return false;           // never strand the player
     var mp = window.omw.state;

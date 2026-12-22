@@ -90,16 +90,26 @@ test('s1546: rightOf puts a positive side on the viewer\'s right (A, side -SIDE,
 // spilled into C's half-frame mask. Spread geometry, per-region masks from each player's own solo runs (asserted
 // disjoint), and the discriminator leg pairX (A casts a DIFFERENT cast mesh while C casts hearth heal).
 test('s1546 (OT3-1538): spread casters, per-solo masks asserted disjoint, the pairX discriminator', { skip }, async () => {
-  const m = await import(pathToFileURL(FILE).href) as { GAP?: number; SIDE?: number; SPELL_X?: string; maskOverlap?: (a: Uint8Array, b: Uint8Array) => number };
+  const m = await import(pathToFileURL(FILE).href) as { GAP: number; SIDE: number; YAW: number; B_AT: { x: number; y: number; z: number }; CONTROL_BOX: { x0: number; x1: number }; SPELL_X?: string;
+    dropShared: (a: Uint8Array, b: Uint8Array) => number; rightOf: (at: object, yaw: number, gap: number, side: number) => { x: number; y: number } };
   assert.ok((m.SIDE ?? 0) >= 220 && (m.GAP ?? 0) >= 450, `SIDE ${m.SIDE} GAP ${m.GAP}`);
-  assert.equal(typeof m.maskOverlap, 'function');
-  assert.equal(m.maskOverlap!(Uint8Array.from([1, 1, 0, 0]), Uint8Array.from([0, 1, 1, 0])), 1);
-  assert.equal(m.maskOverlap!(Uint8Array.from([1, 0]), Uint8Array.from([0, 1])), 0);
+  const [m1, m2] = [Uint8Array.from([1, 1, 0, 0]), Uint8Array.from([0, 1, 1, 0])];
+  assert.equal(m.dropShared(m1, m2), 1);
+  assert.deepEqual([[...m1], [...m2]], [[1, 0, 0, 0], [0, 0, 1, 0]], 'a shared pixel is in neither region');
+  // Where they stand (Morrowind.esm, Seyda Neen): the street between the canal (dry from y -69560 south) and the
+  // tradehouse's north wall (y -69726, x -12285 to -11790). At SIDE 220 off the old axis C stood inside the house.
+  for (const side of [-m.SIDE, m.SIDE]) {
+    const p = m.rightOf(m.B_AT, m.YAW, m.GAP, side);
+    assert.ok(p.y < -69_560 && p.y > -69_700 && p.x > -12_285 && p.x < -11_790, `a caster at ${p.x},${p.y}`);
+    // ...and out of the control box: 110 u of glow either side of them, 1280x720, 60 degrees of view.
+    const at = (u: number) => 0.5 + 0.5 * (u / m.GAP) / (Math.tan(Math.PI / 6) * 1280 / 720);
+    assert.ok(at(side + 110) < m.CONTROL_BOX.x0 || at(side - 110) > m.CONTROL_BOX.x1, `the caster at side ${side} is in the control box`);
+  }
   assert.ok(m.SPELL_X && m.SPELL_X !== 'hearth heal', `SPELL_X ${m.SPELL_X}`);
   const src = readFileSync(FILE, 'utf8');
   srcNoMatch(src, /\(i % W\) < W \/ 2 \? 'A' : 'C'/, 'no half-frame masks');
   srcMatch(src, /MASK_RUNS = \{ A: \['soloA1', 'soloA2'\], C: \['soloC'\], X: \['soloX'\] \}/);
-  srcMatch(src, /overlap\.AC === 0 && overlap\.XC === 0/);
+  srcMatch(src, /overlap\.AC <= OVERLAP_MAX \* size\.C && overlap\.XC <= OVERLAP_MAX \* size\.C/);
   const pair = src.indexOf("await once('pair', a, c)"), sx = src.indexOf("await once('soloX', a)"), px = src.indexOf("await once('pairX', a, c)");
   assert.ok(pair > 0 && sx > pair && px > sx, `pair ${pair} < soloX ${sx} < pairX ${px}`);
   srcMatch(src, /errX = \{ C: meanErr\(cur\.pairXC, cur\.soloC\) \}/);

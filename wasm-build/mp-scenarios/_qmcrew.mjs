@@ -1,0 +1,220 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// THE CREW OF THE FAST QUEST MATRIX: several characters in one world, each on its own bundle of
+// quests, playing s710's steps (playStep, unchanged). Used by s2073 with real browsers and by
+// server/bots/questmodel.ts with protocol clients that answer by the retail dialogue rules, so the
+// crew's own logic runs over all 772 plans on the CPU before a browser sees it.
+// _qmfast.mjs has the decisions (what first, who with whom, what a result means); this file has the
+// people, the clock and the files. QUESTBOT.md "The fast matrix".
+import * as fs from 'node:fs';
+import { join } from 'node:path';
+import { DeathTally, SeatPlay, actorsOf, logExcerpt, needs, nextBundle, pack, readResults, saveAttempt, strays, worst } from './_qmfast.mjs';
+import { splitWhy } from './_qmrun.mjs';
+import { Blocked, PACE, goTo, playStep, verdictOf } from './s710-quest-matrix.mjs';
+import { closeAll, countOf, stageOf } from './_dialogue.mjs';
+
+const IO = { ...fs, join };
+/** A shared victim stands again after 2 game hours: 4 minutes at the game's 30-fold clock. */
+export const STANDS_AGAIN_MS = 245_000;
+/** What only a dead or stuck browser says: the character is given up, not the plan. */
+const GONE = /Target closed|Session closed|WebSocket|page (?:was )?(?:closed|crashed)|MAIN THREAD IS BLOCKED|tab was killed|net::ERR|Protocol error/i;
+
+/** Memory another browser may use, in GB (the machine's, inside a container too). */
+export function availableGB(read = () => fs.readFileSync('/proc/meminfo', 'utf8')) {
+  try { return Number(/MemAvailable:\s+(\d+)/.exec(read())?.[1]) / 1048576; } catch { return Infinity; }
+}
+
+/**
+ * Play `plans` until all are done or the time is up.
+ *   ctx      the harness's ctx (log, sleep, serverLogSince or serverLogTail)
+ *   launch   async (label) -> a joined client (cmd, eval, waitFor, close, name)
+ *   foot     quest-foot.mjs's footprints; cells: the plans' cells
+ *   dir      where the result files go: <dir>/<mode>/<plan>.json
+ *   playOne  s710's playStep, or a test's
+ * Resolves { played, leaks, results, seconds }.
+ */
+export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 6, minutes = 110, size = 10, dir, launch, tierOf = () => 1, head = '', freeGB = 8, stopAfterFaults = 6, log = ctx.log, playOne = playStep }) {
+  const pair = mode === 'pair', teams = pair ? Math.max(1, Math.floor(seats / 2)) : Math.max(1, seats), hands = pair ? 2 : 1;
+  const t0 = Date.now(), until = t0 + minutes * 60_000;
+  const timeUp = () => Date.now() >= until;
+  const results = readResults(dir, mode, IO);
+  const solo1 = (p, why) => ({ tier: 0, plans: [p], why, ...actorsOf([p], foot) });
+  // What an earlier run left open comes first, each on a character of its own.
+  const open = plans.filter((p) => p.steps.length).map((p) => ({ p, n: needs(results.get(p.id)?.attempts) })).filter((x) => x.n);
+  const queue = [...open.filter((x) => x.n !== 'first').map((x) => solo1(x.p, x.n)), ...pack(open.filter((x) => x.n === 'first').map((x) => x.p), foot, { size, tierOf })];
+  log(`crew: ${open.length} of ${plans.length} plans to play (${mode}), ${queue.length} bundles, ${teams} team(s) of ${hands}, ${minutes} min`);
+
+  // The server's log, read once: deaths per character, and the lines since a plan began.
+  const tally = new DeathTally();
+  let mark = 0;
+  const feed = () => { if (!ctx.serverLogSince) return; const r = ctx.serverLogSince(mark); mark = r.mark; tally.feed(r.text); };
+  const my = { ...ctx, hopMs: PACE.states ? 200 : undefined, deathsOf: ctx.serverLogSince ? (name) => { feed(); return tally.of(name); } : undefined };
+  const logMark = () => ctx.serverLogSince?.(Number.MAX_SAFE_INTEGER).mark ?? 0;
+  const logFrom = (m) => (ctx.serverLogSince ? ctx.serverLogSince(m).text : ctx.serverLogTail?.(2_000) ?? '');
+
+  // Browsers start one at a time (the harness queues them); the next team's start while this one plays.
+  const ready = [];
+  let label = 0, starting = 0, faults = 0;
+  const startOne = () => {
+    starting++;
+    const name = `qm-${pair ? 'p' : 's'}${label++}`;
+    const p = launch(name).then((c) => { faults = 0; return c; }, (e) => { faults++; log(`  (${name} did not come up: ${String(e.message).slice(0, 300)})`); return null; });
+    p.finally(() => { starting--; });
+    ready.push(p);
+  };
+  const people = async () => {
+    const got = [];
+    while (got.length < hands) {
+      if (faults >= stopAfterFaults) throw new Error(`${faults} browsers in a row did not come up: the runner stops`);
+      if (!ready.length) startOne();
+      const c = await ready.shift();
+      if (c) got.push(c);
+    }
+    return got;
+  };
+  const prepare = () => { // the next team's browsers, once there is a bundle for them
+    while (queue.length > 0 && !timeUp() && ready.length < hands && availableGB() > freeGB + 1.5 * hands) startOne();
+  };
+
+  const active = [], dead = new Map(), leaks = [], setBy = new Map(); // quest -> { name, at }: who set it last
+  let played = 0;
+  const others = (name) => new Map([...setBy].filter(([, x]) => x.name !== name && Date.now() - x.at < 120_000).map(([q, x]) => [q, x.name]));
+
+  const save = (st, bundle) => {
+    const { plan, a, b } = st;
+    const row = { ...a, verdict: verdictOf(a), ...(b ? { b: { ...b, verdict: verdictOf(b) } } : {}) };
+    const w = worst(row);
+    const attempt = { at: new Date().toISOString(), head, names: st.names, before: st.before, bundle: bundle.why ?? 'bundle', seconds: Math.round((Date.now() - st.t0) / 1000), stepSeconds: st.secs, row, ...(st.leaks.length ? { leaks: st.leaks } : {}), ...(st.notes.length ? { notes: st.notes } : {}) };
+    if (w.blocked) {
+      const step = plan.steps.find((s) => (s.stage ?? s.act) === w.blockedAt);
+      attempt.serverLog = logExcerpt(logFrom(st.mark), { names: st.names, words: [plan.id, step?.npc] });
+      attempt.clientLog = st.tail;
+    }
+    const r = saveAttempt(dir, mode, plan, attempt, IO);
+    results.set(plan.id, r);
+    played++;
+    leaks.push(...st.leaks.map((l) => `${plan.id}: ${l}`));
+    const n = needs(r.attempts);
+    log(`MATRIX ${row.verdict} ${plan.id} [${plan.kind} ${plan.exp} ${plan.line} planned=${plan.class}]${b ? ` B=${row.b.verdict}` : ''} ${attempt.seconds} s${st.before.length ? ` after ${st.before.length}` : ' alone'}${w.blocked ? ` why (${w.by}): ${w.why}` : ''}${n ? ` -> to be played again (${n})` : ''}`);
+    if (n) queue.unshift(solo1(plan, n));
+  };
+
+  /** One team, one bundle. */
+  async function play(bundle, chars) {
+    const seat = new SeatPlay(bundle.plans, foot, { pair });
+    const book = new Map(); // plan id -> what we know of this attempt
+    const journal = chars.map(() => ({}));
+    const mine = new Set(bundle.plans.flatMap((p) => [p.id.toLowerCase(), ...(foot[p.id]?.sets ?? [])]));
+    const readJournal = async (c) => JSON.parse(String(await c.eval('window.omw.state.journalEngine||"{}"')) || '{}');
+    for (const [i, c] of chars.entries()) journal[i] = await readJournal(c).catch(() => ({}));
+    const saved = new Set();
+    let broken = false;
+
+    const doStep = async (t, who) => {
+      const { row, step, leader } = t, { plan } = row, c = chars[who], o = chars[1 - who];
+      let st = book.get(plan.id);
+      if (!st) {
+        st = { plan, t0: Date.now(), mark: logMark(), names: [], before: seat.rows.filter((r) => r.lead !== null && r !== row).map((r) => r.plan.id), secs: [], leaks: [], notes: [], purse: [],
+          a: { id: plan.id, kind: plan.kind, exp: plan.exp, line: plan.line, planned: plan.class, seams: [], stage: null }, b: pair ? { seams: [], stage: null } : null };
+        book.set(plan.id, st);
+      }
+      const r = leader ? st.a : st.b;
+      r.name = c.name;
+      if (!st.names.includes(c.name)) st.names.push(c.name);
+      const k = row.at[who], from = Date.now();
+      const theirs = pair ? await stageOf(o, plan.id).catch(() => null) : null;
+      const purse = pair ? await countOf(c, 'gold_001').catch(() => null) : null;
+      let blocked = false, clean = true;
+      try {
+        const got = await playOne(my, c, cells, plan, step, who === 0 ? 0 : Math.PI);
+        r.seams.push(...got.seams);
+        clean = !got.seams.some((s) => /^(?:DIED|BACK)/.test(s));
+        r.stage = step.stage ?? r.stage;
+      } catch (e) {
+        const w = splitWhy(e.message);
+        if (w.tail) st.tail = w.tail;
+        Object.assign(r, { blocked: true, blockedAt: step.stage ?? step.act, why: e instanceof Blocked ? w.why : `runner: ${w.why}` });
+        blocked = true;
+        if (GONE.test(e.message)) broken = true; else await closeAll(c).catch(() => {});
+      }
+      st.secs.push([leader ? 'A' : 'B', step.act, Math.round((Date.now() - from) / 100) / 10]);
+      if (!broken) {
+        // What this step did to the OTHER character of the pair: its journal for the quest must not
+        // move while it plays another quest, and the same step must move both purses alike.
+        if (pair) {
+          const now = await stageOf(o, plan.id).catch(() => theirs);
+          if ((now ?? null) !== (theirs ?? null)) st.leaks.push(`${c.name}'s step ${step.act} ${step.stage ?? ''} moved ${o.name}'s journal ${theirs ?? null} -> ${now ?? null}`);
+          const after = await countOf(c, 'gold_001').catch(() => null);
+          if (!blocked && clean && purse !== null && after !== null) {
+            const d = after - purse;
+            if (st.purse[k] === undefined) st.purse[k] = d;
+            else if (st.purse[k] !== null && st.purse[k] !== d) st.leaks.push(`the same step ${step.act} ${step.stage ?? ''} moved one purse by ${st.purse[k]} and the other by ${d}`);
+          } else st.purse[k] = null;
+        }
+        // And nobody else's quest may arrive in this character's journal.
+        const j = await readJournal(c).catch(() => journal[who]);
+        for (const s of strays(journal[who], j, mine, others(c.name))) {
+          if (s.leakFrom) st.leaks.push(`${c.name}'s journal ${s.quest} moved ${s.from} -> ${s.to}, a quest ${s.leakFrom} was playing`);
+          else st.notes.push(`${c.name}'s journal ${s.quest} moved ${s.from} -> ${s.to}: no line of this bundle is known to write it`);
+        }
+        for (const [q, v] of Object.entries(j)) if (Number(journal[who][q]) !== Number(v)) setBy.set(q.toLowerCase(), { name: c.name, at: Date.now() });
+        journal[who] = j;
+      }
+      // A victim whose death is everybody's: nobody else can use the body until it stands again.
+      const shared = new Set((foot[plan.id]?.kills ?? []).filter((x) => x.shared).map((x) => x.npc));
+      const killed = [step.act === 'kill' ? step.npc : null, ...(step.seams ?? []).filter((s) => s.k === 'dead').map((s) => s.npc)].filter((n) => n && shared.has(n));
+      for (const n of killed) dead.set(n, Date.now() + STANDS_AGAIN_MS);
+      const over = seat.finish(t, who, { blocked, readyAt: killed.length && leader && pair ? Date.now() + STANDS_AGAIN_MS : 0 });
+      if (over || (blocked && broken)) { saved.add(plan.id); save(st, bundle); } // a plan the other half of a lost pair was in the middle of is not over: it goes back
+    };
+
+    const act = async (who) => {
+      let ahead = null;
+      while (!seat.over && !broken) {
+        const late = timeUp() && seat.rows.every((r) => r.lead === null || r.done);
+        if (late || Date.now() > until + 15 * 60_000) return;
+        const t = timeUp() && !seat.rows.some((r) => r.lead !== null && !r.done && seat.who(r) === who) ? null : seat.turn(who);
+        if (t) { ahead = null; await doStep(t, who); continue; }
+        // Nothing to do until the other is done: leave the room its step is played in (OT3-898).
+        const mineNext = seat.rows.find((r) => r.lead !== null && !r.done && r.busy === 1 - who && !r.stopped[who] && r.at[who] < r.plan.steps.length);
+        const next = mineNext?.plan.steps[mineNext.at[who]];
+        if (pair && next?.cell && next.pos && ahead !== next && next.cell !== mineNext.plan.steps[mineNext.at[1 - who]]?.cell) { ahead = next; await goTo(my, chars[who], cells, next.cell, next.pos, who ? Math.PI : 0).catch(() => {}); }
+        await ctx.sleep(seat.rows.some((r) => r.busy !== null) ? 100 : 1_000);
+      }
+    };
+    await Promise.all(chars.map((_, i) => act(i)));
+    // What a lost browser left goes back to the queue, to new characters; what the end of the time
+    // left has no file yet, and the next run finds it.
+    const left = bundle.plans.filter((p) => !saved.has(p.id));
+    if (left.length && broken && !timeUp()) queue.unshift({ ...bundle, plans: left, ...actorsOf(left, foot) });
+    return { broken };
+  }
+
+  const team = async (i) => {
+    for (;;) {
+      if (timeUp()) return;
+      if (i > 0 && availableGB() < freeGB + 1.5 * hands) { await ctx.sleep(5_000); if (!queue.length && !active.length) return; continue; }
+      const pick = nextBundle(queue, active, dead, Date.now());
+      if (pick.at < 0) { if (!queue.length && !active.length) return; await ctx.sleep(1_000); continue; }
+      const [bundle] = queue.splice(pick.at, 1);
+      active.push(bundle);
+      let chars = [];
+      try {
+        chars = await people();
+        prepare();
+        if (timeUp()) return;
+        const from = Date.now();
+        await play(bundle, chars);
+        const fps = await chars[0].eval('window.__fps||0').catch(() => 0);
+        log(`  (team ${i}: ${bundle.plans.length} plans in ${Math.round((Date.now() - from) / 1000)} s, ${chars.map((c) => c.name).join(' and ')}, ${fps} fps, ${Math.round(availableGB())} GB free; ${queue.length} bundles left)`);
+      } finally {
+        active.splice(active.indexOf(bundle), 1);
+        for (const c of chars) c.close();
+      }
+    }
+  };
+  const ends = await Promise.allSettled(Array.from({ length: teams }, (_, i) => team(i)));
+  for (const p of ready) p.then((c) => c?.close(), () => {});
+  for (const e of ends) if (e.status === 'rejected') log(`  (a team stopped: ${e.reason?.stack ?? e.reason})`);
+  return { played, leaks, results, seconds: Math.round((Date.now() - t0) / 1000), failed: ends.filter((e) => e.status === 'rejected').map((e) => String(e.reason?.message ?? e.reason)) };
+}

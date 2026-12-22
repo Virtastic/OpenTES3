@@ -92,7 +92,10 @@
 
 #include "../mwclass/door.hpp"
 
+#include "../mwmp/bootroom.hpp"
 #include "../mwmp/hazard.hpp"
+#include "../mwmp/placespot.hpp"
+#include "../mwmp/onewayroom.hpp"
 #include "../mwmp/puppets.hpp"
 #include "waterplane.hpp"
 
@@ -294,6 +297,21 @@ namespace MWWorld
         mTimeManager->setup(mGlobalVariables);
     }
 
+    std::string World::startCellName()
+    {
+#ifdef __EMSCRIPTEN__
+        // OT3-2220: a returning online character waits for the server's record in a small room, not in the open at
+        // the default start (mwmp/bootroom.hpp). Asked for first: translated game files name their cells in their
+        // own language, and a start in a cell that is not there ends the game.
+        ESM::Position pos;
+        if (mStartCell.empty()
+            && EM_ASM_INT({ return (typeof window !== 'undefined' && window.__omwBootRoom) ? 1 : 0; }) != 0
+            && !findInteriorPosition(MWMP::kBootRoom, pos).empty())
+            return std::string(MWMP::kBootRoom);
+#endif
+        return mStartCell;
+    }
+
     void World::startNewGame(bool bypass)
     {
         mGoToJail = false;
@@ -325,10 +343,11 @@ namespace MWWorld
 
         MWBase::Environment::get().getLuaManager()->newGameStarted();
 
-        if (bypass && !mStartCell.empty())
+        const std::string startCell = bypass ? startCellName() : std::string();
+        if (!startCell.empty())
         {
             ESM::Position pos;
-            ESM::RefId cellId = findExteriorPosition(mStartCell, pos);
+            ESM::RefId cellId = findExteriorPosition(startCell, pos);
             if (!cellId.empty())
             {
                 changeToCell(cellId, pos, true);
@@ -336,8 +355,12 @@ namespace MWWorld
             }
             else
             {
-                findInteriorPosition(mStartCell, pos);
-                changeToInteriorCell(mStartCell, pos, true);
+                findInteriorPosition(startCell, pos);
+                changeToInteriorCell(startCell, pos, true);
+#ifdef __EMSCRIPTEN__
+                if (mStartCell.empty())
+                    mWorldScene->setBootRoom();
+#endif
             }
         }
         else
@@ -1376,44 +1399,43 @@ namespace MWWorld
         return copyObjectToCell(ptr, cell, pos, ptr.getCellRef().getCount(), false);
     }
 
+    osg::Vec3f World::spotBeside(const ConstPtr& reference, int direction, float distance) const
+    {
+        const ESM::Position& pos = reference.getRefData().getPosition();
+        const bool multiplayer = MWMP::isClient() || MWMP::isSimPeer();
+        // OT3-875: tested in the reference object's room (PhysicsSystem::castRay).
+        const auto wall = [&](const MWMP::SpotPoint& at, const MWMP::SpotPoint& to) {
+            const osg::Vec3f from(at.x, at.y, at.z);
+            if (mPhysics
+                    ->castRay(from, osg::Vec3f(to.x, to.y, to.z), { reference }, {},
+                        MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door)
+                    .mHit)
+                return true;
+            // Past a gap between two wall pieces the way is free and there is nothing to stand on.
+            return multiplayer
+                && !mPhysics
+                        ->castRay(from, from - osg::Vec3f(0.f, 0.f, 8192.f), { reference }, {},
+                            MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap)
+                        .mHit;
+        };
+        const MWMP::SpotPoint at = MWMP::actorSpotBeside(
+            { pos.pos[0], pos.pos[1], pos.pos[2] }, pos.rot[2], direction, distance, wall, multiplayer);
+        return osg::Vec3f(at.x, at.y, at.z);
+    }
+
     MWWorld::Ptr World::safePlaceObject(const ConstPtr& ptr, const ConstPtr& referenceObject,
         MWWorld::CellStore* referenceCell, int direction, float distance)
     {
         ESM::Position ipos = referenceObject.getRefData().getPosition();
-        osg::Vec3f pos(ipos.asVec3());
-        osg::Quat orientation(ipos.rot[2], osg::Vec3f(0, 0, -1));
-
-        int fallbackDirections[4] = { direction, (direction + 3) % 4, (direction + 2) % 4, (direction + 1) % 4 };
-
-        osg::Vec3f spawnPoint = pos;
-
-        for (int i = 0; i < 4; ++i)
+        osg::Vec3f spawnPoint;
+        if (ptr.getClass().isActor())
+            spawnPoint = spotBeside(referenceObject, direction, distance);
+        else
         {
-            direction = fallbackDirections[i];
-            if (direction == 0)
-                spawnPoint = pos + (orientation * osg::Vec3f(0, 1, 0)) * distance;
-            else if (direction == 1)
-                spawnPoint = pos - (orientation * osg::Vec3f(0, 1, 0)) * distance;
-            else if (direction == 2)
-                spawnPoint = pos - (orientation * osg::Vec3f(1, 0, 0)) * distance;
-            else if (direction == 3)
-                spawnPoint = pos + (orientation * osg::Vec3f(1, 0, 0)) * distance;
-
-            if (!ptr.getClass().isActor())
-                break;
-
-            // check if spawn point is safe, fall back to another direction if not
-            spawnPoint.z() += 30; // move up a little to account for slopes, will snap down later
-
-            // OT3-875: tested in the reference object's room (PhysicsSystem::castRay).
-            if (!mPhysics
-                     ->castRay(spawnPoint, osg::Vec3f(pos.x(), pos.y(), pos.z() + 20), { referenceObject }, {},
-                         MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door)
-                     .mHit)
-            {
-                // safe
-                break;
-            }
+            const osg::Quat orientation(ipos.rot[2], osg::Vec3f(0, 0, -1));
+            const osg::Vec3f axis = direction < 2 ? osg::Vec3f(0, 1, 0) : osg::Vec3f(1, 0, 0);
+            spawnPoint = ipos.asVec3()
+                + (orientation * axis) * (direction == 0 || direction == 3 ? distance : -distance);
         }
         ipos.pos[0] = spawnPoint.x();
         ipos.pos[1] = spawnPoint.y();
@@ -2904,6 +2926,11 @@ namespace MWWorld
 
     bool World::isTeleportingEnabled() const
     {
+        // OT3-1063 finding 808: online, no Recall out of a place nothing leads back into.
+        const MWWorld::ConstPtr player = getPlayerConstPtr();
+        if (MWMP::isClient() && player.isInCell()
+            && MWMP::teleportStaysOff(player.getCell()->getCell()->getNameId(), !player.getCell()->isExterior()))
+            return false;
         return mTeleportEnabled;
     }
 
@@ -3492,6 +3519,21 @@ namespace MWWorld
 
         MWWorld::ActionTeleport action(cellId, closestMarker.getRefData().getPosition(), false);
         action.execute(ptr);
+    }
+
+    void World::prefetchDestination(
+        [[maybe_unused]] const ESM::RefId& cellId, [[maybe_unused]] const osg::Vec3f& pos, [[maybe_unused]] bool whole)
+    {
+#ifdef __EMSCRIPTEN__
+        mWorldScene->prefetchDestination(cellId, pos, whole);
+#endif
+    }
+
+    void World::prefetchArrival([[maybe_unused]] const ESM::RefId& cellId, [[maybe_unused]] const osg::Vec3f& pos)
+    {
+#ifdef __EMSCRIPTEN__
+        mWorldScene->prefetchArrival(cellId, pos);
+#endif
     }
 
     void World::updateWeather(float duration, bool paused)

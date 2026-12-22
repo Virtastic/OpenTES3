@@ -247,6 +247,7 @@
 <body class="mw">
 <!-- THE CHOOSER (OT3-293). Hidden in door mode (/join); shown by the chooser script below.
      OT3-701: Morrowind's title screen: the name, then the menu as a column of words. -->
+<noscript><p class="mw-window" style="max-width:460px;margin:20vh auto 0;padding:20px;text-align:center">This game runs in your browser and needs JavaScript. Allow scripts for this site, then reload the page.</p></noscript>
 <main class="ch-page" id="chooser" hidden aria-labelledby="ch-title">
   <header class="mw-masthead">
     <div class="mw-masthead-glyph" aria-hidden="true">opentes</div>
@@ -438,6 +439,17 @@
  const $ = (id) => document.getElementById(id);
  // Every "back out" goes to the server's front door.
  function leaveDoor(){ location.href = '/'; }
+
+ /*BACKTODOOR*/
+ // Finding 1082: Back out of the game. The browser brings this page back exactly as it was left: on
+ // "Opening the world…" with Play greyed out, and the one answer the screen gives already given. So it
+ // starts again, the way Exit from the game arrives (#characters: a fresh list and a fresh ticket).
+ window.addEventListener('pageshow', function(e){
+   if (!e.persisted || !window.__omwLeftForGame) return;
+   history.replaceState(null, '', location.pathname + '#characters');
+   location.reload();
+ });
+ /*END BACKTODOOR*/
 
  // bootSingle(source): SINGLE PLAYER (OT3-293), beside bootGame(). Never a world, never a
  // ticket: the URL OmwChooser.singleUrl builds carries no mp, mphome or mpticket key.
@@ -760,6 +772,8 @@
    } catch(e){
      // A capacity refusal is a complete sentence on its own; do not append the "unreachable" guess.
      if (e instanceof CapacityError) { launcherError('The server is busy', e.message); return; }
+     // No answer, or one that is not the server's (the proxy's 502 page while it restarts): finding 1084.
+     if (e instanceof TypeError || e instanceof SyntaxError) { launcherError('Could not open the world', 'The server did not answer. It may be restarting. Try again in a minute.'); return; }
      launcherError('Could not open the world', (e && e.message || e) + '. The multiplayer server may be unreachable, please try again in a moment.'); return;
    }
  // Every world is its own process on an internal port that NOTHING publishes, so the only
@@ -817,6 +831,7 @@
      // reboot-once retry, so the restore's respawn fallback covers it (backlog 406).
      + (chosenChar.needsChargen ? '&mpnew=1' : '');
    // No query string at all: the address bar shows plain index.html.
+   window.__omwLeftForGame = true;
    location.href = 'index.html' + frag;
  }
 
@@ -1007,6 +1022,9 @@
    const C = window.OmwChooser, $ = (id) => document.getElementById(id);
    const chooser = $('chooser'), step = $('sp-source');
    let worldsRes = null, verified = false;
+   // A limit on a request. Older browsers have no AbortSignal.timeout: they ask without a limit
+   // (finding 1084: calling it stopped this script before the cards were shown, on an empty page).
+   const within = (ms) => (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);
    function session(){ let s = null; try { s = JSON.parse(sessionStorage.getItem('opentes3-mp-session') || 'null'); } catch(e){} return s; }
 
    // A sign-in started from the Morrowind card came back with a ticket: keep the session (the
@@ -1031,12 +1049,26 @@
      const target = last === 'online' || $('li-sp').hidden ? $('card-online') : last === 'sp' ? $('card-sp') : null;
      if (target) target.focus();
    }
-   function goOnline(){
+   // Finding 1084: the sign-in page comes from the server, so while that restarts this led to the
+   // proxy's bare 502 page. The server is asked first; one that is away is said on the card, and the
+   // next press asks again. One that is only slow is not away: then the player goes.
+   let asking = false;
+   async function goOnline(){
      C.remember('online');
      // Signed in on this tab already: straight to the character screen. Otherwise the sign-in
      // page, whose round trip comes back here and on to /join (the existing flow, unchanged).
      const s = session();
-     location.href = s && s.lockerToken ? '/join#characters' : '/play';
+     if (s && s.lockerToken) { location.href = '/join#characters'; return; }
+     if (asking) return;
+     asking = true;
+     const away = await fetch('/worlds', { cache: 'no-store', signal: within(4000) })
+       .then((r) => r.status >= 500, (e) => !(e && e.name === 'TimeoutError'));
+     asking = false;
+     if (!away) { location.href = '/play'; return; }
+     const el = $('online-st');
+     el.textContent = 'Can’t reach the server right now. Try again in a minute.';
+     el.className = 'st bad';
+     if (chooser.hidden && step.hidden) showChooser();
    }
    function renderSource(){
      const s = session(), opt = C.hostedOption(!!(s && s.lockerToken), verified);
@@ -1062,7 +1094,7 @@
      bd.addEventListener('click', (e) => { if (e.target === bd) shut(); });
      document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && bd.classList.contains('show')) shut(); });
      // OT3-1011: what the shared world asks of a new arrival is the server's answer.
-     fetch('/auth/providers', { cache: 'no-store', signal: AbortSignal.timeout(6000) })
+     fetch('/auth/providers', { cache: 'no-store', signal: within(6000) })
        .then((r) => (r.ok ? r.json() : null)).catch(() => null)
        .then((auth) => { const t = C.papers(auth); if (t) $('nt-papers').innerHTML = t; });
    })();
@@ -1108,7 +1140,7 @@
 
    // Live status and the singlePlayer switch, from the one public listing. Neither blocks the
    // page: a gateway that is down leaves the Morrowind card working and says so on Online.
-   fetch('/worlds', { cache: 'no-store', signal: AbortSignal.timeout(6000) })
+   fetch('/worlds', { cache: 'no-store', signal: within(6000) })
      .then((r) => r.json().then((body) => ({ ok: r.ok, body }), () => ({ ok: false, body: null })))
      .catch(() => null)
      .then((res) => {
@@ -1124,7 +1156,7 @@
      });
    // A verified owner gets the hosted copy offered automatically. HEAD: no bytes, and the
    // gateway answers 200 only to a session whose ESMs verified (mwdata-routes mayServe).
-   fetch('/mwdata-manifest.json', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(6000) })
+   fetch('/mwdata-manifest.json', { method: 'HEAD', cache: 'no-store', signal: within(6000) })
      .then((r) => { verified = r.ok; }, () => { verified = false; })
      .then(() => { if (!step.hidden) renderSource(); });
  })();

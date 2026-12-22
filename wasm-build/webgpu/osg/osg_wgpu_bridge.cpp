@@ -64,6 +64,7 @@
 
 #include "../wg_api.hpp"
 #include "../wg_device.hpp"
+#include "../wg_gllink.hpp"
 #include "../wg_glquiet.hpp"
 #include "../wg_gui.hpp"
 #include "../wg_keep.hpp"
@@ -1840,6 +1841,7 @@ namespace
         bool preGuiDone = false;
         const osg::Camera* camera = nullptr;
         bool passOpen = false;
+        std::uint64_t passesOpened = 0; // OT3-2145: by ensureFrameAndPass
         PassConvention conv;
         bool swapHooked = false;
         bool frameFailed = false;
@@ -1943,6 +1945,27 @@ namespace
     // (loud again) restores them even when nothing is recorded any more.
     omw::wg::glquiet::QuietExtensions<osg::GLExtensions> gQuietExtensions;
 
+    // Finding 826 (OT3-2219): a program the bake holds is neither compiled nor linked in the hidden context
+    // (wg_gllink.hpp): both wait for the driver's compiler on the main thread, about 25 times in the first
+    // world frame. ?wgrealgl=1 / __omwWgpuRealGl = true: compiled as before, to compare.
+    omw::wg::gllink::Programs<osg::GLExtensions> gPrograms;
+
+    void quietPrograms(osg::GLExtensions& ext, bool quiet)
+    {
+        static const bool real = EM_ASM_INT({
+            var m = /[?&]wgrealgl=([01])(&|#|$)/.exec(typeof location !== "undefined" ? location.search : "");
+            return m ? (m[1] === "1" ? 1 : 0) : globalThis.__omwWgpuRealGl === true ? 1 : 0;
+        });
+        if (real)
+            return;
+        if (quiet
+            && gPrograms.install(ext, [](const std::string& glsl, std::vector<omw::wg::gllink::Name>& out) {
+                   return Scene::instance().bakedNames(glsl, out);
+               }))
+            std::printf("[gpu] hidden GL quiet: baked programs are not compiled in WebGL (?wgrealgl=1 compiles them)\n");
+        gPrograms.quiet(quiet);
+    }
+
     bool hiddenGlQuietNow()
     {
         return gQuietExtensions.quiet();
@@ -1978,6 +2001,7 @@ namespace
         osg::GLExtensions* ext = osg::GLExtensions::Get(state->getContextID(), false);
         if (!ext)
             return;
+        quietPrograms(*ext, quiet); // before silence(): what it saves for a loud context is this glUseProgram
         if (quiet)
         {
             gQuietExtensions.silence(*ext);
@@ -2221,6 +2245,7 @@ namespace
             }
             camera = cam;
             passOpen = true;
+            ++passesOpened;
             ++gKeepSerial; // OT3-1029 (round 11)
         }
         return true;
@@ -3367,6 +3392,7 @@ namespace
         d.geometryId = &gGuiGeometryId;
         d.geometryVersion = 0;
         d.dynamic = true;
+        d.gui = true;
         PrimitiveSource p;
         p.id = &gGuiGeometryId;
         p.glMode = Gl::TRIANGLES;
@@ -4694,6 +4720,35 @@ namespace
         }
     };
 
+    // OT3-2145: a pre-render stage whose texture GL clears although nothing is drawn (scene_logic
+    // clearsUndrawnStage). OSG keeps one stage per camera and cull visitor, so this is set once for each.
+    class ClearUndrawnStage : public osgUtil::RenderBin::DrawCallback
+    {
+    public:
+        // After the camera's cull: its stage is the last one added for it to the stage it was culled in.
+        static void install(const osg::Camera& camera, osgUtil::RenderStage& parent)
+        {
+            // Without attachments of its own (the ripples, the composite maps) a pass would be the canvas'.
+            if (camera.getRenderTargetImplementation() != osg::Camera::FRAME_BUFFER_OBJECT
+                || camera.getBufferAttachmentMap().empty())
+                return;
+            for (const auto& [order, stage] : parent.getPreRenderList())
+                if (stage->getCamera() == &camera && !stage->getDrawCallback())
+                    stage->setDrawCallback(new ClearUndrawnStage);
+        }
+
+        void drawImplementation(
+            osgUtil::RenderBin* bin, osg::RenderInfo& info, osgUtil::RenderLeaf*& previous) override
+        {
+            const std::uint64_t opened = gRecorder.passesOpened;
+            bin->drawImplementation(info, previous);
+            if (Scene::instance().ready()
+                && clearsUndrawnStage(
+                    static_cast<std::uint32_t>(bin->getStage()->getClearMask()), opened, gRecorder.passesOpened))
+                gRecorder.ensureFrameAndPass(info);
+        }
+    };
+
     class RecordingCullVisitor : public osgUtil::CullVisitor
     {
     public:
@@ -4733,9 +4788,10 @@ namespace
         // clear here, where OSG reads it (stageClearOf / clearAtCull).
         void apply(osg::Camera& camera) override
         {
+            osgUtil::RenderStage* previous = nullptr;
             if (camera.getRenderOrder() != osg::Camera::NESTED_RENDER)
                 if (osgUtil::RenderBin* bin = getCurrentRenderBin())
-                    if (const osgUtil::RenderStage* previous = bin->getStage())
+                    if ((previous = bin->getStage()))
                     {
                         const auto [it, added] = gCulledInClear.try_emplace(&camera);
                         if (added)
@@ -4748,6 +4804,8 @@ namespace
                         it->second.mask = static_cast<std::uint32_t>(previous->getClearMask());
                     }
             osgUtil::CullVisitor::apply(camera);
+            if (previous && camera.getRenderOrder() == osg::Camera::PRE_RENDER && Scene::instance().ready())
+                ClearUndrawnStage::install(camera, *previous); // OT3-2145
         }
 
         void apply(osg::Drawable& drawable) override

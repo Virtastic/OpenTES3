@@ -529,6 +529,11 @@ export default async function run(ctx) {
   assert.equal(JSON.parse(await host.eval("window.omw.state.socialResult||'{}'")).ok, true, 'the invite to a friend was refused');
   await guest.waitFor(`JSON.parse(window.omw.state.invites||'[]').length > 0`, STEP, 'the invite reaches the friend');
   await guest.cmd(`social:InviteAccept:${JSON.parse(await guest.eval("window.omw.state.invites||'[]'"))[0].acct}`);
+  // Both start in Seyda Neen, on one spot: standing close proves nothing, the server's own go-ahead does (s241
+  // makes them meet from two rooms).
+  await guest.waitFor('!!window.omw.state.invitedTo', STEP, 'the server let the accepted invite take the friend to the host (InviteAccepted)').catch(async (e) => {
+    throw new Error(`${e.message}; its answer: ${await guest.eval("window.omw.state.socialResult||'none'")}`);
+  });
   const hp0 = await poseOf(host);
   let gp0 = await poseOf(guest);
   for (const until = Date.now() + 30_000; Date.now() < until && Math.hypot(hp0.x - gp0.x, hp0.y - gp0.y) >= 600;) { await ctx.sleep(1000); gp0 = await poseOf(guest); }

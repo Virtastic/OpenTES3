@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { Connection, mergeLossy } from '../src/net/connection';
 import { metrics } from '../src/metrics';
-import { RELAY_MIN_MS } from '../src/core/movement';
+import { RELAY_MIN_MS, acceptPeerPose } from '../src/core/movement';
+import type { Player } from '../src/core/players';
 import { packEnvelope, unpackEnvelope, MSG_ACTOR_MOVE_BATCH, MSG_PLAYER_MOVE_BATCH } from '../src/proto/envelope';
 import { packActorMoveBatch, unpackActorMoveBatch, packMoveBatch, unpackMoveBatch, type ActorEntry, type PlayerPose } from '../src/proto/movement';
 import { TestClient, tmpDataDir } from './helpers';
@@ -161,6 +162,34 @@ test('OT3-725: mergeLossy tallies superseded and lost entries, and carries a sup
   const capped = unpackMoveBatch(unpackEnvelope(mergeLossy(mv(5, [300, 301, 1], 1), mv(6, full, 2), tally)).payload);
   assert.deepEqual(tally, { superseded: 1, lost: 2 });
   assert.equal(capped.length, 255);
+});
+
+// Finding 675: since finding 577 the byte that is the walk ratio says the take-off speed in the pose of a jump, and
+// since finding 570 bits 6-7 say which attack while the use bit is set. A carried edge without its byte made
+// a running friend's ratio (1.5) a take-off speed of 3072 u/s on a slow watcher's screen.
+test('finding 675: a jump or a blow carried onto a newer pose brings what belongs to it', () => {
+  const frame = (seq: number, flags: number, animVel: number) =>
+    packEnvelope(MSG_PLAYER_MOVE_BATCH, seq, packMoveBatch([{ id: 5, pose: { ...pose(seq), flags, animVel } }]));
+  const merged = (a: Buffer, b: Buffer) => unpackMoveBatch(unpackEnvelope(mergeLossy(a, b)).payload)[0]!.pose;
+  const jump = merged(frame(1, 1 | 4, 27), frame(2, 1, 192));
+  assert.deepEqual([jump.x, jump.flags, jump.animVel], [2, 1 | 4, 27], 'the jump lost its take-off speed');
+  const again = merged(frame(1, 1 | 4, 27), frame(2, 1 | 4, 50));
+  assert.equal(again.animVel, 50, 'a newer jump has its own speed');
+  const run = merged(frame(1, 1, 27), frame(2, 1, 192));
+  assert.equal(run.animVel, 192, 'no jump: the newest walk ratio');
+  const blow = merged(frame(1, 8 | 128, 0), frame(2, 1, 192));
+  assert.deepEqual([blow.flags, blow.animVel], [1 | 8 | 128, 192], 'the blow lost its kind');
+  const both = merged(frame(1, 8 | 128, 0), frame(2, 8 | 64, 0));
+  assert.equal(both.flags, 8 | 64, 'a newer blow keeps its own kind');
+});
+
+test('finding 675: the peer\'s pose of a jump carried over a tick keeps its byte too', () => {
+  const p = { pose: { ...pose(1), flags: 4, animVel: 27 }, poseVersion: 2, poseSentVersion: 1 } as unknown as Player;
+  acceptPeerPose(p, { ...pose(2), flags: 1, animVel: 192 });
+  assert.deepEqual([p.pose!.flags, p.pose!.animVel], [1 | 4, 27]);
+  p.poseSentVersion = p.poseVersion;
+  acceptPeerPose(p, { ...pose(3), flags: 1, animVel: 192 });
+  assert.deepEqual([p.pose!.flags, p.pose!.animVel], [1, 192]);
 });
 
 test('OT3-725: a slow near watcher of a busy cell loses no pose and ends at every mover\'s latest one', async (t) => {

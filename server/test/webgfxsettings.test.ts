@@ -296,3 +296,26 @@ test('every key the page writes is a real engine setting in its section', both, 
     }
   }
 });
+
+test('finding 1040: single player keeps the navigation mesh of the places left behind in a cache the machine can afford (low 32 MB, mid 64 MB, high the engine\'s 256 MB)', both, () => {
+  const engine = Number(parseCfg(readFileSync(defaultsPath, 'utf8')).get('Navigator')?.get('max nav mesh tiles cache size'));
+  assert.equal(engine, 268435456, 'the engine default this is measured against');
+  for (const mp of [true, false]) {
+    const got = (tier: string) => pageSettings(`?tier=${tier}`, { mp }).get('Navigator')?.get('max nav mesh tiles cache size');
+    assert.equal(got('low'), String(32 * 1048576));
+    assert.equal(got('mid'), String(64 * 1048576));
+    assert.equal(got('high'), undefined, 'high writes nothing');
+    // The mesh itself stays on: single player's people walk by it, and online the two rooms of character creation.
+    for (const tier of ['low', 'mid', 'high']) assert.equal(pageSettings(`?tier=${tier}`, { mp }).get('Navigator')?.has('enable') ?? false, false);
+  }
+});
+
+test('OT3-1654: the low tier keeps 24 MB of decoded sounds by the engine\'s count (the browser holds twice that); mid and high keep the engine\'s 64', both, () => {
+  const sound = parseCfg(readFileSync(defaultsPath, 'utf8')).get('Sound')!;
+  assert.deepEqual([sound.get('buffer cache min'), sound.get('buffer cache max')], ['56', '64'], 'the engine defaults');
+  for (const mp of [true, false]) {
+    const low = pageSettings('?tier=low', { mp }).get('Sound');
+    assert.deepEqual([low?.get('buffer cache min'), low?.get('buffer cache max')], ['16', '24']);
+    for (const tier of ['mid', 'high']) assert.equal(pageSettings(`?tier=${tier}`, { mp }).get('Sound')?.has('buffer cache max') ?? false, false, tier);
+  }
+});

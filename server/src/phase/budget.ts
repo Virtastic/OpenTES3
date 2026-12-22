@@ -137,6 +137,9 @@ export class PhaseBudget {
 
   admittedIn(cellKey: string, key: string): boolean { return this.admitted.get(cellKey)?.has(key) === true; }
 
+  /** Does the peer hold any phase of this cell? (admittedIn is false for every key of the others.) */
+  anyIn(cellKey: string): boolean { return this.admitted.has(cellKey); }
+
   /** The admitted keys of a cell, sorted. Empty: the peer holds only the base. */
   activeKeys(cellKey: string): string[] { return [...(this.admitted.get(cellKey)?.keys() ?? [])].sort(); }
 

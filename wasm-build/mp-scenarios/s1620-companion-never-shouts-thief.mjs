@@ -27,7 +27,8 @@ export default async function run(ctx) {
   for (const c of [a, b]) await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppeted the cell actors`);
 
   // Recruit, as s114 does (quest-free, shared claim, lock held across the hook).
-  const rec = await pickShared(ctx, [a, b], PEACEFUL);
+  // Not the caravaner: she stands on the silt strider's platform, and A at her side falls off it.
+  const rec = await pickShared(ctx, [a, b], PEACEFUL.filter((r) => r !== 'darvame hleran'));
   const start = (await probeOf(a))[rec];
   assert.ok(start, `need "${rec}" on A's probe`);
   await a.cmd(`snapto:${Math.round(start.x + 80)},${Math.round(start.y)},${Math.round(start.z + 8)}`);

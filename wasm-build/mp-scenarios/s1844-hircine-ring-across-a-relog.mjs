@@ -4,7 +4,7 @@
 // hours and only its own script locals end it. They were not stored: a relog in those hours left a
 // werewolf for good.
 //
-// What it proves (one player in Seyda Neen):
+// What it proves (one player, alone in an empty house of Seyda Neen: the guards of the street would kill the wolf):
 //   1. A puts the ring on, answers Yes and becomes the wolf; the record holds the ring's `usering` 5;
 //   2. A relogs: still the wolf (the form was always restored), and the page says the ring's locals came back;
 //   3. A's clock runs on past the ring's hour: A is human again and stays so;
@@ -12,20 +12,21 @@
 // THE HOOKS, plainly: equip: grants the ring and wears it through the engine's setEquipment (which sets
 // OnPCEquip as the hand does); rest: moves A's clock only (a wolf cannot sleep).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: bot:msgbox presses the ring's box; the change's video
-// (bm_werewolf2.bik) ends or is skipped by itself in the harness; skyHour is A's own hour.
+// (bm_werewolf2.bik) ends or is skipped by itself in the harness.
 // SKIPS without Bloodmoon.esm. RETAIL DATA + sim peer + TEST_HOOKS; engine and server with OT3-1982, OT3-2019.
 // Unrun at commit time.
 import assert from 'node:assert/strict';
 import { boxOf } from './_daedric.mjs';
 import { bot } from './_dialogue.mjs';
 import { relogFresh, storedDocs } from './_journey.mjs';
-import { BOOT, SEYDA } from './_phase.mjs';
+import { BOOT as RETAIL_BOOT, SEYDA } from './_phase.mjs';
 import { noLuaErrors, skipWithoutBloodmoon } from './_solstheim.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 25 * 60_000;
 
+const BOOT = { ...RETAIL_BOOT, startCell: "Seyda Neen, Vodunius Nuccius' House" };
 const RING = 'bm_ring_hircine';
 const RIGHT_RING = 13;
 
@@ -40,7 +41,8 @@ export default async function run(ctx) {
   const until = async (ok, ms, what) => {
     for (const end = Date.now() + ms; !(await ok()); await ctx.sleep(1_000)) assert.ok(Date.now() < end, what);
   };
-  const hour = async () => Number(await a.eval('window.omw.state.skyHour||"-1"'));
+  // The script reads GameHour: A's own clock, which rest: moves (skyHour is the sky they share with everybody).
+  const hour = async () => Number(JSON.parse(await a.eval('window.omw.state.gameTime||"{}"')).gameHour ?? -1);
   // The script compares hours within one day: begin where six hours later is the same day.
   for (let i = 0; i < 24 && !((await hour()) >= 6 && (await hour()) < 14); i++) { await a.cmd('rest:1'); await ctx.sleep(3_000); }
   const start = await hour();
@@ -52,7 +54,8 @@ export default async function run(ctx) {
   await until(async () => { box = await boxOf(a); return box?.ok && box.msgbox; }, 30_000, 'the ring never asked');
   ctx.log(`the ring asks ${JSON.stringify(box.msgboxText)} ${JSON.stringify(box.msgboxButtons)}`);
   const maxHealth = async () => Number((await doc())?.stats?.dynamic?.hp?.b);
-  const man = await maxHealth();
+  let man = NaN; // (the record with the ring in it is written a few seconds after the ring is worn)
+  await until(async () => Number.isFinite(man = await maxHealth()), 60_000, 'the record of A with the ring never came');
   await bot(a, 'msgbox:0', { what: 'Yes' });
   await until(isWolf, 90_000, 'A never became the wolf');
   await until(async () => (await doc())?.itemVars?.[RING]?.usering === 5, 60_000,

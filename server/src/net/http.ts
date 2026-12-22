@@ -492,7 +492,7 @@ export function observeClientMemory(text: string): string | undefined {
 }
 
 // OT3-1074: the page's telemetry line carries ` draws=<n>` (draw calls per frame, both renderers)
-// and on WebGL2 ` gpuMs=<ms>` where the browser has the timer query ('-' otherwise); filed by
+// and ` gpuMs=<ms>` where the browser has the timer query ('-' otherwise; WebGPU since OT3-1893); filed by
 // renderer (` renderer=webgpu` on a WebGPU boot, WebGL2 otherwise) and tier. Clamped like the rest.
 const DRAWS_RE = /\bdraws=(\d+)\b/;
 const GPU_MS_RE = /\bgpuMs=(\d+(?:\.\d+)?)\b/;
@@ -506,7 +506,7 @@ export function observeClientDraws(text: string): boolean {
   const renderer = /\brenderer=webgpu\b/.test(text) ? 'webgpu' : 'webgl2';
   metrics.clientDraws.observe({ renderer, tier }, Math.min(Number(d[1]), 100_000));
   const g = GPU_MS_RE.exec(text);
-  if (g) metrics.clientGpuMs.observe({ tier }, Math.min(Number(g[1]), 10_000));
+  if (g) metrics.clientGpuMs.observe({ renderer, tier }, Math.min(Number(g[1]), 10_000));
   return true;
 }
 

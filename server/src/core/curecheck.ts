@@ -104,6 +104,7 @@ export const ATTRS = ['strength', 'intelligence', 'willpower', 'agility', 'speed
 const EFFECT_BY_NAME: Record<string, number> = Object.assign(Object.create(null), {
   curecommondisease: 69, cureblightdisease: 70, curecorprusdisease: 71, curepoison: 72, cureparalyzation: 73,
   restoreattribute: 74, restorehealth: 75, restoremagicka: 76, restorefatigue: 77, restoreskill: 78, removecurse: 100,
+  levitate: 10, dispel: 57, // finding 965 (combat.ts FRIENDS_ONLY)
 });
 
 export const CURE_CAUSE_MS = 20_000;

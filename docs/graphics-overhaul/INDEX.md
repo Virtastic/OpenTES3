@@ -3,77 +3,35 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
-**One draft order, voices finished, GPU time, moonlight (pass 322):** [`hotfix16-plan.md`](hotfix16-plan.md) section 8 (fourteen drafts, one order, checked on `03ed43bc2`; start with `hf16-0-head-tests.diff`, the branch itself fails three tests), [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) (every blocking read ranked; voice and music drafts finished, late lines decided), [`webgpu-gpu-time.md`](webgpu-gpu-time.md) (OT3-1893 drafted), [`low-tier-looks.md`](low-tier-looks.md) (low interiors drafted; s989 gets two rooms), [`night-light-from-masser.md`](night-light-from-masser.md) (row 65: the best look per millisecond left, and it saves time on moonless nights).
+## Status (pass 323, 2026-12-22, branch `ot3-fan-hf15scen` at `355eb026c`)
 
-**Wrong numbers, wrong canvas, real hitches (pass 321):** [`canvas-size-one-owner.md`](canvas-size-one-owner.md) (the 36 MP canvas is the DPR applied twice; OT3-1799 hides it from the canvas but not from the engine; draft fix, **land before the hotfix 15 proof**), [`used-memory-rebase.md`](used-memory-rebase.md) (every `usedMb` conclusion: what falls, what stands, how to measure again), [`low-tier-looks.md`](low-tier-looks.md) (what low can afford on WebGPU, three next improvements; rows 63-64), [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) (78% of live hitches hold a blocked streamed read; voice lines lead; draft `v1-voice-no-block.diff`). s1712 rewritten in [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md).
+- **Live:** hotfix 13 (`541aa95e601e`), WebGPU by default.
+- **Being proven:** candidate `0bc4bf81a` (hotfix 15 and what followed). Ten scenarios have a result and none was written to judge graphics. In the three whose logs show it, no shader was
+  missing; in the one that counts them, at most 2 pipelines were made in a frame, as predicted. The graphics scenarios, pictures and the 30-bot crowd come later ([`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md), end).
+- **In code on the lanes, not baked:** lamp light, soft skin on low, lamp-aimed shadows, contact shadows, moonlight, distant land, sea wind, shore, stars, plants in the wind, grass tint,
+  voices and music that never block, travel that fetches its landing first (OT3-1697, `a79c1ea07`), and GPU time on WebGPU (OT3-1893, `5dd422188`). **Two approved drafts are left:** SMAA (`r3-43`) and shafts of light indoors on mid (`r4-47`).
+- **Decisions waiting: seven**, in plain words at the top of [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md). The one that matters most: **may we re-order the files inside the hosted archives?** (row 66)
 
-**Hotfix 16 stack tests fixed (pass 320):** [`hotfix16-plan.md`](hotfix16-plan.md) section 7 — r3-39 (distant land) broke two stale server tests (webgfxsettings composite map, webgpu-accept-sky s1002); `hf16-stack-r2.diff` corrected in place, test edits only; r2 + r5-50..52 apply on `5c64fa402` and add no server test failure (head's own `icu-once` failure remains).
+## 1. Open top 10
 
-**Grass ground tint draft (pass 319):** [`grass-ground-tint.md`](grass-ground-tint.md) — looks-gap item 2 as `r6-grass-tint.diff` (after r6-sea-wind): each groundcover instance carries the land VCLR colour under it (bilinear, `aTint` at location 5) and the frag multiplies it in like terrain; `[Groundcover] web ground tint`; exactly one new WebGPU program (`groundcoverTint=1`, perm check 211 -> 213 stage keys), syn-hooks 18/18, translate 12/12 (DECISIONS-PENDING row 62).
+Order: stability on WebGPU first (a failure there is a blank world), then what live data shows players wait for, then looks. Drafts: `~/opentes3-work/gfx-diffs-combined/`.
 
-**Sea wind + far fade draft (pass 318):** [`water-sea-wind-far-fade.md`](water-sea-wind-far-fade.md) — items 1+3 of the looks gap as `r6-sea-wind.diff` (after r5-52): water.frag reads the existing `windSpeed` frame uniform for wave strength/speed/chop and fades the far normal past 6000 u; `[Water] web sea state`, `?seastate=`, `[fx] off seastate`; 0 new WebGPU keys (perm check 211 = 211), syn-hooks ok, 58 server tests ok (DECISIONS-PENDING rows 60-61).
-
-**Looks gap vs modded desktop (pass 317):** [`looks-gap-vs-modded.md`](looks-gap-vs-modded.md) — after checking what notes and hotfix 16 already cover (distant statics, grass, sky packs, genmaps/PBR, MOP, lighting, storms), six gaps left: (1) sea state ignores the weather (water.frag constants; one uniform, no new WebGPU key, P1), (2) grass not tinted by the land's vertex colour (P1 once grass is default; one groundcover key), (3) far-sea normal tiling fade (with 1), (4) rain puddles (after OT3-1692), (5) dust in interior shafts, (6) full-moon shadows; all procedural, no licence needed
-
-**WebGPU plan after hotfix 15 (pass 316):** [`webgpu-plan-after-hf15.md`](webgpu-plan-after-hf15.md) — passes 304-315 merged into 16 items (W1-W16) with dependencies, effort, rebake and proof; hotfix 16 = stability (key checker + missing keys, bloom static, maxBufferSize clamp, prewarm list fixes, RT OOM ladder + tab-kill marker, s1715 GUI probe, ALLOW_HIGHDPI call), hotfix 17 = memory and loading (CPU texture unref, per-cell prewarm, shipped baseline, low-tier memory, WGSL split); maintainer calls: W7 hi-DPI, W5 ladder R8/R10, W2a interim guard, W13/W14 config
-
-**WebGPU per-cell prewarm (pass 315):** [`webgpu-prewarm-per-cell.md`](webgpu-prewarm-per-cell.md) — gaps in OT3-1792: prewarm once per boot only, untagged union, list frozen at 192 with stale keys, keyed by `__ENGINE_VER` (every C++ hotfix starts cold, old lists leak), nothing on a first boot, 1789 async uncapped; design: weak `omw_wgpu_cell_begin(tag)` before the ScopedLoads (tags `i:<cell>` / `x:<region>`), record keys *used* per tag (usedEpoch), v2 list with LRU (256 entries, 64 tags), storage key = WGSL hash, target filter; per-load hold (boot 3 s, known tag min(1.5 s, 60 ms x missing), none if <= 2 missing or unknown, 10 s session budget); one shared priority limiter with 1789; shipped `wgsl/prewarm-baseline.txt` from a per-tier harness tour (s1717), stamped by WGSL hash, verify WARN only; P2 after s1714 data, G3/G4 fixes P1-small
-
-**WebGPU RT out-of-memory step-down (pass 314):** [`webgpu-rt-oom-stepdown.md`](webgpu-rt-oom-stepdown.md) — every render target with its size per tier (shadows T1-T3, post T4-T8, water/sky/ripple T9-T12); a `rt::begin/end` OutOfMemory+Validation scope at 5 call sites, with poisoned-target skip; ladder R1 MSAA off -> R2 shadow res halve -> R3 secondary shadow views off -> R4 scale 0.75 -> R5 water RTT halve/sky-only -> R6 SSAO/normals off -> R7 scale 0.5 -> R8 HDR off (reload) -> R9 shadows off -> R10 WebGL2 this tab only; target-aware start and budget hint; `omwWebGpuRtOom` never sticky, no 14-day lock, rung remembered 3 days per adapter; telemetry `rtOom=n:Rk:target`; boot-pending marker (one = R4+R2, two = WebGL2 this session); host-testable `omwRtChooseRung` + rtoom.test.ts; P1, 1.5-2 days, rebake
-
-**WebGPU key-coverage checker (pass 313):** [`webgpu-key-checker.md`](webgpu-key-checker.md) — static node test (`keycheck.mjs` + `server/test/webgpu-keycheck.test.ts`): page tiers + a classified `?switch` table (lint fails on an unclassified switch) + a committed NIF tuple manifest, enumerated by engine rules (unit rule, alpha funcs, genmaps next-unit RG, enchant lowest unit, FORCE_OPAQUE, UV units) against `permutations()`; allow list that only shrinks; draft in `~/opentes3-work/gfx-diffs-combined/keychecker313/`: 71 sets, 52 missing on `433b19694`, 10 ms; P1, 1-1.5 days
-
-**PBR-lite + generated maps default (pass 312):** [`pbr-genmaps-default.md`](pbr-genmaps-default.md) — the page defaults are already on (d683b2b17); PBR-lite needs no new WebGPU keys, but the stationary generated-normal keys (G1-G9: diffuse0+normal1 rz1, +gloss2, alpha-tested 516/518, dark/detail/glow/env + normal on the next unit, doll FORCE_OPAQUE) are still missing, so WebGPU revisits draw nothing; interim page guard `~/opentes3-work/gfx-diffs-combined/pbr312-wgpu-gennormals-guard.diff` (P1 before hotfix 15 reaches WebGPU clients); cost est. +1.0/+2.0 ms PBR (unmeasured), ~0 ms + 48/96 MB genmaps; s1280 proof poses
-
-**WebGPU CPU memory (pass 311):** [`webgpu-cpu-memory.md`](webgpu-cpu-memory.md) — K1 for WebGPU: the bridge reads `osg::Image` bytes at record time (raw pointers), so release after the WebGPU upload with a refcount guard + reload branch; est. -80..-200 MB wasm (BC), more with replacers; correction: the 256 MiB arenas are GPU buffers (start 16/4/1 MiB), 0 wasm saving, arenas-by-tier drops to P3, clamp max to maxBufferSize (P2)
-
-**WebGPU memory and RT failures (pass 309):** [`webgpu-memory-and-rt-failures.md`](webgpu-memory-and-rt-failures.md) — a live 9144x3936 (36 MP) canvas got past the page's 5.5 MP cap (find the path; clamp at `_omw_set_resolution` + per-target), RT out-of-memory error scopes with a fallback ladder (shadows/water/HDR/scale) not counted as device loss, boot-pending sticky mark for invisible tab kills, K1 for WebGPU + arenas by tier, WGSL split by family (P2)
-
-**Hotfix 15 WebGPU proof plan (pass 308):** [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) — per fix OT3-1787..1794 + the permutation batch: proving scenario, probe values/log lines, readiness-audit thresholds; new specs s1711 (wgsl-miss fallback), s1712 (16k canvas), s1713 (quiet join, if s178 lacks it), s1714 (prewarm two boots), s1715 (Options pins), s1716 (flora + spell VFX keys); one lane on the Arc
-
-**WebGPU non-object coverage (pass 307):** [`webgpu-coverage-nonobject.md`](webgpu-coverage-nonobject.md) — terrain (incl. generated normals), water (all tier/realism/blur combos), sky, weather particles and the omwfx chain are covered on the hotfix 15 defaults; gaps: Frost/Lightning Shield VFX (additive+dark, UV `0,1`), Alteration/Mysticism area VFX (additive+env@3 TexMat `0`, additive+dark), bloom's static uniforms (HUD edit drops the chain), groundcover+generated normals (grass off by default); exact keys listed.
-
-**WebGPU permutation scan (pass 306):** [`webgpu-permutation-scan.md`](webgpu-permutation-scan.md) — every retail NIF (7,318 files, 34,762 drawables) against the hand list: 96.8% covered; 10 missing keys led by blend+test GEQUAL flora/trees (1,007 drawables, 72 meshes); the list's `diffuse+glow` (emissive unit 0) and `diffuse+env` (env unit 0) never occur in a NIF (real units 1 and 3); +~0.7-0.95 MB br to add
-
-**WebGPU coverage gaps (pass 305):** [`webgpu-coverage-gaps.md`](webgpu-coverage-gaps.md) — top causes of WebGPU "meshes missing": in-game Options (max lights, Lighting reset to 16, clamp/falloff/PPL/clustered, water toggles) change global defines the corpus never has and persist; generated normal maps have no stationary key; NIF combos outside the hand list; retail texture formats all handled (BC4/5/BC7 mods only)
-
-**Round 5 (pass 302):** [`round5-interior-lighting.md`](round5-interior-lighting.md) — interiors at night: lamp ambient wrap (0 ms, 0 keys) first, `?lightquad` fixed to the bulb form (today's switch burns out more), shadow aimed from the lamps; probes later, point-light shadows no (DECISIONS-PENDING rows 50-54). **Pass 303:** rows 50-52 decided yes for hotfix 16; drafts `r5-50-lampamb`, `r5-51-lightquad-fix`, `r5-52-actorshadow-lamps` stack after `hf16-stack-r2` ([`hotfix16-plan.md`](hotfix16-plan.md) section 7)
-
-**Syntax gate (pass 301):** [`syntax-gate-clang.md`](syntax-gate-clang.md) — `SYN_CLANG=1 syn-hooks.sh` adds a clang 21 pass (unpacked, no install); reproduces the cfa497a37 bake break; hotfix 16 stack + findings 297/298: 56/56 ok, no clang-only error
-
-**Round 4 (pass 296):** [`round4-candidates.md`](round4-candidates.md) — top 4: procedural groundcover from the player's vanilla flora (0 WebGPU keys, licence clean), sun contact shadows, indoor light shafts on mid (godrays interior branch, built), night glow via bloom (DECISIONS-PENDING rows 45-49); water SSR stays later.
-
-**Round 3 (pass 293):** [`round3-candidates.md`](round3-candidates.md) — top 6 after round 2: distant land quality, wind sway, shoreline tint, night sky, SMAA 1x, groundcover spike (DECISIONS-PENDING rows 39-44). **Pass 294:** rows 39-43 decided yes (hotfix 16); ready diffs `r3-39-distantland`, `r3-40-wind`, `r3-41-shore`, `r3-42-stars`, `r3-43-smaa` in `~/opentes3-work/gfx-diffs-combined/` (apply in that order).
-
-## 1. Open top 10 (pass 322, 2026-12-22, head `03ed43bc2`)
-
-**Where things stand.** Live: hotfix 13 (engine `541aa95e601e`) plus the live-config WebGPU default (row 29).
-**Hotfix 15 (built, proof window open):** rank1-all, god rays + haze, real water/HDR/eye adaptation/SSAO, iGPU cap,
-materials warm-up, SW2 PCF (`876bad92d`), skin wrap+rim (`2107d6268`), and the WebGPU readiness fixes OT3-1787 (wgsl-miss
-falls back to WebGL2), 1788 (sky maskMap default), 1789 (async pipelines, <= 2 sync/frame), 1790 (16k texture limit),
-1791 (boot-quiet AI), 1792 (localStorage pipeline prewarm), 1793 (health telemetry), 1794 (Options pins), plus the
-permutation batch (pass 305-307 keys). Proof plan: [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md).
-**Hotfix 16 (approved, drafted):** distant land, wind, shore tint, stars, SMAA, contact shadows, interior shafts on mid,
-grass default (decision after the 15 trial), lamp ambient, lightquad fix, lamp-aimed actor shadow ([`hotfix16-plan.md`](hotfix16-plan.md)).
-
-**Re-rank rule:** stability on WebGPU first (a failure there is a blank world), then what live data shows players hit most,
-then looks. Drafts are in `~/opentes3-work/gfx-diffs-combined/`; all of them wait for review, none is committed.
-
-| # | item | kind | effort | state | source |
+| # | item | what players get | effort | state | note |
 |---|---|---|---|---|---|
-| 1 | **Prove the WebGPU stability set on one bake**: missing keys (OT3-1800, 1833-1835), out-of-memory ladder (1822), tab-kill marker (1732), prewarm list (1836), kept draws without shadows (1874), smaller start memory (1820), one canvas owner (1892) | stability | one bake and sweep | all merged on ot3-fan-hf15scen, unproven | [`webgpu-plan-after-hf15.md`](webgpu-plan-after-hf15.md) |
-| 2 | **Voice lines never freeze the game** (OT3-1124), then music (OT3-1657) | hitches | land two drafts + proof | `v1-voice-no-block-r2.diff`, `v2-music-no-block.diff` | [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) |
-| 3 | **GPU time on WebGPU** (OT3-1893) | measurement | land a draft | `g1-gpu-time.diff`; on the same bake as every look below, or their cost stays a guess | [`webgpu-gpu-time.md`](webgpu-gpu-time.md) |
-| 4 | **Low tier interiors** | look, saves CPU | land three drafts + s989 pair | `r5-50`, `look-OT3-1672`, `low-interiors` | [`low-tier-looks.md`](low-tier-looks.md) |
-| 5 | **Night light from Masser** (OT3-1142, 1331), every tier | look, saves the shadow pass half of the night | land a draft + s1280 pair | `r7-moon-light.diff`, row 65 | [`night-light-from-masser.md`](night-light-from-masser.md) |
-| 6 | PBR-lite + generated maps on WebGPU: proof | look | proof only | the missing keys are in (OT3-1800, 1834) | [`pbr-genmaps-default.md`](pbr-genmaps-default.md) |
-| 7 | Travel prefetch, which also names actors' skeletons and body parts (OT3-1697) | hitches | land a draft | `t012-travel-prefetch-r3.diff`; measure it after OT3-1677, 1922 and 1951, which take part of its gain | row 24 |
-| 8 | Measure memory again, then free the texture copies by default (OT3-1653) and set the budgets | memory | one bake, 3 runs | `?wgunref=1` merged | [`used-memory-rebase.md`](used-memory-rebase.md) |
-| 9 | Per-cell prewarm and shipped baseline (W10, W11) | hitches | 2.5-3 days | only 10% of live hitch windows made a new pipeline, before OT3-1789 | [`webgpu-prewarm-per-cell.md`](webgpu-prewarm-per-cell.md) |
-| 10 | Local-map redraw off the crossing frame (OT3-1526) | hitches | rebase + bake | est. 1-3 ms; `rank10-localmap.diff` no longer applies (`play/index.html`) | row 7 |
+| 1 | **Prove the WebGPU set** on one bake | a world that always draws | running | `0bc4bf81a` | [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) |
+| 2 | **Archives in play order** (OT3-2208), with a new first-download list | first loads in a quarter of the time (measured on a bench) | half a day, one recording, a release | tool written; row 66 | [`loading-archive-order.md`](loading-archive-order.md) |
+| 3 | **Read GPU time** (OT3-1893): each look on and off on the next bake, then a week of live laptops | nothing by itself; until then every look's cost is a guess | one s989 run, one log query | landed today, not baked | [`webgpu-gpu-time.md`](webgpu-gpu-time.md) |
+| 4 | **The before and after pictures** (s2005, s2009), then rows 60-63 and 65 | moonlight, a sea with weather, rooms on low | two runs, five answers | in code, off | [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md) |
+| 5 | **Upstream's Lua and Bullet savings** (OT3-2211, OT3-2212) | smoother towns, most with friends (upstream's figures, none of ours) | land a draft; port one by hand, 2 days | `up-5506-lua.diff` | [`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md) |
+| 6 | **A blocked read asks for its own bytes first** (OT3-2209) | shorter freezes when something new comes into view; slow lines most | 1-2 days, page only | designed | [`loading-archive-order.md`](loading-archive-order.md) step 4 |
+| 7 | **Own grain up close** (OT3-2213) | walls, floors and ground without blur, on every tier later | 1.5 days | designed, tried offline; row 67 | [`textures-sharper-up-close.md`](textures-sharper-up-close.md) |
+| 8 | **Low tier at 30 fps**: haze, grain, stars, shore | depth and night sky on small laptops | page settings, after 3 | row 68 | [`low-tier-looks.md`](low-tier-looks.md) |
+| 9 | Memory measured again, then texture copies freed by default (OT3-1653) | fewer lost tabs on 8 GB | one bake, 3 runs | `?wgunref=1` in code | [`used-memory-rebase.md`](used-memory-rebase.md) |
+| 10 | Shaders ready per cell, and a list shipped with the game (W10, W11) | fewer first-look hitches | 2.5-3 days | only 10% of live hitch windows made a pipeline; read the proof's counts first | [`webgpu-prewarm-per-cell.md`](webgpu-prewarm-per-cell.md) |
 
-**Moved since pass 321.** Out: old 1 (the canvas owner landed; its proof is in rank 1). In: 5. Up: GPU time 5 -> 3, because it is drafted
-and every look after it needs it on the bake. Voices 3 -> 2 with music added.
+**Moved since pass 322.** In: 2, 5, 6, 7, 8. Changed: 3, whose code landed today, so what is left is to read it. Out: voices and music (landed), low interiors and moonlight (landed, now in 4), PBR proof (part of 1), travel prefetch (landed today by another lane, with party
+Follow added and the Interventions left out), local-map redraw (1-3 ms by estimate, still row 7). Down: shaders per cell 9 -> 10. **One draw per person's body (OT3-1114) is dropped to P3**: live numbers and a timing show nothing is
+left of its saving ([`characters-up-close.md`](characters-up-close.md) section 7).
 
 ## 1a. Live / shipping (no decision left)
 
@@ -120,6 +78,81 @@ Older summaries: [`SUMMARY-2026-12.md`](SUMMARY-2026-12.md) (passes 42-75), [`ST
 | Next fidelity wins | [`next-fidelity-wins.md (pass 275: now DECISIONS-PENDING rows 33-37)`](next-fidelity-wins.md) (pass 274: top 5 after the hotfix-15 five; PBR-lite + generated maps need the materials call_once warm fix first) | |
 | WebGPU float32-filterable | [`webgpu-float32-filterable.md`](webgpu-float32-filterable.md) (pass 273: no shipped 32f texture; latent hole guarded by draft f32filt.diff, P3) | |
 | Process | [`first-boot.md`](first-boot.md) (first impression), [`SESSION-LOG.md`](SESSION-LOG.md) (newest passes, queue), [`SESSION-LOG-ARCHIVE.md`](SESSION-LOG-ARCHIVE.md) (passes 1-25) | [`stranded-work-audit.md`](stranded-work-audit.md), [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md), [`STANDING-INSTRUCTIONS.md`](STANDING-INSTRUCTIONS.md) |
+
+### Pass summaries 293 to 322, newest first
+
+**One draft order, voices finished, GPU time, moonlight (pass 322):** [`hotfix16-plan.md`](hotfix16-plan.md) section 8 (fourteen drafts, one order, checked on `03ed43bc2`; start with `hf16-0-head-tests.diff`, the branch itself fails three tests), [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) (every blocking read ranked; voice and music drafts finished, late lines decided), [`webgpu-gpu-time.md`](webgpu-gpu-time.md) (OT3-1893 drafted), [`low-tier-looks.md`](low-tier-looks.md) (low interiors drafted; s989 gets two rooms), [`night-light-from-masser.md`](night-light-from-masser.md) (row 65: the best look per millisecond left, and it saves time on moonless nights).
+
+**Wrong numbers, wrong canvas, real hitches (pass 321):** [`canvas-size-one-owner.md`](canvas-size-one-owner.md) (the 36 MP canvas is the DPR applied twice; OT3-1799 hides it from the canvas but not from the engine; draft fix, **land before the hotfix 15 proof**), [`used-memory-rebase.md`](used-memory-rebase.md) (every `usedMb` conclusion: what falls, what stands, how to measure again), [`low-tier-looks.md`](low-tier-looks.md) (what low can afford on WebGPU, three next improvements; rows 63-64), [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) (78% of live hitches hold a blocked streamed read; voice lines lead; draft `v1-voice-no-block.diff`). s1712 rewritten in [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md).
+
+**Hotfix 16 stack tests fixed (pass 320):** [`hotfix16-plan.md`](hotfix16-plan.md) section 7 — r3-39 (distant land) broke two stale server tests (webgfxsettings composite map, webgpu-accept-sky s1002); `hf16-stack-r2.diff` corrected in place, test edits only; r2 + r5-50..52 apply on `5c64fa402` and add no server test failure (head's own `icu-once` failure remains).
+
+**Grass ground tint draft (pass 319):** [`grass-ground-tint.md`](grass-ground-tint.md) — looks-gap item 2 as `r6-grass-tint.diff` (after r6-sea-wind): each groundcover instance carries the land VCLR colour under it (bilinear, `aTint` at location 5) and the frag multiplies it in like terrain; `[Groundcover] web ground tint`; exactly one new WebGPU program (`groundcoverTint=1`, perm check 211 -> 213 stage keys), syn-hooks 18/18, translate 12/12 (DECISIONS-PENDING row 62).
+
+**Sea wind + far fade draft (pass 318):** [`water-sea-wind-far-fade.md`](water-sea-wind-far-fade.md) — items 1+3 of the looks gap as `r6-sea-wind.diff` (after r5-52): water.frag reads the existing `windSpeed` frame uniform for wave strength/speed/chop and fades the far normal past 6000 u; `[Water] web sea state`, `?seastate=`, `[fx] off seastate`; 0 new WebGPU keys (perm check 211 = 211), syn-hooks ok, 58 server tests ok (DECISIONS-PENDING rows 60-61).
+
+**Looks gap vs modded desktop (pass 317):** [`looks-gap-vs-modded.md`](looks-gap-vs-modded.md) — after checking what notes and hotfix 16 already cover (distant statics, grass, sky packs, genmaps/PBR, MOP, lighting, storms), six gaps left: (1) sea state ignores the weather (water.frag constants; one uniform, no new WebGPU key, P1), (2) grass not tinted by the land's vertex colour (P1 once grass is default; one groundcover key), (3) far-sea normal tiling fade (with 1), (4) rain puddles (after OT3-1692), (5) dust in interior shafts, (6) full-moon shadows; all procedural, no licence needed
+
+**WebGPU plan after hotfix 15 (pass 316):** [`webgpu-plan-after-hf15.md`](webgpu-plan-after-hf15.md) — passes 304-315 merged into 16 items (W1-W16) with dependencies, effort, rebake and proof; hotfix 16 = stability (key checker + missing keys, bloom static, maxBufferSize clamp, prewarm list fixes, RT OOM ladder + tab-kill marker, s1715 GUI probe, ALLOW_HIGHDPI call), hotfix 17 = memory and loading (CPU texture unref, per-cell prewarm, shipped baseline, low-tier memory, WGSL split); maintainer calls: W7 hi-DPI, W5 ladder R8/R10, W2a interim guard, W13/W14 config
+
+**WebGPU per-cell prewarm (pass 315):** [`webgpu-prewarm-per-cell.md`](webgpu-prewarm-per-cell.md) — gaps in OT3-1792: prewarm once per boot only, untagged union, list frozen at 192 with stale keys, keyed by `__ENGINE_VER` (every C++ hotfix starts cold, old lists leak), nothing on a first boot, 1789 async uncapped; design: weak `omw_wgpu_cell_begin(tag)` before the ScopedLoads (tags `i:<cell>` / `x:<region>`), record keys *used* per tag (usedEpoch), v2 list with LRU (256 entries, 64 tags), storage key = WGSL hash, target filter; per-load hold (boot 3 s, known tag min(1.5 s, 60 ms x missing), none if <= 2 missing or unknown, 10 s session budget); one shared priority limiter with 1789; shipped `wgsl/prewarm-baseline.txt` from a per-tier harness tour (s1717), stamped by WGSL hash, verify WARN only; P2 after s1714 data, G3/G4 fixes P1-small
+
+**WebGPU RT out-of-memory step-down (pass 314):** [`webgpu-rt-oom-stepdown.md`](webgpu-rt-oom-stepdown.md) — every render target with its size per tier (shadows T1-T3, post T4-T8, water/sky/ripple T9-T12); a `rt::begin/end` OutOfMemory+Validation scope at 5 call sites, with poisoned-target skip; ladder R1 MSAA off -> R2 shadow res halve -> R3 secondary shadow views off -> R4 scale 0.75 -> R5 water RTT halve/sky-only -> R6 SSAO/normals off -> R7 scale 0.5 -> R8 HDR off (reload) -> R9 shadows off -> R10 WebGL2 this tab only; target-aware start and budget hint; `omwWebGpuRtOom` never sticky, no 14-day lock, rung remembered 3 days per adapter; telemetry `rtOom=n:Rk:target`; boot-pending marker (one = R4+R2, two = WebGL2 this session); host-testable `omwRtChooseRung` + rtoom.test.ts; P1, 1.5-2 days, rebake
+
+**WebGPU key-coverage checker (pass 313):** [`webgpu-key-checker.md`](webgpu-key-checker.md) — static node test (`keycheck.mjs` + `server/test/webgpu-keycheck.test.ts`): page tiers + a classified `?switch` table (lint fails on an unclassified switch) + a committed NIF tuple manifest, enumerated by engine rules (unit rule, alpha funcs, genmaps next-unit RG, enchant lowest unit, FORCE_OPAQUE, UV units) against `permutations()`; allow list that only shrinks; draft in `~/opentes3-work/gfx-diffs-combined/keychecker313/`: 71 sets, 52 missing on `433b19694`, 10 ms; P1, 1-1.5 days
+
+**PBR-lite + generated maps default (pass 312):** [`pbr-genmaps-default.md`](pbr-genmaps-default.md) — the page defaults are already on (d683b2b17); PBR-lite needs no new WebGPU keys, but the stationary generated-normal keys (G1-G9: diffuse0+normal1 rz1, +gloss2, alpha-tested 516/518, dark/detail/glow/env + normal on the next unit, doll FORCE_OPAQUE) are still missing, so WebGPU revisits draw nothing; interim page guard `~/opentes3-work/gfx-diffs-combined/pbr312-wgpu-gennormals-guard.diff` (P1 before hotfix 15 reaches WebGPU clients); cost est. +1.0/+2.0 ms PBR (unmeasured), ~0 ms + 48/96 MB genmaps; s1280 proof poses
+
+**WebGPU CPU memory (pass 311):** [`webgpu-cpu-memory.md`](webgpu-cpu-memory.md) — K1 for WebGPU: the bridge reads `osg::Image` bytes at record time (raw pointers), so release after the WebGPU upload with a refcount guard + reload branch; est. -80..-200 MB wasm (BC), more with replacers; correction: the 256 MiB arenas are GPU buffers (start 16/4/1 MiB), 0 wasm saving, arenas-by-tier drops to P3, clamp max to maxBufferSize (P2)
+
+**WebGPU memory and RT failures (pass 309):** [`webgpu-memory-and-rt-failures.md`](webgpu-memory-and-rt-failures.md) — a live 9144x3936 (36 MP) canvas got past the page's 5.5 MP cap (find the path; clamp at `_omw_set_resolution` + per-target), RT out-of-memory error scopes with a fallback ladder (shadows/water/HDR/scale) not counted as device loss, boot-pending sticky mark for invisible tab kills, K1 for WebGPU + arenas by tier, WGSL split by family (P2)
+
+**Hotfix 15 WebGPU proof plan (pass 308):** [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) — per fix OT3-1787..1794 + the permutation batch: proving scenario, probe values/log lines, readiness-audit thresholds; new specs s1711 (wgsl-miss fallback), s1712 (16k canvas), s1713 (quiet join, if s178 lacks it), s1714 (prewarm two boots), s1715 (Options pins), s1716 (flora + spell VFX keys); one lane on the Arc
+
+**WebGPU non-object coverage (pass 307):** [`webgpu-coverage-nonobject.md`](webgpu-coverage-nonobject.md) — terrain (incl. generated normals), water (all tier/realism/blur combos), sky, weather particles and the omwfx chain are covered on the hotfix 15 defaults; gaps: Frost/Lightning Shield VFX (additive+dark, UV `0,1`), Alteration/Mysticism area VFX (additive+env@3 TexMat `0`, additive+dark), bloom's static uniforms (HUD edit drops the chain), groundcover+generated normals (grass off by default); exact keys listed.
+
+**WebGPU permutation scan (pass 306):** [`webgpu-permutation-scan.md`](webgpu-permutation-scan.md) — every retail NIF (7,318 files, 34,762 drawables) against the hand list: 96.8% covered; 10 missing keys led by blend+test GEQUAL flora/trees (1,007 drawables, 72 meshes); the list's `diffuse+glow` (emissive unit 0) and `diffuse+env` (env unit 0) never occur in a NIF (real units 1 and 3); +~0.7-0.95 MB br to add
+
+**WebGPU coverage gaps (pass 305):** [`webgpu-coverage-gaps.md`](webgpu-coverage-gaps.md) — top causes of WebGPU "meshes missing": in-game Options (max lights, Lighting reset to 16, clamp/falloff/PPL/clustered, water toggles) change global defines the corpus never has and persist; generated normal maps have no stationary key; NIF combos outside the hand list; retail texture formats all handled (BC4/5/BC7 mods only)
+
+**Round 5 (pass 302):** [`round5-interior-lighting.md`](round5-interior-lighting.md) — interiors at night: lamp ambient wrap (0 ms, 0 keys) first, `?lightquad` fixed to the bulb form (today's switch burns out more), shadow aimed from the lamps; probes later, point-light shadows no (DECISIONS-PENDING rows 50-54). **Pass 303:** rows 50-52 decided yes for hotfix 16; drafts `r5-50-lampamb`, `r5-51-lightquad-fix`, `r5-52-actorshadow-lamps` stack after `hf16-stack-r2` ([`hotfix16-plan.md`](hotfix16-plan.md) section 7)
+
+**Syntax gate (pass 301):** [`syntax-gate-clang.md`](syntax-gate-clang.md) — `SYN_CLANG=1 syn-hooks.sh` adds a clang 21 pass (unpacked, no install); reproduces the cfa497a37 bake break; hotfix 16 stack + findings 297/298: 56/56 ok, no clang-only error
+
+**Round 4 (pass 296):** [`round4-candidates.md`](round4-candidates.md) — top 4: procedural groundcover from the player's vanilla flora (0 WebGPU keys, licence clean), sun contact shadows, indoor light shafts on mid (godrays interior branch, built), night glow via bloom (DECISIONS-PENDING rows 45-49); water SSR stays later.
+
+**Round 3 (pass 293):** [`round3-candidates.md`](round3-candidates.md) — top 6 after round 2: distant land quality, wind sway, shoreline tint, night sky, SMAA 1x, groundcover spike (DECISIONS-PENDING rows 39-44). **Pass 294:** rows 39-43 decided yes (hotfix 16); ready diffs `r3-39-distantland`, `r3-40-wind`, `r3-41-shore`, `r3-42-stars`, `r3-43-smaa` in `~/opentes3-work/gfx-diffs-combined/` (apply in that order).
+
+### Top 10 of pass 322 (, 2026-12-22, head `03ed43bc2`)
+
+**Where things stand.** Live: hotfix 13 (engine `541aa95e601e`) plus the live-config WebGPU default (row 29).
+**Hotfix 15 (built, proof window open):** rank1-all, god rays + haze, real water/HDR/eye adaptation/SSAO, iGPU cap,
+materials warm-up, SW2 PCF (`876bad92d`), skin wrap+rim (`2107d6268`), and the WebGPU readiness fixes OT3-1787 (wgsl-miss
+falls back to WebGL2), 1788 (sky maskMap default), 1789 (async pipelines, <= 2 sync/frame), 1790 (16k texture limit),
+1791 (boot-quiet AI), 1792 (localStorage pipeline prewarm), 1793 (health telemetry), 1794 (Options pins), plus the
+permutation batch (pass 305-307 keys). Proof plan: [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md).
+**Hotfix 16 (approved, drafted):** distant land, wind, shore tint, stars, SMAA, contact shadows, interior shafts on mid,
+grass default (decision after the 15 trial), lamp ambient, lightquad fix, lamp-aimed actor shadow ([`hotfix16-plan.md`](hotfix16-plan.md)).
+
+**Re-rank rule:** stability on WebGPU first (a failure there is a blank world), then what live data shows players hit most,
+then looks. Drafts are in `~/opentes3-work/gfx-diffs-combined/`; all of them wait for review, none is committed.
+
+| # | item | kind | effort | state | source |
+|---|---|---|---|---|---|
+| 1 | **Prove the WebGPU stability set on one bake**: missing keys (OT3-1800, 1833-1835), out-of-memory ladder (1822), tab-kill marker (1732), prewarm list (1836), kept draws without shadows (1874), smaller start memory (1820), one canvas owner (1892) | stability | one bake and sweep | all merged on ot3-fan-hf15scen, unproven | [`webgpu-plan-after-hf15.md`](webgpu-plan-after-hf15.md) |
+| 2 | **Voice lines never freeze the game** (OT3-1124), then music (OT3-1657) | hitches | land two drafts + proof | `v1-voice-no-block-r2.diff`, `v2-music-no-block.diff` | [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) |
+| 3 | **GPU time on WebGPU** (OT3-1893) | measurement | land a draft | `g1-gpu-time.diff`; on the same bake as every look below, or their cost stays a guess | [`webgpu-gpu-time.md`](webgpu-gpu-time.md) |
+| 4 | **Low tier interiors** | look, saves CPU | land three drafts + s989 pair | `r5-50`, `look-OT3-1672`, `low-interiors` | [`low-tier-looks.md`](low-tier-looks.md) |
+| 5 | **Night light from Masser** (OT3-1142, 1331), every tier | look, saves the shadow pass half of the night | land a draft + s1280 pair | `r7-moon-light.diff`, row 65 | [`night-light-from-masser.md`](night-light-from-masser.md) |
+| 6 | PBR-lite + generated maps on WebGPU: proof | look | proof only | the missing keys are in (OT3-1800, 1834) | [`pbr-genmaps-default.md`](pbr-genmaps-default.md) |
+| 7 | Travel prefetch, which also names actors' skeletons and body parts (OT3-1697) | hitches | land a draft | `t012-travel-prefetch-r3.diff`; measure it after OT3-1677, 1922 and 1951, which take part of its gain | row 24 |
+| 8 | Measure memory again, then free the texture copies by default (OT3-1653) and set the budgets | memory | one bake, 3 runs | `?wgunref=1` merged | [`used-memory-rebase.md`](used-memory-rebase.md) |
+| 9 | Per-cell prewarm and shipped baseline (W10, W11) | hitches | 2.5-3 days | only 10% of live hitch windows made a new pipeline, before OT3-1789 | [`webgpu-prewarm-per-cell.md`](webgpu-prewarm-per-cell.md) |
+| 10 | Local-map redraw off the crossing frame (OT3-1526) | hitches | rebase + bake | est. 1-3 ms; `rank10-localmap.diff` no longer applies (`play/index.html`) | row 7 |
+
+**Moved since pass 321.** Out: old 1 (the canvas owner landed; its proof is in rank 1). In: 5. Up: GPU time 5 -> 3, because it is drafted
+and every look after it needs it on the bake. Voices 3 -> 2 with music added.
+
 
 The old ranked top 10 (pass 61) stays below as history. Superseded parts: rank 6's OT3-1110 HDR steps are now
 applied (hotfix 13, off by default); rank 3's AA pass is live since release 5; rank 1, 4, 7, 8 and 10 patches

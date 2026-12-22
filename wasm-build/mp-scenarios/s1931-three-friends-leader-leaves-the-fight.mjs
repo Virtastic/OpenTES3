@@ -17,7 +17,7 @@
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: three PEACEFUL townsfolk (one to kill, one to fight, one
 // to carry A's mwscript) are up and in reach; X, fighting back, neither kills nor flees in the 30 s.
 // RETAIL DATA + managed peer + TEST_HOOKS (hitn:, social:, mwscript:). Unrun at commit time.
-import { BOOT, PEACEFUL, STEP, goneExpr, hitUntil, killUntil, partyUp, pickShared, probeAll, rowOf, seydaPair, srvEvents, standingExpr, waitSrv } from './_phase.mjs';
+import { BOOT, PEACEFUL, STEP, deadOrGoneExpr, hitUntil, killUntil, partyUp, pickShared, probeAll, rowOf, seydaPair, srvEvents, standingExpr, waitSrv } from './_phase.mjs';
 import { toughen } from './_journey.mjs';
 import { settledTallyOf } from './_dayone.mjs';
 import { findings, seam, skipped } from './_trib.mjs';
@@ -48,7 +48,7 @@ export default async function run(ctx) {
 
   // --- 1. The party stands in A's world.
   await partyUp(ctx, a, [[b, 'tf-b'], [c, 'tf-c']]);
-  for (const x of [b, c]) await x.waitFor(goneExpr(past), STEP, `${x.name} follows ${a.name}: ${past} is dead there`);
+  for (const x of [b, c]) await x.waitFor(deadOrGoneExpr(past), STEP, `${x.name} follows ${a.name}: ${past} is dead there`);
 
   // --- 2. B's first blow opens the fight for all three.
   const X = await pickShared(ctx, all, PEACEFUL.filter((r) => r !== past));

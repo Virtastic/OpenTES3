@@ -731,6 +731,10 @@ namespace MWMechanics
         if (target != getPlayer() && MWMP::isAvatar(target.getCellRef().getRefNum()))
         {
             const ESM::RefId script = actor.getClass().getScript(actor);
+            // Finding 982: the clan has cast this character out (server clanout.ts): attacked on sight.
+            const std::optional<int> clan = MWMP::avatarCalm(target.getCellRef().getRefNum(), script);
+            if (clan && *clan >= 100)
+                return true;
             const auto& spells = target.getClass().getCreatureStats(target).getSpells();
             if (script.is<ESM::StringRefId>()
                 && MWMP::vampireSpares(script.getRefIdString(),
@@ -908,6 +912,14 @@ namespace MWMechanics
                         fCombatAngleXY, slack)))
             {
                 reject(target, behind ? "behind" : "angleXY", dist);
+                continue;
+            }
+
+            // Finding 961: a friend or a stranger in the way (or their summon) is not who the player
+            // swings at, and the blow would be refused: it goes to whoever stands behind.
+            if (whyNot && strikePassesBy(actor, target))
+            {
+                reject(target, "spared", dist);
                 continue;
             }
 

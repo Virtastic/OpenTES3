@@ -14,9 +14,10 @@
 //   3. B casts it at the same queen, already cured on the sim peer: B reads 70 too.
 //   4. Both report to Aryon: 100 each. After a relog the stored records say the same.
 // THE SEAMS (logged): Telvanni rank 5 (faction:), toughen, Restoration 100 and the magicka pool (prepareCast), the trips
-// (PositionCell).
+// (PositionCell), the blighted kwama of the mine killed by hitn: (Fight 90: they come past the queen at the casters,
+// stand in the bolt's way and break the cast).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the spot in the lair is open floor with a clear line to the queen; toughened
-// characters outlast her and the blighted kwama; a cast lands within ten tries.
+// characters outlast her; a cast lands within ten tries.
 // RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time (needs an engine bake with finding 480's fix).
 import assert from 'node:assert/strict';
 import { toughen } from './_journey.mjs';
@@ -42,6 +43,22 @@ async function moveTo(ctx, c, from, to, dx = 0) {
   const [x, y, z] = to.at;
   seam(ctx, c, `from "${from.name}" to "${to.name}" by PositionCell (the way between is not played)`);
   await scriptMove(ctx, c, from.via, `Player->PositionCell ${x + dx} ${y} ${z} 0 "${to.name}"`, re(to), `placed in ${to.name}`);
+}
+/** What in_egg_kwama_blight_lev puts in the mine for a low-level party. */
+export const GUARDS = ['kwama worker blighted', 'kwama forager blighted', 'kwama warrior blighted'];
+/** Kills every living guard near `c`: the hook strikes the nearest living one and says when there is none left. */
+async function clear(ctx, c) {
+  seam(ctx, c, 'the blighted kwama around the queen killed by hitn:');
+  const none = () => c.logMatches(/mpTestHit: no victim/).length;
+  for (const rec of GUARDS) {
+    for (let i = 0; i < 12; i++) {
+      const n = none();
+      await c.cmd(`hitn:${rec}:400`);
+      await ctx.sleep(1_500);
+      if (none() > n) break;
+      if (i === 11) ctx.log(`  (${c.name}: still a living ${rec} in the cell after 12 blows)`);
+    }
+  }
 }
 /** Real casts at the queen until this character's own journal reads 70. Returns the casts, or -1. */
 async function cureUntil70(ctx, c, max = 10) {
@@ -78,8 +95,9 @@ export default async function run(ctx) {
   for (const c of [a, b]) {
     await c.waitFor(standingExpr(CURE.queen), 120_000, `${c.name} sees the queen`);
     assert.equal(await stageNow(c, CURE.quest), 20, `${c.name} moved to ${await stageNow(c, CURE.quest)} at the queen before any cast`);
-    await c.cmd('stance:spell');
   }
+  await clear(ctx, a);
+  for (const c of [a, b]) await c.cmd('stance:spell');
   const na = await cureUntil70(ctx, a);
   assert.ok(na > 0, `A's ${CURE.spell} never wrote ${CURE.quest} 70 (finding 480: the cure stayed on the sim peer), or no cast landed`);
   ctx.log(`ok: 2. A cured the queen (cast ${na}): HT_MineCure 70`);

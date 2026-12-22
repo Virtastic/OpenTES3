@@ -437,3 +437,25 @@ for (const [id, sc] of Object.entries(SCENARIOS)) {
     });
   }
 }
+
+// OT3-270 (forkrule.lua HOSTILE_FIGHT): a blow on an actor whose AI Fight is 80 or more forks nothing. s1401 asked for a
+// phase.fork of Calvario (Fight 90) and a body standing for B; it would have failed on its first run.
+test('s1401-s1404: a kill checked as private is of an actor that forks, a shared one of a hostile', { skip: noData }, async () => {
+  type Rec = { type: string };
+  const { readRecords, sub, zstr } = await import('../tools/esm-reader.mjs' as string) as {
+    readRecords: (f: string) => Iterable<Rec>; sub: (r: Rec, k: string) => Buffer; zstr: (b: Buffer) => string };
+  const victims: Record<string, { s: string; kill: 'privateKill' | 'sharedKill' }> = { gothren: { s: 's1404-telvanni-hortator-votes-per-character.mjs', kill: 'privateKill' },
+    calvario: { s: 's1401-zainab-bride-per-character.mjs', kill: 'sharedKill' } };
+  for (const v of ['ulath-pal', 'ahaz', 'ashu-ahhe', 'ranabi']) victims[v] = { s: 's1402-erabenimsun-war-lovers-per-character.mjs', kill: 'privateKill' };
+  const seen = new Set<string>();
+  for (const r of readRecords(join(MW!, 'Morrowind.esm'))) {
+    const v = r.type === 'NPC_' ? victims[zstr(sub(r, 'NAME')).toLowerCase()] : undefined;
+    if (!v) continue;
+    const id = zstr(sub(r, 'NAME')).toLowerCase(), fight = sub(r, 'AIDT')[2]!;
+    seen.add(id);
+    assert.equal(fight >= 80 ? 'sharedKill' : 'privateKill', v.kill, `${id} has Fight ${fight}`);
+    const src = readFileSync(join(DIR, v.s), 'utf8');
+    assert.ok(src.includes(`${v.kill}(ctx, a, [b]`) && !src.includes(`${v.kill === 'privateKill' ? 'sharedKill' : 'privateKill'}(ctx`), `${v.s} checks ${id} with ${v.kill}`);
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(victims).sort());
+});

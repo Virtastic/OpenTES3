@@ -10,6 +10,13 @@
 // FAILS when WebGPU logs a miss of the default program, no "[gpu] rtt pass 'GlobalMap'" line, or one with 0 draws
 // only. NOT ASSERTED, for the eye: the middle of the map window (the player's cell) of both renderers is written
 // side by side (cell-webgl2.png, cell-webgpu.png) with its ssim. Out: wasm-build/harness-out/s2003/.
+//
+// INDOORS (OT3-2145), on the same clients after the noon sky: from the east gate of the Arena Pit in Vivec to its
+// west gate, 3500 units away with ?vd=3600. fog.glsl fades what is beyond 0.9 of the viewing distance into the
+// sky's picture, which has nothing in it indoors: GL clears it to the room's fog colour, WebGPU kept the noon sky,
+// so the far wall was sky blue. FAILS when the far wall's mean colour differs by more than WALL_TOL between the
+// renderers (WALL_TOL is not measured yet). The world map's clear() has the same cause and no hook: by hand, in the
+// single-player game, a new game after another one must start with a world map without explored cells.
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s2003 ... bash ci/jenkins/run-harness.sh
 // WRITTEN, NOT RUN (2026-12-22): the pure half is server/test/webgpu-oncescenarios.test.ts.
 import assert from 'node:assert/strict';
@@ -20,6 +27,7 @@ import { compareImages, decodePng, encodePng } from '../image-diff.mjs';
 import { REGIONS, SERVER_RULES, WEATHER, poseOf } from '../look-ab.mjs';
 import { cropImage, mapBox, mapToggled, worldButtonPoints } from '../webgpu-accept.mjs';
 import { RENDERERS, acceptSkip, atPose, bootClient, faultLines, sameWorld } from './_abrun.mjs';
+import { scriptMove } from './_contract.mjs';
 import { lines } from './_wgproof.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -30,6 +38,25 @@ export const timeoutMs = 30 * 60_000;
 export const serverRules = SERVER_RULES;
 export const windowSize = '1280,720';
 export const DEFAULT_PROGRAM = ['e99c0390334dd4ab', '089591c421cc5b5a'];
+
+/** Vivec, Arena Pit: inside the east gate (Morrowind.esm's door target), looking at the west gate. */
+export const PIT = { cell: 'Vivec, Arena Pit', x: 1751, y: 2, z: -14, yaw: 270, pitch: 0 };
+export const VIEW_DISTANCE = 3600;
+export const WALL = { fx: 0.45, fy: 0.44, fw: 0.1, fh: 0.08 };
+export const WALL_TOL = 16;
+
+/** The mean [r, g, b] of a picture. Pure. */
+export function meanColour(img) {
+  const sum = [0, 0, 0], n = img.width * img.height;
+  for (let i = 0; i < n * 4; i += 4) for (let k = 0; k < 3; k++) sum[k] += img.data[i + k];
+  return sum.map((v) => Math.round(v / n));
+}
+
+/** What is wrong with the far wall: '' when both renderers fade it into the same colour. Pure. */
+export function wallProblem(gl, gpu) {
+  const off = Math.max(...gl.map((v, i) => Math.abs(v - gpu[i])));
+  return off > WALL_TOL ? `the far wall of the Arena Pit is rgb(${gpu}) on WebGPU and rgb(${gl}) on WebGL2: it fades into something else than the room's fog` : '';
+}
 
 /** The most draws a 'GlobalMap' pass of the client's log had, or null when it reports none. Pure. */
 export function globalMapDraws(all) {
@@ -50,9 +77,9 @@ export default async function run(ctx) {
   const why = acceptSkip(ctx);
   if (why) { ctx.log(`SKIP: ${why}`); return; }
   mkdirSync(OUT, { recursive: true });
-  const failures = [], cells = {};
+  const failures = [], cells = {}, walls = {};
   for (const renderer of RENDERERS) {
-    const c = await bootClient(ctx, renderer, `map-${renderer}`);
+    const c = await bootClient(ctx, renderer, `map-${renderer}`, `&vd=${VIEW_DISTANCE}`);
     failures.push(...await sameWorld(ctx, c, { hour: 12, regions: REGIONS.slice(0, 1), weather: WEATHER.clear }));
     await atPose(ctx, c, poseOf('street'));
     const shot = async (name) => { const path = join(OUT, `${renderer}-${name}.png`); await c.screenshot(path); return decodePng(readFileSync(path)); };
@@ -80,12 +107,21 @@ export default async function run(ctx) {
       failures.push(...overlayProblems(all), ...faultLines(c));
     }
     await c.cmd('uimode:off').catch(() => {});
+    await ctx.sleep(1_000);
+
+    await scriptMove(ctx, c, 'fargoth', `Player->PositionCell ${PIT.x} ${PIT.y} ${PIT.z} ${PIT.yaw} "${PIT.cell}"`, /^vivec, arena pit$/i, 'at the east gate of the Arena Pit');
+    await atPose(ctx, c, PIT, { rec: 'vilyn rervam' });
+    const pit = await shot('pit');
+    walls[renderer] = meanColour(cropImage(pit, { x: WALL.fx * pit.width, y: WALL.fy * pit.height, w: WALL.fw * pit.width, h: WALL.fh * pit.height }));
+    ctx.log(`INDOORS ${renderer}: the far wall is rgb(${walls[renderer]}), viewing distance ${await c.eval('String(window.omw.state.viewDistance||"")')}`);
     c.close();
   }
   if (cells.webgl2 && cells.webgpu) {
     const cmp = compareImages(cells.webgl2, cells.webgpu);
     ctx.log(`NOTE: NOT ASSERTED: the player's part of the world map, WebGL2 against WebGPU: ssim ${cmp.ssim}, ${Math.round(cmp.diffShare * 1000) / 10}% differ (cell-webgl2.png, cell-webgpu.png)`);
   }
+  const wall = walls.webgl2 && walls.webgpu ? wallProblem(walls.webgl2, walls.webgpu) : 'no shot of the Arena Pit from both renderers';
+  if (wall) failures.push(wall);
   if (failures.length) assert.fail(failures.join('\n'));
-  ctx.log('PASS: the explored cell is copied into the world map on WebGPU');
+  ctx.log('PASS: the explored cell is copied into the world map on WebGPU, and a far wall indoors fades into the fog');
 }

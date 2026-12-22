@@ -35,6 +35,8 @@ namespace Settings
         SettingValue<bool> mWebCaustics{ mIndex, "Water", "web caustics" };
         SettingValue<int> mWebWaterColour{ mIndex, "Water", "web water colour", makeClampSanitizerInt(0, 2) };
         SettingValue<bool> mWebShoreFoam{ mIndex, "Water", "web shore foam" };
+        // OT3-2066: 1 = the sea follows the weather's wind; 2 = also the far sea's larger octave (one more read).
+        SettingValue<int> mWebSeaState{ mIndex, "Water", "web sea state", makeClampSanitizerInt(0, 2) };
         // OT3-1174 (WR1): the ripple map's size (512 on the page's low tier, at 5 units a texel and
         // 30 Hz; 1024 else) and its sleep after 4 s without a stamp (false: the old every-frame passes).
         SettingValue<int> mRippleMapSize{ mIndex, "Water", "ripple map size", makeEnumSanitizerInt({ 512, 1024 }) };

@@ -143,6 +143,13 @@ namespace MWWorld
 
         bool activateByScript();
 
+        /// OT3-2151: the object's script no longer holds its clicks (it holds them again when it next asks
+        /// OnActivate). Not while the script has read a click and is still to Activate (a message box asks first).
+        void releaseActivation();
+
+        /// Has a script asked OnActivate, so that a click goes to it and not to the standard action?
+        bool holdsActivation() const;
+
         bool hasChanged() const;
         ///< Has this RefData changed since it was originally loaded?
 

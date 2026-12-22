@@ -249,8 +249,9 @@ import type { FollowerPack } from '../phase/followerpack';
 
 /** OT3-1849 (finding 436): one unanswered choice menu: the INFO that offers it, under its topic
  *  (or greeting), and the journal stage the menu belongs to. Quest and topic are lower case. A menu
- *  whose line took an item from the player (Caius's package) has no stage: quest and stage are absent. */
-export type OpenMenu = { topic: string; info: string; quest?: string; stage?: number };
+ *  whose line took an item from the player (Caius's package) has no stage: quest and stage are absent.
+ *  Finding 884: `item` and `left` (what the pack held after it) stand until the record's pack shows the payment. */
+export type OpenMenu = { topic: string; info: string; quest?: string; stage?: number; item?: string; left?: number };
 
 /** Finding 481: where a script placed a kill target (PlayerDoc.owedSpawns). */
 export interface OwedSpawn { cellKey: string; x: number; y: number; z: number }
@@ -322,6 +323,8 @@ export interface PlayerDoc {
   // Backlog 260: exterior cells this character (or the campaign, when the map is shared)
   // has discovered, replayed on the welcome so the world map survives a relog.
   explored?: string[];
+  // Finding 558: the names ShowMap marked on this character's world map, lowercased (core/mapshown.ts).
+  mapShown?: string[];
   /** OT3-108: hours this character has rested/waited past the shared clock. Its own sky runs
    *  this far ahead of the world's; the world's clock never moves for a rest. */
   timeOffsetHours?: number;
@@ -610,8 +613,16 @@ export function repairBases(doc: PlayerDoc): BaseRepair[] {
   const out: BaseRepair[] = [];
   const dyn = doc.stats?.dynamic, a = doc.stats?.attributes;
   if (!dyn || !a) return out;
-  const set = (stat: BaseRepair['stat'], d: { b: number }, to: number) => {
-    if (d.b !== to) out.push({ stat, from: d.b, to });
+  // OT3-2191 (sp-with-friends 1121): MAGICKA AND FATIGUE KEEP THEIR SHARE OF THE MAXIMUM, as in the
+  // engine whenever an attribute moves (creaturestats.cpp setAttribute, recalculateMagicka). The saved
+  // maximum has a running drain or a worn Fortify in it, this one has not, and the login puts the
+  // effect back on, which scales the current by the ratio: with the old current left standing, a full
+  // bar under Drain Intelligence was half empty after each login, and a spent bar under a Fortify
+  // Intelligence ring grew. Health is not scaled: no attribute moves its maximum after creation.
+  const set = (stat: BaseRepair['stat'], d: { c: number; b: number }, to: number) => {
+    if (d.b === to) return;
+    out.push({ stat, from: d.b, to });
+    if (stat !== 'hp' && d.b > 0) d.c = to * Math.min(1, d.c / d.b);
     d.b = to;
   };
   const at = (id: string) => typeof a[id] === 'number' ? Math.max(0, a[id] - (a[`${id}_damage`] ?? 0)) : undefined;

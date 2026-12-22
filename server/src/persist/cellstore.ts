@@ -187,7 +187,8 @@ interface PlacedObject {
   /** OT3-278: a PRIVATE script spawn (a sleeper's assassin): the character whose client-run
    *  script placed it. Named, listed and relayed only to viewers of that character's world
    *  (them and party members following them); never on the wire. */
-  owner?: { charId: string; at: number; by?: string }; // by (finding 637): the character whose script asked, when it is not charId
+  owner?: { charId: string; at: number; by?: string; // by (finding 637): the character whose script asked, when it is not charId
+    summon?: true }; // finding 903: conjured by a private spawn; ends with the engine that ran the spell
   /** OT3-805: a sim peer's summon of a phase-tagged actor: the summoner's phase keys. Listed and
    *  relayed only to viewers in one of them; never on the wire. Absent = every phase. */
   phases?: string[];
@@ -339,8 +340,7 @@ export interface CellDoc {
   // stays in `containers` (it still stands, alive, for everyone else); each member loots their
   // own copy (`views`, made on their first take/put, as OT3-82's) and nobody else sees it.
   // `gifts` (finding 482): the items the actor's own death script put on each member's copy.
-  // `home` (finding 645): the cell their `dead` fact is filed under, for an escort that died elsewhere.
-  forkCorpses?: Record<string, CellDoc['containers'][string] & { chars: string[]; at: number; gifts?: Record<string, string[]>; home?: string }>;
+  forkCorpses?: Record<string, CellDoc['containers'][string] & { chars: string[]; at: number; gifts?: Record<string, string[]> }>;
   // OT3-503 slice 7 (hub overflow, off by default): the cell lease epoch this world's own row of
   // a HUB cell was written under (core/hubcells.ts load: an own row stamped at or after the shared
   // doc's epoch is newer than it -- its publish failed).
@@ -785,6 +785,9 @@ export class CellStore {
 
   /** OT3-399: has this character been away for the configured days? (server.ts: PlayerStore.idleSince) */
   private charIdle?: (charId: string) => boolean;
+  /** Finding 941: refs whose SHARED hide can only be a leftover (ContentTable.hidesAfterTalk). */
+  private leftoverHide?: (cellKey: string, refKey: string) => boolean;
+  setLeftoverHide(fn: (cellKey: string, refKey: string) => boolean): void { this.leftoverHide = fn; }
   setCharacterIdle(fn: ((charId: string) => boolean) | undefined): void { this.charIdle = fn; }
 
   /** OT3-503 slice 7 (core/hubcells.ts): with hub overflow on, a hub cell loads from the shared
@@ -822,6 +825,16 @@ export class CellStore {
     if (idleViews + orphans > 0) {
       log('info', 'world.cell_pruned_idle', { cellKey, idleViews, orphanRows: orphans });
       this.markDirty(cellKey);
+    }
+    // Finding 941: a slave somebody freed on a build before finding 641 was hidden for everybody. The one
+    // who freed it hides it again as their own (their slaveStatus is still 3).
+    if (row && doc.enabled && this.leftoverHide) {
+      const freed = Object.keys(doc.enabled).filter((k) => doc.enabled![k] === false && this.leftoverHide!(cellKey, k));
+      if (freed.length > 0) {
+        for (const k of freed) delete doc.enabled[k];
+        log('info', 'world.freed_slaves_shown', { cellKey, refs: freed.length });
+        this.markDirty(cellKey);
+      }
     }
     const respelled = row ? lowerRowIds(doc) : 0; // before the compare below: both sides in one spelling
     if (respelled > 0) {

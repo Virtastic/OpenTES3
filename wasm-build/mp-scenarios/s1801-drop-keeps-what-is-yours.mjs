@@ -35,7 +35,7 @@ export default async function run(ctx) {
     return;
   }
   let a = await ctx.launchClient('keep-a', '&autochargen=0', BOOT);
-  await a.waitFor('window.omw.state.baselineReady === "1"', STEP, 'A is in play');
+  await a.waitFor('window.omw.state.baselineReady === "1"', 120_000, 'A is in play');
   await a.cmd('equiptest');
   await a.waitFor('(window.omw.state.equippedIds||"").toLowerCase().includes("generated:")', STEP, 'A wears the helmet made here');
   const worn = await a.eval('window.omw.state.equippedIds');

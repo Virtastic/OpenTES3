@@ -33,7 +33,7 @@ export default async function run(ctx) {
   const a = await ctx.launchClient('wn-a', '', BOOT);
   await a.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, 'A puppeted the cell actors (the peer holds Seyda Neen)');
   await a.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 120_000, 'A: the cell has a holder');
-  await toughen(ctx, a);
+  await toughen(ctx, a, 4); // two nights among the guards of the town
 
   const mostKills = async () => (await storedDocs(ctx)).reduce((m, d) => Math.max(m, killsOf(d)), 0);
   const isWolf = async () => (await storedDocs(ctx)).some((d) => d?.appearance?.isWerewolf === true);

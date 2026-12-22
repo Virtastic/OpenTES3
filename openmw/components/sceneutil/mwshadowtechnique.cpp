@@ -53,6 +53,7 @@ void SceneUtil::setWebShadowNight(bool night)
 
 #include "glextensions.hpp"
 #include "noshadowuniforms.hpp"
+#include "shadowcasteruniforms.hpp"
 #include "shadowsbin.hpp"
 
 // NOLINTBEGIN(readability-identifier-naming)
@@ -1900,6 +1901,7 @@ void MWShadowTechnique::createShaders()
     _shadowCastingStateSet->setTextureAttribute(0, _fallbackBaseTexture.get(), osg::StateAttribute::ON);
     _shadowCastingStateSet->addUniform(new osg::Uniform("useDiffuseMapForShadowAlpha", true));
     _shadowCastingStateSet->addUniform(new osg::Uniform("alphaTestShadows", false));
+    addShadowCasterUniforms(*_shadowCastingStateSet); // OT3-2246
     osg::ref_ptr<osg::Depth> depth = new osg::Depth;
     depth->setWriteMask(true);
     osg::ref_ptr<osg::ClipControl> clipcontrol = new osg::ClipControl(osg::ClipControl::LOWER_LEFT, osg::ClipControl::NEGATIVE_ONE_TO_ONE);

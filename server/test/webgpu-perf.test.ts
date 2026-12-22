@@ -146,7 +146,7 @@ test('OT3-983: a render pass skips set* calls for what it already has bound, and
   assert.equal(passes, (scene.match(/I\.pass = wgpuCommandEncoderBeginRenderPass/g) ?? []).length);
   srcMatch(body(scene, 'void dropBindGroups()'), /encState\.reset\(\);/);
   srcMatch(body(scene, 'void purgeReleasedViews()'), /encState\.reset\(\);/);
-  srcMatch(body(scene, 'void releaseBuffer(WGPUBuffer b)'), /wgpuBufferRelease\(b\);\s*encState\.reset\(\);/);
+  srcMatch(body(scene, 'void releaseBuffer(WGPUBuffer b)'), /bufGraveyard\.drop\(b, frameOpen\);\s*encState\.reset\(\);/);
   // Vertex and index buffers the pass may hold are released only through releaseBuffer (the rings
   // are consolidated at the frame start, before any pass).
   const bare = scene.split('\n').filter((l) => /wgpuBufferRelease\(/.test(l) && !/wgpuBufferRelease\(b\);/.test(l));
@@ -200,7 +200,7 @@ test('OT3-983: a draw of unchanged geometry reuses its layout, the pipeline key 
   srcMatch(draw, /PipelineKey& key = I\.scratchKey;[^\n]*\n[\s\S]*?\n\s*key\.attributes\.clear\(\);/);
   // Pipelines: one encode per primitive, compared as bytes (hash() and operator== encoded both
   // keys: 1 + 2 per bucket entry).
-  const pipe = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)');
+  const pipe = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog, PipelineNeed need)');
   // (5e0d6f72 follow-up: into kept capacity, PipelineKey::encodeInto, not a fresh vector.)
   assert.equal((pipe.match(/\.encode(Into)?\(/g) ?? []).length, 1);
   srcNoMatch(pipe, /key\.hash\(\)|k == key\b/);
@@ -419,7 +419,7 @@ test('OT3-983 (5e0d6f72 follow-up): a cached geometry keeps its pipeline attribu
   // Dropped with every upload of the geometry (a new layout), never kept for streamed geometry.
   srcMatch(draw, /for \(Impl::VertexBuf::AttributePlan& ap : cached\.plans\)\s*ap\.valid = false; \/\/ a new layout/);
   srcMatch(draw, /if \(!draw\.dynamic\)\s*for \(Impl::VertexBuf::AttributePlan& ap : cached\.plans\)/);
-  const pipe = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)');
+  const pipe = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog, PipelineNeed need)');
   srcMatch(pipe, /key\.encodeInto\(scratchKeyBytes\);\s*if \(const WGPURenderPipeline\* last = lastPipeline\.get\(scratchKeyBytes\)\)/);
   assert.ok(pipe.indexOf('lastPipeline.get(') < pipe.indexOf('wordHash('), 'the memo before the hash'); // OT3-1029: 8 bytes a step
   assert.equal((pipe.match(/lastPipeline\.remember\(scratchKeyBytes, (slot\.pipeline|p)\);/g) ?? []).length, 2, 'found and created');
@@ -546,18 +546,19 @@ test('OT3-1017: every call on the scene pass goes through its recorder, which re
   // Replayed before the pass ends, before a buffer or bind group it may name is released, and when full.
   const end = body(scene, 'void Scene::endPass()');
   assert.ok(end.indexOf('I.flushPass();') >= 0 && end.indexOf('I.flushPass();') < end.indexOf('wgpuRenderPassEncoderEnd(I.pass);'));
-  srcMatch(body(scene, 'void releaseBuffer(WGPUBuffer b)'), /flushPass\(\);[^\n]*\n\s*wgpuBufferRelease\(b\);/);
+  srcMatch(body(scene, 'void releaseBuffer(WGPUBuffer b)'), /flushPass\(\);[^\n]*\n\s*bufGraveyard\.drop\(b, frameOpen\);/);
   srcMatch(body(scene, 'void dropBindGroups()'), /flushPass\(\);[^\n]*\n\s*for \(auto& \[k, bg\] : bindGroups\)/);
   const purge = body(scene, 'void purgeReleasedViews()');
   assert.ok(purge.indexOf('flushPass();') >= 0 && purge.indexOf('flushPass();') < purge.indexOf('wgpuBindGroupRelease'));
   srcMatch(body(scene, 'void beginRingFrame(GpuRing& r, bool bindGroupsNameIt)'), /flushPass\(\);[^\n]*\n\s*for \(WGPUBuffer b : r\.buffers\)/);
   srcMatch(body(scene, 'bool Scene::draw(const DrawSource& draw)'), /if \(I\.passCmds\.full\(\)\)\s*I\.flushPass\(\);/);
   // Every other bind group or buffer release in the scene goes through those (or is not on a pass's path).
-  const releases = scene.split('\n').filter((l) => /wgpu(BindGroup|Buffer)Release\(/.test(l)).map((l) => l.trim());
+  const releases = scene.split('\n').filter((l) => /wgpu(BindGroup|Buffer)Release\(|bufGraveyard\.drop\(/.test(l)).map((l) => l.trim());
   // (OT3-1020: the fifth, a grown-out arena buffer, goes in retireArenas after the frame's submit: no pass is open.)
-  assert.deepEqual(releases, ['wgpuBufferRelease(b);', 'wgpuBindGroupRelease(bg);', 'wgpuBindGroupRelease(it->second);', 'wgpuBufferRelease(b);',
-    'wgpuBufferRelease(b);']);
-  srcMatch(body(scene, 'void retireArenas()'), /for \(WGPUBuffer b : a->retired\)\s*wgpuBufferRelease\(b\);/);
+  // (Finding 1041: a buffer goes through bufGraveyard, whose DestroyBuffer has the one release.)
+  assert.deepEqual(releases, ['bufGraveyard.drop(b, frameOpen);', 'wgpuBindGroupRelease(bg);', 'wgpuBindGroupRelease(it->second);',
+    'wgpuBufferRelease(b);', 'bufGraveyard.drop(b, frameOpen);', 'bufGraveyard.drop(b, false);']);
+  srcMatch(body(scene, 'void retireArenas()'), /for \(WGPUBuffer b : a->retired\)\s*bufGraveyard\.drop\(b, false\);/);
   // A failed replay turns batching off for good (direct calls), logged once.
   const flush = body(scene, 'void flushPass()');
   srcMatch(flush, /if \(n != static_cast<int>\(calls\)\)\s*\{\s*passBatching = 0;/);
@@ -1024,7 +1025,7 @@ test('OT3-1029 (round 7): a kept batch is refreshed in apply order and gone thro
   srcMatch(bind, /same = plan\.foundCount - written;/);
   // The maps' hash 8 bytes a step, and the watch memo sized for an exterior.
   srcMatch(read('wg_perf.hpp'), /inline std::uint64_t wordHash\(const void\* data, std::size_t n\)/);
-  srcMatch(body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)'), /omw::wg::perf::wordHash\(scratchKeyBytes\.data\(\), scratchKeyBytes\.size\(\)\)/);
+  srcMatch(body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog, PipelineNeed need)'), /omw::wg::perf::wordHash\(scratchKeyBytes\.data\(\), scratchKeyBytes\.size\(\)\)/);
   srcMatch(read('wg_perf.hpp'), /texMemo=%\.1f sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?(?: "\s*"fastBinds=%\.1f fastBlocks=%\.1f fastGroups=%\.1f)?"/);
   srcMatch(read(join('test', 'wg_leaf_test.cpp')), /appliedRefresh\(\);/);
 });
@@ -1243,7 +1244,7 @@ test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: ch
   // the replay before the program's next applies and at the frame's end; the StateSet memos per pass
   srcMatch(body(bridge, 'struct WgUniformHooks'), /flushKeepReplay\(\*pending->record\);/);
   srcMatch(bridge, /flushKeepReplays\(\); \/\/ OT3-1029 \(round 11\)/);
-  srcMatch(bridge, /passOpen = true;\s*\+\+gKeepSerial;/);
+  srcMatch(bridge, /passOpen = true;\s*(?:\+\+passesOpened;\s*)?\+\+gKeepSerial;/);
   srcMatch(body(bridge, 'int keepMode()'), /\/\[\?&\]wgkeep=\(\[01\]\)\(&\|#\|\$\)\//);
   // The scene: recorded by the full draw, drawn again with every check before the first call.
   const scene = read('wgpu_scene.cpp');

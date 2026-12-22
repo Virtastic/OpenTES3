@@ -12,6 +12,8 @@
 //   command  a cmd() head no Lua script handles is dropped without a word;
 //   relog    relogFresh() with a label no client was launched with signs in ANOTHER account: nothing to restore (s1609);
 //   cast     prepareCast() raises the skill its caller names; the wrong school leaves the cast to fizzle (s1608; OMW_MWDATA);
+//   event    srvEvents()/srvMatching() read the EVENT NAME of a server line, not its text: a name or pattern no event has is
+//            never found, and "none was found" then passes on anything (s2041 asked for the peer's printed words);
 //   content  an INFO id or a content ref key that is not in the retail data (with OMW_MWDATA only).
 // Skips when the wasm-build tree is absent (the peer image's server/-only copy).
 import test from 'node:test';
@@ -62,6 +64,14 @@ export function relogBugsOf(src: string): string[] {
   const s = codeOf(src), call = /relogFresh\(ctx, [^,]+, '([^']+)'/g, rest = s.replace(call, '');
   return [...s.matchAll(call)].map((m) => m[1]!).filter((l) => !rest.includes(`'${l}'`) && !(/-[a-d]$/.test(l) && rest.includes(`'${l.slice(0, -2)}'`)));
 }
+/** Every quoted dotted name in the server's source: its events and more, which is the safe side. */
+export const eventNamesOf = (src: string): string[] => [...src.matchAll(/['"`]([a-z]\w*(?:\.\w+)+)['"`]/g)].map((m) => m[1]!);
+/** srvEvents names and srvMatching patterns that no such name answers to. */
+export function eventBugsOf(src: string, names: Set<string>): string[] {
+  const s = codeOf(src), all = [...names];
+  return [...[...s.matchAll(/srvEvents\(\s*\w+\s*,\s*'([^']+)'/g)].filter((m) => !names.has(m[1]!)).map((m) => m[1]!),
+    ...[...s.matchAll(/srvMatching\(\s*\w+\s*,\s*\/((?:\\.|[^/\n])+)\/(\w*)/g)].filter((m) => { const re = new RegExp(m[1]!, m[2]); return !all.some((n) => re.test(n)); }).map((m) => `/${m[1]}/`)];
+}
 /** [spell, skill] of every prepareCast whose spell is a literal or a constant of the file or of _spell.mjs. */
 export function castsOf(src: string, lib = ''): [string, string][] {
   const s = codeOf(src), text = `${s}\n${codeOf(lib)}`;
@@ -95,6 +105,9 @@ test('the rules flag the old mistakes and pass the fixed forms', () => {
   assert.deepEqual(castsOf("const SPELL = 'Absorb Health';\nawait prepareCast(a, ctx, SPELL, 'destruction'); prepareCast(b, ctx, BITE, 'x');", "export const BITE = 'fire bite';"),
     [['absorb health', 'destruction'], ['fire bite', 'x']]);
   assert.deepEqual(headsOf('a.cmd(`quest:${q}:10`); b.cmd("stuck"); // c.cmd("no")'), ['quest', 'stuck']);
+  const names = new Set(eventNamesOf("log('info', 'state.peer_effects', {}); log(level, 'simpeer.output', { key })"));
+  assert.deepEqual(eventBugsOf("srvMatching(ctx, /fell out of the world/); srvEvents(ctx, 'state.gone'); srvMatching(ctx, /^state\\./); srvEvents(ctx, 'simpeer.output')", names),
+    ['state.gone', '/fell out of the world/']);
 });
 
 const files = skip ? [] : readdirSync(DIR).filter((f) => f.endsWith('.mjs'));
@@ -153,6 +166,13 @@ test('command: every cmd() head is handled by a client script', { skip: skip || 
 // INFO ids (17-21 digits, exact as strings) and content ref keys "c:<refnum>:<file>" of the vanilla order.
 const MW = process.env.OMW_MWDATA ?? '';
 const ESMS = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'];
+test('event: every server event a scenario asks for is one the server can log', { skip }, () => {
+  const src = join(ROOT, 'server', 'src');
+  const names = new Set(readdirSync(src, { recursive: true }).map(String).filter((f) => f.endsWith('.ts')).flatMap((f) => eventNamesOf(readFileSync(join(src, f), 'utf8'))));
+  const bad = readdirSync(DIR).filter((f) => f.endsWith('.mjs')).flatMap((f) => eventBugsOf(readFileSync(join(DIR, f), 'utf8'), names).map((b) => `${f}: ${b}`));
+  assert.deepEqual(bad, []);
+});
+
 test('content: every INFO id, ref key and cast school matches the retail data', { skip: skip || !MW || !ESMS.every((f) => existsSync(join(MW, f))) }, async () => {
   const { readRecords, sub, zstr } = await import(pathToFileURL(join(ROOT, 'server', 'tools', 'esm-reader.mjs')).href) as {
     readRecords: (f: string) => Iterable<{ type: string; subs: [string, Buffer][] }>; sub: (r: unknown, t: string) => Buffer; zstr: (b: Buffer) => string };

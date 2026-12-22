@@ -22,6 +22,8 @@ export interface Peer {
   disconnect(code: DisconnectCode, detail: string, extra?: { recovering?: boolean }): void;
   /** OT3-503: send SessionRedirect { wsPath } and close (REDIRECT). Absent on test fakes. */
   redirect?(wsPath: string, reason: string): void;
+  /** Bytes this client has not read yet (Connection). Absent on test fakes. */
+  readonly bufferedBytes?: number;
 }
 
 // How recently a client must have sent PlayerInput to count as DRIVING the input tier --
@@ -222,6 +224,10 @@ export interface Player {
   // OT3-278 (state F1): record ids the PEER put on this avatar this session (AvatarEffectsBatch),
   // so the persisted copy (PlayerActivesSave) may name an NPC's curse the player never owned.
   peerActiveIds?: Set<string>;
+  // Finding 865: the effects the WORLD has running on this avatar (a friend's Shield, an enemy's Drain), since
+  // when, and the peers (player ids) whose body of this player has them: a peer that takes over is told.
+  worldEffects?: { op: { key: string; id: string; effects?: number[]; mags?: number[] }; at: number; on: Set<number> }[];
+  worldEffectNo?: number;
   // Sliding-window budget for CLIENT-asserted restoration while the peer owns this player's
   // bars (potions, rest, self-heal -- all still client-side until the intent tier). Without a
   // bound, "a raise is a restoration" is an immortality exploit: a modified client claims full
@@ -273,8 +279,8 @@ export interface Player {
   // Finding 361: the highest level-up refused for its rate (the client kept it): the next claim
   // one above it is a rate-held step, not a level_jump (playerstate.ts handleLevel).
   levelRefused?: number;
-  // When each bar's MAXIMUM last stepped (a level-up); one step per window per stat.
-  baseStepAt?: Partial<Record<'hp' | 'mp' | 'ft', number>>;
+  // How far each bar's MAXIMUM has stepped (level-ups) since `at`: a budget of points per window per stat.
+  baseStepAt?: Partial<Record<'hp' | 'mp' | 'ft', { at: number; sum: number }>>;
   // OT3-1090: when this session's character creation ended (ChargenComplete's edge): the health
   // maximum settles in the seconds around it (playerstate.ts creationHealth).
   chargenDoneAt?: number;

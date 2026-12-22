@@ -16,7 +16,7 @@
 //   relog keep the stages. 90 is the last stage retail writes for VA_VampCurse.
 // SEAMS (logged): the clan by mwscript: StartScript Vampire_Aundae_PC (s728 plays the infection), the shield and the heart
 // by give: (Bthuand is not played), the trip by PositionCell, one hitn: blow to begin Sanvyn's fight, the kill of
-// Mastrius by hitn:, bounty:0 after each blow (an assault in his mother's sight), toughen before the second duel.
+// Mastrius by hitn:, bounty:0 after each blow (an assault in his mother's sight), toughen before each duel.
 // NOT PROVED: Mastrius' restored statistics on the peer (phasefork.test.ts has the orders); a fight won by the player's
 // own swings.
 // NEEDS: retail Morrowind.esm, the managed peer, TEST_HOOKS=1. Unrun at commit time.
@@ -24,6 +24,7 @@ import assert from 'node:assert/strict';
 import { RETAIL, SCRIPT_CLASSES_RULES, killUntil, scriptClassesEnv, standingExpr } from './_phase.mjs';
 import { STEP, barsOf, countOf, give, hasExpr, toughen } from './_journey.mjs';
 import { goodbye } from './_dialogue.mjs';
+import { clearOf } from './_guildline.mjs';
 import { MARKS, converse, findings, inDialogue, jump, pair, reaches, relogBoth, runLine, seam, stageNow, stored, storedStage } from './_trib.mjs';
 
 export const managedPeer = true;
@@ -115,6 +116,8 @@ export default async function run(ctx) {
     seam(ctx, c, `StartScript ${CLAN} (the infection is s728's ground)`);
     await runLine(ctx, c, SON, `StartScript ${CLAN}`);
     await c.waitFor(hasExpr('globalVars', 'pcvampire', 1), STEP, `${c.name}: PCVampire 1`);
+    // At 40 health one blow of his flameblade (a vampire is weak to fire) goes from above half to dead.
+    await toughen(ctx, c, 3);
   }
   // --- VA_VampRich: A with B beside, then B.
   await sanvyn(ctx, f, a, b, 0);
@@ -123,10 +126,12 @@ export default async function run(ctx) {
 
   // --- VA_VampCurse: A with B beside, then B on a Mastrius A has already killed.
   for (const c of [a, b]) {
-    await toughen(ctx, c, 3);
+    await toughen(ctx, c, 3); // 400: Mastrius takes 60 % of it and then strikes with a daedric katana
     await jump(ctx, c, SON, TOMB, CURSED_AT, 'the way to the tomb is not played');
     await c.waitFor(standingExpr(CURSED), 120_000, `${c.name} sees ${CURSED}`);
   }
+  // in_tomb_all_lev puts one 700 units off: its blows on the one who stands by would read as the duel's.
+  await clearOf(ctx, a, 'ancestor_ghost');
   await mastrius(ctx, f, a, b, 0);
   await b.waitFor(standingExpr(CURSED), 30_000, 'gone').catch(() => f.add(`B does not see ${CURSED} standing after A killed him`));
   await mastrius(ctx, f, b, a, Math.PI);

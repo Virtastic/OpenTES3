@@ -495,6 +495,9 @@ return guard.script({
             -- shop in front of a guard and be ignored, because the guard checked a bounty
             -- belonging to nobody. See mwmp/puppets.hpp.
             mp.setAvatar(self.object, true)
+            -- Finding 676: what avatars.lua told the engine about this body before now was dropped (the
+            -- body is active once its cell is loaded, seconds after the spawn at worst): it says it again.
+            core.sendGlobalEvent('mpAvatarActive', { obj = self.object })
         end,
         -- The policy outlives a script reload (puppet.lua onLoad): the engine unloads an
         -- inactive object's scripts and brings them back through onSave/onLoad, and the policy

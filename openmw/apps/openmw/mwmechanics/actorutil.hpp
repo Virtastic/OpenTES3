@@ -99,6 +99,10 @@ namespace MWMechanics
     /** May `actor` fight `target`, as far as the players they side with go (mwmp/playersides.hpp)?
      *  Two players' sides only while the server lets the one hurt the other (PvpPairs). */
     bool playerSidesMayFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
+    /** Finding 961, SIM PEER ONLY: does a swing or a shot of `attacker` go past `target` to whoever
+     *  stands behind it (mwmp/playersides.hpp strikePassesBy)? A player's body or summon that the
+     *  attacker's player may not harm. */
+    bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target);
 
     /** SIM PEER ONLY (OPENMW_MP_SYSTEM): the avatar nearest `ptr` -- same cell, or both outdoors
      *  -- for an mwscript that names "Player" (GetLOS, GetDetected). There the player is the

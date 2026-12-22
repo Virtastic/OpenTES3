@@ -827,7 +827,8 @@ namespace MWScript
                     // one is a statue. But the holder never runs THIS script (backlog 214: it is
                     // gated on GetPCSleep / OnActivate / a dialogue result, which only happen
                     // here), so the request travels: scripts/mp asks the server to have the
-                    // holder spawn it, at vanilla's first-choice spot (safePlaceObject dir 0..3).
+                    // holder spawn it, at the spot vanilla would pick here (safePlaceObject's wall test,
+                    // finding 518: the untested first choice was behind the bedroom wall).
                     const std::optional<ESM::RefId> actorId = holderActorRecord(ref.getPtr(), itemID); // finding 180
                     if (actorId)
                     {
@@ -835,11 +836,8 @@ namespace MWScript
                         const bool levelled = *actorId != itemID;
                         if ((i == 0 || levelled) && !actorId->empty())
                         {
-                            const ESM::Position ipos = actor.getRefData().getPosition();
-                            const osg::Quat orientation(ipos.rot[2], osg::Vec3f(0, 0, -1));
-                            const osg::Vec3f axis = direction < 2 ? osg::Vec3f(0, 1, 0) : osg::Vec3f(1, 0, 0);
-                            const float sign = (direction == 0 || direction == 3) ? 1.f : -1.f;
-                            const osg::Vec3f at = ipos.asVec3() + (orientation * axis) * (distance * sign);
+                            const osg::Vec3f at = MWBase::Environment::get().getWorld()->spotBeside(
+                                actor, direction, distance);
                             MWMP::recordScriptNote({ "spawn", {}, false, actorId->serializeText(), levelled ? 1 : count,
                                 MWMP::cellKeyOf(*actor.getCell()), {}, { at.x(), at.y(), at.z() } });
                         }

@@ -21,6 +21,7 @@
 import type { Plugin, PluginApi, PluginPlayer } from '../api';
 import { msg } from '../../l10n';
 import { serverLine } from '../../core/chat';
+import { CELL_MEMO_MAX } from '../../core/movement';
 
 // Finding 624: while a stronghold is not a character's own, the rival house's lord holds it, and the other two houses
 // each send their members to kill him (`rivals`). The owner's world has him disabled (his script reads the owner's
@@ -39,7 +40,14 @@ export const STRONGHOLDS: Stronghold[] = [
   { quest: 'ht_stronghold', name: 'Tel Uvirith', cell: /^tel uvirith\b/i, rivals: ['hh_destroyteluvirith', 'hr_attackuvirith'] },
 ];
 
-export const strongholdAt = (cellKey: string): Stronghold | undefined => STRONGHOLDS.find((s) => s.cell.test(cellKey));
+const known = new Map<string, Stronghold | undefined>(); // finding 1022: bounded, a client names cells too
+export function strongholdAt(cellKey: string): Stronghold | undefined {
+  if (known.has(cellKey)) return known.get(cellKey);
+  const s = STRONGHOLDS.find((x) => x.cell.test(cellKey));
+  if (known.size >= CELL_MEMO_MAX) known.clear();
+  known.set(cellKey, s);
+  return s;
+}
 
 function owns(api: PluginApi, id: number, s: Stronghold): boolean {
   const j = api.journalOf?.(id);
@@ -58,7 +66,8 @@ export function hostIn(api: PluginApi, playerId: number, cellKey: string): numbe
 
 /** Finding 624: is `player` here to kill the lord who holds this place against its owner's house? */
 function onRivalBusiness(api: PluginApi, id: number, cellKey: string): boolean {
-  const rivals = strongholdAt(cellKey)?.rivals ?? [];
+  const rivals = strongholdAt(cellKey)?.rivals;
+  if (!rivals) return false; // finding 1020: asked for every receiver of every NPC frame; the journal only in a stronghold
   return Object.entries(api.journalOf?.(id) ?? {}).some(([q, idx]) => idx > 0 && idx < 100 && rivals.includes(q.toLowerCase()));
 }
 

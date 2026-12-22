@@ -29,6 +29,7 @@ import { alignToRecord, judgeStaleStates, soulStaysInPack, STALE_RECHARGE_PER_S,
 import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { checkRecordStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
+import { fortifiedBy } from './brewlimit';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { blessings } from './blessings';
 import { statRaises } from './statraises';
@@ -146,6 +147,8 @@ export interface StateCtx {
   /** OT3-1063 finding 222: the pack's gold moved while talking (a trainer, a spell, a repair, a
    *  barter): the conversation is going on (quests.touchTalk on the last-talked NPC). */
   touchTalk?(refKey: string, playerId: number): void;
+  /** Finding 884: the pack this player declared is in the record (quests.packDeclared). */
+  packDeclared?(player: Player): void;
   // #359: a custom record's body (m7 RecordStore), so an active-effect add can be budgeted by
   // the magnitude it actually carries. Absent = every effect is priced at the nominal value.
   recordOf?(id: string): { data: unknown; byAccount?: string } | undefined;
@@ -545,14 +548,14 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     // the claim: a player who levelled mid-session kept the old maximum on the avatar, the
     // body that actually fights, until they relogged. Accepted within a plausible step; a
     // jump beyond it is the modified-client shape and is refused, loudly.
-    // A level in Morrowind adds at most a few dozen points, minutes apart; the budget is one
-    // step of that size per stat per window, so ramping the maximum 50 points a tick to
+    // A level in Morrowind adds a few points, a few dozen at most; the budget is that many
+    // points per stat per window, so ramping the maximum 50 points a tick to
     // 2000 and "healing" to it is refused at the second step.
     const MAX_BASE = 2000, MAX_BASE_STEP = 60, BASE_STEP_WINDOW_MS = 10_000;
     // MAGICKA IS INTELLIGENCE TIMES A MULTIPLIER, and the multiplier jumps: a Breton Atronach is
     // 3.5x, a High Elf Atronach 4.5x, and the client reports the bare 1x for a moment after a
     // cell change, before the race and birthsign abilities are back on. Both edges were refused
-    // as implausible (prod 2026-10-20, GoldFish: 50 -> 175 refused, then 175 -> 50 twice), and
+    // as implausible (prod 2026-10-20: 50 -> 175 refused, then 175 -> 50 twice), and
     // the avatar -- the body that casts -- kept the wrong maximum. Anything up to 5x intelligence
     // is a real character; the step rule still guards the range above it.
     const intel = ctx.store.getCached(player.charId)?.stats?.attributes?.intelligence;
@@ -581,8 +584,19 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       if (Math.abs(v.b - have.b) < 0.5) return undefined;
       const nowMs = Date.now();
       const steps = (player.baseStepAt ??= {});
+      // Finding 1124: the budget is the POINTS moved in the window, not one step whatever its size: two
+      // level-ups seconds apart are honest (finding 039), and the second one's 4 health was refused.
+      const step = Math.abs(v.b - have.b), last = steps[k];
+      const moved = last !== undefined && nowMs - last.at < BASE_STEP_WINDOW_MS ? last : { at: nowMs, sum: 0 };
       const racialMagicka = k === 'mp' && typeof intel === 'number' && v.b >= 1 && v.b <= Math.min(MAX_BASE, intel * MP_MULT_MAX);
       if (racialMagicka) return v.b;
+      // OT3-2158 (finding 1120): and the MODIFIED Intelligence: a brewed Fortify Intelligence of
+      // hundreds (an alchemy loop) raises the maximum past five times the stored one. The records of
+      // the running potions say how much; without one this is the step rule's, as before.
+      if (k === 'mp' && typeof intel === 'number' && v.b >= 1) {
+        const fortified = fortifiedBy(player, ctx.recordOf, 'fortifyattribute', 'intelligence');
+        if (fortified > 0 && v.b <= (intel + fortified) * MP_MULT_MAX) return v.b;
+      }
       // OT3-733 (s431 step 4): FATIGUE IS STRENGTH + WILLPOWER + AGILITY + ENDURANCE, each MODIFIED
       // (creaturestats.cpp setAttribute), so a Damage Strength lowers the base at once and every
       // Restore potion raises it 10 a drink. A 50-point drain was refused as one implausible step
@@ -643,7 +657,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
           return v.b;
         }
       }
-      // OT3-1090 (live 2026-12-01 03:40:14, zackns: "base_step hp 35 -> 40" half a second after
+      // OT3-1090 (live 2026-12-01: "base_step hp 35 -> 40" half a second after
       // ChargenComplete): CREATION SETS THE HEALTH MAXIMUM SEVERAL TIMES IN A FEW SECONDS -- the
       // race, the class, the sign and its abilities each change Strength or Endurance, and the
       // engine derives the maximum from them -- so the second change fell inside the step window
@@ -651,15 +665,14 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       // for CHARGEN_SETTLE_MS after its edge, a maximum up to what creation can make (half of the
       // ceiling's Strength plus Endurance, OpenMW's level-1 health) is the character's.
       if (k === 'hp' && creationHealth(ctx, player, nowMs, v.b)) {
-        steps[k] = nowMs;
+        steps[k] = { at: moved.at, sum: moved.sum + step };
         return v.b;
       }
-      if (v.b < 1 || v.b > MAX_BASE || Math.abs(v.b - have.b) > MAX_BASE_STEP
-        || (steps[k] !== undefined && nowMs - steps[k] < BASE_STEP_WINDOW_MS)) {
+      if (v.b < 1 || v.b > MAX_BASE || moved.sum + step > MAX_BASE_STEP) {
         noteGain(ctx, player, 'base_step', { stat: k, from: have.b, to: v.b });
         return undefined;
       }
-      steps[k] = nowMs;
+      steps[k] = { at: moved.at, sum: moved.sum + step };
       return v.b;
     };
     // A REST THAT WAS REFUSED HEALED NOBODY. The guest's engine restored their body for the
@@ -1152,7 +1165,7 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
   // ...and chargen keeps being chargen after that first declaration: a page reloaded mid-
   // creation reopens the baseline on the race step, and the class pick in the census office
   // (+10 favoured attributes, +15..25 major skills) is a raise no window allows. Refused, it
-  // never landed: prod Arf/Kovroi kept race-only stats and lost the class on the next login.
+  // never landed: two characters on prod kept race-only stats and lost the class on the next login.
   const budgeted = !!had && !ctx.harness && player.inChargen !== true;
   const map = parseNumberMap(body, player, field, budgeted, had);
   if (!map) return false;
@@ -1164,7 +1177,7 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
       // #393: a key the previous declaration omitted is a raise FROM ZERO, not a free pass --
       // dropping Long Blade and re-adding it at 100 was measured against nothing.
       // A "<id>_damage" key is a DRAIN (Damage Attribute, a disease, ash chill): a bigger value
-      // LOWERS the stat, so it is never a gain to budget (prod 2026-11-06, Polnedra). It is
+      // LOWERS the stat, so it is never a gain to budget (prod 2026-11-06). It is
       // still bounded by MAX_STAT_VALUE and non-negative in parseNumberMap.
       if (k.endsWith('_damage')) continue;
       const from = had![k] ?? 0;
@@ -2338,6 +2351,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   player.pendingAcquired?.clear();
   player.serverCredited?.clear(); // OT3-278
   { const sum = new Map<string, number>(); for (const i of out) sum.set(i.id, (sum.get(i.id) ?? 0) + i.n); settleOwedGives(player, sum); } // OT3-1063 (finding 098)
+  ctx.packDeclared?.(player); // finding 884
   // OT3-278 (wire F4): a slot left out for want of the item gets its answer now.
   if (player.equipClaim && (player.equipClaim.stripped > 0 || player.equipClaim.deferred)) applyEquipment(ctx, player, player.equipClaim.timer === undefined && !player.equipClaim.deferred);
   return true;
@@ -3200,12 +3214,16 @@ const MAX_EFFECT_INDEXES = 8; // ESM spells carry at most 8 effects
 const ACTIVE_MAG_WINDOW_MS = 10_000;
 const ACTIVE_MAG_BUDGET = 4_000;
 const NOMINAL_EFFECT_MAG = 50;
+// OT3-2158 (finding 1120): ...and a potion past 100 was judged when it was brewed (brewlimit.ts), so it
+// is charged as the 100 this budget was sized for: two strong potions in ten seconds spent it, and the
+// avatar (the body that fights) got the third one weakened.
+const CHARGED_EFFECT_MAG = 100;
 function effectMagnitudes(ctx: StateCtx, op: ActiveOp): number[] {
   const data = ctx.recordOf?.(op.id)?.data as { effects?: { magnitudeMax?: unknown }[] } | undefined;
   const fx = Array.isArray(data?.effects) ? data.effects : undefined;
   return (op.effects ?? []).map((i) => {
     const m = fx?.[i]?.magnitudeMax;
-    return typeof m === 'number' && Number.isFinite(m) ? Math.max(0, m) : NOMINAL_EFFECT_MAG;
+    return typeof m === 'number' && Number.isFinite(m) ? Math.min(CHARGED_EFFECT_MAG, Math.max(0, m)) : NOMINAL_EFFECT_MAG;
   });
 }
 function effectMagnitude(ctx: StateCtx, op: ActiveOp): number {
@@ -3382,7 +3400,10 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   // OT3-322: relayed to the peer below; the cause carries the record's effects at the indexes.
   if (add.length > 0) cureCheck.noteCause(player, 'effect', activeEffects(add));
   player.actives ??= new Map();
-  for (const op of remove) { player.actives.delete(op.key); cureCheck.dropActive(player, op.key); }
+  for (const op of remove) {
+    if (!player.actives.delete(op.key)) dropWorldEffect(player, op.id); // the world's, over on the owner's body (865)
+    cureCheck.dropActive(player, op.key);
+  }
   // OT3-569: an add never removed stayed for the session, and every joiner got the whole map of
   // every player: invented keys grew it without bound. Past MAX_LIVE_ACTIVES a NEW key is dropped
   // (not relayed either); an honest character is under a few dozen effects.
@@ -3393,6 +3414,7 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
       add.splice(k--, 1);
       continue;
     }
+    castAt.set(op, nowMs);
     player.actives.set(op.key, op);
     cureCheck.noteActive(player, op.key, activeEffects([op])); // OT3-328: a cause while it runs
   }
@@ -3446,6 +3468,45 @@ export function absorbReportOf(v: LValue | undefined): { lv?: true; levels?: { s
     if (dyn.length > 0) out.dyn = dyn;
   }
   return out.lv || out.dyn ? out : undefined;
+}
+
+// Finding 865: WHAT RUNS ON A PLAYER IS KNOWN HERE, NOT ONLY ON ONE PEER'S BODY OF THEM. The world's effects were
+// told to the owner's screen and to nobody else: after a restart of the peer, or on the next peer's ground, the
+// player saw a friend's Shield or an enemy's Paralyze running that the body in the fight did not have.
+const castAt = new WeakMap<ActiveOp, number>(); // the owner's own (player.actives), for a peer that joins later
+const agedOp = (op: ActiveOp, at: number, now: number) => ({ ...op, elapsed: Math.max(0, Math.round((now - at) / 100) / 10) });
+/** What `p` is under that `peer`'s body of them lacks. `own`: the player's own effects too (a peer that just joined;
+ *  every other one heard them as they began). */
+export function sendEffectsToPeer(p: Player, peer: Player, own = false): void {
+  const now = Date.now();
+  const add = own ? [...(p.actives?.values() ?? [])].map((op) => agedOp(op, castAt.get(op) ?? now, now)) : [];
+  for (const w of p.worldEffects ?? []) {
+    if (w.on.has(peer.id)) continue;
+    w.on.add(peer.id);
+    add.push(agedOp(w.op, w.at, now));
+  }
+  if (add.length > 0) peer.peer.sendEvent('AvatarActiveSpells', { id: p.id, add, remove: [] });
+}
+function noteWorldEffects(ctx: StateCtx, p: Player, from: Player, add: readonly ActiveOp[], remove: readonly ActiveOp[]): void {
+  const list = (p.worldEffects ??= []);
+  for (const op of remove) {
+    const w = dropWorldEffect(p, op.id);
+    for (const id of w?.on ?? []) {
+      const peer = id === from.id ? undefined : ctx.roster.get(id);
+      if (peer?.system === true) peer.peer.sendEvent('AvatarActiveSpells', { id: p.id, add: [], remove: [{ key: w!.op.key, id: op.id }] });
+    }
+  }
+  for (const op of add) {
+    if (list.length >= MAX_LIVE_ACTIVES) list.shift();
+    p.worldEffectNo = (p.worldEffectNo ?? 0) + 1;
+    list.push({ op: { ...op, key: `w:${p.worldEffectNo}` }, at: Date.now(), on: new Set([from.id]) });
+  }
+  if (add.length > 0) for (const peer of ctx.peersNear?.(p.cellKey) ?? []) sendEffectsToPeer(p, peer);
+}
+/** One instance of `id` that the world put on `p` is over; the oldest, as the bodies drop them. */
+function dropWorldEffect(p: Player, id: string): NonNullable<Player['worldEffects']>[number] | undefined {
+  const i = p.worldEffects?.findIndex((w) => w.op.id === id) ?? -1;
+  return i < 0 ? undefined : p.worldEffects!.splice(i, 1)[0];
 }
 
 // WHAT THE WORLD DID TO THE AVATAR, from the peer (global.lua avatarEffectsTick): spells the
@@ -3545,6 +3606,7 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
     // never stored (a stat modifier is not saved; a relog starts at zero and the peer reports again).
     const absorb = absorbReportOf(e.get('absorb'));
     if (absorb) p.peer.sendEvent('SelfAbsorb', absorb);
+    noteWorldEffects(ctx, p, sender, add, remove);
     if (add.length > 0) { p.peerActiveIds ??= new Set(); for (const op of add) if (p.peerActiveIds.size < 256) p.peerActiveIds.add(op.id); }
     if (add.length > 0 || remove.length > 0) p.peer.sendEvent('SelfActiveSpells', { add, remove });
   }

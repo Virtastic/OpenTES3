@@ -7,6 +7,7 @@
 #include "objects.hpp"
 #include "renderinginterface.hpp"
 #include "rendermode.hpp"
+#include "waterlook.hpp"
 
 #include "../mwmp/gridloadcells.hpp"
 
@@ -396,6 +397,7 @@ namespace MWRender
         float mWaterEnclosureTimer = 0.f;
         float mWaterSwampTarget = 0.f;
         bool mWaterLookInit = false;
+        WaterLook::Sea mWaterSea; // OT3-2066
         float mWaterK[3] = { 0.f, 0.f, 0.f };
         float mWaterDeep[3] = { 0.f, 0.f, 0.f };
         float mWaterCaustics = 0.f;

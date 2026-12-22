@@ -896,6 +896,26 @@ test('ActorDisposition ai: bounded from a talker, relayed without their disposit
   assert.deepEqual(fromHolder.ai, { fight: 90 }, "the holder's beat carries the AI settings too");
 });
 
+// Finding 983: "Get away from me, vampire!" ends with ModFlee 100. Relayed, it made the NPC run from
+// every fight, whoever it was with. It is told to the holder as what the NPC feels toward that player.
+test('a Flee the talker raised is theirs alone; a lowered one is shared (finding 983)', async (t) => {
+  const { bob, peer, epoch, human } = await heldCell(t);
+  const { c: alice, playerId: aliceId } = await human('Alice');
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  assert.equal(((await alice.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true);
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ai: { fight: 30, flee: 20, alarm: 100 } });
+  await bob.waitEvent('ActorDisposition');
+  bob.inbox.events.length = peer.inbox.events.length = 0;
+  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 0, ai: { fight: 30, flee: 100, alarm: 100 } });
+  type Told = { personalFor?: number; flee?: number; ai?: Record<string, number> };
+  const told = (await peer.waitEvent('ActorDisposition', (v) => (v as Told).flee !== undefined)).value as Told;
+  assert.deepEqual([told.personalFor, told.flee, told.ai], [aliceId, 100, undefined]);
+  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 0, ai: { flee: 10 } });
+  await bob.waitEvent('ActorDisposition', (v) => (v as Told).ai?.['flee'] === 10);
+  const seen = [...bob.inbox.events, ...peer.inbox.events].filter((e) => e.name === 'ActorDisposition').map((e) => (e.value as Told).ai?.['flee']);
+  assert.ok(!seen.includes(100), `the shared NPC never flees everybody: ${seen}`);
+});
+
 // OT3-278 (dialogue F1): the holder's disposition is the SHARED base; a talker's persuasion
 // is their own MODIFIER over it. The holder's re-broadcast (every time someone enters the
 // cell) carries only the base, the modifier is replayed per character on entry (and after a

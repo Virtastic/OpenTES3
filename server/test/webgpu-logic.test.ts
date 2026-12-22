@@ -463,7 +463,7 @@ test('OT3-967: a full uniform or vertex ring chains another buffer mid-frame ins
   // end writes every chunk the frame used.
   const ring = scene.slice(scene.indexOf('void syncRing('), scene.indexOf('void ensureRings('));
   srcMatch(ring, /while \(r\.buffers\.size\(\) < r\.alloc\.chunkCount\(\)\)/);
-  srcMatch(ring, /if \(r\.alloc\.beginFrame\(\) && !r\.buffers\.empty\(\)\)[\s\S]*?wgpuBufferRelease\(b\);[\s\S]*?if \(bindGroupsNameIt\)\s*dropBindGroups\(\);/);
+  srcMatch(ring, /if \(r\.alloc\.beginFrame\(\) && !r\.buffers\.empty\(\)\)[\s\S]*?bufGraveyard\.drop\(b, frameOpen\);[\s\S]*?if \(bindGroupsNameIt\)\s*dropBindGroups\(\);/);
   srcMatch(ring, /if \(s\)\s*syncRing\(r\);/);
   srcMatch(ring, /writeBuffer\(r\.buffers\[i\], 0, r\.mirrors\[i\]\.data\(\), alignUp64\(used, 4\)\);/);
   srcMatch(scene, /beginRingFrame\(uniformRing, true\);\s*beginRingFrame\(vertexRing, false\);/);
@@ -535,7 +535,7 @@ test('OT3-1789: first-sight pipelines past the per-frame sync budget compile wit
   // Live 72 h: one 2-5 s main-thread stall per WebGPU session at the first cell (drawMs 2-6 ms):
   // every new permutation was compiled synchronously in one task.
   srcMatch(logic, /static constexpr std::uint64_t kSyncPerFrame = [12];/);
-  srcMatch(logic, /bool createSync\(bool now = false\) const \{ return now \|\| syncThisFrame < kSyncPerFrame; \}/);
+  srcMatch(logic, /return need == PipelineNeed::Now \|\| \(need == PipelineNeed::OnScreen && syncThisFrame < kSyncPerFrame\);/);
   srcMatch(logic, /syncThisFrame = 0;/); // reset in beginFrame
   const pf = scene.slice(scene.indexOf('WGPURenderPipeline pipelineFor('), scene.indexOf('// ---- ?wgdump=1'));
   // The async branch comes before the sync call, and is guarded by the budget.
@@ -544,11 +544,16 @@ test('OT3-1789: first-sight pipelines past the per-frame sync budget compile wit
   const asyncAt = pf.indexOf('startAsync(h, scratchKeyBytes, d, prog, false);');
   const syncAt = pf.indexOf('p = createNow(d);');
   assert.ok(asyncAt > 0 && syncAt > asyncAt, 'pipelineFor must try createRenderPipelineAsync before the sync call');
-  srcMatch(pf, /if \(!pipelineStats\.createSync\(lastTarget\.syncPipelines\)\)/);
+  srcMatch(pf, /if \(!pipelineStats\.createSync\(need\)\)/);
+  // Finding 827: only what this pass has drawn before (and the ground) may be made on the spot; the
+  // interface never waits.
+  srcMatch(scene, /cached\.seen\.has\(passSig\)[^;]*PipelineNeed::OnScreen\s*: PipelineNeed::Appears;/);
+  srcMatch(scene, /if \(!rec && !pipelinePending\)\s*cached\.seen\.add\(passSig\);/);
+  srcMatch(readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8'), /d\.geometryId = &gGuiGeometryId;[^}]*d\.gui = true;/);
   const sa = scene.slice(scene.indexOf('void startAsync('), scene.indexOf('struct PendingPipeline'));
   srcMatch(sa, /cb\.mode = WGPUCallbackMode_AllowSpontaneous;/);
   srcMatch(sa, /wgpuDeviceCreateRenderPipelineAsync\(/);
-  srcMatch(pf, /if \(!slot\.failed && !lastTarget\.syncPipelines\) \/\/ OT3-1789[^]*?return nullptr;/); // a pending entry is not memoised
+  srcMatch(pf, /if \(!slot\.failed && need != PipelineNeed::Now\) \/\/ OT3-1789[^]*?return nullptr;/); // a pending entry is not memoised
   // Exactly one sync creation site in the scene (post/gui pipelines live elsewhere, a few total).
   assert.equal(scene.split('wgpuDeviceCreateRenderPipeline(').length - 1, 1);
   // A pending primitive is skipped and the draw is not recorded (it would replay as skipped).

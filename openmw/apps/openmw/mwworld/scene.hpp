@@ -10,16 +10,18 @@
 #include "simanchorqueue.hpp"
 #include "ptr.hpp"
 
-#include <deque>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include <components/esm/exteriorcelllocation.hpp>
 #include <components/esm/refid.hpp>
 #include <components/misc/constants.hpp>
+
+#include "../mwmp/areaprefetch.hpp"
 
 namespace osg
 {
@@ -81,6 +83,14 @@ namespace MWWorld
     {
     public:
         using CellStoreCollection = std::set<CellStore*, std::less<>>;
+
+#ifdef __EMSCRIPTEN__
+        // OT3-1697: see MWBase::World::prefetchDestination.
+        void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole);
+        void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos);
+        /// The player waits in MWMP::kBootRoom, until the next cell load: nothing around it is worth fetching.
+        void setBootRoom() { mBootRoom = true; }
+#endif
 
     private:
         struct ChangeCellGridRequest
@@ -195,16 +205,18 @@ namespace MWWorld
         // OT3-762: every cell a grid load around `pos` reads (the grid, then the cells the distant
         // terrain takes, mwmp/gridloadcells.hpp); mode as postPrefetch in scene.cpp. Urgent (1): one
         // message to the page. Background: queued, a few cells a tick (prefetchQueuedCells).
-        void prefetchGridArea(const osg::Vec3f& pos, const ESM::ExteriorCellLocation& centre, int halfGrid, int mode);
-        struct AreaCell
-        {
-            ESM::ExteriorCellLocation mLocation;
-            bool mRing;
-        };
-        std::deque<AreaCell> mAreaPrefetch;
+        void prefetchGridArea(const osg::Vec3f& pos, const ESM::ExteriorCellLocation& centre, int halfGrid, int mode,
+            const std::optional<ESM::RefId>& trip = {}, bool whole = true);
+        // mCell of an entry: an exterior's location, or an interior's id (a trip into one).
+        using AreaCell = std::variant<ESM::ExteriorCellLocation, ESM::RefId>;
+        MWMP::AreaPrefetch<AreaCell, ESM::RefId> mAreaPrefetch;
+        // OT3-1697: Recall takes the player to the mark at once; its area is read ahead, once a session.
+        void prefetchRecallMark();
+        float mRecallTimer = 0.f;
+        bool mBootRoom = false;
         void prefetchQueuedCells();
-        void collectAreaCell(const ESM::ExteriorCellLocation& location, bool ring, bool remember,
-            std::set<std::string>& seen, std::string& out);
+        void collectAreaCell(
+            const AreaCell& location, bool ring, bool remember, std::set<std::string>& seen, std::string& out);
         // Appends the files a cell's load reads to `out`, one per line, each once (`seen`).
         void collectCellFiles(CellStore& cell, bool pagedOnly, std::set<std::string>& seen, std::string& out);
 #endif

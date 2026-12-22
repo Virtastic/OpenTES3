@@ -25,7 +25,7 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 12 * 60_000;
 const TTL_MS = 20_000;
 export const serverEnv = () => ({ OMW_PRIVATE_SPAWN_TTL_MS: String(TTL_MS) });
-const SPOT = '-12500,-53100,512';
+const SPOT = '-12288,-69632,87'; // Seyda Neen's dry spawn point (s123): nothing hostile within 3400 u for the three minutes A stands here
 const RECORD = 'rat_pack_rerlas';
 const count = async (c) => Object.values(JSON.parse(await c.eval('window.omw.state.netObjects||"{}"')))
   .filter((r) => String(r).toLowerCase() === RECORD).length;
@@ -33,7 +33,7 @@ const want = (n) => `Object.values(JSON.parse(window.omw.state.netObjects||"{}")
 const removed = (ctx) => srvEvents(ctx, 'world.private_spawn_removed', 1e9).filter((e) => String(e.recordId ?? '').toLowerCase() === RECORD);
 
 export default async function run(ctx) {
-  const simPeer = ctx.startSimPeer('-2,-7');
+  const simPeer = ctx.startSimPeer('-2,-9');
   if (!simPeer) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   let [a, b] = await Promise.all([ctx.launchClient('pet-a', '', BOOT), ctx.launchClient('pet-b', '', BOOT)]);
   for (const c of [a, b]) await c.cmd('snapto:' + SPOT);

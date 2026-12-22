@@ -16,6 +16,7 @@
 #include <osg/Math>
 #endif
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <future>
@@ -232,6 +233,10 @@ namespace
             Log(Debug::Info) << "OpenGL Version: " << glGetString(GL_VERSION);
             glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &mMaxTextureImageUnits);
 #ifdef __EMSCRIPTEN__
+            // OT3-2234: the shadow, depth and sky units are taken from the top. Most drivers report 16 units;
+            // where one reports 32 (Linux) they were 28 to 31, past those WebGPU's kept draws follow
+            // (wg_keep.hpp kUnits), and no draw of the scene was ever kept.
+            mMaxTextureImageUnits = std::min(mMaxTextureImageUnits, 16);
             // WebGL/GLES has no fixed-function pipeline. Let OSG rewrite gl_Vertex,
             // gl_*Matrix etc. in shader sources to bound attributes/uniforms.
             if (osg::State* state = graphicsContext->getState())

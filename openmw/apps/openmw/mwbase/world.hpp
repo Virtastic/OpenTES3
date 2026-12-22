@@ -304,6 +304,10 @@ namespace MWBase
             = 0;
         ///< Place an object. Makes a copy of the Ptr.
 
+        /// Where safePlaceObject puts an actor: the first direction with no wall between, a little above the
+        /// floor (adjustPosition sets it down). MP: also for whoever only names the spot (mwmp/placespot.hpp).
+        virtual osg::Vec3f spotBeside(const MWWorld::ConstPtr& reference, int direction, float distance) const = 0;
+
         virtual MWWorld::Ptr safePlaceObject(const MWWorld::ConstPtr& ptr, const MWWorld::ConstPtr& referenceObject,
             MWWorld::CellStore* referenceCell, int direction, float distance)
             = 0;
@@ -521,6 +525,14 @@ namespace MWBase
         /// Teleports \a ptr to the closest reference of \a id (e.g. DivineMarker, PrisonMarker, TempleMarker)
         /// @note id must be lower case
         virtual void teleportToClosestMarker(const MWWorld::Ptr& ptr, const ESM::RefId& id) = 0;
+
+        /// OT3-1697: the player may soon be moved there: name to the page the files that landing reads
+        /// (browser build only). \a whole: the distant land too, not only the cells around the landing.
+        virtual void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole) = 0;
+
+        /// OT3-2220: the player is about to be moved there and waits behind the loading screen: name everything
+        /// that load reads to the page now, urgently. Module.__omwArrived says when it is here (browser build only).
+        virtual void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos) = 0;
 
         enum DetectionType
         {

@@ -387,6 +387,7 @@ const runRecs = () => [
   scpt('hotlava', 'Begin HotLava\nif ( GetSoundPlaying "lava layer" == 0 )\n  PlayLoopSound3DVP "lava layer", 1.0, 1.0\nendif\nHurtStandingActor, 20.0\nEnd'), acti('lava00', 'HotLava'),
   scpt('oiltrap', 'Begin OilTrap\nshort on\nif ( OnActivate == 1 )\n  set on to 1\nendif\nif ( on == 1 )\n  HurtStandingActor, 20.0\nendif\nEnd'), acti('oil00', 'OilTrap'),
   scpt('flies', 'Begin Flies\nif ( GetSoundPlaying "Flies" == 0 )\n  PlayLoopSound3DVP "Flies", 0.5, 1.0\nendif\nEnd'), npc('corpse', 'Flies'),
+  scpt('dance', 'Begin Dance\nif ( MenuMode == 0 )\n  PlaySound3D "Flies"\n  LoopGroup, Idle9, 5\nendif\nEnd'), npc('dancer', 'Dance'),
   scpt('creak', 'Begin Creak\nif ( OnActivate == 1 )\n  PlaySound3D "Door Creaky Open"\nendif\nEnd'), acti('gate', 'Creak'),
   scpt('steam', 'Begin Steam\nif ( machine.state == 1 )\n  PlayGroup Idle2\nendif\nEnd'), acti('steam00', 'Steam'),
   scpt('blocked', 'Begin Blocked\nif ( GetCollidingPC == 1 )\n  MessageBox "You may not leave."\nendif\nEnd'), acti('wall', 'Blocked'),
@@ -452,8 +453,10 @@ test('run classes: a sound / animation group on its own object and nothing else 
   assert.deepEqual([c.hotlava.run, c.hotlava.why, c.hotlava.analysis.hazard], ['both', ['hazard'], true]);
   // ...but not one that does more: a switch that turns it on is the peer's.
   assert.deepEqual([c.oiltrap.run, c.oiltrap.why], ['world', ['world-only', 'on-activate']]);
-  // carried by an actor: the peer animates it, a client copy is a puppet
-  assert.deepEqual([c.flies.run, c.flies.why], ['world', ['world-only']]);
+  // finding 725: a sound on an actor is ambience too (the flies on a corpse)...
+  assert.deepEqual([c.flies.run, c.flies.why], ['both', ['ambient']]);
+  // ...an animation is not: the peer animates the actor, a client copy is a puppet
+  assert.deepEqual([c.dance.run, c.dance.why], ['world', ['world-only']]);
   // an activation is forwarded for one player; the sound travels as a ScriptNote instead
   assert.deepEqual([c.creak.run, c.creak.why], ['world', ['world-only', 'on-activate']]);
   // reads another ref's script state, which only the peer's copy keeps
@@ -1079,6 +1082,26 @@ test('finding 641: an object that hides behind a local a dialogue result sets is
   assert.equal(t.classes.slavescript.run, 'client');
   assert.ok(t.refs['hlormaren, dome']?.['c:1:0']?.ops.includes('disable'), JSON.stringify(t.refs));
   assert.equal(t.refs['hlormaren, dome']?.['c:2:0'], undefined, 'no dialogue sets its gate');
+});
+
+// Finding 726: the prisoners of the Legion forts, the Ministry and the jails leave on a local that a line with
+// NO speaker sets ("get me out", filtered by cell and key). Only a line of the object's own speaker was
+// counted, so prisonerScript stayed the peer's, and the first player's word freed the prisoner for everybody.
+test('finding 726: a prisoner freed by a line that names no speaker leaves the one who freed him, not the world', () => {
+  const body = (name: string) => `Begin ${name}\nshort prisonerFreed\nshort doOnce\nshort NoLore\nif ( prisonerFreed == 0 )\n\tReturn\nendif\nif ( doOnce == 1 )\n\tReturn\nendif\nif ( CellChanged == 1 )\n\tSet doOnce to 1\n\tDisable\nendif\nEnd`;
+  const t = run([[
+    glob('gamehour'),
+    scpt('prisonerscript', body('prisonerScript')), npc('eldil bradyn', 'prisonerScript'),
+    // the twin's gate is set by a line of somebody else alone: nobody's word about the twin
+    scpt('twinscript', body('twinScript').replace(/prisonerFreed/g, 'twinFreed')), npc('twin', 'twinScript'), npc('warden', 'none'),
+    dial('get me out', 0), info({ id: 'p1', result: 'Set prisonerFreed to 1\nModDisposition 25' }),
+    info({ id: 'p2', actor: 'warden', result: 'Set twinFreed to 1' }),
+    cellRefs('Fort Prison', [[1, 'eldil bradyn'], [2, 'twin'], [3, 'warden']]),
+  ]]);
+  assert.deepEqual([t.classes.prisonerscript.run, t.classes.prisonerscript.analysis.readsPlayer], ['client', ['member-gate']]);
+  assert.deepEqual(t.refs['fort prison']?.['c:1:0']?.ops, ['disable'], JSON.stringify(t.refs));
+  assert.equal(t.classes.twinscript.run, 'world');
+  assert.equal(t.refs['fort prison']?.['c:2:0'], undefined);
 });
 
 // OT3-1997 (finding 643): an ambush. The script that shows an actor which then fights the player runs on the

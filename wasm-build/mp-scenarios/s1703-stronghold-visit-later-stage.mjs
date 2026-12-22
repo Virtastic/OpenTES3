@@ -15,15 +15,15 @@
 //   4. A picks the trophy back up.
 //   5. A and B step out to the site (-5,9): A sees ex_r_pcfort_01 and ex_r_pcfort_03 standing, B
 //      sees ex_r_pcfort_01 only, and it holds for 20 s with both there (each their own stage).
-// THE SEAMS: quest:/gvar: set the stages (s635's hook), the start cell is the manor interior,
-// the exit is a PositionCell through the manor door's record.
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: "Indarys Manor" is a valid ?start= cell for a character
-// whose own Stronghold is 1 or none (the door is outside; the interior exists in the ESM);
+// THE SEAMS: quest:/gvar: set the stages (s635's hook), faction: makes all three Redoran BEFORE they
+// enter: Banden Indarys (Fight 90, level 19) holds the manor against everybody who is not
+// (bandenIndarysScript, s1185). They begin in Arrille's; the way in and out is a PositionCell.
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the landing inside the manor's street door is open floor.
 // Strong2 (Stronghold > 2) stands ex_r_pcfort_03 up (Redoran's _02 is Strong3, > 4; Hlaalu's _02 is Strong2, s635).
 // RETAIL DATA + managed peer + TEST_HOOKS + the scanner's tables. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { RETAIL, STEP, partyUp, scriptClassesEnv, tablesNote } from './_phase.mjs';
-import { scriptMove } from './_contract.mjs';
+import { scriptMove, seamRank } from './_contract.mjs';
 
 export const managedPeer = true;
 export const serverEnv = scriptClassesEnv;
@@ -31,7 +31,8 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 30 * 60_000;
 
 const MANOR = 'Indarys Manor';
-const BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: MANOR };
+const BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: "Seyda Neen, Arrille's Tradehouse" };
+const INSIDE = { x: 124, y: 7, z: -940 }; // where the manor's own street door lands (refs: -5,9)
 const DOOR = 'in_r_s_door_01';
 const SITE = { cell: '-5,9', line: 'Player->PositionCell -34765 78685 1950 0 ""' };
 const W1 = 'ex_r_pcfort_01', W2 = 'ex_r_pcfort_03';
@@ -102,12 +103,16 @@ export default async function run(ctx) {
   const b = await ctx.launchClient('vis-b', '', BOOT);
   const c = await ctx.launchClient('vis-c', '', BOOT);
   for (const x of [a, b, c]) await x.waitFor('String(window.omw.state.baselineReady||"") === "1"', 300_000, `${x.name} settled`);
+  for (const x of [a, b, c]) await seamRank(ctx, x, 'redoran', 3, 'the join and the promotions are not played');
   for (const [x, q, s] of [[a, 70, 3], [b, 55, 1]]) {
     await x.cmd(`quest:hr_stronghold:${q}`);
     await x.cmd(`gvar:Stronghold:${s}`);
     await settled(x);
   }
   await ctx.sleep(2_000);
+  for (const [x, dx] of [[a, 0], [b, 45], [c, -45]]) {
+    await scriptMove(ctx, x, 'arrille', `Player->PositionCell ${INSIDE.x + dx} ${INSIDE.y} ${INSIDE.z} 0 "${MANOR}"`, new RegExp(`^${MANOR}$`, 'i'), `into ${MANOR}`);
+  }
   await partyUp(ctx, a, [[b, 'vis-b'], [c, 'vis-c']]);
 
   // --- 1. A's trophy: not B's (not_yours), not C's (guest).

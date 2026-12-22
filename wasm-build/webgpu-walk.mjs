@@ -155,7 +155,11 @@ export const SPARSE_MAX_ONE_COLOUR = 0.25;
 export function isScene(stats, { night = false, sparse = false } = {}) {
   if (!stats) return false;
   if (!(stats.meanLum < 245)) return false;
-  if (sparse && !night) return stats.colours > SPARSE_MIN_COLOURS && stats.dominant < SPARSE_MAX_ONE_COLOUR && stats.meanLum > 8;
+  if (!night) {
+    // The sparse rule is enough for any day view too: s1002's hill-ground was a correct frame at 199 colours and 24%.
+    const isSparse = stats.colours > SPARSE_MIN_COLOURS && stats.dominant < SPARSE_MAX_ONE_COLOUR && stats.meanLum > 8;
+    if (sparse || isSparse) return isSparse;
+  }
   if (night) {
     const oneColour = stats.fineDominant ?? stats.dominant;
     return stats.colours > NIGHT_MIN_COLOURS && oneColour < MAX_ONE_COLOUR && stats.meanLum > 4;

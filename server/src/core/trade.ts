@@ -7,7 +7,7 @@
 // (TradeApply). While that is in flight their inventory declarations are held (`tradeHoldUntil`),
 // so a declaration sent before the apply landed cannot write the pre-trade inventory back.
 //
-// Flow: TradeRequest{name} -> TradeAsk to them; TradeAccept{name} opens it; TradeOffer{payload:
+// Flow: TradeRequest{name} -> TradeAsk to them; TradeAccept{name} (or asking back) opens it; TradeOffer{payload:
 // JSON [{id,n}]} sets your side and resets BOTH confirms; TradeConfirm twice each (1 = lock,
 // 2 = accept, only once both locked); TradeCancel / leaving / a cell change ends it.
 // OT3-953: every end is logged (trade.cancelled {id, by, why}), and a connection that DROPS (the
@@ -251,6 +251,8 @@ export class Trades {
     if (this.d.busy?.(t.id)) return this.refuseAsk(p, t, 'busy', `target_${this.d.busyWhy?.(t.id) || 'busy'}`);
     const now = this.d.now();
     const live = (this.asks.get(t.id) ?? []).filter((a) => now - a.at < ASK_TTL_MS);
+    // Finding 1107: they asked p already, so both want it: open it (every refusal above holds for that too).
+    if ((this.asks.get(p.id) ?? []).some((a) => a.from === t.id && now - a.at < ASK_TTL_MS)) return this.accept(p, name);
     const mine = live.find((a) => a.from === p.id);
     if (mine && now - mine.at < ASK_COOLDOWN_MS) return this.refuseAsk(p, t, 'cooldown', 'cooldown');
     const list = live.filter((a) => a.from !== p.id);

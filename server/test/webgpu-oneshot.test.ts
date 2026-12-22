@@ -32,17 +32,18 @@ function body(src: string, sig: string): string {
 
 test('OT3-2084: a draw skipped while its pipeline compiles is counted as waiting, one whose pipeline was refused is made at once', opts, () => {
   const scene = read(DIR, 'wgpu_scene.cpp');
-  const of = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)');
+  const of = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog, PipelineNeed need)');
   // Still compiling: waiting. Refused off the main thread: made by this draw (finding 825), not waited for.
-  srcMatch(of, /if \(!slot\.failed && !lastTarget\.syncPipelines\)[^\n]*\s*\{\s*pipelineStats\.onWaitingDraw\(\);/);
+  srcMatch(of, /if \(!slot\.failed && need != PipelineNeed::Now\)[^\n]*\s*\{\s*pipelineStats\.onWaitingDraw\(\);/);
   assert.equal(of.split('pipelineStats.onWaitingDraw();').length - 1, 2, 'one in flight already, and one started here');
   srcMatch(body(scene, 'static void onPipelineAsync('), /slot\.failed = !ok;/);
 });
 
 test('OT3-2084: the world map overlay makes its pipeline at once, also over one the prewarm has in flight', opts, () => {
   const scene = read(DIR, 'wgpu_scene.cpp');
-  const of = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)');
-  srcMatch(of, /pipelineStats\.createSync\(lastTarget\.syncPipelines\)/);
+  const of = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog, PipelineNeed need)');
+  srcMatch(of, /pipelineStats\.createSync\(need\)/);
+  srcMatch(scene, /const PipelineNeed need = draw\.gui \|\| I\.lastTarget\.syncPipelines \? PipelineNeed::Now/);
   // The one in flight lands later: the entry keeps the pipeline kept draws already point at.
   srcMatch(body(scene, 'static void onPipelineAsync('), /if \(slot\.pipeline\)[\s\S]{0,200}wgpuRenderPipelineRelease\(pipeline\);/);
   const bridge = read(DIR, 'osg', 'osg_wgpu_bridge.cpp');
@@ -104,4 +105,16 @@ test('OT3-2084: the world map copies a minimap tile once the tile is whole, not 
   srcMatch(gm, /new CameraUpdateGlobalCallback\(this, texture && !texture->getImage\(\) \? texture : nullptr\)/);
   srcMatch(body(read(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'bool rttTextureWaiting(const osg::Texture* texture)'),
     /return omw::wg::deviceStarting\(\) \|\| \(Scene::instance\(\)\.ready\(\) && !gRecorder\.oneShots\.whole\(texture\)\);/);
+});
+
+test('OT3-2145: a camera with nothing to draw this frame still clears its texture, as GL does', opts, () => {
+  const bridge = read(DIR, 'osg', 'osg_wgpu_bridge.cpp');
+  // Every pre-render stage the cull makes gets the callback; it draws the stage, then clears what no draw opened.
+  srcMatch(body(bridge, 'void apply(osg::Camera& camera) override'), /osgUtil::CullVisitor::apply\(camera\);[\s\S]*ClearUndrawnStage::install\(camera, \*previous\);/);
+  const cb = body(bridge, 'class ClearUndrawnStage');
+  srcMatch(cb, /const std::uint64_t opened = gRecorder\.passesOpened;\s*bin->drawImplementation\(info, previous\);[\s\S]*clearsUndrawnStage\([^;]*opened, gRecorder\.passesOpened\)\)\s*gRecorder\.ensureFrameAndPass\(info\);/);
+  srcMatch(body(bridge, 'bool Recorder::ensureFrameAndPass(osg::RenderInfo& info)'), /passOpen = true;\s*\+\+passesOpened;/);
+  // The premises: the world map's clear() counts on a camera without a quad, the sky's picture is empty indoors.
+  srcMatch(body(read(MW, 'globalmap.cpp'), 'void GlobalMap::clear()'), /requestOverlayTextureUpdate\(0, 0, mWidth, mHeight, osg::ref_ptr<osg::Texture2D>\(\), true, false\);/);
+  srcMatch(body(read(MW, 'sky.cpp'), 'void SkyManager::setEnabled(bool enabled)'), /mEarlyRenderBinRoot->setNodeMask\(mask\);/);
 });

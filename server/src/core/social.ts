@@ -456,6 +456,14 @@ export class Social {
     }
   }
 
+  /** The party invites this player can answer now: none in creation (finding 589: onCreationDone tells
+   *  them) and none in a party (moot, partyAccept refuses). */
+  private openPartyInvites(player: Player): AccountKey[] {
+    const acct = player.accountKey;
+    if (player.inChargen === true || this.d.store.partyOf(acct)) return [];
+    return this.d.store.partyInvitesFor(acct, this.d.now()).filter((from) => !this.d.store.blockedEitherWay(acct, from));
+  }
+
   /** OT3-632: A PARTY INVITE CROSSES A WORLD OR LAYER ON THE HEARTBEAT. partyInvite pushes
    *  PartyInviteReceived through the local roster only, and drainInvites runs at join, so an
    *  invite to someone playing in another process (another layer of a crowded world, s540) was
@@ -467,8 +475,7 @@ export class Social {
   private pushPendingPartyInvites(player: Player): void {
     if (player.inChargen === true) return; // finding 589: onCreationDone tells them
     const acct = player.accountKey;
-    const pending = this.d.store.partyOf(acct) ? [] // in a party: an invite is moot (partyAccept refuses)
-      : this.d.store.partyInvitesFor(acct, this.d.now()).filter((from) => !this.d.store.blockedEitherWay(acct, from));
+    const pending = this.openPartyInvites(player);
     const was = this.partyInvitePushed.get(acct);
     const now = new Set<AccountKey>();
     for (const from of pending) {
@@ -481,9 +488,13 @@ export class Social {
   }
 
   /** Finding 589: this player's character exists now. Every party invite that waited for it starts
-   *  its time here and is told once. */
+   *  its time here and is told once. Finding 1109: every "come to me" too. */
   onCreationDone(player: Player): void {
     const me = player.accountKey, now = this.d.now();
+    for (const inv of this.d.store.invitesFor(me, now)) {
+      this.d.store.addInvite(inv.from, me, inv.kind, now, AFTER_CREATION_INVITE_TTL_MS);
+      if (!this.d.store.blockedEitherWay(me, inv.from)) this.deliverInvite(me, inv.from, this.nameOf(inv.from));
+    }
     for (const from of this.d.store.partyInvitesFor(me, now)) {
       this.d.store.addPartyInvite(from, me, now, AFTER_CREATION_INVITE_TTL_MS);
     }
@@ -600,9 +611,16 @@ export class Social {
       // the next time they reconnected. They are stored shared precisely so they can cross a
       // world; this is the delivery half. Carried in the snapshot, which the presence
       // heartbeat resends, so it arrives while they are online and heals a missed event.
-      invites: this.d.store.invitesFor(acct, this.d.now())
+      invites: (player.inChargen === true ? [] : this.d.store.invitesFor(acct, this.d.now())) // creation: finding 1109
         .filter((inv) => !this.d.store.blockedEitherWay(acct, inv.from))
         .map((inv) => named(inv.from)) as unknown as never,
+      // Finding 1100: the party invites too. Their own event says an invite came; only the snapshot can
+      // say one ended, and without it the card of a dead invite stayed and hid the next one.
+      partyInvites: this.openPartyInvites(player).map(named) as unknown as never,
+      // Finding 1101: this player's own two settings. They are kept here, and a client that only heard its
+      // own changes showed "Friends" after a login to somebody nobody could invite.
+      presence: this.presenceMode(acct),
+      availability: this.availability(acct),
       // OT3-67: the Novice tab and the mentor switch. Resent with every snapshot, so a sprout
       // crossing the level line loses the tab at the next heartbeat.
       mentor: this.d.store.getMentor(acct) ?? 'off',
@@ -613,6 +631,8 @@ export class Social {
   // Tell this account's friends about a presence change. Blocks are honoured here too: a
   // block should stop presence leaking in both directions, not just stop messages.
   private notifyFriends(acct: AccountKey, online: boolean): void {
+    // Finding 1110: a player who chose Offline is connected and hidden. The join said "online" regardless.
+    if (online && !this.isAvailable(acct)) return;
     const p = online ? this.onlinePlayer(acct) : undefined;
     for (const f of this.d.store.friendsOf(acct)) {
       if (this.d.store.blockedEitherWay(acct, f.account)) continue;
@@ -794,11 +814,11 @@ export class Social {
 
   // Everything addressed to this player while they were elsewhere (or offline).
   private drainInvites(player: Player): void {
+    if (player.inChargen === true) return; // findings 589, 1109: onCreationDone tells them
     for (const inv of this.d.store.invitesFor(player.accountKey, this.d.now())) {
       if (this.d.store.blockedEitherWay(player.accountKey, inv.from)) continue;
       this.deliverInvite(player.accountKey, inv.from, this.nameOf(inv.from));
     }
-    if (player.inChargen === true) return; // finding 589: onCreationDone tells them
     for (const from of this.d.store.partyInvitesFor(player.accountKey, this.d.now())) {
       if (this.d.store.blockedEitherWay(player.accountKey, from)) continue;
       player.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: this.nameOf(from) });
@@ -841,8 +861,10 @@ export class Social {
     // Persisted, not held in memory: worlds are separate processes, so an in-memory invite
     // could only reach someone already standing next to you. One row per sender, so
     // re-inviting refreshes rather than stacking.
-    this.d.store.addInvite(from, targetAcct, 'world', now, this.tuning.inviteTtlMs);
-    this.deliverInvite(targetAcct, from, player.name);
+    // In creation: kept until they are out, and told then (finding 1109, as 589 does for a party).
+    const creating = this.onlinePlayer(targetAcct)?.inChargen === true;
+    this.d.store.addInvite(from, targetAcct, 'world', now, creating ? CREATION_INVITE_TTL_MS : this.tuning.inviteTtlMs);
+    if (!creating) this.deliverInvite(targetAcct, from, player.name);
     return 'ok';
   }
 
@@ -1186,6 +1208,7 @@ export class Social {
         }
         // A decline echoes the inviter so the client can drop that card.
         this.reply(player, name, r === 'ok', name === 'PartyDecline' ? this.wireId(who) : r);
+        if (name === 'PartyAccept' && r === 'no_request') this.sendFriendList(player); // finding 1100: its card goes now
         return true;
       }
       // OT3-650: fellowships. Create/Invite take a name; Accept/Decline the fellowship's id;
@@ -1282,9 +1305,11 @@ export class Social {
     // until they are out (finding 589).
     const here = this.onlinePlayer(targetAcct);
     const creating = here?.inChargen === true;
+    // Finding 1100: the last one ran out (or was declined), so this is news even to a client that still shows it.
+    const fresh = !this.d.store.hasPartyInvite(from, targetAcct, this.d.now());
     this.d.store.addPartyInvite(from, targetAcct, this.d.now(), creating ? CREATION_INVITE_TTL_MS : this.tuning.inviteTtlMs);
     if (here && !creating) {
-      here.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: player.name });
+      here.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: player.name, ...(fresh ? { fresh: true } : {}) });
       this.markPartyInvitePushed(targetAcct, from);
     }
     return 'ok';

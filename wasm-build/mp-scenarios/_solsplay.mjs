@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-1063 (quest audit): Solstheim for the table-driven two-player quest player (_tribplay.mjs playTwo).
-// Used by s1743 to s1746. Library, not a scenario (leading underscore).
+// Used by s1743 to s1746, s1881 and s1882. Library, not a scenario (leading underscore).
 import { skipWithoutBloodmoon, tablesEnv } from './_solstheim.mjs';
 
 export { tablesEnv };

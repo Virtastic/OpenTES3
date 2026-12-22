@@ -30,7 +30,7 @@ export const serverRules = SERVER_RULES;
 export const windowSize = '1280,720';
 export const HEADINGS = [0, 90, 180, 270];
 export const PAIRS = 6;
-export const SEEN = 2;
+export const SEEN = 3; // of 5: half of a smaller lean is inside the measurement's own spread
 
 /**
  * How far the lines that are in only one of two pictures lean from upright, in degrees (positive: the top to the

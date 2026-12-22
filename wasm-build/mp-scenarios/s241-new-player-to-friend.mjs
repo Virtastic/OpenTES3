@@ -16,9 +16,13 @@
 //               the folder pick is window.showDirectoryPicker answered with those files (the
 //               only browser dialog a headless Chrome cannot click).
 //   CHARGEN  -> the real character windows (s183's clicks): name typed, race, class, birthsign,
-//               then chargenstate -1 as the census office's exit does.
-//   FRIEND   -> a friend request by handle, accepted; an invite, accepted; the newcomer lands
-//               within 600 u of the friend (s170's step 5).
+//               then out of the ship's hatch (s405's way) and chargenstate -1 as the census
+//               office's exit does.
+//   FRIEND   -> a friend request by handle, accepted; the friend goes through a door into a
+//               house; an invite, accepted; the newcomer lands in that room, within 600 u of the
+//               friend. (Until 2026-12-22 both stood on the prison ship from start to end: an
+//               invite is refused there, summonBlocked, and two people on the spot every new
+//               game starts at are 0 u apart. "Landed beside the friend" passed without a landing.)
 //
 // THE LAUNCHER IS TOLD THE SERVER DOES NOT HOST THE DATA. On this harness the play server answers
 // /mwdata-manifest.json itself (play/ carries the retail manifest), so the launcher would boot
@@ -39,6 +43,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { adminApi } from './_gateway.mjs';
+import { cellOf, leaveShip } from './_dayone.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const GW_PORT = 18700; // run-fresh-install.sh's port: the play server is proxied at it
@@ -247,9 +252,10 @@ async function realChargen(ctx, c, name) {
   const made = JSON.parse(String(await c.eval('window.omw.state.whoami||"{}"')) || '{}');
   assert.equal(made.name, name, `${c.name}: the typed name is the character's`);
   assert.ok(made.race && made.class && made.sign, `${c.name}: race, class and birthsign are all set: ${JSON.stringify(made)}`);
+  const out = await leaveShip(ctx, c); // nobody may be invited to or from the prison ship
   await c.cmd('gvar:chargenstate:-1'); // the census office's exit script
   await c.waitFor('window.omw.state.chargenDone === "1"', STEP, `${c.name}: chargen is over`);
-  ctx.log(`${c.name}: made ${JSON.stringify(made)}`);
+  ctx.log(`${c.name}: made ${JSON.stringify(made)}, ashore in ${out}`);
 }
 
 export default async function run(ctx) {
@@ -324,6 +330,12 @@ export default async function run(ctx) {
     await newbie.cmd(`social:FriendAccept:${FRIEND}`);
     await friend.waitFor(`JSON.parse(window.omw.state.friends||'[]').length === 1`, STEP, 'they are friends');
     const acct = JSON.parse(await friend.eval("window.omw.state.friends||'[]'"))[0].acct;
+    // Apart first: the friend goes through the nearest door, so only the invite can bring them together.
+    await friend.cmd('door:enter');
+    await friend.waitFor(`!/^-?\\d+,-?\\d+$/.test(String(window.omw.state.cell||'')) && String(window.omw.state.cell||'') !== ''`, STEP, 'the friend is indoors');
+    const room = await cellOf(friend);
+    assert.notEqual(await cellOf(newbie), room, `the newcomer is in "${room}" before any invite`);
+    ctx.log(`the friend is in "${room}" (${await friend.eval('window.omw.state.doorEnter||""')}), the newcomer in ${await cellOf(newbie)}`);
     await friend.eval("window.omw.state.socialResult = ''; 'cleared'");
     await friend.cmd(`social:InviteSend:${acct}`);
     await friend.waitFor(`JSON.parse(window.omw.state.socialResult||'{}').op === 'InviteSend'`, STEP, 'the invite is answered');
@@ -332,6 +344,9 @@ export default async function run(ctx) {
     const card = JSON.parse(await newbie.eval("window.omw.state.invites||'[]'"))[0];
     assert.equal(card.name, FRIEND, `the invite card names the friend by handle: ${JSON.stringify(card)}`);
     await newbie.cmd(`social:InviteAccept:${card.acct}`);
+    await newbie.waitFor(`String(window.omw.state.cell||'') === ${JSON.stringify(room)}`, 60_000, `the accepted invite takes the newcomer into "${room}"`).catch(async (e) => {
+      throw new Error(`${e.message}; the server's answer: ${await newbie.eval("window.omw.state.socialResult||'none'")}, invitedTo=${await newbie.eval("window.omw.state.invitedTo||'none'")}, cell=${await cellOf(newbie)}`);
+    });
     const fp = await poseOf(friend);
     let np = await poseOf(newbie);
     for (const until = Date.now() + 60_000; Date.now() < until && Math.hypot(fp.x - np.x, fp.y - np.y) >= 600;) { await ctx.sleep(1000); np = await poseOf(newbie); }

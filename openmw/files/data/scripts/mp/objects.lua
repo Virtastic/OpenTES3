@@ -24,6 +24,7 @@ local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278
 local variants = require('scripts.mp.variants') -- OT3-268
 variants.toLocal = worldmp.toLocal -- finding 740: a pack names items as the server does
+variants.toNet = worldmp.toNet -- finding 905: so does what a copy wears
 local scriptfx = require('scripts.mp.scriptfx') -- OT3-307
 
 local objects = {}
@@ -692,6 +693,26 @@ local function setContainerContents(obj, items)
     end
 end
 
+-- Finding 905: THE ENGINE DRESSES AN NPC who is given armour or clothes, or whose worn piece is taken
+-- (InventoryStore::add / remove), but not for Lua's moveInto and remove. On the sim peer, whose body fights
+-- and is the one everybody sees, a mercenary carried the cuirass he was given in his bag. Players' copies
+-- follow the peer (ActorEquip). A merchant is left as they are: what is sold to them stays for sale.
+-- Asked before the change; returns what to do after it.
+function objects.dressAfter(obj, itemId, dn)
+    if not mp.isSystem() or not mp.dressActor then return nil end
+    local ok, due = pcall(function()
+        if not types.NPC.objectIsInstance(obj) or types.Actor.isDead(obj) then return false end
+        if not (types.Armor.records[itemId] or types.Clothing.records[itemId]) then return false end
+        if types.NPC.record(obj).servicesOffered.Barter then return false end
+        if dn > 0 then return true end
+        for _, item in pairs(types.Actor.getEquipment(obj)) do
+            if item.recordId == itemId then return true end
+        end
+        return false
+    end)
+    return ok and due and function() pcall(mp.dressActor, obj) end or nil
+end
+
 local function applyContainerDelta(obj, itemId, dn, st)
     local content = lootStore(obj, true)
     if not content then return end
@@ -706,8 +727,10 @@ local function applyContainerDelta(obj, itemId, dn, st)
     itemId = worldmp.toLocal(itemId)
     -- OT3-975: the delta's stateful stacks (st): a filled gem sold in by another player lands
     -- filled here, and a take removes the stack that was bought (reconcile.applyDelta).
+    local dress = objects.dressAfter and objects.dressAfter(obj, itemId, dn)
     pcall(reconcile.applyDelta, content, itemId, dn, st, types.Item.itemData,
         function(rid, n) return world.createObject(rid, n) end)
+    if dress then dress() end
     local watch = containerWatch[obj.id]
     if watch then
         -- The expected store is the old baseline plus this delta; with no baseline there is
@@ -2219,6 +2242,8 @@ handlers.MP_ObjectPlace = function(data)
         end
         pcall(function() obj:teleport(cellArg, util.vector3(data.x, data.y, data.z),
             { rotation = util.transform.rotateZ(data.rotZ or 0) }) end)
+        -- Finding 903: on the peer, a private spawn from before a restart: its owner's world only.
+        if type(data.own) == 'string' and mp.isSystem() and mp.setRefPhases then pcall(mp.setRefPhases, obj, { data.own }) end
         netToObj[data.netId] = obj
         objIdToNet[obj.id] = data.netId
         netSpawned[obj.id] = true
@@ -3034,6 +3059,13 @@ handlers.MP_WorldCellState = function(data)
             end
         end)
     end
+    -- OT3-271: refs of other cells that stand here for us: moved in before the lists below. Finding 760:
+    -- and before what they carry (containers, invDeltas): at a login here nothing had loaded their home cell.
+    if type(data.foreign) == 'table' then
+        for refKey, m in pairs(data.foreign) do
+            guard.entry('WorldCellState.foreign', relocate, refKey, type(m) == 'table' and m.from or nil, data.cellKey, m)
+        end
+    end
     for refKey, cont in pairs(sectionOf(data.containers)) do
         guard.entry('WorldCellState.containers', function()
             trackContainerData(refKey, cont.items or {}, cont.stateSeq)
@@ -3045,12 +3077,6 @@ handlers.MP_WorldCellState = function(data)
     -- Phase 4: refs a script disabled, and (backlog 218) refs a script re-enabled after a
     -- persisted disable -- a reveal the content files do not know about. Everything absent
     -- from both keeps whatever the content files say.
-    -- OT3-271: refs of other cells that stand here for us: moved in before the lists below.
-    if type(data.foreign) == 'table' then
-        for refKey, m in pairs(data.foreign) do
-            guard.entry('WorldCellState.foreign', relocate, refKey, type(m) == 'table' and m.from or nil, data.cellKey, m)
-        end
-    end
     for refKey, m in pairs(sectionOf(data.visitors)) do -- OT3-1063 (finding 048)
         guard.entry('WorldCellState.visitors', objects.applyVisitor, refKey, data.cellKey, m)
     end

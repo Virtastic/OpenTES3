@@ -6,7 +6,7 @@
 // with the vanity orbit off, each view a fixed absolute pose read back from the pose mirror
 // (webgpu-accept.mjs VIEWS: inland = the horizon, street = the Seyda Neen street). One client at a
 // time, WebGL2 then WebGPU (launchClient opts.renderer, s989's way); the plan is POST_PLAN.
-//   live  the default page (chain adjustments). At each view the chain is TOGGLED with no reload,
+//   live  the chain adjustments (ssao, god rays, bloom and HDR off). At each view the chain is TOGGLED with no reload,
 //         through the calls the in-game post-processor HUD makes (pp: -> pptoggle.lua ->
 //         openmw.postprocessing Shader:enable/disable -> PostProcessor::enableTechnique /
 //         disableTechnique; the HUD window itself is not clicked): adjustments -> bloomlinear,
@@ -116,7 +116,7 @@ export default async function run(ctx) {
   const skip = acceptSkip(ctx);
   if (skip) { ctx.log(`SKIP: ${skip}`); return; }
   mkdirSync(OUT, { recursive: true });
-  ctx.log(`boots ${BOOTS.map((b) => `${b.name} (${b.query || 'default page'})`).join(', ')}; views ${POST_PLAN.views.join(', ')}; renderers ${RENDERERS.join(', ')}; budget ${timeoutMs / 60_000} min`);
+  ctx.log(`boots ${BOOTS.map((b) => `${b.name} (${b.query})`).join(', ')}; views ${POST_PLAN.views.join(', ')}; renderers ${RENDERERS.join(', ')}; budget ${timeoutMs / 60_000} min`);
   const runs = [];
   for (const boot of BOOTS) for (const r of RENDERERS) runs.push(await runBoot(ctx, r, boot));
   const failures = runs.flatMap((r) => r.problems.map((p) => `${r.renderer} ${r.boot}: ${p}`));

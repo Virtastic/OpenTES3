@@ -1,6 +1,7 @@
 // Added by Virtastic (https://virtastic.app) for OpenTES3, 2026.
 // See WASM_ADAPTATIONS.md at the repository root for details.
 #include "luabindings.hpp"
+#include "heldclick.hpp" // finding 785
 #include "partymarkers.hpp"
 #include "phases.hpp"
 #include "puppets.hpp"
@@ -35,6 +36,7 @@
 #include <components/esm3/loadfact.hpp>
 #include <components/esm3/loadnpc.hpp> // OT3-826: resetToRecord (mAiData)
 #include <components/esm3/loadrace.hpp>
+#include <components/esm3/loadscpt.hpp> // finding 785: mp.releaseItemActivations
 #include <components/lua/luastate.hpp>
 #include <components/lua/serialization.hpp>
 #include <components/misc/mathutil.hpp> // mp.puppetState
@@ -74,6 +76,8 @@
 #include "../mwbase/journal.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwmechanics/threat.hpp"
+#include "../mwphysics/collisiontype.hpp" // mp.footing
+#include "../mwphysics/raycasting.hpp"
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwworld/actionteleport.hpp"
 #include "../mwmechanics/mechanicsmanagerimp.hpp" // OT3-451: mp.noteForkAssault
@@ -98,6 +102,7 @@
 #include "../mwmechanics/activespells.hpp"
 #include "../mwmechanics/aicast.hpp"
 #include "../mwmechanics/aisequence.hpp"
+#include "../mwmechanics/aiwander.hpp" // mp.wanderHome
 #include "../mwmechanics/spellcasting.hpp"
 #include <components/esm3/loadspel.hpp>
 #include "../mwmechanics/creaturestats.hpp"
@@ -519,6 +524,26 @@ namespace MWMP
             return value ? value : "";
         }
 
+        // The engine's own revive; true when the body was dead. OT3-1063 (finding 882): THE BODY MAY BE
+        // GONE. A cell load deletes a corpse 72 hours old by this engine's clock (CellStore::clearCorpse),
+        // and a rest moves that clock for one player alone (OT3-1096). Resurrected only, the deleted
+        // reference was alive and fighting on its holder and drawn nowhere here until the page was
+        // reloaded. Alive first, then back into the world, so its new physics and animation are a
+        // living actor's. `cleared`: deleted already when the revive was asked for; count 0 is also a
+        // Lua teleport under way (objectbindings.cpp), which gives the count back itself.
+        bool reviveBody(const MWWorld::Ptr& ptr, bool cleared)
+        {
+            const bool wasDead = ptr.getClass().getCreatureStats(ptr).isDead();
+            MWBase::Environment::get().getMechanicsManager()->resurrect(ptr);
+            if (wasDead && cleared && ptr.mRef->isDeleted())
+            {
+                MWBase::Environment::get().getWorld()->undeleteObject(ptr);
+                Log(Debug::Info) << "[mp] revive: the engine had cleared the body of "
+                                 << ptr.getCellRef().getRefId().serializeText();
+            }
+            return wasDead;
+        }
+
         // OT3-826: mp.resurrect(obj, { fresh = true }). The revived actor's AI settings back to its
         // record (as Npc/Creature::ensureCustomData set them), its fight state dropped, and its
         // local script's variables zeroed (what Locals::configure gives a new instance).
@@ -632,6 +657,20 @@ namespace MWMP
         {
             return Misc::toEulerAnglesXZ(
                 osg::Quat(pos.rot[0], osg::Vec3(-1, 0, 0)) * osg::Quat(pos.rot[2], osg::Vec3(0, 0, -1)));
+        }
+
+        // The package an actor wanders by, nullptr: none, or it stays on its spot.
+        MWMechanics::AiWander* wanderOf(const MWWorld::Ptr& ptr)
+        {
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return nullptr;
+            for (const auto& package : ptr.getClass().getCreatureStats(ptr).getAiSequence())
+                if (package->getTypeId() == MWMechanics::AiPackageTypeId::Wander)
+                {
+                    auto* wander = static_cast<MWMechanics::AiWander*>(package.get());
+                    return wander->isStationary() ? nullptr : wander;
+                }
+            return nullptr;
         }
 
         // 1 chop, 2 slash, 3 thrust, 0 none of them
@@ -928,6 +967,11 @@ namespace MWMP
             if (!obj.is<MWLua::Object>())
                 return;
             setPlayerPuppet(obj.as<MWLua::Object>().id(), on, playerId.value_or(0));
+            // Finding 688: the live physics body learns it is a player's, as with setAvatar below.
+            const MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (!ptr.isEmpty())
+                MWBase::Environment::get().getWorld()->phaseTagChanged(
+                    ptr, phaseMaskOf(ptr.getCellRef().getRefNum()));
         };
         // Finding 577: how fast our own body would leave the ground now (0: it cannot jump), and the
         // speed a friend's copy is to jump with (puppet.lua, from the pose of the friend's jump).
@@ -957,9 +1001,12 @@ namespace MWMP
             if (!ptr.isEmpty())
                 MWBase::Environment::get().getWorld()->phaseTagChanged(
                     ptr, phaseMaskOf(ptr.getCellRef().getRefNum()));
+            // Finding 1122: its magicka maximum is a player's, not an NPC's twice as large one.
+            if (!ptr.isEmpty() && ptr.getClass().isActor())
+                ptr.getClass().getCreatureStats(ptr).setPlayerBody(on);
         };
-        // OT3-505, sim peer: the server's rule ([rules] playerCollision, world pvp) for avatar
-        // bodies blocking each other. true = they block (the default, as before).
+        // OT3-505: the server's rule ([rules] playerCollision, world pvp) for players' bodies (the
+        // peer's avatars; finding 688: ours and our friends' on a client) blocking each other. true = they block (the default, as before).
         api["setPlayerCollision"] = [](bool on) { setPlayerCollision(on); };
         // OT3-105: the avatar's player is busy (menu/dialogue) -- peer AI starts no fight with it.
         api["setAvatarBusy"] = [](const sol::object& obj, bool busy) {
@@ -1043,6 +1090,11 @@ namespace MWMP
                 return;
             setPersonalDisposition(npc.as<MWLua::Object>().id(), avatar.as<MWLua::Object>().id(), modifier);
         };
+        // Finding 983: this NPC's Flee toward this avatar's character alone.
+        api["setAvatarDread"] = [](const sol::object& npc, const sol::object& avatar, int flee) {
+            if (npc.is<MWLua::Object>() && avatar.is<MWLua::Object>())
+                setAvatarDread(npc.as<MWLua::Object>().id(), avatar.as<MWLua::Object>().id(), flee);
+        };
         // OT3-206: PHASE TAGS (see phases.hpp). The keys this ref is present in; an empty list
         // makes it a base ref again (present in every phase), which is every ref until the
         // server sends a cell with active overlays.
@@ -1059,6 +1111,38 @@ namespace MWMP
             const MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
             if (!ptr.isEmpty())
                 MWBase::Environment::get().getWorld()->phaseTagChanged(ptr, mask);
+        };
+        // Finding 518: where an actor placed beside `obj` has room (World::spotBeside), as x, y, z. For the
+        // bodies the peer builds itself (global.lua mpQuestSpawn); nothing for a body that is not there.
+        api["spotBeside"] = [](const sol::object& obj, int direction, float distance)
+            -> std::tuple<sol::optional<float>, sol::optional<float>, sol::optional<float>> {
+            const MWWorld::Ptr ptr = obj.is<MWLua::Object>() ? obj.as<MWLua::Object>().ptrOrEmpty() : MWWorld::Ptr();
+            if (ptr.isEmpty() || !ptr.isInCell() || direction < 0 || direction > 3)
+                return { sol::nullopt, sol::nullopt, sol::nullopt };
+            const osg::Vec3f at = MWBase::Environment::get().getWorld()->spotBeside(ptr, direction, distance);
+            return { at.x(), at.y(), at.z() };
+        };
+        // Findings 519, 520: WHAT CARRIES A BODY THE ENGINE MOVES -> is there anything below it (it stands,
+        // or a ray straight down meets something), does it swim. Nothing for a body that is not simulated
+        // now (out of every player's range, no collision): it does not fall. For the holder's checks:
+        // types.Actor.isOnGround and isSwimming take a local object only, and no global script has rays.
+        api["footing"] = [](const sol::object& obj) -> std::tuple<sol::optional<bool>, bool> {
+            const MWWorld::Ptr ptr = obj.is<MWLua::Object>() ? obj.as<MWLua::Object>().ptrOrEmpty() : MWWorld::Ptr();
+            MWBase::World* world = MWBase::Environment::get().getWorld();
+            if (ptr.isEmpty() || !ptr.isInCell() || !ptr.getClass().isActor() || !world->isActorCollisionEnabled(ptr)
+                || !MWMechanics::inSimProcessingRange(ptr))
+                return { sol::nullopt, false };
+            bool carried = world->isOnGround(ptr);
+            if (!carried)
+            {
+                const osg::Vec3f from = ptr.getRefData().getPosition().asVec3() + osg::Vec3f(0.f, 0.f, 20.f);
+                carried = world->getRayCasting()
+                              ->castRay(from, from - osg::Vec3f(0.f, 0.f, 100000.f), { ptr }, {},
+                                  MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door
+                                      | MWPhysics::CollisionType_HeightMap)
+                              .mHit;
+            }
+            return { carried, world->isSwimming(ptr) };
         };
         // OT3-562 (phases.hpp setVariantOf): variants.lua registers a fork body with its original
         // and the player ids whose fight it is, so an explicit "X"-> read made for one of them
@@ -1181,6 +1265,34 @@ namespace MWMP
             pos.pos[2] = z;
             pos.rot[2] = rz.value_or(0.f);
             stats.setMarkedPosition(ESM::RefId::deserializeText(cell), pos);
+        };
+        // OT3-1697: this player may soon be brought there (the party leader took a strider): have it read ahead.
+        // `cell` is an interior's name, or '' for the exterior at x, y.
+        api["prefetchPlace"] = [](std::string_view cell, float x, float y, float z) {
+            MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
+            const MWWorld::CellStore* store = cell.empty()
+                ? &model.getExterior(ESM::positionToExteriorCellLocation(x, y))
+                : model.findCell(cell, false);
+            if (store != nullptr)
+                MWBase::Environment::get().getWorld()->prefetchDestination(
+                    store->getCell()->getId(), osg::Vec3f(x, y, z), true);
+        };
+        // OT3-2220: a returning character is about to be put there: name it all to the page, urgently
+        // (`cell` as above); arrived(): are its bytes here? Always, where no page streams the game files.
+        api["prefetchArrival"] = [](std::string_view cell, float x, float y, float z) {
+            MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
+            const MWWorld::CellStore* store = cell.empty()
+                ? &model.getExterior(ESM::positionToExteriorCellLocation(x, y))
+                : model.findCell(cell, false);
+            if (store != nullptr)
+                MWBase::Environment::get().getWorld()->prefetchArrival(store->getCell()->getId(), osg::Vec3f(x, y, z));
+        };
+        api["arrived"] = [] {
+#ifdef __EMSCRIPTEN__
+            return EM_ASM_INT({ return Module.__omwArrived ? Module.__omwArrived() : 1; }) != 0;
+#else
+            return true;
+#endif
         };
         // The skill books this character has read (OT3-16). NpcStats only, so every relog let
         // each book raise its skill again. usedIds hands out the set; markUsed puts one back.
@@ -1638,6 +1750,45 @@ namespace MWMP
                 },
                 "MPSetCombatMemory");
         };
+        // Finding 521: THE SPOT AN ACTOR WANDERS AROUND, as x, y, z (nothing: it does not wander, or has not
+        // begun). The engine takes it from where the body stands at its first AI step; a save game keeps it,
+        // and the holder's ActorSnapshot does too, or every start of the peer made the last pose the home.
+        api["wanderHome"] = [](const sol::object& obj)
+            -> std::tuple<sol::optional<float>, sol::optional<float>, sol::optional<float>> {
+            const MWMechanics::AiWander* wander
+                = obj.is<MWLua::Object>() ? wanderOf(obj.as<MWLua::Object>().ptrOrEmpty()) : nullptr;
+            const std::optional<osg::Vec3f> home = wander ? wander->getHome() : std::nullopt;
+            if (!home)
+                return { sol::nullopt, sol::nullopt, sol::nullopt };
+            return { home->x(), home->y(), home->z() };
+        };
+        api["setWanderHome"] = [luaManager = context.mLuaManager](const sol::object& obj, float x, float y, float z) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            luaManager->addAction(
+                [object = obj.as<MWLua::Object>(), home = osg::Vec3f(x, y, z)] {
+                    if (MWMechanics::AiWander* wander = wanderOf(object.ptrOrEmpty()))
+                        wander->setHome(home);
+                },
+                "MPSetWanderHome");
+        };
+        // Finding 905: an NPC puts on the best of what it carries, as the engine does when the share window
+        // hands it armour or takes the piece it wears (InventoryStore::add / remove). Queued like Lua's own
+        // moveInto and remove, so what was moved a line earlier has landed.
+        api["dressActor"] = [luaManager = context.mLuaManager](const sol::object& obj) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            luaManager->addAction(
+                [object = obj.as<MWLua::Object>()] {
+                    const MWWorld::Ptr ptr = object.ptrOrEmpty();
+                    if (ptr.isEmpty() || !ptr.getClass().isNpc() || ptr == MWMechanics::getPlayer()
+                        || ptr.getClass().getCreatureStats(ptr).isDead()
+                        || ptr.getClass().getNpcStats(ptr).isWerewolf())
+                        return;
+                    ptr.getClass().getInventoryStore(ptr).autoEquip();
+                },
+                "MPDressActor");
+        };
         // Backlog 221: the holder's "top AI package finished", written onto a client's puppet
         // (AI off, so nothing there would ever set it) for the mwscript GetAiPackageDone pollers.
         api["setAiPackageDone"] = [luaManager = context.mLuaManager](const sol::object& obj) {
@@ -1823,7 +1974,7 @@ namespace MWMP
             return out;
         };
         // OT3-1063 finding 532: the avatar's on-strike enchantments that wait for their blow's fork
-        // verdict (strikehold.hpp), since the last call: { { victim, item = record id, indexes } }.
+        // verdict (strikehold.hpp), since the last call: { { victim, item = record id, indexes, splash } }.
         api["takeHeldStrikes"] = [](sol::this_state state, const sol::object& obj) {
             sol::table out(state, sol::create);
             if (!obj.is<MWLua::Object>())
@@ -1839,6 +1990,7 @@ namespace MWMP
                 e["victim"] = MWLua::GObject(s.mVictim);
                 e["item"] = s.mItem;
                 e["indexes"] = indexes;
+                e["splash"] = s.mSplash;
                 out[i++] = e;
             }
             return out;
@@ -2197,6 +2349,35 @@ namespace MWMP
                         recordScriptNote(effectNote("defaultactivate", ptr));
                 },
                 "mpActivateForScript");
+        };
+        // OT3-2151 (finding 784): every loose item with a running script lets go of the click its script
+        // holds (RefData Flag_SuppressActivate). A script that still asks OnActivate holds it again on
+        // its next run; one that stopped asking leaves the item to the standard pick-up (quests.lua).
+        // Finding 785: and a door, a chest or a body, when its script reads one of `quests` (lower case),
+        // the ones that just moved (heldclick.hpp).
+        api["releaseItemActivations"] = [luaManager = context.mLuaManager](const sol::optional<sol::table>& quests) {
+            std::vector<std::string> moved;
+            if (quests)
+                for (std::size_t i = 1; i <= quests->size(); ++i)
+                    if (const sol::optional<std::string> quest = quests->get<sol::optional<std::string>>(i))
+                        moved.push_back(*quest);
+            luaManager->addAction(
+                [moved = std::move(moved)] {
+                    const auto& texts = MWBase::Environment::get().getESMStore()->get<ESM::Script>();
+                    MWWorld::LocalScripts& scripts = MWBase::Environment::get().getWorld()->getLocalScripts();
+                    std::pair<ESM::RefId, MWWorld::Ptr> script;
+                    scripts.startIteration();
+                    while (scripts.getNext(script))
+                    {
+                        if (!script.second.isInCell() || !script.second.getRefData().holdsActivation())
+                            continue;
+                        const ESM::Script* record = moved.empty() ? nullptr : texts.search(script.first);
+                        if (script.second.getClass().isItem(script.second)
+                            || (record != nullptr && namesQuest(record->mScriptText, moved)))
+                            script.second.getRefData().releaseActivation();
+                    }
+                },
+                "mpReleaseItemActivations");
         };
 #ifdef OMW_TEST_HOOKS
         // OT3-278 (test builds only; release builds compile this out like engine.cpp's omw_debug_*
@@ -2989,12 +3170,12 @@ namespace MWMP
             }
             const bool fresh = opts && opts->get_or("fresh", false);
             const bool locals = opts && opts->get_or("locals", false);
+            const bool cleared = !target.isEmpty() && target.mRef->isDeleted();
             luaManager->addAction(
-                [target, fresh, locals] {
+                [target, fresh, locals, cleared] {
                     if (!target.isEmpty())
                     {
-                        const bool wasDead = target.getClass().getCreatureStats(target).isDead();
-                        MWBase::Environment::get().getMechanicsManager()->resurrect(target);
+                        const bool wasDead = reviveBody(target, cleared);
                         if (fresh && wasDead)
                             resetToRecord(target);
                         else if (locals && wasDead)
@@ -3200,6 +3381,21 @@ namespace MWMP
                       },
                       "MPSetMapExplored");
               };
+
+        // OT3-2133 (finding 558): the names ShowMap marked since the last take ("I have marked it on
+        // your map"), and the same mark made again for a name the server kept.
+        api["takeMapShown"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            int i = 1;
+            for (std::string& name : takeMapShown())
+                out[i++] = std::move(name);
+            return out;
+        };
+        api["showMap"] = [luaManager = context.mLuaManager](std::string_view place) {
+            if (place.empty())
+                return; // an empty name would match every cell
+            luaManager->addAction([name = std::string(place)] { showMapPlaces(name); }, "MPShowMap");
+        };
 
         // OT3: clear the local-map fog of a cell this character explored in an earlier
         // session (LocalMap::revealCell). cellKey is shared.cellKeyOf's form.

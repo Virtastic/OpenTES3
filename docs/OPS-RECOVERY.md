@@ -121,3 +121,14 @@ Read them read-only, for example:
 `ssh ovh-vps 'sudo -n cat /opt/opentes3-mp/data/worlds/vvardenfell/logs/server.log* | grep "<character key>"'`, or
 `ssh ovh-vps 'sudo -n journalctl -t opentes3-mp --since "2026-12-03 10:00" --until "2026-12-03 11:00" -o cat'`.
 The dashboard's log view and a ticket's log slice (`logWindow`) read the world's files the same way.
+
+## 8. Going back to the old images after the 2026-12-25 release (OT3-2120)
+The rollback puts the old images on the data the new ones wrote. Rehearsed against 8093645c
+(`server/test/upgraderehearsal.test.ts`, finding 940): everybody gets in with everything the old build knows.
+
+- **Lost for good:** base attributes and skills above 110 become 110 when their owner next logs in.
+- **Unseen until the release runs again** (kept in the record, not deleted): items in a companion's pack, an open
+  dialogue choice, a waiting escort, a quest target still owed, saved states of scripted items.
+- **Do not restore the pre-deploy backup** for any of this: that throws away everything played since the deploy.
+- **The engine pin goes back with the images** (`deploy-compose.sh --set-pin` does it, OT3-2126). If players get
+  BAD_ENGINE after a rollback, this is why.

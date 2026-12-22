@@ -101,3 +101,43 @@ test('finding 314: a refused cell change never pairs the old cell with the new r
     `the saved spot stays the guild's own (got ${Math.round(pos!.x)},${Math.round(pos!.y)})`);
   c.close();
 });
+
+// OT3-1063 finding 807: the refusal was for good. The client stands in the new room and never says so
+// again, so the server kept it in the old one until the next door: its moves dropped, its body on the
+// peer in the other room, the new room's NPCs frozen. The change is taken as soon as the cap allows it,
+// where the player stands by then, moved or not.
+test('finding 807: a refused cell change is taken as soon as the cap allows it', async (t) => {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { cellLoadsPer10s: 1, cellLoadKickAfter: 100 } },
+  });
+  t.after(() => server.close());
+  const join = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    await c.joinAsNew(name);
+    await c.waitEvent('PlayerList');
+    const id = server.api.players().find((p) => p.name === name)!.id;
+    c.sendCellChange('-3,-2', -20000, -15000, 500);
+    await pause(100);
+    c.sendCellChange('Balmora, Guild of Mages', 10, 20, 30);
+    await pause(100);
+    c.sendCellChange('Balmora, Council Club', 200, 300, 100); // the second new room in 10 s
+    await pause(100);
+    assert.equal(server.api.cellOfPlayer?.(id), 'Balmora, Guild of Mages', `${name}: refused for now`);
+    return { c, id };
+  };
+  const still = await join('Still');
+  const walks = await join('Walks');
+  const back = await join('Back');
+  walks.c.sendMove({ x: 260, y: 300, z: 100 }, 101);
+  back.c.sendCellChange('Balmora, Guild of Mages', 12, 20, 30); // out again: the old answer is right
+  await pause(10_500);
+  assert.equal(server.api.cellOfPlayer?.(still.id), 'Balmora, Council Club', 'a player who stands still');
+  assert.equal(server.api.cellOfPlayer?.(walks.id), 'Balmora, Council Club', 'a player who walks about');
+  assert.equal(Math.round(server.api.posOfPlayer!(walks.id)!.x), 260, '...is taken where they stand now');
+  assert.equal(server.api.cellOfPlayer?.(back.id), 'Balmora, Guild of Mages', 'a player who went back is not moved');
+  walks.c.sendMove({ x: 300, y: 300, z: 100 }, 102);
+  await pause(100);
+  assert.equal(Math.round(server.api.posOfPlayer!(walks.id)!.x), 300, 'their moves count again');
+  for (const p of [still, walks, back]) p.c.close();
+});

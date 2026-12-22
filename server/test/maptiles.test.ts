@@ -8,8 +8,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { MAX_TILES_PER_MSG, TILE_CHARS } from '../src/core/maptiles';
+import { Connection } from '../src/net/connection';
 import { TestClient, tmpDataDir } from './helpers';
 
+const settle = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const px = (c: string) => c.repeat(TILE_CHARS);
 type Tiles = { tiles?: { cellKey: string; px: string }[]; last?: boolean };
 
@@ -85,4 +87,31 @@ test('finding 723: a well-travelled map arrives in parts', async (t) => {
   const got = await askTiles(a);
   assert.equal(Object.keys(got.tiles).length, 90);
   assert.ok(got.parts > 1, `one message of ${90 * TILE_CHARS} characters`);
+});
+
+// Finding 707: the whole map of a much-travelled character (1,400 cells: 1.3 MB) was handed to the socket at
+// once. Past 1 MB unread the session is dropped (BACKLOG), and the client asks again after the redial.
+test('finding 707: a map goes out as fast as the line takes it, not all at once', async (t) => {
+  let unread = 0;
+  Connection.bufferedAmountReader = (conn) => (conn.player?.name === 'Alessia' ? unread : undefined);
+  t.after(() => { Connection.bufferedAmountReader = undefined; });
+  const { join } = await boot(t);
+  const a = await join('Alessia');
+  const keys = Array.from({ length: 400 }, (_, i) => `${i % 20},${Math.floor(i / 20)}`);
+  a.sendEvent('WorldMapExplored', { cellKeys: keys });
+  for (let i = 0; i < keys.length; i += MAX_TILES_PER_MSG) {
+    a.sendEvent('WorldMapTiles', { tiles: keys.slice(i, i + MAX_TILES_PER_MSG).map((cellKey) => ({ cellKey, px: px('F') })) });
+  }
+  await fence(a, 'walked');
+  unread = 300_000; // over the soft limit: the line is behind
+  a.inbox.events.length = 0;
+  a.sendEvent('WorldMapTilesGet', {});
+  await settle(600);
+  const parts = () => a.inbox.events.filter((e) => e.name === 'WorldMapTiles').length;
+  assert.ok(parts() <= 1, `${parts()} parts on a line that is behind`);
+  unread = 0;
+  await a.waitUntil(() => a.inbox.events.some((e) => e.name === 'WorldMapTiles' && (e.value as Tiles).last === true), 'the rest, once it drains');
+  const got = a.inbox.events.filter((e) => e.name === 'WorldMapTiles').flatMap((e) => Object.values((e.value as Tiles).tiles ?? {}).map((x) => x.cellKey));
+  assert.equal(new Set(got).size, 400, 'every cell');
+  assert.equal(got.length, 400, 'once');
 });

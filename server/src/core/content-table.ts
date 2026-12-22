@@ -462,7 +462,12 @@ export class ContentTable {
     const carriers = new Map<string, Set<string>>();
     const storyScripts = new Set<string>();
     const dayCounters = new Set<string>();
+    this.talkGated = new Set();
     for (const [id, row] of Object.entries(table)) {
+      const gates = (row?.analysis as { readsPlayer?: unknown } | undefined)?.readsPlayer;
+      if (row?.run === 'client' && Array.isArray(gates) && gates.includes('talk-gate') && Array.isArray(row.attachedTo)) {
+        for (const a of row.attachedTo) if (typeof a === 'string') this.talkGated.add(a.toLowerCase());
+      }
       const dayCounter = row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('day-counter');
       if (dayCounter) dayCounters.add(id.toLowerCase());
       if (row?.run === 'client' && Array.isArray(row?.why) && row.why.includes('story-global')) storyScripts.add(id.toLowerCase());
@@ -1134,6 +1139,16 @@ export class ContentTable {
   /** The record id of a phase-relevant ref, as the scanner saw it. */
   phaseRefId(cellKey: string, refKey: string): string | undefined {
     return this.phaseRefIds.get(`${cellKey.toLowerCase()}|${refKey}`);
+  }
+
+  /** Finding 941: the objects whose own client-class script hides them once a conversation says so
+   *  (script-classes.json `talk-gate`: slaveScript, finding 641), by record id. */
+  private talkGated = new Set<string>();
+
+  /** Finding 941: does this ref only ever hide itself, for the character who talked to it? */
+  hidesAfterTalk(cellKey: string, refKey: string): boolean {
+    const id = this.phaseRefId(cellKey, refKey);
+    return id !== undefined && this.talkGated.has(id.toLowerCase());
   }
 
   /** Finding 496: the quests whose stages change this ref (phase-refs.json `stages`; [] without a table). */

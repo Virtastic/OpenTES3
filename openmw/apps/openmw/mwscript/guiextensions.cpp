@@ -15,6 +15,8 @@
 
 #include "../mwmechanics/actorutil.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "ref.hpp"
 
 namespace MWScript
@@ -120,19 +122,8 @@ namespace MWScript
                 if (cell.empty())
                     throw std::runtime_error("ShowMap substring must not be empty");
 
-                // "Will match complete or partial cells, so ShowMap, "Vivec" will show cells Vivec and Vivec, Fred's
-                // House as well." http://www.uesp.net/wiki/Tes3Mod:ShowMap
-
-                const MWWorld::Store<ESM::Cell>& cells = MWBase::Environment::get().getESMStore()->get<ESM::Cell>();
-
-                MWBase::WindowManager* winMgr = MWBase::Environment::get().getWindowManager();
-
-                for (auto it = cells.extBegin(); it != cells.extEnd(); ++it)
-                {
-                    const auto& cellName = it->mName;
-                    if (Misc::StringUtils::ciStartsWith(cellName, cell))
-                        winMgr->addVisitedLocation(cellName, it->getGridX(), it->getGridY());
-                }
+                MWMP::showMapPlaces(cell);
+                MWMP::noteMapShown(cell); // finding 558: the server keeps the mark
             }
         };
 

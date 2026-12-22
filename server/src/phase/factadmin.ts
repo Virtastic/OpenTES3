@@ -31,6 +31,7 @@
 // drops the waits it covers; a quest reset, those whose follow order is one of Q's stages (the
 // tables' aifollow / aiescort), under the same shared-ref and `/quest set Q n` rules.
 import type { CellFacts, Fact } from './facts';
+import { layersOf, stack } from './layers';
 import type { EffectTables } from './effectcheck';
 
 export interface FactAdminDeps {
@@ -42,6 +43,8 @@ export interface FactAdminDeps {
   persist(charId: string): Promise<void>;
   /** server.ts phaseFacts.clear: the one fact write path. */
   clear(charId: string, cellKey: string, refKey: string): boolean;
+  /** Finding 760: phaseFacts.set, for what stays on a ref when one quest's part is cleared. */
+  set?(charId: string, cellKey: string, refKey: string, fact: Fact): boolean;
   /** Finding 415: the escorted NPCs that wait for the character (refKey -> home cell), and the drop of one. */
   waits?(charId: string): Record<string, { home: string }> | undefined;
   dropWait?(charId: string, refKey: string): void;
@@ -77,7 +80,8 @@ export interface FactListing {
   quests: { id: string; name?: string }[];
 }
 
-export interface Removed { cellKey: string; refKey: string; fact: Fact }
+/** `left`: what other quests put on the ref, which stays (finding 760). */
+export interface Removed { cellKey: string; refKey: string; fact: Fact; left?: Fact }
 export interface WaitRow { cellKey: string; refKey: string }
 export interface ClearResult { removed: Removed[]; kept: Removed[]; failed: Removed[]; /** Finding 415: escort waits dropped. */ waits: WaitRow[]; online: boolean; viewing?: FactListing['viewing'] }
 
@@ -110,7 +114,7 @@ export class FactAdmin {
 
   /** The quest stages that could have produced this fact on this ref (sorted "quest:idx"). */
   stagesFor(cellKey: string, refKey: string, fact: Fact): string[] {
-    return [...new Set(this.producers(cellKey, refKey, fact).map((p) => `${p.quest}:${p.index}`))].sort();
+    return [...new Set(layersOf(fact).flatMap((f) => this.producers(cellKey, refKey, f)).map((p) => `${p.quest}:${p.index}`))].sort();
   }
 
   private producers(cellKey: string, refKey: string, fact: Fact): Producer[] {
@@ -221,7 +225,11 @@ export class FactAdmin {
         const row = { cellKey, refKey, fact };
         if (sel.scope !== 'quest') { pick.push(row); continue; }
         if (!this.questTouches(cellKey, refKey, sel.questId)) continue;
-        (this.stillProduced(this.producers(cellKey, refKey, fact), sel, journal) ? kept : pick).push(row);
+        const layers = layersOf(fact);
+        const stay = layers.filter((f) => this.stillProduced(this.producers(cellKey, refKey, f), sel, journal));
+        if (stay.length === layers.length) { kept.push(row); continue; }
+        const left = this.d.set ? stack(stay) : undefined;
+        pick.push(left ? { cellKey, refKey, fact: stack(layers.filter((f) => !stay.includes(f)))!, left } : row);
       }
     }
     return { pick, kept };
@@ -236,7 +244,7 @@ export class FactAdmin {
     const waits = this.selectWaits(charId, sel);
     const removed: Removed[] = [];
     const failed: Removed[] = [];
-    for (const r of pick) (this.d.clear(charId, r.cellKey, r.refKey) ? removed : failed).push(r);
+    for (const r of pick) ((r.left ? this.d.set!(charId, r.cellKey, r.refKey, r.left) : this.d.clear(charId, r.cellKey, r.refKey)) ? removed : failed).push(r);
     for (const w of waits) this.d.dropWait?.(charId, w.refKey);
     if (!online) await this.d.persist(charId);
     const viewing = this.viewing(charId);
@@ -245,7 +253,10 @@ export class FactAdmin {
 }
 
 /** One line per fact, for the audit row and the console ("enough to undo by hand"). */
-export function describeFact(f: Fact): string {
+export function describeFact(fact: Fact): string {
+  return layersOf(fact).reverse().map(describeLayer).join(' over ');
+}
+function describeLayer(f: Fact): string {
   switch (f.t) {
     case 'moved': return `moved to ${f.cell} @${f.pos.map((n) => Math.round(n)).join(',')}`;
     case 'lock': return f.level === 0 ? 'unlocked' : `lock ${f.level}`;

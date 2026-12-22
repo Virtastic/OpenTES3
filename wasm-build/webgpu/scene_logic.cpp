@@ -1625,6 +1625,46 @@ namespace OmwWgpu
         }
     }
 
+    void namesRead(const Reflection& r, std::string_view wgsl, std::vector<omw::wg::gllink::Name>& out)
+    {
+        const omw::wg::gllink::Identifiers ids(wgsl);
+        const auto add = [&](const std::string& name, unsigned type, int size) {
+            for (const omw::wg::gllink::Name& have : out)
+                if (have.name == name)
+                    return;
+            if (ids.read(name))
+                out.push_back(omw::wg::gllink::Name{ name, type, size });
+        };
+        const auto glType = [](UType t) -> unsigned {
+            switch (t)
+            {
+                case UType::Float: return 0x1406;
+                case UType::Vec2: return 0x8B50;
+                case UType::Vec3: return 0x8B51;
+                case UType::Vec4: return 0x8B52;
+                case UType::Int: return 0x1404;
+                case UType::IVec2: return 0x8B53;
+                case UType::IVec3: return 0x8B54;
+                case UType::IVec4: return 0x8B55;
+                case UType::UInt: return 0x1405;
+                case UType::Bool: return 0x8B56;
+                case UType::Mat3: return 0x8B5B;
+                case UType::Mat4: return 0x8B5C;
+                default: return 0;
+            }
+        };
+        for (const ReflectedUniform& u : r.uniforms)
+            add(u.name, glType(u.type), u.arrayCount > 1 ? static_cast<int>(u.arrayCount) : 1);
+        for (const ReflectedTexture& t : r.textures)
+            add(t.name,
+                t.dim == TextureDim::D2Array  ? 0x8DC1
+                    : t.dim == TextureDim::Cube ? 0x8B60
+                    : t.dim == TextureDim::D3   ? 0x8B5F
+                    : t.sample == TextureSample::Depth ? 0x8B62
+                                                       : 0x8B5E,
+                1);
+    }
+
     bool parseReflection(std::string_view text, Reflection& out, std::string& error)
     {
         out = Reflection();
@@ -2650,6 +2690,21 @@ namespace OmwWgpu
         p.copy = scenePassOpen;
         p.logNoScene = !scenePassOpen;
         return p;
+    }
+
+    std::uint64_t passSignature(const TexFormat* colors, std::uint8_t colorCount, std::uint8_t opaqueAlpha,
+        std::uint8_t samples, TexFormat depth, bool flipY)
+    {
+        std::uint64_t h = 0xcbf29ce484222325ull;
+        const auto mix = [&](std::uint64_t v) { h = (h ^ v) * 0x100000001b3ull; };
+        mix(colorCount);
+        for (std::uint8_t i = 0; i < colorCount; ++i)
+            mix(static_cast<std::uint64_t>(colors[i]));
+        mix(opaqueAlpha);
+        mix(samples);
+        mix(static_cast<std::uint64_t>(depth));
+        mix(flipY ? 1 : 0);
+        return h ? h : 1;
     }
 
     MissKind classifyMiss(GlBinding b)

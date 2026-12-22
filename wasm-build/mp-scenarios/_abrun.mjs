@@ -39,8 +39,8 @@ export function acceptSkip(ctx) {
 }
 
 /** One retail client on `renderer`, settled: the tour closed, the restore hold lapsed. */
-export async function bootClient(ctx, renderer, name, query = '', { startCell, chromeArgs = [] } = {}) {
-  const c = await ctx.launchClient(name, query, { ...BOOT, ...(startCell ? { startCell } : {}), renderer, chromeArgs });
+export async function bootClient(ctx, renderer, name, query = '', { startCell, chromeArgs = [], newDocScript } = {}) {
+  const c = await ctx.launchClient(name, query, { ...BOOT, ...(startCell ? { startCell } : {}), renderer, chromeArgs, newDocScript });
   assert.equal(c.renderer?.chosen, renderer, `${name}: the client asked for ${renderer} and ran ${c.renderer?.chosen ?? 'unknown'} (${c.renderer?.tag})`);
   await c.dismissTour().catch(() => {});
   await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 180_000, 'the character is settled').catch(() => {});

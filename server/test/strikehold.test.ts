@@ -64,11 +64,12 @@ test('finding 532: only a player\'s strike on a peaceful placed actor waits for 
 
 test('finding 532: the engine records the strike before it is inflicted, with the scripts\' own hostile line', srcOpts, () => {
   const cast = readFileSync(join(APP, 'mwmechanics', 'spellcasting.cpp'), 'utf8');
-  const at = cast.indexOf('type == ESM::Enchantment::WhenStrikes && strikeWaits(mCaster, mTarget)');
+  const at = cast.indexOf('mStrike && strikeWaits(mCaster, mTarget)');
   assert.ok(at > 0, 'CastSpell::cast(item) asks strikeWaits');
   assert.ok(at > cast.indexOf('setEnchantmentCharge(item.getCellRef().getEnchantmentCharge() - castCost)'), 'after the charge was paid');
   assert.ok(at < cast.indexOf('inflict(mTarget, enchantment->mEffects, ESM::RT_Touch)'), 'before the victim is touched');
-  srcMatch(cast, /MWMP::recordHeldStrike\(mCaster\.getCellRef\(\)\.getRefNum\(\), std::move\(held\)\);\s+return true;/);
+  srcMatch(cast, /void CastSpell::holdStrike\([\s\S]{0,400}?MWMP::recordHeldStrike\(mCaster\.getCellRef\(\)\.getRefNum\(\), std::move\(held\)\);/);
+  srcMatch(cast.slice(at), /^[\s\S]{0,600}?holdStrike\(mTarget, victims, false\);[\s\S]{0,600}?return true;/);
   const rule = readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'forkrule.lua'), 'utf8');
   const lua = /forkrule\.HOSTILE_FIGHT = (\d+)/.exec(rule)?.[1];
   const cpp = /kHostileFight = (\d+)/.exec(readFileSync(HDR, 'utf8'))?.[1];

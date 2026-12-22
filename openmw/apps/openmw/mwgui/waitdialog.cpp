@@ -300,19 +300,19 @@ namespace MWGui
             // OT3-505: the ambush rolled in startWaiting, forwarded as a script spawn (the
             // same note a PlaceAtPC leaves: scripts/mp asks the server, the peer makes it,
             // private to this character under [sharing] privateScriptSpawns). Where vanilla
-            // puts it: 220 units ahead of the sleeper (World::spawnRandomCreature).
+            // puts it: 220 units ahead of the sleeper, or where there is room (World::spawnRandomCreature).
             const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
             if (player.isInCell())
             {
-                const ESM::Position pos = player.getRefData().getPosition();
+                const osg::Vec3f at = MWBase::Environment::get().getWorld()->spotBeside(player, 0, 220.f);
                 MWMP::ScriptNote note;
                 note.mKind = "spawn";
                 note.mRecordId = mInterruptCreature.serializeText();
                 note.mCount = 1;
                 note.mCellKey = MWMP::cellKeyOf(*player.getCell());
-                note.mPos[0] = pos.pos[0] + std::sin(pos.rot[2]) * 220.f;
-                note.mPos[1] = pos.pos[1] + std::cos(pos.rot[2]) * 220.f;
-                note.mPos[2] = pos.pos[2];
+                note.mPos[0] = at.x();
+                note.mPos[1] = at.y();
+                note.mPos[2] = at.z();
                 MWMP::recordScriptNote(note);
             }
             mInterruptCreature = ESM::RefId();
