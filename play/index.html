@@ -3754,6 +3754,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  window.__omwSyncfs = function(){
    try {
      if (typeof FS === 'undefined' || !FS.syncfs) return;
+     if (window.__omwStoreLoading) return; // finding 1081: memory is half filled; the load ends with a flush
      if (window.__omwSyncing) { window.__omwSyncAgain = true; return; }
      window.__omwSyncing = true;
      var st = window.__omwSyncStats, t0 = Date.now();
@@ -5297,6 +5298,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          };
        }
        /*END SPSYNCFAIL*/
+       // Finding 1081: a save that could not be read is missing from the Load menu. Said once, when the
+       // game is on the screen.
+       function __spTellUnread(r){
+         var n = r.unread.filter(function(k){ return /\.omwsave$/i.test(k); }).length;
+         if (!r.failed && !n) return;
+         if (!(window.__omwBoot && window.__omwBoot.firstFrame !== undefined)) { setTimeout(function(){ __spTellUnread(r); }, 1000); return; }
+         __spToast((r.failed ? 'Your saves could not be read from this browser\u2019s storage.'
+                             : n === 1 ? 'One of your saves could not be read from this browser\u2019s storage.'
+                                       : n + ' of your saves could not be read from this browser\u2019s storage.')
+           + ' Nothing was deleted. Reload the page to try again.');
+       }
        function __spToast(msg){
          try {
            var t = document.createElement('div');
@@ -5369,6 +5381,51 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          document.body.appendChild(b);
        })();
        // ---- OT3-293 SP DOWNLOAD SAVE (end) ----
+       /*STOREGUARD*/
+       // Finding 1081: A FLUSH NEVER DELETES WHAT THIS PAGE DID NOT GET TO READ. FS.syncfs writes the
+       // store in memory over IndexedDB and deletes there every file memory lacks. So an entry the
+       // browser could not read was deleted by the first flush, and so was a whole store that did not
+       // open at first. Here the load leaves an unreadable entry out and brings in the others, a
+       // store that does not open is asked again, and what is still missing is hidden from the flushes
+       // (until this game writes a file of that name). done gets { failed, unread: [paths] }.
+       function __loadUserStore(root, done){
+         var IDBFS = FS.filesystems.IDBFS, r = { failed: false, unread: [] }, hidden = {}, hideAll = false, tries = 0;
+         var remote0 = IDBFS.getRemoteSet, read0 = IDBFS.loadRemoteEntry, store0 = IDBFS.storeLocalEntry;
+         function skip(path){ if (r.unread.indexOf(path) < 0) r.unread.push(path); hidden[path] = 1; }
+         // Not calling back is how an entry is left out: reconcile ends with its transaction.
+         IDBFS.loadRemoteEntry = function(store, path, cb){
+           return read0.call(IDBFS, store, path, function(err, entry){ if (err || !entry) skip(path); else cb(null, entry); });
+         };
+         IDBFS.storeLocalEntry = function(path, entry, cb){
+           return store0.call(IDBFS, path, entry, function(err){ if (err) skip(path); else cb(null); });
+         };
+         IDBFS.getRemoteSet = function(mount, cb){
+           return remote0.call(IDBFS, mount, function(err, set){
+             if (err || window.__omwStoreLoading || mount.mountpoint !== root) return cb(err, set);
+             if (hideAll) { hideAll = false; Object.keys(set.entries).forEach(function(k){ hidden[k] = 1; }); }
+             Object.keys(hidden).forEach(function(k){ if (FS.analyzePath(k).exists) delete hidden[k]; else delete set.entries[k]; });
+             cb(null, set);
+           });
+         };
+         window.__omwStoreLoading = true;
+         (function read(){
+           r.unread = []; hidden = {};
+           FS.syncfs(true, function(err){
+             if (err && ++tries < 3) {
+               append('[idbfs] the store could not be read, trying again: ' + err, 'warn');
+               try { if (IDBFS.dbs[root]) IDBFS.dbs[root].close(); } catch(e){}
+               delete IDBFS.dbs[root];
+               return setTimeout(read, 400 * tries);
+             }
+             window.__omwStoreLoading = false;
+             r.failed = hideAll = !!err;
+             if (err) append('[idbfs load err] ' + err, 'err');
+             if (r.unread.length) append('[idbfs load err] ' + r.unread.length + ' stored file(s) could not be read; kept as they are', 'err');
+             done(r);
+           });
+         })();
+       }
+       /*END STOREGUARD*/
        function __mountUserStore(){
        // ---- OT3-293 SP STORAGE (end) ----
        try {
@@ -5377,8 +5434,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            FS.mkdirTree(__userRoot);
            FS.mount(IDBFS, {}, __userRoot);
            addRunDependency('idbfs-load');
-           FS.syncfs(true, function(err){
-             if (err) append('[idbfs load err] '+err,'err'); else append('[idbfs] loaded persistent /userdata');
+           __loadUserStore(__userRoot, function(stored){
+             if (!stored.failed) append('[idbfs] loaded persistent /userdata');
+             if (window.__omwSpSource) __spTellUnread(stored);
              try {
                // Dirs must be created AFTER the mount+load (before = hidden by the mount).
                FS.mkdirTree(__userRoot + '/data');            // openmw.cfg data-local
