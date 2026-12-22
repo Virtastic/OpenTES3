@@ -1490,6 +1490,11 @@ export class WorldState {
   /** OT3-1063 finding 655: is this content ref a container at all (ContentTable.refContainer)?
    *  false = a door, an activator or an item; undefined = the tables cannot say. */
   contentContainer?: (cellKey: string, refKey: string) => boolean | undefined;
+  /** OT3-1063 finding 656: does this world run a simulator (it holds, or is about to hold, every cell a
+   *  player stands in but the two chargen rooms)? */
+  simExpected: () => boolean = () => false;
+  /** Finding 656: is a ref-positions table loaded, so that a ref it does not list is no container? */
+  contentRefsKnown: () => boolean = () => false;
   /** OT3-1607 (finding 137): this character's own roll of a plant (organic-loot.json at their
    *  level); undefined = the tables do not know the ref, so the copy is the shared row's. `claim`:
    *  what their engine shows in it, which is their roll when the plant could give it (finding 451). */
@@ -6344,7 +6349,7 @@ export class WorldState {
   private readonly seedAsks = new Map<string, {
     waiters: { player: Player; body: LTable }[];
     ops: { player: Player; body: LTable }[];
-    timer: ReturnType<typeof setTimeout>;
+    timer?: ReturnType<typeof setTimeout>;
   }>();
   /** OT3-1063 finding 552: a creation started again: what its first run took, opened or unlocked in
    *  these cells is there again (the ring in the courtyard barrel, which the captain's door asks for). */
@@ -6358,21 +6363,48 @@ export class WorldState {
     }, cellKey);
   }
 
+  /** Finding 656: how often, and how many times, an ask looks for the holder its cell has not got yet. A
+   *  joining player's cell is held about 2-4 s after they arrive (server.ts JOIN_SETTLE_MS + a pass). */
+  private static readonly SEED_HOLDER_POLL_MS = 250;
+  private static readonly SEED_HOLDER_POLLS = 40;
   setContainerSeeding(waitMs: number, fallback: boolean): void {
     this.seedWaitMs = Math.max(0, waitMs);
     this.seedFallback = fallback;
   }
 
-  private askSeed(player: Player, body: LTable, cellKey: string, ref: ObjRef, refKey: string, holder: number): void {
+  private askSeed(player: Player, body: LTable, cellKey: string, ref: ObjRef, refKey: string, holder: number | undefined): void {
     const k = `${cellKey}|${refKey}`;
     const ask = this.seedAsks.get(k);
     if (ask) {
       if (!ask.waiters.some((w) => w.player === player)) ask.waiters.push({ player, body });
       return;
     }
-    const timer = setTimeout(() => this.enqueue(() => this.seedTimedOut(k, cellKey), cellKey), this.seedWaitMs);
-    (timer as { unref?: () => void }).unref?.();
-    this.seedAsks.set(k, { waiters: [{ player, body }], ops: [], timer });
+    this.seedAsks.set(k, { waiters: [{ player, body }], ops: [] });
+    if (holder === undefined) this.awaitSeedHolder(player, cellKey, ref, refKey, 0); else this.sendSeedAsk(player, cellKey, ref, refKey, holder);
+  }
+
+  /** OT3-1063 finding 656: nobody holds the cell yet: the ask goes out when somebody does. */
+  private awaitSeedHolder(player: Player, cellKey: string, ref: ObjRef, refKey: string, polls: number): void {
+    const k = `${cellKey}|${refKey}`;
+    const ask = this.seedAsks.get(k);
+    if (!ask) return;
+    const next = async (): Promise<void> => {
+      if (this.seedAsks.get(k) !== ask) return; // answered meanwhile
+      const holder = this.authority.holderOf(cellKey);
+      if (holder !== undefined) this.sendSeedAsk(player, cellKey, ref, refKey, holder);
+      else if (polls + 1 >= WorldState.SEED_HOLDER_POLLS || !ask.waiters.some((w) => this.online(w.player))) await this.seedTimedOut(k, cellKey);
+      else this.awaitSeedHolder(player, cellKey, ref, refKey, polls + 1);
+    };
+    ask.timer = setTimeout(() => this.enqueue(next, cellKey), WorldState.SEED_HOLDER_POLL_MS);
+    ask.timer.unref?.();
+  }
+
+  private sendSeedAsk(player: Player, cellKey: string, ref: ObjRef, refKey: string, holder: number): void {
+    const k = `${cellKey}|${refKey}`;
+    const ask = this.seedAsks.get(k);
+    if (!ask) return;
+    ask.timer = setTimeout(() => this.enqueue(() => this.seedTimedOut(k, cellKey), cellKey), this.seedWaitMs);
+    ask.timer.unref?.();
     const hp = this.roster.get(holder);
     // OT3-678: the opener's copy of a ref that stands here from another cell is the holder's
     // variant of it (phase/relocate.ts), so the holder is asked about THAT body.
@@ -6763,6 +6795,21 @@ export class WorldState {
       if (player.system !== true && mode !== 'fallback' && holder === undefined && this.outageHolds(cellKey, player)) { // OT3-278: unseeded until simulated
         log('info', 'world.container_seed_not_holder', { player: player.name, cellKey, key: ref.key, holder });
         return;
+      }
+      // OT3-1063 finding 656: NOBODY HOLDS IT YET IS NOT "NOBODY WILL". For a second or two after a login
+      // the player's cell has no holder, and their list was believed there, for any ref at all, real
+      // or made up. It waits for the holder like any first open. The chargen rooms are never held:
+      // there the opener's own engine rolls the loot, but only of something the files put there.
+      if (player.system !== true && mode !== 'fallback' && holder === undefined && this.simExpected()) {
+        if (!isChargenCell(cellKey)) {
+          this.askSeed(player, body, cellKey, ref, ref.key, undefined);
+          return;
+        }
+        if (this.contentRefsKnown() && this.contentActorCell?.(ref.key)?.toLowerCase() !== cellKey.toLowerCase() && !(await this.fallbackSeedable(cellKey, ref.key))) {
+          metrics.wireChecks.inc({ check: 'seed_fallback_unknown_ref', result: 'refused' });
+          log('warn', 'world.container_seed_refused', { player: player.name, cellKey, key: ref.key, why: 'unknown_ref' });
+          return;
+        }
       }
       // OT3-1063 finding 655: A DOOR HOLDS NOTHING. The holder never answers for a ref that is no
       // container (it has no contents to read), so the fallback made a human's list the contents of a

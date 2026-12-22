@@ -7,11 +7,14 @@
 // and took any item it liked out of it. The scan now marks the containers, and only those fall back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import type { ChildProcess } from 'node:child_process';
 import { startServer } from '../src/server';
 import { ContentTable } from '../src/core/content-table';
 import type { CellStore } from '../src/persist/cellstore';
 import { TestClient, tmpDataDir } from './helpers';
 
+const fakeChild = (): ChildProcess => Object.assign(new EventEmitter(), { pid: 4246, stdout: null, stderr: null, kill: () => true }) as unknown as ChildProcess;
 const R = (i: number) => ({ __refnum: { index: i, contentFile: 0 } });
 
 test('finding 655: a door the simulator says nothing about never becomes a container of the opener\'s claim', async (t) => {
@@ -58,4 +61,57 @@ test('finding 655: the scan marks containers, and a table from before the mark s
   const old = ContentTable.defaults();
   old.setRefPositions({ '0,0': { 'c:1:0': [1, 2, 3, 1], 'c:3:0': [1, 2, 3] } });
   assert.equal(old.refContainer('0,0', 'c:3:0'), undefined, 'scanned before the mark: unknown');
+});
+
+// Finding 656: A CELL THE SIMULATOR IS ABOUT TO HOLD. A player who has just joined stands for a second
+// or two in a cell nobody holds yet (server.ts JOIN_SETTLE_MS, then the next pass). A first open there
+// was believed outright, for any ref, existing or not: log in, name a hundred chests that are not
+// there, take what you wrote into them.
+test('finding 656: a first open right after a login waits for the simulator like any other', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(t), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: 'peer-secret-656' } } as never, simPeerSpawner: () => fakeChild() });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  server.config.simPeer.binary = '/bin/true';
+  const peer = await TestClient.simPeer(server.port, 'peer-secret-656', 'simpeer-world');
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Mallory');
+  c.sendCellChange('9,9', 9 * 8192 + 100, 9 * 8192 + 100, 0);
+  const claim = [{ id: 'daedric dai-katana', n: 1 }];
+  c.sendEvent('ContainerOpen', { ref: R(1), cellKey: '9,9', contents: claim });
+  c.sendEvent('ContainerOpen', { ref: R(2), cellKey: '9,9', contents: claim });
+  await new Promise((r) => setTimeout(r, 300));
+  const rows = () => (server.world as unknown as { cells: CellStore }).cells.getCached('9,9')?.containers ?? {};
+  assert.equal(server.world.holderOf('9,9'), undefined, 'nobody holds the cell yet');
+  assert.deepEqual(rows(), {}, 'and nobody\'s word fills a chest');
+  // The simulator gets the cell, is asked, and its answer is what the opener sees.
+  await peer.waitEvent('ContainerSeedAsk', (v) => (v as { ref: { __refnum: { index: number } } }).ref.__refnum.index === 1, 15_000);
+  peer.sendEvent('ContainerOpen', { ref: R(1), cellKey: '9,9', contents: [{ id: 'ash_yam', n: 2 }] });
+  const st = (await c.waitEvent('ContainerState')).value as { items: unknown };
+  assert.deepEqual(st.items, [{ id: 'ash_yam', n: 2 }]);
+  // The made-up one is never answered: nothing comes of it.
+  await new Promise((r) => setTimeout(r, 3_500));
+  assert.equal(rows()['c:2:0'], undefined);
+});
+
+test('finding 656: in the chargen rooms, which nobody simulates, only a chest the files put there is filled', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(t), port: 0, host: '127.0.0.1' });
+  t.after(() => server.close());
+  const ROOM = 'seyda neen, census and excise office';
+  const table = ContentTable.defaults();
+  table.setRefPositions({ [ROOM]: { 'c:77:0': [0, 0, 0], 'c:78:0': [0, 0, 0, 0] } });
+  Object.assign(server.world, { simExpected: () => true, contentRefsKnown: () => true,
+    contentRefPos: (cell: string, key: string) => table.refPosition(cell, key), contentContainer: (cell: string, key: string) => table.refContainer(cell, key),
+    contentActorCell: (key: string) => (key === 'c:90:0' ? 'balmora' : undefined) });
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Mallory');
+  c.sendCellChange(ROOM, 0, 0, 0);
+  await c.waitEvent('PlayerCellChange');
+  for (const i of [77, 78, 90, 99]) c.sendEvent('ContainerOpen', { ref: R(i), cellKey: ROOM, contents: [{ id: 'iron dagger', n: 1 }] });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(Object.keys((server.world as unknown as { cells: CellStore }).cells.getCached(ROOM)?.containers ?? {}), ['c:78:0']);
 });
