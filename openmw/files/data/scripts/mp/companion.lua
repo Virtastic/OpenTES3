@@ -660,6 +660,12 @@ return guard.script({
                     for _, t in ipairs(I.AI.getTargets('Combat')) do if t == data.target then return end end
                     I.AI.startPackage({ type = 'Combat', target = data.target })
                 end)
+            elseif data.kind == 'chaseagain' then -- finding 863: a guard's way to an arrest, said to a new engine
+                pcall(function()
+                    local p = I.AI.getActivePackage()
+                    if p and p.type == 'Pursue' and p.target == data.target then return end
+                    I.AI.startPackage({ type = 'Pursue', target = data.target })
+                end)
             elseif data.kind == 'aisetting' then
                 pcall(function()
                     local stat = types.Actor.stats.ai[a.setting](self)

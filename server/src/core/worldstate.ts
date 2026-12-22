@@ -73,6 +73,8 @@ function hittersOf(from: Player, body: LTable): number[] | undefined {
   }
   return out.length > 0 ? out : undefined;
 }
+/** Finding 863: AiPackageTypeId Pursue, a guard on its way to arrest. */
+const PURSUE_PACKAGE = 6;
 /** OT3-530: AiPackageTypeId Escort / Follow (aipackagetypeid.hpp), as ActorDisposition `ap.t`. */
 const FOLLOW_PACKAGES = new Set([2, 3]);
 /** OT3-530: what a holder's event about a FOLLOWED actor looks like to anyone but its owner:
@@ -1956,7 +1958,7 @@ export class WorldState {
         this.blows.cellHeld(cellKey); // finding 860
         if (withHomes !== snapshot) this.enqueue(() => this.fileAwayFromGrant(cellKey, withHomes), cellKey);
         this.replayFollows(playerId, cellKey); // a new holder (a restarted peer) learns who follows whom
-        if (this.peerMayHold !== undefined) this.replayFights(playerId, cellKey, epoch, withHomes); // finding 615
+        this.replayFights(playerId, cellKey, epoch, withHomes); // findings 615, 863
         // A cell that just got a simulator may have swings parked on it (combat.ts `hold`),
         // from the window where it had none. Deliver them now rather than having cost those
         // players the attack.
@@ -3197,6 +3199,10 @@ export class WorldState {
   // crossing hands the actor to another peer, whose copy was an AI-off puppet that may never
   // have heard the fight start; the new holder is told again so the chase goes on.
   private readonly combatOf = new Map<string, number>();
+  // Finding 863: whom a guard is on its way to arrest (the holder's `ap`: Pursue, a player), and which
+  // holder last said whom an actor fights or chases.
+  private readonly chaseOf = new Map<string, number>();
+  private readonly fightToldBy = new Map<string, number>();
   /** Finding 860: who landed blows on which actor, kept past the peer that saw them. */
   private readonly blows = new RecentBlows();
 
@@ -3583,20 +3589,32 @@ export class WorldState {
       holder.peer.sendEvent('ActorAI', { ...objRefToJs(f.ref), cellKey, epoch: 0, follow: f.follow, ...(f.escort ? { escort: f.escort } : {}) });
     }
   }
-  // Finding 615: A PATCH HANDED TO ANOTHER PEER BRINGS ITS FIGHTS. The new holder has the snapshot
-  // (places, bars, script state), but who was attacking whom lived in the old engine only: a creature
-  // or guard provoked by a player stood down in the middle of the fight. Several peers only: with one,
-  // a grant is a restarted engine, and what it does then is unchanged.
+  // Findings 615, 863: A CELL THAT GETS ANOTHER ENGINE BRINGS ITS FIGHTS. The new holder (a peer that took
+  // the patch over, or the only one, started again) has the snapshot, but who was fighting or chasing
+  // whom lived in the old engine: an NPC a player had provoked stood down in the middle of the fight, and
+  // hitting it back was a fresh assault. An engine that reported the fight itself still has it (the cell
+  // only slept), and a player who is not near is not attacked for something long past.
   private replayFights(holderId: number, cellKey: string, epoch: number, snapshot: ActorSnapshot): void {
     const holder = this.roster.get(holderId);
     const actors = (snapshot as { actors?: unknown } | null | undefined)?.actors;
     if (holder?.system !== true || !Array.isArray(actors)) return;
     for (const a of actors as JsLike[]) {
       const key = snapshotEntryKey(a);
-      const foe = key === undefined ? undefined : this.combatOf.get(key);
-      const ref = foe !== undefined && this.roster.get(foe)?.inWorld ? parseRefKey(key!) : undefined;
-      if (ref) holder.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, epoch, combat: foe! });
+      if (key === undefined || this.fightToldBy.get(key) === holderId) continue;
+      const claim = this.fightClaim(key, cellKey), ref = claim && parseRefKey(key);
+      if (ref) holder.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, epoch, ...claim });
     }
+  }
+  /** Whom an actor is fighting, or on its way to arrest, as an order for another engine. `again`: one that has
+   *  noticed the player by itself keeps the one fight it has. `crime`: they owe a fine, so paying it
+   *  ends this too (the crime's own mark stayed in the old engine). */
+  private fightClaim(key: string, nearCell?: string): Record<string, JsLike> | undefined {
+    const foe = this.combatOf.get(key), who = foe ?? this.chaseOf.get(key);
+    const p = who === undefined ? undefined : this.roster.get(who);
+    if (!p?.inWorld || (nearCell !== undefined && !cellsVisible(p.cellKey, nearCell))) return undefined;
+    const owes = (p.bounty ?? 0) > 0;
+    if (foe === undefined) return owes ? { combat: who!, pursue: true, crime: true, again: true } : undefined;
+    return { combat: foe, again: true, ...(owes ? { crime: true } : {}) };
   }
   // THE COMPANION SURVIVES THE WORLD'S RESTART. replayFollows only ever helped a restarted
   // PEER; a restarted world process had an empty map and every companion stood where it was
@@ -4251,7 +4269,7 @@ export class WorldState {
     if (name === 'ActorAI' && out['done'] === true) this.aiWaits.finished(ref.key, undefined, cellKey); // finding 703
     if (name === 'ActorAI' && body.get('combat') !== undefined) {
       const foe = finite(body.get('combat'));
-      if (foe !== undefined) { this.combatOf.set(ref.key, foe); this.onFight?.(ref.key, foe); }
+      if (foe !== undefined) { this.combatOf.set(ref.key, foe); this.fightToldBy.set(ref.key, player.id); this.onFight?.(ref.key, foe); }
       else this.combatOf.delete(ref.key);
     }
     // #401: the holder's ActorDisposition.ai is bounded like the dialogue path's (0..100 per key).
@@ -4291,6 +4309,10 @@ export class WorldState {
         const tr = typeof a['tr'] === 'string' && a['tr'].length > 0 && a['tr'].length <= 64 ? a['tr'] : undefined;
         const tp = typeof a['tp'] === 'number' && Number.isInteger(a['tp']) && a['tp'] > 0 ? a['tp'] : undefined;
         out['ap'] = { t, ...(tr !== undefined ? { tr } : {}), ...(tp !== undefined ? { tp } : {}) };
+        if (player.system === true && !ofCopy) { // finding 863
+          if (t === PURSUE_PACKAGE && tp !== undefined) { this.chaseOf.set(ref.key, tp); this.fightToldBy.set(ref.key, player.id); }
+          else this.chaseOf.delete(ref.key);
+        }
       } else delete out['ap'];
     }
     if (name === 'ActorDisposition' && out['ai'] !== null && typeof out['ai'] === 'object') {
@@ -4364,10 +4386,8 @@ export class WorldState {
     if (f !== undefined && f.follow >= 0) {
       toHolder.peer.sendEvent('ActorAI', { ...addr, cellKey: toCellKey, epoch: 0, follow: f.follow, ...(f.escort ? { escort: f.escort } : {}) });
     }
-    const foe = this.combatOf.get(ref.key);
-    if (foe !== undefined && this.roster.get(foe)?.inWorld) {
-      toHolder.peer.sendEvent('ActorAI', { ...addr, cellKey: toCellKey, epoch: this.authority.currentEpoch(toCellKey) ?? 0, combat: foe });
-    }
+    const foe = this.combatOf.get(ref.key), claim = this.fightClaim(ref.key); // the fight, or the chase (finding 863)
+    if (claim) toHolder.peer.sendEvent('ActorAI', { ...addr, cellKey: toCellKey, epoch: this.authority.currentEpoch(toCellKey) ?? 0, ...claim });
     metrics.actorHandoffs.inc();
     log('info', 'actor.region_handoff', { key: ref.key, from: cellKey, to: toCellKey, fromHolder: from.id, toHolder: toHolderId,
       combat: foe ?? null });
@@ -4796,6 +4816,8 @@ export class WorldState {
     const foe = this.combatOf.get(ref.key); // OT3-319: who it was fighting is a fighter of its death
     if (!phased) this.noteKillers(cellKey, ref.key, [...(hitters ?? []), foe]); // OT3-641: no respawn on top of them
     this.combatOf.delete(ref.key);
+    this.chaseOf.delete(ref.key);
+    this.fightToldBy.delete(ref.key);
     delete doc.follows?.[ref.key];
     if (!phased) {
       const out = lToJs(body) as Record<string, JsLike>;

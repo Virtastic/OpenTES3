@@ -2351,6 +2351,22 @@ do
 end
 
 
+  -- Finding 863: a fight or a chase the server says again (`again`) to a new engine.
+  local function order(o) local d; for _, e in ipairs(o.events) do if e.n == 'MP_ScriptOrderSelf' then d = e.d end end; o.events = {}; return d end
+  order(fresh1); order(hurt)
+  actors.handlers.MP_ActorAI({ ref = fresh1, cellKey = '0,0', epoch = 2, combat = 3, pursue = true, crime = true, again = true })
+  local d = order(fresh1)
+  check('finding 863: a guard goes on to arrest, once if it already does', d ~= nil and d.kind == 'chaseagain' and d.target == body, d and tostring(d.kind) or 'none')
+  check('...and is alarmed about that player', actors.crimePursuers[3] ~= nil and next(actors.crimePursuers[3]) ~= nil)
+  actors.crimePursuers[3] = nil
+  actors.handlers.MP_ActorAI({ ref = fresh1, cellKey = '0,0', epoch = 2, combat = 3, pursue = true, crime = true })
+  check('a chase claimed by a thief\'s own client is remembered too', actors.crimePursuers[3] ~= nil and got(fresh1, 'StartAIPackage').type == 'Pursue')
+  fresh1.events = {}
+  actors.handlers.MP_ActorAI({ ref = hurt, cellKey = '0,0', epoch = 2, combat = 3, crime = true, again = true })
+  d = order(hurt)
+  check('...a fight over a crime goes on', d ~= nil and d.kind == 'fightagain')
+  check('...and ends when the fine is paid', actors.calmCrimeWitnesses(3, body) == 1 and (order(hurt) or {}).kind == 'stopcombat')
+
 print('world.lua -- dayspassed counts from the vanilla start, on every engine alike')
 do
   package.loaded['scripts.mp.world'] = nil
@@ -7669,6 +7685,13 @@ do
     check('finding 536: ...a copy that has it already does not stack it again', #stack == 1, tostring(#stack))
     comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'fightagain', target = other })
     check('finding 536: ...a fight with someone else is another fight', #stack == 2)
+    local active
+    package.loaded['openmw.interfaces'].AI = { getActivePackage = function() return active end,
+      startPackage = function(p) active = p; stack[#stack + 1] = p.type end }
+    stack = {}
+    comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'chaseagain', target = foe })
+    comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'chaseagain', target = foe })
+    check('finding 863: a guard told again whom to arrest sets out once', #stack == 1 and stack[1] == 'Pursue' and active.target == foe)
     package.loaded['openmw.interfaces'].AI = nil
   end
   comp.eventHandlers.mpSetEquipment({ [16] = 'iron dagger' })
@@ -29494,8 +29517,7 @@ do
   -- A client-judged theft's chase claimed by player 8 lands in crimePursuers under the guard's key.
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('a guard\'s chase over a client claim is remembered per thief (alarmed about them)',
-    ac:find("elseif data.crime == true and pursue and mp.isSystem() then", 1, true) ~= nil
-    and ac:find("local list = actors.crimePursuers[data.combat] or {}", 1, true) ~= nil)
+    ac:find("local lists = data.pursue == true and actors.crimePursuers or actors.crimeWitnesses", 1, true) ~= nil)
   engineAlp = {}
   for k in pairs(actors.crimeWitnesses) do actors.crimeWitnesses[k] = nil end
   -- alarmedAbout reads the claims by the witness's ref key (refKeyOf is local to actors.lua): a

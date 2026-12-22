@@ -2956,6 +2956,17 @@ function actors.fightsWaitTick(now)
         end
     end
 end
+-- (Peer) A fight or a chase over a crime. crime-law F4: a witness's fight over a client-judged theft carries
+-- no crime id here, so the engine's calm-down on a paid fine never ran. Remembered per thief;
+-- MP_CrimeCleared (quests.lua) ends exactly this fight (calmCrimeWitnesses). OT3-1063 (015): a guard
+-- chasing to arrest is alarmed about that player (alp).
+function actors.noteCrimeFoe(obj, data)
+    if data.crime ~= true or not mp.isSystem() then return end
+    local lists = data.pursue == true and actors.crimePursuers or actors.crimeWitnesses
+    lists[data.combat] = lists[data.combat] or {}
+    lists[data.combat][refKeyOf(obj)] = data.pursue == true or obj
+    actors.mindGen = actors.mindGen + 1
+end
 actors.handlers.MP_ActorAI = function(data)
     local obj = actorOf(data)
     if mp.isSystem() and not (obj and actors.scriptsUp(obj)) and data.position == nil and data.done ~= true and data.hold == nil then
@@ -3032,7 +3043,7 @@ actors.handlers.MP_ActorAI = function(data)
             local key = refKeyOf(obj)
             actors.fightsWaiting[key] = nil
             if type(data.combat) == 'number' and not foe then -- finding 862
-                if not data.pursue then data.again = true end -- it may have seen the player by then: one fight
+                data.again = true -- it may have seen the player by then: one fight
                 actors.fightsWaiting[key] = { data = data, till = core.getRealTime() + actors.FIGHT_WAIT_S }
                 return
             end
@@ -3052,7 +3063,10 @@ actors.handlers.MP_ActorAI = function(data)
         -- Finding 536: said again for a newcomer. The actor's own script knows whether this fight
         -- is on it already; no second package and no second shout for those who saw it start.
         if data.again == true then
-            if foe then pcall(function() obj:sendEvent('MP_ScriptOrderSelf', { kind = 'fightagain', target = foe }) end) end
+            if foe and not (data.pursue == true and not mp.isSystem()) then -- a chase is the holder's alone (561)
+                actors.noteCrimeFoe(obj, data) -- finding 863: a new engine is told a crime's fight like this
+                pcall(function() obj:sendEvent('MP_ScriptOrderSelf', { kind = data.pursue == true and 'chaseagain' or 'fightagain', target = foe }) end)
+            end
             return
         end
         if foe then
@@ -3064,21 +3078,7 @@ actors.handlers.MP_ActorAI = function(data)
             -- "in combat" and could not be talked to for the rest of the visit.
             if pursue and not mp.isSystem() and not held[data.cellKey or ''] then return end
             pcall(function() obj:sendEvent('StartAIPackage', { type = pursue and 'Pursue' or 'Combat', target = foe }) end)
-            -- crime-law F4: a witness's fight over a client-judged theft carries no crime id
-            -- here, so the engine's calm-down on a paid fine never ran. Remembered per thief;
-            -- MP_CrimeCleared (quests.lua) ends exactly this fight (calmCrimeWitnesses).
-            if data.crime == true and not pursue and mp.isSystem() then
-                local list = actors.crimeWitnesses[data.combat] or {}
-                actors.crimeWitnesses[data.combat] = list
-                list[refKeyOf(obj)] = obj
-                actors.mindGen = actors.mindGen + 1
-            elseif data.crime == true and pursue and mp.isSystem() then
-                -- OT3-1063 (015): a guard chasing to arrest is alarmed about that player (alp).
-                local list = actors.crimePursuers[data.combat] or {}
-                actors.crimePursuers[data.combat] = list
-                list[refKeyOf(obj)] = true
-                actors.mindGen = actors.mindGen + 1
-            end
+            actors.noteCrimeFoe(obj, data)
             -- The provoking shout (#227): rolled here, once at the fight's start, UNLESS the
             -- holder is known to relay its own AI's lines (OT3-278 actors.noteVoice): then every
             -- viewer plays the same relayed line instead. Known = a relayed combat voice reached

@@ -197,9 +197,9 @@ return function(check, stubs, fresh)
     table.concat(alp, ' ') == '1: 20:1=2 40:', table.concat(alp, ' '))
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   local _, writes = src:gsub('actors%.mindGen = actors%.mindGen %+ 1', '')
-  check('every place that files or drops a claimed crime counts it', writes == 3
-    and src:find('list[refKeyOf(obj)] = obj\n                actors.mindGen', 1, true) ~= nil
-    and src:find('list[refKeyOf(obj)] = true\n                actors.mindGen', 1, true) ~= nil, tostring(writes))
+  check('every place that files or drops a claimed crime counts it', writes == 2 -- filed in noteCrimeFoe, dropped in calmCrimeWitnesses
+    and src:find('lists[data.combat][refKeyOf(obj)] = data.pursue == true or obj\n    actors.mindGen', 1, true) ~= nil
+    and select(2, src:gsub('actors%.noteCrimeFoe%(obj, data%)', '')) == 3, tostring(writes)) -- its definition and two calls
 
   -- Finding 612: ONE SCAN OF THE ACTORS A FRAME, HOWEVER MANY CELLS ARE HELD. The snapshot scanned
   -- every actor of the peer once per held cell, all in one frame: with 162 cells and 500 actors
