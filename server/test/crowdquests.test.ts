@@ -239,3 +239,48 @@ test('every kind of quest step goes through, and stays the questing character\'s
   const mixed = strangers.filter((s, i) => doc(s.charId).journal?.['q_main'] !== 10 + (i % 10) * 10 || doc(s.charId).bounty !== 5 * (i + 1));
   assert.equal(mixed.length, 0, 'and every stranger is still at their own stage with their own bounty');
 });
+
+// THE THIEVES, THE LITTERERS, THE DUELLISTS. The quest item is in a living NPC's pocket: 100 strangers lift it
+// first, all at once; then they kill that NPC in the shared world, strip the body, bury the cell in junk
+// past its cap, duel each other and log out in the middle of it. Checked, no defect found.
+test('a quest item in an NPC\'s pocket or on the body is still there for the questing character after 100 strangers robbed both', async (t) => {
+  const { server, peer, epoch, join, strangers } = await crowdWorld(t, { config: { cellReset: { enabled: false } } });
+  const q = await join('Quester');
+  const ITEM = 'dwemer puzzle box';
+  peer.sendEvent('ContainerOpen', { ref: R(80), cellKey: CELL, gold: 20, contents: [{ id: ITEM, n: 1 }] });
+  await settle();
+  const lift = (p: typeof q, opId: number, pick: boolean) => p.c.sendEvent('ContainerOpRequest',
+    { ref: R(80), cellKey: CELL, opId, op: 'take', itemId: ITEM, n: 1, ...(pick ? { pick: true } : {}) });
+  const got = async (p: typeof q, opId: number) => (await p.c.waitEvent('ContainerOpResult', (v) => (v as Body)['opId'] === opId, 15_000)).value as Body;
+  // 1. PICKPOCKET, all at once; nobody answers the rolls in time (a busy peer), q comes last.
+  strangers.forEach((s) => lift(s, 1, true));
+  const lifted = await Promise.all(strangers.slice(0, 50).map((s) => got(s, 1)));
+  assert.equal(lifted.filter((r) => r['ok'] !== true).length, 0, 'each stranger lifts their own copy');
+  // 2. DUELS, LITTER past the cell's cap, and half of the crowd gone mid-step.
+  for (let i = 0; i + 1 < strangers.length; i += 2) {
+    strangers[i]!.c.sendEvent('DuelRequest', { name: strangers[i + 1]!.name });
+    strangers[i + 1]!.c.sendEvent('DuelRequest', { name: strangers[i]!.name });
+  }
+  for (let k = 0; k < 6; k++) {
+    for (const s of strangers) s.c.sendEvent('ObjectSpawnRequest', { tempId: 100 + k, recordId: 'misc_junk', cellKey: CELL, x: 4096 + k, y: 4096, z: 0, rotZ: 0, count: 1 });
+    await settle(250);
+  }
+  const duelling = strangers.filter((s) => s.c.inbox.events.some((e) => JSON.stringify(e.value instanceof Map ? [...e.value] : e.value).includes('duel_begins')));
+  assert.ok(duelling.length >= 90, `${duelling.length} of 100 strangers are in a duel`);
+  q.c.sendEvent('ResyncRequest', { cellKey: CELL });
+  const ground = Object.keys(((await q.c.waitEvent('WorldCellState', (v) => (v as Body)['cellKey'] === CELL && Object.keys((v as { placed?: Body }).placed ?? {}).length > 0)).value as { placed: Body }).placed).length;
+  assert.equal(ground, 500, 'the cell is at its litter cap');
+  strangers.slice(60).forEach((s) => s.c.close());
+  assert.equal((await (async () => { lift(q, 7, true); return got(q, 7); })())['ok'], true, 'the pocket still holds it for q');
+  lift(q, 8, true);
+  assert.equal((await got(q, 8))['ok'], false, 'once');
+  // 3. THE BODY. The strangers kill the NPC; another character who never robbed it finds the item on it.
+  const late = await join('Latecomer');
+  peer.sendEvent('ActorDeath', { ref: R(80), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'some thief', hitters: strangers.slice(0, 40).map((s) => s.id) });
+  await settle();
+  strangers.slice(0, 40).forEach((s) => lift(s, 2, false));
+  await settle(400);
+  lift(late, 9, false);
+  assert.equal((await got(late, 9))['ok'], true, 'the body still holds it for someone who has not taken it');
+  assert.ok(server.roster.inWorld().some((p) => p.charId === q.charId), 'q is still connected');
+});
