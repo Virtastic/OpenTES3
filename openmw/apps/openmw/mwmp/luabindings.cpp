@@ -1084,6 +1084,8 @@ namespace MWMP
                 return;
             setAvatarKey(obj.as<MWLua::Object>().id(), std::string(character));
         };
+        // Finding 1131, client: the character played here, for the size of its diseases (steadyroll.hpp).
+        api["setOwnCharacter"] = [](std::string_view character) { setOwnCharacter(std::string(character)); };
         // Finding 524: this avatar's character has opened a door that is locked or trapped here.
         api["noteDoorOpened"] = [](const sol::object& door, const sol::object& avatar) {
             if (!door.is<MWLua::Object>() || !avatar.is<MWLua::Object>())

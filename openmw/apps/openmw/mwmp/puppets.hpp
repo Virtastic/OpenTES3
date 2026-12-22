@@ -233,6 +233,11 @@ namespace MWMP
      *  every session, so marks keyed by the body were orphaned by a relog and the witnesses never
      *  calmed. The server's character id is the key; a body with none uses its own RefNum. */
     void setAvatarKey(ESM::RefNum avatar, const std::string& character);
+    /** Finding 1131, client: the server's id of the character played here (empty: none). */
+    void setOwnCharacter(const std::string& character);
+    /** The server's id of the character this body is: an avatar's on the sim peer, our own for the
+     *  local player; empty for everybody else, and before the server named one. */
+    std::string characterOf(ESM::RefNum actor, bool localPlayer);
     /** The current body of that character, unset when none. */
     ESM::RefNum avatarBodyOf(const std::string& character);
     /** A CRIME MAKES THE WITNESS HOSTILE TO THE CRIMINAL ONLY. Vanilla raises the witness's base

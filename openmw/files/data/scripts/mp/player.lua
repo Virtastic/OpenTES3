@@ -1671,6 +1671,18 @@ local function dispatch(cmd)
             pendingTestEquip = { id = grantId, slot = tonumber(grantSlot), until_ = core.getRealTime() + 5 }
         end
         -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+        -- bars: health, magicka and fatigue on THIS engine, in hundredths, a running Fortify in `c` (s2085: the
+        -- mirrors selfStats/selfFt/selfMagicka are the peer's word, and whole numbers).
+        if cmd == 'bars' then
+            local ok, v = pcall(function()
+                local d, out = types.Actor.stats.dynamic, {}
+                for k, f in pairs({ hp = d.health, mp = d.magicka, ft = d.fatigue }) do
+                    out[k] = { c = math.floor(f(self).current * 100 + 0.5) / 100, b = math.floor(f(self).base * 100 + 0.5) / 100 }
+                end
+                return json.encode(out)
+            end)
+            mp.set('bars', ok and v or ('err:' .. tostring(v)))
+        end
         -- unequip:<slot>: take off what a slot holds, the rest stays on (OT3-1085, s1313: the same
         -- character fights with its fists, then with a dagger, then with its fists again).
         local unSlot = cmd:match('^unequip:(%d+)$')

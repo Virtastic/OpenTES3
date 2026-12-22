@@ -773,6 +773,7 @@ dispatch.SessionWelcome = function(msg)
     triedTicket = false
     net.characters =(type(msg.characters) == 'table' and msg.characters ~= json.null) and msg.characters or {}
     net.characterId = tostring(msg.characterId or '')
+    if mp.setOwnCharacter and not mp.isSystem() then pcall(mp.setOwnCharacter, net.characterId) end -- finding 1131
     net.profile = (type(msg.profile) == 'table' and msg.profile ~= json.null) and msg.profile or {}
     desiredCharId = nil -- confirmed (or refused before we got here); default is right now
     -- OT3-278: the callback and the mirrors are not the join: one that throws (json.null in a
