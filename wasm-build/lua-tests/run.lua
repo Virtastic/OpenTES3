@@ -11656,6 +11656,40 @@ do
   check('and once the state is here a change is filed', sent('change') == 2 and sent('nolore') == nil, tostring((sent('change'))))
 end
 
+print("finding 1391 quests.lua -- with script classes off, what these scripts do by themselves is filed and is there at the next login")
+for _, x in ipairs({
+  { 'hircine1Script', 'speech', 1, 'finding 131: Hircine has begun to speak' },
+  { 'beastbearScript', 'companion', 1, 'findings 787 and 1270: the bear lets the arrow be taken' },
+  { 'werestatue1Script', 'doonce', 1, 'finding 887: the statue has let its werewolf out' },
+  { 'werestatue2Script', 'doonce', 1, 'finding 887: and the other kind' },
+}) do
+  local filed
+  local function page(named, play)
+    local e, q = questEnv()
+    local cell = { isExterior = false, name = 'Solstheim, Mortrag Glacier: Entry' }
+    local player = { id = 'player', cell = cell }
+    q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'solstheim, mortrag glacier: entry' end })
+    local obj = { id = 'obj', recordId = 'obj', contentFile = 'bloodmoon.esm', isValid = function() return true end, cell = cell }
+    cell.getAll = function() return { obj } end
+    local vars = { [x[2]] = 0 }
+    e.world.mwscript.getLocalScript = function(o) return o.id == 'obj' and { recordId = x[1], variables = vars } or nil end
+    q.handlers.MP_OwnScripts({ ids = named and { string.lower(x[1]) } or { 'pub_balmora_eight' } })
+    if filed then q.handlers.MP_MemberVarUpdate({ ref = obj, name = x[2], value = filed, replay = true }) end
+    q.cellStateHere('Solstheim, Mortrag Glacier: Entry')
+    for i = 1, 12 do
+      if i == 7 and play then vars[x[2]] = x[3] end -- nobody clicked and nobody spoke
+      e.advance(1); q.tick(e.now())
+    end
+    for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == x[2] then filed = c.body.value end end
+    return vars[x[2]]
+  end
+  page(false, true)
+  check(x[4] .. ': not filed by a page that was not told of the script', filed == nil, tostring(filed))
+  page(true, true)
+  check(x[4] .. ': filed', filed == x[3], tostring(filed))
+  check(x[4] .. ': known after a login', page(true, false) == x[3])
+end
+
 print("OT3-153 quests.lua -- with the class table off, OwnScripts names the rent scripts; nothing else is watched")
 do
   local e, q = questEnv()

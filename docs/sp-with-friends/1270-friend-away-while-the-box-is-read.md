@@ -14,3 +14,5 @@
 - **Fix:** the wait is kept by character on both sides, and a value for a friend who is away is written on their character, where the
   next load of the cell reads it.
 - **Proof:** `server/test/questcredit.test.ts` ("finding 1270"), which failed before. Server rebuild. OT3-2433.
+
+**With script classes off** this was not cured until [1391](1391-forgotten-with-script-classes-off.md): the page did not file the bear's `companion`.

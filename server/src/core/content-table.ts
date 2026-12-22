@@ -454,6 +454,16 @@ export class ContentTable {
    *  saw the player (the ring of the Mages Guild's expulsions, Ahnassi, Nibani Maesa, Caius, the innkeepers): with the
    *  class table off they are filed per character too, or the count starts again at every login. */
   dayKeeperScripts: ReadonlySet<string> = new Set();
+  /** Finding 1391: client-class scripts on an object that hide it once (887: Hircine at the Wild Hunt, the statues of his maze)
+   *  or would hand something over again (1390: Maryn's chest), if they forgot that they did. Lowercased. */
+  private onceScripts: ReadonlySet<string> = new Set();
+  /** Finding 1391: every script a page files by itself although the class table is off: those that note the day, `onceScripts`,
+   *  and the script of an object whose local a stage hands on to a friend (787, 1270: the server waits for its report). */
+  scriptsToKeep(): string[] {
+    const credited = [...(this.effectTables?.stageLocals?.values() ?? [])].flat()
+      .map((x) => this.clientLocalScripts.get(x.slice(x.indexOf('@') + 1))).filter((x): x is string => x !== undefined);
+    return [...new Set([...this.dayKeeperScripts, ...this.onceScripts, ...credited])];
+  }
   /** OT3-777: [sharing] personalDayCounters, read at the next setScriptClasses (load sets it first). */
   personalDayCounters = false;
 
@@ -484,6 +494,7 @@ export class ContentTable {
     const selfKept = new Set<string>();
     const dayCounters = new Set<string>();
     const dayKeepers = new Set<string>(); // finding 1280
+    const onces = new Set<string>(); // finding 1391
     this.onceHidden = new Map();
     this.ways = new Map();
     this.fromZero = new Map();
@@ -506,6 +517,7 @@ export class ContentTable {
       if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) {
         local.add(id.toLowerCase());
         if (row.run === 'client' && Array.isArray(row.analysis?.globalsRead) && row.analysis.globalsRead.includes('day')) dayKeepers.add(id.toLowerCase());
+        if (row.run === 'client' && (row.analysis?.hidesOnce || Array.isArray((row.analysis as { givesAgain?: unknown } | undefined)?.givesAgain))) onces.add(id.toLowerCase());
         carriers.set(id.toLowerCase(), new Set(row.attachedTo.filter((a): a is string => typeof a === 'string').map((a) => a.toLowerCase()))); // OT3-900
       }
       const run = dayCounter && this.personalDayCounters ? 'client' : row?.run;
@@ -587,6 +599,7 @@ export class ContentTable {
     this.censusClasses = census;
     this.dayCounterScripts = dayCounters;
     this.dayKeeperScripts = dayKeepers;
+    this.onceScripts = onces;
     this.storyGlobalScripts = storyScripts;
     this.selfKeptScripts = selfKept;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;

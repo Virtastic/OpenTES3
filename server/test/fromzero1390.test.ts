@@ -4,6 +4,8 @@
 // object. The character's own values came with the state of the cell, a moment after the player, and until then the
 // scripts there ran from the start: Maryn's chest got five more raw ebony, the Puzzle Canal took its bridges away, an NPC
 // spoke to the player again. The scanner names such scripts now, and what they remember goes out at login.
+// Finding 1391: with [sharing] scriptClasses off a page files only the scripts the server names (OwnScripts): those that
+// hide their object once, hand something over, or hold a local that a stage hands on to a friend belong to them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -55,19 +57,41 @@ for (const scriptClasses of [true, false]) {
   });
 }
 
+test('finding 1391: with script classes off the page is told to keep what such a script remembers', async (t) => {
+  for (const [what, extra, named] of [['hides its object once', { hidesOnce: { doonce: 1 } }, ['chestscript']], ['hands something over', { givesAgain: ['gold_001'] }, ['chestscript']],
+    ['neither', { actsFromZero: ['doonce'] }, undefined]] as const) {
+    const w = await groupWorld(t, { sharing: { scriptClasses: false } }, { [GROUP_CELL]: { 'c:99:0': { id: 'other' } } }, rows(extra));
+    const a = await w.join('Avis');
+    const ids = (a.c.inbox.events.find((e) => e.name === 'OwnScripts')?.value as { ids?: object } | undefined)?.ids;
+    assert.deepEqual(ids === undefined ? undefined : Object.values(ids), named, what);
+  }
+});
+
 const skip = MW && existsSync(join(MW, 'Bloodmoon.esm')) ? false : 'no retail Data Files';
-test('finding 1390 on the retail masters', { skip }, async () => {
-  const { ContentTable } = await import('../src/core/content-table');
-  type Scan = { scriptClasses: Record<string, { run: string; attachedTo?: string[]; analysis: Record<string, unknown> }>; clientLocals: Record<string, Record<string, string>> };
+test('findings 1390 and 1391 on the retail masters', { skip }, async () => {
+  const { ContentTable, ownLocalScriptIds } = await import('../src/core/content-table');
+  const { buildEffectTables } = await import('../src/phase/effectcheck');
+  type Scan = { scriptClasses: Record<string, { run: string; attachedTo?: string[]; analysis: Record<string, unknown> }>; clientLocals: Record<string, Record<string, string>>; quests: object };
   const { defaultContentList } = await import(join(ROOT, 'server', 'tools', 'content-args.mjs')) as { defaultContentList(d: string): string[] };
   const scanned = (sq.scan as (f: string[]) => Scan)(defaultContentList(MW!));
   const c = scanned.scriptClasses;
   for (const id of ['puzzlecanal', 'colonychestmaryn', 'manisvirmscript', 'werestatue1script', 'werestatue2script', 'beastbearscript']) {
     assert.ok(Array.isArray(c[id]?.analysis.actsFromZero), `${id} must not start from zero`);
   }
+  assert.deepEqual(Object.fromEntries(Object.entries(c).filter(([, x]) => x.run === 'client' && x.attachedTo?.length && x.analysis.givesAgain).map(([id, x]) => [id, x.analysis.givesAgain])),
+    { colonychestmaryn: ['ingred_raw_ebony_01'], glenmorilravencave: ['glenmoril_ring_bm'], ulfgarghostscript: ['ulfgar_ring'] });
   const table = ContentTable.defaults();
+  table.effectTables = buildEffectTables(scanned as never, scanned.quests as never);
   table.setClientLocalRefs(scanned.clientLocals);
   table.setScriptClasses(c as never);
+  const named = ownLocalScriptIds(table.scriptClasses, table.scriptsToKeep());
+  // 131: Hircine's opening speech; 787 and 1270: the bear's pack; 887: the statues of the maze; 1390: Maryn's chest.
+  const days = new Set(table.dayKeeperScripts); // finding 1280
+  assert.ok(named.includes('expelledmg'), 'the day keepers stay');
+  assert.deepEqual(named.filter((id) => !days.has(id)).sort(), ['beastbearscript', 'colonychestmaryn', 'daedraboethiah2', 'forcefieldscript', 'glenmorilravencave', 'hircine1script',
+    'karrodguardscript', 'lorkhanheart', 'powerboxscript', 'prisonerscript', 'puzzlecanal', 'redorancouncilor', 'rockslide', 'sotha_sothasil', 'spuriousscript', 'therdonscript',
+    'ulfgarghostscript', 'weatherpowerscript', 'werestatue1script', 'werestatue2script'], 'filed with script classes off');
+  assert.ok(!named.includes('lookoutscript'), 'not every script');
   const canal = Object.entries(scanned.clientLocals['vivec, puzzle canal, center'] ?? {}).find(([, id]) => id === 'puzzlecanal')![0];
   assert.deepEqual([...(table.memberRestoreOf(canal) ?? [])].sort(), ['state', 'timer']);
 });

@@ -43,3 +43,5 @@ second werewolf).
 
 `hiddenonce887.test.ts`, 3 tests: the first two fail before the fix; on the retail masters the scripts are
 found. Of the objects no quest table lists, the fix reaches exactly these ten.
+
+**With script classes off** this was not cured until [1391](1391-forgotten-with-script-classes-off.md): the page did not file that a statue had been used.
