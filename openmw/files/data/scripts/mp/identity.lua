@@ -1636,6 +1636,7 @@ function identity.reset()
     pendingWolfBar = nil -- OT3-899
     restoreCheck = nil -- OT3-820
     peerPending, peerCancel = {}, {} -- OT3-820: a new session's peer adds start from none
+    identity.applyAbsorb({ lv = true }) -- finding 674: the peer owes a new session (a new id) no word of them
     talkedTo = {}
     -- SHUT THE GATE AGAIN. reset() runs every tick while we are not Joined -- a disconnect, a
     -- reconnect, a world hop -- and leaving baselineReady true across that reopens the exact
@@ -2368,7 +2369,7 @@ end
 -- instances hold now; applied as modifier deltas against what we applied before, so the gain ends
 -- exactly when the peer's instance does (expiry, dispel, target gone), and a refused or reflected
 -- hit never gave any. Modifiers are never saved (the restore writes .base), so a relog starts at
--- zero with `absorbApplied` empty. `dyn` (Absorb Health/Magicka/Fatigue moved since the last report)
+-- zero with `absorbApplied` empty, and identity.reset takes them off for a reconnect in this page. `dyn` (Absorb Health/Magicka/Fatigue moved since the last report)
 -- is only mirrored: the avatar's own bars already carry it (finding 265, below).
 local absorbApplied = {}
 -- The owner's side: what to add to each stat modifier to go from what it applied (`applied`) to

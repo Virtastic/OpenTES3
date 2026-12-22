@@ -19984,6 +19984,50 @@ do
   end
 end
 
+print('finding 674 -- an Absorb\'s gain does not outlive the session or the sim peer that gave it')
+do
+  fresh()
+  local e = stubs.install({})
+  local idm = require('scripts.mp.identity')
+  e.attrs.strength = { base = 50, damage = 0, modifier = 5 } -- 5 of a potion's
+  e.skills.longblade = { base = 40, damage = 0, modifier = 0 }
+  idm.applyAbsorb({ lv = true, levels = { { stat = 'attr:strength', mag = 10 }, { stat = 'skill:longblade', mag = 7 } } })
+  check('the gain is on while the peer reports it', e.attrs.strength.modifier == 15 and e.skills.longblade.modifier == 7,
+    tostring(e.attrs.strength.modifier) .. '/' .. tostring(e.skills.longblade.modifier))
+  idm.reset() -- the link dropped; the next session has a new player id, which the peer owes nothing
+  idm.reset() -- every tick outside Joined
+  check('a dropped connection takes it back off, once, and nothing else', e.attrs.strength.modifier == 5 and e.skills.longblade.modifier == 0,
+    tostring(e.attrs.strength.modifier) .. '/' .. tostring(e.skills.longblade.modifier))
+  idm.applyAbsorb({ lv = true, levels = { { stat = 'attr:strength', mag = 4 } } })
+  check('the next session\'s report counts from nothing', e.attrs.strength.modifier == 9, tostring(e.attrs.strength.modifier))
+
+  -- The peer's half: a simulator that started again (or a new session's avatar) says once what it holds.
+  local env = stubs.install({ system = true })
+  package.loaded['scripts.mp.world'] = nil
+  package.loaded['scripts.mp.variants'] = nil
+  local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+  local first = combat.absorbReport(3, 100)
+  check('the first report of an avatar says its set, empty here', type(first) == 'table' and first.lv == true
+    and type(first.levels) == 'table' and #first.levels == 0 and first.dyn == nil, tostring(first))
+  check('...once', combat.absorbReport(3, 100.5) == nil and combat.absorbReport(3, 101) == nil)
+  local victim = { id = 'vv', isValid = function() return true end }
+  local running = { { caster = { id = 'av3' }, effects = { { id = 'absorbattribute', affectedAttribute = 'strength', magnitudeThisFrame = 10 } } } }
+  env.types.Actor.isDead = function() return false end
+  env.types.Actor.activeSpells = function() return running end
+  local clock = 200
+  env.core.getRealTime = function() return clock end
+  combat.noteAbsorbTarget(victim, 3, { id = 'av3' })
+  local on = combat.absorbReport(3, 200)
+  check('a running Absorb is reported', on and on.lv == true and #on.levels == 1 and on.levels[1].mag == 10)
+  running, clock = {}, 210
+  local off = combat.absorbReport(3, 210)
+  check('...and its end', off and off.lv == true and #off.levels == 0 and combat.absorbReport(3, 211) == nil)
+  if combat.forgetAbsorb then combat.forgetAbsorb(3) end
+  check('a player who left the world is forgotten', combat.forgetAbsorb ~= nil and combat.absorbReport(3, 212) ~= nil)
+  package.loaded['scripts.mp.world'] = nil
+  package.loaded['scripts.mp.variants'] = nil
+end
+
 print('avatars.lua -- the avatar bounty is the server\'s newest word, not a doc applied a frame late (OT3-278)')
 do
   stubs.install({ system = true })

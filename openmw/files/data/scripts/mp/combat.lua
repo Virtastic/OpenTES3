@@ -1240,7 +1240,7 @@ end
 -- body is the one the player plays. Nothing lands at all (refused, reflected, absorbed by Spell
 -- Absorption, fully resisted) = no instance = no gain.
 local absorbTargets = {}
-local absorbLast = {} -- [attackerId] = { levels = fingerprint, at = t, carry = { health = frac } }
+local absorbLast = {} -- [attackerId] = { levels = fingerprint said (nil: none yet), at = t, carry = { health = frac } }
 local ABSORB_GRACE = 2 -- s: activeSpells:add is queued, the instance shows a frame later
 function combat.noteAbsorbTarget(victim, attackerId, casterObj)
     local aid = tonumber(attackerId)
@@ -1268,11 +1268,14 @@ end
 -- The `absorb` field of attacker `aid`'s AvatarEffectsBatch entry, or nil when nothing changed.
 -- { levels = { { stat = 'attr:strength', mag = 10 } }, lv = true } replaces the owner's whole set;
 -- dyn = { { stat = 'health', amt = 3 } } adds what was transferred since the last report.
+-- Finding 674: the FIRST report of a player says the set even when it is empty. A sim peer that started
+-- again knows none of the instances its predecessor reported, and the owner still wears their gain.
 function combat.absorbReport(aid, now)
     local t = absorbTargets[aid]
     local last = absorbLast[aid]
-    if not t and not last then return nil end
-    last = last or { levels = '', at = now, carry = {} }
+    if not t and last and last.levels == '' then return nil end
+    last = last or { at = now, carry = {} }
+    absorbLast[aid] = last
     local dt = math.max(0, math.min(5, now - (last.at or now)))
     last.at = now
     local levels, rates = {}, {}
@@ -1316,9 +1319,10 @@ function combat.absorbReport(aid, now)
             report.dyn[#report.dyn + 1] = { stat = stat, amt = whole }
         end
     end
-    if not absorbTargets[aid] and fps == '' then absorbLast[aid] = nil else absorbLast[aid] = last end
+    if not absorbTargets[aid] and fps == '' then last.carry = {} end
     return report
 end
+function combat.forgetAbsorb(aid) absorbTargets[aid], absorbLast[aid] = nil, nil end -- left the world
 
 function combat.init(d)
     deps = d
