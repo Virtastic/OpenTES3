@@ -454,6 +454,9 @@ function identity.notePeerBars(hp, mpv, ft, bases)
     -- before it was ever measured. Deterministically so for a rest (s150: 8 hours healed
     -- nothing that stuck). Measure now, then let the report set the baseline.
     if trackLocalChange then trackLocalChange() end
+    -- OT3-1063 finding 430: a blow is the PEER's bar falling between two of its own reports. Our bar
+    -- being above a report is no sign of one: a potion heals here first and the peer a moment later.
+    identity.hpFell = tracked.hp.peer ~= nil and type(hp) == 'number' and hp < tracked.hp.peer
     local v = { hp = hp, mp = mpv, ft = ft }
     for k, t in pairs(tracked) do
         if v[k] ~= nil then

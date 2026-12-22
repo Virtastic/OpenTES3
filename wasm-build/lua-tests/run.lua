@@ -7161,6 +7161,34 @@ do
     for _, l in ipairs(saidS) do if l:find('handler MP_SelfStats failed', 1, true) then failedS = true end end
     check('MP_SelfStats takes a report with only hp.c (missing b, a bar without c) without throwing',
       okS and not failedS and env.calls.testSet['selfStats'] == '12/0', table.concat(saidS, ' | '))
+    -- OT3-1063 finding 430: the blow lands on the peer, so this report is all the owner's engine hears of it.
+    local hpBar = { current = 60, base = 60, modifier = 0 }
+    local dynWas, soundWas = rawget(env.types.Actor.stats, 'dynamic'), rawget(package.loaded['openmw.core'], 'sound')
+    env.types.Actor.stats.dynamic = { health = function() return hpBar end, magicka = function() return { current = 1, base = 1 } end, fatigue = function() return { current = 1, base = 1 } end }
+    local thuds, flashes = 0, 0
+    package.loaded['openmw.core'].sound = { playSound3d = function(n) if n == 'Health Damage' then thuds = thuds + 1 end end }
+    local flashWas = rawget(mpm, 'hitFlash')
+    mpm.hitFlash = function() flashes = flashes + 1 end
+    local function report(c, localNow)
+      if localNow then hpBar.current = localNow end
+      thuds, flashes = 0, 0
+      script.eventHandlers.MP_SelfStats({ hp = { c = c, b = 60 } })
+      return thuds, flashes
+    end
+    report(60, 60)
+    local th, fl = report(48)
+    check('finding 430: a blow taken on the peer flashes the screen red and is heard, as in the game', th == 1 and fl == 1, th .. ' sounds, ' .. fl .. ' flashes')
+    th, fl = report(48)
+    check('finding 430: control: an unchanged bar does neither', th == 0 and fl == 0, th .. '/' .. fl)
+    -- A potion: this engine heals at once, the peer's reports follow a moment behind, still rising.
+    local ths, fls = 0, 0
+    for i = 1, 6 do local a, b = report(48 + i, 48 + i + 2); ths, fls = ths + a, fls + b end
+    check('finding 430: healing makes no sound of damage and no flash', ths == 0 and fls == 0, ths .. ' sounds, ' .. fls .. ' flashes in 6 reports')
+    th, fl = report(50, 58)
+    check('finding 430: a blow during a heal still shows', th == 1 and fl == 1, th .. '/' .. fl)
+    env.types.Actor.stats.dynamic, package.loaded['openmw.core'].sound, mpm.hitFlash = dynWas, soundWas, flashWas
+    local lbF = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+    check('finding 430: the engine shows its own hit overlay for it', lbF:find('activateHitOverlay(false)', 1, true) ~= nil)
   end
 end
 

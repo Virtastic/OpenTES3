@@ -2585,7 +2585,11 @@ local script = {
                 local d = types.Actor.stats.dynamic
                 -- The blow landed on the peer, so this engine never ran its hit chain: the
                 -- drop in the bar is the only sign, and it was silent (backlog 130).
-                if data.hp.c < d.health(self).current then core.sound.playSound3d('Health Damage', self) end
+                -- Finding 430: and so is the red flash of a blow (npc.cpp onHit shows it to its own player only).
+                if identity.hpFell and data.hp.c < d.health(self).current then
+                    core.sound.playSound3d('Health Damage', self)
+                    pcall(mp.hitFlash)
+                end
                 -- HARNESS DIAGNOSTIC (s22 #178): the engine holds this body dead while the peer's
                 -- bar is above zero -- the latch the write below cannot clear.
                 local okd, isDead = pcall(types.Actor.isDead, self)

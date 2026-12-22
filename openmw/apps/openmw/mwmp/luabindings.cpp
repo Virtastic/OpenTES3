@@ -620,6 +620,9 @@ namespace MWMP
             res["waitMs"] = waitMs;
             return res;
         };
+        // OT3-1063 finding 430: the vanilla red flash of a blow ([GUI] hit fader), for one that landed on the
+        // sim peer. `false`: a flash still fading is left alone (a fall or a spell already showed it here).
+        api["hitFlash"] = []() { MWBase::Environment::get().getWindowManager()->activateHitOverlay(false); };
         // OT3-1063 finding 429: the player's own "Always Use Best Attack" (player.lua tells the avatar).
         api["bestAttack"] = []() -> bool { return Settings::game().mBestAttack; };
         // Phase 3 input tier: mp.sendInput{seq=,move=,side=,yaw=,pitch=,flags=} -> 0x0102.
