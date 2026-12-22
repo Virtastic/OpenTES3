@@ -165,7 +165,7 @@ test('a character doc written before the table never sends its world-class ids; 
 });
 
 // OT3-153: with the switch off a human gets no table, so it cannot tell which scripts are its own;
-// [sharing] ownLocalScripts (default pub_*, the inn publicans) names the client-class ones whose
+// [sharing] ownLocalScripts (default pub_* and hessionscript, the innkeepers) names the client-class ones whose
 // NPC locals it files outside a conversation. Never to the peer, never a world-class id, and not
 // with the switch on (the table's client list does it).
 test('switch off: a human is told its own rent scripts (OwnScripts); the peer is not', async (t) => {
