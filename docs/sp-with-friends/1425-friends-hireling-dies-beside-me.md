@@ -11,9 +11,11 @@
   who stood by at the death find its own gear, one copy each, without what its owner gave it or took out. No quest item is paid to them. While
   they stay there it is dead for them; once they leave it is alive at its place for them, to be hired (750), and the old body is off their
   record. Left on record, it would have been there again when they lost their own.
-- **As before:** an NPC a quest names gives a friend without that quest no answer (496, and 743's own test).
-- **Left:** a friend who took its gear meets it alive with its gear at its place. Friends who hire it one after the other, and lose it each time,
-  all find gear each time.
+- **As before:** an NPC a quest names gives a friend without that quest no answer (496, and 743's own test). By reading, their
+  page opens the window at once with its own copy of the gear, and each thing they take goes back with
+  "That is not here in the story you are in."
+- **Left:** friends who hire it one after the other, and lose it each time, all find its gear each time: 33 gold at most (KNOWN-LIMITS-V2).
+  Read, not seen: whoever took its clothes may see it without them at its place until the page is loaded again.
 - **Proof:** `hirelingbody1425.test.ts`, five tests on a real server: either of the two leads, nobody had looked into it before, the simulator's answer
   comes late, somebody has left by then, a quest item, a quest's NPC. Four fail without the fix, two without the clearing of the record.
   `companioncorpse743.test.ts` passes again, unchanged, with the tests of 645, 566, 708, 750 and 1142. Wired server tests, no engine. Server

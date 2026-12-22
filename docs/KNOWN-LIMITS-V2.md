@@ -127,3 +127,8 @@ Levelled lists and Random rolls run per engine, so the item ledger takes counts 
 sim peer, never from a client. One exception remains: when the peer never answers a roll (it is down or
 does not hold the cell), the first player's own roll is credited. It is bounded to that one roll, logged,
 and rare; accepted for the beta (coordinator decision, product calls delegated by the maintainer).
+
+## OT3-2634: a friend's hireling who dies gives each friend beside it its gear (finding 1425)
+
+Friends who lead out the same NPC one after the other, and lose it each time, all find its gear each time. It is worth 33 gold at most (Mitanne
+Limax's clothes; the slaves 23 or less): only the 155 followers no quest names are concerned, by their retail records.

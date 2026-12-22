@@ -20,7 +20,8 @@ type Msg = Record<string, any>;
 function page() {
   const sent: Msg[] = [];
   let worker: any = null;
-  class FakeWorker { onmessage: any = null; onerror: any = null; onmessageerror: any = null; constructor() { worker = this; } postMessage(m: Msg) { if (m.prefetch) sent.push(m); } }
+  // Finding 1343: the page ends a worker that never says it is up (ctrl[7]).
+  class FakeWorker { onmessage: any = null; onerror: any = null; onmessageerror: any = null; constructor() { worker = this; } postMessage(m: Msg) { if (m.init) Atomics.add(new Int32Array(m.ctrl), 7, 1); if (m.prefetch) sent.push(m); } }
   const location = { href: 'https://play.example/', origin: 'https://play.example', search: '' };
   const window: Record<string, any> = { location };
   const ctx = vm.createContext({
