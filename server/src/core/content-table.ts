@@ -388,6 +388,9 @@ export class ContentTable {
    *  only way out of his room); or the actors an object's OnActivate script counts (finding 694: the
    *  Imperfect's door). Their shared death is a story death (server.ts storyRelevant). */
   private deathStory = new Set<string>();
+  /** Finding 638: the actors a character's quest script sets on each other (analysis.fights of the
+   *  client-run scripts, and what those scripts hang on). */
+  private scriptFighters = new Set<string>();
   /** OT3-265: lowercased cellKey -> the refKeys some quest can change (phase-refs.json). Empty =
    *  no table = no ref is phase-relevant, and every object event takes today's shared path. */
   private phaseRefs = new Map<string, Set<string>>();
@@ -441,6 +444,7 @@ export class ContentTable {
     this.onDeathKinds = new Map();
     this.onDeathSpells = new Map();
     this.deathStory = new Set();
+    this.scriptFighters = new Set();
     const onActivate: string[] = [];
     const story = new Set<string>();
     const worldWritten = new Set<string>();
@@ -472,6 +476,10 @@ export class ContentTable {
       if (Array.isArray(rw) && rw.some((w) => typeof w === 'string' && MOVE_OPS.has(w.toLowerCase()))) moves.add(id.toLowerCase());
       if (run === 'world' || run === 'client' || run === 'both') out[run].push(id.toLowerCase());
       if (run === 'client' && (row?.analysis as { rolledPlace?: unknown } | undefined)?.rolledPlace === true) rolledPlaces.add(id.toLowerCase());
+      const fights = (row?.analysis as { fights?: unknown } | undefined)?.fights;
+      if (run === 'client' && Array.isArray(fights)) for (const a of [...fights, ...(Array.isArray(row?.attachedTo) ? row.attachedTo : [])]) {
+        if (typeof a === 'string') this.scriptFighters.add(a.toLowerCase());
+      }
       if (run === 'client' && Array.isArray(rw) && rw.some((w) => typeof w === 'string' && w.toLowerCase() === 'startcombat')) combats.add(id.toLowerCase());
       if (run === 'client') {
         const mine: string[] = [];
@@ -1167,11 +1175,12 @@ export class ContentTable {
    *  Finding 632: and one whose own OnDeath counts a global kept per character (Aesliip's ten frost
    *  atronachs: `set deaddaedra to deaddaedra + 1`, and the tenth writes the journal), or whose own
    *  death script pays or moves its killer (finding 691: Lord Dregas Volar), or whom a line sets others on
-   *  (finding 626: Athyn Sarethi, set upon in HR_GuardSarethi). */
+   *  (finding 626: Athyn Sarethi, set upon in HR_GuardSarethi), or a quest's script (finding 638: the
+   *  Skaal guards in BM_SkaalAttack, the plaza guards the fabricants attack in TR_MHAttack). */
   storyRelevant(cellKey: string, refKey: string, recordId: string | undefined): boolean {
     return this.isPhaseRef(cellKey, refKey)
       || (recordId !== undefined && (this.storyActors.has(recordId) || this.hasKillStage(recordId) || this.hasDeathStory(recordId) || this.countsForCharacter(recordId)
-        || this.inDialogueFight(recordId)));
+        || this.inDialogueFight(recordId) || this.scriptFighters.has(recordId.toLowerCase())));
   }
 
   countsForCharacter(actor: string): boolean {

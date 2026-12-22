@@ -713,12 +713,21 @@ export function analyzeScript(text, globalNames) {
   // Finding 698: the quests whose stage it asks for: a boss script's SetHealth follows the fighter's stage.
   const journalRead = new Set();
   for (const l of lines) for (const m of l.matchAll(/\bgetjournalindex\s*,?\s*(?:"([^"]+)"|([^\s"()=<>!,]+))/gi)) journalRead.add((m[1] ?? m[2]).toLowerCase());
+  // Finding 638: the actors it sets on each other (`StartCombat skaal_guard_A1`, `"Baslod"->StartCombat
+  // "Falco Galenus"`); a line without a ref is the script's own carrier (attachedTo).
+  const fights = new Set();
+  for (const l of lines) {
+    const m = /^(?:("[^"]+"|[\w'-]+)\s*->\s*)?startcombat\s*[, ]\s*("[^"]+"|[\w'-]+)/i.exec(l);
+    const pair = m ? [m[1] ?? '', m[2]].map((x) => x.replace(/"/g, '').trim().toLowerCase()) : [];
+    if (m && !pair.includes('player')) for (const x of pair) if (x) fights.add(x);
+  }
   // Finding 053 (OT3-1577): a self-disable gated by GetDeadCount reads the character's own tally.
   if (deathGatedSelfDisable(text)) player.add('dead-count');
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
     cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(hazard ? { hazard: true } : {}),
-    ...(writes.has('setatstart') && !more ? { swing: true } : {}), ...(rolledPlace(text, isGlobal) ? { rolledPlace: true } : {}) };
+    ...(writes.has('setatstart') && !more ? { swing: true } : {}), ...(rolledPlace(text, isGlobal) ? { rolledPlace: true } : {}),
+    ...(fights.size ? { fights: sorted(fights) } : {}) };
 }
 
 /** Finding 635: does the script roll a GLOBAL (`Set Carniusloc to Random 3`) and move somebody to the
