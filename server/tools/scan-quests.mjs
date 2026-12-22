@@ -2095,7 +2095,33 @@ export function bothReferenceSites(db, classes) {
 // member at 110 is still credited 120.
 // OT3-1063 (finding 097): a quest-driver script's every line (scan: `scripts`): declarations, its own
 // state, the journal, topics, a message, a return and a stop. Conditions may read anything.
-const DRIVER_LINE = /^(begin|end|short|long|float|set|if|elseif|else|endif|return|journal|stopscript|addtopic|messagebox)\b/i;
+const DRIVER_LINE = /^(begin|end|short|long|float|set|if|elseif|else|endif|return|journal|stopscript|addtopic|messagebox|(?:enable|disable)(?:teleporting|levitation))\b/i;
+// Finding 466 (OT3-1063): and orders to a NAMED actor or object other than the player. Raven Rock's
+// ColonyTimer moves its settlers beside counting the days; the day timers of a dozen quests move an NPC
+// between houses. The same orders on a friend's own engine land in the friend's own phase.
+const NAMED_ORDER = /^("[^"]+"|[\w']+)\s*->\s*(positioncell|position|aiwander|aitravel|enable|disable|sethealth|setfight|setalarm|setflee|sethello|setagility|setwillpower|setstrength|setspeed|stopcombat|setdisposition|moddisposition|additem|removeitem|lock|unlock|forcegreeting|forcerun|clearforcerun|startcombat)\b(.*)$/i;
+/** Finding 097 / 466: null when a friend's engine can run the global script `id` as party credit starts it
+ *  (with no target): client class, and every line keeps its own state, writes the journal, or orders a
+ *  named actor about; a script it starts must pass too. Else the line (or class) that rules it out: an
+ *  order with no ref (it wants the writer's speaker), one on the player, a fight against the player,
+ *  anything unknown. */
+export function handOnBlocker(id, scripts, classes, seen = new Set()) {
+  if (seen.has(id)) return null;
+  seen.add(id);
+  if (classes?.[id]?.run !== 'client') return `class ${classes?.[id]?.run ?? 'unknown'}`;
+  const text = scripts.get(id);
+  if (!text) return 'no text';
+  for (const raw of text.split(/\r?\n/)) {
+    const l = stripComment(raw).trim();
+    if (!l || DRIVER_LINE.test(l) || /^"?player"?\s*->\s*addtopic\b/i.test(l)) continue;
+    const o = NAMED_ORDER.exec(l);
+    if (o && !/^"?player"?$/i.test(o[1]) && !(/^startcombat$/i.test(o[2]) && /\bplayer\b/i.test(o[3]))) continue;
+    const st = /^startscript\s*,?\s*"?([\w']+)"?\s*$/i.exec(l);
+    if (st && handOnBlocker(st[1].toLowerCase(), scripts, classes, seen) === null) continue;
+    return l;
+  }
+  return null;
+}
 export const CHOICE_FN = '50'; // SCVR function code of `Choice`
 /** OT3-1063 finding 230: the stages written by the answers to the Choice `info`'s result offers:
  *  INFOs of `dial` by the same speaker (any, when the question names none) filtered `Choice == v`
@@ -2483,12 +2509,10 @@ export function scan(files, opts = {}) {
   // the character), HR_Stronghold 50's Strong_Build_Start_R (the days until the stronghold stands):
   // a member credited the stage never ran the writer, so nothing ever moved their quest on. Only a
   // client-class script that does nothing but keep its own state, write the journal and stop
-  // (DRIVER_LINE): never one that moves, fights, teleports or hands out items. Only a script EVERY
-  // writer of the stage starts.
-  const driverScript = (id) => {
-    if (classes[id]?.run !== 'client' || !db.scripts.has(id)) return false;
-    return db.scripts.get(id).split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean).every((l) => DRIVER_LINE.test(l));
-  };
+  // (DRIVER_LINE). Only a script EVERY writer of the stage starts.
+  // Finding 466: and one that also orders named actors about (handOnBlocker): CO_1 50's ColonyTimer,
+  // without which a friend's Raven Rock never grew past its first day.
+  const driverScript = (id) => handOnBlocker(id, db.scripts, classes) === null;
   const scriptRows = new Map();
   for (const src of sources) {
     const parsed = src.parsed;

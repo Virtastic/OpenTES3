@@ -11,7 +11,7 @@ import { CellStore } from '../src/persist/cellstore';
 import type { Player, Roster } from '../src/core/players';
 import { tmpDataDir } from './helpers';
 // @ts-expect-error -- an untyped .mjs tool
-import { parseScript, choicesAndChains, sleepStages, bodyStateStages, teleportStages } from '../tools/scan-quests.mjs';
+import { parseScript, choicesAndChains, sleepStages, bodyStateStages, teleportStages, handOnBlocker } from '../tools/scan-quests.mjs';
 import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
@@ -919,4 +919,22 @@ test('a ref-qualified credit local mirrors only that ref\'s write (finding 395)'
   assert.equal(vars['c:9999:0']?.state, undefined, 'another object\'s state before the stage stays the writer\'s');
   assert.equal(vars['c:8888:0']?.state, undefined, 'and after it too');
   await w.close();
+});
+
+// Finding 466: Raven Rock's ColonyTimer counts the colony's days AND moves its settlers about, so the
+// "keeps its own state only" rule (097) never started it for a friend credited CO_1 50: their colony
+// stayed at its first day. An order to a named NPC on the friend's own engine is safe; one with no ref
+// (it means the writer's speaker), on the player, or a fight against the player is not.
+test('party credit may start a quest script that orders named actors about (finding 466)', () => {
+  const client = { run: 'client' };
+  const scripts = new Map([
+    ['colonytimer', 'begin ColonyTimer\nshort d\nif ( day != d )\n"Gidar Verothan"->Position 1 2 3 4\n"Gidar Verothan"->AiWander 256 0 0\nset ColonyState to 2\nJournal Colony_update 10\nendif\nend'],
+    ['matchmakertimer', '"Marena Gilnith"->PositionCell 1 2 3 4 "x"\nStartScript MatchMakeGoval'], ['matchmakegoval', '"Marena Gilnith"->AiTravel 1 2 3'],
+    ['karrod', 'AiWander 2000 1 0\nset KarrodFightStart to 2'], ['duel', 'karrod->StartCombat Player'], ['npcduel', '"Baslod"->StartCombat "Falco Galenus"'],
+    ['teleport', 'Player->PositionCell 1 2 3 4 "x"'], ['starts', 'StartScript duel'], ['world', 'set a to 1'], ['spawn', 'PlaceAtPC "x" 1 1 1'],
+  ]);
+  const classes = Object.fromEntries([...scripts.keys()].map((id) => [id, id === 'world' ? { run: 'world' } : client]));
+  const why = (id: string): string | null => handOnBlocker(id, scripts, classes);
+  for (const id of ['colonytimer', 'matchmakertimer', 'npcduel']) assert.equal(why(id), null, id);
+  for (const id of ['karrod', 'duel', 'teleport', 'starts', 'world', 'spawn', 'nosuch']) assert.notEqual(why(id), null, id);
 });

@@ -35,7 +35,7 @@ Counts: `node tools/scan-quests.mjs --data-dir play/mwdata` (Morrowind + Tribuna
 | Items | 095, 096, 098 | the line's AddItem, once per line and item (ledger `creditedItems`), never lost on a drop | 435 |
 | Spells | 109 | AddSpell/RemoveSpell (no diseases: Corprus cure) | 10 |
 | Speaker locals | 096 | the speaker local that stops the item line replaying | 4 |
-| Driver scripts | 097 | StartScript of quest drivers (All_Hortator, stronghold timers) | 32 |
+| Driver scripts | 097, 466 | StartScript of quest drivers (All_Hortator, stronghold timers) and of scripts that also order named NPCs about (ColonyTimer) | 75 |
 
 ## Interactions audited (pass 38)
 
