@@ -31,7 +31,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decodePng } from '../image-diff.mjs';
 import { focus, swingUntil, actorTapOf, bodyTarget, bodyInBoth, netBodiesInBoth } from './_realfight.mjs';
-import { partyUp } from './_phase.mjs';
+import { partyUp, peerLines } from './_phase.mjs';
 
 export const managedPeer = true;
 export const RENDERER = process.env.S1580_RENDERER === 'webgpu' ? 'webgpu' : 'webgl2';
@@ -124,6 +124,10 @@ const face = (p) => `face:${p.x.toFixed(1)},${p.y.toFixed(1)},${(p.z + 60).toFix
 export default async function run(ctx) {
   mkdirSync(OUT, { recursive: true });
   const [a, b] = await Promise.all([ctx.launchClient('bot-a', QUERY, BOOT), ctx.launchClient('bot-b', QUERY, BOOT)]);
+  // THE FIRST-JOIN TOUR covers the middle of a fresh character's screen, the very box the blood is counted in
+  // (s1545/s1546 on f694ab05). focus() closes A's only; B is the watcher: proof 13 read 'struck 0 vs far 0' on
+  // every blow, not one red pixel more or less, which is what a still card gives.
+  for (const c of [a, b]) await c.dismissTour();
   // OT3-1220 proof 13 (and live): unpartied, A's first blow forked the guar into A's own phase
   // ("blow ... withheld, fight forks", phase.fork members 1) and B kept the untouched original at
   // 38 hp: per-character fights by design (fork.ts defaultForkSharers: the attacker and its party).
@@ -153,7 +157,7 @@ export default async function run(ctx) {
   const hpOnB = async () => { const r = (await probe(b))[victim]; return r && !r.dead ? Number(r.hp) : null; };
   const markOnA = async () => { const [pr, tap] = [await probe(a), await actorTapOf(a)]; return bodyTarget(pr, tap.last, victim, key, { now: tap.now }); };
   const shot = async (name) => { const f = join(OUT, `${RENDERER}-${name}.png`); await b.screenshot(f); return redHalves(decodePng(readFileSync(f))); };
-  const peerLog0 = (ctx.peerLogTail?.(200_000) ?? '').length;
+  const peerLog0 = peerLines(ctx).length; // the server-managed peer's lines (ctx.peerLogTail is empty with managedPeer)
   const bLog0 = b.logMatches(/./).length;
 
   const sides = {};
@@ -184,7 +188,7 @@ export default async function run(ctx) {
   }
 
   // The contact point, when the one-line logs are baked in.
-  const contacts = pointsIn((ctx.peerLogTail?.(200_000) ?? '').slice(peerLog0), '[mp] OT3-1220 hitpos');
+  const contacts = pointsIn(peerLines(ctx).slice(peerLog0).join('\n'), '[mp] OT3-1220 hitpos');
   const sprays = pointsIn(b.logMatches(/OT3-1220 spray/).slice(0).join('\n'), '[mp] OT3-1220 spray');
   const contact = sprays.length && contacts.length ? contactVerdict(sprays, contacts) : null;
   if (contact) ctx.log(`contact: ${sprays.length} spray(s), ${contacts.length} peer point(s), distances ${contact.d.map((d) => d.toFixed(1)).join(',')}`);
@@ -206,6 +210,7 @@ export default async function run(ctx) {
   // OT3-1220 (pass 151 follow-up): C joins the party (three members) so it shares A's fight copy;
   // unpartied it would watch the untouched original and the negative would prove nothing.
   await partyUp(ctx, a, [[c, 'bot-c']], 3);
+  await c.dismissTour(); // as above: C's frames are judged too
   await c.cmd(at({ x: m.x - 40, y: m.y - WATCH, z: m.z }));
   await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}]`, 60_000, 'C sees the mark');
   await c.cmd(face(m));
