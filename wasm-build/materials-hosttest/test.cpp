@@ -106,6 +106,50 @@ int main(int argc, char** argv)
     check(t.lookup("textures/tx_dwrv_wall60.dds").mNormal == NormalGen::MaterialClass::Dwemer,
         "the table's normal: field names the generated map's class");
 
+    // OT3-2510: names the word lists got wrong, each looked at on the retail file. A painted picture, figure
+    // or plant card has no depth; ground, walls, wood, rope, leather and rings are what they are painted as.
+    {
+        using N = NormalGen::MaterialClass;
+        const struct
+        {
+            const char* mName;
+            const char* mClass;
+            N mNormal;
+        } looked[] = {
+            { "tx_grass_01", "terrain", N::Terrain }, { "tx_gl_grass_07", "terrain", N::Terrain },
+            { "tx_land_darkstone_grass", "terrain", N::Terrain }, { "tx_bm_grass_snow_02a", "terrain", N::Terrain },
+            { "tx_ma_lavarock", "stone", N::Stone }, { "tx_imp_firebrick", "stone", N::Stone },
+            { "tx_imp_floor_01", "stone", N::Stone }, { "tx_mh_trim_03", "stone", N::Stone },
+            { "tx_dwe_brick00", "stone", N::Stone }, { "tx_ex_stronghold_plaster00", "stone", N::Stone },
+            { "tx_wall_adobe_brown_02", "plaster", N::Plaster }, { "tx_hlaalu_wall2_01", "plaster", N::Plaster },
+            { "tx_border_adobe_brown_01", "plaster", N::Plaster }, { "tx_redoran_hut_00", "plaster", N::Plaster },
+            { "tx_dwe_stucco02", "plaster", N::Plaster }, { "tx_v_strip_01", "plaster", N::Plaster },
+            { "tx_natural_cave_beam01", "wood", N::Wood }, { "tx_signpost_wood_01", "wood", N::Wood },
+            { "tx_bamboo00", "wood", N::Wood }, { "tx_w_staff_pole", "wood", N::Wood },
+            { "tx_rope_heavy", "fibre", N::Wood }, { "tx_wicker_tan", "fibre", N::Wood },
+            { "tx_c_ring_common_1", "bronze", N::Metal }, { "tx_c_glove_common_1", "leather", N::Cloth },
+            { "tx_a_netch_helm", "leather", N::Cloth }, { "tx_a_strap_leather", "leather", N::Cloth },
+            { "tx_a_nordicfur_skirt", "fur", N::Cloth }, { "tx_a_orcish_cloth", "cloth", N::Cloth },
+            { "tx_ashl_tent_02", "cloth", N::Cloth }, { "c_wool01_chest", "cloth", N::Cloth },
+            { "tx_c_robecommon02_c_lowerbody", "cloth", N::Cloth }, { "tx_wickwheat_04", "none", N::Off },
+            { "tx_bc_mushroom_02", "none", N::Off }, { "tx_bm_pine_04a", "none", N::Off },
+            { "tx_creature_ashzombie_00", "none", N::Off }, { "tx_bone_skull_01", "none", N::Off },
+            { "tx_labels_01", "none", N::Off }, { "tx_dwe_weat_clear", "none", N::Off },
+            // and what must stay: the cards beside the ground, the gear beside its leather
+            { "tx_ash_grass_01", "none", N::Off }, { "tx_grass_blade_01", "none", N::Off },
+            { "tx_a_ebony_cuirass01", "ebony", N::Metal }, { "tx_w_iron_shortsword_blade", "steel", N::Metal },
+            { "tx_bm_pine_needles_01", "terrain", N::Terrain },
+        };
+        for (const auto& l : looked)
+        {
+            const Material m = t.lookup(std::string("textures/") + l.mName + ".dds");
+            const N n = m.mNormal.value_or(NormalGen::classify(std::string("textures/") + l.mName + ".dds"));
+            check(m.mClass == l.mClass && n == l.mNormal, std::string("looked at: ") + l.mName + " is " + l.mClass, m.mClass);
+        }
+        check(t.lookup("tx_a_netch_helm").mMetal == 0.f && t.lookup("tx_a_netch_helm").mRoughness > 0.6f,
+            "leather gear is no metal and does not shine like it");
+    }
+
     bool threw = false;
     try
     {

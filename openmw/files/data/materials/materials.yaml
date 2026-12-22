@@ -44,6 +44,9 @@ classes:
   mud:         {roughness: 0.4, normal: terrain}   # wet muck, Bitter Coast mud
   wood:        {roughness: 0.7, normal: wood}
   cloth:       {roughness: 0.9, normal: cloth}
+  leather:     {roughness: 0.65, wet: false, normal: cloth}
+  fur:         {roughness: 0.95, wet: false, normal: cloth}
+  fibre:       {roughness: 0.9, normal: wood}      # rope, wicker, straw, thatch: strands, like wood grain
   ceramic:     {roughness: 0.35, normal: default}  # glazed ceramic (unglazed redware stays default)
   # Glass (G1-G2). Opaque today (no NiAlphaProperty) except the lantern glass.
   glass-dark:  {f0: 0.04, roughness: 0.15, glass: true, wet: false, normal: off}  # bottles, goblets
@@ -69,6 +72,44 @@ rules:
   # Exclusions first (the name rules' false positives).
   - {class: none, match: ["tx_b_*", "b_*", "tx_cr_*", "*hair*", "*_fx*", "fx_*", "*sky*", "*cloud*", "*water*"]}
   - {class: paper, match: ["tx_book_*", "*_book_*", "*journal*", "*parchment*", "*paper*", "*scroll*", "*map_*"]}
+  # OT3-2510: names the word lists below and in NormalGen::classify get wrong, from a list of all 4,783 retail
+  # textures with their class; the common ones were looked at. Painted figures, pictures and cut-out plants
+  # have no depth to show; the rest is the material it is painted as.
+  - {class: none, match: ["tx_creature*", "*bonewalker*", "tx_skeleton_*", "tx_skull_*", "tx_bone_skull*", "tx_bonelord*",
+      "tx_mummy_*", "tx_c_slaughterfish*", "tx_c_t_golem*", "*siltstrider*", "*udyrfrykte*", "frost_giant", "sludgehound", "raven01", "mehrunesdagon"]}
+  - {class: none, match: ["tx_alpha_*", "tx_*alpha0*", "tx_bluealpha*", "tx_*_steam*", "tx_bm_blizzard*", "tx_bm_snowflakes*",
+      "tx_black_01", "tx_labels_01", "tx_note_*", "tx_fresco_*", "tx_mural*", "tx_plate_*", "tx_dwe_weat_*", "tx_gem_*",
+      "tx_soulgem_*", "tx_portal_*", "tx_flare", "tx_hot_oil", "tx_lava_crust"]}
+  - {class: none, match: ["tx_wickwheat_*", "tx_marshmerrow_*", "tx_bittergreen_*", "tx_bittercup_*", "tx_kreshweed_*",
+      "tx_hackle-lo_*", "tx_chokeweed_*", "tx_comberry_*", "tx_roobrush_*", "tx_ivy_*", "tx_black_anther_*", "tx_branches_*",
+      "tx_bc_mushroom_*", "tx_bc_fungus*", "tx_bc_lilypad_*", "tx_bm_belladona_*", "tx_bm_holly_*", "tx_bm_pine_0*",
+      "tx_bm_pine_stages*", "tx_bm_snow_pine_*", "tx_bm_*deadpine_*", "tx_ash_yam_*", "tx_ai_heather_01", "tx_rm_scathecraw_*"]}
+  - {class: terrain, match: ["tx_ai_grass_01", "tx_bc_grass", "tx_bm_grass_0*", "tx_bm_grass_snow_*", "tx_gl_grass_*", "tx_grass_01",
+      "tx_mh_grass_01", "tx_land_darkstone_grass", "tx_planter_dirt", "tx_turf00"]}
+  - {class: stone, match: ["tx_mh_trim_*", "tx_mh_temple_*", "tx_mh_floor_*", "tx_mh_dome_*", "tx_ma_lavarock", "tx_ma_lavacrust",
+      "tx_cavern_lavawall00", "tx_imp_firebrick", "tx_sewer_waterwell00", "tx_imp_floor_*", "tx_imp_block_*", "tx_imp_step_*",
+      "tx_imp_half_01", "tx_imp_full_01", "tx_imp_plaza_*", "tx_imp_foursquares_01", "tx_imp_archtop_01", "tx_v_floor_01",
+      "tx_dae_floor_01", "tx_redoran_floor_01", "tx_pit_concretefloor", "tx_shack_foundation", "tx_telv_roof01",
+      "tx_m_sewer_floor_*", "tx_strongblock*", "tx_ex_stronghold_block*", "tx_ex_stronghold_plaster00", "tx_dwe_brick00", "tx_dwe_mosaic00"]}
+  - {class: plaster, match: ["tx_wall_adobe*", "tx_border_adobe*", "tx_block_adobe*", "tx_hlaalu_wall*", "tx_hlaalu_ceiling*",
+      "tx_hlaalu_*edge_*", "tx_hlaalu_hallt_wall", "tx_redoran_hut_*", "tx_redoran_border_*", "tx_redoran_blue_01",
+      "tx_telv_floor_int_*", "tx_mh_wall_*", "tx_mh_ceiling_*", "tx_sewer_wall*", "tx_wall_workedstone*", "tx_dwe_stucco*",
+      "tx_pit_concrete*", "tx_imp_ceiling_*", "tx_v_base_*", "tx_v_strip_*", "tx_v_edge_01", "tx_v_bridgedetail_*"]}
+  - {class: wood, match: ["tx_signpost_wood_01", "tx_*lightwood*", "tx_light_wood", "tx_wood_*", "tx_contain_box_wood*",
+      "tx_woodpillar*", "tx_natural_cave_beam01", "tx_treering_*", "tx_bm_treestump_*", "tx_bamboo*", "tx_tramaroot_*", "tx_shutters00",
+      "tx_s_shutters", "tx_s_bridgeposts*", "tx_drum_01", "tx_rooftop_01", "tx_shingles_01", "tx_eggmine_shingles00", "tx_mh_roof_02",
+      "tx_plaque", "tx_a_shieldback_wood", "tx_w_wood*", "tx_w_club_wood", "tx_w_iron_clubwood", "tx_w_battleaxe_handle",
+      "tx_w_staff_pole"]}
+  - {class: fibre, match: ["tx_rope*", "tx_bridgeropes", "tx_colony_rope", "tx_straw_*", "tx_wicker_*", "tx_shack_wicker*",
+      "tx_shack_thatch*", "tx_thatch_*", "tx_s_thatch", "tx_awning_*", "tx_ashl_screen", "tx_bm_karstaag_hay"]}
+  - {class: bronze, match: ["tx_c_ring_*"]}
+  - {class: leather, match: ["tx_c_shoe*", "tx_c_f_shoe*", "tx_c_belt*", "tx_c_glove*", "tx_c_bracerleather*", "tx_a_*leather*",
+      "boarleather", "tx_a_netch*", "tx_a_belt_*", "tx_a_shieldgrip", "tx_a_apostle_boots*", "tx_a_tenpaceboot", "tx_a_chuzei_*",
+      "tx_a_moragtong_h", "tx_w_*_grip", "tx_w_grip03"]}
+  - {class: fur, match: ["tx_a_*fur_*", "tx_a_bearskin*", "tx_a_colovian_helm*", "tx_*wolfrug*"]}
+  - {class: cloth, match: ["c_wool*", "c_nordic*", "tx_c_*", "tx_a_*cloth*", "tx_a_*_fabric", "tx_a_chitin_h_scarf",
+      "tx_a_templar_shirt", "tx_canvaswrap*", "tx_ashl_tent_*", "tx_sail", "tx_longboatsail*", "tx_brocade_*", "tx_cushion_*",
+      "tx_flag_*"]}
   - {class: default, match: ["tx_glass_amber_02"]}           # window glass: the windows note
   # Glass.
   - {class: glass-lamp, match: ["tx_item_pot_glass_*_03", "tx_glass_de_*"]}
@@ -109,6 +150,9 @@ grit:
   - tx_dwrv_obsrv*
   - tx_dwrv_ceiling*
   - tx_dwrv_pillar*
+  - tx_dwe_wall*
+  - tx_dwe_floor*
+  - tx_dwe_metal*
 
 # OT3-2213: even materials (rock, soil, bark, plaster, wood) that may show themselves again, four times smaller, as
 # grain when they are stretched. Whole names, no globs. Measured on the retail files: no part much rougher or brighter
