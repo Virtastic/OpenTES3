@@ -1,0 +1,201 @@
+-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+--
+-- THE SIM PEER'S ACTOR STREAM: WHAT IT READS, AND THAT IT SAYS THE SAME (actors.lua broadcastCell).
+-- The stream compares every actor's bars, gear, AI settings, disposition, combat memory and AI
+-- package with what it last sent, every frame, for every actor of every held cell. With the
+-- engine's change stamps (mp.actorStamp) it builds those only when one moved. Two runs over one
+-- script of changes, one with the stamps and one without (the full read every frame, as before),
+-- must send the same events with the same bodies in the same frames; and an actor nothing
+-- happens to must cost no such read at all.
+-- run.lua calls this with its own check(), stubs and fresh().
+return function(check, stubs, fresh)
+  local hadUnpack = table.unpack
+  table.unpack = table.unpack or unpack -- the engine's LuaJIT has it (5.2 compat); this runner may not
+  local function key(v)
+    if type(v) ~= 'table' then return tostring(v) end
+    if v.streamId then return '<' .. v.streamId .. '>' end
+    local ks = {}
+    for k in pairs(v) do ks[#ks + 1] = k end
+    table.sort(ks, function(a, b) return tostring(a) < tostring(b) end)
+    local out = {}
+    for _, k in ipairs(ks) do out[#out + 1] = tostring(k) .. '=' .. key(v[k]) end
+    return '{' .. table.concat(out, ',') .. '}'
+  end
+
+  -- One peer holding '0,0' with `bodies`; script(frame, bodies, actors) changes them. Returns the
+  -- event log and the reads per name after frame `countFrom`.
+  local function run(withStamps, frames, countFrom, mk, script)
+    fresh()
+    package.loaded['scripts.mp.actors'] = nil
+    package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+    local env = stubs.install({ system = true })
+    local T, A = env.types, env.types.Actor
+    local reads, counting = {}, false
+    local function r(name) if counting then reads[name] = (reads[name] or 0) + 1 end end
+    local bodies = mk()
+    local cell = { isExterior = true, gridX = 0, gridY = 0 }
+    for i, b in ipairs(bodies) do
+      b.streamId = 'body' .. i
+      b.id, b.recordId, b.contentFile, b.count = 'b' .. i, (b.npc and 'npc_' or 'cre_') .. i, 'morrowind.esm', 1
+      b.cell, b.position = cell, { x = i, y = 0, z = 0 }
+      b.rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end }
+      b.isValid = function() return true end
+      b.sendEvent = function() end
+      b.hp, b.mp, b.ft, b.gear = b.hp or 60, b.mp or 30, b.ft or 80, b.gear or {}
+      b.fight, b.flee, b.alarm, b.disp = b.fight or 30, b.flee or 20, b.alarm or 0, b.disp or 50
+      b.fh, b.pkg, b.alp = 0, 0, {}
+      env.world.activeActors[i] = b
+    end
+    T.Player.objectIsInstance = function() return false end
+    T.NPC.objectIsInstance = function(o) return o.npc == true end
+    T.Creature = { objectIsInstance = function(o) return not o.npc end }
+    A.objectIsInstance = function() return true end
+    A.STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }
+    A.getStance = function() return 0 end
+    A.getWalkSpeed = function() return 100 end
+    A.getCurrentSpeed = function() return 0 end
+    A.isDead = function(o) return o.hp <= 0 end
+    A.activeSpells = function() return {} end
+    A.getEquipment = function(o)
+      r('getEquipment')
+      local t = {}
+      for slot, rid in pairs(o.gear) do t[slot] = { recordId = rid } end
+      return t
+    end
+    T.NPC.isWerewolf = function(o)
+      r('isWerewolf')
+      if not o.npc then error('NPC or Player expected') end
+      return o.wolf == true
+    end
+    T.NPC.getBaseDisposition = function(o)
+      r('getBaseDisposition')
+      if not o.npc then error('The argument must be a NPC!') end
+      return o.disp
+    end
+    T.NPC.record = function() return {} end
+    local function dyn(f) return function(o) r('bars'); return { current = o[f], base = 100 } end end
+    A.stats.dynamic = { health = dyn('hp'), magicka = dyn('mp'), fatigue = dyn('ft') }
+    A.stats.ai = {}
+    for _, k in ipairs({ 'fight', 'flee', 'alarm', 'hello' }) do
+      A.stats.ai[k] = function(o) r('ai'); return { base = o[k] or 0 } end
+    end
+    env.mp.combatMemory = function(o) r('combatMemory'); return { fh = o.fh, att = o.att == true, al = o.al == true, alp = o.alp } end
+    env.mp.aiState = function(o) r('aiState'); return { pkg = o.pkg, target = o.target } end
+    env.mp.refPhases = function() return {} end
+    local mt = getmetatable(env.mp)
+    local anyBinding = mt.__index
+    mt.__index = function(t, k) if k == 'actorStamp' then return nil end return anyBinding(t, k) end
+    if withStamps then
+      -- The engine's three stamps (mwmp/luabindings.cpp actorStamp): bars, gear, mind; a mind of
+      -- -1 for a body that is no NPC. Here: any number that changes with the fields.
+      local ids, n = {}, 0
+      local function stamp(s) if not ids[s] then n = n + 1; ids[s] = n end return ids[s] end
+      local function round(v) return math.floor(v + 0.5) end
+      env.mp.actorStamp = function(o)
+        r('actorStamp')
+        return stamp('b' .. round(o.hp) .. '/' .. round(o.mp) .. '/' .. round(o.ft)),
+          stamp('g' .. key(o.gear) .. tostring(o.wolf == true)),
+          o.npc and stamp('m' .. key({ o.disp, o.fight, o.flee, o.alarm, o.fh, o.att == true, o.al == true, o.alp, o.pkg, o.target or '' })) or -1
+      end
+    end
+    local me = { id = 'player', isValid = function() return true end }
+    env.world.players = { me }
+    local actors = require('scripts.mp.actors')
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+      isMpPuppetFn = function() return false end, ownCellKeyFn = function() return '9,9' end })
+    local log = {}
+    env.mp.sendEvent = function(name, body) log[#log + 1] = env.frame .. ' ' .. name .. ' ' .. key(body) end
+    env.frame = 0
+    actors.handlers.MP_ActorAuthorityGrant({ cellKey = '0,0', epoch = 1 })
+    for f = 1, frames do
+      env.frame = f
+      counting = f >= countFrom
+      if f == 3 then actors.noteCellDeaths('0,0', {}) end
+      if script then script(f, bodies, actors) end
+      env.advance(0.05)
+      actors.tick(f * 0.05)
+    end
+    return log, reads
+  end
+
+  local function town()
+    return {
+      { npc = true, gear = { [16] = 'iron dagger', [1] = 'common_shirt_01' } },
+      { npc = true, gear = { [16] = 'iron longsword' } },
+      { npc = false, hp = 25 },
+      { npc = false, hp = 12, gear = { [16] = 'chitin club' } },
+    }
+  end
+
+  print('OT3-1063 finding 610: the sim peer\'s actor stream reads an actor\'s bars, gear and mind when they change, not every frame')
+  local _, reads = run(true, 200, 100, town, nil)
+  local built, names = 0, {}
+  for _, n in ipairs({ 'getEquipment', 'isWerewolf', 'getBaseDisposition', 'bars', 'ai', 'combatMemory', 'aiState' }) do
+    built = built + (reads[n] or 0)
+    if reads[n] then names[#names + 1] = n .. ' ' .. reads[n] end
+  end
+  check('an actor nothing happens to costs the stream no gear, bar, AI, disposition or combat memory read',
+    built <= 76 and not (reads.getEquipment or reads.isWerewolf or reads.combatMemory or reads.aiState), -- 76: the page census below
+    built .. ' reads in 100 frames of 4 idle actors: ' .. table.concat(names, ', '))
+  check('... only its stamp, once a frame', reads.actorStamp == 4 * 101, tostring(reads.actorStamp))
+
+  -- Every field the stream sends, changed one at a time, in bursts inside the send intervals, by a
+  -- script claim held in Lua only (a witness's fight, a guard's chase), and re-sent on catch-up.
+  local rnd = 12345
+  local function rand(n) rnd = (rnd * 1103515245 + 12345) % 2147483648; return math.floor(rnd / 65536) % n + 1 end
+  local function changes()
+    rnd = 777
+    return function(f, bodies, actors)
+      if f < 10 then return end
+      if rand(3) == 1 then
+        local b = bodies[rand(#bodies)]
+        local what = rand(14)
+        if what == 1 then b.hp = math.max(1, b.hp - rand(9)) elseif what == 2 then b.mp = b.mp + 0.4
+        elseif what == 3 then b.ft = b.ft - rand(3) elseif what == 4 then b.gear[16] = ({ 'iron dagger', 'steel axe', 'chitin club' })[rand(3)]
+        elseif what == 5 then b.gear[16] = nil elseif what == 6 then b.wolf = b.npc and not b.wolf
+        elseif what == 7 then b.disp = b.disp + rand(5) - 3 elseif what == 8 then b.fight = rand(100)
+        elseif what == 9 then b.fh = rand(5) - 1; b.att = rand(2) == 1
+        elseif what == 10 then b.al = not b.al; b.alp = b.al and { rand(4) } or {}
+        elseif what == 11 then b.pkg = rand(8); b.target = rand(2) == 1 and 'rat' or nil
+        elseif what == 12 then
+          -- as MP_ActorAI files a crime a client claimed (the handler itself is driven below)
+          actors.crimeWitnesses[rand(3)] = { ['o:' .. b.id] = b }
+          if actors.mindGen then actors.mindGen = actors.mindGen + 1 end
+        elseif what == 13 then
+          actors.calmCrimeWitnesses(rand(3), nil)
+        else actors.catchUpCell('0,0') end
+      end
+      if f == 250 then bodies[3].hp = 0 end -- a death
+      if f == 300 then bodies[3].hp = 25 end -- and a script's resurrection
+    end
+  end
+  local with, wr = run(true, 600, 10, town, changes())
+  local without, fr = run(false, 600, 10, town, changes())
+  local at = nil
+  for i = 1, math.max(#with, #without) do if with[i] ~= without[i] then at = i; break end end
+  check('the same events with the same bodies in the same frames as reading everything every frame',
+    at == nil and #with > 100, at and ('event ' .. at .. '\n    with:    ' .. tostring(with[at]) .. '\n    without: ' .. tostring(without[at])) or #with .. ' events')
+  check('... for a fraction of the reads', (wr.getEquipment or 0) * 5 < (fr.getEquipment or 0) and (wr.ai or 0) * 5 < (fr.ai or 0),
+    tostring(wr.getEquipment) .. ' of ' .. tostring(fr.getEquipment) .. ' gear reads, ' .. tostring(wr.ai) .. ' of ' .. tostring(fr.ai) .. ' AI reads')
+
+  -- The crimes clients claim to this holder live in Lua only (no engine stamp moves): each one
+  -- filed or paid must reach the next beat.
+  local alp = {}
+  local claims = run(true, 60, 10, town, function(f, bodies, actors)
+    if f == 20 then actors.crimeWitnesses[2] = { ['o:b1'] = bodies[1] }; actors.mindGen = actors.mindGen + 1 end
+    if f == 40 then actors.calmCrimeWitnesses(2, nil) end
+  end)
+  for _, e in ipairs(claims) do
+    local f, list = e:match('^(%d+) ActorDisposition .*alp={([^}]*)}.*ref=<body1>')
+    if f then alp[#alp + 1] = f .. ':' .. list end
+  end
+  check('a claimed crime and its payment each reach the clients in the frame they land',
+    table.concat(alp, ' ') == '1: 20:1=2 40:', table.concat(alp, ' '))
+  local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  local _, writes = src:gsub('actors%.mindGen = actors%.mindGen %+ 1', '')
+  check('every place that files or drops a claimed crime counts it', writes == 3
+    and src:find('list[refKeyOf(obj)] = obj\n                actors.mindGen', 1, true) ~= nil
+    and src:find('list[refKeyOf(obj)] = true\n                actors.mindGen', 1, true) ~= nil, tostring(writes))
+  table.unpack = hadUnpack
+end

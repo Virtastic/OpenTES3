@@ -5771,7 +5771,7 @@ print('#431 a fresh holder streams no bars for a cell until the world record has
 do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('broadcastCell gates ActorStatsDynamic on cell.recorded',
-    ac:find('if cell.recorded and (not tracked.nextStats or now >= tracked.nextStats) then', 1, true) ~= nil)
+    ac:find('if cell.recorded and (not tracked.nextStats or now >= tracked.nextStats)\n            and (barStamp == nil or barStamp ~= tracked.barStamp) then', 1, true) ~= nil)
   check('noteCellDeaths marks the cell recorded only after the post-load ResyncRequest',
     ac:find('if held[cellKey] and held[cellKey].resynced then held[cellKey].recorded = true end', 1, true) ~= nil)
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
@@ -25278,6 +25278,8 @@ do
   package.loaded['scripts.mp.chargenseal'] = nil
 end
 
+dofile('./wasm-build/lua-tests/peerstream.lua')(check, stubs, fresh)
+
 print('OT3-1063 finding 268: a returning character finds the chargen rooms as looted, not restocked (chargenseal.lua)')
 do
   package.loaded['scripts.mp.chargenseal'] = nil
@@ -27795,7 +27797,8 @@ do
     and (glA:find('actors.alarmOnArrest(guard)', pa0, true) or math.huge) < pa1)
   local cpp = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
   check('the engine lists the characters whose unpaid crimes the witness remembers, as player ids',
-    cpp:find('for (const std::string& character : witnessCrimeCharacters(ptr.getCellRef().getRefNum()))', 1, true) ~= nil
+    cpp:find('for (const std::string& character : witnessCrimeCharacters(witness.getCellRef().getRefNum()))', 1, true) ~= nil
+    and cpp:find('for (const int player : alarmedAboutPlayers(ptr))\n                about[++n] = player;', 1, true) ~= nil
     and cpp:find('out["alp"] = about;', 1, true) ~= nil)
 end
 

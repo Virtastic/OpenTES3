@@ -5,10 +5,13 @@
 #include "phases.hpp"
 #include "puppets.hpp"
 #include "puppetgait.hpp" // OT3-1082
+#include "streamstamp.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
+#include <tuple>
 #include <vector>
 
 #include <osg/Vec2i>
@@ -578,6 +581,42 @@ namespace MWMP
                 out.push_back(table[(v >> 12) & 63]);
                 out.push_back(table[(v >> 6) & 63]);
                 out.push_back('=');
+            }
+            return out;
+        }
+
+        // What ActorDisposition says about an actor, read once for the bindings that build it
+        // (combatMemory, aiState) and for the stamp that says whether it moved (actorStamp).
+        /// The players in the world now whose unpaid crimes this witness remembers (finding 015).
+        std::vector<int> alarmedAboutPlayers(const MWWorld::Ptr& witness)
+        {
+            std::vector<int> out;
+            for (const std::string& character : witnessCrimeCharacters(witness.getCellRef().getRefNum()))
+            {
+                const ESM::RefNum body = avatarBodyOf(character);
+                const int player = body.isSet() ? avatarPlayer(body) : 0;
+                if (player > 0)
+                    out.push_back(player);
+            }
+            return out;
+        }
+
+        struct RunningPackage
+        {
+            int mType = -1;
+            int mTargetPlayer = 0; ///< combat target: an avatar's player id...
+            ESM::RefId mTarget; ///< ...or else the target's record
+        };
+        RunningPackage runningPackageOf(const MWMechanics::CreatureStats& stats)
+        {
+            RunningPackage out;
+            out.mType = static_cast<int>(stats.getAiSequence().getLastRunTypeId());
+            MWWorld::Ptr target;
+            if (stats.getAiSequence().getCombatTarget(target) && !target.isEmpty())
+            {
+                out.mTargetPlayer = std::max(0, avatarPlayer(target.getCellRef().getRefNum()));
+                if (out.mTargetPlayer == 0)
+                    out.mTarget = target.getCellRef().getRefId();
             }
             return out;
         }
@@ -1365,13 +1404,8 @@ namespace MWMP
             // the talker's client reads Alarmed as "about me".
             sol::table about(state, sol::create);
             int n = 0;
-            for (const std::string& character : witnessCrimeCharacters(ptr.getCellRef().getRefNum()))
-            {
-                const ESM::RefNum body = avatarBodyOf(character);
-                const int player = body.isSet() ? avatarPlayer(body) : 0;
-                if (player > 0)
-                    about[++n] = player;
-            }
+            for (const int player : alarmedAboutPlayers(ptr))
+                about[++n] = player;
             out["alp"] = about;
             return out;
         };
@@ -1387,17 +1421,66 @@ namespace MWMP
                 return sol::nil;
             sol::table out(state, sol::create);
             const MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
-            out["pkg"] = static_cast<int>(stats.getAiSequence().getLastRunTypeId());
-            MWWorld::Ptr target;
-            if (stats.getAiSequence().getCombatTarget(target) && !target.isEmpty())
-            {
-                const int player = avatarPlayer(target.getCellRef().getRefNum());
-                if (player > 0)
-                    out["targetPlayer"] = player;
-                else
-                    out["target"] = target.getCellRef().getRefId().serializeText();
-            }
+            const RunningPackage running = runningPackageOf(stats);
+            out["pkg"] = running.mType;
+            if (running.mTargetPlayer > 0)
+                out["targetPlayer"] = running.mTargetPlayer;
+            else if (!running.mTarget.empty())
+                out["target"] = running.mTarget.serializeText();
             return out;
+        };
+        // Finding 610: has anything the holder's change-only events say about this actor moved?
+        // Three numbers: its bars as ActorStatsDynamic rounds them, its worn records and werewolf
+        // form (ActorEquip), and what ActorDisposition carries (base disposition, Fight / Flee /
+        // Alarm, combatMemory and aiState above). actors.lua broadcastCell read all of that into Lua
+        // for every actor of every held cell every frame to find it unchanged. The last number is -1
+        // for a body that is no NPC: it has no disposition, so that event never goes out for it.
+        // A field added to one of those events must be added here (streamstamp.test.ts).
+        api["actorStamp"] = [](const sol::object& obj) -> std::tuple<double, double, double> {
+            if (!obj.is<MWLua::Object>())
+                return { 0, 0, -1 };
+            const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return { 0, 0, -1 };
+            const MWWorld::Class& cls = ptr.getClass();
+            const MWMechanics::CreatureStats& stats = cls.getCreatureStats(ptr);
+            StreamStamp bars;
+            for (int i = 0; i < 3; ++i)
+                bars.addBar(stats.getDynamic(i).getCurrent());
+
+            StreamStamp gear;
+            if (cls.hasInventoryStore(ptr))
+            {
+                MWWorld::InventoryStore& store = cls.getInventoryStore(ptr);
+                for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+                {
+                    const auto it = store.getSlot(slot);
+                    if (it == store.end())
+                        continue;
+                    gear.add(static_cast<std::uint64_t>(slot) + 1);
+                    gear.add(std::hash<ESM::RefId>{}(it->getCellRef().getRefId()));
+                }
+            }
+            if (!cls.isNpc())
+                return { bars.value(), gear.value(), -1 };
+            const MWMechanics::NpcStats& npc = cls.getNpcStats(ptr);
+            gear.add(npc.isWerewolf() ? 1 : 0);
+
+            StreamStamp mind;
+            const auto addInt = [&mind](int v) { mind.add(static_cast<std::uint64_t>(static_cast<std::int64_t>(v))); };
+            addInt(npc.getBaseDisposition());
+            for (const auto setting :
+                { MWMechanics::AiSetting::Fight, MWMechanics::AiSetting::Flee, MWMechanics::AiSetting::Alarm })
+                addInt(stats.getAiSetting(setting).getBase());
+            addInt(std::min(stats.getFriendlyHits(), 4));
+            addInt((stats.getAttacked() ? 1 : 0) + (stats.isAlarmed() ? 2 : 0));
+            for (const int player : alarmedAboutPlayers(ptr))
+                addInt(player);
+            const RunningPackage running = runningPackageOf(stats);
+            addInt(running.mType);
+            addInt(running.mTargetPlayer);
+            mind.add(std::hash<ESM::RefId>{}(running.mTarget));
+            return { bars.value(), gear.value(), mind.value() };
         };
         api["setPuppetAiState"] = [](const sol::object& obj, int package, std::string_view target) {
             if (!obj.is<MWLua::Object>())

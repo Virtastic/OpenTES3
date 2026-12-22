@@ -1,0 +1,58 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// Finding 610: the sim peer's actor stream reads an actor into Lua only when its stamp moved.
+// mwmp/streamstamp.hpp is compiled with the host c++ and its driver (mwmp/test/streamstamp_test.cpp)
+// and run; mp.actorStamp is pinned to cover every field the change-only events carry. That the
+// events stay the same is the Lua runner's (wasm-build/lua-tests/peerstream.lua).
+// Skips when openmw/ is absent (the server image) or no host compiler is installed.
+
+import { tmpDir } from './tmpdirs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const MWMP = join(ROOT, 'openmw', 'apps', 'openmw', 'mwmp');
+const BINDINGS = join(MWMP, 'luabindings.cpp');
+const ACTORS = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'actors.lua');
+const DRIVER = join(MWMP, 'test', 'streamstamp_test.cpp');
+const CXX = process.env.CXX || 'c++';
+const haveCxx = spawnSync(CXX, ['--version'], { encoding: 'utf8' }).status === 0;
+const src = existsSync(BINDINGS) ? {} : { skip: 'openmw/ is not part of the server image' };
+const opts = !existsSync(BINDINGS) ? src : !haveCxx ? { skip: `no host C++ compiler (${CXX})` } : {};
+
+test('finding 610: a stamp changes with every value in it, and with nothing else (host c++)', opts, () => {
+  const out = tmpDir('omw-streamstamp-');
+  try {
+    const exe = join(out, 'streamstamp_test');
+    const cc = spawnSync(CXX, ['-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror', '-I', MWMP, '-o', exe, DRIVER],
+      { encoding: 'utf8' });
+    assert.equal(cc.status, 0, `compile failed:\n${(cc.stderr || '').slice(0, 4000)}`);
+    const run = spawnSync(exe, [], { encoding: 'utf8', timeout: 60_000 });
+    assert.equal(run.status, 0, `checks failed:\n${(run.stdout || '').slice(-4000)}`);
+    srcMatch(run.stdout, /\d+ checks, 0 failed/);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('finding 610: mp.actorStamp covers every field the change-only events read', src, () => {
+  const cpp = readFileSync(BINDINGS, 'utf8');
+  const at = cpp.indexOf('api["actorStamp"]');
+  assert.ok(at > 0, 'mp.actorStamp is missing');
+  const body = cpp.slice(at, cpp.indexOf('\n        };', at));
+  for (const field of [/addBar\(stats\.getDynamic\(i\)\.getCurrent\(\)\)/, /getSlot\(slot\)/, /getRefId\(\)/, /isWerewolf\(\)/,
+    /getBaseDisposition\(\)/, /AiSetting::Fight, MWMechanics::AiSetting::Flee, MWMechanics::AiSetting::Alarm/,
+    /getFriendlyHits\(\)/, /getAttacked\(\)/, /isAlarmed\(\)/, /alarmedAboutPlayers\(ptr\)/, /running\.mType/,
+    /running\.mTargetPlayer/, /running\.mTarget\)/])
+    srcMatch(body, field, `the stamp leaves out ${field.source}`);
+  // The Lua side of the same list: a field added there has to be added to the stamp too.
+  const lua = readFileSync(ACTORS, 'utf8');
+  srcMatch(lua, /local AI_SETTINGS = \{ 'fight', 'flee', 'alarm' \}/);
+  srcMatch(lua, /return \{ fh = [^\n]*, att = m\.att == true,\n\s+al = m\.al == true or #alp > 0, alp = alp \}/);
+  srcMatch(lua, /return \{ t = [^\n]*\n\s+tr = [^\n]*\n\s+tp = [^\n]*\}/);
+  srcMatch(lua, /local fp = dyn\.hp\.c \.\. '\/' \.\. dyn\.mp\.c \.\. '\/' \.\. dyn\.ft\.c/);
+});

@@ -670,8 +670,17 @@ function actors.inheritSpawnerPhases(obj, now)
     return keys
 end
 
+-- Finding 610: THE CHANGE CHECKS BELOW FOLLOW A CHANGE. The bars, the gear and what
+-- ActorDisposition carries were read into Lua, made into strings and compared, for every actor of
+-- every held cell, every frame: about half the holder's Lua time for actors nothing happened to.
+-- The engine's stamps (mp.actorStamp, three numbers) say whether any of it moved since the last
+-- full read; what is sent, and in which frame, is the same (peerstream.lua). The one input the
+-- engine cannot see is the crimes clients claimed to this holder (alarmedAbout): `mindGen` counts
+-- those. Without stamps (no peer, or an older engine) everything is read as before.
+actors.mindGen = 0
 local function broadcastCell(cellKey, epoch, cell, now, live)
     local batch = {}
+    local stampOf = mp.isSystem and mp.isSystem() and mp.actorStamp or nil
     -- OT3-267: only a cell the server named phases for splits; an epoch past 2^24 cannot carry
     -- the id, so its tagged actors are held back (never sent untagged).
     local ps = mp.refPhases and phaseSets[cellKey] or nil
@@ -807,7 +816,11 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- bars for a recorded corpse (hp 57) reached every puppet a round trip before the
         -- ResyncRequest above brought the death back and killed the body (s157 in #105).
         -- Poses are harmless (a dead puppet ignores them); the bars wait for the record.
-        if cell.recorded and (not tracked.nextStats or now >= tracked.nextStats) then
+        local barStamp, gearStamp, mindStamp = nil, nil, nil
+        if stampOf then barStamp, gearStamp, mindStamp = stampOf(obj) end
+        if cell.recorded and (not tracked.nextStats or now >= tracked.nextStats)
+            and (barStamp == nil or barStamp ~= tracked.barStamp) then
+            tracked.barStamp = barStamp
             local dyn = dynSnapshot(obj)
             local fp = dyn.hp.c .. '/' .. dyn.mp.c .. '/' .. dyn.ft.c
             if fp ~= tracked.statsFp then
@@ -826,9 +839,11 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- happened to be wearing when that client first loaded the cell. Record ids travel, not
         -- objects -- a foreign object id means nothing here, which is the same reason the
         -- player equipment path sends ids.
-        if not tracked.nextEquip or now >= tracked.nextEquip then
+        if (not tracked.nextEquip or now >= tracked.nextEquip)
+            and (gearStamp == nil or gearStamp ~= tracked.gearStamp) then
             local okEq, eq = pcall(function() return types.Actor.getEquipment(obj) end)
             if okEq and eq then
+                tracked.gearStamp = gearStamp
                 local slots, parts = {}, {}
                 for slot, item in pairs(eq) do
                     local okr, rid = pcall(function() return item.recordId end)
@@ -908,9 +923,12 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- own character's modifier on top (personalDisposition below), so this broadcast never
         -- overwrites a bribe. A degraded browser holder subtracts its own modifier first.
         -- Same slow beat as equipment; it moves rarely.
-        if not tracked.nextDisp or now >= tracked.nextDisp then
+        -- (mindStamp -1: no NPC, so no disposition, and getBaseDisposition only threw for it.)
+        if (not tracked.nextDisp or now >= tracked.nextDisp) and mindStamp ~= -1
+            and (mindStamp == nil or mindStamp ~= tracked.mindStamp or tracked.mindGen ~= actors.mindGen) then
             local ownPlayer = world.players[1]
             if ownPlayer and ownPlayer:isValid() then
+                tracked.mindStamp, tracked.mindGen = mindStamp, actors.mindGen
                 local okD, disp = pcall(function()
                     return types.NPC.getBaseDisposition(obj, ownPlayer) - actors.appliedModOf(obj)
                 end)
@@ -2117,6 +2135,7 @@ function actors.calmCrimeWitnesses(playerId, body)
     local list = actors.crimeWitnesses[playerId]
     actors.crimeWitnesses[playerId] = nil
     actors.crimePursuers[playerId] = nil -- OT3-1063 (015): no longer alarmed about them
+    actors.mindGen = actors.mindGen + 1
     if not (list and body) then return 0 end
     local n = 0
     for _, w in pairs(list) do
@@ -2725,11 +2744,13 @@ actors.handlers.MP_ActorAI = function(data)
                 local list = actors.crimeWitnesses[data.combat] or {}
                 actors.crimeWitnesses[data.combat] = list
                 list[refKeyOf(obj)] = obj
+                actors.mindGen = actors.mindGen + 1
             elseif data.crime == true and pursue and mp.isSystem() then
                 -- OT3-1063 (015): a guard chasing to arrest is alarmed about that player (alp).
                 local list = actors.crimePursuers[data.combat] or {}
                 actors.crimePursuers[data.combat] = list
                 list[refKeyOf(obj)] = true
+                actors.mindGen = actors.mindGen + 1
             end
             -- The provoking shout (#227): rolled here, once at the fight's start, UNLESS the
             -- holder is known to relay its own AI's lines (OT3-278 actors.noteVoice): then every
@@ -3347,6 +3368,7 @@ function actors.catchUpCell(cellKey)
     if not cell then return end
     for _, tracked in pairs(cell.actors) do
         tracked.dispVal, tracked.equipFp = nil, nil
+        tracked.mindStamp, tracked.gearStamp = nil, nil -- finding 610: read them again, too
         tracked.fxRefresh, tracked.nextFx, tracked.fxCatchUp = nil, nil, true -- OT3-1453: the newcomer hears the visible magic at once
     end
 end
