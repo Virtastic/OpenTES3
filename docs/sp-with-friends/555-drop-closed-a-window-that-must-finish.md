@@ -1,0 +1,13 @@
+# 555: a dropped connection during character creation, jail or a rest left a dead window or a black screen
+
+- **Where:** client Lua `player.lua` (MP_SessionReset), engine `mwgui/windowmanagerimp.cpp`, `jailscreen.cpp`, `waitdialog.cpp`.
+- **What:** when the link drops the client closes every open window, because the server state behind a barter or a chest is gone. Some windows have no server state and have to finish by themselves:
+  - **character creation** (name, race, class, birthsign, review): these are drawn apart from their mode, and only their own buttons remove them. With the mode closed, the window stayed on the screen with no cursor and took no clicks, while the ship's scripts went on as if the player had answered. Opening the main menu brings the cursor back, but nothing says so;
+  - **a jail term** (about 2 seconds): the screen has faded to black and fades back when the bar runs out. Closed early, the bar never runs out: the screen stays black until the next loading screen, and the term is never served although the bounty is already gone;
+  - **a rest or a wait** (under a second): black in the same way, until the next rest or loading screen.
+- **Reproduce:** new character, stop the server while the race window is open.
+- **Who:** anyone in creation when the server restarts or the link drops. Several minutes of creation are spent in these windows. The jail and rest cases need a drop in a very short moment.
+- **Severity:** medium. Not seen live: no link dropped in the last 13 days except by closing or reloading the page.
+- **Fix:** the reset leaves the creation windows, a jail term and a rest open, closes what lies over them, and closes everything else as before (shared.closeSessionWindows).
+- **Left:** hours and skill losses of a jail term or a rest that ends while the link is down are not told to the server: the reconnect puts the record's clock and skills back. A level-up window is still closed; the next rest opens it again.
+- **Proof:** Lua runner, "a session reset leaves a window that has to finish": five checks failed first. They run the reset's own line against a copy of the mode stack. What the engine then does with the windows is read from the C++; none of it was played. Engine rebake (client Lua). OT3-2006.

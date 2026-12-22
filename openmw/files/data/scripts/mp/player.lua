@@ -2742,7 +2742,7 @@ local script = {
         -- controls are released, the page's trade card and prompts are cleared, and the busy
         -- claim is re-sent from scratch once we are back. The resume state applies after.
         MP_SessionReset = function()
-            pcall(function() if I.UI.getMode() ~= nil then I.UI.setMode() end end)
+            pcall(function() shared.closeSessionWindows(I.UI) end) -- finding 555: not creation, jail or a rest
             pageHold, uiBusy, uiBusySentAt, lastUiModeSaid = false, false, -1e9, nil
             -- OT3-1435: the next Joined arms a new restore hold (global.lua restoreTarget); the
             -- player's first move after it must release that one too, not only the first session's.

@@ -12148,7 +12148,7 @@ do
     and (umc:find("core.sendGlobalEvent('mpPlayerTookControls', {})", relAt, true) or math.huge) < (holdAt or 0))
   local rst = pls:match('MP_SessionReset = function%(%)(.-)\n        end,') or ''
   check('session reset: windows closed, hold/busy/controls released, trade card and party frame cleared',
-    rst:find('I.UI.setMode()', 1, true) and rst:find('pageHold, uiBusy', 1, true) and rst:find('self.controls.movement', 1, true)
+    rst:find('shared.closeSessionWindows(I.UI)', 1, true) and rst:find('pageHold, uiBusy', 1, true) and rst:find('self.controls.movement', 1, true)
     and rst:find('tookControlsSaid = false', 1, true)
     and rst:find("mp.set('trade'", 1, true) and rst:find("mp.set('partyFrame', '[]')", 1, true) and rst:find("mp.set('sessionReset'", 1, true))
   local leave = gl:match("if state ~= 'Joined' then(.-)\n        end\n    end") or ''
@@ -12162,6 +12162,39 @@ do
     and pls:find("if mode == 'Interface' and pageHold then return end", 1, true) ~= nil
     and pls:find("guard.step('movementTick.deadGuardTick', deadGuardTick) -- OT3-278", 1, true) ~= nil and (pls:match('local ITEM_MODES = (%b{})') or ''):find('Barter = true', 1, true) ~= nil)
   check('marks reach the player script; the peer ignores them', gl:find("toPlayer('MP_PlayerBusyMarks'", 1, true) ~= nil and pls:find('MP_PlayerBusyMarks = function', 1, true) ~= nil)
+end
+-- OT3-1063 finding 555: A DROPPED LINK CLOSED WINDOWS THE ENGINE MUST FINISH ITSELF. The reset dropped
+-- every mode. In creation the name, race, class and birthsign windows stay drawn without their mode (no
+-- cursor, no clicks) while the scripts walk on; a jail term or a rest cut in its progress bar never
+-- fades the black screen back in.
+print('player.lua -- a session reset leaves a window that has to finish (finding 555)')
+do
+  package.loaded['scripts.mp.shared'] = nil
+  local sh = require('scripts.mp.shared')
+  local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local rst = pls:match('MP_SessionReset = function%(%)(.-)\n        end,') or ''
+  local line = rst:match('\n%s*(pcall%([^\n]*)') or '' -- its first statement is the one that closes the windows
+  -- The engine's stack, as omw/ui.lua mirrors it.
+  local function reset(stack)
+    local UI = { modes = stack }
+    function UI.getMode() return stack[#stack] end
+    function UI.setMode() for i = #stack, 1, -1 do stack[i] = nil end end
+    function UI.removeMode(m)
+      local j = 1
+      for i = 1, #stack do local v = stack[i]; if v ~= m then stack[j] = v; j = j + 1 end end
+      for i = #stack, j, -1 do stack[i] = nil end
+    end
+    local f = loadstring('local I, shared = ...\n' .. line)
+    if f then f({ UI = UI }, sh) end
+    return table.concat(stack, ',')
+  end
+  check('finding 555: the race window of a character in creation stays', reset({ 'ChargenRace' }) == 'ChargenRace')
+  check('finding 555: a class being made stays', reset({ 'ChargenClassCreate' }) == 'ChargenClassCreate')
+  check('finding 555: a jail term runs to its end', reset({ 'Jail' }) == 'Jail')
+  check('finding 555: a rest runs to its end', reset({ 'Rest' }) == 'Rest')
+  check('finding 555: what lies over it still closes', reset({ 'ChargenName', 'MainMenu', 'Interface' }) == 'ChargenName')
+  check('finding 555: windows of the dead session still close', reset({ 'Dialogue', 'Barter' }) == '' and reset({ 'Container' }) == ''
+    and reset({ 'Interface' }) == '' and reset({}) == '')
 end
 -- OT3-72 / OT3-138: script AddItem/RemoveItem on NPCs and containers reaches the server ledger.
 print('objects.lua / global.lua -- script item ops on non-player refs (OT3-72, OT3-138)')

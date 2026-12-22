@@ -604,6 +604,24 @@ function shared.closeOwnedWindows(UI)
     for i = #snap, bottom, -1 do pcall(UI.removeMode, snap[i]) end
 end
 
+-- OT3-1063 (finding 555): THE SESSION ENDED: CLOSE ITS WINDOWS, NOT THE ONES THE ENGINE MUST FINISH.
+-- The creation windows are drawn without their mode and only their own buttons remove them: with
+-- the mode popped they stayed up with no cursor, and the ship's scripts walked on without an answer.
+-- A jail term or a rest fades the screen back in only when its bar has run out: popped, black.
+-- `UI` is I.UI (its `modes` is the live stack mirror). What lies over such a window closes.
+local FINISHES = { Jail = true, Rest = true }
+function shared.closeSessionWindows(UI)
+    local snap = {}
+    for i = 1, #UI.modes do snap[i] = UI.modes[i] end
+    local keep = 0
+    for i = 1, #snap do if FINISHES[snap[i]] or string.sub(snap[i], 1, 7) == 'Chargen' then keep = i end end
+    if keep == 0 then
+        if #snap > 0 then UI.setMode() end
+        return
+    end
+    for i = #snap, keep + 1, -1 do UI.removeMode(snap[i]) end
+end
+
 -- OT3-1063 finding 381: THE USE BIT A FRIEND SEES. playercontrols leaves controls.use set when a menu
 -- opens with the key down (backlog 263), so a menu holds no swing; the harness's forced press is
 -- not a key and is kept. Both senders (the input tier and the fallback poses) use this one rule.
