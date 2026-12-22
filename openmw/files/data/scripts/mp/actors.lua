@@ -1131,10 +1131,12 @@ local function applyScriptState(obj, a)
 end
 actors._applyScriptState = applyScriptState -- test handle
 
-local function snapshotCell(cellKey, epoch)
+-- `live`: the cell's actors, from the caller's ONE scan (finding 612). It looked them up itself, and
+-- that scan goes over every actor of every held cell: once per cell, all in one frame.
+local function snapshotCell(cellKey, epoch, live)
     local snapActors = {}
     local ownPlayer = world.players[1]
-    for _, obj in ipairs(cellActors(cellKey)) do
+    for _, obj in ipairs(live) do
         local dyn = dynSnapshot(obj)
         local addr = actorAddr(obj)
         -- Disposition rides in the snapshot: persuaded, bribed or threatened is a fact about
@@ -1402,9 +1404,10 @@ end
 -- here NOW (the periodic one may be 5 s old), so the next holder starts where they stand.
 actors.handlers.MP_SimFreeze = function(data)
     if type(data) ~= 'table' or type(data.cells) ~= 'table' then return end
+    local byCell = actorsByCell()
     for _, ck in ipairs(data.cells) do
         local cell = type(ck) == 'string' and held[ck] or nil
-        if cell then guard.entry('actors.snapshotCell', snapshotCell, ck, cell.epoch) end
+        if cell then guard.entry('actors.snapshotCell', snapshotCell, ck, cell.epoch, byCell[ck] or {}) end
     end
 end
 
@@ -3723,9 +3726,15 @@ function actors.tick(now)
     guard.step('actors.placeHealTick', actors.placeHealTick, now, byCell) -- OT3-890: before the snapshot folds a fall
     if now - lastSnapshot >= SNAPSHOT_SECONDS then
         lastSnapshot = now
-        for cellKey, cell in pairs(held) do
-            guard.entry('actors.snapshotCell', snapshotCell, cellKey, cell.epoch)
-        end
+        actors.snapQueue = {}
+        for cellKey in pairs(held) do actors.snapQueue[#actors.snapQueue + 1] = cellKey end
+        actors.snapsPerFrame = math.max(8, math.ceil(#actors.snapQueue / 40)) -- finding 612: all within 2 s
+    end
+    for _ = 1, actors.snapQueue and actors.snapsPerFrame or 0 do
+        local cellKey = table.remove(actors.snapQueue)
+        if not cellKey then actors.snapQueue = nil; break end
+        local cell = held[cellKey] -- nil: let go since
+        if cell then guard.entry('actors.snapshotCell', snapshotCell, cellKey, cell.epoch, byCell[cellKey] or {}) end
     end
     if next(pendingLoad) ~= nil and now - lastLoadCheck >= 0.5 then
         lastLoadCheck = now

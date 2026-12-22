@@ -129,16 +129,18 @@ return function(check, stubs, fresh)
   end
 
   print('OT3-1063 finding 610: the sim peer\'s actor stream reads an actor\'s bars, gear and mind when they change, not every frame')
-  local _, reads = run(true, 200, 100, town, nil)
+  -- (Frames 105-190: the 5 s persistence snapshot, which reads each actor whole on purpose, runs
+  -- at 5.0 s and 10.0 s, outside the count.)
+  local _, reads = run(true, 190, 105, town, nil)
   local built, names = 0, {}
   for _, n in ipairs({ 'getEquipment', 'isWerewolf', 'getBaseDisposition', 'bars', 'ai', 'combatMemory', 'aiState' }) do
     built = built + (reads[n] or 0)
     if reads[n] then names[#names + 1] = n .. ' ' .. reads[n] end
   end
   check('an actor nothing happens to costs the stream no gear, bar, AI, disposition or combat memory read',
-    built <= 76 and not (reads.getEquipment or reads.isWerewolf or reads.combatMemory or reads.aiState), -- 76: the page census below
-    built .. ' reads in 100 frames of 4 idle actors: ' .. table.concat(names, ', '))
-  check('... only its stamp, once a frame', reads.actorStamp == 4 * 101, tostring(reads.actorStamp))
+    built == 0,
+    built .. ' reads in 86 frames of 4 idle actors: ' .. table.concat(names, ', '))
+  check('... only its stamp, once a frame', reads.actorStamp == 4 * 86, tostring(reads.actorStamp))
 
   -- Every field the stream sends, changed one at a time, in bursts inside the send intervals, by a
   -- script claim held in Lua only (a witness's fight, a guard's chase), and re-sent on catch-up.
@@ -197,5 +199,67 @@ return function(check, stubs, fresh)
   check('every place that files or drops a claimed crime counts it', writes == 3
     and src:find('list[refKeyOf(obj)] = obj\n                actors.mindGen', 1, true) ~= nil
     and src:find('list[refKeyOf(obj)] = true\n                actors.mindGen', 1, true) ~= nil, tostring(writes))
+
+  -- Finding 612: ONE SCAN OF THE ACTORS A FRAME, HOWEVER MANY CELLS ARE HELD. The snapshot scanned
+  -- every actor of the peer once per held cell, all in one frame: with 162 cells and 500 actors
+  -- the world stood still for about 0.4 s, every 5 s.
+  print('OT3-1063 finding 612: the 5 s snapshot does not rescan every actor for every held cell')
+  do
+    fresh()
+    package.loaded['scripts.mp.actors'] = nil
+    package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+    local env = stubs.install({ system = true })
+    local CELLS, looked = 60, 0
+    env.types.Player.objectIsInstance = function() looked = looked + 1; return false end -- actorsByCell asks it once per actor
+    env.types.NPC.objectIsInstance = function() return false end
+    env.types.Actor.isDead = function() return false end
+    local function stat() return { current = 10, base = 10 } end
+    env.types.Actor.stats.dynamic = { health = stat, magicka = stat, fatigue = stat }
+    for i = 1, CELLS do
+      env.world.activeActors[i] = { id = 'b' .. i, recordId = 'rat', contentFile = 'morrowind.esm', count = 1,
+        cell = { isExterior = true, gridX = i, gridY = 0 }, position = { x = i, y = 0, z = 0 },
+        rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end },
+        isValid = function() return true end, sendEvent = function() end }
+    end
+    env.world.players = { { id = 'player', isValid = function() return true end } }
+    local actors = require('scripts.mp.actors')
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+      isMpPuppetFn = function() return false end, ownCellKeyFn = function() return '99,99' end })
+    local at, frame, wrong, perFrame = {}, 0, 0, 0
+    env.mp.sendEvent = function(name, body)
+      if name ~= 'ActorSnapshot' then return end
+      perFrame = perFrame + 1
+      local list = at[body.cellKey] or {}
+      at[body.cellKey] = list
+      list[#list + 1] = frame
+      if #body.actors ~= 1 or body.actors[1].x .. ',0' ~= body.cellKey then wrong = wrong + 1 end
+    end
+    for i = 1, CELLS do actors.handlers.MP_ActorAuthorityGrant({ cellKey = i .. ',0', epoch = 1 }) end
+    local worst, most = 0, 0
+    for f = 1, 420 do -- 21 s
+      frame, looked, perFrame = f, 0, 0
+      env.advance(0.05)
+      actors.tick(f * 0.05)
+      worst, most = math.max(worst, looked), math.max(most, perFrame)
+    end
+    check('no frame looks at an actor more than once to find its cell', worst <= CELLS, worst .. ' looks at ' .. CELLS .. ' actors in the worst frame')
+    check('the snapshots are spread over frames, not all in one', most <= 8, most .. ' in one frame')
+    local late, cellsSeen = 0, 0
+    for _, list in pairs(at) do
+      cellsSeen = cellsSeen + 1
+      for i = 2, #list do late = math.max(late, list[i] - list[i - 1]) end
+    end
+    check('every held cell is still snapshotted, with its own actors, every 5 s', cellsSeen == CELLS and wrong == 0 and late <= 110,
+      cellsSeen .. ' cells, ' .. wrong .. ' wrong, longest gap ' .. late .. ' frames')
+    -- A clean stop or a cluster hand-over asks for all of them now.
+    looked, at, frame = 0, {}, 0
+    local all = {}
+    for i = 1, CELLS do all[i] = i .. ',0' end
+    actors.handlers.MP_SimFreeze({ cells = all })
+    local n = 0
+    for _ in pairs(at) do n = n + 1 end
+    check('SimFreeze answers for every cell at once, from one scan', n == CELLS and wrong == 0 and looked <= CELLS, n .. ' cells, ' .. looked .. ' looks')
+  end
+
   table.unpack = hadUnpack
 end
