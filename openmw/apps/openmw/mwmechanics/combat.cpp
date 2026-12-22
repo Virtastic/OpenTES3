@@ -851,13 +851,17 @@ namespace MWMechanics
             // Untagged actors meet everyone, so an unphased world is unchanged.
             if (!MWMP::phasesMeet(actor.getCellRef().getRefNum(), target.getCellRef().getRefNum()))
             {
-                reject(target, "phase", 0.f);
+                // The real distance: 0 made every body of another phase in range the nearest one, and the
+                // empty swing was blamed on it (combatstats.ts whiffReason).
+                if (whyNot)
+                    reject(target, "phase", getDistanceToBounds(actor, target));
                 continue;
             }
             // OT3-875: nor is a body in another held interior standing at the same coordinates.
             if (!MWMP::roomsMeet(actor, target))
             {
-                reject(target, "room", 0.f);
+                if (whyNot)
+                    reject(target, "room", getDistanceToBounds(actor, target));
                 continue;
             }
 

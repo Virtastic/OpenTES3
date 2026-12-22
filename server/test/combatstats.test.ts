@@ -72,6 +72,15 @@ test('OT3-1086: a whiff is the nearest rejected body\'s reason', () => {
   assert.equal(whiffReason(' none within 400'), 'none');
 });
 
+test('OT3-1987: a body in another phase or room is listed at its real distance, not at 0', { skip: skipCpp }, () => {
+  // The untouched original 350 u away beside a live rat just out of reach: the swing was short.
+  assert.equal(whiffReason(' "scrib"@350:phase "rat"@140:reach'), 'reach');
+  const combat = readFileSync(COMBAT, 'utf8');
+  for (const why of ['phase', 'room']) {
+    srcMatch(combat, new RegExp(`if \\(whyNot\\)\\s+reject\\(target, "${why}", getDistanceToBounds\\(actor, target\\)\\);\\s+continue;`), why);
+  }
+});
+
 test('OT3-1086: the peer names the player on every combat line, and the server counts and says them', { skip: skipCpp }, () => {
   const npc = readFileSync(NPC, 'utf8');
   const combat = readFileSync(COMBAT, 'utf8');
