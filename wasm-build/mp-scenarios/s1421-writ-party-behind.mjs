@@ -24,8 +24,9 @@
 //      rule did not decide), and B's gold is logged.
 //   4. B, now still at 10, goes to the manor alone: Toris stands there for B (A's kill is A's
 //      corpse); B kills him: 80 or 90 by B's own engine.
-//   5. B hands in on its own: its own 100/110 and +500 gold once. A's stage stays and A's gold does
-//      not move.
+//   5. B hands in on its own: its own 100/110 and +500 gold once. A's stage stays and A's gold moves
+//      only by the helper reward: A stands beside B in the hall, at the keyboard and past the stage,
+//      so the server pays A as a helper (server/src/core/helperrewards.ts: 40 gold, party.helper_reward).
 //   6. both relog with fresh browsers: the stages and the server's records are each one's own.
 // THE HOOKS: faction:, mwscript: (the trips), social: (the party), hitn: (the blows), toughen,
 // bot: (dialogue). ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the manor door's landing is near Toris
@@ -51,6 +52,9 @@ const PAY = 500;
 
 const member = async (c) => { const f = await factionOf(c, 'morag tong'); return f !== undefined && f !== null && String(f) !== ''; };
 const killStage = (s) => s === 80 || s === 90;
+/** The gold the server paid `name` as a helper for the writ's stages (its party.helper_reward lines). */
+export const helperPay = (events, name) => events.filter((e) => e.helper === name && String(e.questId).toLowerCase() === SAREN)
+  .reduce((n, e) => n + Number(e.gold), 0);
 
 /** `c` goes to Saren Manor and kills Toris (a blow-by-blow kill through the peer): the stage it reaches. */
 async function killToris(ctx, c, from) {
@@ -118,7 +122,9 @@ export default async function run(ctx) {
   const forB = gaps.filter((e) => e.have === 10);
   if (forB.length === 0) f.add(`no quest.party_credit_gap for ${SAREN} with have 10: the rule did not decide on A's hand-in (credit lines ${credits.length})`);
   else if (!forB.some((e) => [].concat(e.skipped ?? []).includes(80))) f.add(`the gap line does not name the skipped stage 80: ${JSON.stringify(forB[0])}`);
-  if (await countOf(b, GOLD) >= goldB0 + PAY) f.add(`B was given the writ's ${PAY} gold with no kill: A's hand-in paid B`);
+  const helpB = helperPay(srvEvents(ctx, 'party.helper_reward'), b.name);
+  const gainB = (await countOf(b, GOLD)) - goldB0;
+  if (gainB !== helpB) f.add(`B's gold moved by ${gainB} with A's hand-in; the server paid B ${helpB} as a helper (the writ's ${PAY} belong to whoever made the kill)`);
   assert.ok(sb !== null, 'B lost its writ');
 
   // --- 4. B's own kill, A in the hall.
@@ -127,13 +133,17 @@ export default async function run(ctx) {
   await ctx.sleep(6_000);
   if ((await stageNow(a, SAREN)) !== (sa === 80 ? 100 : 110)) f.add(`B's kill moved A's ${SAREN} to ${await stageNow(a, SAREN)}`);
 
-  // --- 5. B's hand-in.
+  // --- 5. B's hand-in. A, beside B and past the stage, is paid as a helper (goldA1 is read before it).
+  const helpA0 = helperPay(srvEvents(ctx, 'party.helper_reward'), a.name);
   seam(ctx, b, `placed back in ${CELL}: ${HALL.line}`);
   await scriptMove(ctx, b, MANOR.via, HALL.line, HALL.re, `placed back in ${CELL}`);
   const paidB = await handIn(ctx, b, sbk, Math.PI);
   assert.equal(paidB, PAY, `B was paid ${paidB} gold for its own writ, not ${PAY}`);
-  assert.equal(await countOf(a, GOLD), goldA1, 'A\'s gold moved when B handed in');
-  ctx.log(`ok: B did its own kill (${sbk}) and was paid ${PAY} once; A was paid ${PAY} once`);
+  await ctx.sleep(3_000);
+  const helpA = helperPay(srvEvents(ctx, 'party.helper_reward'), a.name) - helpA0;
+  assert.ok(helpA < PAY, `the server paid A ${helpA} gold as a helper for B's hand-in`);
+  assert.equal(await countOf(a, GOLD), goldA1 + helpA, `A's gold moved by more than the ${helpA} the server paid A as a helper when B handed in`);
+  ctx.log(`ok: B did its own kill (${sbk}) and was paid ${PAY} once; A was paid ${PAY} once (and ${helpA} as B's helper)`);
 
   // --- 6. fresh logins, the stored records.
   await ctx.sleep(6_000);
