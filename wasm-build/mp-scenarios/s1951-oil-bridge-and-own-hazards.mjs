@@ -5,17 +5,19 @@
 // second) under a bridge that act_sotha_lever_bridge lowers for a player with 100 Strength. The lever is client
 // class, so the bridge comes down on the puller's client only. Before 701 the sim peer judged the oil: a player
 // standing still on the bridge had their body drop about 290 units into it and burn.
-//   1. A (Strength 100) pulls the lever; 14 s later A is put over the bridge's line and lands on it (or on the
-//      planks beside it): the first probe that rests above BRIDGE_Z, away from the static centre.
+//   1. A is put over the bridge's line before the lever: the spots that end in the oil are the ones to use (planks and
+//      ledges hold a body there without any bridge). A (Strength 100) pulls the lever; 14 s later one of them holds A.
 //   2. A stands still HOLD_S: A's health on the peer does not fall.
 //   3. A stands in the oil OIL_S: it falls, by about 20 a second and not twice that (the peer adds nothing).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the ?start= cell; the bridge's line (x 3968, between the doorway at
-// y 3072 and the centre plank at y 4032); the fabricant in the room leaves A alone or is out of reach (its blows
-// would show as a loss in step 2). RETAIL DATA (Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
+// y 3072 and the centre plank at y 4032). The fabricant in the room (Fight 90) is killed first: its blows would count
+// as the oil's. RETAIL DATA (Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT, SCRIPT_CLASSES_RULES } from './_phase.mjs';
 import { barsOf, toughen } from './_journey.mjs';
 import { snapTo } from './_dayone.mjs';
+import { setStat } from './_contract.mjs';
+import { clearFoes } from './_daedric.mjs';
 import { skipped } from './_trib.mjs';
 
 export const managedPeer = true;
@@ -44,20 +46,39 @@ export default async function run(ctx) {
   if (skipped(ctx)) return;
   const a = await ctx.launchClient('oil', '', { ...BOOT, startCell: START });
   await a.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 180_000, `"${START}" has a holder`);
-  await toughen(ctx, a, 3);
-  await a.cmd('setattr:strength:100');
+  await ctx.sleep(2_000); // the probe's first rows
+  await clearFoes(ctx, a);
+  const max = await toughen(ctx, a, 4);
+  await setStat(ctx, a, 'attribute', 'strength', 100, 'the lever asks for it');
+  /** Back to full health, on the peer: a fill that lands late would hide a loss. */
+  const fill = async () => {
+    await a.cmd(`sethp:${max}`);
+    for (const until = Date.now() + 20_000; Date.now() < until; await ctx.sleep(500)) if ((await barsOf(a))?.c >= max - 1) return;
+    throw new Error(`A's health on the peer never came back to ${max} (bars ${JSON.stringify(await barsOf(a))})`);
+  };
+  /** Where a body put over the bridge's line at `y` comes to rest. */
+  const restsAt = async (y) => {
+    await a.cmd(`sethp:${max}`);
+    await snapTo(ctx, a, { x: 3968, y, z: 12_330 }, { cell: START, within: 120, what: `over the bridge at y ${y}` });
+    await ctx.sleep(1_500);
+    return JSON.parse(await a.eval('window.omw.state.pose||"null"'));
+  };
+  const open = [];
+  for (const y of PROBE_Y) { const p = await restsAt(y); if (p && p.z <= BRIDGE_Z) open.push(y); }
+  ctx.log(`  before the lever A falls into the oil at y ${open.join(', ') || 'none'} (of ${PROBE_Y.join(', ')})`);
+  assert.ok(open.length, 'every probe has static ground above the oil: none can tell the bridge');
   await snapTo(ctx, a, LEVER_AT, { cell: START, within: 250, what: 'the bridge lever' });
   await a.cmd(`activate:${LEVER}`);
   await ctx.sleep(14_000); // the bridge animates 12.3 s
 
   let spot = null;
-  for (const y of PROBE_Y) {
-    await snapTo(ctx, a, { x: 3968, y, z: 12_330 }, { cell: START, within: 120, what: `over the bridge at y ${y}` });
-    await ctx.sleep(1_500);
-    const p = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
+  for (const y of open) {
+    const p = await restsAt(y);
     if (p && p.z > BRIDGE_Z) { spot = p; break; }
   }
   assert.ok(spot, 'the bridge never came down: nothing above the oil to stand on along its line');
+  await clearFoes(ctx, a); // one that was out of sight at the door
+  await fill();
   const b0 = await barsOf(a);
   await ctx.sleep(HOLD_S * 1000);
   const b1 = await barsOf(a);
