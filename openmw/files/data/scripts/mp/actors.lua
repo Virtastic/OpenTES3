@@ -3101,8 +3101,9 @@ actors.handlers.MP_ActorAI = function(data)
             -- FACE THE ONE TALKING. In single player the engine turns an NPC to the player on its
             -- greeting (actors.cpp updateGreetingState); here its "player" is the peer's dummy,
             -- so it kept its back to whoever spoke to it. Turned once, in place, toward their body.
+            -- Finding 1303: not toward one who sneaks: that is a hand in the pocket, not a talk (Npc::activate).
             local body = data.hold == true and data.again ~= true and data.by ~= nil and deps.playerObjOf and deps.playerObjOf(data.by) or nil
-            if body and body:isValid() then
+            if body and body:isValid() and not (deps.sneakingFn and deps.sneakingFn(data.by)) then
                 local okT, cellArg, pos, yaw = pcall(function()
                     local d = body.position - obj.position
                     local len = math.sqrt(d.x * d.x + d.y * d.y)

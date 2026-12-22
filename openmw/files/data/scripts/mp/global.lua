@@ -1892,6 +1892,7 @@ local function start()
             end
             return nil
         end,
+        sneakingFn = function(id) return (av.lastInputFlags[id] or 0) % 4 >= 2 end, -- finding 1303 (peer)
         playerObjOf = function(id)
             if id == nil then return nil end
             if net.state == 'Joined' and id == net.playerId then

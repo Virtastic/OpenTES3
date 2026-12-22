@@ -5755,6 +5755,26 @@ do
     talker.position = V(0, 0, 60) -- straight above: within reach, and no facing turn to stub
     actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', hold = true, by = 9 })
     check('...a talker beside the NPC parks it', sent[#sent] == 'MP_DialogueHold=true', table.concat(sent, ','))
+    -- Finding 1303: a pickpocket's hand in the pocket parks the victim, and does not turn them round.
+    local turned, sneaks = 0, false
+    local rt = package.loaded['scripts.mp.retry']
+    local realTeleport = rt.teleport
+    rt.teleport = function() turned = turned + 1 end
+    local ut = package.loaded['openmw.util']
+    local realTransform = ut.transform
+    ut.transform = { rotateZ = function(y) return { yaw = y } end }
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return 42 end,
+      playerIdOf = function(o) return o == me and 7 or nil end, playerObjOf = function(id) return id == 9 and talker or nil end,
+      sneakingFn = function(id) return id == 9 and sneaks end })
+    talker.position = V(0, -80, 0)
+    sent = {}
+    actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', hold = true, by = 9 })
+    check('one who talks is faced', turned == 1 and sent[#sent] == 'MP_DialogueHold=true', turned)
+    sneaks = true
+    actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', hold = true, by = 9 })
+    check('finding 1303: one who sneaks is not, and the victim is parked all the same', turned == 1 and #sent == 2, turned .. ' ' .. #sent)
+    rt.teleport, ut.transform = realTeleport, realTransform
+    check('finding 1303: wired to the thief\'s own input', globalSrc():find('sneakingFn = function(id) return (av.lastInputFlags[id] or 0) % 4 >= 2 end', 1, true) ~= nil)
   end
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
