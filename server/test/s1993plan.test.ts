@@ -47,4 +47,6 @@ test('s1995: a guard who stays near its post passes; one who runs off or is lost
   assert.match(s.gaveUp({ x: 0, y: 0 }, run(10, 30)), /lost sight/);
   assert.match(s.gaveUp({ x: 0, y: 0 }, []), /never saw/);
   assert.ok(read('openmw', 'apps', 'openmw', 'mwmechanics', 'actors.cpp').includes('guard pursuing wanted avatar'), 'the peer still says when a guard goes after a player');
+  assert.ok(read('openmw', 'apps', 'openmw', 'mwmp', 'puppets.cpp').includes('"[mp] witness " << witness.mIndex << " remembers a crime of avatar "'), 'and which guard (CHASER)');
+  assert.equal(s.CHASER.exec('[17:52:35.281 I] [mp] witness 128966 remembers a crime of avatar 153 (1 criminal(s))')?.[1], '128966');
 });

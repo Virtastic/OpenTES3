@@ -13,9 +13,9 @@
 // Retail data, managed peer, TEST_HOOKS engine. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { prepareCast } from './_spell.mjs';
-import { BOOT, RETAIL, SEYDA, peerLines, probeAll } from './_phase.mjs';
+import { BOOT, RETAIL, SEYDA, peerLines } from './_phase.mjs';
 import { STEP, cellOf, dist, poseOf } from './_journey.mjs';
-import { actorTapOf, tapKeyOf } from './_realfight.mjs';
+import { actorTapOf } from './_realfight.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -23,6 +23,7 @@ export const timeoutMs = 20 * 60_000;
 export const serverRules = '\n[content]\nenforce = "off"\n';
 export const FAR = { x: -12500, y: -53100, z: 512 }, FAR_CELL = '-2,-7';
 export const BOUNTY = 6_000, WATCH_MS = 75_000, LEASH = 5_000, FRESH_MS = 10_000;
+export const CHASER = /\[mp\] witness (\d+) remembers a crime of avatar /;
 
 /** null when the guard gave up near its post, else why not. `samples`: { at, x, y } while B had it in sight. */
 export function gaveUp(home, samples, watchedMs = WATCH_MS) {
@@ -70,23 +71,21 @@ export default async function run(ctx) {
   await a.waitFor(`Number(String(window.omw.state.selfMagicka||"").split("/")[0]) >= ${(a.mpPool || 100) - 1}`, STEP, 'the pool is full again');
   await ctx.sleep(3_000);
 
-  // --- 2. the crime. Every guard's post is noted first: which one comes is the peer's choice.
-  const posts = {};
-  for (const [rec, row] of Object.entries(await probeAll(b))) if (row.guard && !row.dead && tapKeyOf(row)) posts[tapKeyOf(row)] = { rec, x: row.x, y: row.y };
-  assert.ok(Object.keys(posts).length, 'no living guard in Seyda Neen');
+  // --- 2. the crime. The posts are noted first; the peer's line says which guard went after A. (The probe has one
+  // row per record, the nearest body: of the town's three imperial guards it shows one, and another may go.)
+  const posts = (await actorTapOf(b)).last;
   const hpB = Number(await b.eval('Number(window.omw.state.hp||"0")'));
   const idA = Number(await a.eval('window.omw.state.playerId'));
   await a.cmd(`bounty:${BOUNTY}`);
-  for (const until = Date.now() + 240_000; !peerLines(ctx).some((l) => /guard pursuing wanted avatar/.test(l)); await ctx.sleep(250)) {
-    assert.ok(Date.now() < until, 'no guard went after A in four minutes (s78 covers that part)');
+  let guard = null;
+  for (const until = Date.now() + 240_000; !guard; await ctx.sleep(250)) {
+    guard = peerLines(ctx).map((l) => CHASER.exec(l)?.[1]).find(Boolean) ?? null;
+    assert.ok(guard || Date.now() < until, 'no guard went after A in four minutes (s78 covers that part)');
   }
-  // The guard that is on its way: the one that has come closest to A since its post was noted.
-  const me = await poseOf(a);
-  const { last } = await actorTapOf(b);
-  const closing = Object.entries(posts).filter(([k]) => last[k]).map(([k, h]) => ({ k, h, gain: dist({ ...h, z: 0 }, { ...me, z: 0 }) - dist({ ...last[k], z: 0 }, { ...me, z: 0 }) }))
-    .sort((x, y) => y.gain - x.gain)[0];
-  assert.ok(closing, 'B has no pose of any guard');
-  ctx.log(`ok 2: ${closing.h.rec} (${closing.k}) is after A #${idA}, ${Math.round(closing.gain)} u closer than at its post`);
+  const key = Object.keys(posts).find((k) => k.endsWith(`:${guard}`));
+  assert.ok(key, `B had no pose of guard ${guard} before the crime`);
+  const home = posts[key];
+  ctx.log(`ok 2: guard ${key} is after A #${idA}`);
 
   // --- 3. gone.
   await pressUntil(ctx, a, async () => (await cellOf(a)) === FAR_CELL, 'the Recall');
@@ -96,10 +95,10 @@ export default async function run(ctx) {
   // --- 4 and 5. the friend's view.
   const samples = [];
   for (const t0 = Date.now(); Date.now() - t0 < WATCH_MS; await ctx.sleep(1_000)) {
-    const tap = await actorTapOf(b), at = tap.last[closing.k];
+    const tap = await actorTapOf(b), at = tap.last[key];
     if (at && tap.now - at.t <= FRESH_MS) samples.push({ at: Date.now() - t0, x: at.x, y: at.y });
   }
-  const why = gaveUp(closing.h, samples);
+  const why = gaveUp(home, samples);
   assert.equal(why, null, why ?? '');
   assert.ok(Number(await b.eval('Number(window.omw.state.hp||"0")')) >= hpB, 'B was hurt');
   assert.notEqual(String(await b.eval('window.omw.state.uiMode||""')), 'Dialogue', 'B was arrested for A\'s crime');
