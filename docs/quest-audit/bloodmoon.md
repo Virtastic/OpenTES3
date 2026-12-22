@@ -77,8 +77,8 @@ another lane.
 
 - **Two sides in one party** (CO_Choice 40 and 50): a follower sees the leader's colony (the rule of finding 066). Falco and Carnius
   stay alive for whom they still have work (1180); the rest is decision B of [opposite-sides.md](opposite-sides.md).
-- **A werewolf and a human in one party:** the hunts are tested for two hunters (637). The mixed party was only
-  read; at Castle Karstaag the human keeps Krish (1180; unrun s1885).
+- **A werewolf and a human in one party:** the hunts are tested for two hunters (637). A mixed party: no defect
+  found (table of [opposite-sides.md](opposite-sides.md)); at Castle Karstaag the human keeps Krish (1180; unrun s1885).
 - **A server restart in the middle of a hunt:** the store keeps the hunters (636); that half was read, not tested.
 - **Actors a script kills** (`SetHealth 0`: the Greathall's guard, Thirsk's dead, the two trackers, Falco Galenus): checked over the
   retail tables, every one dies a story death, so a stranger still finds them alive.

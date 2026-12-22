@@ -22,6 +22,7 @@
 import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify as verifySig } from 'node:crypto';
 import type { AuthConfig, AuthProviderConfig } from '../config';
 import { log } from '../log';
+import { guardedInterval } from '../core/beat';
 
 export type ProviderId = 'discord' | 'google';
 const PROVIDER_IDS: readonly ProviderId[] = ['discord', 'google'];
@@ -192,7 +193,7 @@ export class OidcService {
   private readonly sweepTimer: NodeJS.Timeout;
 
   constructor(private readonly cfg: AuthConfig) {
-    this.sweepTimer = setInterval(() => this.sweep(), 60_000);
+    this.sweepTimer = guardedInterval('oidc_sweep', () => this.sweep(), 60_000);
     this.sweepTimer.unref();
   }
 

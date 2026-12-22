@@ -1571,6 +1571,7 @@ function omwBootResourceMarks(entries){
      var sfsD = sfs && lastSfs ? { m: sfs.misses - lastSfs.misses, ms: Math.round(sfs.stallMs - lastSfs.stallMs), slow: (sfs.slow || 0) - (lastSfs.slow || 0), pf: (sfs.slowPf || 0) - (lastSfs.pf || 0), nopf: (sfs.slowNoPf || 0) - (lastSfs.nopf || 0) } : null;
      // sfsSlowPf=named/unnamed: of this window's slow reads, how many the cell prefetch had already
      // asked for (too late or too slow) and how many it never named (a gap in what it names).
+     // sfsIdle: pieces (2 MB) of sfsPf's that were fetched in idle time (findings 928, 929, 931, 932).
      // sfsSoon=files/ms[/lost]: sounds that waited for their bytes instead of the game (OT3-1124), how long on average,
      // and how many never came.
      // sfsSlowTop: the files the game waited on the NETWORK for, whole session, most first.
@@ -1604,7 +1605,7 @@ function omwBootResourceMarks(entries){
        + omwPhaseTelemetry(lastPhases, (lastPhases = globalThis.__omwPhases || null)) // OT3-1825
        + omwLongFrame(globalThis.__omwLong)
        + omwFxTelemetry(window.__omwFx, omwBrowserFamily(navigator.userAgent)) // OT3-1731: fx= fxOff= fam=
-       + (document.hidden || wasHidden ? ' hidden=1' : '') + (sfsD ? ' sfsMiss=' + sfsD.m + ' sfsStallMs=' + sfsD.ms + ' sfsWarm=' + (sfs.warmed || 0) + (sfs.warmErr ? ' sfsWarmErr=' + String(sfs.warmErr).replace(/\s+/g, '_') : '') + (sfs.warmDone ? ' sfsWarmDone=1' : '') + (sfs.cacheSlow ? ' sfsCacheSlow=1' : '') + (sfs.store ? ' sfsStore=' + sfs.store : '') + (sfs.pfFiles ? ' sfsPf=' + sfs.pfFiles + '/' + (sfs.pfFetched || 0) : '') + (sfs.soon ? ' sfsSoon=' + sfs.soon + '/' + Math.round(sfs.soonMs / sfs.soon) + (sfs.soonLost ? '/' + sfs.soonLost : '') : '') + (sfs.readErrors ? ' sfsReadErr=' + sfs.readErrors : '') + ' sfsSlow=' + sfsD.slow + (sfsD.slow ? ' sfsSlowPf=' + sfsD.pf + '/' + sfsD.nopf : '') + (slowTop ? ' sfsSlowTop=' + slowTop : '') + (sfs.roomMb !== undefined ? ' sfsRoomMb=' + sfs.roomMb : '') + ' sfsEvict=' + (sfs.evictions || 0) + ' sfsLru=' + (sfs.cached || 0) + '/' + (sfs.lruMax || 0) : '')
+       + (document.hidden || wasHidden ? ' hidden=1' : '') + (sfsD ? ' sfsMiss=' + sfsD.m + ' sfsStallMs=' + sfsD.ms + ' sfsWarm=' + (sfs.warmed || 0) + (sfs.warmErr ? ' sfsWarmErr=' + String(sfs.warmErr).replace(/\s+/g, '_') : '') + (sfs.warmDone ? ' sfsWarmDone=1' : '') + (sfs.cacheSlow ? ' sfsCacheSlow=1' : '') + (sfs.store ? ' sfsStore=' + sfs.store : '') + (sfs.pfFiles ? ' sfsPf=' + sfs.pfFiles + '/' + (sfs.pfFetched || 0) : '') + (sfs.idleFetched ? ' sfsIdle=' + sfs.idleFetched : '') + (sfs.soon ? ' sfsSoon=' + sfs.soon + '/' + Math.round(sfs.soonMs / sfs.soon) + (sfs.soonLost ? '/' + sfs.soonLost : '') : '') + (sfs.readErrors ? ' sfsReadErr=' + sfs.readErrors : '') + ' sfsSlow=' + sfsD.slow + (sfsD.slow ? ' sfsSlowPf=' + sfsD.pf + '/' + sfsD.nopf : '') + (slowTop ? ' sfsSlowTop=' + slowTop : '') + (sfs.roomMb !== undefined ? ' sfsRoomMb=' + sfs.roomMb : '') + ' sfsEvict=' + (sfs.evictions || 0) + ' sfsLru=' + (sfs.cached || 0) + '/' + (sfs.lruMax || 0) : '')
        + ' div p50=' + q(0.5) + ' p95=' + q(0.95) + ' max=' + q(0.999) + ' n=' + div.length
        + ' snaps=' + snaps + ' actorBatches/s=' + rate('a') + ' moves/s=' + rate('m')
        + (mouse ? ' mBig=' + mouse.big + ' mMax=' + mouse.max + ' mDrop=' + mouse.drop + ' mFree=' + mouse.free + ' mRaw=' + mouse.raw : '')
@@ -2699,7 +2700,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // fx: { off: [...] } (server/src/config.ts FX_EFFECTS, keep in step); an effect listed there is
  // treated exactly like its per-player ?x=0, and a player's explicit ?x=... (QA) still wins.
  var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass',
-   'wgappear', 'wgfadehold']; // no look (finding 827): the off switches of the WebGPU path (omwGpuSwitches)
+   'wgappear', 'wgfadehold', 'wgshipped']; // no look (finding 827): the off switches of the WebGPU path (omwGpuSwitches)
  // The engine reads its own switches from the address or from these flags (?wgappear=1 in the address wins), so
  // the kill list reaches it through them.
  function omwGpuSwitches(search, g){
@@ -2725,7 +2726,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      stars:    { q: /[?&]stars=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web star field = true$/m },
      grasstint: { q: /[?&]grasstint=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ground tint = true$/m },
      wind: { q: /[?&]wind=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web wind sway = true$/m },
-     ownstage: { q: /[?&]ownstage=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^object paging script state = true$/m }
+     ownstage: { q: /[?&]ownstage=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^object paging script state = true$/m },
+     todease: { q: /[?&]todease=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ease time of day = true$/m },
+     blizzard: { q: /[?&]blizzard=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web blizzard anchor = true$/m }
    };
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
@@ -2763,6 +2766,20 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var looks = omwOutdoorLooks();
    for (var name in looks) fx[name] = looks[name].cfg.test(t);
    return fx;
+ }
+ // Finding 830: a browser that never played has no list of WebGPU pipelines to prepare, so a release ships
+ // some (gpu-pipelines.txt, docs/WEBGPU.md). Which part of it fits: the settings that go into the baked
+ // shaders (wasm-build/webgpu/permutations.mjs GLOBAL_DEFINE_SETS) and the scene's target.
+ function omwGpuListVariant(cfg){
+   var fx = omwFxFromSettings(cfg), maps = /^number of shadow maps = (\d)$/m.exec(String(cfg || ''));
+   return 'maps=' + (maps ? maps[1] : 1) + ' pbr=' + (fx.pbr ? 1 : 0) + ' hdr=' + (fx.hdr ? 1 : 0);
+ }
+ // Why this boot does without it ('' = it has it). troubled: this tab lost the graphics card, or the last
+ // start here died; mark: the engine version whose list was being made when that happened.
+ function omwGpuListRefused(ctx){
+   if (/[?&](?:wgprewarm|wgshipped)=0(?:&|#|$)/.test(ctx.search)) return 'switched off';
+   if (ctx.troubled) return 'this tab has lost the graphics card';
+   return ctx.mark && ctx.mark === ctx.version ? 'it was not finished here last time' : '';
  }
  // OT3-1731: the [telemetry] fields for the look: fx= the effects this session really runs
  // (ssao, godrays, volfog, hdr, adapt, filmic, caustics, foam, uwcolor, pbr, gennormals, bloom,
@@ -2987,7 +3004,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    window.omwSetRenderer = function(r){
      if (r === 'webgpu' || r === 'webgl2') store('set', 'opentes3.renderer', r); else store('del', 'opentes3.renderer');
      sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); store('del', 'opentes3.gpuFailed'); store('del', 'opentes3.gpuLostStrike'); store('del', 'opentes3.gpuRtRung');
-     sess('del', 'opentes3.gpuRetry'); store('del', 'opentes3.canvasSnap');
+     sess('del', 'opentes3.gpuRetry'); store('del', 'opentes3.canvasSnap'); store('del', LIST_KEY);
      pendingClear(); store('del', PENDING_KEY);
      try { if (window.__omwSync) window.__omwSync(); } catch (e) {}
      location.reload();
@@ -3052,6 +3069,29 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      beat();
      document.addEventListener('visibilitychange', function(){ if (pendingTimer) beat(); });
      window.addEventListener('pagehide', pendingClear);
+   };
+   // Finding 830: fetches the shipped pipeline list beside the engine. The engine asks for it every frame and
+   // waits for nothing (wgpu_scene.cpp shippedTick); no answer in 30 s, a 404 or another page = none.
+   var LIST_KEY = 'opentes3.gpuList';
+   var listLost = function(){ var l = window.__omwGpuList; if (l && l.state === 'running') l.state = 'lost'; };
+   window.omwGpuListStart = function(cfg, search){
+     var r = window.__omwRenderer, l = window.__omwGpuList = { variant: omwGpuListVariant(cfg), state: 'none', text: '' };
+     if (!r || r.chosen !== 'webgpu' || typeof fetch !== 'function') return;
+     var why = omwGpuListRefused({ search: search, troubled: pendingDeaths > 0 || !!sess('get', 'opentes3.gpuRetry'),
+       mark: store('get', LIST_KEY), version: engineVer() });
+     if (why) { append('[gpu] shipped pipelines not used: ' + why); return; }
+     // The mark stands while the list is being made. Leaving the page takes it back; a lost card does not.
+     l.on = function(state){ l.state = state; if (state === 'running') store('set', LIST_KEY, engineVer()); else store('del', LIST_KEY); };
+     window.addEventListener('pagehide', function(){ if (l.state === 'running') l.on('left'); });
+     var end = function(text){
+       if (l.state !== 'loading') return;
+       l.text = /^omw-pipelines \d/.test(text) ? text : '';
+       l.state = l.text ? 'here' : 'none';
+     };
+     l.state = 'loading';
+     setTimeout(function(){ end(''); }, 30000);
+     Promise.resolve().then(function(){ return fetch('gpu-pipelines.txt', { cache: 'no-cache' }); })
+       .then(function(res){ return res && res.ok ? res.text() : ''; }).then(end, function(){ end(''); });
    };
    // Called by the engine loader with the versioned engine dir. Returns the decision directly
    // for a WebGL2 boot (the default: nothing awaited, nothing probed) or a Promise of it.
@@ -3317,6 +3357,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      sess('set', 'opentes3.gpuLost', String(n));
      if (window.__omwRenderer) window.__omwRenderer.lost = n;
      append('[gpu] device lost (WebGPU context lost) reason=' + reason + ' n=' + n + ' ' + String(message || '').slice(0, 200), 'err');
+     listLost();
      var r = window.__omwRenderer, rt = window.__omwRt, now = Date.now(), rec = null, hidden = false;
      if (failing || !r || r.chosen !== 'webgpu') return;
      try { rec = JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null'); } catch (e) { rec = null; }
@@ -3340,6 +3381,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // device. Only when that did not cure it does this tab go on with WebGL2; it is never remembered.
    function gpuFull(detail){
      if (failing) return;
+     listLost();
      var rt = window.__omwRt, now = Date.now(), rec = null;
      try { rec = JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null'); } catch (e) { rec = null; }
      var plan = omwGpuLostPlan({ message: detail, runMs: -1, hidden: false, rtMs: 0, rec: rec, now: now });
@@ -4125,6 +4167,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        // place a party leader went to (Scene::prefetchDestination). ?pftravel=0 drops them (A/B).
        if (mode === 3 && /[?&]pftravel=0\b/.test(location.search)) return;
        if (mode === 5 && /[?&]bodywait=0\b/.test(location.search)) return; // finding 927: as before, for a comparison
+       // Findings 928, 929: mode 6 = what a player may need any moment and the scene does not ask for, in idle time; 7 =
+       // the same, lying in an open window. Off with ?idleahead=0, and so is the wait for the player's own gear.
+       if (/[?&]idleahead=0\b/.test(location.search) && (mode >= 6 || who === 'me')) return;
+       if (mode >= 6) { if (window.StreamFS && StreamFS.prefetchIdle) StreamFS.prefetchIdle(String(text).split(String.fromCharCode(10)).filter(Boolean), mode === 7); return; }
        if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, mode === 1 || mode === 4 || mode === 5, mode === 2 ? 'area' : mode === 3 ? 'trip' : mode === 4 ? 'arrival' : mode === 5 ? 'body:' + who : undefined);
      } catch (e) {}
    },
@@ -5065,6 +5111,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            '[Game]\n' +
            // MP: 7168 so a friend stays drawn across a cell (backlog 348); solo keeps 4096 on mid/high.
            'actors processing range = ' + (ENV.OPENMW_MP_URL ? TIER.actors : (TIER.actors === '7168' ? '4096' : TIER.actors)) + '\n' +
+           (__outdoor('todease') ? 'web ease time of day = true\n' : '') + // OT3-1515: dawn and dusk without bends (off until the maintainer's yes; ?todease=1)
+           (__outdoor('blizzard') ? 'web blizzard anchor = true\n' : '') + // OT3-1651: flakes stay put as you walk (off until the maintainer's yes; ?blizzard=1)
            // 347: waitdialog.cpp:193 autosaves on every Rest/Wait and statemanagerimp refuses
            // in MP with a "Saving is disabled in multiplayer" message box. Off at the baseline
            // so the box never pops; singleplayer keeps the engine default.
@@ -5148,11 +5196,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            'minimum interior brightness = 0.25\n' +
            // OT3-1065 rank 6, the original's clamps (engine defaults true, settings-default.cfg); one boot off
            // each for the A/B: ?daycap=0 (OT3-1269 lamps by day), ?mlclamp=0 (OT3-1171 model-less lights),
-           // ?pclamp=0 (OT3-1188 particle clamp), ?selflit=0 (OT3-1312 self-lit effects).
+           // ?pclamp=0 (OT3-1188 particle clamp), ?selflit=0 (OT3-1312 self-lit effects),
+           // ?whitemat=0 (OT3-1542 the ambient light of plain white shapes: people, creatures, leaves).
            (/[?&]daycap=0(?:&|$)/.test(location.search) ? 'web light day cap = false\n' : '') +
            (/[?&]mlclamp=0(?:&|$)/.test(location.search) ? 'web modelless light clamp = false\n' : '') +
            (/[?&]pclamp=0(?:&|$)/.test(location.search) ? 'web particle clamp = false\n' : '') +
            (/[?&]selflit=0(?:&|$)/.test(location.search) ? 'web self-lit particles = false\n' : '') +
+           (/[?&]whitemat=0(?:&|$)/.test(location.search) ? 'web white material = false\n' : '') +
            // Light particle systems with nearby point lights. Without this, particles get only
            // ambient+emission, so interior smoke/fire (lit solely by the hearth/torch point
            // light) renders as a black quad. Cheap: per vertex, the lights a particle system really has.
@@ -5305,6 +5355,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // OT3-1731: what this boot's defaults layer turns on, for fx= on [telemetry].
          try { var __fxOn = omwFxFromSettings(settingsCfg); for (var __fk in __fxOn) window.__omwFx[__fk] = __fxOn[__fk];
                if (__fxOff.length) append('[fx] server kill list: ' + __fxOff.join(',')); } catch(e){}
+         try { if (window.omwGpuListStart) window.omwGpuListStart(settingsCfg, __fxQ); } catch(e){}
          append('[cfg] render resolution ' + rW + 'x' + rH);
        } catch(e){ append('[settings err] '+e,'err'); }
        FS.mkdirTree('/userdata');

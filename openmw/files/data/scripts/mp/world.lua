@@ -138,6 +138,15 @@ local pendingSpellAdds = {} -- local record id -> true
 -- WAIT for another record's ack (see registerRecord).
 local pendingDeps = {}
 local recordTemp = 0
+-- Finding 913: WHAT WAS MADE AND WHAT IT COST REACH THE SERVER TOGETHER. The ingredients (the sword, the gem, the
+-- fee) are gone in the frame the potion appears, but its server id comes a round trip later, two for an
+-- enchanted item. A declaration in between left the cost paid and the product under a name that means
+-- nothing to the next page; a credit before the declaration left both the product and what it was made of.
+local HOLD_PACK_S = 10 -- the longest a declaration waits for an id
+local holdSince, holdNudged = nil, false
+local noHold = {} -- local record id -> true: refused, or waited for long enough
+local readyCredits = {} -- { id = net id, n = }: acked, to go out with the declaration
+local readyAt = nil
 local recordsSynced = 0
 
 local exploredPending = {} -- cellKey -> true (not yet sent)
@@ -677,6 +686,44 @@ function worldmp.creditOnRegister(localId, n)
     pendingAcquired[localId] = (pendingAcquired[localId] or 0) + n
 end
 
+-- True while the pack must not be declared yet: something in it (or a made spell its gold paid for) is
+-- still waiting for its server id.
+function worldmp.holdPack(items, now)
+    local waits = {}
+    for _, e in ipairs(items or {}) do
+        local id = e.id
+        if isDynamicId(id) and not localToNet[id] and not noHold[id] then
+            worldmp.registerRecord(id)
+            if inFlight(id) or pendingDeps[id] then waits[#waits + 1] = id end
+        end
+    end
+    for id in pairs(pendingSpellAdds) do
+        if not noHold[id] and inFlight(id) then waits[#waits + 1] = id end
+    end
+    if #waits == 0 then holdSince = nil return false end
+    if holdSince == nil then holdSince, holdNudged = now, false end
+    if now - holdSince <= HOLD_PACK_S then return true end
+    for _, id in ipairs(waits) do noHold[id] = true end
+    holdSince = nil
+    return false
+end
+
+-- The credits of made items whose id has come: sent just before the declaration that shows their cost.
+function worldmp.sendReadyCredits()
+    local list = readyCredits
+    readyCredits, readyAt = {}, nil
+    for _, c in ipairs(list) do outbox.send('PlayerItemAcquired', c) end
+end
+
+local function tickHold(now)
+    if holdSince and not holdNudged and now - holdSince > HOLD_PACK_S then
+        holdNudged = true
+        if deps and deps.declareNowFn then deps.declareNowFn() end
+    end
+    -- No declaration came (the character is being restored): the credit does not wait for ever.
+    if readyAt and not holdSince and now - readyAt > 1 then worldmp.sendReadyCredits() end
+end
+
 function worldmp.toNet(localId)
     if localToNet[localId] then return localToNet[localId] end
     if isDynamicId(localId) then
@@ -983,11 +1030,17 @@ handlers.MP_RecordCreateAck = function(data)
     localToNet[localId] = data.recordNetId
     local gained = pendingAcquired[localId]
     pendingAcquired[localId] = nil
-    if gained then outbox.send('PlayerItemAcquired', { id = data.recordNetId, n = gained }) end
+    if gained and deps and deps.declareNowFn then
+        readyCredits[#readyCredits + 1] = { id = data.recordNetId, n = gained } -- finding 913
+        readyAt = readyAt or core.getRealTime()
+    elseif gained then
+        outbox.send('PlayerItemAcquired', { id = data.recordNetId, n = gained })
+    end
     if pendingSpellAdds[localId] then
         pendingSpellAdds[localId] = nil
         outbox.send('PlayerSpellbook', { add = { data.recordNetId }, remove = {} })
     end
+    if (gained or holdSince) and deps and deps.declareNowFn then deps.declareNowFn() end
 end
 
 -- The server would not mint the record (caps or ceiling, backlog 323): forget the pending
@@ -995,8 +1048,9 @@ end
 handlers.MP_RecordCreateRefused = function(data)
     if data.tempId ~= nil then
         local localId = pendingRecords[data.tempId]
-        if localId then pendingAcquired[localId] = nil; pendingSpellAdds[localId] = nil end
+        if localId then pendingAcquired[localId] = nil; pendingSpellAdds[localId] = nil; noHold[localId] = true end
         pendingRecords[data.tempId] = nil
+        if holdSince and deps and deps.declareNowFn then deps.declareNowFn() end -- finding 913
     end
     print('[mp] record refused: ' .. tostring(data.reason))
 end
@@ -1301,6 +1355,7 @@ function worldmp.tick(now)
     -- OT3-278: each isolated (guard.step): the clock, the weather, the map and the mirror do not
     -- depend on each other, and one that threw skipped every later one.
     guard.step('worldmp.tickRecordDeps', tickRecordDeps, now)
+    guard.step('worldmp.tickHold', tickHold, now)
     if now >= nextTickAt then
         nextTickAt = now + TICK
         guard.step('worldmp.tickClock', tickClock, now)
@@ -1363,6 +1418,8 @@ function worldmp.reset()
     pendingRecords = {}
     pendingAcquired = {}
     pendingDeps = {}
+    pendingSpellAdds = {}
+    holdSince, holdNudged, noHold, readyCredits, readyAt = nil, false, {}, {}, nil
     recordsSynced = 0
     exploredPending = {}
     exploredSent = {}

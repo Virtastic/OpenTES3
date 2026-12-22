@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { Combat } from '../src/core/combat';
 import type { Player, Roster } from '../src/core/players';
 import { pvp } from '../src/plugins/builtin/pvp';
+import { OwnPairs } from '../src/core/pvp-pairs';
 import type { PluginApi } from '../src/plugins/api';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -154,7 +155,7 @@ test('finding 961: the sim peer asks before a player\'s swing, arrow or thrown w
   assert.ok(skip > 0 && skip < contact.indexOf('MWMP::meleeContactBetter('), 'before the nearest body is chosen');
   const pm = read('mwworld', 'projectilemanager.cpp');
   for (const head of ['void ProjectileManager::moveProjectiles(', 'void ProjectileManager::moveMagicBolts('])
-    srcMatch(fnOf(pm, head), /projectile->setPassedBy\(passedBy\(caster, projectile->getSimulationPosition\(\)\)\);/, head);
+    srcMatch(fnOf(pm, head), /projectile->setPassedBy\(\s*passedBy\(caster, projectile->getSimulationPosition\(\)/, head);
   srcMatch(read('mwphysics', 'projectile.cpp'), /std::find\(mPassedBy\.begin\(\), mPassedBy\.end\(\), target\) != mPassedBy\.end\(\)\)\s*return false;/);
 });
 
@@ -341,4 +342,55 @@ test('the spell table above is the whole of what can be cast at somebody, with t
   // Two effects that no spell a player can have carries: ExtraSpell and StuntedMagicka (the Atronach's).
   const missing = names.filter((n, i) => (flags[i]! & TOUCH_OR_TARGET) !== 0 && !SPELLS.some((s) => s.index === i));
   assert.deepEqual(missing, ['ExtraSpell', 'StuntedMagicka']);
+});
+
+// ------------------------------------------------------------------ the shooter's own game
+// A spell cast at a target flies in the caster's own game, and what it touches there is what it hits.
+test('finding 977: my spell flies past a player it can do nothing to, and meets whom it can help or harm', cxxOpts, () => {
+  const targets: Who[] = ['friend', 'stranger', 'rival'];
+  const TAKES = ['Levitate', 'Dispel'];
+  const rows = targets.flatMap((t) => SPELLS.map((s) => ({ t, s })));
+  const row = (t: Who, fx: { effect: string; flag: boolean; reach: Reach }[]) =>
+    `    p({ ${fx.map((e) => `{ ${e.flag}, ${TAKES.includes(e.effect)}, ${e.reach === 'nobody'} }`).join(', ')} }, ${mayHarm('me', t)}, ${sameParty('me', t)});`;
+  const by = (n: string) => SPELLS.find((s) => s.effect === n)!;
+  const dir = tmpDir('friendlybolt-');
+  try {
+    writeFileSync(join(dir, 'main.cpp'), `#include "playersides.hpp"
+#include <cstdio>
+static void p(const std::vector<MWMP::BoltEffect>& fx, bool may, bool party) { std::printf("%d\\n", MWMP::boltPassesBy(fx, may, party) ? 1 : 0); }
+int main() {
+${rows.map(({ t, s }) => row(t, [s])).join('\n')}
+${row('stranger', [by('FireDamage'), by('RestoreHealth')])}
+${row('stranger', [by('FireDamage'), by('Soultrap')])}
+}
+`);
+    const bin = join(dir, 'a.out');
+    const cc = spawnSync(CXX, ['-std=c++17', '-I', join(APP, 'mwmp'), join(dir, 'main.cpp'), '-o', bin], { encoding: 'utf8' });
+    assert.equal(cc.status, 0, cc.stderr.slice(0, 800));
+    const got = spawnSync(bin, [], { encoding: 'utf8' }).stdout.trim().split('\n');
+    assert.equal(got.length, rows.length + 2);
+    rows.forEach(({ t, s }, i) => assert.equal(got[i] === '0', reaches(s.reach, t), `${s.effect} at ${t}`));
+    assert.equal(got[rows.length], '0', 'a spell that burns and heals meets a stranger: the server keeps the heal');
+    assert.equal(got[rows.length + 1], '1', 'one that burns and traps souls does not');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const pm = read('mwworld', 'projectilemanager.cpp');
+  srcMatch(fnOf(pm, 'void ProjectileManager::moveMagicBolts('), /projectile->setPassedBy\(\s*passedBy\(caster, projectile->getSimulationPosition\(\), &magicBoltState\.mEffects\)\);/);
+  const mine = fnOf(pm, 'std::vector<MWWorld::Ptr> passedByOwnShot(');
+  srcMatch(mine, /MWMP::playerOfPuppet\(/, 'only another player\'s body');
+  srcMatch(mine, /MWMP::pvpPairAllowed\(MWMP::localPlayer\(\), player\)/);
+});
+
+test('finding 977: the server tells each player whom they may hurt, when it changes', () => {
+  const mine = new OwnPairs<{ id: number }>();
+  const p1 = { id: 1 }, p2 = { id: 2 };
+  assert.deepEqual(mine.changed([p1, p2], { v: {} }), [], 'nobody: that is what the game assumes');
+  assert.deepEqual(mine.changed([p1, p2], { v: { 2: [1], 1: [2] } }), [[p1, { v: { 2: [1] } }], [p2, { v: { 1: [2] } }]]);
+  assert.deepEqual(mine.changed([p1, p2], { v: { 1: [2], 2: [1] } }), [], 'once');
+  assert.deepEqual(mine.changed([p1, p2], { v: {} }), [[p1, { v: {} }], [p2, { v: {} }]], 'the duel is over');
+  mine.changed([p1], { v: { 2: [1] } });
+  assert.deepEqual(mine.changed([{ id: 1 }], { v: {} }), [], 'the next player with the same number starts anew');
+  const srv = join(ROOT, 'server', 'src', 'server.ts');
+  if (existsSync(srv)) srcMatch(readFileSync(srv, 'utf8'), /for \(const \[p, own\] of ownPairs\.changed\(roster\.humansInWorld\(\), body\)\) p\.peer\.sendEvent\('PvpPairs', own\);/);
 });

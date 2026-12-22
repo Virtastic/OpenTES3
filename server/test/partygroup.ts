@@ -83,7 +83,7 @@ export async function groupWorld(t: TestContext, extraConfig: Record<string, unk
       return f;
     },
     walk: async (f, cellKey) => {
-      const [x, y] = cellKey.includes(',') ? cellKey.split(',').map((n) => Number(n) * 8192 + 4096) : [0, 0];
+      const [x, y] = /^-?\d+,-?\d+$/.test(cellKey) ? cellKey.split(',').map((n) => Number(n) * 8192 + 4096) : [0, 0];
       f.c.sendCellChange(cellKey, x, y, 0);
       await f.c.waitUntil(() => f.me.cellKey === cellKey, `${f.name} in ${cellKey}`);
       awake(f);

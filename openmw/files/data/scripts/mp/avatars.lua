@@ -1553,7 +1553,7 @@ local function scriptNotesTick()
         local rok, rerr = pcall(quests.reportScriptRuns, now)
         if not rok then print('[mp] entry quests.reportScriptRuns failed: ' .. tostring(rerr)) end
     end
-    if fx then fx.flushPoses(now) end
+    if fx then fx.flushPoses(now); fx.easePoses(now) end
     if #pendingNotes == 0 then return end
     local sec = math.floor(core.getRealTime())
     if sec ~= noteSendSec then noteSendSec, noteSendCount = sec, 0 end
@@ -1766,6 +1766,19 @@ function M.applyPvpPairs(data)
     M.parties = parties
     pcall(function() require('openmw.storage').globalSection('mpStory'):set('parties', parties) end)
     if mp.setPlayerParties then pcall(mp.setPlayerParties, parties) end
+end
+
+-- Finding 977: on a player's own client the server names only whom that player may hurt now (mostly nobody). Their
+-- shots fly past everybody else (mwworld/projectilemanager.cpp passedByOwnShot).
+function M.applyOwnPairs(data)
+    local may = {}
+    for victim, list in pairs(type(data) == 'table' and type(data.v) == 'table' and data.v or {}) do
+        local set = {}
+        for _, a in pairs(type(list) == 'table' and list or {}) do set[string.format('%.0f', tonumber(a) or 0)] = true end
+        may[string.format('%.0f', tonumber(victim) or 0)] = set
+    end
+    pcall(mp.setLocalPlayer, net.playerId or 0)
+    pcall(mp.setPvpPairs, may)
 end
 
 -- OT3-294 part 4: DOWNED, ON THE PEER. The peer resolves most damage to an avatar itself (an
@@ -1981,7 +1994,7 @@ local function downedTick(now)
 end
 M.downedTick = downedTick
 M.handlers = {
-    MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) end end,
+    MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) else M.applyOwnPairs(data) end end,
     MP_AvatarCalms = function(data) -- finding 620
         if not mp.isSystem() or type(data) ~= 'table' then return end
         avatarCalms = {}

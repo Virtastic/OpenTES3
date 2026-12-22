@@ -78,7 +78,7 @@ test('OT3-1836: the list is kept under the WGSL content hash and the lists of ot
 
 test('OT3-1836: one in-flight limit with the draws first, and a failed prewarm never hides a draw', opts, () => {
   const s = read(SCENE);
-  assert.match(body(s, 'void prewarmTick()'), /st\.toStart\(pipelineStats\.asyncPending\)/);
+  assert.match(body(s, 'void prewarmTick()'), /st\.toStart\(pipelineStats\.asyncPending, fallbackSet >= 0\)/);
   const cb = body(s, 'static void onPipelineAsync(');
   assert.match(cb, /if \(!ok\)\s*\{[^}]*?bucket\.erase\([\s\S]*?prewarmKept\.drop\(pend->key\)[\s\S]*?return;/);
   // a prewarmed pipeline counts as used only when something is drawn with it, else nothing ever ages out

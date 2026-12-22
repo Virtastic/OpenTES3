@@ -66,6 +66,7 @@
 #include "../mwphysics/projectile.hpp"
 
 #include "../mwmp/cosmetichit.hpp"
+#include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
 
 namespace
@@ -78,9 +79,50 @@ namespace
     // line of fire, a stranger, their summons), so that it reaches the enemy behind them. The radius
     // is far more than a shot covers in a frame.
     constexpr float sPassedByRange = 2048.f;
-    std::vector<MWWorld::Ptr> passedBy(const MWWorld::Ptr& caster, const osg::Vec3f& position)
+    // Finding 977: the same on the shooter's own screen. An arrow there is only the picture of the shot; a
+    // spell is the shot itself (its hit is sent from here). Whom we may hurt: MP_PvpPairs, scripts/mp/avatars.lua.
+    std::vector<MWWorld::Ptr> passedByOwnShot(const osg::Vec3f& position, const ESM::EffectList* spell)
+    {
+        std::vector<MWMP::BoltEffect> effects;
+        if (spell != nullptr)
+            for (const ESM::IndexedENAMstruct& e : spell->mList)
+            {
+                if (e.mData.mRange != ESM::RT_Target)
+                    continue;
+                const ESM::RefId& id = e.mData.mEffectID;
+                const auto* record
+                    = MWBase::Environment::get().getESMStore()->get<ESM::MagicEffect>().search(id);
+                using M = ESM::MagicEffect;
+                const bool never = id == M::CalmHumanoid || id == M::CalmCreature || id == M::FrenzyHumanoid
+                    || id == M::FrenzyCreature || id == M::DemoralizeHumanoid || id == M::DemoralizeCreature
+                    || id == M::RallyHumanoid || id == M::RallyCreature || id == M::CommandHumanoid
+                    || id == M::CommandCreature || id == M::Soultrap || id == M::Telekinesis || id == M::Open
+                    || id == M::Lock || id == M::Mark || id == M::Recall || id == M::DivineIntervention
+                    || id == M::AlmsiviIntervention;
+                effects.push_back({ record != nullptr && (record->mData.mFlags & M::Harmful) != 0,
+                    id == M::Dispel || id == M::Levitate, never });
+            }
+        std::vector<MWWorld::Ptr> found;
+        MWBase::Environment::get().getMechanicsManager()->getActorsInRange(position, sPassedByRange, found);
+        const int party = MWMP::partyOfPlayer(MWMP::localPlayer());
+        std::erase_if(found, [&](const MWWorld::Ptr& actor) {
+            const int player = MWMP::playerOfPuppet(actor.getCellRef().getRefNum());
+            if (player <= 0)
+                return true;
+            const bool may = MWMP::pvpPairAllowed(MWMP::localPlayer(), player);
+            if (spell == nullptr)
+                return may;
+            return !MWMP::boltPassesBy(effects, may, party > 0 && party == MWMP::partyOfPlayer(player));
+        });
+        return found;
+    }
+
+    std::vector<MWWorld::Ptr> passedBy(
+        const MWWorld::Ptr& caster, const osg::Vec3f& position, const ESM::EffectList* spell = nullptr)
     {
         std::vector<MWWorld::Ptr> found;
+        if (MWMP::isClient() && !caster.isEmpty() && caster == MWMechanics::getPlayer())
+            return passedByOwnShot(position, spell);
         if (!MWMP::isSimPeer() || caster.isEmpty() || !caster.getClass().isActor()
             || !MWMP::isAvatar(caster.getCellRef().getRefNum()))
             return found;
@@ -696,7 +738,8 @@ namespace MWWorld
             if (!caster.isEmpty() && caster.getClass().isActor() && caster != MWMechanics::getPlayer())
                 caster.getClass().getCreatureStats(caster).getAiSequence().getCombatTargets(targetActors);
             projectile->setValidTargets(targetActors);
-            projectile->setPassedBy(passedBy(caster, projectile->getSimulationPosition()));
+            projectile->setPassedBy(
+                passedBy(caster, projectile->getSimulationPosition(), &magicBoltState.mEffects));
         }
     }
 

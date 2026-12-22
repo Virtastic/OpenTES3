@@ -20,6 +20,7 @@ import type { PlayerStore } from '../persist/playerstore';
 import { randomBytes, createHash } from 'node:crypto';
 import type { JsLike } from '../proto/lser';
 import { log } from '../log';
+import { guardedInterval, guardedTimeout } from '../core/beat';
 
 interface TestBotDeps {
   roster: Roster;
@@ -114,7 +115,7 @@ export async function startTestBots(deps: TestBotDeps): Promise<RunningTestBots>
   // the notification goes out, and accepting inline would mutate the party while it is being
   // iterated.
   const replyLater = (fn: () => void): void => {
-    const t = setTimeout(() => {
+    const t = guardedTimeout('devbot_reply', () => {
       timers.delete(t);
       try { fn(); } catch (err) { log('warn', 'devbot.reply_failed', { error: String(err) }); }
     }, 600);
@@ -249,7 +250,7 @@ export async function startTestBots(deps: TestBotDeps): Promise<RunningTestBots>
   reconcile();
   // Party membership changes in ANOTHER process (the world the invite happened in), so this
   // is polled rather than event-driven — a world switch is seconds of loading anyway.
-  const tick = setInterval(reconcile, 2000);
+  const tick = guardedInterval('devbot_party', reconcile, 2000);
   tick.unref?.();
 
   if (count > 0) {

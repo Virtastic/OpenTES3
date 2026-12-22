@@ -1516,6 +1516,13 @@ function identity.packTick(now)
             -- OT3-666: a credit is outstanding: this declaration goes out even if the pack reads
             -- as last declared (the server's ledger is cleared by a declaration, nothing else).
             if declareNow then nextAt.inventory = 0 end
+            -- Finding 1118: after a trade, a letter or a fare the server throws declarations away for 2.5 s
+            -- (trade.ts ACK_GRACE_MS). What was used up in that time was marked as sent and never said again,
+            -- so it was back at the next login: the pack is declared once more when it listens again.
+            if identity.redeclare == true then identity.redeclare = now + 3.5 end
+            if identity.redeclare and now >= identity.redeclare then
+                identity.redeclare, last.inventory, nextAt.inventory = nil, nil, 0
+            end
             -- OT3-669: a use goes out at once, spaced by USED_MIN_GAP.
             if usedNow and (usedAt == nil or now - usedAt >= USED_MIN_GAP or now < usedAt) then
                 nextAt.inventory = 0
@@ -1660,6 +1667,12 @@ function identity.forgetDeclared(eventName)
     last[kind] = nil
 end
 
+-- Finding 913: the server's id for something just made is here: the pack goes out in the next frame.
+function identity.declarePackNow()
+    last.inventory, forgets.inventory = nil, nil
+    nextAt.inventory = 0
+end
+
 -- Spells whose add went out under a local id (global.lua mpSpellbookOut): diffed again next
 -- tick, by which time the registry answers with the net id.
 function identity.forgetSpells(ids)
@@ -1676,6 +1689,7 @@ function identity.reset()
     forgets = {}
     for _, t in pairs(tracked) do t.peer = nil; t.prev = nil; t.delta = 0; t.baseSaid = nil; t.peerB = nil; t.baseClaimAt = nil; t.baseRetries = nil end
     peerBarsAt = nil
+    identity.redeclare = nil -- finding 1118
     identity.statesSeen = nil -- OT3-278: a new session's server counts its stamps from 0
     -- nil, NOT {}: the next pass must re-seed the baseline rather than treat the whole restored
     -- inventory as newly acquired.
@@ -2257,9 +2271,13 @@ local function applyPhase2(record)
                 -- the doc as it is: nothing will transform it again.
                 local mult = 2
                 pcall(function() mult = tonumber(core.getGMST('fWereWolfHealth')) or 2 end)
-                d.health(self).base = shared.wolfRestoreBase(dyn.hp.b, true, alreadyWolf, mult)
+                -- Finding 1130: less an ability's points (as 1127 below), after the halving: the engine
+                -- puts the ability on first and then doubles (mechanicsmanagerimp.cpp setWerewolf).
+                local up = shift.health or 0
+                d.health(self).base = math.max(1, shared.wolfRestoreBase(dyn.hp.b, true, alreadyWolf, mult) + up)
                 local cur = (dyn.hp.c > 0) and dyn.hp.c or math.max(1, math.floor(dyn.hp.b * 0.1))
-                d.health(self).current = shared.barOnBody(Actor, self, 'health', math.min(cur, d.health(self).base), d.health(self).base)
+                d.health(self).current = shared.barOnBody(Actor, self, 'health',
+                    math.max(1, math.min(cur + up, d.health(self).base)), d.health(self).base)
                 if not alreadyWolf then pendingWolfBar = { c = cur } end
             elseif dyn.hp then
                 -- NEVER RESTORE A CORPSE. Death is a flush point, so a player who died and

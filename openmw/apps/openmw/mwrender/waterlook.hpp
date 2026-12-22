@@ -103,6 +103,29 @@ namespace MWRender::WaterLook
         return float(c) / float(n);
     }
 
+    /// How many of the pattern's directions are water on every ring: the way out to the open sea. A harbour
+    /// has two or more, whatever land lies behind it (Seyda Neen: 54% land, yet 2 to 3 of 8 open); the
+    /// swamp's channels have none or one (Hla Oad: none).
+    inline int openDirections(const bool* land, int rings, int dirs)
+    {
+        int open = 0;
+        for (int d = 0; d < dirs; ++d)
+        {
+            bool water = true;
+            for (int r = 0; r < rings; ++r)
+                water = water && !land[r * dirs + d];
+            open += water ? 1 : 0;
+        }
+        return open;
+    }
+
+    /// The swamp's share with the open sea in view taken into account: none from two open directions on.
+    inline float swampAt(float swampinessOfRegion, const bool* land, int rings, int dirs)
+    {
+        const float shut = 1.f - 0.5f * float(std::min(openDirections(land, rings, dirs), 2));
+        return swampBlend(swampinessOfRegion, enclosureOf(land, rings * dirs)) * shut;
+    }
+
     /// The water at the camera: its class mixed toward the swamp by `swamp` (0..1).
     struct Mixed
     {

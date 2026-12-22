@@ -104,8 +104,8 @@ when its bytes are there, and the rest of the piece still arrives and is kept. A
 | 50 Mbit/s | 0.44 -> **0.07 s** | 13.4-14.8 -> 1.7-3.2 s | 14-16 -> 11.5-13 s |
 | 200 Mbit/s | 0.20 -> **0.08 s** | - | 6.0-6.4 -> 5.2-5.7 s |
 
-(10 and 200 Mbit/s were measured with two benches running at once.) So a step into something new gets short, a loading screen stays as it is, and on a very slow line only the sum gets better. Tests: 18 files of the page's reader pass on
-the merged head, among them the new `streamfs-needfirst.test.ts` (11). Not run: Firefox, `sp-gate`, the game itself. The original plan follows.
+(10 and 200 Mbit/s were measured with two benches running at once.) So a step into something new gets short, a loading screen stays as it is, and on a very slow line only the sum gets better. Tests: 19 files of the page's reader pass on
+`0f9a8a7d8` (105 tests), among them the new `streamfs-needfirst.test.ts` (11). The first version of the draft would have undone finding 1210 (a page that goes away gives its memory back at once): its pieces lay in shared memory, which cannot be given back. Each finished piece is now copied into memory of its own, one copy, as before; `leftpage1210.test.ts` fails without that. Not run: Firefox, `sp-gate`, the game itself. The original plan follows.
 
 
 A blocked read waits for the whole piece although it needs 11 KB of it. In the same session a voice file (21 KB) took 0.36-0.66 s and an

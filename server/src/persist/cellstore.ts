@@ -166,6 +166,7 @@ export function readFullCellDoc(db: DatabaseSync, cellKey: string, json: string)
 }
 import { log } from '../log';
 import { metrics, timeFlush } from '../metrics';
+import { guardedInterval } from '../core/beat';
 
 interface PlacedObject {
   netId: number;
@@ -512,7 +513,7 @@ export class CellStore {
   constructor(dataDir: string, restockOnReset = true) {
     this.restockOnReset = restockOnReset;
     this.db = openDb(join(dataDir, 'world', 'world.db'), CELL_MIGRATIONS);
-    this.sweepTimer = setInterval(() => void this.flushAll(), SWEEP_MS);
+    this.sweepTimer = guardedInterval('cells_flush', () => this.flushAll(), SWEEP_MS);
     this.sweepTimer.unref();
     for (const r of this.db.prepare('SELECT ref_id, n FROM kill').all() as { ref_id: string; n: number }[]) this.kills.set(r.ref_id, r.n);
     this.globalLoaded = Promise.resolve(this.loadGlobal()).then((g) => {

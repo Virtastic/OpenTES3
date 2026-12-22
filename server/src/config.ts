@@ -751,6 +751,10 @@ export const DASHBOARD_FILE = 'config.dashboard.toml';
 /** How many previous versions to keep for the boot-time fallback ladder. */
 export const DASHBOARD_SNAPSHOTS = 5;
 
+/** The scripts whose values are the character's own outside a conversation while the class table is off: the
+ *  innkeepers who count the days of a rent. The Winged Guar's is the one not called pub_* (finding 815). */
+export const DEFAULT_OWN_LOCAL_SCRIPTS: readonly string[] = ['pub_*', 'hessionscript'];
+
 /** The shipped [sharing] peerClientScripts. OT3-901: dagothdoordetector + endgame (the Heart
  *  chamber's ending); OT3-900: ashvampire (the server weakens Dagoth Ur from each fighter's own
  *  facts); OT3-1063 finding 037: dreamerworkerscript (Akulakhan's Chamber's workers die on the
@@ -1051,10 +1055,10 @@ export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'f
 /** OT3-1065: the graphics overhaul's looks, indoors too: play/index.html omwOutdoorLooks() (keep in step). */
 export const OUTDOOR_FX = [
   'lampamb', 'lampshadow', 'moonlight', 'contact', // lamps, moon and shadows
-  'distland', 'seastate', 'shore', 'stars', 'grasstint', 'wind', 'ownstage',
+  'distland', 'seastate', 'shore', 'stars', 'grasstint', 'wind', 'ownstage', 'todease', 'blizzard',
 ] as const;
-/** Findings 827, 829: not looks, but the WebGPU path's off switches: play/index.html omwGpuSwitches (keep in step). */
-export const WEBGPU_FX = ['wgappear', 'wgfadehold'] as const;
+/** Findings 827, 829, 830: not looks, but the WebGPU path's off switches: play/index.html omwGpuSwitches (keep in step). */
+export const WEBGPU_FX = ['wgappear', 'wgfadehold', 'wgshipped'] as const;
 /** OT3-1743: the look effects [fx] off may name: play/index.html OMW_FX_EFFECTS (keep in step). */
 export const FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass', ...WEBGPU_FX, ...OUTDOOR_FX] as const;
 
@@ -1306,7 +1310,7 @@ function validate(t: Tree): Config {
       peerStoryIsolation: optBool(t, 'sharing', 'peerStoryIsolation', true),
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
       peerClientScripts: optStrArray(t, 'sharing', 'peerClientScripts', [...DEFAULT_PEER_CLIENT_SCRIPTS]), // OT3-901: the Heart chamber's ending; OT3-900: the ash vampires' weakening of Dagoth Ur is the server's
-      ownLocalScripts: optStrArray(t, 'sharing', 'ownLocalScripts', ['pub_*']),
+      ownLocalScripts: optStrArray(t, 'sharing', 'ownLocalScripts', [...DEFAULT_OWN_LOCAL_SCRIPTS]),
       personalDayCounters: optBool(t, 'sharing', 'personalDayCounters', true), // OT3-777; OT3-1063: on by default (a personal rest advances "come back tomorrow", as in single player)
       weatherOverrides: optEnum(t, 'sharing', 'weatherOverrides', ['character', 'shared'] as const, 'character'),
       peerUnattributedPhase: optEnum(t, 'sharing', 'peerUnattributedPhase', ['drop', 'hold'] as const, 'drop'),

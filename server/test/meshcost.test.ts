@@ -614,7 +614,18 @@ function handAlphaEntries(yaml: string): { mesh: string; hash: string; fixes: st
   return out;
 }
 
-test('OT3-1126: the Bitter Coast trees are hand alpha entries at threshold 64, rows the doc marks for a visual check',
+/** What a card covers on mip `l` (w and h: that mip's size): blended, and tested at `threshold` with objects.frag's
+ * coverage scale of 1 + mip/4. Shares of the card. */
+function cardCover(buf: Buffer, info: Any, l: number, threshold: number): { blended: number; tested: number } {
+  let at = 128, { w, h } = info as { w: number; h: number };
+  for (let i = 0; i < l; i++) { at += Math.ceil(w / 4) * Math.ceil(h / 4) * 16; w = Math.max(1, w >> 1); h = Math.max(1, h >> 1); }
+  const A = alphaMap(Buffer.concat([buf.subarray(0, 128), buf.subarray(at)]), { ...info, w, h })!;
+  let blended = 0, tested = 0;
+  for (const a of A) { blended += a / 255; if (a * (1 + l / 4) >= threshold) tested++; }
+  return { blended: blended / A.length, tested: tested / A.length };
+}
+
+test('OT3-1126: the Bitter Coast trees are hand alpha entries at threshold 160, rows the doc marks for a visual check',
   { skip: !(existsSync(MESHFIXES) && existsSync(HANDFIX)) && 'no openmw/ or docs/ beside server/' }, () => {
   const yaml = readFileSync(MESHFIXES, 'utf8');
   const hand = handAlphaEntries(yaml);
@@ -622,7 +633,7 @@ test('OT3-1126: the Bitter Coast trees are hand alpha entries at threshold 64, r
   const doc = readFileSync(HANDFIX, 'utf8').split('\n');
   for (const e of hand) {
     srcMatch(e.hash, /^[0-9a-f]{32}$/, `${e.mesh}: keyed by its retail hash`);
-    assert.deepEqual(e.fixes, ['{alpha: test, threshold: 64}'], `${e.mesh}: every sorted blended shape, tested at 64`);
+    assert.deepEqual(e.fixes, ['{alpha: test, threshold: 160}'], `${e.mesh}: every sorted blended shape, tested at 160`);
     const rows = doc.filter((l) => l.includes(`\`${e.mesh.replace(/\//g, '\\')}\``));
     assert.ok(rows.length && rows.every((r) => r.includes('alpha test only after a visual check')), `${e.mesh}: a visual-check row`);
     // Not also in the generated block (the tool would write it there only for binary alpha).
@@ -658,9 +669,17 @@ test('retail (OT3-1126): the Bitter Coast trees\' hashes, their soft texels are 
       for (const s of soft) {
         assert.ok(s.f.soft > 0.1 && s.f.soft < 0.3, `${s.path}: ${s.f.soft} soft`);
         assert.ok(s.f.fringe >= 0.8, `${s.path}: ${Math.round(s.f.fringe * 100)}% of its soft texels are fringe`);
-        // 2026-12-01: leaves 73% (51% at 128), moss 94-95% (75-78% at 128).
-        assert.ok(s.f.aboveTest >= 0.7, `${s.path}: ${Math.round(s.f.aboveTest * 100)}% of them pass a test at 64`);
-        assert.ok(s.f.aboveTest > alphaFringe(vfs.read(s.path), textureInfo(vfs.read(s.path, 128), s.path), 128).aboveTest + 0.15, `${s.path}: 64 keeps clearly more of the fringe than 128`);
+        // At 64 the test drew half as much again as retail's blending does, the near-black rim of every leaf with
+        // it, and the crowns closed into dark lumps (2026-12-22). The entry's threshold covers what blending does.
+        const data = vfs.read(s.path), info = textureInfo(vfs.read(s.path, 128), s.path);
+        const over = (t: number) => {
+          let sum = 0;
+          for (let l = 0; l < 4; l++) { const c = cardCover(data, info, l, t); sum += c.tested / c.blended - 1; }
+          return sum / 4;
+        };
+        const threshold = Number(/threshold: (\d+)/.exec(e.fixes[0]!)![1]);
+        assert.ok(Math.abs(over(threshold)) < 0.2, `${s.path}: tested at ${threshold} a card covers ${Math.round(over(threshold) * 100)}% more than blended`);
+        assert.ok(over(64) > 0.25, `${s.path}: ${over(64)} at 64`);
       }
       // Tested, every blended card merges: 60 draws a copy -> about 6.
       const tested = analyseNif(parseNif(buf), (f: string) => tex(f, true), e.mesh);

@@ -13,6 +13,7 @@
 import type { LTable, LValue, JsLike } from '../proto/lser';
 import type { WorldTimeState } from '../persist/cellstore';
 import { log } from '../log';
+import { guardedInterval } from './beat';
 
 const BROADCAST_MS = 60_000;
 const TICK_MS = 1_000;
@@ -87,7 +88,7 @@ export class WorldClock {
   start(): void {
     if (this.timer) return;
     this.lastRealMs = Date.now();
-    this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.timer = guardedInterval('world_clock', () => this.tick(), TICK_MS);
     this.timer.unref(); // never hold the process (or a test) open
   }
 

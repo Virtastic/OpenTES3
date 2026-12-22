@@ -51,6 +51,7 @@ namespace Settings
         SettingValue<bool> mWebModellessLightClamp{ mIndex, "Shaders", "web modelless light clamp" };
         SettingValue<bool> mWebParticleClamp{ mIndex, "Shaders", "web particle clamp" };
         SettingValue<bool> mWebSelfLitParticles{ mIndex, "Shaders", "web self-lit particles" };
+        SettingValue<bool> mWebWhiteMaterial{ mIndex, "Shaders", "web white material" }; // OT3-1542
         SettingValue<bool> mAntialiasAlphaTest{ mIndex, "Shaders", "antialias alpha test" };
         SettingValue<bool> mAdjustCoverageForAlphaTest{ mIndex, "Shaders", "adjust coverage for alpha test" };
         SettingValue<bool> mSoftParticles{ mIndex, "Shaders", "soft particles" };

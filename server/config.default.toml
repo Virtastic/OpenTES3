@@ -153,7 +153,7 @@ webgpuFor = []
 # filmic and eye adaptation), adapt, filmic, caustics, foam, uwcolor (full underwater colour),
 # pbr (PBR-lite materials), gennormals (generated normal + gloss maps), bloom, vd24k (high's 24576
 # view distance back to 16384). Not looks, but WebGPU's own off switches (docs/WEBGPU.md): wgappear,
-# wgfadehold.
+# wgfadehold, wgshipped.
 # Published on GET /worlds as fx = { off }; a change needs a restart of the server, never a rebake.
 off = []
 
@@ -466,7 +466,7 @@ peerClientScripts = ["strong*", "dagothdoordetector", "endgame", "ashvampire", "
 # cell change after the renter's own day turns; unfiled, every later visit replayed the rental
 # and the inn could never be rented again. Needs the tables (script-classes.json); [] = off.
 # With scriptClasses on every client-class script is watched this way and this is not used.
-ownLocalScripts = ["pub_*"]
+ownLocalScripts = ["pub_*", "hessionscript"]
 # OT3-777: the world-only DAY COUNTERS (the scanner's why `day-counter`: WaitOneDay on Yagrum
 # Bagarn, Synnolian Tunifus, Iulus Truptor and Kaye; NarisaAdus; BolsIndalen; BrynjolfrScript)
 # bump a local once per game day, and their "come back tomorrow" dialogue reads it. A character's

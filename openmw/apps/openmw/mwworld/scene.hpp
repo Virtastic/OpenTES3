@@ -23,6 +23,7 @@
 #include <components/misc/constants.hpp>
 
 #include "../mwmp/areaprefetch.hpp"
+#include "../mwmp/kithold.hpp"
 
 namespace osg
 {
@@ -93,6 +94,8 @@ namespace MWWorld
             const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn, const std::string& key);
         /// The player waits in MWMP::kBootRoom, until the next cell load: nothing around it is worth fetching.
         void setBootRoom() { mBootRoom = true; }
+        void prefetchShown(const std::vector<ESM::RefId>& items); // see MWBase::World
+        bool playerKitHere();
 #endif
 
     private:
@@ -215,9 +218,22 @@ namespace MWWorld
         // mCell of an entry: an exterior's location, or an interior's id (a trip into one).
         using AreaCell = std::variant<ESM::ExteriorCellLocation, ESM::RefId>;
         MWMP::AreaPrefetch<AreaCell, ESM::RefId> mAreaPrefetch;
-        // OT3-1697: Recall takes the player to the mark at once; its area is read ahead, once a session.
-        void prefetchRecallMark();
-        float mRecallTimer = 0.f;
+        // WHAT THE PLAYER MAY DO ANY MOMENT, looked at every few seconds: a login's restore, a spell learnt, an amulet
+        // bought, a mark set are all seen in time. Each thing is named once a session.
+        void prefetchPlayer();
+        float mPlayerTimer = 5.f; // not in the arrival's own frames
+        // Their magic takes them somewhere: Recall to the mark (OT3-1697), an Intervention to the nearest shrine or
+        // fort (finding 930). False: the nearest one is not found yet.
+        bool prefetchMagicTrips(const std::set<ESM::RefId>& effects);
+        // Findings 928, 929, 931, 932: gear, spell effects, summoned creatures, the werewolf, whom this cell's scripts and
+        // casters bring. In idle time (postPrefetch mode 6).
+        void prefetchIdle(const std::set<ESM::RefId>& effects);
+        void addSummoned(const ESM::RefId& effect, std::vector<std::string_view>& models);
+        void addBrought(CellStore& cell, std::vector<std::string_view>& models);
+        std::set<ESM::RefId> mIdleNamed; // items, effects, records
+        std::set<const CellStore*> mIdleCells; // the active cells addBrought has looked through
+        int mIdleRound = 0;
+        MWMP::KitHold<ESM::RefId> mKitHold;
         bool mBootRoom = false;
         void prefetchQueuedCells();
         void collectAreaCell(

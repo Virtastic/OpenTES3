@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MENTOR_MIN_LEVEL, NOVICE_MAX_LEVEL, noviceEligible, sanitizeChatText, serverLine } from './chat';
 import { isChargenCell, parseExterior, cellsVisible } from './movement';
+import { guardedTimeout } from './beat';
 
 interface SocialTuning {
   requestTtlMs: number;
@@ -689,7 +690,7 @@ export class Social {
     // can reach another world, and binning them on logout would defeat that.
     const existing = this.offlineTimers.get(acct);
     if (existing) clearTimeout(existing);
-    const timer = setTimeout(() => {
+    const timer = guardedTimeout('presence_grace', () => {
       this.offlineTimers.delete(acct);
       // Re-check: the account may have come back on a different connection.
       if (this.onlinePlayer(acct)) return;

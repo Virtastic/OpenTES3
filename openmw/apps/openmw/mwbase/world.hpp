@@ -543,6 +543,14 @@ namespace MWBase
             const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn, const std::string& key)
             = 0;
 
+        /// OT3-2369: items that lie in an open window: name what each loads when it is put on to the page, in idle time
+        /// (browser build only).
+        virtual void prefetchShown(const std::vector<ESM::RefId>& items) = 0;
+
+        /// OT3-2369: are the files of all the player wears here? No = keep showing what they wore, and ask again on the
+        /// next frame; yes after 6 s in any case, and always where no page streams the game files.
+        virtual bool playerKitHere() = 0;
+
         enum DetectionType
         {
             Detect_Enchantment,

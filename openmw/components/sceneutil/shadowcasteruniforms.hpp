@@ -17,7 +17,7 @@ namespace SceneUtil
         stateset.addUniform(new osg::Uniform("diffuseMap", 0));
         stateset.addUniform(new osg::Uniform("alphaRef", 0.f));
         stateset.addUniform(new osg::Uniform("colorMode", 0));
-        // GL's default material (shadervisitor.cpp gives an object without one the same)
+        // GL's default material: only its alpha of 1 is read here
         stateset.addUniform(new osg::Uniform("osg_FrontMaterial_emission", osg::Vec4f(0.f, 0.f, 0.f, 1.f)));
         stateset.addUniform(new osg::Uniform("osg_FrontMaterial_ambient", osg::Vec4f(0.2f, 0.2f, 0.2f, 1.f)));
         stateset.addUniform(new osg::Uniform("osg_FrontMaterial_diffuse", osg::Vec4f(0.8f, 0.8f, 0.8f, 1.f)));

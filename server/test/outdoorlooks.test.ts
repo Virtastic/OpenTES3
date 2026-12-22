@@ -24,6 +24,8 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   grasstint: { key: 'Groundcover/web ground tint', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes
   wind: { key: 'Shaders/web wind sway', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   ownstage: { key: 'Terrain/object paging script state', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
+  todease: { key: 'Game/web ease time of day', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  blizzard: { key: 'Game/web blizzard anchor', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
 };
 
 test('the page and this file name the same looks, and the server can switch each off', opts, () => {

@@ -57,7 +57,8 @@ export default async function run(ctx) {
     ctx.log('SKIP: not a WebGPU run');
     return;
   }
-  const c = await ctx.launchClient('prewarm', '', { ...RETAIL, renderer: 'webgpu' });
+  const c = await ctx.launchClient('prewarm', '&wgshipped=0', { // this browser's own list only (the shipped one: finding 830)
+     ...RETAIL, renderer: 'webgpu' });
   const d = await decision(c);
   assert.equal(d && d.chosen, 'webgpu', `the client did not boot on WebGPU (${JSON.stringify(d)})`);
   await c.dismissTour?.();

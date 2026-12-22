@@ -1979,6 +1979,7 @@ local function start()
         ownIdFn = function() return net.state == 'Joined' and net.playerId or nil end,
         noticeFn = notice,
         toPlayerFn = toPlayer,
+        declareNowFn = function() toPlayer('MP_DeclareNow', {}) end, -- finding 913
         onCellResetFn = function(cellKey)
             -- Drop our local view of that cell and ask for the (now empty) server truth.
             objects.forgetCell(cellKey)
@@ -2070,6 +2071,7 @@ local function start()
             -- names them again).
             if not mp.isSystem() then
                 pcall(mp.setPlayerParties, {})
+                pcall(mp.setPvpPairs, {}) -- finding 977
                 pcall(mp.setLocalPlayer, 0)
             end
             -- OT3-278: the server ended our trade, released our locks and closed our barter
@@ -2259,6 +2261,7 @@ local eventHandlers = {
         -- the engine's registry (the player script re-seeds its diff from it).
         if type(data.stolen) == 'table' then player:sendEvent('MP_SelfStolen', { list = data.stolen }) end
         mp.sendEvent('TradeApplied', { id = data.id, short = short })
+        pcall(function() player:sendEvent('MP_PackRedeclare', {}) end) -- finding 1118
     end,
 
     -- Phase 3: the authoritative self pose stream (S->C). Forward OUR OWN entry to the
@@ -4460,6 +4463,8 @@ local eventHandlers = {
     end,
     mpInventoryOut = function(data)
         worldmp.tellRest(core.getRealTime()) -- finding 720: hours rested go out before what they recharged
+        if worldmp.holdPack(data.items, core.getRealTime()) then return end -- finding 913: MP_DeclareNow asks again
+        worldmp.sendReadyCredits()
         local pending = false
         local items = {}
         for i, e in ipairs(data.items or {}) do

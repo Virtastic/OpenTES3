@@ -16,6 +16,7 @@
 import { spawn } from 'node:child_process';
 import { openSync, readSync, closeSync } from 'node:fs';
 import { normaliseEntryPath, ZipError, type ZipEntry } from './zip';
+import { guardedTimeout } from './beat';
 
 /** What an archive actually is, by its first bytes rather than its extension. */
 export function sniffArchive(path: string): 'zip' | '7z' | 'rar' | 'unknown' {
@@ -51,7 +52,7 @@ Promise<{ code: number; out: string; err: string; truncated: boolean }> {
     let out = '';
     let err = '';
     let truncated = false;
-    const kill = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
+    const kill = guardedTimeout('sevenzip_kill', () => p.kill('SIGKILL'), timeoutMs);
     p.stdout.on('data', (d: Buffer) => {
       const text = d.toString();
       if (onOut) onOut(text);

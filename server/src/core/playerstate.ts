@@ -30,6 +30,7 @@ import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { checkRecordStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
 import { fortifiedBy } from './brewlimit';
+import { editBook, movePoints, vampireBook } from './stuckrepair';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { barsNews, besides } from './farbars';
 import { blessings } from './blessings';
@@ -40,6 +41,7 @@ import { progressCheck, INCREASES_PER_LEVEL, PROGRESS_STEP } from './progressche
 import { refusals } from './refusals';
 import { triageLevel } from './triage';
 import { noteUnstolen, parseStolen } from './stolen';
+import { guardedTimeout } from './beat';
 
 const MAX_RECORD_ID = 64;
 // A DoS BOUND, NOT A GAMEPLAY BOUND -- and the difference is the whole point. This was 512
@@ -473,7 +475,7 @@ function applyEquipment(ctx: StateCtx, player: Player, final: boolean): void {
   }
   if (missing.length > 0 && !final) {
     if (!claim.timer) {
-      claim.timer = setTimeout(() => { claim.timer = undefined; if (player.equipClaim === claim) applyEquipment(ctx, player, true); }, EQUIP_RECHECK_MS);
+      claim.timer = guardedTimeout('equip_recheck', () => { claim.timer = undefined; if (player.equipClaim === claim) applyEquipment(ctx, player, true); }, EQUIP_RECHECK_MS);
       claim.timer.unref?.();
     }
     // Wear what it does hold now; the rest follows when the pack shows it.
@@ -1812,6 +1814,21 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
   if (cured.length > 0) sendSpellCure(ctx, player, cured);
   return true;
 }
+/** FINDING 1261: A TRANSFORMATION IS STORED IN ONE STEP. Vampire_<Clan>_PC and Vampire_Cure_PC write PCVampire in the frame
+ *  they give or take the spells, but the page tells the spells and the numbers up to three frames later. Whoever was cut
+ *  off in between was stored half changed. The record takes all of it with the global; the page's own report then changes
+ *  nothing. Called after PCVampire or VampClan was stored (the caller leaves a login's replay to the login's repair). */
+export function vampireChanged(ctx: StateCtx, player: Player): void {
+  const doc = ctx.store.getCached(player.charId), change = doc && vampireBook(doc);
+  if (!change) return;
+  const held = change.drop.filter((id) => doc.spells!.some((s) => s.toLowerCase() === id));
+  noteAbilitiesLearned(ctx, player, change.add, Date.now()); // numbers that cross this on the way are explained
+  ctx.store.update(player.charId, (d) => { editBook(d, change.add, change.drop); }, 'now');
+  for (const numbers of [player.statDeclared, player.statPending]) if (numbers) movePoints(numbers, change.add, change.drop);
+  player.peer.sendEvent('SelfSpells', { add: change.add, remove: held, quiet: true });
+  if (held.length > 0) sendSpellCure(ctx, player, held);
+  log('info', 'state.vampire_changed', { charId: player.charId, added: change.add.length, removed: held.length });
+}
 function sendSpellCure(ctx: StateCtx, player: Player, cured: string[]): void {
   const now = Date.now();
   const at = (player.spellCuredAt ??= new Map());
@@ -2238,6 +2255,9 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     // OT3-629: a conjured bound item is the effect's, never a possession (identity.lua leaves it
     // out): dropped here too, so no client can store a permanent one.
     if (isConjuredBound(id)) continue;
+    // Finding 913: an item under its page's private number names something else on the next page, and on
+    // the sim peer. The client says it again under the server's id as soon as it has one.
+    if (/^(\$|generated:)/i.test(id)) continue;
     // P4: an id no content file defines is an invented item. Drop that entry only: a stale
     // whitelist then costs one modded item, never the whole inventory sync.
     if (ctx.isKnownItem && !ctx.isKnownItem(id)) {

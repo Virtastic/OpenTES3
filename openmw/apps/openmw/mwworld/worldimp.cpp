@@ -3,6 +3,7 @@
 #include "worldimp.hpp"
 
 #include <charconv>
+#include <chrono>
 #include <vector>
 
 #ifdef __EMSCRIPTEN__
@@ -92,6 +93,7 @@
 
 #include "../mwclass/door.hpp"
 
+#include "../mwmp/nearestmarker.hpp"
 #include "../mwmp/bootroom.hpp"
 #include "../mwmp/hazard.hpp"
 #include "../mwmp/placespot.hpp"
@@ -3381,11 +3383,12 @@ namespace MWWorld
         return false;
     }
 
-    MWWorld::ConstPtr World::getClosestMarker(const MWWorld::ConstPtr& ptr, const ESM::RefId& id)
+    std::optional<MWWorld::ConstPtr> World::getClosestMarker(
+        const MWWorld::ConstPtr& ptr, const ESM::RefId& id, const std::function<bool()>& outOfTime)
     {
         if (ptr.getCell()->isExterior())
         {
-            return getClosestMarkerFromExteriorPosition(mPlayer->getLastKnownExteriorPosition(), id);
+            return getClosestMarkerFromExteriorPosition(mPlayer->getLastKnownExteriorPosition(), id, outOfTime);
         }
 
         // Search for a 'nearest' marker, counting each cell between the starting
@@ -3403,6 +3406,8 @@ namespace MWWorld
             std::swap(currentCells, nextCells);
             for (const auto& cell : currentCells)
             {
+                if (outOfTime && mWorldModel.getCell(cell, false).getState() != CellStore::State_Loaded && outOfTime())
+                    return std::nullopt;
                 MWWorld::CellStore& next = mWorldModel.getCell(cell);
                 checkedCells.insert(cell);
 
@@ -3421,7 +3426,7 @@ namespace MWWorld
                     if (ref.mRef.getDestCell().is<ESM::ESM3ExteriorCellRefId>())
                     {
                         osg::Vec3f worldPos = ref.mRef.getDoorDest().asVec3();
-                        return getClosestMarkerFromExteriorPosition(worldPos, id);
+                        return getClosestMarkerFromExteriorPosition(worldPos, id, outOfTime);
                     }
                     else
                     {
@@ -3435,74 +3440,45 @@ namespace MWWorld
         return MWWorld::Ptr();
     }
 
-    MWWorld::ConstPtr World::getClosestMarkerFromExteriorPosition(const osg::Vec3f& worldPos, const ESM::RefId& id)
+    std::optional<MWWorld::ConstPtr> World::getClosestMarkerFromExteriorPosition(
+        const osg::Vec3f& worldPos, const ESM::RefId& id, const std::function<bool()>& outOfTime)
     {
-        const ESM::ExteriorCellLocation posIndex = ESM::positionToExteriorCellLocation(worldPos.x(), worldPos.y());
+        const ESM::ExteriorCellLocation centre = ESM::positionToExteriorCellLocation(worldPos.x(), worldPos.y());
+        const Store<ESM::Cell>& cells = mStore.get<ESM::Cell>();
+        int maxRing = 0;
+        for (auto cell = cells.extBegin(); cell != cells.extEnd(); ++cell)
+            maxRing = std::max({ maxRing, std::abs(cell->getGridX() - centre.mX), std::abs(cell->getGridY() - centre.mY) });
 
-        // Potential optimization: don't scan the entire world for markers and actually do the Todd spiral
-        std::vector<Ptr> markers;
-        mWorldModel.getExteriorPtrs(id, markers);
-
-        struct MarkerInfo
-        {
-            Ptr mPtr;
-            int mColumn, mRow; // Local coordinates in the valid marker grid
-        };
-        std::vector<MarkerInfo> validMarkers;
-        validMarkers.reserve(markers.size());
-
-        // The idea is to collect all markers that belong to the smallest possible square grid around worldPos
-        // They are grouped with their position on that grid's edge where the origin is the SW corner
-        int minGridSize = std::numeric_limits<int>::max();
-        for (const Ptr& marker : markers)
-        {
-            const osg::Vec3f markerPos = marker.getRefData().getPosition().asVec3();
-            const ESM::ExteriorCellLocation index = ESM::positionToExteriorCellLocation(markerPos.x(), markerPos.y());
-
-            const int deltaX = index.mX - posIndex.mX;
-            const int deltaY = index.mY - posIndex.mY;
-            const int gridSize = std::max(std::abs(deltaX), std::abs(deltaY)) * 2;
-            if (gridSize == 0)
-                return marker;
-
-            if (gridSize <= minGridSize)
+        // Finding 930: from the player outwards, not every exterior cell of the world (mwmp/nearestmarker.hpp).
+        const MWMP::MarkerSearch found = MWMP::nearestMarker(centre.mX, centre.mY, maxRing, [&](int x, int y) {
+            if (cells.search(x, y) == nullptr)
+                return MWMP::Marker::None;
+            CellStore& cell = mWorldModel.getExterior(ESM::ExteriorCellLocation(x, y, centre.mWorldspace), false);
+            if (cell.getState() == CellStore::State_Unloaded)
             {
-                if (gridSize < minGridSize)
-                {
-                    validMarkers.clear();
-                    minGridSize = gridSize;
-                }
-                validMarkers.push_back({ marker, gridSize / 2 + deltaX, gridSize / 2 + deltaY });
+                if (outOfTime && outOfTime())
+                    return MWMP::Marker::Later;
+                cell.preload();
             }
-        }
+            const bool here
+                = cell.getState() == CellStore::State_Loaded ? !cell.searchConst(id).isEmpty() : cell.hasId(id);
+            return here ? MWMP::Marker::Here : MWMP::Marker::None;
+        });
+        if (found.mUnfinished)
+            return std::nullopt;
+        if (!found.mCell)
+            return MWWorld::ConstPtr();
+        return MWWorld::ConstPtr(
+            mWorldModel.getExterior(ESM::ExteriorCellLocation(found.mCell->first, found.mCell->second, centre.mWorldspace))
+                .searchConst(id));
+    }
 
-        ConstPtr closestMarker;
-        if (validMarkers.empty())
-            return closestMarker;
-        if (validMarkers.size() == 1)
-            return validMarkers[0].mPtr;
-
-        // All the markers are on the edge of the grid
-        // Break ties by picking the earliest marker on SW -> SE -> NE -> NW -> SW path
-        int earliestDistance = std::numeric_limits<int>::max();
-        for (const MarkerInfo& marker : validMarkers)
-        {
-            int distance = 0;
-            if (marker.mRow == 0) // South edge (plus SW and SE corners)
-                distance = marker.mColumn;
-            else if (marker.mColumn == minGridSize) // East edge and NE corner
-                distance = minGridSize + marker.mRow;
-            else if (marker.mRow == minGridSize) // North edge and NW corner
-                distance = minGridSize * 3 - marker.mColumn;
-            else // West edge
-                distance = minGridSize * 4 - marker.mRow;
-            if (distance < earliestDistance)
-            {
-                closestMarker = marker.mPtr;
-                earliestDistance = distance;
-            }
-        }
-        return closestMarker;
+    std::optional<MWWorld::ConstPtr> World::findClosestMarker(const ESM::RefId& id, double budgetMs)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        return getClosestMarker(getPlayerConstPtr(), id, [&] {
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= budgetMs;
+        });
     }
 
     void World::rest(double hours)
@@ -3528,7 +3504,7 @@ namespace MWWorld
 
     void World::teleportToClosestMarker(const MWWorld::Ptr& ptr, const ESM::RefId& id)
     {
-        MWWorld::ConstPtr closestMarker = getClosestMarker(ptr, id);
+        MWWorld::ConstPtr closestMarker = *getClosestMarker(ptr, id); // no time limit: always an answer
 
         if (closestMarker.isEmpty())
         {
@@ -3562,6 +3538,23 @@ namespace MWWorld
     {
 #ifdef __EMSCRIPTEN__
         mWorldScene->prefetchBodies(records, worn, key);
+#endif
+    }
+
+    void World::prefetchShown([[maybe_unused]] const std::vector<ESM::RefId>& items)
+    {
+#ifdef __EMSCRIPTEN__
+        if (mWorldScene != nullptr)
+            mWorldScene->prefetchShown(items);
+#endif
+    }
+
+    bool World::playerKitHere()
+    {
+#ifdef __EMSCRIPTEN__
+        return mWorldScene == nullptr || mWorldScene->playerKitHere();
+#else
+        return true;
 #endif
     }
 
@@ -3745,7 +3738,7 @@ namespace MWWorld
 
     void World::confiscateStolenItems(const Ptr& ptr)
     {
-        MWWorld::ConstPtr prisonMarker = getClosestMarker(ptr, ESM::RefId::stringRefId("prisonmarker"));
+        MWWorld::ConstPtr prisonMarker = *getClosestMarker(ptr, ESM::RefId::stringRefId("prisonmarker"));
         if (prisonMarker.isEmpty())
         {
             Log(Debug::Warning) << "Failed to confiscate items: no closest prison marker found.";

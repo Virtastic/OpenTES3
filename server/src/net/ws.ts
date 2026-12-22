@@ -60,6 +60,7 @@ export function socketRttMs(ws: WebSocket): number | undefined {
 // data/locker-routes.ts that trusted x-forwarded-for[0] from anybody. Re-exported rather than
 // moved so every existing `from '../net/ws'` import keeps working.
 import { clientIp, CLIENT_IP_HEADER } from './http';
+import { guardedInterval } from '../core/beat';
 export { clientIp, CLIENT_IP_HEADER };
 
 export function attachWss(
@@ -83,7 +84,7 @@ export function attachWss(
     },
   });
 
-  const heartbeat = setInterval(() => {
+  const heartbeat = guardedInterval('ws_heartbeat', () => {
     const now = Date.now();
     for (const ws of wss.clients) {
       const st = rttState.get(ws);

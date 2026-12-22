@@ -105,6 +105,7 @@
   },
   "neutral": [
    "autochargen",
+   "blizzard",
    "bodywait",
    "bootroom",
    "cacheexpiry",
@@ -129,6 +130,7 @@
    "gpufallback",
    "grasstint",
    "hud",
+   "idleahead",
    "indoorshadow",
    "intfog",
    "iwglint",
@@ -191,6 +193,7 @@
    "startmem",
    "sunglare",
    "terraindiag",
+   "todease",
    "touchok",
    "uwfog",
    "vd",
@@ -201,8 +204,11 @@
    "volfog",
    "warm",
    "wasmdbg",
+   "wgappear",
+   "wgfadehold",
    "wgunref",
    "white",
+   "whitemat",
    "wind"
   ]
  },

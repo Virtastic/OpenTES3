@@ -13,6 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { landOf } from './landof';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const MW = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender');
@@ -58,6 +59,27 @@ test('OT3-1306: the water class by region -- the Bitter Coast is clear sea excep
   assert.equal(out[0], `${0} ${2} ${2} ${3} ${0} ${0}`, 'Clear=0 Northern=2 Cold=3; unknown is the default clear');
   assert.equal(out[1], '0 1 0.5 0', 'the harbour stays clear, the channel is swamp, half way at 0.375, no swamp outside the Bitter Coast');
   assert.equal(out[2], '0.25 24');
+});
+
+test('OT3-2416: a harbour is no swamp: two open ways out to sea clear the water, a channel keeps it', host, () => {
+  const out = runHost(`
+  // the rings at 4096, 8192 and 12288 units, 8 directions each, as the retail land has them
+  const int dirs = kEnclosureDirs, rings = kEnclosureRings;
+  for (int open = 0; open <= 4; ++open) {
+    bool land[24]; for (int i = 0; i < 24; ++i) land[i] = i % dirs >= open;
+    std::printf("%d %g ", openDirections(land, rings, dirs), swampAt(1.f, land, rings, dirs)); }
+  bool pond[24] = {}; for (int i = 0; i < 8; ++i) pond[i] = true; // land all round, water behind it
+  std::printf("%d %g", openDirections(pond, rings, dirs), swampAt(0.f, pond, rings, dirs));`);
+  assert.equal(out[0], '0 1 1 0.5 2 0 3 0 4 0 0 0');
+});
+
+const ESM = join(process.env['OMW_MWDATA'] ?? join(ROOT, 'play', 'mwdata'), 'Morrowind.esm');
+test('OT3-2416: Seyda Neen on the retail land: clear water at the start, the dock, the bank and the lighthouse; Hla Oad stays swamp', { skip: host.skip ?? (existsSync(ESM) ? false : 'needs the retail data') }, () => {
+  const { heightAt } = landOf(ESM);
+  const places: [string, number, number, number][] = [['start', -12288, -69632, 0], ['dock', -10200, -72000, 0], ['bank', -9568, -76312, 0], ['lighthouse', -9000, -73500, 0], ['Hla Oad', -45056, -36864, 1]];
+  const land = places.map(([, x, y]) => [4096, 8192, 12288].flatMap((r) => Array.from({ length: 8 }, (_, d) => (heightAt(x + r * Math.cos(d * Math.PI / 4), y + r * Math.sin(d * Math.PI / 4)) > 0 ? 1 : 0))));
+  const out = runHost(land.map((l) => `{ const bool l[24] = { ${l.join(',')} }; std::printf("%g ", swampAt(1.f, l, 3, 8)); }`).join('\n'));
+  assert.deepEqual(out[0]!.trim().split(' ').map(Number), places.map((p) => p[3]), places.map((p) => p[0]).join(', '));
 });
 
 test('OT3-1335: the underwater light -- noon 1, midnight at the floor (>= 2x darker), overcast dimmer, interiors untouched', host, () => {

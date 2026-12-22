@@ -99,6 +99,14 @@ test('finding 1180: somebody both sides want dead is dead for both, once they ha
   }
 });
 
+test('the spirit bear, hunted by a human and a werewolf of one party (BM_BearHunt1, BM_BearHunt2)', { skip }, async () => {
+  const { table } = await data();
+  const bear = 'bm_bear_spr_unique';
+  assert.equal(table.storyGoesOnWith(bear, { bm_bearhunt2: 30 }, [{ bm_bearhunt1: 60 }]), false, 'its death writes a stage for each of them: shared');
+  assert.equal(table.storyGoesOnWith(bear, { bm_bearhunt1: 60 }, [{ bm_bearhunt2: 30 }]), false, 'the other way round too');
+  assert.equal(table.storyGoesOnWith(bear, { bm_bearhunt2: 10 }, [{ bm_bearhunt1: 60 }]), true, 'too soon for the wolf: it stays theirs to kill (finding 1181)');
+});
+
 test('finding 1180: Krish, whom one hunts for Karstaag and the other needs to open the door', { skip }, async () => {
   const { table } = await data();
   const krish = 'bm_riekling_krish_uniqu', wolf = { bm_frostgiant2: 50 };

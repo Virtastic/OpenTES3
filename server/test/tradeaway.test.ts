@@ -193,7 +193,7 @@ test('connection.ts: a dropped session that may resume suspends its trade; a del
   const src = readFileSync(new URL('../src/net/connection.ts', import.meta.url), 'utf8');
   srcMatch(src, /const resumable = this\.player\.inWorld && !this\.leftDeliberately && this\.serverCloseCode !== 'KICKED'\s*&& !this\.ctx\.bans\.isAccountBanned\(this\.player\.accountKey\);\s*if \(resumable\) \{\s*this\.ctx\.resume\.park\(/,
     'the trade is held exactly when a resume ticket is parked');
-  srcMatch(src, /if \(resumable && this\.player\.system !== true\) this\.ctx\.trades\?\.suspend\(this\.player, 'connection_lost'\);\s*else this\.ctx\.trades\?\.end\(this\.player, 'left'\);/);
+  srcMatch(src, /if \(resumable && player\.system !== true\) this\.ctx\.trades\?\.suspend\(player, 'connection_lost'\);\s*else this\.ctx\.trades\?\.end\(player, 'left'\);/);
   srcMatch(src, /if \(!this\.isSystem\) this\.ctx\.trades\?\.rejoin\(this\.player\);/);
 });
 

@@ -13,7 +13,7 @@
 
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { DEFAULT_PEER_CLIENT_SCRIPTS, FX_EFFECTS, type Config } from './config';
+import { DEFAULT_OWN_LOCAL_SCRIPTS, DEFAULT_PEER_CLIENT_SCRIPTS, FX_EFFECTS, type Config } from './config';
 import { PHASE_TABLE_FILES } from './core/content-table';
 import { checkSchema, checkStamp, describeProblem, readStamp } from './core/tables';
 import { isPrivateAddress, validateProxyTrust } from './net/http';
@@ -533,7 +533,7 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[respawn] windowHours', value: cfg.respawn?.windowHours ?? 24, ships: 24, why: 'how long an entry counts as traffic (OT3-641)' },
     { key: '[respawn] killerHoldHours', value: cfg.respawn?.killerHoldHours ?? 24, ships: 24, why: 'a due respawn waits this long at most while its killer is still in the cell (OT3-641); 0 = respawns on top of them' },
     { key: '[economy] handUnlocksShared', value: e.handUnlocksShared ?? false, ships: false, why: 'a lock one player opened stays locked for others (OT3-381); true is the old shared rule' },
-    { key: '[sharing] ownLocalScripts', value: (cfg.sharing.ownLocalScripts ?? ['pub_*']).join(','), ships: 'pub_*', why: 'NPC locals filed per character outside conversations (the publicans\' rent scripts)' },
+    { key: '[sharing] ownLocalScripts', value: (cfg.sharing.ownLocalScripts ?? DEFAULT_OWN_LOCAL_SCRIPTS).join(','), ships: DEFAULT_OWN_LOCAL_SCRIPTS.join(','), why: 'NPC locals filed per character outside conversations (the publicans\' rent scripts)' },
     { key: '[sharing] personalDayCounters', value: cfg.sharing.personalDayCounters ?? true, ships: true, why: 'the day counters (WaitOneDay, the smiths Bols Indalen and Brynjolfr ...) run per character, so a personal rest advances "come back tomorrow" as in single player (OT3-777, OT3-1063); false = the peer\'s shared clock' },
     { key: '[setup] singlePlayer', value: cfg.setup.singlePlayer, ships: true, why: 'the front page offers single player' },
     { key: '[renderer] webgpu', value: cfg.renderer?.webgpu ?? 'opt-in', ships: 'opt-in', why: 'WebGL2 for everyone unless a player opts in to WebGPU; "default" + webgpuFor flips browser families, "off" (or a webgpu-off file) stops it (OT3-258)' },

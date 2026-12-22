@@ -9,6 +9,7 @@ import { msg } from '../l10n';
 import { inbound, type PeerQuarantine } from '../core/peerquarantine';
 import type { PeerGuard } from '../core/peerguard';
 import type { CombatLinger } from '../core/combatlinger';
+import type { WorldLine } from '../core/worldline';
 import { checkDocSize } from '../core/docsize';
 import { Arrivals } from '../core/arrivals';
 import { randomBytes } from 'node:crypto';
@@ -234,6 +235,7 @@ import type { DoorLinks } from '../core/doorlinks';
 import { entersSealedPlace } from '../core/questplace';
 import sameCellDoorTable from '../core/same-cell-doors.json';
 import interiorEntryTable from '../core/interior-entries.json';
+import { guarded, guardedImmediate, guardedMicrotask, guardedTimeout } from '../core/beat';
 
 type SessionState = 'CONNECTED' | 'HELLO_OK' | 'AUTHED' | 'IN_WORLD' | 'CLOSED';
 
@@ -340,6 +342,7 @@ export interface ServerCtx {
   admin: Admin;
   bans: BanStore;
   resume: ResumeStore;
+  worldLine: WorldLine; // findings 1257, 1258: who gets the next place in a full world
   moderation: Moderation; // A4: durable chat log + report inbox
   // Phase B SSO. Both are always present; SSO being disabled just means no ticket is ever
   // minted, so redeeming one always fails.
@@ -626,7 +629,7 @@ export class Connection implements Peer {
     this.byteBucket = new SustainedBucket(ctx.config.limits.bytesPerSec, ctx.config.limits.bytesBurst);
     this.moveBucket = new TokenBucket(ctx.config.limits.moveMsgsPerSec);
     this.actorMoveBucket = new TokenBucket(ctx.config.limits.actorMoveMsgsPerSec);
-    this.helloTimer = setTimeout(() => {
+    this.helloTimer = guardedTimeout('hello_timeout', () => {
       if (this.state === 'CONNECTED') this.disconnect('BAD_PROTO', 'SessionHello not received in time');
     }, ctx.config.limits.helloTimeoutMs);
     ws.on('message', (data: Buffer, isBinary: boolean) => {
@@ -692,7 +695,7 @@ export class Connection implements Peer {
     this.corked = true;
     this.corkBase = s.writableLength;
     corkedConns.push(this);
-    if (corkedConns.length === 1) setImmediate(uncorkAll);
+    if (corkedConns.length === 1) guardedImmediate('uncork', uncorkAll);
   }
 
   /** @internal uncorkAll only. */
@@ -867,7 +870,7 @@ export class Connection implements Peer {
   // A write in flight flushes on completion; with none (over the soft limit), poll.
   private armFlush(): void {
     if (this.inflight > 0 || this.hidden || this.heldTimer) return;
-    this.heldTimer = setTimeout(() => this.flushHeld(), 50);
+    this.heldTimer = guardedTimeout('held_frames', () => this.flushHeld(), 50);
     this.heldTimer.unref();
   }
 
@@ -943,15 +946,21 @@ export class Connection implements Peer {
       // about to go away) and write the doc. Only players with an existing doc are
       // touched — a connect/quit without any state must not fabricate an empty snapshot.
       const { charId, cellKey, pose } = this.player;
+      const player = this.player;
+      // Finding 568: whatever one step of a leave trips over, the others run: a character that stayed on the
+      // roster (or whose cells stayed held) for ever is worse, and a throw here ended the world for everybody.
+      const step = (name: string, fn: () => void): void => guarded(`leave_${name}`, fn)();
       if (this.ctx.players.getCached(charId)) {
+        step('settle', () => {
         // OT3-278: what the raise bucket has refilled since the last declaration is paid out
         // before the doc is written (a held-back honest burst; playerstate.ts).
-        settlePendingStats(this.ctx.stateCtx, this.player);
-        judgeHeldStatRaises(this.ctx.stateCtx, this.player, true); // finding 191
-        settleHeldInventory(this.ctx.stateCtx, this.player); // OT3-278: what the inventory budget refilled
-        settleHeldReputation(this.ctx.stateCtx, this.player); // OT3-1063 (finding 043)
+        settlePendingStats(this.ctx.stateCtx, player);
+        judgeHeldStatRaises(this.ctx.stateCtx, player, true); // finding 191
+        settleHeldInventory(this.ctx.stateCtx, player); // OT3-278: what the inventory budget refilled
+        settleHeldReputation(this.ctx.stateCtx, player); // OT3-1063 (finding 043)
+        });
         const credit = this.player.pendingAcquired;
-        this.ctx.players.update(charId, (doc) => {
+        step('save', () => this.ctx.players.update(charId, (doc) => {
           if (cellKey && pose) doc.position = { cellKey, x: pose.x, y: pose.y, z: pose.z };
           // WHAT WAS PICKED UP IN THE LAST TWO SECONDS. The take was a server transaction (the
           // container lost it) but the character's own declaration is a 2 s diff that never
@@ -973,7 +982,7 @@ export class Connection implements Peer {
             markServerInv(doc, owed);
             log('info', 'state.owed_give_folded', { player: this.player!.name, items: owed });
           }
-        });
+        }));
         this.ctx.track?.(this.ctx.players.flushKey(charId));
       }
       // ...and FORGET it, but ONLY IF NOBODY ELSE IS HOLDING IT. get() answers from the cache
@@ -996,7 +1005,7 @@ export class Connection implements Peer {
       // still THIS session unless somebody else has taken the account.
       const superseded = heldByAnother !== undefined && heldByAnother !== this.player;
       if (this.player.inWorld && !superseded) {
-        this.ctx.onPlayerLeftWorld?.(this.player.accountKey);
+        step('presence', () => this.ctx.onPlayerLeftWorld?.(player.accountKey));
       }
       // An ORDINARY logout releases too: a plain disconnect that never released left a guest's
       // evening in a friend's world to be overwritten by their home world's stale copy the moment
@@ -1025,29 +1034,30 @@ export class Connection implements Peer {
       // Phase C: BEFORE roster.remove, so the grace-window timer is armed while the
       // account still resolves; a reconnect inside the window then cancels it and friends
       // never see a flicker.
-      this.ctx.social.onLeave(this.player);
+      step('social', () => this.ctx.social.onLeave(player));
       // OT3-953: a dropped connection that may resume keeps its trade for a grace (trade.ts
       // suspend); a deliberate exit (PlayerLeaving) or a session that cannot resume ends it.
-      if (resumable && this.player.system !== true) this.ctx.trades?.suspend(this.player, 'connection_lost');
-      else this.ctx.trades?.end(this.player, 'left');
-      this.ctx.pvpConsent?.end(this.player);
+      step('trade', () => {
+        if (resumable && player.system !== true) this.ctx.trades?.suspend(player, 'connection_lost');
+        else this.ctx.trades?.end(player, 'left');
+      });
+      step('duel', () => this.ctx.pvpConsent?.end(player));
       // OT3-1063 finding 040: a barter whose purse op the client had not sent yet (it waits for the
       // trade's item ops to be answered) is settled by the server, on the merchant's cell lane.
-      if (this.player.system !== true) this.ctx.world.settleDroppedBarter(this.player);
-      this.ctx.busy?.forget(this.player);
-      this.ctx.stuck?.forget(this.player);
-      this.ctx.ownWater?.forget(this.player); // OT3-943
+      if (player.system !== true) step('barter', () => this.ctx.world.settleDroppedBarter(player));
+      step('busy', () => { this.ctx.busy?.forget(player); this.ctx.stuck?.forget(player); this.ctx.ownWater?.forget(player); }); // OT3-943
       // OT3-278: hurt by the peer in the last few seconds = the body stays a while (combatlinger.ts).
-      const linger = !superseded && (this.ctx.combatLinger?.begin(this.player) ?? false);
-      this.ctx.roster.remove(this.player, linger);
+      let linger = false;
+      step('linger', () => { linger = !superseded && (this.ctx.combatLinger?.begin(player) ?? false); });
+      step('roster', () => this.ctx.roster.remove(player, linger));
       // M6: drop every conversation this player held (same teardown as authority).
-      if (this.outbox) this.ctx.quests.noteDroppedTalks(this.player); // OT3-278: its replayed result is admitted once
-      this.ctx.quests.releaseDialogueLocks(this.player.id);
-      this.ctx.quests.onCharacterLeft(this.player); // OT3-278: the peer's story copy of them goes neutral
-      if (this.player.system !== true) this.ctx.world.sweepPrivateSpawns(this.player.charId); // OT3-278: their private spawns go
+      if (this.outbox) step('talks', () => this.ctx.quests.noteDroppedTalks(player)); // OT3-278: its replayed result is admitted once
+      step('dialogue', () => this.ctx.quests.releaseDialogueLocks(player.id));
+      step('story', () => this.ctx.quests.onCharacterLeft(player)); // OT3-278: the peer's story copy of them goes neutral
+      if (player.system !== true) step('spawns', () => { this.ctx.world.sweepPrivateSpawns(player.charId); }); // OT3-278: their private spawns go
       // M7: relinquish weather authority and settle any dialog we owed this player an
       // answer for (a pending GUI promise must never outlive the socket).
-      this.ctx.m7.onDisconnect(this.player.id);
+      step('m7', () => this.ctx.m7.onDisconnect(player.id));
       // M4: relinquish authority (no Revoke — socket is gone) before the cell may flush.
       // NOT gated on cellKey: a peer holds cells via ANCHORS, so one that never sent a cell
       // change of its own still has a footprint to release.
@@ -1055,7 +1065,7 @@ export class Connection implements Peer {
         ? this.ctx.roster.inWorld().filter((p) => p.system !== true
           && (p.cellKey === undefined || this.ctx.world.holderOf(p.cellKey) === this.player!.id))
         : [];
-      this.ctx.world.authorityReleaseEverything(this.player.id, this.player.cellKey, false);
+      step('authority', () => { this.ctx.world.authorityReleaseEverything(player.id, player.cellKey, false); });
       // THE PEER LEAVING IS ANNOUNCED (backlog 325). SimReady only ever said true, so a
       // client's peer-rules (no fall damage, no drowning, no local spawns) stayed pinned for
       // the whole outage. Tell every human the world is unsimulated; the peer's return sends
@@ -1064,9 +1074,9 @@ export class Connection implements Peer {
         // another peer may still be here: asked PER CELL, so a region whose peer is still up stays ready
         for (const p of wasSimulated) tellSimReady(p, this.ctx.simReady?.(p.cellKey) ?? false); // only the cells it held
       }
-      if (this.player.cellKey) this.ctx.world.onCellVacated(this.player.cellKey);
-      this.ctx.hooks.playerDisconnect({ id: this.player.id, name: this.player.name, rank: this.player.rank });
-      this.ctx.accounts.touchLastSeen(this.player.accountKey);
+      step('cell', () => { if (player.cellKey) this.ctx.world.onCellVacated(player.cellKey); });
+      step('hooks', () => { this.ctx.hooks.playerDisconnect({ id: player.id, name: player.name, rank: player.rank }); });
+      step('last_seen', () => { this.ctx.accounts.touchLastSeen(player.accountKey); });
     }
     this.onClosed();
   }
@@ -1334,7 +1344,7 @@ export class Connection implements Peer {
   // 'soon' one ([persist] progressFlushMs, 1.5 s); past ACK_FORCE_MS the doc is written here.
   private scheduleAck(waited = 0): void {
     if (this.ackTimer) return;
-    this.ackTimer = setTimeout(() => {
+    this.ackTimer = guardedTimeout('outbox_ack', () => {
       this.ackTimer = undefined;
       const p = this.player;
       if (p?.oseqApplied === undefined || this.state !== 'IN_WORLD') return;
@@ -2106,7 +2116,7 @@ export class Connection implements Peer {
     clearTimeout(this.refusedCellTimer);
     const cap = this.ctx.config.limits.cellLoadsPer10s;
     const full = (player.cellHops?.length ?? 0) >= cap * 2 ? player.cellHops! : player.cellLoads ?? [];
-    this.refusedCellTimer = setTimeout(() => {
+    this.refusedCellTimer = guardedTimeout('refused_cell', () => {
       const again = this.refusedCellBody;
       this.refusedCellBody = undefined;
       if (again && this.state === 'IN_WORLD' && player.cellRefusedTo === cellKey) this.handleCellChange(again);
@@ -2296,7 +2306,7 @@ export class Connection implements Peer {
 
     // ...and this character may be owed a one-shot encounter that fired for somebody else
     // before they ever got here.
-    queueMicrotask(() => {
+    guardedMicrotask('owed_spawns', () => {
       const owed = this.ctx.questSpawnsOnEntry?.(player, cellKey) ?? [];
       // WHERE IT IS SPAWNED IS WHERE IT IS SIMULATED. Replayed on the player's own client
       // this actor was local to one engine in a cell the peer holds: the client's non-holder
@@ -2445,7 +2455,7 @@ export class Connection implements Peer {
       this.isSystem = false;
     }
     if (this.isSystem) {
-      this.systemAuthTimer = setTimeout(() => {
+      this.systemAuthTimer = guardedTimeout('system_auth_timeout', () => {
         if (this.state === 'CONNECTED' || this.state === 'HELLO_OK') this.disconnect('AUTH_FAILED', 'system connection did not authenticate in time');
       }, Connection.SYSTEM_AUTH_DEADLINE_MS);
       this.systemAuthTimer.unref?.();
@@ -2465,14 +2475,6 @@ export class Connection implements Peer {
     }
     if (msg.lserVersion !== 0) {
       this.disconnect('BAD_PROTO', `unsupported lserVersion ${msg.lserVersion}`);
-      return;
-    }
-    // A system peer never counts against maxPlayers and is never refused as "full": it is
-    // operator infrastructure, and turning it away would be the server refusing to simulate
-    // its own world. (humanCount already excludes it; the explicit guard states the intent.)
-    if (!this.isSystem && this.ctx.roster.humanCount >= this.ctx.config.server.maxPlayers) {
-      // OT3-278: a wait message, not a bare refusal (there is no queue yet: they retry).
-      this.disconnect('SERVER_FULL', `The world is full (${this.ctx.roster.humanCount}/${this.ctx.config.server.maxPlayers} players). A place usually opens within a few minutes: try again shortly.`);
       return;
     }
     // OT3-302: a build with the test hooks (give:, setlevel, quest:, MWScript lines) makes state
@@ -2915,7 +2917,7 @@ export class Connection implements Peer {
       const sitting = live?.charId !== undefined ? this.ctx.roster.activeForChar(live.charId) : undefined;
       if (live && sitting && sitting.inWorld) {
         ticket = {
-          accountKey: sitting.accountKey, accountName: live.accountName, charId: sitting.charId, expiresAt: Date.now() + 1_000,
+          accountKey: sitting.accountKey, accountName: live.accountName, charId: sitting.charId, expiresAt: Date.now() + 1_000, seatUntil: Date.now() + 1_000,
           ...(sitting.cellKey ? { cellKey: sitting.cellKey } : {}),
           ...(sitting.pose ? { pose: sitting.pose } : {}),
         };
@@ -2995,6 +2997,7 @@ export class Connection implements Peer {
       metrics.resumeNoPose.inc();
     }
     this.finishAuth('resume', account, resumeDoc, true, char);
+    if (!this.player) this.ctx.resume.putBack(msg.token, ticket); // finding 1258: sent to wait, the token is not spent
     // Put the session back where it was BEFORE Ready, so the join path re-sends the cell
     // and re-claims authority for the cell the player is standing in.
     if (this.player) {
@@ -3105,6 +3108,25 @@ export class Connection implements Peer {
     }
   }
 
+  /** Findings 1257, 1258: [server] maxPlayers, judged in the same step that takes the place (core/worldline.ts).
+   *  A system peer never counts and is never refused: it is the operator's own, and turning it away would be the
+   *  server refusing to simulate its own world. A refusal leaves nothing behind: the caller hands the ticket back. */
+  private refuseFull(op: AuthOp, accountKey: string, charKey: string): boolean {
+    if (this.isSystem) return false;
+    const { roster, worldLine, resume, config } = this.ctx;
+    const max = config.server.maxPlayers, held = resume.seatsHeld();
+    // Their own place: a session of this character that is still here, or one they dropped out of a moment ago.
+    const own = roster.activeForChar(charKey) !== undefined;
+    const back = held.get(charKey) === accountKey || (this.resumed?.seatUntil ?? 0) > Date.now();
+    held.delete(charKey);
+    const place = own || (back && roster.humanCount < max) ? 0 : worldLine.place(accountKey, max - roster.humanCount - held.size);
+    if (place === 0) { worldLine.leave(accountKey); return false; }
+    metrics.auth.inc({ op, result: 'full' });
+    this.refundQueued(); // finding 658: waiting is not guessing
+    this.disconnect('SERVER_FULL', `The world is full (${max} players). You are number ${place} in line and will be let in when it is your turn. Keep this page open.`);
+    return true;
+  }
+
   // forceRecord: send the doc even without an appearance. The appearance gate below exists
   // so a FRESH player still gets chargen — but a resumed player was in-world seconds ago and
   // must never be treated as fresh: withholding the record also withholds its position, so
@@ -3125,6 +3147,7 @@ export class Connection implements Peer {
       else this.disconnect('SUPERSEDED', `this character is playing in another layer of the world (${elsewhere.layer})`);
       return;
     }
+    if (this.refuseFull(op, accountKey, char?.id ?? accountKey)) return;
     metrics.auth.inc({ op, result: 'success' });
     // One session per character: the newcomer wins and the sitting session is dropped with
     // SUPERSEDED, which the client turns into "this character was opened elsewhere". Per

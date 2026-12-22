@@ -17,6 +17,7 @@ import { connect as tlsConnect, type TLSSocket } from 'node:tls';
 import { createConnection, type Socket } from 'node:net';
 import { randomBytes, createHash } from 'node:crypto';
 import { log, onLog } from '../../log';
+import { guardedTimeout } from '../../core/beat';
 
 export interface MailConfig {
   host: string;
@@ -40,7 +41,7 @@ export interface NotifyConfig extends MailConfig {
 function readReply(sock: Socket | TLSSocket, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
     let buf = '';
-    const timer = setTimeout(() => { cleanup(); reject(new Error('smtp timeout')); }, timeoutMs);
+    const timer = guardedTimeout('smtp_timeout', () => { cleanup(); reject(new Error('smtp timeout')); }, timeoutMs);
     const onData = (chunk: Buffer): void => {
       buf += chunk.toString('utf8');
       // A reply is finished when the last line's 4th character is a space rather than '-'.

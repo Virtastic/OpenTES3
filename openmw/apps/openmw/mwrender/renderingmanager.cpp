@@ -935,6 +935,8 @@ namespace MWRender
     void RenderingManager::update(float dt, bool paused)
     {
         reportStats();
+        if (mPlayerAnimation)
+            mPlayerAnimation->showKitWhenHere();
 #ifdef __EMSCRIPTEN__
         publishWebActorDraws(mViewer->getFrameStamp()->getFrameNumber()); // OT3-1108: window.__omwActorDraws
 #endif
@@ -1112,7 +1114,7 @@ namespace MWRender
                     const osg::Vec3f at(cameraPos.x() + radius * std::cos(a), cameraPos.y() + radius * std::sin(a), 0.f);
                     land[n++] = getTerrainHeightAt(at, cell->getWorldSpace()) > level;
                 }
-            mWaterSwampTarget = WaterLook::swampBlend(swampiness, WaterLook::enclosureOf(land, n));
+            mWaterSwampTarget = WaterLook::swampAt(swampiness, land, WaterLook::kEnclosureRings, WaterLook::kEnclosureDirs);
         }
 
         const WaterLook::Mixed target = WaterLook::waterAt(classId, mWaterSwampTarget);

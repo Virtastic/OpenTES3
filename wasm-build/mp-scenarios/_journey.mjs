@@ -67,11 +67,19 @@ export const barsOf = async (c) => {
 };
 
 /** How many of `id` the pack holds (count: hook; s198's reader). */
-export async function countOf(c, id) {
+async function countNow(c, id) {
   await c.eval("if (window.omw.state) window.omw.state.count = null; 'cleared';");
   await c.cmd(`count:${id}`);
   await c.waitFor("typeof window.omw.state.count === 'string'", 15_000, `${c.name} reported its count of ${id} (count: hook)`);
   return Number(await c.eval('window.omw.state.count'));
+}
+// ONE COUNT AT A TIME PER CLIENT: every answer goes into the one state.count, so two counts asked at once read each
+// other's (s1410: the scrap metal's 1 as the gold before the pay, "1 -> 500"). countonce.test.ts.
+const counting = new WeakMap();
+export function countOf(c, id) {
+  const turn = (counting.get(c) ?? Promise.resolve()).then(() => countNow(c, id));
+  counting.set(c, turn.catch(() => {}));
+  return turn;
 }
 /** Polls countOf until `pred(n)`; returns the last count either way. */
 export async function countUntil(ctx, c, id, pred, timeoutMs = STEP) {

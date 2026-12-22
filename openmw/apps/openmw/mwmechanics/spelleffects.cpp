@@ -1662,4 +1662,21 @@ namespace MWMechanics
         }
     }
 
+
+    std::vector<ESM::RefId> getBoundItems(const ESM::RefId& effectId)
+    {
+        std::vector<std::string_view> settings;
+        if (effectId == ESM::MagicEffect::BoundGloves)
+            settings = { "sMagicBoundRightGauntletID", "sMagicBoundLeftGauntletID" };
+        else if (const auto found = getBoundItemsMap().find(effectId); found != getBoundItemsMap().end())
+            settings = { found->second };
+        std::vector<ESM::RefId> items;
+        for (const std::string_view setting : settings)
+            items.push_back(ESM::RefId::stringRefId(MWBase::Environment::get()
+                                                        .getESMStore()
+                                                        ->get<ESM::GameSetting>()
+                                                        .find(setting)
+                                                        ->mValue.getString()));
+        return items;
+    }
 }

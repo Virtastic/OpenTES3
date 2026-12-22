@@ -421,6 +421,36 @@ do
   check('after a reset only the session\'s first declaration goes out', #declarations() == dr + 1, (#declarations() - dr) .. ' declarations')
 end
 
+print('identity.lua — what is used right after a trade is declared again (finding 1118)')
+do
+  fresh()
+  env = stubs.install({})
+  local id = require('scripts.mp.identity')
+  local function decls()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'mpInventoryOut' then out[#out + 1] = c.body end end
+    return out
+  end
+  local function pack(n) return { { recordId = 'gold_001', count = 40 }, { recordId = 'p_restore_health_s', count = n, kind = 'Potion' } } end
+  env.setInventory(pack(3))
+  id.markBaselineReady()
+  id.tick(100.0)
+  local d0 = #decls()
+  id.redeclare = true -- player.lua MP_PackRedeclare: a trade, a letter or a fare was applied
+  id.tick(100.1)
+  env.setInventory(pack(1))
+  id.tick(100.6) -- declared at once, inside the 2.5 s the server throws declarations away
+  local d1 = #decls()
+  check('finding 1118: the drink itself is declared as before', d1 == d0 + 1, (d1 - d0) .. ' declarations')
+  for k = 1, 28 do id.tick(100.6 + k * 0.1) end -- to 103.4
+  check('finding 1118: nothing more while the server is not listening', #decls() == d1, (#decls() - d1) .. ' more')
+  for k = 1, 12 do id.tick(103.5 + k * 0.1) end
+  local ds = decls()
+  check('finding 1118: then the pack is declared again, once, though it did not change', #ds == d1 + 1 and ds[#ds].items[2].n == 1, (#ds - d1) .. ' more')
+  local function has(f, text) local h = io.open('./openmw/files/data/scripts/mp/' .. f); local t = h:read('*a'); h:close(); return t:find(text, 1, true) ~= nil end
+  check('finding 1118: a TradeApply asks for it', has('global.lua', "player:sendEvent('MP_PackRedeclare', {})") and has('player.lua', 'MP_PackRedeclare = function() identity.redeclare = true end'))
+end
+
 -- OT3-669: a drink, a read scroll or an eaten ingredient reached the server only through the next
 -- 2 s declaration, and nothing is sent when the tab closes, so a use followed by a disconnect inside
 -- that beat was back at the next login. A used-up kind whose count falls is declared from the next
@@ -550,6 +580,23 @@ do
     (#ds - d1) .. ' declarations by 402.4 (the beat is 404.1)')
   idq.tick(402.7)
   check('finding 090: once', #decls() == d1 + 1, (#decls() - d1) .. ' declarations')
+
+  -- OT3-1063: handing in part of a stack, and what they have equipped, and to the next line of the same person at once.
+  local function at(now, pack) env.setInventory(pack); idq.tick(now); local d = decls(); return d[#d], #d end
+  mode = nil
+  at(410.0, { { recordId = 'pelt', count = 5 }, { recordId = 'ring_keley', count = 1, kind = 'Clothing' }, { recordId = 'note', count = 1 }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' } })
+  at(412.1, { { recordId = 'pelt', count = 5 }, { recordId = 'ring_keley', count = 1, kind = 'Clothing' }, { recordId = 'note', count = 1 }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' } })
+  mode = 'Dialogue'
+  local b, n0 = decls()[#decls()], #decls()
+  local b1, n1 = at(412.4, { { recordId = 'pelt', count = 2 }, { recordId = 'ring_keley', count = 1, kind = 'Clothing' }, { recordId = 'note', count = 1 }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' } })
+  check('handing in: three of five pelts are declared at once, two are left', nOf(b, 'pelt') == 5 and n1 == n0 + 1 and nOf(b1, 'pelt') == 2, (n1 - n0) .. ' declarations, ' .. nOf(b1, 'pelt') .. ' pelts')
+  -- The next line, a quarter of a second later, takes the ring from the finger; the one after it one of two worn daggers.
+  at(412.65, { { recordId = 'pelt', count = 2 }, { recordId = 'note', count = 1 }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' } })
+  local b2, n2 = at(412.95, { { recordId = 'pelt', count = 2 }, { recordId = 'note', count = 1 }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' } })
+  local left = 0
+  for _, e in ipairs(b2.items or {}) do if e.id == 'dagger_q' then left = left + e.n end end
+  check('handing in: what the next two lines took is declared within half a second of the first', n2 == n1 + 1 and nOf(b2, 'ring_keley') == 0 and left == 1 and nOf(b2, 'note') == 1,
+    (n2 - n1) .. ' declarations, ' .. nOf(b2, 'ring_keley') .. ' rings, ' .. left .. ' daggers')
 end
 
 -- OT3-1063 (finding 092): a spellmaker's fee went out from the next acquisition pass (finding 040)
@@ -2533,6 +2580,40 @@ do
   end
   check('finding 1127: the maximum is 70 after five logins', max == 70, tostring(max))
   check('finding 1127: a character with 4 health is not dead while the ability is off', low == nil and cur >= 4 and cur <= 11, tostring(cur))
+end
+
+
+print('Almalexia\'s blessing on a werewolf who logs in as the wolf (finding 1130)')
+do
+  -- The engine: the transformation is queued behind the restore; mechanicsmanagerimp.cpp setWerewolf runs
+  -- updateActor first, which puts the ability on, and applyWerewolfStats then doubles the base it finds.
+  local GLORY = 'her_reflected_glory'
+  local function login(doc, already)
+    fresh()
+    local e = stubs.install({})
+    local magic = package.loaded['openmw.core'].magic
+    magic.SPELL_TYPE = { Ability = 1 }
+    magic.spells.records[GLORY] = { type = 1, effects = { { id = 'fortifyhealth', magnitudeMin = 10 } } }
+    local wolf, turn = already == true, false
+    e.types.NPC.isWerewolf = function() return wolf end
+    e.types.NPC.setWerewolf = function(_, on) turn = on end
+    local id = require('scripts.mp.identity')
+    id.applyRecord({ appearance = { race = 'nord', head = 'h', hair = 'x', isMale = true, class = 'nightblade', name = 'w', isWerewolf = true },
+      stats = { level = 20, dynamic = { hp = doc, mp = { c = 60, b = 60 }, ft = { c = 100, b = 180 } } }, spells = { GLORY } })
+    e.advance(1.0); id.equipRetryTick(e.now())
+    local hp = e.dyn.health
+    hp.base, hp.current = hp.base + 10, hp.current + 10
+    if turn and not wolf then wolf = true; hp.base = hp.base * 2; hp.current = hp.base end
+    e.advance(0.05); id.tick(e.now())
+    return hp
+  end
+  local b, c = 160, 90 -- a character of 80 with the blessing in it, as the wolf
+  for _ = 1, 3 do local hp = login({ c = c, b = b }); b, c = hp.base, hp.current end
+  check('finding 1130: the wolf\'s maximum is 160 after three logins (80 at dawn)', b == 160, tostring(b))
+  check('finding 1130: and its health the 90 it left with', c == 90, tostring(c))
+  local hp = login({ c = 90, b = 160 }, true)
+  check('finding 1130: the same on a body that is the wolf already', hp.base == 160 and hp.current == 90,
+    tostring(hp.base) .. '/' .. tostring(hp.current))
 end
 
 
@@ -11624,7 +11705,7 @@ do
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
   local avs = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('avatars.lua applies PvpPairs on the peer and pushes the policy at once',
-    avs:find("MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) end end", 1, true) ~= nil
+    avs:find("MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) else", 1, true) ~= nil
     and avs:find("M.pvpMay = may\n", 1, true) ~= nil
     and avs:find("if mp.setPvpPairs then pcall(mp.setPvpPairs, may) end\n    pushAvatarPolicy()", 1, true) ~= nil) -- finding 525: the engine too
 end
@@ -23259,7 +23340,7 @@ do
   local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('the note poller settles poses before the meter and routes the fx kinds',
     av:find('elseif fx and fx.take(n, now) then -- taken by scriptfx', 1, true) ~= nil
-    and av:find('objects.scriptfx.onNote(n) -- OT3-307', 1, true) ~= nil and av:find('if fx then fx.flushPoses(now) end', 1, true) ~= nil)
+    and av:find('objects.scriptfx.onNote(n) -- OT3-307', 1, true) ~= nil and av:find('if fx then fx.flushPoses(now); fx.easePoses(now) end', 1, true) ~= nil)
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('the player script shows a script message', pl:find('MP_ScriptMessage = function(data)', 1, true) ~= nil)
 
@@ -23350,6 +23431,34 @@ do
   check('a client snaps its copy of the gate to the pose, angles composed X then Y then Z',
     t and t.obj == gate and t.cell == 'balmora, x' and t.pos.x == 1 and t.pos.z == 3
     and t.rot[1][1][1] == 'X' and t.rot[1][1][2] == 1.92 and t.rot[1][2][1] == 'Y' and t.rot[2][1] == 'Z' and t.rot[2][2] == 1.5)
+  -- Finding 731: a gate that took the peer 2 s to turn is turned here in 2 s, not in one jump.
+  do
+    local n0 = #teleports
+    local z0 = 0
+    local slow = { id = 'arkn_door00', isValid = function() return true end, position = { x = 10, y = 20, z = 30 },
+      rotation = { getAnglesZYX = function() return z0, 0, 0 end } }
+    local function zOf(t) return t.rot[2][2] end
+    fx.handlers.MP_ObjectPose({ ref = slow, cellKey = '0,-2', x = 10, y = 20, z = 30, rotX = 0, rotY = 0, rotZ = -0.4, t = 2 })
+    local at0 = #teleports
+    if fx.easePoses then
+      local t0 = env.core.getRealTime()
+      fx.easePoses(t0 + 0.5); fx.easePoses(t0 + 1); fx.easePoses(t0 + 2.1); fx.easePoses(t0 + 2.2)
+    end
+    check('finding 731: a slow gate does not jump when its pose comes', at0 == n0, tostring(at0 - n0))
+    check('finding 731: it turns on the way and ends at the pose the peer gave', #teleports == n0 + 3
+      and math.abs(zOf(teleports[n0 + 1]) + 0.1) < 1e-6 and math.abs(zOf(teleports[n0 + 2]) + 0.2) < 1e-6
+      and zOf(teleports[n0 + 3]) == -0.4, tostring(#teleports - n0))
+    -- The long way round is never taken, and a turn about two axes at once jumps as before.
+    z0 = -0.4
+    fx.handlers.MP_ObjectPose({ ref = slow, cellKey = '0,-2', x = 10, y = 20, z = 30, rotX = 0, rotY = 0, rotZ = -0.4 + 2 * math.pi - 0.2, t = 1 })
+    if fx.easePoses then fx.easePoses(env.core.getRealTime() + 0.5) end
+    check('finding 731: the short way round', math.abs(zOf(teleports[#teleports]) - 2 * math.pi + 0.5) < 1e-6, tostring(zOf(teleports[#teleports])))
+    if fx.easePoses then fx.easePoses(env.core.getRealTime() + 5) end
+    local n1 = #teleports
+    fx.handlers.MP_ObjectPose({ ref = slow, cellKey = '0,-2', x = 10, y = 20, z = 30, rotX = 1, rotY = 0, rotZ = 1, t = 1 })
+    check('finding 731: two axes at once: as it was, at once', #teleports == n1 + 1 and zOf(teleports[#teleports]) == 1)
+    for i = #teleports, 2, -1 do teleports[i] = nil end
+  end
   fx.handlers.MP_ObjectPose({ ref = gate, x = 'bad' })
   check('a malformed pose is ignored', #teleports == 1)
   fx.handlers.MP_ScriptSound({ ref = gate, mode = 'once', sound = 'Door Creaky Open', volume = 1, pitch = 1 })
@@ -32865,6 +32974,23 @@ do
   push({ v = {} })
   local over = said()
   check('finding 970: ...and one that ends clears them', over == '1 4' and next(e2.M.pvpAble) == nil, over)
+  -- Finding 977: a player's own client hears only whom that player may hurt.
+  do
+    local own = avs:match('function M%.applyOwnPairs%(data%)(.-)\nend\n') or 'error("missing")'
+    local got, me
+    local e3 = { type = type, pairs = pairs, tonumber = tonumber, string = string, pcall = pcall, net = { playerId = 1 },
+      mp = { setPvpPairs = function(t) got = t end, setLocalPlayer = function(id) me = id end } }
+    local s3 = 'return function(data)' .. own .. '\nend'
+    local f3 = assert((loadstring or load)(s3))
+    if setfenv then setfenv(f3, e3) else f3 = assert(load(s3, 'ownpairs', 't', e3)) end
+    local hear = f3()
+    hear({ v = { ['4'] = { 1.0 } } })
+    check('finding 977: the client\'s engine learns whom its player may hurt', me == 1 and got['4'] and got['4']['1'] == true)
+    hear({ v = {} })
+    check('finding 977: ...and that it is nobody any more', next(got) == nil)
+    check('finding 977: ...which a client hears, and the peer its whole table',
+      avs:find('if mp.isSystem() then M.applyPvpPairs(data) else M.applyOwnPairs(data) end', 1, true) ~= nil)
+  end
   check('finding 970: global.lua gives avatars.lua the tagging', g:find('av.retagAvatar = applyAvatarPhase', 1, true) ~= nil)
 end
 
@@ -34705,6 +34831,81 @@ do
     now = now + 0.3; worldmp.tick(now)
     check('finding 720: a declaration with no rest before it says no rest', order() == 'pack', order())
   end
+  package.loaded['scripts.mp.world'] = nil
+end
+
+-- ============================================================ what was made and what it cost (finding 913)
+-- The ingredients are gone and the potion is there in one frame; its server id comes a round trip later (two for
+-- an enchanted item). Declared in between, the server held the cost and not the product: a reload lost it.
+print('finding 913: a brew, an enchantment or a made spell is declared together with what it cost')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local types = package.loaded['openmw.types']
+  local savedArmor, core0 = types.Armor, package.loaded['openmw.core'].getRealTime
+  types.Armor = { records = { ['Generated:0x5'] = { name = 'Made' }, ['Generated:0x6'] = { name = 'Two' },
+    ['Generated:0x7'] = { name = 'Refused' }, ['Generated:0x8'] = { name = 'Slow' }, ['Generated:0x9'] = { name = 'Cut' } } }
+  local ok, worldmp = pcall(require, 'scripts.mp.world')
+  check('world.lua loads under the stubs (finding 913)', ok, tostring(worldmp))
+  if ok then
+    local now, declareNow = 100, 0
+    env.calls.events = {}
+    worldmp.init({ playerFn = function() return nil end, ownIdFn = function() return 1 end, declareNowFn = function() declareNow = declareNow + 1 end })
+    package.loaded['openmw.core'].getRealTime = function() return now end
+    local fn, err = excerpt('./openmw/files/data/scripts/mp/global.lua', 'mpInventoryOut = function(data)',
+      '\n    -- Same pending rule as the inventory', 'local h = {', '} return h', {
+        worldmp = worldmp, mp = env.mp, toPlayer = function() end, core = { getRealTime = function() return now end } })
+    check('finding 913: mpInventoryOut is where this test expects it', fn ~= nil, tostring(err))
+    local out = fn and fn().mpInventoryOut or function() end
+    local function sent(name)
+      local o = {}
+      for _, c in ipairs(env.calls.events) do if c.name == name then o[#o + 1] = c.body end end
+      return o
+    end
+    local function tempOf(n) local c = sent('RecordCreate')[n]; return c and c.tempId end
+    local function made(id) out({ items = { { id = 'gold_001', n = 5 }, { id = id, n = 2 } } }) end
+    worldmp.toNet('Generated:0x5'); worldmp.creditOnRegister('Generated:0x5', 2)
+    made('Generated:0x5')
+    check('the pack waits while the potion has no server id', #sent('PlayerInventory') == 0, #sent('PlayerInventory'))
+    worldmp.handlers.MP_RecordCreateAck({ tempId = tempOf(1), recordNetId = 'mp_potion_1' })
+    check('the answer asks for the pack at once', declareNow == 1, declareNow)
+    check('...and the potion is not credited before its cost is declared', #sent('PlayerItemAcquired') == 0)
+    made('Generated:0x5')
+    local inv = sent('PlayerInventory')
+    check('...which names the potion by its server id', #inv == 1 and inv[1].items[2].id == 'mp_potion_1', #inv)
+    check('...and the credit went with it', #sent('PlayerItemAcquired') == 1 and sent('PlayerItemAcquired')[1].id == 'mp_potion_1')
+    -- the server would not have it: the pack is said all the same, and never waits for that item again
+    worldmp.toNet('Generated:0x7'); made('Generated:0x7')
+    check('a second made item waits too', #sent('PlayerInventory') == 1)
+    worldmp.handlers.MP_RecordCreateRefused({ tempId = tempOf(2), reason = 'x' })
+    check('a refusal asks for the pack', declareNow == 2, declareNow)
+    made('Generated:0x7')
+    check('...and it is said without waiting again', #sent('PlayerInventory') == 2, #sent('PlayerInventory'))
+    -- no answer at all: ten seconds, then the pack is said
+    worldmp.toNet('Generated:0x8'); made('Generated:0x8')
+    now = now + 9; made('Generated:0x8')
+    check('no answer for 9 s: still waiting', #sent('PlayerInventory') == 2, #sent('PlayerInventory'))
+    now = now + 2; made('Generated:0x8')
+    check('no answer for 11 s: the pack is said', #sent('PlayerInventory') == 3, #sent('PlayerInventory'))
+    made('Generated:0x8')
+    check('...and from then on', #sent('PlayerInventory') == 4, #sent('PlayerInventory'))
+    -- a made spell is not in the pack, its fee is
+    local real = worldmp.spellOnRegister
+    worldmp.toNet('Generated:0x6'); real('Generated:0x6')
+    out({ items = { { id = 'gold_001', n = 1 } } })
+    check('the fee waits for the made spell', #sent('PlayerInventory') == 4, #sent('PlayerInventory'))
+    local cr = sent('RecordCreate')
+    worldmp.handlers.MP_RecordCreateAck({ tempId = cr[#cr].tempId, recordNetId = 'mp_spell_1' })
+    out({ items = { { id = 'gold_001', n = 1 } } })
+    check('...and goes out after it', #sent('PlayerInventory') == 5 and #sent('PlayerSpellbook') == 1, #sent('PlayerInventory'))
+    -- a dropped link: the answer never comes, the next connection starts clean
+    worldmp.toNet('Generated:0x9'); made('Generated:0x9')
+    worldmp.reset(); now = now + 1
+    out({ items = { { id = 'gold_001', n = 1 } } })
+    check('a new connection does not wait for the old one', #sent('PlayerInventory') == 6, #sent('PlayerInventory'))
+  end
+  types.Armor = savedArmor
+  package.loaded['openmw.core'].getRealTime = core0
   package.loaded['scripts.mp.world'] = nil
 end
 

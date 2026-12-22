@@ -53,6 +53,7 @@ import { isWorldSetupScript } from './worldsetup';
 import { takeSent, takeDone } from './takesinflight';
 import { moveStolen, type StolenEntry } from './stolen';
 import { itemsOf, layer, withLock } from '../phase/layers';
+import { guardedTimeout } from './beat';
 import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, lockedByFact, lockRefused, privateSwing, doorOpenRelayed,
   refHiddenFor, variantInvDelta, negateDelta, type ContentLock } from '../phase/inventory';
 
@@ -1390,6 +1391,8 @@ export class WorldState {
   /** OT3-1063 (finding 185): true for a ref whose shared-record locals are stale peer residue (its
    *  script is client class and peer writes of it are no longer filed). Unset = none. */
   staleSharedLocal?: (refKey: string) => boolean;
+  /** Finding 887: do a character's own locals of this ref say its script has hidden it for good? */
+  hidByOwnScript?: (cellKey: string, refKey: string, vars: Record<string, number>) => boolean;
   /** OT3-1063 (finding 046): an actor walked from one cell to another: each character's own
    *  locals of it move with it (quests.ts rehomeCharMemberVars). */
   moveCharMemberVars?: (fromCell: string, toCell: string, refKey: string) => void;
@@ -1693,7 +1696,7 @@ export class WorldState {
     }
     const tk = `${k}|${p.id}`;
     clearTimeout(this.hideTimers.get(tk));
-    const timer = setTimeout(() => {
+    const timer = guardedTimeout('late_hide', () => {
       this.hideTimers.delete(tk);
       if (!p.inWorld || this.viewerFacts?.(charId, cellKey)?.[refKey]?.t !== 'dead') return;
       send();
@@ -2266,7 +2269,7 @@ export class WorldState {
     dead: (cellKey, refKey, vphase) => vphase !== undefined && this.variants.get(cellKey, refKey, vphase)?.state === 'dead',
     refBody: (refKey) => { const r = parseRefKey(refKey); return r ? objRefToJs(r) as Record<string, JsLike> : undefined; },
     now: () => Date.now(),
-    setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
+    setTimer: (fn, ms) => { const t = guardedTimeout('world_timer', fn, ms); t.unref?.(); return t; },
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
   });
 
@@ -2924,7 +2927,7 @@ export class WorldState {
     this.onVariantDeath?.({ cellKey, refKey: ref.key, phase: vphase, ...(recordId ? { recordId } : {}),
       ...(killer !== undefined ? { killerId: killer } : {}), witnesses, ...(spared.length > 0 ? { spared } : {}), deathNo, ...(from !== undefined ? { from } : {}) });
     if (owners && owners.size < present.length + spared.length) { // the cell state after the wait stands it up for the others (raiseRest)
-      setTimeout(() => this.enqueue(async () => { this.resendPeerCell(cellKey); }, cellKey), WorldState.REST_RISE_MS + 100).unref();
+      guardedTimeout('rest_rise', () => this.enqueue(async () => { this.resendPeerCell(cellKey); }, cellKey), WorldState.REST_RISE_MS + 100).unref();
     }
     log('info', 'phase.variant_death', { cellKey, key: ref.key, phase: vphase, refId: recordId ?? null, witnesses: witnesses.length, ...(spared.length > 0 ? { spared: spared.length } : {}) });
     this.ghosts.releaseRef(cellKey, ref.key, vphase); // OT3-274: the fight's ghosts fade; the corpse ghost shows dead
@@ -3251,7 +3254,7 @@ export class WorldState {
     if (b.tokens >= 1) { b.tokens -= 1; this.sendCellState(player, cellKey); return; }
     metrics.wireChecks.inc({ check: 'resync', result: 'refused' });
     if (b.pending) return; // already coalesced
-    b.pending = setTimeout(() => {
+    b.pending = guardedTimeout('resync', () => {
       b.pending = undefined;
       b.tokens = Math.max(0, Math.min(WorldState.RESYNC_BURST, b.tokens + (Date.now() - b.at) / WorldState.RESYNC_EVERY_MS) - 1);
       b.at = Date.now();
@@ -3904,7 +3907,7 @@ export class WorldState {
     if (decide(false)) return;
     const prev = this.pendingPositions.get(key);
     if (prev) clearTimeout(prev.timer); // a newer claim on the same NPC supersedes it
-    const timer = setTimeout(() => { this.pendingPositions.delete(key); decide(true); }, WorldState.POSITION_CAUSE_WAIT_MS);
+    const timer = guardedTimeout('position_claim', () => { this.pendingPositions.delete(key); decide(true); }, WorldState.POSITION_CAUSE_WAIT_MS);
     timer.unref?.();
     this.pendingPositions.set(key, { timer, decide: () => { clearTimeout(timer); this.pendingPositions.delete(key); decide(true); } });
   }
@@ -4476,7 +4479,7 @@ export class WorldState {
         const decide = (waitedMs: number): void => {
           const fight = this.sharedAi.get(ref.key)?.fight;
           if (eligible && fight === undefined && waitedMs < TALK_FIGHT_WAIT_MS) {
-            setTimeout(() => decide(waitedMs + TALK_FIGHT_POLL_MS), TALK_FIGHT_POLL_MS).unref?.();
+            guardedTimeout('talk_fight', () => decide(waitedMs + TALK_FIGHT_POLL_MS), TALK_FIGHT_POLL_MS).unref?.();
             return;
           }
           if (eligible && fight !== undefined && fight < TALK_HOSTILE_FIGHT) {
@@ -7004,7 +7007,7 @@ export class WorldState {
       else if (polls + 1 >= WorldState.SEED_HOLDER_POLLS || !ask.waiters.some((w) => this.online(w.player))) await this.seedTimedOut(k, cellKey);
       else this.awaitSeedHolder(player, cellKey, ref, refKey, polls + 1);
     };
-    ask.timer = setTimeout(() => this.enqueue(next, cellKey), WorldState.SEED_HOLDER_POLL_MS);
+    ask.timer = guardedTimeout('seed_poll', () => this.enqueue(next, cellKey), WorldState.SEED_HOLDER_POLL_MS);
     ask.timer.unref?.();
   }
 
@@ -7012,7 +7015,7 @@ export class WorldState {
     const k = `${cellKey}|${refKey}`;
     const ask = this.seedAsks.get(k);
     if (!ask) return;
-    ask.timer = setTimeout(() => this.enqueue(() => this.seedTimedOut(k, cellKey), cellKey), this.seedWaitMs);
+    ask.timer = guardedTimeout('seed_timeout', () => this.enqueue(() => this.seedTimedOut(k, cellKey), cellKey), this.seedWaitMs);
     ask.timer.unref?.();
     const hp = this.roster.get(holder);
     // OT3-678: the opener's copy of a ref that stands here from another cell is the holder's
@@ -7146,7 +7149,7 @@ export class WorldState {
     const k = `${cellKey}|${refKey}|${phase}`;
     const had = this.forkCorpseAsks.get(k);
     if (had) clearTimeout(had.timer);
-    const timer = setTimeout(() => this.enqueue(() => this.forkCorpseUnanswered(k, cellKey, refKey), cellKey), WorldState.FORK_CORPSE_WAIT_MS);
+    const timer = guardedTimeout('fork_corpse', () => this.enqueue(() => this.forkCorpseUnanswered(k, cellKey, refKey), cellKey), WorldState.FORK_CORPSE_WAIT_MS);
     (timer as { unref?: () => void }).unref?.();
     this.forkCorpseAsks.set(k, { chars: members, ...(recordId ? { recordId } : {}), ...(fell ? { fell } : {}), ...(walk ? { walk } : {}), timer, waiters: had?.waiters ?? [] });
     hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey, [VARIANT_FIELD]: phase });
@@ -7171,7 +7174,7 @@ export class WorldState {
     if (!ref || hp?.system !== true || members.length === 0) return;
     const no = ++this.copyCorpseNo;
     const k = WorldState.copyCorpseKey(cellKey, refKey, no);
-    const timer = setTimeout(() => this.enqueue(() => this.forkCorpseUnanswered(k, cellKey, refKey), cellKey), WorldState.FORK_CORPSE_WAIT_MS);
+    const timer = guardedTimeout('fork_corpse', () => this.enqueue(() => this.forkCorpseUnanswered(k, cellKey, refKey), cellKey), WorldState.FORK_CORPSE_WAIT_MS);
     (timer as { unref?: () => void }).unref?.();
     this.forkCorpseAsks.set(k, { chars: members, ...(recordId ? { recordId } : {}), ...(fell ? { fell } : {}), timer, waiters: [] });
     hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey, corpse: no });
@@ -7286,7 +7289,7 @@ export class WorldState {
     const hp = e && this.roster.get(this.authority.holderOf(e.cellKey) ?? -1);
     if (e && hp?.system === true) hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey: e.cellKey, [VARIANT_FIELD]: e.phase });
     log('info', 'world.follower_pack_ask', { key: ref.key, owner: v.owner, cellKey: e?.cellKey ?? null, holder: hp?.id ?? null, tries });
-    ask.timer = setTimeout(() => this.enqueue(async () => {
+    ask.timer = guardedTimeout('seed_ask', () => this.enqueue(async () => {
       if (this.packAsks.get(k) !== ask) return;
       if (tries < WorldState.PACK_ASK_TRIES && ask.waiters.some((w) => this.online(w.player))) { this.askFollowerPack(v, ref, tries + 1); return; }
       this.packAsks.delete(k);
@@ -8230,7 +8233,7 @@ export class WorldState {
       }
       if (player.system === true && !held && this.phaseCapture) {
         // Its attributed copy may still be on its way: decide one window from now.
-        const t = setTimeout(() => this.enqueue(async () => { await this.containerOp(player, body, true); }, cellKey), this.phaseCapture.windowMs);
+        const t = guardedTimeout('container_put_wait', () => this.enqueue(async () => { await this.containerOp(player, body, true); }, cellKey), this.phaseCapture.windowMs);
         (t as { unref?: () => void }).unref?.();
         return;
       }
@@ -8570,6 +8573,12 @@ export class WorldState {
       else {
         const hold = this.holdsFor(player, cellKey, doc); // finding 812 (a copy: the base is everybody's)
         if (hold) body = { ...body, hold };
+        // Finding 887: the script ran on their client only, its Disable is refused where the peer holds
+        // the cell, and the local that says "done" comes back with every login: hidden with it. From
+        // their own locals, never a fact: a friend who follows them has their own Heart to strike.
+        const off = withMv && ownMv ? Object.keys(ownMv).filter((r) => this.hidByOwnScript?.(cellKey, r, ownMv[r]!) === true
+          && !(body['disabled'] as string[]).includes(r)) : [];
+        if (off.length > 0) body = { ...body, disabled: [...(body['disabled'] as string[]), ...off] };
       }
       player.peer.sendEvent('WorldCellState', player.system ? body
         : withoutPrivateSpawns(this.followerPacks?.inCellState(player, cellKey, body) ?? body, doc, viewer, this.avatarPhaseKey(player, cellKey), (n) => this.spawnShown(player, cellKey, netRefKey(n))));

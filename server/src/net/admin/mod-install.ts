@@ -30,6 +30,7 @@ import { MOD_META as MODS_META_DIR } from '../../core/mod-conflicts';
 import {
   MODS_SUBDIR, isStockFile, readModDoc, shadowedStock, writeModDoc, type InstalledMod, type ModDoc, type ModPlugin,
 } from '../../core/mods';
+import { guardedTimeout } from '../../core/beat';
 
 /** Where a staged upload waits between the two steps. Swept on a TTL, so NOTHING that must
  *  outlive the install may be written here. */
@@ -110,7 +111,7 @@ export function trackProgress(token: string): {
 } {
   return {
     set: (pct, note) => { installProgress.set(token, { pct, note }); },
-    end: () => { setTimeout(() => installProgress.delete(token), 60_000).unref(); },
+    end: () => { guardedTimeout('install_progress', () => installProgress.delete(token), 60_000).unref(); },
   };
 }
 

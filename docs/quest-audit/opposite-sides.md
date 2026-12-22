@@ -3,7 +3,7 @@
 2026-12-22. The other audits asked whether friends on the *same* step can play together. This one asks about a party whose
 members stand on opposite sides. Ids and stage numbers only.
 
-**This is an audit, not a played run.** No pair was played in a browser. Three scenarios are written and have never run.
+**This is an audit, not a played run.** No pair was played in a browser. Three scenarios are written and have never run. Decisions B and C are on OT3-2380.
 
 | word | meaning |
 |---|---|
@@ -50,7 +50,7 @@ Solstheim 5, Tribunal 5, Mages Guild and Telvanni 4, Raven Rock 4. A further sca
 | Raven Rock: Falco / Carnius | Falco Galenus, Carnius Magius | fixed 1180 | rule |
 | Raven Rock: the colony itself | buildings and settlers of co_choice, co_estate | decision B (the leader's colony); co_estate's last stages not judged | read |
 | Werewolf / human, Castle Karstaag | Krish | fixed 1180, 1181: the human keeps him | rule; unrun s1885 |
-| Werewolf / human, the hunts | the hunters are private to the hunted (636, 637); the bear is taken only by who has it in their own world (631) | fine | read, no mixed party on the wire |
+| Werewolf / human, the hunts | the hunters count only for whose script placed them, whoever strikes (636, 637); the spirit bear for both, if each has it in their own world (631) and is far enough (else 1181) | fine | rule (the bear); wire (`bloodmoon-hunttogether.test.ts`: who placed them decides, not the quest) |
 | Friends on one quest, one a step behind | Draramu Hloran, Velyna Seran, Erna, Uncle Sweetshare, 43 in all | fixed 1181 | rule, wire |
 | One finished with the opposite ending (killed, spared or gave the item elsewhere) | anybody dead or gone in the leader's world | decision B | read |
 | Killed without an order | Caius, Fargoth, Vivec and other speakers, two friends on one quest | decision C | wire (the present rule) |
@@ -75,4 +75,4 @@ needs a new column in the tables: some deaths count in ways they do not list (Go
   attached to nothing in the retail files.
 - **Ingmar's duel after a reload:** it did write 40; fixed 639. Scenario s1884, unrun.
 - **BM_FrostGiant2:** scenario s1885, unrun.
-- **The hunt with a wolf and a human:** read only.
+- **The hunt with a wolf and a human:** no defect found; the bear by the rule, the hunters by the test of 637. No scenario.

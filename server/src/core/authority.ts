@@ -21,6 +21,7 @@
 import type { JsLike } from '../proto/lser';
 import { log } from '../log';
 import { metrics } from '../metrics';
+import { guardedTimeout } from './beat';
 
 export type ActorSnapshot = JsLike; // { actors: [...] }, JSON-safe (never a Map)
 
@@ -205,7 +206,7 @@ export class Authority {
   private scheduleReview(): void {
     const ms = authorityTuning.reviewMs;
     if (ms <= 0) return;
-    this.reviewTimer = setTimeout(() => {
+    this.reviewTimer = guardedTimeout('authority_review', () => {
       try {
         this.reviewAll();
       } catch (err) {

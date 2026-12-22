@@ -24,15 +24,12 @@ test('OT3-92: a sweep is one transaction -- fast, and all-or-nothing', async () 
   await store.flushAll();
   assert.ok(performance.now() - t0 < 500, 'a 1000-doc sweep stays in one cheap commit');
   for (let i = 0; i < 1000; i++) store.update(`p${i}`, (doc) => { doc.spells = ['b']; });
-  let n = 0;
-  // OT3-2374: at the second document. A sweep commits every 15 ms (FLUSH_SLICE_MS), so at the 500th a busy
-  // machine had p0's slice on disk already, rightly, and this failed by chance.
-  store.setLivePositionProvider(() => { if (++n === 2) throw new Error('crash'); return undefined; });
-  await store.flushAll(); // dies inside its first slice: logged, rolled back
+  store.database.exec("CREATE TEMP TRIGGER boom BEFORE INSERT ON main.players WHEN NEW.key = 'p1' BEGIN SELECT RAISE(ABORT, 'crash'); END");
+  await store.flushAll(); // the write dies half way: logged, rolled back (one that cannot be encoded: timerguard.test.ts, finding 568)
   const peek = new PlayerStore(dataDir);
   assert.deepEqual((await peek.get('p0'))?.spells, ['a'], 'the half-done sweep left nothing behind');
   await peek.close();
-  store.setLivePositionProvider(() => undefined);
+  store.database.exec('DROP TRIGGER boom');
   await store.close(); // the rolled-back keys were still dirty, so this writes them
   const after = new PlayerStore(dataDir);
   assert.deepEqual((await after.get('p0'))?.spells, ['b']);

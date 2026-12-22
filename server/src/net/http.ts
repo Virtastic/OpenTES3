@@ -13,6 +13,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { BlockList, isIP } from 'node:net';
 import { renderMetrics, metrics } from '../metrics';
 import { log } from '../log';
+import { guarded } from '../core/beat';
 
 // M8 lobby payload: everything a launcher needs to list a server and offer join-by-URL,
 // and NOTHING more. Deliberately absent: IP addresses, account names (the `name` here is
@@ -651,7 +652,7 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
       body += chunk.toString('utf8');
       if (body.length > MAX_CLIENT_LOG_BYTES) { tooBig = true; body = ''; }
     });
-    req.on('end', () => {
+    req.on('end', guarded('client_log', () => { // finding 568: anybody can post here
       if (tooBig) { sendText(res, 413, 'too large'); return; }
       let lines: unknown;
       let session = '';
@@ -683,7 +684,7 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
       }
       res.writeHead(204);
       res.end();
-    });
+    }));
     return true;
   }
   return false;

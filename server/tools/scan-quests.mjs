@@ -91,7 +91,8 @@ const TIME_GLOBALS = new Set(['gamehour', 'day', 'month', 'year', 'dayspassed'])
 const WORLD_GLOBALS = new Set(['weather', 'nextweather', 'weatherregion', 'currentweather', 'blightdisease', 'ghostfence', 'gamehourlast']);
 // OT3-1063 (finding 087): globals a stage sets that party credit never hands on: one body's state
 // (quests.ts CHARACTER_GLOBALS, and BM_Ceremony2's WerewolfClawMult, the werewolf form's claws),
-// the engine's own (CLIENT_GLOBALS) and Mournhold's sky (AMBIENT_GLOBALS).
+// the engine's own (CLIENT_GLOBALS) and Mournhold's sky (AMBIENT_GLOBALS) -- but for a stage whose block gives
+// that sky too (finding 1003): it is handed on (finding 1000), and MournWeather says which sky it is.
 const NOT_CREDITED_GLOBALS = new Set(['pcvampire', 'vampclan', 'vampkills', 'pcwerewolf', 'pcknownwerewolf', 'pcknownreset',
   'werewolfclawmult', 'chargenstate', 'random100', 'mournweather']);
 
@@ -207,6 +208,37 @@ export function deathGatedSelfDisable(text) {
  * names those refs, and the server restores them at login (viewmirror.ts memberReplay).
  */
 const MEMBER_COND = /^(?:"([^"]+)"|([a-z_][\w']*))\.([a-z_]\w*)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/;
+
+/** Finding 887 (OT3-2399): A SCRIPT THAT HIDES ITS OWN OBJECT ONCE and keeps a local that says so
+ *  (LorkhanHeart: `if CellChanged == 1: Disable, Set doOnce to 2`; the statues of Hircine's maze).
+ *  Returns { local: value } when that value is set nowhere but beside a bare Disable, so a character
+ *  holding it has hidden the object; null for anything else: a script that may Enable it again or
+ *  reads a death (OnDeath, GetDeadCount: kept as the character's `dead` fact). */
+export function hidesOnce(text) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
+  const locals = new Set(), hides = new Map(), elsewhere = new Set();
+  const blocks = [{ sets: [], off: false }];
+  const close = () => {
+    const b = blocks.pop();
+    for (const [name, value] of b?.sets ?? []) if (b.off) hides.set(name, value); else elsewhere.add(`${name}=${value}`);
+  };
+  for (const l of lines) {
+    const d = l.match(/^(?:short|long|float)\s+([^\s,;]+)/);
+    if (d) { locals.add(d[1]); continue; }
+    if (/^(enable|resurrect)\b/.test(l) || /\b(ondeath|getdeadcount)\b/.test(l)) return null;
+    if (/^else/.test(l)) { close(); blocks.push({ sets: [], off: false }); }
+    else if (/^(if|while)\b/.test(l)) blocks.push({ sets: [], off: false });
+    else if (/^end(if|while)\b/.test(l)) close();
+    else if (l === 'disable') blocks.at(-1).off = true;
+    else {
+      const m = l.match(/^set\s+([^\s.]+)\s+to\s+\(?\s*(-?\d+)\s*\)?$/);
+      if (m && locals.has(m[1]) && blocks.length) blocks.at(-1).sets.push([m[1], Number(m[2])]);
+    }
+  }
+  while (blocks.length) close();
+  const out = [...hides].filter(([name, value]) => value !== 0 && !elsewhere.has(`${name}=${value}`)).sort();
+  return out.length ? Object.fromEntries(out) : null;
+}
 
 /** Finding 162 (OT3-1636): A SELF-TOGGLE THAT MIRRORS ANOTHER REF'S ENABLE. Bloodmoon's
  *  ColonyBaroShip (Baro Egnatius's ship, its trapdoor and its door at Raven Rock) does nothing but
@@ -790,9 +822,10 @@ export function analyzeScript(text, globalNames) {
   }
   // Finding 053 (OT3-1577): a self-disable gated by GetDeadCount reads the character's own tally.
   if (deathGatedSelfDisable(text)) player.add('dead-count');
+  const once = hidesOnce(text); // finding 887
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
-    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(hazard ? { hazard: true } : {}),
+    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(once ? { hidesOnce: once } : {}), ...(hazard ? { hazard: true } : {}),
     ...(writes.has('setatstart') && !more ? { swing: true } : {}), ...(rolledPlace(text, isGlobal) ? { rolledPlace: true } : {}),
     ...(fights.size ? { fights: sorted(fights) } : {}) };
 }
@@ -3211,7 +3244,8 @@ export function scan(files, opts = {}) {
       if (!quests[st.quest]) continue;
       const key = `${st.quest}:${st.index}`;
       if (!globalRows.has(key)) globalRows.set(key, []);
-      globalRows.get(key).push(new Map(st.sets.filter(([g]) => db.globals.has(g) && !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g) && !NOT_CREDITED_GLOBALS.has(g))));
+      const sky = (s.parsed.skies ?? []).some((k) => k.quest === st.quest && k.index === st.index && k.sky.length > 0);
+      globalRows.get(key).push(new Map(st.sets.filter(([g]) => db.globals.has(g) && !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g) && (!NOT_CREDITED_GLOBALS.has(g) || (sky && AMBIENT_GLOBALS.has(g))))));
     }
   }
   for (const [key, rows] of globalRows) {

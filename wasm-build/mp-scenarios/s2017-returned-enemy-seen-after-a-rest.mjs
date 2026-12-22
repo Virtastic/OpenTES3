@@ -95,6 +95,10 @@ export default async function run(ctx) {
     await a.waitFor(standingExpr(VICTIM), 90_000, `finding 882: A, who rested ${REST_DAYS} days, does not see "${VICTIM}" standing again (an invisible attacker)`);
   });
   const cleared = a.logMatches(/the engine had cleared the body/).length - cleared0;
+  if (!cleared) { // 2e333f58, 2026-12-22: she stood there for A, and nothing in the run said why her corpse was not cleared
+    ctx.log('A\'s own lines on her, on revives and on its clock:');
+    for (const l of a.logMatches(/melar baram|revive|death forgotten|world clock|forgotten by the record/i).slice(-40)) ctx.log('  ' + String(l).slice(0, 220));
+  }
   assert.ok(cleared > 0, `A sees "${VICTIM}", but A's engine never cleared her corpse: this run did not reach finding 882`);
 
   const errs = pair.flatMap((c) => c.luaErrors());

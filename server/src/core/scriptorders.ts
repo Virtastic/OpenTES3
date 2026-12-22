@@ -104,6 +104,7 @@ import { cellsVisible, MAX_ABS_COORD } from './movement';
 import { metrics } from '../metrics';
 import { log } from '../log';
 import type { Player } from './players';
+import { guardedTimeout } from './beat';
 
 const MAX_RECORD_ID = 64;
 /** forkrule.lua HOSTILE_FIGHT: at or above this Fight an NPC attacks on sight. */
@@ -351,7 +352,7 @@ export class ScriptOrders {
       this.handle(player, o, true).catch((err) => log('error', 'world.script_order_settle_failed', { from: player.name, key: o.ref.key, error: String(err) }));
     };
     const arm = (): void => {
-      const t = setTimeout(step, ScriptOrders.RETURN_SETTLE_MS);
+      const t = guardedTimeout('script_order_settle', step, ScriptOrders.RETURN_SETTLE_MS);
       t.unref?.();
       this.returning.set(key, t);
     };
@@ -599,7 +600,7 @@ export class ScriptOrders {
     orders.set(playerId, o);
     const since = prev?.since ?? this.now();
     const wait = (): void => {
-      const timer = setTimeout(step, ScriptOrders.ORDER_DEFER_STEP_MS);
+      const timer = guardedTimeout('script_order_defer', step, ScriptOrders.ORDER_DEFER_STEP_MS);
       timer.unref?.();
       this.deferred.set(refKey, { timer, since, orders });
     };

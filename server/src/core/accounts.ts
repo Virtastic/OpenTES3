@@ -42,6 +42,7 @@ const ACCOUNT_MIGRATIONS = [
 ];
 import { log } from '../log';
 import { metrics } from '../metrics';
+import { guardedInterval } from './beat';
 
 // A character slot. The character — not the account — owns a PlayerDoc (inventory, stats,
 // journal), and its id is the PlayerStore key. Lives on the SHARED account record so the
@@ -364,7 +365,7 @@ export class AccountStore {
   constructor(dataDir: string) {
     assertV2DataDir(join(dataDir, 'accounts.db'));
     this.db = openDb(join(dataDir, 'accounts.db'), ACCOUNT_MIGRATIONS);
-    this.flushTimer = setInterval(() => void this.flush(), 30_000);
+    this.flushTimer = guardedInterval('accounts_flush', () => this.flush(), 30_000);
     this.flushTimer.unref();
     for (const r of this.db.prepare('SELECT key FROM accounts').all() as { key: string }[]) {
       this.keysOnDisk.add(r.key);

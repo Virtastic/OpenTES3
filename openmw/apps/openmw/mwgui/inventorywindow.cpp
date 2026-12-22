@@ -772,6 +772,12 @@ namespace MWGui
     {
         updateEncumbranceBar();
 
+        if (mPreviewHeld && MWBase::Environment::get().getWorld()->playerKitHere())
+        {
+            mPreviewHeld = false;
+            mPreview->update();
+        }
+
         if (mUpdateNextFrame)
         {
             if (mTrading)
@@ -796,7 +802,9 @@ namespace MWGui
 
     void InventoryWindow::dirtyPreview()
     {
-        mPreview->update();
+        mPreviewHeld = !MWBase::Environment::get().getWorld()->playerKitHere();
+        if (!mPreviewHeld)
+            mPreview->update();
 
         updateArmorRating();
     }
