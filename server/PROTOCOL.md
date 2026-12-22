@@ -571,7 +571,9 @@ mid-outage browser) keeps asserting its own bars, per-player degraded mode with 
 switchover signal — EXCEPT a death (hp ≤ 0), which is always taken: the avatar is the body
 in the world. For 6 s after a resurrect, dead-avatar reports are ignored (the new body's
 bars have not arrived yet). Observer relay rides the ordinary `PlayerStatsDynamic` fan-out
-(with `speed`), so other clients need no new type. Death in a peer report flushes the doc
+(with `speed`), so other clients need no new type. An observer farther than 1000 units hears a
+report in which only the current fatigue or magicka moved at most once a second (finding 1023,
+`core/farbars.ts`). Death in a peer report flushes the doc
 immediately, exactly like the client edge. Every `Avatar*Batch` is accepted from THE world
 peer only; any other sender is dropped.
 

@@ -18,7 +18,7 @@ knockout (below 0) and for the flinch and the sound of the watcher's own punch, 
 
 ## Fix
 
-A player within 1500 units (about 21 m, some ten times a melee reach) hears every report, as before. Everybody
+A player within 1000 units (about 14 m, some five times a reach) hears every report, as before. Everybody
 farther away hears it at once when health, one of the maxima or the speed has changed, on a fall or a block, or when
 the fatigue passes zero; the mere drift of fatigue and magicka they hear once a second. Somebody who has just come
 into view, and everybody after the player has changed cells, is told everything first.

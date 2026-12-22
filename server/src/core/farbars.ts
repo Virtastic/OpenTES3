@@ -7,8 +7,8 @@
 // sound of the watcher's OWN punch (puppet.lua MP_Stats). Nothing draws either. So beyond any punch the drift of those
 // two is told once a second; health, maxima, speed, a fall, a block and the fatigue's zero go at once, as before.
 
-/** Farther than this (about 21 m) no blow of the watcher's lands: a melee reach is about 2-4 m. */
-export const BARS_NEAR = 1500;
+/** Farther than this (about 14 m) no punch of the watcher lands within the second: a reach is 2 to 3 m. */
+export const BARS_NEAR = 1000;
 export const BARS_FAR_MS = 900; // a report every 250 ms: this is every fourth
 
 interface Bar { c: number; b: number }
