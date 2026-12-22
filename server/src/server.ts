@@ -26,7 +26,7 @@ import { setTriageDiagnostics } from './core/triage';
 import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-routes';
 import { saveSection } from './net/admin/settings-store';
 import { markServerInv } from './net/outbox'; // OT3-278
-import { oweGive } from './core/owedgives'; // OT3-1063 finding 098
+import { giveItem } from './core/owedgives'; // OT3-1063 findings 098, 735
 import { takeKey } from './core/opentakes'; // OT3-1063 finding 915
 import { orderedContent } from './net/admin/api-mods';
 import { regenerateTables } from './core/tablebuild';
@@ -666,6 +666,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     setMuted: (acct, muted, until, reason) => socialRef?.setServerMuted(acct, muted, until, reason), // OT3-185
     ledger: (e) => tradeLedger.write(e), // OT3-181
+    recordOf: (key) => playerStore.getCached(key), // finding 735
     chars: { // OT3-180..182
       async resolve(who) {
         const account = await accounts.get(accounts.keyForUsername(who) ?? who.toLowerCase());
@@ -827,7 +828,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         a: { char: `server:${source}`, name: source, gave: [{ id: recordId, n: count }] },
         b: { char: p.charId, name: p.name, gave: [] },
       });
-      p.peer.sendEvent('AdminGive', { recordId, count, ...coded('note', note) });
+      giveItem(p, playerStore.getCached(p.charId), recordId, count, coded('note', note));
     },
     regionOf: (playerId) => m7.weather.regionOf(playerId), // OT3-200: as the client declared it
     spawnNear: (playerId, recordId, count) => {
@@ -1733,7 +1734,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     give: (p, gold, note) => {
       hintGold(p, 'quest');
       itemSources.credit(p, 'reward', GOLD_ID, gold); // OT3-278
-      p.peer.sendEvent('AdminGive', { recordId: GOLD_ID, count: gold, ...coded('note', note) });
+      giveItem(p, playerStore.getCached(p.charId), GOLD_ID, gold, coded('note', note));
     },
     ledger: (e) => tradeLedger.write(e),
     history: (ts) => tradeLedger.since(ts, 'server:helper'),
@@ -1828,11 +1829,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       tradeLedger.write({ id: 0, ts: Date.now(), reason: `party credit item: ${q}@${i}`,
         a: { char: 'server:questcredit', name: 'party quest credit', gave: [{ id: item, n: count }] }, b: { char: m.charId, name: m.name, gave: [] } });
       // OT3-1063 (finding 098): owed until a declaration shows it; a logout before that folds it into the doc.
-      const lc = item.toLowerCase();
-      const base = (playerStore.getCached(m.charId)?.inventory ?? []).reduce((s, i) => s + (i.id.toLowerCase() === lc ? i.n : 0), 0)
-        + [...(m.pendingAcquired ?? [])].reduce((s, [id, n]) => s + (id.toLowerCase() === lc ? n : 0), 0);
-      oweGive(m, item, count, base);
-      m.peer.sendEvent('AdminGive', { recordId: item, count });
+      giveItem(m, playerStore.getCached(m.charId), item, count);
     },
     stageSpells: (q, i) => contentTable.effectTables?.stageSpells?.get(`${q}:${i}`), // OT3-1063 finding 109
     vampireChanged: (p) => vampireChanged(stateCtx, p), // finding 1261
@@ -3687,7 +3684,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       itemSources.credit(p, 'reward', item, 1);
       tradeLedger.write({ id: 0, ts: Date.now(), reason: 'quest corpse loot',
         a: { char: 'server:questloot', name: 'quest loot', gave: [{ id: item, n: 1 }] }, b: { char: p.charId, name: p.name, gave: [] } });
-      p.peer.sendEvent('AdminGive', { recordId: item, count: 1, ...coded('note', msg('srv.questloot.taken')) });
+      giveItem(p, playerStore.getCached(p.charId), item, 1, coded('note', msg('srv.questloot.taken'))); // finding 735
       log('info', 'quest.corpse_loot', { name: p.name, cellKey, refKey, item });
     },
     metric: (result) => metrics.questCorpseLoot.inc({ result }),

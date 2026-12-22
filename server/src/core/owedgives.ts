@@ -15,6 +15,10 @@
 // since, the gold case). The logout flush folds what is still owed into the doc and marks the id the
 // server's (invSrv), so the next session restores it, cold or warm. Never more than once: settled or
 // folded, the entry is gone.
+//
+// Finding 735: EVERY give goes through giveItem. The quest item from a killed NPC's body was marked as paid and sent
+// without being owed, and so were a helper's gold, a plugin's reward and what staff hand out: lost with the page.
+import type { JsLike } from '../proto/lser';
 import type { Player } from './players';
 
 export const SETTLE_MS = 5_000;
@@ -27,6 +31,32 @@ export function oweGive(p: Player, id: string, n: number, base: number, now = Da
   const list = (p.owedGives ??= []);
   if (list.length >= MAX_OWED) return;
   list.push({ id, n, base, at: now });
+}
+
+/** Puts `n` of `id` into the pack of `p` (`doc`: their record), and owes it until the client shows it. `note`: more fields
+ *  for the event (the coded notice). */
+export function giveItem(p: Player, doc: { inventory?: { id: string; n: number }[] } | undefined, id: string, n: number, note: Record<string, JsLike> = {}): void {
+  const lc = id.toLowerCase();
+  let base = 0;
+  for (const i of doc?.inventory ?? []) if (i.id.toLowerCase() === lc) base += i.n;
+  for (const [k, c] of p.pendingAcquired ?? []) if (k.toLowerCase() === lc) base += c;
+  oweGive(p, id, n, base);
+  p.peer.sendEvent('AdminGive', { recordId: id, count: n, ...note });
+}
+
+/** The client reports `n` of `id` in its pack: from here Player.pendingAcquired carries them to the record, and a session
+ *  that ends before the next declaration must not fold them in a second time (finding 735). */
+export function owedArrived(p: Player, id: string, n: number): void {
+  const lc = id.toLowerCase();
+  let left = n;
+  for (const g of p.owedGives ?? []) {
+    if (left <= 0) break;
+    if (g.id.toLowerCase() !== lc) continue;
+    const use = Math.min(left, g.n);
+    g.n -= use; g.base += use; left -= use;
+  }
+  if (left < n) p.owedGives = p.owedGives!.filter((g) => g.n > 0);
+  if (p.owedGives?.length === 0) delete p.owedGives;
 }
 
 /** An accepted declaration (`declared`: id -> count, ids as declared): settles what it shows. */

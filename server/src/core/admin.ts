@@ -31,6 +31,7 @@ import { broadcastChat, operatorLine, serverLine } from './chat';
 import { log } from '../log';
 import { GOLD_ID, hintGold } from './economy';
 import { itemSources } from './itemsource';
+import { giveItem } from './owedgives';
 import { FACTS_USAGE, runFactsCommand, clearSummary, type FactAdmin } from '../phase/factadmin';
 import { questEffectsSummary, type QuestEffects } from './quest-effects';
 import { MAX_RESTART_MINUTES, type RestartCountdown } from './restart';
@@ -107,6 +108,8 @@ interface AdminCtx {
   schedule?: Schedule;
   // OT3-181: the item ledger (trade.ts TradeLedger) -- restorations sit next to trades.
   ledger?(e: LedgerEntry): void;
+  /** Finding 735: an online character's record: what a gift is counted on top of (owedgives.ts). */
+  recordOf?(charId: string): PlayerDoc | undefined;
   // OT3-180..182: offline character edits. resolve = online name, account (its most recently
   // played character) or a raw charKey; edit writes the doc and flushes it now.
   chars?: {
@@ -1086,7 +1089,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
           const p = t.online;
           if (recordId === GOLD_ID) hintGold(p, 'admin');
           itemSources.credit(p, 'staff', recordId, count);
-          p.peer.sendEvent('AdminGive', { recordId, count, ...coded('note', msg('srv.staff.gave_back', { staff: actor.name, count, item: recordId })) });
+          giveItem(p, ctx.recordOf?.(p.charId), recordId, count, coded('note', msg('srv.staff.gave_back', { staff: actor.name, count, item: recordId })));
           ctx.ledger({ id: 0, ts: Date.now(), reason: `restore by ${actor.name}: ${reason}`,
             a: { char: `staff:${actor.accountKey}`, name: actor.name, gave: [{ id: recordId, n: count }] },
             b: { char: p.charId, name: p.name, gave: [] } });
@@ -1293,7 +1296,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       rec.on(t);
       if (recordId.toLowerCase() === GOLD_ID) hintGold(t.online!, 'admin'); // OT3-189
       itemSources.credit(t.online!, 'staff', recordId, count); // OT3-278
-      t.online!.peer.sendEvent('AdminGive', { recordId, count });
+      giveItem(t.online!, ctx.recordOf?.(t.online!.charId), recordId, count);
       audit(rec, actor, 'give', { recordId, count, reason });
       return `Gave ${count}x ${recordId} to ${t.name}.`;
     },

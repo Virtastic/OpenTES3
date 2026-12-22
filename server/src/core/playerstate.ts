@@ -22,7 +22,7 @@ import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
 import { countInventory, spendPursePaid, noteBrewFell, spendBrewFell } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
-import { settleOwedGives } from './owedgives';
+import { owedArrived, settleOwedGives } from './owedgives';
 import { takeArrived, takesDeclared } from './opentakes'; // OT3-1063 finding 915
 import { takePickedSoul } from './pickedsouls';
 import { parkLeftStates, parkedStates, spendParked } from './leftstates';
@@ -2456,6 +2456,7 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
     log('info', 'state.acquired_replay_ignored', { player: player.name, item: id, n, note: 'the server changed this id itself (invSrv); its record stands until the first declaration' });
     return true;
   }
+  owedArrived(player, id, n); // finding 735
   const led = (player.pendingAcquired ??= new Map<string, number>());
   // Bounded by the same breadth limit the snapshot uses, so a client cannot grow this map
   // without bound between snapshots.

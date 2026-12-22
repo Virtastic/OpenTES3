@@ -44,7 +44,7 @@ test('finding 098: a declaration SETTLE_MS after the give settles it even when t
 
 test('finding 098: the wiring: the credit owes, a declaration settles, the logout folds and marks it the server\'s', () => {
   const src = (f: string) => readFileSync(join(process.cwd(), 'src', f), 'utf8');
-  srcMatch(src('server.ts'), /oweGive\(m, item, count, base\);\s+m\.peer\.sendEvent\('AdminGive'/);
+  srcMatch(src('server.ts'), /giveItem\(m, playerStore\.getCached\(m\.charId\), item, count\)/); // finding 735: the one helper
   srcMatch(src('core/playerstate.ts'), /settleOwedGives\(player, sum\)/);
   srcMatch(src('net/connection.ts'), /const owed = this\.player!\.owedGives\?\.length \? foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)\) : \[\];\s+delete this\.player!\.owedGives;\s+if \(owed\.length > 0\) \{\s+markServerInv\(doc, owed\);/);
   // OT3-1587: a logout that owes nothing must not create inventory: [] on a doc without one.
