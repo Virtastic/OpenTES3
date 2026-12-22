@@ -1067,7 +1067,7 @@ test('OT3-250: only water RTT passes on a clip-distances device take the variant
   assert.equal(water.match(/#ifdef __EMSCRIPTEN__\n(\s+\/\/.*\n)*\s+camera->getOrCreateStateSet\(\)->addUniform\(new osg::Uniform\("clipPlane"/g)?.length, 2, 'refraction + reflection');
   srcMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /mRootNode->getOrCreateStateSet\(\)->addUniform\(new osg::Uniform\("clipPlane", osg::Vec4f\(0\.f, 0\.f, 0\.f, 0\.f\)\)\);/);
   // clip-distances is optional: a device without it still starts and runs the discard
-  srcMatch(read('wasm-build', 'webgpu', 'omw_webgpu.cpp'), /\{ WGPUFeatureName_ClipDistances, "clip-distances", false \},/);
+  srcMatch(read('wasm-build', 'webgpu', 'omw_webgpu.cpp'), /\{ WGPUFeatureName_ClipDistances, "clip-distances", false, false \},/);
   // WebGL2 never sees WGSL: wgsl/out (base + .clip modules) and wgsl/templates are preloaded
   // only by the OMW_WEBGPU=1 link, and the GLSL the browser compiles still discards by passClipDist
   const link = read('wasm-build', 'link-openmw.sh');
