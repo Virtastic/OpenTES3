@@ -525,8 +525,8 @@ namespace MWWorld
         bool getLOS(const MWWorld::ConstPtr& actor, const MWWorld::ConstPtr& targetActor) override;
         ///< get Line of Sight (morrowind stupid implementation)
 
-        float getDistToNearestRayHit(
-            const osg::Vec3f& from, const osg::Vec3f& dir, float maxDist, bool includeWater = false) override;
+        float getDistToNearestRayHit(const MWWorld::ConstPtr& caster, const osg::Vec3f& from, const osg::Vec3f& dir,
+            float maxDist, bool includeWater = false) override;
 
         void enableActorCollision(const MWWorld::Ptr& actor, bool enable) override;
 

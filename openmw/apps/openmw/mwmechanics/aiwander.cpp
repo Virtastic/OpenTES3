@@ -463,7 +463,7 @@ namespace MWMechanics
     bool AiWander::destinationIsAtWater(const MWWorld::Ptr& actor, const osg::Vec3f& destination)
     {
         float heightToGroundOrWater = MWBase::Environment::get().getWorld()->getDistToNearestRayHit(
-            destination, osg::Vec3f(0, 0, -1), 1000.0, true);
+            actor, destination, osg::Vec3f(0, 0, -1), 1000.0, true);
         osg::Vec3f positionBelowSurface = destination;
         positionBelowSurface[2] = positionBelowSurface[2] - heightToGroundOrWater - 1.0f;
         return MWBase::Environment::get().getWorld()->isUnderwater(actor.getCell(), positionBelowSurface);

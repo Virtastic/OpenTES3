@@ -2682,7 +2682,8 @@ namespace MWWorld
         return mPhysics->getLineOfSight(actor, targetActor);
     }
 
-    float World::getDistToNearestRayHit(const osg::Vec3f& from, const osg::Vec3f& dir, float maxDist, bool includeWater)
+    float World::getDistToNearestRayHit(const MWWorld::ConstPtr& caster, const osg::Vec3f& from,
+        const osg::Vec3f& dir, float maxDist, bool includeWater)
     {
         osg::Vec3f to(dir);
         to.normalize();
@@ -2695,7 +2696,7 @@ namespace MWWorld
             collisionTypes |= MWPhysics::CollisionType_Water;
         }
         MWPhysics::RayCastingResult result
-            = mPhysics->castRay(from, to, { MWWorld::Ptr() }, std::vector<MWWorld::Ptr>(), collisionTypes);
+            = mPhysics->castRay(from, to, { caster }, std::vector<MWWorld::Ptr>(), collisionTypes);
 
         if (!result.mHit)
             return maxDist;

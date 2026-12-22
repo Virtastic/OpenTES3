@@ -48,9 +48,9 @@ test('OT3-1611: AiPackage::pathTo cuts both straight legs for a walker (the fall
   srcMatch(s, /MWMP::LedgeGuard::clampLeg\(/, 'clampWalk uses the guard');
   srcMatch(s, /getDistToNearestRayHit\([^;]*depth, true\)/, 'the water surface is a floor (a walker still wades after its target)');
   // The straight fallback (a single-point "straight" plan) is cut from the walker's position.
-  srcMatch(s, /getLastPathSource\(\), "straight"\) == 0\);\s*if \(straight && !actorCanMoveByZ && !mLegYield\)\s*\{\s*if \(rebuilt\)\s*\{\s*const osg::Vec3f end = clampWalk\(position, lastPos, mLegDrop\);/);
+  srcMatch(s, /getLastPathSource\(\), "straight"\) == 0\);\s*if \(straight && !actorCanMoveByZ && !mLegYield\)\s*\{\s*if \(rebuilt\)\s*\{\s*const osg::Vec3f end = clampWalk\(actor, position, lastPos, mLegDrop\);/);
   // The leg added from a partial plan's end to the destination is cut, except for flyers and swimmers.
-  srcMatch(s, /if \(actorCanMoveByZ\)\s*mPathFinder\.addPointToPath\(dest\);\s*else if \(!mLegCut && !mLegYield\)\s*\{\s*const osg::Vec3f end = clampWalk\(lastPos, dest, mLegDrop\);/);
+  srcMatch(s, /if \(actorCanMoveByZ\)\s*mPathFinder\.addPointToPath\(dest\);\s*else if \(!mLegCut && !mLegYield\)\s*\{\s*const osg::Vec3f end = clampWalk\(actor, lastPos, dest, mLegDrop\);/);
   // And the old unguarded append is gone.
   srcNoMatch(s, /if \(distance\(dest, lastPos\) > 100\)[^\n]*\n\s*mPathFinder\.addPointToPath\(\s*dest\)/);
 });
@@ -78,11 +78,11 @@ test('OT3-1611 review: a walk cut at a cliff is never reported as an arrival', s
 test('OT3-1611 review: the guard casts its rays once per plan, not on every reaction tick', src, () => {
   const s = readFileSync(PKG, 'utf8');
   srcMatch(s, /mRotateOnTheRunChecks = 3;\s*rebuilt = true;\s*mLegCut = false;/, 'a rebuild marks the plan new');
-  srcMatch(s, /if \(straight && !actorCanMoveByZ && !mLegYield\)\s*\{\s*if \(rebuilt\)\s*\{\s*const osg::Vec3f end = clampWalk\(position, lastPos, mLegDrop\);/);
+  srcMatch(s, /if \(straight && !actorCanMoveByZ && !mLegYield\)\s*\{\s*if \(rebuilt\)\s*\{\s*const osg::Vec3f end = clampWalk\(actor, position, lastPos, mLegDrop\);/);
   // The straight leg to a destination in sight is guarded as well (a player across a chasm is in sight).
   srcMatch(s, /mPathFinder\.addPointToPath\(dest\);\s*losStraight = true;/);
   srcMatch(s, /\(losStraight \|\| std::strcmp\(mPathFinder\.getLastPathSource\(\), "straight"\) == 0\)/);
-  srcMatch(s, /else if \(!mLegCut && !mLegYield\)\s*\{\s*const osg::Vec3f end = clampWalk\(lastPos, dest, mLegDrop\);/);
+  srcMatch(s, /else if \(!mLegCut && !mLegYield\)\s*\{\s*const osg::Vec3f end = clampWalk\(actor, lastPos, dest, mLegDrop\);/);
 });
 
 test('OT3-1611 review: AiCombat never side-steps a walker off a cliff', src, () => {

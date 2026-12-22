@@ -117,14 +117,14 @@ namespace
 {
     // OT3-1611 (finding 144): a walker's straight leg from `from` toward `to`, cut at the first
     // cliff (mwmp/ledgeguard.hpp); `from` itself when not one step is safe.
-    osg::Vec3f clampWalk(const osg::Vec3f& from, const osg::Vec3f& to, float& drop)
+    osg::Vec3f clampWalk(const MWWorld::Ptr& actor, const osg::Vec3f& from, const osg::Vec3f& to, float& drop)
     {
         // Finding 1091: on the server's simulator only. In single player the original walks on.
         if (!MWMP::isSimPeer())
             return to;
         MWBase::World* world = MWBase::Environment::get().getWorld();
-        const auto ground = [world](float x, float y, float zTop, float depth) -> float {
-            const float d = world->getDistToNearestRayHit(osg::Vec3f(x, y, zTop), -osg::Z_AXIS, depth, true);
+        const auto ground = [&](float x, float y, float zTop, float depth) -> float {
+            const float d = world->getDistToNearestRayHit(actor, osg::Vec3f(x, y, zTop), -osg::Z_AXIS, depth, true);
             // the water's surface is a floor: a walker still wades in after its target, as in vanilla
             return d >= depth ? std::numeric_limits<float>::quiet_NaN() : zTop - d;
         };
@@ -254,7 +254,7 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
                 {
                     if (rebuilt)
                     {
-                        const osg::Vec3f end = clampWalk(position, lastPos, mLegDrop);
+                        const osg::Vec3f end = clampWalk(actor, position, lastPos, mLegDrop);
                         if ((end - lastPos).length() > 1.f)
                         {
                             mLegCut = true;
@@ -271,7 +271,7 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
                         mPathFinder.addPointToPath(dest);
                     else if (!mLegCut && !mLegYield)
                     {
-                        const osg::Vec3f end = clampWalk(lastPos, dest, mLegDrop);
+                        const osg::Vec3f end = clampWalk(actor, lastPos, dest, mLegDrop);
                         if ((end - dest).length() > 1.f)
                             mLegCut = true;
                         if ((end - lastPos).length() > 1.f)
@@ -562,7 +562,7 @@ bool MWMechanics::AiPackage::checkWayIsClearForActor(
     const float offsetXY = distToTarget > maxAvoidDist * 1.5 ? maxAvoidDist : maxAvoidDist / 2;
 
     // update shortcut prohibit state
-    if (checkWayIsClear(startPoint, endPoint, offsetXY))
+    if (checkWayIsClear(actor, startPoint, endPoint, offsetXY))
     {
         if (mShortcutProhibited)
         {
