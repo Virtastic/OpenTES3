@@ -3,39 +3,43 @@
 The `/goal` text is the block below. The rest of this file explains it.
 
 ```
-Get OpenTES3 (v2, branch OpenTES3, Plane project OT3) to a proven, playable build on
-play.opentes3.com, working through Plane in roadmap order:
-(1) Playtest gate: every open ticket in the Plane module "Playtest 2026-11-16 readiness" is closed;
-    the OT3-407 gate passes twice in a row on one RC head (HARNESS_RETRY=0, HARNESS_LANES=1, phase tables
-    on, plus s170/s241); capacity soak OT3-308 and isolation soak OT3-306 pass; the migration dry run
-    OT3-305 passes on a copy of the live data; deploy/build-prod.sh produces verified images.
-(2) Then audit Phase 1: the main quest and the first contract of each faction are completable for
-    two players (OT3-438 and the faction scenarios pass).
-Go as fast as the 32-core / 60 GB laptop allows. Each iteration: sync git and Plane, cluster the
-open tickets and sweep FAILs on the current path, and fan out one agent per cluster in its own
-worktree. Each agent fixes the root cause, adds a test, runs single test files, and commits one
-ticket per commit as "CL (OT3-nnn): ..." on its branch. Meanwhile keep the bake and triage-sweep
-pipeline busy (engine and peer baked in parallel under /tmp/omw-build.lock, HARNESS_LANES 2).
-Cherry-pick the results onto OpenTES3 only, and update Plane (state, plus a comment with the
-hash). Every FAIL becomes a ticket. Follow AGENTS.md and CLAUDE.md (memory guard: keep 8 GB
-free), and never touch v1 branches. Stop and ask before any push, any deploy or restart on the VPS, any product decision
-(OT3-313, OT3-405..409), or anything destructive. Done for (1) when the gate evidence is pasted
-into Plane and docs/GATE-EVIDENCE-V2.md and the maintainer has the go/no-go for deploy.
+Make OpenTES3 (v2, branch OpenTES3, Plane project OT3) a game friends can play from start to finish on play.opentes3.com: multiplayer gameplay first, WebGPU as the default renderer that never breaks, smooth on low-end machines.
+
+DONE when A to E all hold on ONE release head, with the log lines, commit and engine hash shown here and in docs/GATE-EVIDENCE-V2.md:
+A. Gameplay: the 40-scenario gate list plus s170 and s241 passes twice in a row (HARNESS_RETRY=0, HARNESS_LANES=1, phase tables on, idle machine). A full sweep of the same head has no FAIL left unexplained. No urgent or high gameplay defect is open under OT3-1063.
+B. Quests: docs/QUEST-COVERAGE.md shows the main quest and the first contract of every joinable faction passing for two players.
+C. WebGPU: default in Chrome, Edge and Firefox. The WebGPU scenario set passes with zero wgsl misses, no missing meshes or textures, no black screen, and no freeze over 1 s after loading. WebGL2 is used only when the browser has no WebGPU or as the last step after a GPU failure.
+D. Low-end: on the low tier at 1080p, Seyda Neen, Balmora, Vivec and one interior hold 30 fps (p50) with p95 frames under 50 ms, and a 60-minute session does not run out of memory. State which hardware each number came from; live telemetry from integrated GPUs counts, a fast desktop GPU alone does not.
+E. Release: deploy/build-prod.sh images are verified, the deploy dry run is clean, and I have the go/no-go.
+
+HOW, every iteration:
+1. Sync git, Plane and the live logs (read-only). Work in this order: player reports, lost progress or data, crashes and freezes, multiplayer gameplay, quests, low-end speed, looks.
+2. Keep exactly one agent on OT3-1063 and one on OT3-1065; respawn a finished one before anything else. Fan out one agent per subsystem, each in its own worktree from OpenTES3.
+3. A defect counts only with a failing test, a scenario or a live log line. Fix the root cause, one ticket per commit, "CL (OT3-nnn): ...".
+4. Cherry-pick onto OpenTES3, run the Lua runner and full suite on a snapshot, bake engine and peer, prove on the Arc GPU with one lane. Every FAIL becomes a ticket. Code without a passing run is "unproven", never "done".
+5. Ship small: when a set is proven, build it and ask me to deploy it; do not hold it for the next bundle. After each deploy, read the next day's live logs and ticket every new error.
+6. New graphics must not cost the low tier its frame rate. The look stays Morrowind and the HUD stays vanilla.
+7. Review new GitHub pull requests and issues; tell me which are worth taking and why.
+
+LIMITS: follow CLAUDE.md and AGENTS.md (tests through ci/capped.sh, 8 GB RAM and 20 GB disk free). Do not roll WebGPU back to opt-in and do not re-plan the closed OT3-308 soak. Never touch v1 or other services on the VPS. Stop and ask me before any push, any deploy or restart, any GitHub comment, merge or close, any product decision, and anything destructive.
 ```
 
 ## Why this shape
 
-- **Plane is the queue.** The goal names the gate, not individual tickets, so the loop always
-  re-reads the current state rather than following a stale list.
-- **Proof, not code.** As of 2026-11-15, 314 tickets are "Awaiting Bake/Sweep": the code is
-  written but unproven. The bottleneck is integration and evidence, not new features. That is why
-  the exit conditions are gates passing, not tickets touched.
+- **It names outcomes, not tickets.** Rewritten 2026-12-22 on the maintainer's order: gameplay with friends first,
+  WebGPU as a default that works, and speed on low-end machines. The 2026-11-15 goal (gate plus audit Phase 1) is
+  kept inside it as A and B.
+- **Plane is the queue.** The loop re-reads the current state rather than following a stale list.
+- **Proof, not code.** On 2026-12-22, 366 tickets are "Awaiting Bake/Sweep": written but unproven. So the exit
+  conditions are runs that pass, not tickets touched.
+- **The numbers in D are proposed by the coordinator,** not measured and not yet confirmed by the maintainer. The
+  laptop's Arc A750 is a desktop card, so it cannot prove them alone.
 - **Expensive steps are batched.** A bake plus a full sweep takes hours (see CLAUDE.md), so the
   loop runs one only when nothing known is open.
 - **The human holds the outward-facing switches:** push, deploy, product decisions. Without those
   limits a loop can do real damage on a shared production VPS.
 
-## Status 2026-11-27 (head `8fcd3763`)
+## Status 2026-11-27 (head `8fcd3763`, measured against the previous goal)
 
 The evidence is in `docs/GATE-EVIDENCE-V2.md`; logs are in `~/opentes3-work/logs/`.
 
