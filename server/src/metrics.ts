@@ -877,6 +877,8 @@ export const metrics = {
   // OT3-1793: WebGPU [telemetry] windows that carry the health fields (kind="all") and those with a miss.
   clientRenderHealthWindows: reg(new Counter('opentes3_client_render_health_windows_total', 'Per-client 5 s telemetry windows carrying the renderer health fields (kind=all), and those with missTextures>0, missModules>0, skippedDraws>0, texSkipped>0 or asyncFail>0, by renderer.', ['renderer', 'kind'])),
   clientMemoryEvents: reg(new Counter('opentes3_client_memory_events_total', 'Client memory events: warn (past the tier budget), critical (1.5x or a failed growth), oom (growth failed or the engine aborted out of memory).', ['kind'])),
+  // Finding 1211: how each page's last run ended, said at its next start (play/index.html LASTRUN).
+  clientLastRuns: reg(new Counter('opentes3_client_last_runs_total', 'How a page\'s last run ended (end: killed, discarded, player, page, exit, gpu), what it was doing and whether it was hidden, told at the next start.', ['end', 'doing', 'hidden'])),
   // ---- OT3-275: the phase budget (phase/budget.ts). Collectors wired in server.ts.
   phaseActive: reg(new LabeledGauge('opentes3_phase_active_peer_phases', 'Distinct peer phase keys the region\'s peer holds (engine mask: 256; cap [phases] maxActivePerRegion).', ['region'])),
   phaseMaxPerCell: reg(new LabeledGauge('opentes3_phase_max_per_cell', 'Most peer phases admitted in one cell of the region (cap [phases] maxActivePerCell).', ['region'])),

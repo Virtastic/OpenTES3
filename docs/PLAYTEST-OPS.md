@@ -153,6 +153,30 @@ only. Both are recorded as follow-ups under OT3-389.
 | `omwmp_persist_flush_failed_total` | anything > 0: characters are not being saved |
 | `omwmp_event_loop_delay_max_seconds` | > 0.1 s again and again |
 
+## Was the tab closed, or killed? (finding 1211)
+
+A page says once, at its next start, how each of its runs ended, online and in single player
+(`play/index.html` LASTRUN; log event `client.log`, metric `omwmp_client_last_runs_total{end,doing,hidden}`):
+
+`[boot] last run end=killed doing=world hidden=0 ran=1840s ago=12s blockMs=3494 fps=41 usedMb=640 jsMb=455 gpuMb=930 renderer=webgpu tier=high online=1 crossings=22 cell=... engine=... tab=same`
+
+| `end` | what happened |
+|---|---|
+| `exit` | Exit in the game's menu |
+| `gpu` | the page reloaded itself after losing the graphics card |
+| `page` | another reload or way out of the page's own: an update, a renderer change, a retry, the button of an error panel |
+| `player` | the tab was closed, reloaded or sent elsewhere by the player |
+| `discarded` | the browser put a hidden tab out of memory (Chrome and Edge say so) |
+| `killed` | the page never got to say anything: out of memory, "page unresponsive" and closed, a crash of the browser or the graphics driver, or the computer switched off. `hidden=1`: mostly a phone or a sleeping tab |
+
+- `doing`: `start` (before the first frame), `loading` (the loading screen is up), `menu` (no cell entered yet), `crossing` (within 10 s
+  after a cell change), `world`, `stopped` (an error panel was up).
+- `blockMs`: the longest time the page stood still in its last 5 to 10 s. The numbers are at most 5 s old when the page ends; a
+  stand-still the page never came out of is not in them.
+- **Hung or sudden?** Online, take the `conn.close` of the same place at the time `now - ago`: `silentMs` over about 5000 means the page had
+  stopped before it went (unresponsive), a few ms means it went from full speed (memory, a crash).
+- Not told: a player who never comes back, private windows, a browser whose storage was cleared, `?clientlog=0`.
+
 ## `/admin` two-factor (OT3-638)
 
 `/admin` answers from the internet behind the owner sign-in (DECISIONS-V2, OT3-535 decision 1), so

@@ -1287,6 +1287,86 @@ function omwBootResourceMarks(entries){
    setInterval(sample, 5000);
  })();
  /*END MEMWATCH*/
+ // Finding 1211: HOW THE LAST RUN ENDED, said once at the next start, online and in single player. A tab the browser kills
+ // tells nobody, and its connection closes like that of a tab the player closed. While the page runs it keeps a mark in
+ // its own storage (what it was doing, the longest stand-still, memory, cell; never who) and writes how it went when it goes.
+ // A mark with no ending whose lock is gone was a page that was killed: the browser drops a page's locks with its
+ // process, and keeps those of a tab that hangs or sleeps. How to read the line: docs/PLAYTEST-OPS.md.
+ /*LASTRUN*/
+ (function omwLastRun(){
+   if (/[?&]clientlog=(0|off)/.test(location.search)) return;
+   var PRE = 'opentes3.run.', SAY = 3, DAYS = 7 * 86400000;
+   var locks = navigator.locks && navigator.locks.query ? navigator.locks : null;
+   var id = Math.random().toString(36).slice(2, 10), t0 = Date.now(), tab = '', ended = '';
+   try {
+     tab = sessionStorage.getItem('opentes3.tabId') || ''; // the tab, as the WebGPU start's marker knows it (OT3-1732)
+     if (!tab) { tab = Math.random().toString(36).slice(2, 12); sessionStorage.setItem('opentes3.tabId', tab); }
+   } catch (e) {}
+   if (locks) try { locks.request(PRE + id, function(){ return new Promise(function(){}); }).catch(function(){}); } catch (e) {}
+   var last = t0, block = 0, before = 0, ticks = 0, crossN = 0, crossAt = 0, was = '';
+   function doing(now){
+     var c = globalThis.__omwCross, n = (c && +c.n) || 0;
+     if (n > crossN) { crossN = n; crossAt = now; }
+     if (window.__omwStopped || (document.getElementById && document.getElementById('omw-fatal'))) return 'stopped';
+     if (!(window.__omwBoot && window.__omwBoot.firstFrame !== undefined)) return 'start';
+     if (window.__omwLoading && window.__omwLoading.up()) return 'loading';
+     return !n ? 'menu' : now - crossAt < 10000 ? 'crossing' : 'world';
+   }
+   function write(now, w){
+     var M = window.__omwMem || {}, s = (window.omw && window.omw.state) || {}, R = window.__omwRenderer;
+     var gpu = ''; try { gpu = (/ gpuMb=(\d+)/.exec(omwGpuMemTelemetry(R && R.chosen)) || [])[1] || ''; } catch (e) {}
+     var m = { t: t0, b: now, tab: tab, w: w, h: document.hidden ? 1 : 0, f: Math.max(block, before), fps: window.__fps, u: M.usedMb, j: M.jsMb, g: gpu,
+       r: R && R.chosen, q: window.__omwTier && window.__omwTier.tier, o: window.__omwMPEnabled ? 1 : 0, n: crossN, c: s.cell,
+       v: typeof __ENGINE_VER === 'string' ? __ENGINE_VER.slice(0, 8) : '' };
+     if (ended) m.end = ended;
+     try { localStorage.setItem(PRE + id, JSON.stringify(m)); } catch (e) {}
+     before = block; block = 0; was = w;
+   }
+   function tick(){
+     var now = Date.now(), gap = now - last - 1000; last = now;
+     if (ended) return;
+     if (!document.hidden && gap > block) block = gap; // the page stood still for this long
+     var w = doing(now);
+     if (++ticks % 5 === 0 || w !== was || block > 1000) write(now, w);
+   }
+   write(t0, 'start');
+   setInterval(tick, 1000);
+   document.addEventListener('visibilitychange', function(){ if (!ended) write(Date.now(), doing(Date.now())); });
+   window.addEventListener('pagehide', function(){
+     ended = window.__omwLeaveWhy || (window.__omwAllowLeave ? 'page' : 'player');
+     write(Date.now(), doing(Date.now()));
+   });
+   window.addEventListener('pageshow', function(e){ if (e.persisted && ended) { ended = ''; last = Date.now(); write(last, doing(last)); } });
+   function say(m, now){
+     var end = m.end || (m.tab === tab && document.wasDiscarded ? 'discarded' : 'killed');
+     var val = function(v){ return v === undefined || v === null || v === '' ? '-' : String(v).replace(/\s+/g, '_').slice(0, 48); };
+     var secs = function(ms){ return Math.max(0, Math.round(ms / 1000)) + 's'; };
+     var line = '[boot] last run end=' + val(end) + ' doing=' + val(m.w) + ' hidden=' + (m.h ? 1 : 0) + ' ran=' + secs(m.b - m.t) + ' ago=' + secs(now - m.b)
+       + ' blockMs=' + val(m.f) + ' fps=' + val(m.fps) + ' usedMb=' + val(m.u) + ' jsMb=' + val(m.j) + ' gpuMb=' + val(m.g) + ' renderer=' + val(m.r) + ' tier=' + val(m.q)
+       + ' online=' + (m.o ? 1 : 0) + ' crossings=' + val(m.n) + ' cell=' + val(m.c) + ' engine=' + val(m.v) + ' tab=' + (m.tab === tab ? 'same' : 'other');
+     if (window.__omwShipLog) window.__omwShipLog(line);
+   }
+   // `alive`: the names of the locks held in this browser, or null where it cannot say.
+   function tell(alive){
+     var now = Date.now(), gone = [], keys = [];
+     for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf(PRE) === 0 && k !== PRE + id) keys.push(k); }
+     keys.forEach(function(k){
+       var m = null; try { m = JSON.parse(localStorage.getItem(k)); } catch (e) {}
+       if (!m || !(now - m.b < DAYS)) { localStorage.removeItem(k); return; }
+       if (!m.end && (alive ? alive[k] : m.tab !== tab && now - m.b < 600000)) return; // it still runs
+       localStorage.removeItem(k); gone.push(m);
+     });
+     gone.sort(function(a, b){ return b.b - a.b; }).slice(0, SAY).forEach(function(m){ say(m, now); });
+   }
+   function look(){
+     var go = function(alive){ try { tell(alive); } catch (e) {} };
+     if (!locks) return go(null);
+     locks.query().then(function(q){ var a = {}; q.held.forEach(function(l){ a[l.name] = 1; }); go(a); }, function(){ go(null); });
+   }
+   look();
+   setTimeout(look, 20000); // a page that was still being taken down when this one began
+ })();
+ /*END LASTRUN*/
  // MOVEMENT TELEMETRY, every 5 s while in a multiplayer world: what the player's screen is
  // doing, which the server otherwise never sees. Frame rate and the worst frame gap (browser
  // stalls), the self-correction distances (selfDivergence, sampled every 100 ms: p50/p95/max),
@@ -2117,7 +2197,7 @@ function omwBootResourceMarks(entries){
  // Finding 823: and for the network. A laptop that wakes has often lost its GPU and has no network yet; a
  // reload then ends on the browser's own error page. A server that answers with an error gets 30 s.
  window.__omwGpuReload = function(){
-   window.__omwAllowLeave = true;
+   window.__omwAllowLeave = true; window.__omwLeaveWhy = 'gpu'; // finding 1211
    try { sessionStorage.setItem('opentes3.gpuReloadAt', String(Date.now())); } catch (e) {} // omwGlRefused
    var errors = 0;
    var go = function(){
@@ -3747,7 +3827,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  window.__omwOnQuit = function(){
    if (!window.__omwMPEnabled) {
      append('[quit] engine exited — back to the front page');
-     window.__omwAllowLeave = true;
+     window.__omwAllowLeave = true; window.__omwLeaveWhy = 'exit'; // finding 1211
      // The engine has just started the flush (a save from the menu a moment ago may be in it):
      // leave once it has landed, not under it (OT3-999).
      try {
@@ -8240,7 +8320,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // so the world closed by the crash grace after all (#133 rehearsal). The ack means the
   // event is on the wire; four seconds is the cap either way.
   window.__omwExitToLauncher = function(dest){
-    window.__omwAllowLeave = true;
+    window.__omwAllowLeave = true; window.__omwLeaveWhy = 'exit'; // finding 1211
     // OT3-322 (M4): a deliberate exit ends the session (the server parks no resume ticket for it),
     // so its token leaves this tab with it -- a single-player boot here next must find none.
     try { sessionStorage.removeItem('opentes3:bootfrag'); sessionStorage.removeItem('opentes3:chatlog'); sessionStorage.removeItem('opentes3:resume'); localStorage.removeItem('opentes3:resume'); } catch (e) {}

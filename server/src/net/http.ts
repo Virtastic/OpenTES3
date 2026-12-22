@@ -491,6 +491,19 @@ export function observeClientMemory(text: string): string | undefined {
   return 'heap';
 }
 
+// Finding 1211: `[boot] last run end=<how> doing=<what> hidden=<0|1> ...`, one line per finished run, at the page's next
+// start. A closed set of labels like the rest: the endpoint is unauthenticated.
+const LAST_RUN_RE = /^\[boot\] last run end=(\S+) doing=(\S+) hidden=([01])\b/;
+const RUN_ENDS = new Set(['killed', 'discarded', 'player', 'page', 'exit', 'gpu']);
+const RUN_DOING = new Set(['start', 'loading', 'menu', 'crossing', 'world', 'stopped']);
+export function observeClientLastRun(text: string): string | undefined {
+  const m = LAST_RUN_RE.exec(text);
+  if (!m) return undefined;
+  const end = RUN_ENDS.has(m[1]!) ? m[1]! : 'unknown';
+  metrics.clientLastRuns.inc({ end, doing: RUN_DOING.has(m[2]!) ? m[2]! : 'unknown', hidden: m[3]! });
+  return end;
+}
+
 // OT3-1074: the page's telemetry line carries ` draws=<n>` (draw calls per frame, both renderers)
 // and ` gpuMs=<ms>` where the browser has the timer query ('-' otherwise; WebGPU since OT3-1893); filed by
 // renderer (` renderer=webgpu` on a WebGPU boot, WebGL2 otherwise) and tier. Clamped like the rest.
@@ -639,6 +652,7 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
         if (level === 'error') metrics.clientErrors.inc();
         observePuppetDrift(text); // OT3-278
         observeClientMemory(text); // OT3-642
+        observeClientLastRun(text); // finding 1211
         observeClientDraws(text); // OT3-1074
         observeClientActorDraws(text); // OT3-1108
         observeClientGpuClass(text); // OT3-1499 IG4
