@@ -457,11 +457,12 @@ for s in "${STEPS[@]}"; do
   # The world server alone (dist/server.mjs, no gateway): the bots attach to its port and scrape
   # its /metrics directly. Passed as an explicit command, which the entrypoint runs verbatim after
   # its ownership repair and privilege drop; the image's own start is the gateway only (OT3-299).
-  # Same program, arguments and heap as the removed "single" mode ran.
+  # No heap flag: OMW_HEAP_MB is the GATEWAY's. The gateway starts a world without one (gateway/worlds.ts), so live a world
+  # has Node's own limit (about 2 GB in a 6 GB container), and a soak at 512 MB could die where the live world would not.
   CUR_C="$C"; run docker create --name "$C" --memory "$SOAK_MEM" --memory-swap "$SOAK_MEM" "${CPUARGS[@]}" \
     "${ENVARGS[@]}" -p "127.0.0.1:$PORT:8080" \
     -v "$V:/data" -v "$MWDATA_DIR:/data/gamedata:ro" "${PT[@]}" "$IMAGE" \
-    sh -c 'exec node --max-old-space-size="${OMW_HEAP_MB:-512}" dist/server.mjs --data /data --port 8080' >/dev/null
+    node dist/server.mjs --data /data --port 8080 >/dev/null
   run docker cp "$CFG" "$C:/data/config.toml"
   run docker start "$C" >/dev/null
   WANT_UP=1; case "$SPROF" in cluster4*|clusterN) WANT_UP="$REGIONS" ;; esac # OT3-501: every cluster slot, before a bot attaches

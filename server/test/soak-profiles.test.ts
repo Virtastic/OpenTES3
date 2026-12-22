@@ -467,3 +467,9 @@ test('xmas (OT3-2245): the groups add up, the live cap and valve, a quest of eve
   const c = getProfile('xmas').overrides!;
   assert.deepEqual([c['server']!['maxPlayers'], c['simPeer']!['admitHeldCellsPerPeer'], c['simPeer']!['admitMinSimReal']], [256, 72, 0.9]);
 });
+
+test('OT3-2245: the soak gives the world the heap the gateway gives it, which is no flag', () => {
+  const at = (f: string) => readFileSync(join(import.meta.dirname, '..', f), 'utf8');
+  assert.doesNotMatch(at('src/gateway/worlds.ts'), /max-old-space-size/);
+  assert.doesNotMatch(at('bots/run-playtest-soak.sh'), /max-old-space-size/);
+});
