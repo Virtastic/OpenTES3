@@ -1594,6 +1594,9 @@ namespace MWMechanics
         {
             if (neighbor == actor)
                 continue;
+            // Finding 1300: a figure from somebody else's story sees nothing (canReportCrime).
+            if (!MWMP::phasesMeet(neighbor.getCellRef().getRefNum(), actor.getCellRef().getRefNum()))
+                continue;
 
             const bool result = MWBase::Environment::get().getWorld()->getLOS(neighbor, actor)
                 && MWBase::Environment::get().getMechanicsManager()->awarenessCheck(actor, neighbor);
@@ -2737,6 +2740,9 @@ namespace MWMechanics
                 // the eye and Sneak never trained.
                 const ESM::RefNum observerRef = observer.getCellRef().getRefNum();
                 if (MWMP::isAvatar(observerRef) || MWMP::isPlayerPuppet(observerRef))
+                    continue;
+                // Finding 1300: nor is a figure from somebody else's story (canReportCrime).
+                if (!MWMP::phasesMeet(observerRef, player.getCellRef().getRefNum()))
                     continue;
 
                 if (world->getLOS(player, observer))

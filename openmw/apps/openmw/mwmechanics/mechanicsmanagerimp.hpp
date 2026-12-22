@@ -257,7 +257,7 @@ namespace MWMechanics
     private:
         // ignorePhases (OT3-451): every rule but the phase ones (OT3-270, crime-law F6).
         bool canReportCrime(const MWWorld::Ptr& actor, const MWWorld::Ptr& victim,
-            std::set<MWWorld::Ptr>& playerFollowers, bool ignorePhases = false);
+            std::set<MWWorld::Ptr>& playerFollowers, const MWWorld::Ptr& criminal, bool ignorePhases = false);
         // reportCrime's murder bookkeeping: the victim's murdered flag (OnMurder) and, for an
         // avatar, the record the peer forwards to the murderer's client.
         void markMurdered(const MWWorld::Ptr& player, const MWWorld::Ptr& victim);
