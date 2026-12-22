@@ -940,13 +940,13 @@ export class Connection implements Peer {
       // restarted and overwrote whatever the player did elsewhere meanwhile — that is why the
       // release exists.
       //
-      // The identity guard is not optional. A superseding login loads the new session's doc
-      // into the cache and THEN tears this one down (finishAuth -> disconnect('SUPERSEDED') ->
-      // cleanup, all synchronous), so an unguarded release drops the cache out from under a
-      // live session. update() fabricates {} on a miss rather than reloading, so that
-      // session's next write — a cell change, flushed 'now' — replaced the whole row with a
-      // single position field: inventory, stats, journal, appearance, all gone. An ordinary
-      // reconnect was enough. Roster.remove guards the same way for the same reason.
+      // The holder guard is not optional. A superseding login loads the new session's doc
+      // into the cache and THEN tears this one down (finishAuth: players.claim, then
+      // disconnect('SUPERSEDED') -> cleanup, all synchronous), so an unguarded release drops the
+      // cache out from under a live session. The store knows who holds the character
+      // (PlayerStore.claim, OT3-1063 finding 550). It used to be read off the roster, where the
+      // newcomer is not listed yet at this point: every login over an open session was served an
+      // empty record. Roster.remove guards the same way for the same reason.
       const heldByAnother = this.ctx.roster.activeForAccount(this.player.accountKey);
       // Presence is cleared (server.ts onPlayerLeftWorld) -- but NOT when this session was
       // superseded by the same account reconnecting, and not for a session that never
@@ -957,14 +957,10 @@ export class Connection implements Peer {
       if (this.player.inWorld && !superseded) {
         this.ctx.onPlayerLeftWorld?.(this.player.accountKey);
       }
-      // `heldByAnother === this.player` is the ORDINARY logout (nobody has taken the account),
-      // and it must release too. The old test `heldByAnother === undefined` could never be true
-      // here (the roster still lists this session), so a plain disconnect never released, and
-      // a guest's evening in a friend's world was overwritten by their home world's stale copy
-      // the moment they came back (s132). Only a same-character supersede keeps the cache.
-      if (!superseded || heldByAnother.charId !== charId) {
-        this.ctx.track?.(this.ctx.players.releaseCached(charId));
-      }
+      // An ORDINARY logout releases too: a plain disconnect that never released left a guest's
+      // evening in a friend's world to be overwritten by their home world's stale copy the moment
+      // they came back (s132).
+      this.ctx.track?.(this.ctx.players.releaseCached(charId, this));
       // M8: park a resume ticket BEFORE the roster slot goes, so a reconnect within
       // [login] resumeWindowSec can rejoin in place instead of paying argon2 again.
       // Only in-world sessions get one: there is nothing to resume mid-auth.
@@ -3055,6 +3051,9 @@ export class Connection implements Peer {
     // on B) is two players, not a takeover. System peers have no character and key on the
     // accountKey default, so they still supersede each other.
     const existing = this.ctx.roster.activeForChar(char?.id ?? accountKey);
+    // OT3-1063 finding 550: this session holds the character's record from here on. BEFORE the
+    // sitting one goes, whose cleanup forgets the record unless somebody else holds it.
+    if (!this.isSystem) this.ctx.players.claim(char?.id ?? accountKey, this);
     if (existing) {
       metrics.authSuperseded.inc();
       existing.peer.disconnect('SUPERSEDED', 'this character was opened in another session');
@@ -3099,6 +3098,8 @@ export class Connection implements Peer {
     // chargen cells) and self-migrates the flag; this reuses that answer rather than
     // second-guessing it. Cleared when ChargenComplete arrives (below).
     else if (this.creationInProgress) this.ctx.players.suppressSaves(this.player.charId);
+    // Finding 550: taken over from a session still in creation, whose release no longer clears it.
+    else this.ctx.players.allowSaves(this.player.charId);
     // Visible to authority: a cell with a player still creating their character must NOT be
     // simulated by the peer, and the cells cannot be named — the walk from the prison ship to
     // the census office is ordinary Seyda Neen exterior, where the guard who escorts you

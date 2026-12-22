@@ -987,8 +987,12 @@ export class PlayerStore {
    *  Forgetting is safe precisely because the doc was just written: the next join re-reads it
    *  from disk, which is the only copy that can be current when several world processes share
    *  one players.db. */
-  async releaseCached(key: string): Promise<void> {
+  async releaseCached(key: string, by?: object): Promise<void> {
+    // OT3-1063 finding 550: a session that took the character over keeps its copy (claim, below).
+    if (this.heldByOther(key, by)) return;
     if (this.dirty.has(key)) await this.flushKey(key);
+    if (this.heldByOther(key, by)) return; // taken over while that write ran
+    this.holders.delete(key);
     // NOT `dirty.delete(key)`: an update() that landed DURING the await above set the flag
     // again, and clearing it here would discard that write entirely (the doc is evicted from
     // cache on the next line, so there is no second chance). flushKey already clears the flag
@@ -999,6 +1003,23 @@ export class PlayerStore {
     // The sim-peer flag is per-connection state too. clearEphemeral existed for this and was
     // never called anywhere, so a key stayed ephemeral for the life of the process.
     this.ephemeral.delete(key);
+  }
+
+  /** OT3-1063 finding 550: WHICH SESSION PLAYS EACH CHARACTER HERE. A login over a session that is
+   *  still open (a second computer, another browser) loads the doc and only then tears the old
+   *  session down; the old one's release dropped the shared copy from under the new one, whose
+   *  whole join was then sent from an empty record (no journal, topics, globals, kills, facts,
+   *  bounty). The session that claims last holds the character: only its own release forgets it,
+   *  and a release by nobody in particular (a tool, a lingering body) never does. Called BEFORE
+   *  the old session is closed. */
+  claim(key: string, by: object): void {
+    this.holders.set(key, by);
+    if (!this.cache.has(key)) this.loadSync(key);
+  }
+  private readonly holders = new Map<string, object>();
+  private heldByOther(key: string, by?: object): boolean {
+    const h = this.holders.get(key);
+    return h !== undefined && h !== by;
   }
 
   // Synchronous view for fan-out paths (docs of connected players are always cached,
