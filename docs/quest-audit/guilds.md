@@ -256,6 +256,18 @@ The rules behind "test", in words:
 pardon, last rank) in 18 factions, a friend beside the player in the same, a rival or no faction, with a dropped connection, a
 simulator restart and a server restart. It sends what a client reports; the dialogue itself is not in it.
 
+### Two friends and the same place at the top, supplies, guides and beds
+
+| | Verdict | Evidence |
+|---|---|---|
+| Both become head by the same quest in the same second | each gets the place once: the friend's step adds no rank when your own line wrote it, and never past the last | Lua runner and `factioncheck.test.ts` (1282) |
+| Both challenge or murder the old head (Eno Hlaalu, Sjoring, Trebonius, Varus, Bolvyn) | in a party: both, if both struck or chose it; a friend who stood by keeps them (fixed 1284). Strangers each fight their own | `talkfight1284.test.ts`, `questaudit-sides.test.ts` |
+| Two vampires of one party in rival clans | the war of one does not take the other's clan head; a rank-and-file vampire counts for both friends of one clan | `questaudit-sides.test.ts` |
+| Ranks given beside a quest line (43 lines, every faction) | the credited friend gets them if a member in good standing; an expulsion is never handed on | read; `questcredit.test.ts` |
+| Monthly supplies: the Fighters' and Mages' chests (8) | each character's own, full again after 30 of their own days | the tables mark all 8 as refilling; `organic-refill.test.ts`, `organic-roll.test.ts` |
+| Guild guides | anybody is served, each pays their own fare | read; s1243, s1336 written, never run |
+| Guild beds (124, owned by 11 factions) | the player's own engine asks the player's own rank; the server has no part in it | read |
+
 ## What needs a run, in order of value
 
 1. **The end of the three clan lines** (s1751 plays the Aundae one for two vampires): va_vamphunter 100, va_vampcountess 60
