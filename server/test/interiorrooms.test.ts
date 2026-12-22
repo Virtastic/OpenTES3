@@ -171,7 +171,7 @@ test('OT3-875: AI target picking, detection, hearing and crime witnesses stay in
     'commitCrime and reportCrime: witnesses only in the criminal\'s room');
   srcMatch(block(app('mwmechanics/aicombat.cpp'), 'bool AiCombat::execute('), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*return true;/, 'a combat target in another room ends the fight');
   srcMatch(block(app('mwmechanics/aipursue.cpp'), 'bool AiPursue::execute('), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*return true;/, 'and the pursuit');
-  srcMatch(app('mwmechanics/combat.cpp'), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*\{\s*reject\(target, "room", 0\.f\);/, 'a melee swing hits nobody in another room');
+  srcMatch(app('mwmechanics/combat.cpp'), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*\{\s*if \(whyNot\)\s*reject\(target, "room", getDistanceToBounds\(actor, target\)\);\s*continue;/, 'a melee swing hits nobody in another room');
   srcMatch(app('mwmechanics/spellcasting.cpp'), /!MWMP::roomsMeet\(mCaster, affected\)/, 'area spells');
 });
 

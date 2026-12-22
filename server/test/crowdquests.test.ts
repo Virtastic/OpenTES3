@@ -160,6 +160,8 @@ test('every kind of quest step goes through, and stays the questing character\'s
     if (i % 3 === 1) server.phaseFacts.set(s.charId, CELL, K(1000 + i), { t: 'dead' });
     s.c.sendEvent('ObjectSpawnRequest', { tempId: 1, recordId: 'misc_junk', cellKey: CELL, x: 4096, y: 4096, z: 0, rotZ: 0, count: 1 });
   });
+  // 900 messages at once: a loaded machine answers in more than a second, so wait for the answers, not for a time.
+  for (let i = 0; i < 200 && strangers.some((s) => evs(s.c, 'ObjectTakeResult').length === 0); ++i) await settle(100);
   await settle(800);
   assert.equal(strangers.filter((s) => (evs(s.c, 'ObjectTakeResult')[0] ?? {})['ok'] !== true).length, 0, 'each stranger took their own copy of the item');
 

@@ -17,7 +17,7 @@ const REF = { __refnum: { index: 777, contentFile: 1 } };
 type State = { cellKey: string; disabled?: string[] };
 
 for (const listed of [true, false]) {
-  test(`finding 641 wired: the freed slave is ${listed ? 'gone for its liberator only' : 'gone for everybody when the tables do not list it (the old tables)'}`, async (t) => {
+  test(`finding 641 wired: the freed slave is ${listed ? 'gone for its liberator only' : 'gone for its liberator only when the tables do not list it either (finding 651)'}`, async (t) => {
     const dir = join(tmpDataDir(), 'phase-tables');
     mkdirSync(dir, { recursive: true });
     const other = { 'c:900:0': { id: 'other', ops: ['disable'], stages: [] } };
@@ -54,7 +54,7 @@ for (const listed of [true, false]) {
     ann.sendCellChange(DOME, 0, 0, 0);
     ann.sendEvent('ObjectEnabled', { ref: REF, cellKey: DOME, enabled: false, script: 'slaveScript' } as never);
     await settle(400);
-    assert.deepEqual((await enter(bob)).includes('c:777:1'), !listed, 'Bob, who freed nobody');
+    assert.deepEqual((await enter(bob)).includes('c:777:1'), false, 'Bob, who freed nobody');
     ann.close();
     await settle(300);
     const back = await join1('Ann', true);
