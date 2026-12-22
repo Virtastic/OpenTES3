@@ -39,8 +39,11 @@ import type { ManifestEntry } from '../src/proto/session';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 type Row = Record<string, unknown>;
-export type Step = { act: string; stage?: number; npc?: string; cell?: string; pos?: number[]; topic?: string | null; seams?: Row[]; script?: string; follower?: string };
-export type Plan = { id: string; kind: string; steps: Step[] };
+export type Step = { act: string; stage?: number; npc?: string; cell?: string; pos?: number[]; topic?: string | null; seams?: Row[]; script?: string; follower?: string; spots?: Place2[] };
+type Place2 = { cell: string; pos: number[] };
+/** `quest`: the quest of a plan that is another way through it ("hh_bankfraud+100"). */
+export type Plan = { id: string; quest?: string; kind: string; steps: Step[] };
+const questOf = (p: Plan): string => p.quest ?? p.id;
 type Place = { refKey: string; cell: string };
 type Body = { rec: string; refKey: string | null; cell: string; pos: number[] | null }; // null: beside the player (the plans name no place)
 
@@ -96,7 +99,7 @@ export class Data {
     if (!v) this.vars.set(id, (v = Object.fromEntries([...String(this.db.scripts.get(this.db.scriptOf.get(id) ?? '') ?? '').matchAll(/^\s*(?:short|long|float)\s+(\w+)/gim)].map((m) => [lc(m[1]), 0]))));
     return v;
   }
-  answer(q: Row): { info: string | null; text?: string; result?: string; dial?: string; unsure: { id: string; why: string }[] } { return this.lib.answer(this.db, q); }
+  answer(q: Row): { info: string | null; text?: string; result?: string; dial?: string; choice?: boolean; unsure: { id: string; why: string }[] } { return this.lib.answer(this.db, q); }
 
   baseDisposition(npc: Any, c: Character): number {
     const ranks = new Map([...c.factions].map(([f, v]) => [f, v.rank]));
@@ -127,7 +130,7 @@ export class Data {
       case 9: case 64: return 100;
       case 10: return c.stat('strength');
       case 39: return mine?.expelled ? 1 : 0;
-      case 42: return 10; // what a new character wears; 0 is naked ("Cover yourself!")
+      case 42: return c.worn.reduce((a, id) => a + (WORTH[id] ?? 1), 0); // the player record's shirt, trousers and shoes; 0 is naked ("Cover yourself!")
       case 43: return c.crime;
       case 44: return npc.female ? 0 : 1;
       case 45: return npc.race === 'dark elf' ? 1 : 0;
@@ -135,7 +138,7 @@ export class Data {
       case 47: return (mine?.rank ?? 0) - 1 - (npc.rank ?? 0);
       case 48: return 1;
       case 60: return c.globals['pcvampire'] === 1 ? 1 : 0;
-      case 61: return 10;
+      case 61: return npc.level ?? 1;
       case 63: return c.talked.has(npc.id) ? 1 : 0;
       case 67: return this.fights.get(npc.id) ?? 30;
       case 68: case 70: return 30;
@@ -149,6 +152,7 @@ export class Data {
   };
 }
 
+const WORTH: Record<string, number> = { exquisite_ring_01: 240 };
 /** What the engine knows of its character. */
 export class Character {
   journal: Record<string, number> = {};
@@ -162,6 +166,7 @@ export class Character {
   locals = new Map<string, Record<string, number>>();
   stats: Record<string, number> = { personality: 30 };
   level = 1;
+  worn = ['common_shirt_01', 'common_pants_01', 'common_shoes_01'];
   reputation = 0;
   crime = 0;
   stat(k: string): number { return this.stats[k] ?? (/^(strength|intelligence|willpower|agility|speed|endurance|personality|luck)$/.test(k) ? 40 : 5); }
@@ -239,6 +244,7 @@ export class ModelClient {
   private version = 0;
   private offRefs = new Map<string, Set<string>>(); // cell -> refs hidden for this character (the server's word)
   private offIds = new Set<string>();
+  private brought = new Map<string, string>(); // what a line put beside the character -> where
   private deadRefs = new Set<string>();
   private movedTo = new Map<string, { cell: string; pos: number[] }>();
   private seen = new Set<string>(); // cells whose state has come
@@ -246,6 +252,9 @@ export class ModelClient {
   private ctx: ReturnType<typeof createContext>;
   private state: Row = {};
   private seq = 0;
+  /** Rolls that are the same in every run (xorshift, begun by the character's name). */
+  private dice = 0;
+  private roll(): number { let x = this.dice || [...this.name].reduce((a, ch) => Math.imul(a, 31) + ch.charCodeAt(0) | 0, 7) || 1; x ^= x << 13; x ^= x >>> 17; x ^= x << 5; this.dice = x; return (x >>> 0) / 4294967296; }
   private talk: { npc: Any; body: Body | null; dial: string; choices: number[]; inChoice: boolean; goodbye: boolean; offered: string[] } | null = null;
   private lock: Row | null = null;
   private lockAnswer: ((v: Row) => void) | null = null;
@@ -257,7 +266,7 @@ export class ModelClient {
       pose: () => JSON.stringify({ x: this.pos[0], y: this.pos[1], z: this.pos[2] }),
       journalEngine: () => JSON.stringify(this.me.journal), topics: () => [...this.me.topics].join(','),
       factions: () => JSON.stringify(Object.fromEntries([...this.me.factions].map(([f, v]) => [f, `${v.rank}|${v.reputation}|${v.expelled}`]))),
-      dialogueLock: () => JSON.stringify(this.lock), selfStats: () => '40/40', selfDivergence: () => 0,
+      dialogueLock: () => JSON.stringify(this.lock), equippedIds: () => this.me.worn.join(','), selfStats: () => '40/40', selfDivergence: () => 0,
       gameTime: () => JSON.stringify({ abs: this.w.hours() + this.hourOffset, gameHour: (this.w.hours() + this.hourOffset) % 24 }),
       actorProbe: () => this.probe().here, actorProbeOff: () => this.probe().off, puppetedActors: () => 1,
     };
@@ -351,6 +360,7 @@ export class ModelClient {
       case 'quest': return this.setStage(head, Number(tail), null);
       case 'gvar': return this.setGlobal(head, Number(tail));
       case 'give': return this.addItem(arg, 1);
+      case 'equip': this.me.worn.push(lc(head)); return this.addItem(head, 1);
       case 'faction': return this.setFaction(head, { rank: Math.max(Number(tail), this.me.factions.get(lc(head))?.rank ?? 0) });
       case 'setskill': this.me.stats[lc(head)] = Number(tail); return;
       case 'setlevel': this.me.level = Number(arg); return;
@@ -399,6 +409,9 @@ export class ModelClient {
       here.push(b);
     }
     for (const [rec, to] of this.movedTo) if (near.has(to.cell) && !this.offIds.has(rec) && !here.some((b) => b.rec === rec)) here.push({ rec, refKey: this.w.data.at.get(rec)?.[0]?.refKey ?? null, cell: to.cell, pos: to.pos });
+    for (const [rec, cell] of this.brought) if (near.has(cell) && !here.some((b) => b.rec === rec)) here.push({ rec, refKey: null, cell, pos: null });
+    // A victim another death brings (Ranes Ienith at his brother's), where the plan kills it.
+    for (const s of (this.playing?.step.seams ?? []) as Row[]) { const rec = lc(s['npc']); if (s['k'] === 'dead' && near.has(String(s['cell'])) && !this.w.data.at.has(rec) && !here.some((b) => b.rec === rec)) here.push({ rec, refKey: null, cell: String(s['cell']), pos: null }); }
     // Someone the plan meets here whom the content does not place here: a script brings them.
     for (const s of want) { const rec = lc(s.npc); if (!off.includes(rec) && !here.some((b) => b.rec === rec) && !this.movedTo.has(rec)) here.push({ rec, refKey: null, cell: s.cell!, pos: s.pos ?? null }); }
     return { here, off };
@@ -440,10 +453,12 @@ export class ModelClient {
     if (s?.act !== 'kill' || lc(s.npc) !== rec || !((this.me.dead[rec] ?? 0) > 0)) return;
     // One death, two endings (a Morag Tong contract: 80 when it was seen, 90 when not): nobody saw it.
     const ends = this.playing!.plan.steps.filter((x) => x.act === 'kill' && lc(x.npc) === rec && x.script === s.script).map((x) => x.stage!);
-    this.setStage(this.playing!.plan.id, Math.max(...ends), null);
+    this.setStage(questOf(this.playing!.plan), Math.max(...ends), null);
   }
   /** The stage a script of the game writes: here as the plan says, by the same event. */
-  asScript(): void { const p = this.playing!; if (p.step.stage !== undefined) this.setStage(p.plan.id, p.step.stage, null); }
+  /** A script put the step's speaker at one of several places (CO_9: Carnius Magius): here the second. */
+  asPlaced(): void { const s = this.playing!.step, at = s.spots?.[1] ?? s.spots?.[0]; if (at && this.movedTo.get(lc(s.npc)) === undefined) { this.movedTo.set(lc(s.npc), at); this.version++; } }
+  asScript(): void { const p = this.playing!; if (p.step.stage !== undefined) this.setStage(questOf(p.plan), p.step.stage, null); }
 
   // ---- what the character's engine changes, and tells the server
 
@@ -568,7 +583,8 @@ export class ModelClient {
     switch (op) {
       case 'journal': case 'setjournalindex': this.setStage(a[0]!, num(1), self); return;
       case 'additem': if (ref === 'player') this.addItem(a[0]!, num(1)); return;
-      case 'removeitem': if (ref === 'player') this.addItem(a[0]!, -num(1)); return;
+      case 'removeitem': if (ref === 'player') { me.worn = me.worn.filter((x) => x !== lc(a[0])); this.addItem(a[0]!, -num(1)); } return;
+      case 'placeatpc': this.brought.set(lc(a[0]), this.cell); this.version++; return;
       case 'addtopic': this.learn([lc(a[0])]); return;
       case 'goodbye': if (this.talk) this.talk.goodbye = true; return;
       case 'choice': if (this.talk) { for (let i = 1; i < a.length; i += 2) this.talk.choices.push(Number(a[i])); this.talk.inChoice = this.talk.choices.length > 0; } return;
@@ -620,19 +636,13 @@ export class ModelClient {
   /** Finding 436, the part of cutmenu.lua for a line that writes a stage and asks: the server keeps the menu, hands it to a
    *  friend it credits with the stage, and the next talk opens on it. Off unless a test asks for it, and then `bot:menu:<npc>`
    *  is that talk: `bot:talk` stays on the greeting a plan names, for the walkers that leave a menu and ask again. */
-  keepsMenus = false;
+  keepsMenus = false; // tells the server of every such menu
+  opensMenus = false; // and every talk with that speaker opens on it, as in the game (`bot:menu:` does it once)
   private menus = new Map<string, Row>();
-  private keepMenu(result: string, topic: string, info: string | null): void {
-    const npc = this.talk!.npc.id as string, j = /^\s*journal[\s,]+"?([^",]+?)"?[\s,]+(\d+)/im.exec(result);
-    if (this.talk!.inChoice && j) this.menus.set(npc, { topic, info, quest: lc(j[1]), stage: Number(j[2]) });
-    else if (!this.menus.delete(npc)) return;
-    const menu = this.menus.get(npc);
-    this.tc.sendEvent('DialogueMenu', { npc, ...(menu ? { menu: menu as never } : {}) });
-  }
   /** The menu that opens in place of this speaker's greeting, if one is left. */
   keptMenu(npc: string): Row | undefined {
     const m = this.menus.get(npc);
-    return m && this.me.journal[lc(m['quest'])] === m['stage'] ? m : undefined;
+    return m && (!m['quest'] || (this.me.journal[lc(m['quest'])] ?? 0) === m['stage']) ? m : undefined;
   }
 
   disposition(npc: Any): number { return Math.max(0, Math.min(100, Math.round(this.w.data.baseDisposition(npc, this.me) + (this.me.liked[npc.id] ?? 0)))); }
@@ -640,9 +650,41 @@ export class ModelClient {
   private ask(topic: string, choice?: number): ReturnType<Data['answer']> {
     const npc = this.talk!.npc, me = this.me;
     return this.w.data.answer({ npc: npc.id, topic, cell: this.talk!.body?.cell ?? this.cell, state: {
-      journal: me.journal, globals: me.globals, items: me.items, dead: me.dead, choice: choice ?? -1, locals: { ...this.w.data.declared(npc.id), ...me.locals.get(npc.id) },
+      journal: me.journal, globals: me.globals, items: me.items, dead: me.dead, choice: choice ?? -1, locals: { ...this.w.data.declared(npc.id), ...me.locals.get(npc.id), ...this.byHour(npc.id) },
       factions: Object.fromEntries([...me.factions].filter(([, v]) => v.rank > 0).map(([f, v]) => [f, v.rank - 1])),
       funcs: this.w.data.funcs(npc, me), disposition: { [npc.id]: this.disposition(npc) } } });
+  }
+  /** What the speaker's own script reads off the clock (sleeperScript: sleeperOn at night), once the plan moved it there. */
+  private byHour(npc: string): Record<string, number> {
+    const p = this.playing;
+    const s = p && lc(p.step.npc) === npc ? ((p.step.seams ?? []) as Row[]).find((x) => x['k'] === 'hour') : undefined;
+    const m = /^local (\w+) eq (-?\d+):/.exec(String(s?.['why'] ?? ''));
+    return m ? { [m[1]!]: Number(m[2]) } : {};
+  }
+  /** Finding 436 (cutmenu.lua M.line): a line that writes a stage, or takes an item, and asks keeps its
+   *  menu until any other line of that speaker answers it; the next talk opens on it, while the quest is
+   *  still at that stage and an answer still has a line (dialoguemanagerimp.cpp reopenMenu). */
+  private keepMenu(got: ReturnType<Data['answer']>): void {
+    const npc = this.talk!.npc.id, text = String(got.result ?? '').replace(/;.*$/gm, ''), cur = this.menus.get(npc);
+    const asks = /^\s*choice[\s,"]/im.test(text) && !/^\s*goodbye\s*$/im.test(text);
+    const j = /^\s*journal[\s,]+"?([^"\s,]+)"?[\s,]+(\d+)/im.exec(text), topic = got.dial ?? this.talk!.dial, info = got.info!;
+    let m: Row | undefined;
+    if (asks && j) m = { topic, info, quest: lc(j[1]), stage: Number(j[2]) };
+    else if (asks && (cur || /^\s*"?player"?\s*->\s*removeitem/im.test(text))) m = { topic, info, ...(cur?.['quest'] ? { quest: cur['quest'], stage: cur['stage'] } : {}) };
+    if (!m && !cur) return;
+    if (m) this.menus.set(npc, m); else this.menus.delete(npc);
+    this.tc.sendEvent('DialogueMenu', { npc, ...(m ? { menu: m as never } : {}) });
+  }
+  private reopened(): Row[] | null {
+    const t = this.talk!, m = this.keptMenu(t.npc.id);
+    if (!m) return null;
+    const topic = lc(m['topic']), info = String(m['info']);
+    const values = [...String(this.w.data.db.dials.get(topic)?.infos.get(info)?.result ?? '').replace(/;.*$/gm, '').matchAll(/^\s*choice\b(.*)$/gim)].flatMap((x) => [...x[1]!.matchAll(/"[^"]*"\s*,?\s*(\d+)/g)].map((y) => Number(y[1])));
+    if (!values.some((n) => this.ask(topic, n).choice)) return null;
+    t.dial = topic;
+    t.choices = values;
+    t.inChoice = true;
+    return [{ type: 'topic', topic, info, actor: t.npc.id }];
   }
   private offer(): string[] { return [...this.me.topics].filter((t) => this.w.data.has(this.talk!.npc, t) && this.ask(t).info !== null); }
   private async say(type: string, got: ReturnType<Data['answer']>, topic: string): Promise<Row[]> {
@@ -651,12 +693,12 @@ export class ModelClient {
     t.inChoice = false;
     t.dial = got.dial ?? t.dial;
     for (const u of got.unsure) this.note(`a line passed over unjudged: ${u.why}`);
+    if (this.keepsMenus) this.keepMenu(got);
     await this.exec(got.result ?? '', t.npc.id);
     // Topics named in the text (addTopicsFromText): the ones this speaker can answer.
     const text = lc(got.text);
     this.learn([...this.w.data.db.dials.values()].filter((d: Any) => d.type === 0 && text.includes(d.id) && !this.me.topics.has(d.id) && this.w.data.has(t.npc, d.id)).map((d: Any) => d.id as string));
     t.offered = this.offer();
-    if (this.keepsMenus) this.keepMenu(got.result ?? '', t.dial || topic, got.info);
     return [{ type, topic, info: got.info, actor: t.npc.id }];
   }
   /** The server takes two new conversations a second, ten at once (quests.ts RATES): no player is faster. */
@@ -697,6 +739,7 @@ export class ModelClient {
         const npc = this.w.data.speaker(a), b = this.living(a);
         if (!npc || !b) return done(false, 'no-npc');
         this.lock = null;
+        this.me.globals['random100'] = Math.floor(this.roll() * 100); // Main's, every frame; no client sends it
         // The server knows an actor where the content puts it, or where the peer said it went.
         const home = b.refKey !== null && (this.w.data.at.get(a) ?? []).some((p) => p.refKey === b.refKey && p.cell === b.cell);
         if (home) {
@@ -705,13 +748,8 @@ export class ModelClient {
           if (v['granted'] !== true) { this.lines.push(`the server refused the talk with ${a}: ${JSON.stringify(v)}`); return done(false, `refused by the server: ${String(v['reason'] ?? 'no reason')}`); }
         } else { this.note('a speaker a script brings or moves: the server is not asked for the talk'); this.lock = { granted: true, ref: a }; }
         this.talk = { npc, body: home ? b : null, dial: '', choices: [], inChoice: false, goodbye: false, offered: [] };
-        const left = op === 'menu' ? this.keptMenu(a) : undefined;
-        if (left) {
-          const line = this.w.data.db.dials.get(lc(left['topic']))?.infos.get(String(left['info']));
-          this.talk.dial = lc(left['topic']);
-          await this.exec((String(line?.result ?? '').match(/^\s*choice.*$/gim) ?? []).join('\n'), npc.id);
-          return done(true, 'ok', [{ type: 'menu', topic: left['topic'], info: left['info'], actor: a }], { npc: a });
-        }
+        const left = op === 'menu' || this.opensMenus ? this.reopened() : null;
+        if (left) { this.me.talked.add(a); return done(true, 'ok', left, { npc: a }); }
         const got = this.ask('greeting');
         if (!got.info) { await this.hangUp(); return done(false, 'closed-again'); }
         const said = await this.say('greeting', got, 'greeting');
@@ -746,7 +784,7 @@ export class ModelClient {
 
 // ---------------------------------------------------------------- a new login finds it all again
 
-const HOURS = new Set(['gamehour', 'day', 'month', 'year', 'dayspassed', 'timescale']);
+const HOURS = new Set(['gamehour', 'day', 'month', 'year', 'dayspassed', 'timescale', 'random100']);
 /** What a character's new login does not give back, or gives back wrong. */
 export async function relogDiff(w: World, was: ModelClient): Promise<string[]> {
   const out: string[] = [];
@@ -817,6 +855,7 @@ export async function playMode(w: World, libs: Any, o: { plans: Plan[]; cells: R
     plans: o.plans, cells: o.cells, foot: o.foot, mode: o.mode, seats: o.seats, size: o.size, minutes: o.minutes, dir: o.dir, freeGB: -1000, standsAgainMs: 6_000,
     launch: async (label: string) => {
       const c = await ModelClient.join(w, `${o.label ?? ''}${label}`);
+      c.keepsMenus = c.opensMenus = true;
       const close = c.close.bind(c);
       c.close = () => { if (c.closed) return; close(); checks.push(relogDiff(w, c).then((d) => { for (const x of d) relogs.push(`${c.name}: ${x}`); }, (e) => { relogs.push(`${c.name}: no new login: ${String((e as Error).message)}`); })); };
       return c;
@@ -824,6 +863,7 @@ export async function playMode(w: World, libs: Any, o: { plans: Plan[]; cells: R
     playOne: async (cx: Any, c: ModelClient, cells: Any, plan: Plan, step: Step, side: number) => {
       c.playing = { plan, step };
       if (step.act === 'script') c.asScript();
+      if (step.spots) c.asPlaced();
       return libs.s710.playStep(cx, c, cells, plan, step, side);
     },
   });

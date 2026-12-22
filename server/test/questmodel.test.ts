@@ -15,7 +15,8 @@ import { loadLibs, ModelClient, openWorld, playMode, relogDiff, type Plan } from
 const MW = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))].find((d) => d && existsSync(join(d, 'Morrowind.esm')) && existsSync(join(d, 'Bloodmoon.esm')));
 const RUNNER = existsSync(fileURLToPath(new URL('../../wasm-build/mp-scenarios/_qmcrew.mjs', import.meta.url)));
 const skip = !MW ? 'no retail data' : !RUNNER ? 'no wasm-build/ beside server/' : false;
-const PLAY = ['a1_1_findspymaster', 'a1_2_antabolisinformant', 'mg_flowers', 'ic1_marshmerrow'];
+// The last two leave a menu open and come back to it (finding 436): at a topic, and at a greeting.
+const PLAY = ['a1_1_findspymaster', 'a1_2_antabolisinformant', 'mg_flowers', 'ic1_marshmerrow', 'mv_paralyzedbarbarian', 'bm_brodirgrove'];
 
 test('questmodel plays retail plans against the real server, and its checks can fail', { skip, timeout: 300_000 }, async () => {
   const libs = await loadLibs();
