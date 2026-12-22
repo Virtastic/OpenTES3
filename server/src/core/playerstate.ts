@@ -380,7 +380,16 @@ function handleAppearance(ctx: StateCtx, player: Player, body: LTable): boolean 
     appearance.name = player.name;
     serverWhisper(player, msg('srv.name.refused_in_world', { why: refused, name: player.name }));
   }
-  ctx.store.update(player.charId, (doc) => (doc.appearance = appearance));
+  // OT3-1063 (finding 590): A NEW NIGHT STARTS WITH NO KILLS, as the engine's own count does at
+  // every change into the wolf (NpcStats::setWerewolf). The highest count ever kept went back with
+  // each bar report, and WereChangeScript reads any count as fed: one kill ended the hunger for good.
+  // A relog as a wolf is the same night (the stored look is a wolf's already), so its count stays.
+  const nightfall = appearance.isWerewolf === true && ctx.store.getCached(player.charId)?.appearance?.isWerewolf !== true;
+  if (nightfall) player.wolfTurnedAt = Date.now();
+  ctx.store.update(player.charId, (doc) => {
+    doc.appearance = appearance;
+    if (nightfall && doc.stats) delete doc.stats.werewolfKills;
+  });
   ctx.onCharacterNamed?.(player, appearance.name);
   relayToViewers(ctx.roster, player, 'PlayerAppearance', { id: player.id, ...appearance });
   return true;
@@ -2378,6 +2387,9 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
 // client PlayerStatsDynamic (doc + relay + death flush) and additionally hands the OWNER
 // their own bars as MP_SelfStats -- the client renders what the peer simulated.
 const PEER_STATS_FRESH_MS = INPUT_DRIVING_MS; // one predicate everywhere (players.ts)
+// Finding 590: how long after a change into the wolf the peer's kill count may still be last night's
+// (the look travels to the peer and its next bar report back; normally well under a second).
+const WOLF_TURN_GRACE_MS = 10_000;
 // OT3-772: Bloodmoon's lycanthropy (the disease spell) and its GMST fWereWolfHealth.
 const LYCANTHROPY = 'werewolf blood';
 // Finding 401: Drain Attribute (17), Damage Attribute (22), Absorb Attribute (85) -- ESM magic effect
@@ -2535,13 +2547,21 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     // #314: werewolf kills counted on the avatar. A count, never lowered by a report (a fresh
     // avatar body reports 0 until it restores), bounded like the other whole-number counts.
     const wkRaw = finite(e.get('wk'));
-    const wk = wkRaw !== undefined && Number.isInteger(wkRaw) && wkRaw > 0 && wkRaw <= MAX_LEVEL_PROGRESS
+    let wk = wkRaw !== undefined && Number.isInteger(wkRaw) && wkRaw > 0 && wkRaw <= MAX_LEVEL_PROGRESS
       ? wkRaw : undefined;
+    // Finding 590: until the avatar has changed too, its reports still carry last night's count.
+    if (p.wolfTurnedAt !== undefined) {
+      if (wk === undefined || now - p.wolfTurnedAt > WOLF_TURN_GRACE_MS) p.wolfTurnedAt = undefined;
+      else wk = undefined;
+    }
     ctx.store.update(p.charId, (doc) => {
       const keep = Math.max(wk ?? 0, doc.stats?.werewolfKills ?? 0);
       doc.stats = { ...doc.stats, dynamic: { hp, mp, ft }, ...(keep > 0 ? { werewolfKills: keep } : {}) };
     }, transition ? 'now' : 'sweep');
-    const wkOut = ctx.store.getCached(p.charId)?.stats?.werewolfKills;
+    // Finding 590: only to a wolf. A man's count is last night's, and the owner's engine begins the
+    // next night at 0 before this server hears of the change.
+    const wolfDoc = ctx.store.getCached(p.charId);
+    const wkOut = wolfDoc?.appearance?.isWerewolf === true ? wolfDoc.stats?.werewolfKills : undefined;
     // OT3-1063 finding 382: the body's knockdown (`kdb`, not the paralysis `kd` also covers) goes to
     // the watchers too, or a friend floored by a blow stood upright on every other screen.
     const msg = { id: p.id, hp, mp, ft, speed: baseSpeed(ctx, p), ...(e.get('kdb') === true ? { kd: true } : {}) };

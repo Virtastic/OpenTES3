@@ -92,11 +92,15 @@ test('werewolf kills reported by the peer reach the owner and never go down', as
   a.sendInput({ move: 1 }, ++seq);
   const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
   t.after(() => clearInterval(timer));
-  let wk: number | undefined = 3;
+  // Finding 590: the count is a wolf's; the owner is told it only while they are one.
+  a.sendEvent('PlayerAppearance', { race: 'nord', head: 'h1', hair: 'r1', class: 'warrior', name: 'Runner', isMale: true, isWerewolf: true });
+  let wk: number | undefined;
   const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', {
     entries: [{ id: a.playerId, ...bars(42), ...(wk !== undefined ? { wk } : {}) }],
   }), 100);
   t.after(() => clearInterval(reporter));
+  await a.waitEvent('SelfStats'); // the changed body reports no kill yet
+  wk = 3;
   assert.ok(await a.waitEvent('SelfStats', (v) => (v as { wk?: number })?.wk === 3), 'the owner learns the count');
   wk = undefined; // a fresh avatar body reports no count until it restores
   await new Promise((r) => setTimeout(r, 400)); // let the wk-less reports land
