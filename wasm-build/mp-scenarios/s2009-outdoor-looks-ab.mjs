@@ -4,11 +4,12 @@
 // not a gate: it SKIPS unless MEASURE_ON=1. Retail, the managed sim peer, one client at a time.
 //
 // The plan is wasm-build/outdoor-looks.mjs (exact places, views, hours, weathers), pinned by
-// server/test/outdoorplan.test.ts. The first four looks are off by default until the maintainer says yes:
+// server/test/outdoorplan.test.ts. The first five looks are off by default until the maintainer says yes:
 //   seastate (?seastate=)    the sea follows the wind
 //   grasstint (?grasstint=)  grass as dark as its ground (with ?grass=1)
 //   wind (?wind=)            plants bend in the wind
 //   todease (?todease=)      dawn and dusk without bends
+//   blizzard (?blizzard=)    a blizzard's flakes hold their place while the player runs (`run` scenes)
 // then what ships on: shore, stars, distland, ownstage (and what the plan lists after them). Clients are shared:
 // one with every look of the run off takes all the before pictures (one more with ?grass=1 for grasstint), an
 // after client has one look on, or two that no scene of the other shows (SHARE in the plan): each row of the
@@ -32,7 +33,7 @@ import { fileURLToPath } from 'node:url';
 import { measuring, num } from './_measure.mjs';
 import { RETAIL } from './_phase.mjs';
 import { atPose, bootClient, comparePngs, errMsg, faultLines, poseHolds, shoot } from './_abrun.mjs';
-import { forceWeather, pinHour, pinViewDistance, setupCamera, snapToSpot } from './_fixedpose.mjs';
+import { forceWeather, pinHour, pinViewDistance, poseNow, setupCamera, snapToSpot } from './_fixedpose.mjs';
 import { awaitSky } from './_webgpuab.mjs';
 import { SERVER_RULES, SHADER_ERROR_RE, WEATHER, shaderErrors } from '../look-ab.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
@@ -101,6 +102,10 @@ async function shootBoot(ctx, b, n) {
           const sky = await awaitSky(ctx, c, WEATHER[s.weather]);
           if (!sky.arrived) out.problems.push(`${s.name}: ${sky.reason} after ${sky.waitedS} s`);
           const at = await atPose(ctx, c, s, { snap: false });
+          if (s.run) { // pictures on the way: the run is started, then the frames are taken
+            await c.cmd(`walk:0,1,${s.run}:run`);
+            await ctx.sleep(1500);
+          }
           const files = [];
           let scene = null;
           for (let i = 0; i < (s.frames ?? 1); i++) {
@@ -109,7 +114,13 @@ async function shootBoot(ctx, b, n) {
             const st = await shoot(c, join(OUT, files[i]), { maxDominant: s.sky ? 0.98 : 0.85 });
             scene ??= st;
           }
-          const drift = await poseHolds(c, s);
+          let drift = null;
+          if (s.run) {
+            const now = await poseNow(c), went = Math.round(Math.hypot(now.x - s.x, now.y - s.y));
+            ctx.log(`  ${s.name}: ran ${went} units`);
+            if (!(went > 300)) drift = `the player did not run (${went} units)`;
+            await c.cmd('walk:0,1,1');
+          } else drift = await poseHolds(c, s);
           if (drift) out.problems.push(`${s.name}: ${drift}`);
           const held = await awaitSky(ctx, c, WEATHER[s.weather], { timeoutS: 0 });
           if (sky.arrived && !held.arrived) out.problems.push(`${s.name}: the sky did not hold for the picture: ${held.reason}`);

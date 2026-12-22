@@ -18,7 +18,7 @@ const plan = async (): Promise<Any> => import(FILE);
 
 test('the outdoor looks have their pairs, and the ones waiting for a yes stand first and are off by default', opts, async () => {
   const m = await plan(), page = outdoorLooksOf();
-  for (const name of ['seastate', 'grasstint', 'wind', 'shore', 'stars', 'distland', 'ownstage', 'todease']) assert.ok(m.LOOKS[name], `${name} has a pair`);
+  for (const name of ['seastate', 'grasstint', 'wind', 'shore', 'stars', 'distland', 'ownstage', 'todease', 'blizzard']) assert.ok(m.LOOKS[name], `${name} has a pair`);
   for (const name of Object.keys(m.LOOKS)) assert.ok(page[name], `${name} is a look of the page`); // the lamp and moon looks have pairs of their own
   const decides = Object.values(m.LOOKS).map((l: Any) => !!l.decides);
   assert.deepEqual(decides, [...decides].sort((a, b) => Number(b) - Number(a)), 'waiting ones first');
@@ -66,11 +66,13 @@ test('the three looks to judge: four clients, well under an hour, and stopped on
   assert.ok(m.outdoorMinutes(three) > 2 * m.outdoorExpected(three));
 });
 
-test('dawn and dusk: one client pair, every frame on the page, the hours as a clock shows them', opts, async () => {
-  const m = await plan(), two = m.outdoorPlan({ looks: ['todease'] });
-  assert.deepEqual(two.map((c: Any) => c.name), ['before todease', 'after todease']);
+test('dawn, dusk and blizzard: one client pair, half an hour, and the pictures of a run have frames', opts, async () => {
+  const m = await plan(), two = m.outdoorPlan({ looks: ['todease', 'blizzard'] });
+  assert.deepEqual(two.map((c: Any) => c.name), ['before todease+blizzard', 'after todease+blizzard']);
   assert.ok(m.outdoorExpected(two) < 35, String(m.outdoorExpected(two)));
-  const page = m.outdoorSheet([{ look: 'todease', scene: 'x', tier: 'high', hour: 5.75, before: { file: 'a.png', files: ['a.png', 'b.png'], p50: 1 }, after: null, diff: null }], 'webgpu');
+  for (const s of m.LOOKS.blizzard.scenes) assert.ok(s.weather === 'blizzard' && s.hour === 12 && s.frames > 1, s.name);
+  for (const s of m.LOOKS.todease.scenes) assert.ok(s.weather !== 'blizzard', s.name);
+  const page = m.outdoorSheet([{ look: 'blizzard', scene: 'x', tier: 'high', hour: 5.75, before: { file: 'a.png', files: ['a.png', 'b.png'], p50: 1 }, after: null, diff: null }], 'webgpu');
   assert.ok(page.includes('a.png') && page.includes('b.png') && page.includes('5:45,'));
 });
 

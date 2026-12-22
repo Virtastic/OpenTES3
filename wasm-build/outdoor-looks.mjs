@@ -10,10 +10,12 @@
 // The ones with `decides` wait for the maintainer's yes and are off by default: they stand first.
 import { SPOTS, VIEWS, WEATHER } from './look-ab.mjs';
 
-const BC = 'Bitter Coast Region', AI = 'Ascadian Isles Region', GL = 'Grazelands Region', WG = 'West Gash Region', ASH = 'Ashlands Region', MM = 'Molag Mar Region';
+const BC = 'Bitter Coast Region', AI = 'Ascadian Isles Region', GL = 'Grazelands Region', WG = 'West Gash Region', ASH = 'Ashlands Region', MM = 'Molag Mar Region', IP = 'Isinfier Plains Region';
 export const SPAWN = { ...SPOTS.spawn, yaw: 0, pitch: 0 };
 const from = (view) => ({ ...SPOTS[VIEWS[view].spot], yaw: VIEWS[view].yaw, pitch: VIEWS[view].pitch });
 // The point south-west of Seyda Neen's docks with open sea to the horizon (cell -2,-10), and the bank east of it.
+// Open, level snow in the Isinfier Plains of Solstheim (cell -20,20): no obstacle for 1600 units east and south.
+const SNOW = { x: -158720, y: 166912, z: 1000 };
 const POINT = { x: -14432, y: -76824, z: 400 }, BANK = { x: -9568, y: -76312, z: 400 }, BEACH = { x: -21088, y: -75800, z: 400 };
 
 export const LOOKS = {
@@ -58,6 +60,14 @@ export const LOOKS = {
       { name: 'dusk-last', ...from('hill-coast'), hour: 20.25, weather: 'clear', region: AI, what: 'the same at 20:15, the last of the dusk' },
     ],
   },
+  blizzard: {
+    ticket: 'OT3-1651', decides: true, line: 'web blizzard anchor = true', what: 'in a blizzard you walk through the flakes; before, they ride along with you. The pictures show whether the snow stays as thick on every side (it should); the movement itself is only seen in the game, on Solstheim',
+    scenes: [
+      { name: 'bliz-stand', ...SNOW, yaw: 90, pitch: 0, hour: 12, weather: 'blizzard', region: IP, frames: 3, what: 'Solstheim, standing in a blizzard: no difference expected' },
+      { name: 'bliz-across', ...SNOW, yaw: 90, pitch: 0, hour: 12, weather: 'blizzard', region: IP, frames: 3, run: 6000, what: 'running east, across the wind' },
+      { name: 'bliz-into', ...SNOW, yaw: 180, pitch: 0, hour: 12, weather: 'blizzard', region: IP, frames: 3, run: 6000, what: 'running south, into the wind' },
+    ],
+  },
   shore: {
     ticket: 'OT3-2067', line: 'web shore tint = true', what: 'shallow water turns light and sandy and the waterline is soft',
     scenes: [
@@ -94,7 +104,7 @@ export const LOOKS = {
     ],
   },
 };
-export const REGIONS = [BC, AI, GL, WG, ASH, MM];
+export const REGIONS = [BC, AI, GL, WG, ASH, MM, IP];
 
 /**
  * Looks that may be on in one client, because no scene of one shows the other (read from the retail LAND and
@@ -102,10 +112,11 @@ export const REGIONS = [BC, AI, GL, WG, ASH, MM];
  *   seastate + wind: the sea scenes have no plant that bends but kelp under water from 3,800 units and one tree
  *     at 6,300 (it fades out at 6,500); the isles wind scenes have no water, and that of the Bitter Coast ones
  *     ends 5,400 units away, in clear weather and fog: there the sea is the old one up to 6,000.
+ *   todease + blizzard: at noon the one changes nothing, under a clear sky the other.
  *   shore + ownstage: no water in the stronghold scenes, no stronghold in the shore scenes.
  * grasstint has a client pair of its own: its pictures need ?grass=1, the others are taken as the page ships.
  */
-export const SHARE = [['seastate', 'wind'], ['shore', 'ownstage']];
+export const SHARE = [['seastate', 'wind'], ['todease', 'blizzard'], ['shore', 'ownstage']];
 /** Where a weather is entered from: a teleport into another region sets that region's weather at once. */
 export const HOP = { ...SPOTS.hill, yaw: 0, pitch: 0, region: AI };
 export const SPAWN_REGION = BC;

@@ -43,6 +43,7 @@
 
 #include "renderbin.hpp"
 #include "skyutil.hpp"
+#include "stormanchor.hpp"
 #include "util.hpp"
 #include "vismask.hpp"
 
@@ -112,6 +113,58 @@ namespace
         osg::Vec3 mHalfWrapRange;
 
         osg::Vec3 getCameraPosition() { return mCamera->getInverseViewMatrix().getTrans(); }
+    };
+
+    /// OT3-1651: StormAnchor over a storm's particles. storm: the node the storm hangs on, turned with the wind.
+    class StormAnchorOperator : public osgParticle::Operator
+    {
+    public:
+        StormAnchorOperator(osg::Camera* camera, const osg::PositionAttitudeTransform* storm)
+            : mCamera(camera)
+            , mStorm(storm)
+            , mPreviousCameraPosition(getCameraPosition())
+        {
+        }
+
+        osg::Object* cloneType() const override { return nullptr; }
+        osg::Object* clone(const osg::CopyOp&) const override { return nullptr; }
+
+        void operate(osgParticle::Particle*, double) override {}
+
+        void operateParticles(osgParticle::ParticleSystem* ps, double) override
+        {
+            const osg::Vec3 position = getCameraPosition();
+            const osg::Vec3 moved = position - mPreviousCameraPosition;
+            mPreviousCameraPosition = position;
+
+            osg::Vec3 across = mStorm->getAttitude() * osg::Vec3(0, 1, 0);
+            across.z() = 0;
+            if (across.normalize() == 0)
+                return;
+
+            osg::Matrix toWorld, toLocal;
+            const osg::MatrixList worldMatrices = ps->getWorldMatrices();
+            if (!worldMatrices.empty())
+            {
+                toWorld = worldMatrices[0];
+                toLocal.invert(toWorld);
+            }
+
+            for (int i = 0; i < ps->numParticles(); ++i)
+            {
+                osgParticle::Particle* p = ps->getParticle(i);
+                osg::Vec3 place = toWorld.preMult(p->getPosition());
+                MWRender::StormAnchor::hold(place.x(), place.y(), moved.x(), moved.y(), across.x(), across.y());
+                p->setPosition(toLocal.preMult(place));
+            }
+        }
+
+    private:
+        osg::Vec3 getCameraPosition() { return mCamera->getInverseViewMatrix().getTrans(); }
+
+        osg::Camera* mCamera;
+        const osg::PositionAttitudeTransform* mStorm; // the programs are its children
+        osg::Vec3 mPreviousCameraPosition;
     };
 
     class WeatherAlphaOperator : public osgParticle::Operator
@@ -783,6 +836,9 @@ namespace MWRender
                     osg::ref_ptr<osgParticle::ModularProgram> program = new osgParticle::ModularProgram;
                     if (occlusionEnabledForEffect)
                         program->addOperator(new WrapAroundOperator(mCamera, defaultWrapRange));
+                    else if (Settings::game().mWebBlizzardAnchor
+                        && mCurrentParticleEffect == Settings::models().mWeatherblizzard.get())
+                        program->addOperator(new StormAnchorOperator(mCamera, mParticleNode));
                     program->addOperator(new WeatherAlphaOperator(mPrecipitationAlpha, false));
                     program->setParticleSystem(ps);
                     mParticleNode->addChild(program);
