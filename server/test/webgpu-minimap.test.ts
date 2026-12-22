@@ -98,10 +98,10 @@ test('OT3-982: a pre-render stage clears with what OSG gave it at cull (the fog 
 test('OT3-982: local map cameras keep their frames until the WebGPU device records them, and rtt pass lines count fast-path draws', opts, () => {
   const lm = read(join(MW, 'localmap.cpp'));
   const cb = body(lm, 'void CameraLocalUpdateCallback::operator()(LocalMapRenderToTexture* node, osg::NodeVisitor* nv)');
-  const hold = cb.indexOf('if (MWRender::WebGpu::holdOneShotRtt() && node->mFramesHeld < kMaxFramesHeld)');
+  const hold = cb.search(/if \(\(MWRender::WebGpu::holdOneShotRtt\(\) \|\| MWRender::WebGpu::rttIncomplete\(node->getCamera\(nullptr\)\)\)\s*&& node->mFramesHeld < kMaxFramesHeld\)/);
   assert.ok(hold > 0 && hold < cb.indexOf('node->mFramesLeft--'), 'held before the countdown');
   srcMatch(cb, /#ifdef OMW_WEBGPU[\s\S]*holdOneShotRtt[\s\S]*#endif/);
-  srcMatch(lm, /#ifdef OMW_WEBGPU\s*\n[^#]*namespace MWRender::WebGpu\s*\{\s*bool holdOneShotRtt\(\);\s*\}\s*#endif/);
+  srcMatch(lm, /#ifdef OMW_WEBGPU\s*\n[^#]*namespace MWRender::WebGpu\s*\{\s*bool holdOneShotRtt\(\);[^}]*\}\s*#endif/);
   const bridge = read(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'));
   srcMatch(body(bridge, 'bool holdOneShotRtt()'), /return omw::wg::deviceStarting\(\);/);
   srcMatch(read(join(DIR, 'omw_webgpu.cpp')), /bool deviceStarting\(\)\s*\{\s*return g\.state == State::Requesting;\s*\}/);

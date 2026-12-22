@@ -831,6 +831,7 @@ namespace OmwWgpu
             std::vector<std::uint8_t> key;
             WGPURenderPipeline pipeline = nullptr; // null: createRenderPipelineAsync in flight or failed (OT3-1789)
             bool noted = false; // OT3-1836: a draw of this session is in the prewarm list
+            bool failed = false; // OT3-2084: the async creation failed: nothing will land here
             PipelineSlot(std::vector<std::uint8_t> k, WGPURenderPipeline p, bool n)
                 : key(std::move(k))
                 , pipeline(p)
@@ -2821,7 +2822,22 @@ namespace OmwWgpu
                 if (slot.key == scratchKeyBytes)
                 {
                     if (slot.pipeline == nullptr) // OT3-1789: createRenderPipelineAsync still in flight
-                        return nullptr;
+                    {
+                        if (slot.failed)
+                            return nullptr;
+                        if (!lastTarget.syncPipelines)
+                        {
+                            pipelineStats.onWaitingDraw(); // OT3-2084
+                            return nullptr;
+                        }
+                        // OT3-2084: this pass is drawn once and cannot wait for the one in flight (the
+                        // prewarm's, at a load): made now; onPipelineAsync drops the late one.
+                        withDescriptor(key, prog, [&](const WGPURenderPipelineDescriptor& d) {
+                            slot.pipeline = createNow(d);
+                        });
+                        if (slot.pipeline == nullptr)
+                            return nullptr;
+                    }
                     if (!slot.noted) // OT3-1836: a prewarmed one, drawn with for the first time this session
                     {
                         slot.noted = true;
@@ -2833,27 +2849,39 @@ namespace OmwWgpu
 
             WGPURenderPipeline p = nullptr;
             withDescriptor(key, prog, [&](const WGPURenderPipelineDescriptor& d) {
-                const double t0 = emscripten_get_now(); // OT3-1074 follow-up: pipelineMs
-                if (!pipelineStats.createSync())
+                if (!pipelineStats.createSync(lastTarget.syncPipelines))
                 {
+                    const double t0 = emscripten_get_now(); // OT3-1074 follow-up: pipelineMs
                     // OT3-1789: past this frame's sync budget, compile off the main thread. The entry
                     // stays null (its draws are skipped, never recorded) until the callback fills it.
                     bucket.emplace_back(scratchKeyBytes, nullptr, true); // recorded when it lands
                     pipelineStats.onAsyncStart();
+                    pipelineStats.onWaitingDraw(); // OT3-2084
                     startAsync(h, scratchKeyBytes, d, prog, false);
                     perf.pipelineMs += emscripten_get_now() - t0;
                     return;
                 }
-                p = wgpuDeviceCreateRenderPipeline(omw::wg::device(), &d);
-                perf.pipelineMs += emscripten_get_now() - t0;
+                p = createNow(d);
             });
             if (p == nullptr)
                 return nullptr;
-            pipelineStats.onSyncCreate();
-            ++perf.pipelinesCreated;
             bucket.emplace_back(scratchKeyBytes, p, true);
             lastPipeline.remember(scratchKeyBytes, p);
             recordPipeline(prog, scratchKeyBytes); // OT3-1792
+            return p;
+        }
+
+        // The scene's one synchronous creation (null when the device refuses it).
+        WGPURenderPipeline createNow(const WGPURenderPipelineDescriptor& d)
+        {
+            const double t0 = emscripten_get_now(); // OT3-1074 follow-up: pipelineMs
+            WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(omw::wg::device(), &d);
+            perf.pipelineMs += emscripten_get_now() - t0;
+            if (p != nullptr)
+            {
+                pipelineStats.onSyncCreate();
+                ++perf.pipelinesCreated;
+            }
             return p;
         }
 
@@ -3009,8 +3037,16 @@ namespace OmwWgpu
             for (PipelineSlot& slot : I.pipelines[pend->hash])
                 if (slot.key == pend->key)
                 {
+                    if (slot.pipeline)
+                    {
+                        // OT3-2084: a pass that could not wait made its own meanwhile, and draws hold it.
+                        if (pipeline)
+                            wgpuRenderPipelineRelease(pipeline);
+                        break;
+                    }
                     // A failed one keeps a null entry: retrying every frame would only fail again.
                     slot.pipeline = pipeline;
+                    slot.failed = !ok;
                     break;
                 }
         }
@@ -4123,6 +4159,11 @@ namespace OmwWgpu
     bool Scene::inFrame() const
     {
         return mImpl->frameOpen;
+    }
+
+    std::uint64_t Scene::waitingDraws() const
+    {
+        return mImpl->pipelineStats.waitingDraws;
     }
 
     bool Scene::textureUploaded(const TextureSource& src) const

@@ -36,6 +36,17 @@
 #include "util.hpp"
 #include "vismask.hpp"
 
+#ifdef OMW_WEBGPU
+// OT3-2084: the WebGPU engine (wasm-build/webgpu/osg/osg_wgpu_bridge.cpp defines these). The first: the
+// device is not up yet. The second: the camera's newest WebGPU picture lacks a draw whose pipeline is
+// still compiling.
+namespace MWRender::WebGpu
+{
+    bool holdOneShotRtt();
+    bool rttIncomplete(const osg::Camera* camera);
+}
+#endif
+
 namespace MWRender
 {
 
@@ -51,6 +62,19 @@ namespace MWRender
 
         void operator()(osg::Node* node, osg::NodeVisitor* nv)
         {
+#ifdef OMW_WEBGPU
+            // OT3-2084: one frame is not enough while a pipeline this picture needs is compiling (OT3-1789):
+            // the piece of armour that nobody had drawn before was missing from the doll until the next
+            // change of clothes. Drawn again, in the same pose, until nothing is missing; bounded.
+            constexpr int kMaxFramesHeld = 1200;
+            if (mRendered && mFramesHeld < kMaxFramesHeld
+                && (WebGpu::holdOneShotRtt()
+                    || WebGpu::rttIncomplete(static_cast<SceneUtil::RTTNode*>(node)->getCamera(nullptr))))
+            {
+                ++mFramesHeld;
+                mRendered = false;
+            }
+#endif
             if (!mRendered)
             {
                 mRendered = true;
@@ -77,12 +101,17 @@ namespace MWRender
             }
         }
 
-        void redrawNextFrame() { mRendered = false; }
+        void redrawNextFrame()
+        {
+            mRendered = false;
+            mFramesHeld = 0;
+        }
 
         unsigned int getLastRenderedFrame() const { return mLastRenderedFrame; }
 
     private:
         bool mRendered;
+        int mFramesHeld = 0; // OT3-2084: frames drawn again for this change (WebGPU only)
         unsigned int mLastRenderedFrame;
         osg::ref_ptr<osg::Node> mSubgraph;
     };

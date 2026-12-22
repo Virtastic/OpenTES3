@@ -429,6 +429,9 @@ namespace OmwWgpu
         // The camera publishes a water clip plane (`clipPlane`, water.cpp RTT cameras, WG8):
         // vertex modules get their .clip variant when the adapter has clip-distances.
         bool clipPlane = false;
+        // OT3-2084: this camera draws one small program once and is then read back or switched off (the
+        // world map overlay): its pipeline is made at once, past the per-frame budget (OT3-1789).
+        bool syncPipelines = false;
         // Conventions (wg_conventions.hpp): a canvas pass has native rows, a texture pass has y
         // flipped; both are standard Z (WG9: reversed-Z not adopted, wg_shadows.hpp
         // sceneDepthConvention). The bridge remaps the projection matrices the same way
@@ -491,6 +494,8 @@ namespace OmwWgpu
         bool beginFrame(std::uint64_t frameNumber);
         void endFrame();
         bool inFrame() const;
+        // OT3-2084: draws skipped so far whose pipeline is still compiling and will land (it only grows).
+        std::uint64_t waitingDraws() const;
         // OT3-1653: whether the texture is on the GPU as `src` describes it (its bytes are not needed again).
         bool textureUploaded(const TextureSource& src) const;
 

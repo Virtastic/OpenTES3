@@ -530,16 +530,16 @@ test('OT3-1789: first-sight pipelines past the per-frame sync budget compile wit
   // Live 72 h: one 2-5 s main-thread stall per WebGPU session at the first cell (drawMs 2-6 ms):
   // every new permutation was compiled synchronously in one task.
   srcMatch(logic, /static constexpr std::uint64_t kSyncPerFrame = [12];/);
-  srcMatch(logic, /bool createSync\(\) const \{ return syncThisFrame < kSyncPerFrame; \}/);
+  srcMatch(logic, /bool createSync\(bool now = false\) const \{ return now \|\| syncThisFrame < kSyncPerFrame; \}/);
   srcMatch(logic, /syncThisFrame = 0;/); // reset in beginFrame
   const pf = scene.slice(scene.indexOf('WGPURenderPipeline pipelineFor('), scene.indexOf('// ---- ?wgdump=1'));
   // The async branch comes before the sync call, and is guarded by the budget.
   // OT3-1792: the async call moved into startAsync (shared with the prewarm), called from the
   // budget branch of pipelineFor before its sync call.
   const asyncAt = pf.indexOf('startAsync(h, scratchKeyBytes, d, prog, false);');
-  const syncAt = pf.indexOf('wgpuDeviceCreateRenderPipeline(');
+  const syncAt = pf.indexOf('p = createNow(d);');
   assert.ok(asyncAt > 0 && syncAt > asyncAt, 'pipelineFor must try createRenderPipelineAsync before the sync call');
-  srcMatch(pf, /if \(!pipelineStats\.createSync\(\)\)/);
+  srcMatch(pf, /if \(!pipelineStats\.createSync\(lastTarget\.syncPipelines\)\)/);
   const sa = scene.slice(scene.indexOf('void startAsync('), scene.indexOf('struct PendingPipeline'));
   srcMatch(sa, /cb\.mode = WGPUCallbackMode_AllowSpontaneous;/);
   srcMatch(sa, /wgpuDeviceCreateRenderPipelineAsync\(/);

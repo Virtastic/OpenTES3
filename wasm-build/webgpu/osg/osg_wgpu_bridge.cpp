@@ -847,6 +847,8 @@ namespace
             t.clearDepthValue = static_cast<float>(cam->getClearDepth());
             // water.cpp publishes the GLES clip plane as a camera uniform (WG8).
             t.clipPlane = cam->getStateSet() && cam->getStateSet()->getUniform("clipPlane");
+            // OT3-2084: globalmap.cpp draws an overlay camera once (and reads it back for the save).
+            t.syncPipelines = cam->getName() == "GlobalMap";
             if (const osg::Viewport* vp = cam->getViewport())
             {
                 t.viewport[0] = static_cast<std::int32_t>(vp->x());
@@ -1852,6 +1854,7 @@ namespace
         unsigned rttDraws = 0;
         bool rttOpen = false;
         std::map<std::string, int> rttReported; // 1: a pass reported, 2: a pass with draws too
+        OneShotPasses oneShots; // OT3-2084: which cameras' newest picture is not whole
 
         void reportRttPass()
         {
@@ -1886,6 +1889,8 @@ namespace
         {
             reportRttPass();
             flushKeepReplays(); // OT3-1029 (round 11): while the uniforms the kept draws read are alive
+            oneShots.end(Scene::instance().waitingDraws());
+            oneShots.newFrame();
             Scene& scene = Scene::instance();
             if (scene.inFrame())
                 scene.endFrame();
@@ -2193,7 +2198,10 @@ namespace
     bool Recorder::ensureFrameAndPass(osg::RenderInfo& info)
     {
         if (!ensureFrame(info))
+        {
+            oneShots.lost(info.getCurrentCamera());
             return false;
+        }
         Scene& scene = Scene::instance();
         osg::State& state = *info.getState();
         osg::Camera* cam = info.getCurrentCamera();
@@ -2201,6 +2209,9 @@ namespace
         {
             const PassTarget t = targetFor(cam, state, &info);
             openRttReport(cam, t);
+            oneShots.begin(cam, scene.waitingDraws()); // OT3-2084
+            if (cam)
+                observer().watch(cam);
             if (!beginPostScene(cam, state, t)) // WG10: the scene camera renders into the post targets
             {
                 scene.beginPass(t);
@@ -3615,6 +3626,7 @@ namespace
         // The composite camera's pass (if open) ends; the next camera's draw reopens its own.
         scene.endPass();
         passOpen = false;
+        oneShots.end(scene.waitingDraws());
         PassTarget t;
         t.id = dst->id;
         t.surface = false;
@@ -3645,7 +3657,17 @@ namespace
                 d.gl = glStateOf(state);
                 CompositeInputs inputs(state, passConv);
                 d.inputs = &inputs;
+                const std::uint64_t waiting = scene.waitingDraws();
                 scene.draw(d);
+                if (scene.waitingDraws() != waiting)
+                {
+                    // OT3-2084: this layer's pipeline is still compiling. The layers blend in order, so
+                    // the map stops here and stays queued (compositemaprenderer.cpp puts a map back that
+                    // is not finished); drawn on without it, the far land lacked the layer for good.
+                    if (stateset)
+                        state.popStateSet();
+                    break;
+                }
             }
             else
                 logOnce("composite:pass", "[gpu] terrain composite pass without geometry or program: skipped");
@@ -3656,9 +3678,10 @@ namespace
         }
         gLeaf = leaf;
         scene.endPass();
-        if (plan.complete)
+        const bool complete = plan.complete && map.mCompiled == map.mDrawables.size();
+        if (complete)
             map.mDrawables = std::vector<osg::ref_ptr<osg::Drawable>>();
-        if (plan.generateMips)
+        if (complete && plan.generateMips)
             scene.generateMips(dst);
         logOnce("composite:first", "[gpu] terrain composite maps recorded into WebGPU textures");
     }
@@ -4760,6 +4783,7 @@ namespace omw::wg
                 gTextures.erase(it);
             }
             gCulledInClear.erase(static_cast<const osg::Camera*>(object));
+            gRecorder.oneShots.forget(object); // OT3-2084
             gCompositeTextures.erase(static_cast<const osg::Texture*>(object));
             ++gTextureMemoGen; // OT3-1023: textureSource's memo may hold either
             gQueryGeometries.erase(object);
@@ -4817,6 +4841,14 @@ namespace MWRender::WebGpu
     bool holdOneShotRtt()
     {
         return omw::wg::deviceStarting();
+    }
+
+    // OT3-2084: the camera's newest WebGPU picture has a hole: a draw was skipped because its pipeline is
+    // still compiling, or the frame had no surface. The cameras that draw once and are then switched off
+    // (characterpreview.cpp, localmap.cpp) draw again until it is false. False on a WebGL2 page.
+    bool rttIncomplete(const osg::Camera* camera)
+    {
+        return Scene::instance().ready() && gRecorder.oneShots.incomplete(camera);
     }
 }
 

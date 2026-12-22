@@ -1002,10 +1002,14 @@ namespace OmwWgpu
         // task (50-500 ms each on weak integrated GPUs: one 2-5 s stall per session, the browser's
         // "page is slowing down" prompt). At most kSyncPerFrame are made synchronously in a frame
         // (so a one-shot render-to-texture still gets its pipeline at once), the rest go async.
+        // OT3-2084: two were not enough for the pictures that are drawn once (OneShotPasses below).
         static constexpr std::uint64_t kSyncPerFrame = 2;
         std::uint64_t syncThisFrame = 0;
         std::uint64_t asyncStarted = 0, asyncPending = 0, asyncFailed = 0;
         std::uint64_t deferredDraws = 0; // primitives skipped while their pipeline was pending
+        // OT3-2084: the ones among them whose pipeline will still land (one that failed never does).
+        std::uint64_t waitingDraws = 0;
+        void onWaitingDraw() { ++waitingDraws; }
         void beginFrame(std::uint64_t frameNumber)
         {
             frame = frameNumber;
@@ -1013,7 +1017,8 @@ namespace OmwWgpu
             syncThisFrame = 0;
         }
         // True when the next new pipeline may be created synchronously in this frame.
-        bool createSync() const { return syncThisFrame < kSyncPerFrame; }
+        // `now`: a pass that is drawn once with one small program (PassTarget::syncPipelines).
+        bool createSync(bool now = false) const { return now || syncThisFrame < kSyncPerFrame; }
         void onSyncCreate()
         {
             ++syncThisFrame;
@@ -1044,6 +1049,70 @@ namespace OmwWgpu
         // The [gpu] line to print at most once per second, or empty when nothing changed:
         // "[gpu] pipelines created after warm-up: n (total t; in f frames, last frame F: k, worst w)".
         std::string takeLogLine();
+    };
+
+    // ---- OT3-2084: pictures that are drawn once ------------------------------------------------
+    // A draw whose pipeline is still compiling is skipped and drawn from the frame it lands (OT3-1789).
+    // The world gets that frame; a camera that draws once and is then switched off (the inventory doll,
+    // the race preview, a local map tile) does not, and its picture kept the hole. This remembers, for
+    // each render-to-texture camera, whether its newest frame skipped such a draw (waitingDraws grew
+    // between begin and end) or had no surface to record into (lost): the engine asks before it switches
+    // the camera off (MWRender::WebGpu::rttIncomplete).
+    class OneShotPasses
+    {
+    public:
+        void newFrame() { ++mFrame; }
+        // `waiting`: PipelineStats::waitingDraws now. Closes the pass before, if it is still open.
+        void begin(const void* camera, std::uint64_t waiting)
+        {
+            end(waiting);
+            Entry& e = entryOf(camera);
+            mOpen = &e;
+            mAtBegin = waiting;
+        }
+        void end(std::uint64_t waiting)
+        {
+            if (mOpen && waiting != mAtBegin)
+                mOpen->incomplete = true;
+            mOpen = nullptr;
+        }
+        void lost(const void* camera) { entryOf(camera).incomplete = true; }
+        bool incomplete(const void* camera) const
+        {
+            const auto it = mCameras.find(camera);
+            return it != mCameras.end() && it->second.incomplete;
+        }
+        void forget(const void* camera)
+        {
+            const auto it = mCameras.find(camera);
+            if (it == mCameras.end())
+                return;
+            if (mOpen == &it->second)
+                mOpen = nullptr;
+            mCameras.erase(it);
+        }
+
+    private:
+        struct Entry
+        {
+            std::uint64_t frame = 0;
+            bool incomplete = false;
+        };
+        // A camera may have several passes in one frame (it continues after a dispatch): they add up.
+        Entry& entryOf(const void* camera)
+        {
+            Entry& e = mCameras[camera]; // unordered_map: an entry does not move
+            if (e.frame != mFrame)
+            {
+                e.frame = mFrame;
+                e.incomplete = false;
+            }
+            return e;
+        }
+        std::unordered_map<const void*, Entry> mCameras;
+        Entry* mOpen = nullptr;
+        std::uint64_t mAtBegin = 0;
+        std::uint64_t mFrame = 1;
     };
 
     // ---- particles (WG7) ----------------------------------------------------------------------

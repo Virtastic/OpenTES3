@@ -47,6 +47,8 @@
 namespace MWRender::WebGpu
 {
     bool holdOneShotRtt();
+    // OT3-2084: the camera's newest WebGPU picture lacks a draw whose pipeline is still compiling.
+    bool rttIncomplete(const osg::Camera* camera);
 }
 #endif
 
@@ -955,8 +957,11 @@ namespace MWRender
         // context and the minimap of those cells stayed black for the session (requestMap does not
         // render a segment twice for the same neighbours). Keep the frames until WebGPU records them;
         // bounded, so a device that never comes cannot keep the camera drawing for ever.
+        // OT3-2084: and until the tile is whole: a pipeline that nobody needed before compiles off the main
+        // thread (OT3-1789) and its draws are skipped meanwhile, often for longer than the three frames.
         constexpr int kMaxFramesHeld = 1200;
-        if (MWRender::WebGpu::holdOneShotRtt() && node->mFramesHeld < kMaxFramesHeld)
+        if ((MWRender::WebGpu::holdOneShotRtt() || MWRender::WebGpu::rttIncomplete(node->getCamera(nullptr)))
+            && node->mFramesHeld < kMaxFramesHeld)
         {
             ++node->mFramesHeld;
             traverse(node, nv);

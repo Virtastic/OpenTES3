@@ -297,6 +297,72 @@ int main()
         CHECK_EQ(st.created, 40u);
     });
 
+    run("a picture drawn once waits for what is still compiling (OT3-2084)", [] {
+        // The inventory doll with 6 kinds of material nobody drew before: 2 pipelines are made at once,
+        // 4 land three frames later. DrawOnceCallback drew frame 1 only: 4 pieces were missing for good.
+        PipelineStats st;
+        OneShotPasses passes;
+        int doll = 0, map = 0;
+        CHECK(!passes.incomplete(&doll)); // never drawn on WebGPU (a WebGL2 page): nothing to wait for
+        auto pass = [&](const void* camera, int waits) {
+            passes.newFrame();
+            passes.begin(camera, st.waitingDraws);
+            for (int i = 0; i < waits; ++i)
+                st.onWaitingDraw();
+            passes.end(st.waitingDraws);
+        };
+        pass(&doll, 4);
+        CHECK(passes.incomplete(&doll));
+        CHECK(!passes.incomplete(&map));
+        pass(&map, 0); // another camera's pass changes nothing for the doll
+        CHECK(passes.incomplete(&doll));
+        pass(&doll, 1); // three of the four landed
+        CHECK(passes.incomplete(&doll));
+        pass(&doll, 0); // all of them: this frame's picture is whole, the camera may stop
+        CHECK(!passes.incomplete(&doll));
+
+        // A pass whose frame had no surface drew nothing at all.
+        passes.lost(&map);
+        CHECK(passes.incomplete(&map));
+        pass(&map, 0);
+        CHECK(!passes.incomplete(&map));
+
+        // begin() without end() (the next camera's pass) closes the one before.
+        passes.newFrame();
+        passes.begin(&doll, st.waitingDraws);
+        st.onWaitingDraw();
+        passes.begin(&map, st.waitingDraws);
+        passes.end(st.waitingDraws);
+        CHECK(passes.incomplete(&doll));
+        CHECK(!passes.incomplete(&map));
+        // A camera of two passes in one frame (it continues after a dispatch or an inner pass): both count.
+        passes.newFrame();
+        passes.begin(&doll, st.waitingDraws);
+        st.onWaitingDraw();
+        passes.end(st.waitingDraws);
+        passes.begin(&doll, st.waitingDraws);
+        passes.end(st.waitingDraws);
+        CHECK(passes.incomplete(&doll));
+        pass(&doll, 0);
+        CHECK(!passes.incomplete(&doll));
+        // A deleted camera's address may come back as another camera.
+        pass(&doll, 1);
+        passes.forget(&doll);
+        CHECK(!passes.incomplete(&doll));
+        passes.end(st.waitingDraws); // nothing open
+        CHECK(!passes.incomplete(&doll));
+    });
+
+    run("a one-shot pass of a small program makes its pipeline at once (OT3-2084)", [] {
+        PipelineStats st;
+        st.beginFrame(1);
+        for (std::uint64_t i = 0; i < PipelineStats::kSyncPerFrame; ++i)
+            st.onSyncCreate();
+        CHECK(!st.createSync());
+        CHECK(!st.createSync(false));
+        CHECK(st.createSync(true)); // the world map overlay: drawn once, then read back into the save
+    });
+
     run("pipeline creation is counted per frame after warm-up (OT3-248 acceptance)", [] {
         PipelineStats st;
         st.beginFrame(1);
