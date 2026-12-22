@@ -92,10 +92,10 @@ test('expireSoldStock trims only a surplus seen at two restocks in a row, never 
   const quest = (k: string) => k === 'quest_ring';
   const first = expireSoldStock(items, origin, undefined, quest);
   assert.equal(first.removed, 0, 'a fresh sale stays buyable back for a restock period');
-  assert.deepEqual(first.seen.sort(), ['arrow', 'ash_yam']);
-  const second = expireSoldStock(items, origin, ['arrow'], quest);
+  assert.deepEqual(first.seen, { arrow: 5, ash_yam: 2 });
+  const second = expireSoldStock(items, origin, { arrow: 5 }, quest);
   assert.equal(second.removed, 5);
-  assert.deepEqual(second.seen, ['ash_yam'], 'the yam was new at this restock: it waits one more');
+  assert.deepEqual(second.seen, { ash_yam: 2 }, 'the yam was new at this restock: it waits one more');
   assert.deepEqual(items, [{ id: 'arrow', n: 10 }, { id: 'potion_cure', n: 1 }, { id: 'Ash_Yam', n: 2 }, { id: 'quest_ring', n: 1 }]);
   assert.equal(expireSoldStock(items, origin, second.seen, quest).removed, 2);
   assert.deepEqual(items, [{ id: 'arrow', n: 10 }, { id: 'potion_cure', n: 1 }, { id: 'quest_ring', n: 1 }]);

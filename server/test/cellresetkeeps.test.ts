@@ -20,10 +20,10 @@ for (const restock of [true, false]) {
     await cs.ready();
     const doc = await cs.get(CELL);
     doc.containers['m:1'] = { items: [{ id: 'misc_com_bottle_01', n: 2 }], stateSeq: 3, origin: [{ id: 'misc_com_bottle_01', n: 2 }],
-      gold: 10, goldOrigin: 100, levStock: LEV.map((e) => ({ ...e, got: e.got.map((g) => ({ ...g })) })), soldSeen: ['iron dagger'] };
+      gold: 10, goldOrigin: 100, levStock: LEV.map((e) => ({ ...e, got: e.got.map((g) => ({ ...g })) })), soldSeen: { 'iron dagger': 1 } };
     const after = await cs.resetCell(CELL);
     assert.deepEqual(after.containers['m:1']?.levStock, LEV, 'the merchant lost its levelled restock entries');
-    if (!restock) assert.deepEqual(after.containers['m:1']?.soldSeen, ['iron dagger']);
+    if (!restock) assert.deepEqual(after.containers['m:1']?.soldSeen, { 'iron dagger': 1 });
   });
 
   test(`a cell reset keeps each character's plant roll (restockOnReset=${restock})`, async () => {

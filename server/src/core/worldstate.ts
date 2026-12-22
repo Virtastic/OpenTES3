@@ -33,7 +33,7 @@ import { refusals } from './refusals';
 import { itemSources } from './itemsource';
 import { openTake, resumeTakes, type OpenTake } from './opentakes'; // OT3-1063 finding 915
 import type { SavedTake } from '../persist/playerstore';
-import { addStates, takeStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
+import { addStates, dropOldStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
 import type { ItemStateDoc, OwedSpawn } from '../persist/playerstore';
 import { notePickedSoul } from './pickedsouls';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
@@ -854,36 +854,51 @@ export function noteStockShort(cont: CellDoc['containers'][string], itemId: stri
 
 /** OT3-367: SOLD-IN STOCK EXPIRES. A shared merchant kept everything every player ever sold it,
  *  so its stock (and the cell doc) only grew, up to the 512-entry cap past which every sale of a
- *  new kind is refused. At each 24h restock, per record id, the surplus over the first-seen
- *  stock (`origin`; 0 for an id it never held) that was ALSO a surplus at the previous restock
- *  is removed: a sale stays buyable back for at least one restock period (one to two game days).
- *  Quest items are never touched. `seen` is the previous restock's surplus ids; returns the
- *  units removed and this restock's surplus ids (what is still over, after the trim). */
-export function expireSoldStock(items: ContainerItems, origin: ContainerItems, seen: readonly string[] | undefined,
-  keep: (id: string) => boolean = () => false): { removed: number; seen: string[] } {
+ *  new kind is refused. At each 24h restock, per record id, the units over the first-seen stock
+ *  (`origin`; 0 for an id it never held) that were ALSO over it at the previous restock are
+ *  removed: a sale stays buyable back for at least one restock period (one to two game days).
+ *  Quest items are never touched. `seen` is what was over at the previous restock and has not been
+ *  bought since (noteSoldTaken); returns the units removed and what is still over, after the trim.
+ *  Finding 917: UNITS, NOT IDS. `seen` named the ids only, so at a trader where others sell the same
+ *  thing every day a sale of a minute ago went with yesterday's (a list stored so names none here). */
+export function expireSoldStock(items: ContainerItems, origin: ContainerItems, seen: Readonly<Record<string, number>> | undefined,
+  keep: (id: string) => boolean = () => false): { removed: number; seen: Record<string, number> } {
   const base = new Map<string, number>();
   for (const o of origin) base.set(o.id.toLowerCase(), (base.get(o.id.toLowerCase()) ?? 0) + o.n);
   const have = new Map<string, number>();
   for (const i of items) have.set(i.id.toLowerCase(), (have.get(i.id.toLowerCase()) ?? 0) + i.n);
-  const before = new Set(seen ?? []);
-  const next: string[] = [];
+  const before = new Map(Object.entries(seen ?? {}));
+  const next: Record<string, number> = {};
   let removed = 0;
   for (const [k, n] of have) {
     if (k === GOLD || keep(k)) continue;
-    let over = n - (base.get(k) ?? 0);
+    const over = n - (base.get(k) ?? 0);
     if (over <= 0) continue;
-    if (!before.has(k)) { next.push(k); continue; }
-    // Trim the surplus from the last stacks first (a put appends; the roll's stack comes first).
-    for (let j = items.length - 1; j >= 0 && over > 0; j--) {
+    const old = Math.min(over, before.get(k) ?? 0);
+    if (over > old) next[k] = over - old;
+    // Trim from the last stacks first (a put appends; the roll's stack comes first).
+    let left = old;
+    for (let j = items.length - 1; j >= 0 && left > 0; j--) {
       const it = items[j]!;
       if (it.id.toLowerCase() !== k) continue;
-      const cut = Math.min(it.n, over);
-      takeStates(it, cut); // OT3-969: the sold-in stacks (put last) are the surplus, their states with them
-      it.n -= cut; over -= cut; removed += cut;
+      const cut = Math.min(it.n, left);
+      dropOldStates(it, cut, over - old); // OT3-969: the sold-in stacks are the surplus, their states with them
+      it.n -= cut; left -= cut; removed += cut;
       if (it.n === 0) items.splice(j, 1);
     }
   }
   return { removed, seen: next };
+}
+
+/** Finding 917: some of `itemId` just left a merchant's row: of what was over its first-seen stock at the last restock,
+ *  no more is left than is over it now. */
+export function noteSoldTaken(cont: Pick<CellDoc['containers'][string], 'items' | 'origin' | 'soldSeen'>, itemId: string): void {
+  const k = itemId.toLowerCase();
+  if (cont.soldSeen?.[k] === undefined) return;
+  const count = (list: ContainerItems | undefined): number => (list ?? []).reduce((n, i) => n + (i.id.toLowerCase() === k ? i.n : 0), 0);
+  const over = count(cont.items) - count(cont.origin);
+  if (over > 0) cont.soldSeen[k] = Math.min(cont.soldSeen[k], over); else delete cont.soldSeen[k];
+  if (Object.keys(cont.soldSeen).length === 0) delete cont.soldSeen;
 }
 
 /** Finding 788: A TRADER WHO DIED IS A BODY. The purse is what makes a row one shop for everybody (containerView), and
@@ -8009,7 +8024,7 @@ export class WorldState {
         // OT3-367: what players sold in, still there a restock later, goes (stock stays bounded).
         if (cont.origin) {
           const exp = expireSoldStock(cont.items, cont.origin, cont.soldSeen, (k) => this.questItems.has(k));
-          if (exp.seen.length) cont.soldSeen = exp.seen; else delete cont.soldSeen;
+          if (Object.keys(exp.seen).length) cont.soldSeen = exp.seen; else delete cont.soldSeen;
           this.cells.markDirty(cellKey);
           if (exp.removed > 0) {
             changed = true;
@@ -8687,6 +8702,7 @@ export class WorldState {
       item!.n -= fromBase;
       if (item!.n === 0) view.items.splice(view.items.indexOf(item!), 1);
       // OT3-640: a merchant's fixed stock just went short: its return timer starts at the sale.
+      if (shared) noteSoldTaken(cont, itemId); // finding 917
       if (shared && this.fixedStockHours > 0) noteStockShort(cont, itemId, nowHView, this.neverRestocks);
       // OT3-367: taking back what this character stored in its own copy is not loot: no new
       // trade window for a bound item (only an id the container's own roll has opens one).

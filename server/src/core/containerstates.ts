@@ -118,6 +118,12 @@ export function takeStates(e: StatedEntry, n: number): ItemStateDoc[] {
   return moved;
 }
 
+/** Finding 917: `cut` of the units players sold in leave `e` (its count not lowered yet) and `rest` of them stay: the
+ *  newest stateful stacks stay, up to `rest`; an older or a fresh unit goes first. */
+export function dropOldStates(e: StatedEntry, cut: number, rest: number): void {
+  if (e.st) setStates(e, fitted(e.st, Math.max(rest, unitsOf(e.st) - cut)));
+}
+
 /** OT3-972: at most this many stateful stacks of one entry go on the wire (the newest), and
  *  at most WIRE_STACKS_TOTAL in one message; past either the rest show fresh on the client
  *  (fidelity, never an item: the row keeps them all). */
