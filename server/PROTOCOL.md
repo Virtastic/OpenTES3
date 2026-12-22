@@ -436,7 +436,9 @@ Server → client:
   ticket (`layerRedirect` mirror; at most three moves in two minutes per tab), never redials.
 - `{"t":"SessionDisconnect", "code":"<CODE>", "detail":"human-readable"}` then close.
   Codes: `BAD_PROTO BAD_ENGINE BAD_CONTENT AUTH_FAILED BANNED SUPERSEDED KICKED RATE
-  BACKLOG IP_CAP SERVER_FULL TEST_BUILD SHUTDOWN REDIRECT`. `REDIRECT` = follows a
+  BACKLOG IP_CAP SERVER_FULL TEST_BUILD SHUTDOWN REDIRECT`. `SERVER_FULL` = wait: no place
+  (answered to the login, never to the hello, with the number in line; the ticket or token is not
+  spent; redial every 4-8 s, 20 s of silence lets the next one pass) or a busy sim peer. `REDIRECT` = follows a
   `SessionRedirect` (not a failure). With layers on, `SUPERSEDED` is also the refusal for a
   character leased to a layer the gateway no longer routes, and the drop of a session whose
   layer lost the account's lease. `TEST_BUILD` = a test-hook client in a

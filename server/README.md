@@ -150,7 +150,7 @@ Note `plugins` is a top-level key — in an override file it must appear **befor
 | `[limits] maxHitDamage` | `1000` | sanity bound on relayed damage / effect magnitudes (not balance) |
 | `[server] name` | `"OpenTES3 server"` | shown in `SessionHelloOk` and `/status` |
 | `[server] motd` | `"Welcome."` | sent in `SessionWelcome` + as a server chat line on join |
-| `[server] maxPlayers` | `256` | sessions past Hello are counted; an unmeasured guess, replaced by `measuredCapacityPerRegion` x regions when that is set (OT3-139) |
+| `[server] maxPlayers` | `256` | judged at the login: a dropped player's place is kept 2 minutes, everybody else waits in line in the order they came (`src/core/worldline.ts`); an unmeasured guess, replaced by `measuredCapacityPerRegion` x regions when that is set (OT3-139) |
 | `[server] password` | `""` | the sim peer's credential only (checked for system peers, never for players); empty = generated into `<dataDir>/peer-password` on first start |
 | `[login] allowRegistration` | `true` | `false` refuses `SessionRegister` |
 | `[login] requireInvite` | `false` | `true`: a NEW account needs the invite code once (SSO sign-up, `SessionRegister`); the server generates the code (OT3-700) |
