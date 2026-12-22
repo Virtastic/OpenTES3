@@ -287,10 +287,10 @@ test('net.lua still carries a page-supplied plugin sha256', clientOpts, () => {
 
 // Backlog 389: a sequential miss prefetches the next chunk of the same file in the worker.
 test('streamfs prefetches the next chunk after a sequential miss', sfsOpts, () => {
-  assert.ok(sfs.includes('if (m.next && m.pkey && !prefetch)'), 'one outstanding prefetch, persistable URLs only');
-  // Waits for it -- bounded by a cache step, so a stalled prefetch cannot run the read past the
-  // page's timeout (prod 2026-10-19).
-  assert.ok(sfs.includes('try { await Promise.race([prefetch.done, nap(CACHE_MS)]); }'), 'a read of the chunk in flight must wait for it, not refetch');
+  assert.ok(sfs.includes('if (m.next && m.pkey && !ahead)'), 'one outstanding prefetch, persistable URLs only');
+  // Joined, not refetched (finding 667; streamfs-readahead.test.ts runs it), and what the read has left of its
+  // time shrinks by the wait, so a stalled read-ahead cannot run it past the page's timeout (prod 2026-10-19).
+  assert.ok(sfs.includes('BUDGET_MS - (Date.now() - t0)'), 'the wait counts against the read\'s own time');
   assert.ok(sfs.includes('S.lastMiss.end === start'), 'sequential = this miss starts where the last one ended');
 });
 

@@ -86,7 +86,7 @@ await assert.rejects(rf('u', 0, 2, 1), /Failed to fetch/);
 assert.equal(calls, 1, 'tries=1 is one attempt');
 {
   const pre = src.slice(src.indexOf('SEQUENTIAL PREFETCH'), src.indexOf('} catch (err) {', src.indexOf('SEQUENTIAL PREFETCH')));
-  assert.ok(/rangeFetch\(m\.url, m\.next\.start, m\.next\.end, 1, 10000\)/.test(pre) && !/await fetch\(/.test(pre), 'the prefetch goes through rangeFetch');
+  assert.ok(/chunkFetch\(nkey, m\.url, start, end, 2, 20000, \{\}\)/.test(pre) && !/await fetch\(/.test(pre), 'the prefetch goes through rangeFetch (chunkFetch)');
 }
 
 // A 200 IS THE WHOLE FILE (the Range was ignored): only the requested slice comes back.

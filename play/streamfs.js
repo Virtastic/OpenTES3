@@ -84,14 +84,7 @@
       let ctrl, data, pageT0 = 0;
       const handles = new Map();   // id -> FileSystemFileHandle
       const files = new Map();     // id -> File (cached getFile() result)
-      let prefetch = null;         // {ckey, done}: the one outstanding sequential prefetch (backlog 389)
-      // OT3-648: THE CELL PREFETCH'S CHUNKS IN FLIGHT, ckey -> {wanted, done}. Crossing into a cell
-      // whose files the prefetch was still pulling, the game read the same chunk again from byte
-      // 0 beside it, and 1.5 s later the prefetch gave its half-downloaded copy up (yielded): on a
-      // slow link that was the chunk's whole time twice over, with the main thread blocked. The
-      // game's read now joins the fetch already under way (done) and marks it wanted, so it is
-      // not given up.
-      const pfFlight = new Map();
+      let ahead = false;           // the one outstanding sequential read-ahead (backlog 389)
       // ONE DROPPED REQUEST WAS FATAL. A range read that failed threw straight into the engine
       // ("read failed"), and one that hung became "read timeout" after 30 s: prod 2026-10-15, a
       // player on a slow link stuck on the loading screen for five minutes, another's game dead
@@ -164,6 +157,29 @@
           if (last.http >= 400 && last.http < 500 && last.http !== 408 && last.http !== 429) throw fail(last);
         }
         throw fail(last);
+      }
+      // OT3-648: THE CELL PREFETCH'S CHUNKS IN FLIGHT, ckey -> {wanted, done}. Crossing into a cell
+      // whose files the prefetch was still pulling, the game read the same chunk again from byte
+      // 0 beside it, and 1.5 s later the prefetch gave its half-downloaded copy up (yielded): on a
+      // slow link that was the chunk's whole time twice over, with the main thread blocked. The
+      // game's read now joins the fetch already under way (done) and marks it wanted, so it is
+      // not given up.
+      const pfFlight = new Map();
+      // Finding 667: EVERY FETCH OF A STORED CHUNK GOES THROUGH HERE, so no chunk is downloaded twice at
+      // once: whoever comes second takes the first one's bytes (joined; the first one stores them), and
+      // fetches itself only if that failed.
+      async function chunkFetch(ckey, url, start, end, tries, budget, fl) {
+        if (!ckey) return { buf: await rangeFetch(url, start, end, tries, budget) };
+        const t0 = Date.now();
+        for (let f; (f = pfFlight.get(ckey));) {
+          if (fl.wanted) f.wanted = true;
+          const buf = await f.done;
+          if (buf) return { buf, joined: true };
+        }
+        const p = rangeFetch(url, start, end, tries, budget - (Date.now() - t0), fl); // the wait counts
+        fl.done = p.then((b) => b, () => undefined);
+        pfFlight.set(ckey, fl);
+        try { return { buf: await p }; } finally { pfFlight.delete(ckey); }
       }
       // BACKGROUND WARM-UP. A first read of any chunk is a network round trip with the game's
       // main thread blocked on it (fetchChunkSync), which is the mid-play hitch players see when
@@ -391,7 +407,8 @@
       // ask the network too and take whichever arrives first. A network failure still waits for
       // the store. Returns { buf, net } -- net: the bytes came from the network (worth storing).
       const HEDGE_MS = 150;
-      async function readChunk(url, start, end, ckey) {
+      async function readChunk(url, start, end, ckey, budget = BUDGET_MS) {
+        const net = () => chunkFetch(ckey, url, start, end, ATTEMPTS, budget, { wanted: true });
         if (ckey) {
           let settled = false;
           const fromStore = Promise.resolve().then(() => cacheRead(ckey))
@@ -402,15 +419,16 @@
             const v = await fromStore; // answered just as the hedge timer fired
             if (v) return { buf: v, net: false };
           } else {
-            const fromNet = rangeFetch(url, start, end).then((b) => ({ b }), (err) => ({ err }));
+            const fromNet = net().then((r) => ({ b: r.buf, joined: r.joined }), (err) => ({ err }));
             const first = await Promise.race([fromStore.then((b) => (b ? { b, store: true } : fromNet)), fromNet]);
-            if (first.b) return { buf: first.b, net: !first.store };
+            if (first.b) return { buf: first.b, net: !first.store, file: first.joined };
             const late = await fromStore; // the network failed: the store is the last chance
             if (late) return { buf: late, net: false };
             throw first.err;
           }
         }
-        return { buf: await rangeFetch(url, start, end), net: true };
+        const r = await net();
+        return { buf: r.buf, net: true, file: r.joined };
       }
       // BEFORE THE ENGINE STARTS (index.html, boot): fill the store with what the engine is about to
       // read in one blocking call, while the page can still show it. Four lanes in parallel, every
@@ -587,16 +605,13 @@
               buf = cacheDead ? undefined : await cacheRead(ckey);
               if (buf) await opfsAdopt(j.f.pkey, ckey, j.s, buf, chunk);
             }
-            const prior = urgent && !buf ? pfFlight.get(ckey) : undefined;
-            if (prior) { prior.wanted = true; buf = await prior.done; }
             if (!buf) {
-              const fl = { wanted: urgent, done: null };
-              const p = rangeFetch(j.f.url, j.s, end, 2, 20000, fl);
-              fl.done = p.then((b) => b, () => undefined);
-              pfFlight.set(ckey, fl);
-              try { buf = await p; } finally { pfFlight.delete(ckey); }
-              fetched++;
-              if (!(await opfsPut(j.f.pkey, j.s, buf, chunk))) await cachePut(ckey, buf);
+              const r = await chunkFetch(ckey, j.f.url, j.s, end, 2, 20000, { wanted: urgent });
+              buf = r.buf;
+              if (!r.joined) {
+                fetched++;
+                if (!(await opfsPut(j.f.pkey, j.s, buf, chunk))) await cachePut(ckey, buf);
+              }
             }
           } catch (err) {
             if (err && err.yielded) return one(j); // waits out the game's read, then this chunk again
@@ -725,16 +740,10 @@
             // await, so it cannot yield meanwhile), and its bytes are taken below (it stores them).
             const joined = ckey ? pfFlight.get(ckey) : undefined;
             if (joined) { joined.wanted = true; postMessage({ pfJoined: 1 }); }
-            if (ckey && prefetch && prefetch.ckey === ckey) {
-              // A prefetch of exactly this chunk may be in flight (backlog 389): wait for it
-              // rather than fetching the same bytes twice -- but no longer than a cache step: the
-              // prefetch has its own 10 s fetch and two cache steps, and stacking them under this
-              // read ran the worker past the page's limit.
-              try { await Promise.race([prefetch.done, nap(CACHE_MS)]); } catch (e) { /* best effort */ }
-            }
+            const t0 = Date.now();
             const fromPf = joined ? await joined.done : undefined;
             const fromFile = fromPf ? undefined : ckey ? await opfsGetInTime(m.pkey, m.start, m.end, m.chunk) : undefined;
-            const got = fromPf ? { buf: fromPf, net: false, file: true } : fromFile ? { buf: fromFile, net: false, file: true } : await readChunk(m.url, m.start, m.end, ckey);
+            const got = fromPf ? { buf: fromPf, net: false, file: true } : fromFile ? { buf: fromFile, net: false, file: true } : await readChunk(m.url, m.start, m.end, ckey, BUDGET_MS - (Date.now() - t0));
             buf = got.buf;
             // Not awaited: the copy into the shared buffer below reads buf, the store keeps its own
             // reference, and nothing mutates buf afterwards. A chunk from the network or the old
@@ -759,20 +768,22 @@
           // critical path, so the next miss is a Cache API hit. One outstanding at a time,
           // and only for persistable (same-origin, unsigned) URLs: the cache key is the
           // same formula the read path uses, so nothing else changes.
-          if (m.next && m.pkey && !prefetch) {
-            const nkey = 'https://sfs.chunk/' + encodeURIComponent(m.pkey) + '/' + m.next.start;
-            prefetch = { ckey: nkey, done: (async () => {
+          // Finding 667: the store is the FILE store first. Looking in the Cache API only, this fetched
+          // every piece that was on the device again, and the read of it waited for that.
+          if (m.next && m.pkey && !ahead) {
+            ahead = true;
+            const { start, end } = m.next, nkey = 'https://sfs.chunk/' + encodeURIComponent(m.pkey) + '/' + start;
+            (async () => {
               try {
-                // The read path awaits this, so every cache call here has the deadline too.
+                // Both looks have a deadline; a store too slow to say is left alone.
+                if (await Promise.race([opfsHas(m.pkey, start, m.chunk), nap(OPFS_MS)]) !== false) return;
                 if (await cacheMatch(nkey, false)) return;
-                // ONE rangeFetch attempt, not a bare fetch: a bare fetch had no deadline, so a stalled
-                // prefetch held the read of this very chunk (which awaits it above) past the 60 s
-                // main-thread timeout -- the game died on "read timeout" -- and a 200 stored the
-                // whole file as this chunk.
-                await cachePut(nkey, await rangeFetch(m.url, m.next.start, m.next.end, 1, 10000));
+                // In flight for all to see: the game's read of this chunk joins it.
+                const r = await chunkFetch(nkey, m.url, start, end, 2, 20000, {});
+                if (!r.joined && !(await opfsPut(m.pkey, start, r.buf, m.chunk))) await cachePut(nkey, r.buf);
               } catch (e) { /* best effort: the read path fetches it itself */ }
-              finally { prefetch = null; }
-            })() };
+              finally { ahead = false; }
+            })();
           }
         } catch (err) {
           // WHY, for the page's error line: ASCII in the shared buffer, its length as -1 - n.
