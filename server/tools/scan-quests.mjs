@@ -406,6 +406,61 @@ export function speakerCreditLocals(stages, infoActor, scripts, classes, placed,
   return out;
 }
 
+/** Finding 786: a script's own local that is all that stops it from handing its reward over again. DaedraBoethiah2 gives
+ *  Goldbrand, writes DA_Boethiah 70 and sets `state` to 10; it asks for the quest at 60 OR LATER and for state 0. A friend
+ *  who was credited 70, and Goldbrand with it, had state 0: one click on the shrine was a second Goldbrand. Every other
+ *  shrine asks for a stage it has left. Returns { quest: { index: ["local@refKey"] } } for creditLocals (096's mirror). */
+export function scriptCreditLocals(scripts, classes, placed) {
+  const refsOf = new Map(); // object id -> [refKey]
+  for (const [refKey, p] of placed ?? []) {
+    const id = String(p?.id ?? '').toLowerCase();
+    if (id) (refsOf.get(id) ?? refsOf.set(id, []).get(id)).push(String(refKey).toLowerCase());
+  }
+  const holds = (op, a, b) => (op === '<' ? a < b : op === '<=' ? a <= b : op === '>' ? a > b : op === '>=' ? a >= b : op === '!=' ? a !== b : a === b);
+  const out = {};
+  for (const [id, text] of scripts) {
+    if (classes[id]?.run !== 'client') continue;
+    const keys = (classes[id].attachedTo ?? []).flatMap((o) => refsOf.get(String(o).toLowerCase()) ?? []);
+    if (keys.length === 0 || keys.length > 8) continue; // a unique object only: never every same-named local
+    const row = (quest, index, name) => {
+      const list = ((out[quest] ??= {})[index] ??= []);
+      for (const k of keys) if (!list.includes(`${name}@${k}`)) list.push(`${name}@${k}`);
+      list.sort();
+    };
+    const locals = new Set([...text.matchAll(/^\s*(?:short|long|float)\s+([a-z_]\w*)/gim)].map((m) => m[1].toLowerCase()));
+    const open = []; // the blocks we are in: { cond, stages, sets, gives }
+    const close = () => {
+      const b = open.pop();
+      if (!b) return;
+      const conds = [...open.map((o) => o.cond), b.cond];
+      for (const [quest, index] of b.stages) {
+        for (const [name, value] of b.sets) {
+          const own = conds.map((c) => new RegExp(`(?:^|[\\s(])${name}\\s*(==|!=|<=|>=|<|>|=)\\s*(-?\\d+)`, 'i').exec(c)).filter(Boolean);
+          const spent = own.some((m) => holds(m[1], 0, Number(m[2])) && !holds(m[1], value, Number(m[2])));
+          const stillAsked = conds.every((c) => {
+            const m = /getjournalindex[\s,]+"?([\w']+)"?[\s)]*(==|!=|<=|>=|<|>|=)\s*(\d+)/i.exec(c);
+            return !m || m[1].toLowerCase() !== quest || holds(m[2], index, Number(m[3]));
+          });
+          if (b.gives && spent && stillAsked) row(quest, index, name);
+        }
+      }
+    };
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.replace(/;.*$/, '').trim();
+      const top = open[open.length - 1];
+      let m;
+      if (/^if\b/i.test(line)) open.push({ cond: line.slice(2), stages: [], sets: [], gives: false });
+      else if (/^else/i.test(line)) { close(); open.push({ cond: line.replace(/^else(if)?/i, ''), stages: [], sets: [], gives: false }); }
+      else if (/^endif\b/i.test(line)) close();
+      else if (!top) continue;
+      else if ((m = /^journal[\s,]+"?([\w']+)"?[\s,]+(\d+)/i.exec(line))) top.stages.push([m[1].toLowerCase(), Number(m[2])]);
+      else if ((m = /^set\s+([a-z_]\w*)\s+to\s+\(?\s*(-?\d+)\s*\)?$/i.exec(line)) && locals.has(m[1].toLowerCase())) top.sets.push([m[1].toLowerCase(), Number(m[2])]);
+      else if (/^"?player"?\s*->\s*additem\b/i.test(line)) top.gives = true;
+    }
+  }
+  return out;
+}
+
 /** Finding 117 (OT3-1580): member-reads.json -- cellKey -> refKey -> [locals]: every placed ref
  *  whose local a CLIENT-class script reads as `<object>.<local>` (other than through its own
  *  attached script). A character's locals are filed per cell and replayed with that cell, so
@@ -3227,6 +3282,15 @@ export function scan(files, opts = {}) {
   // OT3-1063 (finding 396): the speaker locals a credited friend needs (votes, a wife's word, a deal).
   const infoActor = new Map(sources.filter((x) => x.actor).map((x) => [x.from, x.actor]));
   for (const [q, byIdx] of Object.entries(speakerCreditLocals(stages, infoActor, db.scripts, classes, db.placed))) {
+    if (!quests[q]) continue;
+    for (const [idx, names] of Object.entries(byIdx)) {
+      const row = ((quests[q].creditLocals ??= {})[idx] ??= []);
+      for (const n of names) if (!row.includes(n)) row.push(n);
+      row.sort();
+    }
+  }
+  // Finding 786: the local that keeps a shrine from paying twice.
+  for (const [q, byIdx] of Object.entries(scriptCreditLocals(db.scripts, classes, db.placed))) {
     if (!quests[q]) continue;
     for (const [idx, names] of Object.entries(byIdx)) {
       const row = ((quests[q].creditLocals ??= {})[idx] ??= []);
