@@ -10,7 +10,7 @@
 #   content-table.json (gen-content-table.mjs: items, spells, races, classes, ...)
 #   door-links.json (door-links.mjs: which cell each load door leads to, travel destinations)
 #   cell-water.json (cell-water.mjs: interior water levels and door landings, OT3-534)
-#   weather-regions.json (weather-regions.mjs: regions, their weather chances, each exterior's region, OT3-582)
+#   weather-regions.json (weather-regions.mjs: regions, their weather chances, the region of each exterior and each interior with a sky, OT3-582, finding 721)
 #   content-list.txt (the resolved list every generator read, absolute paths, load order)
 #   tables-stamp.json (tables-stamp.mjs: schema, content names/sizes/sha256, encoding, tool, time)
 # Every generator reads the SAME resolved list, so the tables of one set always agree.

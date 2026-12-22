@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-582: the weather regions of the content (weather-regions.json, tools/weather-regions.mjs,
 // part of every table set: tools/build-tables.sh). Which regions exist, each one's weather chances,
-// and the region of every exterior cell. core/weather.ts judges a client's region declaration and
+// and the region of every exterior cell and every interior with a sky. core/weather.ts judges a client's region declaration and
 // its region weather by it. No table (an image built without game data) = no region is judged by
 // content, only by the world-wide and per-account bounds (the behaviour before this table).
 import { existsSync, readFileSync } from 'node:fs';
@@ -44,7 +44,8 @@ export class RegionTable {
   /** A region the content has (any case). */
   has(region: string): boolean { return this.chances.has(region.toLowerCase()); }
 
-  /** The region of an exterior cell ("x,y"), lowercased; undefined for an interior or a cell with none. */
+  /** The region of an exterior cell ("x,y") or an interior with a sky (Mournhold's streets, by name:
+   *  finding 721), lowercased; undefined for any other interior or a cell with none. */
   regionOfCell(cellKey: string | undefined): string | undefined {
     return cellKey === undefined ? undefined : this.cells.get(cellKey);
   }

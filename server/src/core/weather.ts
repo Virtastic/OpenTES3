@@ -15,8 +15,8 @@
 //
 // The client declares its region with `WorldRegionChange {region}`. OT3-582: with the content's
 // region table (weather-regions.json) the server checks the declaration: the region must exist and
-// be the region of the exterior cell the server has the player in (a declaration that arrives
-// before its cell change waits for it, PENDING_REGION_MS).
+// be the region of the cell (an exterior, or an interior with a sky) the server has the player in
+// (a declaration that arrives before its cell change waits for it, PENDING_REGION_MS).
 
 import type { LTable, LValue, JsLike } from '../proto/lser';
 import { Authority } from './authority';
