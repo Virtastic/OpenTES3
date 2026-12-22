@@ -37,6 +37,7 @@ function page(search = '', connection: Record<string, unknown> = {}) {
   const names = (m: Msg) => m.files.filter((f: Msg) => f.offs.length).map((f: Msg) => String(f.key).split('/').pop()!.split('.')[0]).join('+');
   return {
     SF, M, sent, order: () => sent.map(names).join(' '),
+    say: (data: Msg) => worker.onmessage({ data }),
     done: (m: Msg, tex: string[] = [], lost: string[] = []) => worker.onmessage({ data: { prefetched: m.id, fetched: 1, tex, named: [], lost } }),
   };
 }
@@ -110,4 +111,15 @@ test('?idleahead=0 and Save-Data turn it off; the count is kept', { skip }, () =
   p.M.__omwPrefetch(list('bolt'), 6);
   p.done(p.sent[0]!);
   assert.equal(p.SF.stats().idleFetched, 1);
+});
+
+test('a browser that has no room left to keep files fetches nothing in idle time', { skip }, () => {
+  const p = page();
+  p.M.__omwPrefetch(list('bolt', 'hit'), 6);
+  p.say({ full: 1 }); // the worker, finding 1088: what comes now is not stored, and is read again when it is needed
+  p.done(p.sent[0]!);
+  p.M.__omwPrefetch(list('robe'), 7);
+  assert.equal(p.order(), 'bolt');
+  p.M.__omwPrefetch(list('house'), 1); // what a load waits for goes on as before
+  assert.equal(p.order(), 'bolt house');
 });

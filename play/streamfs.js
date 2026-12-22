@@ -1262,6 +1262,7 @@
   // turn comes, so a piece the scene names meanwhile is the scene's. One file at a time, and none while a load
   // or a body is waited for: the scene never stands behind more than one of them.
   function idleNext() {
+    if (ST.full) S.idle.length = 0; // no room left (finding 1088): nothing fetched now would be kept
     while (!S.urgentOut && S.idle.length) {
       const path = S.idle.shift(), { files, scan, named } = piecesOf([path], undefined, false);
       if (!named && !scan.length) continue;
@@ -1614,7 +1615,7 @@
     /** Findings 928, 929: files wanted sooner or later, the last in line (idleNext). `first`: they lie in an open window,
      *  so before the others. Nothing on a Save-Data connection, or where the device keeps nothing. */
     prefetchIdle(paths, first) {
-      if (!S.worker || (navigator.connection && navigator.connection.saveData) || (ST.cacheSlow && ST.store !== 'file')) return 0;
+      if (!S.worker || (navigator.connection && navigator.connection.saveData) || ST.full || (ST.cacheSlow && ST.store !== 'file')) return 0;
       const n = nameIdle(paths, first);
       pfNext();
       return n;
