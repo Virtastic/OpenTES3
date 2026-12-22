@@ -19,7 +19,7 @@ the quest matrix. Ids and stage numbers only. The town, wilderness and Daedric s
 No known defect is open in these three lines. 25 plans carry finding 471 or 503 (a friend refused although they missed nothing),
 14 carry 505 (a friend credited the writer's failure), 4 carry 504 (a reward lost), 4 carry 480 (cures cast on an NPC or a creature), and one
 each 469, 500, 501 and 502; a plan can carry several.
-36 plans are in a scenario that is written and has never been run (s1410 to s1416, s1420, s1761 to s1763).
+38 plans are in a scenario that is written and has never been run (s1410 to s1416, s1420, s1761 to s1764).
 
 ## How deep this went
 
@@ -92,14 +92,14 @@ each 469, 500, 501 and 502; a plan can carry several.
 | tt_llothiscrosier (100, 110) | 1 item | read | read | test | read |  |
 | tt_maargan (100, 110) | 1 hostile kill | read | read | test | read | dremora_ttmg speaks, then fights: a private copy |
 | tt_maskvivec (100) | 1 item | played: s1160 s1573 | read | test | played: s1573 |  |
-| tt_mawia (100) | 1 hostile kill | read | fixed 471, 503 | test | read | stage 50 has only an abandoned writer |
+| tt_mawia (100) | 1 hostile kill | read | fixed 471, 503 | test | read | stage 50 has only an abandoned writer. Written, never run: s1764 |
 | tt_ministryheathen (100, 200) | 1 private kill | fixed 480 | fixed 505 | test | read | assantushansar: as TT_CuringTouch, potion or spell |
 | tt_mountkand (100, 110) | talk only | read | read | test | read | the three riddle atronachs: a wrong answer's SetFight and StartCombat fork the one asked (189). Stages 11 to 13 have only abandoned writers |
 | tt_palacevivec (100) | talk only | played: s1160 | read | test | read |  |
 | tt_pilgrimspath | talk only | read | read | test | read |  |
 | tt_puzzlecanal (100) | 1 item | played: s1160 | read | test | read | the bridges and the drowning are per character (client class script); 50 before 100. written, never run: s1420 (the drowning room) |
 | tt_rilmsshoes (100, 110) | 1 item | read | read | test | read |  |
-| tt_ruddyman (100) | 1 hostile kill, 1 item | played: s1160 | read | fixed 500 | read | one kill of dreugh_koal kept him down for everybody for 72 game hours, and the shrine wants the own kill for its cuirass |
+| tt_ruddyman (100) | 1 hostile kill, 1 item | played: s1160 | read | fixed 500 | read | one kill of dreugh_koal kept him down for everybody for 72 game hours, and the shrine wants the own kill for its cuirass. Written, never run: s1764 (the cuirass after another player's kill) |
 | tt_sanctusshrine (100, 110) | talk only | read | fixed 501 | test | read | stage 20 is a vow of silence: credited, a friend broke it with their next word (70). It is now each member's own to take. A broken vow (70) is not credited. Written, never run: s1761 (the vow) |
 | tt_sevengraces (100) | talk only | played: s1160 | read | test | played: s1160 | the steward's completedGraces is a local on each character's own client; it needs one cell change after the seventh shrine, as in vanilla |
 | tt_staralor (100) | 1 hostile kill | read | fixed 471, 503 | test | read | stage 60 has only an abandoned writer |
