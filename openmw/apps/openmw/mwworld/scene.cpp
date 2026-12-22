@@ -149,7 +149,7 @@ namespace
     // StreamFS stall the crossing waited (the page's StreamFS.stats().stallMs, read twice per
     // crossing), and the exclusive ms of NIF template misses, image misses and physics/navmesh
     // inserts (Misc::CrossTiming). Published to globalThis.__omwCross as running totals; the page
-    // turns their 5 s deltas into crossMs= crossSfs= crossNif= crossTex= crossPhys=. A nested
+    // turns their 5 s deltas into crossMs= crossSfs= crossNif= crossTex= crossPhys= and OT3-2405's. A nested
     // change (changeToExteriorCell -> changeCellGrid) is part of the outer crossing.
     double crossSfsStallMs()
     {
@@ -191,7 +191,13 @@ namespace
                              << " sfsStallMs=" << static_cast<int>(sfs)
                              << " nifMs=" << static_cast<int>(phase[Misc::CrossTiming::Nif])
                              << " texMs=" << static_cast<int>(phase[Misc::CrossTiming::Tex])
-                             << " physMs=" << static_cast<int>(phase[Misc::CrossTiming::Phys]);
+                             << " physMs=" << static_cast<int>(phase[Misc::CrossTiming::Phys])
+                             << " landMs=" << static_cast<int>(phase[Misc::CrossTiming::Land])
+                             << " pageMs=" << static_cast<int>(phase[Misc::CrossTiming::Page])
+                             << " objMs=" << static_cast<int>(phase[Misc::CrossTiming::Obj])
+                             << " actMs=" << static_cast<int>(phase[Misc::CrossTiming::Act])
+                             << " outMs=" << static_cast<int>(phase[Misc::CrossTiming::Out])
+                             << " scrMs=" << static_cast<int>(phase[Misc::CrossTiming::Screen]);
 #ifdef __EMSCRIPTEN__
             EM_ASM(
                 {
@@ -202,10 +208,18 @@ namespace
                     c.nif = (c.nif || 0) + $2;
                     c.tex = (c.tex || 0) + $3;
                     c.phys = (c.phys || 0) + $4;
+                    c.land = (c.land || 0) + $5;
+                    c.page = (c.page || 0) + $6;
+                    c.obj = (c.obj || 0) + $7;
+                    c.act = (c.act || 0) + $8;
+                    c.out = (c.out || 0) + $9;
+                    c.scr = (c.scr || 0) + $10;
                     c.t = performance.now();
                 },
                 ms, sfs, phase[Misc::CrossTiming::Nif], phase[Misc::CrossTiming::Tex],
-                phase[Misc::CrossTiming::Phys]);
+                phase[Misc::CrossTiming::Phys], phase[Misc::CrossTiming::Land], phase[Misc::CrossTiming::Page],
+                phase[Misc::CrossTiming::Obj], phase[Misc::CrossTiming::Act], phase[Misc::CrossTiming::Out],
+                phase[Misc::CrossTiming::Screen]);
 #else
             (void)ms;
             (void)sfs;
@@ -235,6 +249,8 @@ namespace
             return;
         }
 
+        const Misc::CrossTiming::Scope crossBody(
+            ptr.getClass().isActor() ? Misc::CrossTiming::Act : Misc::CrossTiming::Obj); // OT3-2405
         const VFS::Path::Normalized model = getModel(ptr);
         const auto rotation = makeDirectNodeRotation(ptr);
 
@@ -683,6 +699,7 @@ namespace MWWorld
     {
         if (mActiveCells.find(cell) == mActiveCells.end())
             return;
+        const Misc::CrossTiming::Scope crossOut(Misc::CrossTiming::Out); // OT3-2405
         Log(Debug::Info) << "Unloading cell " << cell->getCell()->getDescription();
 #ifdef __EMSCRIPTEN__
         // Named again on a later approach (prefetchCellFiles): the page skips chunks it already holds.
@@ -1239,15 +1256,18 @@ namespace MWWorld
 
         updateSelfStates(); // before any distant chunk of this place is built
 
-        // NOTE: setActiveGrid must be after enableTerrain, otherwise we set the grid in the old exterior worldspace
-        mRendering.enableTerrain(true, playerCellIndex.mWorldspace);
-        mRendering.setActiveGrid(newGrid);
+        {
+            const Misc::CrossTiming::Scope crossLand(Misc::CrossTiming::Land); // OT3-2405
+            // NOTE: setActiveGrid must be after enableTerrain, otherwise we set the grid in the old exterior worldspace
+            mRendering.enableTerrain(true, playerCellIndex.mWorldspace);
+            mRendering.setActiveGrid(newGrid);
 
-        mPreloader->setTerrain(mRendering.getTerrain());
-        if (mRendering.pagingUnlockCache())
-            mPreloader->abortTerrainPreloadExcept(nullptr);
-        if (!mPreloader->isTerrainLoaded(PositionCellGrid{ pos, newGrid }, mRendering.getReferenceTime()))
-            preloadTerrain(pos, playerCellIndex.mWorldspace, true);
+            mPreloader->setTerrain(mRendering.getTerrain());
+            if (mRendering.pagingUnlockCache())
+                mPreloader->abortTerrainPreloadExcept(nullptr);
+            if (!mPreloader->isTerrainLoaded(PositionCellGrid{ pos, newGrid }, mRendering.getReferenceTime()))
+                preloadTerrain(pos, playerCellIndex.mWorldspace, true);
+        }
         mPagedRefs.clear();
         mRendering.getPagedRefnums(newGrid, mPagedRefs);
 

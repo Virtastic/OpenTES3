@@ -16,7 +16,14 @@ namespace Misc::CrossTiming
         Nif = 0,
         Tex = 1,
         Phys = 2,
-        PhaseCount = 3
+        // OT3-2405: what crossMs= had no name for.
+        Land = 3, // the ground and its LODs for the whole view (the synchronous terrain load)
+        Page = 4, // merging the distant and the near statics into chunks (ObjectPaging::createChunk)
+        Obj = 5, // things put into the scene, without their model, texture and shape
+        Act = 6, // people and creatures put into the scene, likewise
+        Out = 7, // the place left: unloading its cells
+        Screen = 8, // frames of the engine's loading screen, drawn inside the load (LoadingScreen::draw)
+        PhaseCount = 9
     };
 
     using Clock = std::chrono::steady_clock;
@@ -25,7 +32,7 @@ namespace Misc::CrossTiming
     {
         bool mActive = false;
         std::thread::id mOwner;
-        double mMs[PhaseCount] = { 0, 0, 0 };
+        double mMs[PhaseCount] = {};
     };
 
     inline State& state()

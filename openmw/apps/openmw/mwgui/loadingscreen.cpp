@@ -12,6 +12,7 @@
 #include <MyGUI_UString.h>
 
 #include <components/debug/debuglog.hpp>
+#include <components/misc/crosstiming.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/rng.hpp>
 #include <components/myguiplatform/myguitexture.hpp>
@@ -362,6 +363,7 @@ namespace MWGui
     {
         if (!needToDrawLoadingScreen())
             return;
+        const Misc::CrossTiming::Scope crossScreen(Misc::CrossTiming::Screen); // OT3-2405
 
         if (mShowWallpaper && mTimer.time_m() > mLastWallpaperChangeTime + 5000 * 1)
         {

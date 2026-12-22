@@ -497,6 +497,11 @@ function omwBootResourceMarks(entries){
        ctx[name] = function(){ C[kind]++; return fn.apply(this, arguments); };
      });
    });
+   omwGlCountLinks(ctx, C, now);
+   return true;
+ }
+ function omwGlCountLinks(ctx, C, now){
+   now = now || function(){ return performance.now(); };
    var link = ctx.linkProgram, getp = ctx.getProgramParameter;
    if (typeof link === 'function' && typeof getp === 'function') {
      var pending = typeof WeakMap === 'function' ? new WeakMap() : null;
@@ -516,7 +521,6 @@ function omwBootResourceMarks(entries){
        return r;
      };
    }
-   return true;
  }
  // The GPU timer: null without EXT_disjoint_timer_query_webgl2. begin()/end() bracket one engine
  // frame; poll() reads the finished queries, oldest first, without waiting. At most `max` queries in
@@ -660,6 +664,7 @@ function omwBootResourceMarks(entries){
      + (typeof wgpu.gpuMs === 'number' ? ' gpuMaxMs=' + r(wgpu.gpuMaxMs, 1) + ' gpuParts=' + ['Shadow', 'Before', 'Scene', 'Post', 'Canvas'].map(function(p){ return p.toLowerCase() + ':' + r(wgpu['gpu' + p], 1); }).join(',')
        : typeof wgpu.gpuEstMs === 'number' ? ' gpuEstMs=' + r(wgpu.gpuEstMs, 1) : '')
      + (typeof wgpu.pipelinesNew === 'number' ? ' pipelinesNew=' + r(wgpu.pipelinesNew, 0) + ' pipelineMs=' + r(wgpu.pipelineMs, 1) : '')
+     + (gl && gl.programsNew > 0 ? ' glLinks=' + r(gl.programsNew, 0) + ' glLinkMs=' + r(gl.linkMs, 1) + ' glLinkMaxMs=' + r(gl.linkMaxMs, 1) : '')
      + omwWgpuHealthTelemetry(wgpu) : '';
    if (!gl || !gl.frames) return '';
    return ' draws=' + r(gl.draws, 0) + ' progs=' + r(gl.progs, 0) + ' texb=' + r(gl.texb, 0)
@@ -691,22 +696,29 @@ function omwBootResourceMarks(entries){
  // globalThis.__omwCross (scene.cpp CrossingTimer, one write per crossing): n, ms (wall time of
  // changeCellGrid / changeToInteriorCell), sfs (StreamFS stall waited inside it; part of the others,
  // not on top), nif / tex / phys (exclusive ms of NIF template misses, image read+decode misses,
- // physics + navmesh inserts). objects.lua publishes state.crossState = 'n:ms' (cell change -> the
+ // physics + navmesh inserts), and since OT3-2405 land / page / obj / act / out (the ground, merging the statics,
+ // things and people put into the scene, the place left) and scr (the frames of the engine's loading screen, which the
+ // browser never shows), each printed only when it took time. objects.lua publishes state.crossState = 'n:ms' (cell change -> the
  // server's state for that cell applied). Snap one window, then the delta against the last one:
  // '' in a window with no crossing (and in the first one, which holds the boot load).
  function omwCrossSnap(c, st){
    var num = function(v){ v = +v; return isFinite(v) && v > 0 ? v : 0; };
    var p = String(st || '').split(':');
    return { n: num(c && c.n), ms: num(c && c.ms), sfs: num(c && c.sfs), nif: num(c && c.nif), tex: num(c && c.tex),
-     phys: num(c && c.phys), sn: num(p[0]), sms: num(p[1]) };
+     phys: num(c && c.phys), land: num(c && c.land), page: num(c && c.page), obj: num(c && c.obj),
+     act: num(c && c.act), out: num(c && c.out), scr: num(c && c.scr), sn: num(p[0]), sms: num(p[1]) };
  }
  function omwCrossTelemetry(a, b){
    if (!a || !b) return '';
    var d = function(k){ return Math.max(0, Math.round(b[k] - a[k])); };
    var out = '';
-   if (b.n > a.n)
+   if (b.n > a.n) {
      out += ' crossN=' + d('n') + ' crossMs=' + d('ms') + ' crossSfs=' + d('sfs') + ' crossNif=' + d('nif')
        + ' crossTex=' + d('tex') + ' crossPhys=' + d('phys');
+     [['Land', 'land'], ['Page', 'page'], ['Obj', 'obj'], ['Act', 'act'], ['Out', 'out'], ['Scr', 'scr']].forEach(function(p){
+       if (d(p[1])) out += ' cross' + p[0] + '=' + d(p[1]);
+     });
+   }
    if (b.sn > a.sn) out += ' crossState=' + d('sms');
    return out;
  }
@@ -759,6 +771,8 @@ function omwBootResourceMarks(entries){
      P.timer = omwGlTimer(ctx);
      return true;
    };
+   // OT3-2405: a WebGPU page's hidden context: its links only, the wait finding 826 is about (no cost per frame).
+   P.installLinks = function(ctx){ omwGlCountLinks(ctx, C, now); };
    P.frameBegin = function(timed){
      var T = P.timer;
      if (!T) return;
@@ -889,6 +903,7 @@ function omwBootResourceMarks(entries){
        // OT3-1074: count the GAME's context only (#canvas; the preflight's throwaway canvas and a
        // WebGPU boot's hidden GL canvas are not it).
        try { if (window.__omwGlCount && this.id === 'canvas') window.__omwGlCount.install(ctx); } catch (e) {}
+       try { if (window.__omwGlCount && this.id === 'canvas-gl-bringup') window.__omwGlCount.installLinks(ctx); } catch (e) {}
        try { ctx.getExtension('EXT_texture_filter_anisotropic'); } catch (e) {}
        // EXT_color_buffer_float: makes RGBA16F/RGBA32F color-renderable so post-processing float
        // render targets (e.g. bloom) are FBO-complete instead of rendering black.
