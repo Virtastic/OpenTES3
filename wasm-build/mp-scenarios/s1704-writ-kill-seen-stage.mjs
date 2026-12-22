@@ -32,6 +32,9 @@ const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProb
 const bountyOf = async (c) => Number(await c.eval('window.omw.state.bounty||"0"')) || 0;
 
 export default async function run(ctx) {
+  // Toris dies as A's private copy, and an untagged NPC is no witness of that (mechanicsmanagerimp.cpp
+  // canReportCrime, crime-law F6): the "seen" stage 80 cannot be reached here, by design.
+  if (process.env.OMW_TRY_UNREACHABLE !== '1') { ctx.log('SKIP: nobody can witness the death of a private copy (canReportCrime, F6), so stage 80 is out of reach; OMW_TRY_UNREACHABLE=1 runs it'); return; }
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('3,-12')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const f = findings(ctx);
@@ -57,8 +60,9 @@ export default async function run(ctx) {
   }
   await ctx.sleep(3_000);
   const pa = await probeOf(a);
-  const witness = Object.keys(pa).find((r) => r !== 'player' && r !== TORIS && !pa[r].dead && !/rat|scrib|mudcrab/.test(r));
-  if (!witness) { f.add(`no living NPC besides ${TORIS} on A's screen in Saren Manor: no witness, the "seen" stage cannot be judged here`); return; }
+  const far = (r) => (pa[TORIS] ? Math.hypot(pa[r].x - pa[TORIS].x, pa[r].y - pa[TORIS].y, 4 * (pa[r].z - pa[TORIS].z)) : 0); // same floor first
+  const witness = Object.keys(pa).filter((r) => r !== 'player' && r !== TORIS && !pa[r].dead && !/^(rat|scrib|mudcrab)/.test(r)).sort((x, y) => far(x) - far(y))[0];
+  if (!witness) { f.add(`no living NPC besides ${TORIS} on A's screen in Saren Manor: no witness, the "seen" stage cannot be judged here`); f.check('s1704'); }
   const w = pa[witness], t = pa[TORIS];
   ctx.log(`witness: "${witness}" at ${Math.round(w.x)},${Math.round(w.y)}`);
   // A between the witness and Toris, close to both, so the blows are in the witness's sight.
@@ -73,7 +77,7 @@ export default async function run(ctx) {
   for (const until = Date.now() + 30_000; Date.now() < until && ![80, 90].includes(await stageNow(a, SAREN));) await ctx.sleep(1_000);
   const st = await stageNow(a, SAREN), bounty = await bountyOf(a);
   ctx.log(`A killed ${TORIS} in sight of "${witness}": ${SAREN} ${st}, bounty ${bounty}`);
-  if (bounty <= 0) { f.add(`the witness "${witness}" did not report the murder (bounty ${bounty}): the scenario cannot judge 80 vs 90`); return; }
+  if (bounty <= 0) { f.add(`the witness "${witness}" did not report the murder (bounty ${bounty}): the scenario cannot judge 80 vs 90`); f.check('s1704'); }
   assert.notEqual(st, 90, `A's murder was witnessed (bounty ${bounty}) but ${SAREN} reads 90 ("unseen"): the OnDeath ran before the murder bounty reached A (finding 398)`);
   assert.equal(st, 80, `A killed ${TORIS} in sight of a witness and ${SAREN} reads ${st}, not 80`);
 

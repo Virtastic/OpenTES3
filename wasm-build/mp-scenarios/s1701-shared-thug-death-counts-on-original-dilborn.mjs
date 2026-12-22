@@ -56,6 +56,9 @@ async function localVars(ctx, c, rec) {
 }
 
 export default async function run(ctx) {
+  // forkrule.lua forks a story actor before it looks at Fight, so A's blow always makes a private copy of the
+  // thug, never the shared kill finding 298 is about. It needs a kill that is no player's blow.
+  if (process.env.OMW_TRY_UNREACHABLE !== '1') { ctx.log('SKIP: the shared kill cannot be staged with a player\'s blow (forkrule.lua: a story actor always forks); OMW_TRY_UNREACHABLE=1 runs it'); return; }
   if (!RETAIL || !existsSync(join(ROOT, 'play', 'mwdata', 'Tribunal.esm'))) { ctx.log('SKIP: Morrowind.esm + Tribunal.esm required'); return; }
   const [dref] = refsOf(SEWERS, DILBORN);
   if (!dref) { ctx.log(`SKIP: no phase tables listing ${DILBORN} in ${SEWERS}`); return; }
@@ -80,7 +83,7 @@ export default async function run(ctx) {
   const blows = await hitUntil(ctx, a, THUG, deadOrGoneExpr(THUG), { dmg: 400, every: 1_000, budgetMs: 60_000 });
   assert.ok(blows >= 0, `${THUG} never died from A's blows`);
   const forkedThug = srvEvents(ctx, 'phase.fork_joined').some((e) => String(e.refId ?? '').toLowerCase() === THUG);
-  if (forkedThug) ctx.log(`  NOTE: ${THUG} joined A's fork (SetFight order late?): its OnDeath ran on a phase-tagged copy, not the shared path finding 298 covers`);
+  assert.ok(!forkedThug, `the scene did not hold: ${THUG} joined A's fork, so its OnDeath ran on a phase-tagged copy, not the shared path finding 298 covers (says nothing about 298)`);
   assert.ok(!srvEvents(ctx, 'phase.fork_end').some((e) => e.why === 'disengaged'),
     'A\'s Dilborn fork ended before the thug died: the scene did not hold');
 
