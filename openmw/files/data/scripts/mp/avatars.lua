@@ -2123,7 +2123,7 @@ function M.stuckArrowTick()
     end
 end
 -- OT3-1063 finding 532: the on-strike enchantments the engine kept back for their blow's verdict
--- (mwmp/strikehold.hpp) go to combat.lua onHeldStrike(playerId, victim, item, indexes).
+-- (mwmp/strikehold.hpp) go to combat.lua onHeldStrike(playerId, victim, item, indexes, splash).
 function M.heldStrikeTick(land)
     if not mp.isSystem() or not mp.takeHeldStrikes then return end
     for id, p in pairs(puppets) do
@@ -2131,7 +2131,7 @@ function M.heldStrikeTick(land)
             local ok, list = pcall(mp.takeHeldStrikes, p.obj)
             if ok and type(list) == 'table' then
                 for _, s in ipairs(list) do
-                    local okL, err = pcall(land, id, s.victim, s.item, s.indexes)
+                    local okL, err = pcall(land, id, s.victim, s.item, s.indexes, s.splash)
                     if not okL then print('[mp] held strike failed: ' .. tostring(err)) end
                 end
             end

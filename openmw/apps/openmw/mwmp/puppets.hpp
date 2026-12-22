@@ -375,12 +375,14 @@ namespace MWMP
     /** OT3-1063 finding 532 (peer): an avatar's on-strike enchantment on an actor whose blow may be
      *  withheld for a fork (mwmp/strikehold.hpp), not applied: avatars.lua hands it to combat.lua
      *  onHeldStrike, which applies it where the blow went. mItem: the weapon's or projectile's
-     *  serialized RefId; mIndexes: the effects of its enchantment that are the victim's. */
+     *  serialized RefId; mIndexes: the effects of its enchantment that are the victim's; mSplash
+     *  (finding 966): the victim only stood in the blast, so no blow asks for its fork. */
     struct HeldStrike
     {
         ESM::RefNum mVictim;
         std::string mItem;
         std::vector<int> mIndexes;
+        bool mSplash = false;
     };
     void recordHeldStrike(ESM::RefNum avatar, HeldStrike strike);
     std::vector<HeldStrike> takeHeldStrikesFor(ESM::RefNum avatar);

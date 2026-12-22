@@ -156,6 +156,21 @@ test('finding 962: no harmful effect passes between two sides that may not fight
   assert.ok(gate < fn.indexOf('.onHit(target'), 'before anybody is struck (a stagger, a cry, a fight, a crime)');
 });
 
+test('finding 966: the blast of an enchanted strike goes the way of its blow, for whoever stands in it', srcOpts, () => {
+  const cast = read('mwmechanics', 'spellcasting.cpp');
+  const blast = fnOf(cast, 'void CastSpell::explodeSpell(');
+  srcMatch(blast, /if \(mStrike && strikeWaits\(mCaster, applyPair\.first\)\)\s*\{\s*holdStrike\(applyPair\.first, effectsToApply, true\);\s*continue;\s*\}\s*inflict\(/,
+    'a peaceful bystander is not wounded for everybody');
+  const strike = fnOf(cast, 'bool CastSpell::cast(const MWWorld::Ptr& item, bool launchProjectile)');
+  srcMatch(strike, /mStrike = type == ESM::Enchantment::WhenStrikes;/);
+  const held = /if \(mStrike && strikeWaits\(mCaster, mTarget\)\)\s*\{([\s\S]*?)return true;\s*\}/.exec(strike)?.[1] ?? '';
+  srcMatch(held, /explodeSpell\(enchantment->mEffects, mTarget, ESM::RT_Touch\);\s*explodeSpell\(enchantment->mEffects, mTarget, ESM::RT_Target\);/,
+    'a held strike still has its blast');
+  srcMatch(read('mwmp', 'luabindings.cpp'), /e\["splash"\] = s\.mSplash;/);
+  const lua = (f: string) => readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', f), 'utf8');
+  srcMatch(lua('avatars.lua'), /pcall\(land, id, s\.victim, s\.item, s\.indexes, s\.splash\)/);
+});
+
 // ------------------------------------------------------------------ spells cast at another player
 // Cast by hand at somebody, each of the game's effects is one of these. `flag`: the game's data calls it
 // harmful. WHO may be reached: 'agreed' = only somebody I may harm; 'friend' = my party too (it takes something

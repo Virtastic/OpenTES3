@@ -561,7 +561,7 @@ local function holdSpell(victim, data)
     if #h < HELD_SPELL_MAX then h[#h + 1] = { at = now, data = data } end
     heldSpells[k] = h
 end
-local landSpell -- below: applies a spell hit to `victim`
+local landSpell, hitOrFork -- below: applies a spell hit to `victim`; asks whether it forks first
 local function landHeld(k, on)
     local h, now = heldSpells[k], core.getRealTime()
     heldSpells[k] = nil
@@ -606,7 +606,11 @@ combat.handlers.MP_CombatSpellHit = function(data)
             tostring(data.spellId), tostring(t.net), tostring(select(2, pcall(function() return t.ref and t.ref.recordId end))), tostring(t.cellKey),
             victim and tostring(select(2, pcall(function() return victim.recordId end))) or 'NO', okh and tostring(hp) or '?'))
     end
-    if not victim then return end
+    if victim then hitOrFork(victim, data) end
+end
+
+-- A player's spell reaches `victim`: it lands, or it waits for the private copy it asks for.
+hitOrFork = function(victim, data)
     if not combat.storyMayHurt(victim, data.attackerId) then
         print(string.format('[mp] story actor %s spared a spell from player %s', tostring(victim.recordId), tostring(data.attackerId)))
         return
@@ -1067,7 +1071,7 @@ end
 -- an effect whose record cannot be read counts as harmful (the fork stays the safe side).
 function combat.castHarms(data, effects)
     if type(data) ~= 'table' or data.beneficial == true then return false end
-    effects = effects or sourceEffects(worldmp.toLocal(data.spellId))
+    effects = effects or sourceEffects(data.strike and data.spellId or worldmp.toLocal(data.spellId))
     if type(effects) ~= 'table' then return true end
     local picked = {}
     if type(data.indexes) == 'table' and #data.indexes > 0 then
@@ -1155,10 +1159,13 @@ end
 -- The blow asks for the fork, with its damage; this never does. On a follower of the striker or of
 -- the striker's party the first three are friendly hits and land; a later one goes the way of the
 -- blow (finding 673: withheld from a friend, held for the copy of the leader's own fork).
-function combat.onHeldStrike(playerId, victim, item, indexes)
+-- `splash` (finding 966): the victim only stood in the blast of an enchantment with an area. No blow
+-- touched it, so none asks for its fork: the blast is an area spell of the player's.
+function combat.onHeldStrike(playerId, victim, item, indexes, splash)
     local okv, valid = pcall(function() return victim:isValid() end)
     if not (okv and valid) or type(item) ~= 'string' then return end
     local data = { attackerId = playerId, spellId = item, indexes = indexes, strike = true, target = {} }
+    if splash then hitOrFork(victim, data); return end
     local info = forkInfo(victim, playerId)
     if not info then return end
     noteFriendly(info, victim, playerId, 'strike')

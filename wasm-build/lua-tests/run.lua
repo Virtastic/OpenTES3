@@ -17008,6 +17008,33 @@ do
     land(5, origs[43], 'viper', { 0 })
     check('a blow that lands on the original brings its enchantment at once', #cast == 1 and cast[1].on == 'o43', #cast)
     env.types.Actor.stats.ai = fight0
+    -- OT3-1063 finding 966: THE BLAST OF THE STRIKE. Whoever stands in it was never struck, so no blow
+    -- asks for their private fight: the enchantment does, as an area spell of the same player does.
+    do
+      print('finding 966 -- the blast of an enchanted strike opens a private fight with a peaceful bystander, like an area spell')
+      cast, clock = {}, clock + 100
+      variants.applyCellState('3,4', nil)
+      local q0 = #reqs()
+      land(5, origs[42], 'viper', { 0 }, true)
+      check('finding 966: the bystander everybody shares takes nothing', #cast == 0, #cast)
+      check('finding 966: ...and the private fight is asked for', #reqs() == q0 + 1, #reqs() - q0)
+      variants.applyCellState('3,4', row('c:42:1'))
+      for _ = 1, 6 do step(0.3) end
+      check('finding 966: ...whose copy takes the blast once', #cast == 1 and cast[1].on == 'v' .. n and #cast[1].a.effects == 1, #cast)
+      variants.applyCellState('3,4', nil)
+      cast, clock = {}, clock + 100
+      q0 = #reqs()
+      land(5, origs[42], 'viper', { 1 }, true)
+      check('finding 966: a blast that only heals lands on the bystander and starts no fight', #cast == 1 and cast[1].on == 'o42' and #reqs() == q0,
+        #cast .. '/' .. (#reqs() - q0))
+      cast = {}
+      combat.handlers.MP_StoryLicense({ actors = { 'dura' }, players = { ['5'] = {} } })
+      land(5, origs[42], 'viper', { 0 }, true)
+      for _ = 1, 6 do step(0.3) end
+      check('finding 966: a story actor this player may not hurt is spared the blast', #cast == 0 and #reqs() == q0, #cast .. '/' .. (#reqs() - q0))
+      combat.handlers.MP_StoryLicense({ actors = {}, players = {} })
+      cast, clock = {}, clock + 100
+    end
     -- A story actor this player may not hurt: spared the blow, spared the enchantment.
     cast = {}
     combat.handlers.MP_StoryLicense({ actors = { 'dura' }, players = { ['5'] = {} } })

@@ -158,8 +158,23 @@ namespace MWMechanics
 
             ESM::EffectList effectsToApply;
             effectsToApply.mList = applyPair.second;
+            // Finding 966: a peaceful actor in the blast of a player's enchanted strike is everybody's. Like the
+            // one that was struck it waits for the scripts, which give the player a private copy to fight.
+            if (mStrike && strikeWaits(mCaster, applyPair.first))
+            {
+                holdStrike(applyPair.first, effectsToApply, true);
+                continue;
+            }
             inflict(applyPair.first, effectsToApply, rangeType, true);
         }
+    }
+
+    void CastSpell::holdStrike(const MWWorld::Ptr& victim, const ESM::EffectList& effects, bool splash) const
+    {
+        MWMP::HeldStrike held{ victim.getCellRef().getRefNum(), mId.serializeText(), {}, splash };
+        for (const ESM::IndexedENAMstruct& effect : effects.mList)
+            held.mIndexes.push_back(static_cast<int>(effect.mIndex));
+        MWMP::recordHeldStrike(mCaster.getCellRef().getRefNum(), std::move(held));
     }
 
     void CastSpell::launchMagicBolt() const
@@ -337,6 +352,7 @@ namespace MWMechanics
             isProjectile = (weapclass == ESM::WeaponType::Thrown || weapclass == ESM::WeaponType::Ammo);
         }
         int type = enchantment->mData.mType;
+        mStrike = type == ESM::Enchantment::WhenStrikes;
 
         // OT3-1063 finding 412: THE OWNER'S STRIKE ON A PUPPET IS NOT THE ONE THAT LANDS. The sim
         // peer's avatar rolls the same blow, casts this enchantment natively (the effect itself is
@@ -404,16 +420,20 @@ namespace MWMechanics
         // Finding 532: a player's strike on an actor whose blow may be withheld for a private fight
         // waits for that verdict (strikehold.hpp). The charge and the skill use above are the
         // blow's; what the wielder gets lands now; the victim's effects land where the blow went.
-        if (type == ESM::Enchantment::WhenStrikes && strikeWaits(mCaster, mTarget))
+        if (mStrike && strikeWaits(mCaster, mTarget))
         {
             if (!isProjectile)
                 inflict(mCaster, enchantment->mEffects, ESM::RT_Self);
-            MWMP::HeldStrike held{ mTarget.getCellRef().getRefNum(), mId.serializeText(), {} };
-            const auto& effects = enchantment->mEffects.mList;
-            for (std::size_t i = 0; i < effects.size(); ++i)
-                if (isProjectile || effects[i].mData.mRange != ESM::RT_Self)
-                    held.mIndexes.push_back(static_cast<int>(i));
-            MWMP::recordHeldStrike(mCaster.getCellRef().getRefNum(), std::move(held));
+            ESM::EffectList victims;
+            for (const ESM::IndexedENAMstruct& effect : enchantment->mEffects.mList)
+                if (isProjectile || effect.mData.mRange != ESM::RT_Self)
+                    victims.mList.push_back(effect);
+            holdStrike(mTarget, victims, false);
+            // Finding 966: its blast (inflict's, which did not run) still reaches the others who stand there.
+            if (isProjectile)
+                explodeSpell(enchantment->mEffects, mTarget, ESM::RT_Self);
+            explodeSpell(enchantment->mEffects, mTarget, ESM::RT_Touch);
+            explodeSpell(enchantment->mEffects, mTarget, ESM::RT_Target);
             return true;
         }
 
