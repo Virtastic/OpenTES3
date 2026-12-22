@@ -1370,12 +1370,27 @@ end
 
 local handlers = {}
 
+-- OT3-2151 (finding 784): A STAGE FROM SOMEBODY ELSE CAN LEAVE A CLICK HELD FOR GOOD. A script that asks OnActivate takes
+-- the click on its object until it calls Activate. RigNoteScript asks only while BM_Trial is 20 to 49, and picking
+-- Rigmor's letter up writes 50: the friend who is credited with 50 keeps a letter whose click goes to a script that no
+-- longer asks. So once the scripts have run with the new stage, the loose scripted items let go of their clicks; one
+-- whose script still asks has it back on its next frame.
+local RELEASE_CLICKS_S = 0.25
+local releaseClicksAt = nil
+local function stageCameFromServer() releaseClicksAt = core.getRealTime() + RELEASE_CLICKS_S end
+local function releaseClicks()
+    if not releaseClicksAt or core.getRealTime() < releaseClicksAt then return end
+    releaseClicksAt = nil
+    if mp.releaseItemActivations and not mp.isSystem() then mp.releaseItemActivations() end
+end
+
 handlers.MP_JournalEntry = function(data)
     local index = asInt(data.index)
     if type(data.questId) ~= 'string' or index == nil then return end
     -- OT3-1063 (finding 011): a stage credited from someone else's dialogue names its speaker.
     local stamp = (type(data.actor) == 'string' and data.actor ~= '') and { n = data.actor } or nil
     applyJournalEntry(data.questId, index, stamp, data.regress == true)
+    stageCameFromServer()
 end
 
 handlers.MP_JournalSync = function(data)
@@ -1475,6 +1490,7 @@ handlers.MP_JournalSync = function(data)
     -- OT3-1669 (finding 186): objects that went active before the journal arrived (a relog into the
     -- Heart chamber) are held now, from the journal just restored.
     guard.entry('JournalSync.stageanims', require('scripts.mp.stageanims').recheck, function(q) return journal[q] end)
+    stageCameFromServer()
     carry = nil
     local nResent = 0
     for questId, index in pairs(resend) do
@@ -2624,6 +2640,7 @@ function quests.tick(now)
         end
     end
     guard.step('quests.tickMemberVars', tickMemberVars, now)
+    guard.step('quests.releaseClicks', releaseClicks)
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     if now - lastMirror >= MIRROR_INTERVAL then
         lastMirror = now

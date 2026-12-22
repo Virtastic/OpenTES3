@@ -10160,6 +10160,32 @@ do
   check('applying the network never echoes a JournalEntry back', sent == 0, sent .. ' sent')
 end
 
+-- Finding 784: RigNoteScript takes the click on Rigmor's letter only while BM_Trial is 20 to 49, and its pick-up writes
+-- 50. A friend who is given 50 by the finder keeps the letter's click held by a script that no longer asks for it.
+print('finding 784: a stage that arrives from somebody else lets go of the clicks loose scripted items hold')
+do
+  local e, q = questEnv()
+  local released = 0
+  e.mp.releaseItemActivations = function() released = released + 1 end
+  q.onQuestUpdate('bm_trial', 45)
+  e.advance(1); q.tick(e.core.getRealTime())
+  check('the player\'s own stage lets go of nothing', released == 0, tostring(released))
+  q.handlers.MP_JournalEntry({ questId = 'bm_trial', index = 50 })
+  q.tick(e.core.getRealTime())
+  check('not before the scripts have run with the new stage', released == 0, tostring(released))
+  e.advance(0.3); q.tick(e.core.getRealTime())
+  check('then once', released == 1, tostring(released))
+  e.advance(5); q.tick(e.core.getRealTime())
+  check('and not again', released == 1, tostring(released))
+  q.handlers.MP_JournalSync({ quests = { bm_trial = 60 } })
+  e.advance(0.3); q.tick(e.core.getRealTime())
+  check('a stage that was credited while the link was down counts too', released == 2, tostring(released))
+  e.mp.releaseItemActivations = nil -- an engine baked before it
+  q.handlers.MP_JournalEntry({ questId = 'bm_trial', index = 70 })
+  e.advance(0.3)
+  check('an older engine is not asked', pcall(q.tick, e.core.getRealTime()))
+end
+
 print('1.7.1 quests.lua -- a replayed stage is an echo for a moment, not for the session; a local restart is sent')
 do
   local e, q = questEnv()

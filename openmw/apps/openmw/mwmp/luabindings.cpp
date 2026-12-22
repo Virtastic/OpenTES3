@@ -2268,6 +2268,21 @@ namespace MWMP
                 },
                 "mpActivateForScript");
         };
+        // OT3-2151 (finding 784): every loose item with a running script lets go of the click its script
+        // holds (RefData Flag_SuppressActivate). A script that still asks OnActivate holds it again on
+        // its next run; one that stopped asking leaves the item to the standard pick-up (quests.lua).
+        api["releaseItemActivations"] = [luaManager = context.mLuaManager]() {
+            luaManager->addAction(
+                [] {
+                    MWWorld::LocalScripts& scripts = MWBase::Environment::get().getWorld()->getLocalScripts();
+                    std::pair<ESM::RefId, MWWorld::Ptr> script;
+                    scripts.startIteration();
+                    while (scripts.getNext(script))
+                        if (script.second.isInCell() && script.second.getClass().isItem(script.second))
+                            script.second.getRefData().releaseActivation();
+                },
+                "mpReleaseItemActivations");
+        };
 #ifdef OMW_TEST_HOOKS
         // OT3-278 (test builds only; release builds compile this out like engine.cpp's omw_debug_*
         // exports): mp.testRunResult(obj, line) runs ONE MWScript line with `obj` as the implicit
