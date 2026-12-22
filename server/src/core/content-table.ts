@@ -434,6 +434,10 @@ export class ContentTable {
    *  (`why` names story-global): their outcome is one character's (MournWeather, ...). */
   storyGlobalScript(id: string): boolean { return this.storyGlobalScripts.has(id.toLowerCase()); }
   private storyGlobalScripts = new Set<string>();
+  /** OT3-1063 finding 727: world-class scripts whose locals nobody's word can set (`why` names self-kept: Mehra
+   *  Milo's `travelDone`): what the peer notes in them is the world's, never one character's. */
+  selfKeptScript(id: string): boolean { return this.selfKeptScripts.has(id.toLowerCase()); }
+  private selfKeptScripts = new Set<string>();
 
   /** OT3-777: the world-only day counters the scanner marks `day-counter` (WaitOneDay, NarisaAdus,
    *  BolsIndalen, BrynjolfrScript), lowercased, whatever personalDayCounters says. */
@@ -465,6 +469,7 @@ export class ContentTable {
     const local = new Set<string>();
     const carriers = new Map<string, Set<string>>();
     const storyScripts = new Set<string>();
+    const selfKept = new Set<string>();
     const dayCounters = new Set<string>();
     this.talkGated = new Set();
     for (const [id, row] of Object.entries(table)) {
@@ -475,6 +480,7 @@ export class ContentTable {
       const dayCounter = row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('day-counter');
       if (dayCounter) dayCounters.add(id.toLowerCase());
       if (row?.run === 'client' && Array.isArray(row?.why) && row.why.includes('story-global')) storyScripts.add(id.toLowerCase());
+      if (row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('self-kept')) selfKept.add(id.toLowerCase()); // finding 727
       // OT3-681: a LOCAL script (attached to an object): it runs wherever that object's cell is loaded.
       if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) {
         local.add(id.toLowerCase());
@@ -556,6 +562,7 @@ export class ContentTable {
     this.censusClasses = census;
     this.dayCounterScripts = dayCounters;
     this.storyGlobalScripts = storyScripts;
+    this.selfKeptScripts = selfKept;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
     this.moveScripts = this.scriptClasses ? moves : undefined;
     this.combatScripts = this.scriptClasses ? combats : new Set();

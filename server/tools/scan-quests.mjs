@@ -904,6 +904,30 @@ export function talkLocals(text, a) {
   return [...new Set(lines.map((l) => /^set\s+"?([a-z_]\w*)"?\s+to\b/i.exec(l)?.[1].toLowerCase()).filter(Boolean))];
 }
 
+/** Finding 727: WHAT AN ACTOR'S SCRIPT NOTES BY ITSELF AND ITS LINES ASK ABOUT. Mehra Milo's script, on the sim
+ *  peer, sees her walk end and sets `travelDone`, once. No line and no other script sets a local of hers, so the
+ *  note cannot be the peer's answer to one character's word (OT3-319): it is the world's, whoever touched her just
+ *  before. `why` gets `self-kept`; the server then files the peer's value for everybody. */
+function selfKept(text, actors, asked, setElsewhere) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim());
+  const own = lines.map((l) => /^(?:short|long|float)\s+"?([a-z_]\w*)/i.exec(l)?.[1].toLowerCase()).filter(Boolean);
+  const by = (map, v) => map.has(v) && (map.get(v).has(undefined) || actors.some((o) => map.get(v).has(o)));
+  if (own.some((v) => by(setElsewhere, v))) return false;
+  return lines.some((l) => { const v = /^set\s+"?([a-z_]\w*)"?\s+to\b/i.exec(l)?.[1].toLowerCase(); return v !== undefined && own.includes(v) && by(asked, v); });
+}
+/** local -> the objects whose local a line or another object's script sets (undefined: whoever speaks the line). */
+function localsSetElsewhere(db) {
+  const out = new Map();
+  const add = (v, who) => (out.get(v.toLowerCase()) ?? out.set(v.toLowerCase(), new Set()).get(v.toLowerCase())).add(who);
+  const dotted = (t) => { for (const m of t.matchAll(/(?:^|\n)[ \t]*set\s+(?:"([^"\n]+)"|([a-z_][\w']*))\.([a-z_]\w*)\s+to\b/gi)) add(m[3], (m[1] ?? m[2]).toLowerCase()); };
+  for (const t of db.scripts.values()) dotted(t);
+  for (const dial of db.dials.values()) for (const info of dial.infos.values()) if (info.result) {
+    dotted(info.result);
+    for (const m of info.result.matchAll(/(?:^|\n)[ \t]*set\s+"?([a-z_]\w*)"?\s+to\b/gi)) add(m[1], info.actor?.toLowerCase() || undefined);
+  }
+  return out;
+}
+
 /** OT3-616: a GLOB's value as the engine loads it (components/esm3/variantimp.cpp, Format_Global):
  *  FLTV is always a float; a short ('s') or long ('l') is that float truncated, and the retail
  *  files hold junk there for many of them (denormals, NaN, 7.7e34). A NaN or a value outside
@@ -2501,6 +2525,7 @@ function classifyScripts(db, classes, overrides, analysis) {
   for (const dial of db.dials.values()) for (const info of dial.infos.values()) for (const c of info.conds) {
     if (c.type === '3' || c.type === 'C') (asked.get(c.name) ?? asked.set(c.name, new Set()).get(c.name)).add(info.actor);
   }
+  const setElsewhere = localsSetElsewhere(db); // finding 727
   for (const [id, e] of Object.entries(classes)) {
     const a = analysis.get(id) ?? analyzeScript('', names);
     const story = [...a.globalsRead, ...a.globalsWritten].filter(isStoryGlobal);
@@ -2526,6 +2551,7 @@ function classifyScripts(db, classes, overrides, analysis) {
         if (a.onActivate) why.push('on-activate');
         if (a.onDeath) why.push('on-death');
         if (isDayCounter(a)) why.push('day-counter'); // OT3-777
+        if (db.actorAttached.has(id) && !a.onActivate && selfKept(db.scripts.get(id) ?? '', e.attachedTo, asked, setElsewhere)) why.push('self-kept'); // finding 727
       }
     }
     // OT3-278 (tables): a hash of the script's text (never the text), so a patch mod that

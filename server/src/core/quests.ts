@@ -338,6 +338,8 @@ export interface QuestCtx {
   /** OT3-451 (#13, the OT3-440 census): the scanner's class of a script id (content-table
    *  censusClassOf), whatever [sharing] scriptClasses says; undefined = not in the table. */
   scriptCensusClass?(id: string): string | undefined;
+  /** Finding 727: a peer script whose locals nobody's word can set (content-table selfKeptScript). */
+  selfKeptScript?(id: string): boolean;
   /** OT3-715 (s718): is the ref in the phase `p` sees the cell in (worldstate.refPresentFor)? */
   refPresentFor?(p: Player, cellKey: string, refKey: string): boolean;
   /** OT3-803: the phase key `p`'s avatar stands in there (worldstate.avatarPhaseKey). */
@@ -2562,7 +2564,9 @@ export class Quests {
     if (isolate && player.system === true) {
       // OT3-319: the peer's copy of this NPC's script reacting to one character's touch (their
       // own write forwarded to it, their activation): that character's, like their own write.
-      const causer = this.memberCauser(cellKey, ref.key, nowMs);
+      // Finding 727: unless nobody's word can set that script's locals: Mehra Milo's walk ended, for everybody.
+      const script = str(body.get('script'), 64);
+      const causer = script !== undefined && this.ctx.selfKeptScript?.(script) === true ? undefined : this.memberCauser(cellKey, ref.key, nowMs);
       // OT3-278: THE PEER ANSWERING A CHARACTER'S OWN VALUE WITH ITS OWN CLOCK. With script
       // classes off the client runs the NPC's local script too, against the character's
       // PERSONAL clock (world.lua: the time globals include the rest offset), while the peer runs

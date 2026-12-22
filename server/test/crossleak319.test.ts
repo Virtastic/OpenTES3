@@ -490,3 +490,24 @@ test('2: OT3-792 the default (unset) drops a peer write of a client-class script
   await tick();
   assert.equal(sentOf(a, 'MemberVarUpdate').length, 1, 'a world-class script\'s local still reaches the cell');
 });
+
+// OT3-1063 finding 727: Mehra Milo walks to the back of the library and her script, on the sim peer, notes it once
+// (travelDone). A player who talks to her again on the way touched her inside the window: filed as theirs alone, the
+// note never reached the next visitor, who was told to follow her at every visit.
+test('2: finding 727: what a script notes that nobody\'s word can set is the world\'s, also right after a touch', async () => {
+  const h = mvHarness(true, true);
+  (h.quests as unknown as { ctx: { selfKeptScript: (id: string) => boolean } }).ctx.selfKeptScript = (id) => id.toLowerCase() === 'mehramiloscript';
+  const a = h.add(1), b = h.add(2), far = h.add(3, '30,30');
+  h.quests.handleEvent(a, 'ObjectActivated', ev({ net: NPC, cellKey: '0,0' }));
+  h.quests.handleEvent(h.peer, 'MemberVarUpdate', mv('travelDone', 1, { script: 'MehraMiloScript' }));
+  await tick();
+  assert.deepEqual(sentOf(a, 'MemberVarUpdate').map((x) => x.value), [1], 'A, who touched her, hears it');
+  assert.deepEqual(sentOf(b, 'MemberVarUpdate').map((x) => x.value), [1], 'so does B beside her');
+  assert.equal(sentOf(far, 'MemberVarUpdate').length, 0);
+  assert.equal(Object.values(h.cellDocs.get('0,0')?.memberVars ?? {})[0]?.travelDone, 1, 'and it waits in the cell for the next visitor');
+  // Any other script of the peer's still answers the one who touched its NPC.
+  h.quests.handleEvent(h.peer, 'MemberVarUpdate', mv('state', 2, { script: 'somebodyelse' }));
+  await tick();
+  assert.equal(ownVar(h, 'c1', 'state'), 2);
+  assert.equal(sentOf(b, 'MemberVarUpdate').length, 1);
+});
