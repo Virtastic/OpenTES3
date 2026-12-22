@@ -378,6 +378,17 @@ int main()
         CHECK(!passes.whole(&tile));
     });
 
+    run("a camera with nothing to draw still clears its texture (OT3-2145)", [] {
+        constexpr std::uint32_t depth = 0x100, stencil = 0x400, color = 0x4000; // GL_*_BUFFER_BIT
+        // GlobalMap::clear(): a camera with no quad at all, there for its clear.
+        CHECK(clearsUndrawnStage(color, 7, 7));
+        CHECK(clearsUndrawnStage(color | depth | stencil, 0, 0)); // the sky's picture indoors
+        CHECK(clearsUndrawnStage(depth, 3, 3)); // a shadow map without casters
+        CHECK(!clearsUndrawnStage(color | depth, 7, 8)); // its first draw opened the pass, which cleared
+        CHECK(!clearsUndrawnStage(0, 7, 7)); // the overlay's other cameras keep what is there
+        CHECK(!clearsUndrawnStage(stencil, 7, 7)); // no target of ours is read for stencil
+    });
+
     run("a one-shot pass of a small program makes its pipeline at once (OT3-2084)", [] {
         PipelineStats st;
         st.beginFrame(1);

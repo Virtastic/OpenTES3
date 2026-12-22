@@ -1371,6 +1371,16 @@ namespace OmwWgpu
     // (already resolved by OSG), and each inherited bit takes it.
     StageClear clearAtCull(const CameraClearSetting& camera, const StageClear& previousStage);
 
+    // OT3-2145: GL clears a camera's target when its stage is drawn, with draws in it or not. A pass opens (and
+    // clears) here with the first recorded draw, so a stage without any kept its old picture: GlobalMap::clear()
+    // is a camera with nothing but a clear, and indoors the sky's picture is empty. `opened`: how many passes
+    // the recorder had opened before the stage drew, and has now.
+    inline bool clearsUndrawnStage(std::uint32_t clearMask, std::uint64_t opened, std::uint64_t openedNow)
+    {
+        constexpr std::uint32_t depth = 0x100, color = 0x4000; // GL_DEPTH_BUFFER_BIT, GL_COLOR_BUFFER_BIT
+        return (clearMask & (color | depth)) != 0 && opened == openedNow;
+    }
+
     // ---- OT3-963: a render-to-texture pass inside a camera's pass (the distortion bin) -----------
     // GL: MWRender::DistortionCallback (mwrender/distortion.cpp) draws render bin 14 ("Distortion",
     // DISTORTION=1) by switching the scene stage from FBO_Primary to FBO_Distortion (Tex_Distortion,

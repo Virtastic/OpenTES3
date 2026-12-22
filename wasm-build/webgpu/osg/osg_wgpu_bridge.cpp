@@ -1840,6 +1840,7 @@ namespace
         bool preGuiDone = false;
         const osg::Camera* camera = nullptr;
         bool passOpen = false;
+        std::uint64_t passesOpened = 0; // OT3-2145: by ensureFrameAndPass
         PassConvention conv;
         bool swapHooked = false;
         bool frameFailed = false;
@@ -2221,6 +2222,7 @@ namespace
             }
             camera = cam;
             passOpen = true;
+            ++passesOpened;
             ++gKeepSerial; // OT3-1029 (round 11)
         }
         return true;
@@ -4694,6 +4696,35 @@ namespace
         }
     };
 
+    // OT3-2145: a pre-render stage whose texture GL clears although nothing is drawn (scene_logic
+    // clearsUndrawnStage). OSG keeps one stage per camera and cull visitor, so this is set once for each.
+    class ClearUndrawnStage : public osgUtil::RenderBin::DrawCallback
+    {
+    public:
+        // After the camera's cull: its stage is the last one added for it to the stage it was culled in.
+        static void install(const osg::Camera& camera, osgUtil::RenderStage& parent)
+        {
+            // Without attachments of its own (the ripples, the composite maps) a pass would be the canvas'.
+            if (camera.getRenderTargetImplementation() != osg::Camera::FRAME_BUFFER_OBJECT
+                || camera.getBufferAttachmentMap().empty())
+                return;
+            for (const auto& [order, stage] : parent.getPreRenderList())
+                if (stage->getCamera() == &camera && !stage->getDrawCallback())
+                    stage->setDrawCallback(new ClearUndrawnStage);
+        }
+
+        void drawImplementation(
+            osgUtil::RenderBin* bin, osg::RenderInfo& info, osgUtil::RenderLeaf*& previous) override
+        {
+            const std::uint64_t opened = gRecorder.passesOpened;
+            bin->drawImplementation(info, previous);
+            if (Scene::instance().ready()
+                && clearsUndrawnStage(
+                    static_cast<std::uint32_t>(bin->getStage()->getClearMask()), opened, gRecorder.passesOpened))
+                gRecorder.ensureFrameAndPass(info);
+        }
+    };
+
     class RecordingCullVisitor : public osgUtil::CullVisitor
     {
     public:
@@ -4733,9 +4764,10 @@ namespace
         // clear here, where OSG reads it (stageClearOf / clearAtCull).
         void apply(osg::Camera& camera) override
         {
+            osgUtil::RenderStage* previous = nullptr;
             if (camera.getRenderOrder() != osg::Camera::NESTED_RENDER)
                 if (osgUtil::RenderBin* bin = getCurrentRenderBin())
-                    if (const osgUtil::RenderStage* previous = bin->getStage())
+                    if ((previous = bin->getStage()))
                     {
                         const auto [it, added] = gCulledInClear.try_emplace(&camera);
                         if (added)
@@ -4748,6 +4780,8 @@ namespace
                         it->second.mask = static_cast<std::uint32_t>(previous->getClearMask());
                     }
             osgUtil::CullVisitor::apply(camera);
+            if (previous && camera.getRenderOrder() == osg::Camera::PRE_RENDER && Scene::instance().ready())
+                ClearUndrawnStage::install(camera, *previous); // OT3-2145
         }
 
         void apply(osg::Drawable& drawable) override

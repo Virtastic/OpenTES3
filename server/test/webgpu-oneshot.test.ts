@@ -105,3 +105,15 @@ test('OT3-2084: the world map copies a minimap tile once the tile is whole, not 
   srcMatch(body(read(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'bool rttTextureWaiting(const osg::Texture* texture)'),
     /return omw::wg::deviceStarting\(\) \|\| \(Scene::instance\(\)\.ready\(\) && !gRecorder\.oneShots\.whole\(texture\)\);/);
 });
+
+test('OT3-2145: a camera with nothing to draw this frame still clears its texture, as GL does', opts, () => {
+  const bridge = read(DIR, 'osg', 'osg_wgpu_bridge.cpp');
+  // Every pre-render stage the cull makes gets the callback; it draws the stage, then clears what no draw opened.
+  srcMatch(body(bridge, 'void apply(osg::Camera& camera) override'), /osgUtil::CullVisitor::apply\(camera\);[\s\S]*ClearUndrawnStage::install\(camera, \*previous\);/);
+  const cb = body(bridge, 'class ClearUndrawnStage');
+  srcMatch(cb, /const std::uint64_t opened = gRecorder\.passesOpened;\s*bin->drawImplementation\(info, previous\);[\s\S]*clearsUndrawnStage\([^;]*opened, gRecorder\.passesOpened\)\)\s*gRecorder\.ensureFrameAndPass\(info\);/);
+  srcMatch(body(bridge, 'bool Recorder::ensureFrameAndPass(osg::RenderInfo& info)'), /passOpen = true;\s*\+\+passesOpened;/);
+  // The premises: the world map's clear() counts on a camera without a quad, the sky's picture is empty indoors.
+  srcMatch(body(read(MW, 'globalmap.cpp'), 'void GlobalMap::clear()'), /requestOverlayTextureUpdate\(0, 0, mWidth, mHeight, osg::ref_ptr<osg::Texture2D>\(\), true, false\);/);
+  srcMatch(body(read(MW, 'sky.cpp'), 'void SkyManager::setEnabled(bool enabled)'), /mEarlyRenderBinRoot->setNodeMask\(mask\);/);
+});
