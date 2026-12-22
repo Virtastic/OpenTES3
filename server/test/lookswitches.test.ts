@@ -26,7 +26,13 @@ test('look switches add no cfg line by default', { skip: !have }, () => {
 
 test('?lightquad=A|B and ?nightlift=1 push the fallback overrides', { skip: !have }, () => {
   const f = lookLines();
-  assert.ok(f('?lightquad=A').includes('fallback=LightAttenuation_QuadraticValue,16.0'));
+  assert.ok(f('?lightquad=A').includes('fallback=LightAttenuation_QuadraticValue,3.0'));
+  // r5-51: the bulb term, so a = 1/(1 + k (d/r)^2) never exceeds 1 at the lamp.
+  for (const v of ['A', 'B']) {
+    assert.ok(f('?lightquad=' + v).includes('fallback=LightAttenuation_UseConstant,1'), v);
+    assert.ok(f('?lightquad=' + v).includes('fallback=LightAttenuation_ConstantValue,1.0'), v);
+  }
+  assert.ok(!f('?lightquad=A').includes('fallback=LightAttenuation_QuadraticValue,16.0'));
   assert.ok(f('?x=1&lightquad=B').includes('fallback=LightAttenuation_UseQuadratic,1'));
   assert.ok(f('?lightquad=B').includes('fallback=LightAttenuation_QuadraticValue,8.0'));
   assert.equal(f('?nightlift=1').length, 2);

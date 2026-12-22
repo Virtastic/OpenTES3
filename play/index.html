@@ -2282,7 +2282,8 @@ function omwBootResourceMarks(entries){
  var OMW_SOFTWARE_ADAPTER = /swiftshader|llvmpipe|lavapipe|softpipe|microsoft basic render|basic render driver/i;
  // OT3-1065 look switches (QA, OFF by default: no query = no extra line, the shipped look is unchanged).
 // openmw.cfg fallback lines pushed AFTER the bundled ones (a later fallback= line wins, pass 79), on both
-// /mwdata load paths. ?lightquad=A|B: inverse-square light falloff (OT3-1169, batch item 36).
+// /mwdata load paths. ?lightquad=A|B: inverse-square light falloff with a bulb term (OT3-1169, batch item 36;
+// r5-51 fix: a = 1/(1 + k (d/r)^2), k = 3 (A) or 8 (B); the old lines had no constant and burnt out near the lamp).
 // ?nightlift=1: clear night sky +2% and its fog toward the moon tint (OT3-1351/1267, item 37).
 // ?expfog=1 (OT3-1172, item 35) is a settings line in the [Fog] block, not here.
 // OT3-1548 (QA, OFF by default): ?cacheexpiry=N writes [Cells] cache expiry delay = N seconds
@@ -2318,8 +2319,9 @@ function omwLookCfgLines(search){
   search = String(search || '');
   var out = [];
   var q = /[?&]lightquad=([AB])(?:&|#|$)/.exec(search);
-  if (q) out.push('fallback=LightAttenuation_UseLinear,0', 'fallback=LightAttenuation_UseQuadratic,1',
-                  'fallback=LightAttenuation_QuadraticValue,' + (q[1] === 'A' ? '16.0' : '8.0'));
+  if (q) out.push('fallback=LightAttenuation_UseConstant,1', 'fallback=LightAttenuation_ConstantValue,1.0',
+                  'fallback=LightAttenuation_UseLinear,0', 'fallback=LightAttenuation_UseQuadratic,1',
+                  'fallback=LightAttenuation_QuadraticValue,' + (q[1] === 'A' ? '3.0' : '8.0'));
   if (/[?&]nightlift=1(?:&|#|$)/.test(search))
     out.push('fallback=Weather_Clear_Sky_Night_Color,014,015,016',
              'fallback=Weather_Clear_Fog_Night_Color,012,014,018');
