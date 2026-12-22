@@ -88,6 +88,9 @@ export interface EffectTables {
   /** OT3-1063 (finding 111): stages whose every writer also moves the writer elsewhere (phase-quests.json
    *  `journey`: TR_SothaSil 20, TR_DBAttack 60, BM_WolfGiver 30, BM_WildHunt 15/100). Never party-credited. */
   journeyStages?: Map<string, Set<number>>;
+  /** OT3-1063 (finding 503): stages with a journal record that nothing in the game writes (phase-quests.json
+   *  `unwritten`: IC5_CorkBulb 5, TT_Hassour 50). Never a step party credit can skip. */
+  unwrittenStages?: Map<string, Set<number>>;
   /** Finding 468: "quest:index" -> the global script whose day counter alone writes the stage (phase-quests.json
    *  `clock`: Colony_update 20-70 by ColonyTimer). A member running it gets the stage from their own days. */
   clockStages?: Map<string, string>;
@@ -183,7 +186,7 @@ type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown;
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
-  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; spells?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown; body?: unknown; journey?: unknown; clock?: unknown; ownDeaths?: unknown; endings?: unknown }>): EffectTables {
+  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; spells?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown; body?: unknown; journey?: unknown; unwritten?: unknown; clock?: unknown; ownDeaths?: unknown; endings?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
@@ -216,6 +219,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const dreamStages = new Map<string, Set<number>>();
   const bodyStages = new Map<string, Set<number>>();
   const journeyStages = new Map<string, Set<number>>();
+  const unwrittenStages = new Map<string, Set<number>>();
   const clockStages = new Map<string, string>();
   const ownDeaths = new Set<string>();
   const endingGroups = new Map<string, number[][]>();
@@ -469,13 +473,17 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
       const d = new Set((row.journey as unknown[]).filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
       if (d.size > 0) journeyStages.set(q.toLowerCase(), d);
     }
+    if (Array.isArray(row?.unwritten)) { // OT3-1063 (finding 503)
+      const d = new Set((row.unwritten as unknown[]).filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
+      if (d.size > 0) unwrittenStages.set(q.toLowerCase(), d);
+    }
     if (!Array.isArray(row?.stages)) continue;
     let s = stagesSeen.get(q.toLowerCase());
     if (!s) stagesSeen.set(q.toLowerCase(), (s = new Set()));
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageStanding, stageGlobals, stageItems, stageSpells, stageLocals, stageScripts, questFinishing, choiceStages, dreamStages, bodyStages, journeyStages, clockStages, ownDeaths, endingGroups, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
+  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageStanding, stageGlobals, stageItems, stageSpells, stageLocals, stageScripts, questFinishing, choiceStages, dreamStages, bodyStages, journeyStages, unwrittenStages, clockStages, ownDeaths, endingGroups, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
 }
 
 /** OT3-1063 (finding 086): faction id (lowercase) -> reputation added; factions raised one rank. */

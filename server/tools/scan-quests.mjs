@@ -2768,6 +2768,14 @@ export function scan(files, opts = {}) {
     }
   }
   for (const q of Object.values(quests)) q.unlisted?.sort((a, b) => a - b);
+  // OT3-1063 (finding 503): the stages with a journal record that nothing which runs ever writes (212 in retail:
+  // IC5_CorkBulb 5, C3_DestroyDagoth 10). Nobody can stand at one, so none is a step a party member skipped
+  // (phase-quests.json `unwritten`; core/quests.ts stagesBetween). A quest nothing writes at all has no row.
+  const written = new Set(liveSources.flatMap((s) => s.parsed.stagesSet.map((x) => `${x.quest}:${x.index}`)));
+  for (const [id, q] of Object.entries(quests)) {
+    const none = q.stages.filter((i) => !written.has(`${id.toLowerCase()}:${i}`));
+    if (none.length > 0 && none.length < q.stages.length) q.unwritten = none;
+  }
   // OT3-1463: the quest's alternative stage pairs ([a, b], a < b): written in different arms of one
   // if/else chain, so the 'adjacent' party-credit rule does not count one as skipped on the way to
   // the other (MT_WritSaren 80 seen / 90 unseen).

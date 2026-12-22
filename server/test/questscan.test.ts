@@ -309,6 +309,20 @@ test('credit rows ask only the writers that can run, not an abandoned twin (find
   assert.equal(both.spells, undefined); assert.equal(both.items, undefined);
 });
 
+// OT3-1063 finding 503: the journal stages no line and no running script writes.
+test('quest table: `unwritten` lists the stages nothing that runs can write (finding 503)', () => {
+  const t = run([[
+    dial('Q_A', 4), ...[1, 5, 30, 50, 60].map((n) => info({ id: `a${n}`, index: n })), info({ id: 'a55', index: 55, finished: true }),
+    dial('Q_B', 4), info({ id: 'b10', index: 10 }), // nothing writes any of it: no row to judge
+    dial('talk', 0), info({ id: 't1', result: 'Journal Q_A 1' }), info({ id: 't2', result: 'SetJournalIndex "Q_A" 50' }),
+    scpt('live', 'begin live\nPlayer->Journal, "Q_A", 60\nend'), npc('x', 'live'),
+    scpt('dead', 'begin dead\nJournal Q_A 30\nend'),
+  ]]);
+  const q = Object.fromEntries(Object.entries(t.quests as Record<string, { unwritten?: number[] }>).map(([k, v]) => [k.toLowerCase(), v.unwritten]));
+  assert.deepEqual(q.q_a, [5, 30, 55], 'an unwritten ending too (IC5_CorkBulb 5, "I could not bring it")');
+  assert.equal(q.q_b, undefined);
+});
+
 // OT3-279: every script gets one engine run class (world / client / both) with a reason.
 const glob = (id: string, v = 0) => record('GLOB', [['NAME', z(id)], ['FNAM', raw('s')], ['FLTV', Buffer.from(new Float32Array([v]).buffer)]]);
 const npc = (id: string, script: string) => record('NPC_', [['NAME', z(id)], ['SCRI', z(script)]]);

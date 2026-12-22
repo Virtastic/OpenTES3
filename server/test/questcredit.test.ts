@@ -16,7 +16,7 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; otherEnding?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; body?: (q: string, i: number) => boolean; journey?: (q: string, i: number) => boolean; clock?: (q: string, i: number) => string | undefined; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; unwritten?: (q: string, i: number) => boolean; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; otherEnding?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; body?: (q: string, i: number) => boolean; journey?: (q: string, i: number) => boolean; clock?: (q: string, i: number) => string | undefined; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -67,6 +67,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.dream ? { dreamStage: opts.dream } : {}),
     ...(opts.body ? { bodyStage: opts.body } : {}),
     ...(opts.journey ? { journeyStage: opts.journey } : {}),
+    ...(opts.unwritten ? { unwrittenStage: opts.unwritten } : {}),
     ...(opts.clock ? { clockStage: opts.clock } : {}),
     ...(opts.between ? { choiceBetween: opts.between } : {}),
     ...(opts.otherEnding ? { otherEnding: opts.otherEnding } : {}),
@@ -927,6 +928,23 @@ test('party credit leaves a stage whose line moves the writer elsewhere to the f
   w.quests.handleEvent(writer, 'JournalEntry', entry('TR_SothaSil', 20));
   assert.equal(w.journalOf('friend').TR_SothaSil, 10, 'the friend can still ask Almalexia to send them');
   assert.ok(w.helped.includes('friend'), 'the helper reward still applies');
+  await w.close();
+});
+
+// OT3-1063 (finding 503): what 471 left. A writer who never had the quest (Dagoth Fovon killed before anybody asked
+// for it: TT_Hassour 100 at once) proves nothing about the stages between, so the stage list decides, and it holds
+// stages nothing in the game writes (TT_Hassour 50). A friend one real stage behind was told to catch up on one.
+test("party credit 'adjacent' does not count a stage nothing can write as skipped (finding 503)", async () => {
+  const tables = buildEffectTables({}, { tt_hassour: { stages: [10, 50, 100], unwritten: [50] }, il_x: { stages: [10, 30, 40, 50], unwritten: [30] } });
+  const w = harness({ party: ['pilgrim', 'friend'], rule: 'adjacent', stages: { tt_hassour: [10, 50, 100], il_x: [10, 30, 40, 50] },
+    unwritten: (q, i) => tables.unwrittenStages?.get(q)?.has(i) === true });
+  const writer = w.add('pilgrim');
+  (w.add('friend') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('friend', 'TT_Hassour', 10); w.setJournal('friend', 'IL_X', 10);
+  w.quests.handleEvent(writer, 'JournalEntry', entry('TT_Hassour', 100));
+  assert.equal(w.journalOf('friend').TT_Hassour, 100, 'nobody can be at 50: the friend skipped nothing');
+  w.quests.handleEvent(writer, 'JournalEntry', entry('IL_X', 50));
+  assert.equal(w.journalOf('friend').IL_X, 10, 'a stage that is really played (40) is still not skipped');
   await w.close();
 });
 

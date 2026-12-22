@@ -266,6 +266,8 @@ export interface QuestCtx {
   bodyStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 111, OT3-1568): is `idx` written by a line that also moves the writer elsewhere (TR_SothaSil 20)? */
   journeyStage?(questId: string, idx: number): boolean;
+  /** OT3-1063 (finding 503): is `idx` a journal stage nothing in the game ever writes (TT_Hassour 50)? */
+  unwrittenStage?(questId: string, idx: number): boolean;
   /** Finding 468: the global script whose own day counter alone writes this stage (Colony_update by ColonyTimer). */
   clockStage?(questId: string, idx: number): string | undefined;
   /** OT3-1063 (finding 094): are `a` and `b` different answers to one dialogue Choice of the quest
@@ -1811,9 +1813,10 @@ export class Quests {
 
   /** The stages strictly between `have` and `idx`. OT3-1463: a stage the content writes INSTEAD of
    *  idx (the other arm of the same if/else) is not between them: A's unseen kill (90) never passed
-   *  through the seen kill (80). */
+   *  through the seen kill (80). Finding 503: nor is one nothing in the game writes (TT_Hassour 50). */
   private stagesBetween(q: string, have: number, idx: number): number[] {
-    return (this.ctx.questStages?.(q) ?? []).filter((s) => s > have && s < idx && this.ctx.alternativeStages?.(q, s, idx) !== true);
+    return (this.ctx.questStages?.(q) ?? []).filter((s) => s > have && s < idx && this.ctx.alternativeStages?.(q, s, idx) !== true
+      && this.ctx.unwrittenStage?.(q, s) !== true);
   }
 
   /** A stage no friend is ever handed: a dream (108), a body-state stage (110), a journey (111), an ending choice (093). */
@@ -1826,8 +1829,8 @@ export class Quests {
    *  (empty = may be credited). 'any', or no stage table for the quest, skips nothing.
    *  Finding 471 (OT3-1960): `writerWas` is the stage the writer stood at. A member there or past it
    *  misses nothing the writer did: the stages between are the quest's other route (TR_Bamz 15/17 on
-   *  12 -> 50), an optional step, or one nothing in the game writes (TR_DBAttack 40). Only a stage
-   *  that is always the member's own still stops them. */
+   *  12 -> 50) or an optional step. Only a stage that is always the member's own still stops them.
+   *  `writerWas` undefined: the writer never had the quest, which proves nothing, so every stage between counts. */
   private creditGap(questId: string, have: number, idx: number, writerWas?: number): number[] {
     if ((this.ctx.partyCreditRule?.() ?? 'any') !== 'adjacent') return [];
     const q = questId.toLowerCase();
