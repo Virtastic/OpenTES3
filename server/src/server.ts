@@ -2159,7 +2159,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       denyCells: config.social?.summonDenyCells ?? [],
     },
     inCombat: (p) => busy.inCombat(p.id),
-    downed: (p) => downed?.isDowned(p.id) ?? false,
+    downed: (p) => (downed?.isDowned(p.id) ?? false) || deathWait.isWaiting(p.id), // finding 802: a corpse is down
     talking: (p): boolean => quests.holdsDialogue(p.id), // OT3-1063 finding 302
     questHeld: (p) => questPlaceEntry(p.cellKey, playerStore.getCached(p.charId)?.journal) !== undefined, // finding 692
     // OT3-450: the group travel fare comes off the server's copy of the pack (trades is built
@@ -2340,7 +2340,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     now: () => Date.now(),
     byId: (id) => roster.get(id),
     inCombat: (p) => busy.inCombat(p.id),
-    downed: (p) => downed?.isDowned(p.id) ?? false,
+    downed: (p) => (downed?.isDowned(p.id) ?? false) || deathWait.isWaiting(p.id), // finding 802: a corpse is down
     inDuel: (p) => pvpConsent.inDuel(p.id),
     talking: (p) => quests.talkingOrJustTalked(p.id),
     savedDoor: (p) => playerStore.getCached(p.charId)?.lastDoor,
