@@ -202,7 +202,7 @@ async function teleporter(ctx, v, a) {
     const via = held === false ? HALL.via : MAZE.via;
     seam(ctx, a, 'outside Addamasartus by Position (no door leads out of the maze)');
     await runLine(ctx, a, via, `Player->Position ${WILD.at.x} ${WILD.at.y} ${WILD.at.z} 0`);
-    await a.waitFor(`String(window.omw.state.cell||"") === "${WILD.cell}"`, LONG, 'A stands in the wilds');
+    await a.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(WILD.cell)}`, LONG, 'A stands in the wilds');
     await ctx.sleep(4_000);
   });
   await a.cmd('stance:spell');
