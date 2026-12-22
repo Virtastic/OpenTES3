@@ -875,6 +875,24 @@ export function expireSoldStock(items: ContainerItems, origin: ContainerItems, s
   return { removed, seen: next };
 }
 
+/** Finding 788: A TRADER WHO DIED IS A BODY. The purse is what makes a row one shop for everybody (containerView), and
+ *  every living actor somebody traded with or pickpocketed has one. It stayed on the body: the first character to loot it
+ *  left nothing for the friends who fought beside them. The row loses its shop at the death and is looted like any other
+ *  body, each from their own copy. Not while it holds more than it was first seen with: that is what players sold or
+ *  stored there, one thing each, and copies would multiply it. True = changed. */
+export function traderToBody(cont: CellDoc['containers'][string]): boolean {
+  if (cont.gold === undefined || !cont.origin) return false;
+  const own = new Map<string, number>();
+  for (const o of cont.origin) own.set(o.id.toLowerCase(), (own.get(o.id.toLowerCase()) ?? 0) + o.n);
+  for (const i of cont.items) own.set(i.id.toLowerCase(), (own.get(i.id.toLowerCase()) ?? 0) - i.n);
+  const rolled = levStockIds(cont.levStock); // a restock's fresh roll is the trader's own
+  for (const [id, left] of own) if (left < 0 && !rolled.has(id)) return false;
+  for (const k of ['gold', 'goldOrigin', 'goldRestockAt', 'purses', 'restock', 'soldSeen', 'fixedOutAt', 'levStock'] as const) delete cont[k];
+  cont.origin = cont.items.map((i) => ({ ...i }));
+  cont.stateSeq += 1;
+  return true;
+}
+
 /** OT3-126: the client's list of restocking record ids (strings), bounded like contents. */
 function parseIdList(v: LValue | undefined): Set<string> | undefined {
   if (!(v instanceof Map) || v.size > MAX_CONTAINER_ENTRIES) return undefined;
@@ -4521,6 +4539,9 @@ export class WorldState {
       const doc = await this.cells.get(cellKey);
       if (doc.actorDeaths?.[ref.key] !== undefined) {
         delete doc.actorDeaths[ref.key];
+        // Finding 788: a raised actor has its record's things again (the engine drops its old pack), and its purse:
+        // the body's row goes, as when a death is forgotten, or a raised trader has no shop.
+        if (doc.containers[ref.key]?.gold === undefined) delete doc.containers[ref.key];
         this.cells.markDirty(cellKey);
       }
       this.relayActor(cellKey, player.id, name, lToJs(body) as Record<string, JsLike>, ref.key);
@@ -5115,6 +5136,8 @@ export class WorldState {
     if (!phased) deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}),
       ...(storied ? { reset: true } : unique ? { openWorld: true } : {}), ...(paced ? { paced: true } : {}), ...(lev ? { lev: true } : {}) };
     if (!phased) metrics.actorDeathsShared.inc({ kind: deathKind(ref.key, deaths[ref.key]!) });
+    const row = phased ? undefined : doc.containers[ref.key];
+    if (row && traderToBody(row)) log('info', 'world.trader_body', { cellKey, key: ref.key, stacks: row.items.length }); // finding 788
     if (!phased) this.noteRefWriter(cellKey, ref.key, 'death', player, finite(body.get('killerPlayerId')));
     this.cells.markDirty(cellKey);
     // A corpse follows nobody: a restarted peer replayed the claim and stood the companion up.

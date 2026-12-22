@@ -196,3 +196,54 @@ test('part 2 has a walk for every kind of route it says it walks', () => { asser
 for (const [how, walk] of Object.entries(WALKS)) {
   test(`route "${how}": three characters, one after the other, each get their own`, async (t) => { await walk(await world(t)); });
 }
+
+// Finding 788: a row somebody opened while its owner lived (a trade, a pickpocket) carries a purse and is one row for
+// everybody; it stayed so on the body. The first to loot it left nothing for the others.
+const POCKET = { ref: R(80) }, SWORD = 'steel longsword';
+const dies = async (w: World, deathNo = 1) => {
+  w.peer.sendEvent('ActorDeath', { ...POCKET, cellKey: CELL, epoch: w.epoch, deathNo, killedRecordId: 'clerk', killerPlayerId: w.three[1]!.id, hitters: [w.three[1]!.id] });
+  await settle();
+  w.holds(POCKET, [QUEST, LOCK_KEY, NOTE, SWORD]); // the holder's read of the body, as for any death
+  await settle();
+};
+test('788: a body whose pocket was picked, or who was traded with, is looted by each character from their own copy', async (t) => {
+  const w = await world(t);
+  w.holds(POCKET, [QUEST, LOCK_KEY, NOTE, SWORD], { gold: 30 });
+  await settle();
+  assert.equal(await w.three[0]!.take(POCKET, SWORD, { pick: true }), true, 'lifted while he lived');
+  assert.equal(await w.three[1]!.take(POCKET, SWORD, { pick: true }), false, 'one pocket: first come, first served');
+  await dies(w);
+  await each(w, 'the note on his body', (p) => p.take(POCKET, NOTE));
+  await each(w, 'the quest item on his body', (p) => p.take(POCKET, QUEST));
+  await each(w, 'the key on his body', (p) => p.take(POCKET, LOCK_KEY));
+  for (const p of w.three) assert.equal(await p.take(POCKET, SWORD), false, 'what was lifted before is gone');
+});
+test('788: what players sold to him is there once, and one who stands up again is a trader', async (t) => {
+  const w = await world(t);
+  w.holds(POCKET, [NOTE], { gold: 30 });
+  await settle();
+  const [a, b, c] = w.three;
+  a!.c.sendEvent('PlayerInventory', { items: [{ id: SWORD, n: 1 }] });
+  await settle();
+  a!.c.sendEvent('ContainerOpRequest', { ...POCKET, cellKey: CELL, opId: 900, op: 'put', itemId: SWORD, n: 1 } as never);
+  assert.equal(((await a!.c.waitEvent('ContainerOpResult', (v) => (v as Body)['opId'] === 900)).value as Body)['ok'], true, 'sold');
+  await dies(w);
+  assert.deepEqual([await b!.take(POCKET, SWORD), await c!.take(POCKET, SWORD)], [true, false], 'one sword stays one sword');
+  // Another trader, nothing sold to them: a body, then raised by a script.
+  const other = { ref: R(81) };
+  const purse = async (): Promise<unknown> => {
+    c!.c.sendEvent('ContainerOpen', { ...other, cellKey: CELL, contents: [] } as never);
+    return ((await c!.c.waitEvent('ContainerState', (v) => ((v as Body)['ref'] as ReturnType<typeof R>)?.__refnum.index === 81)).value as Body)['gold'];
+  };
+  w.holds(other, [NOTE], { gold: 30 });
+  await settle();
+  assert.equal(await purse(), 30, 'a trader has a purse');
+  w.peer.sendEvent('ActorDeath', { ...other, cellKey: CELL, epoch: w.epoch, deathNo: 1, killedRecordId: 'clerk', hitters: [] });
+  await settle();
+  assert.equal(await purse(), undefined, 'a body has no purse');
+  w.peer.sendEvent('ActorRevive', { ...other, cellKey: CELL, epoch: w.epoch });
+  await settle();
+  w.holds(other, [NOTE], { gold: 30 });
+  await settle();
+  assert.equal(await purse(), 30, 'and trades again');
+});
