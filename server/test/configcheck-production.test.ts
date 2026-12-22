@@ -68,7 +68,7 @@ test('the release decisions it sets (OT3-535)', { skip }, () => {
   assert.deepEqual(sevOf('gateway.layers'), []);             // layers off
   assert.deepEqual(sevOf('simpeer.cluster'), []);            // cluster off
   assert.deepEqual(sevOf('simpeer.admit'), ['OK']);          // the admission valve on (decision 9)
-  srcMatch(RAW, /^maxPlayers = 30$/m);                    // decision 9
+  srcMatch(RAW, /^maxPlayers = 256$/m);                   // decision 9
   srcMatch(RAW, /^admitHeldCellsPerPeer = 72$/m);
   srcMatch(RAW, /^admitMinSimReal = 0\.9$/m);
   assert.deepEqual(sevOf('limits.probation'), ['OK']);       // 24 h on an open server

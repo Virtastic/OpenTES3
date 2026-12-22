@@ -208,9 +208,10 @@ test('decided: engine pinned and a foreign build refused; an empty pin or "warn"
   assert.deepEqual(sev(setLine(filled(), 'enforce', '"warn"'), 'engine.enforce'), ['WARN']);
 });
 
-test('decided: 30 players, the admission valve on, one peer (OT3-308, OT3-535 decision 9)', { skip }, () => {
+test('decided: 256 players, the admission valve on, one peer (OT3-308, OT3-535 decision 9)', { skip }, () => {
   const cfg = load(filled());
-  assert.equal(cfg.server.maxPlayers, 30);
+  assert.equal(cfg.server.maxPlayers, 256);
+  assert.deepEqual(check(filled().replace('maxPlayers = 256', 'maxPlayers = 30')).findings.filter((f) => f.rule === 'server.capacity').map((f) => f.severity), ['WARN'], 'a limit below the decided one is said');
   assert.equal(cfg.simPeer.admitHeldCellsPerPeer, 72);
   assert.equal(cfg.simPeer.admitMinSimReal, 0.9);
   assert.equal(cfg.simPeer.cluster?.enabled ?? false, false);
