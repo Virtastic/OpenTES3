@@ -9,7 +9,7 @@ number means a test exists there. None of it was played for this list.
 | Item of a stage, for a friend | server (`creditedItems`) | owed, folded into the pack | fine (098) |
 | Item of a stage, for the one who talks | page tells the stage, the pack 0.25 s later | was lost | **737**, fixed |
 | Quest item from a body, helper's gold, a plugin's or staff gift | server | owed | fine (735) |
-| Gold a line gives the one who talks | page | lost within the first 0.25 s | open, small: not in the tables |
+| Gold a line gives the one who talks | page | was lost within 0.25 s | **1382**, fixed to one or two frames; not in the tables |
 | Reputation, skill, attribute of a line | page tells the stage first; friends got nothing | was lost | **736**, fixed |
 | Spells and cures of a stage (Corprus) | server, with the stage | on the record | fine (109, 987, 1261) |
 | Scripts a stage starts | server; the page stores them | replayed | fine (097, 1156) |

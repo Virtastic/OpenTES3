@@ -13,7 +13,7 @@
   pack first and the stage after), and the debt ends: a second copy came out of the first version of this fix.
 - **Proof:** `lineitem737.test.ts`, on the wire, 8 of 8; on the code before, the two about the closed page failed. Not played.
 - **Left:**
-  - gold a line gives is not in the table;
+  - gold a line gives is not in the table (its window is one or two frames since [1382](1382-the-gold-of-the-last-line.md));
   - a stage that never left the closed page and is sent by the next one: its item is safe only if the page had seen it (1159);
 - The pack first, the stage after, and the page gone within five seconds: two copies. Closed with [1417](1417-pack-overtook-the-reports-it-counts.md).
 - The server killed outright in the same second: closed with [1161](1161-owed-item-lost-in-a-crash.md).

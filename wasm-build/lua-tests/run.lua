@@ -443,6 +443,18 @@ do
   id666.tick(102.4)
   local cr = credits()
   check('the gain is credited', #cr == 1 and cr[1].body.id == BRANDY and cr[1].body.n == 1, #cr .. ' credits')
+  do -- finding 1382
+    local rich = { { recordId = 'gold_001', count = 530 }, { recordId = BRANDY, count = 1 } }
+    env.setInventory(rich)
+    id666.tick(102.42)
+    check('finding 1382: a gain waits for the quarter-second look', #credits() == 1)
+    id666.lookAtPackNow() -- player.lua onQuestUpdate
+    id666.tick(102.44)
+    cr = credits()
+    check('finding 1382: the gold of a quest line is told in the frame after its stage', #cr == 2 and cr[2].body.id == 'gold_001' and cr[2].body.n == 500, #cr .. ' credits')
+    check('finding 1382: wired', io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a'):find('identity.lookAtPackNow()', 1, true) ~= nil)
+    PACK[1] = rich[1]
+  end
   check('...and not declared yet (the 2 s beat)', #declarations() == d0)
   env.setInventory(PACK) -- drunk: the pack reads exactly as last declared
   id666.tick(102.7) -- the next acquisition pass sees the credited count go down

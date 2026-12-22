@@ -2373,6 +2373,7 @@ local script = {
         -- global hub (scripts/mp/quests.lua), which owns the journal cache + echo guard.
         onQuestUpdate = function(questId, stage)
             if not mp.isSystem() then pcall(downedUi.controlHold.onStage, questId, stage) end -- finding 696
+            identity.lookAtPackNow() -- finding 1382
             -- OT3-283: read NOW, inside the script run that wrote the journal (the global
             -- event lands next frame, after the run's causer has ended). 0 off the peer.
             local okBy, by = pcall(function() return mp.currentCauser and mp.currentCauser() or 0 end)

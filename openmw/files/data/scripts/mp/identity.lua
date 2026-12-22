@@ -1789,6 +1789,9 @@ function identity.declarePackNow()
     nextAt.inventory = 0
 end
 
+-- Finding 1382: a quest line wrote a stage. What the same line gives (the gold of a reward is in no table of the server's)
+-- is looked at in this frame, not up to a quarter of a second later: a page closed in between kept the stage alone.
+function identity.lookAtPackNow() nextAt.acquire = 0 end
 -- Spells whose add went out under a local id (global.lua mpSpellbookOut): diffed again next
 -- tick, by which time the registry answers with the net id.
 function identity.forgetSpells(ids)
