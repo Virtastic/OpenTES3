@@ -16,16 +16,18 @@ or three passes. A list the engine can never hold never finishes, and nothing st
 went on in every later cell. Each pass makes one object, and the engine keeps every removed item in the container's list
 with a count of 0. Each later pass walks all of them.
 
-[417](417-rolled-chest-refills-itself.md) was one such list (an item id in the content file's spelling) and is fixed. Any other
-still looped: a gold pile, for example, always lands as `gold_001`.
+[417](417-rolled-chest-refills-itself.md) was one such list (an item id in the content file's spelling) and is fixed on the branch
+(not live on 2026-12-22). Any other still looped: a gold pile, for example, always lands as `gold_001`.
 
 ## Live evidence (telemetry 2026-12-09 to 12-22, 65 page loads)
 
-Two loads out of the 25 long enough to judge slowed down without end. Both are the same player and machine, on the high tier.
+19 loads had 20 or more active minutes. In 11 of them the player came back to the same cells at a like number of draws: ten
+cost 0.79 to 1.15 times as much late as early, one cost 2.6 times (2026-12-21). A second (2026-12-20) had no such pair and
+shows in its trend. Both are the same player and machine, on the high tier.
 
 | session | what came first | engine time per frame, indoors at 150-500 draws |
 |---|---|---|
-| 2026-12-21 18:41 | 417's chest opened at 18:50:00 | 8-10 ms before, 13, 19, 26, 32, 38 ... 54 ms, 3 minutes apart, over 35 minutes |
+| 2026-12-21 18:41 | 417's chest opened at 18:50:00 | about 10 ms before (5 samples), then 13, 19, 26, 32, 38 ... 54 ms, 3 minutes apart, over 35 minutes |
 | 2026-12-20 14:24 | entered the guild at 14:25:50, where the chest's saved row still had the old spelling | 12 ms, then 22 ms at 9 minutes and 27-29 ms at 20 |
 
 - The same player's other long sessions stayed flat. In one of them the chest lost the item instead of looping.
