@@ -15,4 +15,7 @@
 - **Not covered:** the very first open of a real container in a creation room is still the opener's word.
 - **Proof:** `server/test/seednotcontainer.test.ts` (the login test failed before the fix; it runs the real
   anchor pass with a stand-in peer). All 41 test files that open containers or run that pass are green.
-- **Needs:** server rebuild only. OT3-2002.
+- **The same gap for moves (OT3-2034):** only the simulator's scripts move what the game files placed
+  (OT3-509), but in those seconds a player's move of a crate or a door was stored and shown to everyone. No
+  shipped client sends one. It is refused now; `server/test/earlymove.test.ts` failed before the fix.
+- **Needs:** server rebuild only. OT3-2002, OT3-2034.

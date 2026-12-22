@@ -5714,7 +5714,7 @@ export class WorldState {
       if (ref.kind === 'ref') {
         const holder = this.authority.holderOf(cellKey);
         if ((holder !== undefined && this.roster.get(holder)?.system === true)
-            || (holder === undefined && this.outageHolds(cellKey, player))) {
+            || (holder === undefined && (this.outageHolds(cellKey, player) || this.simExpected()))) { // finding 656: nor before it holds the cell
           log('debug', 'world.move_peer_only', { key: ref.key, cellKey, from: player.name });
           return;
         }
