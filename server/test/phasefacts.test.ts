@@ -139,7 +139,7 @@ test('index: derivation runs once per (character, cell) and only again after a f
   setFact(s, 'a', '0,0', 'c:1:0', { t: 'dead' });
   idx.overlays('0,0');
   const n = idx.recomputes;
-  assert.equal(n, 2);
+  assert.equal(n, 1, 'b has no facts: nothing to derive (finding 767)');
   // Many "ticks" of reads (cell-state sends, cell changes by key lookups): no new derivation.
   for (let i = 0; i < 1000; i++) { idx.overlays('0,0'); idx.keyOf('a', '0,0'); idx.keyOf('b', '0,0'); }
   assert.equal(idx.recomputes, n);
