@@ -12,6 +12,6 @@
 - **Fix (OT3-1967):** the change wears a hide the pack already holds and adds one only when there is none. The
   change back removes every hide, so what has piled up goes at the next dawn. Also, the server's observe-only
   tally of where items come from counted the hide of every night as an item from nowhere; it is now the form's.
-- **Proof:** by reading, plus a source check in the Lua runner; `server/test/itemsource.test.ts` for the tally
-  (all failed first). Not seen in a running game. Needs an engine rebake, a peer rebuild (avatars change through
+- **Proof:** by reading, plus a source check in the Lua runner (it fails on the old code);
+  `server/test/itemsource.test.ts` for the tally (failed first). Not seen in a running game. Needs an engine rebake, a peer rebuild (avatars change through
   the same code) and a server rebuild. No scenario written.

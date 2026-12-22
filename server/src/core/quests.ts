@@ -152,6 +152,7 @@ export const QUEST_EVENTS = new Set([
   'FactionReactions', // OT3-278 (state F7)
   'GlobalScriptsUpdate',
   'GlobalScriptVars', // OT3-278: a running global script's locals, per character
+  'ItemScriptVars', // OT3-1982 (finding 594): a carried item's script locals, per character
   'ObjectActivated',
   'ScriptActivate',
   'ScriptStart',
@@ -177,6 +178,14 @@ const MAX_SCRIPTS = 256;
 export const MAX_SCRIPT_VAR_SCRIPTS = 64;
 export const MAX_SCRIPT_VARS = 64;
 const SCRIPT_VAR = /^[A-Za-z0-9_]{1,32}$/;
+// OT3-1982 (finding 594): carried items whose script locals are kept, per character. Retail has 136
+// scripts on carriable records; a pack holds a handful of them at once.
+export const MAX_ITEM_VAR_ITEMS = 64;
+
+/** The record ids in this character's pack, lowercased. */
+function carriedIds(doc: PlayerDoc): Set<string> {
+  return new Set((doc.inventory ?? []).map((i) => String(i.id).toLowerCase()));
+}
 
 export interface QuestCtx {
   roster: Roster;
@@ -603,6 +612,7 @@ export class Quests {
       case 'DialogueLock': this.dialogueLock(player, body); break;
       case 'GlobalScriptsUpdate': this.scripts(player, body); break;
       case 'GlobalScriptVars': this.scriptVars(player, body); break;
+      case 'ItemScriptVars': this.itemScriptVars(player, body); break;
       case 'ObjectActivated': this.activated(player, body); break;
       case 'ScriptActivate': this.scriptActivate(player, body); break;
       case 'ScriptStart': this.scriptStart(player, body); break;
@@ -1134,6 +1144,39 @@ export class Quests {
     });
   }
 
+  // OT3-1982 (finding 594): C->S ItemScriptVars {id, vars={name=value}}: all the locals of the script
+  // on one carried item (whole, not a diff); empty = the item left the pack. A save game holds them
+  // and nothing else did: a relog under the Ring of Hircine put its `usering` back to 0, and only the
+  // ring's own script ends the wolf's form. Handed back with GlobalScriptsSync.
+  private itemScriptVars(player: Player, body: LTable): void {
+    if (player.system === true || player.bot === true || !player.charId) return;
+    const id = str(body.get('id'))?.toLowerCase();
+    const vars = body.get('vars');
+    if (!id || id.length > 64 || id === '__proto__' || !(vars instanceof Map)) {
+      this.drop(player, 'ItemScriptVars', 'invalid shape');
+      return;
+    }
+    const clean: Record<string, number> = {};
+    for (const [k, v] of vars) {
+      if (typeof k !== 'string' || !SCRIPT_VAR.test(k) || typeof v !== 'number' || !Number.isFinite(v)) continue;
+      if (Object.keys(clean).length >= MAX_SCRIPT_VARS) break;
+      clean[k.toLowerCase()] = v;
+    }
+    const gone = Object.keys(clean).length === 0;
+    if (gone && !this.ctx.players.getCached(player.charId)?.itemVars?.[id]) return;
+    this.ctx.players.update(player.charId, (d) => {
+      const all = (d.itemVars ??= {});
+      if (gone) { delete all[id]; return; }
+      if (!Object.hasOwn(all, id) && Object.keys(all).length >= MAX_ITEM_VAR_ITEMS) {
+        // Full: what is no longer carried makes room.
+        const carried = carriedIds(d);
+        for (const k of Object.keys(all)) if (!carried.has(k)) delete all[k];
+        if (Object.keys(all).length >= MAX_ITEM_VAR_ITEMS) return;
+      }
+      all[id] = clean;
+    });
+  }
+
   // OT3-285: the table's world ids (empty when no table is shipped). Rebuilt only when the table changes.
   private worldScriptsOf?: { table: ScriptClassLists; set: Set<string> };
   private worldScripts(): ReadonlySet<string> {
@@ -1193,7 +1236,16 @@ export class Quests {
       const world = this.worldScripts();
       running = (this.ctx.players.getCached(player.charId)?.scripts ?? []).filter((s) => !world.has(s));
     }
-    if (running.length === 0) return;
+    // OT3-1982 (finding 594): and the script locals of what they carry. Only of what they carry: an
+    // item handed over or taken by the server since the last report has none to give back.
+    const items: Record<string, Record<string, number>> = {};
+    const doc = player.system === true ? undefined : this.ctx.players.getCached(player.charId);
+    if (doc?.itemVars) {
+      const carried = carriedIds(doc);
+      for (const [id, vars] of Object.entries(doc.itemVars)) if (carried.has(id)) items[id] = { ...vars };
+    }
+    const anyItems = Object.keys(items).length > 0;
+    if (running.length === 0 && !anyItems) return;
     // OT3-278: and their locals, restored as soon as each script is running again.
     const saved = player.system === true ? undefined : this.ctx.players.getCached(player.charId)?.scriptVars;
     const vars: Record<string, Record<string, number>> = {};
@@ -1203,7 +1255,7 @@ export class Quests {
     const targets: Record<string, string> = {};
     for (const s of running) if (on?.[s]) targets[s] = on[s]!;
     player.peer.sendEvent('GlobalScriptsSync', { running: [...running], ...(Object.keys(vars).length > 0 ? { vars } : {}),
-      ...(Object.keys(targets).length > 0 ? { targets } : {}) });
+      ...(Object.keys(targets).length > 0 ? { targets } : {}), ...(anyItems ? { items } : {}) });
   }
 
   // OT3-541 / OT3-543: THE WORLD'S NEW GAME (core/worldsetup.ts). Vanilla's Startup, Tribunal's

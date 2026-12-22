@@ -1642,6 +1642,124 @@ local function restoreScriptVars(now)
 end
 quests.restoreScriptVars = restoreScriptVars -- (tests)
 
+-- OT3-1982 (finding 594): THE LOCALS OF A CARRIED ITEM'S SCRIPT ARE THE CHARACTER'S STATE TOO. A save
+-- game holds them; the login restore makes new objects, all zero. The Ring of Hircine ends the wolf's
+-- form only from its own `usering`, so a relog while it worked left a werewolf for good; the client
+-- list turned Audenian Valius's Hunger on its carrier again at every login. All the locals of each
+-- scripted item in the pack go out whole when one changed, and come back with GlobalScriptsSync
+-- (`items`), set the tick the item is in the pack: MWScript is still held then (restoregate.lua).
+do
+    -- Set by the engine from the player's own hands, not by the script: true now or not at all.
+    local ENGINE_SET = { onpcequip = true, onpcadd = true, onpcdrop = true, onpchitme = true, onpcrepair = true, onpcsoulgemuse = true }
+    local ready = false -- the server's restore set is here: only now is a zero the item's own
+    local last = {}     -- record id -> { var -> value } as last filed / restored
+    local pending = {}  -- record id -> { var -> value } waiting for the item
+    local holder = {}   -- object id -> the character its locals are of; kept over a reset, as the object is
+    local nextAt = 0
+    local eager = nil -- until when a waiting restore looks at the pack every tick (then every 5 s)
+
+    -- record id -> { obj, script }, or false where two objects share the id: whose locals would it be?
+    local function carried()
+        local player = playerObj()
+        if not player then return nil end
+        local out = {}
+        for _, obj in ipairs(types.Actor.inventory(player):getAll()) do
+            local ok, script = pcall(world.mwscript.getLocalScript, obj)
+            if ok and script then
+                local id = string.lower(obj.recordId)
+                if out[id] == nil then out[id] = { obj = obj, script = script } else out[id] = false end
+            end
+        end
+        return out
+    end
+
+    local function read(script)
+        local vars = readScriptVars(script)
+        for name in pairs(ENGINE_SET) do vars[name] = nil end
+        return vars
+    end
+
+    local function write(script, vars)
+        for k, v in pairs(vars) do
+            if type(k) == 'string' and type(v) == 'number' and not ENGINE_SET[k] then
+                pcall(function() script.variables[k] = v end)
+            end
+        end
+    end
+
+    local function same(a, b)
+        for k, v in pairs(a) do if b[k] ~= v then return false end end
+        for k in pairs(b) do if a[k] == nil then return false end end
+        return true
+    end
+
+    function quests.itemVarsTick(now)
+        if mp.isSystem() then return end
+        if next(pending) and not eager then eager = now + 30 end
+        if not (next(pending) and now < eager) and now < nextAt then return end
+        local me = deps.charIdFn and deps.charIdFn()
+        local items = me and carried()
+        if not items then return end
+        for id, vars in pairs(pending) do
+            local it = items[id]
+            if it then
+                if holder[it.obj.id] == me then
+                    -- A dropped connection left the engine and its items running: theirs is the
+                    -- newer, and what differs from the server's copy goes out below.
+                    last[id] = vars
+                else
+                    write(it.script, vars)
+                    holder[it.obj.id] = me
+                    last[id] = read(it.script)
+                    print('[mp] restore: script locals of ' .. id)
+                end
+                pending[id] = nil
+            end
+        end
+        if now < nextAt then return end
+        nextAt = now + SCRIPTS_INTERVAL
+        if not ready then return end
+        -- Finding 172: a script that waits for an answer has filed nothing yet.
+        if mp.messageBox then
+            local okB, box = pcall(mp.messageBox)
+            if okB and box ~= nil then return end
+        end
+        for id, it in pairs(items) do
+            if it and not pending[id] then
+                local own = holder[it.obj.id]
+                if own ~= nil and own ~= me then -- another character's, on this same page
+                    local zero = read(it.script)
+                    for k in pairs(zero) do zero[k] = 0 end
+                    write(it.script, zero)
+                end
+                holder[it.obj.id] = me
+                local vars = read(it.script)
+                if next(vars) and not (last[id] and same(vars, last[id])) then
+                    last[id] = vars
+                    mp.sendEvent('ItemScriptVars', { id = id, vars = vars })
+                end
+            end
+        end
+        for id in pairs(last) do
+            if items[id] == nil then
+                last[id] = nil
+                mp.sendEvent('ItemScriptVars', { id = id, vars = {} })
+            end
+        end
+    end
+
+    -- The next tick looks at once: before MWScript is let go, another character's locals are gone.
+    function quests.itemVarsReady() ready, nextAt = true, 0 end
+
+    function quests.itemVarsStored(items)
+        for id, vars in pairs(items) do
+            if type(id) == 'string' and type(vars) == 'table' then pending[string.lower(id)] = vars end
+        end
+    end
+
+    function quests.itemVarsReset() ready, last, pending, nextAt, eager = false, {}, {}, 0, nil end
+end
+
 local function diffGlobalScripts()
     local ok, list = pcall(mp.runningGlobalScripts)
     if not (ok and type(list) == 'table') then
@@ -1727,6 +1845,7 @@ handlers.MP_ScriptClasses = function(data)
 end
 
 handlers.MP_GlobalScriptsSync = function(data)
+    if type(data.items) == 'table' and not mp.isSystem() then quests.itemVarsStored(data.items) end -- finding 594
     if type(data.running) ~= 'table' then return end
     if type(data.vars) == 'table' then -- OT3-278
         for id, vars in pairs(data.vars) do
@@ -2316,6 +2435,7 @@ end
 function quests.tick(now)
     guard.step('quests.exitRepairTick', exitRepairTick, now)
     guard.step('quests.restoreScriptVars', restoreScriptVars, core.getRealTime())
+    guard.step('quests.itemVarsTick', quests.itemVarsTick, now) -- finding 594
     if next(pendingApply) and playerObj() then
         local retry = pendingApply
         pendingApply = {}
@@ -2369,6 +2489,7 @@ function quests.reset()
     factions = {}
     factionsSeeded = false
     reportedScripts = nil -- the next world hears the full running list again
+    quests.itemVarsReset() -- finding 594
     bounty = nil
     memberWatch = {}
     memberApplied = {}

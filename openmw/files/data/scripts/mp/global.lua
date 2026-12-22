@@ -1767,6 +1767,7 @@ local function start()
         ownIdFn = function() return net.state == 'Joined' and net.playerId or nil end,
         farContainersSettledFn = objects.farContainersSettled, -- finding 498 (OT3-1882)
         resolveInCellFn = objects.resolveInCell, -- finding 130 (OT3-1594): cross-cell member-write targets (finding 499: given to actors.init before, so never used)
+        charIdFn = function() return net.characterId end, -- finding 594
         noticeFn = notice,
         phaseRefusedFn = function(target) toPlayer('MP_PhaseRefused', { target = target }) end, -- OT3-273
         rosterNameFn = rosterName,
@@ -2190,6 +2191,7 @@ local eventHandlers = {
     -- the set and re-flags each NPC as it comes near.
     -- OT3-278 (state F9): the server has sent the whole restore set (after GlobalScriptsSync).
     MP_RestoreDone = function()
+        quests.itemVarsReady() -- finding 594: what an item's script holds is filed from here on
         toPlayer('MP_ScriptGate', { done = true })
         av.holdPreRestoreToggles(false) -- OT3-1580: scripts run on the restored state from here
     end,

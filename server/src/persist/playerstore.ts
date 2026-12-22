@@ -334,6 +334,9 @@ export interface PlayerDoc {
   scriptVars?: Record<string, Record<string, number>>;
   /** Finding 469: the record each of them was started on (script id -> record id), restored with them. */
   scriptTargets?: Record<string, string>;
+  /** OT3-1982 (finding 594): the locals of the scripts on carried items (record id -> var -> value),
+   *  bounded (quests.ts MAX_ITEM_VAR_ITEMS / MAX_SCRIPT_VARS); restored with GlobalScriptsSync. */
+  itemVars?: Record<string, Record<string, number>>;
   /** OT3-278: quest items this character already has from a body: "cellKey|refKey|itemId" (capped). */
   questLoot?: string[];
   /** OT3-337: quest items from a body this character is owed (core/questloot.ts), paid when due. */

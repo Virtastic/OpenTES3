@@ -13236,6 +13236,116 @@ do
   check('the change wears a hide the pack already holds', w:find('if (robe == inv.end())\n                robe = inv.ContainerStore::add(hide, 1);', 1, true) ~= nil)
   check('the change back takes every hide', w:find('inv.ContainerStore::remove(hide, inv.count(hide));', 1, true) ~= nil)
 end
+
+-- OT3-1982 finding 594: THE LOCALS OF A CARRIED ITEM'S SCRIPT ARE THE CHARACTER'S. The Ring of Hircine
+-- (hircineringScript) turns its wearer back only from its own locals; a relog made a new ring, all zero,
+-- and the restored wolf never became a man again.
+print('quests.lua -- a carried item\'s script locals are filed and come back after a relog (finding 594)')
+do
+  local function boot(charId)
+    fresh()
+    package.loaded['scripts.mp.quests'] = nil
+    local e = stubs.install({})
+    local scripts = {} -- object id -> { recordId, variables }
+    e.world.mwscript.getLocalScript = function(o) return scripts[o.id] end
+    e.mp.runningGlobalScripts = function() return {} end
+    local me = { char = charId }
+    local q = require('scripts.mp.quests')
+    q.init({ playerFn = function() return { id = 'player' } end, charIdFn = function() return me.char end })
+    local sent = function()
+      local out = {}
+      for _, c in ipairs(e.calls.events) do if c.name == 'ItemScriptVars' then out[#out + 1] = c.body end end
+      return out
+    end
+    local function item(objId, recordId, vars)
+      if vars then scripts[objId] = { recordId = recordId .. 'script', variables = vars } end
+      return { id = objId, recordId = recordId, count = 1 }
+    end
+    return e, q, sent, item, me
+  end
+
+  local e, q, sent, item, me = boot('char-a')
+  local ring = { usering = 0, hourcheck = 0, onpcequip = 1 }
+  local pack = { item('o1', 'bm_ring_hircine', ring), item('o2', 'iron_dagger') }
+  e.setInventory(pack)
+  q.tick(0)
+  check('nothing is filed before the login restore is complete', #sent() == 0)
+  q.itemVarsReady()
+  q.tick(5)
+  check('a scripted item in the pack is filed, an unscripted one is not', #sent() == 1 and sent()[1].id == 'bm_ring_hircine'
+    and sent()[1].vars.usering == 0)
+  check('a local the engine sets by itself (OnPCEquip) is not', #sent() == 1 and sent()[1].vars.onpcequip == nil)
+  q.tick(10)
+  check('no change, no event', #sent() == 1)
+  ring.usering, ring.hourcheck = 5, 21.5
+  local box = { text = 'Would you like to use the Ring of Hircine?' }
+  e.mp.messageBox = function() return box end
+  q.tick(15)
+  check('nothing is filed while a script\'s question is open', #sent() == 1)
+  box = nil
+  q.tick(20)
+  check('the change goes out whole', #sent() == 2 and sent()[2].vars.usering == 5 and sent()[2].vars.hourcheck == 21.5)
+  e.setInventory({ pack[2] })
+  q.tick(25)
+  check('an item that left the pack is reported gone, once', #sent() == 3 and sent()[3].id == 'bm_ring_hircine' and next(sent()[3].vars) == nil)
+  q.tick(30)
+  check('... and not again', #sent() == 3)
+  e.setInventory({ item('d1', 'twin', { x = 1 }), item('d2', 'twin', { x = 2 }) })
+  q.tick(35)
+  check('two copies with their own locals under one record id: neither is filed', #sent() == 3)
+
+  -- The relog: a new engine, a new ring object, the stored locals.
+  e, q, sent, item, me = boot('char-a')
+  ring = { usering = 0, hourcheck = 0, onpcequip = 0 }
+  q.handlers.MP_GlobalScriptsSync({ running = {}, items = { bm_ring_hircine = { usering = 5, hourcheck = 21.5 } } })
+  q.itemVarsReady()
+  q.tick(0)
+  q.tick(5)
+  check('the stored locals wait for the ring to reach the pack; nothing is filed over them', #sent() == 0)
+  e.advance(120)
+  e.setInventory({ item('o9', 'BM_Ring_Hircine', ring) })
+  q.tick(5.1)
+  check('they are set the tick the ring is there', ring.usering == 5 and ring.hourcheck == 21.5)
+  q.tick(10)
+  check('a restore is not echoed back', #sent() == 0, tostring(#sent()))
+
+  -- A dropped connection: the page, the engine and the ring live on, and are newer than the server's copy.
+  ring.usering = 6
+  q.reset()
+  q.handlers.MP_GlobalScriptsSync({ running = {}, items = { bm_ring_hircine = { usering = 5, hourcheck = 21.5 } } })
+  q.itemVarsReady()
+  q.tick(15)
+  check('a warm rejoin keeps what the engine has', ring.usering == 6)
+  q.tick(20)
+  check('... and files it', #sent() >= 1 and sent()[#sent()].vars.usering == 6)
+
+  -- Another character on the same page: the engine may keep the ring object, never its state.
+  q.reset()
+  me.char = 'char-b'
+  q.tick(24) -- not ready yet: the beat passes
+  q.itemVarsReady()
+  q.tick(25)
+  check('another character on the same page does not inherit them', ring.usering == 0 and ring.hourcheck == 0)
+
+  -- The sim peer keeps none.
+  fresh()
+  package.loaded['scripts.mp.quests'] = nil
+  local pe = stubs.install({ system = true })
+  pe.mp.runningGlobalScripts = function() return {} end
+  pe.world.mwscript.getLocalScript = function() return { recordId = 's', variables = { x = 1 } } end
+  local pq = require('scripts.mp.quests')
+  pq.init({ playerFn = function() return { id = 'player' } end, charIdFn = function() return 'peer' end })
+  pe.setInventory({ { id = 'o1', recordId = 'bm_ring_hircine', count = 1 } })
+  pq.itemVarsReady()
+  pq.tick(0); pq.tick(5)
+  local n = 0
+  for _, c in ipairs(pe.calls.events) do if c.name == 'ItemScriptVars' then n = n + 1 end end
+  check('the sim peer files none', n == 0)
+
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua opens the filing when the server says the restore is out, and names the character',
+    g:find('quests%.itemVarsReady%(%)') ~= nil and g:find('charIdFn = function%(%) return net%.characterId end') ~= nil)
+end
 -- OT3-95: script classes. The engine consults the table; world scripts run on the holder only.
 print('scriptclasses.lua / engine -- each script class runs only where it should (OT3-95)')
 do
