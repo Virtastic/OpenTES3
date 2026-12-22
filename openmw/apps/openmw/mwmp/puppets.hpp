@@ -444,7 +444,8 @@ namespace MWMP
      *  enchanted item) id, serialized. Bounded: past kMaxProjectileLaunches the oldest is dropped.
      *  Finding 537: ON THE SIM PEER, the launches of its NPCs and creatures, with who shot
      *  (mActor; unset on a client): nobody else has them, so an enemy's arrows and spell bolts flew
-     *  on no player's screen. An avatar's are left out: its owner's client sends those. */
+     *  on no player's screen. An avatar's are left out: its owner's client sends those.
+     *  Finding 538: also "cast", an actor starting a spell (mId; no position). */
     struct ProjectileLaunch
     {
         ESM::RefNum mActor;

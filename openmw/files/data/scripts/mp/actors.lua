@@ -2280,14 +2280,15 @@ end
 
 -- Finding 537: a shot one of our NPCs or creatures loosed (combat.lua pollLaunches, peer only), for
 -- every screen that shows it. A fork's copy's goes to its own phase, as its voice does.
-function actors.noteShot(obj, shot)
+-- Finding 538: also a spell it starts (`event` = 'ActorCast').
+function actors.noteShot(obj, shot, event)
     if not (mp.isSystem() and obj and obj:isValid()) then return end
     if deps and deps.playerIdOf and deps.playerIdOf(obj) ~= nil then return end
     local cellKey = actors.cellKeyOfObj(obj)
     if not (cellKey and held[cellKey]) then return end
     shot.cellKey, shot.epoch = cellKey, held[cellKey].epoch
     local body = withAddrOrFork(shot, obj)
-    if body then mp.sendEvent('ActorProjectile', body) end
+    if body then mp.sendEvent(event or 'ActorProjectile', body) end
 end
 
 -- OT3-510: "THIEF!" FOR THE BYSTANDERS. A theft is judged on the thief's own client, where its

@@ -720,7 +720,9 @@ function combat.pollLaunches(now)
     -- Finding 537: on the sim peer these are its NPCs' and creatures' shots, each with its `actor`.
     if mp.isSystem() then
         for _, l in ipairs(list) do
-            if l.actor and LAUNCH_KINDS[l.kind] and type(l.id) == 'string' and l.id ~= '' and #l.id <= MAX_LAUNCH_ID
+            if l.actor and l.kind == 'cast' and type(l.id) == 'string' and l.id ~= '' and #l.id <= MAX_LAUNCH_ID then
+                require('scripts.mp.actors').noteShot(l.actor, { spellId = worldmp.toNet(l.id) }, 'ActorCast') -- finding 538
+            elseif l.actor and LAUNCH_KINDS[l.kind] and type(l.id) == 'string' and l.id ~= '' and #l.id <= MAX_LAUNCH_ID
                 and finiteNum(l.speed) then
                 require('scripts.mp.actors').noteShot(l.actor, {
                     kind = l.kind,
@@ -808,6 +810,16 @@ combat.handlers.MP_ActorProjectile = function(data)
     local obj = actorsMod.actorOf(data)
     if not (obj and actorsMod.isPuppetedActor(obj)) then return end
     flyShot(data, obj, 'a' .. tostring(obj.id))
+end
+
+-- Finding 538: an NPC or creature starts a spell on the sim peer: its gesture, cast sound and glow,
+-- as a friend's (MP_CombatCast). Its pose carries only the use bit, which does not name the spell.
+combat.handlers.MP_ActorCast = function(data)
+    if type(data) ~= 'table' or type(data.spellId) ~= 'string' or data.spellId == '' or mp.isSystem() then return end
+    local actorsMod = require('scripts.mp.actors')
+    local obj = actorsMod.actorOf(data)
+    if not (obj and actorsMod.isPuppetedActor(obj)) then return end
+    pcall(function() obj:sendEvent('MP_CastFx', { spellId = worldmp.toLocal(data.spellId), kind = 'spell' }) end)
 end
 
 -- OT3-164. Server truth every 2 s; the avatar map rides it to companion.lua's melee veto.

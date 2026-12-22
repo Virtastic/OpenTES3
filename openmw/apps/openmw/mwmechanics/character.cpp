@@ -1604,6 +1604,13 @@ namespace MWMechanics
                             const ESM::Spell* spell = store.get<ESM::Spell>().find(spellid);
                             effects = &spell->mEffects.mList;
                             cast.playSpellCastingEffects(spell);
+                            // Finding 538: an NPC's or creature's cast, for the players' screens
+                            // (combat.lua pollLaunches). An avatar's is its owner's to say (CombatCast).
+                            const ESM::RefNum refNum = mPtr.getCellRef().getRefNum();
+                            if (MWMP::isSimPeer() && mPtr != getPlayer() && !MWMP::isAvatar(refNum)
+                                && !MWMP::isPuppet(refNum))
+                                MWMP::noteProjectileLaunch(
+                                    "cast", spellid.serializeText(), 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, refNum);
                         }
                         if (!effects->empty())
                         {

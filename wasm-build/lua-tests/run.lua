@@ -1618,6 +1618,10 @@ do
     and a.cellKey == '0,0' and a.epoch == 5 and a.from.y == 2 and a.dir.y == 1 and a.speed == 900)
   check('...the bolt by its spell', m.ref == mage and m.spellId == 'fireball' and m.recordId == nil)
   check('...a private copy\'s as its original, to its phase', k.ref == orig and k.vphase == 'K')
+  out = shots({ { mage, 'cast', 'fireball' }, { avatar, 'cast', 'fireball' } })
+  local cs = out[1] and out[1].body or {}
+  check('finding 538: a spell the mage starts goes out by name, an avatar\'s does not', #out == 1 and out[1].name == 'ActorCast'
+    and cs.ref == mage and cs.spellId == 'fireball' and cs.cellKey == '0,0' and cs.epoch == 5 and cs.from == nil, tostring(#out))
 
   -- A player's screen: it flies from the enemy's copy there.
   env.mp.isSystem = function() return false end
@@ -1633,6 +1637,12 @@ do
   a.from = { x = 9000, y = 0, z = 0 }
   combat.handlers.MP_ActorProjectile(a)
   check('...nor a shot from far off the shooter', #flown == 1)
+  local fx = {}
+  for _, o in ipairs({ archer, mage }) do o.sendEvent = function(_, n, d) fx[#fx + 1] = { o, n, d } end end
+  combat.handlers.MP_ActorCast({ ref = archer, spellId = 'fireball' })
+  combat.handlers.MP_ActorCast({ ref = mage, spellId = 'fireball' })
+  check('finding 538: the viewer\'s copy shows the cast (gesture, sound, glow), a body we run ourselves does not', #fx == 1 and fx[1][1] == archer
+    and fx[1][2] == 'MP_CastFx' and fx[1][3].spellId == 'fireball' and fx[1][3].kind == 'spell', tostring(#fx))
   for _, m in ipairs({ 'actors', 'world', 'variants', 'quests' }) do package.loaded['scripts.mp.' .. m] = nil end
 end
 
@@ -30732,8 +30742,17 @@ do
   check('finding 534: a friend uses a scroll or a ring: no gesture, as on their own screen', got == '', got)
   got = cast({ playerId = 7 }, { spellId = 'made_by_a_spellmaker', kind = 'spell' })
   check('finding 534: a spell this client has no record of still shows a cast', got == 'self start', got)
-  got = cast({ actorKey = 'o:mage' })
-  check('finding 534: control: an NPC\'s cast still plays from its pose', got == 'self start', got)
+  got = cast({ actorKey = 'o:mage' }, { spellId = 'ball', kind = 'spell' })
+  check('finding 538: an enemy mage throws a fireball: the arms show it, once', got == 'target start', got)
+  -- A creature with no casting gesture (an atronach) casts with an attack, as in its own engine.
+  local an, groupPlayed = package.loaded['openmw.animation'], {}
+  local plain = an.playBlended
+  an.hasGroup = function(_, g) return g == 'attack2' end
+  an.playBlended = function(_, g) groupPlayed[#groupPlayed + 1] = g end
+  package.loaded['openmw.types'].Creature = { objectIsInstance = function() return true end }
+  cast({ actorKey = 'o:atronach' }, { spellId = 'ball', kind = 'spell' })
+  check('finding 538: a creature with no casting gesture casts with an attack', table.concat(groupPlayed, ',') == 'attack2', table.concat(groupPlayed, ','))
+  package.loaded['openmw.types'].Creature, an.playBlended = nil, plain
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
   local cb = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
   check('finding 534: the relay says whether it was a spell or an item', cb:find("kind = data.kind })", 1, true) ~= nil)

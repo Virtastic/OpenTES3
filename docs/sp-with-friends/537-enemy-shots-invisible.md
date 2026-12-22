@@ -34,5 +34,4 @@ OT3-517 made shots visible, but for players only, at three places:
 
 ## Left
 
-- A mage's raised-hand gesture is still the one for a spell on oneself (finding 534).
 - A shot is shown from where the peer launched it, while the puppet is drawn a moment behind, so on a running archer the arrow can leave slightly ahead of the bow.

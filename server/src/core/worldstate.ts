@@ -343,9 +343,10 @@ export interface CausedObjectEvent {
 // ActorSay (#217): a scripted Say the peer's engine played to nobody; puppets play the line.
 // ActorProjectile (finding 537): a shot or spell bolt an NPC or creature loosed on the peer; the
 // viewers' engines fly a cosmetic copy from its puppet (combat.ts projectile() is the players').
+// ActorCast (finding 538): the spell an NPC or creature starts, for its gesture, sound and glow.
 const ACTOR_RELAY_EVENTS = new Set([
   'ActorStatsDynamic', 'ActorEquip', 'ActorAI', 'ActorDisposition', 'ActorCellChange', 'ActorEffects', 'ActorSay',
-  'ActorProjectile',
+  'ActorProjectile', 'ActorCast',
 ]);
 // ActorRevive (#293) is ActorDeath's inverse: the doc forgets the death, then it relays.
 // ActorRerolled (OT3-664): the holder's answer to an ActorReroll (a levelled list re-rolled, or not).
@@ -4248,9 +4249,10 @@ export class WorldState {
       const about = body.get('about');
       if (typeof about === 'number' && Number.isInteger(about) && about > 0) out['about'] = about; else delete out['about'];
     }
-    // Finding 537: the peer's alone, and rebuilt: an address, a shot, nothing else.
-    if (name === 'ActorProjectile') {
-      const shot = player.system === true ? actorShot(body) : undefined;
+    // Findings 537, 538: the peer's alone, and rebuilt: an address, a shot or a spell, nothing else.
+    if (name === 'ActorProjectile' || name === 'ActorCast') {
+      const spellId = name === 'ActorCast' ? str(body.get('spellId'), 64) : undefined;
+      const shot = player.system !== true ? undefined : name === 'ActorProjectile' ? actorShot(body) : spellId ? { spellId } : undefined;
       if (!shot) { this.invalid(player, name); return; }
       const vphase = out[VARIANT_FIELD];
       this.relayActor(cellKey, player.id, name, { ...objRefToJs(ref), cellKey, epoch: out['epoch'] as JsLike, ...shot,

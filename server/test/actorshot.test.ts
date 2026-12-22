@@ -7,11 +7,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
+import type { JsLike } from '../src/proto/lser';
 
 const PASS = 'peer-pass';
 const CELL = '0,0';
 const REF = { __refnum: { index: 50, contentFile: 0 } };
-type Body = Record<string, unknown>;
+type Body = Record<string, JsLike>;
 
 test('finding 537: an NPC\'s shot reaches the players near it, bounded; a player cannot send one', async (t) => {
   const server = await startServer({
@@ -46,7 +47,7 @@ test('finding 537: an NPC\'s shot reaches the players near it, bounded; a player
   a.sendEvent('ActorProjectile', shot({ recordId: 'forged' }));
   // Relayed, to both.
   peer.sendEvent('ActorProjectile', shot({ extra: 'x' }));
-  peer.sendEvent('ActorProjectile', shot({ kind: 'magic', recordId: undefined, spellId: 'fireball' }));
+  peer.sendEvent('ActorProjectile', shot({ kind: 'magic', spellId: 'fireball' }));
   await a.waitUntil(() => shots(a).length >= 2 && shots(b).length >= 2, 'both players hear both shots');
   await new Promise((r) => setTimeout(r, 200));
   for (const c of [a, b]) {
@@ -54,4 +55,14 @@ test('finding 537: an NPC\'s shot reaches the players near it, bounded; a player
     assert.equal('extra' in shots(c)[0]!, false, 'the body is rebuilt');
     assert.deepEqual(shots(c)[0]!['ref'], REF);
   }
+
+  // Finding 538: the spell it starts, the same way.
+  const casts = (c: TestClient): Body[] => c.inbox.events.filter((e) => e.name === 'ActorCast').map((e) => e.value as Body);
+  peer.sendEvent('ActorCast', { ref: REF, cellKey: CELL, epoch, spellId: 'x'.repeat(65) });
+  peer.sendEvent('ActorCast', { ref: REF, cellKey: CELL, epoch });
+  a.sendEvent('ActorCast', { ref: REF, cellKey: CELL, epoch, spellId: 'forged' });
+  peer.sendEvent('ActorCast', { ref: REF, cellKey: CELL, epoch, spellId: 'fireball', extra: 1 });
+  await a.waitUntil(() => casts(a).length >= 1 && casts(b).length >= 1, 'both players hear the cast');
+  await new Promise((r) => setTimeout(r, 200));
+  for (const c of [a, b]) assert.deepEqual(casts(c), [{ ref: REF, cellKey: CELL, epoch, spellId: 'fireball' }]);
 });

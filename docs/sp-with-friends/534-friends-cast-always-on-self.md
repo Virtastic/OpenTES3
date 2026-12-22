@@ -14,4 +14,4 @@
   the caster's own engine chooses it. An item plays none. NPCs still use their pose.
 - **Proof:** Lua runner, "finding 534": the real puppet.lua, with the retail animation's keys; four checks failed first.
   Engine rebake needed. No scenario has run.
-- **Left:** an NPC's touch or target spell still shows the self gesture: their pose does not name the spell.
+- An NPC's touch or target spell had the same fault: fixed as finding 538.

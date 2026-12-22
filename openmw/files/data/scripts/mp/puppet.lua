@@ -358,13 +358,8 @@ local function showSwing(release, full)
         -- a biped's attack at WeaponLowerBody on the legs (character.cpp); so do we.
         local pri = swingPriority(anim)
         if types.Actor.getStance(self) == types.Actor.STANCE.Spell then
-            -- Finding 534: a FRIEND's cast is played by MP_CastFx, which knows the spell. The use bit
+            -- Findings 534, 538: a cast is played by MP_CastFx, which knows the spell. The use bit
             -- does not: every fireball and every healing touch looked like a spell cast on oneself.
-            if playerId ~= nil then return end
-            if not release or full then
-                playFresh(anim, 'spellcast', {
-                    priority = pri, startKey = 'self start', stopKey = 'self stop' })
-            end
             return
         end
         -- A creature has no weapon group: it bites with attack1..3 (keys 'start' / 'max
@@ -1362,6 +1357,16 @@ return guard.script({
                         local range = spell and spell.effects[1] and spell.effects[1].range
                         how = range == R.Touch and 'touch' or range == R.Target and 'target' or 'self'
                     end)
+                    -- Finding 538: a creature with no casting gesture casts with one of its attacks,
+                    -- as its own engine shows it (character.cpp chooseRandomAttackAnimation).
+                    if types.Creature and types.Creature.objectIsInstance(self) and not anim.hasGroup(self, 'spellcast') then
+                        local groups = {}
+                        for i = 1, 3 do if anim.hasGroup(self, 'attack' .. i) then groups[#groups + 1] = 'attack' .. i end end
+                        if #groups > 0 then
+                            playFresh(anim, groups[math.random(#groups)], { priority = anim.PRIORITY.Weapon, startKey = 'start', stopKey = 'stop' })
+                        end
+                        return
+                    end
                     playFresh(anim, 'spellcast', {
                         priority = swingPriority(anim), startKey = how .. ' start', stopKey = how .. ' stop' })
                 end)
