@@ -11054,6 +11054,71 @@ do
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
 end
 
+print('finding 963: a player\'s blow lands on another player\'s companion only if the two may fight')
+do
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.storage' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local A, B, C, D = { id = 'bodyA', recordId = 'Generated:0x1' }, { id = 'bodyB', recordId = 'Generated:0x2' },
+    { id = 'bodyC', recordId = 'Generated:0x3' }, { id = 'bodyD', recordId = 'Generated:0x4' }
+  local bandit = { id = 'bandit', recordId = 'bandit' }
+  -- A leads the companion; B is in A's party, C is a stranger, D is A's opponent in a duel.
+  local values = { avatars = { bodyA = 1, bodyB = 2, bodyC = 3, bodyD = 4 }, byAvatar = {}, actors = {}, open = true,
+    parties = { ['1'] = 7, ['2'] = 7 } }
+  local events
+  local function companion(o)
+    local handler
+    events = {}
+    local me = { id = 'hireling', recordId = 'hireling', contentFile = o.content and 'morrowind.esm' or '',
+      type = { record = function() return { isRespawning = o.respawns == true } end } }
+    package.loaded['openmw.self'] = { object = me }
+    package.loaded['openmw.core'] = { getRealTime = function() return 10 end,
+      sendGlobalEvent = function(name, data) events[#events + 1] = { name = name, data = data } end }
+    package.loaded['openmw.types'] = { Actor = { isDead = function() return false end,
+      stats = { ai = { fight = function() return { modified = o.fight or 30 } end } } } }
+    package.loaded['openmw.interfaces'] = { Combat = { addOnHitHandler = function(h) handler = h end },
+      AI = { getTargets = function(k) return k == 'Follow' and o.leader ~= false and { A } or {} end, getActivePackage = function() return nil end } }
+    package.loaded['openmw.mp'] = { isSystem = function() return true end, refPhases = function() return {} end,
+      sidesMayFight = function(x, y)
+        if o.leader == false then return true end -- nobody's: the world's own actor
+        local side = { bodyA = 1, bodyB = 2, bodyC = 3, bodyD = 4, hireling = 1 }
+        local a, b = side[x.id], side[y.id]
+        return a == nil or b == nil or a == b or (a == 4 and b == 1) or (a == 1 and b == 4) end }
+    package.loaded['openmw.storage'] = { globalSection = function() return { get = function(_, k) return values[k] end,
+      getCopy = function(_, k) return values[k] end } end }
+    local ok, comp = pcall(dofile, './openmw/files/data/scripts/mp/companion.lua')
+    if not ok then check('finding 963: companion.lua loads', false, tostring(comp)) return function() end end
+    pcall(comp.engineHandlers.onUpdate)
+    check('finding 963: the hit handler is armed on the peer', type(handler) == 'function')
+    return function(who)
+      events = {}
+      local r = handler({ attacker = who, successful = true, sourceType = 'melee', damage = { health = 12 } })
+      local forked = false
+      for _, e in ipairs(events) do if e.name == 'mpForkHit' then forked = true end end
+      return r ~= false and 'lands' or forked and 'forks' or 'nothing'
+    end
+  end
+  -- What cannot become a private copy (a hireling that respawns, a commanded or spawned creature): the blow
+  -- itself used to land, a stranger's as well as a friend's.
+  local hit = companion({ content = true, respawns = true })
+  check('finding 963: a stranger\'s blow on my hireling does nothing', hit(C) == 'nothing', hit(C))
+  check('finding 963: a friend\'s stray blow does nothing either', hit(B) == 'nothing', hit(B))
+  check('finding 963: my opponent\'s blow in a duel lands', hit(D) == 'lands')
+  check('finding 963: my own lands (vanilla: a friendly hit)', hit(A) == 'lands')
+  check('finding 963: an enemy\'s lands', hit(bandit) == 'lands')
+  hit = companion({ content = false })
+  check('finding 963: ...the same for a creature I command', hit(C) == 'nothing' and hit(B) == 'nothing' and hit(D) == 'lands' and hit(bandit) == 'lands')
+  -- What can: the stranger's fight goes on in their own world, on their own copy; mine is untouched (OT3-269).
+  hit = companion({ content = true })
+  check('finding 963: a stranger\'s blow on a quest companion of mine is their private fight, as before', hit(C) == 'forks')
+  check('finding 963: a friend\'s does nothing, the first as the fourth',
+    hit(B) == 'nothing' and hit(B) == 'nothing' and hit(B) == 'nothing' and hit(B) == 'nothing')
+  -- The world's own actor, whoever strikes it.
+  hit = companion({ content = true, respawns = true, leader = false })
+  check('finding 963: an actor that follows nobody is struck as ever', hit(B) == 'lands' and hit(C) == 'lands')
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+end
+
 print('1.7.1 silent failures are said: a refused drop that cannot go back, an avatar detach that throws')
 do
   local g = globalSrc()
