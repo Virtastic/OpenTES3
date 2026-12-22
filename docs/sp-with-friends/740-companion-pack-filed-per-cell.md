@@ -26,3 +26,4 @@
   - Items handed over before this fix stay in the rows of those cells.
 - **Proof:** five tests on a real server, all fail before. Lua runner: five checks. Not run with an engine. Server and
   peer rebuild (peer Lua); no browser change. OT3-2102.
+- **In a browser:** `s1981` (two strangers hire Calvus Horatius) plays this with real clients and the real sim peer. Written, not run yet.

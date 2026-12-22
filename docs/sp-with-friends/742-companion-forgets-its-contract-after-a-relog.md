@@ -19,3 +19,4 @@
 - **Not covered:** values already left behind in an old cell before the fix stay there until the NPC is next moved out
   of that cell.
 - **Proof:** three tests on a real server, all fail before. Not run with an engine. Server rebuild. OT3-2103.
+- **In a browser:** `s1981` (two strangers hire Calvus Horatius) plays this with real clients and the real sim peer. Written, not run yet.

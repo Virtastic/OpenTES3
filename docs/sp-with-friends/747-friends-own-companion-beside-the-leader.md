@@ -23,3 +23,4 @@
 - **Proof:** `server/test/twincopies747.test.ts`, three tests on a real server, all fail before. The sim peer is played by the
   test; not run with an engine. That a copy follows its player across a border while the player stands in another world was
   only read (`AiFollow` does not ask for the phase). Server rebuild. OT3-2319.
+- **In a browser:** `s1981` (two strangers hire Calvus Horatius) plays this with real clients and the real sim peer. Written, not run yet.

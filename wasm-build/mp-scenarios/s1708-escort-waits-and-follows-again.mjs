@@ -150,7 +150,7 @@ export default async function run(ctx) {
   await waitSaid(ctx, 'phase.escort_end', since, () => true, 60_000, 'both logged out');
   since = Date.now();
   a = await joinFresh(ctx, 'ew-a', BOOT);
-  // The copy went home when nobody was left in the escort; A logged out along the road.
+  // He stands where A left him along the road (finding 745; before it he was home again): in this cell, near enough to walk on.
   await snap(a, home.x + 80, home.y, home.z + 8);
   const r2 = await waitSaid(ctx, 'phase.escort_resumed', since, () => true, 60_000, 'A logged in again (finding 414)');
   assert.equal(r2.charId, r1.charId, 'it follows the same character');
