@@ -991,9 +991,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     isKillEffect: (a, k) => contentTable.isKillEffect(a, k), // OT3-319
     isKillSpell: (a, s) => contentTable.isKillSpell(a, s), // OT3-616: Dagoth Gares' corprus
     ownDeath: (r) => contentTable.effectTables?.ownDeaths?.has(r) === true, // finding 472: Ignatius's robots
-    keepsForStory: (r, p, fighters) => { // finding 1180
+    keepsForStory: (r, p, fighters, wanted) => { // finding 1180; 1284: or the kill raises them in a guild (sjoringScript, enoHlaaluScript)
       const of = (charId: string) => lowerJournal(playerStore.getCached(charId)?.journal);
-      return contentTable.storyGoesOnWith(r, of(p.charId), fighters.flatMap((id) => { const h = roster.get(id); return h ? [of(h.charId)] : []; }));
+      return contentTable.storyGoesOnWith(r, of(p.charId), fighters.flatMap((id) => { const h = roster.get(id); return h ? [of(h.charId)] : []; }), wanted || contentTable.isKillEffect(r, 'faction'));
     },
     talking: (p) => quests.talkingOrJustTalked(p.id), // OT3-319
     isHuman: (id) => { const h = roster.get(id); return !!h && h.system !== true && h.bot !== true; }, // OT3-319
@@ -1027,6 +1027,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.peerPlayerScoped = (script) => (!config.sharing.scriptClasses && contentTable.censusClassOf(script) === 'client'
     && contentTable.storyGlobalScript(script) ? config.sharing.peerClientLocals : undefined); // OT3-792 (s719)
   world.onFight = (refKey, playerId) => killEffects.noteTarget(refKey, playerId); // OT3-616: it targeted them (weak; killeffects fightersOf)
+  world.onTalkFight = (refKey, playerId) => killEffects.noteTalkFight(refKey, playerId); // finding 1284
   world.onOrderedFight = (refKey, target, playerId) => killEffects.noteOrderedFight(refKey, target, playerId); // finding 054
   world.orderedFightOf = (refKey) => killEffects.orderedFightOf(refKey); // finding 136
   KillEffects.ASSIST_MS = config.sharing.killAssistSeconds * 1000;

@@ -2477,6 +2477,8 @@ export class WorldState {
   combatTargetOf(refKey: string): number | undefined { return this.combatOf.get(refKey); }
   /** OT3-357: is a player other than `playerId` in conversation with the ref? (quests.ts) */
   talkedToByOther?: (refKey: string, playerId: number) => boolean;
+  /** Finding 1284: a line of `playerId`'s own set this actor on them. */
+  onTalkFight?: (refKey: string, playerId: number) => void;
   /** OT3-358 (phase/fork.ts): fork `refKey` (home `home`) for `p` ahead of a scripted StartCombat. */
   onCombatOrderFork?: (p: Player, home: string, refKey: string) => 'forked' | 'already' | 'capped' | 'unlicensed' | 'not_forkable' | 'no_player' | 'refused';
   /** OT3-271 (phase/escort.ts): a quest script's follow / escort order on a ref (home `home`,
@@ -4642,6 +4644,7 @@ export class WorldState {
         // (resisting arrest: a guard's fight is the world's) keep the old path.
         this.talkerFightRaise.delete(`${ref.key}|${player.id}`);
         const arrest = player.arrestBy !== undefined && (player.arrestBy.key === ref.key || player.arrestBy.others?.includes(ref.key) === true); // the arresting guard's fight: shared
+        if (!crime && !arrest) this.onTalkFight?.(ref.key, player.id); // finding 1284
         const eligible = !crime && !arrest && ref.kind === 'ref' && body.has(VARIANT_FIELD) === false && this.onCombatOrderFork !== undefined;
         // OT3-802 (s716 on 31b30b2e): AN UNKNOWN FIGHT IS NOT "NOT HOSTILE". Lich Barilzar is Fight 90,
         // but the holder's `ai` report had not arrived when A's claim did, so "unknown" forked him:

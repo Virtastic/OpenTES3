@@ -118,6 +118,24 @@ test('finding 1180: Krish, whom one hunts for Karstaag and the other needs to op
   assert.equal(table.storyGoesOnWith(krish, { bm_frostgiant1: 10 }, [wolf]), true, 'the human on the way there (finding 1181)');
 });
 
+// Finding 1284: a death no stage names, chosen all the same: a line of the killer's own began the fight, or it makes them the guild's head.
+test('finding 1284: Eno Hlaalu, Divayth Fyr and a murdered guild head stay with a friend on the same quest who only stood by', { skip }, async () => {
+  const { t, table } = await data();
+  table.setScriptClasses(t.scriptClasses);
+  const ROWS: [string, Record<string, number>, Record<string, number>][] = [
+    ['eno hlaalu', { mt_grandmaster: 20, mt_s_balancedarmor: 10 }, { mt_s_balancedarmor: 10 }], // "Slay him"
+    ['divayth fyr', { a2_3_corpruscure: 10 }, { a2_3_corpruscure: 10 }], // "you have killed someone dear to me"
+    ['sjoring hard-heart', { fg_bigbosses: 10 }, { fg_bigbosses: 10 }],
+  ];
+  for (const [who, killer, friend] of ROWS) {
+    assert.equal(table.storyGoesOnWith(who, friend, [killer], true), true, `${who}: the friend's story goes on`);
+    assert.equal(table.storyGoesOnWith(who, friend, [killer]), false, `${who}: just killed, by nobody's word: shared as before`);
+  }
+  assert.equal(table.storyGoesOnWith('sjoring hard-heart', { fg_killhardheart: 10 }, [{ fg_killhardheart: 10 }], true), false, 'both were sent to kill him: both have');
+  const heads = [...new Set(Object.values<any>(t.scriptClasses).flatMap((r) => r.attachedTo ?? []))].filter((a: any) => table.isKillEffect(a, 'faction')).sort();
+  assert.deepEqual(heads, ['bolvyn venim', 'eno hlaalu', 'sjoring hard-heart', 'trebonius artorius', 'varus vatinius'], 'whose death raises the killer');
+});
+
 // Findings 1182 and 1183: people one friend's quest hides or moves. [who, how, the quest, the causer's stage, the friend's]
 const GONE: [string, 'disable' | 'move', string, number, number][] = [
   // the friend is further on: she is back, or was sent on

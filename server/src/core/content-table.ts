@@ -1068,13 +1068,15 @@ export class ContentTable {
    *  (it may be what they came for). Finding 1181: a friend may not be there yet. A line of a later step counts too, and a
    *  death that writes their stage only `from` a later one on (OnDeath is true once) is no use to them now; of a quest they
    *  have not begun only when the kill was asked for. Finding 1273: nor does a quest want the death before anybody in it asks
-   *  after it (`asks`): Carnius wants Hroldar dead from CO_9a 50 on, and at 10 only Hroldar can move it. Journals keyed lower case. */
-  storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[]): boolean {
+   *  after it (`asks`): Carnius wants Hroldar dead from CO_9a 50 on, and at 10 only Hroldar can move it. Finding 1284: `wanted`,
+   *  a kill no stage names was asked for all the same (a fighter's own line began the fight, or it makes them a guild's head).
+   *  Journals keyed lower case. */
+  storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[], wanted = false): boolean {
     const id = actor.toLowerCase(), kills = this.storyKills.get(id) ?? [], endings = this.effectTables?.deathEndings;
     const at = (q: string): number => journal[q] ?? 0;
     const on = (j: Readonly<Record<string, number>>, q: string): boolean => j[q] !== undefined && this.effectTables?.questFinishing?.get(q)?.has(j[q]!) !== true;
     const orders = (j: Readonly<Record<string, number>>) => kills.filter((k) => on(j, k.quest) && j[k.quest]! < k.index && j[k.quest]! >= (k.from ?? 0));
-    const asked = fighters.some((f) => orders(f).length > 0);
+    const asked = wanted || fighters.some((f) => orders(f).length > 0);
     const lines = (this.storyTalkRows.get(id) ?? []).filter(([q, lo, hi]) => at(q) <= hi && (at(q) >= lo || on(journal, q) || (asked && journal[q] === undefined)));
     const tooSoon = kills.some((k) => on(journal, k.quest) && at(k.quest) < (k.from ?? 0) && endings?.get(k.quest)?.has(k.index) !== true);
     if (lines.length === 0 && !tooSoon) return false;
