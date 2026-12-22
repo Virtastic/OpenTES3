@@ -14,6 +14,8 @@
 #include <components/esm/refid.hpp>
 #include <components/esm3/refnum.hpp>
 
+#include "wornroll.hpp"
+
 namespace MWWorld
 {
     class CellStore;
@@ -238,6 +240,10 @@ namespace MWMP
     /** The server's id of the character this body is: an avatar's on the sim peer, our own for the
      *  local player; empty for everybody else, and before the server named one. */
     std::string characterOf(ESM::RefNum actor, bool localPlayer);
+    /** Finding 916: the sizes the owner's engine rolled for what this body wears (empty: none told). */
+    void setWornRolls(ESM::RefNum actor, std::vector<WornRoll> rolls);
+    /** The told ones, nullptr when none. */
+    const std::vector<WornRoll>* wornRollsOf(ESM::RefNum actor);
     /** The current body of that character, unset when none. */
     ESM::RefNum avatarBodyOf(const std::string& character);
     /** A CRIME MAKES THE WITNESS HOSTILE TO THE CRIMINAL ONLY. Vanilla raises the witness's base

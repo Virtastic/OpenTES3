@@ -36378,6 +36378,58 @@ do
   table.unpack = hadUnpack
 end
 
+print('finding 916: what a worn item gives is rolled once, by its owner')
+fresh()
+env = stubs.install({})
+do
+  local A = package.loaded['openmw.types'].Actor
+  local core = package.loaded['openmw.core']
+  local hadMagic, told = core.magic, {}
+  core.magic = { effects = { records = { fortifyattribute = { isAppliedOnce = true }, light = { isAppliedOnce = true }, restorehealth = { isAppliedOnce = false } } } }
+  package.loaded['openmw.mp'].setWornRolls = function(_, list) told[#told + 1] = list end
+  local left, right = { id = 'L', recordId = 'Generated:0x1' }, { id = 'R', recordId = 'Generated:0x1' }
+  local eq, size = {}, 23
+  A.getEquipment = function() return eq end
+  A.setEquipment = function(_, slots) eq = {}; for k, id in pairs(slots) do eq[k] = k == 11 and left or { id = 'x' .. k, recordId = id } end end
+  local function fx(id, ix, lo, hi, m) return { id = id, index = ix, minMagnitude = lo, maxMagnitude = hi, magnitudeThisFrame = m } end
+  A.activeSpells = function()
+    return { { fromEquipment = true, item = right, effects = { fx('fortifyattribute', 0, 1, 25, 7) } },
+      { fromEquipment = true, item = left, effects = { fx('fortifyattribute', 0, 1, 25, size), fx('light', 1, 5, 5, 5), fx('restorehealth', 2, 1, 5, size) } },
+      { temporary = true, effects = { fx('fortifyattribute', 0, 1, 25, 3) } } }
+  end
+  identity = require('scripts.mp.identity')
+  local function sent()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'mpEquipmentOut' then out[#out + 1] = c.body end end
+    return out
+  end
+  local function said(r) local t = {}; for i, x in ipairs(r or {}) do t[i] = string.format('%d/%d=%g', x.s, x.e, x.m) end; return table.concat(t, ' ') end
+  eq = { [11] = left, [12] = right }
+  identity.tick(1)
+  check('the owner tells what each worn item rolled: a range, applied once, by slot', said(sent()[1] and sent()[1].rolls) == '11/0=23 12/0=7', said(sent()[1] and sent()[1].rolls))
+  identity.tick(2)
+  check('...and says it once', #sent() == 1, #sent())
+  size = 25
+  identity.tick(3)
+  check('put on again for a better roll: the new one is told though the slots are the same', #sent() == 2 and said(sent()[2].rolls) == '11/0=25 12/0=7')
+  env.setInventory({ { recordId = 'Generated:0x1', count = 2 } })
+  pcall(identity.applyRecord, { equipment = { ['11'] = 'Generated:0x1' }, wornRolls = { { s = 11, e = 0, m = 23 } } })
+  identity.equipRetryTick(4)
+  local r = told[1] and told[1][1]
+  check('a login is not another wearing: the stored size goes to the engine before the item is worn',
+    r ~= nil and r.slot == 11 and r.id == 'Generated:0x1' and r.effect == 0 and r.size == 23)
+  identity.equipRetryTick(6)
+  check('...stays while the login settles', #told == 1, #told)
+  identity.equipRetryTick(20)
+  check('...and is forgotten after it: the next wearing rolls', #told == 2 and #told[2] == 0, #told)
+  core.magic = hadMagic
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local pe = g:match('local function pushEquipmentToPuppet%(id%)(.-)\nend\n') or ''
+  local tellAt, equipAt = pe:find('mp.setWornRolls, p.obj', 1, true), pe:find("sendEvent('MP_Equip'", 1, true)
+  check('the sim peer\'s body is told the sizes before it puts the items on', tellAt ~= nil and equipAt ~= nil and tellAt < equipAt)
+  check('...and both ends pass them on', g:find('rolls = data.rolls })', 1, true) ~= nil and g:find("equipment = { slots = data.slots or {}, rolls = data.rolls }", 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

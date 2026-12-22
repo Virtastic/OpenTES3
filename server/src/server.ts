@@ -1588,6 +1588,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     harness: config.limits.harness,
     clientAuthority: config.limits.clientAuthority, // the WoW model: the owner's fall damage (hp.fall) is taken
     holderOf: (cellKey) => world.holderOf(cellKey), // bars only from an avatar the peer simulates
+    constantRanges: (id) => { // finding 916: a player-made item's constant enchantment
+      const ench = (recordStore.get(id)?.data as { enchant?: unknown } | undefined)?.enchant;
+      const d = typeof ench === 'string' ? recordStore.get(ench)?.data as { type?: unknown; effects?: unknown } | undefined : undefined;
+      if (d?.type !== 3 || !Array.isArray(d.effects)) return undefined;
+      return (d.effects as { magnitudeMin?: number; magnitudeMax?: number }[]).map((e) => [e.magnitudeMin ?? 0, e.magnitudeMax ?? 0] as const);
+    },
     recordOf: (id) => recordStore.get(id), // #359: active-effect adds budgeted by real magnitude
     isKnownItem: (id) => knownItem(id), // P4: invented record ids are dropped
     isKnownSpell: (id) => contentTable.isKnownSpell(id), // OT3-9: invented spell ids are refused

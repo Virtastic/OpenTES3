@@ -669,6 +669,13 @@ local function pushEquipmentToPuppet(id)
         end
         if grantId then effective[slot] = grantId end
     end
+    if mp.isSystem() and mp.setWornRolls then -- finding 916: the owner's engine rolled what these items give
+        local list = {}
+        for _, r in ipairs(eq.rolls or {}) do
+            if effective[r.s] then list[#list + 1] = { slot = r.s, id = effective[r.s], effect = r.e, size = r.m } end
+        end
+        pcall(mp.setWornRolls, p.obj, list)
+    end
     p.obj:sendEvent('MP_Equip', { slots = effective })
 end
 
@@ -3284,7 +3291,7 @@ local eventHandlers = {
     MP_PlayerEquipment = function(data)
         if not data.id or data.id == net.playerId then return end
         remoteIdentity[data.id] = remoteIdentity[data.id] or {}
-        remoteIdentity[data.id].equipment = { slots = data.slots or {} }
+        remoteIdentity[data.id].equipment = { slots = data.slots or {}, rolls = data.rolls }
         pushEquipmentToPuppet(data.id)
     end,
 
@@ -4531,7 +4538,7 @@ local eventHandlers = {
             if netId == recordId and worldmp.isDynamicId and worldmp.isDynamicId(recordId) then pending = true end
             slots[slot] = netId
         end
-        mp.sendEvent('PlayerEquipment', { slots = slots })
+        mp.sendEvent('PlayerEquipment', { slots = slots, rolls = data.rolls })
         if pending then toPlayer('MP_ForgetDeclared', { kind = 'PlayerEquipment' }) end
     end,
     -- Spellbook out, mapped — the sibling of mpEquipmentOut, and for the same reason: the

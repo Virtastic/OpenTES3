@@ -77,6 +77,8 @@ namespace
                 return MWMP::steadyRoll(character, spellParams.getSourceSpellId().toString(), effect.mEffectIndex,
                     effect.mMinMagnitude, effect.mMaxMagnitude);
         }
+        if (const auto told = MWMechanics::toldWornRoll(target, spellParams, effect)) // finding 916
+            return *told;
         return roll(effect);
     }
 
@@ -1697,5 +1699,41 @@ namespace MWMechanics
                                                         .find(setting)
                                                         ->mValue.getString()));
         return items;
+    }
+
+    std::optional<float> toldWornRoll(const MWWorld::Ptr& target, const ActiveSpells::ActiveSpellParams& spellParams,
+        const ESM::ActiveEffect& effect)
+    {
+        if (effect.mMinMagnitude == effect.mMaxMagnitude || !spellParams.hasFlag(ESM::ActiveSpells::Flag_Equipment))
+            return std::nullopt;
+        const auto* told = MWMP::wornRollsOf(target.getCellRef().getRefNum());
+        if (told == nullptr || !target.getClass().hasInventoryStore(target))
+            return std::nullopt;
+        const MWWorld::InventoryStore& store = target.getClass().getInventoryStore(target);
+        for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+        {
+            const auto worn = store.getSlot(slot);
+            if (worn != store.end() && worn->getCellRef().getRefNum() == spellParams.getItem())
+                return MWMP::wornRoll(*told, slot, spellParams.getSourceSpellId().serializeText(), effect.mEffectIndex,
+                    effect.mMinMagnitude, effect.mMaxMagnitude);
+        }
+        return std::nullopt;
+    }
+
+    void applyWornRolls(const MWWorld::Ptr& target)
+    {
+        target.getClass().getCreatureStats(target).getActiveSpells().purge(
+            [target](const ActiveSpells::ActiveSpellParams& params) {
+                for (const ESM::ActiveEffect& effect : params.getEffects())
+                {
+                    if (!(effect.mFlags & ESM::ActiveEffect::Flag_Applied))
+                        continue;
+                    const auto told = toldWornRoll(target, params, effect);
+                    if (told && *told != effect.mMagnitude)
+                        return true;
+                }
+                return false;
+            },
+            target);
     }
 }

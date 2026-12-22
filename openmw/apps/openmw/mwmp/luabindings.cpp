@@ -104,6 +104,7 @@
 #include "../mwmechanics/aisequence.hpp"
 #include "../mwmechanics/aiwander.hpp" // mp.wanderHome
 #include "../mwmechanics/spellcasting.hpp"
+#include "../mwmechanics/spelleffects.hpp" // finding 916
 #include <components/esm3/loadspel.hpp>
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/npcstats.hpp"
@@ -1083,6 +1084,36 @@ namespace MWMP
             if (!obj.is<MWLua::Object>())
                 return;
             setAvatarKey(obj.as<MWLua::Object>().id(), std::string(character));
+        };
+        // Finding 916: the sizes the owner's engine rolled for what this body wears: a list of { slot, id, effect, size }
+        // (empty: none). A body that wears one with another size puts it on again.
+        api["setWornRolls"] = [luaManager = context.mLuaManager](const sol::object& obj, const sol::table& list) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            std::vector<WornRoll> rolls;
+            for (std::size_t i = 1; i <= std::min<std::size_t>(list.size(), 160); ++i)
+            {
+                const sol::optional<sol::table> r = list[i];
+                if (!r)
+                    continue;
+                const sol::optional<int> slot = (*r)["slot"], effect = (*r)["effect"];
+                const sol::optional<std::string> id = (*r)["id"];
+                const sol::optional<float> size = (*r)["size"];
+                if (slot && effect && id && size)
+                    rolls.push_back({ *slot, *id, *effect, *size });
+            }
+            const ESM::RefNum actor = obj.as<MWLua::Object>().id();
+            const bool told = !rolls.empty();
+            setWornRolls(actor, std::move(rolls));
+            if (!told)
+                return;
+            luaManager->addAction(
+                [actor] {
+                    const MWWorld::Ptr ptr = MWBase::Environment::get().getWorldModel()->getPtr(actor);
+                    if (!ptr.isEmpty() && ptr.getClass().isActor())
+                        MWMechanics::applyWornRolls(ptr);
+                },
+                "MPApplyWornRolls");
         };
         // Finding 1131, client: the character played here, for the size of its diseases (steadyroll.hpp).
         api["setOwnCharacter"] = [](std::string_view character) { setOwnCharacter(std::string(character)); };

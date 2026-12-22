@@ -481,6 +481,7 @@ namespace MWMP
             knownWerewolfAvatars().erase(ref);
             calmsOfAvatars().erase(ref); // finding 620
             avatarClaws().erase(ref); // finding 596
+            setWornRolls(ref, {}); // finding 916
         }
         Log(Debug::Info) << "[mp] avatar registry " << ref.mIndex << (on ? " +" : " -")
                          << " (now " << avatars().size() << ")";
@@ -662,6 +663,29 @@ namespace MWMP
             return ownCharacter();
         const auto it = avatarKeys().find(actor);
         return it == avatarKeys().end() ? std::string() : it->second;
+    }
+
+    namespace
+    {
+        std::map<ESM::RefNum, std::vector<WornRoll>>& wornRolls() // finding 916
+        {
+            static std::map<ESM::RefNum, std::vector<WornRoll>> sRolls;
+            return sRolls;
+        }
+    }
+
+    void setWornRolls(ESM::RefNum actor, std::vector<WornRoll> rolls)
+    {
+        if (rolls.empty())
+            wornRolls().erase(actor);
+        else
+            wornRolls()[actor] = std::move(rolls);
+    }
+
+    const std::vector<WornRoll>* wornRollsOf(ESM::RefNum actor)
+    {
+        const auto it = wornRolls().find(actor);
+        return it == wornRolls().end() ? nullptr : &it->second;
     }
 
     void setAvatarKey(ESM::RefNum avatar, const std::string& character)
@@ -930,6 +954,7 @@ namespace MWMP
         crimeOffenders().clear();
         crimeMarks().clear();
         avatarKeys().clear();
+        wornRolls().clear(); // finding 916
         keyBodies().clear();
         grudges().clear();
         settled().clear();

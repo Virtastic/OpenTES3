@@ -274,12 +274,36 @@ local function snapAppearance()
     }
 end
 
+-- Finding 916: ONE ROLL PER WEARING. A constant effect of a range (Fortify Strength 1 to 25) is rolled by this engine
+-- when the item is put on; the body on the sim peer rolled its own, so the sheet and the body that fights disagreed. The
+-- sizes go out with the worn items: { s = slot, e = effect index, m = size }. Only what is applied once: a running
+-- effect (Restore Health 1 to 5) is rolled anew every frame, and is as strong on both.
+local function wornRolls(worn)
+    local rolls = {}
+    pcall(function()
+        for _, sp in pairs(Actor.activeSpells(self)) do
+            if sp.fromEquipment and sp.item then
+                local slot
+                for s, item in pairs(worn) do if item.id == sp.item.id then slot = s end end
+                for _, e in ipairs(slot and sp.effects or {}) do
+                    if (e.minMagnitude or 0) < (e.maxMagnitude or 0) and core.magic.effects.records[e.id].isAppliedOnce then
+                        rolls[#rolls + 1] = { s = slot, e = e.index, m = e.magnitudeThisFrame }
+                    end
+                end
+            end
+        end
+    end)
+    table.sort(rolls, function(a, b) if a.s ~= b.s then return a.s < b.s end return a.e < b.e end)
+    return #rolls > 0 and rolls or nil
+end
+
 local function snapEquipment()
     local slots = {}
-    for slot, item in pairs(Actor.getEquipment(self)) do
+    local worn = Actor.getEquipment(self)
+    for slot, item in pairs(worn) do
         slots[slot] = item.recordId
     end
-    return { slots = slots }
+    return { slots = slots, rolls = wornRolls(worn) }
 end
 
 local function snapDynamic()
@@ -2051,7 +2075,13 @@ end
 
 -- Equipment can only be applied once the granted items exist in the inventory (the global
 -- script's createObject+moveInto lands a frame or more later) — retry briefly.
+local pendingRolls, rollsUntil = nil, nil -- finding 916: a login is not another wearing
+local ROLLS_HOLD_S = 5
 local function tryApplyEquipment(now)
+    if rollsUntil and now > rollsUntil then
+        rollsUntil = nil
+        pcall(mp.setWornRolls, self, {})
+    end
     if not pendingEquipment then return end
     local have = {}
     for _, item in ipairs(Actor.inventory(self):getAll()) do
@@ -2062,6 +2092,15 @@ local function tryApplyEquipment(now)
         if not have[id] then ready = false end
     end
     if ready or now > equipRetryUntil then
+        if pendingRolls and mp.setWornRolls then
+            local list = {}
+            for _, r in ipairs(pendingRolls) do
+                if pendingEquipment[r.s] then list[#list + 1] = { slot = r.s, id = pendingEquipment[r.s], effect = r.e, size = r.m } end
+            end
+            pcall(mp.setWornRolls, self, list)
+            rollsUntil = now + ROLLS_HOLD_S
+        end
+        pendingRolls = nil
         local ok, err = pcall(Actor.setEquipment, self, pendingEquipment)
         if not ok then print('[mp] restore equipment failed: ' .. tostring(err)) end
         -- SAY IT, DO NOT JUST REMEMBER IT. Equipment is not gated on the baseline, so before
@@ -2165,8 +2204,10 @@ local function keepLiveExtras(record)
         local ok, v = pcall(f)
         return ok and type(v) == 'table' and v or nil
     end
-    local worn = read(function() return snapEquipment().slots end)
+    local snap = read(snapEquipment)
+    local worn = snap and snap.slots
     if worn then
+        record.wornRolls = snap.rolls -- finding 916
         for slot, id in pairs(worn) do if isBoundRecord(id) then worn[slot] = nil end end -- its spell makes it again
         record.equipment = worn
     end
@@ -2402,6 +2443,7 @@ local function applyPhase2(record)
                 slots[tonumber(slot) or slot] = id
             end
             pendingEquipment = slots
+            pendingRolls = type(record.wornRolls) == 'table' and #record.wornRolls > 0 and record.wornRolls or nil -- finding 916
             equipRetryUntil = core.getRealTime() + 5
         end
     end)

@@ -258,9 +258,13 @@ export type OpenMenu = { topic: string; info: string; quest?: string; stage?: nu
 /** Finding 481: where a script placed a kill target (PlayerDoc.owedSpawns). */
 export interface OwedSpawn { cellKey: string; x: number; y: number; z: number }
 
+/** Finding 916: the size the owner's engine rolled for effect `e` of the item worn in slot `s`. */
+export type WornRoll = { s: number; e: number; m: number };
+
 export interface PlayerDoc {
   appearance?: PlayerAppearanceDoc;
   equipment?: Record<number, string>; // slot -> recordId (keys stringify in JSON; normalized on load)
+  wornRolls?: WornRoll[]; // finding 916: a login is not another wearing
   inventory?: { id: string; n: number }[];
   // Per-item state the record id cannot express: wear, remaining enchantment charge, and
   // which soul is in a gem. Keyed by record id, positional within it, and ADVISORY -- the
