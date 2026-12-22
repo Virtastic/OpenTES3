@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadlevlist.hpp>
 
@@ -16,8 +18,8 @@
 namespace MWMechanics
 {
 
-    ESM::RefId getLevelledItem(
-        const ESM::LevelledListBase* levItem, bool creature, Misc::Rng::Generator& prng, std::optional<int> level)
+    ESM::RefId getLevelledItem(const ESM::LevelledListBase* levItem, bool creature, Misc::Rng::Generator& prng,
+        std::optional<int> level, bool certain)
     {
         const std::vector<ESM::LevelledListBase::LevelItem>& items = levItem->mList;
 
@@ -31,8 +33,18 @@ namespace MWMechanics
             level = playerLevel;
         }
 
-        if (Misc::Rng::roll0to99(prng) < levItem->mChanceNone)
+        if (!certain && Misc::Rng::roll0to99(prng) < levItem->mChanceNone)
             return ESM::RefId();
+
+        // Finding 880: nothing in the list for this level: its weakest. Only this list is read so; a list
+        // inside it is rolled at the player's own level.
+        if (certain && !items.empty())
+        {
+            int lowest = items.front().mLevel;
+            for (const auto& levelledItem : items)
+                lowest = std::min<int>(lowest, levelledItem.mLevel);
+            playerLevel = std::max(playerLevel, lowest);
+        }
 
         std::vector<const ESM::RefId*> candidates;
         int highestLevel = 0;
@@ -74,9 +86,10 @@ namespace MWMechanics
         else
         {
             if (ref.getPtr().getType() == ESM::ItemLevList::sRecordId)
-                return getLevelledItem(ref.getPtr().get<ESM::ItemLevList>()->mBase, false, prng, level);
+                return getLevelledItem(ref.getPtr().get<ESM::ItemLevList>()->mBase, false, prng, level, certain);
             else
-                return getLevelledItem(ref.getPtr().get<ESM::CreatureLevList>()->mBase, true, prng, level);
+                return getLevelledItem(
+                    ref.getPtr().get<ESM::CreatureLevList>()->mBase, true, prng, level, certain);
         }
     }
 

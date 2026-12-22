@@ -23,7 +23,7 @@ namespace MWClass
         CreatureLevList();
 
         void ensureCustomData(const MWWorld::Ptr& ptr) const;
-        void rollNow(const MWWorld::Ptr& ptr, CreatureLevListCustomData& customData) const;
+        void rollNow(const MWWorld::Ptr& ptr, CreatureLevListCustomData& customData, bool certain = false) const;
         friend bool rerollLevelledSpawn(const MWWorld::Ptr& spawned);
 
     public:
