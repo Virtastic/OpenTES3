@@ -112,6 +112,7 @@ interface ContentTableDoc {
   // [script, actor, 'fight' | 'stopcombat', value] lower case (PrisonSafe's "ervas aradil"->SetFight
   // 10: ["prisonsafe", "ervas aradil", "fight", 10]). With no class table these come as orders from
   // the talker's client and only these are admitted (worldstate.ts dialogueCalmOf).
+  // Finding 620: also a result's own line on an actor other than its speaker, as '@dialogue:<speaker>'.
   dialogueCalms?: [string, string, string, number][];
   // Finding 621 (same tool): faction id -> the most ranks one dialogue result gives in it, where that
   // is more than one. Absent (an older table) = one.

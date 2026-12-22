@@ -90,6 +90,7 @@ const scriptMagic = {};
 const dialogueMagic = {};
 // Finding 055: the NPC-on-NPC fights dialogue results start (dialogue-fights.mjs).
 const dialogueFights = new Set();
+const resultCalms = new Set();
 // Finding 621: [result, speaker, the INFO's faction filter] of each result that raises a rank, and NPC -> faction.
 const rankResults = [];
 const npcFaction = {};
@@ -194,6 +195,9 @@ function scan(path) {
       if (!result) continue;
       for (const f of dialogueFightsOf(result, zstr(sub(rec, 'ONAM')).toLowerCase())) dialogueFights.add(f.join('\0'));
       for (const id of scriptsStartedBy(result)) dialogueStarted.add(id);
+      // Finding 620: and what the result itself calms, on anybody but its speaker.
+      const talker = zstr(sub(rec, 'ONAM')).toLowerCase();
+      if (talker) for (const [actor, what, value] of calmLinesOf(result)) if (actor !== talker) resultCalms.add([`@dialogue:${talker}`, actor, what, value].join('\0'));
       if (/pcraiserank/i.test(result)) rankResults.push([result, zstr(sub(rec, 'ONAM')).toLowerCase(), zstr(sub(rec, 'FNAM')).toLowerCase()]);
       const m = scriptMagicOf(result);
       if (m.cast.size === 0 && m.remove.size === 0) continue;
@@ -351,6 +355,7 @@ for (const id of [...dialogueStarted].sort()) {
     if (!seen.has(k)) { seen.add(k); dialogueCalms.push([id, actor, what, value]); }
   }
 }
+for (const k of [...resultCalms].sort()) { const [id, actor, what, value] = k.split('\0'); dialogueCalms.push([id, actor, what, Number(value)]); }
 // Finding 621: only the factions where one result gives more than one rank.
 const factionSteps = {};
 for (const [result, speaker, filter] of rankResults) {

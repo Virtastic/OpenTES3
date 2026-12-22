@@ -2262,9 +2262,12 @@ namespace MWMP
         if (!ref.hasContentFile() || isPuppet(ref) || isPlayerPuppet(ref))
             return false;
         const std::string& script = runningScript();
-        if (script.empty() || script[0] == '@') // outside a script, a dialogue result, "@activate"
+        if (script.empty() || MWBase::Environment::get().getWorldScene()->isCellActive(*target.getCell()))
             return false;
-        if (MWBase::Environment::get().getWorldScene()->isCellActive(*target.getCell()))
+        // The result's own line counts too (Eno Hlaalu calms Carecalmo).
+        if (script.rfind("@dialogue:", 0) == 0)
+            return true;
+        if (script[0] == '@') // "@activate"
             return false;
         if (!scriptClasses().empty())
             return scriptClassOf(script) == ScriptClass::Client;

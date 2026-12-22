@@ -10,7 +10,8 @@
   attacked first: Brerama Selas (HR_ShishiReport 30), Remasa Othril (HH_Odirniran 80 and 90), Milyn Faram (HT_Odirniran 30
   to 60), Faves Andas (HT_Shishi 50). The kills and the final stages still worked.
 - **Same cause elsewhere:** the Grand Inquisitor's pass (`PrisonSafe`: four guards), most of the Ald Daedroth witches
-  and Ordinators, the four Corprusarium beasts after Divayth Fyr's cure.
+  and Ordinators, the four Corprusarium beasts after Divayth Fyr's cure, and Carecalmo, whom Eno Hlaalu calms in the
+  conversation itself.
 - **Reproduce:** as a Redoran, take HR_ShishiReport from Theldyn Virith, go to Shishi, walk up to Brerama Selas.
 - **Who:** everyone on these quests, alone or with friends.
 - **Severity:** high: the middle of four house quests could not be played as written.
@@ -21,6 +22,6 @@
   - Solo: it survives a relog and a restart.
   - Party: members share their calms, so a Redoran and a Telvanni can walk in together (the same choice as finding 056).
   - Strangers: a rival still meets hostile NPCs, as the game intends.
-- **Proof:** `server/test/farcalm.test.ts` (4: own calm, relog, a party of two houses, refusals; it failed before the
-  fix), 3 checks in the Lua runner, C++ syntax check in all modes. Not played yet. Needs an engine rebake and a peer rebuild.
+- **Proof:** `server/test/farcalm.test.ts` (5: own calm and relog, a party of two houses, a conversation's own line, refusals;
+  it failed before the fix), 3 checks in the Lua runner, C++ syntax check in all modes. Not played yet. Needs an engine rebake and a peer rebuild.
 - **Ticket:** OT3-1956.

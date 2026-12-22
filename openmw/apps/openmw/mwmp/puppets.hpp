@@ -588,7 +588,7 @@ namespace MWMP
      *  script is running: the caller also records the change as an ORDER for the holder. The server
      *  admits only a calming line the content has (content table dialogueCalms). */
     bool globalScriptOrdersPuppet(const MWWorld::Ptr& target);
-    /** Finding 620: the same script on an actor of a cell NOT loaded here (ShishiOdirniranFights,
+    /** Finding 620: the same script, or a dialogue result itself, on an actor of a cell NOT loaded here (ShishiOdirniranFights,
      *  started in Vivec or Tel Vos, sets Fight on NPCs of Shishi and Odirniran). Nobody has that actor
      *  awake, so there is no puppet to order through: the caller notes the change with the actor's
      *  record id (mTarget), and the server keeps a content calm on the character's own record. */

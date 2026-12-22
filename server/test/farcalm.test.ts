@@ -21,6 +21,7 @@ const CALMS = [
   ['shishiodirniranfights', 'faves andas', 'fight', 30],
   ['shishiodirniranfights', 'brerama selas', 'fight', 40],
   ['shishiodirniranfights', 'remasa othril', 'fight', 40],
+  ['@dialogue:eno hlaalu', 'carecalmo', 'fight', 30], // a result's own line, no script between
 ];
 const THELDYN = { __refnum: { index: 41001, contentFile: 1 } };
 const FAR = { __refnum: { index: 84588, contentFile: 1 } };
@@ -76,6 +77,7 @@ test('finding 620: a far calm reaches the sim peer as the character\'s own, a st
   await talk(a.c);
   far(a.c, 'Brerama Selas', 40);
   far(a.c, 'remasa othril', 40);
+  far(s.c, 'carecalmo', 30, '@dialogue:eno hlaalu'); // the stranger talks to nobody
   const rows = await waitCalms(peer, (r) => Object.keys(r[0]?.fight ?? {}).length === 2, 'both calms');
   assert.deepEqual(rows, [{ id: a.id, fight: { 'brerama selas': 40, 'remasa othril': 40 } }]);
   assert.ok(!rows.some((r) => r.id === s.id), 'the stranger is still an intruder there');
@@ -88,6 +90,15 @@ test('finding 620: a far calm reaches the sim peer as the character\'s own, a st
   const w = await again.joinExisting('Redoran');
   assert.deepEqual(await waitCalms(peer, (r) => r.length === 1, 'back with the player'),
     [{ id: w['playerId'], fight: { 'brerama selas': 40, 'remasa othril': 40 } }]);
+});
+
+test('finding 620: a dialogue result\'s own calm on a far actor counts too (Eno Hlaalu, Carecalmo); another speaker\'s does not', async (t) => {
+  const { peer, join } = await rig(t);
+  const a = await join('Assassin');
+  await talk(a.c);
+  far(a.c, 'carecalmo', 30, '@dialogue:fargoth');
+  far(a.c, 'carecalmo', 30, '@dialogue:Eno Hlaalu');
+  assert.deepEqual(await waitCalms(peer, (r) => r.length === 1, 'the calm'), [{ id: a.id, fight: { carecalmo: 30 } }]);
 });
 
 test('finding 620: a party of two houses shares both calms; leaving it ends the borrowed one', async (t) => {
@@ -131,6 +142,7 @@ test('finding 620: the engine notes a far calm with the actor\'s record, and the
     const ai = src('mwscript/aiextensions.cpp');
     assert.match(ai, /const bool far = MWMP::scriptCalmsFarActor\(ptr\);/);
     assert.match(ai, /if \(far\) note\.mTarget = /);
+    assert.match(src('mwmp/puppets.cpp'), /if \(script\.rfind\("@dialogue:", 0\) == 0\) return true;/);
     const fight = src('mwmechanics/combat.cpp');
     assert.match(fight, /MWMP::avatarCalm\(target\.getCellRef\(\)\.getRefNum\(\), actor\.getCellRef\(\)\.getRefId\(\)\)/);
   });

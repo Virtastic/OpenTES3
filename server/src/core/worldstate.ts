@@ -6086,7 +6086,7 @@ export class WorldState {
     // content has counts, so the ref and the cell need no check.
     if (kind === 'aisetting' && args.order === true && !player.system && typeof args.target === 'string') {
       const actor = args.target.toLowerCase();
-      const ok = script !== undefined && !script.startsWith('@') && this.dialogueCalmOf(player, kind, args, script)?.includes(actor) === true;
+      const ok = script !== undefined && this.dialogueCalmOf(player, kind, args, script)?.includes(actor) === true;
       metrics.scriptEffects.inc({ kind, result: ok ? 'accepted' : 'order_refused' });
       log(ok ? 'info' : 'debug', 'world.far_calm', { from: player.name, actor, fight: args.value ?? null, script: script ?? null, ok });
       if (ok) this.farCalm?.(player.charId, actor, args.value as number);
