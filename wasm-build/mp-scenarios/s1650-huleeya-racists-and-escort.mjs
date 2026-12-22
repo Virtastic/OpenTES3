@@ -11,19 +11,20 @@
 // is in Jobasha's with the follow package on.
 // Asserted:
 //   1. Both at stage 2 by Huleeya's own lines; the other's stage never moves with them.
-//   2. A kills Urven Davor (fight fork): B still sees him standing, B's stage stays 2.
-//   3. B persuades Ethys Savil: B reads 15; A stays at 2 (persuasion is B's fact).
-//   4. A asks Huleeya to travel at 2: 18 for A and the thugs' StartCombat lands in A's world only:
-//      B's health holds for 20 s and B still sees Ethys and Favel standing.
-//   5. B asks Huleeya to travel at 15: 18 for B. Each claim is logged actor.follow_claim (OT3-530);
+//   2. B persuades Ethys Savil: B reads 15; A stays at 2 (persuasion is B's fact).
+//   3. A asks Huleeya to travel at 2: 18 for A, and the thugs' StartCombat lands in A's world only (a
+//      private fight, phase.fork): B's health holds. A kills them, Urven Davor first: all three
+//      still stand for B, whose stage stays 15. A strikes only now, attacked: a blow at a peaceful
+//      Urven is a murder in front of the publican (Raril Giral, Alarm 100), who then fights A for the
+//      rest of the run, and an Ordinator waits in Jobasha's for the bounty.
+//   4. B asks Huleeya to travel at 15: 18 for B. Each claim is logged actor.follow_claim (OT3-530);
 //      a phase-relevant NPC is forked per recruiter, so the two claims never refuse each other.
-//   6. Both go to Jobasha's: 20 for each; each sees a Huleeya there within 60 s.
-//   7. Relog: both at 20 in the engine and the server's record; Urven Davor still stands for B.
+//   5. Both go to Jobasha's: 20 for each; each sees a Huleeya there within 60 s.
+//   6. Relog: both at 20 in the engine and in the server's record.
 // SEAMS (logged): A1_V_VivecInformants by quest: (s1101 plays it), the persuasion by ModDisposition,
 // A's blows (hitn:), the walk through the Waistworks (PositionCell).
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: a ?start= in the Cornerclub lands both near Huleeya; A's
-// kill of Urven Davor (a crime in a cornerclub) draws no guard that ends the run; AiFollowCell takes
-// the copy through a PositionCell jump (the follower teleport); racistSafe's SetFight runs on the
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: a ?start= in the Cornerclub lands both near Huleeya;
+// AiFollowCell takes the copy through a PositionCell jump (the follower teleport); racistSafe's SetFight runs on the
 // copy in A's or B's world, not the shared original.
 // RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time (node --check only).
 import { RETAIL, STEP, killUntil, srvEvents, standingExpr } from './_phase.mjs';
@@ -62,18 +63,7 @@ export default async function run(ctx) {
     await reaches(c, QUEST, 2, `${c.name}'s "troublesome fools"`);
   }
 
-  // --- 2. A kills Urven Davor: a fork, A's fact only.
-  const forks0 = srvEvents(ctx, 'phase.fork').length;
-  seam(ctx, a, `kills ${KILLED} by hitn: blows`);
-  await toughen(ctx, a, 3); // three armed thugs against a new character: a death would send A back to Seyda Neen
-  const k = await killUntil(ctx, a, KILLED, { dmg: 60, budgetMs: 120_000 });
-  if (k.n < 0) throw new Error(`${a.name} never killed ${KILLED} (${k.how})`);
-  if (!srvEvents(ctx, 'phase.fork').slice(forks0)[0]) f.add(`${a.name}'s blow on ${KILLED} forked nothing (racistSafe makes the three phase refs)`);
-  await ctx.sleep(5_000);
-  if (!(await b.eval(standingExpr(KILLED)))) f.add(`${KILLED} is dead or gone in ${b.name}'s world after ${a.name}'s kill`);
-  if ((await stageNow(b, QUEST)) !== 2) f.add(`${b.name}'s ${QUEST} moved to ${await stageNow(b, QUEST)} with ${a.name}'s kill`);
-
-  // --- 3. B persuades Ethys Savil.
+  // --- 2. B persuades Ethys Savil.
   await ensureDisposition(ctx, b, TALKED, 60);
   // Her first greeting (Talked to PC = 0) is "push off" at any disposition: the persuaded one is the second.
   await converse(ctx, b, TALKED, []);
@@ -82,33 +72,43 @@ export default async function run(ctx) {
   await ctx.sleep(3_000);
   if ((await stageNow(a, QUEST)) !== 2) f.add(`${a.name}'s ${QUEST} reads ${await stageNow(a, QUEST)} after ${b.name}'s persuasion`);
 
-  // --- 4. A asks Huleeya along at 2: the thugs attack A, in A's world.
+  // --- 3. A asks Huleeya along at 2: the thugs attack A, in A's world, and A kills them there.
+  await toughen(ctx, a, 3); // three armed thugs against a new character: a death would send A back to Seyda Neen
+  const forks0 = srvEvents(ctx, 'phase.fork').length;
   const claims0 = srvEvents(ctx, 'actor.follow_claim').length;
   const hpB = Number(await b.eval('window.omw.state.hp||"0"'));
+  const unhurt = async () => { const hp = Number(await b.eval('window.omw.state.hp||"0"')); if (hp < hpB) f.add(`${b.name} lost health (${hpB} -> ${hp}) while ${a.name}'s thugs attacked ${a.name}`); return hp >= hpB; };
   await converse(ctx, a, HULEEYA, [{ topic: 'travel together' }, { choice: 1 }]);
   await reaches(a, QUEST, 18, `${a.name}'s "travel together" (the fight branch)`);
-  for (const t0 = Date.now(); Date.now() - t0 < 20_000; await ctx.sleep(2_000)) {
-    const hp = Number(await b.eval('window.omw.state.hp||"0"'));
-    if (hp < hpB) { f.add(`${b.name} lost health (${hpB} -> ${hp}) while ${a.name}'s thugs attacked ${a.name}`); break; }
+  let held = true;
+  for (const t0 = Date.now(); held && Date.now() - t0 < 10_000; await ctx.sleep(2_000)) held = await unhurt();
+  if (!srvEvents(ctx, 'phase.fork').slice(forks0)[0]) f.add(`no thug forked for ${a.name}: the fight branch's StartCombat started no private fight (racistSafe makes the three phase refs)`);
+  seam(ctx, a, `kills the thugs who attack, ${KILLED} first, by hitn: blows`);
+  for (const n of [KILLED, ...OTHERS]) {
+    const k = await killUntil(ctx, a, n, { dmg: 60, budgetMs: 60_000 });
+    if (k.n < 0) f.add(`${a.name} never killed ${n} (${k.how})`);
   }
-  for (const n of OTHERS) if (!(await b.eval(standingExpr(n)))) f.add(`${n} is not standing in ${b.name}'s world after A's fight branch`);
+  if (held) await unhurt();
+  await ctx.sleep(5_000);
+  for (const n of [KILLED, ...OTHERS]) if (!(await b.eval(standingExpr(n)))) f.add(`${n} is not standing in ${b.name}'s world after ${a.name}'s fight`);
+  if ((await stageNow(b, QUEST)) !== 15) f.add(`${b.name}'s ${QUEST} moved to ${await stageNow(b, QUEST)} with ${a.name}'s fight`);
 
-  // --- 5. B asks Huleeya along at 15.
+  // --- 4. B asks Huleeya along at 15.
   await converse(ctx, b, HULEEYA, [{ topic: 'travel together' }, { choice: 1 }]);
   await reaches(b, QUEST, 18, `${b.name}'s "travel together" (the persuaded branch)`);
   const lines = srvEvents(ctx, 'actor.follow_claim');
   for (const c of [a, b]) if (!claimsBy(lines, c.name, claims0).length) f.add(`no actor.follow_claim from ${c.name} for ${HULEEYA}`);
 
-  // --- 6. to Jobasha's.
+  // --- 5. to Jobasha's.
   for (const [i, c] of [a, b].entries()) {
     await jump(ctx, c, ANCHOR_HERE, JOBASHA, { ...JOBASHA_AT, x: JOBASHA_AT.x - 60 * i }, 'the walk through the Waistworks is not played');
-    await reaches(c, QUEST, 20, `${c.name}'s arrival at Jobasha's (HuleeyaFollow)`);
+    await reaches(c, QUEST, 20, `${c.name}'s arrival at Jobasha's (HuleeyaFollow)`, 90_000); // the copy comes after its player
   }
   for (const c of [a, b]) {
     await c.waitFor(standingExpr(HULEEYA), 60_000, 'huleeya').catch(() => f.add(`${c.name} sees no ${HULEEYA} in Jobasha's within 60 s (AiFollowCell did not carry the copy)`));
   }
 
-  // --- 7. relog.
+  // --- 6. relog.
   await ctx.sleep(6_000);
   [a, b] = await relogBoth(ctx, a, b, 'hu', boot);
   for (const [c, m] of [[a, MARKS.a], [b, MARKS.b]]) {
@@ -121,5 +121,5 @@ export default async function run(ctx) {
     if (errs.length) f.add(`${c.name}: Lua errors:\n${errs.join('\n')}`);
   }
   f.check('s1650 Huleeya: one friend fights, one talks, both escort');
-  ctx.log(`PASS: ${a.name} killed ${KILLED} and took the fight branch, ${b.name} persuaded ${TALKED}; both walked ${HULEEYA} to Jobasha's (20), kept after a relog`);
+  ctx.log(`PASS: ${a.name} took the fight branch and killed ${KILLED}, ${b.name} persuaded ${TALKED}; both walked ${HULEEYA} to Jobasha's (20), kept after a relog`);
 }
