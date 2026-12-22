@@ -128,27 +128,6 @@ function shared.pressBehind(e, bodies)
     end), from, from + dir * reach, { ignore = ignore })
 end
 
--- OT3-1063 finding 577: THE POSE OF A JUMP (bit 2) carries the take-off speed, u/s, in the byte that is the walk
--- ratio in every other pose (0 to 2 in 256 steps, so 16 u/s a step up to 4096). Nothing reads the ratio of a jump.
-local HOP_UNIT = 2048
-function shared.hopCode(speed) return math.max(0, math.min(2, (tonumber(speed) or 0) / HOP_UNIT)) end
-function shared.hopSpeed(code) return (tonumber(code) or 0) * HOP_UNIT end
-
--- OT3-1063 finding 578: A CLICK GOES PAST A FRIEND. Activate on a player's body does nothing (there is nobody to
--- talk to in it), so one who stood in front of a door, a chest or a merchant took the click for good. Look
--- again along the crosshair without the players' `bodies`, as far as the engine does (World::getFocusObject),
--- and hand what is there to global.lua. `e`: the engine modules (this file stays pure).
-function shared.pressBehind(e, bodies)
-    local ignore = { e.self.object }
-    for _, b in ipairs(bodies or {}) do ignore[#ignore + 1] = b end
-    local from = e.camera.getPosition()
-    local dir = e.camera.viewportToWorldVector(e.util.vector2(0.5, 0.5)):normalize()
-    local reach = (tonumber(e.core.getGMST('iMaxActivateDist')) or 192) + (e.camera.getThirdPersonDistance() or 0)
-    e.nearby.asyncCastRenderingRay(e.async:callback(function(res)
-        if res and res.hit and res.hitObject then e.core.sendGlobalEvent('mpActivateBehind', { obj = res.hitObject }) end
-    end), from, from + dir * reach, { ignore = ignore })
-end
-
 -- THE STAGGER OF A BLOW: one of the five hit animations, as the engine plays it. OT3-1063 finding 573: it runs a
 -- second and stands over the walk on the legs, and a body moves by its legs' animation, so a body whose feet
 -- the blow does not hold (a player's: finding 427) plays it from the waist up while it moves, and gives the

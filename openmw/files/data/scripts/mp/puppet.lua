@@ -787,18 +787,6 @@ local function hitTick(magicHits)
     if not hitHandlerRegistered then guard.step('puppet.ensureHitHandler', ensureHitHandler) end
     if magicHits then guard.step('puppet.forwardMagicHits', forwardMagicHits) end
 end
-
--- OT3-1063 finding 577: AS HIGH AS THE FRIEND. A copy has the first NPC record's Acrobatics (5) and no Jump
--- spell, so a trained friend's leap onto a wall was a hop at its foot. The pose of the jump (`s`, or false)
--- says how fast they left the ground. True: jump now.
-function friend.hop(s)
-    if not s then return false end
-    if actorKey == nil and (s.animVel or 0) > 0 and mp.setPuppetJump then
-        pcall(mp.setPuppetJump, self.object, shared.hopSpeed(s.animVel))
-    end
-    return true
-end
-
 -- One function for the two: onUpdate is at Lua's limit of 60 upvalues.
 local function glowAndEquipTick(now)
     if glowBook.list[1] ~= nil or next(glowShown) ~= nil then
@@ -1138,7 +1126,7 @@ local function onUpdate(dt)
     end
     -- Look up and down too (avatar.lua applies the input's pitch the same way); a flying copy
     -- that is moving holds the pitch that carries its vertical motion.
-    mp.puppetControls(self, fwd, side, yawErr, friend.hop(jumped), (flyPitch or target.pitch or 0) - curPitch, run, bit(target.flags, 1))
+    mp.puppetControls(self, fwd, side, yawErr, jumped, (flyPitch or target.pitch or 0) - curPitch, run, bit(target.flags, 1))
     -- Posture: a friend with a sword out looks like it. Purely visual here -- the puppet never
     -- swings (its controls.use stays 0); the peer's avatar does the hitting.
     local want = bit(target.flags, 4) and types.Actor.STANCE.Weapon
