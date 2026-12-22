@@ -22,6 +22,8 @@ export interface Peer {
   disconnect(code: DisconnectCode, detail: string, extra?: { recovering?: boolean }): void;
   /** OT3-503: send SessionRedirect { wsPath } and close (REDIRECT). Absent on test fakes. */
   redirect?(wsPath: string, reason: string): void;
+  /** Bytes this client has not read yet (Connection). Absent on test fakes. */
+  readonly bufferedBytes?: number;
 }
 
 // How recently a client must have sent PlayerInput to count as DRIVING the input tier --

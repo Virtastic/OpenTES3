@@ -43,6 +43,7 @@ const MAX_EXPLORED = 8192;
 // Finding 723: a cell is entered every few seconds at most; a reconnect sends what it could not.
 const MAX_TILE_MSGS_PER_MIN = 60;
 const MAX_TILE_ASKS_PER_MIN = 4;
+const TILE_LINE_BYTES = 64 * 1024; // finding 707: what may wait on the line before the next part
 const MAX_RECORD_FIELDS = 128;
 // A DEPLOYMENT-WIDE CEILING ON CUSTOM RECORDS (the store is shared by every world since backlog
 // 315), for the same reason regions have one and for a worse consequence. Every RecordCreate is appended to the store, INSERTed into SQLite, and -- this is
@@ -746,11 +747,24 @@ export class WorldM7 {
     if (player.system || !this.ctx.players) return;
     if (++this.mapTileWindow(player).asks > MAX_TILE_ASKS_PER_MIN) return;
     const all = mapTilesOf(this.ctx.players.database, player.charId);
-    for (let i = 0; i === 0 || i < all.length; i += TILES_PER_REPLY) {
-      player.peer.sendEvent('WorldMapTiles', { tiles: all.slice(i, i + TILES_PER_REPLY) as never,
-        ...(i + TILES_PER_REPLY >= all.length ? { last: true } : {}) });
-    }
+    // Finding 707: a much-travelled map is over 1 MB, and a client with 1 MB unread is dropped (and asks
+    // again): one part at a time, the next when the line has taken the last ones.
+    clearTimeout(this.mapPumps.get(player));
+    const part = (i: number): void => {
+      if (i > 0 && this.ctx.roster.get(player.id) !== player) return;
+      const behind = i > 0 && (player.peer.bufferedBytes ?? 0) > TILE_LINE_BYTES;
+      if (!behind) {
+        const last = i + TILES_PER_REPLY >= all.length;
+        player.peer.sendEvent('WorldMapTiles', { tiles: all.slice(i, i + TILES_PER_REPLY) as never, ...(last ? { last: true } : {}) });
+        if (last) { this.mapPumps.delete(player); return; }
+      }
+      const t = setTimeout(() => part(behind ? i : i + TILES_PER_REPLY), behind ? 100 : 15);
+      t.unref?.();
+      this.mapPumps.set(player, t);
+    };
+    part(0);
   }
+  private readonly mapPumps = new WeakMap<Player, ReturnType<typeof setTimeout>>();
 
   // Finding 558: C->S MapShown {names}: the places ShowMap marked on this character's world map.
   private mapShown(player: Player, body: LTable): void {
