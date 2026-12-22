@@ -26,7 +26,7 @@
 // First run 2026-12-22 (351078be5): the fallback worked, the scenario read the pre-reload line from
 // the console, where page lines never go; it now reads #log.
 import assert from 'node:assert/strict';
-import { RETAIL, decision, notScene, pageLines, webgpuRun } from './_wgproof.mjs';
+import { LOADING_CLEAR, RETAIL, decision, notScene, pageLines, webgpuRun } from './_wgproof.mjs';
 
 export const bootTimeoutMs = 420_000;
 export const windowSize = '1280,720';
@@ -68,7 +68,9 @@ export default async function run(ctx) {
   assert.ok(failed.includes('compatibility/objects.frag 0123456789abcdef'), `the failure line does not name the miss: ${failed}`);
   const pl = await pageLines(c);
   assert.ok(pl.includes(FELL_LINE), `the reloaded page never logged "${FELL_LINE}"`);
-  await ctx.sleep(8_000); // the restore and the first frames on WebGL2
+  await c.waitFor(LOADING_CLEAR, 60_000, 'the loading screen cleared after the fallback'); // before it, the frame is the loading picture
+  await c.dismissTour(); // the first-join card covers the frame, and has colours enough to pass for a scene
+  await ctx.sleep(4_000); // the first frames on WebGL2
   const f = await c.frameStats();
   const why = notScene(f);
   assert.equal(why, '', `after the fallback the world does not draw: ${why}`);

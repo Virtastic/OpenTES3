@@ -61,9 +61,6 @@ async function sizes(c) {
 }
 const text = (z) => `css ${z.css.join('x')} at DPR ${z.dpr}, canvas ${z.canvas.join('x')}, surface ${z.surface?.join('x')}, post targets ${z.post?.join('x')}, clamped writes ${z.clamps}`;
 
-// The page's 'Leave site?' guard would hold a scripted reload for ever; its own reload buttons set this too.
-const allowLeave = (c) => c.eval('window.__omwAllowLeave = true');
-
 async function drawn(ctx, c, what, errsBefore) {
   const errs = gpuErrors(c).slice(errsBefore);
   for (const l of [...new Set(errs)].slice(0, 10)) ctx.log(`  WebGPU: ${l.slice(0, 240)}`);
@@ -89,10 +86,11 @@ export default async function run(ctx) {
   ctx.log(lim.line);
   assert.equal(lim.max, Math.min(lim.adapter, CAP), `the device limit ${lim.max} is not min(adapter ${lim.adapter}, ${CAP})`);
 
+  await c.dismissTour(); // the first-join card covers the frames judged below (once closed, the reloads remember it)
+
   // ---- Leg A: DPR 3, the shipped caps.
   let errs = gpuErrors(c).length;
   await viewport(c, HIDPI.boot, HIDPI.dpr);
-  await allowLeave(c);
   await reloadJoined(ctx, c, { what: 'Joined at DPR 3' });
   await ctx.sleep(10_000);
   let z = await sizes(c);
@@ -122,7 +120,6 @@ export default async function run(ctx) {
   }
   errs = gpuErrors(c).length;
   await viewport(c, WIDE, 1);
-  await allowLeave(c);
   await reloadJoined(ctx, c, { search: { s1712: 'lift' }, what: 'Joined at 9144 px' });
   await ctx.sleep(15_000);
   z = await sizes(c);

@@ -89,15 +89,23 @@ export function editUrl(href, search) {
   return href + hash;
 }
 
-/** Reload the same tab (same profile: localStorage and IDBFS survive) and wait for Joined; returns ms to Joined.
+/** The page's boot overlay is gone (the harness's own rule after a launch, mp-harness.mjs BOOT HEALTH). */
+export const LOADING_CLEAR = `(function(){var el=document.getElementById('loading');return !el || el.classList.contains('hide') || el.style.display === 'none';})()`;
+
+/** Reload the same tab (same profile: localStorage and IDBFS survive), wait for Joined, then for the loading
+ * screen to clear (up to 30 s more: a frame read before that is the loading picture). Returns ms to Joined.
  * search: query keys to set on the reload (a null value deletes that key). */
 export async function reloadJoined(ctx, c, { search = null, timeoutMs = 420_000, what = 'rejoined after the reload' } = {}) {
   const t0 = Date.now();
-  if (search) await c.eval(`setTimeout(function(){ location.href = (${editUrl.toString()})(location.href, ${JSON.stringify(search)}); }, 50); 1`);
-  else await c.eval('setTimeout(function(){ location.reload(); }, 50); 1');
+  // __omwAllowLeave: after a click (dismissTour) the page's 'Leave site?' guard would hold a scripted reload for
+  // ever, the page frozen under the dialog. __oldDoc: the wait below must not be answered by the page being left.
+  const go = search ? `location.href = (${editUrl.toString()})(location.href, ${JSON.stringify(search)});` : 'location.reload();';
+  await c.eval(`window.__omwAllowLeave = true; window.__oldDoc = true; setTimeout(function(){ ${go} }, 50); 1`);
   await ctx.sleep(2_000);
-  await c.waitFor('window.omw && window.omw.state && window.omw.state.state === "Joined"', timeoutMs, what);
-  return Date.now() - t0;
+  await c.waitFor('!window.__oldDoc && window.omw && window.omw.state && window.omw.state.state === "Joined"', timeoutMs, what);
+  const ms = Date.now() - t0;
+  await c.waitFor(LOADING_CLEAR, 60_000, `${what}: the loading screen cleared`);
+  return ms;
 }
 
 /** A WebGPU run (the WEBGPU=1 image, HARNESS_RENDERER=webgpu|both or a webgpu-* SMOKE_GL), as s1613. */
