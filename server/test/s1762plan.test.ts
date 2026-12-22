@@ -12,7 +12,7 @@ import { MW, ROOT, code, journeyRow, journeyText, placesOf, retail, retailSkip, 
 
 const file = scenarioFile('s1762');
 const gone = skipWithout(file), skip = retailSkip(file);
-type Patient = { npc: string; cell: string; via: string; at: number[]; pos: number[]; quest: string; spell: string; disease: string };
+type Patient = { npc: string; cell: string; via: string; at: number[]; atB: number[]; foe?: string; pos: number[]; quest: string; spell: string; disease: string };
 type Ex = { THARER: string; BOOK: string; INFO: { sent: string; cured: string }; TEMPLE: { cell: string; via: string; at: number[] }; PATIENTS: Record<string, Patient> };
 type Rec = { type: string; subs: [string, Buffer][] };
 
@@ -45,7 +45,9 @@ test('s1762: the patients, their diseases, the cures and the scripts that wait f
     assert.equal(here(p.via).length, 1, `${k}: ${p.via} is placed once in "${p.cell}"`);
     const at = here(p.npc)[0]!.pos!;
     assert.ok(Math.hypot(...p.pos.map((v, i) => v - at[i]!)) < 3, `${k}: the aim is where ${p.npc} is placed`);
-    assert.ok(Math.hypot(at[0]! - p.at[0]!, at[1]! - p.at[1]!) < (effect[1] === 1 ? 100 : 400), `${k}: the caster stands within reach`);
+    for (const s of [p.at, p.atB]) assert.ok(Math.hypot(at[0]! - s[0]!, at[1]! - s[1]!) < (effect[1] === 1 ? 100 : 400), `${k}: each caster stands within reach`);
+    assert.ok(Math.hypot(p.at[0]! - p.atB[0]!, p.at[1]! - p.atB[1]!) > 100, `${k}: neither caster stands in the other's body`);
+    if (p.foe) assert.ok(here(p.foe).some((x) => Math.hypot(x.pos![0]! - p.atB[0]!, x.pos![1]! - p.atB[1]!) < 5), `${k}: B stands where a ${p.foe} stood`);
   }
   const t = placesOf(db, THARER)[0]!;
   assert.equal(t.cell, TEMPLE.cell.toLowerCase());
