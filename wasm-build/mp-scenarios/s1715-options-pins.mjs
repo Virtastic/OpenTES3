@@ -11,7 +11,7 @@
 // One retail client, Seyda Neen, the renderer the run gives it (HARNESS_RENDERER=webgpu|both|webgl2).
 //   Boot 1: writes the user settings.cfg (/userdata/config/openmw/settings.cfg, IDBFS) with
 //     [Shaders] max lights = 16, clamp lighting = true and [Water] wobbly shores = false, syncs it
-//     (window.__omwSync) and reloads the same tab (same profile).
+//     (window.__omwSync, the engine's own save off: seedExpr) and reloads the same tab (same profile).
 //   Boot 2, on WebGPU: the [cfg] line names all three, the cfg after boot holds none of them, the world
 //     draws (Module._omw_wgpu_last_draws() > 0, a rendered scene) and the telemetry window has
 //     missModules = 0.
@@ -21,10 +21,9 @@
 // the pinned rows (settingswindow.cpp applyWebGpuPins) and the Lighting "Reset to defaults" values;
 // logged as NOTES. They need a GUI probe before they can be read.
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s1715 ... bash ci/jenkins/run-harness.sh
-// WRITTEN, NOT RUN (2026-12-13). Assumes the engine does not rewrite settings.cfg between the write
-// and the reload (it saves on a clean quit; the reload is not one).
+// WRITTEN, NOT RUN (2026-12-13).
 import assert from 'node:assert/strict';
-import { RETAIL, decision, healthWindows, lastDraws, notScene, pageLines, reloadJoined } from './_wgproof.mjs';
+import { KEEP_PAGE_LINES, RETAIL, decision, healthWindows, lastDraws, notScene, pageLines, reloadJoined } from './_wgproof.mjs';
 
 export const bootTimeoutMs = 420_000;
 export const windowSize = '1280,720';
@@ -62,11 +61,18 @@ export function seededLeft(txt, seed) {
   return left;
 }
 
+/**
+ * Puts `txt` in the settings.cfg and syncs it. The engine's own save is switched off for the rest of this document:
+ * __omwSync (every 15 s, and as the page goes) saves the settings the engine holds, and its writer turns every line
+ * it did not load itself into '# invalid setting: ...' (components/settings/parser.cpp).
+ */
+export const seedExpr = (txt) => `(function(){try{var fs=${FS_EXPR};Module._omw_save_settings=function(){};try{fs.mkdirTree('/userdata/config/openmw')}catch(e){}fs.writeFile(${JSON.stringify(UCFG)},${JSON.stringify(txt)});if(window.__omwSync)window.__omwSync();return 'ok'}catch(e){return String(e)}})()`;
+
 const FS_EXPR = "((typeof FS!=='undefined')?FS:(window.Module&&Module.FS))";
 const readCfg = (c) => c.eval(`(function(){try{var fs=${FS_EXPR};return fs&&fs.analyzePath(${JSON.stringify(UCFG)}).exists?fs.readFile(${JSON.stringify(UCFG)},{encoding:'utf8'}):''}catch(e){return ''}})()`).then(String);
 
 export default async function run(ctx) {
-  const c = await ctx.launchClient('pins', '', RETAIL);
+  const c = await ctx.launchClient('pins', '', { ...RETAIL, newDocScript: KEEP_PAGE_LINES });
   const d1 = await decision(c);
   const webgpu = d1?.chosen === 'webgpu';
   ctx.log(`renderer ${d1?.chosen ?? '?'} (${d1?.reason ?? d1?.source ?? ''})`);
@@ -74,7 +80,7 @@ export default async function run(ctx) {
 
   // ---- Boot 1: seed the saved settings, sync, reload.
   const seeded = seedCfg(await readCfg(c), SEED);
-  const wrote = await c.eval(`(function(){try{var fs=${FS_EXPR};try{fs.mkdirTree('/userdata/config/openmw')}catch(e){}fs.writeFile(${JSON.stringify(UCFG)},${JSON.stringify(seeded)});if(window.__omwSync)window.__omwSync();return 'ok'}catch(e){return String(e)}})()`);
+  const wrote = await c.eval(seedExpr(seeded));
   assert.equal(wrote, 'ok', `could not write ${UCFG}: ${wrote}`);
   assert.deepEqual(seededLeft(await readCfg(c), SEED).sort(), [...PINNED_WEBGPU].sort(), 'the seeded keys did not land in the file');
   await ctx.sleep(3_000); // the IDBFS sync

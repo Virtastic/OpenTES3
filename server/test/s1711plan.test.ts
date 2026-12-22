@@ -100,6 +100,15 @@ test('s1715: the seed lands, and the page drops exactly the expected keys per re
   assert.deepEqual([...l.removed], s.PINNED_WEBGL2);
   assert.deepEqual(s.seededLeft(g.txt, s.SEED), []);
   assert.deepEqual(s.seededLeft(l.txt, s.SEED).sort(), ['clamp lighting = true', 'wobbly shores = false']);
+  // The engine's save, which __omwSync asks for first, comments out what it did not load (settings/parser.cpp).
+  assert.match(readFileSync(join(ROOT, 'openmw', 'components', 'settings', 'parser.cpp'), 'utf8'), /finder == written\.end\(\)\)\s*\{\s*ostream << "# invalid setting: "/);
+  let file = '';
+  const page: Record<string, any> = { FS: { mkdirTree: () => 0, writeFile: (_: string, t: string) => { file = t; } }, Module: { _omw_save_settings: () => { file = file.replace(/^(?=\w)/gm, '# invalid setting: '); } } };
+  page.window = page;
+  page.__omwSync = () => page.Module._omw_save_settings();
+  assert.equal(vm.runInNewContext(s.seedExpr(txt), page), 'ok');
+  page.__omwSync(); // as the page goes
+  assert.deepEqual(s.seededLeft(file, s.SEED).sort(), [...s.PINNED_WEBGPU].sort());
 });
 
 test('_wgproof editUrl keeps valueless switches and the fragment', { skip }, async () => {

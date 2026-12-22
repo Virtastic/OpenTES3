@@ -13,7 +13,7 @@
 //     cap by design (omwTierGpuCap).
 // The rendering itself still runs on the Arc; only what the page reads is spoofed.
 //
-// Leg 1, CAPPED (no query): the [tier] line is '[tier] high ... gpu=igpu cap=shadow2048,vd12288,godrays0';
+// Leg 1, CAPPED (no query): the [tier] line is '[tier] high ... gpu=igpu cap=shadow2048,vd12288,godrays0,pbr0,gen0,bloom0';
 //   /settings.cfg's [Post Processing] chain has neither ssao nor godrays, and no 'web float scene = true'.
 // Leg 2, ?igpucap=0 (uncapped): '[tier] high ... gpu=igpu' with no cap=; the chain has ssao and godrays
 //   (HDR stays off either way on a WebGL2 boot: omwHdrTierDefault excludes iGPUs by GL name; not asserted).
@@ -23,10 +23,11 @@
 // Run (images already baked): SCENARIOS=s1614 ... bash ci/jenkins/run-harness.sh  (HARNESS_RENDERER=webgpu too)
 // Pinned without a browser by server/test/s1614plan.test.ts.
 import assert from 'node:assert/strict';
+import { KEEP_PAGE_LINES, pageLines } from './_wgproof.mjs';
 
 export const IGPU_GL = 'ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)';
 export const IGPU_INFO = { vendor: 'intel', architecture: 'gen-9', device: '0x5917', description: 'Intel(R) UHD Graphics 620' };
-export const CAP = 'shadow2048,vd12288,godrays0';
+export const CAP = 'shadow2048,vd12288,godrays0,pbr0,gen0,bloom0';
 export const IGPU_SCRIPT = '(function(){'
   + 'var GL=' + JSON.stringify(IGPU_GL) + ', INFO=' + JSON.stringify(IGPU_INFO) + ';'
   + "['WebGLRenderingContext','WebGL2RenderingContext'].forEach(function(n){ try { var P = self[n] && self[n].prototype; if (!P) return; var o = P.getParameter;"
@@ -40,7 +41,6 @@ export const IGPU_SCRIPT = '(function(){'
   + " try { Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: function(){ return 8; }, configurable: true }); } catch (e) {}"
   + '})();';
 const JOIN = { joinTimeoutMs: 240_000 };
-const PAGE_LOG = '(document.getElementById("log") || {}).textContent || ""';
 const READ_CFG = "(function(){try{var fs=(typeof FS!=='undefined')?FS:(window.Module&&Module.FS);return fs?fs.readFile('/settings.cfg',{encoding:'utf8'}):''}catch(e){return ''}})()";
 
 /** The problems with one boot (empty = pass). log: the page log; cfg: /settings.cfg; capped: leg 1. */
@@ -67,9 +67,9 @@ export function capVerdict(log, cfg, capped) {
 }
 
 async function leg(ctx, name, extra, capped) {
-  const c = await ctx.launchClient(name, extra, { ...JOIN, newDocScript: IGPU_SCRIPT });
+  const c = await ctx.launchClient(name, extra, { ...JOIN, newDocScript: IGPU_SCRIPT + KEEP_PAGE_LINES });
   const gl = await c.eval('String(window.__omwGlRenderer || "")');
-  const log = String(await c.eval(PAGE_LOG));
+  const log = (await pageLines(c)).join('\n');
   const cfg = String(await c.eval(READ_CFG));
   const tier = log.split('\n').find((l) => l.startsWith('[tier] ')) || '';
   ctx.log(`${name}: GL renderer read "${gl}"; ${tier}`);
