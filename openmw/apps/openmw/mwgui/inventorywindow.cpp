@@ -40,6 +40,7 @@
 #include "inventoryitemmodel.hpp"
 #include "itemtransfer.hpp"
 #include "itemview.hpp"
+#include "previewsize.hpp"
 #include "settings.hpp"
 #include "sortfilteritemmodel.hpp"
 #include "statswindow.hpp"
@@ -563,6 +564,7 @@ namespace MWGui
 
     void InventoryWindow::updatePreviewSize()
     {
+        mPreviewSamples = previewSamples();
         const MyGUI::IntSize viewport = getPreviewViewportSize();
         mPreview->setViewport(viewport.width, viewport.height);
         const float top = viewport.height / static_cast<float>(mPreview->getTextureHeight());
@@ -805,6 +807,8 @@ namespace MWGui
         mPreviewHeld = !MWBase::Environment::get().getWorld()->playerKitHere();
         if (!mPreviewHeld)
             mPreview->update();
+        if (mPreviewSamples != previewSamples())
+            updatePreviewSize();
 
         updateArmorRating();
     }
@@ -960,13 +964,26 @@ namespace MWGui
             mUpdateNextFrame = true;
     }
 
+    float InventoryWindow::previewSamples() const
+    {
+#ifdef __EMSCRIPTEN__
+        // OT3-1519: the web scene has no multisampling and the edge pass never sees this texture, so the doll's
+        // edges were stairs. It is drawn on a change only, and twice its size fits the texture it has. A change
+        // with the window shut (a quick key) is drawn as small as before: opening it draws the doll again.
+        return isVisible() ? 2.f : 1.f;
+#else
+        return 1.f;
+#endif
+    }
+
     MyGUI::IntSize InventoryWindow::getPreviewViewportSize() const
     {
         const MyGUI::IntSize previewWindowSize = mAvatarImage->getSize();
         const float scale = MWBase::Environment::get().getWindowManager()->getScalingFactor();
 
-        return MyGUI::IntSize(std::min(mPreview->getTextureWidth(), static_cast<int>(previewWindowSize.width * scale)),
-            std::min(mPreview->getTextureHeight(), static_cast<int>(previewWindowSize.height * scale)));
+        const PreviewSize size = previewSize(previewWindowSize.width * scale, previewWindowSize.height * scale,
+            mPreview->getTextureWidth(), mPreview->getTextureHeight(), mPreviewSamples);
+        return MyGUI::IntSize(size.mWidth, size.mHeight);
     }
 
     osg::Vec2i InventoryWindow::mapPreviewWindowToViewport(int x, int y) const
