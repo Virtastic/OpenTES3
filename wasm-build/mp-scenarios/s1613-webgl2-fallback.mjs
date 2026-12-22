@@ -16,8 +16,10 @@
 //   image; skipped with a NOTE otherwise): one client boots on real WebGPU (opts.renderer, so the
 //   default verdict holds: it must NOT fall back at boot) and joins. The scenario then calls the
 //   page's own device-lost handler, window.omwWebGpuDeviceLost (what the engine's device-lost
-//   callback calls), with a forced reason. What the page does (OT3-255): it marks the tab
-//   (sessionStorage opentes3.gpuFallback = device-lost), logs '[renderer] webgpu failed:
+//   callback calls), with a forced reason. What the page does first (OT3-1823): it reloads back into
+//   WebGPU, and the client joins again there (asserted: webgpu, a new decision, no fallback). The
+//   scenario then loses the device a second time, moments later. What the page does (OT3-255): it
+//   marks the tab (sessionStorage opentes3.gpuFallback = device-lost), logs '[renderer] webgpu failed:
 //   device-lost ... -- reloading on webgl2' and reloads; the reload boots WebGL2 without a probe.
 //   Asserted: the reloaded page decided webgl2, fellBack, reason failed-this-tab:device-lost, logged
 //   '[renderer] webgl2 (fallback from webgpu, asked by url: failed-this-tab:device-lost)', and the
@@ -62,7 +64,16 @@ export default async function run(ctx) {
   const b = await ctx.launchClient('fb-lost', '', { ...JOIN, renderer: 'webgpu' });
   const db = JSON.parse(await b.eval(DECISION));
   assert.equal(db && db.chosen, 'webgpu', `leg 2: the client did not boot on WebGPU (${JSON.stringify(db)})`);
-  const fired = await b.eval('String(typeof window.omwWebGpuDeviceLost === "function" && (window.omwWebGpuDeviceLost(1, "s1613 forced device loss"), true))');
+  // The first loss: back on WebGPU, joined. (The decision's time tells the reloaded page from this one.)
+  const LOSE = 'String(typeof window.omwWebGpuDeviceLost === "function" && (window.omwWebGpuDeviceLost(1, "s1613 forced device loss"), true))';
+  assert.equal(await b.eval(LOSE), 'true', 'leg 2: the page has no omwWebGpuDeviceLost handler');
+  await b.waitFor(`window.__omwRenderer && window.__omwRenderer.at > ${db.at} && window.omw && window.omw.state.state === "Joined"`,
+    JOIN.joinTimeoutMs, 'leg 2: reloaded after the first loss and Joined again');
+  const d1 = JSON.parse(await b.eval(DECISION));
+  assert.deepEqual([d1.chosen, !!d1.fellBack], ['webgpu', false], `leg 2: the first loss must come back on WebGPU (${JSON.stringify(d1)})`);
+  ctx.log('leg 2: first loss -> reload -> webgpu, joined');
+  // The second one, moments later: WebGL2.
+  const fired = await b.eval(LOSE);
   assert.equal(fired, 'true', 'leg 2: the page has no omwWebGpuDeviceLost handler');
   await b.waitFor('window.__omwRenderer && window.__omwRenderer.reason === "failed-this-tab:device-lost" && window.omw && window.omw.state.state === "Joined"',
     JOIN.joinTimeoutMs, 'leg 2: reloaded onto WebGL2 (failed-this-tab:device-lost) and Joined again');
@@ -73,7 +84,7 @@ export default async function run(ctx) {
   const srv = typeof ctx.serverLogTail === 'function' ? String(ctx.serverLogTail(2000)) : '';
   const before = srv.split('\n').find((l) => l.includes('[renderer] webgpu failed: device-lost'));
   ctx.log(`leg 2: the pre-reload line ${before ? 'reached the server: ' + before.slice(0, 200) : 'is not in the server log tail (reported, not asserted)'}`);
-  ctx.log(`leg 2 PASS: device lost -> reload -> ${d2.chosen} (${d2.reason}), joined, "${LOST_LINE}"`);
+  ctx.log(`leg 2 PASS: device lost twice -> reload -> ${d2.chosen} (${d2.reason}), joined, "${LOST_LINE}"`);
   b.close();
   ctx.log('PASS: legs 1 and 2 (WebGL2 fallback at boot and after a device loss)');
 }

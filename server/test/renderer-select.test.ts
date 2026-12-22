@@ -126,6 +126,9 @@ test('decision, log line and telemetry', opts, async () => {
   assert.equal(L.omwRendererTelemetry({ ...fb, lost: 1 }), ' renderer=webgl2 rAsk=policy rFallback=no-navigator-gpu gpuLost=1 gpuErr=0');
 });
 
+// This tab reloaded back into WebGPU a moment ago (OT3-1823): the next loss takes the WebGL2 path.
+const retried = () => new Map([['opentes3.gpuRetry', JSON.stringify({ n: 1, at: Date.now() - 60_000 })]]);
+
 // The boot glue, run against stubs: what a default boot does, and what an opt-in one does.
 test('a default boot: synchronous WebGL2, navigator.gpu never touched, nothing logged', opts, () => {
   const b = boot('?nomw&skipintro=1');
@@ -185,7 +188,7 @@ test('opt-in boots: fallbacks are logged once as err, a WebGPU engine moves GL o
 });
 
 test('OT3-255 device loss: the lost-context overlay, saves synced, and the reload lands on WebGL2 at once', opts, async () => {
-  const b = boot('?renderer=webgpu', { gpu: HW() });
+  const b = boot('?renderer=webgpu', { gpu: HW(), ss: retried() }); // OT3-1823: a loss the reload into WebGPU did not cure
   await b.g.omwSelectRenderer();
   b.g.omwWebGpuDeviceLost(1, 'driver reset');
   assert.equal(b.ss.get('opentes3.gpuLost'), '1');
@@ -299,7 +302,7 @@ test('OT3-1499 a device hang under the policy default is remembered by the brows
   assert.equal(L.omwGpuFailSticky('gpu-errors'), false, 'a burst of other errors stays a tab matter');
 
   const dflt = { webgpu: 'default', webgpuFor: ['chrome-desktop'] };
-  const a = boot('', { policy: dflt, gpu: HW(), worlds: async () => ({ renderer: dflt }) });
+  const a = boot('', { policy: dflt, gpu: HW(), ss: retried(), worlds: async () => ({ renderer: dflt }) });
   const ra = await a.g.omwSelectRenderer();
   assert.equal(ra.chosen, 'webgpu');
   a.g.omwWebGpuDeviceLost(1, 'DXGI_ERROR_DEVICE_HUNG');
@@ -336,14 +339,14 @@ test('OT3-1063 finding 267: a one-off device loss (driver reset, GPU process res
 
   // the page: a late one-off loss reloads this tab onto WebGL2 but the next tab tries WebGPU again
   const dflt = { webgpu: 'default', webgpuFor: ['chrome-desktop'] };
-  const a = boot('', { policy: dflt, gpu: HW(), worlds: async () => ({ renderer: dflt }) });
+  const a = boot('', { policy: dflt, gpu: HW(), ss: retried(), worlds: async () => ({ renderer: dflt }) });
   assert.equal((await a.g.omwSelectRenderer()).chosen, 'webgpu');
   a.g.__omwRenderer.at = Date.now() - late;
   a.g.omwWebGpuDeviceLost(1, 'GPU process was lost');
   assert.equal(a.reloaded(), 1, 'this tab still reloads onto WebGL2');
   assert.equal(a.ls.has('opentes3.gpuFailed'), false, 'not remembered');
   assert.ok(a.ls.get('opentes3.gpuLostStrike'), 'one strike');
-  const b = boot('', { policy: dflt, gpu: HW(), worlds: async () => ({ renderer: dflt }) });
+  const b = boot('', { policy: dflt, gpu: HW(), ss: retried(), worlds: async () => ({ renderer: dflt }) });
   b.ls.set('opentes3.gpuLostStrike', a.ls.get('opentes3.gpuLostStrike')!);
   assert.equal((await b.g.omwSelectRenderer()).chosen, 'webgpu', 'the next tab is back on WebGPU');
   // a second late loss in the window: the machine's, remembered
@@ -352,7 +355,7 @@ test('OT3-1063 finding 267: a one-off device loss (driver reset, GPU process res
   assert.equal(JSON.parse(b.ls.get('opentes3.gpuFailed')!).why, 'device-lost');
   assert.equal(b.ls.has('opentes3.gpuLostStrike'), false);
   // a loss in a hidden tab: neither
-  const c = boot('', { policy: dflt, gpu: HW(), worlds: async () => ({ renderer: dflt }) });
+  const c = boot('', { policy: dflt, gpu: HW(), ss: retried(), worlds: async () => ({ renderer: dflt }) });
   await c.g.omwSelectRenderer();
   c.g.document.visibilityState = 'hidden';
   c.g.omwWebGpuDeviceLost(1, 'DXGI_ERROR_DEVICE_HUNG');

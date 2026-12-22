@@ -2207,6 +2207,35 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    if (s > 0 && now - s >= 0 && now - s < OMW_GPU_FAIL_KEEP_MS) return 'remember';
    return 'strike';
  }
+ // OT3-1823: A LOST DEVICE COMES BACK ON WEBGPU FIRST. The engine cannot be given a new device, so
+ // the page reloads: into WebGPU again, once per OMW_GPU_RETRY_GAP_MS and OMW_GPU_RETRY_MAX times per
+ // tab, and with lighter graphics (R2 + R4) when the loss looks like the GPU was asked for too much: a
+ // hang by name, a loss soon after the start, or one right after a target that did not fit. Only a loss
+ // the retry did not cure takes omwWebGpuFail (WebGL2, and the 14 days when the verdict says so).
+ // ctx: { message, runMs, hidden, rtMs (since the last rt-oom, -1 none), rec ({ n, at }: this tab's
+ // retries so far), now }. snap: the driver could not import the canvas's texture (omwCanvasSnap).
+ var OMW_GPU_RETRY_GAP_MS = 30 * 60 * 1000, OMW_GPU_RETRY_MAX = 3;
+ function omwGpuLostPlan(ctx){
+   var msg = String(ctx.message || ''), rec = ctx.rec && ctx.rec.n > 0 ? ctx.rec : null;
+   var early = typeof ctx.runMs === 'number' && ctx.runMs >= 0 && ctx.runMs < OMW_GPU_LOST_EARLY_MS;
+   var full = ctx.rtMs >= 0 && ctx.rtMs < 10000;
+   return {
+     retry: !rec || (rec.n < OMW_GPU_RETRY_MAX && ctx.now - rec.at >= OMW_GPU_RETRY_GAP_MS),
+     lighter: !ctx.hidden && (/hung|hang\b|timeout detection/i.test(msg) || early || full),
+     snap: /allocation size \(\d+\) is smaller than the image requires/i.test(msg),
+     why: full ? 'rt-oom-lost' : 'device-lost'
+   };
+ }
+ // OT3-1823: 'Requested allocation size (16035840) is smaller than the image requires (17104896)'
+ // (NVIDIA, Linux/Vulkan, a 2784x1437 canvas): the browser's side of the canvas texture has 1440 rows,
+ // the importing side wants 1536, the next multiple of 128. A height that IS a multiple of 128 is the
+ // same number on both sides. The width follows, so the picture keeps its shape under the page's
+ // stretch to the window. Only for a browser that hit it, for as long as a failure is remembered.
+ function omwCanvasSnap(w, h, on){
+   var sh = Math.floor(h / 128) * 128;
+   return on && sh >= 256 ? { w: Math.max(320, Math.round(w * sh / h)), h: sh } : { w: w, h: h };
+ }
+ function omwCanvasSnapOn(raw, now){ var at = Number(raw); return at > 0 && now - at >= 0 && now - at < OMW_GPU_FAIL_KEEP_MS; }
  // OT3-1499 IG1/IG4: the adapter class, 'sw' | 'apple' | 'igpu' | 'dgpu' | '' (unknown: masked
  // strings keep today's tier). info: the WebGPU probe's adapter (null on a WebGL2 or a
  // failed-this-browser boot); gl: the WebGL UNMASKED_RENDERER string. Intel is integrated except
@@ -2441,6 +2470,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  var OMW_RT_WHAT = ['', 'MSAA off', 'shadow maps halved', '', 'render scale x0.75',
    'water textures halved', 'SSAO and god rays off', 'render scale x0.5', 'HDR off', 'shadows off', 'WebGL2 for this tab'];
  var OMW_RT_HDR = 8, OMW_RT_LAST = 9;
+ var OMW_RT_LIGHTER = (1 << 2) | (1 << 4); // where a boot starts after the GPU hung or the tab was killed
  // The steps in the order one failed target tries them: what it is made of first.
  var OMW_RT_ORDER = {
    Shadow: [2, 1, 4, 5, 6, 7, 9, 8],
@@ -2544,6 +2574,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    window.omwSetRenderer = function(r){
      if (r === 'webgpu' || r === 'webgl2') store('set', 'opentes3.renderer', r); else store('del', 'opentes3.renderer');
      sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); store('del', 'opentes3.gpuFailed'); store('del', 'opentes3.gpuLostStrike'); store('del', 'opentes3.gpuRtRung');
+     sess('del', 'opentes3.gpuRetry'); store('del', 'opentes3.canvasSnap');
      try { if (window.__omwSync) window.__omwSync(); } catch (e) {}
      location.reload();
    };
@@ -2801,14 +2832,29 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      if (!ok) window.omwWebGpuFail('start-refused', 'see [gpu] lines above');
    };
    // The engine calls this from its device-lost callback (not for a deliberate destroy). Same
-   // overlay as a lost WebGL context; the reload lands on WebGL2 (omwWebGpuFail). The words
-   // 'context lost' / 'device lost' are what smoke.mjs watches for.
+   // overlay as a lost WebGL context; the reload lands on WebGPU again, or on WebGL2 when that was
+   // tried a moment ago (omwGpuLostPlan). The words 'context lost' / 'device lost' are what smoke.mjs
+   // watches for.
    window.omwWebGpuDeviceLost = function(reason, message){
      var n = lostCount() + 1;
      sess('set', 'opentes3.gpuLost', String(n));
      if (window.__omwRenderer) window.__omwRenderer.lost = n;
      append('[gpu] device lost (WebGPU context lost) reason=' + reason + ' n=' + n + ' ' + String(message || '').slice(0, 200), 'err');
-     window.omwWebGpuFail('device-lost', 'reason=' + reason + ' ' + String(message || '').slice(0, 160), 'Graphics context lost');
+     var r = window.__omwRenderer, rt = window.__omwRt, now = Date.now(), rec = null, hidden = false;
+     if (failing || !r || r.chosen !== 'webgpu') return;
+     try { rec = JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null'); } catch (e) { rec = null; }
+     try { hidden = document.visibilityState === 'hidden'; } catch (e) {}
+     var detail = 'reason=' + reason + ' ' + String(message || '').slice(0, 160);
+     var plan = omwGpuLostPlan({ message: message, runMs: typeof r.at === 'number' ? now - r.at : -1, hidden: hidden,
+       rtMs: rt && rt.at ? now - rt.at : -1, rec: rec, now: now });
+     if (!plan.retry) return window.omwWebGpuFail(plan.why, detail, 'Graphics context lost');
+     sess('set', 'opentes3.gpuRetry', JSON.stringify({ n: (rec && rec.n > 0 ? rec.n : 0) + 1, at: now }));
+     if (plan.snap) store('set', 'opentes3.canvasSnap', String(now));
+     var mask = (rt ? rt.mask : 0) | (plan.lighter ? OMW_RT_LIGHTER : 0);
+     if (plan.lighter) rtKeep(mask);
+     append('[renderer] webgpu lost the device (' + detail + ') -- reloading on webgpu'
+       + (plan.lighter ? ', lighter (R' + omwRtRung(mask) + ')' : '') + (plan.snap ? ', canvas height in 128s' : ''), 'err');
+     gpuReloadSame('Graphics context lost', 'The browser lost the graphics card for a moment. Your game is safe. Reloading…');
    };
    // The engine's uncaptured-error callback (omw_webgpu.cpp onUncapturedError); the engine has
    // already printed the error itself as a [gpu] error line.
@@ -2992,8 +3038,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    if (w * h * scale * scale > __hardMax)
      scale = Math.sqrt(__hardMax / (w * h));
    window.__ssaaCurrent = scale / (window.__baseScale || scale);   // EFFECTIVE factor actually applied (<= ss after the clamp)
-   window.__renderW = Math.max(320, Math.round(w * scale));
-   window.__renderH = Math.max(240, Math.round(h * scale));
+   try { window.__canvasSnap = omwCanvasSnapOn(localStorage.getItem('opentes3.canvasSnap'), Date.now()); } catch (e) {} // OT3-1823
+   var snapped = omwCanvasSnap(Math.max(320, Math.round(w * scale)), Math.max(240, Math.round(h * scale)), window.__canvasSnap);
+   window.__renderW = snapped.w;
+   window.__renderH = snapped.h;
    // GUI scale = drawing-buffer px per CSS px. When the buffer is DPR-bigger than the CSS window,
    // MyGUI widgets (sized in buffer px) must scale UP by this ratio to stay the same on-screen size
    // — the engine multiplies gui.scalingFactor by this (windowmanagerimp.cpp). At DPR=1 it's ~1
@@ -3033,7 +3081,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        var rs = omwRenderSize(cssW, cssH, window.devicePixelRatio || 1, window.__maxPixels || 4000000,
                               window.__maxRenderPixels || 5500000, window.__ssaaWanted || 1);
        window.__baseScale = rs.base; window.__ssaaCurrent = rs.eff;
-       var rw = rs.w, rh = rs.h;
+       var snap = omwCanvasSnap(rs.w, rs.h, window.__canvasSnap), rw = snap.w, rh = snap.h;
        window.__renderW = rw; window.__renderH = rh;
        // Keep the GUI-scale ratio current for the new window (buffer px per CSS px).
        window.__guiScale = rw / cssW;
@@ -3093,7 +3141,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      if (Math.abs(eff - (window.__ssaaCurrent || 1)) < 0.02) { window.__ssaaCurrent = eff; return; }
      window.__ssaaCurrent = eff;
      if (!(window.Module && Module.__omwRuntimeUp && Module._omw_set_resolution)) return; // engine not up yet; boot reads omw_ss
-     var rw = Math.max(320, Math.round(dw * scl)), rh = Math.max(240, Math.round(dh * scl));
+     var snap = omwCanvasSnap(Math.max(320, Math.round(dw * scl)), Math.max(240, Math.round(dh * scl)), window.__canvasSnap), rw = snap.w, rh = snap.h;
      window.__renderW = rw; window.__renderH = rh;
      window.__guiScale = rw / cssW;
      append('[ssaa] ' + factor + 'x (eff ' + eff.toFixed(2) + ') -> ' + rw + 'x' + rh);

@@ -25,7 +25,7 @@ export const gpu = (a: unknown) => ({ requestAdapter: async () => a });
 export const HW = () => gpu(adapter(['texture-compression-bc']));
 
 export function boot(search: string, opt: { stored?: string | null; gpu?: unknown; lost?: number; failed?: string;
-  ls?: Map<string, string>; ss?: Map<string, string>;
+  ls?: Map<string, string>; ss?: Map<string, string>; globals?: Record<string, unknown>;
   policy?: unknown; worlds?: () => Promise<unknown> } = {}) {
   const logs: [string, string | undefined][] = [], overlays: string[] = [];
   const ls = opt.ls ?? new Map<string, string>(opt.stored ? [['opentes3.renderer', opt.stored]] : []);
@@ -63,6 +63,7 @@ export function boot(search: string, opt: { stored?: string | null; gpu?: unknow
     g.fetch = (url: string) => { fetched.push(url); return worlds().then((body) => ({ ok: body !== undefined, json: async () => body })); };
   }
   g.window = g;
+  Object.assign(g, opt.globals);
   vm.runInNewContext(`${block('RENDERER')}\n${block('RENDERER_BOOT')}`, g);
   return { g, logs, overlays, ls, ss, main, fetched, created, gpuAsked: () => gpuAsked, reloaded: () => reloaded, synced: () => synced };
 }

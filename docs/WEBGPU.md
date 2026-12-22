@@ -213,12 +213,22 @@ which the SwiftShader harness mode adds; OT3-960 below), `failed-this-tab:<why>`
 `engine-without-webgpu`. Required/optional features live in `OMW_GPU_FEATURES` and in
 `kFeatures` of omw_webgpu.cpp; a test keeps the two equal.
 
-**Failure while running (OT3-255, 2026-11-27): one path, `omwWebGpuFail(why)`.** Every way a
+**A lost device comes back on WebGPU first (OT3-1823).** `omwWebGpuDeviceLost` asks the pure
+`omwGpuLostPlan`: the first loss in a tab (then at most one per 30 minutes, three per tab,
+`sessionStorage opentes3.gpuRetry`) syncs saves and reloads into WebGPU, logged as `[renderer] webgpu
+lost the device (...) -- reloading on webgpu`. After a hang by name, a loss within 120 s of the start or
+one within 10 s of a render target that did not fit, the reload starts at R2 + R4 (`rtStart=R4`, kept 3
+days; the ladder is below). `Requested allocation size ... is smaller than the image requires` also
+makes the canvas height a multiple of 128 for that browser (`localStorage opentes3.canvasSnap`). Only a
+loss the retry did not cure goes on to `omwWebGpuFail`, and only that one can be remembered for 14 days;
+one that follows an out-of-memory (`rt-oom-lost`) never is.
+
+**Failure while running (OT3-255, 2026-11-27): one path, `omwWebGpuFail(why)`.** Every other way a
 WebGPU run can break after the page chose it sends the tab back to WebGL2 without ending the game:
 
 | why | from |
 |---|---|
-| `device-lost` | the engine's device-lost callback -> `window.omwWebGpuDeviceLost(reason, message)` (not for a deliberate destroy) |
+| `device-lost`, `rt-oom-lost` | the second loss in a row: the engine's device-lost callback -> `window.omwWebGpuDeviceLost(reason, message)` (not for a deliberate destroy) |
 | `gpu-errors` | the engine's uncaptured-error callback -> `window.omwWebGpuError(type, message)`; the page counts them and trips at `OMW_GPU_ERROR_LIMIT` (30 in 10 s: a pipeline or bind group that fails every frame, as bake #7's depth-stencil view did) |
 | `start-failed` | omw_webgpu.cpp `fail()` (requestAdapter/requestDevice/surface/canvas/required feature failed after the page's probe said yes) -> `window.omwWebGpuStartFailed(what, detail)` |
 | `start-refused` | `_omw_webgpu_start()` returned 0 |
