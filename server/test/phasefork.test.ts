@@ -2012,3 +2012,27 @@ test('OT3-1063 finding 693 wired: a hitter who is elsewhere when a quest-enabled
   await settle(300);
   assert.equal(fact(b.charId), 'enabled', 'B, killed by her a minute before, meets her again');
 });
+
+// OT3-1063 finding 790: A QUEST ITEM HANDED TO AN NPC WAS NOT ON THE BODY. A private kill's body was cleared of
+// every quest item, because the killer is paid those at the death; but only what the NPC's own record carries is
+// paid. Widowmaker given to Botrir, Chrysamere to Varus Vatinius, or Neminda's orders were gone with the kill.
+test('finding 790 wired: a quest item handed to an NPC lies on the body of a private fight, once for each killer', async (t) => {
+  const AXE = 'widowmaker_unique';
+  const w = await world(t, undefined, undefined, { [CELL]: { 'c:50:0': { id: 'fargoth' } } }, undefined, false, { questItems: [AXE, QNOTE], questCarriers: { fargoth: [QNOTE] } });
+  const b = await w.join('Brannoc'), c = await w.join('Cyrus');
+  await w.license(b);
+  b.c.sendEvent('ScriptEffect', { ref: R(50), cellKey: CELL, kind: 'additem', args: { item: AXE, count: 1 }, script: '@dialogue:fargoth' });
+  await b.c.waitUntil(() => w.server.world.viewerFacts?.(b.charId, CELL)?.[X] !== undefined, 'the axe is handed over');
+  const state = await w.lastPeerState(() => w.forkHit(b.id));
+  const K = w.server.phases.keyOf(b.charId, CELL)!;
+  assert.match(JSON.stringify(state), /widowmaker_unique/, 'the copy they fight carries the axe');
+  w.peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch: w.epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: b.id });
+  await w.peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
+  w.peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: AXE, n: 1 }, { id: QNOTE, n: 1 }, { id: 'iron dagger', n: 1 }] });
+  await settle(300);
+  assert.deepEqual((await openBody(b))?.map((i) => i.id).sort(), ['iron dagger', AXE], 'the axe lies there; the note was paid at the death');
+  assert.equal((await takeFrom(b, 1, AXE))['ok'], true, 'the killer takes it');
+  assert.equal((await takeFrom(b, 2, AXE))['ok'], false, 'once');
+  assert.equal((await takeFrom(b, 3, QNOTE))['ok'], false, 'what was paid is not there a second time');
+  assert.equal((await takeFrom(c, 4, AXE))['ok'], false, 'a bystander gets nothing');
+});
