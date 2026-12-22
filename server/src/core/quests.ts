@@ -36,6 +36,7 @@ import { WORLD_SETUP_SCRIPTS, isWorldSetupScript } from './worldsetup';
 import type { KillEffects } from './killeffects';
 import { GreetOwners } from './greetowners';
 import { addShown } from './mapshown';
+import type { SkyRow } from './weather';
 import { metrics, census } from '../metrics';
 import { TokenBucket } from '../net/ratelimit';
 import { fanOut } from '../proto/fanout';
@@ -296,6 +297,10 @@ export interface QuestCtx {
    *  (A2_3_CorprusCure 50: corprus off, the immunities on), and the hook that applies them to a member. */
   stageSpells?(questId: string, idx: number): { readonly add: readonly string[]; readonly remove: readonly string[] } | undefined;
   creditSpells?(m: Player, add: readonly string[], remove: readonly string[], questId: string, idx: number): void;
+  /** Finding 1000: the sky the stage's writer gives a region with it (C3_DestroyDagoth 20 ends the blight storms over
+   *  Red Mountain), and the hook that makes it a member's own. */
+  stageSky?(questId: string, idx: number): readonly SkyRow[] | undefined;
+  creditSky?(m: Player, sky: readonly SkyRow[]): void;
   /** OT3-1063 (finding 095): put a credited stage's item on a party member (ledgered, AdminGive). */
   creditItem?(m: Player, item: string, count: number, questId: string, idx: number): void;
   /** OT3-1063 (finding 096): the sources that write the stage (`info:..`, `script:..`): an item one of
@@ -1846,6 +1851,13 @@ export class Quests {
       if (sp && (sp.add.length > 0 || sp.remove.length > 0)) {
         this.ctx.creditSpells?.(m, sp.add, sp.remove, questId, idx);
         log('info', 'quest.party_credit_spells', { questId, index: idx, to: m.name, add: [...sp.add], remove: [...sp.remove] });
+      }
+      // Finding 1000: EndGame ran on the writer's engine only, and a script's sky is the character's own: the friend's
+      // journal said the Blight was over and the blight storms over Red Mountain never ended for them.
+      const sky = this.ctx.stageSky?.(ql, idx);
+      if (sky && sky.length > 0) {
+        this.ctx.creditSky?.(m, sky);
+        log('info', 'quest.party_credit_sky', { questId, index: idx, to: m.name, regions: sky.map((r) => r.region) });
       }
       // OT3-1063 (finding 096): the speaker's locals that stop the item line from playing twice
       // (Baladas's givenReward): the writer's own write of them goes onto the member too.

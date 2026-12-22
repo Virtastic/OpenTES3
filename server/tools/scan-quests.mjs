@@ -1116,6 +1116,22 @@ export function parseScript(text) {
     }
     for (const j of b.journals) spellGives.push({ quest: j.quest, index: j.index, add, remove });
   }
+  // Finding 1000: per stage written in a block, the sky that block gives a region (EndGame's ModRegion and
+  // ChangeWeather beside C3_DestroyDagoth 20): the end of the Blight is seen by everybody credited with it.
+  const skies = [];
+  for (const b of blocks) {
+    if (b.journals.length === 0) continue;
+    const sky = new Map();
+    for (const e of b.effects) {
+      if ((e.op !== 'modregion' && e.op !== 'changeweather') || !e.args[0]) continue;
+      const n = e.args.slice(1).map(Number);
+      if (n.length === 0 || n.length > 10 || n.some((x) => !Number.isInteger(x) || x < 0 || x > 100)) continue;
+      const row = sky.get(e.args[0]) ?? { region: e.args[0] };
+      if (e.op === 'modregion') row.chances = n; else row.current = n[0];
+      sky.set(e.args[0], row);
+    }
+    for (const j of b.journals) skies.push({ quest: j.quest, index: j.index, sky: [...sky.values()] });
+  }
   const alternatives = [];
   const altSeen = new Set();
   const writes = blocks.flatMap((b) => b.journals.map((j) => ({ ...j, arms: b.arms })));
@@ -1132,7 +1148,7 @@ export function parseScript(text) {
       alternatives.push({ quest: x.quest, a, b });
     }
   }
-  return { effects: all, stagesSet, alternatives, topics, maps, standing, globalSets, itemGives, spellGives };
+  return { effects: all, stagesSet, alternatives, topics, maps, standing, globalSets, itemGives, spellGives, skies };
 }
 
 /**
@@ -3100,6 +3116,22 @@ export function scan(files, opts = {}) {
     const add = every('add').filter((id) => !sick(id)), remove = every('remove');
     if (add.length === 0 && remove.length === 0) continue;
     (quests[quest].spells ??= {})[index] = { ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) };
+  }
+  // Finding 1000: stage -> the sky its writer gives with it (phase-quests.json `sky`: { "<index>": [{ region, chances?,
+  // current? }] }), only where every writer of the stage gives the same one.
+  const skyRows = new Map();
+  for (const s of liveSources) {
+    for (const st of s.parsed.skies ?? []) {
+      if (!quests[st.quest]) continue;
+      const key = `${st.quest}:${st.index}`;
+      if (!skyRows.has(key)) skyRows.set(key, []);
+      skyRows.get(key).push(JSON.stringify(st.sky));
+    }
+  }
+  for (const [key, rows] of skyRows) {
+    if (rows[0] === '[]' || rows.some((r) => r !== rows[0])) continue;
+    const at = key.lastIndexOf(':');
+    (quests[key.slice(0, at)].sky ??= {})[key.slice(at + 1)] = JSON.parse(rows[0]);
   }
   // OT3-1063 (finding 096): the speaker's own locals that keep an item-giving writer from being
   // said twice (Baladas Demnevanni's `givenReward`, Cunius Pelelius's `givenKey`): the writer's

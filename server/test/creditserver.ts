@@ -22,7 +22,7 @@ export function tableCtx(t: EffectTables): Partial<QuestCtx> {
     unlistedStage: has(t.unlistedStages),
     alternativeStages: (q, a, b) => t.stageAlternatives?.get(q)?.has(`${a}:${b}`) === true,
     stageTopics: at(t.stageTopics), stageStanding: at(t.stageStanding), stageGlobals: at(t.stageGlobals), stageItems: at(t.stageItems),
-    stageWriters: at(t.stageWriters), stageLocals: at(t.stageLocals), stageScripts: at(t.stageScripts), stageSpells: at(t.stageSpells),
+    stageWriters: at(t.stageWriters), stageLocals: at(t.stageLocals), stageScripts: at(t.stageScripts), stageSpells: at(t.stageSpells), stageSky: at(t.stageSky),
     finishingStage: has(t.questFinishing), choiceStage: has(t.choiceStages), dreamStage: has(t.dreamStages), bodyStage: has(t.bodyStages),
     journeyStage: has(t.journeyStages), unwrittenStage: has(t.unwrittenStages), pickStage: has(t.pickStages), clockStage: at(t.clockStages),
     otherEnding: (q, a, b) => a !== b && together(t.endingGroups)(q, a, b), choiceBetween: together(t.choiceGroups),
