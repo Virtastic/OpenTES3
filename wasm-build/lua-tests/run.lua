@@ -13137,6 +13137,26 @@ do
   check('mp.sleepRestore is the engine\'s own sleep of an actor',
     (lb:match('api%["sleepRestore"%](.-)\n        };') or ''):find('restoreDynamicStats(ptr, hours, true)', 1, true) ~= nil)
 end
+-- OT3-1063 finding 592: a rest on a client is the sleeper's alone. Every other body there is a copy of
+-- somebody awake: it must not be aged, healed or walked to where a rested world would have it.
+print('engine -- a rest leaves the copies of other bodies alone (finding 592)')
+do
+  local ac = io.open('./openmw/apps/openmw/mwmechanics/actors.cpp'):read('*a')
+  local cs = io.open('./openmw/apps/openmw/mwworld/cellstore.cpp'):read('*a')
+  local function before(body, a, b)
+    local i, j = body:find(a, 1, true), body:find(b, 1, true)
+    return i ~= nil and j ~= nil and i < j
+  end
+  local rest = ac:match('void Actors::rest%(double hours, bool sleep%) const(.-)\n    }\n') or ''
+  check('Actors::rest skips a copy before it restores it or ages its effects',
+    before(rest, 'if (MWMP::isPuppet(actor.getPtr().getCellRef().getRefNum()))', 'adjustMagicEffects(actor.getPtr(), duration)')
+    and before(rest, 'MWMP::isPuppet(', 'restoreDynamicStats('))
+  local ff = ac:match('void Actors::fastForwardAi%(%) const(.-)\n    }\n') or ''
+  check('fastForwardAi walks no copy to a random spot', before(ff, 'MWMP::isPuppet(ptr.getCellRef().getRefNum())', 'seq.fastForward(ptr)'))
+  local cr = cs:match('void CellStore::rest%(double hours%)(.-)\n    }\n') or ''
+  local n = select(2, cr:gsub('!MWMP::isPuppet%(ptr%.getCellRef%(%)%.getRefNum%(%)%)', ''))
+  check('CellStore::rest heals no copy (creatures and NPCs)', n == 2, tostring(n))
+end
 -- OT3-95: script classes. The engine consults the table; world scripts run on the holder only.
 print('scriptclasses.lua / engine -- each script class runs only where it should (OT3-95)')
 do

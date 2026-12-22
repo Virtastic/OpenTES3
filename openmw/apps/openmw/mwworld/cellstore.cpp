@@ -81,6 +81,8 @@
 #include "../mwmechanics/recharge.hpp"
 #include "../mwmechanics/spellutil.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "class.hpp"
 #include "containerstore.hpp"
 #include "esmstore.hpp"
@@ -1162,10 +1164,12 @@ namespace MWWorld
         {
             // Refs with no custom data are at default dynamic stats — there is nothing to restore,
             // and touching them would force-allocate custom data that then bloats the save file.
+            // Finding 592: nor is a multiplayer copy: its bars are its holder's word.
             for (MWWorld::LiveCellRef<ESM::Creature>& creature : get<ESM::Creature>().mList)
             {
                 Ptr ptr = getCurrentPtr(&creature);
-                if (!ptr.isEmpty() && ptr.getCellRef().getCount() > 0 && ptr.getRefData().hasCustomData())
+                if (!ptr.isEmpty() && ptr.getCellRef().getCount() > 0 && ptr.getRefData().hasCustomData()
+                    && !MWMP::isPuppet(ptr.getCellRef().getRefNum()))
                 {
                     MWBase::Environment::get().getMechanicsManager()->restoreDynamicStats(ptr, hours, true);
                 }
@@ -1173,7 +1177,8 @@ namespace MWWorld
             for (MWWorld::LiveCellRef<ESM::NPC>& npc : get<ESM::NPC>().mList)
             {
                 Ptr ptr = getCurrentPtr(&npc);
-                if (!ptr.isEmpty() && ptr.getCellRef().getCount() > 0 && ptr.getRefData().hasCustomData())
+                if (!ptr.isEmpty() && ptr.getCellRef().getCount() > 0 && ptr.getRefData().hasCustomData()
+                    && !MWMP::isPuppet(ptr.getCellRef().getRefNum()))
                 {
                     MWBase::Environment::get().getMechanicsManager()->restoreDynamicStats(ptr, hours, true);
                 }

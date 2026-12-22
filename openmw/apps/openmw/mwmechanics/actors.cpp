@@ -2630,6 +2630,11 @@ namespace MWMechanics
         {
             if (actor.isInvalid())
                 continue;
+            // Finding 592: on a multiplayer client every other body is a copy of somebody the hours did
+            // not pass for: a friend's Invisibility must not run out on the sleeper's screen, nor an
+            // NPC's wound close there. A follower who did sleep heals on the peer (finding 591).
+            if (MWMP::isPuppet(actor.getPtr().getCellRef().getRefNum()))
+                continue;
             if (actor.getPtr().getClass().getCreatureStats(actor.getPtr()).isDead())
             {
                 adjustMagicEffects(actor.getPtr(), duration);
@@ -3148,6 +3153,10 @@ namespace MWMechanics
                 continue;
             const MWWorld::Ptr ptr = actor.getPtr();
             if (ptr == getPlayer() || !isConscious(ptr) || ptr.getClass().getCreatureStats(ptr).isParalyzed())
+                continue;
+            // Finding 592: a copy stands where its holder has it. A rest threw every wanderer in the
+            // room to a random spot, from which the pose stream dragged it back.
+            if (MWMP::isPuppet(ptr.getCellRef().getRefNum()))
                 continue;
             MWMechanics::AiSequence& seq = ptr.getClass().getCreatureStats(ptr).getAiSequence();
             seq.fastForward(ptr);
