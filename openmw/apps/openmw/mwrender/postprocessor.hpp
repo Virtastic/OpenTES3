@@ -138,6 +138,8 @@ namespace MWRender
 
         Status disableTechnique(std::shared_ptr<Fx::Technique> technique, bool dirty = true);
 
+        void dropScreenEffects();
+
         bool getSupportsNormalsRT() const { return mNormalsSupported; }
 
         template <class T>

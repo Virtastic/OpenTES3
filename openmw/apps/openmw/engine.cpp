@@ -115,6 +115,7 @@
 
 #include "mwrender/vismask.hpp"
 #include "mwrender/camera.hpp"
+#include "mwrender/webrtcaps.hpp"
 #include "mwbase/world.hpp"
 #include "mwbase/environment.hpp"
 #include "mwbase/mechanicsmanager.hpp"
@@ -1422,6 +1423,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_set_render_scale(float s)
     // the ?rs= settings layer instead.
     MWBase::Environment::get().getWorld()->processChangedSettings(Settings::Manager::getPendingChanges());
     Settings::Manager::resetPendingChanges();
+}
+
+// OT3-1822 (W5): the engine's part of a graphics step down (mwrender/webrtcaps.hpp). Called by the
+// page before main() for a boot that starts lower, and between frames when a render target failed.
+extern "C" EMSCRIPTEN_KEEPALIVE void omw_set_rt_caps(float sceneScale, int waterHalved, int noScreenEffects)
+{
+    if (MWRender::WebRtCaps::set(sceneScale, waterHalved != 0, noScreenEffects != 0) && MWRender::WebRtCaps::sApply)
+        MWRender::WebRtCaps::sApply();
 }
 
 // OS-clipboard -> SDL bridge: the harness's document 'paste' listener pushes the real browser

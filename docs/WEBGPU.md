@@ -236,6 +236,23 @@ loss still logs `[gpu] device lost (WebGPU context lost)`, and smoke.mjs now als
 only the second fell back, and a failed engine start left `#canvas` black. Telemetry adds
 `gpuErr=<n>` for opted-in boots.
 
+**A render target the GPU cannot hold (OT3-1822).** `createTexture` never fails synchronously: an
+out-of-memory gives an invalid texture and every frame that binds it is lost, which used to run into
+the `gpu-errors` limit and WebGL2. `rtguard::createTarget` (wg_rtguard.cpp) makes every render target
+(shadow arrays, the post targets, opaque depth, RTTs and owned depths of 1 MiB and up) inside a
+validation and an out-of-memory error scope, and the canvas texture for the first two frames after a
+configure. A failure calls `window.omwWebGpuRtOom`, whose pure `omwRtChoose` takes the next step:
+R1 MSAA off, R2 shadow maps halved, R4 scene scale x0.75, R5 water textures halved, R6 SSAO and god
+rays off, R7 scene scale x0.5, R8 HDR off (a reload, back into WebGPU), R9 shadows off, then WebGL2 for
+this tab (`rt-oom`, never remembered). What the failed target is made of goes first, and further steps
+are taken at once while the modelled total is over the tier's budget. The scene scale, water size and
+effects go through `omw_set_rt_caps` (mwrender/webrtcaps.hpp) and are never saved as settings. The steps
+are kept 3 days for the same adapter and canvas (`localStorage opentes3.gpuRtRung`; picking a renderer
+clears them). `[telemetry]` has `rtOom=<n>:R<rung>:<target>` (`rtOom=0`: nothing failed) and
+`rtStart=R<k>` for a boot that began lower. A canvas that itself fails is first made smaller, down to
+1080p. TEST_HOOKS bakes: `?rtoomtest=PostMsaa` (any target name) answers that target's first creation
+"out of memory".
+
 Render scale and tiers: unchanged code paths. The tier logic only writes engine settings, and the
 render scale resizes `#canvas`, which the WebGPU surface follows each frame.
 

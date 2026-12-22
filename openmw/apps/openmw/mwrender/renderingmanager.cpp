@@ -100,6 +100,7 @@
 #include "vismask.hpp"
 #include "water.hpp"
 #include "waterlook.hpp"
+#include "webrtcaps.hpp"
 
 #include <components/sceneutil/webclamps.hpp>
 
@@ -522,10 +523,20 @@ namespace MWRender
         updateProjectionMatrix();
 
         mViewer->getCamera()->setClearMask(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+#ifdef __EMSCRIPTEN__
+        // OT3-1822: a graphics step down while the game runs, through the paths a settings change takes.
+        WebRtCaps::sApply = [this] {
+            mPostProcessor->resize();
+            if (WebRtCaps::sNoScreenEffects)
+                mPostProcessor->dropScreenEffects();
+            mWater->processChangedSettings({ { "Water", "rtt size" } });
+        };
+#endif
     }
 
     RenderingManager::~RenderingManager()
     {
+        WebRtCaps::sApply = nullptr;
         // let background loading thread finish before we delete anything else
         mWorkQueue = nullptr;
     }

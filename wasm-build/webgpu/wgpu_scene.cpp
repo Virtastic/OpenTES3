@@ -20,6 +20,7 @@
 #include "wg_arena.hpp"
 #include "wg_gui.hpp"
 #include "wg_perf.hpp"
+#include "wg_rtscope.hpp"
 #include "wg_uniforms.hpp"
 
 #include <emscripten/emscripten.h>
@@ -940,6 +941,11 @@ namespace OmwWgpu
         static constexpr int kPostSlots = 7; // UnitSource::SceneColour .. ::Neutral
         omw::wg::post::PostTargets post;
         PostSceneConfig postCfg;
+        // OT3-1822 (W5): the caps after a render target the GPU could not make (wg_rtguard.hpp).
+        omw::wg::rtguard::Caps rtCaps;
+        bool rtReady = false; // the guard knows this scene
+        bool postStale = false; // the post targets are made again although the config is the same
+        bool passMuted = false; // a cascade pass with shadows off: cleared to lit, never drawn into
         bool postScenePass = false;      // the open pass is the scene camera's, on the post targets
         bool postSceneThisFrame = false;
         bool postDepthResolved = false;
@@ -1948,7 +1954,8 @@ namespace OmwWgpu
         }
 
         Tex createTexture(TextureDim dim, TexFormat format, std::uint32_t w, std::uint32_t h, std::uint32_t layers,
-            std::uint32_t mips, WGPUTextureUsage usage, const char* label)
+            std::uint32_t mips, WGPUTextureUsage usage, const char* label,
+            omw::wg::rtguard::Target guard = omw::wg::rtguard::Target::None, const void* guardKey = nullptr)
         {
             Tex t;
             WGPUTextureDescriptor d = {};
@@ -1959,7 +1966,7 @@ namespace OmwWgpu
             d.format = toWgpu(format);
             d.mipLevelCount = mips;
             d.sampleCount = 1;
-            t.texture = wgpuDeviceCreateTexture(omw::wg::device(), &d);
+            t.texture = omw::wg::rtguard::createTarget(guard, guardKey, d);
             WGPUTextureViewDescriptor vd = {};
             vd.format = d.format;
             vd.dimension = toWgpu(dim);
@@ -2208,7 +2215,9 @@ namespace OmwWgpu
                     ? renderTargetMipLevels(src->fillsOwnMips, src->sampler.mipmapped, e.width, e.height)
                     : 1u;
                 t = createTexture(src->dim, f, e.width, e.height, src->depthOrLayers, mips, usage,
-                    mips > 1 ? "omw-rtt-mips" : "omw-rtt");
+                    mips > 1 ? "omw-rtt-mips" : "omw-rtt",
+                    // OT3-1822: the water cameras are the ones with a clip plane.
+                    passClip ? omw::wg::rtguard::Target::Water : omw::wg::rtguard::Target::Rtt, src->id);
                 want.format = static_cast<std::uint32_t>(f);
                 want.mips = mips;
                 // OT3-959: GL samples an RGB-family target (MyGUI's 1x1 GL_RGB dummy, an RGB
@@ -2358,12 +2367,86 @@ namespace OmwWgpu
             shadowGraveyard.clear();
         }
 
+        // OT3-1822: the guard's calls, between frames.
+        static void dropTarget(void* user, omw::wg::rtguard::Target target, const void* key)
+        {
+            using omw::wg::rtguard::Target;
+            Impl& I = *static_cast<Impl*>(user);
+            switch (target)
+            {
+                case Target::Surface:
+                    omw::wg::holdSurface();
+                    break;
+                case Target::Shadow:
+                    I.dropShadowArrays();
+                    break;
+                case Target::PostScene:
+                case Target::PostMsaa:
+                case Target::PostPingPong:
+                case Target::OpaqueDepth:
+                    I.postStale = true;
+                    break;
+                case Target::Water:
+                case Target::Rtt:
+                    if (auto it = I.textures.find(key); it != I.textures.end())
+                    {
+                        ++I.texGen;
+                        I.releaseTexKeepingBindGroups(it->second);
+                        I.textures.erase(it);
+                    }
+                    break;
+                case Target::Depth:
+                    if (auto it = I.ownedDepth.find(key); it != I.ownedDepth.end())
+                    {
+                        wgpuTextureViewRelease(it->second.view);
+                        wgpuTextureDestroy(it->second.texture);
+                        wgpuTextureRelease(it->second.texture);
+                        I.ownedDepth.erase(it);
+                    }
+                    break;
+                case Target::None:
+                    break;
+            }
+        }
+
+        static void capsChanged(void* user)
+        {
+            Impl& I = *static_cast<Impl*>(user);
+            const omw::wg::rtguard::Caps was = I.rtCaps;
+            I.rtCaps = omw::wg::rtguard::caps();
+            if (I.rtCaps.msaaOff != was.msaaOff)
+                I.postStale = true;
+            if (I.rtCaps.shadowsHalved != was.shadowsHalved || I.rtCaps.shadowsOff != was.shadowsOff)
+                I.dropShadowArrays();
+        }
+
+        static omw::wg::rtguard::Facts rtFacts(void* user)
+        {
+            const Impl& I = *static_cast<Impl*>(user);
+            omw::wg::rtguard::Facts f;
+            f.samples = omw::wg::post::planPostScene(
+                I.postCfg.requestedSamples, I.postCfg.normals, I.postCfg.reversedZ).sceneSamples;
+            f.shadowArrays = static_cast<int>(I.shadowArrays.size());
+            f.scenePixels = std::uint64_t(I.postCfg.width) * I.postCfg.height;
+            f.hdr = renderTargetFormat(I.postCfg.colourInternalFormat) == TexFormat::RGBA16Float;
+            return f;
+        }
+
+        // Every cascade array, now: the smaller ones must not be made beside them.
+        void dropShadowArrays()
+        {
+            while (!shadowArrays.empty())
+                retireShadowArray(shadowArrays.begin()->first);
+            if (!frameOpen)
+                destroyShadowGraveyard();
+        }
+
         // The layer a cascade pass renders into. The group's array is (re)created when it needs
         // more layers or another size than it has (first frames, a settings change).
         const Tex* cascadeTarget(const TextureSource& src)
         {
             using namespace omw::wg::shadows;
-            const int res = static_cast<int>(src.width);
+            const int res = omw::wg::rtguard::shadowResolution(static_cast<int>(src.width), rtCaps); // OT3-1822
             CascadeSlot before;
             const bool had = cascades.find(src.id, before);
             const CascadeSlot slot = cascades.assign(src.id, res);
@@ -2534,12 +2617,14 @@ namespace OmwWgpu
             namespace post_ = omw::wg::post;
             // The scene pass keeps the engine's depth convention per draw (OT3-922: reverse-Z in
             // Chrome), so the depth resolve keeps the nearest sample under THAT convention.
-            const post_::MsaaPlan plan = post_::planPostScene(cfg.requestedSamples, cfg.normals, cfg.reversedZ);
+            const post_::MsaaPlan plan
+                = post_::planPostScene(rtCaps.msaaOff ? 1 : cfg.requestedSamples, cfg.normals, cfg.reversedZ);
             TexFormat f = renderTargetFormat(cfg.colourInternalFormat);
             if (f != TexFormat::RGBA16Float && f != TexFormat::RGBA8Unorm)
                 f = TexFormat::RGBA8Unorm;
-            if (post.sceneColour && postCfg == cfg)
+            if (post.sceneColour && postCfg == cfg && !postStale)
                 return true;
+            postStale = false;
             for (int i = 0; i < kPostSlots - 1; ++i) // the neutral texture stays
                 wrapPostTexture(static_cast<post_::UnitSource>(static_cast<int>(post_::UnitSource::SceneColour) + i),
                     nullptr, TexFormat::Undefined, false);
@@ -2596,7 +2681,7 @@ namespace OmwWgpu
             td.format = toWgpu(format);
             td.mipLevelCount = 1;
             td.sampleCount = 1;
-            d.texture = wgpuDeviceCreateTexture(omw::wg::device(), &td);
+            d.texture = omw::wg::rtguard::createTarget(omw::wg::rtguard::Target::Depth, id, td);
             d.view = wgpuTextureCreateView(d.texture, nullptr);
             d.width = w;
             d.height = h;
@@ -4027,11 +4112,20 @@ namespace OmwWgpu
             endFrame();
         if (!omw::wg::device())
             return false;
+        if (!I.rtReady)
+        {
+            omw::wg::rtguard::setOwner({ &I, Impl::dropTarget, Impl::capsChanged, Impl::rtFacts });
+            I.rtCaps = omw::wg::rtguard::caps(); // what an earlier session had to step down to
+            I.rtReady = true;
+        }
+        if (omw::wg::rtguard::halted())
+            return false; // OT3-1822: the page is reloading
         int sw = 0, sh = 0;
         if (!omw::wg::acquireSurfaceTexture(I.surfaceTexture, sw, sh))
             return false;
         I.surfaceWidth = static_cast<std::uint32_t>(sw);
         I.surfaceHeight = static_cast<std::uint32_t>(sh);
+        omw::wg::rtguard::frameOpened(); // OT3-1822: before the first use of a texture that may be poisoned
         I.surfaceView = wgpuTextureCreateView(I.surfaceTexture, nullptr);
         if (!I.presentedOnce)
         {
@@ -4170,6 +4264,7 @@ namespace OmwWgpu
             static_cast<int>(I.surfaceHeight));
         WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(I.encoder, nullptr);
         wgpuQueueSubmit(omw::wg::queue(), 1, &cmd);
+        omw::wg::rtguard::frameSubmitted(); // OT3-1822
         if (const int slot = I.occlusion.submitted(); slot >= 0)
         {
             WGPUBufferMapCallbackInfo cb = {};
@@ -4360,6 +4455,7 @@ namespace OmwWgpu
         I.passColorCount = 0;
         I.passOpaqueAlpha = 0;
         I.postScenePass = false; // WG10: beginPostScenePass sets it
+        I.passMuted = false;
         I.passSamples = 1;
         I.passConv = passConvention(t);
         I.lastTarget = t;
@@ -4415,6 +4511,12 @@ namespace OmwWgpu
             {
                 depthView = tex->attachView;
                 I.passDepth = tex->format;
+                if (cascade) // OT3-1822: a cascade may be smaller than the engine's texture
+                {
+                    w = tex->width;
+                    h = tex->height;
+                    I.passMuted = I.rtCaps.shadowsOff;
+                }
             }
         }
         else
@@ -4458,15 +4560,19 @@ namespace OmwWgpu
         I.passViewport[0] = I.passViewport[1] = 0.f;
         I.passViewport[2] = static_cast<float>(w);
         I.passViewport[3] = static_cast<float>(h);
-        if (t.viewport[2] > 0 && t.viewport[3] > 0)
+        int vp[4] = { t.viewport[0], t.viewport[1], t.viewport[2], t.viewport[3] };
+        if (cascade && I.passDepth != TexFormat::Undefined && t.depth->width != w && t.depth->width > 0)
+            for (int& v : vp) // the engine's viewport, in the halved cascade
+                v = static_cast<int>(std::int64_t(v) * w / t.depth->width);
+        if (vp[2] > 0 && vp[3] > 0)
         {
             // GL's viewport origin is bottom-left, WebGPU's top-left. In a texture pass clip y
             // is flipped (rows keep GL order), so GL's y is already the texture's row: no flip.
             // WG11: glRectToWebGpu also keeps the rect inside the attachment (WebGPU rejects a
             // viewport past it), e.g. a global-map overlay cell (globalmap.cpp: one camera per
             // explored cell, viewport = the cell's rect in the overlay texture).
-            const omw::wg::gui::Rect r = omw::wg::gui::glRectToWebGpu(t.viewport[0], t.viewport[1], t.viewport[2],
-                t.viewport[3], static_cast<int>(w), static_cast<int>(h),
+            const omw::wg::gui::Rect r = omw::wg::gui::glRectToWebGpu(vp[0], vp[1], vp[2],
+                vp[3], static_cast<int>(w), static_cast<int>(h),
                 t.surface ? omw::wg::Surface::Canvas : omw::wg::Surface::RenderTexture);
             if (r.w > 0 && r.h > 0)
             {
@@ -4508,6 +4614,8 @@ namespace OmwWgpu
     bool Scene::draw(const DrawSource& draw)
     {
         Impl& I = *mImpl;
+        if (I.pass && I.passMuted)
+            return true; // OT3-1822: shadows are off
         if (!I.pass || !draw.inputs)
         {
             ++I.stats.skipped;
@@ -5072,7 +5180,7 @@ namespace OmwWgpu
     {
         Impl& I = *mImpl;
         I.lastBind.invalidate(); // OT3-1514 (BR1): a kept draw binds its record's groups, not the last full bind's
-        if (!k.valid || !I.pass || I.dumping())
+        if (!k.valid || !I.pass || I.passMuted || I.dumping())
             return false;
         auto refuse = [&]() {
             k.valid = false;
@@ -5605,6 +5713,7 @@ namespace OmwWgpu
         if (!I.frameOpen)
             return;
         endPass();
+        I.passMuted = false;
         if (!I.ensurePostTargets(cfg))
         {
             I.logOnce("post:targets", "[gpu] post targets could not be created: the scene draws nothing this frame");

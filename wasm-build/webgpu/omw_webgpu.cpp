@@ -39,6 +39,7 @@
 #include "wg_adapter.hpp"
 #include "wg_api.hpp"
 #include "wg_device.hpp"
+#include "wg_rtscope.hpp"
 
 #include <emscripten/emscripten.h>
 #include <emscripten/html5.h>
@@ -96,6 +97,10 @@ namespace
         // Bit i set: kFeatures[i] was requested on the device (omw::wg::hasFeature).
         std::uint32_t features = 0;
         std::uint64_t maxBufferSize = 0; // OT3-1821
+        // OT3-1822: canvas textures still to be made inside error scopes (after a configure), and the
+        // time until which none is asked for because the last one could not be made.
+        int guardedAcquires = 0;
+        double surfaceHeldUntil = 0.0;
         // WG6: the scene encodes and submits the frame itself (wg_device.hpp sceneOwnsSurface).
         bool sceneOwnsSurface = false;
     };
@@ -252,6 +257,14 @@ namespace
         void* /*u1*/, void* /*u2*/)
     {
         const std::string msg = str(message);
+        // OT3-1822: a canvas texture that failed later than its first frames: the same step down, once
+        // (the frames already recorded with it say it again).
+        if (omw::wg::rtguard::isSurfaceFailure(msg))
+        {
+            if (g.surfaceHeldUntil <= emscripten_get_now())
+                omw::wg::rtguard::surfaceFailed(g.width, g.height);
+            return;
+        }
         std::printf("[gpu] error type=%d: %s\n", static_cast<int>(type), msg.c_str());
         // OT3-255: the page counts these; a burst (OMW_GPU_ERROR_LIMIT: a pipeline or bind group
         // that fails every frame) sends the tab back to WebGL2 (play/index.html omwWebGpuError).
@@ -470,6 +483,16 @@ namespace omw::wg
         return g.format;
     }
 
+    void reportError(WGPUErrorType type, WGPUStringView message)
+    {
+        onUncapturedError(nullptr, type, message, nullptr, nullptr);
+    }
+
+    void holdSurface()
+    {
+        g.surfaceHeldUntil = emscripten_get_now() + 1500.0;
+    }
+
     std::uint64_t maxBufferSize()
     {
         return g.maxBufferSize;
@@ -526,10 +549,31 @@ namespace omw::wg
         int w = 0, h = 0;
         if (!canvasSize(w, h))
             return false;
-        if (w != g.width || h != g.height)
+        const bool resized = w != g.width || h != g.height;
+        if (resized)
+            g.surfaceHeldUntil = 0.0;
+        else if (g.surfaceHeldUntil > 0.0)
+        {
+            if (emscripten_get_now() < g.surfaceHeldUntil)
+                return false;
+            g.surfaceHeldUntil = 0.0;
+            g.guardedAcquires = 2;
+        }
+        // OT3-1822: a canvas the GPU has no memory (or no size) for fails here, and with it every frame.
+        if (resized)
+            g.guardedAcquires = 2;
+        const bool guard = g.guardedAcquires > 0;
+        if (guard)
+        {
+            --g.guardedAcquires;
+            omw::wg::rtguard::beginSurface();
+        }
+        if (resized)
             configure(w, h);
         WGPUSurfaceTexture st = {};
         wgpuSurfaceGetCurrentTexture(g.surface, &st);
+        if (guard)
+            omw::wg::rtguard::endSurface(w, h);
         if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal
             && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal)
         {

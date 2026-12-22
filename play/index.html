@@ -1382,6 +1382,7 @@ function omwBootResourceMarks(entries){
        + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
        + omwUsedHeapTelemetry(window.Module) // OT3-1547: allocator in-use and peak MB ('' on an older engine)
        + (window.__omwRendererTelemetry ? window.__omwRendererTelemetry() : '') // OT3-258: '' unless the renderer was opted into
+       + omwRtTelemetry(window.__omwRt) // OT3-1822: '' on WebGL2
        // OT3-1074: draws, program switches, texture binds and GPU ms per frame (5 s window).
        + omwGlPerfTelemetry(window.__omwGlPerf, globalThis.__omwWgpuPerf, window.__omwRenderer && window.__omwRenderer.chosen)
        + omwVdTelemetry(s) // OT3-1239: the view distance and why the controller set it
@@ -2427,6 +2428,109 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      });
    });
  }
+ // OT3-1822 (W5): WHEN THE GPU CANNOT HOLD THE RENDER TARGETS. The engine brackets every render
+ // target it makes with WebGPU error scopes (wasm-build/webgpu/wg_rtguard.cpp). A target that fails
+ // comes here (omwWebGpuRtOom), the page takes the next step down the ladder and hands the caps back;
+ // the engine frees the old targets and the next frame is drawn smaller, still on WebGPU. A set of
+ // caps is a bit mask: bit k = Rk. WebGL2 for this tab is the last step (reason 'rt-oom', never kept).
+ // R3 (shadows for the main view only) is the design's number and not a step: every other camera has
+ // shadows switched off already, and one shadow array is all a live session ever makes.
+ // Design and numbers: docs/graphics-overhaul/webgpu-rt-oom-stepdown.md.
+ var OMW_RT_KEEP_MS = 3 * 24 * 3600 * 1000;
+ var OMW_RT_BUDGET_MB = { low: 256, mid: 512, high: 1024 }; // render targets, by settings tier
+ var OMW_RT_WHAT = ['', 'MSAA off', 'shadow maps halved', '', 'render scale x0.75',
+   'water textures halved', 'SSAO and god rays off', 'render scale x0.5', 'HDR off', 'shadows off', 'WebGL2 for this tab'];
+ var OMW_RT_HDR = 8, OMW_RT_LAST = 9;
+ // The steps in the order one failed target tries them: what it is made of first.
+ var OMW_RT_ORDER = {
+   Shadow: [2, 1, 4, 5, 6, 7, 9, 8],
+   Water: [5, 1, 2, 4, 6, 7, 8, 9],
+   post: [1, 4, 2, 5, 6, 7, 8, 9],
+   other: [1, 2, 4, 5, 6, 7, 8, 9]
+ };
+ function omwRtBit(k){ return 1 << k; }
+ function omwRtRung(mask){ for (var k = OMW_RT_LAST; k > 0; k--) if (mask & (1 << k)) return k; return 0; }
+ // cfg: { px (scene pixels before any cap), ms (samples), hdr, normals, fx (SSAO/god rays on),
+ // shadowRes, shadowMaps (cascades), shadowViews (shadow arrays), rtt, canvasPx }.
+ function omwRtApply(cfg, mask){
+   var c = {}; for (var k in cfg) c[k] = cfg[k];
+   var on = function(r){ return !!(mask & (1 << r)); };
+   if (on(1)) c.ms = 1;
+   if (on(2)) c.shadowRes = cfg.shadowRes / 2;
+   if (on(4)) c.px = cfg.px * 0.5625;
+   if (on(7)) c.px = cfg.px * 0.25;
+   if (on(5)) c.rtt = cfg.rtt / 2;
+   if (on(6)) { c.fx = false; c.normals = false; }
+   if (on(8)) c.hdr = false;
+   if (on(9)) c.shadowMaps = 0;
+   return c;
+ }
+ // Bytes per target, as the engine makes them: colour RGBA16F (HDR) or RGBA8 + Depth32F; three
+ // ping-pong colours; SSAO and god rays at half size; Depth32F cascades; two water passes with
+ // colour + depth and the refraction's depth copy; three swapchain images.
+ function omwRtBudget(c){
+   var colour = c.hdr ? 8 : 4, ms = c.ms > 1 ? c.ms : 0, n = c.normals ? 4 : 0;
+   var by = {
+     Shadow: c.shadowRes * c.shadowRes * 4 * c.shadowMaps * c.shadowViews,
+     PostScene: c.px * (colour + 4 + n),
+     PostMsaa: c.px * (colour + 4 + n) * ms,
+     PostPingPong: c.px * colour * 3,
+     OpaqueDepth: c.px * 4,
+     Effects: c.fx ? c.px * 5 : 0,
+     Water: c.rtt * c.rtt * 24,
+     Surface: c.canvasPx * 4 * 3
+   };
+   var total = 0; for (var k in by) total += by[k];
+   return { total: total, byTarget: by };
+ }
+ // The next step for a target that failed. ctx: { target, cfg, mask, tier }. Always the first step
+ // that frees anything, then further ones while the whole set is still over the tier's budget (so a
+ // 36 MP canvas is not failed down one step at a time), but the budget alone never reloads or gives
+ // up WebGPU. Returns { mask, reload (HDR is fixed at boot), webgl2 }.
+ function omwRtChoose(ctx){
+   var order = OMW_RT_ORDER[/^Post|^OpaqueDepth$|^Surface$/.test(ctx.target) ? 'post' : ctx.target] || OMW_RT_ORDER.other;
+   var mask = ctx.mask | 0, limit = (OMW_RT_BUDGET_MB[ctx.tier] || OMW_RT_BUDGET_MB.mid) * 1048576;
+   var total = omwRtBudget(omwRtApply(ctx.cfg, mask)).total, first = true;
+   for (var i = 0; i < order.length; i++) {
+     var k = order[i], bit = 1 << k;
+     if (mask & bit) continue;
+     var t = omwRtBudget(omwRtApply(ctx.cfg, mask | bit)).total;
+     if (!(t < total)) continue; // frees nothing here (MSAA is off already, HDR is off, ...)
+     if (first) {
+       mask |= bit; total = t; first = false;
+       if (k === OMW_RT_HDR) return { mask: mask, reload: true, webgl2: false };
+       continue;
+     }
+     if (total <= limit || k >= OMW_RT_HDR) break;
+     mask |= bit; total = t;
+   }
+   return { mask: mask, reload: false, webgl2: first };
+ }
+ // What an earlier boot had to step down to (localStorage opentes3.gpuRtRung), or null: the same
+ // adapter, a canvas that is not much smaller, and at most OMW_RT_KEEP_MS old.
+ function omwRtRemembered(raw, now, adapter, px){
+   var r = null; try { r = JSON.parse(String(raw || 'null')); } catch (e) { r = null; }
+   if (!r || typeof r.mask !== 'number' || typeof r.at !== 'number') return null;
+   var mask = r.mask & ((1 << (OMW_RT_LAST + 1)) - 2);
+   if (!mask || !(now - r.at >= 0 && now - r.at < OMW_RT_KEEP_MS)) return null;
+   if (!r.adapter || r.adapter !== adapter || !(px >= 0.6 * r.px)) return null;
+   return { mask: mask };
+ }
+ // The browser could not give a texture for the canvas itself: the pixels to try next, or 0 when it
+ // is at 1080p already (then the scene's own targets have to give).
+ function omwRtCanvasCut(px){
+   var floor = 1920 * 1080;
+   return px > floor * 1.02 ? Math.max(floor, Math.round(px * 0.6)) : 0;
+ }
+ function omwRtFxOff(mask){
+   return (mask & (1 << 6) ? ['ssao', 'godrays'] : []).concat(mask & (1 << 8) ? ['hdr'] : []);
+ }
+ // ' rtOom=<n>:R<rung>:<target>' ('rtOom=0' = nothing failed) and ' rtStart=R<k>' for a boot that began lower.
+ function omwRtTelemetry(rt){
+   if (!rt) return '';
+   return ' rtOom=' + (rt.n ? rt.n + ':R' + omwRtRung(rt.mask) + ':' + (rt.last || '?') : 0)
+     + (rt.start ? ' rtStart=R' + omwRtRung(rt.start) : '');
+ }
  /*END RENDERER*/
  /*RENDERER_BOOT*/
  (function(){
@@ -2439,7 +2543,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // player saying "try it", so this tab's failure record goes too.
    window.omwSetRenderer = function(r){
      if (r === 'webgpu' || r === 'webgl2') store('set', 'opentes3.renderer', r); else store('del', 'opentes3.renderer');
-     sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); store('del', 'opentes3.gpuFailed'); store('del', 'opentes3.gpuLostStrike');
+     sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); store('del', 'opentes3.gpuFailed'); store('del', 'opentes3.gpuLostStrike'); store('del', 'opentes3.gpuRtRung');
      try { if (window.__omwSync) window.__omwSync(); } catch (e) {}
      location.reload();
    };
@@ -2499,6 +2603,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        dec.policyFamily = policy.webgpu === 'default' && policy.webgpuFor.indexOf(family) >= 0;
        window.__omwRenderer = dec;
        if (req.want === 'webgpu') append(omwRendererLine(dec, probe), dec.fellBack ? 'err' : undefined);
+       window.__omwRt = dec.chosen === 'webgpu' ? rtBoot(dec) : null;
        return dec;
      };
      // A WebGL2 boot, a tab where WebGPU already failed, or a setting the server switched off:
@@ -2591,6 +2696,75 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // WebGPU (the export) and still move the GL context off #canvas: a canvas holds one context
    // type, and the WG4 engine still runs OSG on WebGL2 while WebGPU owns #canvas (bring-up:
    // WebGPU presents a cleared frame; the scene arrives with WG6). A no-op for a WebGL2 boot.
+   // OT3-1822 (W5): the caps this boot starts with. window.__omwRt = { mask, start, n (failures), last
+   // (target) }; the settings writer reads it for the effects and HDR, the engine for the rest.
+   var canvasPx = function(){ var c = document.getElementById('canvas'); return c ? c.width * c.height : 0; };
+   var rtBoot = function(r){
+     r.probeAdapter = r.adapter; // the record's key: what the next boot's probe will say
+     var had = omwRtRemembered(store('get', 'opentes3.gpuRtRung'), Date.now(), r.probeAdapter, canvasPx());
+     var mask = had ? had.mask : 0;
+     if (mask) append('[gpu] rt start at R' + omwRtRung(mask) + ' (' + rtWords(mask) + '), kept from an earlier session');
+     return { mask: mask, start: mask, n: 0, last: '' };
+   };
+   var rtWords = function(mask){ var w = []; for (var k = 1; k <= OMW_RT_LAST; k++) if (mask & (1 << k)) w.push(OMW_RT_WHAT[k]); return w.join(', '); };
+   var rtKeep = function(mask){
+     var r = window.__omwRenderer || {};
+     store('set', 'opentes3.gpuRtRung', JSON.stringify({ mask: mask, at: Date.now(), adapter: r.probeAdapter || '', px: canvasPx() }));
+   };
+   // The caps the engine's own settings paths carry (omw_set_rt_caps, engine.cpp: scene scale, water
+   // texture size, SSAO/god rays), never written to the player's settings. The bridge applies the rest.
+   var rtSent = '', rtModule = null;
+   var rtSend = function(M, mask){
+     var a = [mask & (1 << 7) ? 0.5 : mask & (1 << 4) ? 0.75 : 1, mask & (1 << 5) ? 1 : 0, mask & (1 << 6) ? 1 : 0];
+     if (!M || typeof M._omw_set_rt_caps !== 'function' || String(a) === (rtSent || '1,0,0')) return;
+     rtSent = String(a);
+     try { M._omw_set_rt_caps(a[0], a[1], a[2]); } catch (e) { append('[gpu] rt caps: ' + e, 'err'); }
+   };
+   // A page that reloads into the SAME renderer: HDR is fixed at boot, and a lost device cannot be
+   // given back to a running engine.
+   var gpuReloadSame = function(title, detail){
+     failing = true;
+     try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
+     fatalOverlay(title, detail);
+     setTimeout(function(){ if (window.__omwGpuReload) window.__omwGpuReload(); else location.reload(); }, 1500);
+   };
+   // The engine: a render target could not be made (kind 'oom' or 'validation'; ms = the samples asked
+   // for, views = shadow arrays, px = scene pixels, hdr = a float scene). Returns the caps to use from
+   // now on, or -1 when the page is going away and nothing more must be drawn.
+   window.omwWebGpuRtOom = function(target, kind, bytes, ms, views, px, hdr){
+     var r = window.__omwRenderer, rt = window.__omwRt;
+     if (failing || !r || r.chosen !== 'webgpu' || !rt) return -1;
+     rt.n++; rt.last = target; rt.at = Date.now();
+     errTimes.length = 0; // the frames drawn with the poisoned target are this event, not an error burst
+     var head = '[gpu] rt-oom target=' + target + ' bytes=' + bytes + (kind === 'oom' ? '' : ' kind=' + kind) + ' -> ';
+     var cut = target === 'Surface' ? omwRtCanvasCut(canvasPx()) : 0;
+     if (cut) {
+       append(head + 'canvas budget ' + cut + ' px (was ' + canvasPx() + ')', 'err');
+       window.__maxPixels = Math.min(window.__maxPixels || cut, cut); window.__maxRenderPixels = cut;
+       window.dispatchEvent(new Event('resize'));
+       return rt.mask;
+     }
+     var t = window.__omwRtTier || {}, scale = rt.mask & (1 << 7) ? 0.25 : rt.mask & (1 << 4) ? 0.5625 : 1;
+     var next = omwRtChoose({ target: target, mask: rt.mask, tier: t.tier, cfg: {
+       px: (px > 0 ? px : canvasPx()) / scale, ms: ms, hdr: !!hdr, normals: false, fx: !!t.fx,
+       shadowRes: t.shadowRes || 2048, shadowMaps: t.shadowMaps || 1, shadowViews: Math.max(1, views | 0),
+       rtt: t.rtt || 512, canvasPx: canvasPx() } });
+     if (next.webgl2) {
+       store('del', 'opentes3.gpuRtRung');
+       window.omwWebGpuFail('rt-oom', target + ' failed with every step taken');
+       return -1;
+     }
+     var added = next.mask & ~rt.mask;
+     rt.mask = next.mask;
+     rtKeep(rt.mask);
+     append(head + 'rung R' + omwRtRung(rt.mask) + ' (' + rtWords(added) + ')' + (next.reload ? ' -- reloading on webgpu' : ''), 'err');
+     if (next.reload) {
+       gpuReloadSame('Adjusting graphics', 'Your graphics card is short of memory. Your game is safe. Reloading with lighter graphics…');
+       return -1;
+     }
+     rtSend(rtModule, rt.mask);
+     return rt.mask;
+   };
    window.omwRendererEngineReady = function(M){
      var r = window.__omwRenderer;
      window.__omwEngineWebGpu = !!(M && typeof M._omw_webgpu_start === 'function');
@@ -2619,6 +2793,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      try { if (M.specialHTMLTargets) M.specialHTMLTargets['#canvas'] = main; } catch (e) {}
      // The engine finds its surface by this attribute (omw_webgpu.cpp kSurfaceSelector).
      main.setAttribute('data-omw-surface', 'webgpu');
+     rtModule = M;
+     if (window.__omwRt) rtSend(M, window.__omwRt.mask);
      var ok = 0;
      try { ok = M._omw_webgpu_start(); } catch (e) { append('[gpu] start threw: ' + e, 'err'); }
      // #canvas now belongs to WebGPU, so a refusal would leave the player a black screen.
@@ -3841,7 +4017,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // OT3-1743: the server's live kill list ([fx] off, read from GET /worlds before openmw.js
          // loaded) as ?x=0 for every listed effect the URL does not name; the effect switches below
          // read __fxQ instead of location.search. window.__omwFx records what this boot runs (OT3-1731).
-         var __fxOff = omwFxOffNorm({ off: window.__omwFxOff || [] });
+         var __fxOff = omwFxOffNorm({ off: (window.__omwFxOff || []).concat(omwRtFxOff(window.__omwRt && window.__omwRt.mask)) });
          var __fxQ = omwFxSearch(location.search, __fxOff);
          try { window.__omwFx = { off: __fxOff }; } catch(e){}
          try {
@@ -3936,6 +4112,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // streamfs.js is parsed before this runs, so it resolves LRU_MAX lazily from this global.
          try { window.__omwLruDefault = TIER.lru; } catch(e){}
          try { window.__omwTier = { tier: __tier, deviceMemory: __devMem || null, gpu: __gpuClass }; } catch(e){}
+         // OT3-1822: what the render-target budget is modelled from; a capped integrated GPU counts as mid.
+         try { window.__omwRtTier = { tier: __gpuCap && __tier === 'high' ? 'mid' : __tier, shadowRes: +TIER.shadowRes, shadowMaps: +TIER.shadowMaps, rtt: +TIER.rtt, fx: true }; } catch(e){}
          // The view distance this boot draws to (?vd=N overrides, QA). The engine clips the land
          // fog below to it, so every tier's vista edge sits behind fog, not just high's.
          // Maintainer 2026-12-10 (row 36): high draws to 24576 (an iGPU is capped to 12288);

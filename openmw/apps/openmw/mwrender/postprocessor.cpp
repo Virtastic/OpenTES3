@@ -42,6 +42,7 @@
 #include "sky.hpp"
 #include "transparentpass.hpp"
 #include "vismask.hpp"
+#include "webrtcaps.hpp"
 
 namespace
 {
@@ -977,6 +978,18 @@ namespace MWRender
         return Status_Toggled;
     }
 
+    // OT3-1822 (web, R6): SSAO and god rays, with their half-size targets, for this session. The saved
+    // chain is not touched.
+    void PostProcessor::dropScreenEffects()
+    {
+        const auto end = std::remove_if(mTechniques.begin(), mTechniques.end(),
+            [](const auto& t) { return t->getName() == "ssao" || t->getName() == "godrays"; });
+        if (end == mTechniques.end())
+            return;
+        mTechniques.erase(end, mTechniques.end());
+        dirtyTechniques();
+    }
+
     bool PostProcessor::isTechniqueEnabled(const std::shared_ptr<Fx::Technique>& technique) const
     {
         if (auto it = std::find(mTechniques.begin(), mTechniques.end(), technique); it == mTechniques.end())
@@ -1149,7 +1162,8 @@ namespace MWRender
         // targets) renders at a fraction of the canvas and the final canvas pass (mHUDCamera, still
         // at mWidth/mHeight) upscales it. The GUI is drawn outside this chain at native canvas
         // resolution, so lowering the Options resolution tier never blurs menus/text.
-        return std::max(1, static_cast<int>(mWidth * Settings::video().mInternalRenderScale + 0.5f));
+        return std::max(
+            1, static_cast<int>(mWidth * Settings::video().mInternalRenderScale * WebRtCaps::sSceneScale + 0.5f));
 #else
         return mWidth;
 #endif
@@ -1160,7 +1174,8 @@ namespace MWRender
         if (Stereo::getStereo())
             return Stereo::Manager::instance().eyeResolution().y();
 #ifdef __EMSCRIPTEN__
-        return std::max(1, static_cast<int>(mHeight * Settings::video().mInternalRenderScale + 0.5f));
+        return std::max(
+            1, static_cast<int>(mHeight * Settings::video().mInternalRenderScale * WebRtCaps::sSceneScale + 0.5f));
 #else
         return mHeight;
 #endif

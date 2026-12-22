@@ -50,6 +50,7 @@
 #include "util.hpp"
 #include "vismask.hpp"
 #include "waterlook.hpp"
+#include "webrtcaps.hpp"
 
 namespace MWRender
 {
@@ -625,7 +626,11 @@ namespace MWRender
 
         if (Settings::water().mShader)
         {
+#ifdef __EMSCRIPTEN__
+            const unsigned int rttSize = WebRtCaps::waterTextureSize(Settings::water().mRttSize); // OT3-1822
+#else
             const unsigned int rttSize = Settings::water().mRttSize;
+#endif
 
 #ifdef __EMSCRIPTEN__
             // OT3-1692 (WS2): an exterior reflection at detail 0 holds only the sky (calcNodeMask), which is

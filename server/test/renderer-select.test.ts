@@ -8,17 +8,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
-import vm from 'node:vm';
 import { existsSync, readFileSync } from 'node:fs';
+import { adapter, boot, gpu, HW, html, indexUrl, rendererBlock as block } from './rendererboot';
 
-const indexUrl = new URL('../../play/index.html', import.meta.url);
 const opts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the server image' };
-const html = existsSync(indexUrl) ? readFileSync(indexUrl, 'utf8') : '';
-const block = (name: string) => {
-  const m = new RegExp(`/\\*${name}\\*/([\\s\\S]*?)/\\*END ${name}\\*/`).exec(html);
-  assert.ok(m, name + ' block present');
-  return m[1]!;
-};
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
@@ -26,11 +19,6 @@ const lib = (): Any => new Function(`${block('RENDERER')}; return { OMW_GPU_FEAT
   omwRendererRequest, omwWebGpuProbe, omwRendererDecide, omwRendererLine, omwRendererTelemetry,
   OMW_GPU_ERROR_LIMIT, omwGpuErrorTrip, omwGpuErrorFatal, omwRendererPolicyNorm, omwRendererSettingsView,
   OMW_SOFTWARE_ADAPTER, omwGpuFallbackForced, omwGpuFailRemembered, omwGpuFailSticky, omwGpuFailVerdict, OMW_GPU_LOST_EARLY_MS, OMW_GPU_FAIL_KEEP_MS, omwSoftwareAdapter, omwAdapterLabel, omwWgslMissFatal };`)();
-
-function adapter(features: string[], info: Record<string, unknown> = { vendor: 'nvidia', architecture: 'ampere' }) {
-  return { features: new Set(features), info };
-}
-const gpu = (a: unknown) => ({ requestAdapter: async () => a });
 
 test('policy ships empty: every browser family defaults to WebGL2', opts, () => {
   const L = lib();
@@ -139,48 +127,6 @@ test('decision, log line and telemetry', opts, async () => {
 });
 
 // The boot glue, run against stubs: what a default boot does, and what an opt-in one does.
-function boot(search: string, opt: { stored?: string | null; gpu?: unknown; lost?: number; failed?: string;
-  policy?: unknown; worlds?: () => Promise<unknown> } = {}) {
-  const logs: [string, string | undefined][] = [], overlays: string[] = [];
-  const ls = new Map<string, string>(opt.stored ? [['opentes3.renderer', opt.stored]] : []);
-  if (opt.policy) ls.set('opentes3.rendererPolicy', JSON.stringify(opt.policy));
-  const fetched: string[] = [];
-  const ss = new Map<string, string>(opt.lost ? [['opentes3.gpuLost', String(opt.lost)]] : []);
-  if (opt.failed) ss.set('opentes3.gpuFallback', opt.failed);
-  let gpuAsked = 0, reloaded = 0, synced = 0;
-  // Canvases as far as the bring-up uses them: getContext answers with its own canvas's name,
-  // listeners and dispatched events are recorded.
-  const canvas = (name: string): Any => ({ name, width: 640, height: 360, style: {} as Record<string, string>,
-    attrs: {} as Record<string, string>, listeners: {} as Record<string, ((e: unknown) => void)[]>, dispatched: [] as string[],
-    setAttribute(k: string, v: string) { this.attrs[k] = v; },
-    getContext(type: string) { return { canvas: name, type }; },
-    addEventListener(t: string, f: (e: unknown) => void) { (this.listeners[t] ||= []).push(f); },
-    dispatchEvent(e: { type: string }) { this.dispatched.push(e.type); return true; } });
-  const main = canvas('main');
-  const created: Any[] = [];
-  const g: Any = {
-    location: { search, reload: () => { reloaded++; } },
-    navigator: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0 Safari/537.36',
-      get gpu() { gpuAsked++; return opt.gpu; } },
-    localStorage: { getItem: (k: string) => ls.get(k) ?? null, setItem: (k: string, v: string) => ls.set(k, v), removeItem: (k: string) => ls.delete(k) },
-    sessionStorage: { getItem: (k: string) => ss.get(k) ?? null, setItem: (k: string, v: string) => ss.set(k, v), removeItem: (k: string) => ss.delete(k) },
-    document: { getElementById: (id: string) => (id === 'canvas' ? main : null),
-      createElement: () => { const c = canvas('hidden'); created.push(c); return c; }, body: { appendChild: () => {} } },
-    Event: class { type: string; constructor(t: string) { this.type = t; } },
-    append: (t: string, c?: string) => logs.push([t, c]),
-    fatalOverlay: (t: string) => overlays.push(t),
-    setTimeout: (f: () => void) => f(),
-    __omwSync: () => { synced++; },
-  };
-  if (opt.worlds) {
-    const worlds = opt.worlds;
-    g.fetch = (url: string) => { fetched.push(url); return worlds().then((body) => ({ ok: body !== undefined, json: async () => body })); };
-  }
-  g.window = g;
-  vm.runInNewContext(`${block('RENDERER')}\n${block('RENDERER_BOOT')}`, g);
-  return { g, logs, overlays, ls, ss, main, fetched, created, gpuAsked: () => gpuAsked, reloaded: () => reloaded, synced: () => synced };
-}
-
 test('a default boot: synchronous WebGL2, navigator.gpu never touched, nothing logged', opts, () => {
   const b = boot('?nomw&skipintro=1');
   const r = b.g.omwSelectRenderer();
@@ -237,8 +183,6 @@ test('opt-in boots: fallbacks are logged once as err, a WebGPU engine moves GL o
   assert.deepEqual(ok2.main.dispatched, ['webglcontextlost', 'webglcontextrestored']);
   assert.equal(prevented, 1);
 });
-
-const HW = () => gpu(adapter(['texture-compression-bc']));
 
 test('OT3-255 device loss: the lost-context overlay, saves synced, and the reload lands on WebGL2 at once', opts, async () => {
   const b = boot('?renderer=webgpu', { gpu: HW() });

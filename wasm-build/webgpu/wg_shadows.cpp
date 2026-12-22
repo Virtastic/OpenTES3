@@ -24,6 +24,7 @@
 #include "wg_conventions.hpp"
 #include "wg_device.hpp"
 #include "wg_shadows.hpp"
+#include "wg_rtscope.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -71,7 +72,7 @@ namespace omw::wg::shadows
         td.format = WGPUTextureFormat_Depth32Float;
         td.mipLevelCount = 1;
         td.sampleCount = 1;
-        out.texture = wgpuDeviceCreateTexture(dev, &td);
+        out.texture = rtguard::createTarget(rtguard::Target::Shadow, nullptr, td); // OT3-1822: in error scopes
         if (out.texture == nullptr)
             return false;
 

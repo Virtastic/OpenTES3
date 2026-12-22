@@ -138,7 +138,7 @@ test('WG10 (OT3-252, after OT3-922): the MSAA depth resolve under post keeps the
   const post = readFileSync(join(DIR, 'wg_post.cpp'), 'utf8');
   // The plan of the post targets follows the config, never a hard-wired standard Z.
   const ensure = scene.slice(scene.indexOf('bool ensurePostTargets('), scene.indexOf('void Scene::beginPostScenePass('));
-  srcMatch(ensure, /planPostScene\(cfg\.requestedSamples, cfg\.normals, cfg\.reversedZ\)/);
+  srcMatch(ensure, /planPostScene\(rtCaps\.msaaOff \? 1 : cfg\.requestedSamples, cfg\.normals, cfg\.reversedZ\)/);
   srcNoMatch(ensure, /\/\*reversedZ\*\/ false/);
   // The config carries the engine's convention, and a change recreates the targets.
   srcMatch(hpp, /bool reversedZ = false;[\s\S]*?&& normals == o\.normals && reversedZ == o\.reversedZ;/);
