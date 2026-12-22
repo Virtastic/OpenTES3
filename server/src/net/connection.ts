@@ -384,6 +384,15 @@ export function settlementOf(cellKey: string): string | undefined {
   const town = cellKey.split(/[,:]/)[0]!.trim().toLowerCase();
   return FRIENDLY_SETTLEMENTS.has(town) ? town : undefined;
 }
+/** OT3-2072 (finding 801): a saved town point this content bears out. A point outdoors must be by a
+ *  door into that town. Before, a Recall, an invite or a Follow from the wilds into a town building
+ *  saved the wilds, and a login saved the start placeholder 0,0 (finding 402): the dead came back
+ *  there (live 2026-12-22, "Balmora" at 0,0). Such a point counts as none. Without a door table, or
+ *  for a town it does not know, the point is believed as before. */
+export function believedTown<S extends { name: string; cellKey: string }>(s: S | undefined, links: DoorLinks | undefined): S | undefined {
+  if (!s || !links || !EXTERIOR_CELL.test(s.cellKey)) return s;
+  return links.leadsInto(s.cellKey, (k) => settlementOf(k) === s.name) === false ? undefined : s;
+}
 
 // OT3-278 (false-positives F1/F2): what explains a same-cell jump beyond the generic list.
 const SERVER_MOVE_MS = 10_000;
@@ -490,7 +499,13 @@ export class Connection implements Peer {
   // interior has no world coordinates); arriving in a temple or chapel records it as visited.
   private noteShrine(player: Player, oldCell: string | undefined, cellKey: string,
     prev: { x: number; y: number; z: number } | undefined, x: number, y: number, z: number): void {
-    if (oldCell !== undefined && EXTERIOR_CELL.test(oldCell) && prev) {
+    const links = this.ctx.doorLinks?.();
+    // Finding 801: into a building from outdoors with no door of it near (a Recall, an invite, a
+    // Follow, a staff move): the spot they left is not that building's outside.
+    const byDoor = oldCell === undefined || !EXTERIOR_CELL.test(oldCell) || EXTERIOR_CELL.test(cellKey)
+      || links?.leadsInto(oldCell, (k) => k === cellKey.toLowerCase()) !== false;
+    if (!byDoor) player.lastOutside = undefined;
+    else if (oldCell !== undefined && EXTERIOR_CELL.test(oldCell) && prev) {
       player.lastOutside = { x: prev.x, y: prev.y, cellKey: oldCell, z: prev.z };
     }
     if (this.isSystem || player.bot) return;
@@ -509,7 +524,7 @@ export class Connection implements Peer {
       // with the inside arrival put a party wiped by the cave rats of Drarayne Thelas' storage
       // (s995, 833e1eaf) back in the storage beside them, death after death.
       const keep = (s: { name: string; cellKey: string } | undefined) =>
-        !o && s !== undefined && s.name === town && EXTERIOR_CELL.test(s.cellKey);
+        !o && s !== undefined && s.name === town && EXTERIOR_CELL.test(s.cellKey) && believedTown(s, links) !== undefined;
       if (at) this.ctx.players.update(player.charId, (doc) => { if (!keep(doc.settlement)) doc.settlement = at; });
     }
     if (!SHRINE_CELL.test(cellKey)) return;

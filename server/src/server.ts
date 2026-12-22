@@ -115,7 +115,7 @@ import { HookBus, TICK_MS } from './plugins/loader';
 import type { PluginApi } from './plugins/api';
 import { MoveBroadcaster, interestFromLimits } from './core/movement';
 import { configureAuthority, setOnSilentPeer, noteAnchorsChanged } from './core/authority';
-import { Connection, type ServerCtx } from './net/connection';
+import { believedTown, Connection, type ServerCtx } from './net/connection';
 import { attachWss } from './net/ws';
 import { createHttpServer, configureProxyTrust, gateAdmin, type HttpRoute } from './net/http';
 import { OidcService } from './auth/oidc';
@@ -789,7 +789,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     dryPoint: (p) => { const w = contentTable.cellWater; return w ? w.dry(p) : p; }, // OT3-534
     settlementOf: (playerId) => {
       const p = roster.get(playerId);
-      return p ? playerStore.getCached(p.charId)?.settlement : undefined;
+      return p ? believedTown(playerStore.getCached(p.charId)?.settlement, contentTable.doorLinks) : undefined; // finding 801
     },
     shrinesOf: (playerId) => {
       const p = roster.get(playerId);
@@ -2347,7 +2347,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     questPlace: (p) => questPlaceEntry(p.cellKey, playerStore.getCached(p.charId)?.journal), // finding 692
     // Respawn's own places, in respawn's order (plugins/builtin/respawn.ts respawnNow).
     fallbacks: (p) => {
-      const town = playerStore.getCached(p.charId)?.settlement;
+      const town = believedTown(playerStore.getCached(p.charId)?.settlement, contentTable.doorLinks); // finding 801
       const r = config.rules;
       const shrine = nearestShrine(api, p.id, p.cellKey !== undefined && p.pose ? { cellKey: p.cellKey, x: p.pose.x, y: p.pose.y } : undefined);
       return [
