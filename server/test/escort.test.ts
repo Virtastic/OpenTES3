@@ -299,6 +299,7 @@ test('finding 496: the escorted NPC dies: a friend not on the quest does not los
   const phase = r.index.keyOf('a', HOME)!;
   assert.equal(r.escorts.guestOf('b', HOME, NPC, phase), true, 'no tally and no OnDeath for the guest');
   assert.equal(r.escorts.guestOf('c', HOME, NPC, phase), false);
+  assert.deepEqual(r.escorts.walkersOf({ cellKey: HOME, refKey: NPC, phase }), { chars: ['a', 'c'], home: HOME }, 'finding 645: the body is theirs to loot, not the guest\'s');
   assert.equal(r.escorts.onDeath({ cellKey: HOME, refKey: NPC, phase, witnesses: [1, 2, 3], deathNo: 1 }), true);
   r.escorts.sweep();
   assert.deepEqual(r.fact('b'), { t: 'dead' }, 'the body lies there while they stand by it');

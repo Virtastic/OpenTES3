@@ -339,7 +339,8 @@ export interface CellDoc {
   // stays in `containers` (it still stands, alive, for everyone else); each member loots their
   // own copy (`views`, made on their first take/put, as OT3-82's) and nobody else sees it.
   // `gifts` (finding 482): the items the actor's own death script put on each member's copy.
-  forkCorpses?: Record<string, CellDoc['containers'][string] & { chars: string[]; at: number; gifts?: Record<string, string[]> }>;
+  // `home` (finding 645): the cell their `dead` fact is filed under, for an escort that died elsewhere.
+  forkCorpses?: Record<string, CellDoc['containers'][string] & { chars: string[]; at: number; gifts?: Record<string, string[]>; home?: string }>;
   // OT3-503 slice 7 (hub overflow, off by default): the cell lease epoch this world's own row of
   // a HUB cell was written under (core/hubcells.ts load: an own row stamped at or after the shared
   // doc's epoch is newer than it -- its publish failed).

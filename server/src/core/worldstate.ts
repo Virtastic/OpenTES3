@@ -6273,8 +6273,10 @@ export class WorldState {
       && this.viewerFacts?.(causerCharId, cellKey)?.[ref.key]?.t === 'dead';
     const riseInBase = rises && row?.enabled?.[ref.key] !== false && this.refInBase(cellKey, ref.key);
     // OT3-265: an effect on a phase-relevant ref becomes the causer's fact.
+    // Finding 645: an item put on an escort's body away from home is judged as at home, where the ref is known.
+    const bodyHome = kind === 'additem' && causerCharId === player.charId ? this.escortBodyHome(player, cellKey, ref.key) : undefined;
     const verdict = kind === 'resurrect' && !rises ? undefined : this.phaseCapture?.capture({
-      kind: kind as CaptureEvent['kind'], origin: 'effect', cellKey, refKey: ref.key, fromId: player.id, system: player.system === true,
+      kind: kind as CaptureEvent['kind'], origin: 'effect', cellKey: bodyHome ?? cellKey, refKey: ref.key, fromId: player.id, system: player.system === true,
       ...(causerCharId !== undefined ? { causerCharId } : {}), ...(script !== undefined ? { script } : {}),
       ...(rises ? { baseOn: riseInBase } : {}),
       args: {
@@ -6288,14 +6290,14 @@ export class WorldState {
     });
     // OT3-272: remember it, so the engine's own report of the same item move (OT3-72) does not
     // land in a container on top of the fact (phase/inventory.ts InvEcho).
-    if ((kind === 'additem' || kind === 'removeitem') && this.phaseCapture?.relevant(cellKey, ref.key) === true
+    if ((kind === 'additem' || kind === 'removeitem') && (bodyHome !== undefined || this.phaseCapture?.relevant(cellKey, ref.key) === true)
       && typeof args.item === 'string' && typeof args.count === 'number' && Number.isInteger(args.count) && args.count > 0) {
       this.invEcho.note(cellKey, ref.key, args.item, kind === 'additem' ? args.count : -args.count, {
         system: player.system === true, fromId: player.id,
         ...(causerCharId !== undefined && (verdict === 'captured' || verdict === 'refused') ? { charId: causerCharId, fact: verdict === 'captured' } : {}),
       });
       if (kind === 'additem' && verdict === 'captured' && causerCharId !== undefined && !player.system
-        && this.factsFor(player, cellKey)?.[ref.key]?.t === 'dead') { // finding 482
+        && this.factsFor(player, bodyHome ?? cellKey)?.[ref.key]?.t === 'dead') { // finding 482
         const { item, count } = args as { item: string; count: number };
         this.enqueue(() => this.deathGift(causerCharId, cellKey, ref.key, item, count), cellKey);
       }
@@ -6613,7 +6615,16 @@ export class WorldState {
   static MAX_FORK_CORPSES = 32; // per cell (the oldest goes)
   static MAX_FORK_CORPSE_CHARS = 64; // earlier killers whose body a new kill of the actor keeps (finding 782)
   private readonly forkCorpseAsks = new Map<string, { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>;
-    waiters: { player: Player; body: LTable }[]; gifts?: { charId: string; item: string; n: number }[] }>();
+    waiters: { player: Player; body: LTable }[]; gifts?: { charId: string; item: string; n: number }[]; home?: string }>();
+
+  /** OT3-1063 (finding 645): the home cell of an escort of theirs whose body lies in `cellKey` (or is being
+   *  asked for), when that is another cell: the `dead` fact is filed there, and the ref is no phase ref here. */
+  private escortBodyHome(p: Player, cellKey: string, refKey: string): string | undefined {
+    if (p.system === true || !p.charId) return undefined;
+    for (const [k, ask] of this.forkCorpseAsks) if (ask.home !== undefined && k.startsWith(`${cellKey}|${refKey}|`) && ask.chars.includes(p.charId)) return ask.home;
+    const fc = this.cells.getCached(cellKey)?.forkCorpses?.[refKey];
+    return fc?.chars.includes(p.charId) ? fc.home : undefined;
+  }
 
   /** OT3-1063 (finding 482): AN ITEM THE ACTOR'S OWN DEATH SCRIPT PUTS ON THE BODY. girasscript (the 2000
    *  gold HR_BillCollect asks for), enohlaaluscript (the Sanguine items handed in), staceyscript
@@ -6652,8 +6663,9 @@ export class WorldState {
   }
 
   /** The fork copy (cellKey, refKey, phase) just died, `chars` are the fork's members: ask the
-   *  holder for its body now. False = nothing asked (no holder, no such copy). */
-  seedForkCorpse(cellKey: string, refKey: string, phase: string, chars: string[], recordId?: string): boolean {
+   *  holder for its body now. False = nothing asked (no holder, no such copy). `home`: the cell the
+   *  members' fact is filed under, when that is another one (finding 645: an escort's copy). */
+  seedForkCorpse(cellKey: string, refKey: string, phase: string, chars: string[], recordId?: string, home?: string): boolean {
     const ref = parseRefKey(refKey);
     const holder = this.authority.holderOf(cellKey);
     const hp = holder === undefined ? undefined : this.roster.get(holder);
@@ -6664,7 +6676,7 @@ export class WorldState {
     if (had) clearTimeout(had.timer);
     const timer = setTimeout(() => this.enqueue(() => this.forkCorpseUnanswered(k, cellKey, refKey), cellKey), WorldState.FORK_CORPSE_WAIT_MS);
     (timer as { unref?: () => void }).unref?.();
-    this.forkCorpseAsks.set(k, { chars: members, ...(recordId ? { recordId } : {}), timer, waiters: had?.waiters ?? [] });
+    this.forkCorpseAsks.set(k, { chars: members, ...(recordId ? { recordId } : {}), timer, waiters: had?.waiters ?? [], ...(home !== undefined && home !== cellKey ? { home } : {}) });
     hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey, [VARIANT_FIELD]: phase });
     log('info', 'world.container_seed_ask', { player: null, cellKey, key: refKey, holder, phase, why: 'fork_corpse', members: members.length });
     return true;
@@ -6706,7 +6718,7 @@ export class WorldState {
   /** The holder's read of a fork copy's body: it becomes the members' corpse row. */
   private forkCorpseAnswered(k: string, doc: CellDoc, cellKey: string, refKey: string, contents: ContainerItems,
     ask: { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>; waiters: { player: Player; body: LTable }[];
-      gifts?: { charId: string; item: string; n: number }[] }): { hide: boolean } {
+      gifts?: { charId: string; item: string; n: number }[]; home?: string }): { hide: boolean } {
     clearTimeout(ask.timer);
     this.forkCorpseAsks.delete(k);
     // questloot.ts paid its quest items at the death, so they are not in the row.
@@ -6731,7 +6743,7 @@ export class WorldState {
     }
     const rows = (doc.forkCorpses ??= {});
     const old = rows[refKey];
-    const row = rows[refKey] = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now() } as NonNullable<CellDoc['forkCorpses']>[string];
+    const row = rows[refKey] = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now(), ...(ask.home !== undefined ? { home: ask.home } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
     // Finding 782: ANOTHER CHARACTER'S KILL OF THE SAME ACTOR LEAVES THE FIRST KILLER'S BODY ALONE. The
     // row was replaced, so whoever had not looted theirs yet was refused. What is left on each
     // earlier killer's body goes along as their own copy.
@@ -6763,7 +6775,7 @@ export class WorldState {
       this.cells.markDirty(cellKey);
       return undefined;
     }
-    const t = this.factsFor(p, cellKey)?.[refKey]?.t;
+    const t = this.factsFor(p, fc.home ?? cellKey)?.[refKey]?.t;
     return t === 'dead' || t === 'forked' ? fc : undefined;
   }
 
@@ -7683,7 +7695,7 @@ export class WorldState {
       reply(false, 'locked', cont?.stateSeq ?? 0);
       return;
     }
-    if (!isGold && itemId && n !== undefined && this.phaseCapture?.relevant(cellKey, ref.key)) {
+    if (!isGold && itemId && n !== undefined && (this.phaseCapture?.relevant(cellKey, ref.key) || this.escortBodyHome(player, cellKey, ref.key) !== undefined)) {
       const signed = op === 'put' ? n : -n;
       const echo = player.system !== true
         ? this.invEcho.humanEcho(player.charId, cellKey, ref.key, itemId, signed, body.get('script') === true)
@@ -7704,7 +7716,7 @@ export class WorldState {
         reply(true, undefined, cont?.stateSeq ?? 0);
         return true;
       }
-      if (player.system === true && !held) {
+      if (player.system === true && !held && this.phaseCapture) {
         // Its attributed copy may still be on its way: decide one window from now.
         const t = setTimeout(() => this.enqueue(async () => { await this.containerOp(player, body, true); }, cellKey), this.phaseCapture.windowMs);
         (t as { unref?: () => void }).unref?.();

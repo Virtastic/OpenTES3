@@ -3792,7 +3792,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (takers.length) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, takers, d.recordId);
   };
   world.variantGuest = (p, cellKey, refKey, phase) => escorts.guestOf(p.charId, cellKey, refKey, phase); // finding 496
-  world.onVariantDeath = (d) => { forkCorpse(d); if (!forks.onDeath(d) && !escorts.onDeath(d)) relocatedDeath(d); };
+  // Finding 645: an escort's body is asked for and its quest items are paid like a fork's, to whoever it walked with.
+  world.onVariantDeath = (d) => {
+    forkCorpse(d);
+    const walked = escorts.walkersOf(d);
+    if (walked) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, walked.chars, d.recordId, walked.home);
+    if (forks.onDeath(d)) return;
+    if (escorts.onDeath(d)) questLoot.onDead(walked?.chars ?? [], d.cellKey, d.refKey, d.recordId, 'fork');
+    else relocatedDeath(d);
+  };
   world.onVariantRevive = (cellKey, refKey, phase) => { forks.noteRevive(cellKey, refKey, phase); }; // finding 630
   world.onSharedUniqueDeath = (cellKey, refKey, credited, recordId) => { forks.sharedDeath(cellKey, refKey, credited, recordId); }; // OT3-270
   world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);

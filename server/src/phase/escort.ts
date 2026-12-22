@@ -480,6 +480,13 @@ export class EscortForks {
     return true;
   }
 
+  /** Finding 645: whose escort this copy is (their body to loot, asked for before onDeath writes their
+   *  `dead` fact) and the cell that fact is filed under. A guest's journal lacks the quest: not theirs. */
+  walkersOf(d: Pick<VariantDeath, 'cellKey' | 'refKey' | 'phase'>): { chars: string[]; home: string } | undefined {
+    const e = [...this.escorts.values()].find((x) => x.cellKey === d.cellKey && x.refKey === d.refKey && x.phase === d.phase);
+    return e && { chars: e.members.filter((c) => this.holds(c, e.home, e.refKey, e.id) && !this.guestOf(c, d.cellKey, d.refKey, d.phase)), home: e.home };
+  }
+
   /** world.onVariantDeath: the escorted copy died: `dead` for the members. True = ours. */
   onDeath(d: VariantDeath): boolean {
     const e = [...this.escorts.values()].find((x) => x.cellKey === d.cellKey && x.refKey === d.refKey && x.phase === d.phase);

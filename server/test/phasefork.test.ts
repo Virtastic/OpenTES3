@@ -979,6 +979,57 @@ test('finding 496 wired: an escort dies beside a friend who is not on its quest:
   assert.equal(server.playerStore.getCached(b.charId)?.escortGuests, undefined);
 });
 
+// OT3-1063 (finding 645): THE BODY OF AN ESCORT. The copy that walks with a player is no fight's fork, and only a
+// fork's body was asked for at the death: the walker's `dead` fact took the copy away and every open of the body on
+// their screen was refused. Rabinna (MV_SlaveMule) dies in Vorar Helas' house, away from her home cell, and her own
+// death script puts the 20 moon sugar on the body (finding 482).
+for (const [how, away] of [['the player', false], ['an NPC', false], ['an NPC', true]] as const) {
+  test(`finding 645 wired: whoever walked with an NPC loots its body when ${how} kills it ${away ? 'in another cell' : 'at home'}; a stranger cannot`, async (t) => {
+    const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world',
+      { [CELL]: { 'c:50:0': { id: 'fargoth', ops: ['aifollow'], stages: ['eq:20', 'eq:100'] } as { id: string } } });
+    const a = await join('Avis');
+    const c = await join('Cyrus'); // a stranger beside them
+    a.c.sendEvent('JournalEntry', { questId: 'eq', index: 20 });
+    await settle(300);
+    assert.equal(server.world.onEscortOrder!(server.roster.get(a.id)!, CELL, CELL, X, undefined), 'forked');
+    await settle(300);
+    let at = CELL, ep = epoch;
+    if (away) {
+      at = 'Some House';
+      const K0 = server.phases.keyOf(a.charId, CELL)!;
+      peer.sendCellChange(at, 10, 20, 30);
+      ep = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === at)).value as { epoch: number }).epoch;
+      for (const p of [a, c]) p.c.sendCellChange(at, 10, 20, 30);
+      await settle(500);
+      peer.sendEvent('ActorCellChange', { cellKey: CELL, epoch, ref: R(50), vphase: K0, toCellKey: at, x: 10, y: 20, z: 30 });
+      await settle(500);
+      assert.deepEqual((({ t: k, cell }: { t: string; cell?: string }) => [k, cell])(server.playerStore.getCached(a.charId)!.facts![CELL]![X] as { t: string; cell?: string }), ['moved', at], 'it walked along');
+    }
+    const K = server.phases.keyOf(a.charId, at)!;
+    peer.inbox.events.length = 0;
+    peer.sendEvent('ActorDeath', { ref: R(50), cellKey: at, epoch: ep, vphase: K, deathNo: 1, killedRecordId: 'fargoth', ...(how === 'the player' ? { killerPlayerId: a.id } : {}) });
+    await settle(600);
+    assert.equal(server.playerStore.getCached(a.charId)?.facts?.[CELL]?.[X]?.t, 'dead');
+    assert.ok(evs(peer, 'ContainerSeedAsk').some((v) => v['vphase'] === K && v['cellKey'] === at), 'the holder is asked for the body');
+    peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: at, vphase: K, contents: [{ id: 'iron dagger', n: 1 }] });
+    await settle(300);
+    for (const p of [a, c]) p.c.sendEvent('ScriptEffect', { kind: 'additem', ref: R(50), cellKey: at, script: 'rabinna_death', args: { item: 'Ingred_Moon_Sugar_01', count: 20 } });
+    a.c.sendEvent('ContainerOpRequest', { ref: R(50), cellKey: at, opId: 6, op: 'put', itemId: 'ingred_moon_sugar_01', n: 20, script: true }); // the engine's own report of it
+    await settle(300);
+    const open = async (p: typeof a) => {
+      p.c.inbox.events.length = 0;
+      p.c.sendEvent('ContainerOpen', { ref: R(50), cellKey: at, contents: [] });
+      await settle(400);
+      return ((evs(p.c, 'ContainerState').pop()?.['items'] ?? []) as { id: string; n: number }[]).map((i) => `${i.n} ${i.id.toLowerCase()}`).sort();
+    };
+    assert.deepEqual(await open(a), ['1 iron dagger', '20 ingred_moon_sugar_01'], 'the body opens for the one it walked with');
+    a.c.sendEvent('ContainerOpRequest', { ref: R(50), cellKey: at, opId: 7, op: 'take', itemId: 'ingred_moon_sugar_01', n: 20 });
+    await a.c.waitUntil(() => evs(a.c, 'ContainerOpResult').some((v) => v['opId'] === 7), 'answered');
+    assert.equal(evs(a.c, 'ContainerOpResult').find((v) => v['opId'] === 7)!['ok'], true, 'and they take the sugar');
+    assert.deepEqual((await open(c)).filter((i) => /dagger|sugar/.test(i)), [], 'the body is nothing to the stranger');
+  });
+}
+
 // OT3-1063 (finding 642, OT3-1986): quests ask `Dead <X> = 1` of a target that stands once in the world (111 names on
 // retail: every Morag Tong writ, Fjol, the Camonna Tong five). A killed theirs, then helps party friend B with
 // the same quest: A stands in B's world, where X is alive, and B's kill counted for A again (tally 2, no line fits).
