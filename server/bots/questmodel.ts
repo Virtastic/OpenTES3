@@ -60,6 +60,8 @@ const START = { cell: '-2,-9', pos: [-12288, -69632, 77] };
 export class Data {
   readonly at = new Map<string, Place[]>(); // actor record -> where it is placed (wire keys)
   readonly inCell = new Map<string, Body[]>();
+  private readonly recs = new Map<string, string>(); // wire key -> actor record
+  recOf(refKey: string): string | undefined { return this.recs.get(refKey); }
   private readonly mayBe = new Map<string, Set<string>>();
   constructor(readonly db: Any, readonly fights: Map<string, number>, private readonly lib: { answer: Any; speakerFits: Any; decodeCond: Any; estimatedDisposition: Any; skills: string[]; attributes: string[] }, plans: Plan[]) {
     const posOf = new Map<string, number[]>();
@@ -69,6 +71,7 @@ export class Data {
       const m = /^c:(\d+):(\d+)$/.exec(key);
       if (!m) continue;
       const refKey = `c:${m[1]}:${Number(m[2]) + 1}`;
+      this.recs.set(refKey, p.id);
       (this.at.get(p.id) ?? this.at.set(p.id, []).get(p.id)!).push({ refKey, cell: p.cell });
       (this.inCell.get(p.cell) ?? this.inCell.set(p.cell, []).get(p.cell)!).push({ rec: p.id, refKey, cell: p.cell, pos: posOf.get(`${p.id}|${p.cell}`) ?? null });
     }
@@ -284,11 +287,14 @@ export class ModelClient {
       case 'GlobalVarUpdate': me.globals[lc(v['name'])] = Number(v['value']); break;
       case 'FactionUpdate': me.factions.set(lc(v['factionId']), { rank: Number(v['rank']), reputation: Number(v['reputation'] ?? 0), expelled: v['expelled'] === true }); break;
       case 'TopicsLearned': for (const t of (v['topics'] ?? []) as string[]) me.topics.add(lc(t)); break;
+      // What party credit hands over besides: an item of the line, and the local of the object that wrote the stage.
+      case 'AdminGive': this.addItem(String(v['recordId']), Number(v['count'] ?? 1)); break;
+      case 'MemberVarUpdate': { const k = keyOf(v['ref']), rec = k && this.w.data.recOf(k); if (rec) this.ownLocal(rec, lc(v['name']), Number(v['value'])); break; }
       case 'WorldKillCount': me.dead[lc(v['refId'])] = Number(v['count']); this.state['killCountOf'] = `${lc(v['refId'])}=${Number(v['count'])}`; break;
       case 'ActorDeath': { const k = keyOf(v['ref']); if (k) { this.deadRefs.add(k); this.version++; } break; }
       case 'ActorRevive': { const k = keyOf(v['ref']); if (k) { this.deadRefs.delete(k); this.version++; } break; }
-      case 'ObjectEnabled': { const k = keyOf(v['ref']); if (k) { const s = this.offRefs.get(String(v['cellKey'])) ?? new Set(); if (v['enabled'] === false) s.add(k); else s.delete(k); this.offRefs.set(String(v['cellKey']), s); this.version++; } break; }
-      case 'WorldCellState': {
+      case 'ObjectEnabled': { const k = keyOf(v['ref']); if (k) { const s = this.offRefs.get(String(v['cellKey'])) ?? new Set(); if (v['enabled'] === false) s.add(k); else s.delete(k); if (v['revive'] === true) this.deadRefs.delete(k); this.offRefs.set(String(v['cellKey']), s); this.version++; } break; }
+      case 'WorldCellState': case 'CellSnapshotReplace': {
         const cell = String(v['cellKey']);
         this.offRefs.set(cell, new Set([...((v['disabled'] ?? []) as string[]), ...((v['deleted'] ?? []) as string[])]));
         const here = new Set((this.w.data.inCell.get(cell) ?? []).map((b) => b.refKey!));
@@ -298,6 +304,7 @@ export class ModelClient {
         this.version++;
         break;
       }
+      case 'DialogueMenus': for (const m of (v['menus'] ?? []) as Row[]) this.menus.set(lc(m['npc']), m); break;
       case 'DialogueLockResult': this.lockAnswer?.(v); break;
       case 'ChatMessage': this.lines.push(`server says: ${JSON.stringify(v).slice(0, 200)}`); break;
       default:
@@ -317,6 +324,18 @@ export class ModelClient {
       if (n > 100 && Date.now() > until) throw new Error(`timeout: ${what}\n--- last logs ---\n${this.lines.slice(-12).join('\n')}`);
       await nap(5);
     }
+  }
+  /** A character that comes back after its page closed: its story as the server holds it, and only what this model
+   *  does not send (stats, how much somebody likes it, whom it has met) from the client that left. */
+  async cameBack(was: ModelClient): Promise<void> {
+    for (const until = Date.now() + 5_000; !(this.syncs['JournalSync'] && this.syncs['GlobalVarSync']) && Date.now() < until;) await nap(5);
+    const doc = (this.w.server.playerStore.getCached(this.charId) ?? {}) as { inventory?: { id: string; n: number }[]; factions?: Record<string, { rank: number; reputation?: number; expelled?: boolean }>; memberVars?: Record<string, Record<string, Record<string, number>>> };
+    const me = this.me, { stats, level, reputation, crime, liked, talked } = was.me;
+    Object.assign(me, { stats, level, reputation, crime, liked, talked });
+    for (const [k, v] of Object.entries((this.syncs['GlobalVarSync']?.['globals'] ?? {}) as Record<string, unknown>)) me.globals[lc(k)] = Number((v as { value?: number })?.value ?? v);
+    for (const i of doc.inventory ?? []) me.items[lc(i.id)] = (me.items[lc(i.id)] ?? 0) + i.n;
+    for (const [f, v] of Object.entries(doc.factions ?? {})) me.factions.set(lc(f), { rank: v.rank, reputation: v.reputation ?? 0, expelled: v.expelled === true });
+    for (const refs of Object.values(doc.memberVars ?? {})) for (const [k, vars] of Object.entries(refs)) { const rec = this.w.data.recOf(k); if (rec) for (const [n, v] of Object.entries(vars)) this.ownLocal(rec, lc(n), v); }
   }
   logMatches(re: RegExp): string[] { return this.lines.filter((l) => re.test(l)); }
   close(): void { this.closed = true; this.tc.close(); }
@@ -440,10 +459,13 @@ export class ModelClient {
     this.state['globalVars'] = JSON.stringify(this.me.globals);
     this.tc.sendEvent('GlobalVarUpdate', { name: lc(name), value });
   }
-  private setLocal(npc: string, name: string, value: number): void {
+  private ownLocal(npc: string, name: string, value: number): void {
     const l = this.me.locals.get(npc) ?? {};
     l[name] = value;
     this.me.locals.set(npc, l);
+  }
+  private setLocal(npc: string, name: string, value: number): void {
+    this.ownLocal(npc, name, value);
     const b = this.living(npc);
     if (b?.refKey) this.tc.sendEvent('MemberVarUpdate', { ref: refOf(b.refKey), name, value, cellKey: b.cell, script: String(this.w.data.db.scriptOf.get(npc) ?? '') });
   }
@@ -595,7 +617,26 @@ export class ModelClient {
 
   // ---- a conversation
 
+  /** Finding 436, the part of cutmenu.lua for a line that writes a stage and asks: the server keeps the menu, hands it to a
+   *  friend it credits with the stage, and the next talk opens on it. Off unless a test asks for it, and then `bot:menu:<npc>`
+   *  is that talk: `bot:talk` stays on the greeting a plan names, for the walkers that leave a menu and ask again. */
+  keepsMenus = false;
+  private menus = new Map<string, Row>();
+  private keepMenu(result: string, topic: string, info: string | null): void {
+    const npc = this.talk!.npc.id as string, j = /^\s*journal[\s,]+"?([^",]+?)"?[\s,]+(\d+)/im.exec(result);
+    if (this.talk!.inChoice && j) this.menus.set(npc, { topic, info, quest: lc(j[1]), stage: Number(j[2]) });
+    else if (!this.menus.delete(npc)) return;
+    const menu = this.menus.get(npc);
+    this.tc.sendEvent('DialogueMenu', { npc, ...(menu ? { menu: menu as never } : {}) });
+  }
+  /** The menu that opens in place of this speaker's greeting, if one is left. */
+  keptMenu(npc: string): Row | undefined {
+    const m = this.menus.get(npc);
+    return m && this.me.journal[lc(m['quest'])] === m['stage'] ? m : undefined;
+  }
+
   disposition(npc: Any): number { return Math.max(0, Math.min(100, Math.round(this.w.data.baseDisposition(npc, this.me) + (this.me.liked[npc.id] ?? 0)))); }
+  get openChoices(): number[] { return this.talk?.choices ?? []; }
   private ask(topic: string, choice?: number): ReturnType<Data['answer']> {
     const npc = this.talk!.npc, me = this.me;
     return this.w.data.answer({ npc: npc.id, topic, cell: this.talk!.body?.cell ?? this.cell, state: {
@@ -615,6 +656,7 @@ export class ModelClient {
     const text = lc(got.text);
     this.learn([...this.w.data.db.dials.values()].filter((d: Any) => d.type === 0 && text.includes(d.id) && !this.me.topics.has(d.id) && this.w.data.has(t.npc, d.id)).map((d: Any) => d.id as string));
     t.offered = this.offer();
+    if (this.keepsMenus) this.keepMenu(got.result ?? '', t.dial || topic, got.info);
     return [{ type, topic, info: got.info, actor: t.npc.id }];
   }
   /** The server takes two new conversations a second, ten at once (quests.ts RATES): no player is faster. */
@@ -649,6 +691,7 @@ export class ModelClient {
         goodbye: t?.goodbye ?? false, mode: t ? 'Dialogue' : 'none', gold, goldDelta: gold - gold0, ...(t ? { disposition: this.disposition(t.npc) } : {}), ...more });
     };
     switch (op) {
+      case 'menu': // a talk that opens on the menu left with this speaker
       case 'talk': {
         if (this.talk) return done(false, 'window-open:Dialogue');
         const npc = this.w.data.speaker(a), b = this.living(a);
@@ -662,6 +705,13 @@ export class ModelClient {
           if (v['granted'] !== true) { this.lines.push(`the server refused the talk with ${a}: ${JSON.stringify(v)}`); return done(false, `refused by the server: ${String(v['reason'] ?? 'no reason')}`); }
         } else { this.note('a speaker a script brings or moves: the server is not asked for the talk'); this.lock = { granted: true, ref: a }; }
         this.talk = { npc, body: home ? b : null, dial: '', choices: [], inChoice: false, goodbye: false, offered: [] };
+        const left = op === 'menu' ? this.keptMenu(a) : undefined;
+        if (left) {
+          const line = this.w.data.db.dials.get(lc(left['topic']))?.infos.get(String(left['info']));
+          this.talk.dial = lc(left['topic']);
+          await this.exec((String(line?.result ?? '').match(/^\s*choice.*$/gim) ?? []).join('\n'), npc.id);
+          return done(true, 'ok', [{ type: 'menu', topic: left['topic'], info: left['info'], actor: a }], { npc: a });
+        }
         const got = this.ask('greeting');
         if (!got.info) { await this.hangUp(); return done(false, 'closed-again'); }
         const said = await this.say('greeting', got, 'greeting');
@@ -727,7 +777,7 @@ export async function openWorld(plans: Plan[], dataDir: string, tables: string, 
   const saved = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = tables;
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1', configOverride: {
-    server: { password: 'model-peer', maxPlayers: 400 }, time: { scale }, rules: { restSky: 'personal' },
+    server: { password: 'model-peer', maxPlayers: 4000 }, time: { scale }, rules: { restSky: 'personal' },
     limits: { harness: !realChecks, maxConnsPerIp: 1000, loginPerMinPerIp: 1_000_000, probationHours: 0, cellLoadsPer10s: 0 },
     ...(realChecks ? { login: { allowHarnessAuth: true } } : {}),
   } as never });
