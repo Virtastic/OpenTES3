@@ -222,7 +222,16 @@ namespace
 
     K::Verdict check(K::Record& r, const World& w, Ops& ops, std::vector<std::uint32_t>& changed, std::uint64_t& refound)
     {
-        return K::check(r, w.chain(), w.geometry, w.epoch, ops, changed, refound);
+        const K::Chain c = w.chain();
+        const auto sets = r.sets;
+        const auto versions = r.versions;
+        const K::Verdict v = K::check(r, c, w.geometry, w.epoch, ops, changed, refound);
+        // Finding 1322: kept, the record is at the chain's levels, each of them; refused, it is as it was.
+        for (std::uint32_t l = 0; l < std::min(c.depth, r.depth); ++l)
+            if (v == K::Verdict::Keep ? r.sets[l] != c.sets[l] || r.uniforms[l] != c.uniforms[l] || r.versions[l] != c.versions[l]
+                                      : r.sets[l] != sets[l] || r.versions[l] != versions[l])
+                CHECK(!"the record's levels");
+        return v;
     }
     K::Verdict check(K::Record& r, const World& w)
     {
@@ -449,6 +458,23 @@ namespace
         CHECK((movedNames(r, changed) == std::vector<std::string>{ "PointLightCount" }));
         CHECK(check(r, w, ops, changed, refound) == K::Verdict::Keep);
         CHECK(changed.empty());
+    }
+
+    // Finding 1322: a level that did not change is not written into the record (each kept draw of a frame has one).
+    void onlyMovedLevelsWritten()
+    {
+        World w;
+        K::Record r = w.record();
+        static const int mark = 0;
+        for (std::uint32_t l = r.depth; l < K::kMaxDepth; ++l)
+            r.sets[l] = &mark; // no level of the chain's: whoever writes all of them loses these
+        Ops ops;
+        std::vector<std::uint32_t> changed;
+        std::uint64_t refound = 0;
+        CHECK(check(r, w, ops, changed, refound) == K::Verdict::Keep);
+        ++w.root->uniforms["fogColor"].first->modified;
+        CHECK(check(r, w, ops, changed, refound) == K::Verdict::Keep);
+        CHECK(r.depth < K::kMaxDepth && r.sets[r.depth] == &mark && r.sets[K::kMaxDepth - 1] == &mark);
     }
 
     // OT3-1029 (round 13): two leaves under the same root share its frame sources (wg_keep.hpp Shared, made
@@ -915,6 +941,7 @@ int main()
     memoAndReplay();
     slots();
     movedRecords();
+    onlyMovedLevelsWritten();
     graphChurn();
     switches();
     std::printf("wg_keep_test: %d checks, %d failed\n", omwcheck::passes() + omwcheck::failures(), omwcheck::failures());

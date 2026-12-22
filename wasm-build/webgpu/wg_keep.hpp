@@ -610,11 +610,13 @@ namespace omw::wg::keep
         // name), or the same ones with another modified count (each source's count read). A level whose
         // three are as recorded holds the same values: its sources are not looked at.
         r.found.resize(r.sources.size());
+        std::uint64_t moved = 0; // the levels
         for (std::uint32_t l = 0; l < c.depth; ++l)
         {
             const bool refind = c.sets[l] != r.sets[l] || c.uniforms[l] != r.uniforms[l];
             if (!refind && c.versions[l] == r.versions[l])
                 continue;
+            moved |= 1ull << l;
             if (refind)
                 refound |= 1ull << l;
             for (std::uint32_t i = r.levelStart[l]; i < r.levelStart[l + 1]; ++i)
@@ -649,9 +651,15 @@ namespace omw::wg::keep
             r.sources[i].uniform = r.found[i].uniform;
             r.sources[i].version = r.found[i].version;
         }
-        r.sets = c.sets;
-        r.uniforms = c.uniforms;
-        r.versions = c.versions;
+        // Finding 1322: only those levels. The three arrays are 768 bytes, written into every record of the frame
+        // whether anything had moved or not.
+        for (; moved; moved &= moved - 1)
+        {
+            const unsigned l = static_cast<unsigned>(__builtin_ctzll(moved));
+            r.sets[l] = c.sets[l];
+            r.uniforms[l] = c.uniforms[l];
+            r.versions[l] = c.versions[l];
+        }
         return Verdict::Keep;
     }
 
