@@ -4153,6 +4153,8 @@ namespace OmwWgpu
                 lastBind.commit(omw::wg::perf::LastBind::Key{ &prog, rp, frameSerial, bindGroupEpoch, texGen });
             if (fast)
                 ++perf.fastBinds;
+            if (rp)
+                ++omw::wg::perf::gPassBinds; // OT3-2367
             return true;
         }
 

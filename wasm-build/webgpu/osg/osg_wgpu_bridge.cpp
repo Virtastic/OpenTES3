@@ -4531,7 +4531,7 @@ namespace
     // nothing (OSG's State only diffs what it last applied against its stacks, so the next leaf drawn in
     // full applies its own StateSet even under the same StateGraph, and everything is as if each had).
     bool gOwedApply = false;
-    // OT3-1514 (BR1): the last leaf that drew in full (null after a kept leaf or OSG's own leaf): a leaf
+    // OT3-1514 (BR1): the last leaf, when it drew in full (null after a kept leaf, OSG's own or an empty one): a leaf
     // whose previous leaf is this one is drawn right after it, with the groups it bound still bound.
     const osgUtil::RenderLeaf* gLastDrawnLeaf = nullptr;
     // The leaf's draw kept from its record, when the record holds (wg_keep.hpp check, then the scene's
@@ -4727,9 +4727,11 @@ namespace
                     || (previous->_projection.valid() && _projection.valid() && *previous->_projection == *_projection));
             gSameState.arm(!needApply && previous && previous == gLastDrawnLeaf && sameProjection,
                 omw::wg::glquiet::gUniformApplies, omw::wg::glquiet::gTextureBinds);
+            const std::uint64_t binds = omw::wg::perf::gPassBinds;
             _drawable->draw(renderInfo);
             gSameState.disarm();
-            gLastDrawnLeaf = this;
+            // OT3-2367: one that drew nothing (a particle system without a living particle) bound nothing.
+            gLastDrawnLeaf = omw::wg::perf::gPassBinds != binds ? this : nullptr;
             gKeepAsk = KeepAsk();
             if (_dynamic)
                 state.decrementDynamicObjectCount();

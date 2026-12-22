@@ -1313,6 +1313,9 @@ namespace omw::wg::perf
     // (index 0, Keep, unused), and the records it made (the perf line's keepMiss= and keepRecords=).
     inline std::array<std::uint64_t, 8> gKeepMisses{};
     inline std::uint64_t gKeepRecords = 0;
+    // OT3-2367: draws of a render pass whose groups Scene::bindResources bound. A leaf that did not move it
+    // (a particle system without a living particle) left the groups of the draw before it bound.
+    inline std::uint64_t gPassBinds = 0;
 
     // OT3-2277: why a leaf was drawn in full: one reason each, so a frame's add up to its leaves less its
     // kept draws. Those of a record given up on stay with its slot until the next try (Backoff: up to 64
