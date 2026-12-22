@@ -67,7 +67,7 @@ import { PeerGuard } from './core/peerguard';
 import { SocialStore, fellowshipScope } from './core/socialstore';
 import { FactionChannels, factionScope } from './core/factionchat';
 import { Trades, TradeLedger, AWAY_GRACE_MS } from './core/trade';
-import { PvpPairsTable, PVP_POLICY_EVENT, partyTable, pvpRule } from './core/pvp-pairs';
+import { OwnPairs, PvpPairsTable, PVP_POLICY_EVENT, partyTable, pvpRule } from './core/pvp-pairs';
 import { StoryLicenceRows } from './core/storylicence';
 import { PvpConsent } from './core/pvp-consent';
 import { BusyFlags } from './core/busy';
@@ -4423,6 +4423,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // players in view of each other, the whole table each push, so a restarted or new peer is
   // current within 2 s.
   const pvpTable = new PvpPairsTable();
+  const ownPairs = new OwnPairs<Player>();
   const pvpRuleNow = pvpRule({
     hit: (a, v) => {
       const ap = roster.get(a);
@@ -4474,6 +4475,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-1063 (finding 018): and who is in which party (a friend's stray blow on a companion).
     body = { ...body, pt: partyTable(ids(), (id) => api.partyIdOf!(id)) };
     for (const peer of allPeersImpl()) peer.peer.sendEvent('PvpPairs', body);
+    for (const [p, own] of ownPairs.changed(roster.humansInWorld(), body)) p.peer.sendEvent('PvpPairs', own); // finding 977
   };
   // OT3-278: [limits] afkKickMin (0 = off). Staff (rank > 0), the peer and bots are exempt.
   const afkSweep = (): void => {

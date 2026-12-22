@@ -84,6 +84,25 @@ namespace MWMP
         return !mayFight && (harmful || (takesAway && !sameParty));
     }
 
+    // Finding 977: A SPELL IN FLIGHT. A spell cast at a target flies in the caster's own game, and what it
+    // touches there is what it hits. A friend or a stranger in the line stopped a fireball that could do nothing
+    // to him, and the enemy behind was not burned. It flies past a player on whom none of its effects can land;
+    // one that heals, too, meets them. `never`: an effect no player ever takes from another (combat.ts
+    // EFFECTS_NEVER_ON_PLAYERS).
+    struct BoltEffect
+    {
+        bool harmful = false;
+        bool takesAway = false;
+        bool never = false;
+    };
+    inline bool boltPassesBy(const std::vector<BoltEffect>& effects, bool mayFight, bool sameParty)
+    {
+        for (const BoltEffect& e : effects)
+            if (!e.never && !magicRefused(mayFight, e.harmful, e.takesAway, sameParty))
+                return false;
+        return true;
+    }
+
     // The server's PvpPairs {victim: attackers who may hurt them}, a whole table each time. Default
     // deny: until the first one arrives nobody may hurt another player, as in scripts/mp/avatar.lua.
     class PvpPairTable

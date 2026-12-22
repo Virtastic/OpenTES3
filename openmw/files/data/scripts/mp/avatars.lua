@@ -1768,6 +1768,19 @@ function M.applyPvpPairs(data)
     if mp.setPlayerParties then pcall(mp.setPlayerParties, parties) end
 end
 
+-- Finding 977: on a player's own client the server names only whom that player may hurt now (mostly nobody). Their
+-- shots fly past everybody else (mwworld/projectilemanager.cpp passedByOwnShot).
+function M.applyOwnPairs(data)
+    local may = {}
+    for victim, list in pairs(type(data) == 'table' and type(data.v) == 'table' and data.v or {}) do
+        local set = {}
+        for _, a in pairs(type(list) == 'table' and list or {}) do set[string.format('%.0f', tonumber(a) or 0)] = true end
+        may[string.format('%.0f', tonumber(victim) or 0)] = set
+    end
+    pcall(mp.setLocalPlayer, net.playerId or 0)
+    pcall(mp.setPvpPairs, may)
+end
+
 -- OT3-294 part 4: DOWNED, ON THE PEER. The peer resolves most damage to an avatar itself (an
 -- NPC's swing or spell, a fall, water), so the server's refusals cannot keep a downed or
 -- just-revived player safe on their own. Downed = the avatar is a CORPSE here, exactly what a
@@ -1981,7 +1994,7 @@ local function downedTick(now)
 end
 M.downedTick = downedTick
 M.handlers = {
-    MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) end end,
+    MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) else M.applyOwnPairs(data) end end,
     MP_AvatarCalms = function(data) -- finding 620
         if not mp.isSystem() or type(data) ~= 'table' then return end
         avatarCalms = {}

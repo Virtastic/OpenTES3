@@ -2070,6 +2070,7 @@ local function start()
             -- names them again).
             if not mp.isSystem() then
                 pcall(mp.setPlayerParties, {})
+                pcall(mp.setPvpPairs, {}) -- finding 977
                 pcall(mp.setLocalPlayer, 0)
             end
             -- OT3-278: the server ended our trade, released our locks and closed our barter

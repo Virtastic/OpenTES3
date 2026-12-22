@@ -11624,7 +11624,7 @@ do
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
   local avs = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('avatars.lua applies PvpPairs on the peer and pushes the policy at once',
-    avs:find("MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) end end", 1, true) ~= nil
+    avs:find("MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) else", 1, true) ~= nil
     and avs:find("M.pvpMay = may\n", 1, true) ~= nil
     and avs:find("if mp.setPvpPairs then pcall(mp.setPvpPairs, may) end\n    pushAvatarPolicy()", 1, true) ~= nil) -- finding 525: the engine too
 end
@@ -32865,6 +32865,23 @@ do
   push({ v = {} })
   local over = said()
   check('finding 970: ...and one that ends clears them', over == '1 4' and next(e2.M.pvpAble) == nil, over)
+  -- Finding 977: a player's own client hears only whom that player may hurt.
+  do
+    local own = avs:match('function M%.applyOwnPairs%(data%)(.-)\nend\n') or 'error("missing")'
+    local got, me
+    local e3 = { type = type, pairs = pairs, tonumber = tonumber, string = string, pcall = pcall, net = { playerId = 1 },
+      mp = { setPvpPairs = function(t) got = t end, setLocalPlayer = function(id) me = id end } }
+    local s3 = 'return function(data)' .. own .. '\nend'
+    local f3 = assert((loadstring or load)(s3))
+    if setfenv then setfenv(f3, e3) else f3 = assert(load(s3, 'ownpairs', 't', e3)) end
+    local hear = f3()
+    hear({ v = { ['4'] = { 1.0 } } })
+    check('finding 977: the client\'s engine learns whom its player may hurt', me == 1 and got['4'] and got['4']['1'] == true)
+    hear({ v = {} })
+    check('finding 977: ...and that it is nobody any more', next(got) == nil)
+    check('finding 977: ...which a client hears, and the peer its whole table',
+      avs:find('if mp.isSystem() then M.applyPvpPairs(data) else M.applyOwnPairs(data) end', 1, true) ~= nil)
+  end
   check('finding 970: global.lua gives avatars.lua the tagging', g:find('av.retagAvatar = applyAvatarPhase', 1, true) ~= nil)
 end
 
