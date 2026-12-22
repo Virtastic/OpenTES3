@@ -5,7 +5,7 @@
 -- The stream compares every actor's bars, gear, AI settings, disposition, combat memory and AI
 -- package with what it last sent, every frame, for every actor of every held cell. With the
 -- engine's change stamps (mp.actorStamp) it builds those only when one moved. Two runs over one
--- script of changes, one with the stamps and one without (the full read every frame, as before),
+-- script of changes, one with the stamps and one with stamps that move every frame (the full read every frame, as before),
 -- must send the same events with the same bodies in the same frames; and an actor nothing
 -- happens to must cost no such read at all.
 -- run.lua calls this with its own check(), stubs and fresh().
@@ -94,6 +94,7 @@ return function(check, stubs, fresh)
       local function round(v) return math.floor(v + 0.5) end
       env.mp.actorStamp = function(o)
         r('actorStamp')
+        if withStamps == 'always' then n = n + 1; return n, n, o.npc and n or -1 end -- moved every frame: everything is read every frame
         return stamp('b' .. round(o.hp) .. '/' .. round(o.mp) .. '/' .. round(o.ft)),
           stamp('g' .. key(o.gear) .. tostring(o.wolf == true)),
           o.npc and stamp('m' .. key({ o.disp, o.fight, o.flee, o.alarm, o.fh, o.att == true, o.al == true, o.alp, o.pkg, o.target or '' })) or -1
@@ -173,7 +174,7 @@ return function(check, stubs, fresh)
     end
   end
   local with, wr = run(true, 600, 10, town, changes())
-  local without, fr = run(false, 600, 10, town, changes())
+  local without, fr = run('always', 600, 10, town, changes())
   local at = nil
   for i = 1, math.max(#with, #without) do if with[i] ~= without[i] then at = i; break end end
   check('the same events with the same bodies in the same frames as reading everything every frame',

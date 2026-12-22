@@ -685,6 +685,8 @@ actors.mindGen = 0
 -- only when something had been sent, so an NPC nobody touched was read in full on every frame, in
 -- every held cell. It moves on after every read, and each actor has its own place in the half second
 -- (`at` = which of its reads, 0..1), so a cell's actors do not all fall on one frame.
+-- With the engine's stamps (finding 610) gear and mood are read only when they moved, so there is
+-- nothing to spread: a change goes out in its own frame, and the next one half a second later.
 actors.beats = 0
 function actors.nextBeat(tracked, now, at)
     if not tracked.beat then actors.beats = (actors.beats + 1) % 10; tracked.beat = actors.beats / 10 end
@@ -857,7 +859,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- player equipment path sends ids.
         if (not tracked.nextEquip or now >= tracked.nextEquip)
             and (gearStamp == nil or gearStamp ~= tracked.gearStamp) then
-            tracked.nextEquip = actors.nextBeat(tracked, now, 0)
+            if gearStamp == nil then tracked.nextEquip = actors.nextBeat(tracked, now, 0) end
             local okEq, eq = pcall(function() return types.Actor.getEquipment(obj) end)
             if okEq and eq then
                 tracked.gearStamp = gearStamp
@@ -881,6 +883,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 local fp = table.concat(parts, ',') .. (wolf and '|ww' or '')
                 if fp ~= tracked.equipFp then
                     tracked.equipFp = fp
+                    if gearStamp ~= nil then tracked.nextEquip = now + EQUIP_MIN_INTERVAL end
                     mp.sendEvent('ActorEquip',
                         withAddr({ cellKey = cellKey, epoch = epoch, slots = slots, ww = ww }, obj))
                 end
@@ -942,7 +945,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- (mindStamp -1: no NPC, so no disposition, and getBaseDisposition only threw for it.)
         if (not tracked.nextDisp or now >= tracked.nextDisp) and mindStamp ~= -1
             and (mindStamp == nil or mindStamp ~= tracked.mindStamp or tracked.mindGen ~= actors.mindGen) then
-            tracked.nextDisp = actors.nextBeat(tracked, now, 0.6)
+            if mindStamp == nil then tracked.nextDisp = actors.nextBeat(tracked, now, 0.6) end
             local ownPlayer = world.players[1]
             if ownPlayer and ownPlayer:isValid() then
                 tracked.mindStamp, tracked.mindGen = mindStamp, actors.mindGen
@@ -955,6 +958,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 local dispFp = tostring(disp) .. '|' .. aiFp(ai) .. (cm and ('|' .. cmFp(cm)) or '') .. (ap and ('|' .. apFp(ap)) or '')
                 if okD and type(disp) == 'number' and dispFp ~= tracked.dispVal then
                     tracked.dispVal = dispFp
+                    if mindStamp ~= nil then tracked.nextDisp = now + EQUIP_MIN_INTERVAL end
                     local body = withAddr({ cellKey = cellKey, epoch = epoch, disposition = disp, ai = ai }, obj)
                     if body then body.cm = cm; body.ap = ap end
                     mp.sendEvent('ActorDisposition', body)
