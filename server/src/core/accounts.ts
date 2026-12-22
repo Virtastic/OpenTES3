@@ -952,6 +952,14 @@ export class AccountStore {
     return true;
   }
 
+  /** Finding 1253: the accounts whose e-mail a PROVIDER verified to be this one (never a typed address: anybody
+   *  can type yours). For telling a player which sign-in is theirs, never for signing them in (H6). */
+  keysByVerifiedEmail(email: string): string[] {
+    const rows = this.db.prepare(`SELECT key FROM accounts WHERE json_extract(doc, '$.emailVerified') = 1
+      AND lower(json_extract(doc, '$.email')) = ?`).all(email.trim().toLowerCase()) as { key: string }[];
+    return rows.map((r) => r.key);
+  }
+
   /**
    * Every account on disk. Small by construction — a self-hosted world's account table is
    * hundreds of rows, not millions — so the dashboard's browser and the first-run check can

@@ -172,6 +172,7 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
         // (never required) when it signs in an existing one.
         const invite = url.searchParams.get('invite');
         if (invite !== null && invite.trim() !== '') pending.invite = invite.slice(0, 128);
+        if (url.searchParams.get('second') === '1') pending.second = true;
       }
     }
     setCookie(res, STATE_COOKIE, started.state, {
@@ -228,6 +229,15 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
     const known = identities.get(identity.iss, identity.sub);
     let redeemed = false; // OT3-700: this sign-in presented the right invite code
     if (!known) {
+      // Finding 1253: THE OTHER SIGN-IN. This person proved an e-mail address that already has an account here,
+      // made with the other provider: they came back and picked the wrong button. They used to be asked for an
+      // invite code, or given a second, empty account. Told, never let in: an e-mail is not a key (H6).
+      if (identity.email && !pending.second && !pending.adminMode) {
+        const theirs = accounts.keysByVerifiedEmail(identity.email)
+          .flatMap((k) => identities.listForAccount(k)).map((r) => oidc.providerOf(r.iss)).find((p) => p !== undefined && p !== provider);
+        if (theirs)
+          return fail(req, res, 'other_provider', `this verified email has an account made with ${theirs}`, ip, `&mpwith=${theirs}&mpfor=${provider}`);
+      }
       if (!config.login.allowRegistration)
         return fail(req, res, 'registration_disabled', 'this server does not accept new accounts', ip);
       // Google and Discord tell us whether the address is verified (oidc.ts keeps it only

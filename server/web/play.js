@@ -296,6 +296,7 @@
     const wait = Number(/[#&]mpwait=(\d{1,6})(?:&|$)/.exec(hash)?.[1] || 0);
     const minutes = Math.ceil(wait / 60);
     const waitWords = !minutes ? 'a few minutes' : minutes === 1 ? '1 minute' : `${minutes} minutes`;
+    const named = (k) => Object.keys(NICE).find((p) => new RegExp('[#&]' + k + '=' + p + '(?:&|$)').test(hash)) || '';
     // The codes server/src/auth/routes.ts sends back. The ONE map: /join forwards its mperror here.
     const said = {
       registration_disabled: 'This server is not taking new players.',
@@ -303,10 +304,14 @@
       invite_required: refusedCode
         ? `This server is invite-only, and "${refusedCode}" is not its invite code. A code looks like XXXX-XXXX-XXXX. `
           + 'Enter yours above and sign in again.'
-        : 'This server is invite-only, and that sign-in came with no invite code. Enter your code above and sign in again.',
+        : 'This server is invite-only, and that sign-in came with no invite code. Enter your code above and sign in again. '
+          + 'Played here before? That was another account: use the sign-in you started with.',
       // Finding 1251: the tries are counted per connection, so it may have been somebody else on it.
       invite_locked: 'Your code was not checked: too many invite codes have been tried in a short time. '
         + `Try again in ${waitWords}. Returning players can sign in as usual.`,
+      // Finding 1253: the same person, the other button.
+      other_provider: NICE[named('mpwith')] ? `You already have an account here with this e-mail address, made with ${NICE[named('mpwith')]}. `
+        + `Sign in with ${NICE[named('mpwith')]} to find your characters.` : '',
       email_unverified: 'New accounts need a verified email address at that provider. Verify it there, then sign in again.',
       signup_limited: 'Too many new accounts from your network. Wait a while before trying again.',
       banned: 'This account is banned from this server.',
@@ -326,7 +331,9 @@
       bad_callback: 'The sign-in came back incomplete. Try again.',
       account: 'The server could not set up your account. Try again; if it keeps happening, tell whoever runs this server.',
     }[code];
-    note(said ? esc(said) + (code === 'invite_required' ? helpLink : '')
+    const secondAccount = code === 'other_provider' && NICE[named('mpfor')]
+      ? ` <a href="/auth/${named('mpfor')}/start?second=1${esc(invited ? '&invite=' + encodeURIComponent(invited.trim()) : '')}">Make a second account with ${NICE[named('mpfor')]} instead.</a>` : '';
+    note(said ? esc(said) + (code === 'invite_required' ? helpLink : '') + secondAccount
       : `Sign-in did not finish (${esc(code.replace(/_/g, ' '))}). Try again.`, 'err');
   }
 })();

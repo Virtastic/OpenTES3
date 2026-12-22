@@ -1120,3 +1120,38 @@ test('redirectUri lists one callback per domain and the request origin picks it 
   assert.equal(pickRedirectUri(both, 'https://evil.example'), 'https://a.example/auth/google/callback');
   assert.equal(pickRedirectUri('https://x/cb', ''), 'https://x/cb', 'a single URI behaves as before');
 });
+
+// Finding 1253: A RETURNING PLAYER WHO PICKS THE OTHER SIGN-IN. Same person, same verified e-mail, the other
+// provider: on an invite-only server they were asked for an invite code, on an open one they got a second, empty
+// account without a word ("my characters are gone"). The account is still never matched by e-mail (H6): they
+// are told which sign-in is theirs, and may still make a second account on purpose.
+test('1253: the other provider with the same verified e-mail is told which sign-in the account has', async (t) => {
+  for (const requireInvite of [true, false]) await t.test(requireInvite ? 'invite-only' : 'open sign-up', async (tt) => {
+    const h = await boot(tt, { login: { requireInvite } });
+    const go = async (provider: 'google' | 'discord', spec: CodeSpec, qs = '') => {
+      const { authorize, cookie } = await startFlow(h, provider, qs); const idp = provider === 'google' ? h.idp : h.idp2;
+      const f = fragment((await callback(h, provider, idp.issueCode(authorize, spec), authorize.searchParams.get('state') ?? '', cookie)).headers.get('location'));
+      return { ticket: !!f.get('mpticket'), error: f.get('mperror'), with: f.get('mpwith'), for: f.get('mpfor') };
+    };
+    const inv = requireInvite ? `?invite=${readInviteCode(h.dataDir)}` : '';
+    assert.equal((await go('google', { sub: 'g-1', email: 'Nerevar@example.test' }, inv)).ticket, true);
+    const told = { ticket: false, error: 'other_provider', with: 'google', for: 'discord' };
+    assert.deepEqual(await go('discord', { sub: 'd-1', email: 'nerevar@example.test' }), told);
+    assert.deepEqual(await go('discord', { sub: 'd-1', email: 'nerevar@example.test' }, inv), told, 'with the code too: no second account by accident');
+    assert.equal((await accountNames(h.dataDir)).length, 1);
+    // Nobody is signed in to an account they did not prove: the first account still opens with Google only.
+    assert.equal((await go('google', { sub: 'g-1', email: 'nerevar@example.test' })).ticket, true);
+    // On purpose: a second account, behind the same gate as any new one.
+    const second = inv ? `${inv}&second=1` : '?second=1';
+    if (requireInvite) assert.equal((await go('discord', { sub: 'd-1', email: 'nerevar@example.test' }, '?second=1')).error, 'invite_required');
+    assert.equal((await go('discord', { sub: 'd-1', email: 'nerevar@example.test' }, second)).ticket, true);
+    assert.equal((await accountNames(h.dataDir)).length, 2);
+    assert.equal((await go('discord', { sub: 'd-1', email: 'nerevar@example.test' })).ticket, true, 'and it signs in like any other from then on');
+    // Another person, and an e-mail somebody only typed in, are no reason to hold anybody up.
+    assert.equal((await go('discord', { sub: 'd-2', email: 'vivec@example.test' }, inv)).ticket, true);
+    const store = new AccountStore(h.dataDir); const typed = (await store.get('typed')) ?? (await store.createSso('typed'));
+    if (typeof typed === 'string') throw new Error(typed);
+    store.setEmail(typed, 'almalexia@example.test'); await store.close();
+    assert.equal((await go('discord', { sub: 'd-3', email: 'almalexia@example.test' }, inv)).ticket, true);
+  });
+});

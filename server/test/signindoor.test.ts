@@ -55,6 +55,7 @@ export async function door(o: Opts = {}) {
   return {
     session: session.m, local: local.m, went, links, field: () => by('inviteCode'),
     note: () => (by('note')!.hidden ? '' : by('note')!.html.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')),
+    html: () => by('note')!.html,
     type: (v: string) => { const f = by('inviteCode')!; f.value = v; f.fire('input'); },
     sent: () => links().map((h) => new URL(h).searchParams.get('invite')),
   };
@@ -103,4 +104,13 @@ test('1251: after a cancelled sign-in the code is still there to be read and cha
 test('an invite link still asks for nothing', async () => {
   const d = await door({ search: '?invite=ABCD-EFGH-JKMN' });
   assert.equal(d.field(), undefined); assert.deepEqual(d.sent(), ['ABCD-EFGH-JKMN', 'ABCD-EFGH-JKMN']); assert.match(d.note(), /ready/);
+});
+
+test('1253: the other sign-in is named, with a way to a second account; a refusal without a code says what a returning player did', async () => {
+  const d = await refused('other_provider', 'ABCD-EFGH-JKMN', '&mpwith=google&mpfor=discord');
+  assert.match(d.note(), /already (play|have an account) here/i); assert.match(d.note(), /Sign in with Google/);
+  assert.match(d.html(), /href="\/auth\/discord\/start\?second=1&amp;invite=ABCD-EFGH-JKMN"/);
+  assert.doesNotMatch((await refused('other_provider', undefined, '&mpwith=evil"><b>&mpfor=javascript:x')).html(), /evil|javascript/);
+  assert.doesNotMatch((await refused('other_provider', undefined, '&mpwith=constructor&mpfor=constructor')).html(), /constructor|function/);
+  assert.match((await refused('invite_required')).note(), /played here before/i);
 });
