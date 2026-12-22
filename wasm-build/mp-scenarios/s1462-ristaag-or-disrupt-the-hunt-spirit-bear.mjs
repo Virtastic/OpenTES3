@@ -120,7 +120,9 @@ export default async function run(ctx) {
     noDeath(ctx, a.name, 'fighting the bear');
     await stageIs(a, 'bm_bearhunt1', 75, "the Spirit Bear's death (spiritBearScript OnDeath, BearHunt1 >= 60)");
     await ctx.sleep(4_000);
-    assert.ok(await b.eval(standingExpr(BEAR)), `the bear died on B's screen too: A's kill was shared`);
+    // Both have the bear by the same quest fact, so it may be one body: the server stands the bystander's up again (OT3-803). A
+    // shared death would lie there for two game hours.
+    await b.waitFor(standingExpr(BEAR), 30_000, `the bear died on B's screen too and stayed down: A's kill was shared`);
     assert.equal(await stage0(b, 'bm_bearhunt2'), 30, "A's kill moved B's BM_BearHunt2");
     assert.equal(await stage0(b, 'bm_bearhunt1'), 0, "A's kill wrote B's BM_BearHunt1");
     let da = new Set(), db = new Set();
