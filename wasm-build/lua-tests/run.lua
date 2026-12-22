@@ -14985,6 +14985,37 @@ do
   check('881: and the caster\'s own copy', combat.mindRefusal(mineCopy, 3, 'commandcreature') == nil)
   local questCopy = { recordId = 'bm_bear_be_unique', contentFile = 'bloodmoon.esm', fight = 30, tags = { 'kA' }, position = at(100) }
   check('881: and a copy only the caster\'s quest shows', combat.mindRefusal(questCopy, 3, 'commandcreature') == nil)
+  -- OT3-1063 finding 964: ANOTHER PLAYER'S SUMMON OR COMPANION IS THEIRS. Command, Frenzy, Calm,
+  -- Demoralize and Rally carry no Harmful flag, so no other rule stopped them: one Command Creature
+  -- walked off with somebody else's Golden Saint or pack animal.
+  do
+    local MP = package.loaded['openmw.mp']
+    local savedSides, savedStore = MP.sidesMayFight, package.loaded['openmw.storage']
+    local may = false
+    MP.sidesMayFight = function(a, b) return not (a == bodies[3] and b.owner == 4) or may end
+    local pt = { ['3'] = 7, ['4'] = 8 }
+    package.loaded['openmw.storage'] = { globalSection = function() return {
+      getCopy = function(_, k) if k == 'parties' then return pt end end,
+      get = function(_, k) if k == 'parties' then return pt end end } end }
+    local saint = { id = 'saint', recordId = 'golden saint_summon', fight = 0, owner = 4, position = at(100) }
+    local guarPack = { id = 'pack', recordId = 'guar_pack', fight = 0, owner = 4, variant = true, position = at(100) }
+    package.loaded['scripts.mp.actors'] = { combatFoeOf = function(o) return o.foe end,
+      followersOf = function(pid) return tonumber(pid) == 4 and { a = { obj = saint }, b = { obj = guarPack } } or {} end }
+    local function refused(o, e) return combat.mindRefusal(o, 3, e) ~= nil end
+    check('964: a stranger\'s Command never takes my summon', refused(saint, 'commandcreature'))
+    check('964: ...nor my own private pack animal', refused(guarPack, 'commandcreature'))
+    check('964: ...nor does their Frenzy, Calm, Demoralize or Rally touch it', refused(saint, 'frenzycreature')
+      and refused(saint, 'calmcreature') and refused(saint, 'demoralizecreature') and refused(saint, 'rallycreature'))
+    pt = { ['3'] = 7, ['4'] = 7 }
+    check('964: a party friend\'s Command or Frenzy neither', refused(saint, 'commandcreature') and refused(saint, 'frenzycreature'))
+    check('964: ...but their Calm and Rally still do, as before', not refused(saint, 'calmcreature') and not refused(saint, 'rallycreature'))
+    may = true
+    check('964: in a duel it is fair game', not refused(saint, 'commandcreature') and not refused(saint, 'calmcreature'))
+    may = false
+    check('964: my own summon still obeys me', not refused({ id = 'own', recordId = 'scamp_summon', fight = 0, owner = 3, position = at(100) }, 'commandcreature'))
+    MP.sidesMayFight, package.loaded['openmw.storage'] = savedSides, savedStore
+    package.loaded['scripts.mp.actors'] = { combatFoeOf = function(o) return o.foe end }
+  end
   T.Actor.stats.ai, package.loaded['openmw.mp'].refPhases = savedAi, savedMp
   package.loaded['scripts.mp.variants'] = nil
   package.loaded['scripts.mp.actors'] = nil
@@ -16800,6 +16831,44 @@ do
       package.loaded['openmw.storage'], package.loaded['scripts.mp.actors'], env.mp.sidesMayFight = savedStorage, savedActors, savedSides
       cast, clock = {}, clock + 100
       step(0.1)
+    end
+    -- OT3-1063 findings 962 and 964: what harms never lands on another player's companion or summon, what
+    -- helps does, and the peer's log says the cast came (the engine's own gate says nothing).
+    do
+      local said, savedPrint, savedSides = {}, print, env.mp.sidesMayFight
+      env.core.magic.effects.records.restorehealth = { harmful = false }
+      env.core.magic.spells.records['mixed'] = { id = 'mixed', effects = { { id = 'firedamage' }, { id = 'restorehealth' } } }
+      local summon = mkObj('s1', 'scamp_summon')
+      local fight0 = env.types.Actor.stats.ai
+      env.types.Actor.stats.ai = { fight = function() return { modified = 90, base = 90 } end }
+      local function at_(sid, indexes) combat.handlers.MP_CombatSpellHit({ attackerId = 5, spellId = sid, indexes = indexes,
+        target = { ref = summon, cellKey = '3,4' } }) end
+      local function withheld() local c = 0 for _, l in ipairs(said) do if l:find('scamp_summon: firedamage of', 1, true) and l:find('from player 5 withheld', 1, true) then c = c + 1 end end return c end
+      print = function(...) said[#said + 1] = tostring((...)) end
+      local okRun, errRun = pcall(function()
+        env.mp.sidesMayFight = function() return false end
+        cast = {}
+        at_('fire bite', { 0 })
+        local n1, w1 = #cast, withheld()
+        at_('mixed', { 0, 1 })
+        local mixed = cast[1]
+        land(5, summon, 'viper', { 0 })
+        local n3 = #cast
+        env.mp.sidesMayFight = function() return true end
+        cast, said = {}, {}
+        at_('fire bite', { 0 })
+        local duel, wd = #cast, withheld()
+        print = savedPrint
+        check('finding 962: a friend\'s Fire Bite does not land on my summon', n1 == 0, n1)
+        check('finding 962: ...and the peer says it came and was withheld', w1 == 1, w1)
+        check('finding 962: of a mixed spell only what helps lands', mixed ~= nil and #mixed.a.effects == 1 and mixed.a.effects[1] == 1,
+          mixed and #mixed.a.effects)
+        check('finding 962: nor does an enchanted strike', n3 == 1, n3)
+        check('finding 962: in a duel it lands', duel == 1 and wd == 0, duel .. '/' .. wd)
+      end)
+      print = savedPrint
+      check('finding 962: the block ran', okRun, tostring(errRun))
+      env.types.Actor.stats.ai, env.mp.sidesMayFight, cast = fight0, savedSides, {}
     end
     -- Without the peer's body of the striker nothing is thrown.
     check('a strike whose striker or victim is gone is dropped', pcall(land, 77, nil, 'viper', { 0 }) and #cast == 0)

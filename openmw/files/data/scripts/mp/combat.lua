@@ -53,9 +53,26 @@ local lastHitTaken = nil -- diagnostic mirror for the scenarios
 local MIND_GATED = { calmhumanoid = true, calmcreature = true, demoralizehumanoid = true, demoralizecreature = true,
     rallyhumanoid = true, rallycreature = true, frenzycreature = true, commandcreature = true }
 local MIND_CLEAR_RANGE = 2048
+-- OT3-1063 findings 962 and 964: ANOTHER PLAYER'S SUMMON, COMPANION OR COMMANDED CREATURE, on the peer:
+-- the body stands on the side of a player `attackerId` may not fight (the engine's one pair rule,
+-- mp.sidesMayFight). False for an actor of the world, one's own, and in a duel.
+function combat.anothers(victim, attackerId)
+    local body = attackerId ~= nil and deps and deps.puppetObjOf and deps.puppetObjOf(tonumber(attackerId)) or nil
+    if not (body and mp.sidesMayFight) then return false end
+    local ok, may = pcall(mp.sidesMayFight, body, victim)
+    return ok and may == false
+end
 function combat.mindRefusal(victim, attackerId, effectId)
     local id = string.lower(tostring(effectId))
     if not MIND_GATED[id] or attackerId == nil then return nil end
+    -- Finding 964: none of these is flagged Harmful, so nothing else stopped them, and a stranger's Command
+    -- Creature led somebody's Golden Saint or pack animal away. Asked before the copies: a bought
+    -- animal is its owner's private one, and a party friend sees it. A friend's Calm, Demoralize
+    -- and Rally stay as they were (an area of theirs reaches the friend's companion too).
+    if combat.anothers(victim, attackerId) and (id == 'commandcreature' or id == 'frenzycreature'
+        or combat.friendlyLeaders(victim, attackerId) ~= 'party') then
+        return 'another player\'s companion'
+    end
     if variants.isVariant(victim) then return nil end
     local okA, actorsMod = pcall(require, 'scripts.mp.actors')
     local foe = okA and actorsMod.combatFoeOf and actorsMod.combatFoeOf(victim) or nil
@@ -650,10 +667,15 @@ landSpell = function(victim, data)
         -- (server/src/core/combat.ts EFFECTS_NEVER_ON_*, same table).
         local never = (data.target and data.target.playerId ~= nil) and NEVER_ON_PLAYERS or NEVER_ON_ACTORS
         local allowed = {}
+        local others = data.target and data.target.playerId == nil and combat.anothers(victim, data.attackerId)
         for _, i in ipairs(indexes) do
             local e = effects[i + 1]
             local mindWhy = e and data.target and data.target.playerId == nil and combat.mindRefusal(victim, data.attackerId, e.id)
-            if data.strike then
+            if others and combat.effectHarms(e) then
+                -- Finding 962: the engine refuses it too (spelleffects.cpp), and says nothing.
+                print(string.format('[mp] %s: %s of %s from player %s withheld, another player\'s companion',
+                    tostring(victim.recordId), tostring(e and e.id), tostring(spellId), tostring(data.attackerId)))
+            elseif data.strike then
                 allowed[#allowed + 1] = i -- the peer's own avatar struck: nothing came over the wire
             elseif e and never[string.lower(tostring(e.id))] then
                 print(string.format('[mp] spell %s: effect %s refused on this target', tostring(spellId), tostring(e.id)))
@@ -1032,6 +1054,11 @@ function combat.onForkHit(data)
     if combat.requestFork(data.actor, pid, hp, nil, data.attacker) then combat.askSiders(data.actor, pid, data.leaders) end -- OT3-553, OT3-808
 end
 
+function combat.effectHarms(e) -- an effect nobody can read counts as harm
+    local okH, harmful = pcall(function() return core.magic.effects.records[e.id].harmful end)
+    return not okH or harmful ~= false
+end
+
 -- OT3-550: does this cast carry a harmful effect that would land (the record decides, as the
 -- beneficial filter in MP_CombatSpellHit does)? `effects` = the record's effect list (default:
 -- looked up by the spell id). A cast its sender calls beneficial lands only its harmless effects;
@@ -1049,8 +1076,7 @@ function combat.castHarms(data, effects)
         for _, e in ipairs(effects) do picked[#picked + 1] = e end
     end
     for _, e in ipairs(picked) do
-        local okH, harmful = pcall(function() return core.magic.effects.records[e.id].harmful end)
-        if not okH or harmful ~= false then return true end
+        if combat.effectHarms(e) then return true end
     end
     return false
 end
