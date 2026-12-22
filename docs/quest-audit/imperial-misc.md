@@ -19,7 +19,7 @@ the quest matrix. Ids and stage numbers only. The town, wilderness and Daedric s
 No known defect is open in these three lines. 25 plans carry finding 471 or 503 (a friend refused although they missed nothing),
 14 carry 505 (a friend credited the writer's failure), 4 carry 504 (a reward lost), 2 carry 480 (cures cast on an NPC), and one
 each 469, 500, 501 and 502; a plan can carry several.
-32 plans are in a scenario that is written and has never been run.
+35 plans are in a scenario that is written and has never been run (s1410 to s1416, s1420, s1761).
 
 ## How deep this went
 
@@ -79,7 +79,7 @@ each 469, 500, 501 and 502; a plan can carry several.
 | tt_assarnibibi (100, 110) | 1 item | played: s1161 | read | test | read | 100 hands the ebony mail on, so a credited friend has it too |
 | tt_balur (100) | talk only | read | fixed 502 | test | read | the shrine's spell is handed on with 100. The first stage's writer is the script on active_dae_molagbal2, not the abandoned shrinebalur |
 | tt_compassion (100, 200) | 1 private kill, 1 item | played: s484 | fixed 505 | test | read | bulfim_gra_shugarz: cured on each character's own copy, by potion too. Before 505, 200 (she died) reached only a friend already at 100 |
-| tt_curingtouch (100, 200) | 1 private kill | fixed 480 | fixed 505 | test | read | lette is cured on each character's own copy; a stranger's cure takes nothing away. 200 (she died) stays with the one who reports it |
+| tt_curingtouch (100, 200) | 1 private kill | fixed 480 | fixed 505 | test | read | lette is cured on each character's own copy; a stranger's cure takes nothing away. 200 (she died) stays with the one who reports it. Written, never run: s1761 (she dies for one of two friends) |
 | tt_dagonfel (100) | 1 item | read | read | test | read |  |
 | tt_diseasecarrier (100, 110) | 1 private kill, 1 item | read | fixed 505 | test | fixed 469 | tanusea veloth is sent away by a script of the character's own (TeleportTanusea); finding 469 covers a relog in between |
 | tt_falseincarnate (100) | 1 private kill, 1 item | played: s1165 | fixed 471, 504 | test | read | three lines write 100 and one adds potions: each member reports for themselves |
@@ -100,7 +100,7 @@ each 469, 500, 501 and 502; a plan can carry several.
 | tt_puzzlecanal (100) | 1 item | played: s1160 | read | test | read | the bridges and the drowning are per character (client class script); 50 before 100. written, never run: s1420 (the drowning room) |
 | tt_rilmsshoes (100, 110) | 1 item | read | read | test | read |  |
 | tt_ruddyman (100) | 1 hostile kill, 1 item | played: s1160 | read | fixed 500 | read | one kill of dreugh_koal kept him down for everybody for 72 game hours, and the shrine wants the own kill for its cuirass |
-| tt_sanctusshrine (100, 110) | talk only | read | fixed 501 | test | read | stage 20 is a vow of silence: credited, a friend broke it with their next word (70). It is now each member's own to take. A broken vow (70) is not credited |
+| tt_sanctusshrine (100, 110) | talk only | read | fixed 501 | test | read | stage 20 is a vow of silence: credited, a friend broke it with their next word (70). It is now each member's own to take. A broken vow (70) is not credited. Written, never run: s1761 (the vow) |
 | tt_sevengraces (100) | talk only | played: s1160 | read | test | played: s1160 | the steward's completedGraces is a local on each character's own client; it needs one cell change after the seventh shrine, as in vanilla |
 | tt_staralor (100) | 1 hostile kill | read | fixed 471, 503 | test | read | stage 60 has only an abandoned writer |
 | tt_stopmoon (100) | 5 items | played: s1160 | read | test | read |  |
@@ -180,7 +180,7 @@ each 469, 500, 501 and 502; a plan can carry several.
 | ic27_oracle (50, 55) | 1 item | read | read | test | read | written, never run: s1416 |
 | ic27_oracle_a | 2 items | read | read | test | read | adusamsi assurnarairan is hidden per character. written, never run: s1416 |
 | ic28_urjorad (50, 55) | 2 hostile kills, 1 item | read | fixed 505 | test | read | 55 wants both assassins dead: own tally; 50 is the scroll. written, never run: s1416 |
-| ic29_crusher (50) | 1 item | played: s1140 | fixed 504 | test | read | the line's end: one of two hammers by Blunt Weapon skill, so each member hands in their own |
+| ic29_crusher (50) | 1 item | played: s1140 | fixed 504 | test | read | the line's end: one of two hammers by Blunt Weapon skill, so each member hands in their own. Written, never run: s1761 (a party's two hand-ins) |
 | ic2_muck (5, 50) | 2 items | read | fixed 471, 504 | test | read | 15: a spell of the player's choice, so each member asks for their own |
 | ic2_muck_not (1) | talk only | read | read | test | read |  |
 | ic30_imperial_veteran (1, 10) | talk only | read | read | test | read |  |
