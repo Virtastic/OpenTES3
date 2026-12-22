@@ -1239,6 +1239,85 @@ local function effectKey(n)
     return n.kind .. '|' .. tostring(id) .. '|' .. tostring(n.recordId or '') .. '|' .. tostring(n.by or '')
 end
 M.effectKey = effectKey
+-- FINDING 435: AND SO ARE THESE. Each says what a ref, a region or a script IS now, and a script
+-- (or an AI) that says it every frame queued a note a frame: at 30 fps the queue grew by ten a
+-- second for as long as that ran, first in first out, and a one-shot story note behind it (the
+-- Dark Brotherhood's PlaceAtPC, a dialogue result's Enable) went out minutes later, from a cell
+-- its player had left, where the server refuses it. One pending note per key, the latest value;
+-- events (spawn, say, confiscate, scriptactivate, defaultactivate) are never merged.
+local LEVEL_KINDS = {
+    aidone = true, position = true, enable = true, disposition = true, weather = true, modregion = true,
+    scriptcombat = true, crimecombat = true, crimepursue = true, startscript = true, clientstartscript = true,
+}
+local pendingLevels = {} -- key -> the pending note
+local lastEnable = {} -- ref id -> the newest pending enable note of that ref
+local function levelKey(n)
+    if not LEVEL_KINDS[n.kind] then return nil end
+    local id = n.ref and n.ref.id
+    local what
+    if n.kind == 'weather' or n.kind == 'modregion' then what = n.region
+    elseif n.kind == 'startscript' or n.kind == 'clientstartscript' then what = n.recordId
+    else what = id end
+    if what == nil then return nil end
+    return n.kind .. '|' .. tostring(what) .. '|' .. tostring(id or '') .. '|' .. tostring(n.by or '')
+        .. '|' .. (n.kind == 'enable' and tostring(n.script or '') or '')
+end
+local function forgetLevel(n)
+    if not n._levelKey then return end
+    if pendingLevels[n._levelKey] == n then pendingLevels[n._levelKey] = nil end
+    local id = n.kind == 'enable' and n.ref and n.ref.id
+    if id and lastEnable[id] == n then lastEnable[id] = nil end
+end
+-- True when `n` was folded into the pending note that already says it.
+function M.mergeLevelNote(n)
+    local key = levelKey(n)
+    if not key then return false end
+    local prev = pendingLevels[key]
+    local id = n.kind == 'enable' and n.ref.id
+    if prev and id and lastEnable[id] ~= prev then
+        -- Another script (or causer) toggled the ref since: this one's value is the newest, so it
+        -- goes behind that one. The old note goes, or two scripts at odds would still pile up.
+        for i, p in ipairs(pendingNotes) do if p == prev then table.remove(pendingNotes, i) break end end
+        forgetLevel(prev)
+        prev = nil
+    end
+    if prev then
+        local keep = {}
+        if n.kind == 'position' then
+            keep.cellKey, keep.count = prev.cellKey, prev.count -- the cell somebody holds it in
+        elseif n.kind == 'disposition' then
+            -- A set and a mod in a row are one set, from what the first started from.
+            local value, before = tonumber(n.value), tonumber(n.before)
+            if value and before then
+                keep.before, keep.recordId = prev.before, 'set'
+                keep.value = n.recordId == 'set' and value or before + value
+            end
+        end
+        for k, v in pairs(n) do prev[k] = v end
+        for k, v in pairs(keep) do prev[k] = v end
+        return true
+    end
+    pendingLevels[key], n._levelKey = n, key
+    if id then lastEnable[id] = n end
+    return false
+end
+-- A move still under way (count 0: SetPos, Move, MoveWorld every frame) sends nothing by itself:
+-- actors.notePosition holds it until the actor comes to rest. It needs no slot, unless a jump of
+-- the same actor is still waiting for one: then it moves that jump's end.
+local function takeSettlingMove(n)
+    if n.kind ~= 'position' or n.count ~= 0 then return false end
+    local key = levelKey(n)
+    if key and pendingLevels[key] then return M.mergeLevelNote(n) end
+    local ok, err = xpcall(function() M.dispatchNote(n) end, tostring)
+    if not ok then print('[mp] script note position failed: ' .. tostring(err)) end
+    return true
+end
+-- Only a cell's holder relays a finished AI package (actors.noteAiDone); a client that holds
+-- nothing would spend a slot on a note its handler drops.
+local function uselessAiDone(n)
+    return n.kind == 'aidone' and not mp.isSystem()
+        and not (actors.isHolderOf and actors.isHolderOf(n.cellKey))
+end
 local function queueNote(n)
     if objects.EFFECT_KINDS and objects.EFFECT_KINDS[n.kind] then
         local key = effectKey(n)
@@ -1254,6 +1333,8 @@ local function queueNote(n)
             return
         end
         if key then pendingEffects[key] = n; n._effectKey = key end
+    elseif M.mergeLevelNote(n) then
+        return
     end
     pendingNotes[#pendingNotes + 1] = n
 end
@@ -1350,6 +1431,7 @@ local function scriptNotesTick()
                 -- queued behind the meter: it tags the bounty raise within quests.lua's window.
                 if not mp.isSystem() then pcall(quests.noteThiefShout, now, n.recordId) end
             elseif fx and fx.take(n, now) then -- taken by scriptfx
+            elseif uselessAiDone(n) or takeSettlingMove(n) then -- finding 435: no slot of the meter
             elseif n.kind == 'enable' and objects.claimEnableNote then
                 -- OT3-869: muted or not is decided now, against the watch as it stands when the
                 -- engine wrote the note; the meter may hold it past the next enable poll.
@@ -1378,6 +1460,7 @@ local function scriptNotesTick()
     while #pendingNotes > 0 and noteSendCount < NOTE_SENDS_PER_SEC do
         local n = table.remove(pendingNotes, 1)
         if n._effectKey then pendingEffects[n._effectKey] = nil end
+        forgetLevel(n)
         batch[#batch + 1] = n
         noteSendCount = noteSendCount + 1
     end

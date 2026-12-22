@@ -18778,6 +18778,74 @@ do
     check('OT3-1451: a dialogue result\'s AddItem and combat order both go out', #dr == 2 and dr[2].kind == 'combat', tostring(#dr))
     local single = { { kind = 'enable', ref = H, on = false, script = 'HroldarScript' } }
     check('...a single note passes untouched', av.coalesceEnableNotes(single) == single)
+    -- FINDING 435: A NOTE A FRAME MUST NOT HOLD THE STORY. A script (or an AI) that reports the
+    -- same level every frame queued a note a frame behind a 20/s meter: at 30 fps the queue grew
+    -- by 10 a second for as long as it ran, and a Dark Brotherhood attack (`spawn`) or a door's
+    -- Enable waited minutes. Whatever the level says, a one-shot note goes out within 2 s.
+    local coremod, floodBase = package.loaded['openmw.core'], 5000
+    local savedSys, savedClock = mpmod.isSystem, coremod.getRealTime
+    local function flood(kind, make, opts)
+      mpmod.isSystem = function() return opts ~= nil and opts.system == true end
+      local taken = {}
+      mpmod.takeScriptNotes = function() local x = taken; taken = {}; return x end
+      while #av.pendingNotes() > 0 do table.remove(av.pendingNotes()) end
+      local out, frames, fps = {}, 0, 30
+      local savedDispatch = av.dispatchNote
+      av.dispatchNote = function(n) out[#out + 1] = { n = n, at = frames / fps } end
+      floodBase = floodBase + 1000
+      local t0 = floodBase
+      local spawnAt, spawnOut
+      for f = 1, 90 * fps do
+        frames = f
+        coremod.getRealTime = function() return t0 + f / fps end
+        for _, n in ipairs(make(f)) do taken[#taken + 1] = n end
+        if f == 80 * fps then
+          spawnAt = f / fps
+          taken[#taken + 1] = { kind = 'spawn', recordId = 'db_assassin1b', cellKey = 'x', count = 1 }
+        end
+        av.scriptNotesTick()
+      end
+      for _, o in ipairs(out) do if o.n.kind == 'spawn' then spawnOut = o.at end end
+      av.dispatchNote = savedDispatch
+      check('finding 435: a spawn note is out within 2 s of 80 s of ' .. kind .. ' every frame',
+        spawnOut ~= nil and spawnOut - spawnAt <= 2, 'delay=' .. tostring(spawnOut and spawnOut - spawnAt) .. ' left=' .. #av.pendingNotes())
+      return out
+    end
+    local N = { id = 'npc1' }
+    flood('aidone on the peer', function() return { { kind = 'aidone', ref = N, cellKey = 'x' } } end, { system = true })
+    local adone = flood('aidone on a client', function() return { { kind = 'aidone', ref = N, cellKey = 'x' } } end)
+    local doneSent = 0
+    for _, o in ipairs(adone) do if o.n.kind == 'aidone' then doneSent = doneSent + 1 end end
+    check('finding 435: a client that holds nothing spends no slot on aidone (its handler drops them)', doneSent == 0, tostring(doneSent))
+    flood('scriptcombat', function() return { { kind = 'scriptcombat', ref = N, cellKey = 'x' } } end)
+    flood('crimepursue', function() return { { kind = 'crimepursue', ref = N, cellKey = 'x' } } end)
+    flood('weather', function(f) return { { kind = 'weather', region = 'Ashlands Region', weather = f % 2 } } end)
+    flood('modregion', function() return { { kind = 'modregion', region = 'Ashlands Region', chances = { 50, 50 } } } end)
+    flood('startscript', function() return { { kind = 'startscript', recordId = 'x' } } end)
+    local en = flood('one ref enabled and disabled', function(f) return { { kind = 'enable', ref = N, on = f % 2 == 0, script = 'S', cellKey = 'x' } } end)
+    check('finding 435: ...and the last toggle sent is the state it ended in', en[#en].n.on == true or #av.pendingNotes() > 0
+      and av.pendingNotes()[#av.pendingNotes()].on == true, tostring(en[#en].n.on))
+    local mv = flood('settling moves', function(f) return { { kind = 'position', ref = N, count = 0, x = f, y = 0, z = 0, cellKey = 'x' } } end)
+    check('finding 435: ...the last move is still handed on', mv[#mv].n.x == 90 * 30, tostring(mv[#mv].n.x))
+    local dp = flood('disposition', function(f) return { { kind = 'disposition', ref = N, recordId = 'mod', value = 1, before = 49 + f, cellKey = 'x' } } end)
+    -- Every mod counts: from the first note's `before` to the last note's result, whatever was merged.
+    local reach, first = nil, nil
+    for _, o in ipairs(dp) do if o.n.kind == 'disposition' then
+      if first == nil then first = o.n.before elseif o.n.before ~= reach then first = 'gap at ' .. tostring(o.n.before) .. ' after ' .. tostring(reach) break end
+      reach = (o.n.recordId == 'set') and o.n.value or o.n.before + o.n.value
+    end end
+    check('finding 435: ...merged disposition notes still join up, none lost', first == 50, tostring(first))
+    -- Different facts are never merged: two refs, two causers, two scripts, two kinds.
+    mpmod.isSystem = function() return true end
+    while #av.pendingNotes() > 0 do table.remove(av.pendingNotes()) end
+    for _, n in ipairs({ { kind = 'enable', ref = N, on = true, script = 'A' }, { kind = 'enable', ref = N, on = false, script = 'B' },
+        { kind = 'enable', ref = { id = 'npc2' }, on = true, script = 'A' }, { kind = 'enable', ref = N, on = true, script = 'A', by = 7 },
+        { kind = 'spawn', recordId = 'rat', cellKey = 'x' }, { kind = 'spawn', recordId = 'rat', cellKey = 'x' },
+        { kind = 'defaultactivate', ref = N, by = 7 }, { kind = 'defaultactivate', ref = N, by = 7 },
+        { kind = 'scriptcombat', ref = N, by = 7 }, { kind = 'scriptcombat', ref = N, by = 8 } }) do av.queueNote(n) end
+    check('finding 435: notes of other refs, scripts, causers and every event kind stay separate', #av.pendingNotes() == 10, tostring(#av.pendingNotes()))
+    while #av.pendingNotes() > 0 do table.remove(av.pendingNotes()) end
+    mpmod.isSystem, coremod.getRealTime, mpmod.takeScriptNotes = savedSys, savedClock, savedTake
   end
   package.loaded['scripts.mp.avatars'] = nil
 
