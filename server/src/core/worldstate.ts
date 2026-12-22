@@ -1535,8 +1535,9 @@ export class WorldState {
    *  and whoever they killed in a private fight, where it fell, for as long as its loot is kept. */
   private corpseFor(p: Player, doc: CellDoc, cellKey: string): (refKey: string) => boolean | VariantPose {
     const kept = this.corpseIn(cellKey);
+    const walked = this.followerPacks?.fallen(p, cellKey) ?? []; // finding 1142
     return (refKey) => {
-      const body = this.bodyRow(p, doc, cellKey, refKey);
+      const body = this.bodyRow(p, doc, cellKey, refKey) ?? walked.find((b) => b.refKey === refKey);
       return body ? body.fell ?? true : kept?.(refKey) === true;
     };
   }
@@ -1985,7 +1986,7 @@ export class WorldState {
         const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, after, undefined, corpse,
           rows !== this.viewerOf(p, cellKey));
         this.holdView(p, cellKey, doc, body); // finding 812
-        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(body, doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
+        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.followerPacks?.withFallen(p, cellKey, body) ?? body, doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
         this.noteViewFrame(p, cellKey); // OT3-993
         sent = 'snapshot';
         return;
@@ -7406,7 +7407,7 @@ export class WorldState {
         if (fork.walk) { // finding 743: an escort's body: kept with each of them (followerpack.ts)
           clearTimeout(fork.timer);
           this.forkCorpseAsks.delete(k);
-          this.followerPacks?.bury(fork.walk, cellKey, contents);
+          this.followerPacks?.bury(fork.walk, cellKey, contents, fork.fell);
           for (const g of fork.gifts ?? []) this.followerPacks?.gift(g.charId, ref.key, g.item, g.n); // finding 482
         } else {
           const { hide } = this.forkCorpseAnswered(k, doc, cellKey, ref.key, contents, fork);
@@ -8784,7 +8785,7 @@ export class WorldState {
       // offered a taken unique floor item back to its taker until the next cell load.
       const rows = this.rowsCharOf(p, cellKey); // OT3-1619
       const hold = this.holdsFor(p, cellKey, doc); // finding 812
-      if (hold || !viewerFree(doc, rows, undefined, undefined, undefined)) {
+      if (hold || !viewerFree(doc, rows, undefined, undefined, undefined) || this.followerPacks?.fallen(p, cellKey).length) {
         const mine = cellStateBody(cellKey, doc, deaths, false, rows, undefined, facts, undefined, this.corpseFor(p, doc, cellKey), rows !== this.viewerOf(p, cellKey));
         if (hold) mine['hold'] = hold;
         return mine;
@@ -8796,7 +8797,7 @@ export class WorldState {
     };
     // hears, not cellsVisible: the far holder keeps stale litter otherwise (346)
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
-      const f = p.system ? frameFor(p) : withoutPrivateSpawns(frameFor(p), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))); // OT3-278
+      const f = p.system ? frameFor(p) : withoutPrivateSpawns(this.followerPacks?.withFallen(p, cellKey, frameFor(p)) ?? frameFor(p), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))); // OT3-278
       p.peer.sendEvent('CellSnapshotReplace', f);
       if (p.system) this.notePeerPhases(p, cellKey, f); // OT3-267
       else this.noteViewFrame(p, cellKey); // OT3-993

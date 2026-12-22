@@ -3116,6 +3116,14 @@ handlers.MP_WorldCellState = function(data)
         for refKey, m in pairs(data.foreign) do
             guard.entry('WorldCellState.foreign', relocate, refKey, type(m) == 'table' and m.from or nil, data.cellKey, m)
         end
+        -- Finding 1142: one of them may be dead (the body of a companion who fell here). At a login its ref
+        -- resolves only now that its home is loaded, so the dead are named once more.
+        for _, refKey in ipairs(sectionOf(data.deaths)) do
+            if data.foreign[refKey] and deps.cellDeathsFn then
+                guard.entry('WorldCellState.deaths', deps.cellDeathsFn, data.cellKey, data.deaths)
+                break
+            end
+        end
     end
     for refKey, cont in pairs(sectionOf(data.containers)) do
         guard.entry('WorldCellState.containers', function()

@@ -3859,7 +3859,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     forkCorpse(d);
     const walked = escorts.walkersOf(d);
     const walk = walked && { owner: walked.owner, home: walked.home, refKey: d.refKey, members: walked.chars };
-    if (walk && !world.followerPacks!.bury(walk, d.cellKey)) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, walk.members, d.recordId, walk);
+    const fell = world.variants.get(d.cellKey, d.refKey, d.phase)?.pose; // finding 1142
+    if (walk && !world.followerPacks!.bury(walk, d.cellKey, undefined, fell)) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, walk.members, d.recordId, walk);
     if (forks.onDeath(d)) return;
     if (escorts.onDeath(d)) questLoot.onDead(walk?.members ?? [], d.cellKey, d.refKey, d.recordId, 'fork', { hide: false }); // the body stays to be searched
     else relocatedDeath(d);

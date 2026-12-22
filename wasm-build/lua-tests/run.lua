@@ -19503,6 +19503,22 @@ do
     foreign = { ['c:812:1'] = { from = 'Vivec, Arena', x = 100, y = 200, z = 300, rotZ = 1.5 } } })
   objects.applyInvDeltas = apply
   check('finding 760: the NPC is moved in before its gifts are laid on it', found == true, tostring(found))
+  -- Finding 1142: a login beside the body of a companion who fell here: its ref resolves only once its home is loaded.
+  objects.reset()
+  loaded, teleports = {}, {}
+  local dead, times = false, 0
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '2,-9' end, noticeFn = function() end,
+    cellDeathsFn = function(cellKey, keys)
+      times = times + 1
+      for _, k in ipairs(keys) do dead = dead or (k == 'c:812:1' and cellKey == '2,-9' and W.getObjectByFormId(812) ~= nil and #teleports == 1) end
+    end })
+  objects.handlers.MP_WorldCellState({ cellKey = '2,-9', deaths = { 'c:812:1' },
+    foreign = { ['c:812:1'] = { from = 'Vivec, Arena', x = 100, y = 200, z = 300, rotZ = 1.5 } } })
+  check('finding 1142: the body of a companion who fell here is dead at a login, not standing', dead == true, times)
+  times = 0
+  objects.handlers.MP_WorldCellState({ cellKey = '2,-9', deaths = { 'c:9:1' },
+    foreign = { ['c:812:1'] = { from = 'Vivec, Arena', x = 100, y = 200, z = 300, rotZ = 1.5 } } })
+  check('finding 1142: an NPC a quest moved here is named once, with the others\' deaths', times == 1, times)
   local gl = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('VariantRehome reaches variants.lua', gl:find('handlers.MP_VariantRehome = function(data) variants.rehome(data) end', 1, true) ~= nil)
   package.loaded['scripts.mp.objects'] = nil

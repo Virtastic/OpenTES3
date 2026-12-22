@@ -17,7 +17,8 @@
 - **Not covered:**
   - A body older than six hours is gone, as all were.
   - Bodies from before this fix have no place: they lie at the NPC's own spot.
-  - The body of a companion or an escort (finding 743) is another record and is not changed here.
+  - The body of a companion or an escort (finding 743) is another record: see 1142.
+  - The body of an NPC a quest had moved to another cell (OT3-678) is still gone at the next load.
 - **Changed scenarios:** s207 and s208 asked that the killed NPC be gone on the killer's screen; they accept a body now. Not run.
 - **Proof:** six tests on a real server. The return of three killers fails before the fix; the others were written with it. Lua runner: the
   place in the death report. phasefork, viewerfacts, phasecopyloot, partycorpseloot, relocatedcorpse, phasecapture and cellbase pass. Not played in a browser. Server rebuild, and
