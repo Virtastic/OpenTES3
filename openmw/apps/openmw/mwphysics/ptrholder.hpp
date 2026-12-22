@@ -14,6 +14,8 @@
 #include "../mwmp/phasemask.hpp"
 #include "../mwworld/ptr.hpp"
 
+#include "../mwmp/bodypass.hpp"
+
 namespace MWPhysics
 {
     class PtrHolder
@@ -69,6 +71,18 @@ namespace MWPhysics
 
         bool isAvatarBody() const { return mAvatarBody.load(std::memory_order_relaxed); }
 
+        /// Findings 1232, 1233 (mwmp/bodypass.hpp): an NPC that walks with a player, and one that people
+        /// keep from getting on. Set for every frame of the simulation (physicssystem.cpp
+        /// prepareSimulation), atomic like the mask.
+        void setCompanionBody(bool on) { mCompanionBody.store(on, std::memory_order_relaxed); }
+        void setHeldUp(bool on) { mHeldUp.store(on, std::memory_order_relaxed); }
+
+        MWMP::BodySide getSide() const
+        {
+            return { mAvatarBody.load(std::memory_order_relaxed), mCompanionBody.load(std::memory_order_relaxed),
+                mHeldUp.load(std::memory_order_relaxed) };
+        }
+
         /// OT3-874: the ROOM this object stands in (physicssystem.cpp roomOfCell): 0 for the
         /// exterior and on every engine but the sim peer, else one id per interior cell. The peer
         /// holds many interiors at once in ONE collision world, and interiors share coordinates
@@ -87,6 +101,8 @@ namespace MWPhysics
         osg::Vec3d mPreviousPosition;
         MWMP::AtomicPhaseMask mPhaseMask;
         std::atomic<bool> mAvatarBody{ false };
+        std::atomic<bool> mCompanionBody{ false };
+        std::atomic<bool> mHeldUp{ false };
         std::atomic<std::uint32_t> mRoom{ 0 };
     };
 }

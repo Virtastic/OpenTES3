@@ -15457,9 +15457,9 @@ do
   check('the actor sweep and the unstuck contact test both skip other phases',
     -- OT3-505: both go through bodiesCollide, which is phasesCollide plus the avatar-body rule.
     cb:find('&& bodiesCollide(mMe, proxy)', 1, true) ~= nil and ms:find('&& bodiesCollide(mMe, proxy)', 1, true) ~= nil
-    and pf:find('return phasesCollide(me, other) && !avatarBodiesPass(me, other);', 1, true) ~= nil)
+    and pf:find('return phasesCollide(me, other) && !bodiesPass(me, other);', 1, true) ~= nil)
   check('OT3-505: two avatar bodies pass only when the rule says so; projectiles keep the phase test alone',
-    pf:find('return theirs != nullptr && theirs->isAvatarBody() && !MWMP::playerCollision();', 1, true) ~= nil
+    pf:find('&& MWMP::walksPast(mine->getSide(), theirs->getSide(), MWMP::playerCollision());', 1, true) ~= nil
     and io.open('./openmw/apps/openmw/mwphysics/projectileconvexcallback.hpp'):read('*a'):find('phasesCollide(mCaster, proxy)', 1, true) ~= nil
     and ps:find('actor->setAvatarBody(isPlayersBody(ptr)); // OT3-505', 1, true) ~= nil
     and ps:find('foundActor->second->setAvatarBody(isPlayersBody(ptr));', 1, true) ~= nil)
@@ -24382,9 +24382,16 @@ do
     local oldGet, oldSet = rawget(mpPkg, 'aiState'), rawget(mpPkg, 'setPuppetAiState')
     local applied
     rawset(mpPkg, 'aiState', function() return { pkg = 3, targetPlayer = 7 } end)
-    rawset(mpPkg, 'setPuppetAiState', function(o, t, tg) applied = { o = o, t = t, tg = tg } end)
+    rawset(mpPkg, 'setPuppetAiState', function(o, t, tg, w) applied = { o = o, t = t, tg = tg, w = w } end)
     local ap = actors.aiPackageState(npc)
-    check('aiState reads the package and an avatar target as a player id', ap and ap.t == 3 and ap.tp == 7 and ap.tr == nil)
+    check('aiState reads the package and an avatar target as a player id', ap and ap.t == 3 and ap.tp == 7 and ap.tr == nil and ap.w == nil)
+    rawset(mpPkg, 'aiState', function() return { pkg = 3, with = true } end)
+    ap = actors.aiPackageState(npc)
+    check('finding 1233: who walks with a player says so', ap and ap.t == 3 and ap.w == true)
+    check("finding 1233: a bystander's copy knows it too, without the package",
+      actors.applyAiPackage(npc, { t = -1, w = true }, 7) == true and applied.t == -1 and applied.w == true)
+    check('finding 1233: and forgets it when the holder no longer says it',
+      actors.applyAiPackage(npc, { t = 0 }, 7) == true and applied.w == false)
     rawset(mpPkg, 'aiState', function() return { pkg = 99, target = 'mudcrab' } end)
     ap = actors.aiPackageState(npc)
     check('an unknown package is none; an NPC target is its record id', ap and ap.t == -1 and ap.tr == 'mudcrab')

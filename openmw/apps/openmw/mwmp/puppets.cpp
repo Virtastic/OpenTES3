@@ -104,6 +104,7 @@ namespace MWMP
         {
             int mPackage = -1;
             std::string mTarget;
+            bool mCompanion = false; // finding 1233
         };
         std::unordered_map<ESM::RefNum, PuppetAiState, RefNumHash, RefNumEq>& puppetAi()
         {
@@ -153,6 +154,48 @@ namespace MWMP
         package = it->second.mPackage;
         target = it->second.mTarget;
         return true;
+    }
+
+    void setPuppetCompanion(ESM::RefNum ref, bool on)
+    {
+        // Beside setPuppetAiState, which makes the entry: a mark alone would read as "no package" (puppetAiState).
+        if (const auto it = puppetAi().find(ref); it != puppetAi().end())
+            it->second.mCompanion = on;
+    }
+
+    bool isPuppetCompanion(ESM::RefNum ref)
+    {
+        const auto it = puppetAi().find(ref);
+        return it != puppetAi().end() && it->second.mCompanion;
+    }
+
+    namespace
+    {
+        using HeldUpClock = std::chrono::steady_clock;
+        std::unordered_map<ESM::RefNum, HeldUpClock::time_point, RefNumHash, RefNumEq>& heldUp()
+        {
+            static std::unordered_map<ESM::RefNum, HeldUpClock::time_point, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    void noteHeldUp(ESM::RefNum ref)
+    {
+        const auto now = HeldUpClock::now();
+        if (heldUp().size() >= 64)
+            std::erase_if(heldUp(), [&](const auto& e) { return e.second <= now; });
+        heldUp()[ref] = now + std::chrono::seconds(1);
+    }
+
+    bool isHeldUp(ESM::RefNum ref)
+    {
+        const auto it = heldUp().find(ref);
+        if (it == heldUp().end())
+            return false;
+        if (it->second > HeldUpClock::now())
+            return true;
+        heldUp().erase(it);
+        return false;
     }
 
     bool isPuppet(ESM::RefNum ref)

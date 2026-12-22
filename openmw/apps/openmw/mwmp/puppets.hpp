@@ -97,6 +97,15 @@ namespace MWMP
     void setPuppetAiState(ESM::RefNum ref, int package, std::string target);
     /** False when nothing was mirrored for `ref` (then the engine's own state stands). */
     bool puppetAiState(ESM::RefNum ref, int& package, std::string& target);
+    /** Finding 1233: the holder says this NPC follows or escorts a player, whoever that is (`ap.w`; the package
+     *  itself is told to its leader alone, OT3-530). It stops no player (bodypass.hpp). */
+    void setPuppetCompanion(ESM::RefNum ref, bool on);
+    bool isPuppetCompanion(ESM::RefNum ref);
+
+    /** Finding 1232, SIM PEER: this NPC has tried to get on and could not, just now: for a second it walks past
+     *  people (bodypass.hpp). Main thread. */
+    void noteHeldUp(ESM::RefNum ref);
+    bool isHeldUp(ESM::RefNum ref);
 
     /** Forget every puppet — session loss, world switch. */
     void clearPuppets();

@@ -1515,7 +1515,7 @@ namespace MWWorld
     namespace
     {
         // OT3-1063 finding 1113: PLAYERS DO NOT BLOCK PLAYERS, nor the doors for each other. We walk through
-        // another player's copy (mwphysics/phasefilter.hpp avatarBodiesPass), but a door that opened towards
+        // another player's copy (mwphysics/phasefilter.hpp bodiesPass), but a door that opened towards
         // one stopped on it on every screen but theirs, for as long as they stood there. Our own body still
         // holds a door on our own screen, as in the original, and so does an NPC, who steps aside.
         bool doorPassesPlayersCopy(const MWWorld::Ptr& ptr, const MWWorld::Ptr& player)

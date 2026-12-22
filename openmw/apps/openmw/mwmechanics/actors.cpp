@@ -1747,6 +1747,9 @@ namespace MWMechanics
                 timeToCheck = std::min(
                     timeToCheck, getTimeToDestination(**aiSequence.begin(), basePos, maxSpeed, duration, halfExtents));
 
+            // Finding 1232: it has gone round people for long enough, and walks past them now.
+            const bool heldUp = MWMP::isSimPeer() && MWMP::isHeldUp(ptr.getCellRef().getRefNum());
+
             float timeToCollision = timeToCheck;
             osg::Vec2f movementCorrection(0, 0);
             float angleToApproachingActor = 0;
@@ -1755,6 +1758,8 @@ namespace MWMechanics
             const auto considerOther = [&](const CacheEntry& otherCached) {
                 const MWWorld::Ptr& otherPtr = otherCached.mPtr;
                 if (otherPtr == ptr || otherPtr == currentTarget)
+                    return;
+                if (heldUp && (MWMP::isAvatar(otherPtr.getCellRef().getRefNum()) || walksWithPlayer(otherPtr)))
                     return;
 
                 const osg::Vec3f& otherHalfExtents = otherCached.mHalfExtents;

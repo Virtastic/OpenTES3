@@ -802,10 +802,10 @@ test('a followed actor: its follow package and done reach only the owner; others
   await peer.waitEvent('ActorAI', (v) => (v as { follow?: number }).follow === ownerId);
 
   owner.inbox.events.length = 0; by.inbox.events.length = 0;
-  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ap: { t: 3 } });
-  assert.deepEqual(((await owner.waitEvent('ActorDisposition')).value as { ap?: unknown }).ap, { t: 3 }, 'the owner reads follow');
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ap: { t: 3, w: true } });
+  assert.deepEqual(((await owner.waitEvent('ActorDisposition')).value as { ap?: unknown }).ap, { t: 3, w: true }, 'the owner reads follow');
   const seen = (await by.waitEvent('ActorDisposition')).value as { ap?: unknown; disposition?: unknown };
-  assert.deepEqual(seen.ap, { t: -1 }, 'a bystander reads none');
+  assert.deepEqual(seen.ap, { t: -1, w: true }, 'a bystander reads none, and that it stops nobody (finding 1233)');
   assert.equal(seen.disposition, 50, 'the rest of the beat is unchanged');
 
   peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 51, ap: { t: 5, tp: ownerId } });

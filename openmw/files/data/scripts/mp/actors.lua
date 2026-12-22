@@ -264,10 +264,12 @@ function actors.aiPackageState(obj)
     local t = math.floor(tonumber(st.pkg) or -1)
     return { t = (t >= -1 and t <= 32) and t or -1,
         tr = type(st.target) == 'string' and st.target ~= '' and string.sub(st.target, 1, 64) or nil,
-        tp = type(st.targetPlayer) == 'number' and st.targetPlayer or nil }
+        tp = type(st.targetPlayer) == 'number' and st.targetPlayer or nil,
+        w = st.with == true or nil } -- finding 1233: it walks with a player, and stops none
 end
 local function apFp(ap)
-    return ap and (tostring(ap.t) .. '>' .. tostring(ap.tr or '') .. '#' .. tostring(ap.tp or '')) or ''
+    return ap and (tostring(ap.t) .. '>' .. tostring(ap.tr or '') .. '#' .. tostring(ap.tp or '')
+        .. (ap.w and 'w' or '')) or ''
 end
 -- Does the holder's `ap` say the actor fights nobody? None, Wander, Travel, Escort, Follow, Activate and the
 -- way back after a fight (10) all wait for a Combat package to end; the rest can run in the middle of one.
@@ -285,7 +287,7 @@ function actors.applyAiPackage(obj, ap, ownId)
     elseif type(ap.tr) == 'string' then
         target = ap.tr
     end
-    return (pcall(mp.setPuppetAiState, obj, t, target))
+    return (pcall(mp.setPuppetAiState, obj, t, target, ap.w == true))
 end
 
 local function withAddr(body, obj)

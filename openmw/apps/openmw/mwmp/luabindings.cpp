@@ -636,12 +636,14 @@ namespace MWMP
         struct RunningPackage
         {
             int mType = -1;
+            bool mWithPlayer = false; ///< finding 1233: it follows or escorts a player
             int mTargetPlayer = 0; ///< combat target: an avatar's player id...
             ESM::RefId mTarget; ///< ...or else the target's record
         };
-        RunningPackage runningPackageOf(const MWMechanics::CreatureStats& stats)
+        RunningPackage runningPackageOf(const MWWorld::Ptr& ptr, const MWMechanics::CreatureStats& stats)
         {
             RunningPackage out;
+            out.mWithPlayer = MWMechanics::walksWithPlayer(ptr);
             out.mType = static_cast<int>(stats.getAiSequence().getLastRunTypeId());
             MWWorld::Ptr target;
             if (stats.getAiSequence().getCombatTarget(target) && !target.isEmpty())
@@ -718,8 +720,9 @@ namespace MWMP
             addInt((stats.getAttacked() ? 1 : 0) + (stats.isAlarmed() ? 2 : 0));
             for (const int player : alarmedAboutPlayers(ptr))
                 addInt(player);
-            const RunningPackage running = runningPackageOf(stats);
+            const RunningPackage running = runningPackageOf(ptr, stats);
             addInt(running.mType);
+            addInt(running.mWithPlayer ? 1 : 0);
             addInt(running.mTargetPlayer);
             mind.add(std::hash<ESM::RefId>{}(running.mTarget));
             return { bars.value(), gear.value(), mind.value() };
@@ -1705,8 +1708,10 @@ namespace MWMP
                 return sol::nil;
             sol::table out(state, sol::create);
             const MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
-            const RunningPackage running = runningPackageOf(stats);
+            const RunningPackage running = runningPackageOf(ptr, stats);
             out["pkg"] = running.mType;
+            if (running.mWithPlayer)
+                out["with"] = true;
             if (running.mTargetPlayer > 0)
                 out["targetPlayer"] = running.mTargetPlayer;
             else if (!running.mTarget.empty())
@@ -1793,13 +1798,15 @@ namespace MWMP
             });
             return stamp.value();
         };
-        api["setPuppetAiState"] = [](const sol::object& obj, int package, std::string_view target) {
+        api["setPuppetAiState"] = [](const sol::object& obj, int package, std::string_view target,
+                                       sol::optional<bool> withPlayer) {
             if (!obj.is<MWLua::Object>())
                 return;
             // Parsed here, where a malformed id throws to the (pcall'd) Lua caller, so the
             // GetTarget opcode reading it back never does.
             ESM::RefId::deserializeText(target);
             setPuppetAiState(obj.as<MWLua::Object>().id(), package, std::string(target));
+            setPuppetCompanion(obj.as<MWLua::Object>().id(), withPlayer.value_or(false)); // finding 1233
         };
         api["setCombatMemory"] = [luaManager = context.mLuaManager](const sol::object& obj, const sol::table& t) {
             if (!obj.is<MWLua::Object>())
