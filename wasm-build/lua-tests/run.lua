@@ -16816,6 +16816,32 @@ do
   H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = false, standDown = 'guard' }, by = 7, script = '@fork' })
   check('finding 136: a target out of reach: the original stands down alone', #guardEv == 1
     and selfEv[#selfEv].data.target == nil and selfEv[#selfEv].data.kind == 'stopcombat')
+  do -- Finding 623: the named actor is the reporter's own copy, not a nearer one of another character
+    local PV = {}
+    PV.__sub = function(u, w) return setmetatable({ d = math.abs(u.d - w.d) }, PV) end
+    PV.__index = { length = function(v) return v.d end }
+    local function at(d) return setmetatable({ d = d }, PV) end
+    local tags = { av7 = { 'q:a' }, av8 = { 'q:b' }, own = { 'q:a' }, other = { 'q:b' } }
+    local savedPos, savedPhases = actorObj.position, env.mp.refPhases
+    env.mp.refPhases = function(o) return tags[o.id] or {} end
+    actorObj.position = at(0)
+    local own, other = { id = 'own', recordId = 'j_saddha', position = at(500) }, { id = 'other', recordId = 'j_saddha', position = at(20) }
+    env.world.activeActors = { other, own }
+    local function order(by) nSelf = #selfEv
+      H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'J_Saddha' }, by = by, script = 'avSlaveHunter' })
+      return #selfEv == nSelf + 1 and selfEv[#selfEv].data.target or nil end
+    check('finding 623: an ordered fight is with the reporter\'s copy of the named actor (the hunters and A\'s J\'Saddha), not B\'s nearer one', order(7) == own)
+    check('finding 623: ...and with B\'s for B', order(8) == other)
+    H({ ref = 'R', cellKey = '0,0', kind = 'ai', args = { package = 'follow', target = 'j_saddha' }, by = 7 })
+    check('finding 623: an ordered follow too', selfEv[#selfEv].data.type == 'Follow' and selfEv[#selfEv].data.target == own)
+    env.world.activeActors = { other }
+    check('finding 623: only another character\'s copy near: no fight at all', order(7) == nil and env.calls.testSet.scriptOrder == 'combat:no-target')
+    tags.a1 = { 'q:b' }
+    env.world.activeActors = { own, other }
+    H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = false, standDown = 'j_saddha' }, by = 7, script = '@fork' })
+    check('finding 623: a stand-down finds the target by the original alone (its orderer has left that phase)', selfEv[#selfEv].data.target == other)
+    actorObj.position, env.mp.refPhases = savedPos, savedPhases
+  end
   env.world.activeActors = { guard }
   H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'player' }, by = 42 })
   check('no avatar for the reporter: nothing applied', #applied == nApplied and env.calls.testSet.scriptOrder == 'combat:no-avatar')

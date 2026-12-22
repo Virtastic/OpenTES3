@@ -24,19 +24,32 @@ local mp = require('openmw.mp')
 
 local actors = require('scripts.mp.actors')
 local combat = require('scripts.mp.combat')
+local shared = require('scripts.mp.shared')
 
 local scriptorders = { handlers = {} }
 
 -- The actor a script names by record id ("AiFollow gidar", "StartCombat skaal_guard_a1"), on
 -- this engine: the active actor with that record nearest the ordered one. Bounded by the
 -- active-actor list (the cells around the players), never a world scan.
-local function nearestByRecord(recordId, near)
+-- Finding 623: and one the ordered actor and the reporter (`avatar`) both see. Each character may
+-- have a copy of the named actor (two escorts of J'Saddha on one road), and the nearest was
+-- another character's: the hunters fell on B's slave for A's quest.
+local function phaseTags(obj)
+    local ok, tags = pcall(mp.refPhases, obj)
+    return ok and tags or nil
+end
+local function nearestByRecord(recordId, near, avatar)
     local want = string.lower(tostring(recordId or ''))
     if want == '' then return nil end
     local best, bestD = nil, math.huge
+    local nearTags, avatarTags = phaseTags(near), avatar and phaseTags(avatar) or nil
+    local function seen(a)
+        local t = phaseTags(a)
+        return shared.phasesMeet(nearTags, t) and shared.phasesMeet(avatarTags, t)
+    end
     for _, a in ipairs(world.activeActors) do
         local ok, rid = pcall(function() return a.recordId end)
-        if ok and rid and string.lower(rid) == want and a ~= near then
+        if ok and rid and string.lower(rid) == want and a ~= near and seen(a) then
             local okd, d = pcall(function() return (a.position - near.position):length() end)
             if okd and d < bestD then best, bestD = a, d end
         end
@@ -131,7 +144,7 @@ applyOrder = function(data)
                 if not avatar then mirror('follow:no-avatar'); return end
                 actors.handlers.MP_ActorAI(with({ follow = by, escort = escort }))
             else
-                local t = nearestByRecord(a.target, obj)
+                local t = nearestByRecord(a.target, obj, avatar)
                 if not t then mirror('follow:no-target'); return end
                 pcall(function()
                     obj:sendEvent('StartAIPackage', escort and { type = 'Escort', target = t,
@@ -146,7 +159,7 @@ applyOrder = function(data)
                 if not avatar then mirror('combat:no-avatar'); return end
                 actors.handlers.MP_ActorAI(with({ combat = by }))
             else
-                local t = nearestByRecord(a.target, obj)
+                local t = nearestByRecord(a.target, obj, avatar)
                 if not t then mirror('combat:no-target'); return end
                 -- An order never makes a story actor a victim the reporter may not hurt (OT3-164):
                 -- the licence that stops their blows stops their script's fight too.
@@ -158,6 +171,7 @@ applyOrder = function(data)
             -- whose script set this original on another NPC forked it: their fight goes on with
             -- their copy, so the original leaves the ordered fight and its target leaves the
             -- original. Nothing else of either actor's fights is touched.
+            -- (No avatar in the search: the orderer's phase no longer holds these two.)
             local t = nearestByRecord(a.standDown, obj)
             toSelf(obj, { kind = 'stopcombat', target = t })
             if t then toSelf(t, { kind = 'stopcombat', target = obj }) end
