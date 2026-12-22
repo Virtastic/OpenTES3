@@ -593,6 +593,52 @@ function omwBootResourceMarks(entries){
      return ' usedMb=' + Math.round(top / 1048576);
    } catch (e) { return ''; }
  }
+ // OT3-1137: GRAPHICS MEMORY, WebGPU only. No browser says how much a page holds, so this counts what the
+ // page asked the device for and has not destroyed (every object of the engine is made through these two
+ // calls). An estimate: the driver's padding and the canvas's own textures are not in it, and an object
+ // that was dropped without destroy() stays counted, which is what finding 1041 was about.
+ /*GPUMEM*/
+ var omwGpuMem = (function(){
+   var n = { tex: 0, buf: 0, on: false };
+   // Bytes per 4x4 block, or per pixel.
+   function level(format, w, h){
+     if (/^(bc|etc2|eac|astc-4x4)/.test(format))
+       return Math.ceil(w / 4) * Math.ceil(h / 4) * (/^(bc1|bc4|etc2-rgb8|eac-r11)/.test(format) ? 8 : 16);
+     var px = /^(r8|stencil8)/.test(format) ? 1 : /^(rg8|r16|depth16)/.test(format) ? 2
+       : /^(rgba32)/.test(format) ? 16 : /^(rgba16|rg32|depth32float-stencil8)/.test(format) ? 8 : 4;
+     return w * h * px;
+   }
+   function textureBytes(d){
+     var s = d.size || {}, w = s.width || s[0] || 1, h = s.height || s[1] || 1, sum = 0;
+     for (var i = 0; i < (d.mipLevelCount || 1); i++) sum += level(String(d.format), Math.max(1, w >> i), Math.max(1, h >> i));
+     return sum * (s.depthOrArrayLayers || s[2] || 1) * (d.sampleCount || 1);
+   }
+   function count(make, kind, key, bytes){
+     var D = window.GPUDevice.prototype, O = window[kind].prototype, create = D[make], destroy = O.destroy;
+     D[make] = function(d){
+       var o = create.apply(this, arguments);
+       try { n[key] += (o.__omwBytes = Number(bytes(d)) || 0); } catch (e) {}
+       return o;
+     };
+     O.destroy = function(){
+       if (this.__omwBytes) { n[key] -= this.__omwBytes; this.__omwBytes = 0; }
+       return destroy.apply(this, arguments);
+     };
+   }
+   try {
+     if (window.GPUDevice && window.GPUTexture && window.GPUBuffer) {
+       count('createTexture', 'GPUTexture', 'tex', textureBytes);
+       count('createBuffer', 'GPUBuffer', 'buf', function(d){ return d.size; });
+       n.on = true;
+     }
+   } catch (e) {}
+   return n;
+ })();
+ function omwGpuMemTelemetry(renderer){
+   if (!omwGpuMem.on || renderer !== 'webgpu') return '';
+   return ' gpuMb=' + Math.round((omwGpuMem.tex + omwGpuMem.buf) / 1048576) + ' gpuBufMb=' + Math.round(omwGpuMem.buf / 1048576);
+ }
+ /*END GPUMEM*/
  // OT3-1793: why a WebGPU frame lacks a texture or a mesh, summed over the 5 s window (wgpu_scene.cpp
  // HealthWindow; not per frame): draws missing a WGSL module / a texture / a uniform GL has, draws
  // skipped, kept draws, async pipelines still pending at the window end (OT3-1789), async creations
@@ -1464,6 +1510,7 @@ function omwBootResourceMarks(entries){
      var line = '[telemetry] fps=' + (frames / secs).toFixed(1) + ' worstFrameMs=' + Math.round(worstGap)
        + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + ' cores=' + ((window.__omwTier && window.__omwTier.cores) || '-') + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
        + omwUsedHeapTelemetry(window.Module) // OT3-1547: MB below the allocator's break ('' on an older engine)
+       + omwGpuMemTelemetry(window.__omwRenderer && window.__omwRenderer.chosen) // OT3-1137: '' on WebGL2
        + (window.__omwRendererTelemetry ? window.__omwRendererTelemetry() : '') // OT3-258: '' unless the renderer was opted into
        + omwRtTelemetry(window.__omwRt) // OT3-1822: '' on WebGL2
        // OT3-1074: draws, program switches, texture binds and GPU ms per frame (5 s window).
