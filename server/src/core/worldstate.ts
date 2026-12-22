@@ -6098,8 +6098,10 @@ export class WorldState {
     // tanto never became the thief's fact, the peer seeded the chest with its 25 gold and the take
     // of the tanto A's engine holds was refused ('gone'). A placed ref is a real one (the fallback
     // seed's rule, fallbackSeedable), and the effect only ever becomes its causer's own fact.
+    // Finding 622: an actor is not in that table (it lists what a player activates), so a ref a quest
+    // touches (phase-refs.json) counts too: Neminda's orders, the slaves Savile Imayn sells.
     if (!player.system && !cellsVisible(player.cellKey, cellKey) && !this.cells.has(cellKey)
-        && this.contentRefPos?.(cellKey, ref.key) === undefined) {
+        && this.contentRefPos?.(cellKey, ref.key) === undefined && this.contentRefId?.(cellKey, ref.key) === undefined) {
       metrics.scriptEffects.inc({ kind, result: 'out_of_reach' });
       log('warn', 'object.out_of_reach', { from: player.name, name: 'ScriptEffect', at: player.cellKey ?? null, cellKey });
       return;
