@@ -10,7 +10,7 @@
 //     own copy) -- the attacker fights their copy; every other player keeps the NPC solid and
 //     untouched in its spot, sees the attacker's copy as a GHOST (translucent, untargetable), can
 //     swing through the ghost to no effect and can still talk to their own solid NPC.
-// Live showed both as "my hits do nothing": the fork case (RAcast forked Vodunius Nuccius, Control
+// Live showed both as "my hits do nothing": the fork case (one player forked Vodunius Nuccius, another
 // swung at the fought copy: '"vodunius nuccius"@0:phase' on the peer) and vanilla dice on fresh
 // characters (s1312). This scenario pins what SHOULD happen, with real swings and a real cast.
 //

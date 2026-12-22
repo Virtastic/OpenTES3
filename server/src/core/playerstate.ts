@@ -552,7 +552,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     // MAGICKA IS INTELLIGENCE TIMES A MULTIPLIER, and the multiplier jumps: a Breton Atronach is
     // 3.5x, a High Elf Atronach 4.5x, and the client reports the bare 1x for a moment after a
     // cell change, before the race and birthsign abilities are back on. Both edges were refused
-    // as implausible (prod 2026-10-20, GoldFish: 50 -> 175 refused, then 175 -> 50 twice), and
+    // as implausible (prod 2026-10-20: 50 -> 175 refused, then 175 -> 50 twice), and
     // the avatar -- the body that casts -- kept the wrong maximum. Anything up to 5x intelligence
     // is a real character; the step rule still guards the range above it.
     const intel = ctx.store.getCached(player.charId)?.stats?.attributes?.intelligence;
@@ -643,7 +643,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
           return v.b;
         }
       }
-      // OT3-1090 (live 2026-12-01 03:40:14, zackns: "base_step hp 35 -> 40" half a second after
+      // OT3-1090 (live 2026-12-01: "base_step hp 35 -> 40" half a second after
       // ChargenComplete): CREATION SETS THE HEALTH MAXIMUM SEVERAL TIMES IN A FEW SECONDS -- the
       // race, the class, the sign and its abilities each change Strength or Endurance, and the
       // engine derives the maximum from them -- so the second change fell inside the step window
@@ -1152,7 +1152,7 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
   // ...and chargen keeps being chargen after that first declaration: a page reloaded mid-
   // creation reopens the baseline on the race step, and the class pick in the census office
   // (+10 favoured attributes, +15..25 major skills) is a raise no window allows. Refused, it
-  // never landed: prod Arf/Kovroi kept race-only stats and lost the class on the next login.
+  // never landed: two characters on prod kept race-only stats and lost the class on the next login.
   const budgeted = !!had && !ctx.harness && player.inChargen !== true;
   const map = parseNumberMap(body, player, field, budgeted, had);
   if (!map) return false;
@@ -1164,7 +1164,7 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
       // #393: a key the previous declaration omitted is a raise FROM ZERO, not a free pass --
       // dropping Long Blade and re-adding it at 100 was measured against nothing.
       // A "<id>_damage" key is a DRAIN (Damage Attribute, a disease, ash chill): a bigger value
-      // LOWERS the stat, so it is never a gain to budget (prod 2026-11-06, Polnedra). It is
+      // LOWERS the stat, so it is never a gain to budget (prod 2026-11-06). It is
       // still bounded by MAX_STAT_VALUE and non-negative in parseNumberMap.
       if (k.endsWith('_damage')) continue;
       const from = had![k] ?? 0;

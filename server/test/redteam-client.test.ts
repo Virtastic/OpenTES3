@@ -685,7 +685,7 @@ test('#369/OT3-278 a stat rises from a per-key bucket: clamped, never refused wh
   assert.equal(doc.stats?.reputation, 15);
 });
 
-// PROD 2026-11-06 (Polnedra): a drain is not a gain. "<id>_damage" keys ride the attributes map
+// PROD 2026-11-06: a drain is not a gain. "<id>_damage" keys ride the attributes map
 // and a bigger value LOWERS the stat, but the +5/window raise budget counted it, so a Damage
 // Personality of 9 refused the whole map -- and the level-up's attribute gains in the same
 // declaration with it, never stored, gone on relog.
@@ -870,7 +870,7 @@ test('a finished character in a chargen cell is not exempt from the follow-claim
 
 // A page reloaded mid-creation reopens the baseline on the RACE step; the class picked after
 // it (+10 favoured attributes, a major skill +15..25) is not a level-up. Refused, the class
-// never reached the doc and the next login restored the race-only character (prod Arf, Kovroi).
+// never reached the doc and the next login restored the race-only character (prod, two characters).
 test('#369 does not apply in chargen: the class pick after a mid-creation reload lands', async (t) => {
   const { server, dataDir } = await boot(t);
   const { c, charId } = await join(t, server, 'Recruit');
