@@ -371,6 +371,9 @@ return guard.script({
             muted = data.muted or {}
             mentor = tostring(data.mentor or 'off')
             novice = data.novice == true
+            -- Finding 1101: the settings the server keeps (absent from an older server: ours stay).
+            presence = data.presence or presence
+            availability = data.availability or availability
             -- REBUILT FROM THE SNAPSHOT, not merged into it. The live FriendRequestReceived
             -- only fires when the sender is in this world, so a request from a friend sitting
             -- in their own game arrives ONLY here. The server's list is authoritative, which

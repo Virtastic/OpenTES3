@@ -1401,7 +1401,8 @@ Server → client:
   mentioned until the recipient next reconnected. Blocked senders are filtered out of both.
   `partyInvites` are the party invites that can be answered now (finding 1100): the client drops
   the card of one that ran out. `PartyInviteReceived{fromAcct, fromName, fresh?}` still brings a
-  new one at once; `fresh` says none stood when it was sent.
+  new one at once; `fresh` says none stood when it was sent. `presence` and `availability` are the
+  player's own stored settings (finding 1101), so the panel shows the ones that are in force.
 - `PresenceUpdate{acct, online, playerId?}`
 - `FriendRequestReceived{fromAcct, fromName}` · `InviteReceived{fromAcct, fromName}` — both
   are pushed only when the sender is in the RECIPIENT'S world. The `FriendList` snapshot

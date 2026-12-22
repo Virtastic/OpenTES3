@@ -28,7 +28,7 @@ function world() {
     return (snap?.body.partyInvites as { acct: string }[] | undefined)?.map((i) => i.acct);
   };
   const told = (to: string) => got.filter((e) => e.to === to && e.name === 'PartyInviteReceived').map((e) => ({ from: e.body.fromAcct, fresh: e.body.fresh }));
-  return { store, social, add, clock, listed, told, beat: () => social.refreshPresenceViews(), stop: () => { social.stop(); store.close(); } };
+  return { store, social, add, clock, got, listed, told, beat: () => social.refreshPresenceViews(), stop: () => { social.stop(); store.close(); } };
 }
 
 test('1100: the snapshot lists the party invites that stand, and drops one that ran out', () => {
@@ -75,5 +75,18 @@ test('1100: Accept on an invite that ran out takes the card away at once', () =>
   w.clock.now += 3 * MIN;
   w.social.handleEvent(b, 'PartyAccept', { acct: w.social.wireId('a') } as never);
   assert.deepEqual(w.listed('b'), []);
+  w.stop();
+});
+
+// Finding 1101: "Nobody" is kept by the server and keeps every friend's invite out. After a login the panel said "Friends".
+test('1101: the snapshot carries the visibility and availability this player chose, in any session', () => {
+  const w = world(), a = w.add('a');
+  const mine = () => { const b = w.got.filter((e) => e.to === 'a' && e.name === 'FriendList').at(-1)!.body; return [b.presence, b.availability]; };
+  w.social.onJoin(a);
+  assert.deepEqual(mine(), ['friends', 'online'], 'the defaults, said and not assumed');
+  assert.equal(w.social.setPresenceMode(a, 'private'), 'ok');
+  assert.equal(w.social.setAvailability(a, 'offline'), 'ok');
+  w.social.onLeave(a); w.social.onJoin(a); // a reload
+  assert.deepEqual(mine(), ['private', 'offline']);
   w.stop();
 });

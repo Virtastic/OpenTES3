@@ -613,6 +613,10 @@ export class Social {
       // Finding 1100: the party invites too. Their own event says an invite came; only the snapshot can
       // say one ended, and without it the card of a dead invite stayed and hid the next one.
       partyInvites: this.openPartyInvites(player).map(named) as unknown as never,
+      // Finding 1101: this player's own two settings. They are kept here, and a client that only heard its
+      // own changes showed "Friends" after a login to somebody nobody could invite.
+      presence: this.presenceMode(acct),
+      availability: this.availability(acct),
       // OT3-67: the Novice tab and the mentor switch. Resent with every snapshot, so a sprout
       // crossing the level line loses the tab at the next heartbeat.
       mentor: this.d.store.getMentor(acct) ?? 'off',

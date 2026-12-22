@@ -28151,7 +28151,7 @@ do
     notice = function(t) notes[#notes + 1] = t.code end, render = function() end,
     l10n = { msg = function(c, a) return { code = c, args = a } end, render = function(t) return t end },
     friends = {}, blocked = {}, muted = {}, requests = {}, invites = {}, invitesSaid = {}, requestsSaid = {},
-    partyInvites = {}, partyInvitesSaid = {}, SOCIAL_SILENT = {}, FOLLOW_LATER = {}, status = '',
+    partyInvites = {}, partyInvitesSaid = {}, SOCIAL_SILENT = {}, FOLLOW_LATER = {}, status = '', presence = 'friends', availability = 'online',
     socialText = function(op) return { code = op } end,
   }, { __index = _G })
   env.mirror = function() last = {}; for k in pairs(env.partyInvites) do last[#last + 1] = k end end
@@ -28185,6 +28185,9 @@ do
     check('...and not again by its event', said() == 5, tostring(said()))
     h.MP_FriendList({})
     check('a server from before this fix sends no list: the cards stay', #last == 2, tostring(#last))
+    check('finding 1101: ...and says nothing of the visibility: the one we have stays', env.presence == 'friends' and env.availability == 'online')
+    h.MP_FriendList({ presence = 'private', availability = 'offline' })
+    check('finding 1101: the visibility chosen in another session is the one shown', env.presence == 'private' and env.availability == 'offline', tostring(env.presence))
   end
 end
 
