@@ -14,8 +14,11 @@
 //   4. Both relog: 110 and a count of 1 each.
 // THE HOOKS: hitn: (blows through the sim peer), sethpbase: (toughen: Fjol outlasts a level-1
 // character), mwscript: PositionCell (the walk to the fort: SEAM), topic: when not offered (converse).
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: "-6,-4" as a ?start= cell puts both within his reach (the
-// bot snaps beside him); a dock piece near him answers the mwscript: hook as the anchor.
+// BOTH START AND TOUGHEN IN THE FORT, not at ?start=-6,-4: that is the middle of the cell, about 1500 u
+// from three nix-hounds (Fight 90: they attack within 2000 u), and A stands there alone while B loads.
+// The dock is 3500 u from them.
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the spot on the dock beside Fjol is free; a dock piece near
+// him answers the mwscript: hook as the anchor.
 // RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time. Server only: needs the peer image
 // with finding 642, no new engine.
 import assert from 'node:assert/strict';
@@ -38,6 +41,8 @@ export const FORT = 'Moonmoth Legion Fort, Interior';
 /** The anchor of the way out (Fjol himself is gone from the killer's screen), and a spot by Larrius. */
 export const DOCK_STATIC = 'ex_de_docks_center';
 export const BESIDE = { x: 244, y: 1862, z: -350 };
+/** On the dock beside Fjol (-48791, -30574, 483), the way out of the fort. */
+export const BY_FJOL = { x: -48731, y: -30574, z: 490 };
 export const INFO = { paid: '33010797316628781' };
 export const PAY = 100;
 
@@ -54,11 +59,16 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer(DOCK)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const f = findings(ctx);
-  let { a, b, boot } = await pair(ctx, 'fj', DOCK);
+  let { a, b, boot } = await pair(ctx, 'fj', FORT);
   for (const c of [a, b]) {
     assert.equal(await stageNow(c, QUEST), null, `${c.name} already has ${QUEST}`);
-    await c.waitFor(standingExpr(FJOL), 180_000, `${c.name} sees Fjol at ${DOCK}`);
+    await c.waitFor(standingExpr(LARRIUS), 180_000, `${c.name} sees Larrius Varro at the start`);
     await toughen(ctx, c, 3);
+  }
+  for (const c of [a, b]) {
+    seam(ctx, c, `the walk to the dock at ${DOCK} is not played (Position)`);
+    await scriptMove(ctx, c, LARRIUS, `Player->Position ${BY_FJOL.x} ${BY_FJOL.y} ${BY_FJOL.z} 0`, new RegExp(`^${DOCK}$`), 'on the dock');
+    await c.waitFor(standingExpr(FJOL), 120_000, `${c.name} sees Fjol at ${DOCK}`);
   }
 
   // --- 1. A's own kill, beside a stranger.
