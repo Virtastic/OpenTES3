@@ -82,7 +82,7 @@ import { matrixTotals } from './_qmrun.mjs'; // OT3-645
 import { teachBeforeTrip } from './_qmrun.mjs'; // OT3-935
 import { CLEAR_MAX, clearedNote, clearsFor, hostilesAround, planActors } from './_qmrun.mjs'; // OT3-936
 import { presetFilter } from './_qmrun.mjs'; // OT3-645: the named slices
-import { dropLines } from './_qmrun.mjs'; // OT3-903
+import { besideSpot, dropLines } from './_qmrun.mjs'; // OT3-903
 
 export const managedPeer = true;
 // OT3-888: an `hour` seam rests this character's own clock (rest:). Under the shipped "shared" sky
@@ -191,8 +191,7 @@ async function viaHere(c, cells) {
 
 /** Stand at `pos` in cell `key`: a snap inside the same worldspace, else a script move. */
 export async function goTo(ctx, c, cells, key, pos, side = 0) {
-  const [x0, y0, z] = pos;
-  const x = Math.round(x0 + 60 * Math.cos(side)), y = Math.round(y0 + 60 * Math.sin(side));
+  const z = pos[2], [x, y] = besideSpot(key, pos, side);
   const here = await cellNow(c);
   const target = cells[key] ?? { name: key, interior: !OUTDOOR.test(key) };
   if (here === key || (OUTDOOR.test(key) && OUTDOOR.test(here))) {

@@ -1160,3 +1160,14 @@ test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estima
   assert.ok(e.total.pairH > 21 && e.total.pairH < 24, `pair ${e.total.pairH.toFixed(2)} h`);
   for (const r of e.slices) assert.ok(r.pairH < 12, `${r.preset}: ${r.pairH.toFixed(2)} h pair fits one 720-minute s710 budget`);
 });
+
+test('OT3-2483: a speaker near a cell border is met inside their own cell (co_7: Dralora Favelnim for B; bm_bearhunt1: Rolf Long-Tooth for A)', { skip }, async () => {
+  const { besideSpot } = await load() as unknown as { besideSpot: (key: string, pos: number[], side?: number) => [number, number] };
+  const cellOf = ([x, y]: number[]) => `${Math.floor(x! / 8192)},${Math.floor(y! / 8192)}`;
+  for (const side of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    assert.equal(cellOf(besideSpot('-24,19', [-196552, 161584, 880], side)), '-24,19', `Dralora, side ${side}`);
+    assert.equal(cellOf(besideSpot('-22,23', [-172076, 196573, 984], side)), '-22,23', `Rolf, side ${side}`);
+  }
+  assert.deepEqual(besideSpot('-25,19', [-197322, 160351, 869], Math.PI), [-197382, 160351], 'away from a border: 60 units to the side, as before');
+  assert.deepEqual(besideSpot('raven rock, bar', [10, 20, 30], 0), [70, 20], 'a room has no such border');
+});

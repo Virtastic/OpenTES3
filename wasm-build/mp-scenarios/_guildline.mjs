@@ -28,7 +28,7 @@ import { RETAIL, killUntil, standingExpr } from './_phase.mjs';
 import { STEP, barsOf, countOf, factionOf, toughen } from './_journey.mjs';
 import { clearWindows, stageOf } from './_dialogue.mjs';
 import { converse } from './_contract.mjs';
-import { RESET_REAL_MS, SHARED_RESET_HOURS, fetchLine, viaFor } from './_qmrun.mjs';
+import { RESET_REAL_MS, SHARED_RESET_HOURS, besideSpot, fetchLine, viaFor } from './_qmrun.mjs';
 import { MARKS, findings, pair, relogBoth, sameAs, seam, snapshotOf, stored, storedStage } from './_trib.mjs';
 
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -61,8 +61,7 @@ async function viaHere(c, cells) {
 
 /** Stand at `pos` in cell `key`: a snap inside one worldspace, else a script move (s710 goTo). */
 export async function goTo(ctx, c, cells, key, pos, side = 0) {
-  const [x0, y0, z] = pos;
-  const x = Math.round(x0 + 60 * Math.cos(side)), y = Math.round(y0 + 60 * Math.sin(side));
+  const z = pos[2], [x, y] = besideSpot(key, pos, side);
   const here = await cellNow(c);
   const target = cells[key] ?? { name: key, interior: !OUTDOOR.test(key) };
   if (here === key || (OUTDOOR.test(key) && OUTDOOR.test(here))) {
