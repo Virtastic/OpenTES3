@@ -271,7 +271,7 @@ async function measureRun(ctx, sc, renderer) {
         + `composite maps ${composite ? JSON.stringify(composite) : 'not reported (engine without the OT3-811 counters)'}`);
       if (wgpuPerf) ctx.log(`${scene} ${renderer} ${v.name}: wgpu perf ${wgpuPerfLine(wgpuPerf)}`);
       // Item 45: one machine-read line per view (gfx-batch-read.mjs 45).
-      ctx.log(`S989_WX ${WX_NAME} ${renderer} ${scene.replace(/ /g, '_')}/${v.name} p50=${w.frame.p50} p95=${w.frame.p95} draws=${wgpuPerf?.draws ?? glPerf?.draws ?? 'NaN'} keepMiss=${wgpuPerf?.keepMiss ?? 'NaN'} keptDraws=${wgpuPerf?.keptDraws ?? 'NaN'}`);
+      ctx.log(`S989_WX ${WX_NAME} ${renderer} ${scene.replace(/ /g, '_')}/${v.name} p50=${w.frame.p50} p95=${w.frame.p95} draws=${wgpuPerf?.draws ?? glPerf?.draws ?? 'NaN'} keepMiss=${wgpuPerf?.keepMiss ?? 'NaN'} keptDraws=${wgpuPerf?.keptDraws ?? 'NaN'} gpuMs=${wgpuPerf?.gpuMs ?? glPerf?.gpuMs ?? 'NaN'} gpuScene=${wgpuPerf?.gpuScene ?? 'NaN'}`);
       if (dead) {
         run.dead = `${v.name}: ${dead}`;
         ctx.log(`${scene} ${renderer}: ENGINE NOT DRAWING ${run.dead} (the remaining views are not measured)`);

@@ -1,6 +1,6 @@
 # GPU time per frame on WebGPU (pass 322)
 
-OT3-1065, notes only; ticket OT3-1893. Draft for review: `~/opentes3-work/gfx-diffs-combined/g1-gpu-time.diff`.
+OT3-1065; ticket OT3-1893, committed on ot3-fan-b2-stalls, not baked yet.
 
 **Why.** WebGPU is the default renderer, and every live line of it said `gpuMs=-`. So "+0 ms on the low tier" could not be checked
 for any look that costs pixels, and nobody knows whether a slow player waits for the CPU or the GPU.

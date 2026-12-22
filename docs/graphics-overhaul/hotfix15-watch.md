@@ -18,7 +18,7 @@ stdout (and its log file in the data dir). Before the budget check, six parsers 
 |---|---|---|
 | `opentes3_client_frame_ms_by_gpu` | `gpu` (igpu, dgpu, apple, sw, unknown), `tier` | `frameMs=` (engine CPU ms per pump, 1 s mean) |
 | `opentes3_client_draws_per_frame` | `renderer` (webgpu/webgl2), `tier` | `draws=` |
-| `opentes3_client_gpu_frame_ms` | `tier` | `gpuMs=` (WebGL2 timer query only) |
+| `opentes3_client_gpu_frame_ms` | `renderer`, `tier` (since OT3-1893; `tier` alone before) | `gpuMs=`: measured time only, never the `gpuEstMs=` estimate |
 | `opentes3_client_wasm_heap_mb`, `_wasm_used_mb` | `tier` | `heapMb=`, used MB; ignore `used` before OT3-1819 (it wraps below zero) |
 | `opentes3_client_actor_draws_per_frame` | `pass`, `tier` | `actorDraws=`, `actorShadowDraws=` |
 | `opentes3_client_underwater_share` | `tier` | `uw=` |

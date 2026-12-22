@@ -183,6 +183,17 @@ test('the telemetry fields: the same names on WebGL2 and WebGPU', opts, () => {
   assert.equal(L.omwGlPerfTelemetry(gl, null, 'webgpu'), '');
 });
 
+// OT3-1893: every live WebGPU line said gpuMs=-, so no look could be judged on a player's integrated GPU.
+test('WebGPU telemetry carries the measured GPU time and its parts, or an estimate that is never filed as one', opts, () => {
+  const L = lib();
+  const timed = { draws: 1674.2, gpuMs: 7.456, gpuMaxMs: 12.34, gpuTimed: 10, gpuEstMs: 9.9, gpuShadow: 1.04, gpuBefore: 0, gpuScene: 4.4, gpuPost: 1.2, gpuCanvas: 0.61 };
+  assert.equal(L.omwGlPerfTelemetry(null, timed, 'webgpu'),
+    ' draws=1674 gpuMs=7.46 gpuMaxMs=12.3 gpuParts=shadow:1.0,before:0.0,scene:4.4,post:1.2,canvas:0.6');
+  assert.equal(L.omwGlPerfTelemetry(null, { draws: 1674.2, gpuMs: null, gpuMaxMs: null, gpuEstMs: 11.26 }, 'webgpu'),
+    ' draws=1674 gpuMs=- gpuEstMs=11.3');
+  assert.equal(L.omwGlPerfTelemetry(null, { draws: 1674.2, gpuMs: null, gpuEstMs: null }, 'webgpu'), ' draws=1674 gpuMs=-');
+});
+
 // OT3-1074 follow-up (OT3-1065 pass 176): a single 2-45 s WebGPU window is likely first-use pipeline
 // compile; the line now names how many pipelines the window created and the ms inside the create calls.
 test('WebGPU telemetry carries pipelinesNew= and pipelineMs=', opts, () => {

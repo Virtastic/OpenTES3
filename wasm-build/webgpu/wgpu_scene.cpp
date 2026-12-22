@@ -18,6 +18,7 @@
 #include "wgpu_scene.hpp"
 #include "wg_api.hpp"
 #include "wg_arena.hpp"
+#include "wg_gputime.hpp"
 #include "wg_gui.hpp"
 #include "wg_losttrail.hpp"
 #include "wg_perf.hpp"
@@ -957,6 +958,24 @@ namespace OmwWgpu
         bool occlusionUnavailable = false;
         WGPUBuffer occlusionResolve = nullptr;
         WGPUBuffer occlusionRead[kOcclusionSlots] = {};
+
+        // OT3-1893: the GPU's time per frame (wg_gputime.hpp): one frame every half second is timed.
+        enum class GpuTiming
+        {
+            Unset,
+            Off, // ?gputime=0
+            Queries, // timestamp-query
+            Estimate, // the device has no timestamps
+        };
+        GpuTiming gpuTiming = GpuTiming::Unset;
+        omw::wg::gputime::Sampler gpuTime;
+        omw::wg::gputime::Window gpuWindow;
+        double gpuWindowStart = 0.0, gpuSubmitMs = 0.0;
+        bool gpuDonePending = false;
+        WGPUQuerySet timeSet = nullptr;
+        WGPUBuffer timeResolve = nullptr, timeRead = nullptr;
+        WGPUPassTimestampWrites timeWrites = {};
+        static constexpr std::uint32_t kTimeQueries = 2 * omw::wg::gputime::Sampler::kMaxPasses;
         std::vector<OcclusionResult> occlusionResults;
         bool passQueries = false; // the open pass carries occlusionSet
         std::uint8_t passSamples = 1; // pipelines' multisample count (the post scene pass may be 4)
@@ -1173,6 +1192,67 @@ namespace OmwWgpu
             }
             std::printf("[gpu] occlusion queries: %u per frame, %zu readback slots (sun flash and glare)\n",
                 kOcclusionQueries, kOcclusionSlots);
+        }
+
+        void beginGpuTiming()
+        {
+            const double now = emscripten_get_now();
+            if (gpuTiming == GpuTiming::Unset)
+            {
+                gpuWindowStart = now;
+                const bool off = EM_ASM_INT({ return /[?&]gputime=0(&|#|$)/.test(location.search) ? 1 : 0; }) != 0;
+                gpuTiming = off ? GpuTiming::Off : GpuTiming::Estimate;
+                if (!off && omw::wg::hasFeature(WGPUFeatureName_TimestampQuery))
+                {
+                    WGPUQuerySetDescriptor qd = {};
+                    qd.label = sv("omw-gpu-time");
+                    qd.type = WGPUQueryType_Timestamp;
+                    qd.count = kTimeQueries;
+                    timeSet = wgpuDeviceCreateQuerySet(omw::wg::device(), &qd);
+                    timeResolve = createBuffer(std::uint64_t(kTimeQueries) * 8,
+                        WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc, "omw-gpu-time-resolve");
+                    timeRead = createBuffer(std::uint64_t(kTimeQueries) * 8, WGPUBufferUsage_MapRead, "omw-gpu-time-read");
+                    if (timeSet && timeResolve && timeRead)
+                        gpuTiming = GpuTiming::Queries;
+                }
+                std::printf("[gpu] frame time: %s\n",
+                    gpuTiming == GpuTiming::Queries ? "measured (one frame every half second; ?gputime=0 to stop)"
+                        : gpuTiming == GpuTiming::Estimate ? "estimated (no timestamp-query on this device)"
+                                                           : "off (?gputime=0)");
+            }
+            if (gpuTiming != GpuTiming::Off)
+                gpuTime.beginFrame(now);
+        }
+
+        // The timestamps of the pass about to begin, or null: not timed.
+        const WGPUPassTimestampWrites* timePass(omw::wg::gputime::Part part)
+        {
+            const int query = gpuTiming == GpuTiming::Queries ? gpuTime.pass(part) : -1;
+            if (query < 0)
+                return nullptr;
+            timeWrites.querySet = timeSet;
+            timeWrites.beginningOfPassWriteIndex = static_cast<std::uint32_t>(query);
+            timeWrites.endOfPassWriteIndex = static_cast<std::uint32_t>(query) + 1;
+            return &timeWrites;
+        }
+
+        static void onTimeMapped(WGPUMapAsyncStatus status, WGPUStringView, void* u1, void* u2)
+        {
+            Impl& I = *static_cast<Impl*>(u1);
+            const std::size_t bytes = reinterpret_cast<std::uintptr_t>(u2);
+            const bool ok = status == WGPUMapAsyncStatus_Success;
+            I.gpuWindow.add(I.gpuTime.mapped(
+                ok ? static_cast<const std::uint64_t*>(wgpuBufferGetConstMappedRange(I.timeRead, 0, bytes)) : nullptr));
+            if (ok)
+                wgpuBufferUnmap(I.timeRead);
+        }
+
+        static void onWorkDone(WGPUQueueWorkDoneStatus status, WGPUStringView, void* u1, void*)
+        {
+            Impl& I = *static_cast<Impl*>(u1);
+            I.gpuDonePending = false;
+            if (status == WGPUQueueWorkDoneStatus_Success)
+                I.gpuWindow.latency(emscripten_get_now() - I.gpuSubmitMs);
         }
 
         static void onOcclusionMapped(WGPUMapAsyncStatus status, WGPUStringView, void* u1, void* u2)
@@ -4315,6 +4395,7 @@ namespace OmwWgpu
         I.ensureOcclusion();
         I.occlusion.beginFrame();
         I.encoder = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
+        I.beginGpuTiming(); // OT3-1893
         I.cascades.beginFrame();
         I.postSceneThisFrame = I.postDepthResolved = false;
         I.inner = Impl::InnerPass(); // OT3-963: an inner pass never spans frames
@@ -4359,6 +4440,14 @@ namespace OmwWgpu
             wgpuCommandEncoderCopyBufferToBuffer(I.encoder, I.occlusionResolve, 0,
                 I.occlusionRead[I.occlusion.frameSlot()], 0, std::uint64_t(queries) * 8);
         }
+        const bool timedFrame = I.gpuTime.timing(); // OT3-1893
+        const std::uint32_t timeQueries = I.gpuTime.endFrame();
+        if (timeQueries)
+        {
+            wgpuCommandEncoderResolveQuerySet(I.encoder, I.timeSet, 0, timeQueries, I.timeResolve, 0);
+            wgpuCommandEncoderCopyBufferToBuffer(
+                I.encoder, I.timeResolve, 0, I.timeRead, 0, std::uint64_t(timeQueries) * 8);
+        }
         // WG9-WG12 hooks (readback of the surface, ...) with this frame's encoder and surface.
         omw::wg::runBeforeSubmitHooks(I.encoder, I.surfaceTexture, static_cast<int>(I.surfaceWidth),
             static_cast<int>(I.surfaceHeight));
@@ -4384,6 +4473,25 @@ namespace OmwWgpu
             cb.userdata1 = &I;
             cb.userdata2 = reinterpret_cast<void*>(static_cast<std::intptr_t>(slot));
             wgpuBufferMapAsync(I.occlusionRead[slot], WGPUMapMode_Read, 0, std::size_t(Impl::kOcclusionQueries) * 8, cb);
+        }
+        if (timeQueries)
+        {
+            WGPUBufferMapCallbackInfo cb = {};
+            cb.mode = WGPUCallbackMode_AllowSpontaneous;
+            cb.callback = Impl::onTimeMapped;
+            cb.userdata1 = &I;
+            cb.userdata2 = reinterpret_cast<void*>(std::uintptr_t(timeQueries) * 8);
+            wgpuBufferMapAsync(I.timeRead, WGPUMapMode_Read, 0, std::size_t(timeQueries) * 8, cb);
+        }
+        if (timedFrame && !I.gpuDonePending)
+        {
+            I.gpuDonePending = true;
+            I.gpuSubmitMs = emscripten_get_now();
+            WGPUQueueWorkDoneCallbackInfo cb = {};
+            cb.mode = WGPUCallbackMode_AllowSpontaneous;
+            cb.callback = Impl::onWorkDone;
+            cb.userdata1 = &I;
+            wgpuQueueOnSubmittedWorkDone(omw::wg::queue(), cb);
         }
         omw::wg::runAfterSubmitHooks();
         I.destroyShadowGraveyard(); // WG9: arrays replaced this frame, now that its commands are queued
@@ -4457,6 +4565,21 @@ namespace OmwWgpu
                 // EM_ASM takes at most 16 arguments ($0..$15): a $16 is "ReferenceError: $16 is not defined"
                 // every publish (s992 on 6ad759d4), so the 17th value is set by a call of its own.
                 EM_ASM({ globalThis.__omwWgpuPerf.opaqueDepth = $0; }, v[16]);
+                if (I.gpuTiming != Impl::GpuTiming::Off) // OT3-1893: null = no reading in this window
+                {
+                    using omw::wg::gputime::Part;
+                    const omw::wg::gputime::Window& t = I.gpuWindow;
+                    EM_ASM(
+                        {
+                            var n = function(x) { return x < 0 ? null : x; };
+                            Object.assign(globalThis.__omwWgpuPerf, { gpuMs: n($0), gpuMaxMs: n($1), gpuTimed: $2, gpuEstMs: n($3),
+                                gpuShadow: n($4), gpuBefore: n($5), gpuScene: n($6), gpuPost: n($7), gpuCanvas: n($8) });
+                        },
+                        t.ms(), t.maxMs(), double(t.count()), t.estimateMs(now - I.gpuWindowStart, w.frames()),
+                        t.part(Part::Shadow), t.part(Part::Before), t.part(Part::Scene), t.part(Part::Post), t.part(Part::Canvas));
+                    I.gpuWindow.reset();
+                    I.gpuWindowStart = now;
+                }
                 EM_ASM({ globalThis.__omwWgpuPerf.glSkipped = $0; }, w.avg(&FramePerf::glSkipped));
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { osgFinds: $0, plans: $1, keyMemo: $2 }); },
                     w.avg(&FramePerf::osgFinds), w.avg(&FramePerf::attributePlansReused),
@@ -4667,6 +4790,7 @@ namespace OmwWgpu
         d.colorAttachments = colors;
         d.depthStencilAttachment = depthView ? &depth : nullptr;
         d.occlusionQuerySet = I.occlusionSet; // WG7: any camera may draw the sun's queries
+        d.timestampWrites = I.timePass(omw::wg::gputime::partOf(cascade, t.surface, I.postSceneThisFrame)); // OT3-1893
         I.pass = wgpuCommandEncoderBeginRenderPass(I.encoder, &d);
         I.encState.reset(); // OT3-983: a new encoder has nothing bound
         I.lastBind.invalidate(); // OT3-1514: a pass handle may come back at an earlier one's address
@@ -5690,7 +5814,9 @@ namespace OmwWgpu
         const bool resume = I.pass != nullptr;
         const bool resumePost = resume && I.postScenePass;
         endPass();
-        WGPUComputePassEncoder cp = wgpuCommandEncoderBeginComputePass(I.encoder, nullptr);
+        WGPUComputePassDescriptor cd = {};
+        cd.timestampWrites = I.timePass(omw::wg::gputime::partOf(false, false, I.postSceneThisFrame)); // OT3-1893
+        WGPUComputePassEncoder cp = wgpuCommandEncoderBeginComputePass(I.encoder, &cd);
         wgpuComputePassEncoderSetPipeline(cp, pipe);
         const bool bound = I.bindResources(*prog, *c.inputs, nullptr, cp);
         if (bound)
@@ -5848,6 +5974,7 @@ namespace OmwWgpu
         d.colorAttachments = colour;
         d.depthStencilAttachment = &depth;
         d.occlusionQuerySet = I.occlusionSet; // WG7: the sun's queries draw in the scene camera's pass
+        d.timestampWrites = I.timePass(omw::wg::gputime::Part::Scene); // OT3-1893
         I.pass = wgpuCommandEncoderBeginRenderPass(I.encoder, &d);
         I.encState.reset(); // OT3-983: a new encoder has nothing bound
         I.lastBind.invalidate(); // OT3-1514: a pass handle may come back at an earlier one's address

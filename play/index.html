@@ -571,7 +571,7 @@ function omwBootResourceMarks(entries){
      programsNew: (b.programsNew || 0) - (a.programsNew || 0), linkMs: (b.linkMs || 0) - (a.linkMs || 0), linkMaxMs: b.linkMaxMs || 0 };
  }
  // The [telemetry] fields: the same names on both renderers (WebGPU from its recorder's 5 s window;
- // it has no program or texture-bind counts and no GPU timer here). '' when nothing was published.
+ // it has no program or texture-bind counts). '' when nothing was published.
  // OT3-1547: memory actually in use in the wasm heap. heapMb is the wasm memory's size, which
  // rarely moves off its initial reservation, so it says nothing about per-tier use. usedMb is the
  // allocator's break, sbrk(0) (exported by link-openmw.sh): every byte below it has been handed to
@@ -608,7 +608,11 @@ function omwBootResourceMarks(entries){
    var r = function(v, d){ return typeof v === 'number' && isFinite(v) ? v.toFixed(d) : '-'; };
    // OT3-1074 follow-up: the 5 s window's new pipelines and the ms spent creating them (an engine
    // that publishes them; an older one sends the line as before).
-   if (chosen === 'webgpu') return wgpu ? ' draws=' + r(wgpu.draws, 0) + ' gpuMs=-'
+   // OT3-1893: the GPU's ms per frame, measured by timestamps (wg_gputime.hpp) with the parts of it by pass, or
+   // '-' and gpuEstMs=, an estimate from above, on a device without them.
+   if (chosen === 'webgpu') return wgpu ? ' draws=' + r(wgpu.draws, 0) + ' gpuMs=' + r(wgpu.gpuMs, 2)
+     + (typeof wgpu.gpuMs === 'number' ? ' gpuMaxMs=' + r(wgpu.gpuMaxMs, 1) + ' gpuParts=' + ['Shadow', 'Before', 'Scene', 'Post', 'Canvas'].map(function(p){ return p.toLowerCase() + ':' + r(wgpu['gpu' + p], 1); }).join(',')
+       : typeof wgpu.gpuEstMs === 'number' ? ' gpuEstMs=' + r(wgpu.gpuEstMs, 1) : '')
      + (typeof wgpu.pipelinesNew === 'number' ? ' pipelinesNew=' + r(wgpu.pipelinesNew, 0) + ' pipelineMs=' + r(wgpu.pipelineMs, 1) : '')
      + omwWgpuHealthTelemetry(wgpu) : '';
    if (!gl || !gl.frames) return '';
