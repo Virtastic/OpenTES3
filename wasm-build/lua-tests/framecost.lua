@@ -1,0 +1,260 @@
+-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+--
+-- WHAT A COPY COSTS THE BROWSER PER FRAME (OT3-2038). puppet.lua runs on every NPC and creature of the
+-- cells in view, inline in the frame. What it costs is mostly how often it crosses from Lua into the
+-- engine: every property read off `self`, every control written, every types/core/mp call. This
+-- counts them on a small model of the engine (the body moves by its controls the way
+-- mwmechanics/actors.cpp updateLuaControls and the movement solver move it), and checks that the
+-- cheap path changes nothing: two runs over one script of poses, blows, spells, pushes, glows
+-- and gear, one with the rest (rest.park) and one where the engine never lets a copy rest, must
+-- leave the same body in the same place with the same events in every frame.
+-- run.lua calls this with its own check(); M.run is also what an old puppet.lua can be compared with.
+local M = {}
+M.PUPPET = './openmw/files/data/scripts/mp/puppet.lua'
+
+local MODULES = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.animation',
+  'openmw.nearby', 'openmw.util', 'scripts.mp.interp', 'scripts.mp.drift', 'scripts.mp.shared', 'scripts.mp.guard',
+  'scripts.mp.effectfx' }
+
+-- opts: puppet (path), init (onInit data), creature, noRest, frames, dt(frame) -> s,
+-- script(frame, now, api) before each frame. Returns { log, count(from, to) }.
+function M.run(opts)
+  local saved, savedPrint, savedRandom = {}, print, math.random
+  for _, m in ipairs(MODULES) do saved[m] = package.loaded[m]; package.loaded[m] = nil end
+  local now, frame, reads = 100, 0, {}
+  local names = {}
+  local function hit(name)
+    reads[frame] = (reads[frame] or 0) + 1
+    names[name] = (names[name] or 0) + 1
+  end
+  local out = {} -- this frame's events and cosmetic calls
+  local function say(...) out[#out + 1] = table.concat({ ... }, ' ') end
+  local function num(v) return type(v) == 'number' and string.format('%.4f', v) or tostring(v) end
+
+  -- THE BODY
+  local B = { x = 0, y = 0, z = 0, yaw = 0, pitch = 0, run = false, sneak = false, stance = 0, swim = false, levitate = 0,
+    speed = 40, hits = {}, active = true, dead = false }
+  local C = { movement = 0, sideMovement = 0, yawChange = 0, pitchChange = 0, run = false, sneak = false, jump = false, changed = false }
+  local controls = setmetatable({}, {
+    __index = function(_, k) hit('controls.' .. k); return C[k] end,
+    __newindex = function(_, k, v) hit('controls.' .. k .. '='); C[k] = v; C.changed = true end,
+  })
+  local vec = {}
+  vec.__index = function(v, k)
+    if k == 'length' then return function(p) return math.sqrt(p[1] ^ 2 + p[2] ^ 2 + p[3] ^ 2) end end
+    hit('vec.' .. k)
+    return rawget(v, k == 'x' and 1 or k == 'y' and 2 or 3)
+  end
+  vec.__sub = function(a, b) return setmetatable({ a[1] - b[1], a[2] - b[2], a[3] - b[3] }, vec) end
+  local object = { id = 'body', recordId = 'someone', isValid = function() return true end,
+    getBoundingBox = function() return { center = 0, halfSize = { z = 64 } } end }
+  local body = setmetatable({}, { __index = function(_, k)
+    hit('self.' .. k)
+    if k == 'controls' then return controls end
+    if k == 'object' then return object end
+    if k == 'position' then return setmetatable({ B.x, B.y, B.z }, vec) end
+    if k == 'rotation' then
+      return { getYaw = function() hit('getYaw'); return B.yaw end, getPitch = function() hit('getPitch'); return B.pitch end }
+    end
+    if k == 'enableAI' then return function(_, on) say('enableAI', tostring(on)) end end
+    if k == 'isActive' then return function() return B.active end end
+    return object[k]
+  end })
+
+  -- THE ENGINE'S MODULES
+  local function counted(prefix, t)
+    return setmetatable({}, { __index = function(_, k)
+      local v = t[k]
+      if type(v) ~= 'function' then return v end
+      return function(...) hit(prefix .. k); return v(...) end
+    end })
+  end
+  local stat = { base = 50, current = 50, modified = 50 }
+  package.loaded['openmw.self'] = body
+  package.loaded['openmw.core'] = counted('core.', { getRealTime = function() return now end,
+    sendGlobalEvent = function(name, d)
+      say('event', name, tostring(d.why), num(d.x), num(d.y), num(d.z), d.effects and #d.effects or '')
+      -- the global script's answer: the body is put there
+      if name == 'mpSnapRequest' then B.snap = { d.x, d.y, d.z, d.yaw } end
+    end,
+    getGMST = function() return nil end,
+    sound = { playSound3d = function(id) say('sound', id) end },
+    magic = { SPELL_TYPE = { Spell = 0, Ability = 1 }, spells = { records = {} },
+      effects = { records = { shield = { hitStatic = 'x', hitSound = 's' } } } },
+    stats = { Skill = { records = {} } } })
+  local A = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 },
+    getStance = function() return B.stance end, setStance = function(_, s) say('stance', s); B.stance = s end,
+    getRunSpeed = function() return B.speed * 4 end, getWalkSpeed = function() return B.speed * 2 end,
+    getMaxSpeed = function() return B.speed * 3 end, isSwimming = function() return B.swim end,
+    activeEffects = function() return { getEffect = function() hit('getEffect'); return { magnitude = B.levitate } end } end,
+    getSelectedSpell = function() return nil end, isDead = function() return B.dead end,
+    getEquipment = function() return {} end, setEquipment = function() say('setEquipment') end,
+    inventory = function() return { find = function() return nil end, getAll = function() return {} end } end,
+    spells = function() return { add = function() end } end, setSelectedSpell = function() end,
+    EQUIPMENT_SLOT = { CarriedRight = 16 },
+    stats = { dynamic = { health = function() return stat end, magicka = function() return stat end, fatigue = function() return stat end },
+      attributes = { speed = function() return stat end } } }
+  package.loaded['openmw.types'] = { Actor = counted('Actor.', A),
+    Creature = counted('Creature.', { objectIsInstance = function() return opts.creature == true end }),
+    Weapon = { objectIsInstance = function() return false end, TYPE = {}, record = function() end },
+    Static = { record = function() return { model = 'm' } end }, NPC = counted('NPC.', { objectIsInstance = function() return not opts.creature end }) }
+  package.loaded['openmw.interfaces'] = { Combat = { addOnHitHandler = function() end, spawnBloodEffect = function() end } }
+  package.loaded['openmw.nearby'] = { players = {} }
+  package.loaded['openmw.util'] = { vector3 = function() return 0 end }
+  package.loaded['openmw.animation'] = { PRIORITY = { Weapon = 5, Block = 6, WeaponLowerBody = 1, Hit = 3 },
+    BONE_GROUP = { LowerBody = 0, Torso = 1, LeftArm = 2, RightArm = 3 }, BLEND_MASK = {},
+    hasGroup = function() return true end, playBlended = function(_, g) say('play', g) end, cancel = function() end,
+    addVfx = function(_, m, o) say('addVfx', tostring(o.vfxId)) end, removeVfx = function(_, id) say('removeVfx', id) end,
+    getActiveGroup = function() return nil end, getTextKeyTime = function() return nil end }
+  local function flying() return B.swim or B.levitate > 0 end
+  local mpT = {
+    set = function() end, setPuppet = function() end, setPlayerPuppet = function() end,
+    gaitSpeedScale = function() return 2 end,
+    takeMagicHits = function() local h = B.hits; B.hits = {}; return h end,
+    puppetState = function() return B.x, B.y, B.z, B.yaw, B.pitch, flying(), B.stance, #B.hits > 0 end,
+    puppetControls = function(_, m, s, y, j, p, r, sn)
+      C.movement, C.sideMovement, C.yawChange, C.jump, C.changed = m, s, y, j, true
+      if p ~= nil then C.pitchChange = p end
+      if r ~= nil then C.run = r end
+      if sn ~= nil then C.sneak = sn end
+    end,
+    puppetAtRest = function(_, x, y, z) return not opts.noRest and B.x == x and B.y == y and B.z == z and #B.hits == 0 end,
+  }
+  package.loaded['openmw.mp'] = counted('mp.', mpT)
+
+  print = function(...) say('print', ...) end
+  math.random = function() return 1 end -- which flinch, which swing: not what is compared
+  local log, api = {}, nil
+  local ok, err = pcall(function()
+    local pup = dofile(opts.puppet or M.PUPPET)
+    api = { body = B, tell = function(name, d) return pup.eventHandlers[name](d) end, engine = pup.engineHandlers }
+    -- a pose, stamped as global.lua stamps it
+    api.pose = function(x, y, z, yaw, flags, more)
+      local e = { x = x, y = y, z = z, yaw = yaw or 0, pitch = 0, flags = flags or 16, t = now }
+      for k, v in pairs(more or {}) do e[k] = v end
+      api.tell('MP_Pose', e)
+    end
+    pup.engineHandlers.onInit(opts.init or { actorKey = 'o:one' })
+    for f = 1, opts.frames do
+      frame = -f -- what the script of this run and the event handlers cost is not the frame's
+      local dt = opts.dt and opts.dt(f) or 1 / 30
+      now = now + dt
+      opts.script(f, now, api)
+      frame = f
+      pup.engineHandlers.onUpdate(dt)
+      frame = -f
+      -- actors.cpp updateLuaControls: applied when written, then the flags are handed back a frame late
+      local mv, sd, ry, rp, oldRun, oldSneak = 0, 0, 0, 0, B.run, B.sneak
+      if C.changed then
+        mv, sd, ry, rp = C.movement, C.sideMovement, C.yawChange, C.pitchChange
+        B.run, B.sneak, C.changed = C.run, C.sneak, false
+        if C.jump then say('jump') end
+      end
+      C.movement, C.sideMovement, C.yawChange, C.pitchChange, C.jump = 0, 0, 0, 0, false
+      C.run, C.sneak = oldRun, oldSneak
+      local v = (flying() or opts.creature) and B.speed * 3 or (B.run and B.speed * 4 or B.speed * 2)
+      if not B.wall then
+        local s, c = math.sin(B.yaw), math.cos(B.yaw)
+        B.x = B.x + (s * mv + c * sd) * v * dt
+        B.y = B.y + (c * mv - s * sd) * v * dt
+      end
+      B.yaw, B.pitch = B.yaw + ry, B.pitch + rp
+      if B.snap then
+        B.x, B.y, B.z, B.yaw, B.snap = B.snap[1], B.snap[2], B.snap[3], B.snap[4] or B.yaw, nil
+      end
+      log[f] = table.concat({ num(B.x), num(B.y), num(B.z), num(B.yaw), num(B.pitch), tostring(B.run), tostring(B.sneak),
+        B.stance, table.concat(out, '|') }, ' ')
+      out = {}
+    end
+  end)
+  print, math.random = savedPrint, savedRandom
+  for _, m in ipairs(MODULES) do package.loaded[m] = saved[m] end
+  return { ok = ok, err = err, log = log, names = names,
+    count = function(from, to)
+      local n = 0
+      for f = from, to do n = n + (reads[f] or 0) end
+      return n / (to - from + 1)
+    end }
+end
+
+-- The first frame two runs part, or nil.
+function M.firstDiff(a, b)
+  for f = 1, math.max(#a.log, #b.log) do
+    if a.log[f] ~= b.log[f] then return string.format('frame %d:\n        %s\n        %s', f, tostring(a.log[f]), tostring(b.log[f])) end
+  end
+end
+
+-- A day in the life: walks, stands, and has everything done to it while it stands. `seed` varies it.
+function M.life(seed)
+  local r = seed
+  local function rnd(n) r = (r * 16807) % 2147483647; return r % n end
+  local plan = {}
+  for f = 1, 3000 do plan[f] = { rnd(1000), rnd(1000), rnd(1000) } end
+  local x, y, yaw, flags, walkUntil, standUntil = 0, 0, 0, 16, 60, 0
+  return function(f, now, api)
+    local p, B = plan[f] or { 999, 999, 999 }, api.body
+    if f < walkUntil then
+      -- a pose every other frame, as the relay sends a mover
+      x, y = x + math.sin(yaw) * 5, y + math.cos(yaw) * 5
+      if f % 2 == 0 then api.pose(x, y, 0, yaw, flags + (p[3] == 7 and 4 or 0)) end
+    elseif f == walkUntil then
+      standUntil = f + 40 + p[1] % 160
+    elseif f >= standUntil then
+      yaw = (p[1] % 628) / 100
+      flags = 16 + (p[2] % 2) + (p[2] % 5 == 0 and 2 or 0) + (p[3] % 4 == 0 and 16 or 0) + (p[3] % 7 == 0 and 8 or 0)
+      if flags >= 64 then flags = 16 end
+      walkUntil = f + 10 + p[2] % 80
+    end
+    if p[1] == 1 or p[1] == 2 then B.hits = { { effectId = 'firedamage', spellId = 'fireball', magnitude = 3, index = 0 } } end
+    if p[1] == 3 then B.x = B.x + 30 end -- pushed
+    if p[1] == 4 then B.z = B.z - 200 end -- through the floor
+    if p[1] == 5 then B.x = B.x + 2 end -- nudged, under STEER_STOP
+    if p[1] == 6 then B.swim = not B.swim end
+    if p[1] == 7 then B.levitate = B.levitate > 0 and 0 or 5 end
+    if p[1] == 8 then api.tell('MP_EffectFx', { glow = { key = 'k', ids = { 'shield' }, ttl = 2 } }) end
+    if p[1] == 9 then api.tell('MP_Equip', { slots = { [1] = 'helm' } }) end
+    if p[1] == 10 then api.tell('MP_Kill', {}) end
+    if p[1] == 11 or p[1] == 12 then api.tell('MP_Revive', {}) end
+    if p[1] == 13 then api.tell('MP_Stats', { hp = { b = 50, c = 20 + p[2] % 30 } }) end
+    if p[1] == 14 then x, y = x + 5000, y; api.pose(x, y, 0, yaw, flags) end -- a teleport
+    if p[1] == 15 then B.stance = 1 end -- something else drew its weapon
+    if p[1] == 16 then api.engine.onInactive(); api.engine.onActive() end
+    if p[1] == 17 then api.tell('MP_Detach', { degraded = true }) end
+    if p[1] == 18 or p[1] == 19 then api.pose(x, y, 0, yaw, flags, { actorKey = 'o:one' }) end
+    if p[1] == 20 then B.wall = not B.wall end
+  end
+end
+
+function M.checks(check)
+  local function uneven(f) return f % 97 == 0 and 1.3 or (f % 11 == 0 and 0.09 or 1 / 30) end
+  -- One that walks for two seconds and then stands.
+  local function stroll(f, _, api)
+    if f <= 60 and f % 2 == 0 then api.pose(0, f * 3, 0, 0, 16) end
+  end
+  for _, who in ipairs({ { 'an NPC', false }, { 'a creature', true } }) do
+    local s = M.run({ creature = who[2], frames = 400, script = stroll })
+    check('framecost: ' .. who[1] .. '\'s copy runs through the model', s.ok, tostring(s.err))
+    local walking, standing = s.count(20, 60), s.count(200, 400)
+    check('framecost: ' .. who[1] .. '\'s copy that walks crosses into the engine at most 5 times a frame', walking <= 5,
+      string.format('%.1f', walking))
+    check('framecost: ...and one that stands, once', standing <= 1, string.format('%.1f', standing))
+  end
+  local rested, differ, threw = 0, nil, nil
+  for seed = 1, 24 do
+    local o = { creature = seed % 3 == 0, frames = 3000, dt = uneven, init = seed % 4 == 0 and { playerId = 7 } or nil }
+    o.script = M.life(seed * 7919)
+    local a = M.run(o)
+    o.script, o.noRest = M.life(seed * 7919), true
+    local b = M.run(o)
+    if not (a.ok and b.ok) then threw = tostring(a.err or b.err) end
+    if a.count(1, 3000) < b.count(1, 3000) then rested = rested + 1 end
+    local d = M.firstDiff(a, b)
+    if d and not differ then differ = 'seed ' .. seed .. ' ' .. d end
+  end
+  check('framecost: a copy that rests ends every frame as one that never does (24 lives: pushes, spells, glows, gear, deaths)',
+    not differ and not threw, tostring(threw or differ))
+  check('framecost: ...and those copies did rest', rested >= 12, rested .. ' of 24')
+end
+
+return M

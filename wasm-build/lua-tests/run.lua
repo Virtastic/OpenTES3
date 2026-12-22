@@ -56,7 +56,12 @@ end
 local pass, fail = 0, 0
 -- Every openmw.mp binding exists in browser and peer alike (DC5): the scripts call them
 -- unguarded, so a hand-rolled mp mock answers any binding it does not name with a no-op.
-local function mpStub(t) return setmetatable(t, { __index = function() return function() end end }) end
+-- (The puppet's per-frame three do what the engine's do, on the mocked body: puppetengine.lua.)
+local puppetEngine = dofile('./wasm-build/lua-tests/puppetengine.lua')
+local function mpStub(t)
+  local puppet = puppetEngine(t)
+  return setmetatable(t, { __index = function(_, k) return puppet[k] or function() end end })
+end
 
 -- What starts the mp/ scripts: mp.omwscripts, and the lines of builtin.omwscripts naming one (OT3-1887).
 local function mpScriptList()
@@ -1954,7 +1959,7 @@ do
     idn:find('active = 0.1, activesSave = 10.0 }', 1, true) ~= nil)
   check('puppet.lua near-tier snap 256 and a held run flag (211)',
     pp:find('local SNAP_BY_TIER = { [0] = 256', 1, true) ~= nil
-    and pp:find('self.controls.run = run or now < runUntil', 1, true) ~= nil)
+    and pp:find('run = run or now < runUntil', 1, true) ~= nil)
 end
 
 -- ============================== every server->client event, generically, the same way
@@ -5452,7 +5457,8 @@ do
   check('capped at PUPPET_MAX_SPEED', math.abs(f - 1.25) < 1e-6, string.format('%.2f', f))
   check('puppet.lua always takes the server facing and moves by bodyControls',
     pp:find('local yawErr = shortestArc((target.yaw or curYaw) - curYaw)', 1, true) ~= nil
-    and pp:find('self.controls.yawChange = math.abs(yawErr) < YAW_DEADBAND and 0 or yawErr', 1, true) ~= nil
+    and pp:find('if math.abs(yawErr) < YAW_DEADBAND then yawErr = 0 end', 1, true) ~= nil
+    and pp:find('mp.puppetControls(self, fwd, side, yawErr, jumped,', 1, true) ~= nil
     and pp:find('Interp.bodyControls(cx, cy, curYaw, top, PUPPET_MAX_SPEED)', 1, true) ~= nil
     and pp:find('math.atan(dx, dy) - curYaw', 1, true) == nil)
   -- OT3-1063 finding 380: A LEVITATING OR SWIMMING FRIEND MOVES IN 3D. The engine moves a flying or
@@ -26458,6 +26464,9 @@ do
 end
 
 dofile('./wasm-build/lua-tests/peerstream.lua')(check, stubs, fresh)
+
+print('OT3-2038 what a copy costs the browser per frame')
+dofile('./wasm-build/lua-tests/framecost.lua').checks(check)
 
 print('OT3-1063 finding 268: a returning character finds the chargen rooms as looted, not restocked (chargenseal.lua)')
 do

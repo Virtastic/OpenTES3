@@ -34,6 +34,7 @@
 #include <components/esm3/loadrace.hpp>
 #include <components/lua/luastate.hpp>
 #include <components/lua/serialization.hpp>
+#include <components/misc/mathutil.hpp> // mp.puppetState
 #include <components/settings/values.hpp>
 
 #include "../mwbase/dialoguemanager.hpp"
@@ -1659,6 +1660,46 @@ namespace MWMP
                 out[i++] = e;
             }
             return out;
+        };
+        // OT3-2038: WHAT A COPY READS AND WRITES EVERY FRAME, IN ONE CALL EACH. puppet.lua runs on every
+        // NPC and creature of the cells in view. Read one property at a time (position, its x, y and z,
+        // the rotation twice, the swim and levitate checks, the stance, eight controls) a copy crossed
+        // from Lua into the engine 19 times a frame standing and 37 walking, and in the browser those
+        // crossings were most of its cost. The values are the ones the single properties give.
+        // -> x, y, z, yaw, pitch, flying (swims, or a levitate on it), stance, magic hits waiting
+        api["puppetState"] = [](const MWLua::SelfObject& self) {
+            const MWWorld::Ptr& ptr = self.ptr();
+            const ESM::Position& pos = ptr.getRefData().getPosition();
+            const MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
+            // objectbindings.cpp toQuat, for an actor
+            const osg::Vec3f angles = Misc::toEulerAnglesXZ(
+                osg::Quat(pos.rot[0], osg::Vec3(-1, 0, 0)) * osg::Quat(pos.rot[2], osg::Vec3(0, 0, -1)));
+            const bool flying = MWBase::Environment::get().getWorld()->isSwimming(ptr)
+                || stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Levitate).getMagnitude() > 0;
+            return std::make_tuple(pos.pos[0], pos.pos[1], pos.pos[2], angles.z(), angles.x(), flying,
+                stats.getDrawState(), hasMagicHitsFor(self.id()));
+        };
+        // The same fields self.controls sets, once. pitch, run and sneak left out keep their value.
+        api["puppetControls"] = [](MWLua::SelfObject& self, float movement, float sideMovement, float yawChange,
+                                    bool jump, sol::optional<float> pitchChange, sol::optional<bool> run,
+                                    sol::optional<bool> sneak) {
+            MWBase::LuaManager::ActorControls& controls = self.mControls;
+            controls.mMovement = movement;
+            controls.mSideMovement = sideMovement;
+            controls.mYawChange = yawChange;
+            controls.mJump = jump;
+            if (pitchChange)
+                controls.mPitchChange = *pitchChange;
+            if (run)
+                controls.mRun = *run;
+            if (sneak)
+                controls.mSneak = *sneak;
+            controls.mChanged = true;
+        };
+        // A copy that parked: does it still stand exactly there, with no magic hit waiting?
+        api["puppetAtRest"] = [](const MWLua::SelfObject& self, float x, float y, float z) {
+            const ESM::Position& pos = self.ptr().getRefData().getPosition();
+            return pos.pos[0] == x && pos.pos[1] == y && pos.pos[2] == z && !hasMagicHitsFor(self.id());
         };
         // OT3-1063 finding 294: an avatar's arrows stuck in actors since the last call (peer):
         // { {victim = GObject, item = record id}, ... }.

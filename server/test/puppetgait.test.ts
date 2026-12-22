@@ -145,5 +145,6 @@ test('OT3-1082: mp.gaitSpeedScale hands Lua the same scale, and puppet.lua steer
   const top = p.slice(p.indexOf('local okT, top = pcall(speedOf, self)'), p.indexOf('local cx, cy = vx, vy'));
   srcMatch(top, /pcall\(mp\.gaitSpeedScale, self, run\)/);
   srcMatch(top, /top = top \* g/);
-  srcMatch(top, /types\.Creature\.objectIsInstance\(self\)/, 'creatures only: an NPC\'s formula is its gait');
+  srcMatch(top, /if gaitScale\.creature and mp\.gaitSpeedScale/, 'creatures only: an NPC\'s formula is its gait');
+  srcMatch(p, /gaitScale\.creature = types\.Creature ~= nil and types\.Creature\.objectIsInstance\(self\)/);
 });

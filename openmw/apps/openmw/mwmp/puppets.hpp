@@ -298,6 +298,9 @@ namespace MWMP
     /** Drain everything recorded for ONE actor since the last call. */
     std::vector<MagicHit> takeMagicHitsFor(ESM::RefNum target);
 
+    /** Is anything recorded for this actor? What a copy asks every frame before it drains. */
+    bool hasMagicHitsFor(ESM::RefNum target);
+
     /** An avatar BLOCKED on the peer (backlog 312): the shield's hit sound, kept until the
      *  stats report drains it so the owner hears the block their engine never rolled. */
     void noteBlock(ESM::RefNum blocker, std::string sound);

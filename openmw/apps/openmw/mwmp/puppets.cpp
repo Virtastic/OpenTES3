@@ -2354,6 +2354,14 @@ namespace MWMP
         return out;
     }
 
+    bool hasMagicHitsFor(ESM::RefNum target)
+    {
+        for (const MagicHit& hit : pending())
+            if (hit.mTarget.mIndex == target.mIndex && hit.mTarget.mContentFile == target.mContentFile)
+                return true;
+        return false;
+    }
+
     std::vector<MagicHit> takeMagicHitsFor(ESM::RefNum target)
     {
         std::vector<MagicHit> out;

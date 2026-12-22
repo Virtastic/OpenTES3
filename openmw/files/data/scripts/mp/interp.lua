@@ -151,6 +151,13 @@ function Interp:target(now)
     return sample(self, now - self.cur)
 end
 
+-- Has the target stopped changing until the next push? Render time is past the newest sample and its
+-- extrapolation, and the delay in use has reached the wanted one.
+function Interp:settled(now)
+    local s = self.buf[#self.buf]
+    return s ~= nil and now - self.cur - s.t >= EXTRAP_S and math.abs(self:wantedDelay() - self.cur) < 1e-9
+end
+
 -- Ground speed (u/s) of the rendered path at `now`: the same delayed target the puppet steers to,
 -- over SPEED_WINDOW so one jittery arrival time cannot spike it. 0 with fewer than two samples.
 local SPEED_WINDOW = 0.1
