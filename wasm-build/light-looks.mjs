@@ -17,7 +17,8 @@ export const VIEWS = {
   // 01:00: Masser stands 47 to 75 degrees up in the north, full or nearly, on any of a character's first four days.
   'balmora-moon': { ...outdoors('balmora-street', HOURS.late, 8), what: "Balmora, down the street from Caius Cosades' door, 01:00: which way the houses' shadows fall, and how hard they are" },
   'docks-moon': { ...outdoors('seyda-docks', HOURS.late, 6), what: 'Seyda Neen, along the pier, 01:00: the posts\' shadows and the light on the sea' },
-  'canton-moon': { ...outdoors('vivec-canton', HOURS.late, 3), what: 'Vivec from the north shore, 01:00: the canton\'s lit side and the water' },
+  // Not from drawup's vivec-canton spot: it lies between two rocks that keep the moon off everything near.
+  'canton-moon': { ...outdoors('vivec-canton', HOURS.late, 3), pose: { x: 46320, y: -78727, z: 200, yaw: 195, pitch: 3 }, what: 'Vivec from open ground on the north shore, 01:00: the canton\'s lit side and the water' },
   // 21:00: he is never up yet on those days.
   'balmora-moonless': { ...outdoors('balmora-street', 21, 8), what: 'the same Balmora street at 21:00, before Masser is up: soft light, no shadows' },
   // A low sun ahead of the camera, so what stands on the ground throws its shadow toward it.
@@ -52,10 +53,10 @@ export const BOOTS = {
   lowskin: { query: '&tier=low&lampamb=1&lampshadow=1&skin=0&indoorshadow=1', cfg: { 'Shaders/actor skin': null } },
 };
 
-/** The pairs. First the two the maintainer decides (off until then), then what is on, then the falloff question.
+/** The pairs. First moonlight (on for mid and high since 2026-12-22), then the one that waits for a yes, then what else is on, then the falloff question.
  *  shadow: what the engine's shadow counters must say on the two sides, per view (shadowProblem). */
 export const LOOKS = [
-  { name: 'moonlight', ticket: 'OT3-1142', on: false, a: 'before', b: 'after', views: ['balmora-moon', 'docks-moon', 'canton-moon', 'balmora-moonless'], shadow: 'moon',
+  { name: 'moonlight', ticket: 'OT3-1142', on: true, a: 'before', b: 'after', views: ['balmora-moon', 'docks-moon', 'canton-moon', 'balmora-moonless'], shadow: 'moon',
     what: 'night light from Masser (?moonlight=1)', look: 'Shadows point away from the moon one sees, and at 21:00 there are none. The night must not be darker.' },
   { name: 'indoorshadow', ticket: 'OT3-1672', on: false, a: 'low', b: 'lowflat', views: ['arrille', 'mages'], shadow: 'none',
     what: 'low tier: no shadows indoors (?tier=low&indoorshadow=0)', look: 'What is lost: the shadow under a person within 7 m.' },
@@ -132,6 +133,13 @@ export function shadowProblem(kind, view, a, b) {
   if (!b.casts) return 'no shadow map on the after side';
   const turned = apartDeg(a.stats, b.stats);
   return turned >= 5 ? null : `the light turned ${turned === null ? '?' : turned.toFixed(1)} degrees: the lamps do not aim it`;
+}
+
+/** What the pair costs, from the engine's GPU clock (window.__omwWgpuPerf, WebGPU only, OT3-1893): the whole frame and the shadow pass. */
+export function costNote(a, b) {
+  if (![a?.gpuMs, b?.gpuMs].every(Number.isFinite)) return 'GPU time not measured';
+  const ms = (v) => (Number.isFinite(v) ? v.toFixed(1) : '-');
+  return `GPU ${ms(a.gpuMs)} -> ${ms(b.gpuMs)} ms, the shadow pass ${ms(a.gpuShadow)} -> ${ms(b.gpuShadow)}`;
 }
 
 /** The biggest turn between two readings of a walk's shadow light, in degrees (the counters come every 8th frame). */

@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-2060: s2005's plan and verdicts (wasm-build/light-looks.mjs) without a browser: every light look has its pair, the
-// two the maintainer decides come first, the two sides of a pair differ in that look's switch alone, each boot's settings
+// one the maintainer has seen and the one still to decide come first, the two sides of a pair differ in that look's switch alone, each boot's settings
 // are the ones the page really writes, and the counters catch a switch that did nothing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -83,10 +83,22 @@ test('the counters: a moon where he is, no shadows without him, a light the lamp
   assert.ok(Math.abs(m.biggestTurn([{ dx: 0, dy: 0, dz: -1 }, { dx: 0, dy: 0, dz: -1 }, { dx: 1, dy: 0, dz: 0 }]) - 90) < 0.01);
 });
 
+test('the canton at night is seen from open ground, not from between two rocks in the moon\'s shade (2026-12-22)', opts, async () => {
+  const { pose } = (await lib()).VIEWS['canton-moon'];
+  assert.ok(Math.hypot(pose.x - 45070, pose.y + 77827) > 1000, 'terrain_rock_ai_12 and _06 stand there');
+  assert.ok(pose.yaw > 150 && pose.yaw < 210, 'it looks south, at the sides the moon lights');
+});
+
+test('what a pair costs is said from the GPU\'s own clock, the shadow pass by itself', opts, async () => {
+  const { costNote } = await lib();
+  assert.equal(costNote({ gpuMs: 6.04, gpuShadow: 1.2 }, { gpuMs: 5.96, gpuShadow: 0 }), 'GPU 6.0 -> 6.0 ms, the shadow pass 1.2 -> 0.0');
+  assert.equal(costNote(null, { gpuMs: 5 }), 'GPU time not measured');
+});
+
 test('the sheet: every look asked for, before and after, and a missing picture says so', opts, async () => {
   const m = await lib();
   const html = m.lookSheet([{ look: 'moonlight', view: 'docks-moon', renderer: 'webgpu', a: 'a.png', b: null, diff: null, notes: ['x < y'] }], 'T');
-  assert.match(html, /src="a\.png"/); assert.match(html, /no picture/); assert.match(html, /x &lt; y/); assert.match(html, /off until decided/);
+  assert.match(html, /src="a\.png"/); assert.match(html, /no picture/); assert.match(html, /x &lt; y/); assert.match(html, /on in this build/);
   assert.ok(!html.includes('contact shadows'), 'looks without rows are left out');
 });
 

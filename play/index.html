@@ -2793,7 +2793,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    return {
      lampamb:    { q: /[?&]lampamb=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web lamp ambient = 0\.\d*[1-9]/m },
      lampshadow: { q: /[?&]lampshadow=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web lamp shadow = true$/m },
-     moonlight:  { q: /[?&]moonlight=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web moon light = true$/m },
+     moonlight:  { q: /[?&]moonlight=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web moon light = true$/m },
      contact:    { q: /[?&]contact=([01])(?:&|#|$)/, tiers: 'mid high', igpu: false, cfg: /^web contact shadows = true$/m },
      distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m },
      seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sea state = [12]$/m },
@@ -5370,7 +5370,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // OT3-1178: indoors, shadows fall away from the lamps near the player. The same shadow pass, turned.
            (__outdoor('lampshadow') ? 'web lamp shadow = true\n' : '') +
            // OT3-1142: by night the light comes from Masser. No pass more; with no moon up, the shadow pass less.
-           // Off until the maintainer has seen the pair (s2005): then tiers: 'low mid high' in omwOutdoorLooks.
+           // On for mid and high, an integrated GPU too (the maintainer, 2026-12-22). ?moonlight=0 = the old night.
            (__outdoor('moonlight') ? 'web moon light = true\n' : '') +
            // OT3-1065 C1: actor skin wrap + rim (TIER.skin: every tier; a uniform branch on actor
            // pixels, no pass, no shader more), ?skin=0|1 forces it for one boot.

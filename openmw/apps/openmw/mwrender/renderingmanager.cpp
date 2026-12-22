@@ -75,6 +75,7 @@
 #include "../mwworld/datetimemanager.hpp" // OT3-1096
 #include "../mwworld/timestamp.hpp"
 #include "../mwworld/groundcoverstore.hpp"
+#include "../mwworld/nightlight.hpp"
 #include "../mwworld/scene.hpp"
 
 #include "../mwgui/postprocessorhud.hpp"
@@ -737,8 +738,16 @@ namespace MWRender
         mPostProcessor->getSunShadow()->setDirectness(Settings::shaders().mWeatherLight ? directness : 1.f);
     }
 
-    void RenderingManager::setMoonLight(const osg::Vec3f& toMoon, float directness)
+    void RenderingManager::setMoonLight(const osg::Vec3f& toMoon, float directness, float glare)
     {
+        // setSunDirection put the unseen sun here this frame.
+        const osg::Vec4f unseen = mSunLight->getPosition();
+        const float unseenUp = unseen.z() / osg::Vec3f(unseen.x(), unseen.y(), unseen.z()).length();
+        const float lift = MWWorld::NightLight::keepGround(unseenUp, glare, toMoon.z(), directness);
+        const osg::Vec4f diffuse = mSunLight->getDiffuse();
+        const osg::Vec4f lifted(diffuse.x() * lift, diffuse.y() * lift, diffuse.z() * lift, diffuse.w());
+        mSunLight->setDiffuse(lifted);
+        mPostProcessor->getStateUpdater()->setSunColor(lifted);
         mSunLight->setPosition(osg::Vec4f(toMoon, 0.f));
         mPostProcessor->getStateUpdater()->setSunVec(osg::Vec4f(-toMoon, 0.f));
         // A highlight is the moon's own: it fades out with Masser, before the light changes place. water.frag alone reads

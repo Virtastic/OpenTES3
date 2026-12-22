@@ -21,10 +21,14 @@ By night the world is lit by a second, unseen sun that ignores the moons (`weath
 - `mwworld/nightlight.hpp`: the light stands where the moon's disc is drawn, as direct as the moon is full. It fades out for half
   an hour each side of nightfall and sunrise, so its change of place is not seen (today it jumps).
 - With no direct light, the existing sun gate (OT3-1187) turns the shadow pass off, as it does in rain.
-- **The colour of the night does not change.** Flat ground gets 0.75 of it without a moon, against a median 0.68 today
+- The colour of the night does not change. Flat ground gets 0.75 of it without a moon, against a median 0.68 today
   (computed). OT3-1142's darker moonless nights are left out: that is a separate look call.
 - Secunda alone (3% of the night) counts as no moon.
-- `[Shaders] web moon light`, off in native builds and on the peer; the page turns it on, `?moonlight=0`, `[fx] off moonlight`.
+- **On for mid and high since 2026-12-22** (the maintainer, after the Balmora pair of s2005); low keeps the old night. `[Shaders] web moon light`
+  is off in native builds and on the peer; `?moonlight=0`, `[fx] off moonlight`.
+- **Open ground is never darker than it was** (`keepGround`): round midnight the unseen sun stood almost overhead, and the ground would have
+  lost up to 24% of the night's light (0.98 to 0.75 with no moon). The light is turned up by just that. What does get darker is what now lies
+  in the moon's shade: houses, rocks and trees throw it to another side than before.
 
 ## Corrections to older notes
 

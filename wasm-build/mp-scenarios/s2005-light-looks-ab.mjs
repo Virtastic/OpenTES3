@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s2005 (OT3-2060): BEFORE AND AFTER OF THE LIGHT, SHADOW AND INTERIOR LOOKS, for the maintainer's eye. A MEASUREMENT:
-// it SKIPS unless MEASURE_ON=1. The plan is wasm-build/light-looks.mjs (LOOKS: the pairs, the two that wait for a yes
+// it SKIPS unless MEASURE_ON=1. The plan is wasm-build/light-looks.mjs (LOOKS: the pairs, the one that waits for a yes
 // first; VIEWS: exact place, camera, hour; BOOTS: the page switches); server/test/lightlooks.test.ts pins it.
 //
 // Per renderer pass, one retail client per boot (eight for everything): the settings it wrote read back; outdoors the
@@ -19,6 +19,10 @@
 //     SCENARIOS=s2005 ENGINE_TAG=... PEER_TAG=... bash ci/jenkins/run-harness.sh
 //
 // S2005_QUERY=gputime=0 on an engine without finding 831 (OT3-2457): there the reading of the GPU's time breaks WebGPU frames.
+// WHAT MOONLIGHT COSTS: S2005_LOOKS=moonlight on an idle machine, the "LOOK moonlight <view> [webgpu]" lines: frame p50 and the
+// GPU's own ms, the shadow pass by itself. At balmora-moonless the pass must fall to 0; at the three -moon views it is the
+// same pass from another side. Run it twice: the before boot always comes first.
+//
 // RETAIL DATA REQUIRED; a TEST_HOOKS engine baked with this branch (contact shadows need its WGSL bake too).
 // WRITTEN, NOT RUN (2026-12-22).
 import assert from 'node:assert/strict';
@@ -34,7 +38,7 @@ import { wgslMisses } from './_wgproof.mjs';
 import { SERVER_RULES, snapCommand } from '../look-ab.mjs';
 import { CLEAR, placeNamed, settingsSections } from '../drawup.mjs';
 import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
-import { VIEWS, biggestTurn, castsNow, cfgProblems, lightMinutes, lightPlan, lookSheet, shadowProblem } from '../light-looks.mjs';
+import { VIEWS, biggestTurn, castsNow, cfgProblems, costNote, lightMinutes, lightPlan, lookSheet, shadowProblem } from '../light-looks.mjs';
 
 let PLAN = null, PLAN_ERROR = null;
 try { PLAN = lightPlan((process.env.S2005_LOOKS ?? '').split(',').map((s) => s.trim()).filter(Boolean)); } catch (e) { PLAN_ERROR = errMsg(e); }
@@ -116,7 +120,8 @@ export default async function run(ctx) {
           const first = await stats(c);
           await ctx.sleep(1500);
           const second = await stats(c);
-          (got[boot.name] ??= {})[name] = { file: shot.file, casts: castsNow(first, second), stats: second, frame: shot.frame.p50 };
+          (got[boot.name] ??= {})[name] = { file: shot.file, casts: castsNow(first, second), stats: second, frame: shot.frame.p50,
+            perf: JSON.parse(String(await c.eval('JSON.stringify(globalThis.__omwWgpuPerf||null)').catch(() => 'null')) || 'null') };
           ctx.log(`  ${boot.name} ${name}: shadow light ${castsNow(first, second) ? `from ${second.elev} degrees up, into (${second.dx}, ${second.dy}, ${second.dz})` : 'none'}`);
           if (boot.name === 'room' && name === 'waistworks') {
             const walk = c.evalAsync(samplesFor(6500));
@@ -146,7 +151,7 @@ export default async function run(ctx) {
     const cmp = comparePngs(a && join(OUT, a.file), b && join(OUT, b.file), join(OUT, diff));
     const problem = a && b ? shadowProblem(l.shadow, view, a, b) : 'one of the two pictures is missing';
     if (problem) failures.push(`${l.name} at ${view}: ${problem}`);
-    const note = cmp.error ?? `${(cmp.diffShare * 100).toFixed(1)}% of the picture changed, brightness ${cmp.lumShift >= 0 ? '+' : ''}${cmp.lumShift}; frame p50 ${a.frame} -> ${b.frame} ms`;
+    const note = cmp.error ?? `${(cmp.diffShare * 100).toFixed(1)}% of the picture changed, brightness ${cmp.lumShift >= 0 ? '+' : ''}${cmp.lumShift}; frame p50 ${a.frame} -> ${b.frame} ms; ${costNote(a.perf, b.perf)}`;
     rows.push({ look: l.name, view, renderer: R, a: a?.file ?? null, b: b?.file ?? null, diff: cmp.error ? null : diff, notes: [note, ...(problem ? [problem] : [])] });
     ctx.log(`LOOK ${l.name} ${view} [${R}]: ${note}${problem ? `; ${problem}` : ''}`);
   }

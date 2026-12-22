@@ -39,6 +39,9 @@ test('the weather places the light after the unseen sun, and the shadow gate get
   assert.ok(at('mRendering.setMoonLight(') < at('mRendering.setSunDirectness(directness);'));
   srcMatch(s, /if \(Settings::shaders\(\)\.mWebMoonLight\)/);
   srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb moon light = false\n/, 'a native build and the peer keep today\'s night');
+  // Never darker than before on open ground (nightlight.hpp keepGround): it repeats the shader's sky share.
+  srcMatch(read('openmw', 'files', 'shaders', 'lib', 'light', 'skylight.glsl'), /#define SKYLIGHT_FILL 0\.75\n/);
+  srcMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /const float lift = MWWorld::NightLight::keepGround\(unseenUp, glare, toMoon\.z\(\), directness\);/);
 });
 
 test('the direction is the one the moon\'s disc is drawn at', there ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
