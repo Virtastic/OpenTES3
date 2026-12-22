@@ -57,29 +57,25 @@ test('OT3-1046: every scenario\'s STEPS imports and every step has a cell the li
 
 test('OT3-1046 on the retail masters: each scenario\'s talk steps are the generated quest plans', { skip: skip || (MW ? false : 'no retail Morrowind.esm under play/mwdata') }, async () => {
   const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
-  const { buildPlans } = await import('../tools/quest-plans.mjs' as string) as { buildPlans: (f: string[], o: object) => { plans: { id: string; steps: Step[] }[] } };
-  const t = buildPlans(defaultContentList(MW!), { quests: /^(tg_ss_|tg_bitter|mg_escort|mg_killnecro|mg_vampire|fg_killcronies)/i });
-  // s1434 gives Danso the answer that ends in stage 100: the plan's other way through the quest.
-  t.plans.push(...buildPlans(defaultContentList(MW!), { quests: /^tg_ss_churchpolice$/i, endings: true }).plans.filter((p) => p.id.includes('+')));
-  // What the plan sets and the scenario plays: s1432 wears the gloves, whose script sets TGGlove.
-  const PLAYED: Record<string, string> = { 'tg_ss_generosity1 10': '[{"k":"global","name":"tgglove","value":1}]' };
+  const { buildPlans } = await import('../tools/quest-plans.mjs' as string) as { buildPlans: (f: string[], o: object) => { plans: { id: string; quest?: string; steps: Step[] }[] } };
+  const t = buildPlans(defaultContentList(MW!), { quests: /^(tg_ss_|tg_bitter|mg_escort|mg_killnecro|mg_vampire|fg_killcronies)/i, endings: true });
   const keys = ['act', 'stage', 'npc', 'topic', 'expectInfo', 'script'] as const;
   for (const f of FILES) {
     const m = await import(join(DIR, f)) as { STEPS: Step[] };
     const quests = [...new Set(m.STEPS.map((s) => s.quest))];
     for (const q of quests) {
-      const plan = t.plans.find((p) => p.id === q);
+      const plan = t.plans.find((p) => p.id === q), ways = t.plans.filter((p) => p.quest === q); // s1434 ends the goblet errand the other way
       assert.ok(plan, `${f}: no plan ${q}`);
       const mine = m.STEPS.filter((s) => s.quest === q && s.act !== 'move');
       // a scenario may play only part of a plan (s1435 plays the first two and the last of FG_KillCronies)
       for (const s of mine) {
-        const at = (id: string) => t.plans.find((x) => x.id === id)?.steps.find((x) => x.stage === s.stage && x.act === s.act);
-        const p: Record<string, unknown> | undefined = at(q) ?? at(`${q}+${s.stage}`);
+        const p: Record<string, unknown> | undefined = [plan!, ...ways].flatMap((w) => w.steps).find((x) => x.stage === s.stage && x.act === s.act);
         assert.ok(p, `${f}: ${q} has no plan step at stage ${s.stage}`);
         for (const k of keys) assert.equal(String(s[k]), String(p![k]), `${f}: ${q} ${s.stage} ${k}`);
         assert.equal(JSON.stringify(s.choices ?? []), JSON.stringify(p!.choices ?? []), `${f}: ${q} ${s.stage} choices`);
-        const seams = JSON.stringify(p!.seams ?? []);
-        assert.equal(JSON.stringify(s.seams ?? []), PLAYED[`${q} ${s.stage}`] === seams ? '[]' : seams, `${f}: ${q} ${s.stage} seams`);
+        // TGGlove aside: the plan sets it, s1432 puts Stacey's gloves on and their script writes it.
+        const seams = (l: unknown): string => JSON.stringify(((l ?? []) as { k: string; name?: string }[]).filter((x) => !(x.k === 'global' && x.name === 'tgglove')));
+        assert.equal(seams(s.seams), seams(p!.seams), `${f}: ${q} ${s.stage} seams`);
       }
     }
   }
