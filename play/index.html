@@ -1000,6 +1000,7 @@ function omwBootResourceMarks(entries){
    window.fetch = function(input){
      var p = f.apply(this, arguments);
      return p.catch(function(err){
+       if (window.__omwStopped) throw err; // finding 422: a fatal panel cancelled it
        try {
          var u = new URL(typeof input === 'string' ? input : (input && input.url) || '', location.href);
          if (u.pathname === '/clientlog') return; // its own failures would re-queue every 5 s offline
@@ -1643,7 +1644,9 @@ function omwBootResourceMarks(entries){
    // in-flight fetch; nothing behind a boot fatal is worth finishing. A RUNNING engine is
    // killEngine()'s job instead (and e.g. the GPU-loss path needs its reload timer, which
    // window.stop() does not touch).
-   try { if (!(window.Module && (Module.calledRun || Module.__omwRunning))) window.stop(); } catch(e){}
+   // Finding 422: each cancelled download still rejects. __omwStopped says whose doing that was, or
+   // the handler at the end of this script takes it for a dropped connection and reloads the panel away.
+   try { if (!(window.Module && (Module.calledRun || Module.__omwRunning))) { window.__omwStopped = true; window.stop(); } } catch(e){}
    try {
      // The SAME panel the multiplayer error modal uses. This used to be a monospace slab of
      // terminal-grey text, which read like a stack trace at the exact moment a player needs a
@@ -6341,9 +6344,20 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      } catch(e){ append('[pump error] '+e,'err'); }
    },
  };
+ // Finding 423: a browser extension (or a user script it runs) that throws in the page is not the game
+ // (live 2026-12: one user script's key handler, 105 errors in a session). The file that threw decides,
+ // else the first address in the stack: the game's own error under an extension's call stays the game's.
+ var __extSaid = false;
+ function fromExtension(message, file, stack){
+   var at = file || (/[a-z-]+:\/\/[^\s)]+/.exec(String(stack || '')) || [])[0] || '';
+   if (!/^(chrome|moz|safari-web|safari|ms-browser)-extension:/.test(at)) return false;
+   if (!__extSaid) { __extSaid = true; append('[page] a browser extension threw (said once, not the game): ' + String(message).slice(0, 200)); }
+   return true;
+ }
  window.addEventListener('error', function(e){
    // OT3-1497: iOS Chrome injects its own script (__gCrWeb) into every page; its errors are not the game's.
    if (/__gCrWeb/.test(String(e.message))) return;
+   if (fromExtension(e.message, e.filename, e.error && e.error.stack)) return;
    append('window error: '+e.message,'err'); if(e.error&&e.error.stack) append('STACK:\n'+e.error.stack,'err'); showLogOnce();
    // THE LAST GAME HAS NOT LET GO OF ITS MEMORY YET. The engine reserves one large shared memory
    // at startup (wasm64 + threads), and a page that navigates into the next game -- a world
@@ -6383,17 +6397,37 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // OT3-1497: a download cut off mid-boot ("network error", "Failed to fetch", ...) is handled
    // below (one quiet reload, then an overlay): a warning, not an error, and no debug log.
    var __rj = String(e.reason && e.reason.message || e.reason);
-   var __netBoot = /^network error$|Failed to fetch|Load failed|NetworkError/i.test(__rj) && !(window.Module && window.Module.__omwRunning !== undefined);
+   if (fromExtension(__rj, '', e.reason && e.reason.stack)) return;
+   var __net = /^network error$|^Network Error: |Failed to fetch|Load failed|NetworkError/i.test(__rj);
+   if (__net && window.__omwStopped) { e.preventDefault(); return; } // finding 422: a fatal panel cancelled it
+   var __netBoot = __net && !(window.Module && window.Module.__omwRunning !== undefined);
    append('unhandled rejection: '+__rj, __netBoot ? 'warn' : 'err');
    if (!__netBoot) showLogOnce();
+   // A DOWNLOAD CUT OFF MID-BOOT. A dropped connection under the engine's own fetches (wasm,
+   // a package) rejects with the browser's bare words -- "network error", "Failed to fetch",
+   // "Load failed" -- or, for a package that never started, emscripten's "Network Error: <url>",
+   // and the loading screen sat there for good. One quiet reload per tab (the files already in the
+   // cache are not fetched again), then say it (below). Downloads run side by side: the others that
+   // fall with the first wait for the same reload.
+   if (__netBoot) {
+     if (window.__omwNetReload) return;
+     var NKEY = 'opentes3-net-retry', last = 0;
+     try { last = Number(sessionStorage.getItem(NKEY) || 0); } catch (x) {}
+     if (Date.now() - last > 120000) {
+       window.__omwNetReload = true;
+       try { sessionStorage.setItem(NKEY, String(Date.now())); } catch (x) {}
+       append('[boot] download interrupted -- reloading once', 'err');
+       setTimeout(function(){ window.__omwAllowLeave = true; location.reload(); }, 1500);
+       return;
+     }
+   }
    // The engine's file package failed to arrive: emscripten's loadPackage rejects with
    // "Network Error: .../openmw.data" or "<status>: <url>" and nothing else ever fires --
    // the boot screen simply sat there (backlog 409). The free demo's own package
    // (openmw-demo.data, OT3-1072) fails the same way and is named for what it is.
-   if (/openmw(-demo)?\.data/.test(String(e.reason && e.reason.message || e.reason))) {
-     var __pkgDemo = /openmw-demo\.data/.test(String(e.reason && e.reason.message || e.reason));
+   if (/openmw(-demo)?\.data/.test(__rj)) {
      fatalOverlay('Could not download the game',
-       (__pkgDemo ? 'The free demo (openmw-demo.data)' : 'The game data (openmw.data)') + ' failed to download (' + (e.reason && e.reason.message || e.reason) + '). '
+       (/openmw-demo\.data/.test(__rj) ? 'The free demo (openmw-demo.data)' : 'The game data (openmw.data)') + ' failed to download (' + __rj + '). '
        + 'Check your connection and reload.');
    }
    // A GAME ARCHIVE THAT WILL NOT ARRIVE AT BOOT. streamfs has already retried (4 tries, 12 s
@@ -6407,23 +6441,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        'A game file did not download after several tries (' + (e.reason && e.reason.message || e.reason) + '). '
        + 'Check your connection and reload.');
    }
-   // A DOWNLOAD CUT OFF MID-BOOT. A dropped connection under the engine's own fetches (wasm,
-   // a package) rejects with the browser's bare words -- "network error", "Failed to fetch",
-   // "Load failed" -- and the loading screen sat there for good. One quiet reload per tab
-   // (the files already in the cache are not fetched again), then say it.
-   else if (/^network error$|Failed to fetch|Load failed|NetworkError/i.test(String(e.reason && e.reason.message || e.reason))
-       && !(window.Module && window.Module.__omwRunning !== undefined)) {
-     var NKEY = 'opentes3-net-retry', last = 0;
-     try { last = Number(sessionStorage.getItem(NKEY) || 0); } catch (x) {}
-     if (Date.now() - last > 120000) {
-       try { sessionStorage.setItem(NKEY, String(Date.now())); } catch (x) {}
-       append('[boot] download interrupted -- reloading once', 'err');
-       setTimeout(function(){ window.__omwAllowLeave = true; location.reload(); }, 1500);
-     } else {
-       fatalOverlay('The download was interrupted',
-         'Part of the game did not finish downloading. Check your connection, then reload; '
-         + 'what already arrived is kept.');
-     }
+   else if (__netBoot) {
+     fatalOverlay('The download was interrupted',
+       'Part of the game did not finish downloading. Check your connection, then reload; '
+       + 'what already arrived is kept.');
    }
  });
 </script>
