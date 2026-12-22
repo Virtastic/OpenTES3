@@ -288,7 +288,7 @@ cost are the maintainer's decisions.
 | area | state |
 |---|---|
 | **Borders: companions and fights** | Fixed in code (finding 615), never run on a real engine: whom an NPC follows or fights goes with it |
-| **Borders: spell effects on a player** | **Open.** A Shield or Fortify cast before the crossing is missing on the new slot until it is cast again, because the page sends its effects only when the simulation comes up. The player is weaker in fights than the screen says |
+| **Borders: spell effects on a player** | Section 6 point 5 is wrong on the wire: every slot hears each effect when it starts and when it ends, wherever the player stands (`peercluster.test.ts`). **Unchecked:** whether a real engine applies it to a body parked in a cell that slot has not loaded |
 | **Borders: who hit an NPC** | **Open.** The list stays on the old slot, so a kill just after a crossing can credit fewer players. The server's own fight record still counts |
 | **Borders: a guard's arrest** | **Open, by reading only.** A running fight is repeated to the new slot, a pursuit to arrest is not: the guard may give up at the border |
 | **Borders: doors, locks, the dead** | No defect: a slot asks for the cell's record when it is granted the cell (`actors.lua`), and that answer carries the private quest copies |
@@ -303,7 +303,7 @@ cost are the maintainer's decisions.
 
 | stage | what | brings | needs |
 |---|---|---|---|
-| 0 | Close the two open border rows that change a fight: spell effects and who hit an NPC. Look at the arrest | a crossing nobody notices | code and tests, no go-ahead |
+| 0 | Close the open border row that changes a kill: who hit an NPC. Look at the arrest and at effects on a parked body | a crossing nobody notices | code and tests, no go-ahead |
 | 1 | The bot runs of `CAPACITY-2026-11-16.md` section 8, then `--stage2` (a slot killed on purpose) | the numbers for every stage below | an idle laptop, one peer image |
 | 2 | A browser run with 3 slots: walk a companion over a border, fight over it, cross under a Shield, kill a slot with a player in it, and the journey scenarios | proof that players do not see it | a harness switch for `[simPeer.cluster]` (does not exist) |
 | 3 | Live, 3 slots and no spare, `maxPlayers` unchanged | about 24 separate areas at full speed instead of 8 | the maintainer's yes, about 3 GB for the container, one core a slot |

@@ -200,6 +200,23 @@ test('on the wire: a global one peer\'s script wrote reaches the other peers, on
   assert.deepEqual(heard(p), ['Probe616Mine=7'], 'the player hears what is theirs, as before');
 });
 
+// The runbook said a Shield cast before a border is missing on the next peer until it is cast again. It is
+// not: every peer keeps a body of every player and hears each effect as it starts and ends, wherever they stand.
+test('on the wire: a spell effect reaches every peer when it is cast, so a border crossing has nothing to hand over', async (t) => {
+  const { server, p, west, east } = await twoRegions(t, 'peer-secret-effects');
+  server.playerStore.getCached(server.roster.get(p.playerId!)!.charId)!.spells = ['shield_probe'];
+  p.sendCellChange('-9,0', -70_000, 10, 0); // far from east's ground
+  await new Promise((r) => setTimeout(r, 300));
+  const heard = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'AvatarActiveSpells')
+    .map((e) => e.value as { id: number; add: { id: string }[]; remove: { id: string }[] }).filter((v) => v.id === p.playerId)
+    .flatMap((v) => [...v.add.map((x) => `+${x.id}`), ...v.remove.map((x) => `-${x.id}`)]);
+  p.sendEvent('PlayerActiveSpells', { add: [{ key: '1', id: 'shield_probe', effects: [0] }], remove: [] });
+  await until('both peers hear the cast', () => heard(west).length === 1 && heard(east).length === 1, 3_000);
+  p.sendEvent('PlayerActiveSpells', { add: [], remove: [{ key: '1', id: 'shield_probe' }] });
+  await until('both peers hear it end', () => heard(west).length === 2 && heard(east).length === 2, 3_000);
+  assert.deepEqual([heard(west), heard(east)], [['+shield_probe', '-shield_probe'], ['+shield_probe', '-shield_probe']]);
+});
+
 test('on the wire: a blow on a non-canonical avatar goes to the canonical peer, flagged border', async (t) => {
   const { server, p, west, east } = await twoRegions(t, 'peer-secret-border');
   // east drives an avatar of the player but does not own -1,0: it is told so.
