@@ -55,6 +55,7 @@ export const LEGS = [
         ['Ashlands Region', WEATHER.ash], ['Hirstaang Forest Region', WEATHER.snow], ['Moesring Mountains Region', WEATHER.blizzard], ['Felsaad Coast Region', WEATHER.clear]] },
     { name: 'arrille', interior: ARRILLE },
     { name: 'census-office', interior: OFFICE },
+    { ...STREET, name: 'seyda-ghosts', yaw: placeNamed('seyda-street').yaw, acts: ['ghosts'] },
     { ...at('seyda-docks'), full: true },
     { name: 'under-water', spot: SPOTS.harbourdive },
     { ...STREET, name: 'seyda-dusk', hour: dusk, full: true },

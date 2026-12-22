@@ -106,7 +106,7 @@ than in the original, because a friend at another stage of a quest and a fight y
 - **Coloured robes and armour turn white-lit** when a person fades (`TransparencyUpdater` replaces the material). TR1: multiply the strength only. Half a day, shaders and rebake.
 - **You see the inside of the chest and the far arm.** TR2: first the depth of the whole body, then its colour. A day or two, under 0.1 ms for the usual 0-4 such people (estimated).
 
-Since OT3-2250 WebGPU keeps see-through draws from frame to frame; TR2 must not undo that. Order: TR1, then TR2. **Not drafted.** Risk: the look of a ghost changes a little.
+Since OT3-2250 WebGPU keeps see-through draws from frame to frame; TR2 must not undo that. **Both are built for ghosts (OT3-2475, not yet seen on a screen); chameleoned and invisible people still have both faults.**
 
 ## 4. God rays indoors (P3, and one approved draft to withdraw)
 

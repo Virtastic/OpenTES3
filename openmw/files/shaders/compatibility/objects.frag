@@ -123,6 +123,7 @@ const float SKIN_RIM = 0.30;               // faint grazing rim from the ambient
 #include "lib/material/parallax.glsl"
 #include "lib/material/alpha.glsl"
 #include "lib/material/grain.glsl"
+#include "lib/material/ghost.glsl"
 #include "lib/util/distortion.glsl"
 #include "lib/util/dither.glsl"
 
@@ -198,6 +199,14 @@ vec2 screenCoords = gl_FragCoord.xy / screenRes;
 #endif
 
     gl_FragData[0].a = alphaTest(gl_FragData[0].a, alphaRef);
+
+    // OT3-2475: a ghost's depth, before its colours. No colour is written.
+    if (ghostLook.x < 0.0)
+    {
+        if (gl_FragData[0].a < GHOST_DEPTH_CUT)
+            discard;
+        return;
+    }
 
 #if @normalMap
     vec4 normalTex = texture2D(normalMap, normalMapUV + offset);
@@ -337,6 +346,10 @@ vec2 screenCoords = gl_FragCoord.xy / screenRes;
 #endif
     gl_FragData[0].xyz += texture2D(glowMap, glowTexCoordGen).xyz * glowMapColor.xyz;
 #endif
+
+    // OT3-2475: by the mesh's own normal, not the texture's: the outline of the body, not of its folds.
+    if (ghostLook.x > 0.0)
+        gl_FragData[0] = ghostShade(gl_FragData[0], min(abs(dot(normalize(gl_NormalMatrix * passNormal), viewVec)), 1.0), ghostLook);
 
     gl_FragData[0] = applyFogAtPos(gl_FragData[0], passViewPos, far);
 

@@ -314,6 +314,7 @@ namespace MWRender
         stateset->addUniform(new osg::Uniform("skinAmount", 0.f));
         stateset->addUniform(new osg::Uniform("selfGrain", 0.f)); // OT3-2213: no wall's grain on the figure
         stateset->addUniform(new osg::Uniform("layerGrain", osg::Vec4f()));
+        stateset->addUniform(new osg::Uniform("ghostLook", osg::Vec2f(0.f, 1.f)));
         stateset->addUniform(new osg::Uniform("distortionStrength", 0.f));
         // The weather's, on the engine's root above: this light is the figure's own.
         stateset->addUniform(new osg::Uniform("sunDirectness", 1.f));

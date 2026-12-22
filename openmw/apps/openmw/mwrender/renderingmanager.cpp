@@ -471,6 +471,7 @@ namespace MWRender
         // OT3-2213: 0 = no grain; the shader visitor (objects) and terrain/material.cpp (ground) set the others.
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("selfGrain", 0.f));
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("layerGrain", osg::Vec4f()));
+        sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("ghostLook", osg::Vec2f(0.f, 1.f)));
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("distortionStrength", 0.f));
         // OT3-1185: the first-person root overrides it (NpcAnimation::setRenderBin); every other draw
         // with the objects shader must get (0, 0) back, or a program shared with the arms keeps their value.

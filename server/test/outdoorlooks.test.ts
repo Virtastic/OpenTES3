@@ -23,6 +23,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   distland: { key: 'Terrain/composite map resolution', on: '1024', tiers: ['high'], igpu: false },
   seastate: { key: 'Water/web sea state', on: { low: '1', mid: '2', high: '2' }, tiers: ['low', 'mid', 'high'], igpu: true }, // the maintainer's yes of 2026-12-22
   shore: { key: 'Water/web shore tint', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  ghosts: { key: 'Shaders/clean ghosts', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
   stars: { key: 'Shaders/web star field', on: 'true', tiers: ['mid', 'high'], igpu: true },
   grasstint: { key: 'Groundcover/web ground tint', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes
   wind: { key: 'Shaders/web wind sway', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)

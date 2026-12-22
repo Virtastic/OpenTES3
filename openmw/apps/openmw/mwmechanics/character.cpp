@@ -33,6 +33,7 @@
 
 #include <components/sceneutil/positionattitudetransform.hpp>
 
+#include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/puppetgait.hpp" // OT3-1082
 #include "../mwrender/animation.hpp"
@@ -2946,7 +2947,7 @@ namespace MWMechanics
         mAnimation->setVampire(vampire);
     }
 
-    void CharacterController::setVisibility(float visibility) const
+    void CharacterController::setVisibility(float visibility)
     {
         if (!mAnimation)
             return;
@@ -2965,6 +2966,7 @@ namespace MWMechanics
                 else
                     alpha = 0.05f;
             }
+            const float unseen = alpha;
             float chameleon = mPtr.getClass()
                                   .getCreatureStats(mPtr)
                                   .getMagicEffects()
@@ -2973,6 +2975,17 @@ namespace MWMechanics
             if (chameleon)
             {
                 alpha *= std::clamp(1.f - chameleon / 100.f, 0.25f, 0.75f);
+            }
+
+            // OT3-2475: somebody at another stage of a quest (scripts/mp/ghosts.lua: this tag and a local Chameleon)
+            // has a look of his own. Hits, talk, collision and shadows do not change with it.
+            const float ghost = Settings::shaders().mCleanGhosts
+                ? mGhostFade.update(chameleon > 0.f && MWMP::isGhostRef(mPtr.getCellRef().getRefNum()), chameleon)
+                : 0.f;
+            if (ghost > 0.f)
+            {
+                mAnimation->setAlpha(std::min(visibility, alpha), ghost, std::min(visibility, unseen));
+                return;
             }
 
             visibility = std::min(visibility, alpha);

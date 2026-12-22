@@ -31,6 +31,7 @@ import { enterDoor } from './_journey.mjs';
 import { ROOT, awaitSky } from './_webgpuab.mjs';
 import { RETAIL, gpuErrors } from './_wgproof.mjs';
 import { SERVER_RULES, faceCommand } from '../look-ab.mjs';
+import { placeCommand, standing } from '../ghost-looks.mjs';
 import { BUDGET_MIN, LEGS, LOOKS, MIN_RECORDS, formOf, recordedFile, stopsOf, variantsOf, worth } from '../pipeline-tour.mjs';
 import { MAX_ENTRIES, mergeRecorded } from '../webgpu/pipeline-list.mjs';
 
@@ -63,6 +64,18 @@ const ACTS = {
     await c.cmd('learnspell:fire bite'); await c.cmd('setskill:destruction:65'); await c.cmd('stance:spell'); await ctx.sleep(1_500);
     for (let i = 0; i < 3; i++) { await c.cmd('press:500'); await ctx.sleep(2_000); }
     await c.cmd('stance:none');
+  },
+  // OT3-2475: ghosts have two states of their own near by (the first 8 in view), another for the ones after them.
+  ghosts: async (ctx, c, stop) => {
+    const p = await poseNow(c), dump = 'String(window.omw.state.ghostDump||"")';
+    await c.cmd(faceCommand(p, stop.yaw, 5));
+    try {
+      for (let i = 0; i < 12; i++) await c.cmd(placeCommand({ kind: 'ghost', record: ['ranis athrys', 'imperial guard'][i % 2],
+        ahead: 260 + 110 * Math.floor(i / 4), right: 80 * (i % 4 - 1.5) }, { ...p, yaw: stop.yaw }));
+      await c.waitFor(`(${standing})(${dump}) >= 12`, 40_000, '12 ghosts stand there');
+      await ctx.sleep(4_000);
+    } finally { await c.cmd('ghosttest:clear'); }
+    await c.waitFor(`${dump} === ""`, 20_000, 'the ghosts are gone');
   },
 };
 
@@ -97,7 +110,7 @@ async function visit(ctx, c, stop) {
   if (!p) throw new Error('no pose mirror');
   if (stop.spot && Math.hypot(p.x - stop.spot.x, p.y - stop.spot.y) > 1_500) problems.push(`stands at ${Math.round(p.x)},${Math.round(p.y)}, not at the stop`);
   for (const [yaw, pitch] of LOOKS) { await c.cmd(faceCommand(p, (stop.yaw ?? 0) + yaw, pitch)); await ctx.sleep(2_500); }
-  for (const act of stop.acts ?? []) await ACTS[act](ctx, c).catch((e) => problems.push(`${act}: ${errMsg(e)}`));
+  for (const act of stop.acts ?? []) await ACTS[act](ctx, c, stop).catch((e) => problems.push(`${act}: ${errMsg(e)}`));
   if (problems.length) throw new Error(problems.join('; '));
 }
 

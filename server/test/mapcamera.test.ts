@@ -15,7 +15,7 @@ const engine = existsSync(join(root, 'openmw')) ? {} : { skip: 'openmw/ is not p
 
 const HARMLESS: Record<string, string> = {
   // the same at every hour and in every weather
-  emissiveMult: 'constant', specStrength: 'constant', skinAmount: 'constant 0, set by skin itself', distortionStrength: 'constant 0',
+  emissiveMult: 'constant', specStrength: 'constant', skinAmount: 'constant 0, set by skin itself', ghostLook: 'constant (0, 1), set by a ghost itself', distortionStrength: 'constant 0',
   viewmodelDepth: 'constant 0, set by the first-person arms', clipPlane: 'constant 0, set by the water cameras', isReflection: 'constant false',
   matF0: 'default material, set by each texture', matParams: 'default material, set by each texture',
   webDayCap: 'one value for every exterior', sky: 'a texture unit', near: 'a distance of the view', useTreeAnim: 'constant false',

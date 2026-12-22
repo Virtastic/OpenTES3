@@ -40,6 +40,9 @@ namespace MWMP
     /** The keys a ref is tagged with, sorted; empty for an untagged (base) ref. */
     std::vector<std::string> refPhases(ESM::RefNum ref);
 
+    /** OT3-2475: whether scripts/mp/ghosts.lua tagged the ref as a ghost (its GHOST_PHASE). */
+    bool isGhostRef(ESM::RefNum ref);
+
     /** The ref's mask; empty when untagged. */
     PhaseMask phaseMaskOf(ESM::RefNum ref);
 

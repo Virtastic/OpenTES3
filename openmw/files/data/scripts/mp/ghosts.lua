@@ -296,7 +296,7 @@ function ghosts.spawn(g, cell, pos, rot)
     g.obj = obj
     byObj[obj.id] = g.gid
     local cellArg = (cell.isExterior == false) and cell.name or ''
-    pcall(function() obj:teleport(cellArg, pos, rot and { rotation = rot } or nil) end)
+    pcall(function() obj:teleport(cellArg, pos, rot and { rotation = rot, onGround = g.onGround } or nil) end)
     pcall(function() obj:addScript('scripts/mp/puppet.lua', { actorKey = string.format('g:%.0f', g.gid) }) end)
     return obj
 end
@@ -361,7 +361,7 @@ function ghosts.tick(now)
     end
     for _, g in pairs(actorsG) do
         if g.obj then
-            g.applied = stepAlpha(g.obj, g.applied, g.ending and 0 or CHAMELEON, dt)
+            g.applied = stepAlpha(g.obj, g.applied, g.ending and 0 or g.fade or CHAMELEON, dt)
             if g.ending and (g.applied == 0 or not valid(g.obj)) then removeGhost(g) end
         end
     end
@@ -369,6 +369,26 @@ function ghosts.tick(now)
 end
 
 -- ------------------------------------------------------------------ tests
+
+-- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+-- OT3-2475 (s2140, test hook ghosttest:): somebody to photograph, built like a ghost target. `kind`: 'ghost';
+-- 'real', solid; 'cham', only chameleoned: those two without the ghost's tag. 'clear' ends them all.
+ghosts.handlers.mpTestGhost = function(data)
+    local base = ghosts.GHOST_ID_BASE + 0xF00000
+    if data.look ~= nil then if mp.testCleanGhosts then mp.testCleanGhosts(data.look) end return end
+    if data.kind == 'clear' then
+        for gid in pairs(actorsG) do if gid >= base then ghosts.handlers.MP_GhostActorEnd({ gid = gid }) end end
+        return
+    end
+    local gid = base
+    while actorsG[gid] do gid = gid + 1 end
+    ghosts.handlers.MP_GhostActor({ gid = gid })
+    local g = actorsG[gid]
+    g.recordId, g.fade, g.onGround = data.record, data.kind == 'real' and 0 or nil, true
+    local obj = ghosts.spawn(g, world.players[1].cell, util.vector3(data.x, data.y, data.z), util.transform.rotateZ(math.rad(data.yaw)))
+    if obj and data.kind ~= 'ghost' then pcall(mp.setRefPhases, obj, { ghosts.PLAYER_PHASE }) end
+end
+-- @testhook end
 
 function ghosts.dump()
     local out = {}

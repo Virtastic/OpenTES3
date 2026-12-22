@@ -2808,6 +2808,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m },
      seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web sea state = [12]$/m },
      shore:    { q: /[?&]shore=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web shore tint = true$/m },
+     ghosts: { q: /[?&]ghosts=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^clean ghosts = true$/m },
      stars:    { q: /[?&]stars=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web star field = true$/m },
      grasstint: { q: /[?&]grasstint=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ground tint = true$/m },
      wind: { q: /[?&]wind=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web wind sway = true$/m },
@@ -5463,6 +5464,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // pixels, no pass, no shader more), ?skin=0|1 forces it for one boot.
            ((function () { var m = /[?&]skin=([01])(?:&|$)/.exec(location.search); return m ? m[1] === '1' : TIER.skin; })()
               ? 'actor skin = true\n' : '') +
+           (__outdoor('ghosts') ? 'clean ghosts = true\n' : '') + // OT3-2475: somebody at another stage of a quest is one clear shape
            (__outdoor('stars') ? 'web star field = true\n' : '') + // OT3-2068: small stars and the Milky Way
            (__outdoor('wind') ? 'web wind sway = true\n' : '') + // OT3-1253: plants bend in the wind (off until the maintainer's yes; ?wind=1)
            // OT3-2511: ?relief=old: the generated relief and the material classes before 2026-12-22, to compare with.

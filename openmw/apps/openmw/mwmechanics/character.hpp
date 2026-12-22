@@ -4,6 +4,7 @@
 #include <deque>
 
 #include <components/esm3/loadweap.hpp>
+#include <components/sceneutil/ghostshell.hpp>
 
 #include "../mwworld/ptr.hpp"
 
@@ -192,6 +193,8 @@ namespace MWMechanics
 
         std::string mAttackType; // slash, chop or thrust
 
+        SceneUtil::GhostFade mGhostFade; // OT3-2475
+
         bool mCanCast{ false };
 
         bool mCastingScriptedSpell{ false };
@@ -320,7 +323,7 @@ namespace MWMechanics
         bool isTurning() const;
         bool isAttackingOrSpell() const;
 
-        void setVisibility(float visibility) const;
+        void setVisibility(float visibility);
         void castSpell(const ESM::RefId& spellId, bool scriptedSpell = false);
         void setAIAttackType(std::string_view attackType);
         static std::string_view getRandomAttackType();

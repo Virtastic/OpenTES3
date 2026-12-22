@@ -44,6 +44,7 @@ set(SHADER_FILES
     lib/material/parallax.glsl
     lib/material/alpha.glsl
     lib/material/grain.glsl
+    lib/material/ghost.glsl
     compatibility/ripples_blobber.frag
     compatibility/ripples_simulate.frag
     compatibility/fog.glsl

@@ -114,6 +114,14 @@ namespace MWMP
         return it == r.mRefs.end() ? std::vector<std::string>() : it->second;
     }
 
+    bool isGhostRef(ESM::RefNum ref)
+    {
+        static const std::string key("\0ghost", 6);
+        const Registry& r = registry();
+        const auto it = r.mRefs.find(ref);
+        return it != r.mRefs.end() && std::binary_search(it->second.begin(), it->second.end(), key);
+    }
+
     PhaseMask phaseMaskOf(ESM::RefNum ref)
     {
         const Registry& r = registry();

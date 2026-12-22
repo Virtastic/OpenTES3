@@ -2545,6 +2545,8 @@ namespace MWMP
             const float alpha = anim ? anim->getAlpha() : -1.f;
             return std::to_string(inv) + "," + std::to_string(cham) + "," + std::to_string(alpha);
         };
+        // OT3-2475 (test builds only, s2140): the old and the new look of a ghost in one boot.
+        api["testCleanGhosts"] = [](bool on) { Settings::shaders().mCleanGhosts.set(on); };
         api["testRunResult"] = [luaManager = context.mLuaManager](const MWLua::GObject& object, std::string_view line,
                                    sol::optional<std::string_view> as) {
             std::string script(line);

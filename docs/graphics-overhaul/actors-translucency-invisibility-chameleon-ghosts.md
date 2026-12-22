@@ -94,3 +94,18 @@ with s1545's opacity plus `spread` (D1 self-overlap) and `tint` (D2 colour loss)
 number to beat. No new hook: it runs on hotfix 9's engine with `mwscript:` only. Draft scenario
 `drafts/s1550-ghost-edge-fade-stills.mjs`; batch row 28 in `SESSION-LOG.md` (pass 92), `gfx-batch.sh` items
 `28-webgl2`/`28-webgpu` (NEXT-ENGINE until the scenario is copied in), reader `gfx-batch-read.mjs 28`.
+
+## Clean ghosts, built for ghosts only (OT3-2475, 2026-12-22, not yet seen on a screen)
+
+TR1 and TR2 are built for **people at another stage of a quest**. Chameleon, Invisibility, the range edge and the game's own ghosts are drawn as before.
+
+- **Who:** the tag `ghosts.lua` puts on them (`MWMP::isGhostRef`) and its Chameleon up to 75. The fade out still counts as a ghost although the tag is off by then (`GhostFade`).
+- **One shape:** `TransparencyUpdater::cullGhost` and `sceneutil/ghostshell.hpp`. All parts go into the see-through bin at one distance: first each part's depth, with colours masked, then the colours. Soft hair
+  below half strength leaves no depth, spells' shells come after the body, flames keep their place. Beyond 1800 units, and for the ninth ghost in a view and on, the parts are drawn once, nearest first.
+- **Colours:** the parts keep their material; `lib/material/ghost.glsl` fades to 40% in the middle and 85% at the outline, with a little light at the outline for the night. One uniform (`ghostLook`), no new
+  shader key. Hair with an alpha test is judged by its texture again, not by texture times fade.
+- **Shadows:** the shadow pass keeps the old state, so who casts is unchanged.
+- **Cost (computed, not measured):** 25 parts a person, 3-5 us a draw ([`characters-up-close.md`](characters-up-close.md) section 7): one near ghost +25 draws, 0.08-0.13 ms; twenty in view at most +200 draws, 0.6-1.0 ms.
+  On the graphics card the depth draws stop before lighting, and hidden layers are no longer lit.
+- **Switch:** `?ghosts=0|1`, `[fx] off = ["ghosts"]`. **Pictures:** s2140 (unrun). **Tests:** `cleanghosts.test.ts`.
+- **Needs** an engine rebake and the WGSL bake (`permutations.mjs`, `wgsl-bake.mjs`): the source of every objects shader changed.

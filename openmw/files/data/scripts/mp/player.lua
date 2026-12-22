@@ -1948,6 +1948,16 @@ local function dispatch(cmd)
         if takeId then
             core.sendGlobalEvent('mpChestTake', { id = takeId, netId = tonumber(takeChestNet) })
         end
+        -- OT3-2475 (s2140): ghosttest:<ghost|real|cham>:<x>,<y>,<z>,<yaw>:<record>, ghosttest:clear, and
+        -- ghosttest:look:<0|1> for the old and the new look of a ghost.
+        local gtKind, gtX, gtY, gtZ, gtYaw, gtRec = cmd:match('^ghosttest:(%a+):([%d.-]+),([%d.-]+),([%d.-]+),([%d.-]+):(.+)$')
+        if gtKind then
+            core.sendGlobalEvent('mpTestGhost', { kind = gtKind, record = gtRec,
+                x = tonumber(gtX), y = tonumber(gtY), z = tonumber(gtZ), yaw = tonumber(gtYaw) })
+        end
+        if cmd == 'ghosttest:clear' then core.sendGlobalEvent('mpTestGhost', { kind = 'clear' }) end
+        local gtLook = cmd:match('^ghosttest:look:([01])$')
+        if gtLook then core.sendGlobalEvent('mpTestGhost', { look = gtLook == '1' }) end
         -- M5: hit a player (hitp:<playerId>:<dmg>) or an NPC (hitn:<recordId>:<dmg>).
         local hitPid, hitPdmg = cmd:match('^hitp:(%d+):([%d.]+)$')
         if hitPid then

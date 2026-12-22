@@ -207,8 +207,9 @@ test('830: the recording tour: every part of the list, places and weathers that 
     for (const [region, w] of s.sky ?? []) { assert.match(s.name, /^seyda-/); assert.ok(Number.isInteger(w)); forced.set(region, w); }
     if (s.weather !== undefined) assert.equal(forced.get(s.region), s.weather, `${s.name} waits for a sky somebody has forced`);
   }
+  assert.ok(short.includes('seyda-ghosts') && Number.isFinite(STOPS.find((s: Any) => s.name === 'seyda-ghosts').yaw), 'OT3-2475: a ghost near by has pipelines of its own');
   const src = read('wasm-build', 'mp-scenarios', 's2096-pipeline-list-tour.mjs');
-  for (const a of STOPS.flatMap((s: Any) => s.acts ?? [])) srcMatch(src, new RegExp(`^  ${a}: async \\(ctx, c\\) =>`, 'm'));
+  for (const a of STOPS.flatMap((s: Any) => s.acts ?? [])) srcMatch(src, new RegExp(`^  ${a}: async \\(ctx, c(, stop)?\\) =>`, 'm'));
   for (const a of STOPS.map((x: Any) => x.drive).filter(Boolean)) srcMatch(src, new RegExp(`^  ${a}: async \\(ctx, c\\) =>`, 'm'));
   srcMatch(src, /&wgprewarm=0/);
   const one = parseList(t.recordedFile('maps=1 pbr=0 hdr=0', `#1\n${rec({ fnv1a64: (await import(TOOL) as Any).fnv1a64 }, 'a.vert.wgsl', 'a.frag.wgsl')}\n`));

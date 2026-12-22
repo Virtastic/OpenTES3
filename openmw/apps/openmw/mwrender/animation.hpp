@@ -241,6 +241,8 @@ namespace MWRender
         osg::ref_ptr<SceneUtil::LightSource> mExtraLightSource;
 
         float mAlpha;
+        float mGhost = 0.f; // OT3-2475
+        float mGhostFade = 1.f;
 
         mutable std::map<std::string, float, std::less<>> mAnimVelocities;
 
@@ -466,7 +468,9 @@ namespace MWRender
         virtual void setWeaponGroup(const std::string& group, bool relativeDuration) {}
         virtual void setVampire(bool vampire) {}
         /// A value < 1 makes the animation translucent, 1.f = fully opaque
-        void setAlpha(float alpha);
+        /// `ghost` (0 to 1): somebody at another stage of a quest, drawn as one shape in his own colours
+        /// (sceneutil/ghostshell.hpp); `ghostFade` is then what else fades him. Shadows go by `alpha` alone.
+        void setAlpha(float alpha, float ghost = 0.f, float ghostFade = 1.f);
         float getAlpha() const { return mAlpha; } // OT3-1538: the test hook mp.testActorFade reads it
         virtual void setPitchFactor(float factor) {}
         virtual void attachArrow() {}

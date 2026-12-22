@@ -9,9 +9,11 @@
 #include <limits>
 
 #include <osg/BlendFunc>
+#include <osg/ColorMask>
 #include <osg/Material>
 #include <osg/Matrix>
 #include <osg/MatrixTransform>
+#include <osg/Multisample>
 #include <osg/Switch>
 
 #include <osg/Vec4f>
@@ -20,6 +22,8 @@
 
 #include <osgAnimation/Bone>
 #include <osgAnimation/UpdateBone>
+
+#include <osgUtil/CullVisitor>
 
 #include <components/debug/debuglog.hpp>
 
@@ -45,6 +49,8 @@
 
 #include <components/nifosg/particle.hpp>
 
+#include <components/sceneutil/depth.hpp>
+#include <components/sceneutil/ghostshell.hpp>
 #include <components/sceneutil/keyframe.hpp>
 #include <components/sceneutil/lightcommon.hpp>
 #include <components/sceneutil/lightmanager.hpp>
@@ -449,6 +455,24 @@ namespace MWRender
         }
 
         void setAlpha(const float alpha) { mAlpha = alpha; }
+        void setGhost(float ghost, float fade) { mGhostLook.set(ghost, fade); }
+
+        // OT3-2475: a ghost has a look of its own (cullGhost). The shadow pass keeps the one below: who casts
+        // goes by its material's alpha (shadowsbin.cpp).
+        bool run(osg::Object* object, osg::Object* data) override
+        {
+            osg::NodeVisitor* nv = data->asNodeVisitor();
+            if (mGhostLook.x() > 0.f && nv->getVisitorType() == osg::NodeVisitor::CULL_VISITOR)
+            {
+                auto* cv = static_cast<osgUtil::CullVisitor*>(nv);
+                if (cv->getCurrentCamera()->getName() != "ShadowCamera")
+                {
+                    cullGhost(static_cast<osg::Node*>(object), cv);
+                    return true;
+                }
+            }
+            return SceneUtil::StateSetUpdater::run(object, data);
+        }
 
     protected:
         void setDefaults(osg::StateSet* stateset) override
@@ -498,7 +522,108 @@ namespace MWRender
         }
 
     private:
+        struct GhostStates
+        {
+            osg::ref_ptr<osg::Uniform> mLook = new osg::Uniform("ghostLook", osg::Vec2f(0.f, 1.f));
+            std::array<osg::ref_ptr<osg::StateSet>, 2> mSets; // the parts once, twice
+        };
+
+        // The parts keep their own material: the fade is ghostLook's (lib/material/ghost.glsl).
+        static GhostStates makeGhostStates()
+        {
+            constexpr auto on = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE;
+            GhostStates out;
+            for (osg::ref_ptr<osg::StateSet>& set : out.mSets)
+            {
+                set = new osg::StateSet;
+                set->setAttributeAndModes(new osg::BlendFunc, on);
+                set->setMode(GL_SAMPLE_ALPHA_TO_COVERAGE_ARB, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
+                set->setRenderingHint(osg::StateSet::TRANSPARENT_BIN);
+                set->setRenderBinMode(osg::StateSet::OVERRIDE_RENDERBIN_DETAILS);
+                set->addUniform(out.mLook, on);
+            }
+            // the depth is there already
+            out.mSets[1]->setAttributeAndModes(new SceneUtil::AutoDepth(osg::Depth::LEQUAL, 0.0, 1.0, false), on);
+            return out;
+        }
+
+        // One for every ghost of the run: WebGPU keeps a draw whose state stays the same (wg_keep.hpp).
+        static const osg::StateSet& ghostDepthOnly()
+        {
+            static const osg::ref_ptr<osg::StateSet> set = [] {
+                constexpr auto on
+                    = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED;
+                osg::ref_ptr<osg::StateSet> out = new osg::StateSet;
+                out->setAttributeAndModes(new osg::ColorMask(false, false, false, false), on);
+                out->setAttributeAndModes(new SceneUtil::AutoDepth, on);
+                out->addUniform(new osg::Uniform("ghostLook", osg::Vec2f(-1.f, 1.f)), on);
+                return out;
+            }();
+            return *set;
+        }
+
+        // Up from the part to the ghost's own state: the nearest attribute is the one drawn with.
+        static SceneUtil::GhostPart ghostPart(
+            const osgUtil::StateGraph* graph, const osgUtil::StateGraph* ghost, const osgUtil::RenderLeaf& leaf)
+        {
+            if (dynamic_cast<const osgParticle::ParticleSystem*>(leaf.getDrawable()))
+                return SceneUtil::GhostPart::Apart;
+            const osg::StateAttribute* depth = nullptr;
+            const osg::StateAttribute* blend = nullptr;
+            for (; graph && graph != ghost; graph = graph->_parent)
+            {
+                const osg::StateSet* set = graph->getStateSet();
+                if (!depth)
+                    depth = set->getAttribute(osg::StateAttribute::DEPTH);
+                if (!blend)
+                    blend = set->getAttribute(osg::StateAttribute::BLENDFUNC);
+            }
+            const bool adds = blend && static_cast<const osg::BlendFunc*>(blend)->getDestinationRGB() == GL_ONE;
+            const bool noDepth = depth && !static_cast<const osg::Depth*>(depth)->getWriteMask();
+            return adds || noDepth ? SceneUtil::GhostPart::Over : SceneUtil::GhostPart::Body;
+        }
+
+        // Whether this ghost gets its depth first: near enough, and not one too many in this view.
+        static bool drawTwice(osgUtil::CullVisitor* cv)
+        {
+            if (cv->getDistanceToViewPoint(osg::Vec3f(), false) > SceneUtil::sGhostShellRange)
+                return false;
+            static const osg::Camera* sView = nullptr;
+            static unsigned sFrame = 0;
+            static unsigned sShells = 0;
+            const unsigned frame = cv->getTraversalNumber();
+            if (sView != cv->getCurrentCamera() || sFrame != frame)
+            {
+                sView = cv->getCurrentCamera();
+                sFrame = frame;
+                sShells = 0;
+            }
+            return sShells++ < SceneUtil::sGhostShellsPerView;
+        }
+
+        void cullGhost(osg::Node* node, osgUtil::CullVisitor* cv)
+        {
+            auto states = mGhostStates.find(cv);
+            if (states == mGhostStates.end())
+                states = mGhostStates.emplace(cv, makeGhostStates()).first;
+            osg::Vec2f look;
+            if (states->second.mLook->get(look) && look != mGhostLook)
+                states->second.mLook->set(mGhostLook); // set only on a change: a kept draw goes by it
+
+            const bool twice = drawTwice(cv);
+            cv->pushStateSet(states->second.mSets[twice ? 1 : 0]);
+            traverse(node, cv);
+            osgUtil::StateGraph* ghost = cv->getCurrentStateGraph();
+            SceneUtil::layGhostShell(*cv, *ghost, ghostDepthOnly(), twice,
+                [&](const osgUtil::StateGraph& graph, const osgUtil::RenderLeaf& leaf) {
+                    return ghostPart(&graph, ghost, leaf);
+                });
+            cv->popStateSet();
+        }
+
         float mAlpha;
+        osg::Vec2f mGhostLook{ 0.f, 1.f };
+        std::map<osgUtil::CullVisitor*, GhostStates> mGhostStates;
     };
 
     struct Animation::AnimSource
@@ -1966,11 +2091,13 @@ namespace MWRender
             return found->second;
     }
 
-    void Animation::setAlpha(float alpha)
+    void Animation::setAlpha(float alpha, float ghost, float ghostFade)
     {
-        if (alpha == mAlpha || !mObjectRoot)
+        if ((alpha == mAlpha && ghost == mGhost && ghostFade == mGhostFade) || !mObjectRoot)
             return;
         mAlpha = alpha;
+        mGhost = ghost;
+        mGhostFade = ghostFade;
 
         // TODO: we use it to fade actors away too, but it would be nice to have a dithering shader instead.
         if (alpha != 1.f)
@@ -1982,6 +2109,7 @@ namespace MWRender
             }
             else
                 mTransparencyUpdater->setAlpha(alpha);
+            mTransparencyUpdater->setGhost(ghost, ghostFade);
         }
         else
         {

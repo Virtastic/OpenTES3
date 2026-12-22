@@ -20830,6 +20830,26 @@ do
   ghosts.reset()
   check('reset clears everything', ghosts.dump() == '' and tags.me == nil)
 
+  -- OT3-2475 (s2140): people to photograph: only the ghost carries the tag the engine draws a ghost by.
+  do
+    local at, ut = #created, package.loaded['openmw.util']
+    local transform = ut.transform
+    ut.transform = { rotateZ = function(y) return { yaw = y } end }
+    for _, kind in ipairs({ 'ghost', 'real', 'cham' }) do
+      ghosts.handlers.mpTestGhost({ kind = kind, record = 'smuggler', x = 1, y = 2, z = 3, yaw = 90 })
+    end
+    ut.transform = transform
+    run(1)
+    local gh, real, ch = created[at + 1], created[at + 2], created[at + 3]
+    check('OT3-2475: the test ghost is tagged and faded, the real one neither, the chameleoned one only faded',
+      gh and real and ch and tags[gh.id] == ghosts.GHOST_PHASE and tags[real.id] ~= ghosts.GHOST_PHASE and tags[ch.id] ~= ghosts.GHOST_PHASE
+      and cham[gh.id] == 75 and (cham[real.id] or 0) == 0 and cham[ch.id] == 75, ghosts.dump())
+    ghosts.handlers.mpTestGhost({ kind = 'clear' })
+    run(1)
+    check('OT3-2475: cleared', ghosts.dump() == '', ghosts.dump())
+    ghosts.reset()
+  end
+
   -- OT3-531 (s207/s208): the end lands while a teleport is in flight (count 0 for that frame, and
   -- remove() refused). The body must not be orphaned: it is disabled at once, stays a ghost (never
   -- adopted as an NPC of our own), and is removed once the engine lets it.
