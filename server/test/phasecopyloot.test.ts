@@ -155,3 +155,11 @@ test('finding 781 wired: the next character\'s kill of an actor that has just st
   assert.equal(w.evs(w.b.c, 'ActorDeath').length, 1, 'and saw her die');
   assert.deepEqual((await w.open(w.b))?.map((i) => i.id).sort(), [BAND, SWORD], 'B\'s own fight, B\'s own body');
 });
+
+test('finding 782 wired: another character\'s kill of the same actor leaves what is on the first killer\'s body', async (t) => {
+  const w = await secondKill(t);
+  assert.equal((await w.take(w.b, BAND))['ok'], true);
+  assert.deepEqual((await w.open(w.a))?.map((i) => i.id), [SWORD], 'A\'s body still holds what A left on it, and no second band');
+  assert.equal((await w.take(w.a, SWORD))['ok'], true);
+  assert.deepEqual((await w.open(w.b))?.map((i) => i.id), [SWORD], 'and A takes nothing of B\'s');
+});

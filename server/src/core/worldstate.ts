@@ -6610,6 +6610,7 @@ export class WorldState {
   static FORK_CORPSE_TTL_MS = 6 * 3600_000; // the body goes at their next load of the cell anyway
   static KEPT_CORPSE_TTL_MS = 14 * 86400_000; // finding 780: a body some script enables lies there at every load (finding 071)
   static MAX_FORK_CORPSES = 32; // per cell (the oldest goes)
+  static MAX_FORK_CORPSE_CHARS = 64; // earlier killers whose body a new kill of the actor keeps (finding 782)
   private readonly forkCorpseAsks = new Map<string, { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>;
     waiters: { player: Player; body: LTable }[]; gifts?: { charId: string; item: string; n: number }[] }>();
 
@@ -6728,7 +6729,17 @@ export class WorldState {
       return { hide: true };
     }
     const rows = (doc.forkCorpses ??= {});
+    const old = rows[refKey];
     const row = rows[refKey] = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now() } as NonNullable<CellDoc['forkCorpses']>[string];
+    // Finding 782: ANOTHER CHARACTER'S KILL OF THE SAME ACTOR LEAVES THE FIRST KILLER'S BODY ALONE. The
+    // row was replaced, so whoever had not looted theirs yet was refused. What is left on each
+    // earlier killer's body goes along as their own copy.
+    for (const c of old ? old.chars.slice(-WorldState.MAX_FORK_CORPSE_CHARS) : []) {
+      if (row.chars.includes(c)) continue;
+      (row.views ??= {})[c] = containerView(old!, c, false, true);
+      if (old!.gifts?.[c]) (row.gifts ??= {})[c] = old!.gifts[c]!;
+      row.chars.push(c);
+    }
     for (const g of ask.gifts ?? []) this.giveToCorpse(cellKey, refKey, row, g.charId, g.item, g.n); // finding 482
     const keys = Object.keys(rows);
     if (keys.length > WorldState.MAX_FORK_CORPSES) {
