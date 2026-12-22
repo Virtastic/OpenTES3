@@ -209,6 +209,11 @@ Now (`peers/cluster.ts` RULES):
 Replayed over the soak's own placements (`cluster.test.ts`): 45-54 cells per slot, nobody queued;
 at a 40-cell budget, 3 of 100 queued and every refusal came with all five slots busy.
 
+**Measured after that fix (2026-11-17, OT3-308):** spread100 on `--cluster 5:1` with 6.5 cores held 1.000 / 1.000 /
+0.998 / 0.997 / 1.000 over the five slots. So N engines in one container run for ten minutes at real time
+(point 1 below, for bots). What is still missing before the switch, and the quest soak: `CAPACITY-2026-11-16.md`
+section 7.
+
 Fixed, each with a test that fails on the head before it (`server/test/cluster.test.ts`,
 `regionhandoff.test.ts`, `soak-profiles.test.ts`, the Lua runner):
 
