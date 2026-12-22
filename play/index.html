@@ -3611,13 +3611,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // At most 30 a page: a cold region can miss hundreds, and the first ones already name it.
  window.__omwSlowRead = (function(){
    var n = 0;
-   return function(file, off, ms, named){
+   return function(file, off, ms, named, pos){
      if (++n > 30) return;
      var c = ((window.omw && window.omw.state) || {}).cell || '';
      // pf=1: the cell prefetch had already named this chunk (streamfs pfSeen).
-     // in=: for an archive, the files inside that chunk -- what the prefetch should have named.
+     // in=: for an archive, the file that was read, then others inside that chunk -- what the prefetch
+     // should have named.
      var inside = '';
-     try { if (/\.bsa$/i.test(file) && window.StreamFS.entriesAt) inside = window.StreamFS.entriesAt(file, off, 3).join(','); } catch (e) {}
+     try { if (/\.bsa$/i.test(file) && window.StreamFS.entriesAt) inside = window.StreamFS.entriesAt(file, off, 3, pos).join(','); } catch (e) {}
      append('[sfs] slow read ' + file + '@' + Math.round(off / 1048576) + 'MB ' + ms + ' ms cell=' + c + ' pf=' + (named ? 1 : 0) + (inside ? ' in=' + inside : ''));
    };
  })();

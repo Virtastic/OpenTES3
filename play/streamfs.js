@@ -862,7 +862,7 @@
   let generation = 0;
   // src: {url} for a range-fetched URL, or {id} for a local file handle. cacheKey uniquely
   // identifies the (source, offset) chunk across both modes.
-  function fetchChunkSync(src, cacheKey, start, end, size) {
+  function fetchChunkSync(src, cacheKey, start, end, size, pos) {
     if (S.rec) S.rec.add(cacheKey);
     const hit = S.cache.get(cacheKey);
     if (hit) {
@@ -925,7 +925,7 @@
     // two files per session, which cannot say what a hitch mid-game was waiting on (prod 2026-10-21:
     // 0.5-0.9 s single misses with the archives already warmed).
     if (waited > 300 && typeof window !== 'undefined' && typeof window.__omwSlowRead === 'function') {
-      try { window.__omwSlowRead(decodeURIComponent(cacheKey.slice(0, cacheKey.lastIndexOf(':')).split('/').pop()).replace(/\?.*$/, ''), start, Math.round(waited), named); } catch (e) {}
+      try { window.__omwSlowRead(decodeURIComponent(cacheKey.slice(0, cacheKey.lastIndexOf(':')).split('/').pop()).replace(/\?.*$/, ''), start, Math.round(waited), named, pos); } catch (e) {}
     }
     let chunk;
     if (own) chunk = own;
@@ -969,7 +969,7 @@
       const pos = position + done;
       const cs = Math.floor(pos / CHUNK) * CHUNK;
       const ce = Math.min(cs + CHUNK, size);
-      const chunk = fetchChunkSync(src, keyPrefix + ':' + cs, cs, ce, size);
+      const chunk = fetchChunkSync(src, keyPrefix + ':' + cs, cs, ce, size, pos);
       const within = pos - cs;
       const n = Math.min(length - done, chunk.length - within);
       if (n <= 0) break;
@@ -1120,7 +1120,8 @@
     // WHAT INSIDE AN ARCHIVE a slow read was for: the entries of BSA `name` (its file name, as the
     // slow-read line gives it) overlapping the chunk at `off`, at most `max`. Morrowind.bsa reads
     // that no prefetch named (prod 2026-10-24: 9 of 26) cannot be fixed without knowing the file.
-    entriesAt(name, off, max) {
+    // pos: the byte the game asked for; the file that holds it goes first (OT3-2053).
+    entriesAt(name, off, max, pos) {
       const want = String(name).toLowerCase(), out = [];
       for (const p of S.urlSrcs.keys()) {
         if (!/\.bsa$/i.test(p) || p.split('/').pop().toLowerCase() !== want) continue;
@@ -1129,9 +1130,10 @@
         if (off === 0) out.push('(directory)'); // the archive's header and file table: read at mount
         const end = off + CHUNK;
         for (const [file, e] of d) {
-          if (e[0] < end && e[0] + e[1] > off) { out.push(file); if (out.length >= (max || 3)) break; }
+          if (pos >= e[0] && pos < e[0] + e[1]) out.unshift(file);
+          else if (e[0] < end && e[0] + e[1] > off && out.length < (max || 3)) out.push(file);
         }
-        return out;
+        return out.slice(0, max || 3);
       }
       return out;
     },
