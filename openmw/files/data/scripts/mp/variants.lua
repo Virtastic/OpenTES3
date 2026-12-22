@@ -436,6 +436,25 @@ function variants.resolve(data)
     return nil
 end
 
+-- OT3-1063 (finding 530): the copy of `orig` standing for `playerId`'s fight, once it is ready and
+-- its starting health is set (copyState's mpSetStats is an event: a spell landed in that frame would
+-- be healed over). nil until then. `now` is the clock variants.tick runs on.
+function variants.struckCopy(orig, playerId, now)
+    local okId, origId = pcall(function() return orig.id end)
+    local pid = tonumber(playerId)
+    if not okId or pid == nil then return nil end
+    for _, cell in pairs(byCell) do
+        for _, v in pairs(cell) do
+            if v.state == 'ready' and v.orig and v.orig.id == origId and valid(v.obj)
+                and (tonumber(v.struck) == pid or tonumber(v.combat) == pid)
+                and now - (v.readyAt or now) >= STATS_MIN_INTERVAL then
+                return v.obj
+            end
+        end
+    end
+    return nil
+end
+
 function variants.count()
     local n = 0
     for _, cell in pairs(byCell) do for _ in pairs(cell) do n = n + 1 end end
@@ -602,7 +621,7 @@ function variants.tick(now)
                     removeBody(v, 'original gone')
                 elseif now - (v.stockedAt or now) >= STATS_MIN_INTERVAL then
                     copyState(v)
-                    v.state = 'ready'
+                    v.state, v.readyAt = 'ready', now
                     print(string.format('[mp] variant %s|%s ready', v.refKey, v.phase))
                 end
             end

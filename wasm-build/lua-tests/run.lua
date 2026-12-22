@@ -15124,6 +15124,105 @@ do
   standUp({ { ref = 'c:42:1', phase = 'K', combat = 7, struck = 5, blow = true, crime = true } })
   check('a fight with someone other than the striker replays nothing and notes nothing', #blows == 0 and #notes == 0)
 end
+-- OT3-1063 finding 530: A SPELL THAT STARTS A PRIVATE FIGHT LANDS ON THE COPY. The first harmful spell on
+-- an NPC that forks was withheld and forgotten: the caster's magicka, scroll or charge was spent
+-- and the copy stood up at full health (live 2026-12-21: hp 50 before the first Fire Bite and 50
+-- at the second, 2.3 s later). Real combat.lua and variants.lua together.
+print('finding 530 -- a spell withheld for a fork lands once: on the copy, or on the original when nothing forks')
+do
+  package.loaded['scripts.mp.variants'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({ system = true })
+  local W = package.loaded['openmw.world']
+  env.mp.setRefPhases = function() end
+  env.mp.forkFirstBlow = function() return true end
+  local cell = { isExterior = true, gridX = 3, gridY = 4 }
+  local n, clock, cast, told, deadIds = 0, 100, {}, {}, {}
+  env.core.getRealTime = function() return clock end
+  local function mkObj(id, recordId, extra)
+    local o = { id = id, recordId = recordId, count = 1, position = { x = 1, y = 2, z = 3 }, rotation = 'R', cell = cell }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    function o:isValid() return true end
+    function o:sendEvent(name) told[#told + 1] = self.id .. ':' .. name end
+    function o:teleport() end
+    function o:remove() end
+    return o
+  end
+  local origs = { [42] = mkObj('o42', 'dura', { contentFile = 'm' }), [43] = mkObj('o43', 'crab', { contentFile = 'm' }) }
+  env.core.getFormId = function(_, index) return index end
+  W.getObjectByFormId = function(index) return origs[index] end
+  W.createObject = function(rid) n = n + 1; return mkObj('v' .. n, rid) end
+  env.types.Actor.objectIsInstance = function() return true end
+  env.types.Actor.isDead = function(o) return deadIds[o.id] == true end
+  env.types.NPC.objectIsInstance = function() return false end
+  env.types.Actor.activeSpells = function(o) return { add = function(_, a) cast[#cast + 1] = { on = o.id, a = a } end } end
+  env.core.magic.spells.records['fire bite'] = { id = 'fire bite', effects = { { id = 'firedamage' } } }
+  env.core.magic.effects = { records = { firedamage = { harmful = true } } }
+  local avatar = { id = 'av5', recordId = 'player', isValid = function() return true end }
+  local variants = require('scripts.mp.variants')
+  variants.init({ ownIdFn = function() return 9 end, isHolderOf = function() return true end,
+    playerObjOf = function(id) return id == 5 and avatar or nil end, aiSettings = function() return {} end })
+  local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+  combat.init({ puppetObjOf = function(id) return tonumber(id) == 5 and avatar or nil end, ownIdFn = function() return nil end,
+    cellKeyOfObj = function() return '3,4' end, isHolderOf = function() return true end, epochOf = function() return 7 end })
+  local function reqs() local r = {} for _, e in ipairs(env.calls.events) do if e.name == 'ActorForkRequest' then r[#r + 1] = e.body end end return r end
+  local function hit(obj, sid) combat.handlers.MP_CombatSpellHit({ attackerId = 5, spellId = sid or 'fire bite', indexes = { 0 },
+    target = { ref = obj, cellKey = '3,4' } }) end
+  local function step(dt) clock = clock + dt; variants.tick(clock); if combat.tickHeldSpells then combat.tickHeldSpells(clock) end end
+  local function row(ref) return { { ref = ref, phase = 'K', combat = 5, struck = 5, blow = true, crime = true } } end
+  hit(origs[42])
+  local r1 = reqs()[1]
+  check('the original takes nothing and the fork is asked with a token', #cast == 0 and r1 ~= nil and type(r1.token) == 'number', #cast)
+  if r1 then combat.handlers.MP_ActorForkResult({ token = r1.token, land = false, why = 'forked' }) end
+  variants.applyCellState('3,4', row('c:42:1'))
+  step(0.1); step(0.1)
+  check('nothing lands on a copy that is still standing up', #cast == 0, #cast)
+  step(0.3)
+  check('...nor in the frame its health is set', #cast == 0, #cast)
+  step(0.3); step(0.3); step(0.3)
+  check('the spell lands once, on the copy, from the caster\'s avatar', #cast == 1 and cast[1].on == 'v1'
+    and cast[1].a.id == 'fire bite' and cast[1].a.caster == avatar and cast[1].a.effects[1] == 0, #cast .. ' on ' .. tostring(cast[1] and cast[1].on))
+  -- Nothing to fork for this player: the spell lands on the original, and so do the next ones.
+  cast = {}
+  hit(origs[43])
+  local r2 = reqs()[2]
+  if r2 then combat.handlers.MP_ActorForkResult({ token = r2.token, land = true, why = 'not_forkable' }) end
+  check('a refused fork lands the held spell on the original (as OT3-808 does a blow)', #cast == 1 and cast[1].on == 'o43', #cast)
+  clock = clock + 3
+  hit(origs[43])
+  check('...and the next spell lands at once, without asking again', #cast == 2 and #reqs() == 2, #cast .. '/' .. #reqs())
+  -- The budget is full (`capped`): the shared actor stays untouched, and nothing is kept for later.
+  cast, clock = {}, clock + 100
+  variants.applyCellState('3,4', nil)
+  hit(origs[42])
+  local r3 = reqs()[3]
+  if r3 then combat.handlers.MP_ActorForkResult({ token = r3.token, land = false, why = 'capped' }) end
+  variants.applyCellState('3,4', row('c:42:1'))
+  for _ = 1, 8 do step(0.3) end
+  check('a capped fork drops the spell: the player was told, the shared actor is untouched', #cast == 0, #cast)
+  -- A spell is not held for ever, and a copy that died first takes nothing.
+  variants.applyCellState('3,4', nil)
+  clock = clock + 100
+  hit(origs[42])
+  for _ = 1, 50 do step(0.3) end
+  variants.applyCellState('3,4', row('c:42:1'))
+  for _ = 1, 8 do step(0.3) end
+  check('a spell whose copy came too late is gone', #cast == 0, #cast)
+  variants.applyCellState('3,4', nil)
+  clock = clock + 100
+  hit(origs[42])
+  variants.applyCellState('3,4', row('c:42:1'))
+  for i = 1, 8 do deadIds['v' .. (n + 1)] = true; deadIds['v' .. n] = true; step(0.3) end
+  check('a copy that is already dead takes no spell', #cast == 0, #cast)
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua ticks the held spells after actors.tick (variants.tick)',
+    gl:find("combat.tickHeldSpells(now)", 1, true) ~= nil and gl:find("combat.tickHeldSpells(now)", 1, true) > gl:find("tickStep('actors.tick'", 1, true))
+  package.loaded['scripts.mp.variants'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 print('OT3-268 wiring -- actors/combat/objects route variants; the engine filters melee by phase')
 do
   local MP = './openmw/files/data/scripts/mp/'

@@ -509,6 +509,54 @@ local function sourceEffects(id)
 end
 
 combat.recordEffectsOf = sourceEffects
+
+-- OT3-1063 (finding 530): A SPELL WITHHELD FOR A FORK LANDS ONCE. The spell that starts a private
+-- fight was refused on the shared original and then forgotten: the magicka, scroll or charge was
+-- spent and the copy stood up at full health. It is held here instead, per victim and caster, and
+-- lands on the copy when that is ready (combat.tickHeldSpells), or on the original when the server
+-- says there is nothing to fork (MP_ActorForkResult, as OT3-808 does a blow). A capped or refused
+-- fork drops it, as it drops the blow.
+local HELD_SPELL_S, HELD_SPELL_MAX, SPELL_LAND_S = 10, 4, 60
+local heldSpells = {} -- [victim id .. '|' .. player id] = { actor, playerId, { at, data } ... }
+local spellLandFor = {} -- the same key -> until when that player's spells land on the original
+local function heldKey(actor, playerId)
+    return tostring(actor.id) .. '|' .. string.format('%.0f', tonumber(playerId) or 0)
+end
+local function holdSpell(victim, data)
+    local k, now = heldKey(victim, data.attackerId), core.getRealTime()
+    local h = heldSpells[k] or { actor = victim, playerId = tonumber(data.attackerId) }
+    while h[1] and now - h[1].at > HELD_SPELL_S do table.remove(h, 1) end
+    if #h < HELD_SPELL_MAX then h[#h + 1] = { at = now, data = data } end
+    heldSpells[k] = h
+end
+local landSpell -- below: applies a spell hit to `victim`
+local function landHeld(k, on)
+    local h, now = heldSpells[k], core.getRealTime()
+    heldSpells[k] = nil
+    if not h then return end
+    local okD, dead = pcall(types.Actor.isDead, on)
+    if okD and dead then return end
+    for _, s in ipairs(h) do
+        if now - s.at <= HELD_SPELL_S then
+            print(string.format('[mp] %s: the held spell %s from player %s lands on %s', tostring(on.recordId),
+                tostring(s.data.spellId), tostring(h.playerId), on == h.actor and 'the original' or 'the copy'))
+            landSpell(on, s.data)
+        end
+    end
+end
+-- Every frame on the peer (global.lua, after actors.tick stood the copies up).
+function combat.tickHeldSpells(now)
+    if next(heldSpells) == nil then return end
+    for k, h in pairs(heldSpells) do
+        local copy = variants.struckCopy and variants.struckCopy(h.actor, h.playerId, now)
+        if copy then
+            landHeld(k, copy)
+        elseif not h[1] or core.getRealTime() - h[#h].at > HELD_SPELL_S then
+            heldSpells[k] = nil
+        end
+    end
+end
+
 combat.handlers.MP_CombatSpellHit = function(data)
     local victim, why = resolveVictim(data)
     if why then -- OT3-607 / OT3-1163: a disabled body or a corpse takes no spell either
@@ -532,7 +580,8 @@ combat.handlers.MP_CombatSpellHit = function(data)
         return
     end
     -- OT3-269: a player's spell on an original that forks is withheld; the fight forks and the
-    -- next cast from the attacker is routed to the variant by the server.
+    -- next cast from the attacker is routed to the variant by the server. This one is held and
+    -- lands on the copy (finding 530).
     -- OT3-550: only a cast that harms is an attack: a heal or a cure lands on the shared actor,
     -- as vanilla starts no fight over a spell with no harmful effect.
     local held, spared = false, false
@@ -540,8 +589,13 @@ combat.handlers.MP_CombatSpellHit = function(data)
     if held then
         print(string.format('[mp] %s: spell from player %s withheld, %s', tostring(victim.recordId), tostring(data.attackerId),
             spared and 'a friend\'s companion' or 'fight forks'))
+        if not spared then holdSpell(victim, data) end -- finding 530; one at a friend's companion is dropped
         return
     end
+    landSpell(victim, data)
+end
+
+landSpell = function(victim, data)
     -- activeSpells:add wants INDEXES into the spell record's own effect list, while the wire
     -- carries rolled {id, magnitude, duration} triples. We therefore apply the record by the
     -- indexes the caster's engine says hit (all of them when it named none) and let the
@@ -809,7 +863,7 @@ function combat.requestFork(actor, playerId, hp, allyOf, attacker)
         if forkTokenCount > 256 then forkTokens, forkTokenCount = {}, 0 end
         forkTokenN, forkTokenCount = forkTokenN + 1, forkTokenCount + 1
         token = forkTokenN
-        forkTokens[token] = { actor = actor, attacker = attacker }
+        forkTokens[token] = { actor = actor, attacker = attacker, playerId = playerId }
     end
     mp.sendEvent('ActorForkRequest', { cellKey = cellKey, epoch = deps.epochOf and deps.epochOf(cellKey) or 0,
         ref = actor, recordId = actor.recordId, playerId = playerId, hp = hp, allyOf = allyOf, token = token })
@@ -823,11 +877,23 @@ combat.handlers.MP_ActorForkResult = function(data)
     if not t then return end
     forkTokens[tonumber(data.token)] = nil
     forkTokenCount = math.max(0, forkTokenCount - 1)
-    if data.land ~= true then return end
+    local k = heldKey(t.actor, t.playerId)
+    if data.land ~= true then
+        -- Finding 530: granted (`forked`, or `already` standing): the held spell waits for the
+        -- copy. Anything else (capped, unlicensed, refused) drops it, as it drops the blow.
+        if data.why ~= 'forked' and data.why ~= 'already' then heldSpells[k] = nil end
+        return
+    end
     local okv, valid = pcall(function() return t.actor:isValid() end)
-    if not (okv and valid) then return end
+    if not (okv and valid) then heldSpells[k] = nil; return end
     print(string.format('[mp] fork refused for %s: the held blow lands (%s)', tostring(t.actor.recordId), tostring(data.why)))
     pcall(function() t.actor:sendEvent('mpForkLand', { attacker = t.attacker }) end)
+    if next(spellLandFor) ~= nil then
+        local now = core.getRealTime()
+        for key, till in pairs(spellLandFor) do if till <= now then spellLandFor[key] = nil end end
+    end
+    spellLandFor[k] = core.getRealTime() + SPELL_LAND_S
+    landHeld(k, t.actor)
 end
 
 -- OT3-553: THE VICTIM'S FRIENDS COME TO ITS AID. Vanilla actorAttacked pulls every actor siding
@@ -988,7 +1054,12 @@ function combat.forkGate(victim, attackerId)
     local verdict = forkrule.decide(info)
     if verdict == 'spare' and info.party then return true, true end
     if verdict ~= 'fork' then return false end
-    if combat.requestFork(victim, tonumber(attackerId), nil) then combat.askSiders(victim, tonumber(attackerId)) end -- OT3-553
+    local till = spellLandFor[heldKey(victim, attackerId)]
+    if till and till > core.getRealTime() then return false end -- finding 530: refused a moment ago, it lands here
+    -- With the caster's body, so the server answers (OT3-808's token): a refused fork must not eat
+    -- the spell, nor every one after it.
+    local body = deps and deps.puppetObjOf and deps.puppetObjOf(attackerId) or nil
+    if combat.requestFork(victim, tonumber(attackerId), nil, nil, body) then combat.askSiders(victim, tonumber(attackerId)) end -- OT3-553
     return true
 end
 
