@@ -2292,12 +2292,13 @@ local eventHandlers = {
         -- the equipped copy first, so giving one of two swords undressed the giver).
         local worn = {}
         local okE, eq = pcall(types.Actor.getEquipment, player)
-        if okE and type(eq) == 'table' then for _, o in pairs(eq) do worn[o] = true end end
+        -- By id: every handle the engine hands out is a new one, so a key by handle never matched (OT3-2543).
+        if okE and type(eq) == 'table' then for _, o in pairs(eq) do worn[o.id] = true end end
         for _, r in ipairs(data.remove or {}) do
             local rid, left = worldmp.toLocal(r.id), r.n or 0
             local order = {}
-            for _, item in ipairs(inv:getAll()) do if not worn[item] then order[#order + 1] = item end end
-            for _, item in ipairs(inv:getAll()) do if worn[item] then order[#order + 1] = item end end
+            for _, item in ipairs(inv:getAll()) do if not worn[item.id] then order[#order + 1] = item end end
+            for _, item in ipairs(inv:getAll()) do if worn[item.id] then order[#order + 1] = item end end
             if type(r.st) == 'table' then -- finding 1116: these very stacks, worn or not
                 local mine = {}
                 for _, item in ipairs(order) do if item.recordId == rid then mine[#mine + 1] = item end end

@@ -25654,12 +25654,14 @@ end
 -- it came first in the pack; the spare goes first, the worn copy only when nothing else is left.
 do
   local removed = {}
-  local worn = { recordId = 'iron_sword', count = 1, tag = 'worn', remove = function(self, n) removed[#removed + 1] = self.tag .. n end }
-  local spare = { recordId = 'iron_sword', count = 1, tag = 'spare', remove = function(self, n) removed[#removed + 1] = self.tag .. n end }
-  local inv = { getAll = function() return { worn, spare } end }
+  local worn = { id = 'w', recordId = 'iron_sword', count = 1, tag = 'worn', remove = function(self, n) removed[#removed + 1] = self.tag .. n end }
+  local spare = { id = 's', recordId = 'iron_sword', count = 1, tag = 'spare', remove = function(self, n) removed[#removed + 1] = self.tag .. n end }
+  -- As in the engine: a new handle at every ask, so nothing may key a table by the handle (OT3-2543).
+  local function handle(o) return setmetatable({}, { __index = o, __eq = function(a, b) return a.id == b.id end }) end
+  local inv = { getAll = function() return { handle(worn), handle(spare) } end }
   local sent = {}
   local names = { playerScript = function() return {} end,
-    types = { Actor = { inventory = function() return inv end, getEquipment = function() return { [16] = worn } end } },
+    types = { Actor = { inventory = function() return inv end, getEquipment = function() return { [16] = handle(worn) } end } },
     worldmp = { toLocal = function(x) return x end }, world = { createObject = function() return { moveInto = function() end } end },
     mp = { sendEvent = function(n, b) sent[#sent + 1] = b end } }
   local fn = excerpt('./openmw/files/data/scripts/mp/global.lua', '    MP_TradeApply = function(data)\n', '\n    end,\n',
@@ -33889,7 +33891,7 @@ do
   package.loaded['scripts.mp.stageanims'] = nil
   local sa = require('scripts.mp.stageanims')
   local function obj(id)
-    local o = { recordId = id, added = {}, events = {}, scripts = {} }
+    local o = { id = id, recordId = id, added = {}, events = {}, scripts = {} }
     function o:hasScript(p) return self.scripts[p] == true end
     function o:addScript(p, d) self.scripts[p] = true; self.added[#self.added + 1] = d end
     function o:sendEvent(n, d) self.events[#self.events + 1] = { n, d } end
@@ -33913,7 +33915,8 @@ do
   ak2.cell = { name = "Akulakhan's Chamber" }
   local gone = obj('in_dagoth_bridge00')
   function gone:isValid() return false end
-  check('finding 186: active before the journal sync: not held yet', sa.onObjectActive(ak2) == false and sa.onObjectActive(gone) == false)
+  check('finding 186: active before the journal sync: not held yet', sa.onObjectActive(ak2) == false and sa.onObjectActive(gone) == false
+    and sa.onObjectActive(setmetatable({}, { __index = ak2 })) == false) -- the cell loaded again: a new handle, the same body (OT3-2543)
   stage = 20
   check('finding 186: the journal sync re-checks it and holds Death1 (a vanished one is skipped)',
     sa.recheck() == 1 and ak2.added[1] and ak2.added[1].group == 'death1' and #gone.added == 0)
