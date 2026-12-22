@@ -6,7 +6,7 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 ## Status (pass 324, 2026-12-22, branch `ot3-fan-hf15scen` at `755c75653`)
 
 - **Live:** hotfix 13 (`541aa95e601e`), WebGPU by default.
-- **Being proven:** `2e333f582`, through the night; before it `0bc4bf81a`. 20 scenarios have passed on it, 3 failed, none of the 3 about the picture. The scenarios that judge graphics come last. `0bc4bf81a` did have
+- **Being proven:** `2e333f582`, through the night; before it `0bc4bf81a`. 21 scenarios have passed on it, 5 failed, none of the 5 about the picture (19:25 UTC). The scenarios that judge graphics come last. `0bc4bf81a` did have
   two missing shaders (world map, after a teleport); that is fixed and not seen again ([`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md), section 5).
 - **In code, not baked:** lamp light, soft skin on low, lamp-aimed shadows, contact shadows, moonlight, distant land, sea wind, shore, stars, plants in the wind, grass tint; voices, music and sounds that never block, travel fetched ahead, graphics time on WebGPU,
   draws kept from frame to frame (OT3-2234, 2246, 2250), no second linking of shaders (OT3-2219), graphics memory given back (OT3-2207).

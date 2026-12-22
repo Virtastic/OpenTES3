@@ -95,7 +95,7 @@ Pinned without a browser by a `server/test/s17xxplan.test.ts`, like s1614.
 Cost: about 2.5-3 h at one lane. Before step 1: apply `hf15-canvas-one-owner.diff` and `hf15-s1712-r2.diff`. On a bake without the
 first one, leg A asks the Arc for about 3.9 GB of targets: run s1712 last then, and expect it to fail.
 
-## 5. What the proof runs say so far (passes 323 and 324; 2026-12-22, 19:05 UTC)
+## 5. What the proof runs say so far (passes 323 and 324; 2026-12-22, 19:25 UTC)
 
 Two candidates ran on WebGPU on the Arc: `0bc4bf81a` until the afternoon, `2e333f582` since the evening (it goes on through the night). **None of the scenarios that judge graphics has run yet** (s1711, s1714, s1613, s1998, s2001; then the picture runs and s1770 with 30 bots; s1716 is on neither list). An earlier batch today on `351078be5` failed s1711, s1712 and s1713: s1711 because the scenario looked in the wrong place for the page's line (`3f244df60`, `36fe33ca9`), the other two because the browser stood still after a scripted reload (`d568d5901`). The control half of s1711 passed: one missing sky shader leaves the game on WebGPU.
 **A log keeps the browser's own lines only when a scenario fails**, so "passed" says nothing about the picture. No `[telemetry]` line is in any of these logs.
@@ -103,7 +103,7 @@ Two candidates ran on WebGPU on the Arc: `0bc4bf81a` until the afternoon, `2e333
 | candidate | passed | failed |
 |---|---|---|
 | `0bc4bf81a` | s80 s98 s1719 s1831 s1334 s1709 s1725 s1812 | s1713 s1717 s1726 s1811 s1813 |
-| `2e333f582` | s80 s98 s1713 s1719 s1851 s1726 s1749 s1781 s1951 s1952 s1705 s1706 s1801 s1782 s1811 s1813 s1604 s1993 s1995 s2013 | s1997 (its own reading, fixed in `af71973ea`), s1941 and s1721 (not about the picture; other lanes have them) |
+| `2e333f582` | s80 s98 s1713 s1719 s1851 s1726 s1749 s1781 s1951 s1952 s1705 s1706 s1801 s1782 s1811 s1813 s1604 s1993 s1995 s2013 s1405 | s1997 (its own reading, fixed in `af71973ea`); s1941, s1721, s2017, s1410 (none about the picture; s1941 was not read closely) |
 
 | prediction (section 1) | seen | holds? |
 |---|---|---|
@@ -124,6 +124,9 @@ Two candidates ran on WebGPU on the Arc: `0bc4bf81a` until the afternoon, `2e333
 | s1721 on `2e333f582`, first 5 s | 1,366 | 159 ms | 87 ms (worst 667) | 0.55 ms |
 | the same, 5 to 10 s | 1,783 | 91 ms | 44 ms | 0.59 ms |
 | the same, 10 to 15 s | 1,393 | 54 ms | 29 ms | 0.55 ms |
+
+**One draw costs 23 to 28 µs of the main thread** in 13 windows of s1410 on `2e333f582`, from 480 to 1,283 draws (measured, on a loaded machine; the 14th is the loading of the world, 57). So a town of 1,200 draws is 26-30 ms of drawing in a frame of
+51-56 ms, a room of 500 is 12-14 of 29-36. Once the world stands **no window made more than 0.01 pipelines a frame**: over minutes of play, new shaders are not what costs time. Fewer draws, and draws that are kept (OT3-2234, 2246, 2250), are.
 
 **Not a verdict on speed:** the load average was 45 to 100 on 32 cores, and every draw was built anew in every frame. In all these runs **no draw was kept from one frame to the next**, because the Linux driver reports 32 texture units and the bridge took the shadow and sky
 units from the end of that list (OT3-2234, `fb7f1ec14`, not in either candidate). Windows and Mac players were not hit by that cause; two others (OT3-2246, OT3-2250) hit every browser. Judge draw cost on the next bake.

@@ -3350,6 +3350,6 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - `what-players-see-up-close.md` (new): eleven things, one verdict each. The fog of war needs nothing (32 and 64 values look the same). No live freeze over 0.3 s during play belongs to a spell effect.
 - `roadmap-after-christmas.md` (new): twelve steps. `upstream-rendering-since-fork.md`: !5790 read whole, 15 files, a step for each; the room ray has a second user that needs the nearest hit.
 - `hitches-streamed-reads-live.md`: 739 live windows with a frame of 0.2 s or more: 75% with a blocked read, 6% with only a new pipeline, 19% neither.
-- `hotfix15-webgpu-proof.md` section 5: `frameMs` is not the frame; two missing shaders on `0bc4bf81a`; the half-second frames of s1726 explained by finding 826, not measured.
+- `hotfix15-webgpu-proof.md` section 5: a draw costs 23-28 µs of the main thread on the loaded Arc machine, and no pipelines are made once the world stands; `frameMs` is not the frame; two missing shaders on `0bc4bf81a`; the half-second frames of s1726 explained by finding 826, not measured.
 - Withdrawn by this pass: its own prototype of a hidden shader interface (OT3-2219 had landed); a fetch-ahead list for spell effects (the four live reads were at the start, not at a cast). To be withdrawn by the maintainer: row 47.
 - Drafts that no longer apply: `rank7-hidpi-hu1-r2` (6 places), `hf16-43-smaa` (22), `hf16-47-shafts-mid` (25). INDEX top 10 ranked again. Notes only; no bake, sweep, push or deploy.
