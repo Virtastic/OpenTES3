@@ -20294,6 +20294,55 @@ do
   package.loaded['scripts.mp.avatars'] = nil
 end
 
+-- Finding 676: the engine keeps a body's bounty, calms, claws, dry mark, own water and protection only
+-- once avatar.lua has registered the body (puppets.cpp: each setter looks in avatars()), and that is when
+-- the body's cell is loaded on the sim peer: up to 3.6 s after the spawn on the live server.
+print('avatars.lua / avatar.lua -- finding 676 what is said about a body before its cell is loaded')
+do
+  local ok, av, T = loadAvatarsForDocTests()
+  check('avatars.lua loads under the stubs', ok, tostring(av))
+  if ok then
+    T.Actor.inventory = function() return { getAll = function() return {} end, countOf = function() return 0 end } end
+    local mpS = package.loaded['openmw.mp']
+    local registered, has = {}, {}
+    local function setter(key, off)
+      return function(obj, v)
+        if registered[obj.id] and v ~= nil and v ~= off then has[key] = v else has[key] = nil end
+      end
+    end
+    local names = { setAvatarCalms = setter('calms'), setAvatarClawMult = setter('claw'),
+      setAvatarKnownWerewolf = setter('kw', false), setAvatarUnharmed = setter('unharmed', false),
+      setAvatarBusy = setter('busy', false) }
+    local was = {}
+    for k, f in pairs(names) do was[k] = mpS[k]; mpS[k] = f end
+    local body = { id = 'b1', isValid = function() return true end, sendEvent = function() end }
+    av.init({ puppets = { [4] = { obj = body } }, remoteIdentity = {}, pushEquipmentToPuppet = function() end,
+      kit = { idKey = tostring }, applyItemStates = function() end })
+    av.handlers.MP_AvatarCalms({ calms = { { id = 4, fight = { ['brerama selas'] = 40 } } } })
+    av.avatarDocs[4] = { claw = 35, kw = 1, inventory = {} }
+    av.applyAvatarDoc(4) -- the spawn: the cell is not loaded yet, the engine does not know the body
+    check('before the body is registered the engine keeps nothing of it', next(has) == nil)
+    registered.b1 = true -- onActive: mp.setAvatar(self.object, true)
+    if av.handlers.mpAvatarActive then av.handlers.mpAvatarActive({ obj = body }) end
+    check('once it is registered the engine has the actors its player calmed',
+      type(has.calms) == 'table' and has.calms['brerama selas'] == 40)
+    check('...the claws and the known werewolf of its player', has.claw == 35 and has.kw == true)
+    check('...and no protection nobody gave it', has.unharmed == nil and has.busy == nil)
+    if av.handlers.mpAvatarActive then
+      has = {}
+      av.handlers.mpAvatarActive({ obj = { id = 'other' } })
+      av.handlers.mpAvatarActive({})
+      check('a body that is no player\'s changes nothing', next(has) == nil)
+    end
+    for k in pairs(names) do mpS[k] = was[k] end
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+  local src = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  local reg = src:find('mp.setAvatar(self.object, true)', 1, true)
+  local said = src:find("core.sendGlobalEvent('mpAvatarActive', { obj = self.object })", 1, true)
+  check('the body says so right after it is registered', reg ~= nil and said ~= nil and said > reg and said - reg < 400)
+end
+
 print('avatar.lua -- attribute damage: the first doc seeds it, a later doc does not cure what the peer did (OT3-278)')
 do
   local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')

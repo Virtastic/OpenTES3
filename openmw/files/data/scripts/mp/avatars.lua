@@ -168,26 +168,31 @@ local avatarCalms = {}
 local function applyCalms(id, obj)
     if mp.setAvatarCalms then pcall(mp.setAvatarCalms, obj, avatarCalms[string.format('%.0f', id)]) end
 end
-local function applyAvatarDoc(id)
-    local doc = avatarDocs[id]
-    local p = puppets and puppets[id]
-    if not doc or not p or not p.obj or not p.obj:isValid() then return end
-    local obj = p.obj
+-- THE MARKS THE ENGINE KEEPS FOR A REGISTERED BODY ONLY (mwmp/puppets.cpp looks each one up in the
+-- avatar registry). Laid by applyAvatarDoc, and again when the body registers (mpAvatarActive, finding 676).
+local function layMarks(id, obj, doc)
     -- The bounty rides the doc, and the avatar is who the world should hold responsible for it.
     -- Seeded here as well as on live CrimeUpdate, so a player who arrives ALREADY wanted is
     -- pursued on sight instead of only after their next offence.
     -- The NEWEST server statement, not this doc's copy (OT3-278, quests.avatarBountyFor): the
     -- doc is applied a frame after it arrived, and a CrimeUpdate in between is newer.
     pcall(function() mp.setAvatarBounty(obj, quests.avatarBountyFor(id, doc.bounty or 0)) end)
-    -- crime-law F2: this body's crime marks are its CHARACTER's (`ck`), so a relog's new body
-    -- inherits them and a fine paid now calms the witnesses of the old one.
-    if type(doc.ck) == 'string' and doc.ck ~= '' and mp.setAvatarKey then pcall(mp.setAvatarKey, obj, doc.ck) end
     applyCalms(id, obj) -- finding 620
-    if actors.pushPersonals then actors.pushPersonals(id, obj) end -- finding 564: how the NPCs feel about this character
     -- OT3-348: a known werewolf is one to the NPCs here too (their PCKnownWerewolf, never ours).
     if mp.setAvatarKnownWerewolf then pcall(mp.setAvatarKnownWerewolf, obj, doc.kw == 1) end
     -- Finding 596: the claws of its werewolf form (nil = the game's own).
     if mp.setAvatarClawMult then pcall(mp.setAvatarClawMult, obj, tonumber(doc.claw)) end
+end
+local function applyAvatarDoc(id)
+    local doc = avatarDocs[id]
+    local p = puppets and puppets[id]
+    if not doc or not p or not p.obj or not p.obj:isValid() then return end
+    local obj = p.obj
+    layMarks(id, obj, doc)
+    -- crime-law F2: this body's crime marks are its CHARACTER's (`ck`), so a relog's new body
+    -- inherits them and a fine paid now calms the witnesses of the old one.
+    if type(doc.ck) == 'string' and doc.ck ~= '' and mp.setAvatarKey then pcall(mp.setAvatarKey, obj, doc.ck) end
+    if actors.pushPersonals then actors.pushPersonals(id, obj) end -- finding 564: how the NPCs feel about this character
     -- Faction ranks too (#145): an NPC's aggression toward the avatar reads ITS memberships,
     -- and an avatar in no faction was a stranger to every guild hall its owner belongs to.
     if type(doc.factions) == 'table' then
@@ -1957,6 +1962,20 @@ M.handlers = {
         end
         for id, p in pairs(puppets) do
             if p.obj and p.obj:isValid() then applyCalms(id, p.obj) end
+        end
+    end,
+    -- Finding 676: avatar.lua, right after it registered its body (its cell is loaded now). Everything said
+    -- about the body before that was dropped by the engine; the "last sent" rows would never say it again.
+    mpAvatarActive = function(d)
+        if not mp.isSystem() or type(d) ~= 'table' or not d.obj then return end
+        for id, p in pairs(puppets) do
+            if p.obj and p.obj:isValid() and p.obj.id == d.obj.id then
+                layMarks(id, p.obj, avatarDocs[id] or {})
+                avatarDryObj[id], avatarWaterSent[id] = nil, nil -- said again by their next tick
+                if downedSet[id] or protectSet[id] then setUnharmed(id, true) end
+                if protectSet[id] or respawnGrace[id] then pcall(mp.setAvatarBusy, p.obj, true) end
+                return
+            end
         end
     end,
     MP_AvatarWater = function(data) M.avatarWater(data) end, -- OT3-943: the owner's own water for its cell
