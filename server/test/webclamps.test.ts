@@ -129,14 +129,14 @@ test('rank 6 page knobs: interior fog 7168 by default, one-boot switches off, ev
   assert.equal(pageSettings('?tier=mid&intfog=16384').get('Fog')!.get('distant interior fog end'), '16384');
   for (const [sec, key] of [['Fog', 'web classic underwater fog'], ['Fog', 'web interior fog boost'],
     ['Shaders', 'web light day cap'], ['Shaders', 'web modelless light clamp'], ['Shaders', 'web particle clamp'],
-    ['Shaders', 'web self-lit particles']] as const) {
+    ['Shaders', 'web self-lit particles'], ['Shaders', 'web white material']] as const) {
     assert.equal(defaults.get(sec)?.get(key), 'true', `[${sec}] ${key} defaults true in settings-default.cfg`);
     assert.equal(base.get(sec)?.get(key), undefined, `[${sec}] ${key}: the page writes nothing by default`);
   }
-  const off = pageSettings('?tier=mid&uwfog=0&fogboost=0&daycap=0&mlclamp=0&pclamp=0&selflit=0');
+  const off = pageSettings('?tier=mid&uwfog=0&fogboost=0&daycap=0&mlclamp=0&pclamp=0&selflit=0&whitemat=0');
   assert.equal(off.get('Fog')!.get('web classic underwater fog'), 'false');
   assert.equal(off.get('Fog')!.get('web interior fog boost'), 'false');
-  for (const key of ['web light day cap', 'web modelless light clamp', 'web particle clamp', 'web self-lit particles'])
+  for (const key of ['web light day cap', 'web modelless light clamp', 'web particle clamp', 'web self-lit particles', 'web white material'])
     assert.equal(off.get('Shaders')!.get(key), 'false', key);
   for (const [sec, kv] of off) for (const key of kv.keys())
     assert.ok(defaults.get(sec)?.has(key), `[${sec}] ${key} exists in settings-default.cfg`);

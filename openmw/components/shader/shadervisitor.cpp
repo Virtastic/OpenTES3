@@ -35,7 +35,7 @@
 #include <components/sceneutil/riggeometryosgaextension.hpp>
 #include <components/sceneutil/texturetype.hpp>
 #include <components/sceneutil/util.hpp>
-#include <components/settings/settings.hpp>
+#include <components/settings/values.hpp>
 #include <components/stereo/stereomanager.hpp>
 #include <components/vfs/manager.hpp>
 
@@ -731,12 +731,18 @@ namespace Shader
         }
         else
         {
-            // No osg::Material anywhere in the inherited chain (pushRequirements copies the parent
-            // frame, so mHasMaterial==false means none upstream either). Desktop GL would apply the
-            // fixed-function DEFAULT material here; without these uniforms the flat osg_FrontMaterial_*
-            // read 0 and the surface renders black. Feed the GL defaults to keep parity.
+            // No osg::Material anywhere in the visited chain (pushRequirements copies the parent frame, so
+            // mHasMaterial==false means none upstream either). Without these uniforms the flat
+            // osg_FrontMaterial_* read 0 and the surface renders black.
             //
-            // PERF (web): the GL default material is IMMUTABLE and shared by every material-less object
+            // OT3-1542: upstream there is one all the same. This visitor runs on a model before it hangs in the
+            // scene, whose root carries a white default (renderingmanager.cpp, characterpreview.cpp), and the NIF
+            // loader leaves a material out when it equals that one: a plain white NiMaterialProperty without vertex
+            // colours, which nearly every body part, creature, garment and leaf of the original has. They are white
+            // here too. GL's own default (ambient 0.2, diffuse 0.8), which they had, took four fifths of the ambient
+            // light off them: black people and trees in the shade. ?whitemat=0 shows it for one boot.
+            //
+            // PERF (web): this default material is IMMUTABLE and shared by every material-less object
             // (a large fraction of the scene). Adding a fresh Uniform per stateset gives each draw a
             // distinct uniform POINTER at the same location, so OSG's per-location upload dedup can
             // never skip them — 5 identical glUniform uploads per default-material draw. Share ONE
@@ -745,21 +751,24 @@ namespace Shader
             // share because default material is never animated (a NiMaterialColorController requires an
             // osg::Material, which is absent here). Magic-static init is thread-safe; the uniforms are
             // read-only after construction.
-            static const osg::ref_ptr<osg::Uniform> sDefEmission
+            static const bool white = Settings::shaders().mWebWhiteMaterial;
+            static const osg::ref_ptr<osg::Uniform> sWhiteEmission
                 = new osg::Uniform("osg_FrontMaterial_emission", osg::Vec4f(0.f, 0.f, 0.f, 1.f));
-            static const osg::ref_ptr<osg::Uniform> sDefAmbient
-                = new osg::Uniform("osg_FrontMaterial_ambient", osg::Vec4f(0.2f, 0.2f, 0.2f, 1.f));
-            static const osg::ref_ptr<osg::Uniform> sDefDiffuse
-                = new osg::Uniform("osg_FrontMaterial_diffuse", osg::Vec4f(0.8f, 0.8f, 0.8f, 1.f));
-            static const osg::ref_ptr<osg::Uniform> sDefSpecular
+            static const osg::ref_ptr<osg::Uniform> sWhiteAmbient
+                = new osg::Uniform("osg_FrontMaterial_ambient",
+                    white ? osg::Vec4f(1.f, 1.f, 1.f, 1.f) : osg::Vec4f(0.2f, 0.2f, 0.2f, 1.f));
+            static const osg::ref_ptr<osg::Uniform> sWhiteDiffuse
+                = new osg::Uniform("osg_FrontMaterial_diffuse",
+                    white ? osg::Vec4f(1.f, 1.f, 1.f, 1.f) : osg::Vec4f(0.8f, 0.8f, 0.8f, 1.f));
+            static const osg::ref_ptr<osg::Uniform> sWhiteSpecular
                 = new osg::Uniform("osg_FrontMaterial_specular", osg::Vec4f(0.f, 0.f, 0.f, 1.f));
-            static const osg::ref_ptr<osg::Uniform> sDefShininess
+            static const osg::ref_ptr<osg::Uniform> sWhiteShininess
                 = new osg::Uniform("osg_FrontMaterial_shininess", 0.f);
-            writableStateSet->addUniform(sDefEmission);
-            writableStateSet->addUniform(sDefAmbient);
-            writableStateSet->addUniform(sDefDiffuse);
-            writableStateSet->addUniform(sDefSpecular);
-            writableStateSet->addUniform(sDefShininess);
+            writableStateSet->addUniform(sWhiteEmission);
+            writableStateSet->addUniform(sWhiteAmbient);
+            writableStateSet->addUniform(sWhiteDiffuse);
+            writableStateSet->addUniform(sWhiteSpecular);
+            writableStateSet->addUniform(sWhiteShininess);
             addedState->addUniform("osg_FrontMaterial_emission");
             addedState->addUniform("osg_FrontMaterial_ambient");
             addedState->addUniform("osg_FrontMaterial_diffuse");

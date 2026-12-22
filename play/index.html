@@ -5148,11 +5148,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            'minimum interior brightness = 0.25\n' +
            // OT3-1065 rank 6, the original's clamps (engine defaults true, settings-default.cfg); one boot off
            // each for the A/B: ?daycap=0 (OT3-1269 lamps by day), ?mlclamp=0 (OT3-1171 model-less lights),
-           // ?pclamp=0 (OT3-1188 particle clamp), ?selflit=0 (OT3-1312 self-lit effects).
+           // ?pclamp=0 (OT3-1188 particle clamp), ?selflit=0 (OT3-1312 self-lit effects),
+           // ?whitemat=0 (OT3-1542 the ambient light of plain white shapes: people, creatures, leaves).
            (/[?&]daycap=0(?:&|$)/.test(location.search) ? 'web light day cap = false\n' : '') +
            (/[?&]mlclamp=0(?:&|$)/.test(location.search) ? 'web modelless light clamp = false\n' : '') +
            (/[?&]pclamp=0(?:&|$)/.test(location.search) ? 'web particle clamp = false\n' : '') +
            (/[?&]selflit=0(?:&|$)/.test(location.search) ? 'web self-lit particles = false\n' : '') +
+           (/[?&]whitemat=0(?:&|$)/.test(location.search) ? 'web white material = false\n' : '') +
            // Light particle systems with nearby point lights. Without this, particles get only
            // ambient+emission, so interior smoke/fire (lit solely by the hearth/torch point
            // light) renders as a black quad. Cheap: per vertex, the lights a particle system really has.
