@@ -5,7 +5,8 @@
 //   1. C falls to him and wakes up in Seyda Neen ([rules] respawnCellKey). B reloads the page in the middle of the fight.
 //   2. A finishes him. A and B hold the kill and each takes the Blood Ring from a body of their own. C holds no
 //      kill (the maintainer's rule, finding 693).
-//   3. C goes back. Within 8 minutes he stands for C (a story's enemy is back after two game hours), C kills him,
+//   3. A and B leave (beside the leader C would see the leader's world, where he is dead: finding 693, by design) and C
+//      goes back alone. Within 8 minutes he stands for C (a story's enemy is back after two game hours), C kills him,
 //      holds the kill and takes a Blood Ring too. A and B still have one ring each.
 //   4. No Lua error on any client.
 // SEAMS (logged): the trips by PositionCell, toughen, blows by hitn:, A and B kept alive by sethp:, C's health set to 1 beside him.
@@ -13,7 +14,7 @@
 // Fargoth is loaded where C wakes up. RETAIL DATA + managed peer + phase tables + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT, acctName, factsOf, killUntil, ownerToken, partyUp, realTables, resolveRef, rowOf, srvEvents, standingExpr } from './_phase.mjs';
-import { STEP, barsOf, countOf, reloadPage, toughen } from './_journey.mjs';
+import { STEP, barsOf, countOf, poseOf, reloadPage, toughen } from './_journey.mjs';
 import { closeWindows, snapTo } from './_dayone.mjs';
 import { PREP_CELL } from './_heart.mjs';
 import { findings, jump, seam, skipped } from './_trib.mjs';
@@ -25,7 +26,7 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 45 * 60_000;
 
 export const FACILITY = 'Dagoth Ur, Lower Facility', BOSS = 'dagoth gilvoth', RING = 'blood ring';
-const PREP_ANCHOR = 'in_c_door_arched', SEYDA_ANCHOR = 'fargoth', SOUTH = { x: 131, y: -2620, z: 230 }; // s964
+const PREP_ANCHOR = 'in_c_door_arched', SEYDA_ANCHOR = 'fargoth', FACILITY_ANCHOR = 'in_dwrv_corr2_04', SOUTH = { x: 131, y: -2620, z: 230 }; // s964
 const lower = (s) => String(s ?? '').toLowerCase();
 
 /** What a character's facts say of one ref: 'dead', 'enabled', ... or null. Pure. */
@@ -66,6 +67,7 @@ export default async function run(ctx) {
   for (const n of names) all.push(await ctx.launchClient(n, '', { ...BOOT, startCell: PREP_CELL }));
   const [a, b, c] = all;
   for (const x of all) { await x.waitFor('window.omw.state.journalSynced === "true"', STEP, `${x.name}: journal synced`); await closeWindows(ctx, x).catch(() => {}); }
+  const home = await poseOf(a);
   await Promise.all(all.map((x) => toughen(ctx, x, 6)));
   await partyUp(ctx, a, [[b, names[1]], [c, names[2]]]);
   const shares = async () => { await ctx.sleep(5_000); return Promise.all(all.map(async (x, i) => ({ who: 'ABC'[i], fact: factOn(await factsOf(ctx, token, acctName(ctx, names[i])), FACILITY, ref.key), rings: await countOf(x, RING) }))); };
@@ -104,7 +106,8 @@ export default async function run(ctx) {
     ctx.log(`2: ${JSON.stringify(rows)}`);
     for (const w of wrongShares(rows, ['A', 'B'])) f.add(w);
 
-    // --- 3. C again.
+    // --- 3. C again, alone: the other two would show C their world.
+    for (const x of [a, b]) await jump(ctx, x, FACILITY_ANCHOR, PREP_CELL, home, `${x.name} leaves`);
     await jump(ctx, c, SEYDA_ANCHOR, FACILITY, SOUTH, 'C goes back');
     await closeWindows(ctx, c).catch(() => {});
     stop.push(keptAlive(ctx, c, (await barsOf(c))?.b ?? 395));
