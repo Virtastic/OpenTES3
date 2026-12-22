@@ -57,6 +57,7 @@ import { Combat } from './core/combat';
 import { Quests, presentForCredit } from './core/quests';
 import { clockOffsetHours } from './core/worldtime';
 import { KillEffects } from './core/killeffects';
+import { beat } from './core/beat';
 import { RecentBlows } from './core/blows';
 import { Social, socialTuning, loadWireSecret } from './core/social';
 import { CombatLinger } from './core/combatlinger';
@@ -4432,7 +4433,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
     }
   };
-  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushCalms(); social.pushPartyUpdates(); pushPvpPairs(undefined, true); for (const p of roster.humansInWorld()) { castCheck.sweep(p); progressCheck.sweep(p); } social.sweepAwayLeads(); afkSweep(); titles.tick(); factionChannels.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); world.sweepPrivateSpawns(); escorts.sweep(); forks.sweep(); respawnDead.sweep();  }, 2_000);
+  const simPeerTick = setInterval(beat({ // finding 706: a throw in one pass is not the end of the world
+    party: () => refreshParty(), phases: () => { syncPhases(); }, simPeer: () => simPeerPass(), storyLicence: () => pushStoryLicence(),
+    calms: () => pushCalms(), partyUpdates: () => { social.pushPartyUpdates(); }, pvpPairs: () => pushPvpPairs(undefined, true),
+    casts: () => { for (const p of roster.humansInWorld()) castCheck.sweep(p); },
+    progress: () => { for (const p of roster.humansInWorld()) progressCheck.sweep(p); },
+    awayLeads: () => { social.sweepAwayLeads(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
+    busy: () => { busy.sweep((id) => roster.get(id)); }, variants: () => { world.sweepVariants(); }, privateSpawns: () => { world.sweepPrivateSpawns(); },
+    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); }, respawnDead: () => { respawnDead.sweep(); },
+  }), 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
   ctx.onPeerJoined = (mover?: Player) => { if (mover) escorts.returned(mover.charId); /* finding 741 */ refreshParty(mover); syncPhases(mover); simPeerPass(); pushStoryLicence(mover); pushPvpPairs(mover); }; // OT3-164: the actor list at once
