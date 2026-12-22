@@ -8955,6 +8955,14 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var x = el('button','btn',pageT('page.social.close')); x.onclick = function(){ closedInspectSeq = ins.seq; renderSocial(); };
     c.appendChild(x); sec.appendChild(c);
   }
+  /*PLAYERREL*/
+  // Finding 1104: where I stand with a player of the roster, which carries an id and a name only (OT3-76).
+  function omwPlayerRel(p, friends, reqs){
+    var name = String(p.name || '').toLowerCase();
+    var isP = function(o){ return !!o && ((o.playerId != null && String(o.playerId) === String(p.id)) || String(o.name || '').toLowerCase() === name); };
+    return { friend: (friends || []).some(isP), reqIn: (reqs || []).some(isP) };
+  }
+  /*END PLAYERREL*/
   /*PANELFIELDS*/
   // Finding 1106: renderSocial builds the panel anew whenever something it shows changes (the other side's
   // offer, a friend in another cell), and what was being typed went with the old fields. A field gets a name
@@ -9244,19 +9252,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         sec.appendChild(el('div','note',pageT('page.social.capped', { n: PLAYER_ROWS, total: others.length })));
       }
       others.slice(0, PLAYER_ROWS).forEach(function(p){
-        // WHERE YOU STAND, from the server. Rows carry relationship flags because the panel
-        // only knows display names — an account key is the login identifier and is not on the
-        // wire — so this used to offer "add friend" to everyone, including people you were
-        // already friends with and people whose request you had already sent.
-        var acts = [];
-        if (p.friend) { /* already friends: nothing to ask for */ }
-        else if (p.reqIn) acts.push([pageT('page.social.accept_friend'), function(){
+        // WHERE YOU STAND, so a friend is not offered "add friend" and a waiting request can be
+        // accepted here (finding 1104). A request already sent is not known: asking again is answered.
+        var acts = [], rel = omwPlayerRel(p, friends, reqs);
+        if (rel.friend) { /* already friends: nothing to ask for */ }
+        else if (rel.reqIn) acts.push([pageT('page.social.accept_friend'), function(){
           cmd('social:FriendAccept:'+p.name); setStatus(pageT('page.social.friend_accepted')); }, true]);
-        else if (!p.reqOut) acts.push([pageT('page.social.add_friend'), function(){
+        else acts.push([pageT('page.social.add_friend'), function(){
           cmd('social:FriendRequest:'+p.name); setStatus(pageT('page.social.friend_sent')); }, true]);
         if (canInvite && !inParty[String(p.name).toLowerCase()]) acts.push(partyInviteAct(p.name));
         if (m.inspectMode === 'all' || (m.inspectMode && m.inspectMode !== 'off' && inParty[String(p.name).toLowerCase()])
-          || (m.inspectMode === 'friends' && p.friend)) acts.push([pageT('page.social.inspect'), function(){ cmd('social:InspectName:'+p.name); }]); // OT3-450
+          || (m.inspectMode === 'friends' && rel.friend)) acts.push([pageT('page.social.inspect'), function(){ cmd('social:InspectName:'+p.name); }]); // OT3-450
         acts.push([pageT('page.social.trade'), function(){ cmd('social:TradeRequest:'+p.name); setStatus(pageT('page.social.asked_trade', { name: p.name })); }]);
         // OT3-163: one button both challenges and accepts (a challenge back starts the duel).
         acts.push([pageT('page.social.duel'), function(){ cmd('social:DuelRequest:'+p.name); setStatus(pageT('page.social.asked_duel', { name: p.name })); }]);
@@ -9275,9 +9281,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
           });
         }]);
         // A row with no add-friend button reads as broken unless it says why.
-        var note = p.friend ? pageT('page.social.st_friend')
-          : p.reqOut ? pageT('page.social.st_req_out')
-          : p.reqIn ? pageT('page.social.st_req_in') : null;
+        var note = rel.friend ? pageT('page.social.st_friend') : rel.reqIn ? pageT('page.social.st_req_in') : null;
         sec.appendChild(personRow(p.name, note, false, acts));
       });
     } else if (sTab === 'mail'){

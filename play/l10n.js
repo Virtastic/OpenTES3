@@ -572,7 +572,6 @@
   "page.social.st_offline": "Offline",
   "page.social.st_online": "Online",
   "page.social.st_req_in": "Wants to be friends",
-  "page.social.st_req_out": "Request sent",
   "page.social.st_story": "Story · {st}",
   "page.social.summon": "summon",
   "page.social.title": "Social",
