@@ -229,3 +229,23 @@ test('580: a browser that cannot build the gate plays as before', opts, () => {
   const c = new p.window.AudioContext() as Ctx;
   assert.equal(c.destination, c.speakers);
 });
+
+test('581: sounds that ended before the first click are not all played on it', opts, () => {
+  // Without a gesture the browser holds the audio clock still, and every sound the engine starts is
+  // queued on that one instant: the first click played minutes of shouts and blows together.
+  const p = page();
+  const al = p.openAL('suspended');
+  const shout = al.play(2), blow = al.play(0.5), sea = al.play(4, true);
+  p.pass(10);
+  p.ld.done(); p.pass(3);
+  const late = al.play(3);
+  p.pass(1);
+  p.click();
+  assert.equal(al.c.state, 'running');
+  p.pass(1);
+  assert.equal(al.heard(shout), 0, 'over long ago');
+  assert.equal(al.heard(blow), 0);
+  assert.equal(al.heard(sea), 1, 'a looping sound goes on');
+  assert.equal(al.heard(late), 1, 'and so does one that would still be sounding');
+  assert.equal(al.heard(al.play(1)), 1, 'everything after the click is heard');
+});

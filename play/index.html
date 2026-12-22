@@ -896,7 +896,7 @@ function omwBootResourceMarks(entries){
    ['AudioContext','webkitAudioContext'].forEach(function(k){
      const Orig = window[k];
      if (!Orig) return;
-     window[k] = function(){ const c = new Orig(...arguments); gate(c); audioCtxs.push(c); return c; };
+     window[k] = function(){ const c = new Orig(...arguments); gate(c); dropLateSounds(c); audioCtxs.push(c); return c; };
      window[k].prototype = Orig.prototype;
    });
    // Finding 580: NO GAME SOUND BEHIND THE LOADING SCREEN. The engine simulates (and shouts, and
@@ -913,6 +913,38 @@ function omwBootResourceMarks(entries){
        Object.defineProperty(c, 'destination', { configurable: true, get: function(){ return g; } });
        if (hushed) g.gain.value = 0;
        gates.push({ c: c, p: g.gain });
+     } catch (e) {}
+   }
+   // Finding 581: A BROWSER THAT WAITS FOR A CLICK holds the clock the same way, so the first click
+   // played every one-shot sound since the boot at once. Each sound started while the clock stands
+   // is kept here with the time it would be over; those that are over are cut off before the clock
+   // runs. The engine's side (OpenAL) still counts them out, silently.
+   function dropLateSounds(c){
+     try {
+       var make = c.createBufferSource, resume = c.resume, late = [];
+       var now = function(){ return performance.now() / 1000; };
+       var sweep = function(){
+         late = late.filter(function(s){
+           if (s.n.loop || now() < s.end) return true;
+           try { s.n.disconnect(); } catch (e) {}
+           return false;
+         });
+       };
+       c.createBufferSource = function(){
+         var n = make.call(c), start = n.start;
+         n.start = function(at, offset){
+           try {
+             if (c.state !== 'running' && n.buffer) {
+               if (late.length >= 64) sweep();
+               late.push({ n: n, end: now() + Math.max(0, (at || 0) - c.currentTime) + (n.buffer.duration - (offset || 0)) / (n.playbackRate.value || 1) });
+             }
+           } catch (e) {}
+           return start.apply(n, arguments);
+         };
+         return n;
+       };
+       c.resume = function(){ sweep(); return resume.apply(c, arguments); };
+       c.addEventListener('statechange', function(){ if (c.state === 'running') { sweep(); late = []; } });
      } catch (e) {}
    }
    window.__omwHush = function(on){
