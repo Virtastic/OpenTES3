@@ -207,6 +207,9 @@ namespace MWGui
         /// OT3-1063 finding 033 (test builds only, mp.testDialogue "spellmake" / "enchant").
         SpellCreationDialog* testSpellCreationDialog() { return mSpellCreationDialog; }
         EnchantingDialog* testEnchantingDialog() { return mEnchantingDialog; }
+        /// Findings 913, 914 (test builds only, mp.testDialogue "brew" and its state's `question`).
+        AlchemyWindow* testAlchemyWindow();
+        bool testQuestionOpen() const;
 #endif
         MWGui::ConfirmationDialog* getConfirmationDialog() override;
         MWGui::TradeWindow* getTradeWindow() override;

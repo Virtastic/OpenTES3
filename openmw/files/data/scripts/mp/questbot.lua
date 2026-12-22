@@ -37,6 +37,11 @@
 --                                     msgboxButtons (OT3-626)
 --   bot:msgbox:<n>                    press its button n (0 = the first: GetButtonPressed's
 --                                     numbering), the button's own click handler
+--   bot:brew:<id>|<id>[|<id>]         one potion of these ingredients: the Alchemy window (opened here
+--                                     when it is not), its list and its Create button (finding 913)
+--   bot:persuade                      in a conversation: opens the Persuasion box
+--   bot:question                      question = is a box that asks about a window up (Persuasion,
+--                                     "how many?", yes / no: finding 914)
 --   bot:take                          the Take button of the scroll or book open to read
 --                                     (OT3-619): the button's own click handler
 -- One command at a time. Each ends with ONE report in window.omw.state.bot (JSON):
@@ -62,7 +67,12 @@ function M.parse(text)
     if type(text) ~= 'string' then return nil, 'bad-command' end
     if text == 'topics' or text == 'bye' or text == 'close' then return { kind = text } end
     if text == 'msgbox' then return { kind = 'msgbox' } end
-    if text == 'take' then return { kind = 'take' } end
+    if text == 'take' or text == 'persuade' or text == 'question' then return { kind = text } end
+    local herbs = text:match('^brew:(.+)$')
+    if herbs then
+        if not herbs:find('|', 1, true) then return nil, 'bad-command' end -- one ingredient makes nothing
+        return { kind = 'brew', arg = herbs:lower() }
+    end
     local button = text:match('^msgbox:(%d+)$')
     if button then return { kind = 'msgbox', n = tonumber(button) } end
     if text == 'barter:offer' or text == 'barter:accept' then return { kind = 'offer' } end
@@ -496,6 +506,45 @@ function M.new(env)
             p.phase = 'asked'
         elseif cppOk(p) then
             finish(p, true, 'ok')
+        end
+    end
+
+    -- Finding 913: one potion through the Alchemy window. Alchemy skill 100 makes the brew certain.
+    function steps.brew(p)
+        if p.phase == nil then
+            if uiMode() ~= 'Alchemy' then
+                if uiMode() ~= nil then return finish(p, false, 'window-open:' .. tostring(uiMode())) end
+                pcall(function() I.UI.setMode('Alchemy') end)
+            end
+            p.phase = 'opening'
+            p.waiting = 'the Alchemy window'
+        elseif p.phase == 'opening' then
+            if uiMode() ~= 'Alchemy' then return end
+            cppCall('brew', p.arg)
+            p.phase = 'brewed'
+        elseif cppOk(p) then
+            finish(p, true, 'ok')
+        end
+    end
+
+    -- Finding 914: the Persuasion box of the open conversation, and whether such a box is up.
+    function steps.persuade(p)
+        if p.phase == nil then
+            if uiMode() ~= 'Dialogue' then return finish(p, false, 'no-dialogue') end
+            cppCall('service', core.getGMST('sPersuasion'), 0)
+            p.phase = 'asked'
+        elseif cppOk(p) then
+            local up = (bot.snap or {}).question == true
+            finish(p, up, up and 'ok' or 'no-box', { question = up })
+        end
+    end
+
+    function steps.question(p)
+        if p.phase == nil then
+            cppCall('sync')
+            p.phase = 'asked'
+        elseif cppOk(p) then
+            finish(p, true, 'ok', { question = (bot.snap or {}).question == true })
         end
     end
 

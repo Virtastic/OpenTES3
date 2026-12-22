@@ -125,6 +125,40 @@ namespace MWGui
         createPotions(count);
     }
 
+#ifdef OMW_TEST_HOOKS
+    std::string AlchemyWindow::testBrew(const std::vector<std::string>& ingredients)
+    {
+        std::vector<MWWorld::Ptr> used;
+        int before = 0;
+        for (const std::string& name : ingredients)
+        {
+            const ESM::RefId id = ESM::RefId::deserializeText(name);
+            int index = -1;
+            for (size_t i = 0; i < mSortModel->getItemCount() && index < 0; ++i)
+                if (mSortModel->getItem(static_cast<int>(i)).mBase.getCellRef().getRefId() == id)
+                    index = static_cast<int>(i);
+            if (index < 0)
+                return "no-ingredient:" + name;
+            const MWWorld::Ptr item = mSortModel->getItem(index).mBase;
+            const size_t slots = static_cast<size_t>(std::count_if(mAlchemy->beginIngredients(),
+                mAlchemy->endIngredients(), [](const MWWorld::Ptr& slot) { return !slot.isEmpty(); }));
+            onSelectedItem(index);
+            if (static_cast<size_t>(std::count_if(mAlchemy->beginIngredients(), mAlchemy->endIngredients(),
+                    [](const MWWorld::Ptr& slot) { return !slot.isEmpty(); }))
+                == slots)
+                return "slot-refused:" + name;
+            used.push_back(item);
+            before += item.getCellRef().getCount();
+        }
+        mBrewCountEdit->setValue(1);
+        onCreateButtonClicked(nullptr);
+        int after = 0;
+        for (const MWWorld::Ptr& item : used)
+            after += item.getCellRef().getCount();
+        return after < before ? "ok" : "kept";
+    }
+#endif
+
     void AlchemyWindow::createPotions(int count)
     {
         MWMechanics::Alchemy::Result result = mAlchemy->create(mNameEdit->getCaption(), count);

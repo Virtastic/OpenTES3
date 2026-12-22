@@ -1,0 +1,171 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s2022: A RELOAD RIGHT AFTER A BREW AND A PICKUP, AND A PERSUASION BOX WHOSE SPEAKER DIES (OT3-2415, OT3-2449, OT3-2423).
+// One player in Arrille's Tradehouse, one verdict line for each finding (_verdicts.mjs). At most 10 minutes, two reloads.
+//
+//   913 A potion is brewed in the Alchemy window and the page is gone before the server has named it. After the reload the
+//       character has the potion and used one of each ingredient, or neither. Then a brew nobody disturbs, still there after
+//       the next reload. Old build: bread and crab meat are gone and there is no potion.
+//   915 A cuirass that lies in the tradehouse is picked up and the page is gone before the answer. After the reload it is in
+//       the pack, or it can be picked up again. Old build: it is in no pack and can never be taken again.
+//   914 The Persuasion box is open and the speaker dies. The conversation closes and the box with it.
+//       Old build: the box stays up in the middle of play.
+//
+// THE MOMENT: every message takes 300 ms each way (OMWMP_NET_DELAY_MS). The socket's send() is wrapped: LEAVE_MS after the
+// frame that asks went out, the page reloads itself. The server has the ask by then (300) and the page has no answer (600).
+// A reload that came later than that (a busy page) is NOT JUDGED and tried once more.
+// SEAMS (logged): ingredients, mortar and Alchemy 100 are given; the Alchemy window is opened by its mode, not by the
+// mortar, and filled through its own list and Create button (bot:brew); takeref: is the hand's activation; the speaker is
+// killed by one blow of A's through the sim peer (hitn:), where the finding's story has a friend do it.
+// NOT PLAYED: enchanting, a trader's work, a server killed in that moment (pickupdrop915.test.ts), a guard's arrest.
+// NEEDS: retail Morrowind.esm, the managed peer, TEST_HOOKS=1, an engine with this commit (bot:brew, persuade, question).
+// Pinned by server/test/s2022plan.test.ts. Unrun at commit time.
+import assert from 'node:assert/strict';
+import { STEP, LONG, countOf, countUntil, give } from './_journey.mjs';
+import { BOOT, RETAIL, SEYDA, deadOrGoneExpr, srvEvents, standingExpr } from './_phase.mjs';
+import { noLuaErrors } from './_solstheim.mjs';
+import { seam } from './_trib.mjs';
+import { bot, talkTo } from './_dialogue.mjs';
+import { verdicts } from './_verdicts.mjs';
+
+export const RTT_MS = 600, LEAVE_MS = 420, TOO_LATE_MS = 560;
+export const managedPeer = true;
+export const serverEnv = { OMWMP_NET_DELAY_MS: String(RTT_MS) };
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 10 * 60_000;
+
+export const CLAIMS = {
+  913: 'a reload right after a brew leaves the potion and its price, or neither',
+  914: 'the Persuasion box goes with the conversation when the speaker dies',
+  915: 'an item picked up right before a reload is in the pack or still there to take',
+};
+export const CELL = "Seyda Neen, Arrille's Tradehouse";
+export const MORTAR = 'apparatus_a_mortar_01', HERBS = ['ingred_bread_01', 'ingred_crab_meat_01'], POTION = 'Restore Fatigue';
+/** Lie there, owned by nobody. The second is for a first try that came too late. */
+export const LYING = ['newtscale_cuirass', 'steel dagger of swiftblade'];
+export const SPEAKER = 'tolvise othralen';
+
+/** Runs in the page: `ms` after a frame named `name` went out, reload. Event frames (NetManager::sendEvent): u16 type,
+ *  u32 seq, u8 length, name. What it did stays in sessionStorage for the next page. */
+export function leaveAfter(w, name, ms) {
+  w.__s2022 = 1;
+  w.sessionStorage.removeItem('s2022');
+  const send = w.WebSocket.prototype.send;
+  let armed = true;
+  w.WebSocket.prototype.send = function (d) {
+    const r = send.call(this, d);
+    if (!armed || typeof d === 'string') return r;
+    const u = d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
+    if (u.length < 7 || String.fromCharCode(...u.slice(7, 7 + u[6])) !== name) return r;
+    armed = false;
+    const t0 = w.performance.now();
+    w.setTimeout(() => {
+      w.sessionStorage.setItem('s2022', JSON.stringify({ name, after: Math.round(w.performance.now() - t0) }));
+      w.__omwAllowLeave = true;
+      w.location.reload();
+    }, ms);
+    return r;
+  };
+  return 1;
+}
+
+const named = async (c, name) => {
+  await c.eval("window.omw.state.countName = null; 'cleared';");
+  await c.cmd(`countname:${name}`);
+  await c.waitFor("typeof window.omw.state.countName === 'string'", STEP, `the count of "${name}"`);
+  return Number(await c.eval('window.omw.state.countName'));
+};
+const packOf = async (c) => ({ herbs: [await countOf(c, HERBS[0]), await countOf(c, HERBS[1])], potions: await named(c, POTION) });
+/** What is wrong with a pack after one brew that may or may not have happened; '' = nothing. */
+export function brewWrong(was, now) {
+  const used = HERBS.map((_, i) => was.herbs[i] - now.herbs[i]), made = now.potions - was.potions;
+  return used[0] === used[1] && used[0] === made && (made === 0 || made === 1) ? '' : `used ${used.join(' and ')} of the ingredients, ${made} potion(s) made`;
+}
+
+export default async function run(ctx) {
+  if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  if (!ctx.startSimPeer(SEYDA)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
+  const v = verdicts(ctx, CLAIMS);
+  let a;
+
+  /** Sends `cmd`; the page leaves LEAVE_MS after it asked for `event`. Back in the world: did it leave in time? */
+  const cutBy = async (cmd, event) => {
+    noLuaErrors(a);
+    await a.eval(`(${leaveAfter})(window, ${JSON.stringify(event)}, ${LEAVE_MS})`);
+    await a.cmd(cmd).catch(() => {}); // the page may be gone before it says so
+    await a.waitFor("!window.__s2022 && !!sessionStorage.getItem('s2022')", LONG, `the page asked (${event}) and left`);
+    await a.waitFor('window.omw.state.state === "Joined" && String(window.omw.state.baselineReady||"") === "1" && window.omw.state.journalSynced === "true"', 300_000, 'A is back after the reload');
+    const { after } = JSON.parse(await a.eval("sessionStorage.getItem('s2022')"));
+    ctx.log(`the page left ${after} ms after ${event}`);
+    await ctx.sleep(12_000); // whatever is still replayed or held back is through
+    return after < TOO_LATE_MS;
+  };
+
+  await v.play(async () => {
+    await v.need('A in the tradehouse, with a mortar and the ingredients', async () => {
+      a = await ctx.launchClient('brew', '', { ...BOOT, startCell: CELL });
+      await a.waitFor('String(window.omw.state.baselineReady||"") === "1" && window.omw.state.journalSynced === "true"', 300_000, 'A settled');
+      await a.waitFor(standingExpr(SPEAKER), 180_000, `A sees ${SPEAKER}`);
+      seam(ctx, a, 'a mortar, three of each ingredient and Alchemy 100 (no brew fails)');
+      await a.cmd('setskill:alchemy:100');
+      await give(ctx, a, MORTAR);
+      for (const h of HERBS) await give(ctx, a, h, 3);
+      await ctx.sleep(6_000); // the server has the pack
+    });
+
+    // --- 913.
+    const brew = `brew:${HERBS.join('|')}`;
+    let judged = false;
+    for (let i = 0; i < 2 && !judged; i++) {
+      const was = await packOf(a);
+      judged = await v.need('the reload after the brew', () => cutBy(`bot:${brew}`, 'RecordCreate'));
+      const now = await packOf(a), wrong = brewWrong(was, now);
+      ctx.log(`before ${JSON.stringify(was)}, after ${JSON.stringify(now)}`);
+      if (wrong) { v.fail(913, wrong); judged = true; } else if (judged) v.ok(913, `${now.potions - was.potions} potion(s), the ingredients to match`);
+    }
+    if (!judged) v.skip(913, 'both reloads came after the answer');
+    let undisturbed = null;
+    await v.beat([913], 'a brew nobody disturbs', async () => {
+      const was = await packOf(a);
+      await bot(a, brew);
+      await bot(a, 'close');
+      for (const by = Date.now() + STEP; Date.now() < by && (await named(a, POTION)) !== was.potions + 1;) await ctx.sleep(1_000);
+      undisturbed = await packOf(a);
+      assert.equal(undisturbed.potions, was.potions + 1, 'the potion never came');
+      assert.equal(brewWrong(was, undisturbed), '');
+      await ctx.sleep(6_000);
+    });
+
+    // --- 915. (Its reload is the second look at the brew.)
+    judged = false;
+    for (const id of LYING) {
+      const had = await countOf(a, id);
+      judged = await v.need('the reload after the pickup', () => cutBy(`takeref:${id}`, 'ObjectTakeRequest'));
+      if (!judged) continue;
+      await v.beat([915], `${id}: in the pack, or there to take`, async () => {
+        const now = await countOf(a, id);
+        ctx.log(`${id}: ${had} before, ${now} after the reload; the server took back ${JSON.stringify(srvEvents(ctx, 'state.open_takes_closed').map((e) => e.undone))}`);
+        if (now === had + 1) return;
+        assert.equal(now, had, 'more than one of it');
+        await a.cmd(`takeref:${id}`);
+        assert.equal(await countUntil(ctx, a, id, (n) => n > had, STEP), had + 1, 'it is in no pack and cannot be taken again');
+      });
+      break;
+    }
+    if (!judged) v.skip(915, 'both reloads came after the answer');
+    if (undisturbed) await v.beat([913], 'the second potion after a reload', async () => assert.deepEqual(await packOf(a), undisturbed));
+
+    // --- 914.
+    const box = await (async () => {
+      await talkTo(ctx, a, SPEAKER);
+      await bot(a, 'persuade');
+      seam(ctx, a, `one blow of 1000 at ${SPEAKER} through the sim peer, for the friend who kills the speaker`);
+      await a.cmd(`hitn:${SPEAKER}:1000`);
+      await a.waitFor(deadOrGoneExpr(SPEAKER), STEP, 'the speaker is dead');
+      await a.waitFor('String(window.omw.state.uiMode||"none") === "none"', STEP, 'the conversation closed');
+      return true;
+    })().catch((e) => { v.skip(914, String(e?.message ?? e).split('\n')[0].slice(0, 300)); return false; });
+    if (box) await v.beat([914], 'after the speaker died', async () => assert.equal((await bot(a, 'question')).question, false, 'the Persuasion box is still up'));
+    noLuaErrors(a);
+  });
+}

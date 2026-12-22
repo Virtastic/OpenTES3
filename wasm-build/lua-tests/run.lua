@@ -27124,6 +27124,11 @@ do
   check('anything else is a bad command, not an error', kind('dance') == 'bad-command' and kind(nil) == 'bad-command')
   check('take is the open scroll\'s or book\'s Take button, and takes no argument (OT3-619)',
     kind('take') == 'take' and kind('take:1') == 'bad-command')
+  check('brew:<id>|<id> lowercases the ingredients, and one alone makes nothing (finding 913, s2022)',
+    questbot.parse('brew:Ingred_Bread_01|ingred_crab_meat_01').arg == 'ingred_bread_01|ingred_crab_meat_01'
+    and kind('brew:ingred_bread_01') == 'bad-command')
+  check('persuade and question take no argument (finding 914, s2022)', kind('persuade') == 'persuade'
+    and kind('question') == 'question' and kind('question:1') == 'bad-command')
   check('msgbox reads the script message box, msgbox:<n> presses button n (OT3-626)',
     kind('msgbox') == 'msgbox' and questbot.parse('msgbox').n == nil and questbot.parse('msgbox:1').n == 1
     and kind('msgbox:x') == 'bad-command' and kind('msgbox:-1') == 'bad-command')
@@ -27185,6 +27190,7 @@ do
       elseif op == 'service' then
         if not talking then result = 'no-dialogue'
         elseif arg == 'Barter' then w.mode = 'Barter'
+        elseif arg == 'Persuasion' then w.question = not opts.noBox
         elseif arg == 'Training' then if opts.refuseService then w.respond('topic', 'Service Refusal', 'INFO-NO') else w.mode = 'Training' end
         elseif arg == 'Travel' then w.mode = 'Travel'
         elseif arg == 'Spells' then w.mode = 'SpellBuying' end
@@ -27236,6 +27242,10 @@ do
         if w.mode ~= 'Scroll' and w.mode ~= 'Book' then result = 'no-book'
         elseif w.noTakeButton then result = 'no-take-button'
         else w.took = (w.took or 0) + 1; w.mode = nil end
+      elseif op == 'brew' then
+        if w.mode ~= 'Alchemy' then result = 'no-alchemy'
+        elseif not arg:find('crab', 1, true) then result = 'no-ingredient:' .. arg
+        else w.brewed = (w.brewed or 0) + 1 end
       elseif op ~= 'sync' then result = 'bad-op' end
       w.seq = w.seq + 1
       local talkingNow = w.mode == 'Dialogue' or w.mode == 'Barter' or w.mode == 'Training' or w.mode == 'Travel'
@@ -27243,7 +27253,7 @@ do
         inChoice = w.inChoice, goodbye = w.goodbye, balance = w.mode == 'Barter' and w.balance or 0,
         topics = talkingNow and w.topics or {}, choices = talkingNow and w.choices or {},
         destinations = w.mode == 'Travel' and { '15:Balmora' } or {}, trainings = w.mode == 'Training' and { 'Long Blade' } or {},
-        msgbox = w.box ~= nil, msgboxText = w.box and w.box.text or '', msgboxButtons = w.box and w.box.buttons or {},
+        question = w.question == true, msgbox = w.box ~= nil, msgboxText = w.box and w.box.text or '', msgboxButtons = w.box and w.box.buttons or {},
         price = w.price or 0 }
     end
     w.mp = {
@@ -27257,7 +27267,7 @@ do
         w.events[#w.events + 1] = { name = name, data = data }
         if name == 'mpTestDialogue' and not opts.neverOpens then w.opening = true end
       end,
-      getGMST = function(id) return ({ sBarter = 'Barter', sTravel = 'Travel', sServiceTrainingTitle = 'Training', sSpells = 'Spells' })[id] end,
+      getGMST = function(id) return ({ sBarter = 'Barter', sTravel = 'Travel', sServiceTrainingTitle = 'Training', sSpells = 'Spells', sPersuasion = 'Persuasion' })[id] end,
       stats = { Skill = { records = { longblade = { name = 'Long Blade' } } } },
     }
     local types = {
@@ -27267,7 +27277,7 @@ do
       NPC = { getDisposition = function() return 55 end,
         stats = { skills = { longblade = function() return setmetatable({}, { __index = function(_, k) if k == 'base' then return w.skill end end }) end } } },
     }
-    local I = { UI = { getMode = function() return w.mode end, setMode = function() w.mode = nil end } }
+    local I = { UI = { getMode = function() return w.mode end, setMode = function(m) w.mode = m end } }
     w.bot = questbot.new({ mp = w.mp, core = core, types = types, nearby = { actors = { w.self, npc } }, self = w.self, I = I, json = json })
     -- One engine frame: the Lua tick, then the main thread (queued actions, the window that an
     -- activation opens), then the events for the next Lua frame.
@@ -27294,6 +27304,23 @@ do
       return w.report()
     end
     return w
+  end
+
+  -- ---- findings 913 and 914 (s2022): a potion through the Alchemy window, the Persuasion box
+  do
+    local w = world()
+    local b = w.cmd('brew:ingred_bread_01|ingred_crab_meat_01')
+    check('brew: opens the Alchemy window, fills it and presses Create once', b.ok == true and w.brewed == 1 and b.mode == 'Alchemy', w.set.bot)
+    check('brew: what the window refuses is said', w.cmd('brew:a|b').result == 'no-ingredient:a|b' and w.brewed == 1, w.set.bot)
+    w.mode = 'Dialogue'
+    check('brew: not over another window', w.cmd('brew:a|crab').result == 'window-open:Dialogue')
+    check('question: no box is up', w.cmd('question').question == false)
+    check('persuade: the box is up', w.cmd('persuade').question == true and w.cmd('question').question == true, w.set.bot)
+    w.question, w.mode = false, nil
+    check('question: answers with every window gone, and persuade needs a conversation',
+      w.cmd('question').question == false and w.cmd('persuade').result == 'no-dialogue', w.set.bot)
+    local n = world({ noBox = true }); n.mode = 'Dialogue'
+    check('persuade: a box that did not open is a failure', n.cmd('persuade').result == 'no-box')
   end
 
   -- ---- OT3-1063 finding 033: fill the Spellmaking window and buy

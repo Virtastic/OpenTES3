@@ -52,6 +52,7 @@
 #include <components/esm3/loadskil.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include "../mwgui/bookwindow.hpp"
+#include "../mwgui/alchemywindow.hpp" // finding 913, s2022: mp.testDialogue "brew"
 #include "../mwgui/container.hpp"
 #include "../mwgui/countdialog.hpp"
 #include "../mwgui/dialogue.hpp"
@@ -149,6 +150,7 @@ namespace MWMP
             // OT3-626: a script's interactive message box (MessageBox "..." "Yes" "No"), if one is
             // up and not yet answered: its text and its buttons, numbered as GetButtonPressed reads them.
             bool mMsgBox = false;
+            bool mQuestion = false; // finding 914: a question box about a window (Persuasion, a count, yes / no) is up
             std::string mMsgBoxText;
             std::vector<std::string> mMsgBoxButtons;
         };
@@ -439,6 +441,22 @@ namespace MWMP
                         target->eventMouseButtonClick(target);
                 }
             }
+            else if (op == "brew")
+            {
+                // Finding 913 (s2022): one potion in the open Alchemy window, through the ingredient list's
+                // own click and the Create button's. arg = "<ingredient id>|<ingredient id>[|...]".
+                std::vector<std::string> ingredients;
+                for (size_t from = 0; from <= arg.size();)
+                {
+                    const size_t bar = std::min(arg.find('|', from), arg.size());
+                    ingredients.push_back(arg.substr(from, bar - from));
+                    from = bar + 1;
+                }
+                if (base->getMode() != MWGui::GM_Alchemy)
+                    result = "no-alchemy";
+                else
+                    result = wm->testAlchemyWindow()->testBrew(ingredients);
+            }
             else if (op == "take")
             {
                 // OT3-619: the Take button of the scroll or book that is open to read, through the
@@ -489,6 +507,7 @@ namespace MWMP
             s.mMsgBoxButtons.clear();
             const MWGui::InteractiveMessageBox* openBox = testOpenMessageBox(wm);
             s.mMsgBox = openBox != nullptr;
+            s.mQuestion = wm->testQuestionOpen();
             s.mMsgBoxText = openBox != nullptr ? openBox->testMessage() : std::string();
             if (openBox != nullptr)
                 for (MyGUI::Button* button : openBox->testButtons())
@@ -2605,6 +2624,7 @@ namespace MWMP
                 trainings[i + 1] = s.mTrainings[i];
             out["trainings"] = trainings;
             out["msgbox"] = s.mMsgBox;
+            out["question"] = s.mQuestion;
             out["msgboxText"] = s.mMsgBoxText;
             sol::table msgboxButtons(state, sol::create);
             for (size_t i = 0; i < s.mMsgBoxButtons.size(); ++i)

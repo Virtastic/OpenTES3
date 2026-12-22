@@ -33,6 +33,13 @@ namespace MWGui
 
         std::string_view getWindowIdForLua() const override { return "Alchemy"; }
 
+#ifdef OMW_TEST_HOOKS
+        /// Findings 913 to 915 (test builds only, mp.testDialogue "brew"): puts the first stack of each named
+        /// ingredient in a slot and presses Create once. Says "ok", "no-ingredient:<id>", "slot-refused:<id>" or
+        /// "kept" (the window took nothing: no mortar, no name, no common effect).
+        std::string testBrew(const std::vector<std::string>& ingredients);
+#endif
+
     private:
         static const float sCountChangeInitialPause; // in seconds
         static const float sCountChangeInterval; // in seconds
