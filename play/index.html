@@ -3991,6 +3991,31 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    });
  };
  /*END SYNCFS*/
+ /*CREATIONANSWERS*/
+ // Finding 1213 (OT3-2365): A CREATION THAT IS RELOADED IS OFFERED ITS ANSWERS AGAIN. The opening starts over
+ // (Morrowind's scripts for it cannot be entered in the middle), but each window opens with what the player had
+ // confirmed (charactercreation.cpp). By account, not by character: a creation has a provisional id, and signing
+ // in again hands out another. One day, in this browser only, and gone once the server has recorded the character.
+ (function(){
+   var KEY = 'opentes3:creation', hash = String(location.hash || '');
+   var account = /[#&]mpnew=1/.test(hash) ? (/[#&]mpaccount=([^&]+)/.exec(hash) || /[#&]mpchar=([^&]+)/.exec(hash) || [])[1] || '' : '';
+   function kept(){
+     try {
+       var k = JSON.parse(localStorage.getItem(KEY));
+       if (account && k && k.account === account && k.answers && Date.now() - k.at < 86400000) return k.answers;
+     } catch (e) {}
+     return {};
+   }
+   window.__omwCreationAnswer = function(key){ var v = kept()[key]; return typeof v === 'string' ? v : ''; };
+   window.__omwCreationKeep = function(key, value){
+     if (!account) return;
+     var answers = kept();
+     answers[key] = value;
+     try { localStorage.setItem(KEY, JSON.stringify({ account: account, at: Date.now(), answers: answers })); } catch (e) {}
+   };
+   window.__omwCreationForget = function(){ try { localStorage.removeItem(KEY); } catch (e) {} };
+ })();
+ /*END CREATIONANSWERS*/
  // ?skipintro=1 — hard-skip the new-game intro video (read by worldimp.cpp startNewGame).
  // A guaranteed-playable path for anyone the cooperative video path still trips up: no video
  // is played at all, so New Game drops straight into the prison-ship cell.
@@ -10956,6 +10981,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var r = (m.chargenDone === '1');
     if (!recorded && window.__omwCreationRecorded(m)){
       recorded = true;
+      window.__omwCreationForget(); // finding 1213
       // Creation is over: an F5 from here is a returning character, not a new one (405).
       try {
         var bf = sessionStorage.getItem('opentes3:bootfrag');

@@ -526,7 +526,9 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/CMakeLists.txt` — add_openmw_dir(mwmp …)
 - `openmw/apps/openmw/engine.cpp`
 - `openmw/apps/openmw/main.cpp`
+- `openmw/apps/openmw/mwgui/birth.cpp`, `birth.hpp`, `class.cpp`, `class.hpp`, `race.cpp`, `race.hpp` — OT3-2365: `offer()`, the answer given before a reload
 - `openmw/apps/openmw/mwgui/charactercreation.cpp`
+- `openmw/apps/openmw/mwgui/chargenanswers.hpp` — new, OT3-2365
 - `openmw/apps/openmw/mwgui/mainmenu.cpp`
 - `openmw/apps/openmw/mwgui/mainmenu.hpp`
 - `openmw/apps/openmw/mwgui/savegamedialog.cpp` — OT3-248: the OMW_WEBGPU engine keeps the save screenshot after the GL upload
