@@ -29661,6 +29661,68 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- ============================================================ global.lua restoreTick (finding 540)
+print('finding 540: the boot template\'s clothes are not given to a returning character who no longer has them')
+do
+  local function world(record, restoredChar, opts)
+    opts = opts or {}
+    local pack = { common_shirt_01 = 1, common_shoes_01 = 1, common_pants_01 = 1 }
+    for id, n in pairs(opts.extra or {}) do pack[id] = n end
+    local inventory = {
+      countOf = function(_, id) return pack[id] or 0 end,
+      getAll = function()
+        local out = {}
+        for id, n in pairs(pack) do
+          if n > 0 then out[#out + 1] = { recordId = id, count = n, remove = function(_, k) pack[id] = pack[id] - k end } end
+        end
+        return out
+      end }
+    local player = { sendEvent = function() end }
+    local names = {
+      playerScript = function() return player end, guard = freshGuard(), kit = {},
+      core = { getRealTime = function() return 100 end },
+      mp = { set = function() end, isSystem = function() return false end }, json = { encode = function() return '{}' end },
+      worldmp = { isNetRecord = function() return true end, toLocal = function(x) return x end, handlers = { MP_WorldMapExplored = function() end } },
+      types = { Actor = { inventory = function() return inventory end } },
+      reconcile = require('scripts.mp.reconcile'),
+      world = { createObject = function(id, n) return { moveInto = function() pack[id] = (pack[id] or 0) + n end } end },
+      cellExists = function() return true end, teleportPlayerTo = function() end, RESTORE_HOLD_SECONDS = 5,
+      quests = { restoreStanding = function() end }, notice = function() end, restoreWaitUntil = false,
+      net = { characterId = 'c1', restoredChar = restoredChar },
+    }
+    local src = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    local has = src:find('function kit.bootPackTick()', 1, true) ~= nil
+    local snap = has and 'kit.bootPackTick' or 'function() end'
+    local fn, env = excerpt('./openmw/files/data/scripts/mp/global.lua', has and 'function kit.bootPackTick()' or 'local function restoreTick()\n',
+      '\n-- OT3-99: nameplates.', nil, 'return restoreTick, ' .. snap, names)
+    if not fn then check('finding 540: restoreTick is where this test expects it', false, tostring(env)) return pack end
+    local restoreTick, bootPackTick = fn()
+    bootPackTick() -- the first frame of the page: only the template's things are here
+    for id, n in pairs(opts.later or {}) do pack[id] = (pack[id] or 0) + n end
+    env.pendingRestore = record
+    captureLog(function() restoreTick() end)
+    return pack
+  end
+  local p = world({ inventory = { { id = 'common_shirt_01', n = 1 }, { id = 'gold_001', n = 87 } } })
+  check('finding 540: shoes and trousers sold in an earlier session do not come back with the login',
+    p.common_shoes_01 == 0 and p.common_pants_01 == 0, 'shoes ' .. tostring(p.common_shoes_01) .. ' pants ' .. tostring(p.common_pants_01))
+  check('finding 540: ...what the record holds is there once', p.common_shirt_01 == 1 and p.gold_001 == 87)
+  p = world({ inventory = { { id = 'common_shoes_01', n = 3 } } })
+  check('finding 540: ...and a record with more of them gets the shortfall', p.common_shoes_01 == 3, tostring(p.common_shoes_01))
+  p = world({ equipment = { ['7'] = 'common_shoes_01' } })
+  check('finding 540: a record with no declared pack keeps the clothes', p.common_shoes_01 == 1 and p.common_shirt_01 == 1)
+  p = world({ inventory = { { id = 'gold_001', n = 5 } }, equipment = { ['7'] = 'common_shoes_01' } })
+  check('finding 540: ...and so do shoes the record still wears', p.common_shoes_01 == 1 and p.common_shirt_01 == 0)
+  p = world({ inventory = {}, liveEngine = true }, 'c1')
+  check('finding 540: a warm resume (this engine holds the character) sheds nothing', p.common_shoes_01 == 1 and p.common_shirt_01 == 1)
+  p = world({ inventory = {} }, nil, { later = { common_shoes_01 = 1, iron_dagger = 1 } })
+  check('finding 540: only what the page started with goes, never something that came after', p.common_shoes_01 == 1 and p.iron_dagger == 1,
+    tostring(p.common_shoes_01))
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local a, b = g:find("tickStep('bootPackTick'", 1, true), g:find("tickStep('restoreTick'", 1, true)
+  check('finding 540: wired (the pack is read before the first restore can run)', a ~= nil and b ~= nil and a < b)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

@@ -1312,6 +1312,13 @@ local function selfStatesTick()
     end
     if restored > 0 then print('[mp] restored state on ' .. tostring(restored) .. ' item(s)') end
 end
+-- Finding 540: what the pack held on this page's first frame, before any restore: the boot
+-- template's clothes. restoreTick takes out what the record does not hold.
+function kit.bootPackTick()
+    if kit.bootPack or mp.isSystem() then return end
+    local player = playerScript()
+    if player then kit.bootPack = require('scripts.mp.restoregate').bootPack(types.Actor.inventory(player)) end
+end
 local function restoreTick()
     if not pendingRestore then return end
     local player = playerScript()
@@ -1379,6 +1386,7 @@ local function restoreTick()
         only = {}
         for _, id in ipairs(record.invSrv) do only[string.lower(tostring(id))] = false end
     end
+    if prog.firstHere == nil then prog.firstHere = net.restoredChar == nil and record.liveEngine ~= true end -- finding 540: this page's first character
     net.restoredChar = net.characterId
     local items = {}
     for _, entry in ipairs(record.inventory or {}) do
@@ -1410,6 +1418,19 @@ local function restoreTick()
             inventory = inventory, items = items, key = 'self', shed = only ~= nil, onlyListed = only ~= nil,
             createObject = function(rid, n) return world.createObject(rid, n) end,
         })
+    end
+    if prog.firstHere and type(record.inventory) == 'table' then -- finding 540 (no declared pack: chargen never ended)
+        for _, e in ipairs(require('scripts.mp.restoregate').templateLeftovers(kit.bootPack, items, record.equipment, inventory)) do
+            local left = e.n
+            for _, item in ipairs(inventory:getAll()) do
+                if left > 0 and item.recordId == e.id then
+                    local k = math.min(left, item.count or 1)
+                    item:remove(k)
+                    left = left - k
+                end
+            end
+            print(string.format('[mp] restore: %s x %s of the start outfit taken out (not in the record)', guard.int(e.n), tostring(e.id)))
+        end
     end
     granted = r.added
     mp.set('restoreMode', only and ('warm:' .. guard.int(#items)) or 'cold')
@@ -4689,6 +4710,7 @@ return guard.script({
             end
             tickStep('net.tick', net.tick)
             tickStep('flushNotices', flushNotices)
+            tickStep('bootPackTick', kit.bootPackTick) -- finding 540
             tickStep('restoreTick', restoreTick)
             tickStep('restorePositionTick', function() restorePositionTick(core.getRealTime()) end)
             tickStep('bootQuietTick', function() bootQuietTick(core.getRealTime()) end) -- finding 400

@@ -110,4 +110,40 @@ function gate.keepLivePosition(warm, liveCellKey, livePos, stored)
     return true, 'warm'
 end
 
+-- OT3-1063 finding 540: THE BOOT TEMPLATE'S CLOTHES ARE NOT THE CHARACTER'S. Every page starts as
+-- the content's own `player` record, whose pack is a shirt, shoes and trousers (retail), and the
+-- restore only ever adds what is missing. A character who had sold, dropped or given those away
+-- was handed them again by every login. `boot` is what the pack held on the page's first frame
+-- ({ [id] = n }), `items` the record's pack ({ { id, n } }), `worn` its equipment (slot -> id: a
+-- record that still wears one keeps it). Returns the units to take out, { { id, n } }. Never more
+-- than the page started with, so nothing that came after is touched.
+function gate.bootPack(inventory)
+    local out = {}
+    for _, item in ipairs(inventory:getAll()) do
+        local n = item.count or 1
+        if n > 0 then out[item.recordId] = (out[item.recordId] or 0) + n end
+    end
+    return out
+end
+
+function gate.templateLeftovers(boot, items, worn, inventory)
+    local want, keep, out = {}, {}, {}
+    for _, e in ipairs(items or {}) do
+        if e.id then
+            local id = string.lower(tostring(e.id))
+            want[id] = (want[id] or 0) + (e.n or 1)
+        end
+    end
+    for _, id in pairs(worn or {}) do keep[string.lower(tostring(id))] = true end
+    for id, n in pairs(boot or {}) do
+        local lid = string.lower(id)
+        if not keep[lid] then
+            local over = math.min(n, inventory:countOf(id) - (want[lid] or 0))
+            if over > 0 then out[#out + 1] = { id = id, n = over } end
+        end
+    end
+    table.sort(out, function(a, b) return a.id < b.id end)
+    return out
+end
+
 return gate
