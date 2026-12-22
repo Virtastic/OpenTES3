@@ -23,7 +23,7 @@ export const SKILLS = ['Block', 'Armorer', 'Medium Armor', 'Heavy Armor', 'Blunt
   'Sneak', 'Acrobatics', 'Light Armor', 'Short Blade', 'Marksman', 'Mercantile', 'Speechcraft', 'Hand-to-hand'];
 
 export interface Npc { id: string; cls: string; services: number; skills: number[] | null; travel: { cell: string; pos: number[] }[] }
-export interface Ref { cell: string; id: string; pos: number[]; yaw?: number }
+export interface Ref { cell: string; id: string; pos: number[]; yaw?: number; owner?: string }
 export interface Info { topic: string; id: string; cls: string; actor: string; text: string; result: string }
 export interface Facts { npcs: Map<string, Npc>; refs: Ref[]; infos: Info[]; spells: Map<string, number[]>; activators: Map<string, string>; scripts: Map<string, string> }
 
@@ -55,6 +55,7 @@ export async function factsOf(file: string): Promise<Facts> {
       let cur: Ref | null = null;
       for (const [k, v] of r.subs) {
         if (k === 'FRMR') { cur = { cell, id: '', pos: [] }; refs.push(cur); } else if (cur && k === 'NAME') cur.id = zstr(v).toLowerCase();
+        else if (cur && k === 'ANAM') cur.owner = zstr(v).toLowerCase();
         else if (cur && k === 'DATA' && v.length === 24) { cur.pos = [v.readFloatLE(0), v.readFloatLE(4), v.readFloatLE(8)]; cur.yaw = v.readFloatLE(20); }
       }
     } else if (r.type === 'DIAL') {

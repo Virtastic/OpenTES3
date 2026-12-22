@@ -6,9 +6,11 @@
 //         where he looked before, on A's screen and on B's; he used to turn round to A in the same moment.
 //   1302: A steals three things one after another and drops each one for B; B picks a drop up while A is taking the
 //         next. After every round each stored mark is where the goods are: the drop's with B, the new one with A.
-//         B took nothing off a shelf and is not wanted; A is.
+//         B took nothing off a shelf and is not wanted; A is wanted for more than after the pocket.
 // SEAMS (logged): A stands where snapto: puts them; the sneak is held by walk:0,0,<ms>:sneak; things leave the shelf by
-// takeowned (the hand's own activation), the floor by takenet:.
+// takeref: (the hand's own activation), the floor by takenet:. setskill:sneak:100 makes it likely (about 3 in 4), not
+// certain, that closing the pocket is not noticed; Arrille (Alarm 100, Fight 30) attacks over a theft he sees, so
+// sethp: refills both. The peer has to see A sneaking when it grants the talk: the 2 s before activate: are for that.
 // LIMITS: whether a round meets 1302's gap (a theft not yet reported when the server's list comes) is a matter of
 // timing; three rounds with three delays try for it. The check is true whatever the timing. The takes out of the pocket
 // itself are clicks in the engine's window and are not played (finding 1301 is the Lua runner's).
@@ -16,6 +18,7 @@
 import assert from 'node:assert/strict';
 import { countOf } from './_journey.mjs';
 import { BOOT, RETAIL, SEYDA, STEP } from './_phase.mjs';
+import { keepAliveHp } from './_qmrun.mjs';
 import { markAs, nameOf, noiseFor, recordUntil } from './_systems.mjs';
 import { seam } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
@@ -30,6 +33,8 @@ export const VICTIM = 'arrille';
 export const SPOTS = [{ x: 0, y: -70 }, { x: 70, y: -20 }, { x: -70, y: -20 }];
 export const SIDE = Math.PI / 3; // a thief this far off his line of sight is not in front of him
 const TURNED = Math.PI / 9;
+/** Four different things with an owner: three on the counter beside him, one on his shelf. One is taken before the rounds. */
+export const GOODS = ['misc_com_metal_goblet_01', 'misc_com_pitcher_metal_01', 'misc_com_bottle_14', 'potion_local_liquor_01'];
 const DELAYS = [0, 300, 700]; // ms between B's pick and A's next theft, one a round
 const MA = 2132, MB = 2133;
 const lc = (s) => String(s).toLowerCase();
@@ -54,13 +59,12 @@ async function markIs(ctx, marker, item, want, what) {
   const doc = await recordUntil(ctx, marker, (d) => marks(d, item) === want, 20_000);
   assert.equal(marks(doc, item), want, `${what}: stored marks of ${item} (${JSON.stringify(doc?.stolen ?? []).slice(0, 300)})`);
 }
-async function steal(c) {
-  await c.eval('delete window.omw.state.takeOwned');
-  await c.cmd('takeowned');
-  await c.waitFor('String(window.omw.state.takeOwned||"") !== ""', STEP, `${c.name} picks something to steal`);
-  const what = String(await c.eval('window.omw.state.takeOwned'));
-  assert.ok(!what.startsWith('none'), `nothing owned in this shop: ${what}`);
-  return what.split(' of ')[0];
+async function steal(c, item) {
+  await c.eval('delete window.omw.state.takeRef');
+  await c.cmd(`takeref:${item}`);
+  await c.waitFor('String(window.omw.state.takeRef||"") !== ""', STEP, `${c.name} reaches for ${item}`);
+  const t = JSON.parse(String(await c.eval('window.omw.state.takeRef')));
+  assert.ok(!t.none && t.owned === true, `${item}: not there, or nobody's: ${JSON.stringify(t)}`);
 }
 
 export default async function run(ctx) {
@@ -81,59 +85,80 @@ export default async function run(ctx) {
     const wanted = async (c) => Number(await c.eval('window.omw.state.bounty||"0"') || 0);
     const mode = async (c) => String(await c.eval('window.omw.state.uiMode||""'));
 
-    await v.beat([1303], 'the pocket', async () => {
-      seam(ctx, a, 'snapto: beside the victim, walk:0,0,<ms>:sneak to hold the sneak');
-      let open = null;
-      for (const s of SPOTS) {
-        const before = await poseOf(b);
-        const at = { x: before.x + s.x, y: before.y + s.y };
-        if (apart(before.yaw, bearing(before, at)) < SIDE) { ctx.log(`${VICTIM} looks at that spot already (yaw ${before.yaw.toFixed(2)})`); continue; }
-        await a.cmd('walk:0,0,25000:sneak');
-        await a.cmd(`snapto:${at.x.toFixed(1)},${at.y.toFixed(1)},${(before.z + 5).toFixed(1)}`);
-        await ctx.sleep(2_000); // the peer sees the body there, and sneaking
-        await a.cmd(`activate:${VICTIM}`);
-        for (const end = Date.now() + 8_000; Date.now() < end && await mode(a) !== 'Container';) await ctx.sleep(200);
-        if (await mode(a) === 'Container') { open = { before, at }; break; }
-        ctx.log(`no pocket from ${at.x.toFixed(0)},${at.y.toFixed(0)}: the window is "${await mode(a)}"`);
-        await a.cmd('svc:close:Container');
+    let on = true, refills = 0;
+    const alive = (async () => {
+      while (on) {
+        for (const c of [a, b]) {
+          try {
+            const hp = keepAliveHp(String(await c.eval('window.omw.state.selfStats||""')));
+            if (hp) { await c.cmd(`sethp:${hp}`); refills++; }
+          } catch { /* the page is going */ }
+        }
+        await ctx.sleep(1_000);
       }
-      assert.ok(open, 'the pocket opened from no side: nothing was proved about the turn');
-      await ctx.sleep(4_000); // a turn on the peer reaches both screens
-      assert.equal(await mode(a), 'Container', 'the pocket closed by itself');
-      for (const c of [a, b]) {
-        const now = await poseOf(c);
-        const off = apart(now.yaw, open.before.yaw), toThief = apart(now.yaw, bearing(now, open.at));
-        ctx.log(`${c.name}: ${VICTIM} turned ${(off * 57.3).toFixed(0)} deg, the thief is ${(toThief * 57.3).toFixed(0)} deg off his eyes`);
-        assert.ok(off < TURNED, `on ${c.name}'s screen ${VICTIM} turned ${(off * 57.3).toFixed(0)} degrees, to ${(toThief * 57.3).toFixed(0)} from the thief`);
-      }
-    }, { ms: 150_000 });
-    await a.cmd('svc:close:Container');
-    await ctx.sleep(2_000);
+    })();
+    try {
+      await a.cmd('setskill:sneak:100');
 
-    await v.beat([1302], 'the goods', async () => {
-      let held = await steal(a);
-      await markIs(ctx, MA, held, 1, 'after the first theft, A');
-      for (const [i, wait] of DELAYS.entries()) {
-        await a.cmd(`drop:${held}`);
-        await b.waitFor(`${netsOf(held)}.length === 1`, STEP, `B sees ${held} on the floor`);
-        const net = await b.eval(`${netsOf(held)}[0]`);
-        await b.cmd(`takenet:${net}`);
-        await ctx.sleep(wait);
-        const next = await steal(a);
-        assert.notEqual(lc(next), lc(held), 'the next thing is the same item: its marks cannot be told apart');
-        await b.waitFor(`${netsOf(held)}.length === 0`, STEP, `B picked ${held} up`);
-        await ctx.sleep(3_000);
-        assert.ok(await countOf(b, held) >= 1, `B does not hold ${held}`);
-        await markIs(ctx, MB, held, 1, `round ${i + 1}, B holds the drop`);
-        await markIs(ctx, MA, held, 0, `round ${i + 1}, A gave it away`);
-        await markIs(ctx, MA, next, 1, `round ${i + 1}, A took this meanwhile`);
-        ctx.log(`ok: round ${i + 1}, ${held} is B's, ${next} is A's`);
-        held = next;
-      }
-      ctx.log(`bounties: A ${await wanted(a)}, B ${await wanted(b)}`);
-      assert.equal(await wanted(b), 0, 'B took nothing off a shelf and is wanted');
-      assert.ok(await wanted(a) > 0, 'A stole four things beside their owner and is not wanted');
-    }, { ms: 240_000 });
+      await v.beat([1303], 'the pocket', async () => {
+        seam(ctx, a, 'snapto: beside the victim, walk:0,0,<ms>:sneak to hold the sneak');
+        let open = null;
+        for (const s of SPOTS) {
+          const before = await poseOf(b);
+          const at = { x: before.x + s.x, y: before.y + s.y };
+          if (apart(before.yaw, bearing(before, at)) < SIDE) { ctx.log(`${VICTIM} looks at that spot already (yaw ${before.yaw.toFixed(2)})`); continue; }
+          await a.cmd('walk:0,0,25000:sneak');
+          await a.cmd(`snapto:${at.x.toFixed(1)},${at.y.toFixed(1)},${(before.z + 5).toFixed(1)}`);
+          await ctx.sleep(2_000); // the peer sees the body there, and sneaking
+          await a.cmd(`activate:${VICTIM}`);
+          for (const end = Date.now() + 8_000; Date.now() < end && await mode(a) !== 'Container';) await ctx.sleep(200);
+          if (await mode(a) === 'Container') { open = { before, at }; break; }
+          const other = await mode(a);
+          ctx.log(`no pocket from ${at.x.toFixed(0)},${at.y.toFixed(0)}: the window is "${other}"`);
+          if (other) await a.cmd(`svc:close:${other}`); // it closes the one it is given, no other
+          await ctx.sleep(1_000);
+        }
+        assert.ok(open, 'the pocket opened from no side: nothing was proved about the turn');
+        await ctx.sleep(4_000); // a turn on the peer reaches both screens
+        assert.equal(await mode(a), 'Container', 'the pocket closed by itself');
+        for (const c of [a, b]) {
+          const now = await poseOf(c);
+          const off = apart(now.yaw, open.before.yaw), toThief = apart(now.yaw, bearing(now, open.at));
+          ctx.log(`${c.name}: ${VICTIM} turned ${(off * 57.3).toFixed(0)} deg, the thief is ${(toThief * 57.3).toFixed(0)} deg off his eyes`);
+          assert.ok(off < TURNED, `on ${c.name}'s screen ${VICTIM} turned ${(off * 57.3).toFixed(0)} degrees, to ${(toThief * 57.3).toFixed(0)} from the thief`);
+        }
+      }, { ms: 150_000 });
+      const left = await mode(a);
+      if (left) await a.cmd(`svc:close:${left}`);
+      await ctx.sleep(4_000); // closing it is one more chance to be caught
+      const before = await wanted(a);
+
+      await v.beat([1302], 'the goods', async () => {
+        let held = GOODS[0];
+        await steal(a, held);
+        await markIs(ctx, MA, held, 1, 'after the first theft, A');
+        for (const [i, wait] of DELAYS.entries()) {
+          await a.cmd(`drop:${held}`);
+          await b.waitFor(`${netsOf(held)}.length === 1`, STEP, `B sees ${held} on the floor`);
+          const net = await b.eval(`${netsOf(held)}[0]`);
+          await b.cmd(`takenet:${net}`);
+          await ctx.sleep(wait);
+          const next = GOODS[i + 1];
+          await steal(a, next);
+          await b.waitFor(`${netsOf(held)}.length === 0`, STEP, `B picked ${held} up`);
+          await ctx.sleep(3_000);
+          assert.ok(await countOf(b, held) >= 1, `B does not hold ${held}`);
+          await markIs(ctx, MB, held, 1, `round ${i + 1}, B holds the drop`);
+          await markIs(ctx, MA, held, 0, `round ${i + 1}, A gave it away`);
+          await markIs(ctx, MA, next, 1, `round ${i + 1}, A took this meanwhile`);
+          ctx.log(`ok: round ${i + 1}, ${held} is B's, ${next} is A's`);
+          held = next;
+        }
+        ctx.log(`bounties: A ${await wanted(a)} (${before} after the pocket), B ${await wanted(b)}; ${refills} health refills`);
+        assert.equal(await wanted(b), 0, 'B took nothing off a shelf and is wanted');
+        assert.ok(await wanted(a) > before, `A stole four things beside ${VICTIM} and is wanted for no more than before (${before})`);
+      }, { ms: 240_000 });
+    } finally { on = false; await alive; }
 
     const noise = noiseFor(ctx, [nameOf(ctx, 'tt-a'), nameOf(ctx, 'tt-b')]);
     assert.deepEqual(noise.map((e) => e.event), [], `the server objected: ${JSON.stringify(noise).slice(0, 800)}`);
