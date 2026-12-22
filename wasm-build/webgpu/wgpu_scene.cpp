@@ -19,6 +19,7 @@
 #include "wg_api.hpp"
 #include "wg_arena.hpp"
 #include "wg_gputime.hpp"
+#include "wg_graveyard.hpp"
 #include "wg_gui.hpp"
 #include "wg_losttrail.hpp"
 #include "wg_perf.hpp"
@@ -1299,7 +1300,7 @@ namespace OmwWgpu
             {
                 flushPass(); // OT3-1017: (none at a frame start) a recorded call may name one
                 for (WGPUBuffer b : r.buffers)
-                    wgpuBufferRelease(b);
+                    bufGraveyard.drop(b, frameOpen);
                 r.buffers.clear();
                 r.mirrors.clear();
                 if (bindGroupsNameIt)
@@ -1389,11 +1390,23 @@ namespace OmwWgpu
             encState.reset(); // a released group's address may come back as a new one
         }
 
+        // Finding 1041: a buffer's GPU memory goes when it is destroyed; released only, it waited for the
+        // page's garbage collector. Emptied after the frame's submit (endFrame), like texGraveyard.
+        struct DestroyBuffer
+        {
+            void operator()(WGPUBuffer b) const
+            {
+                wgpuBufferDestroy(b);
+                wgpuBufferRelease(b);
+            }
+        };
+        omw::wg::Graveyard<WGPUBuffer, DestroyBuffer> bufGraveyard;
+
         // A vertex or index buffer the open pass may have bound is released.
         void releaseBuffer(WGPUBuffer b)
         {
             flushPass(); // OT3-1017: a recorded call may name it
-            wgpuBufferRelease(b);
+            bufGraveyard.drop(b, frameOpen);
             encState.reset();
         }
 
@@ -1445,7 +1458,7 @@ namespace OmwWgpu
             {
                 a->alloc.release();
                 for (WGPUBuffer b : a->retired)
-                    wgpuBufferRelease(b);
+                    bufGraveyard.drop(b, false);
                 a->retired.clear();
             }
         }
@@ -4496,6 +4509,7 @@ namespace OmwWgpu
         omw::wg::runAfterSubmitHooks();
         I.destroyShadowGraveyard(); // WG9: arrays replaced this frame, now that its commands are queued
         I.destroyTexGraveyard(); // OT3-982: textures replaced this frame, likewise
+        I.bufGraveyard.submitted(); // finding 1041: and buffers
         I.retireArenas(); // OT3-1020: arena ranges freed this frame are reusable, grown-out buffers go
         wgpuCommandBufferRelease(cmd);
         wgpuCommandEncoderRelease(I.encoder);

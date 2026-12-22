@@ -463,7 +463,7 @@ test('OT3-967: a full uniform or vertex ring chains another buffer mid-frame ins
   // end writes every chunk the frame used.
   const ring = scene.slice(scene.indexOf('void syncRing('), scene.indexOf('void ensureRings('));
   srcMatch(ring, /while \(r\.buffers\.size\(\) < r\.alloc\.chunkCount\(\)\)/);
-  srcMatch(ring, /if \(r\.alloc\.beginFrame\(\) && !r\.buffers\.empty\(\)\)[\s\S]*?wgpuBufferRelease\(b\);[\s\S]*?if \(bindGroupsNameIt\)\s*dropBindGroups\(\);/);
+  srcMatch(ring, /if \(r\.alloc\.beginFrame\(\) && !r\.buffers\.empty\(\)\)[\s\S]*?bufGraveyard\.drop\(b, frameOpen\);[\s\S]*?if \(bindGroupsNameIt\)\s*dropBindGroups\(\);/);
   srcMatch(ring, /if \(s\)\s*syncRing\(r\);/);
   srcMatch(ring, /writeBuffer\(r\.buffers\[i\], 0, r\.mirrors\[i\]\.data\(\), alignUp64\(used, 4\)\);/);
   srcMatch(scene, /beginRingFrame\(uniformRing, true\);\s*beginRingFrame\(vertexRing, false\);/);

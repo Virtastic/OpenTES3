@@ -146,7 +146,7 @@ test('OT3-983: a render pass skips set* calls for what it already has bound, and
   assert.equal(passes, (scene.match(/I\.pass = wgpuCommandEncoderBeginRenderPass/g) ?? []).length);
   srcMatch(body(scene, 'void dropBindGroups()'), /encState\.reset\(\);/);
   srcMatch(body(scene, 'void purgeReleasedViews()'), /encState\.reset\(\);/);
-  srcMatch(body(scene, 'void releaseBuffer(WGPUBuffer b)'), /wgpuBufferRelease\(b\);\s*encState\.reset\(\);/);
+  srcMatch(body(scene, 'void releaseBuffer(WGPUBuffer b)'), /bufGraveyard\.drop\(b, frameOpen\);\s*encState\.reset\(\);/);
   // Vertex and index buffers the pass may hold are released only through releaseBuffer (the rings
   // are consolidated at the frame start, before any pass).
   const bare = scene.split('\n').filter((l) => /wgpuBufferRelease\(/.test(l) && !/wgpuBufferRelease\(b\);/.test(l));
@@ -546,18 +546,19 @@ test('OT3-1017: every call on the scene pass goes through its recorder, which re
   // Replayed before the pass ends, before a buffer or bind group it may name is released, and when full.
   const end = body(scene, 'void Scene::endPass()');
   assert.ok(end.indexOf('I.flushPass();') >= 0 && end.indexOf('I.flushPass();') < end.indexOf('wgpuRenderPassEncoderEnd(I.pass);'));
-  srcMatch(body(scene, 'void releaseBuffer(WGPUBuffer b)'), /flushPass\(\);[^\n]*\n\s*wgpuBufferRelease\(b\);/);
+  srcMatch(body(scene, 'void releaseBuffer(WGPUBuffer b)'), /flushPass\(\);[^\n]*\n\s*bufGraveyard\.drop\(b, frameOpen\);/);
   srcMatch(body(scene, 'void dropBindGroups()'), /flushPass\(\);[^\n]*\n\s*for \(auto& \[k, bg\] : bindGroups\)/);
   const purge = body(scene, 'void purgeReleasedViews()');
   assert.ok(purge.indexOf('flushPass();') >= 0 && purge.indexOf('flushPass();') < purge.indexOf('wgpuBindGroupRelease'));
   srcMatch(body(scene, 'void beginRingFrame(GpuRing& r, bool bindGroupsNameIt)'), /flushPass\(\);[^\n]*\n\s*for \(WGPUBuffer b : r\.buffers\)/);
   srcMatch(body(scene, 'bool Scene::draw(const DrawSource& draw)'), /if \(I\.passCmds\.full\(\)\)\s*I\.flushPass\(\);/);
   // Every other bind group or buffer release in the scene goes through those (or is not on a pass's path).
-  const releases = scene.split('\n').filter((l) => /wgpu(BindGroup|Buffer)Release\(/.test(l)).map((l) => l.trim());
+  const releases = scene.split('\n').filter((l) => /wgpu(BindGroup|Buffer)Release\(|bufGraveyard\.drop\(/.test(l)).map((l) => l.trim());
   // (OT3-1020: the fifth, a grown-out arena buffer, goes in retireArenas after the frame's submit: no pass is open.)
-  assert.deepEqual(releases, ['wgpuBufferRelease(b);', 'wgpuBindGroupRelease(bg);', 'wgpuBindGroupRelease(it->second);', 'wgpuBufferRelease(b);',
-    'wgpuBufferRelease(b);']);
-  srcMatch(body(scene, 'void retireArenas()'), /for \(WGPUBuffer b : a->retired\)\s*wgpuBufferRelease\(b\);/);
+  // (Finding 1041: a buffer goes through bufGraveyard, whose DestroyBuffer has the one release.)
+  assert.deepEqual(releases, ['bufGraveyard.drop(b, frameOpen);', 'wgpuBindGroupRelease(bg);', 'wgpuBindGroupRelease(it->second);',
+    'wgpuBufferRelease(b);', 'bufGraveyard.drop(b, frameOpen);', 'bufGraveyard.drop(b, false);']);
+  srcMatch(body(scene, 'void retireArenas()'), /for \(WGPUBuffer b : a->retired\)\s*bufGraveyard\.drop\(b, false\);/);
   // A failed replay turns batching off for good (direct calls), logged once.
   const flush = body(scene, 'void flushPass()');
   srcMatch(flush, /if \(n != static_cast<int>\(calls\)\)\s*\{\s*passBatching = 0;/);
