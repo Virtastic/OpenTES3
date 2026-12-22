@@ -4514,6 +4514,11 @@ export class WorldState {
       // blows on the anchor's Hircine aspect was no witness (no death on their screen, no OnDeath
       // judgement, so finding 066's quest.ondeath_not_own_world never named them).
       const sees = this.roster.inWorld().filter((p) => p.system !== true && p.bot !== true && !!p.charId && this.refPresentFor(p, cellKey, ref.key));
+      // Finding 631: and so is whether a follower's own world has the copy too. Compared after the
+      // anchor's `dead` fact was written, the friend's untouched fact no longer matched it: whenever
+      // the leader had joined the server before the friend, the friend took no death and no OnDeath
+      // of any quest-enabled actor the two of them killed (the Skaal's werewolves, the hunters...).
+      const notTheirs = new Set(sees.filter((p) => this.viewerOf(p, cellKey) !== p.charId && !this.ownWorldAgrees(p, cellKey, ref.key)));
       // A viewer of someone else's world whose own world never held the copy (finding 066) is shown
       // the death but takes no fact of it: the death is the world owner's.
       const shownOnly: Player[] = [];
@@ -4530,7 +4535,7 @@ export class WorldState {
         if (inBase && !copyHeld(p)) continue;
         if (!(p.id === killerId || hit.includes(p.id) || cellsVisible(p.cellKey, cellKey))) continue;
         if (copyOwners && !copyOwners.has(p.id)) { log('info', 'phase.copy_death_bystander', { cellKey, refKey: ref.key, name: p.name }); continue; }
-        if (this.viewerOf(p, cellKey) !== p.charId && !this.ownWorldAgrees(p, cellKey, ref.key)) { shownOnly.push(p); continue; }
+        if (notTheirs.has(p)) { shownOnly.push(p); continue; }
         // OT3-814: the hide the write queues waits for the death to be shown (set before the write).
         const shown = `${p.charId}|${cellKey}|${ref.key}`;
         if (this.deathShown.size > 256) for (const [k, t] of this.deathShown) if (t <= Date.now()) this.deathShown.delete(k);
