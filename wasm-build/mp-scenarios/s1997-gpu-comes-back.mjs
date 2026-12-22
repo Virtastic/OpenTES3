@@ -52,6 +52,8 @@ export default async function run(ctx) {
   // Joined comes first: the engine's second request is a 250 ms timer, which the loading world holds up (first run,
   // 2e333f58: read at once, the last answer was still there and its pipelines landed on the new device after it).
   await c.waitFor('sessionStorage.getItem("omwTestGpu") === "[]"', 30_000, 'every injected answer was used: the engine asked again');
+  // The join does not wait for the device: the engine's second request may come after Joined.
+  await c.waitFor('sessionStorage.getItem("omwTestGpu") === "[]"', 60_000, 'the engine asked a second time (every injected answer used)');
   const lines = await pageLines(c);
   assert.equal(lines.filter((l) => PAGE_WAITS.test(l)).length, 2, 'the page waited twice');
   assert.equal(lines.filter((l) => ENGINE_WAITS.test(l)).length, 1, 'the engine asked again once');
