@@ -4642,6 +4642,40 @@ do
   actors.noteCombat(shared, avatar)
   b = lastAI()
   check('a shared content actor is unchanged: its own ref, no vphase', b and b.ref == shared and b.vphase == nil and b.combat == 3)
+  -- OT3-1063 (finding 536): a fight is said once, when it starts; who enters later never heard it.
+  do
+    local function fightsSaid()
+      local out = {}
+      for _, c in ipairs(env.calls.events) do if c.name == 'ActorAI' and c.body.combat ~= nil then out[#out + 1] = c.body end end
+      return out
+    end
+    copy.isValid, shared.isValid = function() return true end, function() return true end
+    actors.noteCombat(copy, avatar)
+    actors.noteCombat(ally, nil)
+    env.calls.events = {}
+    local t0 = require('openmw.core').getRealTime()
+    actors.catchUpCell('1,0') -- the friend stands in the next cell: they see this one
+    actors.fightsAgain(t0 + 0.1)
+    check('finding 536: not before the newcomer has its puppets', #fightsSaid() == 0, tostring(#fightsSaid()))
+    actors.fightsAgain(t0 + 5)
+    local said = fightsSaid()
+    local byRef = {}
+    for _, x in ipairs(said) do byRef[x.ref] = x end
+    check('finding 536: every fight in sight is said again, once, and marked so', #said == 2 and byRef[shared] and byRef[shared].combat == 3
+      and byRef[shared].again == true and byRef[orig] and byRef[orig].vphase == 'K' and byRef[orig].again == true, tostring(#said))
+    env.calls.events = {}
+    actors.fightsAgain(t0 + 10)
+    check('...and not a second time', #fightsSaid() == 0)
+    actors.catchUpCell('9,9')
+    actors.fightsAgain(t0 + 20)
+    check('...nor for someone who cannot see it', #fightsSaid() == 0)
+    actors.noteCombat(copy, nil)
+    actors.noteCombat(shared, nil)
+    env.calls.events = {}
+    actors.catchUpCell('0,0')
+    actors.fightsAgain(t0 + 30)
+    check('...nor a fight that is over', #fightsSaid() == 0)
+  end
   -- OT3-720: the copy's Say, combat voice, AI-done and travel went the same way to nowhere.
   local function lastOf(name)
     for i = #env.calls.events, 1, -1 do
@@ -4915,6 +4949,30 @@ do
   check('the bar report carries hit and the watcher passes it to MP_Stats',
     a:find('ft = dyn.ft, hit = hit }', 1, true) ~= nil and a:find('ft = data.ft, hit = data.hit }', 1, true) ~= nil)
   package.loaded['scripts.mp.actors'] = nil
+end
+
+print('OT3-1063 finding 536: a running fight said again for a newcomer goes to the actor\'s own script, once, silently')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({})
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local actors = require('scripts.mp.actors')
+  local friend = { id = 'friend' }
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return 42 end,
+    playerObjOf = function(id) return id == 8 and friend or nil end })
+  local sent = {}
+  local rat = { id = 'rat', isValid = function() return true end, cell = { isExterior = true, gridX = -2, gridY = -7 },
+    sendEvent = function(_, name, data) sent[#sent + 1] = { name = name, data = data } end }
+  actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', combat = 8 })
+  check('a fight that starts is stacked as before', #sent == 1 and sent[1].name == 'StartAIPackage' and sent[1].data.target == friend)
+  sent = {}
+  actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', combat = 8, again = true })
+  check('finding 536: said again, the actor\'s script decides', #sent == 1 and sent[1].name == 'MP_ScriptOrderSelf'
+    and sent[1].data.kind == 'fightagain' and sent[1].data.target == friend, sent[1] and sent[1].name or 'nothing')
+  sent = {}
+  actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', combat = 9, again = true })
+  check('finding 536: ...and a foe we have no body for ends no fight', #sent == 0, sent[1] and sent[1].name or '')
 end
 
 print('s171 a puppet never echoes the holder\'s fight or travel back as the player\'s own claim')
@@ -7208,6 +7266,19 @@ do
   local comp = dofile(mp .. 'companion.lua')
   comp.eventHandlers.mpSetStats({ ai = { fight = 90 } })
   check('companion.lua writes Fight/Flee/Alarm on itself (mpSetStats ai)', fight.base == 90, tostring(fight.base))
+  do -- finding 536: a fight said again is put on the copy once
+    local foe, other, stack = { id = 'a7' }, { id = 'a8' }, {}
+    package.loaded['openmw.interfaces'].AI = {
+      getTargets = function(kind) return kind == 'Combat' and stack or {} end,
+      startPackage = function(p) if p.type == 'Combat' then stack[#stack + 1] = p.target end end }
+    comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'fightagain', target = foe })
+    check('finding 536: a newcomer\'s copy takes up the fight', #stack == 1 and stack[1] == foe)
+    comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'fightagain', target = foe })
+    check('finding 536: ...a copy that has it already does not stack it again', #stack == 1, tostring(#stack))
+    comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'fightagain', target = other })
+    check('finding 536: ...a fight with someone else is another fight', #stack == 2)
+    package.loaded['openmw.interfaces'].AI = nil
+  end
   comp.eventHandlers.mpSetEquipment({ [16] = 'iron dagger' })
   check('companion.lua equips itself from mpSetEquipment', equipped and equipped[16] == 'iron dagger')
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end

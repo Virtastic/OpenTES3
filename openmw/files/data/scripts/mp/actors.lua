@@ -2022,8 +2022,30 @@ function actors.inCombat(obj)
     return inCombat[refKeyOf(obj)] == true
 end
 
-function actors.noteCombat(obj, target)
+-- OT3-1063 (finding 536): THE FIGHTS WE HOLD, FOR WHOEVER COMES LATER. The report below goes out
+-- when the foe changes and never again, so a player who walked in, came through the door or logged
+-- back in during the fight had no Combat package on their copy: no battle music, and an enemy
+-- swinging at them that their engine called calm. catchUpCell marks the fights in the newcomer's
+-- sight and fightsAgain says each once more, marked `again` (who has it already changes nothing).
+-- After a moment: said before the newcomer's copy is a puppet, their own engine would run the fight.
+local FIGHT_AGAIN_S = 1.5
+local fightsHeld = {} -- refKey -> { obj, target, at = when to say it again }
+function actors.fightsAgain(now)
+    for key, f in pairs(fightsHeld) do
+        local ok, live = pcall(function() return f.obj:isValid() and f.target:isValid() end)
+        if not (ok and live) then
+            fightsHeld[key] = nil
+        elseif f.at and now >= f.at then
+            f.at = nil
+            local cellKey = actors.cellKeyOfObj(f.obj)
+            if cellKey and actors.isHolderOf(cellKey) then actors.noteCombat(f.obj, f.target, true) end
+        end
+    end
+end
+
+function actors.noteCombat(obj, target, again)
     if not (obj and obj:isValid()) then return end
+    if again ~= true then fightsHeld[refKeyOf(obj)] = target ~= nil and { obj = obj, target = target } or nil end
     inCombat[refKeyOf(obj)] = (target ~= nil) or nil
     local foeId = target ~= nil and deps.playerIdOf and deps.playerIdOf(target) or nil
     combatFoe[refKeyOf(obj)] = foeId
@@ -2042,7 +2064,7 @@ function actors.noteCombat(obj, target)
         -- back and claimed it as ours -- refused by the server, every time a creature engaged.
         if not talkingTo(obj) then return end
     end
-    local body = { cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0, combat = foeId or false }
+    local body = { cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0, combat = foeId or false, again = again == true or nil }
     -- OT3-679: A FORK'S COPY has no content ref and no net id, so withAddr named nothing and its
     -- fight never left the peer: on its player's screen the copy (their copy of the original)
     -- swung with no Combat package, so rest stayed open mid-fight and no battle music played.
@@ -2789,9 +2811,19 @@ actors.handlers.MP_ActorAI = function(data)
             -- #351: the holder's actor is fighting another actor; mirror it so the state is readable.
             local foeObj = actorOf({ ref = data.foeRef, net = data.foeNet })
             if foeObj and foeObj ~= obj then
+                if data.again == true then -- finding 536
+                    pcall(function() obj:sendEvent('MP_ScriptOrderSelf', { kind = 'fightagain', target = foeObj }) end)
+                    return
+                end
                 pcall(function() obj:sendEvent('StartAIPackage', { type = 'Combat', target = foeObj }) end)
                 return
             end
+        end
+        -- Finding 536: said again for a newcomer. The actor's own script knows whether this fight
+        -- is on it already; no second package and no second shout for those who saw it start.
+        if data.again == true then
+            if foe then pcall(function() obj:sendEvent('MP_ScriptOrderSelf', { kind = 'fightagain', target = foe }) end) end
+            return
         end
         if foe then
             -- `pursue`: a guard's arrest chase for a small crime, not a fight.
@@ -3434,6 +3466,12 @@ end
 -- next persuasion overwrote it). Forget the last-sent values for that cell; the next tick
 -- re-sends every actor's current state to the room.
 function actors.catchUpCell(cellKey)
+    if next(held) ~= nil then -- finding 536: also a fight in the next cell, which they see
+        for _, f in pairs(fightsHeld) do
+            local ok, seen = pcall(function() return shared.cellsVisible(actors.cellKeyOfObj(f.obj), cellKey) end)
+            if ok and seen then f.at = core.getRealTime() + FIGHT_AGAIN_S end
+        end
+    end
     local cell = cellKey and held[cellKey]
     if not cell then return end
     for _, tracked in pairs(cell.actors) do
@@ -3743,6 +3781,7 @@ function actors.tick(now)
     if actors.heldOrdersTick then guard.step('scriptorders.heldTick', actors.heldOrdersTick, now) end -- finding 630 (scriptorders.lua)
     guard.step('actors.ghosts.tick', ghosts.tick, now) -- OT3-274: ghost fades
     if pendingRevives[1] then guard.step('actors.reviveRetryTick', actors.reviveRetryTick) end -- OT3-781
+    if next(fightsHeld) ~= nil then guard.step('actors.fightsAgain', actors.fightsAgain, now) end -- finding 536
     guard.step('actors.drainDisposed', actors.drainDisposed) -- finding 158: stamped when disposed
     frameNo = frameNo + 1
     -- Non-holder: keep trying to puppet our cell's actors. Attaching ONLY on

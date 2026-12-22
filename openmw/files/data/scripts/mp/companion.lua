@@ -645,6 +645,11 @@ return guard.script({
                 pcall(function()
                     I.AI.filterPackages(function(p) return keeps(p, t, npcs, leaderIsPlayer) end)
                 end)
+            elseif data.kind == 'fightagain' then -- finding 536: said again for a newcomer
+                pcall(function()
+                    for _, t in ipairs(I.AI.getTargets('Combat')) do if t == data.target then return end end
+                    I.AI.startPackage({ type = 'Combat', target = data.target })
+                end)
             elseif data.kind == 'aisetting' then
                 pcall(function()
                     local stat = types.Actor.stats.ai[a.setting](self)
