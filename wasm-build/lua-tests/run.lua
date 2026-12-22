@@ -5752,6 +5752,22 @@ do
     check('the same copy blocked 57 u off with our body elsewhere is still snapped as wedged', w2 >= 1, 'wedged snaps: ' .. w2)
     package.loaded['openmw.nearby'] = savedNearby
   end
+  -- OT3-1063 finding 576: A FRIEND'S COPY DOES NOT JUDGE ITS OWN FALL. With the first NPC record's Acrobatics
+  -- of 5 it was floored by any drop of 482 u (7 m); a friend with 30 stays up to 1009 u, with 50 to 1666 u.
+  do
+    local ch = io.open('./openmw/apps/openmw/mwmechanics/character.cpp'):read('*a')
+    local a = ch:find('float height = cls.getCreatureStats(mPtr).land(isPlayer);', 1, true)
+    local land = a and ch:sub(a, ch:find('getFallDamage(mPtr, height)', a, true)) or ''
+    check('finding 576: the landing is where this test expects it', #land > 0)
+    local mine = land:match('const bool friendsCopy%s*=%s*([^;]+);') or ''
+    check('finding 576: a friend\'s copy is told apart from an NPC\'s (character.cpp)',
+      mine:gsub('%s+', ' ') == 'MWMP::isClient() && MWMP::isPlayerPuppet(mPtr.getCellRef().getRefNum())', mine)
+    check('finding 576: ...and its landing costs nothing and floors nobody', land:find('if (!inwater && !placedAvatar && !friendsCopy)', 1, true) ~= nil)
+    -- what floors them for real still reaches the copy: the bars' kd (finding 382)
+    local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    check('finding 576: control: a friend floored by their own fall still lies on every screen',
+      gl:find('if data.kd == true and puppets[data.id] then pcall(mp.setKnockedDown, puppets[data.id].obj) end', 1, true) ~= nil)
+  end
   -- OT3-1063 finding 571: A FRIEND'S COPY CARRIES NO WEIGHT. It is built from the first NPC record of the game,
   -- which in Morrowind.esm is the record "player": Strength 30, so 150 to carry. It wears the friend's gear (a
   -- full set of steel weighs 118, ebony 236, daedric 354) and keeps what it wore before, and an overloaded

@@ -2269,7 +2269,12 @@ namespace MWMechanics
                     // twice. No knockdown either: the owner's kd rides the claim.
                     const bool placedAvatar = !isPlayer && MWMP::avatarsPlaced()
                         && MWMP::isAvatar(mPtr.getCellRef().getRefNum());
-                    if (!inwater && !placedAvatar)
+                    // NOR DOES A FRIEND'S COPY (OT3-1063 finding 576). It has the Acrobatics of the game's first
+                    // NPC record (5), so every drop of 7 m laid it flat while its friend ran on (30 stays up to
+                    // 14 m, 50 to 24 m). A fall that floors the friend comes with their bars (finding 382).
+                    const bool friendsCopy
+                        = MWMP::isClient() && MWMP::isPlayerPuppet(mPtr.getCellRef().getRefNum());
+                    if (!inwater && !placedAvatar && !friendsCopy)
                         healthLost = getFallDamage(mPtr, height);
 
                     if (healthLost > 0.0f)
