@@ -99,6 +99,20 @@ test('OT3-1178: only the shadow map turns, the room keeps its light; no light is
   srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb lamp shadow = false\n/);
 });
 
+test('OT3-1672: indoor shadows stay on every tier until the maintainer\'s yes; ?indoorshadow=0|1 decides for one boot', page, () => {
+  const key = 'Shadows/enable indoor shadows';
+  for (const tier of ['low', 'mid', 'high']) {
+    assert.equal(pageSettings(`?tier=${tier}`).get(key), undefined, `${tier}: the engine's own default stands`);
+    assert.equal(pageSettings(`?tier=${tier}&indoorshadow=1`).get(key), undefined, `${tier} ?indoorshadow=1`);
+    assert.equal(pageSettings(`?x=1&indoorshadow=0&tier=${tier}`).get(key), 'false', `${tier} ?indoorshadow=0`);
+  }
+  assert.equal(pageSettings('?indoorshadow=01').get(key), undefined);
+});
+
+test('OT3-1672: the engine default the page leaves alone: indoor shadows on', engine, () => {
+  srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nenable indoor shadows = true\n/);
+});
+
 test('OT3-1133: contact shadows leave the post chain string alone; ?contact=1 works on low', page, () => {
   const key = 'Post Processing/web contact shadows';
   assert.equal(pageSettings('?tier=low&contact=1').get(key), 'true');

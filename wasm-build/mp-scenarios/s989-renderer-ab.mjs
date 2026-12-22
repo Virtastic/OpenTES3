@@ -85,6 +85,7 @@ import { blackLand, compareImages, decodePng, diffImage, encodePng, parityVerdic
 import { chromeCpuSnapshot, cpuLine, cpuUsage, gpuProcessMemory } from '../gpu-memory.mjs';
 import { AB_HOUR, AB_WEATHER, abPlan, abVerdict, bootSummary, cpuTable, deadClient, frameSummary, poseApart, pushAll, wgpuPerfLine } from '../renderer-ab.mjs';
 import { SERVER_RULES, poseCheck } from '../look-ab.mjs';
+import { enterDoor } from './_journey.mjs';
 import { forceWeather, hourStill, pinHour, pinViewDistance, poseNow, reachPose, settleScene, setupCamera, snapToSpot, viewDistNow } from './_fixedpose.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -173,7 +174,7 @@ async function measureRun(ctx, sc, renderer) {
   const t0 = Date.now();
   let c = null;
   try {
-    c = await ctx.launchClient(name, `&tier=${TIER}${renderer === 'webgl2' && TERRAINDIAG ? '&terraindiag=1' : ''}${EXTRA_QUERY}`, { ...BOOT, startCell: scene, renderer,
+    c = await ctx.launchClient(name, `&tier=${TIER}${renderer === 'webgl2' && TERRAINDIAG ? '&terraindiag=1' : ''}${EXTRA_QUERY}`, { ...BOOT, startCell: sc.start ?? scene, renderer,
       chromeArgs: UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [] });
     const harnessJoinS = (Date.now() - t0) / 1000;
     await c.dismissTour();
@@ -203,7 +204,7 @@ async function measureRun(ctx, sc, renderer) {
     for (const r of sc.regions) if (!run.weatherFiled.includes(r)) run.problems.push(`${WX_NAME} not filed in ${r} (ChangeWeather on ${sc.ref})`);
     run.camera = await setupCamera(ctx, c, sc.ref);
     ctx.log(`${scene} ${renderer}: ${WX_NAME} filed in ${run.weatherFiled.join(', ') || 'nothing'}; camera ${run.camera}, vanity off; ${WEATHER_S} s for the sky`);
-    await ctx.sleep(WEATHER_S * 1000);
+    if (!sc.interior) await ctx.sleep(WEATHER_S * 1000);
     // OT3-1008: what the controller chose on its own until now, then the tier's ceiling for the shots.
     const pin = await pinViewDistance(ctx, c, { to: 'max' });
     run.viewDistFree = { vd: pin.free.vd, why: pin.free.raw, ceiling: pin.free.ceiling };
@@ -211,14 +212,22 @@ async function measureRun(ctx, sc, renderer) {
     if (!pin.ok) run.problems.push(pin.problem);
     ctx.log(`${scene} ${renderer}: view distance free ${pin.free.raw}; ${pin.ok ? `pinned at ${pin.pinned.vd}` : `NOT PINNED: ${pin.problem}`}`);
 
+    let views = sc.views;
+    if (sc.interior) { // through its own door; every view is from where the door leads
+      await enterDoor(ctx, c, sc.interior);
+      await ctx.sleep(2000);
+      const at = await poseNow(c);
+      views = views.map((v) => ({ ...v, x: at.x, y: at.y, z: at.z }));
+    }
+
     const engineMs = [];
     const cpuRun0 = chromeCpuSnapshot(c.chromePid);
     let spot = null;
-    for (const v of sc.views) {
+    for (const v of views) {
       const firstAtSpot = v.spot !== spot;
       let reached;
       try {
-        reached = await reachPose(ctx, c, v, { snap: firstAtSpot, rec: sc.ref });
+        reached = await reachPose(ctx, c, v, { snap: firstAtSpot && !sc.interior, rec: sc.ref });
       } catch (e) {
         run.shots.push({ spot: v.name, error: `pose: ${errMsg(e)}` });
         ctx.log(`${scene} ${renderer} ${v.name}: POSE FAILED ${errMsg(e)}`);
@@ -234,7 +243,7 @@ async function measureRun(ctx, sc, renderer) {
       // The settle may take a while: the pose is read again right before the shot.
       let chk = poseCheck(v, await poseNow(c));
       if (!chk.ok) {
-        try { chk = await reachPose(ctx, c, v, { snap: chk.moved, rec: sc.ref }); } catch (e) {
+        try { chk = await reachPose(ctx, c, v, { snap: chk.moved && !sc.interior, rec: sc.ref }); } catch (e) {
           run.shots.push({ spot: v.name, error: `pose drifted before the shot: ${errMsg(e)}` });
           ctx.log(`${scene} ${renderer} ${v.name}: POSE DRIFTED ${errMsg(e)}`);
           continue;

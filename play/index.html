@@ -4847,6 +4847,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // ?noshadow=1 (QA) disables shadows entirely for A/B — confirms whether the hard-edged
            // "swimming" patches on flat surfaces (esp. water) are the shadow cascade boundary.
            'enable shadows = ' + (/[?&]noshadow=1\b/.test(location.search) ? 'false' : 'true') + '\n' +
+           // OT3-1672: indoors only people cast, and on low their one map covers 7 m, so a shadow comes up beside the
+           // player, for an estimated 0.2-0.4 ms. Turning them off on low removes something a player sees: on until the
+           // maintainer has seen the pair (s2005). ?indoorshadow=0 for one boot, any tier.
+           (/[?&]indoorshadow=0(?:&|#|$)/.test(location.search) ? 'enable indoor shadows = false\n' : '') +
            // SWIM FIX (live-confirmed 2026-07-06): the residual shadow "swim" was CASCADE TRANSITIONS --
            // with 3 PSSM cascades objects crossing the split boundaries got re-shadowed at a different
            // cascade resolution as the camera moved -- so the web went to ONE cascade of 8192 over
