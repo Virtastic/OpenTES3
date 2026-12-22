@@ -1159,10 +1159,12 @@ export class ContentTable {
    *  OT3-270: a phase-relevant ref or a story actor. OT3-511: an actor whose death a quest stage needs.
    *  Finding 632: and one whose own OnDeath counts a global kept per character (Aesliip's ten frost
    *  atronachs: `set deaddaedra to deaddaedra + 1`, and the tenth writes the journal), or whose own
-   *  death script pays or moves its killer (finding 691: Lord Dregas Volar). */
+   *  death script pays or moves its killer (finding 691: Lord Dregas Volar), or whom a line sets others on
+   *  (finding 626: Athyn Sarethi, set upon in HR_GuardSarethi). */
   storyRelevant(cellKey: string, refKey: string, recordId: string | undefined): boolean {
     return this.isPhaseRef(cellKey, refKey)
-      || (recordId !== undefined && (this.storyActors.has(recordId) || this.hasKillStage(recordId) || this.hasDeathStory(recordId) || this.countsForCharacter(recordId)));
+      || (recordId !== undefined && (this.storyActors.has(recordId) || this.hasKillStage(recordId) || this.hasDeathStory(recordId) || this.countsForCharacter(recordId)
+        || this.inDialogueFight(recordId)));
   }
 
   private countsForCharacter(actor: string): boolean {
@@ -1253,6 +1255,13 @@ export class ContentTable {
       if ((r[0] === sp || r[0] === '*') && r[2] === tg && !out.includes(r[1])) out.push(r[1]);
     }
     return out;
+  }
+  /** Finding 626: does a dialogue result set this actor on another NPC, or another NPC on it (dialogueFights)?
+   *  Its death there is a quest's: dead for the characters whose fight it was, back for the others soon. */
+  inDialogueFight(recordId: string): boolean {
+    const id = recordId.toLowerCase();
+    const rows = Array.isArray(this.doc.dialogueFights) ? this.doc.dialogueFights : [];
+    return rows.some((r) => Array.isArray(r) && r.length === 3 && (r[1] === id || r[2] === id));
   }
   /** Finding 056: the actors whose calm `script` may order: a 'stopcombat' line, or a 'fight' line
    *  setting exactly `fight`. Empty when the data has none (or the table predates it). */

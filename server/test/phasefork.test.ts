@@ -1633,6 +1633,32 @@ test('OT3-511 wired: a hostile actor a quest stage needs dead (story-kills, no p
   assert.equal((await viewOf(a)).disabled.includes(NEST), true, 'but stays gone for its killer');
 });
 
+// Finding 626 (HR_GuardSarethi): Athyn Sarethi's greeting sets the two assassins on Athyn himself
+// (dialogueFights, finding 055). He is no phase ref and no kill target, so his death took the
+// open-world rule: one player's quest left the Redoran councilor dead for everybody for 72 h.
+test('finding 626 wired: a quest giver killed in the fight a conversation ordered is dead for its owner only, back for the others after 2 h', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', {}, undefined, false,
+    { dialogueFights: [['athyn sarethi', 'arsyn salas', 'athyn sarethi']] });
+  const a = await join('Avis');
+  const b = await join('Brannoc'); // a stranger in the same room
+  const LORD = 'c:67:1';
+  server.world.onOrderedFight!('c:68:1', 'Athyn Sarethi', a.id);
+  peer.sendEvent('ActorDeath', { ref: R(67), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'athyn sarethi' });
+  peer.sendEvent('ActorDeath', { ref: R(69), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'bandit' });
+  await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length >= 2, 'deaths relayed');
+  await settle(300);
+  const d = await deathDoc(server);
+  assert.equal(d[LORD]!.reset, true, 'a story death');
+  assert.equal(d[LORD]!.openWorld, undefined);
+  assert.equal(d['c:69:1']!.openWorld, true, 'an ordinary bandit beside him: open world');
+  assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'dead for the character whose conversation set them on him');
+  assert.equal(server.phases.wantedKeyOf(b.charId, CELL), undefined, 'no fact for the stranger');
+  server.api.world.advanceTime(2.5);
+  const vb = await viewOf(b);
+  assert.equal(vb.deaths.includes(LORD) || vb.disabled.includes(LORD), false, 'past 2 h he stands again for the stranger');
+  assert.equal((await viewOf(a)).disabled.includes(LORD), true, 'and stays dead for the owner of the quest');
+});
+
 // OT3-815 (s716 on 991aa2e6): A fought Barilzar (a resetting shared death) with B in the room, so B's
 // client was told {mine:false} and blocks his ForceGreeting until told otherwise. When his death is
 // forgotten (he stands again for everyone) the 6 h fight record went on telling every entry B was a
