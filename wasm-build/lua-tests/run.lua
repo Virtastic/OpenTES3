@@ -17624,6 +17624,29 @@ do
       string.format('claimed=%s sent=%d said=%d', tostring(claimed), #enabledSent() - before, said))
     V.isVariant = hadIs
   end
+  -- FINDING 450: an item Lua made (world.createObject) and moved into a pack or a chest is
+  -- "disabled" by the engine as it leaves the draft cell. Nothing could ever address it, yet each
+  -- one took a slot of the 20-a-second note meter: a pack of 60 stacks held every script's note
+  -- back three seconds.
+  do
+    local merged, moved, placed = ref('gold_001', false), ref('iron arrow', false), ref('p_restore_health_s', false)
+    merged.contentFile, merged.id, merged.count = nil, '@0x2b1e', 0 -- joined a stack
+    moved.contentFile, moved.id, moved.count, moved.parentContainer = nil, '@0x2b1f', 20, wall
+    placed.contentFile, placed.id, placed.count = nil, '@0x2b20', 1 -- a script's PlaceAtMe, its net id still to come
+    local printed = #env.calls.prints
+    local function claim(o, n)
+      n = n or {}
+      return objects.claimEnableNote({ kind = 'enable', ref = o, cellKey = '0,0', on = n.on == true, script = n.script })
+    end
+    local a, b = claim(merged), claim(moved)
+    check('finding 450: an item that went into a pack or a stack takes no slot of the note meter, and is not said',
+      a == false and b == false and #env.calls.prints == printed,
+      string.format('merged=%s moved=%s said=%d', tostring(a), tostring(b), #env.calls.prints - printed))
+    check('finding 450: ... a placed object still waiting for its net id is reported as before', claim(placed) == true)
+    wall.count = 0
+    check('finding 450: ... and so is a content object that went away', claim(wall, { script = 'x' }) == true)
+    wall.count = nil
+  end
   C.contentFiles, C.getFormId = hadList, hadForm
   package.loaded['scripts.mp.objects'] = nil
 end

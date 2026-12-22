@@ -3299,6 +3299,16 @@ function objects.claimEnableNote(n)
         n._claimed = false
         return false
     end
+    -- FINDING 450: AN ITEM ON ITS WAY INTO A PACK WAS NOT DISABLED BY ANYBODY. Every item Lua makes
+    -- and moves into an inventory leaves the draft cell through World::disable, which notes it.
+    -- Nothing can address such an item, so the note was dropped at the send, after it had held a
+    -- slot of the 20-a-second meter: every pack restored or avatar dressed held the scripts' own
+    -- notes back a second for each 20 stacks. A placed object still waiting for its net id is not
+    -- in a pack and has a count, so it passes.
+    if not on and addrOf(obj) == nil then
+        local okI, inPack = pcall(function() return obj.count == 0 or obj.parentContainer ~= nil end)
+        if okI and inPack then n._claimed = false; return false end
+    end
     -- OT3-278: the ref usually does NOT resolve here (unloaded cell): obj.recordId needs the
     -- live object and throws "Object is not available"; obj.id does not. Read it guarded.
     local okR, rid = pcall(function() return obj.recordId end)
