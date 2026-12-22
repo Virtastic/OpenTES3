@@ -524,6 +524,7 @@
       // runs of printable bytes): the page resolves and fetches those next.
       // No regex and no backslash here: this is a template literal.
       const TEX_ENDS = ['.dds', '.tga', '.bmp'];
+      const texScanned = new Map(); // pkey|offset of a model -> the texture names it carries
       function textureNames(bytes) {
         const out = new Set();
         let run = '';
@@ -578,17 +579,47 @@
         };
         const lane = async () => { while (next < jobs.length) await one(jobs[next++]); };
         await Promise.all(urgent ? [lane(), lane(), lane(), lane()] : [lane(), lane()]);
+        // Finding 660: A MODEL WHOSE CHUNK THIS REQUEST DID NOT FETCH IS SCANNED TOO. The page leaves out
+        // a chunk it holds in memory (most of the boot's) or named before, and only the chunks fetched
+        // here were in keep: every model in the others was skipped, its textures never named, and each
+        // was a blocking read as it came into view (prod 2026-12: 10 new characters stepping off the
+        // prison ship, tx_vine_01.dds). Those chunks are read back from this device's store, never
+        // downloaded for this; one or two are held at a time, and each model is scanned once a page.
+        const near = new Map();
+        const held = async (fi, s) => {
+          const k = fi + ':' + s;
+          let b = keep.get(k) || near.get(k);
+          if (b) return b;
+          if (!urgent) while (fg > 0) await nap(25);
+          const f = m.files[fi], ckey = 'https://sfs.chunk/' + encodeURIComponent(f.pkey) + '/' + s;
+          const flying = pfFlight.get(ckey);
+          if (flying) b = await flying.done;
+          if (!b) b = await opfsGet(f.pkey, s, Math.min(s + chunk, f.size), chunk);
+          if (!b && !cacheDead) b = await cacheRead(ckey);
+          if (b) { near.set(k, b); if (near.size > 2) near.delete(near.keys().next().value); }
+          return b;
+        };
         const tex = new Set();
-        for (const [fi, off, size] of m.meshes || []) {
-          const bytes = new Uint8Array(size);
-          let ok = true;
-          for (let s = Math.floor(off / chunk) * chunk; s < off + size && ok; s += chunk) {
-            const b = keep.get(fi + ':' + s);
-            if (!b) { ok = false; break; }
-            const from = Math.max(off, s), to = Math.min(off + size, s + b.length);
-            bytes.set(b.subarray(from - s, to - s), from - off);
+        const scan = (m.meshes || []).slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); // neighbours share a chunk
+        for (const [fi, off, size] of scan) {
+          const sk = m.files[fi].pkey + '|' + off;
+          let names = texScanned.get(sk);
+          if (!names) {
+            const bytes = new Uint8Array(size);
+            let ok = true;
+            try {
+              for (let s = Math.floor(off / chunk) * chunk; s < off + size && ok; s += chunk) {
+                const b = await held(fi, s);
+                if (!b) { ok = false; break; }
+                const from = Math.max(off, s), to = Math.min(off + size, s + b.length);
+                bytes.set(b.subarray(from - s, to - s), from - off);
+              }
+            } catch (err) { ok = false; }
+            if (!ok) continue;
+            names = textureNames(bytes);
+            texScanned.set(sk, names);
           }
-          if (ok) for (const t of textureNames(bytes)) tex.add(t);
+          for (const t of names) tex.add(t);
         }
         postMessage({ prefetched: m.id, fetched, chunks: jobs.length, tex: [...tex] });
       }
