@@ -22,6 +22,8 @@
 // world's content list (src/core/tables.ts).
 
 import type { ContentLock } from '../phase/inventory';
+import type { CellFacts } from '../phase/facts';
+import { layer } from '../phase/layers';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -483,6 +485,7 @@ export class ContentTable {
     const dayCounters = new Set<string>();
     const dayKeepers = new Set<string>(); // finding 1280
     this.onceHidden = new Map();
+    this.ways = new Map();
     const forgiving = new Set<string>(); // finding 1281
     this.talkGated = new Set();
     for (const [id, row] of Object.entries(table)) {
@@ -492,6 +495,8 @@ export class ContentTable {
       }
       const once = row?.run === 'client' ? row.analysis?.hidesOnce : undefined;
       if (once && typeof once === 'object') this.onceHidden.set(id.toLowerCase(), new Map(Object.entries(once).map(([k, v]) => [k.toLowerCase(), Number(v)])));
+      const way = (row?.analysis as { wayOpened?: { shown?: unknown; gone?: unknown } } | undefined)?.wayOpened; // finding 886
+      if (way && Array.isArray(way.shown) && Array.isArray(way.gone) && way.gone.length > 0) this.ways.set(id.toLowerCase(), { shown: way.shown.map(String), gone: way.gone.map(String) });
       const dayCounter = row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('day-counter');
       if (dayCounter) dayCounters.add(id.toLowerCase());
       if (row?.run === 'client' && Array.isArray(row?.why) && row.why.includes('story-global')) storyScripts.add(id.toLowerCase());
@@ -892,6 +897,22 @@ export class ContentTable {
   hidByOwnScript(cellKey: string, refKey: string, vars: Record<string, number>): boolean {
     const once = this.onceHidden.get(this.clientLocalScripts.get(refKey) ?? '');
     return once !== undefined && !this.isPhaseRef(cellKey, refKey) && Object.entries(vars).some(([k, v]) => once.get(k.toLowerCase()) === v);
+  }
+  /** Finding 886: script -> what it shows once for its player, and what it hides for good in the same breath
+   *  (script-classes.json analysis.wayOpened: the Puzzle Canal's bridges; the glow and the force field). */
+  private ways = new Map<string, { shown: string[]; gone: string[] }>();
+  /** The refs of this cell that stay shown to a character with these facts: they opened that way (every
+   *  ref it hides for good is hidden for them). `script`: only the ways of that script. */
+  openedWay(cellKey: string, facts: CellFacts | undefined, script?: string): ReadonlySet<string> {
+    const out = new Set<string>();
+    if (!facts) return out;
+    const here = (id: string): string[] => this.phaseRefsOf(id).filter((r) => r.cellKey.toLowerCase() === cellKey.toLowerCase()).map((r) => r.refKey);
+    for (const [id, way] of this.ways) {
+      if (script !== undefined && script.toLowerCase() !== id) continue;
+      if (!way.gone.every((g) => { const refs = here(g); return refs.length > 0 && refs.every((r) => layer(facts[r], 'disabled') !== undefined); })) continue;
+      for (const s of way.shown) for (const r of here(s)) out.add(r);
+    }
+    return out;
   }
   get clientLocalRefCount(): number { return this.clientLocalScripts.size; }
   /** Finding 130 (OT3-1594): member-writes.json -- writer cellKey -> target cellKey -> refKey ->

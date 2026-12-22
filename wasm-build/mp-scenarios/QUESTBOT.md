@@ -663,7 +663,17 @@ bash ci/jenkins/run-quest-matrix.sh --fast --modes pair                     # th
 ```
 
 The same command goes on where it stopped; `--slices n` stops after n slices of `--minutes` (110).
-Output: `quest-matrix/fast-<head>/`, `report-<mode>.md` and `summary.txt` there. A new head is a new folder.
+Output: `quest-matrix/fast-<head>-<renderer>/`, `report-<mode>.md` and `summary.txt` there. A new head is a new
+folder, and so is the other renderer.
+
+**Renderer and frame rate.** WebGPU unless `HARNESS_RENDERER=webgl2` says otherwise (also without `--fast`); the
+harness image needs `WEBGPU=1` and the engine `OMW_WEBGPU=1`. Browsers start one at a time, until joined. A
+software renderer stops the whole run before a plan is played (`<out>/STOPPED` says why), and so does a wrong
+renderer on the first browsers. A browser that changes to another renderer later is closed and its plan played
+again. Under 8 frames a second (`S2073_MIN_FPS`) at the end of three plans in a row, there is one browser (or pair)
+fewer. Another browser starts only with `S2073_CLIENT_GB` (2.5 on WebGPU, assumed, not measured) to spare over 8 GB.
+The report's head names the renderer, the most browsers at once, the lowest and middle frame rate and every plan
+that ended under 8.
 
 **Order.** Tier 1: never played by a kept matrix run, and its code changed since 2026-12-04 (the audits in
 `docs/quest-audit/` that name a fix, and plans with deaths, escorts or quest scripts). Tier 2: never

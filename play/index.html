@@ -2806,6 +2806,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      stars:    { q: /[?&]stars=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web star field = true$/m },
      grasstint: { q: /[?&]grasstint=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ground tint = true$/m },
      wind: { q: /[?&]wind=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web wind sway = true$/m },
+     grain: { q: /[?&]grain=([01])(?:&|#|$)/, tiers: 'mid high', igpu: false, cfg: /^web self grain = true$/m },
      ownstage: { q: /[?&]ownstage=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^object paging script state = true$/m },
      todease: { q: /[?&]todease=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ease time of day = true$/m },
      blizzard: { q: /[?&]blizzard=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web blizzard anchor = true$/m },
@@ -5397,6 +5398,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
               ? 'actor skin = true\n' : '') +
            (__outdoor('stars') ? 'web star field = true\n' : '') + // OT3-2068: small stars and the Milky Way
            (__outdoor('wind') ? 'web wind sway = true\n' : '') + // OT3-1253: plants bend in the wind (off until the maintainer's yes; ?wind=1)
+           (__outdoor('grain') ? 'web self grain = true\n' : '') + // OT3-2213: grain up close (row 67, 2026-12-22: mid and high)
            // OT3-1199: PBR-lite (see __pbr above).
            (__pbr ? 'pbr lite = true\n' + 'pbr ambient specular = ' + __pbr.ambient + '\n' + 'pbr wetness = ' + __pbr.wet + '\n' +
               'pbr glass = ' + __pbr.glass + '\n' + 'pbr painted = ' + __pbr.painted + '\n' : '') +

@@ -104,6 +104,8 @@ const quests = (name: string, spec: string, n: number, m: number): SoakStep =>
  *  and not measured: 30 % where everybody arrives, 28 % in two towns and at quest places, 42 % over 25 separate areas. */
 export const XMAS_TOWNS: Readonly<Record<number, string>> = { 100: 'seyda:40,balmora:32,vivecfq:22,questcells:6', 200: 'seyda:80,balmora:64,vivecfq:44,questcells:12', 256: 'seyda:104,balmora:82,vivecfq:55,questcells:15' };
 export const XMAS_EVENING: Readonly<Record<number, string>> = { 100: 'seyda:30,balmora:15,vivecfq:8,questcells:5,spread25:42', 200: 'seyda:60,balmora:30,vivecfq:16,questcells:10,spread25:84', 256: 'seyda:77,balmora:38,vivecfq:21,questcells:12,spread25:108' };
+/** Christmas night's first hour: everybody new stands in Seyda Neen or has just walked to Balmora. `o` is the worst case, one cell. */
+export const XMAS_START: Readonly<Record<string, string>> = { s100: 'seyda:60,balmora:40', s200: 'seyda:120,balmora:80', o200: 'seyda:200' };
 /** One quest of the main story, each guild, house, temple and cult, the writs, the vampires, both expansions and the colony. */
 export const FACTION_QUESTS = ['a1_6_addhiranirrinformant', 'b1_unifyurshilaku', 'fg_khajiitbounty', 'mg_stopcompetition', 'tg_ss_greedyslaver', 'il_gnisisblight',
   'tt_falseincarnate', 'ic15_missing_limeware', 'eb_shipment', 'hh_disguisedarmor', 'hr_calderacorrupt', 'ht_theranaclothes', 'mt_writyasalmibaal',
@@ -113,7 +115,7 @@ const factions = (s: SoakStep): SoakStep => ({ ...s, args: [...s.args, '--iso-jo
 export const PROFILES: Record<string, SoakProfile> = {
   xmas: {
     name: 'xmas',
-    about: '100, 200 and 256 players with quests of every faction, the live cap and valve (256, 72/0.9): t = the towns, e = an evening over 28 areas, eq = the same with the queue and no quests (for one peer)',
+    about: '100, 200 and 256 players with quests of every faction, the live cap and valve (256, 72/0.9): t = the towns, e = an evening over 28 areas, eq = the same with the queue and no quests (for one peer), s = everybody in Seyda Neen and Balmora, o = all in Seyda Neen',
     config: 'playtest',
     minutes: 6,
     gates: GATES,
@@ -124,6 +126,7 @@ export const PROFILES: Record<string, SoakProfile> = {
       ...[100, 200, 256].map((n) => factions(quests(`t${n}`, XMAS_TOWNS[n]!, n, m))),
       ...[100, 200, 256].map((n) => factions(quests(`e${n}`, XMAS_EVENING[n]!, n, m))),
       queued(groups('eq256', XMAS_EVENING[256]!, 256, m)),
+      ...Object.entries(XMAS_START).map(([name, spec]) => factions(quests(name, spec, Number(name.slice(1)), m))),
     ],
   },
   // Section 4.3 of the audit: "ten testers in one town" is the unmeasured case. town10 is that;

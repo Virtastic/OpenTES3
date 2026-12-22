@@ -1,6 +1,6 @@
 # Sharper surfaces up close, from the player's own textures (pass 323)
 
-OT3-1065, notes only; ticket OT3-2213. **Priority P2** (a look). Covers OT3-1158 (sharper textures) and replaces the hand-made detail texture of OT3-1143. Nothing here is
+OT3-1065, notes only; step 1 landed as OT3-2213. **Priority P2** (a look). Covers OT3-1158 (sharper textures) and replaces the hand-made detail texture of OT3-1143. Nothing here is
 hosted, so no licence question for steps 1 and 2.
 
 ## How coarse the textures are (computed from the retail files)
@@ -24,14 +24,18 @@ files as stored, without generated maps). Memory does not forbid sharper ones.
 
 ## 1. The texture's own grain (recommended)
 
-> **Drafted in pass 324: `~/opentes3-work/gfx-diffs-combined/self-grain.diff`, off on every tier until row 67 is answered (`?grain=1` shows it).** What changed against the text below:
-> - **The list is 184 names, not a rule by word.** With the evenness test alone bricks showed small bricks inside them, `tx_imp_plain_01` lines and
->   `tx_wall_stone_01` stones in stones. A second test throws out textures with a joint or a seam (a row or column that stands out by 1.6 times the average detail). So brick, tile and jointed walls stay as they are,
->   and the shares of 60-72% below are too high; they were not worked out again. Tool: `grain/grain-scan.mjs`. About 8 of the 184 were looked at, enlarged six times: docks, grass, two cobblestones, Dwemer wall, cave rock, stucco, thatch. All good.
-> - **The ground near the player is drawn by `terrain_layers.frag`, not `terrain.frag`:** up to four layers in one pass, so up to 8 more reads there, not 2. The cost on the ground is therefore above the estimate below. Measure it with `gpuMs` before it goes on for low.
-> - Pieces merged into a texture atlas have no name of their own and get no grain.
-> - Checked: with the draft in, every shader the web build can ask for expands and translates to WebGPU. Not baked, not seen in the game.
-
+> **Landed 2026-12-22 (row 67 decided yes: on for mid and high, off on low and on integrated graphics; `?grain=0|1`). Not baked and not seen in the game yet.** What is in the code, where it differs from the text below:
+> - **The list (`materials.yaml` `grain:`) is 164 whole names, not a rule by word.** Every name of the draft's 184 was drawn with the shader's own formula from the retail file at 3 to 4 times size and looked at. 23 went out:
+>   letters, carved lines, rivets, barnacles, cracked mud and seams showed small copies of themselves, and on snow it adds nothing. Three came in: the timber of the Seyda Neen docks, houses and ship (`tx_wood_wethered`,
+>   `tx_wood_brown_posts_02`, `tx_wood_brown_shelf`), without which no post changed. Brick, tile and jointed walls stay as they are. The shares of 60-72% below are too high; they were not worked out again.
+> - **Who uses them (all 7,319 retail meshes read):** no creature, body, clothing, weapon or book; signs, tapestries and banners only for their wooden frame. None of them has a moving texture.
+> - **The near ground is `terrain_layers.frag`:** up to four layers in one pass, two reads for each layer that lies at that point (none for the others), so 2 reads on most ground and 8 at worst.
+> - **It cannot shimmer more than the texture itself:** the finer read never steps over more than one texel per screen pixel (computed and tested by running the shader's function on the host). Exactly 1, with nothing read, under 2 times stretching.
+> - The value is given back to 0 for a part with an unlisted texture under a listed one, and the inventory figure has its own 0.
+> - Pieces merged into a texture atlas and the far ground have no texture name and get no grain. Textures of a mod under other names get none either.
+> - **Integrated graphics: off**, because the cost there is only estimated (0.3-0.5 ms in a room on a UHD 620; the ground can cost more). `?grain=1` still shows it. Read `gpuMs` before it goes on there or on low.
+> - Pictures: s2009 (`OUTDOOR_LOOKS=grain`: a wall in Balmora, a post and the planks of the docks, the ground, the street as control) and s2005 (`S2005_LOOKS=grain`: a wall in Arrille's shop, his face as control).
+> - Tests: `server/test/selfgrain.test.ts`. No shader key, but `objects.frag`, `terrain.frag` and `terrain_layers.frag` changed: WGSL bake with the engine.
 
 Close up, multiply the surface by the texture's own fine structure at four times the frequency: itself at `uv * 4` divided by its own mip two levels
 down, brightness only, limited to 0.7-1.35. It fades in from 2x to 4x stretching, so nothing changes further off.

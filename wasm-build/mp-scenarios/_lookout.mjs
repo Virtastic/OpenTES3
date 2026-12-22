@@ -47,7 +47,7 @@ export async function climb(ctx, a, { errand = true } = {}) {
     let prev = await poseNow(), still = 0;
     const until = Date.now() + 45_000;
     while (still < 3) {
-      if (Date.now() > until) throw new Error(`A never came to rest ${what}: pose ${JSON.stringify(prev)}`);
+      if (Date.now() > until) throw new Error(`${a.name} never came to rest ${what}: pose ${JSON.stringify(prev)}`);
       await ctx.sleep(1_500);
       const p = await poseNow();
       still = (p && prev && Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z) < 4) ? still + 1 : 0;
@@ -65,14 +65,14 @@ export async function climb(ctx, a, { errand = true } = {}) {
   const hb = String(await a.eval('window.omw.state.selfStats') || '0/0').split('/').map(Number);
   const maxHp = hb[1] + 60;
   await a.cmd(`sethpbase:${maxHp}`);
-  await a.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[1]) >= ${maxHp - 2}`, STEP, "A's max rose by one legal step");
+  await a.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[1]) >= ${maxHp - 2}`, STEP, `${a.name}'s max rose by one legal step`);
   for (const [ox, oy] of [[0, 0], [0, -96], [96, 0], [-96, 0], [0, 96], [160, 0], [0, 160]]) {
     await a.cmd(`sethp:${maxHp}`);
-    await a.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[0]) >= ${maxHp - 10}`, STEP, 'A at full health before the drop');
+    await a.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[0]) >= ${maxHp - 10}`, STEP, `${a.name} at full health before the drop`);
     const tx = LOOKOUT.x + ox, ty = LOOKOUT.y + oy;
     await a.cmd(`snapto:${tx},${ty},${LOOKOUT.z}`);
     await a.waitFor(`(function(p){ return !!p && Math.hypot(p.x - (${tx}), p.y - (${ty})) < 48; })(JSON.parse(window.omw.state.pose||"null"))`,
-      STEP, `A's pose shows the snapto to (${tx},${ty})`);
+      STEP, `${a.name}'s pose shows the snapto to (${tx},${ty})`);
     pa = await settled(`after the snapto to (${tx},${ty})`);
     fromLookout = dist(pa);
     ctx.log(`  try (${ox},${oy}): snapto stood A at z=${Math.round(pa.z)}, ${Math.round(fromLookout)} u from the lookout`);
@@ -81,13 +81,13 @@ export async function climb(ctx, a, { errand = true } = {}) {
     await a.cmd(`tpz:${Math.round(LOOKOUT.z + 80 - g.z)}`);
     // The hop is ~1000 u; a body that missed the gallery is back on the ground within a few
     // frames, so a lift this poll never saw is a miss, not a stuck command.
-    await a.waitFor(`(JSON.parse(window.omw.state.pose||"null")||{z:-1e9}).z > ${Math.round(g.z + 300)}`, STEP, 'A lifted by tpz')
+    await a.waitFor(`(JSON.parse(window.omw.state.pose||"null")||{z:-1e9}).z > ${Math.round(g.z + 300)}`, STEP, `${a.name} lifted by tpz`)
       .catch((e) => ctx.log(`  try (${ox},${oy}): the lift was not seen (${e.message.split('\n')[0]})`));
     pa = await settled(`after the drop at (${tx},${ty})`);
     fromLookout = dist(pa);
     ctx.log(`  try (${ox},${oy}): dropped onto z=${Math.round(pa.z)}, ${Math.round(fromLookout)} u from the lookout`);
     if (fromLookout < 400) break;
   }
-  ctx.log(`A at (${Math.round(pa.x)},${Math.round(pa.y)},${Math.round(pa.z)}), ${Math.round(fromLookout)} u from the lookout`);
-  assert.ok(fromLookout < 512, `A must stand within 512 u of the lookout to start the walk (${Math.round(fromLookout)} u)`);
+  ctx.log(`${a.name} at (${Math.round(pa.x)},${Math.round(pa.y)},${Math.round(pa.z)}), ${Math.round(fromLookout)} u from the lookout`);
+  assert.ok(fromLookout < 512, `${a.name} must stand within 512 u of the lookout to start the walk (${Math.round(fromLookout)} u)`);
 }

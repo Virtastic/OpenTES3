@@ -223,6 +223,7 @@ namespace MWRender
         // the NIF sphere maps x2.5 (M3), all read at startup.
         resourceSystem->getSceneManager()->setPbrLite(Settings::shaders().mPbrLite, Settings::shaders().mPbrPainted);
         resourceSystem->getSceneManager()->setWindSway(Settings::shaders().mWebWindSway); // OT3-1253
+        resourceSystem->getSceneManager()->setSelfGrain(Settings::shaders().mWebSelfGrain); // OT3-2213
         NifOsg::Loader::setEnvMapScale(Settings::shaders().mPbrLite ? SceneUtil::Pbr::kEnvMapScale : 1.f);
 #ifdef __EMSCRIPTEN__
         // OT3-1157: normal (and gloss) maps generated in idle time from the player's own diffuse
@@ -235,6 +236,7 @@ namespace MWRender
             config.mLevel = Settings::shaders().mWebGeneratedNormalMaps;
             config.mBudgetBytes = static_cast<std::size_t>(Settings::shaders().mWebGeneratedMapsBudget) << 20;
             config.mFrameMsTarget = Settings::shaders().mWebGeneratedMapsFrameMs;
+            config.mPainted = Settings::shaders().mPbrPainted;
             config.mNormalPattern = Settings::shaders().mNormalMapPattern;
             config.mSpecularPattern = Settings::shaders().mSpecularMapPattern;
             Resource::ImageManager* imageManager = resourceSystem->getImageManager();
@@ -465,6 +467,9 @@ namespace MWRender
         // (MWRender::setSkinAmount, only while [Shaders] actor skin is on). No define: a uniform branch
         // in objects.frag, so the switch adds no WebGPU permutation (pass 278).
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("skinAmount", 0.f));
+        // OT3-2213: 0 = no grain; the shader visitor (objects) and terrain/material.cpp (ground) set the others.
+        sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("selfGrain", 0.f));
+        sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("layerGrain", osg::Vec4f()));
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("distortionStrength", 0.f));
         // OT3-1185: the first-person root overrides it (NpcAnimation::setRenderBin); every other draw
         // with the objects shader must get (0, 0) back, or a program shared with the arms keeps their value.
@@ -1126,11 +1131,14 @@ namespace MWRender
             }
         }
 
-        // The enclosure (share of land within 1.5 cells) only matters where the region can be swamp;
-        // 24 height reads once a second.
+        // The land within 1.5 cells: the swamp's share where the region can be swamp, and how open the water is to the sea,
+        // for the surf (OT3-2528). 24 height reads once a second.
         mWaterEnclosureTimer -= dt;
-        if (swampiness <= 0.f)
+        if (!cell || !cell->isExterior())
+        {
             mWaterSwampTarget = 0.f;
+            mWaterOpen = 0;
+        }
         else if (mWaterEnclosureTimer <= 0.f || !mWaterLookInit)
         {
             mWaterEnclosureTimer = 1.f;
@@ -1145,6 +1153,7 @@ namespace MWRender
                     land[n++] = getTerrainHeightAt(at, cell->getWorldSpace()) > level;
                 }
             mWaterSwampTarget = WaterLook::swampAt(swampiness, land, WaterLook::kEnclosureRings, WaterLook::kEnclosureDirs);
+            mWaterOpen = WaterLook::openDirections(land, WaterLook::kEnclosureRings, WaterLook::kEnclosureDirs);
         }
 
         const WaterLook::Mixed target = WaterLook::waterAt(classId, mWaterSwampTarget);
@@ -1159,6 +1168,7 @@ namespace MWRender
             mWaterDeep[i] = WaterLook::approach(mWaterDeep[i], target.deep[i], t);
         }
         mWaterCaustics = WaterLook::approach(mWaterCaustics, target.caustics, t);
+        mWaterSurf = WaterLook::approach(mWaterSurf, WaterLook::surfFor(mSky->getBaseWindSpeed(), mWaterOpen, interior), t, 4.f);
         mWaterLookInit = true;
 
         // U2: the underwater fog colour (level 1 and up; CPU only).
@@ -1178,7 +1188,7 @@ namespace MWRender
             mFog->setUnderwaterLook(1.f, osg::Vec3f(1.f, 1.f, 1.f));
 
         Water::Look look;
-        look.mLook = osg::Vec4f(caustics ? mWaterCaustics : 0.f, colour >= 2 ? 1.f : 0.f, foam ? 1.f : 0.f,
+        look.mLook = osg::Vec4f(caustics ? mWaterCaustics : 0.f, colour >= 2 ? 1.f : 0.f, foam ? mWaterSurf : 0.f,
             Settings::water().mWebShoreTint && !interior ? 1.f : 0.f);
         look.mAbsorb = osg::Vec3f(mWaterK[0], mWaterK[1], mWaterK[2]) / WaterLook::sUnitsPerMetre;
         look.mDeep = osg::Vec3f(mWaterDeep[0], mWaterDeep[1], mWaterDeep[2]);

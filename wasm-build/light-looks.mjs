@@ -4,7 +4,7 @@
 // mp-scenarios/s2005-light-looks-ab.mjs, the test server/test/lightlooks.test.ts.
 //
 // A look is a page switch, so one side of a pair is one boot. The looks act in different places (moonlight outdoors by
-// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and ten cover all.
+// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and twelve cover all.
 import { HOURS, placeNamed } from './drawup.mjs';
 
 const outdoors = (place, hour, pitch) => {
@@ -36,6 +36,12 @@ export const VIEWS = {
     interior: placeNamed('balmora-mages').interior, yaw: -16.8, pitch: 8,
     what: 'Balmora Mages Guild, Ranis Athrys 200 units ahead between a candle behind her and the lantern over the camera',
   },
+  // OT3-2213: the same room, in by the same door, turned to the wall in the south-west: from where the door puts one, plaster, a stone foot,
+  // wooden posts and some of the shop are all in the picture.
+  'arrille-wall': {
+    interior: { cell: "Seyda Neen, Arrille's Tradehouse", outsideCell: '-2,-9', outside: { x: -12415, y: -70046, z: 427 } }, yaw: -120, pitch: 5,
+    what: 'a plastered wall with a stone foot, about 150 units from where the door puts one (tx_wall_plaster_interior, tx_stone_plain_01), between wooden posts',
+  },
   waistworks: {
     interior: placeNamed('vivec-waistworks').interior, yaw: 90, pitch: 5,
     what: 'Vivec, Foreign Quarter Upper Waistworks, down the corridor from the door: paper lanterns, the dark between them',
@@ -43,19 +49,22 @@ export const VIEWS = {
 };
 
 const ROOM = '&lampamb=1&lampshadow=1&skin=1';
-/** One client each. The trees stand still (?wind=0), or every branch would show as a change. `cfg`: the settings lines it must have written ("Section/key" -> value, null = no such line). */
+/** One client each. The trees stand still (?wind=0), or every branch would show as a change. On high the ground stays
+ *  dry (?wet=0): rain before a boot's first picture left it shining, and only on that side of a pair. `cfg`: the settings lines it must have written ("Section/key" -> value, null = no such line). */
 export const BOOTS = {
-  before: { query: '&tier=high&wind=0&moonlight=0&contact=0&lampamb=0&lampshadow=0',
+  before: { query: '&tier=high&wet=0&wind=0&moonlight=0&contact=0&lampamb=0&lampshadow=0',
     cfg: { 'Shaders/web wind sway': null, 'Shaders/web moon light': null, 'Post Processing/web contact shadows': null, 'Shaders/web lamp ambient': null, 'Shaders/web lamp shadow': null } },
-  after: { query: '&tier=high&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0',
+  after: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0',
     cfg: { 'Shaders/web wind sway': null, 'Shaders/web moon light': 'true', 'Post Processing/web contact shadows': 'true', 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': null } },
-  colour: { query: '&tier=high&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&daycolour=1', cfg: { 'Shaders/web wind sway': null, 'Post Processing/web day colour': 'true' } },
-  room: { query: `&tier=high${ROOM}`, cfg: { 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': 'true' } },
-  quada: { query: `&tier=high${ROOM}&lightquad=A`, cfg: { 'Shaders/web lamp shadow': 'true' } },
-  quadb: { query: `&tier=high${ROOM}&lightquad=B`, cfg: { 'Shaders/web lamp shadow': 'true' } },
+  colour: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&daycolour=1', cfg: { 'Shaders/web wind sway': null, 'Post Processing/web day colour': 'true' } },
+  room: { query: `&tier=high&wet=0${ROOM}`, cfg: { 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': 'true' } },
+  quada: { query: `&tier=high&wet=0${ROOM}&lightquad=A`, cfg: { 'Shaders/web lamp shadow': 'true' } },
+  quadb: { query: `&tier=high&wet=0${ROOM}&lightquad=B`, cfg: { 'Shaders/web lamp shadow': 'true' } },
   low: { query: `&tier=low${ROOM}&indoorshadow=1`, cfg: { 'Shadows/enable indoor shadows': null, 'Shaders/actor skin': 'true', 'Shaders/web lamp shadow': 'true' } },
   lowcap: { query: `&tier=low${ROOM}&indoorshadow=1&suncap=1`, cfg: { 'Shaders/web sun cap': 'true' } },
   lowflat: { query: `&tier=low${ROOM}&indoorshadow=0`, cfg: { 'Shadows/enable indoor shadows': 'false', 'Shaders/actor skin': 'true' } },
+  grainoff: { query: `&tier=high${ROOM}&grain=0`, cfg: { 'Shaders/web self grain': null } },
+  grainon: { query: `&tier=high${ROOM}&grain=1`, cfg: { 'Shaders/web self grain': 'true' } },
   lowskin: { query: '&tier=low&lampamb=1&lampshadow=1&skin=0&indoorshadow=1', cfg: { 'Shaders/actor skin': null } },
 };
 
@@ -78,6 +87,8 @@ export const LOOKS = [
     what: 'contact shadows (?contact=0|1)', look: 'A short dark line at the foot of things. No halo round people, no dark film on walls.' },
   { name: 'skin', ticket: 'OT3-1736', on: true, a: 'lowskin', b: 'low', views: ['arrille', 'mages'],
     what: 'low tier: soft skin shading (?tier=low&skin=0|1)', look: 'Faces less like clay.' },
+  { name: 'grain', ticket: 'OT3-2213', on: true, a: 'grainoff', b: 'grainon', views: ['arrille-wall', 'arrille'],
+    what: 'wood, plaster and stone stay sharp up close (?grain=0|1)', look: 'A sharper wall. The control is Arrille: his face, hair and clothes must be the same (he breathes, so his outline may differ).' },
   { name: 'lightquad-a', ticket: 'OT3-1169', on: false, a: 'room', b: 'quada', views: ['arrille', 'mages', 'waistworks'],
     what: 'lamp falloff 1/(1 + 3 (d/r)^2) (?lightquad=A)', look: 'Less glare close to a lamp, a slightly darker room.' },
   { name: 'lightquad-b', ticket: 'OT3-1169', on: false, a: 'room', b: 'quadb', views: ['arrille', 'mages', 'waistworks'],
@@ -152,11 +163,37 @@ export function costNote(a, b) {
   return `GPU ${ms(a.gpuMs)} -> ${ms(b.gpuMs)} ms, the shadow pass ${ms(a.gpuShadow)} -> ${ms(b.gpuShadow)}`;
 }
 
-/** The biggest turn between two readings of a walk's shadow light, in degrees (the counters come every 8th frame). */
-export function biggestTurn(samples) {
-  let most = 0;
-  for (let i = 1; i < samples.length; i++) most = Math.max(most, apartDeg(samples[i - 1], samples[i]) ?? 0);
-  return most;
+/**
+ * How far the lamps' shadow light may turn in `ms`, in degrees: lampaim.hpp eases it with a time constant of 0.3 s, over 90 degrees
+ * at most between two lamps; 5 for the readings. A limit per reading measured the frame rate (41 degrees at 23 fps, 2026-12-22).
+ */
+export const turnAllowed = (ms) => 90 * (1 - Math.exp(-Math.max(0, ms) / 300)) + 5;
+
+/** A walk's readings of the shadow light (`t` in ms): the biggest turn between two, and those faster than the ease can go. */
+export function turnsOf(samples) {
+  const out = { most: 0, ms: 0, jumps: [] };
+  for (let i = 1; i < samples.length; i++) {
+    const deg = apartDeg(samples[i - 1], samples[i]) ?? 0, ms = samples[i].t - samples[i - 1].t;
+    if (deg > out.most) { out.most = deg; out.ms = ms; }
+    if (deg > turnAllowed(ms)) out.jumps.push({ deg, ms });
+  }
+  return out;
+}
+
+/** The slow frames of a sample (frame times in ms, in order): those over twice the median, and when each ended, in s. */
+export function slowFrames(times) {
+  const sorted = [...times].sort((a, b) => a - b), p50 = sorted[Math.floor(sorted.length / 2)] ?? 0;
+  const out = [];
+  let t = 0;
+  for (const ms of times) { t += ms; if (ms > 2 * p50) out.push({ ms: Math.round(ms), at: Math.round(t / 100) / 10 }); }
+  return out;
+}
+
+/** The engine's own longest frame of a view (globalThis.__omwLong, OT3-1825), its biggest parts first. */
+export function longestNote(long) {
+  if (!long || !long.ms) return 'the engine named no frame of 100 ms or more';
+  const parts = Object.entries(long.ms).filter(([, v]) => v >= 5).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  return `the engine's longest: ${Math.round(long.t)} ms, ${parts.map(([k, v]) => `${k} ${Math.round(v)}`).join(', ') || 'no part over 5 ms'}`;
 }
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

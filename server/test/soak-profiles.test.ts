@@ -460,10 +460,13 @@ test('run-playtest-soak.sh --dry-run --profile scale100 --cpus 6.5 --cpuset auto
 
 test('xmas (OT3-2245): the groups add up, the live cap and valve, a quest of every faction', () => {
   const steps = profileSteps('xmas');
-  assert.deepEqual(steps.map((s) => [s.name, s.bots]), [['t100', 100], ['t200', 200], ['t256', 256], ['e100', 100], ['e200', 200], ['e256', 256], ['eq256', 256]]);
+  assert.deepEqual(steps.map((s) => [s.name, s.bots]), [['t100', 100], ['t200', 200], ['t256', 256], ['e100', 100], ['e200', 200], ['e256', 256], ['eq256', 256], ['s100', 100], ['s200', 200], ['o200', 200]]);
   for (const s of steps) assert.equal(parseGroups(s.args[s.args.indexOf('--groups') + 1]!).reduce((a, g) => a + g.count, 0), s.bots, s.name);
   for (const s of steps.filter((x) => x.kind === 'isolation')) assert.equal(s.args[s.args.indexOf('--iso-journal') + 1]!.split(',').length, 19, s.name);
-  assert.ok(steps.at(-1)!.args.includes('--admit-retry'));
+  assert.ok(steps.find((s) => s.name === 'eq256')!.args.includes('--admit-retry'));
+  // Everybody where new players start: no other place, or the frame of the peer is not the crowd's.
+  const placesOf = (n: string) => { const a = steps.find((s) => s.name === n)!.args; return parseGroups(a[a.indexOf('--groups') + 1]!).map((g) => g.name); };
+  assert.deepEqual([placesOf('s100'), placesOf('s200'), placesOf('o200')], [['seyda', 'balmora'], ['seyda', 'balmora'], ['seyda']]);
   const c = getProfile('xmas').overrides!;
   assert.deepEqual([c['server']!['maxPlayers'], c['simPeer']!['admitHeldCellsPerPeer'], c['simPeer']!['admitMinSimReal']], [256, 72, 0.9]);
 });

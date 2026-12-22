@@ -216,7 +216,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   // a busy store's late answers looked the same and lost good chunks; the network copy's put
   // overwrites a poisoned one.
   const deleted = [];
-  const poisoned = { open: async () => ({ match: async () => ({ arrayBuffer: () => new Promise(() => {}) }), delete: async (k) => { deleted.push(k); } }) };
+  const poisoned = { open: async () => ({ match: async () => ({ body: { getReader: () => ({ read: () => new Promise(() => {}) }) } }), delete: async (k) => { deleted.push(k); } }) };
   const p = mk(poisoned, []);
   const t1 = Date.now();
   assert.equal(await p.cacheRead('bsa@0'), undefined, 'a body that never arrives is a miss, not a hang');
@@ -229,7 +229,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   let slow = true;
   const flaky = { open: async () => ({ match: async () => {
     if (slow) { slow = false; return new Promise(() => {}); }
-    return { arrayBuffer: async () => new Uint8Array([7, 8]).buffer };
+    return { body: new Blob([new Uint8Array([7, 8])]).stream() };
   } }) };
   const f = mk(flaky, []);
   assert.equal(await f.cacheRead('x'), undefined);
@@ -241,7 +241,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   // it used to strike and delete regardless: three instant reads killed a healthy store and
   // erased the three chunks they had just read. Wait past the deadline before looking.
   const gone = [];
-  const fine = { open: async () => ({ match: async () => ({ arrayBuffer: async () => new Uint8Array([1]).buffer }),
+  const fine = { open: async () => ({ match: async () => ({ body: new Blob([new Uint8Array([1])]).stream() }),
     delete: async (k) => { gone.push(k); } }) };
   const hmsgs = [];
   const h = mk(fine, hmsgs);
@@ -336,7 +336,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   const src3 = body.slice(0, body.indexOf('onmessage = async'));
   const mk = (caches, fetchImpl) => new Function('fetch', 'AbortController', 'setTimeout', 'clearTimeout', 'caches', 'postMessage', 'Response',
     src3 + '; return readChunk;')(fetchImpl, AbortController, setTimeout, clearTimeout, caches, () => {}, Response);
-  const bytes = (v) => ({ arrayBuffer: async () => new Uint8Array([v, v]).buffer });
+  const bytes = (v) => ({ body: new Blob([new Uint8Array([v, v])]).stream() });
   const later = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
   let fetches = 0;
   const net = async () => { fetches++; return ok(2); };

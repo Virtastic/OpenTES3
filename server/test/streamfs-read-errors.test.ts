@@ -88,11 +88,11 @@ test('OT3-683: a read the worker never picked up is read on the page by a synchr
   const sfs = readFileSync(SFS, 'utf8');
   const loop = /while \(!chunk && Atomics\.load\(S\.ctrl, 0\) !== gen\) \{([\s\S]*?)\n    \}\n/.exec(sfs);
   assert.ok(loop, 'the wait loop');
-  srcMatch(loop[1]!, /if \(src\.url && Atomics\.load\(S\.ctrl, 5\) < gen && performance\.now\(\) - asked > ACK_MS\) \{\s*Atomics\.store\(S\.ctrl, 6, gen\);/);
+  srcMatch(loop[1]!, /if \(stopped \|\| \(src\.url && Atomics\.load\(S\.ctrl, 5\) < gen && performance\.now\(\) - asked > ACK_MS\)\) \{\s*Atomics\.store\(S\.ctrl, 6, gen\);/);
   srcMatch(loop[1]!, /own = syncRange\(src\.url, start, end\);\s*break;/);
   srcMatch(loop[1]!, /Atomics\.store\(S\.ctrl, 6, gen\); \/\/ given up/, 'the 70 s timeout gives the read up too');
   srcMatch(sfs, /const ACK_MS = 4000;/);
-  srcMatch(sfs, /const ctrlBuf = new SharedArrayBuffer\(32\);/, 'room for ctrl[5] and ctrl[6]');
+  srcMatch(sfs, /const ctrlBuf = new SharedArrayBuffer\(32\);/, 'room for ctrl[5] to ctrl[7]');
   // The decoder, against a fake XHR: a 206 range and a 200 whole file give the same bytes.
   const fn = /function syncRange\(url, start, end\) \{[\s\S]*?\n  \}\n/.exec(sfs);
   assert.ok(fn, 'syncRange');
@@ -116,24 +116,31 @@ test('OT3-683: a read the worker never picked up is read on the page by a synchr
   assert.throws(() => bad('u', 0, 10), /direct read HTTP 404/);
 });
 
+// readLocalChunk with the reader it uses (finding 1340: a whole-body read waits for the page in Firefox).
+const localReader = (w: string) => {
+  const at = (name: string) => new RegExp(`async function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n      \\}\\n`).exec(w);
+  const a = at('bytesOf'), b = at('readLocalChunk');
+  return a && b ? [a[0] + b[0]] : null;
+};
+
 test('#268: readLocalChunk refreshes a stale FileSystemFileHandle snapshot on error or short read', { skip }, async () => {
   const w = workerSrc();
-  const m = /async function readLocalChunk\([^)]*\) \{[\s\S]*?\n      \}\n/.exec(w);
+  const m = localReader(w);
   assert.ok(m, 'readLocalChunk helper');
   const make = (handles: Map<number, unknown>, files: Map<number, unknown>) =>
-    new Function('handles', 'files', m[0] + '; return readLocalChunk;')(handles, files) as (id: number, s: number, e: number) => Promise<Uint8Array>;
+    new Function('handles', 'files', m[0]! + '; return readLocalChunk;')(handles, files) as (id: number, s: number, e: number) => Promise<Uint8Array>;
 
   const payload = Uint8Array.from([10, 20, 30, 40]);
   const goodFile = {
     size: payload.length,
-    slice: (s: number, e: number) => ({ arrayBuffer: async () => payload.slice(s, e).buffer }),
+    slice: (s: number, e: number) => new Blob([payload.slice(s, e)]),
   };
 
   // 1. Stale cached File throws NotReadableError -> evict, re-call handle.getFile(), retry succeeds.
   let getFileCalls = 0;
   const staleErrFile = {
     size: payload.length,
-    slice: () => ({ arrayBuffer: async () => { throw new Error('NotReadableError: file changed'); } }),
+    slice: () => ({ stream: () => { throw new Error('NotReadableError: file changed'); } }),
   };
   const h1 = new Map([[1, { getFile: async () => { getFileCalls++; return goodFile; } }]]);
   const f1 = new Map<number, unknown>([[1, staleErrFile]]);
@@ -145,7 +152,7 @@ test('#268: readLocalChunk refreshes a stale FileSystemFileHandle snapshot on er
   // 2. Stale cached File returns a short read -> refresh and retry succeeds.
   const shortFile = {
     size: payload.length,
-    slice: () => ({ arrayBuffer: async () => new Uint8Array([99]).buffer }),
+    slice: () => new Blob([new Uint8Array([99])]),
   };
   const f2 = new Map<number, unknown>([[1, shortFile]]);
   const got2 = await make(h1, f2)(1, 0, 4);
@@ -165,16 +172,16 @@ test('#268: readLocalChunk refreshes a stale FileSystemFileHandle snapshot on er
 });
 
 test('OT3-1813: a refreshed local file that is not the file the game mounted is a read error, never short or foreign bytes', { skip }, async () => {
-  const m = /async function readLocalChunk\([^)]*\) \{[\s\S]*?\n      \}\n/.exec(workerSrc());
+  const m = localReader(workerSrc());
   assert.ok(m, 'readLocalChunk helper');
   const file = (bytes: number[]) => ({
     size: bytes.length,
-    slice: (s: number, e: number) => ({ arrayBuffer: async () => Uint8Array.from(bytes).slice(s, e).buffer }),
+    slice: (s: number, e: number) => new Blob([Uint8Array.from(bytes).slice(s, e)]),
   });
-  const stale = { size: 4, slice: () => ({ arrayBuffer: async () => { throw new Error('NotReadableError'); } }) };
+  const stale = { size: 4, slice: () => ({ stream: () => { throw new Error('NotReadableError'); } }) };
   const run = async (fresh: unknown, start: number, end: number) => {
     const files = new Map<number, unknown>([[1, stale]]);
-    const read = new Function('handles', 'files', m[0] + '; return readLocalChunk;')(
+    const read = new Function('handles', 'files', m[0]! + '; return readLocalChunk;')(
       new Map([[1, { getFile: async () => fresh }]]), files) as (id: number, s: number, e: number, size: number) => Promise<Uint8Array>;
     // Twice: the second read opens the file with nothing cached, and must judge it the same way.
     const out: string[] = [];

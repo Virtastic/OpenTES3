@@ -9,7 +9,7 @@
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { DeathTally, SeatPlay, actorsOf, logExcerpt, needs, nextBundle, pack, readResults, saveAttempt, strays, worst } from './_qmfast.mjs';
-import { splitWhy } from './_qmrun.mjs';
+import { questOf, splitWhy } from './_qmrun.mjs';
 import { Blocked, PACE, goTo, playStep, verdictOf } from './s710-quest-matrix.mjs';
 import { closeAll, countOf, stageOf } from './_dialogue.mjs';
 
@@ -18,6 +18,13 @@ const IO = { ...fs, join };
 export const STANDS_AGAIN_MS = 245_000;
 /** What only a dead or stuck browser says: the character is given up, not the plan. */
 const GONE = /Target closed|Session closed|WebSocket|page (?:was )?(?:closed|crashed)|MAIN THREAD IS BLOCKED|tab was killed|net::ERR|Protocol error/i;
+
+/** What a launch says when the picture is not drawn by what the run asked for. A software adapter is the
+ *  machine's fault, not a plan's: the run stops at once. A fallback stops it too when no browser has come up
+ *  right yet; later it is one more browser that did not come up. */
+const SOFTWARE = /software (?:adapter|one)|no Vulkan ICD|software GL/i;
+const WRONG = /fell back to|made no renderer decision|chose webgpu|HARNESS_GPU=\w+ but/i;
+export const stopsTheRun = (message, upBefore) => SOFTWARE.test(message) || (!upBefore && WRONG.test(message));
 
 /** Memory another browser may use, in GB (the machine's, inside a container too). */
 export function availableGB(read = () => fs.readFileSync('/proc/meminfo', 'utf8')) {
@@ -30,13 +37,16 @@ export function availableGB(read = () => fs.readFileSync('/proc/meminfo', 'utf8'
  *   launch   async (label) -> a joined client (cmd, eval, waitFor, close, name)
  *   foot     quest-foot.mjs's footprints; cells: the plans' cells
  *   dir      where the result files go: <dir>/<mode>/<plan>.json
+ *   check    async (character) -> why its browser is no longer what the run asked for, or null
+ *   clientGB what one more browser may take; under `minFps` for three plans in a row there is one team fewer
  *   playOne  s710's playStep, or a test's; standsAgainMs: 2 game hours by the server's clock
  * Resolves { played, leaks, results, seconds }.
  */
-export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 6, minutes = 110, size = 10, dir, launch, tierOf = () => 1, head = '', freeGB = 8, stopAfterFaults = 6, log = ctx.log, playOne = playStep, standsAgainMs = STANDS_AGAIN_MS }) {
+export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 6, minutes = 110, size = 10, dir, launch, tierOf = () => 1, head = '', freeGB = 8, clientGB = 1.5, minFps = 8, check = async () => null, stopAfterFaults = 3, log = ctx.log, playOne = playStep, standsAgainMs = STANDS_AGAIN_MS }) {
   const pair = mode === 'pair', teams = pair ? Math.max(1, Math.floor(seats / 2)) : Math.max(1, seats), hands = pair ? 2 : 1;
   const t0 = Date.now(), until = t0 + minutes * 60_000;
-  const timeUp = () => Date.now() >= until;
+  let halt = null, up = 0, most = 0, now = 0, teamsNow = teams, lows = 0;
+  const timeUp = () => halt !== null || Date.now() >= until;
   const results = readResults(dir, mode, IO);
   const solo1 = (p, why) => ({ tier: 0, plans: [p], why, ...actorsOf([p], foot) });
   // What an earlier run left open comes first, each on a character of its own.
@@ -58,13 +68,14 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
   const startOne = () => {
     starting++;
     const name = `qm-${pair ? 'p' : 's'}${label++}`;
-    const p = launch(name).then((c) => { faults = 0; return c; }, (e) => { faults++; log(`  (${name} did not come up: ${String(e.message).slice(0, 300)})`); return null; });
+    const p = launch(name).then((c) => { faults = 0; up++; most = Math.max(most, ++now); const close = c.close.bind(c); let gone = false; c.close = () => { if (!gone) { gone = true; now--; } return close(); }; return c; }, (e) => { faults++; if (stopsTheRun(String(e.message), up > 0)) halt ??= String(e.message).split('\n')[0].slice(0, 400); log(`  (${name} did not come up: ${String(e.message).slice(0, 300)})`); return null; });
     p.finally(() => { starting--; });
     ready.push(p);
   };
   const people = async () => {
     const got = [];
     while (got.length < hands) {
+      if (halt) throw new Error(`the run stops: ${halt}`);
       if (faults >= stopAfterFaults) throw new Error(`${faults} browsers in a row did not come up: the runner stops`);
       if (!ready.length) startOne();
       const c = await ready.shift();
@@ -73,7 +84,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
     return got;
   };
   const prepare = () => { // the next team's browsers, once there is a bundle for them
-    while (queue.length > 0 && !timeUp() && ready.length < hands && availableGB() > freeGB + 1.5 * hands) startOne();
+    while (queue.length > 0 && !timeUp() && ready.length < hands && availableGB() > freeGB + clientGB * hands) startOne();
   };
 
   const active = [], dead = new Map(), leaks = [], setBy = new Map(); // quest -> { name, at }: who set it last
@@ -84,7 +95,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
     const { plan, a, b } = st;
     const row = { ...a, verdict: verdictOf(a), ...(b ? { b: { ...b, verdict: verdictOf(b) } } : {}) };
     const w = worst(row);
-    const attempt = { at: new Date().toISOString(), head, names: st.names, before: st.before, bundle: bundle.why ?? 'bundle', seconds: Math.round((Date.now() - st.t0) / 1000), stepSeconds: st.secs, row, ...(st.leaks.length ? { leaks: st.leaks } : {}), ...(st.notes.length ? { notes: st.notes } : {}) };
+    const attempt = { at: new Date().toISOString(), head, names: st.names, before: st.before, bundle: bundle.why ?? 'bundle', seconds: Math.round((Date.now() - st.t0) / 1000), stepSeconds: st.secs, ...(st.renderer ? { renderer: st.renderer } : {}), ...(st.fps ? { fps: st.fps, browsers: st.browsers } : {}), row, ...(st.leaks.length ? { leaks: st.leaks } : {}), ...(st.notes.length ? { notes: st.notes } : {}) };
     if (w.blocked) {
       const step = plan.steps.find((s) => (s.stage ?? s.act) === w.blockedAt);
       attempt.serverLog = logExcerpt(logFrom(st.mark), { names: st.names, words: [plan.id, step?.npc] });
@@ -104,7 +115,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
     const seat = new SeatPlay(bundle.plans, foot, { pair });
     const book = new Map(); // plan id -> what we know of this attempt
     const journal = chars.map(() => ({}));
-    const mine = new Set(bundle.plans.flatMap((p) => [p.id.toLowerCase(), ...(foot[p.id]?.sets ?? [])]));
+    const mine = new Set(bundle.plans.flatMap((p) => [questOf(p).toLowerCase(), ...(foot[p.id]?.sets ?? [])]));
     const readJournal = async (c) => JSON.parse(String(await c.eval('window.omw.state.journalEngine||"{}"')) || '{}');
     for (const [i, c] of chars.entries()) journal[i] = await readJournal(c).catch(() => ({}));
     const saved = new Set();
@@ -122,7 +133,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
       r.name = c.name;
       if (!st.names.includes(c.name)) st.names.push(c.name);
       const k = row.at[who], from = Date.now();
-      const theirs = pair ? await stageOf(o, plan.id).catch(() => null) : null;
+      const theirs = pair ? await stageOf(o, questOf(plan)).catch(() => null) : null;
       const purse = pair ? await countOf(c, 'gold_001').catch(() => null) : null;
       let blocked = false, clean = true;
       try {
@@ -137,12 +148,16 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         blocked = true;
         if (GONE.test(e.message)) broken = true; else await closeAll(c).catch(() => {});
       }
+      if (!broken) {
+        const wrong = await check(c).catch(() => null);
+        if (wrong) { Object.assign(r, { blocked: true, blockedAt: r.blockedAt ?? step.stage ?? step.act, why: `runner: ${wrong}` }); blocked = broken = true; log(`  (${c.name}: ${wrong}: this browser goes)`); }
+      }
       st.secs.push([leader ? 'A' : 'B', step.act, Math.round((Date.now() - from) / 100) / 10]);
       if (!broken) {
         // What this step did to the OTHER character of the pair: its journal for the quest must not
         // move while it plays another quest, and the same step must move both purses alike.
         if (pair) {
-          const now = await stageOf(o, plan.id).catch(() => theirs);
+          const now = await stageOf(o, questOf(plan)).catch(() => theirs);
           if ((now ?? null) !== (theirs ?? null)) st.leaks.push(`${c.name}'s step ${step.act} ${step.stage ?? ''} moved ${o.name}'s journal ${theirs ?? null} -> ${now ?? null}`);
           const after = await countOf(c, 'gold_001').catch(() => null);
           if (!blocked && clean && purse !== null && after !== null) {
@@ -167,6 +182,13 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
       const over = seat.finish(t, who, { blocked, readyAt: killed.length && leader && pair ? Date.now() + standsAgainMs : 0 });
       // Every other plan these characters have begun, also the one the pair's other half leads meanwhile (OT3-2186).
       st.before = seat.rows.filter((r) => r.lead !== null && r !== row).map((r) => r.plan.id);
+      if (over || (blocked && broken)) {
+        st.renderer = c.renderer?.tag;
+        st.fps = broken ? 0 : Math.round(Number(await c.eval('window.__fps||0').catch(() => 0)) || 0);
+        st.browsers = now;
+        if (st.fps) lows = st.fps < minFps ? lows + 1 : 0;
+        if (lows >= 3 && teamsNow > 1) { teamsNow--; lows = 0; log(`  (${st.fps} fps with ${now} browsers, under ${minFps} for three plans in a row: ${teamsNow} team(s) from now on)`); }
+      }
       if (over || (blocked && broken)) { saved.add(plan.id); save(st, bundle); } // a plan the other half of a lost pair was in the middle of is not over: it goes back
     };
 
@@ -194,8 +216,8 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
 
   const team = async (i) => {
     for (;;) {
-      if (timeUp()) return;
-      if (i > 0 && availableGB() < freeGB + 1.5 * hands) { await ctx.sleep(5_000); if (!queue.length && !active.length) return; continue; }
+      if (timeUp() || i >= teamsNow) return;
+      if (i > 0 && availableGB() < freeGB + clientGB * hands) { await ctx.sleep(5_000); if (!queue.length && !active.length) return; continue; }
       const pick = nextBundle(queue, active, dead, Date.now());
       if (pick.at < 0) { if (!queue.length && !active.length) return; await ctx.sleep(1_000); continue; }
       const [bundle] = queue.splice(pick.at, 1);
@@ -218,5 +240,5 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
   const ends = await Promise.allSettled(Array.from({ length: teams }, (_, i) => team(i)));
   for (const p of ready) p.then((c) => c?.close(), () => {});
   for (const e of ends) if (e.status === 'rejected') log(`  (a team stopped: ${e.reason?.stack ?? e.reason})`);
-  return { played, leaks, results, seconds: Math.round((Date.now() - t0) / 1000), failed: ends.filter((e) => e.status === 'rejected').map((e) => String(e.reason?.message ?? e.reason)) };
+  return { halt, most, played, leaks, results, seconds: Math.round((Date.now() - t0) / 1000), failed: ends.filter((e) => e.status === 'rejected').map((e) => String(e.reason?.message ?? e.reason)) };
 }

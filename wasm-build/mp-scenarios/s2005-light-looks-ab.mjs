@@ -4,7 +4,7 @@
 // it SKIPS unless MEASURE_ON=1. The plan is wasm-build/light-looks.mjs (LOOKS: the pairs, the three that wait for a yes
 // first; VIEWS: exact place, camera, hour; BOOTS: the page switches); server/test/lightlooks.test.ts pins it.
 //
-// Per renderer pass, one retail client per boot (ten for everything): the settings it wrote read back; outdoors the
+// Per renderer pass, one retail client per boot (twelve for everything): the settings it wrote read back; outdoors the
 // clock frozen and rested to the view's hour, Clear forced and arrived; indoors in through the shop's own door; first
 // person, view distance pinned, the scene settled, one shot. Then per look and view before | after | what changed on
 // harness-out/s2005/light-looks.html, both renderers under each other. `index.html` beside it pairs WebGL2 with WebGPU.
@@ -12,8 +12,8 @@
 // FAILS: a settings line the boot should have written and did not (a stale page), an hour, sky, door or pose missed, a
 // frame that is no scene, a WebGPU error or a shader the bake lacks ('[gpu] wgsl miss'), and a look the engine's shadow
 // counters say did nothing (light-looks.mjs shadowProblem: the moon's direction, no pass without him, the lamps' turn).
-// And no jump: a 6 s walk in the waistworks with the lamp shadows on; the shadow light may not turn more than S2005_TURN
-// (20) degrees between two readings (8 frames apart). How good it looks is for the eye.
+// And no jump: a 6 s walk in the waistworks with the lamp shadows on; the shadow light may not turn faster than its own
+// ease (light-looks.mjs turnAllowed). How good it looks is for the eye.
 //
 //   MEASURE_ON=1 HARNESS_LANES=1 HARNESS_RETRY=0 HARNESS_RENDERER=both [S2005_LOOKS=moonlight,indoorshadow] [S2005_QUERY=gputime=0] \
 //     SCENARIOS=s2005 ENGINE_TAG=... PEER_TAG=... bash ci/jenkins/run-harness.sh
@@ -21,10 +21,13 @@
 // S2005_QUERY=gputime=0 on an engine without finding 831 (OT3-2457): there the reading of the GPU's time breaks WebGPU frames.
 // WHAT MOONLIGHT COSTS: S2005_LOOKS=moonlight on an idle machine, the "LOOK moonlight <view> [webgpu]" lines: frame p50 and the
 // GPU's own ms, the shadow pass by itself. At balmora-moonless the pass must fall to 0; at the three -moon views it is the
-// same pass from another side. Run it twice: the before boot always comes first.
+// same pass from another side. Run it twice, the second
+// time with S2005_REVERSE=1 (the after boot first): what stays on one side is the look, what moves with the order is not.
+// THE SLOW FRAMES after a jump or a rest (p95 164 to 281 ms on fa9f1157 and e737b718, finding 1321's fix 939579782 in neither): each
+// view logs its frames over twice p50, when they came, and the parts of the engine's longest. S2005_QUERY=wgkeepnames=0 is the old way.
 //
 // RETAIL DATA REQUIRED; a TEST_HOOKS engine baked with this branch (contact shadows need its WGSL bake too).
-// WRITTEN, NOT RUN (2026-12-22).
+// Run on e737b718 and fa9f1157 (2026-12-22), WebGPU only, on a loaded machine.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,10 +41,11 @@ import { wgslMisses } from './_wgproof.mjs';
 import { SERVER_RULES, snapCommand } from '../look-ab.mjs';
 import { CLEAR, placeNamed, settingsSections } from '../drawup.mjs';
 import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
-import { VIEWS, biggestTurn, castsNow, cfgProblems, costNote, lightMinutes, lightPlan, lookSheet, shadowProblem } from '../light-looks.mjs';
+import { VIEWS, castsNow, cfgProblems, costNote, lightMinutes, lightPlan, longestNote, lookSheet, shadowProblem, slowFrames, turnsOf } from '../light-looks.mjs';
 
 let PLAN = null, PLAN_ERROR = null;
 try { PLAN = lightPlan((process.env.S2005_LOOKS ?? '').split(',').map((s) => s.trim()).filter(Boolean)); } catch (e) { PLAN_ERROR = errMsg(e); }
+if (PLAN && process.env.S2005_REVERSE === '1') PLAN.boots.reverse(); // the pairs stay before | after
 
 export const windowSize = process.env.S2005_WINDOW || '1920,1080';
 export const managedPeer = true; // the peer follows the client to Balmora and Vivec
@@ -49,7 +53,6 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = (PLAN ? lightMinutes(PLAN) : 10) * 60_000;
 export const serverRules = SERVER_RULES; // frozen clock, personal rest sky
 
-const MAX_TURN = envNum('S2005_TURN', 20);
 const EXTRA = (process.env.S2005_QUERY ?? '').trim().replace(/^[?&]+/, '');
 const EXTRA_QUERY = EXTRA ? `&${EXTRA}` : ''; // more page switches for every boot
 const READ_CFG = "(function(){try{var fs=(typeof FS!=='undefined')?FS:(window.Module&&Module.FS);return fs?fs.readFile('/settings.cfg',{encoding:'utf8'}):''}catch(e){return ''}})()";
@@ -58,7 +61,7 @@ const STATS = 'JSON.stringify(globalThis.__omwShadowStats||null)';
 const stats = async (c) => JSON.parse(await c.eval(STATS).catch(() => 'null') || 'null');
 // The shadow light's direction on every new reading of the counters, for `ms`.
 const samplesFor = (ms) => `new Promise(function(done){var out=[],last=-1,end=performance.now()+${ms};(function f(){var s=globalThis.__omwShadowStats;`
-  + 'if(s&&s.light&&s.frame!==last){last=s.frame;out.push({dx:s.dx,dy:s.dy,dz:s.dz});}if(performance.now()<end)requestAnimationFrame(f);else done(JSON.stringify(out));})();})';
+  + 'if(s&&s.light&&s.frame!==last){last=s.frame;out.push({t:performance.now(),dx:s.dx,dy:s.dy,dz:s.dz});}if(performance.now()<end)requestAnimationFrame(f);else done(JSON.stringify(out));})();})';
 
 export default async function run(ctx) {
   if (!measuring()) { ctx.log('SKIP: a measurement scenario (set MEASURE_ON=1)'); return; }
@@ -120,16 +123,19 @@ export default async function run(ctx) {
           const first = await stats(c);
           await ctx.sleep(1500);
           const second = await stats(c);
-          (got[boot.name] ??= {})[name] = { file: shot.file, casts: castsNow(first, second), stats: second, frame: shot.frame.p50,
+          (got[boot.name] ??= {})[name] = { file: shot.file, casts: castsNow(first, second), stats: second, frame: shot.frame.p50, p95: shot.frame.p95,
             perf: JSON.parse(String(await c.eval('JSON.stringify(globalThis.__omwWgpuPerf||null)').catch(() => 'null')) || 'null') };
           ctx.log(`  ${boot.name} ${name}: shadow light ${castsNow(first, second) ? `from ${second.elev} degrees up, into (${second.dx}, ${second.dy}, ${second.dz})` : 'none'}`);
+          const slow = slowFrames(shot.frame.times);
+          ctx.log(`  ${boot.name} ${name}: ${slow.length} of ${shot.frame.frames} frames over twice p50${slow.length ? ` (${slow.map((f) => `${f.ms} ms at ${f.at} s`).join(', ')})` : ''}; `
+            + longestNote(shot.frame.longest));
           if (boot.name === 'room' && name === 'waistworks') {
             const walk = c.evalAsync(samplesFor(6500));
             await c.cmd('walk:0,1,6000');
-            const seen = JSON.parse(await walk), most = biggestTurn(seen);
-            ctx.log(`  walk under the lamps: ${seen.length} readings, the shadow light turned at most ${most.toFixed(1)} degrees between two`);
+            const seen = JSON.parse(await walk), turns = turnsOf(seen);
+            ctx.log(`  walk under the lamps: ${seen.length} readings, the shadow light turned at most ${turns.most.toFixed(1)} degrees between two (${Math.round(turns.ms)} ms)`);
             if (seen.length < 10) fail(`the walk gave ${seen.length} readings of the shadow light`);
-            if (most > MAX_TURN) fail(`the shadow light jumped ${most.toFixed(1)} degrees while walking (at most ${MAX_TURN})`);
+            for (const j of turns.jumps) fail(`the shadow light jumped ${j.deg.toFixed(1)} degrees in ${Math.round(j.ms)} ms while walking`);
           }
           if (v.interior) { await c.cmd(snapCommand(want)).catch(() => {}); await ctx.sleep(1500); } // back at the door
         } catch (e) { fail(`${name}: ${errMsg(e)}`); }
@@ -151,7 +157,7 @@ export default async function run(ctx) {
     const cmp = comparePngs(a && join(OUT, a.file), b && join(OUT, b.file), join(OUT, diff));
     const problem = a && b ? shadowProblem(l.shadow, view, a, b) : 'one of the two pictures is missing';
     if (problem) failures.push(`${l.name} at ${view}: ${problem}`);
-    const note = cmp.error ?? `${(cmp.diffShare * 100).toFixed(1)}% of the picture changed, brightness ${cmp.lumShift >= 0 ? '+' : ''}${cmp.lumShift}; frame p50 ${a.frame} -> ${b.frame} ms; ${costNote(a.perf, b.perf)}`;
+    const note = cmp.error ?? `${(cmp.diffShare * 100).toFixed(1)}% of the picture changed, brightness ${cmp.lumShift >= 0 ? '+' : ''}${cmp.lumShift}; frame p50 ${a.frame} -> ${b.frame} ms, p95 ${a.p95} -> ${b.p95}; ${costNote(a.perf, b.perf)}`;
     rows.push({ look: l.name, view, renderer: R, a: a?.file ?? null, b: b?.file ?? null, diff: cmp.error ? null : diff, notes: [note, ...(problem ? [problem] : [])] });
     ctx.log(`LOOK ${l.name} ${view} [${R}]: ${note}${problem ? `; ${problem}` : ''}`);
   }

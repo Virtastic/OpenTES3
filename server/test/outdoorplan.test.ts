@@ -18,7 +18,7 @@ const plan = async (): Promise<Any> => import(FILE);
 
 test('the outdoor looks have their pairs, and the ones waiting for a yes stand first and are off by default', opts, async () => {
   const m = await plan(), page = outdoorLooksOf();
-  for (const name of ['seastate', 'grasstint', 'wind', 'shore', 'stars', 'distland', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'plume']) assert.ok(m.LOOKS[name], `${name} has a pair`);
+  for (const name of ['seastate', 'grasstint', 'wind', 'shore', 'stars', 'distland', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'plume', 'grain']) assert.ok(m.LOOKS[name], `${name} has a pair`);
   for (const name of Object.keys(m.LOOKS)) assert.ok(page[name], `${name} is a look of the page`); // the lamp and moon looks have pairs of their own
   const decides = Object.values(m.LOOKS).map((l: Any) => !!l.decides);
   assert.deepEqual(decides, [...decides].sort((a, b) => Number(b) - Number(a)), 'waiting ones first');
@@ -51,6 +51,8 @@ test('the plan: shared clients, yet every picture has its pair and differs in on
   const files = clients.flatMap((c: Any) => shown(c).map((s: Any) => m.shotName({ ...c, look: s.look }, s)));
   assert.equal(new Set(files).size, files.length, 'no picture written twice');
   assert.throws(() => m.outdoorPlan({ looks: ['nope'] }), /unknown look/);
+  // one surface fills these: s2009 judges them by a rule of their own, and no other scene may use it
+  assert.deepEqual(Object.values<Any>(m.LOOKS).flatMap((l) => l.scenes).filter((x: Any) => x.close).map((x: Any) => x.name), ['grain-wall', 'grain-post', 'grain-planks', 'grain-ground']);
   // the spawn's region is entered from another one, whose weather a teleport sets at once
   for (const c of clients) for (const g of c.groups) {
     const r = g.scenes.map((s: Any) => s.region === m.SPAWN_REGION);

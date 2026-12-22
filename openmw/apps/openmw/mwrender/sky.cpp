@@ -901,6 +901,8 @@ namespace MWRender
                 = new osg::Texture2D(mSceneManager->getImageManager()->getImage(texture));
             cloudTex->setWrap(osg::Texture::WRAP_S, osg::Texture::REPEAT);
             cloudTex->setWrap(osg::Texture::WRAP_T, osg::Texture::REPEAT);
+            // OT3-1292: the game's anisotropic filter, as on every other picture; without it clouds near the horizon blur.
+            mSceneManager->applyFilterSettings(cloudTex);
 
             mCloudUpdater->setTexture(std::move(cloudTex));
         }
@@ -924,6 +926,7 @@ namespace MWRender
                     = new osg::Texture2D(mSceneManager->getImageManager()->getImage(texture));
                 cloudTex->setWrap(osg::Texture::WRAP_S, osg::Texture::REPEAT);
                 cloudTex->setWrap(osg::Texture::WRAP_T, osg::Texture::REPEAT);
+                mSceneManager->applyFilterSettings(cloudTex);
 
                 mNextCloudUpdater->setTexture(std::move(cloudTex));
                 mNextStormDirection = weather.mStormDirection;

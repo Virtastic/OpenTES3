@@ -20,3 +20,6 @@
   probe). Their copy would have to start where the quest put them. An item a quest gives in the middle of the fight is
   still lost.
 - **Proof:** three tests on the wired server, all fail before. Server rebuild only; not run on a real peer. OT3-2115.
+
+**Game proof:** s2149, written and not run (it needs the sim peer): the sculptor of DA_Boethiah gets the gold
+and the book as the quest gives them, and then a real sword blow must start the fight.

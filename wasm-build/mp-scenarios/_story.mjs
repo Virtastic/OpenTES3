@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// OT3-1063: A MAIN QUEST PLAYED BY TWO FRIENDS IN ONE PARTY, FROM A TABLE. Shared by s2057 to s2064.
+// OT3-1063: A MAIN QUEST PLAYED BY TWO FRIENDS IN ONE PARTY, FROM A TABLE. Shared by s2057 to s2067.
 // Library, not a scenario (leading underscore).
 //
 // _tribplay.mjs plays a table for two STRANGERS, so every beat is played twice. Here the two are in a
@@ -95,7 +95,10 @@ class Story {
   }
   /** Both beside `at` in the cell they stand in. */
   async stand(cs, at, within = 500) {
-    for (const [i, c] of [cs].flat().entries()) await snapTo(this.ctx, c, { x: at.x + 45 * i, y: at.y, z: at.z }, { cell: await c.eval('window.omw.state.cell||""'), within, what: 'the spot' });
+    for (const [i, c] of [cs].flat().entries()) {
+      const here = await c.eval('window.omw.state.cell||""');
+      await snapTo(this.ctx, c, { x: at.x + 45 * i, y: at.y, z: at.z }, { cell: isExt(here) ? null : here, within, what: 'the spot' }); // outside, a spot may lie over the cell's edge
+    }
   }
   sees(c, rec, ms = LONG) {
     return c.waitFor(standingExpr(rec), ms, `${c.name} sees ${rec} standing`)
@@ -131,6 +134,23 @@ class Story {
         await c.cmd(`hitn:${rec}:${dmg}`);
       }
     });
+  }
+  /** `cs` behind the walking `rec`, on ground it has passed, never nearer than `gap` and never much farther than `far`, until `done()`. */
+  async trail(cs, rec, done, { gap = 200, far = gap + 230, ms = 600_000 } = {}) {
+    const who = [cs].flat(), path = [], t0 = Date.now(), d = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+    let at = null, told = 0;
+    for (; !(await done()); await this.ctx.sleep(700)) {
+      const r = (await mirror(who[0], 'actorProbe'))[rec];
+      if (r) { at = r; if (!path.length || d(path.at(-1), r) > 40) path.push({ x: r.x, y: r.y, z: r.z }); }
+      if (Date.now() - t0 > ms) throw new Error(`${rec} walked ${path.length} steps in ${ms / 1000} s and stands at ${JSON.stringify(at && [at.x, at.y, at.z].map(Math.round))}`);
+      if (Date.now() - told > 30_000) { told = Date.now(); this.log(`   ${rec} at ${JSON.stringify(at && [at.x, at.y, at.z].map(Math.round))}`); await this.stir(); }
+      const back = at && [...path].reverse().find((p) => d(p, at) >= gap);
+      for (const [i, c] of who.entries()) {
+        const me = JSON.parse(await c.eval('window.omw.state.pose||"null"'));
+        if (back && me && d(me, at) > far) await c.cmd(`snapto:${Math.round(back.x + 45 * i)},${Math.round(back.y)},${Math.round(back.z + 10)}`);
+      }
+    }
+    this.log(`   ${rec} took ${Math.round((Date.now() - t0) / 1000)} s over this way`);
   }
   /** `c` through the load door beside `at`, into a cell whose name fits `re`. */
   async door(c, at, re, what) { await this.stand(c, at); await throughDoor(this.ctx, c, re, what); }

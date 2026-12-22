@@ -204,3 +204,34 @@ frame; the look is for a person. About 12 minutes, about 60 MB of PNGs.
 **Re-checked at 84a1a3eba (pass 96).** Engine refs (`windowmanagerimp.cpp`, `myguirendermanager.cpp:546`, `postprocessor.cpp:1123/:1134`, `renderingmanager.cpp:1429`, `fontloader.cpp:377`, `myguitexture.cpp:75-76`, `video.hpp:33`, `settingswindow.cpp:596`) hold. Page refs moved about +88 (boot IIFE) and +128 (settings writer) and are updated above: boot IIFE 2352-2394, `scale` 2358, resize handler 2420-2437, `__omwSetSSAA` 2452-2469, `?rs=` 3408, HUD layout 9029. Tonight's merges: OT3-1555's engine-watch reload now waits for a settled session; a HU1 re-raster on a scale change is not a reload and does not interact. OT3-1549's boot marks sit before the canvas sizing and do not read `__renderW`. OT3-1546/1548: page switches written in the settings block, none touch the canvas or GUI scale. OT3-1538: none.
 
 **Pass 128: HU1 is a ready diff**, `~/opentes3-work/gfx-diffs-combined/rank7-hidpi-hu1.diff` (seventh patch in `APPROVE-PATCHES.md`). As specced, plus: the export dispatches only once the World exists, and a resize keeps the SSAA factor. HU2/HU4 still spec only.
+
+## Judged on 2026-12-22: HU1 does not ship yet (OT3-1521)
+
+HU1's result was made with an engine that is already built (hotfix 13's): `__maxPixels = 5500000` and `?rs=0.878` give the
+same canvas and the same scene size as the draft does. Chromium 159, WebGPU, Intel Arc, low tier, Seyda Neen, 1440x900 at
+DPR 2, the same picture with and without:
+
+| | today | with HU1 |
+|---|---|---|
+| canvas / scene | 2530x1582 / 2530x1582 | 2880x1800 / 2529x1580 |
+| HUD, menu, options window | - | same sizes, same places |
+| options text | slightly soft | a little crisper and brighter, seen at 3x enlargement |
+| the big menu words, HUD icons | soft (small vanilla pictures) | hardly any difference |
+| **edges of the 3D world** (roof against the sky) | even | **harder, uneven steps** |
+| textures and buffers the page counts | 201 MB | 218 to 219 MB |
+
+- **Why the world gets worse.** Edge anti-aliasing is the last pass and draws to the canvas. With the scene smaller than the
+  canvas it searches for edges in a picture it is scaling up in the same step. The same must hold today for the
+  resolution steps in Options and for the lighter steps after a full graphics card; not looked at.
+- **What it costs beyond the count.** The browser's own canvas buffers, WebGPU's and the hidden WebGL one's, grow by the same
+  30% of pixels, about 25 MB together (an estimate). Screens up to 4 megapixels pay nothing: the numbers are the same.
+- **4K at DPR 1** goes from 0.69 to 0.81 of the screen's pixels only: the 5.5 MP ceiling stays, so text is still scaled there.
+  The engine used here has not OT3-1892, so its 4K picture says nothing about today's head.
+- **Moving between screens, zoom, a resized window:** the draft goes through the one resize path, which since finding 1318
+  also hears a change of ratio the browser does not announce. Fonts stay as they were made at the start (HU2).
+- **Before it lands:** (1) edge anti-aliasing at the scene's size, then one linear blit to the canvas, only while the two
+  differ, on both renderers; (2) `s1712` asks for post targets of the canvas's size: it must ask for the scene's;
+  (3) the pair on a real bake, at DPR 2 with a journal page and a roof line in the picture (s1285 above, or s2136, both
+  unwritten); (4) Firefox.
+- **Draft:** `rank7-hidpi-hu1-r4.diff`: r3 plus a live off switch (`[fx] off = ["nativeui"]`, taken over at the first frame).
+  canvasplan 8/0, fx-killlist 7/0, canvasclamppage 1/0, canvasoneowner 8/0; not compiled again.

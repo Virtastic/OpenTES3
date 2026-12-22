@@ -169,10 +169,13 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
       await c.screenshot(png);
       const img = decodePng(readFileSync(png));
       const stats = sceneStats(img);
+      await c.eval('globalThis.__omwLong=null').catch(() => {});
       const s = JSON.parse(await c.evalAsync(sampleExpr(sample * 1000)));
+      // The engine's longest frame of 100 ms or more in the sample, by part (OT3-1825); null when the page's telemetry took it first.
+      const longest = await c.eval('JSON.stringify(globalThis.__omwLong||null)').then((t) => JSON.parse(t || 'null')).catch(() => null);
       const frame = frameSummary(s.d);
       const shot = { name, what, who: c.name, file, cell: String(await c.eval('window.omw.state.cell||""').catch(() => '')), pose: await poseNow(c),
-        scene: stats, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames }, engineMs: s.engineMs || null, settled,
+        scene: stats, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames, times: s.d.map((x) => Math.round(x * 10) / 10), longest }, engineMs: s.engineMs || null, settled,
         viewDist: vd.vd, viewDistWhy: vd.why, sky, notes: [] };
       const dimRule = night || dim;
       shot.judged = dimRule ? 'dim' : sparse ? 'sparse' : 'day';

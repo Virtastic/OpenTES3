@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,7 @@ namespace Resource
         bool mWet = false; ///< wetness darkens and smooths it when it faces up in rain (OT3-1216)
         bool mGlass = false; ///< G2: light through it (OT3-1243)
         bool mGrit = false; ///< P3: speck-dense metal, roughness floor kGritRoughness
+        bool mLightJoints = false; ///< its joints are painted lighter than the stones: light is low
         std::optional<NormalGen::MaterialClass> mNormal; ///< OT3-1157's class, when the table says
         bool mMatched = false; ///< a rule of the table matched (not the name heuristic's fallback)
     };
@@ -70,6 +72,10 @@ namespace Resource
         std::size_t classCount() const { return mClasses.size(); }
         std::size_t ruleCount() const { return mRules.size(); }
 
+        /// OT3-2213: may this texture repeat itself as grain up close? (`grain`: whole names, no globs)
+        bool hasGrain(std::string_view path) const { return mGrain.contains(baseName(path)); }
+        std::size_t grainCount() const { return mGrain.size(); }
+
         /// '*' matches any run (also empty); everything else literally. Both sides lower case.
         static bool globMatch(std::string_view glob, std::string_view name);
 
@@ -87,6 +93,8 @@ namespace Resource
         std::vector<Rule> mRules;
         std::vector<std::string> mPaintedExcept;
         std::vector<std::string> mGrit;
+        std::set<std::string, std::less<>> mGrain;
+        std::vector<std::string> mLightJoints;
         std::map<NormalGen::MaterialClass, std::string> mFallback;
     };
 

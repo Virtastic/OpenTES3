@@ -2721,6 +2721,7 @@ local script = {
                 if st and type(v) == 'number' and v >= 0 then pcall(function() st(self).damage = v end) end
             end
         end,
+        MP_SelfRaise = function(data) identity.selfRaise(data) end, -- finding 736
         MP_UiChatMessage = function(data)
             l10n.localize(data) -- OT3-721: a coded line in the player's language (text stays the fallback)
             pushMessage(data)

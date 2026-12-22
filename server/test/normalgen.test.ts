@@ -37,7 +37,9 @@ test('OT3-1157: the generator host test passes (classes, gain to the class targe
   assert.equal(run.status, 0, `normalgen host test failed:\n${out.split('\n').filter((l) => l.startsWith('FAIL')).join('\n') || out.slice(-2000)}`);
   srcMatch(out, /^0 failure\(s\)$/m);
   for (const line of ['median tilt hits the stone target', 'no seam ridge', 'the cut edge is no cliff', 'relief fades down the chain',
-    'a 256 px DXT1 decodes', 'a flat image gets no map', 'heads are off', 'Toksvig']) {
+    'a 256 px DXT1 decodes', 'a flat image gets no map', 'heads are off', 'Toksvig',
+    'a smooth wall stays smooth', 'the joints carry the relief, not the grain', 'a light joint of the list lies in the wall too',
+    'a painted edge of another colour is no cliff', 'no metal slope passes 18 deg']) {
     srcMatch(out, new RegExp(`^ok {3}${line}`, 'm'), line);
   }
 });
@@ -72,6 +74,9 @@ test('OT3-1157: the store generates one map a frame at most, on frames under the
   srcMatch(upd, /mCooldown = cooldownFrames\(ms\);/, 'rests after a costly map: the average added frame time stays under kAverageMs');
   srcMatch(read(...RES, 'generatedmaps.hpp'), /static constexpr double kAverageMs = 2\.0;/);
   srcMatch(g, /options\.mDownscale = mConfig\.mLevel >= 2 \? 1 : 2;\s*options\.mMaxSize = mConfig\.mLevel >= 2 \? 256 : 128;\s*options\.mGloss = mConfig\.mLevel >= 2;/);
+  // OT3-2512: in PBR-lite the gloss map's shininess replaces the roughness uniform, so both come from one number.
+  srcMatch(g, /options\.mRoughness = effectiveRoughness\(material, mConfig\.mPainted\);\s*options\.mLightIsLow = material\.mLightJoints;/);
+  srcMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /config\.mPainted = Settings::shaders\(\)\.mPbrPainted;/);
   srcMatch(g, /if \(mBytes \+ bytes > mConfig\.mBudgetBytes\)\s*evictTo\(/);
   srcMatch(g, /e\.mNormal->referenceCount\(\) <= 1/, 'only maps no texture holds are dropped');
   srcMatch(g, /makeImage\(result\.mNormal, GL_RG8, GL_RG,/, 'RG8: the visitor sets reconstructNormalZ');

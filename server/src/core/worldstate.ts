@@ -33,7 +33,7 @@ import { refusals } from './refusals';
 import { itemSources } from './itemsource';
 import { openTake, resumeTakes, type OpenTake } from './opentakes'; // OT3-1063 finding 915
 import type { SavedTake } from '../persist/playerstore';
-import { addStates, takeStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
+import { addStates, dropOldStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
 import type { ItemStateDoc, OwedSpawn } from '../persist/playerstore';
 import { notePickedSoul } from './pickedsouls';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
@@ -854,36 +854,51 @@ export function noteStockShort(cont: CellDoc['containers'][string], itemId: stri
 
 /** OT3-367: SOLD-IN STOCK EXPIRES. A shared merchant kept everything every player ever sold it,
  *  so its stock (and the cell doc) only grew, up to the 512-entry cap past which every sale of a
- *  new kind is refused. At each 24h restock, per record id, the surplus over the first-seen
- *  stock (`origin`; 0 for an id it never held) that was ALSO a surplus at the previous restock
- *  is removed: a sale stays buyable back for at least one restock period (one to two game days).
- *  Quest items are never touched. `seen` is the previous restock's surplus ids; returns the
- *  units removed and this restock's surplus ids (what is still over, after the trim). */
-export function expireSoldStock(items: ContainerItems, origin: ContainerItems, seen: readonly string[] | undefined,
-  keep: (id: string) => boolean = () => false): { removed: number; seen: string[] } {
+ *  new kind is refused. At each 24h restock, per record id, the units over the first-seen stock
+ *  (`origin`; 0 for an id it never held) that were ALSO over it at the previous restock are
+ *  removed: a sale stays buyable back for at least one restock period (one to two game days).
+ *  Quest items are never touched. `seen` is what was over at the previous restock and has not been
+ *  bought since (noteSoldTaken); returns the units removed and what is still over, after the trim.
+ *  Finding 917: UNITS, NOT IDS. `seen` named the ids only, so at a trader where others sell the same
+ *  thing every day a sale of a minute ago went with yesterday's (a list stored so names none here). */
+export function expireSoldStock(items: ContainerItems, origin: ContainerItems, seen: Readonly<Record<string, number>> | undefined,
+  keep: (id: string) => boolean = () => false): { removed: number; seen: Record<string, number> } {
   const base = new Map<string, number>();
   for (const o of origin) base.set(o.id.toLowerCase(), (base.get(o.id.toLowerCase()) ?? 0) + o.n);
   const have = new Map<string, number>();
   for (const i of items) have.set(i.id.toLowerCase(), (have.get(i.id.toLowerCase()) ?? 0) + i.n);
-  const before = new Set(seen ?? []);
-  const next: string[] = [];
+  const before = new Map(Object.entries(seen ?? {}));
+  const next: Record<string, number> = {};
   let removed = 0;
   for (const [k, n] of have) {
     if (k === GOLD || keep(k)) continue;
-    let over = n - (base.get(k) ?? 0);
+    const over = n - (base.get(k) ?? 0);
     if (over <= 0) continue;
-    if (!before.has(k)) { next.push(k); continue; }
-    // Trim the surplus from the last stacks first (a put appends; the roll's stack comes first).
-    for (let j = items.length - 1; j >= 0 && over > 0; j--) {
+    const old = Math.min(over, before.get(k) ?? 0);
+    if (over > old) next[k] = over - old;
+    // Trim from the last stacks first (a put appends; the roll's stack comes first).
+    let left = old;
+    for (let j = items.length - 1; j >= 0 && left > 0; j--) {
       const it = items[j]!;
       if (it.id.toLowerCase() !== k) continue;
-      const cut = Math.min(it.n, over);
-      takeStates(it, cut); // OT3-969: the sold-in stacks (put last) are the surplus, their states with them
-      it.n -= cut; over -= cut; removed += cut;
+      const cut = Math.min(it.n, left);
+      dropOldStates(it, cut, over - old); // OT3-969: the sold-in stacks are the surplus, their states with them
+      it.n -= cut; left -= cut; removed += cut;
       if (it.n === 0) items.splice(j, 1);
     }
   }
   return { removed, seen: next };
+}
+
+/** Finding 917: some of `itemId` just left a merchant's row: of what was over its first-seen stock at the last restock,
+ *  no more is left than is over it now. */
+export function noteSoldTaken(cont: Pick<CellDoc['containers'][string], 'items' | 'origin' | 'soldSeen'>, itemId: string): void {
+  const k = itemId.toLowerCase();
+  if (cont.soldSeen?.[k] === undefined) return;
+  const count = (list: ContainerItems | undefined): number => (list ?? []).reduce((n, i) => n + (i.id.toLowerCase() === k ? i.n : 0), 0);
+  const over = count(cont.items) - count(cont.origin);
+  if (over > 0) cont.soldSeen[k] = Math.min(cont.soldSeen[k], over); else delete cont.soldSeen[k];
+  if (Object.keys(cont.soldSeen).length === 0) delete cont.soldSeen;
 }
 
 /** Finding 788: A TRADER WHO DIED IS A BODY. The purse is what makes a row one shop for everybody (containerView), and
@@ -1405,6 +1420,8 @@ export class WorldState {
   sharedWaits?: SharedWaits;
   /** Finding 887: do a character's own locals of this ref say its script has hidden it for good? */
   hidByOwnScript?: (cellKey: string, refKey: string, vars: Record<string, number>) => boolean;
+  /** Finding 886: takes back what hides a way this character has opened for good, before the cell is told to them. */
+  keepWays?: (charId: string, cellKey: string) => void;
   /** OT3-1063 (finding 046): an actor walked from one cell to another: each character's own
    *  locals of it move with it (quests.ts rehomeCharMemberVars). */
   moveCharMemberVars?: (fromCell: string, toCell: string, refKey: string) => void;
@@ -3684,6 +3701,30 @@ export class WorldState {
     if (here && !k.held) { k.held = true; metrics.actorRespawnHeld.inc(); }
     return here;
   }
+  /** OT3-1063 finding 1145: NOR ON TOP OF ANYBODY ELSE. Where the body of each recorded death lies ("<cellKey>|<refKey>"), and is
+   *  somebody within RISE_CLEAR of it who did not come in just now? A cell is judged whenever anybody is sent it, so a friend who
+   *  walked in late stood the strangers' dead up around the party already inside, out of the body it was searching. The original
+   *  brings a place back as you enter it, never around you. It waits killerHoldHours from the first time it had to (`heldH`), not
+   *  from when it was due: whose turn it is changes with every visitor. Memory only, as `killers`. */
+  private readonly deathSpots = new Map<string, { x: number; y: number; z: number; heldH?: number }>();
+  private static readonly RISE_CLEAR = 1_500; // about a room
+  private noteDeathSpot(cellKey: string, refKey: string, at: { x: number; y: number; z: number } | undefined): void {
+    const k = `${cellKey}|${refKey}`;
+    this.deathSpots.delete(k);
+    if (!at) return;
+    if (this.deathSpots.size >= WorldState.KILLERS_MAX) this.deathSpots.delete(this.deathSpots.keys().next().value!);
+    this.deathSpots.set(k, { x: at.x, y: at.y, z: at.z });
+  }
+  private somebodyBeside(cellKey: string, refKey: string, nowH: number): boolean {
+    const at = this.deathSpots.get(`${cellKey}|${refKey}`), hold = this.respawnRules.killerHoldHours;
+    if (!at || hold <= 0 || (at.heldH !== undefined && nowH - at.heldH >= hold)) return false;
+    const since = Date.now() - WorldState.SETTLED_IN_MS;
+    const here = this.roster.humansInWorld().some((p) => p.pose !== undefined && cellsVisible(p.cellKey, cellKey)
+      && Math.max(p.cellChangedAt ?? 0, p.joinedWorldAt ?? 0) <= since
+      && Math.hypot(p.pose.x - at.x, p.pose.y - at.y, p.pose.z - at.z) <= WorldState.RISE_CLEAR);
+    if (here && at.heldH === undefined) { at.heldH = nowH; metrics.actorRespawnHeld.inc(); }
+    return here;
+  }
   /** Distinct characters using `cellKey` (an exterior: its 3x3): whoever entered within the
    *  window, and whoever stands there now (their entry is refreshed). */
   private visitorsOf(cellKey: string, nowH: number): number {
@@ -3693,6 +3734,8 @@ export class WorldState {
     }
     return this.traffic.visitors(cellKey, nowH, this.respawnRules.windowHours);
   }
+  /** Finding 1145: whoever came in less than this ago is an entrant: what is due stands up for them, as in vanilla. */
+  static SETTLED_IN_MS = 10_000;
   private static readonly REVIVE_DUE_MAX = 512;
   private static readonly REVIVE_DUE_MS = 10 * 60_000;
   private static readonly MAX_FOLLOWERS = 16; // per player
@@ -5407,6 +5450,7 @@ export class WorldState {
     this.followWaiters.delete(ref.key); // a corpse is free for nobody
     const foe = this.combatOf.get(ref.key); // OT3-319: who it was fighting is a fighter of its death
     if (!phased) this.noteKillers(cellKey, ref.key, [...(hitters ?? []), foe]); // OT3-641: no respawn on top of them
+    if (!phased) this.noteDeathSpot(cellKey, ref.key, fellAt(body)); // finding 1145
     this.combatOf.delete(ref.key);
     this.chaseOf.delete(ref.key);
     this.fightToldBy.delete(ref.key);
@@ -8007,7 +8051,7 @@ export class WorldState {
         // OT3-367: what players sold in, still there a restock later, goes (stock stays bounded).
         if (cont.origin) {
           const exp = expireSoldStock(cont.items, cont.origin, cont.soldSeen, (k) => this.questItems.has(k));
-          if (exp.seen.length) cont.soldSeen = exp.seen; else delete cont.soldSeen;
+          if (Object.keys(exp.seen).length) cont.soldSeen = exp.seen; else delete cont.soldSeen;
           this.cells.markDirty(cellKey);
           if (exp.removed > 0) {
             changed = true;
@@ -8685,6 +8729,7 @@ export class WorldState {
       item!.n -= fromBase;
       if (item!.n === 0) view.items.splice(view.items.indexOf(item!), 1);
       // OT3-640: a merchant's fixed stock just went short: its return timer starts at the sale.
+      if (shared) noteSoldTaken(cont, itemId); // finding 917
       if (shared && this.fixedStockHours > 0) noteStockShort(cont, itemId, nowHView, this.neverRestocks);
       // OT3-367: taking back what this character stored in its own copy is not loot: no new
       // trade window for a bound item (only an id the container's own roll has opens one).
@@ -8836,6 +8881,7 @@ export class WorldState {
       }
       const withMv = player.inChargen !== true;
       const ownMv = player.system ? undefined : this.charMemberVars?.(player.charId, cellKey);
+      if (viewer !== undefined && !player.system) this.keepWays?.(viewer, cellKey);
       const facts = viewer === undefined ? undefined : this.viewerFacts?.(viewer, cellKey);
       const arrivals = viewer === undefined ? undefined : this.viewerArrivals?.(viewer, cellKey);
       // OT3-452: a viewer with nothing of their own in this cell gets the cell's shared base, built
@@ -8943,8 +8989,10 @@ export class WorldState {
       // is still in the cell, for at most killerHoldHours (nobody keeps a cell dead by standing
       // in it). A `reset` death is its witnesses' own fact already.
       if (!legacyStory && d.reset !== true && nowH - d.atH < after + rules.killerHoldHours && this.killerHere(cellKey, key)) continue;
+      if (!legacyStory && d.reset !== true && this.somebodyBeside(cellKey, key, nowH)) continue; // finding 1145
       delete deaths[key];
       this.dropKillers(`${cellKey}|${key}`);
+      this.deathSpots.delete(`${cellKey}|${key}`);
       // OT3-815 (s716): and the record of who fought it (OT3-715 greetOwners, kept 6 h and replayed
       // on every entry): kept, it told B's client B was a bystander of A's old fight with the actor
       // that now stands again, and B's own forced greeting from it (Barilzar) was refused for good.

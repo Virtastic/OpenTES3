@@ -136,6 +136,33 @@ test('when the time is up nothing new begins, and a browser that never comes up 
   assert.match(r.out.failed.join(), /did not come up/);
 });
 
+test('a software renderer stops the run at once, a browser that changed renderer gives its plan back, slow browsers get fewer', { skip }, async () => {
+  const plans = Array.from({ length: 60 }, (_, i) => plan(`q${i}`, 1));
+  let tries = 0;
+  const soft = await crew(plans, tmpDir('qm-crew-'), { launch: async () => { tries++; throw new Error('[a] before the engine: webgpu-gpu: the client is on a software adapter (llvmpipe), not the box\'s GPU'); } });
+  assert.match(soft.out.halt, /software adapter/);
+  assert.equal(soft.out.played, 0);
+  assert.ok(tries <= 3, `${tries} browsers tried: one per team at most`);
+  let n = 0;
+  const fb = await crew(plans, tmpDir('qm-crew-'), { seats: 1, launch: async () => { if (n++ === 0) throw new Error('webgpu-gpu: the client fell back to webgl2 (no-adapter)'); return new Toy('late'); } });
+  assert.match(fb.out.halt, /fell back/);
+
+  const seen: string[] = [];
+  const lost = await crew(plans.slice(0, 4), tmpDir('qm-crew-'), { seats: 1, check: async (c: Toy) => { if (c.played.length === 2 && !seen.includes(c.name) && !seen.length) { seen.push(c.name); return 'the client fell back to webgl2 (device-lost)'; } return null; } });
+  assert.equal(lost.out.halt, null);
+  assert.equal(lost.all.length, 3, 'a new browser for that plan, and one for what was left');
+  for (const p of plans.slice(0, 4)) assert.equal(lost.file(p.id).attempts.at(-1).row.verdict, 'played');
+
+  class Slow extends Toy { async eval(e: string) { return e.startsWith('window.__fps') ? 4 : super.eval(e); } }
+  const slow = await crew(plans, tmpDir('qm-crew-'), { launch: async (name: string) => Object.assign(new Slow(name), { renderer: { tag: 'webgpu adapter=intel/gen-12hp' } }) });
+  assert.ok(slow.said.some((l) => /4 fps with \d browsers.*: 1 team/.test(l)), slow.said.filter((l) => /fps/.test(l)).slice(0, 3).join('\n'));
+  assert.equal(slow.out.played, 60, 'the last team plays on');
+  const { report } = await load('_qmfast.mjs');
+  const text = report(plans, slow.out.results, { mode: 'solo' }).text;
+  assert.match(text, /Renderer: \*\*webgpu adapter=intel\/gen-12hp\*\* \(60 plans\)/);
+  assert.match(text, /lowest 4, middle 4/);
+});
+
 test('the scenario: the tiers and filters choose the plans, off without QUEST_MATRIX', { skip }, async () => {
   const s = await load('s2073-quest-matrix-fast.mjs');
   const plans = [plan('fg_vas'), plan('hh_new'), { ...plan('r1'), kind: 'rank' }, { ...plan('hh_far') }];

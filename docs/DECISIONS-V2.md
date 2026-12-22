@@ -378,6 +378,8 @@ OT3-270 (what comes back at all), the delay now depends on how many characters u
 - Never on top of its killer: a due respawn waits while a character that landed a blow on the actor
   has not left the cell, for at most `killerHoldHours` (24) past its due time. A killer who left and
   comes back is an entrant like any other, as in vanilla.
+- Nor beside anybody else (finding 1145, 2026-12-22): a due respawn also waits while somebody who has been in the place for 10 s or
+  more stands within 1,500 units of the body, for at most `killerHoldHours` from the first time it had to wait.
 - When such a death is forgotten the server asks the sim peer to stand the actor up (the OT3-634
   path; for a Respawn-flagged actor only when it is forgotten before 72 hours, since the engine's
   own respawn waits the full 72 and at 72 it stays the engine's, as before).

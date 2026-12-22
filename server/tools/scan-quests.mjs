@@ -694,6 +694,18 @@ export function opensWayOnce(text) {
   return [...named('disable')].filter((o) => shown.has(o));
 }
 
+/** Finding 886: ...and what is hidden for good once the way is open: { shown: the objects of opensWayOnce, gone: the
+ *  named objects it Disables and never Enables }. A character who holds every one of `gone` as hidden has opened
+ *  it. null when there is no such way, or nothing that would tell. */
+export function wayOpened(text) {
+  const shown = opensWayOnce(text);
+  if (shown.length === 0) return null;
+  const code = text.replace(/;.*$/gm, '');
+  const gone = [...new Set([...code.matchAll(/^[ \t]*(?:"([^"\r\n]+)"|([a-z_][\w']*))[ \t]*->[ \t]*disable\b/gim)].map((m) => (m[1] ?? m[2]).toLowerCase()))]
+    .filter((o) => !shown.includes(o)).sort();
+  return gone.length ? { shown: [...shown].sort(), gone } : null;
+}
+
 /** Finding 641: the own locals that gate a script's toggle of its OWN object (a bare Enable/Disable/SetDelete
  *  inside `if ( <local> ... )` blocks), whatever else the script does: slaveScript's `if ( slaveStatus == 3 )
  *  ... if ( CellChanged == 1 ) Disable`. [] when it has none. */
@@ -1060,7 +1072,7 @@ function alsoAsked(asked, locals, sets) {
  * enclosing GetJournalIndex conditions).
  */
 export function parseScript(text) {
-  const blocks = [{ journals: [], effects: [], conds: [], gates: [], arms: [], facreps: [], maps: [] }];
+  const blocks = [{ journals: [], effects: [], conds: [], gates: [], arms: [], facreps: [], raises: [], maps: [] }];
   let chains = 0;
   const all = [];
   // Enclosing if-frames; each has conds (the stage-attributing GetJournalIndex >=/==/> tests)
@@ -1071,7 +1083,7 @@ export function parseScript(text) {
   const locals = new Set(), sets = []; // OT3-2004: this script's own variables, and what it sets them to
   const askedNow = () => stack.flatMap((f) => f.asked ?? []);
   const armsNow = () => stack.slice(1).map((f) => [f.chain, f.arm]);
-  const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates, arms: armsNow(), facreps: [], maps: [] }; blocks.push(cur); };
+  const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates, arms: armsNow(), facreps: [], raises: [], maps: [] }; blocks.push(cur); };
   const lines = text.split(/\r?\n/);
   lines.forEach((raw, ln) => {
     const line = stripComment(raw).trim();
@@ -1139,6 +1151,11 @@ export function parseScript(text) {
       const n = Number(w[1]);
       if (Number.isFinite(n) && Number.isInteger(n)) cur.facreps.push({ delta: n, faction: w[2]?.toLowerCase() || null });
       return;
+    }
+    // Finding 736: `Player->ModReputation 5`, `Player->ModMercantile 1`: the stage's reward in the player's own numbers.
+    if (ref === 'player' && op?.startsWith('mod')) {
+      const key = raiseKey(op.slice(3)), n = Number(w[1]);
+      if (key && Number.isInteger(n) && n > 0) { cur.raises.push([key, n]); return; }
     }
     if (op === 'showmap') { if (w[1]) cur.maps.push(w[1].toLowerCase()); return; } // finding 558: no world effect either
     if (!op || !EFFECTS.has(op)) return;
@@ -1243,6 +1260,13 @@ export function parseScript(text) {
     }
     for (const j of b.journals) spellGives.push({ quest: j.quest, index: j.index, add, remove });
   }
+  // Finding 736: per stage written in a block, what that block adds to the player's reputation, attributes and skills.
+  const raiseGives = [];
+  for (const b of blocks) {
+    const sum = {};
+    for (const [k, n] of b.raises) sum[k] = (sum[k] ?? 0) + n;
+    for (const j of b.journals) raiseGives.push({ quest: j.quest, index: j.index, raises: sum });
+  }
   // Finding 1000: per stage written in a block, the sky that block gives a region (EndGame's ModRegion and
   // ChangeWeather beside C3_DestroyDagoth 20): the end of the Blight is seen by everybody credited with it.
   const skies = [];
@@ -1275,7 +1299,7 @@ export function parseScript(text) {
       alternatives.push({ quest: x.quest, a, b });
     }
   }
-  return { effects: all, stagesSet, alternatives, topics, maps, standing, globalSets, itemGives, spellGives, skies };
+  return { effects: all, stagesSet, alternatives, topics, maps, standing, globalSets, itemGives, spellGives, raiseGives, skies };
 }
 
 /**
@@ -2157,6 +2181,10 @@ const STAT_ATTRS = ['strength', 'intelligence', 'willpower', 'agility', 'speed',
 const STAT_SKILLS = ['block', 'armorer', 'mediumarmor', 'heavyarmor', 'bluntweapon', 'longblade', 'axe', 'spear', 'athletics',
   'enchant', 'destruction', 'alteration', 'illusion', 'conjuration', 'mysticism', 'restoration', 'alchemy', 'unarmored',
   'security', 'sneak', 'acrobatics', 'lightarmor', 'shortblade', 'marksman', 'mercantile', 'speechcraft', 'handtohand'];
+function raiseKey(stat) {
+  if (stat === 'reputation') return 'reputation';
+  return STAT_ATTRS.includes(stat) ? `attributes:${stat}` : STAT_SKILLS.includes(stat) ? `skills:${stat}` : undefined;
+}
 export function scriptStatRaises(text) {
   const out = {};
   if (!text) return out;
@@ -2607,7 +2635,11 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
   for (const [id, text] of db.scripts) {
     const a = analysis.get(id);
     if (!(classes[id]?.attachedTo ?? []).length || !a?.readsPlayer.length) continue;
-    if (opensWayOnce(text).some((o) => !db.actorIds?.has(o))) a.readsPlayer = [...new Set([...a.readsPlayer, 'own-way'])].sort();
+    if (opensWayOnce(text).some((o) => !db.actorIds?.has(o))) {
+      a.readsPlayer = [...new Set([...a.readsPlayer, 'own-way'])].sort();
+      const way = wayOpened(text); // finding 886
+      if (way) a.wayOpened = way;
+    }
   }
   // Finding 162 (OT3-1636): a self-toggle mirroring refs that a client-class script toggles.
   const clientToggled = (obj) => Object.entries(classes).some(([sid, e]) => (e.attachedTo ?? []).includes(obj)
@@ -3435,6 +3467,23 @@ export function scan(files, opts = {}) {
     const add = every('add').filter((id) => !sick(id)), remove = every('remove');
     if (add.length === 0 && remove.length === 0) continue;
     (quests[quest].spells ??= {})[index] = { ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) };
+  }
+  // Finding 736: stage -> what its writer adds to the player's own numbers with it (phase-quests.json `raises`:
+  // { "<index>": { "reputation": 5, "skills:mercantile": 1 } }), the least any writer of the stage gives.
+  const raiseRows = new Map();
+  for (const s of liveSources) {
+    for (const st of s.parsed.raiseGives ?? []) {
+      if (!quests[st.quest]) continue;
+      const key = `${st.quest}:${st.index}`;
+      if (!raiseRows.has(key)) raiseRows.set(key, []);
+      raiseRows.get(key).push(st.raises);
+    }
+  }
+  for (const [key, rows] of raiseRows) {
+    const at = key.lastIndexOf(':');
+    const raises = {};
+    for (const k of Object.keys(rows[0]).sort()) if (rows.every((r) => r[k] > 0)) raises[k] = Math.min(...rows.map((r) => r[k]));
+    if (Object.keys(raises).length > 0) (quests[key.slice(0, at)].raises ??= {})[key.slice(at + 1)] = raises;
   }
   // Finding 1000: stage -> the sky its writer gives with it (phase-quests.json `sky`: { "<index>": [{ region, chances?,
   // current? }] }), only where every writer of the stage gives the same one.

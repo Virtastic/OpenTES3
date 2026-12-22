@@ -6,6 +6,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { CHUNK, SIZE, game, skip } from './streamfsreal';
 
 type Game = Awaited<ReturnType<typeof game>>;
@@ -97,6 +99,37 @@ play('a worker that died with a piece half here: the page reads for itself after
   const ms = performance.now() - t;
   assert.ok(ms > 3500 && ms < 8000, `${ms.toFixed(0)} ms`);
 });
+
+// Finding 1340: Firefox stops a worker in the middle of a read (storage.estimate() until the page is free, and the page
+// waits for this very read). Picked up, so the page waited its whole 45 and 70 s for it.
+const stops = (old: boolean) => {
+  const src = readFileSync(join(process.cwd(), '..', 'play', 'streamfs.js'), 'utf8');
+  const stop = 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20000);', at = old ? 'Atomics.store(ctrl, 5, m.gen);' : 'read.pick();';
+  const i = src.indexOf(at) + at.length;
+  assert.ok(i > 100, at);
+  const line = src.indexOf('try {', i); // after the read is counted in
+  return src.slice(0, line) + stop + src.slice(line);
+};
+for (const old of [false, true]) {
+  test(`1340: a worker that stops after it picked the read up is given up after 4 s${old ? ', also by the old reader' : ''}`, { skip }, async () => {
+    const g = await game(old ? '?bites=0' : '', stops(old));
+    try {
+      const t = performance.now();
+      assert.throws(() => g.read(START, LEN), /XMLHttpRequest/); // the page's own request
+      const ms = performance.now() - t;
+      assert.ok(ms > 3500 && ms < 7000, `${ms.toFixed(0)} ms`);
+      assert.equal(g.SF.stats().stopped, 1);
+      assert.equal(g.SF.stats().unacked, undefined, 'not one the worker never saw');
+    } finally { await g.close(); }
+  });
+}
+
+play('1340: a line so slow that the read takes 9 s is not taken for a stopped worker', (g) => {
+  g.speed(2);
+  assert.ok(right(g, 0, CHUNK) > 7000);
+  assert.equal(g.SF.stats().stopped, undefined);
+  assert.equal(g.st[5], 1, 'one request');
+}, '?bites=0');
 
 play('?bites=0 is the old reader', (g) => {
   g.speed(16);

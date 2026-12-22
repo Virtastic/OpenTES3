@@ -26,10 +26,11 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
   for (const l of m.LOOKS) {
     const a = params(l.a), b = params(l.b), name = own[l.name] ?? l.name;
     assert.equal(a.get('tier'), b.get('tier'), l.name);
+    for (const p of [a, b]) assert.equal(p.get('wet'), p.get('tier') === 'high' ? '0' : null, `${l.name}: no rain left on one side's ground`);
     assert.notEqual(a.get(name), b.get(name), `${l.name}: the switch itself`);
     // What else differs acts elsewhere: moonlight outdoors by night, contact outdoors by day, the lamp looks indoors.
     const where = (v: string) => (m.VIEWS[v].interior ? 'in' : m.VIEWS[v].night ? 'night' : 'day');
-    const acts: Record<string, string> = { moonlight: 'night', contact: 'day', suncap: 'day', lampamb: 'in', lampshadow: 'in', skin: 'in', indoorshadow: 'in', lightquad: 'in' };
+    const acts: Record<string, string> = { moonlight: 'night', contact: 'day', suncap: 'day', lampamb: 'in', lampshadow: 'in', skin: 'in', grain: 'in', indoorshadow: 'in', lightquad: 'in' };
     for (const k of new Set([...a.keys(), ...b.keys()])) {
       if (k === name || a.get(k) === b.get(k) || (k === 'skin' && !a.has('skin'))) continue; // skin is on by default on high
       for (const v of l.views) assert.notEqual(where(v), acts[k], `${l.name} at ${v}: ?${k}= differs too`);
@@ -38,14 +39,15 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
   }
 });
 
-test('the plan: ten boots for all, only the needed ones for one look, the clock rested forward, rooms last', opts, async () => {
+test('the plan: twelve boots for all, only the needed ones for one look, the clock rested forward, rooms last', opts, async () => {
   const m = await lib();
   const p = m.lightPlan();
-  assert.equal(p.boots.length, 10);
+  assert.equal(p.boots.length, 12);
+  assert.deepEqual(m.lightPlan(['grain']).boots.map((b: Any) => [b.name, b.views]), [['grainoff', ['arrille', 'arrille-wall']], ['grainon', ['arrille', 'arrille-wall']]]);
   assert.deepEqual(p.boots[0].views, ['seyda-morning', 'balmora-afternoon', 'balmora-moonless', 'balmora-moon', 'docks-moon', 'canton-moon', 'arrille', 'mages', 'waistworks']);
   assert.deepEqual(m.lightPlan(['indoorshadow']).boots.map((b: Any) => b.name), ['low', 'lowflat']);
   assert.throws(() => m.lightPlan(['moon']), /unknown look moon/);
-  assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 240, `${m.lightMinutes(p)} min`);
+  assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 280, `${m.lightMinutes(p)} min`);
 });
 
 test('each boot writes the settings the plan expects of it', page, async () => {
@@ -80,7 +82,15 @@ test('the counters: a moon where he is, no shadows without him, a light the lamp
   assert.equal(m.shadowProblem(undefined, 'arrille', none, none), null);
   assert.equal(m.castsNow({ frame: 8 }, { frame: 16, light: true }), true);
   assert.equal(m.castsNow({ frame: 8, light: true }, { frame: 8, light: true }), false, 'old counters: the pass is skipped');
-  assert.ok(Math.abs(m.biggestTurn([{ dx: 0, dy: 0, dz: -1 }, { dx: 0, dy: 0, dz: -1 }, { dx: 1, dy: 0, dz: 0 }]) - 90) < 0.01);
+  const down = { dx: 0, dy: 0, dz: -1 }, turned = (deg: number) => ({ dx: Math.sin(deg * Math.PI / 180), dy: 0, dz: -Math.cos(deg * Math.PI / 180) });
+  const eased = m.turnsOf([{ t: 0, ...down }, { t: 130, ...down }, { t: 490, ...turned(41.1) }]);
+  assert.ok(Math.abs(eased.most - 41.1) < 0.01 && eased.ms === 360, 'the biggest turn and its time');
+  assert.equal(eased.jumps.length, 0, '41.1 degrees in 0.36 s is the ease at 23 fps');
+  assert.equal(m.turnsOf([{ t: 0, ...down }, { t: 130, ...turned(41.1) }]).jumps.length, 1, 'the same turn in 0.13 s is a jump');
+  assert.deepEqual(m.slowFrames([50, 50, 210, 50, 50]), [{ ms: 210, at: 0.3 }]);
+  assert.deepEqual(m.slowFrames([]), []);
+  assert.match(m.longestNote({ t: 240, ms: { lua: 20, rend: 190, gc: 1 } }), /240 ms, rend 190, lua 20$/);
+  assert.match(m.longestNote(null), /no frame of 100 ms/);
 });
 
 test('the canton at night is seen from open ground, not from between two rocks in the moon\'s shade (2026-12-22)', opts, async () => {

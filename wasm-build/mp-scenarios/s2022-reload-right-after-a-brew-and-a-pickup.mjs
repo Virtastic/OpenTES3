@@ -1,7 +1,8 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s2022: A RELOAD RIGHT AFTER A BREW AND A PICKUP, AND A PERSUASION BOX WHOSE SPEAKER DIES (OT3-2415, OT3-2449, OT3-2423).
-// One player in Arrille's Tradehouse, one verdict line for each finding (_verdicts.mjs). At most 10 minutes, two reloads.
+// One player in Arrille's Tradehouse, one verdict line for each finding (_verdicts.mjs). About 8 minutes (cap 15),
+// two reloads, four when both have to be tried again.
 //
 //   913 A potion is brewed in the Alchemy window and the page is gone before the server has named it. After the reload the
 //       character has the potion and used one of each ingredient, or neither. Then a brew nobody disturbs, still there after
@@ -32,7 +33,7 @@ export const RTT_MS = 600, LEAVE_MS = 420, TOO_LATE_MS = 560;
 export const managedPeer = true;
 export const serverEnv = { OMWMP_NET_DELAY_MS: String(RTT_MS) };
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 10 * 60_000;
+export const timeoutMs = 15 * 60_000; // counted from run(): one boot, up to four reloads
 
 export const CLAIMS = {
   913: 'a reload right after a brew leaves the potion and its price, or neither',
@@ -91,9 +92,16 @@ export default async function run(ctx) {
   /** Sends `cmd`; the page leaves LEAVE_MS after it asked for `event`. Back in the world: did it leave in time? */
   const cutBy = async (cmd, event) => {
     noLuaErrors(a);
-    await a.eval(`(${leaveAfter})(window, ${JSON.stringify(event)}, ${LEAVE_MS})`);
-    await a.cmd(cmd).catch(() => {}); // the page may be gone before it says so
-    await a.waitFor("!window.__s2022 && !!sessionStorage.getItem('s2022')", LONG, `the page asked (${event}) and left`);
+    // Asked while its document is replaced, a page may never answer (mp-harness.mjs handle.reload): the command is not
+    // waited for, and nothing is asked before the new page's load event.
+    let loaded = false;
+    const off = a.onCdp('Page.loadEventFired', () => { loaded = true; });
+    try {
+      await a.eval(`(${leaveAfter})(window, ${JSON.stringify(event)}, ${LEAVE_MS})`);
+      a.cmd(cmd).catch(() => {});
+      for (const by = Date.now() + LONG; Date.now() < by && !loaded;) await ctx.sleep(500);
+    } finally { off(); }
+    if (!loaded) throw new Error(`the page did not reload: it never asked (${event})`);
     await a.waitFor('window.omw.state.state === "Joined" && String(window.omw.state.baselineReady||"") === "1" && window.omw.state.journalSynced === "true"', 300_000, 'A is back after the reload');
     const { after } = JSON.parse(await a.eval("sessionStorage.getItem('s2022')"));
     ctx.log(`the page left ${after} ms after ${event}`);
@@ -160,8 +168,14 @@ export default async function run(ctx) {
       await talkTo(ctx, a, SPEAKER);
       await bot(a, 'persuade');
       seam(ctx, a, `one blow of 1000 at ${SPEAKER} through the sim peer, for the friend who kills the speaker`);
+      const seen = () => a.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(SPEAKER)}]||null)`)
+        .then((j) => { const p = JSON.parse(j); return p ? `health ${p.hp}, dead ${p.dead}` : 'not in the probe'; });
+      const before = await seen();
       await a.cmd(`hitn:${SPEAKER}:1000`);
-      await a.waitFor(deadOrGoneExpr(SPEAKER), STEP, 'the speaker is dead');
+      // Not dead: with its health unchanged the blow did not land under the open window, which says nothing about 914.
+      try { await a.waitFor(deadOrGoneExpr(SPEAKER), STEP, 'the speaker is dead'); } finally {
+        ctx.log(`${SPEAKER} before the blow: ${before}; after: ${await seen().catch(() => 'no answer')}`);
+      }
       await a.waitFor('String(window.omw.state.uiMode||"none") === "none"', STEP, 'the conversation closed');
       return true;
     })().catch((e) => { v.skip(914, String(e?.message ?? e).split('\n')[0].slice(0, 300)); return false; });

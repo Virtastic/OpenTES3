@@ -43,26 +43,31 @@ namespace Resource::NormalGen
             {
             }
 
-            // Offsets are at most one size out (kernel radii are far below the edge), so one add
-            // or subtract wraps; no modulo in the inner loops.
-            int ix(int x) const
+            static int index(int i, int n, bool wrap)
             {
-                if (x < 0)
-                    return mWrapU ? x + mW : 0;
-                if (x >= mW)
-                    return mWrapU ? x - mW : mW - 1;
-                return x;
+                if (i >= 0 && i < n)
+                    return i;
+                return wrap ? ((i % n) + n) % n : (i < 0 ? 0 : n - 1);
             }
-            int iy(int y) const
-            {
-                if (y < 0)
-                    return mWrapV ? y + mH : 0;
-                if (y >= mH)
-                    return mWrapV ? y - mH : mH - 1;
-                return y;
-            }
-            float at(int x, int y) const { return mV[static_cast<std::size_t>(iy(y)) * mW + ix(x)]; }
+            int ix(int x) const { return index(x, mW, mWrapU); }
+            int iy(int y) const { return index(y, mH, mWrapV); }
+            const float* row(int y) const { return mV.data() + static_cast<std::size_t>(iy(y)) * mW; }
+            float* row(int y) { return mV.data() + static_cast<std::size_t>(iy(y)) * mW; }
             float& ref(int x, int y) { return mV[static_cast<std::size_t>(y) * mW + x]; }
+
+            /// Row y with `r` texels of border on both sides (wrapped or clamped), so the filters'
+            /// inner loops need no edge test.
+            void padRow(int y, int r, std::vector<float>& out) const
+            {
+                const float* src = row(y);
+                out.resize(static_cast<std::size_t>(mW) + 2 * static_cast<std::size_t>(r));
+                std::copy(src, src + mW, out.begin() + r);
+                for (int i = 1; i <= r; ++i)
+                {
+                    out[r - i] = src[ix(-i)];
+                    out[r + mW - 1 + i] = src[ix(mW - 1 + i)];
+                }
+            }
         };
 
         /// Separable blur with a symmetric kernel (k[0] the centre weight).
@@ -70,23 +75,33 @@ namespace Resource::NormalGen
         {
             const int r = static_cast<int>(k.size()) - 1;
             Field tmp(in.mW, in.mH, in.mWrapU, in.mWrapV);
+            std::vector<float> pad;
             for (int y = 0; y < in.mH; ++y)
+            {
+                in.padRow(y, r, pad);
+                float* o = tmp.row(y);
+                const float* c = pad.data() + r;
                 for (int x = 0; x < in.mW; ++x)
-                {
-                    float s = k[0] * in.at(x, y);
-                    for (int i = 1; i <= r; ++i)
-                        s += k[i] * (in.at(x - i, y) + in.at(x + i, y));
-                    tmp.ref(x, y) = s;
-                }
+                    o[x] = k[0] * c[x];
+                for (int i = 1; i <= r; ++i)
+                    for (int x = 0; x < in.mW; ++x)
+                        o[x] += k[i] * (c[x - i] + c[x + i]);
+            }
             Field out(in.mW, in.mH, in.mWrapU, in.mWrapV);
             for (int y = 0; y < in.mH; ++y)
+            {
+                float* o = out.row(y);
+                const float* c = tmp.row(y);
                 for (int x = 0; x < in.mW; ++x)
+                    o[x] = k[0] * c[x];
+                for (int i = 1; i <= r; ++i)
                 {
-                    float s = k[0] * tmp.at(x, y);
-                    for (int i = 1; i <= r; ++i)
-                        s += k[i] * (tmp.at(x, y - i) + tmp.at(x, y + i));
-                    out.ref(x, y) = s;
+                    const float* a = tmp.row(y - i);
+                    const float* b = tmp.row(y + i);
+                    for (int x = 0; x < in.mW; ++x)
+                        o[x] += k[i] * (a[x] + b[x]);
                 }
+            }
             return out;
         }
 
@@ -111,27 +126,38 @@ namespace Resource::NormalGen
             r = std::min({ r, in.mW - 1, in.mH - 1 });
             const float norm = 1.f / (2 * r + 1);
             Field tmp(in.mW, in.mH, in.mWrapU, in.mWrapV);
+            std::vector<float> pad;
             for (int y = 0; y < in.mH; ++y)
             {
+                in.padRow(y, r + 1, pad);
+                const float* c = pad.data() + r + 1;
+                float* o = tmp.row(y);
                 float s = 0.f;
                 for (int i = -r; i <= r; ++i)
-                    s += in.at(i, y);
+                    s += c[i];
                 for (int x = 0; x < in.mW; ++x)
                 {
-                    tmp.ref(x, y) = s * norm;
-                    s += in.at(x + r + 1, y) - in.at(x - r, y);
+                    o[x] = s * norm;
+                    s += c[x + r + 1] - c[x - r];
                 }
             }
             Field out(in.mW, in.mH, in.mWrapU, in.mWrapV);
-            for (int x = 0; x < in.mW; ++x)
+            std::vector<float> sum(in.mW, 0.f);
+            for (int i = -r; i <= r; ++i)
             {
-                float s = 0.f;
-                for (int i = -r; i <= r; ++i)
-                    s += tmp.at(x, i);
-                for (int y = 0; y < in.mH; ++y)
+                const float* a = tmp.row(i);
+                for (int x = 0; x < in.mW; ++x)
+                    sum[x] += a[x];
+            }
+            for (int y = 0; y < in.mH; ++y)
+            {
+                float* o = out.row(y);
+                const float* add = tmp.row(y + r + 1);
+                const float* sub = tmp.row(y - r);
+                for (int x = 0; x < in.mW; ++x)
                 {
-                    out.ref(x, y) = s * norm;
-                    s += tmp.at(x, y + r + 1) - tmp.at(x, y - r);
+                    o[x] = sum[x] * norm;
+                    sum[x] += add[x] - sub[x];
                 }
             }
             return out;
@@ -145,28 +171,84 @@ namespace Resource::NormalGen
             Field out(w, h, in.mWrapU, in.mWrapV);
             const int sx = in.mW / w;
             const int sy = in.mH / h;
+            const float norm = 1.f / static_cast<float>(sx * sy);
             for (int y = 0; y < h; ++y)
-                for (int x = 0; x < w; ++x)
+            {
+                float* o = out.row(y);
+                for (int j = 0; j < sy; ++j)
                 {
-                    float s = 0.f;
-                    for (int j = 0; j < sy; ++j)
+                    const float* a = in.row(y * sy + j);
+                    for (int x = 0; x < w; ++x)
                         for (int i = 0; i < sx; ++i)
-                            s += in.at(x * sx + i, y * sy + j);
-                    out.ref(x, y) = s / static_cast<float>(sx * sy);
+                            o[x] += a[x * sx + i];
                 }
+                for (int x = 0; x < w; ++x)
+                    o[x] *= norm;
+            }
             return out;
         }
 
         /// Sobel, normalised to height per texel (a ramp of slope a gives exactly a).
-        void sobel(const Field& h, int x, int y, float& gx, float& gy)
+        void sobel(const Field& h, Field& gx, Field& gy)
         {
-            gx = ((h.at(x + 1, y - 1) + 2.f * h.at(x + 1, y) + h.at(x + 1, y + 1))
-                     - (h.at(x - 1, y - 1) + 2.f * h.at(x - 1, y) + h.at(x - 1, y + 1)))
-                / 8.f;
-            gy = ((h.at(x - 1, y + 1) + 2.f * h.at(x, y + 1) + h.at(x + 1, y + 1))
-                     - (h.at(x - 1, y - 1) + 2.f * h.at(x, y - 1) + h.at(x + 1, y - 1)))
-                / 8.f;
+            std::vector<float> a, b, c;
+            for (int y = 0; y < h.mH; ++y)
+            {
+                h.padRow(y - 1, 1, a);
+                h.padRow(y, 1, b);
+                h.padRow(y + 1, 1, c);
+                float* ox = gx.row(y);
+                float* oy = gy.row(y);
+                for (int x = 0; x < h.mW; ++x)
+                {
+                    ox[x] = ((a[x + 2] + 2.f * b[x + 2] + c[x + 2]) - (a[x] + 2.f * b[x] + c[x])) / 8.f;
+                    oy[x] = ((c[x] + 2.f * c[x + 1] + c[x + 2]) - (a[x] + 2.f * a[x + 1] + a[x + 2])) / 8.f;
+                }
+            }
         }
+
+        /// A cutout texel takes its valid neighbours' value, so the cut edge is no cliff.
+        void fillCutout(std::initializer_list<Field*> fields, std::vector<char>& valid)
+        {
+            const Field& shape = **fields.begin();
+            std::vector<std::pair<std::size_t, std::size_t>> next; // texel <- the neighbour it copies
+            for (int pass = 0; pass < 16; ++pass)
+            {
+                next.clear();
+                for (int y = 0; y < shape.mH; ++y)
+                    for (int x = 0; x < shape.mW; ++x)
+                    {
+                        const std::size_t i = static_cast<std::size_t>(y) * shape.mW + x;
+                        if (valid[i])
+                            continue;
+                        for (auto [dx, dy] : { std::pair{ -1, 0 }, std::pair{ 1, 0 }, std::pair{ 0, -1 }, std::pair{ 0, 1 } })
+                        {
+                            const std::size_t j
+                                = static_cast<std::size_t>(shape.iy(y + dy)) * shape.mW + shape.ix(x + dx);
+                            if (valid[j])
+                            {
+                                next.emplace_back(i, j);
+                                break;
+                            }
+                        }
+                    }
+                if (next.empty())
+                    break;
+                for (const auto& [i, j] : next)
+                {
+                    for (Field* f : fields)
+                        f->mV[i] = f->mV[j];
+                    valid[i] = 1;
+                }
+            }
+        }
+
+        constexpr float kDark = 0.08f; // about the darkest paint: under it the logarithm flattens
+        constexpr float kPaint = 0.25f; // a hue slope of half the brightness slope halves the depth
+        constexpr float kHueNoise = 0.0004f; // the hue slope block compression makes by itself
+        constexpr float kGrain = 0.7f; // the slope, in medians, that shrinks to half
+        constexpr float kStrong = 1.52f; // the 80th percentile's tilt, in class targets
+        constexpr float kMaxGain = 16.f; // a texture that needs more has no relief painted in, only noise
 
         float luminance(const std::uint8_t* p)
         {
@@ -180,6 +262,43 @@ namespace Resource::NormalGen
             const std::size_t n = std::min(v.size() - 1, static_cast<std::size_t>(q * (v.size() - 1) + 0.5f));
             std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n), v.end());
             return v[n];
+        }
+
+        /// G5 at half the normal map's size: the class's roughness, +0.2 in the lowest fifth of the
+        /// height, and Toksvig (the shorter the mean normal under a texel, the rougher it reads).
+        void makeGloss(const Field& gx, const Field& gy, const Field& height, const ClassSpecular& spec, std::vector<Level>& out)
+        {
+            const Field like(gx.mW, gx.mH, gx.mWrapU, gx.mWrapV);
+            Field nx = like, ny = like, nz = like, low = like;
+            const float crevice = percentile(height.mV, 0.2f);
+            for (std::size_t i = 0; i < gx.mV.size(); ++i)
+            {
+                const float inv = 1.f / std::sqrt(gx.mV[i] * gx.mV[i] + gy.mV[i] * gy.mV[i] + 1.f);
+                nx.mV[i] = gx.mV[i] * inv;
+                ny.mV[i] = gy.mV[i] * inv;
+                nz.mV[i] = inv;
+                low.mV[i] = height.mV[i] < crevice ? 1.f : 0.f;
+            }
+            while (nx.mW > 1 || nx.mH > 1)
+            {
+                for (Field* f : { &nx, &ny, &nz, &low })
+                    *f = downsample(*f);
+                Level g;
+                g.mWidth = nx.mW;
+                g.mHeight = nx.mH;
+                g.mData.resize(nx.mV.size() * 4);
+                for (std::size_t i = 0; i < nx.mV.size(); ++i)
+                {
+                    const float len = std::sqrt(nx.mV[i] * nx.mV[i] + ny.mV[i] * ny.mV[i] + nz.mV[i] * nz.mV[i]);
+                    const float s = shininessOf(spec.mRoughness + 0.2f * low.mV[i]);
+                    const float shin = std::max(1.f, s * len / (len + s * (1.f - len)));
+                    const float dim = 1.f - 0.5f * low.mV[i];
+                    for (int c = 0; c < 3; ++c)
+                        g.mData[i * 4 + c] = static_cast<std::uint8_t>(std::lround(std::clamp(spec.mF0[c] * dim, 0.f, 1.f) * 255.f));
+                    g.mData[i * 4 + 3] = static_cast<std::uint8_t>(std::lround(shin));
+                }
+                out.push_back(std::move(g));
+            }
         }
     }
 
@@ -294,6 +413,28 @@ namespace Resource::NormalGen
         return 0.f;
     }
 
+    float maxTiltDegrees(MaterialClass cls)
+    {
+        switch (cls)
+        {
+            case MaterialClass::Stone:
+                return 45.f;
+            case MaterialClass::Wood:
+                return 35.f;
+            case MaterialClass::Terrain:
+                return 25.f;
+            case MaterialClass::Plaster:
+                return 18.f;
+            case MaterialClass::Metal:
+            case MaterialClass::Dwemer:
+                return 18.f;
+            case MaterialClass::Cloth:
+                return 12.f;
+            default:
+                return 20.f;
+        }
+    }
+
     ClassSpecular classSpecular(MaterialClass cls)
     {
         // materials-pbr-lite.md: the default is a rough dielectric (f0 0.04, roughness 0.85), which
@@ -369,185 +510,133 @@ namespace Resource::NormalGen
         const int sx = w / ow;
         const int sy = h / oh;
 
-        Field lum(ow, oh, out.mWrap.mU, out.mWrap.mV);
-        Field alpha(ow, oh, out.mWrap.mU, out.mWrap.mV);
+        const bool wu = out.mWrap.mU, wv = out.mWrap.mV;
+        const std::size_t texels = static_cast<std::size_t>(ow) * oh;
+        // The height is the logarithm of the brightness (light and shadow scale the paint, so a joint in a
+        // dark stone counts like one in a light stone), beside it the hue: what changes the hue is paint.
+        Field lum(ow, oh, wu, wv), red(ow, oh, wu, wv), blue(ow, oh, wu, wv);
+        std::vector<char> valid(texels, 1);
         bool cutout = false;
+        const float norm = 1.f / (255.f * static_cast<float>(sx * sy));
         for (int y = 0; y < oh; ++y)
             for (int x = 0; x < ow; ++x)
             {
-                float l = 0.f, a = 0.f;
+                int r = 0, g = 0, b = 0, a = 0;
                 for (int j = 0; j < sy; ++j)
                     for (int i = 0; i < sx; ++i)
                     {
                         const std::uint8_t* p = rgba + (static_cast<std::size_t>(y * sy + j) * w + (x * sx + i)) * 4;
-                        l += luminance(p);
-                        a += p[3] / 255.f;
+                        r += p[0];
+                        g += p[1];
+                        b += p[2];
+                        a += p[3];
                     }
-                lum.ref(x, y) = l / (sx * sy);
-                alpha.ref(x, y) = a / (sx * sy);
-                cutout = cutout || alpha.ref(x, y) < 0.5f;
+                const float l = (0.299f * r + 0.587f * g + 0.114f * b) * norm;
+                const std::size_t i = static_cast<std::size_t>(y) * ow + x;
+                lum.mV[i] = (0.5f + kDark) * std::log(l + kDark);
+                red.mV[i] = (r * norm - l) / (l + kDark);
+                blue.mV[i] = (b * norm - l) / (l + kDark);
+                valid[i] = a * norm >= 0.5f;
+                cutout = cutout || !valid[i];
             }
-
-        // G2 (alpha): a cutout texel takes its valid neighbours' height, so the cut edge is no cliff.
         if (cutout)
-        {
-            std::vector<char> valid(lum.mV.size());
-            for (std::size_t i = 0; i < valid.size(); ++i)
-                valid[i] = alpha.mV[i] >= 0.5f;
-            for (int pass = 0; pass < 16; ++pass)
-            {
-                bool changed = false;
-                std::vector<char> next = valid;
-                Field filled = lum;
-                for (int y = 0; y < oh; ++y)
-                    for (int x = 0; x < ow; ++x)
-                    {
-                        const std::size_t i = static_cast<std::size_t>(y) * ow + x;
-                        if (valid[i])
-                            continue;
-                        float s = 0.f;
-                        int n = 0;
-                        for (auto [dx, dy] : { std::pair{ -1, 0 }, std::pair{ 1, 0 }, std::pair{ 0, -1 }, std::pair{ 0, 1 } })
-                        {
-                            const int nx = lum.ix(x + dx), ny = lum.iy(y + dy);
-                            const std::size_t j = static_cast<std::size_t>(ny) * ow + nx;
-                            if (valid[j])
-                            {
-                                s += lum.mV[j];
-                                ++n;
-                            }
-                        }
-                        if (n > 0)
-                        {
-                            filled.ref(x, y) = s / n;
-                            next[i] = 1;
-                            changed = true;
-                        }
-                    }
-                lum = std::move(filled);
-                valid = std::move(next);
-                if (!changed)
-                    break;
-            }
-        }
+            fillCutout({ &lum, &red, &blue }, valid);
 
         // G2: pre-blur 0.7 px (the DXT 4x4 block grid), minus a broad blur (painted shading, stains).
-        Field fine = blur(lum, gaussian(0.7f));
+        Field height = blur(lum, gaussian(0.7f));
         const int broadR = std::max(1, static_cast<int>(std::lround(ow / 24.0)));
-        Field broad = boxBlur(boxBlur(fine, broadR), broadR);
-        Field height(ow, oh, out.mWrap.mU, out.mWrap.mV);
-        for (std::size_t i = 0; i < height.mV.size(); ++i)
-            height.mV[i] = fine.mV[i] - broad.mV[i];
+        Field gx(ow, oh, wu, wv), gy(ow, oh, wu, wv), hx(ow, oh, wu, wv), hy(ow, oh, wu, wv);
+        // G2 (hue): where the hue changes as much as the brightness, it is paint, not depth.
+        std::vector<float> hue2(texels, 0.f), edge2(texels, 0.f);
+        for (Field* c : { &red, &blue })
+        {
+            sobel(blur(*c, gaussian(1.f)), hx, hy);
+            for (std::size_t i = 0; i < texels; ++i)
+                hue2[i] += hx.mV[i] * hx.mV[i] + hy.mV[i] * hy.mV[i];
+        }
+        sobel(height, hx, hy);
+        for (std::size_t i = 0; i < texels; ++i)
+            edge2[i] = hx.mV[i] * hx.mV[i] + hy.mV[i] * hy.mV[i];
+        const Field broad = boxBlur(boxBlur(height, broadR), broadR);
+        for (std::size_t i = 0; i < texels; ++i)
+            height.mV[i] -= broad.mV[i];
+        sobel(height, gx, gy);
+        for (std::size_t i = 0; i < texels; ++i)
+        {
+            // Light joints are another paint than the stones, and still a joint.
+            const float keep = options.mLightIsLow ? 1.f : kPaint * edge2[i] / (kPaint * edge2[i] + std::max(0.f, hue2[i] - kHueNoise) + 1e-9f);
+            gx.mV[i] *= keep;
+            gy.mV[i] *= keep;
+        }
 
-        // G3: unit-strength slopes, median tilt, gain to the class target.
-        std::vector<float> slopes;
-        slopes.reserve(height.mV.size());
-        for (int y = 0; y < oh; ++y)
-            for (int x = 0; x < ow; ++x)
-            {
-                float gx, gy;
-                sobel(height, x, y, gx, gy);
-                slopes.push_back(std::sqrt(gx * gx + gy * gy));
-            }
-        const float median = percentile(slopes, 0.5f);
-        if (median < 1e-4f)
+        // G3: the gain brings the slopes to the class's tilt. Small slopes are the grain of the paint and the
+        // compression: they shrink against the large ones (joints, cracks, gaps).
+        auto quantile = [&](float q) {
+            std::vector<float> v;
+            const std::size_t step = std::max<std::size_t>(1, texels / 16384) | 1; // odd: no column twice
+            v.reserve(texels / step + 1);
+            for (std::size_t i = 0; i < texels; i += step)
+                v.push_back(gx.mV[i] * gx.mV[i] + gy.mV[i] * gy.mV[i]);
+            return std::sqrt(percentile(std::move(v), q));
+        };
+        const float grain = std::max(1e-5f, quantile(0.5f) * kGrain);
+        for (std::size_t i = 0; i < texels; ++i)
+        {
+            const float m2 = gx.mV[i] * gx.mV[i] + gy.mV[i] * gy.mV[i];
+            const float keep = m2 / (m2 + grain * grain);
+            gx.mV[i] *= keep;
+            gy.mV[i] *= keep;
+        }
+        const float strong = quantile(0.8f);
+        const float wanted = std::tan(target * kPi / 180.f) * kStrong;
+        if (strong < 1e-4f)
             return false; // flat: nothing to show
-        out.mGain = std::min(std::tan(target * kPi / 180.f) / median, 64.f);
+        out.mGain = std::min(wanted / strong, kMaxGain);
+        const float up = options.mLightIsLow ? -1.f : 1.f;
+        const float clip = std::tan(maxTiltDegrees(options.mClass) * kPi / 180.f);
+        for (std::size_t i = 0; i < texels; ++i)
+        {
+            const float px = gx.mV[i] * out.mGain, py = gy.mV[i] * out.mGain;
+            const float k = 1.f / std::sqrt(1.f + (px * px + py * py) / (clip * clip));
+            gx.mV[i] = px * k * up;
+            gy.mV[i] = py * k * up;
+        }
+        out.mMedianTiltDegrees = std::atan(quantile(0.5f)) * 180.f / kPi;
 
         ClassSpecular spec = classSpecular(options.mClass);
         if (options.mRoughness)
             spec.mRoughness = *options.mRoughness;
-        const float crevice = options.mGloss ? percentile(height.mV, 0.2f) : 0.f;
 
-        // G4: each level from the downsampled height; the slope in level-0 texels, x0.8 per level.
-        Field levelHeight = height;
-        std::vector<float> prevNx, prevNy, prevNz;
-        int prevW = 0;
-        for (int level = 0;; ++level)
+        // G5: from level 0, before the slope fields shrink.
+        if (options.mGloss)
         {
-            const int lw = levelHeight.mW, lh = levelHeight.mH;
-            const float fade = std::pow(0.8f, static_cast<float>(level));
-            const float kx = out.mGain * fade * static_cast<float>(lw) / ow;
-            const float ky = out.mGain * fade * static_cast<float>(lh) / oh;
-            Level n;
-            n.mWidth = lw;
-            n.mHeight = lh;
-            n.mData.resize(static_cast<std::size_t>(lw) * lh * 2);
-            Level g;
-            if (options.mGloss)
-            {
-                g.mWidth = lw;
-                g.mHeight = lh;
-                g.mData.resize(static_cast<std::size_t>(lw) * lh * 4);
-            }
-            std::vector<float> nxs(static_cast<std::size_t>(lw) * lh), nys(nxs.size()), nzs(nxs.size());
-            for (int y = 0; y < lh; ++y)
-                for (int x = 0; x < lw; ++x)
-                {
-                    float gx, gy;
-                    sobel(levelHeight, x, y, gx, gy);
-                    float nx = -gx * kx, ny = -gy * ky, nz = 1.f;
-                    const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
-                    nx /= len;
-                    ny /= len;
-                    nz /= len;
-                    const std::size_t i = static_cast<std::size_t>(y) * lw + x;
-                    nxs[i] = nx;
-                    nys[i] = ny;
-                    nzs[i] = nz;
-                    n.mData[i * 2] = encodeUnorm(nx);
-                    n.mData[i * 2 + 1] = encodeUnorm(ny);
-                    if (options.mGloss)
-                    {
-                        // Toksvig: the length of the averaged level-0 normals under this texel.
-                        float avgLen = 1.f;
-                        if (level > 0)
-                        {
-                            const int f = prevW / lw;
-                            float ax = 0, ay = 0, az = 0;
-                            int cnt = 0;
-                            const int ph = static_cast<int>(prevNx.size()) / prevW;
-                            for (int j = 0; j < f; ++j)
-                                for (int k = 0; k < f; ++k)
-                                {
-                                    const int px = std::min(x * f + k, prevW - 1);
-                                    const int py = std::min(y * f + j, ph - 1);
-                                    const std::size_t p = static_cast<std::size_t>(py) * prevW + px;
-                                    ax += prevNx[p];
-                                    ay += prevNy[p];
-                                    az += prevNz[p];
-                                    ++cnt;
-                                }
-                            avgLen = std::sqrt(ax * ax + ay * ay + az * az) / std::max(1, cnt);
-                            // Carry the averaged (unnormalised) normal down for the next level.
-                            nxs[i] = ax / cnt;
-                            nys[i] = ay / cnt;
-                            nzs[i] = az / cnt;
-                        }
-                        const bool inCrevice = levelHeight.at(x, y) < crevice;
-                        const float rough = spec.mRoughness + (inCrevice ? 0.2f : 0.f);
-                        const float s = shininessOf(rough);
-                        const float ft = avgLen / (avgLen + s * (1.f - avgLen));
-                        const float shin = std::max(1.f, ft * s);
-                        const float dim = inCrevice ? 0.5f : 1.f;
-                        for (int c = 0; c < 3; ++c)
-                            g.mData[i * 4 + c] = static_cast<std::uint8_t>(std::lround(std::clamp(spec.mF0[c] * dim, 0.f, 1.f) * 255.f));
-                        g.mData[i * 4 + 3] = static_cast<std::uint8_t>(std::lround(shin));
-                    }
-                }
-            out.mNormal.push_back(std::move(n));
-            if (options.mGloss)
-                out.mGloss.push_back(std::move(g));
-            prevNx = std::move(nxs);
-            prevNy = std::move(nys);
-            prevNz = std::move(nzs);
-            prevW = lw;
-            if (lw == 1 && lh == 1)
-                break;
-            levelHeight = downsample(levelHeight);
+            for (float& v : height.mV)
+                v *= up;
+            makeGloss(gx, gy, height, spec, out.mGloss);
         }
-        // The tilt is monotonic in the slope, so the median tilt is the tilt of the median slope.
-        out.mMedianTiltDegrees = std::atan(median * out.mGain) * 180.f / kPi;
+
+        // G4: each level the mean slope of the one above, x0.8 per level.
+        float fade = 1.f;
+        for (;;)
+        {
+            Level n;
+            n.mWidth = gx.mW;
+            n.mHeight = gx.mH;
+            n.mData.resize(gx.mV.size() * 2);
+            for (std::size_t i = 0; i < gx.mV.size(); ++i)
+            {
+                const float x = gx.mV[i] * fade, y = gy.mV[i] * fade;
+                const float inv = 1.f / std::sqrt(x * x + y * y + 1.f);
+                n.mData[i * 2] = encodeUnorm(-x * inv);
+                n.mData[i * 2 + 1] = encodeUnorm(-y * inv);
+            }
+            out.mNormal.push_back(std::move(n));
+            if (gx.mW == 1 && gx.mH == 1)
+                break;
+            gx = downsample(gx);
+            gy = downsample(gy);
+            fade *= 0.8f;
+        }
         return true;
     }
 

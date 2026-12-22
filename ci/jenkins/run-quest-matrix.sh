@@ -23,7 +23,9 @@
 #                 so the report can tell a fault of the plan from a defect
 #   --estimate    the hours of what is left, from the pace measured in <out> once there is one
 #   --merge-only  write the reports of what is there and play nothing
-#   Output, by default quest-matrix/fast-<head>/: plans.json, foot.json, <mode>/<plan>.json (one file
+#   HARNESS_RENDERER is webgpu unless set (also without --fast). A software renderer, or a browser on
+#   another renderer than asked before any came up right, stops the whole run, not one slice.
+#   Output, by default quest-matrix/fast-<head>-<renderer>/: plans.json, foot.json, <mode>/<plan>.json (one file
 #   per plan), report-<mode>.md, slice logs, summary.txt. Exit 1 when a slice failed or leaked.
 #   QUESTBOT.md "The fast matrix".
 #
@@ -46,6 +48,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export SRC="${SRC:-$REPO_ROOT}"
 export HOST_SRC="${HOST_SRC:-$SRC}"
 cd "$SRC"
+# What players have. HARNESS_RENDERER=webgl2 plays the fallback instead.
+export HARNESS_RENDERER="${HARNESS_RENDERER:-webgpu}"
 
 MERGE="wasm-build/mp-scenarios/_qmmerge.mjs"
 ALL_PRESETS="$(node --input-type=module -e "import('./wasm-build/mp-scenarios/_qmrun.mjs').then((m) => console.log(m.PRESET_NAMES.join(' ')))")"
@@ -102,7 +106,9 @@ done
 if [ -n "$FAST" ]; then
   case "$MINUTES$SLICES" in *[!0-9]*) echo "run-quest-matrix.sh: --minutes and --slices take numbers" >&2; exit 2 ;; esac
   HEAD_SHA="$(git -C "$SRC" rev-parse --short=8 HEAD 2>/dev/null || echo local)"
-  [ -n "$OUT" ] || OUT="quest-matrix/fast-$HEAD_SHA"
+  case "$HARNESS_RENDERER" in webgpu|webgl2) ;; *) echo "run-quest-matrix.sh: --fast plays one renderer: HARNESS_RENDERER=webgpu or webgl2" >&2; exit 2 ;; esac
+  # A folder holds one renderer: a plan played on the other one is not played here.
+  [ -n "$OUT" ] || OUT="quest-matrix/fast-$HEAD_SHA-$HARNESS_RENDERER"
   case "$OUT" in "$SRC"/*) OUT="${OUT#"$SRC"/}" ;; /*) echo "run-quest-matrix.sh: --out must be inside $SRC (the harness mounts only the checkout)" >&2; exit 2 ;; esac
   mkdir -p "$OUT"
   DATA="${MWDATA_DIR:-play/mwdata}"
@@ -133,13 +139,14 @@ if [ -n "$FAST" ]; then
   fi
   [ -d "$OUT/model" ] && export S2073_MODEL="$OUT/model"
   fails=0 played=0
+  [ -n "$DRY$MERGE_ONLY" ] || rm -f "$OUT/STOPPED"
   for mode in $MODES; do
-    while [ -z "$MERGE_ONLY" ]; do
+    while [ -z "$MERGE_ONLY" ] && [ ! -e "$OUT/STOPPED" ]; do
       left="$(plansLeft "$mode")" || exit 2
       if [ "$left" -eq 0 ]; then echo "==> $mode: nothing left to play"; break; fi
       if [ "$SLICES" -gt 0 ] && [ "$played" -ge "$SLICES" ]; then echo "==> $mode: $left plans left; the same command goes on"; break; fi
       n=$((played + 1)) log="$OUT/slice-$mode-$(date -u +%m%dT%H%M%S)"
-      cmd="QUEST_MATRIX=1 QUEST_MODE=$mode S2073_DIR=$OUT S2073_MINUTES=$MINUTES S2073_TIERS='$TIERS' SCENARIOS=s2073 HARNESS_LANES=1 HARNESS_RETRY=0 LOG=$log.log bash ci/jenkins/run-harness.sh > $log.out 2>&1"
+      cmd="HARNESS_RENDERER=$HARNESS_RENDERER QUEST_MATRIX=1 QUEST_MODE=$mode S2073_DIR=$OUT S2073_MINUTES=$MINUTES S2073_TIERS='$TIERS' SCENARIOS=s2073 HARNESS_LANES=1 HARNESS_RETRY=0 LOG=$log.log bash ci/jenkins/run-harness.sh > $log.out 2>&1"
       if [ -n "$DRY" ]; then echo "RUN $cmd"; played=$n; break; fi
       echo "==> $mode slice $n: $left plans left, $(date -Is), $(free -g | awk '/^Mem:/ {print $7}') GB available"
       rc=0
@@ -148,6 +155,7 @@ if [ -n "$FAST" ]; then
       now="$(plansLeft "$mode")" || exit 2
       echo "==> $mode slice $n: exit $rc $(date -Is), $now plans left"
       [ "$rc" -eq 0 ] || fails=$((fails + 1))
+      if [ -e "$OUT/STOPPED" ]; then echo "==> $mode: the whole run stopped: $(cat "$OUT/STOPPED")" >&2; break; fi
       if [ "$now" -ge "$left" ]; then echo "==> $mode: the slice played nothing new, stopped: $log.out" >&2; fails=$((fails + 1)); break; fi
     done
   done
@@ -177,7 +185,7 @@ for mode in $MODES; do
       echo "==> $mode $p: $json is there, not run again (--force reruns it)"
       continue
     fi
-    cmd="QUEST_MATRIX=1 QUEST_MODE=$mode QUEST_PRESET=$p QUEST_OUT=$json SCENARIOS=s710 HARNESS_LANES=1 HARNESS_RETRY=0 LOG=$OUT/qm-$mode-$p.log bash ci/jenkins/run-harness.sh > $OUT/qm-$mode-$p.out 2>&1"
+    cmd="HARNESS_RENDERER=$HARNESS_RENDERER QUEST_MATRIX=1 QUEST_MODE=$mode QUEST_PRESET=$p QUEST_OUT=$json SCENARIOS=s710 HARNESS_LANES=1 HARNESS_RETRY=0 LOG=$OUT/qm-$mode-$p.log bash ci/jenkins/run-harness.sh > $OUT/qm-$mode-$p.out 2>&1"
     if [ -n "$DRY" ]; then echo "RUN $cmd"; continue; fi
     echo "==> $mode $p: $(date -Is), $(free -g | awk '/^Mem:/ {print $7}') GB available"
     rm -f "$json"

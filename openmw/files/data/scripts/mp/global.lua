@@ -2376,6 +2376,10 @@ local eventHandlers = {
         combat.onSelfBlow(data)
     end,
     -- OT3-322: a cure the server refused (no cause it saw): our sheet goes back to the record.
+    MP_SelfRaise = function(data) -- finding 736
+        if mp.isSystem() then return end
+        toPlayer('MP_SelfRaise', data)
+    end,
     MP_SelfAttrDamage = function(data)
         toPlayer('MP_SelfAttrDamage', data)
     end,

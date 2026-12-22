@@ -22,6 +22,8 @@ test('the inventory figure gives every value the scene root gives, and is lit as
   // OT3-2527: 700 units from its camera, the figure stood in the haze and the fog of the weather outside, and wet in its rain.
   assert.equal(figure.get('aerialHaze'), 'osg::Vec4f(0.f, 0.f, 1800.f, 0.f)');
   assert.match(figure.get('pbrState') ?? 'missing', /^osg::Vec4f\([^,]+, 0\.f, /, 'dry');
+  // Its shine mirrors the figure's own light, as in a room, not the sky of the hour.
+  for (const [n, v] of [['pbrEnvSky', 'env'], ['pbrEnvHorizon', 'env'], ['pbrEnvGround', 'env * 0.5f']]) assert.equal(figure.get(n!), v, n);
   assert.equal(figure.get('osg_Fog_scale'), '0.f');
   for (const n of ['osg_Fog_start', 'osg_Fog_end']) assert.equal(figure.get(n), '10000000.f', n);
 });

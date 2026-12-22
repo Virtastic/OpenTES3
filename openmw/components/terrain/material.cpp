@@ -269,6 +269,7 @@ namespace Terrain
         {
             const std::size_t count = std::min(kLayersPerPass, layers.size() - first);
             const bool firstPass = first == 0;
+            osg::Vec4f grain; // OT3-2213: which of the group's layers show their own grain
             const bool lastPass = first + count == layers.size();
 
             osg::ref_ptr<osg::StateSet> stateset(new osg::StateSet);
@@ -296,6 +297,7 @@ namespace Terrain
                 const unsigned int blendUnit = k == 0 ? 1 : static_cast<unsigned int>(2 * k + 2);
                 stateset->setTextureAttributeAndModes(diffuseUnit, layers[first + k].mDiffuseMap);
                 stateset->setTextureAttributeAndModes(blendUnit, blendmaps[first + k].get());
+                grain[k] = sceneManager->hasSelfGrain(layers[first + k].mDiffuseMap) ? 1.f : 0.f;
                 const std::string suffix = k == 0 ? std::string() : std::to_string(k);
                 stateset->addUniform(shaderManager.getConstUniform("diffuseMap" + suffix, static_cast<int>(diffuseUnit)));
                 stateset->addUniform(shaderManager.getConstUniform("blendMap" + suffix, static_cast<int>(blendUnit)));
@@ -305,6 +307,9 @@ namespace Terrain
             stateset->setTextureAttributeAndModes(1, BlendmapTexMat::value(blendmapScale));
             stateset->addUniform(TexMatUniform::value(0, layerTexMat));
             stateset->addUniform(TexMatUniform::value(1, blendmapTexMat));
+
+            if (grain != osg::Vec4f())
+                stateset->addUniform(new osg::Uniform("layerGrain", grain));
 
             // The vertex shader is the per-layer path's blended layer, byte for byte (same source,
             // same hash, the module WebGPU already has); the fragment shader adds the layer count.
@@ -370,6 +375,8 @@ namespace Terrain
 
             stateset->setTextureAttributeAndModes(0, it->mDiffuseMap);
             stateset->addUniform(UniformCollection::value().mDiffuseMap);
+            if (!isComposite && sceneManager->hasSelfGrain(it->mDiffuseMap)) // OT3-2213
+                stateset->addUniform(new osg::Uniform("selfGrain", 1.f));
 
             const osg::TexMat* layerTexMat = nullptr;
             const osg::TexMat* blendmapTexMat = nullptr;

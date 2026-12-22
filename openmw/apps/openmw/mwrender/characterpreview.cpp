@@ -312,6 +312,8 @@ namespace MWRender
         // OT3-2450: as the world's scene root (renderingmanager.cpp), or a draw here keeps the last one's.
         stateset->addUniform(new osg::Uniform("specStrength", 1.f));
         stateset->addUniform(new osg::Uniform("skinAmount", 0.f));
+        stateset->addUniform(new osg::Uniform("selfGrain", 0.f)); // OT3-2213: no wall's grain on the figure
+        stateset->addUniform(new osg::Uniform("layerGrain", osg::Vec4f()));
         stateset->addUniform(new osg::Uniform("distortionStrength", 0.f));
         // The weather's, on the engine's root above: this light is the figure's own.
         stateset->addUniform(new osg::Uniform("sunDirectness", 1.f));
@@ -355,6 +357,11 @@ namespace MWRender
         light->setDiffuse(osg::Vec4(diffuseR, diffuseG, diffuseB, 1));
         light->setAmbient(osg::Vec4(ambientR, ambientG, ambientB, 1));
         light->setSpecular(osg::Vec4(0, 0, 0, 0));
+        // OT3-2527: what its metal mirrors: its own light, as in a room (RenderingManager::updatePbrLite), not the sky of the hour.
+        const osg::Vec3f env(ambientR, ambientG, ambientB);
+        stateset->addUniform(new osg::Uniform("pbrEnvSky", env));
+        stateset->addUniform(new osg::Uniform("pbrEnvHorizon", env));
+        stateset->addUniform(new osg::Uniform("pbrEnvGround", env * 0.5f));
         light->setConstantAttenuation(1.f);
         light->setLinearAttenuation(0.f);
         light->setQuadraticAttenuation(0.f);

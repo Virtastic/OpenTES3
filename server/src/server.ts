@@ -16,7 +16,7 @@ import { logProfileCheck } from './configcheck';
 import { ownersWithoutTotp } from './net/admin/totp-store';
 import { AccountStore, setReservedNpcNames, roleAtLeast, nameHeldInCreation } from './core/accounts';
 import { ContentTable, guildStashMember, ownLocalScriptIds, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
-import { strongholdAt } from './plugins/builtin/strongholds'; // OT3-1063 finding 330
+import { siteAt, strongholdAt } from './plugins/builtin/strongholds'; // OT3-1063 finding 330
 import { rollContainer, claimedRoll, seedLevStock, restockLevelled } from './core/organic-loot'; // OT3-1607, OT3-1608
 import { QuestRepair } from './core/quest-repair';
 import { adminRoutes as adminDashboardRoutes } from './net/admin/routes';
@@ -26,6 +26,7 @@ import { setTriageDiagnostics } from './core/triage';
 import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-routes';
 import { saveSection } from './net/admin/settings-store';
 import { markServerInv } from './net/outbox'; // OT3-278
+import { applyRaises } from './core/stageraises'; // finding 736
 import { giveItem } from './core/owedgives'; // OT3-1063 findings 098, 735
 import { savedTakes, takeKey } from './core/opentakes'; // OT3-1063 finding 915
 import { orderedContent } from './net/admin/api-mods';
@@ -173,7 +174,7 @@ import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
 import { MovedIndex, hereRow, placedHere, placeOf, touchedDestinations } from './phase/relocate';
-import { itemsOf, laid, layer, walked, withItems } from './phase/layers';
+import { itemsOf, laid, layer, walked, withItems, without } from './phase/layers';
 import { MAX_WALK_VARIANTS, type VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
 import { FollowerPacks } from './phase/followerpack';
@@ -1040,7 +1041,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // Finding 1022: the stronghold plugin alone answers, and only in a stronghold: nothing else is asked for elsewhere.
   const viewsOutsideStrongholds = hooks.answering('onCellView').some((n) => n !== 'strongholds');
   world.viewAs = (p, cellKey) => {
-    if (p.system || p.bot || (!viewsOutsideStrongholds && strongholdAt(cellKey) === undefined)) return undefined;
+    if (p.system || p.bot || (!viewsOutsideStrongholds && strongholdAt(cellKey) === undefined && siteAt(cellKey) === undefined)) return undefined;
     const v = hooks.cellView({ id: p.id, name: p.name, rank: p.rank }, cellKey);
     const host = v ? roster.get(v.hostId) : undefined;
     return host && !host.system ? { charId: host.charId, readOnly: v!.readOnly } : undefined;
@@ -1145,6 +1146,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.sharedWaits = (cellKey, mv) => withoutMenuWaits(cellKey, mv, contentTable.isMenuWait.bind(contentTable)); // finding 818
   world.hidByOwnScript = (cellKey, refKey, vars) => contentTable.hidByOwnScript(cellKey, refKey, vars); // finding 887
   world.charMemberVars = (charId, cellKey) => withoutMenuWaits(cellKey, playerStore.getCached(charId)?.memberVars?.[cellKey], contentTable.isMenuWait.bind(contentTable));
+  world.keepWays = (charId, cellKey) => { // finding 886: a fact written before the guard in capture.ts
+    const facts = playerStore.getCached(charId)?.facts?.[cellKey];
+    for (const r of contentTable.openedWay(cellKey, facts)) {
+      if (facts?.[r]?.t !== 'disabled') continue;
+      const next = without(facts[r], 'disabled');
+      const ok = changeFact(charId, cellKey, r, () => (next ? setFact(playerStore, charId, cellKey, r, next, factCapOf(cellKey)) : clearFact(playerStore, charId, cellKey, r)));
+      log('info', 'phase.way_restored', { cellKey, refKey: r, charId, ok });
+    }
+  };
   world.setQuarantineCheck(isQuarantined);
   world.setDropEnforcement(config.economy.refuseUnownedDrops);
   world.setContainerSeeding(config.economy.containerSeedWaitMs, config.economy.containerSeedFallback); // OT3-278
@@ -1868,6 +1878,19 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // The body that fights sheds it too (OT3-300's AvatarRestore cure).
       if (removed.length > 0) peerForImpl(m.cellKey)?.peer.sendEvent('AvatarRestore', { id: m.id, cure: removed });
       log('info', 'quest.stage_spells_applied', { to: m.name, questId: q, index: i, removed });
+    },
+    stageRaises: (q, i) => contentTable.effectTables?.stageRaises?.get(`${q}:${i}`), // finding 736
+    creditRaises: (p, raises, told, q, i) => {
+      let gave: Record<string, number> = {};
+      playerStore.update(p.charId, (doc) => {
+        if (!doc.stats) return;
+        const stats = { ...doc.stats };
+        gave = applyRaises(p, stats, raises, told);
+        doc.stats = stats;
+      }, 'now');
+      if (Object.keys(gave).length === 0) return;
+      if (told) p.peer.sendEvent('SelfRaise', { add: gave });
+      log('info', 'quest.stage_raises_applied', { to: p.name, questId: q, index: i, gave, told });
     },
     stageSky: (q, i) => contentTable.effectTables?.stageSky?.get(`${q}:${i}`), // finding 1000
     creditSky: (m, sky) => m7.weather.creditSky(m, sky),
@@ -3627,6 +3650,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const phaseCapture = new PhaseCapture({
     peerUnattributed: (ev) => (config.sharing.peerUnattributedPhase === 'drop' && !isWorldScript(ev.script) ? 'drop' : 'hold'),
     check: (ev, charId) => effectCheck.check(ev, charId),
+    opened: (ev, charId) => ev.script !== undefined && contentTable.openedWay(ev.cellKey, playerStore.getCached(charId)?.facts?.[ev.cellKey], ev.script).has(ev.refKey), // finding 886
     // Enforce: the client already shows what it claimed; the fact-delta path takes it from that
     // claim back to the view it really has (base + its facts).
     refused: (ev, charId, claimed) => void world.pushFactDelta(charId, ev.cellKey, ev.refKey, claimed,

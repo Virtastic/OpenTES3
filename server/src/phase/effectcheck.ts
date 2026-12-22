@@ -68,6 +68,9 @@ export interface EffectTables {
    *  removes from the player beside it (phase-quests.json `spells`: A2_3_CorprusCure 50 removes
    *  corprus and adds the immunities). Lowercased ids. */
   stageSpells?: Map<string, { add: string[]; remove: string[] }>;
+  /** Finding 736: "quest:index" -> what every writer of the stage adds to the player's own numbers with it
+   *  (phase-quests.json `raises`: 'reputation', 'attributes:<id>', 'skills:<id>'). */
+  stageRaises?: Map<string, Record<string, number>>;
   /** Finding 1000: "quest:index" -> the sky the stage's writer gives a region with it (EndGame's Red Mountain). */
   stageSky?: Map<string, StageSky[]>;
   /** OT3-1063 (finding 096): "<quest>:<index>" -> the speaker's locals that gate the stage's item-giving
@@ -216,7 +219,7 @@ type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown;
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
-  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; maps?: unknown; asked?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; spells?: unknown; sky?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown; body?: unknown; journey?: unknown; pick?: unknown; byDeath?: unknown; unwritten?: unknown; clock?: unknown; ownDeaths?: unknown; endings?: unknown }>): EffectTables {
+  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; maps?: unknown; asked?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; spells?: unknown; raises?: unknown; sky?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown; body?: unknown; journey?: unknown; pick?: unknown; byDeath?: unknown; unwritten?: unknown; clock?: unknown; ownDeaths?: unknown; endings?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
@@ -246,6 +249,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const stageGlobals = new Map<string, StageGlobals>();
   const stageItems = new Map<string, Record<string, number>>();
   const stageSpells = new Map<string, { add: string[]; remove: string[] }>();
+  const stageRaises = new Map<string, Record<string, number>>();
   const stageSky = new Map<string, StageSky[]>();
   const stageLocals = new Map<string, string[]>();
   const stageScripts = new Map<string, string[]>();
@@ -463,6 +467,16 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         if (add.length > 0 || remove.length > 0) stageSpells.set(`${q.toLowerCase()}:${Number(i)}`, { add, remove });
       }
     }
+    if (row?.raises && typeof row.raises === 'object' && !Array.isArray(row.raises)) { // finding 736
+      for (const [i, v] of Object.entries(row.raises as Record<string, unknown>)) {
+        if (!/^-?\d+$/.test(i) || !v || typeof v !== 'object' || Array.isArray(v)) continue;
+        const out: Record<string, number> = {};
+        for (const [k, n] of Object.entries(v as Record<string, unknown>).slice(0, 8)) {
+          if (/^(reputation|(attributes|skills):[a-z]{1,32})$/.test(k) && typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 20) out[k] = n;
+        }
+        if (Object.keys(out).length > 0) stageRaises.set(`${q.toLowerCase()}:${Number(i)}`, out);
+      }
+    }
     if (row?.sky && typeof row.sky === 'object' && !Array.isArray(row.sky)) { // finding 1000
       const pct = (n: unknown): boolean => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 100;
       for (const [i, v] of Object.entries(row.sky as Record<string, unknown>)) {
@@ -579,7 +593,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageAsked, stageMaps, stageStanding, stageGlobals, stageItems, stageSpells, stageSky, stageLocals, stageScripts, questFinishing, choiceStages, deathEndings, dreamStages, bodyStages, journeyStages, unwrittenStages, pickStages, clockStages, ownDeaths, endingGroups, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
+  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageAsked, stageMaps, stageStanding, stageGlobals, stageItems, stageSpells, stageRaises, stageSky, stageLocals, stageScripts, questFinishing, choiceStages, deathEndings, dreamStages, bodyStages, journeyStages, unwrittenStages, pickStages, clockStages, ownDeaths, endingGroups, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
 }
 
 /** Finding 1000: one region's sky a stage gives: ModRegion's chances and ChangeWeather's weather, region lowercase. */

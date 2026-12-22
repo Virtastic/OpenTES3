@@ -136,6 +136,22 @@ test('finding 1284: Eno Hlaalu, Divayth Fyr and a murdered guild head stay with 
   assert.deepEqual(heads, ['bolvyn venim', 'eno hlaalu', 'sjoring hard-heart', 'trebonius artorius', 'varus vatinius'], 'whose death raises the killer');
 });
 
+// The clan war (va_vamphunter 90, va_vampcountess 50, va_vampamulet 30) counts every vampire of the two other clans, their heads too.
+// No stage names those deaths. A friend of the dead's own clan needs the head from their first errand to the war itself.
+test('two vampires of one party, each of another clan: the war of one does not take the other\'s clan head', { skip }, async () => {
+  const { table } = await data();
+  const CLANS: [string, string, number, string, number[]][] = [ // the head, their clan's line and its war, a rank-and-file vampire, the stages with an errand open
+    ['dhaunayne aundae', 'va_vamphunter', 90, 'mororurg', [0, 60, 70, 80]],
+    ['raxle berne', 'va_vampcountess', 50, 'gergio', [0, 10, 40, 50]],
+    ['volrina quarra', 'va_vampamulet', 30, 'areas', [0, 10, 30]],
+  ];
+  for (const [head, line, , common, errands] of CLANS) for (const [, theirs, war] of CLANS) {
+    if (theirs === line) continue;
+    for (const at of errands) assert.equal(table.storyGoesOnWith(head, at ? { [line]: at } : {}, [{ [theirs]: war }]), true, `${head} for ${line} ${at}, killed in ${theirs}`);
+    assert.equal(table.storyGoesOnWith(common, { [theirs]: war }, [{ [theirs]: war }]), false, `${common}: counts for both friends of one clan`);
+  }
+});
+
 // Findings 1182 and 1183: people one friend's quest hides or moves. [who, how, the quest, the causer's stage, the friend's]
 const GONE: [string, 'disable' | 'move', string, number, number][] = [
   // the friend is further on: she is back, or was sent on

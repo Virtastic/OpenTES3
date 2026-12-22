@@ -27,6 +27,10 @@
 //   4. B drowns: B's bridges open; A's stay open (FINDING if B's drowning closed them for A).
 //   5. both relog with fresh browsers: each still has the bridges open (the facts are the
 //      character's own); the server's facts are logged for each.
+//   6. both leave the room, relog and come back in on the new page (finding 886, second half): the
+//      stairs' script begins again there, at state 0, before the server has said anything, and hides
+//      the bridges; they must stand all the same. Step 5 cannot show it: who logs in inside the room
+//      has the script's state back before it runs.
 // THE HOOKS: sethp:, mwscript: (_mwread.mjs), TEST_HOOKS; [sharing] scriptClasses with the real
 // class table (the harness reads with the class table on, s862/s863).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: sethp:5 lowers the character's health the way a
@@ -37,7 +41,7 @@
 import assert from 'node:assert/strict';
 import { RETAIL, SCRIPT_CLASSES_RULES, factsOf, ownerToken, scriptClassesEnv, srvEvents, waitClasses } from './_phase.mjs';
 import { barsOf } from './_journey.mjs';
-import { MARKS, findings, pair, relogBoth, seam, stored } from './_trib.mjs';
+import { MARKS, findings, jump, pair, relogBoth, seam, stored } from './_trib.mjs';
 import { mwRead, mwReadUntil } from './_mwread.mjs';
 
 export const managedPeer = true;
@@ -49,6 +53,9 @@ export const CELL = 'Vivec, Puzzle Canal, Center';
 export const READER = 'ac_shrine_puzzlecanal'; // a static of the room that is never disabled
 export const OBJECTS = { bridgeA: 'puzzle canal bridge A', bridgeB: 'puzzle canal bridge B', glow: 'puzzle canal glow', field: 'Puzzle Canal Force Field' };
 export const REFKEYS = ['c:270744:0', 'c:270743:0', 'c:477493:0', 'c:477492:0']; // bridge A, bridge B, glow, force field
+// Where step 6 waits outside, a static or person there to jump back from, and a place in the room.
+export const HOUSE = { cell: "Balmora, Caius Cosades' House", at: { x: 163, y: -228, z: 192 }, rec: 'caius cosades' };
+const SHRINE_AT = { x: 5470, y: 7650, z: 848 };
 
 const disabled = (ctx, c, rec) => mwRead(ctx, c, READER, `"${rec}"->GetDisabled`);
 
@@ -126,6 +133,19 @@ export default async function run(ctx) {
     ctx.log(`${c.name}'s room after the relog: ${show(r)}`);
     if (!open(r)) f.add(`${c.name} solved the puzzle and after a fresh login the room reads ${show(r)}: the solution was not kept`);
   }
+  // --- 6. out, a new page, and back in.
+  for (const c of [a, b]) await jump(ctx, c, READER, HOUSE.cell, HOUSE.at, 'the way out of the canal is not played');
+  await ctx.sleep(6_000);
+  [a, b] = await relogBoth(ctx, a, b, 'pcd', boot);
+  for (const c of [a, b]) {
+    await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, `${c.name}: settled after the second relog`);
+    await jump(ctx, c, HOUSE.rec, CELL, SHRINE_AT, 'the way back is not played');
+    let r = await room(ctx, c);
+    for (const until = Date.now() + 20_000; Date.now() < until && !open(r);) { await ctx.sleep(2_000); r = await room(ctx, c); }
+    ctx.log(`${c.name}'s room on coming back on a new page: ${show(r)}`);
+    if (!open(r)) f.add(`${c.name} solved the puzzle, logged in elsewhere and came back: the room reads ${show(r)} (finding 886)`);
+  }
+  ctx.log(`the server kept or restored the way: ${JSON.stringify([...srvEvents(ctx, 'phase.way_kept'), ...srvEvents(ctx, 'phase.way_restored')].slice(0, 6))}`);
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
   f.check('the Puzzle Canal drowning puzzle for two players');

@@ -8298,6 +8298,25 @@ do
     end
     return { final = me.position.y - owner, worst = worst, worstSeq = worstSeq, seq = seq, lag = lagAt24 }
   end
+  -- Finding 1028: the once-a-second line about how a body WALKS. A placed body (the live server's rule) does not
+  -- walk, so it said "speed=0" for every moving player every second: most of what the peer writes with 200 online.
+  local function motionLines(placedBody)
+    local lines, was = 0, print
+    print = function(l) if tostring(l):find('avatar motion', 1, true) then lines = lines + 1 end end
+    me.position = v3(0, 0, 0); me.controls = {}
+    local av = dofile('./openmw/files/data/scripts/mp/avatar.lua')
+    av.eventHandlers.mpAvatarPolicy({ me = '1', placed = placedBody, mayHitMe = {} })
+    for i = 1, 100 do
+      now = 50 + i * 0.05
+      av.eventHandlers.mpAvatarInput({ id = 1, seq = i, move = 1, side = 0, yaw = 0, pitch = 0, flags = 1, simMs = 50 })
+      av.engineHandlers.onUpdate(0.05)
+    end
+    print = was
+    return lines
+  end
+  local walks, stands = motionLines(false), motionLines(true)
+  check('control: a body that walks by its owner\'s inputs says how, once a second', walks >= 4 and walks <= 6, walks)
+  check('a body placed on its owner\'s poses says nothing', stands == 0, stands)
   local r = replay(false)
   check('after the hitch the avatar stands where its owner does (was ~200 u ahead)',
     math.abs(r.final) < 10, string.format('avatar-owner %.0f', r.final))
@@ -18641,6 +18660,18 @@ do
   objects.onScriptEffect({ kind = 'cast', ref = npc, cellKey = '0,0', recordId = 'fireball', target = 'player', order = true })
   e = effects()
   check('SetFight and Cast orders', e[6].args.setting == 'fight' and e[6].args.value == 90 and e[7].args.spell == 'fireball' and e[7].args.target == 'player')
+  do -- Finding 1376: GaenorScript's `Cast, gaenor_spell, "Gaenor"`: on himself, by his own id.
+    local n1376 = #env.calls.events
+    local gaenor = { id = 'gaenor', contentFile = 'tribunal.esm', recordId = 'gaenor' }
+    objects.onScriptEffect({ kind = 'cast', ref = gaenor, cellKey = '0,0', recordId = 'gaenor_spell', target = 'Gaenor', order = true, script = 'gaenorscript' })
+    local f = effects()
+    check('finding 1376: a cast an actor aims at its own id is a cast on itself (the server refuses any other actor)',
+      f[#f].args.spell == 'gaenor_spell' and f[#f].args.target == nil, tostring(f[#f].args.target))
+    objects.onScriptEffect({ kind = 'cast', ref = gaenor, cellKey = '0,0', recordId = 'gaenor_spell', target = 'fargoth', order = true })
+    f = effects()
+    check('finding 1376: ...and one at another actor still names it', f[#f].args.target == 'fargoth')
+    for i = #env.calls.events, n1376 + 1, -1 do table.remove(env.calls.events, i) end -- the checks below count from here
+  end
   check('a near order names no actor; a calm on an actor of an unloaded cell names its record (finding 620)', (function()
     local n = #e
     objects.onScriptEffect({ kind = 'aisetting', ref = { id = 'far1', contentFile = 'morrowind.esm', recordId = 'brerama selas', isValid = function() return true end },
@@ -26571,6 +26602,7 @@ do
     s = session(6, { pre = withStore })
     je = s.events('JournalEntry')
     check('finding 405: only the seqs above the server\'s ack are replayed', #je == 1 and je[1].index == 20 and je[1].oseq == 7)
+    check('finding 736: ...and say that this page never ran the line', je[1].stored == true)
     -- Another session moved the character past the stored tail: it is stale, never replayed.
     store = {}
     s = session(5, { pre = withStore })
@@ -29623,6 +29655,7 @@ end
 
 dofile('./wasm-build/lua-tests/peerstream.lua')(check, stubs, fresh)
 dofile('./wasm-build/lua-tests/heldcost.lua')(check, stubs, fresh)
+dofile('./wasm-build/lua-tests/handshare.lua')(check, stubs)
 
 print('OT3-2038 what a copy costs the browser per frame')
 dofile('./wasm-build/lua-tests/framecost.lua').checks(check)
@@ -33214,6 +33247,67 @@ do
   check('finding 987 wired: the ids are this engine\'s, and the player script answers',
     gl:find("for _, field in ipairs({ 'spells', 'statSpells' }) do", 1, true) ~= nil
     and pl:find('MP_BodyNow = function() identity.bodyNow() end', 1, true) ~= nil)
+end
+
+-- OT3-1063 findings 736 and 738: THE CHARACTER'S OWN NUMBERS. What a friend's quest line raises is put on this body once
+-- and told as a total; the skill a trainer was paid for goes out with the gold.
+print('identity.lua -- a quest line\'s raise, and the skill that was paid for (findings 736, 738)')
+do
+  fresh()
+  package.loaded['scripts.mp.shared'] = nil
+  env = stubs.install({})
+  local rep = { current = 7 }
+  env.types.NPC.stats.reputation = function() return rep end
+  env.skills.longblade = { base = 30, current = 30, damage = 0, progress = 0 }
+  env.skills.axe = { base = 100, current = 100, damage = 0, progress = 0 }
+  env.setInventory({ { recordId = 'gold_001', count = 300 } })
+  local identity = require('scripts.mp.identity')
+  local function sent(name)
+    local n, body = 0, nil
+    for _, c in ipairs(env.calls.events) do if c.name == name then n, body = n + 1, c.body end end
+    return n, body
+  end
+  identity.selfRaise({ add = { reputation = 5 } })
+  identity.tick(9)
+  check('finding 736: not before the record is on this body', rep.current == 7)
+  identity.markBaselineReady()
+  identity.tick(10)
+  check('finding 736: ...then once', rep.current == 12, tostring(rep.current))
+  env.calls.events = {}
+  identity.selfRaise({ add = { ['skills:longblade'] = 1, ['attributes:strength'] = 2, ['skills:axe'] = 1, ['skills:nothing'] = 1, reputation = 1 } })
+  local str = env.attrs.strength.base
+  identity.tick(10.05)
+  check('finding 736: skill, attribute and reputation, and never past 100', env.skills.longblade.base == 31 and env.attrs.strength.base == str + 2
+    and env.skills.axe.base == 100 and rep.current == 13)
+  local _, sk = sent('PlayerSkills')
+  local _, lv = sent('PlayerLevel')
+  check('finding 736: ...and told in the same tick', sk and sk.longblade == 31 and lv and lv.reputation == 13)
+  identity.tick(11.2)
+  check('finding 736: nothing twice', rep.current == 13 and env.skills.longblade.base == 31)
+  identity.selfRaise({ add = { reputation = 5 } })
+  identity.reset()
+  identity.markBaselineReady()
+  identity.tick(20)
+  check('finding 736: a connection lost before it was put on: the next record has it', rep.current == 13, tostring(rep.current))
+  check('finding 736 wired', io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a'):find("toPlayer('MP_SelfRaise', data)", 1, true) ~= nil
+    and io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a'):find('MP_SelfRaise = function(data) identity.selfRaise(data) end', 1, true) ~= nil)
+
+  -- 738. The trainer: the skill and the gold in one frame, 0.3 s after the numbers were last looked at.
+  env.calls.events = {}
+  env.skills.longblade.base = 32
+  env.setInventory({ { recordId = 'gold_001', count = 180 } })
+  identity.tick(20.3)
+  local at, fee
+  for i, c in ipairs(env.calls.events) do
+    if c.name == 'PlayerSkills' then at = i elseif c.name == 'mpInventoryOut' then fee = i end
+  end
+  check('finding 738: the trained skill goes out before the gold, in the same frame', at and fee and at < fee, tostring(at) .. '/' .. tostring(fee))
+  env.calls.events = {}
+  env.setInventory({ { recordId = 'gold_001', count = 60 } })
+  identity.tick(21.5)
+  env.skills.longblade.base = 33 -- the skill's own event ran a frame after the gold
+  identity.tick(21.65)
+  check('finding 738: ...or a frame later', (sent('PlayerSkills')) == 1, tostring((sent('PlayerSkills'))))
 end
 
 -- OT3-1063 finding 556: A RECONNECT TOOK BACK WHAT THE PLAYER HAD JUST LEARNED. The link dies silently

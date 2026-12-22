@@ -3607,7 +3607,11 @@ local function effectArgs(n)
         -- target: the actor's record, only on a calm of an actor of a cell not loaded here (finding 620)
         return { op = op, setting = name, value = math.floor(tonumber(n.count) or 0), target = n.target }
     elseif k == 'cast' then
-        return { spell = n.recordId, target = n.target }
+        -- Finding 1376: an actor that names itself (GaenorScript's `Cast, gaenor_spell, "Gaenor"`) casts on
+        -- itself, the engine's own rule (AiCast). The server refuses a cast at any other actor.
+        local own = n.ref and type(n.ref.recordId) == 'string' and type(n.target) == 'string'
+            and n.ref.recordId:lower() == n.target:lower()
+        return { spell = n.recordId, target = not own and n.target or nil }
     elseif k == 'spell' then
         return { spell = n.recordId, added = n.on == true }
     elseif k == 'werewolf' then -- OT3-1652

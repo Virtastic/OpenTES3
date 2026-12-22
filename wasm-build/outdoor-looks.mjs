@@ -134,6 +134,16 @@ export const LOOKS = {
       { name: 'plume-steam', x: 124416, y: -1550, z: 700, yaw: 352, pitch: 5, hour: 0, sky: true, weather: 'clear', region: MM, what: 'Molag Amur (cell 15,-1), three fumaroles 1,000 to 1,400 units north at midnight: the steam is dark too' },
     ],
   },
+  grain: {
+    ticket: 'OT3-2213', line: 'web self grain = true', what: 'wood, plaster, stone and soil stay sharp at arm\'s length instead of blurring; nothing changes a few metres away. Look for a small copy of the texture\'s own drawing: there must be none',
+    scenes: [
+      { name: 'grain-wall', x: -16370, y: -11780, z: 220, yaw: 175.9, pitch: 0, hour: 12, weather: 'clear', region: WG, close: true, what: 'Balmora, a house wall at arm\'s length (86 units, tx_hlaalu_wall2_02 fills the picture)' },
+      { name: 'grain-far', ...from('balmora-street'), hour: 12, weather: 'clear', region: WG, what: 'the control: Balmora down the street, where only the nearest wall and ground may differ' },
+      { name: 'grain-post', x: -9494, y: -72465, z: 90, yaw: 330, pitch: 5, hour: 12, weather: 'clear', region: BC, close: true, what: 'Seyda Neen docks: a wooden pile at 107 units (tx_wood_wethered)' },
+      { name: 'grain-planks', x: -9511, y: -72714, z: 300, yaw: 0, pitch: 55, hour: 12, weather: 'clear', region: BC, close: true, what: 'the planks of the pier at the feet (tx_wood_docks_01)' },
+      { name: 'grain-ground', x: -11080, y: -69707, z: 220, yaw: 0, pitch: 55, hour: 12, weather: 'clear', region: BC, close: true, what: 'Seyda Neen, moss at the feet; the border between two pieces of ground (y -69632, half a cell) runs across the middle: no seam' },
+    ],
+  },
 };
 export const REGIONS = [BC, AI, GL, WG, ASH, MM, IP];
 

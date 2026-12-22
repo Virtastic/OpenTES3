@@ -3,38 +3,39 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
-## Status (pass 325, 2026-12-22, branch `ot3-fan-hf15scen` at `ceaf66b4f`)
+## Status (pass 326, 2026-12-22, branch `ot3-fan-hf15scen`)
 
 - **Live:** hotfix 13 (`541aa95e601e`), WebGPU by default.
-- **Looked at this pass:** the real pictures of s2005, s2009 and s2145 (the original beside our three tiers): [`pictures-2026-12-22.md`](pictures-2026-12-22.md).
-- **Must be in the Christmas release:** the white minimap (OT3-2521). It would stay in players' saves.
-- **Ready as tested drafts** (`~/opentes3-work/gfx-diffs-combined/`, table "Pass 325" in its README): see ranks 1 to 5 and 7. None has been seen in the game.
-- **New code for the Christmas release stops on 24 December, 12:00 UTC.** The roadmap after it is ordered, each step with its own agent: [`roadmap-after-christmas.md`](roadmap-after-christmas.md).
-- **Decisions waiting:** in plain words at the top of [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md). New: the legal part of row 66, and row 71.
+- **Landed since pass 325, waiting for a bake:** the map without haze (OT3-2521), bloom without the plain sky (OT3-2522), the figure without the weather (OT3-2527), no occlusion over fog (OT3-2495), shade counted once (OT3-2420), the figure's smooth edges (OT3-1519), smoke that follows the hour (OT3-1296).
+- **Judged this pass:** s2005's light pictures of build `fa9f1157`: [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 1a. Moonlight stays on, lamp shadows go off (`f89d1f881`, not merged at 21:30 UTC), contact shadows have to be photographed again.
+- **New this pass:** [`first-ten-minutes.md`](first-ten-minutes.md), [`cameras-that-are-not-the-eye.md`](cameras-that-are-not-the-eye.md).
+- **Changes to engine and shaders for the Christmas release end on 23 December, 12:00 UTC;** all new code on 24 December, 12:00 UTC. The roadmap after it: [`roadmap-after-christmas.md`](roadmap-after-christmas.md).
+- **Decisions waiting:** in plain words at the top of [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md). New: row 72, people's movements.
 
 ## 1. Open top 10
 
-Order: faults that everybody sees first, then faults in some weather or place, then what has no agent yet. The ordered roadmap (play order, light in rooms, smooth edges, ghosts, low looks, weather, windows, far shapes, mesh faults, relief, rounder shapes) is not listed again.
+Order: what everybody sees first, then faults in some weather or place, then what has no agent yet. The ordered roadmap (play order, light in rooms, smooth edges, ghosts, low looks, weather, windows, far shapes, mesh faults, relief, rounder shapes) is not listed again. **The four that led this list in pass 325 have landed.**
 
 | # | item | what players get | effort | state | note |
 |---|---|---|---|---|---|
-| 1 | **The map without haze** (OT3-2521) | a minimap one can read on high and mid | an hour to land | **draft, tested**; rebake; release blocker | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 3 |
-| 2 | **Bloom without the plain sky** (OT3-2522) | brown trunks and green leaves by day, not grey ones | an hour to land | **draft, tested**; rebake and shader bake | same, 3 |
-| 3 | **The figure without the weather** (OT3-2527) | the inventory looks the same in an ash storm | an hour to land | **draft, tested**; rebake | same, 4 |
-| 4 | **No occlusion over fog** (OT3-2495) | no dark bands on trunks in fog | an hour to land | **draft, tested**; rebake and shader bake | same, 2 |
-| 5 | **Sharp letters on 4K** (OT3-1521) | text and icons at the screen's own sharpness | an hour to land, one picture pair | **draft, tested**; rebake | [`ui-hidpi-gui-scale-text-icons.md`](ui-hidpi-gui-scale-text-icons.md) |
-| 6 | **Calm water without surf** (OT3-2528) | a still creek at Seyda Neen | half a day | idea: tie the foam to the wind | same as 1, 3 |
-| 7 | **Fog once, not twice, on the water's bottom** (OT3-1541) | clearer shallows in mist | an hour, one picture pair | **draft, tested**; rebake | same as 1, 4 |
-| 8 | **Grass that draws right** (OT3-2494) | only then can grass be judged | open | cause unknown; one WebGL2 picture is next | same as 1, 2 |
-| 9 | **Windows that glow at night** (OT3-1245) | towns that look lived in | not estimated | designed; window list exists | same as 1, 5 |
-| 10 | **Clouds sharp at the horizon** (OT3-1292), then without a pattern (OT3-1303) | a calmer sky | an hour for the first part | first part **draft, tested**; rebake | same as 1, 5 |
+| 1 | **The new build looked at** | the seven landed fixes above are proven, not only read | one run of s2145, s2005 and s2009 | waits for a bake | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) |
+| 2 | **People ease from one movement into the next** | no more snapping, for everybody, on every tier | an hour to land the switch, then watch it move | **draft**, page and server only, off by default | [`animation-smooth-transitions-blending.md`](animation-smooth-transitions-blending.md) |
+| 3 | **Calm water without surf** (OT3-2528) | a still creek at Seyda Neen | - | written, in test with the outdoor agent; rebake | [`first-ten-minutes.md`](first-ten-minutes.md) |
+| 4 | **Stronger colours by day** (OT3-2529) | sky and ground closer to the original's | - | in code, off (`?daycolour=1`); one picture pair, then the maintainer | [`day-paler-than-the-original.md`](day-paler-than-the-original.md) |
+| 5 | **The first places in pictures** | we know how the ship, character creation and the census office look | half a day, no bake | idea | [`first-ten-minutes.md`](first-ten-minutes.md) |
+| 6 | **Fog once, not twice, on the water's bottom** (OT3-1541), with a test for the water cameras | clearer shallows in mist | an hour each, one picture pair | **draft, tested**; rebake | [`cameras-that-are-not-the-eye.md`](cameras-that-are-not-the-eye.md) |
+| 7 | **Sharp letters on 4K** (OT3-1521) | text and icons at the screen's own sharpness | not ready: the edges of the world get harder with it | goes after smooth edges (SMAA) | [`ui-hidpi-gui-scale-text-icons.md`](ui-hidpi-gui-scale-text-icons.md) |
+| 8 | **Grass that draws right** (OT3-2494) | only then can grass be judged | open | cause unknown; one WebGL2 picture is next | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 2 |
+| 9 | **Windows that glow at night** (OT3-1245) | towns that look lived in | not estimated | designed; the window list exists. The windows agent does light through windows by day (OT3-2476), not this | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 5 |
+| 10 | **Clouds sharp at the horizon** (OT3-1292), then without a pattern (OT3-1303) | a calmer sky | an hour for the first part | first part **draft, tested**; rebake | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 5 |
 
-**Moved since pass 324, and why.** The pictures decide the order now. Out, because each has its own agent: files in small bites, smoke, doll, archives, grain, graphics time, ghosts, upstream's savings, the WebGPU proof. The before and after pictures are judged.
+**Just below the list:** a dry seabed in rain (OT3-2556, found this pass by reading).
 
 ## 1a. Live / shipping (no decision left)
 
 | what | commits | state |
 |---|---|---|
+| Own grain up close (row 67, [`textures-sharper-up-close.md`](textures-sharper-up-close.md)) | `CL (OT3-2213)`, 2026-12-22 | in code, on for mid and high; rebake and shader bake; not seen in the game |
 | WebGPU default renderer (row 29) | live config 2026-12-09; OT3-1734 `f13f2f144`, OT3-1730 `9ba6dab1b` | live / hotfix 15 |
 | God rays (high) + aerial haze (row 28) | `355639e45` | hotfix 15 |
 | Real water, HDR + eye adaptation, SSAO (rows 30-32) | `8be17efb2`; FXC loop fix `4b68e5eb0`, test `920933a34` | hotfix 15 |
@@ -77,7 +78,9 @@ Older summaries: [`SUMMARY-2026-12.md`](SUMMARY-2026-12.md) (passes 42-75), [`ST
 | WebGPU float32-filterable | [`webgpu-float32-filterable.md`](webgpu-float32-filterable.md) (pass 273: no shipped 32f texture; latent hole guarded by draft f32filt.diff, P3) | |
 | Process | [`first-boot.md`](first-boot.md) (first impression), [`SESSION-LOG.md`](SESSION-LOG.md) (newest passes, queue), [`SESSION-LOG-ARCHIVE.md`](SESSION-LOG-ARCHIVE.md) (passes 1-25) | [`stranded-work-audit.md`](stranded-work-audit.md), [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md), [`STANDING-INSTRUCTIONS.md`](STANDING-INSTRUCTIONS.md) |
 
-### Pass summaries 293 to 325, newest first
+### Pass summaries 293 to 326, newest first
+
+**The first ten minutes, every other camera, the light judged (pass 326):** [`first-ten-minutes.md`](first-ten-minutes.md) (start page to Balmora, eleven places, what is in time for Christmas), [`cameras-that-are-not-the-eye.md`](cameras-that-are-not-the-eye.md) (map, figure, water, sky, shadows, rain shelter: which look reaches which, and the rule), [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 1a (s2005 on `fa9f1157`), [`animation-smooth-transitions-blending.md`](animation-smooth-transitions-blending.md) (picked up again, with a draft).
 
 **The real pictures judged, the cameras beside the main view (pass 325):** [`pictures-2026-12-22.md`](pictures-2026-12-22.md) (light, outdoors, the original beside ours, five side cameras, next ideas). Found: the white minimap, bloom's grey veil, the dark figure in storms, occlusion over fog, broken grass, surf on still water.
 
@@ -567,7 +570,7 @@ the demo split (OT3-1072).
 | `water-interior-fake-sun-glint-lamps.md` (pass 50) | P2 (IW1), P3 (IW2, IW3) | Interior water: a hard glint from Morrowind's fixed interior "sun" (north-west, 32 degrees up) shows on cave pools facing one way only, lamps never glint on water (`doSpecularLighting` is clustered-only, impossible on the web), and interiors redraw every static into the reflection (clamp 2) unmeasured. No sun on interior water, 4 nearest lamps instead (IW1, under 0.1 ms GPU); measure the interior reflection pass and tier it (IW2) | OT3-1517 (new), OT3-1049 |
 | `ui-inventory-doll-hidpi-aliasing.md` | the inventory doll is a fixed 512x1024 RTT with a fixed aspect, magnified and stretched on HiDPI and never anti-aliased (web MSAA 0, post AA misses the RTT). Size it to widget x scale (ID1), 4x MSAA on this RTT only (ID2), same for the race preview (ID3); zero per-frame cost | OT3-1519 (new) |
 | `ui-world-map-blocky-coast.md` | the world map samples the nearest WNAM vertex (2x2 flat blocks), thresholds the coast hard and has no mips. Bilinear + smoothstep alpha (WM1), CPU mips (WM2), cell size 36 on high (WM3); map-creation CPU only | OT3-1520 (new) |
-| `ui-hidpi-gui-scale-text-icons.md` (pass 52) | P2 (HU1, HU2), P3 (HU3-HU5) | The 4 MP canvas cap makes the browser upscale the whole frame, GUI included, on common HiDPI laptops (MacBook Air: 0.88, GUI scale 1.75); TTF fonts are rasterised once at boot and go soft after an SSAA, monitor or zoom change; GUI textures have no mips below scale 1. Native canvas with the budget as internal render scale (HU1), fonts follow the scale (HU2), pixel-snapped GUI (HU3), GUI mips (HU4), 2x cursor (HU5). Look stays vanilla | OT3-1521 (new), OT3-1519 |
+| `ui-hidpi-gui-scale-text-icons.md` (pass 52) | P2 (HU1, HU2), P3 (HU3-HU5) | **Judged 2026-12-22: HU1 waits (world edges get harder, `rank7-hidpi-hu1-r4.diff`).** The 4 MP canvas cap makes the browser upscale the whole frame, GUI included, on common HiDPI laptops (MacBook Air: 0.88, GUI scale 1.75); TTF fonts are rasterised once at boot and go soft after an SSAA, monitor or zoom change; GUI textures have no mips below scale 1. Native canvas with the budget as internal render scale (HU1), fonts follow the scale (HU2), pixel-snapped GUI (HU3), GUI mips (HU4), 2x cursor (HU5). Look stays vanilla | OT3-1521 (new), OT3-1519 |
 - `perf-osg-patch-bundle-fl1-sg2-ua1b.md`: FL1 (OT3-1505), SG2 (OT3-1513) and UA1-b (OT3-1510) as one OSG patch and one builder rebuild, with the staging steps (pass 54). P2.
 - `animation-smooth-transitions-blending.md` (pass 58) | P2 (AB1), P3 (AB2) | Actors snap between poses: OpenMW's blend rules (`animation-config.yaml`) and code ship in `openmw.data` but `smooth animation transitions` is off; turn it on in the client only (`?animblend=0`), after checking the accum root and speed envelope; then hysteresis for puppet group changes.
 - `actors-low-tier-pop-in.md` (pass 58) | P2 (AP1), P3 (AP2) | Low tier draws NPCs only inside 3072 units (actors processing range also gates drawing), so crowds pop in 43 m away while land runs to 8192; a longer unanimated draw range on low (`?actordraw=0`), then a dithered fade on every tier.

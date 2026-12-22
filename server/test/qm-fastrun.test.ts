@@ -47,7 +47,7 @@ test('run-quest-matrix.sh --fast plays slice after slice until nothing is left, 
   const { out, go } = tree(3);
   const dry = go('--dry-run', '--modes', 'solo', '--tiers', '1 2');
   assert.equal(dry.status, 0, dry.stderr);
-  assert.match(dry.stdout, /^RUN QUEST_MATRIX=1 QUEST_MODE=solo S2073_DIR=quest-matrix\/t S2073_MINUTES=110 S2073_TIERS='1 2' SCENARIOS=s2073 HARNESS_LANES=1 HARNESS_RETRY=0 /m);
+  assert.match(dry.stdout, /^RUN HARNESS_RENDERER=webgpu QUEST_MATRIX=1 QUEST_MODE=solo S2073_DIR=quest-matrix\/t S2073_MINUTES=110 S2073_TIERS='1 2' SCENARIOS=s2073 HARNESS_LANES=1 HARNESS_RETRY=0 /m);
   const one = go('--modes', 'solo', '--slices', '1');
   assert.equal(one.status, 0, one.stdout + one.stderr);
   assert.match(one.stdout, /solo slice 1: 7 plans left[\s\S]*solo slice 1: exit 0 .*, 4 plans left[\s\S]*4 plans left; the same command goes on/);
@@ -58,6 +58,26 @@ test('run-quest-matrix.sh --fast plays slice after slice until nothing is left, 
   assert.equal((rest.stdout.match(/slice \d+: exit 0/g) ?? []).length, 5, 'two more solo slices, three in pairs');
   assert.match(readFileSync(join(out, 'summary.txt'), 'utf8'), /^MATRIX solo fast: \{.*"original":1,.*"pass":7\}; leaks 0;/m);
   assert.match(go('--modes', 'solo').stdout, /solo: nothing left to play/);
+});
+
+test('the default renderer is the one players have, a folder holds one renderer, and a wrong one stops the whole run', { skip }, () => {
+  const { src, out, go } = tree(3);
+  const env: NodeJS.ProcessEnv = { ...process.env, SRC: src, HOST_SRC: src };
+  delete env.HARNESS_RENDERER;
+  const dry = (e: NodeJS.ProcessEnv) => spawnSync('bash', [SH, '--fast', '--dry-run', '--modes', 'solo'], { env: { ...env, ...e }, encoding: 'utf8' });
+  mkdirSync(join(src, 'quest-matrix', 'fast-local-webgl2'), { recursive: true });
+  for (const r of ['webgpu', 'webgl2']) { const d = join(src, 'quest-matrix', `fast-local-${r}`); mkdirSync(d, { recursive: true }); for (const f of ['plans.json', 'foot.json']) writeFileSync(join(d, f), readFileSync(join(out, f))); }
+  assert.match(dry({}).stdout, /^RUN HARNESS_RENDERER=webgpu .*S2073_DIR=quest-matrix\/fast-local-webgpu /m);
+  assert.match(dry({ HARNESS_RENDERER: 'webgl2' }).stdout, /^RUN HARNESS_RENDERER=webgl2 .*S2073_DIR=quest-matrix\/fast-local-webgl2 /m);
+  assert.equal(dry({ HARNESS_RENDERER: 'both' }).status, 2);
+  // One plan is played, then the harness finds a software adapter: no second slice, no pair mode.
+  writeFileSync(join(src, 'ci', 'jenkins', 'run-harness.sh'), HARNESS.replace(/^node -e/m, 'echo "a software adapter" > "$S2073_DIR/STOPPED"\nnode -e') + 'exit 1\n');
+  const r = go('--modes', 'solo pair');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /the whole run stopped: a software adapter/);
+  assert.equal((r.stdout.match(/slice \d+: exit/g) ?? []).length, 1);
+  writeFileSync(join(src, 'ci', 'jenkins', 'run-harness.sh'), HARNESS);
+  assert.equal(go('--modes', 'solo').status, 0, 'the same command goes on once it is mended');
 });
 
 test('run-quest-matrix.sh --fast stops when a slice played nothing, and refuses a folder the harness cannot see', { skip }, () => {

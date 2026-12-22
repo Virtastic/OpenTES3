@@ -77,7 +77,7 @@ export function line(mbit: number, stored?: number[], silent?: RegExp) {
 
   const cached = new Map<string, Uint8Array>();
   const caches = { open: async () => ({
-    match: async (k: string) => (cached.has(k) ? { arrayBuffer: async () => cached.get(k)!.slice().buffer } : undefined),
+    match: async (k: string) => (cached.has(k) ? { body: new Blob([cached.get(k)!]).stream() } : undefined),
     put: async (k: string, r: { b: Uint8Array }) => { cached.set(k, r.b); },
     delete: async (k: string) => cached.delete(k),
   }) };

@@ -731,7 +731,7 @@ export const metrics = {
   actorRespawns: reg(new Counter('opentes3_actor_respawns_total', 'Shared actor deaths the world forgot (the actor may stand again), by kind and pace.', ['kind', 'pace'])),
   // OT3-664: levelled lists the holder re-rolled on the server's word (a forgotten list spawn's death).
   levelledRerolls: reg(new Counter('opentes3_levelled_rerolls_total', 'Levelled creature lists the holder re-rolled when the server forgot their spawn\'s death.', [])),
-  actorRespawnHeld: reg(new Counter('opentes3_actor_respawn_held_total', 'Due respawns that waited because a character that fought the actor was still in the cell.', [])),
+  actorRespawnHeld: reg(new Counter('opentes3_actor_respawn_held_total', 'Due respawns that waited because a character that fought the actor was still in the cell, or somebody stood beside the body.', [])),
   // OT3-640: units of a merchant's fixed (non-restocking) stock minted back by its per-item timer.
   merchantFixedRestocked: reg(
     new Counter('opentes3_merchant_fixed_restocked_total', 'Units of fixed merchant stock returned by the per-item restock timer.', [])),

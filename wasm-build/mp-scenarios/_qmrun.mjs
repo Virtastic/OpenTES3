@@ -32,6 +32,9 @@ export function seamOrder(seams) {
   return [...list.filter(travels), ...list.filter((s) => !travels(s))];
 }
 
+/** The quest a plan plays: its id, or for another way through a quest ("hh_bankfraud+100") the quest's. */
+export const questOf = (plan) => plan.quest ?? plan.id;
+
 /** True when the character's journal for the quest already stands past this step's stage (a line
  *  of an earlier step set a later stage too: athyn sarethi's "redoran hortator" sets 10 with 5). */
 export function alreadyPast(journal, stage) {

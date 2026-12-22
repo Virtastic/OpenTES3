@@ -16,4 +16,4 @@
 - **Kept:** the same spell sent many times still counts once (#359). The server's budget of effects per 10 s covers potions,
   as it covers different spells: it has no count of how many bottles were drunk.
 - **Proof:** Lua runner "finding 1371": 5 of the 6 checks on the body failed before, all pass now; the two login checks
-  were written with the fix. Not played. Engine rebake and peer rebuild. OT3-2478.
+  were written with the fix. Not played (`s2157`, unrun). Engine rebake and peer rebuild. OT3-2478.

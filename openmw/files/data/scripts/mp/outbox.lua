@@ -194,6 +194,7 @@ local function restore(character, ackSeq)
         if type(e) == 'table' and type(e.seq) == 'number' and e.seq > ackSeq and outlives(e.name, e.body)
             and type(e.body) == 'table' and (#queue == 0 or e.seq > queue[#queue].seq) then
             e.body.oseq = e.seq
+            if e.name == 'JournalEntry' then e.body.stored = true end -- finding 736: this page did not run the line
             queue[#queue + 1] = { seq = e.seq, name = e.name, body = e.body, bytes = estimate(e.body, 0) + #e.name, stored = true }
             bytes = bytes + queue[#queue].bytes
             if nextSeq <= e.seq then nextSeq = e.seq + 1 end
