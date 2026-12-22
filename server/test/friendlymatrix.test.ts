@@ -60,10 +60,14 @@ const mayHarm = (a: Who, t: Who): boolean => {
   return sa === 0 || st === 0 || sa === st || agreed(sa, st);
 };
 const ROWS = WHO.flatMap((attacker) => WHO.filter((t) => t !== 'trap').map((target) => ({ attacker, target, harm: mayHarm(attacker, target) })));
+// A companion is of one of two kinds: somebody unique, whom a stranger may fight in a copy of their own, or a
+// hireling, a pack animal or a commanded creature, of whom there is no copy. My party never fights either.
+const PARTY: Record<number, number> = { 1: 7, 2: 7 };
+const sameParty = (a: Who, t: Who): boolean => PARTY[sideOf(a)] !== undefined && PARTY[sideOf(a)] === PARTY[sideOf(t)];
+const BLOWS = ROWS.flatMap((r) => (r.target.endsWith('Companion') ? [true, false] : [false]).map((copy) => ({ ...r, copy })));
 
 function driver(): string {
   const idx = (w: Who) => WHO.indexOf(w) + 1;
-  const isSummon = (w: Who) => w.endsWith('Summon') || w === 'mySummon';
   return `
 #include "playersides.hpp"
 #include <cstdio>
@@ -77,9 +81,9 @@ static int side(int body)
         body, [](int b) { const auto it = players.find(b); return it == players.end() ? 0 : it->second; },
         [](int b) { const auto it = masters.find(b); return it == masters.end() ? std::vector<int>{} : it->second; });
 }
-struct Row { int attacker, target; bool targetIsPlayer, targetIsSummon; };
+struct Row { int attacker, target; bool canBecomeCopy, sameParty; };
 static const Row rows[] = {
-${ROWS.map((r) => `    { ${idx(r.attacker)}, ${idx(r.target)}, ${PLAYER[r.target] !== undefined}, ${isSummon(r.target)} },`).join('\n')}
+${BLOWS.map((r) => `    { ${idx(r.attacker)}, ${idx(r.target)}, ${r.copy}, ${sameParty(r.attacker, r.target)} },`).join('\n')}
 };
 int main()
 {
@@ -89,7 +93,7 @@ int main()
     {
         const int a = side(r.attacker), t = side(r.target);
         const bool may = MWMP::playerSidesMayFight(a, t, pairs.allowed(a, t));
-        std::printf("%d %d\\n", may ? 1 : 0, MWMP::strikePassesBy(may, r.targetIsPlayer, r.targetIsSummon) ? 1 : 0);
+        std::printf("%d %d\\n", may ? 1 : 0, MWMP::strikePassesBy(may, r.canBecomeCopy, r.sameParty) ? 1 : 0);
     }
 }
 `;
@@ -112,13 +116,14 @@ test('engine: whom a swing or a shot can meet, and whether harm lands, for every
     const run = spawnSync(bin, [], { encoding: 'utf8' });
     assert.equal(run.status, 0);
     const got = run.stdout.trim().split('\n').map((l) => l.split(' ').map(Number));
-    assert.equal(got.length, ROWS.length);
-    ROWS.forEach((r, i) => {
+    assert.equal(got.length, BLOWS.length);
+    BLOWS.forEach((r, i) => {
       assert.equal(got[i]![0] === 1, r.harm, `${r.attacker} -> ${r.target}: harm lands`);
       // A body that can neither be harmed nor become a private copy is not there for the blow: it goes on to
-      // whoever stands behind. A companion is met: its copy may be fought (forkrule.lua decides).
-      const passes = !r.harm && !r.target.endsWith('Companion');
-      assert.equal(got[i]![1] === 1, passes, `${r.attacker} -> ${r.target}: a blow passes by`);
+      // whoever stands behind. A stranger's quest companion is met: its copy may be fought (forkrule.lua decides).
+      // Finding 971: a friend's is not, nor is a hireling: that blow is refused, and it is lost to the enemy.
+      const passes = !r.harm && (!r.copy || sameParty(r.attacker, r.target));
+      assert.equal(got[i]![1] === 1, passes, `${r.attacker} -> ${r.target}${r.copy ? ' (unique)' : ''}: a blow passes by`);
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -128,7 +133,8 @@ test('engine: whom a swing or a shot can meet, and whether harm lands, for every
 test('finding 961: the sim peer asks before a player\'s swing, arrow or thrown weapon picks its victim', srcOpts, () => {
   const util = fnOf(read('mwmechanics', 'actorutil.cpp'), 'bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target)');
   srcMatch(util, /if \(!MWMP::isSimPeer\(\)/, 'clients and single player: vanilla');
-  srcMatch(util, /MWMP::strikePassesBy\(playerSidesMayFight\(attacker, target\)/);
+  srcMatch(util, /const bool copy = !MWMP::isAvatar\(body\) && !MWMP::summonerOf\(body\)\.isSet\(\) && forksForStriker\(target\);/);
+  srcMatch(util, /MWMP::strikePassesBy\(false, copy, party > 0 && party == MWMP::partyOfPlayer\(playerSide\(target\)\)\);/);
   const contact = fnOf(read('mwmechanics', 'combat.cpp'), 'std::pair<MWWorld::Ptr, osg::Vec3f> getHitContact(');
   const skip = contact.search(/if \(whyNot && strikePassesBy\(actor, target\)\)/);
   assert.ok(skip > 0 && skip < contact.indexOf('MWMP::meleeContactBetter('), 'before the nearest body is chosen');
