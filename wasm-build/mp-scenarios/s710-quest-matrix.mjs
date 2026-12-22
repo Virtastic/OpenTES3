@@ -218,10 +218,14 @@ async function applySeam(ctx, c, cells, s, step) {
   let extra = ''; // what happened on the way (a death during the kill: OT3-889)
   const runLine = async (line, onRec) => c.cmd(`mwscript:${onRec ?? await viaHere(c, cells)}:${line}`);
   switch (s.k) {
-    case 'journal':
+    case 'journal': {
+      // A journal never goes back: a stage this character is already past is met, and the line decides.
+      const have = await stageOf(c, s.quest);
+      if (have !== undefined && Number(have) > s.value) { extra = `; already at ${have}`; break; }
       await c.cmd(`quest:${s.quest}:${s.value}`);
       await c.waitFor(stageExpr(s.quest, s.value), 20_000, `${c.name}: seam ${label}`);
       break;
+    }
     case 'global': await c.cmd(`gvar:${s.name}:${s.value}`); await ctx.sleep(PACE.global); break;
     case 'item': {
       const had = await countOf(c, s.id);
@@ -493,6 +497,13 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     // OT3-892: the victim or its cell's hostiles can kill the character on the way in or before the
     // first blow (the dead seam's Rels Tenim and Zallay, 2771453d pair A): deaths are counted before
     // the trip, and after one the kill step travels again from the respawn, once.
+    // One death with two endings (the Morag Tong contracts: bill_mt_writoran writes 80 when the
+    // killing was seen and 90 when not): the plan lists both, the character can only have one.
+    const other = plan.steps.slice(0, plan.steps.indexOf(step)).find((x) => x.act === 'kill' && x.npc === step.npc && x.script === step.script);
+    if (other && (await deadCount(c, step.npc)) > 0 && Number(await stageOf(c, plan.id)) >= other.stage) {
+      seams.push(`OTHER ENDING of the death of ${step.npc}: ${step.script} wrote ${await stageOf(c, plan.id)}, not ${step.stage}`);
+      return { seams };
+    }
     for (let again = 0; ; again++) {
       const died0 = deathCount(ctx, c);
       try {

@@ -699,3 +699,49 @@ test('OT3-896: a speaker whose Hello voice line ForceGreets on the first meeting
     npc('inq'), ...hall('inq')]).byId.q_auth;
   assert.equal(r.steps[0].helloGreets, undefined);
 });
+
+test('OT3-2308: another quest\'s line that answers first is stopped by a stage of that quest, for a topic and for a greeting (EB_Pest 10 "latest rumors" behind BM_Rumors, the Imperial Cult greetings)', () => {
+  const p = run([...quest('q_pest', [10], 10), ...quest('q_rum', [10, 50], 50),
+    dial('latest rumors', 0),
+    info({ id: 'r-fort', conds: [['04JX4q_rum', 50]], result: 'Journal q_rum 10' }), // journal q_rum < 50, anybody
+    info({ id: 'r-rats', actor: 'aud', conds: [['04JX0q_pest', 0]], result: 'Journal q_pest 10' }),
+    npc('aud'), ...hall('aud')]).byId.q_pest;
+  assert.deepEqual([p.steps[0].expectInfo, p.steps[0].seams, p.steps[0].mayAnswerFirst], ['r-rats', [{ k: 'journal', quest: 'q_rum', value: 50 }], undefined]);
+  const g = run([...quest('q_two', [1], 1), ...quest('q_one', [1, 50], 50),
+    dial('greeting 5', 2),
+    info({ id: 'g-one', actor: 'syn', conds: [['04JX4q_one', 1]], result: 'Choice "Ready" 1' }),
+    info({ id: 'g-two', actor: 'syn', conds: [['04JX4q_two', 1]], result: 'Journal q_two 1' }),
+    npc('syn'), ...hall('syn')]).byId.q_two;
+  assert.deepEqual([g.steps[0].expectInfo, g.steps[0].seams, g.steps[0].mayAnswerFirst], ['g-two', [{ k: 'journal', quest: 'q_one', value: 1 }], undefined]);
+  // The plan's own quest is never moved to make room: the hint stays and the run decides.
+  const own = run([...quest('q_own', [10, 20], 20),
+    dial('work', 0),
+    info({ id: 'w-late', actor: 'syn', conds: [['04JX5q_own', 15]], result: 'Journal q_own 10' }), // journal q_own <= 15
+    info({ id: 'w-next', actor: 'syn', conds: [['04JX0q_own', 10]], result: 'Journal q_own 20' }),
+    npc('syn'), ...hall('syn')]).byId.q_own;
+  assert.ok(own.steps.every((x: { seams?: { k: string }[] }) => !(x.seams ?? []).some((s) => s.k === 'journal')), JSON.stringify(own.steps));
+});
+
+test('OT3-2308: a legionary who sends us away for being out of uniform gets the uniform\'s own global first (Imperial Legion: every order)', () => {
+  const p = run([...quest('q_orders', [10], 10),
+    dial('greeting 1', 2),
+    info({ id: 'g-uniform', faction: 'legion', pcFaction: 'legion', conds: [['01475', 1], ['02fX0wearinglegionuni', 0]], result: 'ModDisposition -5\nGoodbye' }), // rank difference <= 1
+    info({ id: 'g-plain', actor: 'darius' }),
+    dial('orders', 0), info({ id: 'o', actor: 'darius', pcFaction: 'legion', result: 'Journal q_orders 10' }),
+    fact('legion', [0]), npc('darius', { faction: 'legion', rank: 3 }), ...hall('darius')]).byId.q_orders;
+  assert.deepEqual(p.steps[0].seams, [{ k: 'faction', id: 'legion', rank: 1 }, { k: 'global', name: 'wearinglegionuni', value: 1 }]);
+});
+
+test('OT3-2308: a readmission is asked of a speaker of that faction whose greeting lets us ask, through that faction\'s own opener (Morag Tong, Imperial Cult)', () => {
+  const p = run([
+    dial('greeting 5', 2), info({ id: 'g-bye', actor: 'adu', result: 'Goodbye' }), info({ id: 'g-any' }),
+    dial('make amends', 0),
+    info({ id: 'thief-ask', faction: 'thieves', conds: [['01390', 1]], result: 'Choice "Pay" 1' }),
+    info({ id: 'thief-paid', faction: 'thieves', conds: [['01500', 1]], result: 'PCClearExpelled' }),
+    info({ id: 'cult-paid', faction: 'cult', conds: [['01500', 1]], result: 'PCClearExpelled' }),
+    info({ id: 'cult-ask', faction: 'cult', conds: [['01390', 1]], result: 'Choice "Pay" 1' }),
+    fact('thieves', [0]), fact('cult', [0]), npc('jim', { faction: 'thieves' }), npc('adu', { faction: 'cult' }), npc('crito', { faction: 'cult' }), ...hall('jim', 'adu', 'crito')]).byId;
+  const cult = p['readmit:cult'].steps[0];
+  assert.deepEqual([cult.npc, cult.expectInfo, cult.choices], ['crito', 'cult-ask', [{ n: 1, expectInfo: 'cult-paid' }]]);
+  assert.equal(p['readmit:thieves'].steps[0].expectInfo, 'thief-ask');
+});
