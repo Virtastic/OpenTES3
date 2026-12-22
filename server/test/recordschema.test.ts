@@ -155,6 +155,16 @@ test('OT3-1063: an honest enchanted item is judged by the capacity of the item i
   assert.equal(big('meshes/c/c_ring_expensive_1.nif')?.why, "enchantment beyond the item's capacity", '16 points on a 15-point ring');
 });
 
+// OT3-1063 finding 907: the cap was a Golden Saint's soul. The files hold two larger ones, and Azura's
+// Star takes them (Soul Trap on Vivec and on Almalexia).
+test('finding 907: an enchantment made with the soul of Vivec or Almalexia is accepted', () => {
+  const ench = (charge: number) => validateRecord('enchantment', { name: 'x', type: 2, cost: 75, charge, effects: [fx('firedamage', 10, 30)] }, undefined, { magic: MAGIC });
+  assert.equal(ench(400), undefined, 'a Golden Saint');
+  assert.equal(ench(1000), undefined, 'Vivec');
+  assert.equal(ench(1500), undefined, 'Almalexia');
+  assert.equal(ench(1501)?.beyondCaps, true, 'more than any soul holds');
+});
+
 test('OT3-581: book text is bounded per account over the wire; the store keys bodies by a digest', async (t) => {
   const { BOOK_TEXT_BUDGET } = await import('../src/core/m7');
   const server = await boot(t);
