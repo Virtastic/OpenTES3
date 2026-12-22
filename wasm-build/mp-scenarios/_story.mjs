@@ -23,6 +23,7 @@
 //   mine             a loose thing the credited friend now takes for themselves (each character has their own copy)
 //   takes            items the player no longer holds
 //   also             async (S, w, m): what both must read once the beat and its credit are done
+//   alsoGets         what the friend takes in `also` (read by the replay)
 //
 // A beat that fails is a FINDING: the stage is then set by the hook for both and the story goes on, so one
 // run names every broken beat. The scenario fails at the end with all of them. Nothing here sleeps for a
@@ -31,7 +32,7 @@ import assert from 'node:assert/strict';
 import { BOOT, RETAIL, acctName, partyUp, realTables, srvEvents, standingExpr } from './_phase.mjs';
 import { STEP, LONG, countOf, countUntil, docByGlobal, give, hasExpr, joinFresh, mirror, pick, toughen } from './_journey.mjs';
 import { closeAll } from './_dialogue.mjs';
-import { closeWindows, snapTo } from './_dayone.mjs';
+import { closeWindows, snapTo, throughDoor } from './_dayone.mjs';
 import { converse } from './_contract.mjs';
 import { slay, takeFrom } from './_daedric.mjs';
 import { ensureDisposition } from './_mq.mjs';
@@ -117,6 +118,12 @@ class Story {
   kill(c, rec, { dmg = 500, budgetMs = 120_000, item = null } = {}) {
     return this.guarded(`${c.name}'s fight with ${rec}`, async () => { await closeWindows(this.ctx, c).catch(() => {}); await this.sees(c, rec); await slay(this.ctx, c, rec, { dmg, budgetMs, item }); if (item) await takeFrom(this.ctx, c, rec, item); });
   }
+  /** The room's other hostiles, one after the other; one that is not here or will not fall is only logged. */
+  async clear(c, recs) {
+    for (const rec of recs) await this.sees(c, rec, 15_000).then(() => this.kill(c, rec, { dmg: 900, budgetMs: 40_000 })).catch((e) => this.log(`  (${rec}: not cleared: ${first(e).slice(0, 160)})`));
+  }
+  /** `c` through the load door beside `at`, into a cell whose name fits `re`. */
+  async door(c, at, re, what) { await this.stand(c, at); await throughDoor(this.ctx, c, re, what); }
   /** The loose `rec` in this cell into `c`'s pack with the hand's activation (takeref:). */
   async take(c, rec, item = rec) {
     const n0 = await countOf(c, item);
@@ -224,7 +231,7 @@ class Story {
 const labelOf = (st) => (st.set ? `set ${st.set.map((x) => x.join(' ')).join(', ')}` : `${st.q ?? st.name} ${st.stage ?? ''} ${st.name ?? st.npc ?? ''} (${st.by ?? 'a'}${st.friend ? `, ${st.friend}` : ''})`);
 
 /**
- * @param spec { tag, start, peer: a cell for the sim peer, needs?: master files, anchors: cell -> a static, tough: steps,
+ * @param spec { tag, start, peer: a cell for the sim peer, needs?: master files, anchors: cell -> a static, tough: steps, or async (ctx, c) => its health,
  *   quests: string[], globals?: string[], steps: Step[] | (S) => Step[], opening?(S), items?: { a, b, both }, spells?: { both, neither },
  *   finale?(S), stranger: { cell, at?, stands?: rec[], hidden?: rec[] }, what, pass }
  */
@@ -240,7 +247,7 @@ export async function playStory(ctx, spec) {
   const fresh = await snapshotOf(a, watch); // what a character without this story reads
   await partyUp(ctx, a, [[b, `${spec.tag}-b`]]);
   if (spec.tough) {
-    S.tough = Promise.all(S.both.map(async (c) => { maxHp[c.name] = await toughen(ctx, c, spec.tough); }));
+    S.tough = Promise.all(S.both.map(async (c) => { maxHp[c.name] = await (typeof spec.tough === 'function' ? spec.tough(ctx, c) : toughen(ctx, c, spec.tough)); }));
     S.tough.catch(() => {});
   }
   const errsOf = () => [...S.a.luaErrors(), ...S.b.luaErrors()];

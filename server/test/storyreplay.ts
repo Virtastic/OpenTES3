@@ -17,7 +17,7 @@ import { MW, code, retail, type Db } from './sideplan';
 
 export type Pre = { quest?: [string, number]; item?: [string, number]; gvar?: [string, number]; disp?: [string, number]; line?: [string, string]; cmd?: string };
 export type Beat = { by?: 'a' | 'b'; friend?: 'credit' | 'first' | 'own' | 'free'; q?: string; stage?: number; name?: string; npc?: string; cell?: string; at?: number[];
-  talk?: [string | number, string][]; run?: unknown; set?: [string, number][]; pre?: Pre[]; preBoth?: Pre[]; gets?: string[]; hands?: string[]; mine?: string; takes?: string[]; dead?: string[]; gvars?: Record<string, number>; locals?: Record<string, Record<string, number>> };
+  talk?: [string | number, string][]; run?: unknown; set?: [string, number][]; pre?: Pre[]; preBoth?: Pre[]; gets?: string[]; hands?: string[]; mine?: string; alsoGets?: string[]; takes?: string[]; dead?: string[]; gvars?: Record<string, number>; locals?: Record<string, Record<string, number>> };
 export type Spec = { start: string; anchors: Record<string, string>; steps: Beat[]; quests: string[]; items?: { a?: string[]; b?: string[]; both?: string[] } };
 type Num = Record<string, number>;
 type State = { items: Num; dead: Num; disposition: Num; locals: Record<string, Num>; talked: Set<string> };
@@ -182,6 +182,7 @@ export async function replayStory(spec: Spec): Promise<string[]> {
     if (how === 'credit' && s.q) {
       if ((r.stage(m, s.q) ?? -1) < s.stage!) bad.push(`${tag}: the server credits ${m} with nothing (reads ${r.stage(m, s.q)})`);
       for (const i of s.hands ?? []) if ((r.st[m]!.items[low(i)] ?? 0) <= had[i]!) bad.push(`${tag}: ${m} is credited without ${i}`);
+      for (const i of s.alsoGets ?? []) { if (!places(i).some((p) => p.cell === cell) && !holds(i)) bad.push(`${tag}: no ${i} here for ${m}`); r.st[m]!.items[low(i)] = Math.max(1, r.st[m]!.items[low(i)] ?? 0); }
       if (s.mine) { if (!places(s.mine).some((p) => p.cell === cell)) bad.push(`${tag}: no loose ${s.mine} here for ${m}`); r.st[m]!.items[low(s.mine)] = Math.max(1, r.st[m]!.items[low(s.mine)] ?? 0); }
       for (const f of Object.keys(r.doc(w).factions ?? {})) if ((r.doc(m).factions?.[f]?.rank ?? 0) < r.doc(w).factions[f].rank) bad.push(`${tag}: ${m} is behind ${w} in ${f}`);
     } else if (how === 'first' || how === 'own') {
