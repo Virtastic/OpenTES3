@@ -307,8 +307,12 @@ export class Trades {
     const inv = this.d.inventoryOf(p.charId);
     const short = shortOf(items, inv);
     if (short) return this.refuseOffer(p, t, `not_held:${short}`);
-    if (shortOf(items.map((i) => ({ id: i.id, n: i.n + this.unsettled(p, i.id) })), inv)) {
-      mine(t, p).waiting = { payload, cancel: this.later(HOLD_MS + 50, () => this.offerAgain(p)) };
+    const locked = shortOf(items.map((i) => ({ id: i.id, n: i.n + this.unsettled(p, i.id) })), inv);
+    if (locked) {
+      // The wait ends with the newest swap's lock, however often the offer is looked at again. No answer by then: the
+      // ordinary refusal, never silence.
+      const last = Math.max(...[...this.swaps.values()].filter((s) => s.a.p.id === p.id || s.b.p.id === p.id).map((s) => s.at));
+      mine(t, p).waiting = { payload, cancel: this.later(last + HOLD_MS + 50 - this.d.now(), () => this.offerExpired(p, locked)) };
       log('info', 'trade.offer_waits', { id: t.id, player: p.name });
       // What is on the table is no longer what they offer: nobody's accept of it counts.
       if (t.a.stage !== 0 || t.b.stage !== 0) { t.a.stage = 0; t.b.stage = 0; this.push(t); }
@@ -325,7 +329,15 @@ export class Trades {
 
   private stopWaiting(s: Side): void { s.waiting?.cancel(); delete s.waiting; }
 
-  /** Finding 792: the swap p's waiting offer is about was answered, undone or given up on: the offer as if it came
+  /** Finding 792: nobody answered for p's waiting offer while the lock lasted. */
+  private offerExpired(p: Player, id: string): void {
+    const t = this.byPlayer.get(p.id);
+    if (!t || !mine(t, p).waiting) return;
+    this.stopWaiting(mine(t, p));
+    this.refuseOffer(p, t, `not_held:${id}`);
+  }
+
+  /** Finding 792: the swap p's waiting offer is about was answered or undone: the offer as if it came
    *  now, and the lock that followed it, unless the offer is refused (that would lock the table without it). */
   private offerAgain(p: Player): void {
     const t = this.byPlayer.get(p.id);

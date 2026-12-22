@@ -21,6 +21,7 @@ function world(aGives: Item[], bGives: Item[], packs: Record<string, Item[]> = {
   const noted: string[] = [];
   let now = 1_000;
   const timers = new Set<() => void>();
+  let wait = 0;
   const trades = new Trades({
     findByName: (name) => players.find((p) => p.name === name),
     inventoryOf: (c) => docs.get(c) ?? [],
@@ -29,7 +30,7 @@ function world(aGives: Item[], bGives: Item[], packs: Record<string, Item[]> = {
     ledger: (e) => ledger.push(e),
     noteAnomaly: (_a, k) => noted.push(k),
     now: () => now,
-    later: (_ms, fn) => { timers.add(fn); return () => timers.delete(fn); },
+    later: (ms, fn) => { wait = ms; timers.add(fn); return () => timers.delete(fn); },
   });
   const ev = (p: Player, name: string, body: Record<string, string> = {}) => trades.handleEvent(p, name, new Map(Object.entries(body)));
   const [a, b, c] = players as [Player, Player, Player];
@@ -45,7 +46,7 @@ function world(aGives: Item[], bGives: Item[], packs: Record<string, Item[]> = {
   const applied = (p: Player, short: Item[] = [], tid = id) => trades.handleEvent(p, 'TradeApplied', new Map<string, LValue>([
     ['id', tid], ['short', new Map<number, LValue>(short.map((s, k) => [k + 1, new Map<string, LValue>([['id', s.id], ['n', s.n]])]))]]));
   const has = (ch: string, item: string) => docs.get(ch)!.find((i) => i.id === item)?.n ?? 0;
-  return { a, b, c, docs, sent, ledger, noted, trades, id, applied, ev, open, has, pass: (ms: number) => { now += ms; }, fire: () => { for (const f of [...timers]) { timers.delete(f); f(); } } };
+  return { a, b, c, other: { ...c, id: 9, name: 'Nine', charId: 'c9' } as Player, waits: () => wait, docs, sent, ledger, noted, trades, id, applied, ev, open, has, pass: (ms: number) => { now += ms; }, fire: () => { for (const f of [...timers]) { timers.delete(f); f(); } } };
 }
 
 test('finding 652: "short" on what was paid gives the other side its own goods back', () => {
@@ -192,16 +193,32 @@ test('finding 792: the first trade is undone instead: the offer is refused then,
   assert.ok(w.told(1, 'TradeEnd').some((s) => s.body.open === true && s.body.why === 'not_held:daedric_katana'), 'they are told');
 });
 
-test('finding 792: the partner leaves, or never answers: the offer waits no longer than the lock does', () => {
+test('finding 792: the partner leaves: the offer comes onto the table; they never answer: it is refused, as ever, when the lock ends', () => {
   const gone = paidKatana();
   gone.open(gone.a, gone.c, KATANA, []);
   gone.trades.end(gone.b, 'left');
   assert.deepEqual(gone.table().theirs, KATANA);
   const mute = paidKatana();
   mute.open(mute.a, mute.c, KATANA, []);
+  mute.ev(mute.a, 'TradeConfirm');
+  const before = mute.told(1, 'TradeEnd').length;
   mute.pass(HOLD_MS + 1);
   mute.fire();
-  assert.deepEqual(mute.table().theirs, KATANA);
+  // Never silence: the ordinary refusal, the trade still open, nothing on the table and nothing locked.
+  assert.deepEqual(mute.told(1, 'TradeEnd').slice(before).map((s) => s.body), [{ ok: false, why: 'not_held:daedric_katana', open: true }]);
+  assert.deepEqual([mute.table().theirs, mute.table().theirStage], [[], 0]);
+  mute.ev(mute.a, 'TradeOffer', { payload: JSON.stringify(KATANA) });
+  assert.deepEqual(mute.table().theirs, KATANA, 'offered again, it is taken: the lock is over');
+});
+
+test('finding 792: other people\'s trades do not make the wait longer: it ends 20 s after the swap', () => {
+  const w = paidKatana();
+  w.pass(HOLD_MS - 5_000);
+  w.open(w.a, w.c, KATANA, []);
+  assert.equal(w.waits(), 5_050);
+  w.pass(3_000);
+  w.trades.end(w.other, 'left'); // anybody's leaving looks at the waiting offers again
+  assert.equal(w.waits(), 2_050);
 });
 
 test('finding 792: another offer or a cancel takes the waiting one back; more than one has is refused at once', () => {
