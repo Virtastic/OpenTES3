@@ -269,6 +269,7 @@ async function look() {
     const { c, id, seen } = await comeIn(server, a, spec.cells.outdoors, (x, acc) => x.login(acc, spec.password));
     out.seen[a] = seen;
     if (spec.then) for (const [name, body] of spec.then[a] ?? []) { c.sendEvent(name, body); await settled(c); }
+    server.social.onlineEverywhere(); // somebody's Players list, read with them still in it (finding 752: the next one in saw that)
     await leave(server, c, id);
   }
   peer.close();
