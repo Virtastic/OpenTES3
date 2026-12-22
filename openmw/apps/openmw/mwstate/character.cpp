@@ -108,6 +108,11 @@ MWState::Character::Character(const std::filesystem::path& saves, const std::str
         {
             try
             {
+                if (iter.path().extension() == sPartialExtension)
+                {
+                    std::filesystem::remove(iter.path()); // half a save (StateManager::saveGame)
+                    continue;
+                }
                 addSlot(iter, game);
             }
             catch (const std::exception& e)

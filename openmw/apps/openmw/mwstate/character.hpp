@@ -31,6 +31,9 @@ namespace MWState
         void addSlot(const ESM::SavedGame& profile);
 
     public:
+        /// Finding 1089: added to the name of a save that is still being written.
+        static constexpr std::string_view sPartialExtension = ".partial";
+
         Character(const std::filesystem::path& saves, const std::string& game);
 
         void cleanup();

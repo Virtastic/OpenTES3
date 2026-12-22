@@ -494,12 +494,26 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
             throw std::runtime_error(
                 "Write operation failed (memory stream): " + std::generic_category().message(errno));
 
-        // All good, write to file
-        std::ofstream filestream(slot->mPath, std::ios::binary);
+        // All good, write to file. Finding 1089: beside the save it replaces, which stays whole until the new one is.
+        // The browser can refuse the memory for the file half way (and the engine stops there), and the page
+        // stores what is in the files, so half a save took the place of the last good one. The size is compared
+        // because the stream reports no error when only a part could be written.
+        stream.seekp(0, std::ios::end);
+        const std::streamoff size = stream.tellp();
+        std::filesystem::path partial = slot->mPath;
+        partial += Character::sPartialExtension;
+        std::ofstream filestream(partial, std::ios::binary);
         filestream << stream.rdbuf();
+        filestream.close();
 
-        if (filestream.fail())
-            throw std::runtime_error("Write operation failed (file stream): " + std::generic_category().message(errno));
+        std::error_code ignored;
+        if (filestream.fail() || std::filesystem::file_size(partial, ignored) != static_cast<std::uintmax_t>(size))
+        {
+            const std::string reason = std::generic_category().message(errno);
+            std::filesystem::remove(partial, ignored);
+            throw std::runtime_error("Write operation failed (file stream): " + reason);
+        }
+        std::filesystem::rename(partial, slot->mPath);
 
         Settings::saves().mCharacter.set(Files::pathToUnicodeString(slot->mPath.parent_path().filename()));
         mLastSavegame = slot->mPath;
