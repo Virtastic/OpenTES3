@@ -41,16 +41,18 @@ function store(quotaMb: number, files: Record<string, number>, locked: string[] 
   const dir = { getDirectoryHandle: async () => dir,
     getFileHandle: async (name: string, o?: { create?: boolean }) => { if (!disk.has(name)) { assert.ok(o?.create); disk.set(name, { size: 0, ...(name.endsWith('.map') ? { flags: new Uint8Array(0) } : {}) }); } return fileHandle(name); },
     async *entries() { for (const name of [...disk.keys()]) yield [name, fileHandle(name)]; } };
-  const navigator = { storage: { getDirectory: async () => dir, estimate: async () => ({ quota: quotaMb * MB, usage: used() }) } };
+  const navigator = { storage: { getDirectory: async () => dir, estimate: () => { throw new Error('finding 1340: in Firefox this stops the whole worker until the page is free'); } } };
   const caches = { open: async () => ({ match: async () => undefined, put: async (_k: string, r: any) => { cacheMb += r.n / MB; }, delete: async () => true }), delete: async () => { cacheMb = 0; return true; } };
   const said: any[] = [];
+  let asked = 0, answers = true; // the page asks the browser for the worker (finding 1340)
   const fetch = async (_u: string, o: any) => { const [a, b] = /bytes=(\d+)-(\d+)/.exec(o.headers.Range)!.slice(1).map(Number) as [number, number]; let left = b + 1 - a;
     return { ok: true, status: 206, headers: { get: () => null }, body: { getReader: () => ({ cancel: async () => {}, read: async () => { if (!left) return { done: true }; const n = left; left = 0; return { value: new Uint8Array(n), done: false }; } }) } }; };
   const post = new Function('postMessage', 'fetch', 'caches', 'navigator', 'Response', `let onmessage;\n${src}\nreturn onmessage;`)(
-    (d: any) => said.push(d), fetch, caches, navigator, class { n: number; constructor(b: Uint8Array) { this.n = b.length; } }) as (e: { data: any }) => void;
+    (d: any) => { said.push(d); if (d.askRoom) { asked++; if (answers) setTimeout(() => post({ data: { room: { quota: quotaMb * MB, usage: used() } } }), 1); } }, fetch, caches, navigator, class { n: number; constructor(b: Uint8Array) { this.n = b.length; } }) as (e: { data: any }) => void;
   const until = async (ok: () => any) => { for (const by = Date.now() + 8000; Date.now() < by;) { const v = ok(); if (v) return v; await new Promise((r) => setTimeout(r, 5)); } throw new Error('no answer'); };
-  return { disk, used, setCache: (n: number) => { cacheMb = n; }, cache: () => cacheMb, said,
-    preload: async (pkey: string, chunks: number) => { post({ data: { preload: [{ url: 'https://h/' + pkey, pkey, size: chunks * CHUNK, offs: null }], chunk: CHUNK, id: 9 } }); await until(() => said.find((m) => m.preload === 9 && m.end)); },
+  post({ data: { init: 1, ctrl: new SharedArrayBuffer(64), data: new SharedArrayBuffer(CHUNK), t0: 0 } }); // as StreamFS.init does, long before the first piece
+  return { disk, used, asked: () => asked, mute: () => { answers = false; }, setCache: (n: number) => { cacheMb = n; }, cache: () => cacheMb, said,
+    preload: async (pkey: string, chunks: number) => { await new Promise((r) => setTimeout(r, 20)); said.length = 0; post({ data: { preload: [{ url: 'https://h/' + pkey, pkey, size: chunks * CHUNK, offs: null }], chunk: CHUNK, id: 9 } }); await until(() => said.find((m) => m.preload === 9 && m.end)); },
     give: async (bytes: number) => { post({ data: { giveRoom: 7, bytes, chunk: CHUNK } }); return (await until(() => said.find((m) => m.gave === 7))).bytes as number; } };
 }
 
@@ -81,4 +83,34 @@ test('1088: files another tab holds are passed over, and the older kind of store
   s.setCache(50);
   assert.ok(await s.give(80 * MB) >= 80 * MB);
   assert.deepEqual([s.disk.get('big.bsa.dat')!.size, s.disk.get('mid.bsa.dat')!.size, s.cache()], [100 * CHUNK, 0, 0]);
+});
+
+// Finding 1340: in Firefox navigator.storage.estimate() in a worker stops the whole worker until the page's main
+// thread answers, and that thread is standing still for a read of this very worker: 4 to 70 s of still picture.
+test('1340: the page is asked how much room there is, and a page that does not answer holds nothing up', { skip }, async () => {
+  const s = store(400, {});
+  s.mute(); // the page stands still in a read
+  await s.preload('m.bsa', 3);
+  assert.ok(s.asked() >= 1, 'the page was asked');
+  assert.ok(s.used() >= 3 * CHUNK, 'and the pieces are stored meanwhile');
+});
+
+test('1340: a store that was full asks again, and keeps pieces once there is room', { skip }, async () => {
+  const s = store(100, {});
+  await s.preload('m.bsa', 60);
+  const before = s.asked();
+  s.disk.clear(); // the player freed the storage
+  await s.preload('n.bsa', 1); // refused, and asks
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(s.asked() > before);
+  const used = s.used();
+  await s.preload('o.bsa', 2);
+  assert.ok(s.used() >= used + 2 * CHUNK, 'stored again');
+});
+
+test('1340: the worker calls nothing that waits for the page in Firefox', { skip }, () => {
+  const src = /function workerSource\(\) \{\s*return `([\s\S]*?)`;\s*\}/.exec(readFileSync(SFS, 'utf8'))![1]!;
+  const code = src.split('\n').map((l) => l.replace(/(^|\s)\/\/.*$/, ''));
+  // measured in Firefox 162 with the page held: these never answer; fetch with a stream reader, timers and the file store do
+  for (const call of [/\.arrayBuffer\(\)/, /\.blob\(\)/, /\.text\(\)/, /\.json\(\)/, /storage\.(estimate|persist)/]) assert.deepEqual(code.filter((l) => call.test(l)), [], String(call));
 });

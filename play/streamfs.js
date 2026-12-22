@@ -96,6 +96,25 @@
       const handles = new Map();   // id -> FileSystemFileHandle
       const files = new Map();     // id -> File (cached getFile() result)
       let ahead = false;           // the one outstanding sequential read-ahead (backlog 389)
+      // Finding 1340: NOTHING THE PAGE WAITS FOR MAY NEED THE PAGE. While the game reads a file the page's main
+      // thread stands still (fetchChunkSync), and Firefox answers some calls of a worker through that very thread:
+      // the whole-body reads of a Response or a Blob never end until it is free, and the question how much storage
+      // is left stops this whole worker (measured in Firefox 162, page held for 3 s: no timer, no message). A
+      // stream's reader needs nobody. So bytes are read with bytesOf, and the page asks the storage (askRoom).
+      async function bytesOf(stream) {
+        const rd = stream.getReader(), got = [];
+        let n = 0;
+        for (;;) {
+          const { done, value } = await rd.read();
+          if (done) break;
+          got.push(value); n += value.length;
+        }
+        if (got.length === 1) return got[0];
+        const out = new Uint8Array(n);
+        n = 0;
+        for (const p of got) { out.set(p, n); n += p.length; }
+        return out;
+      }
       // ONE DROPPED REQUEST WAS FATAL. A range read that failed threw straight into the engine
       // ("read failed"), and one that hung became "read timeout" after 30 s: prod 2026-10-15, a
       // player on a slow link stuck on the loading screen for five minutes, another's game dead
@@ -322,7 +341,7 @@
       // 4 of them with nothing warmed, up to 13 s stepping onto the Seyda Neen dock). A poisoned
       // entry -- a body that never arrives -- is overwritten by the network copy's put instead.
       const cacheRead = (key) => cacheDead ? Promise.resolve(undefined)
-        : inTime(store().then((c) => c.match(key)).then((r) => r ? r.arrayBuffer().then((b) => cacheOk(new Uint8Array(b))) : cacheOk(undefined)),
+        : inTime(store().then((c) => c.match(key)).then((r) => r ? bytesOf(r.body).then(cacheOk) : cacheOk(undefined)),
           () => {});
       // Finding 1088: THE PLAYER'S SAVES LIVE IN THE SAME STORAGE. The browser gives a site one amount of it, and
       // this store took all of it: no save and no setting could be stored any more. It leaves KEEP_FREE now (a
@@ -331,13 +350,20 @@
       // whatever the disk holds: there only a save that did not fit tells, and then the page stores no more.
       const KEEP_FREE = 128 * 1048576;
       let spare = null, sparing = false, gaveRoom = false;
+      // The page asks the browser and answers { room: { quota, usage } } when it is free to; until then what was known
+      // stands (nothing known: pieces are stored), and nobody waits here (finding 1340).
+      const usages = []; // giveRoom's questions
       function askSpare() {
         if (sparing) return;
-        if (typeof navigator === 'undefined' || !navigator.storage || !navigator.storage.estimate) { spare = Infinity; return; }
         sparing = true;
-        navigator.storage.estimate().then((e) => { spare = e.quota ? e.quota - (e.usage || 0) - Math.min(KEEP_FREE, e.quota / 10) : Infinity; },
-          () => { spare = Infinity; }).then(() => { sparing = false; });
+        postMessage({ askRoom: 1 });
       }
+      function roomIs(e) {
+        sparing = false;
+        spare = e.quota ? e.quota - (e.usage || 0) - Math.min(KEEP_FREE, e.quota / 10) : Infinity;
+        for (const f of usages.splice(0)) f(e.usage || 0);
+      }
+      const usage = () => new Promise((r) => { usages.push(r); sparing = false; askSpare(); });
       let saidFull = false;
       const noRoom = () => { if (!saidFull) { saidFull = true; postMessage({ full: 1 }); } return false; }; // the page: arrived()
       const mayStore = (n) => {
@@ -505,8 +531,8 @@
         } catch (err) { /* no file store */ }
         try {
           if (got < bytes) {
-            const was = (await navigator.storage.estimate()).usage;
-            if (await caches.delete('mwdata-chunks-v1')) got += Math.max(0, was - (await navigator.storage.estimate()).usage);
+            const was = await usage();
+            if (await caches.delete('mwdata-chunks-v1')) got += Math.max(0, was - await usage());
           }
         } catch (err) { /* no Cache API */ }
         return got;
@@ -881,7 +907,7 @@
           // while) or a new version, whose bytes are not where the archive directory the engine read
           // at boot says. An error, which nothing keeps: the page caches whatever a read returns.
           if (size !== undefined && f.size !== size) throw new Error('the file changed on disk: ' + f.size + ' bytes, was ' + size);
-          const buf = new Uint8Array(await f.slice(start, end).arrayBuffer());
+          const buf = await bytesOf(f.slice(start, end).stream());
           if (buf.byteLength !== end - start) throw new Error('local short read ' + buf.byteLength + '/' + (end - start));
           return buf;
         };
@@ -942,8 +968,13 @@
         postMessage({ soon: m.id, end: true, ok });
       }
       // How many reads the game stands still for, and since when: the page's waiting overlay reads both (OT3-482).
+      // Meanwhile this worker counts in ctrl[7], so that the page can tell a slow line from a stopped worker (finding 1340).
+      let beat = 0;
       const wants = (d) => {
         fg += d; lastFg = Date.now();
+        if (d > 0) Atomics.add(ctrl, 7, 1);
+        if (fg && !beat) beat = setInterval(() => Atomics.add(ctrl, 7, 1), 500);
+        else if (!fg && beat) { clearInterval(beat); beat = 0; }
         if (d > 0 && fg === 1) Atomics.store(ctrl, 3, Date.now() - pageT0 + 1);
         Atomics.store(ctrl, 2, fg);
         if (!fg) Atomics.store(ctrl, 3, 0);
@@ -1024,11 +1055,12 @@
         }
         if (m.texUrl) { if (texDir) for (const f of texDir.srcs) if (f.pkey === m.texUrl[0]) f.url = m.texUrl[1]; return; }
         if (m.preload) { preload(m.preload, m.chunk, m.id); return; }
-        if (m.init) { ctrl = new Int32Array(m.ctrl); data = new Uint8Array(m.data); pageT0 = m.t0; return; }
+        if (m.init) { ctrl = new Int32Array(m.ctrl); data = new Uint8Array(m.data); pageT0 = m.t0; askSpare(); return; }
         if (m.warm) { warm(m.warm, m.chunk, m.budget, m.share); return; }
         if (m.giveRoom) { giveRoom(m.bytes, m.chunk).then((bytes) => postMessage({ gave: m.giveRoom, bytes })); return; }
+        if (m.room) { roomIs(m.room); return; }
         if (m.mountLocal) { handles.set(m.mountLocal.id, m.mountLocal.handle); return; }
-        // A Blob (BSA from the Cache API) reads exactly like a File (slice + arrayBuffer), so it
+        // A Blob (BSA from the Cache API) reads exactly like a File (slice + stream), so it
         // goes straight into the files map and the m.id read path below slices it locally.
         if (m.mountBlob) { files.set(m.mountBlob.id, m.mountBlob.blob); return; }
         // m: {url|id, start, end, gen}
@@ -1100,7 +1132,7 @@
       S.slots.push(s);
     }
     for (let i = 0; i < 8; i++) Atomics.store(s.hd, i, 0);
-    s.buf = new Uint8Array(s.raw, 32, n); s.key = cacheKey; s.gen = gen;
+    s.buf = new Uint8Array(s.raw, 32, n); s.key = cacheKey; s.gen = gen; s.up = false;
     return s;
   }
   const slotHas = (s, lo, hi) => {
@@ -1124,6 +1156,16 @@
       s.key = null; S.biteBad = 0;
     }
   }
+  // Finding 1340: THE WORKER PICKED THE READ UP AND THEN STOPPED. It counts in ctrl[7] twice a second while the game
+  // waits, however slow the line is; a count that stands still for ACK_MS is a worker that gets nothing done, and the
+  // page helps itself, as for one that never picked the read up. Measured from the start of this wait: between reads
+  // nobody counts.
+  let beatWas = 0, beatAt = 0;
+  function workerStopped(t0) {
+    const n = Atomics.load(S.ctrl, 7), t = performance.now();
+    if (n !== beatWas || beatAt < t0) { beatWas = n; beatAt = t; }
+    return t - beatAt > ACK_MS;
+  }
   // Blocks until lo..hi of the slot's chunk are here. The chunk, or null: read it the old way.
   function biteSync(s, lo, hi, t0) {
     for (;;) {
@@ -1135,8 +1177,10 @@
         ST.bites = (ST.bites || 0) + 1;
         return s.buf;
       }
-      const t = performance.now() - t0;
-      if (t > BITE_MS || (t > ACK_MS && !Atomics.load(s.hd, 5))) {
+      const t = performance.now() - t0, stopped = workerStopped(t0);
+      if (t > BITE_MS || stopped || (t > ACK_MS && !Atomics.load(s.hd, 5))) {
+        s.up = Atomics.load(s.hd, 5) === 1;
+        if (stopped) Atomics.store(s.hd, 5, 0); // the old way does not wait another 4 s for the same worker
         S.worker.postMessage({ bite: s.gen, drop: 1 });
         biteFailed(s);
         return null;
@@ -1167,7 +1211,8 @@
     else if (BITES && len > 0 && !seq && src.pkey && src.url.startsWith(location.origin + '/') && t0 >= S.biteOff && (slot = openSlot(cacheKey, ++generation, end - start))) {
       S.worker.postMessage({ url: src.url, pkey: src.pkey, start, end, gen: slot.gen, chunk: CHUNK, own: slot.raw, need: pos });
     }
-    let chunk = slot ? biteSync(slot, lo, hi, t0) : null;
+    let chunk = null, picked = false;
+    if (slot) { chunk = biteSync(slot, lo, hi, t0); picked = slot.up; }
     const gen = chunk ? 0 : ++generation;
     // The worker's time to pick this one up runs from now, unless it did not pick the bite up either.
     const asked = slot && !chunk && Atomics.load(slot.hd, 5) ? performance.now() : t0;
@@ -1196,9 +1241,11 @@
       // dead or its event loop is blocked, and spinning here for 70 s only freezes the game
       // (s590, sweep 6: two reads of 70 s each in one boot, the join lost). A URL source is read
       // here instead, by a synchronous range request; a local file has no other way in and waits.
-      if (src.url && Atomics.load(S.ctrl, 5) < gen && performance.now() - asked > ACK_MS) {
+      const stopped = src.url && workerStopped(t0);
+      if (stopped || (src.url && Atomics.load(S.ctrl, 5) < gen && performance.now() - asked > ACK_MS)) {
         Atomics.store(S.ctrl, 6, gen);
-        ST.unacked = (ST.unacked || 0) + 1;
+        if (stopped && (picked || Atomics.load(S.ctrl, 5) >= gen)) ST.stopped = (ST.stopped || 0) + 1;
+        else ST.unacked = (ST.unacked || 0) + 1;
         ST.lastUnacked = cacheKey.slice(cacheKey.lastIndexOf('/') + 1) + ' at ' + Math.round((Date.now() - S.t0) / 1000) + 's';
         own = syncRange(src.url, start, end);
         break;
@@ -1511,7 +1558,10 @@
       S.data = new Uint8Array(dataBuf);
       S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
       S.worker.postMessage({ init: 1, ctrl: ctrlBuf, data: dataBuf, t0: S.t0 });
-      S.worker.onmessage = (e) => { if (e.data && e.data.bite) { slotsDone(); return; } if (e.data && e.data.gave) { const p = S.preloads.get(e.data.gave); if (p) p(e.data); return; } if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && (e.data.preload !== undefined || e.data.soon !== undefined)) { const p = S.preloads.get(e.data.preload || e.data.soon); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.full) ST.full = 1; if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
+      // Finding 1340: the worker may not ask the browser itself. No answer or none to be had: no limit is known.
+      const room = () => { const st = navigator.storage, say = (v) => S.worker.postMessage({ room: { quota: (v && v.quota) || 0, usage: (v && v.usage) || 0 } });
+        try { st.estimate().then(say, () => say(null)); } catch (e) { say(null); } };
+      S.worker.onmessage = (e) => { if (e.data && e.data.askRoom) { room(); return; } if (e.data && e.data.bite) { slotsDone(); return; } if (e.data && e.data.gave) { const p = S.preloads.get(e.data.gave); if (p) p(e.data); return; } if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && (e.data.preload !== undefined || e.data.soon !== undefined)) { const p = S.preloads.get(e.data.preload || e.data.soon); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.full) ST.full = 1; if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
       // OT3-683: a worker that died says why (the stall's next report carries it).
       S.worker.onerror = (e) => { ST.workerErr = String((e && e.message) || 'error').slice(0, 200); };
       S.worker.onmessageerror = () => { ST.workerErr = 'messageerror'; };
