@@ -31,7 +31,8 @@ import { fanOut, eventPayload, pinPayload } from '../proto/fanout';
 import { hintGold, notePursePaid } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
-import { openTake } from './opentakes'; // OT3-1063 finding 915
+import { openTake, resumeTakes, type OpenTake } from './opentakes'; // OT3-1063 finding 915
+import type { SavedTake } from '../persist/playerstore';
 import { addStates, takeStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
 import type { ItemStateDoc, OwedSpawn } from '../persist/playerstore';
 import { notePickedSoul } from './pickedsouls';
@@ -1413,6 +1414,8 @@ export class WorldState {
    *  debit returns the record's stacks it took off (for the row). */
   /** Finding 915: how many of a record the character holds: the doc plus the credits not declared yet. */
   packCount?: (player: Player, recordId: string) => number;
+  /** Finding 915: the open takes into the character's record (the commit of the take writes it). */
+  saveOpenTakes?: (player: Player) => void;
   valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number; states?: readonly ItemStateDoc[]; named?: readonly NamedStack[] }) => ItemStateDoc[] | void;
   /** OT3-965: the state a human's placement of `recordId` gets, from the server's record of the
    *  stack it came out of (server.ts, core/dropstate.ts); `fromInventory`: that stack leaves the
@@ -6261,6 +6264,7 @@ export class WorldState {
       }
       ((doc.taken ??= {})[ref.key] ??= []).push(player.charId);
       this.cells.markDirty(cellKey);
+      this.openContentTake(player, body, cellKey, ref.key); // finding 915: in the commit below
       this.valueMoved?.(player, cellKey); // OT3-278: the record is client-claimed: no credit here
       player.questTriggerAt = Date.now();
       this.creditContentPickup(player, body, cellKey, ref.key);
@@ -6271,7 +6275,6 @@ export class WorldState {
       // avatar's copy, a trade and the relog all held it empty.
       const rs = this.contentRefSoul?.(ref.key);
       if (rs) notePickedSoul(player, rs.id, rs.soul);
-      this.openContentTake(player, body, cellKey, ref.key); // finding 915
       reply(true); // the client runs the real take; nothing to relay
       return;
     }
@@ -6309,7 +6312,17 @@ export class WorldState {
     if (!id || body.get('native') === true) return;
     const n = body.get('n') === undefined ? 1 : itemCount(body.get('n'), id.toLowerCase());
     if (n === undefined) return;
-    const charId = player.charId;
+    openTake(player, { id, n, base: this.packCount?.(player, id) ?? 0, at: Date.now(), ...this.takeAt(player.charId, cellKey, refKey) });
+    this.saveOpenTakes?.(player);
+  }
+
+  /** Finding 915: a login after the server was killed (opentakes.ts resumeTakes). */
+  resumeOpenTakes(player: Player, saved: readonly SavedTake[], inv: readonly { id: string; n: number }[]): void {
+    const undone = resumeTakes(player.charId, saved.map((t) => ({ id: t.id, n: t.n, base: t.b, at: 0, ...this.takeAt(player.charId, t.c, t.r) })), inv);
+    if (undone.length) log('info', 'state.open_takes_resumed', { player: player.name, undone });
+  }
+
+  private takeAt(charId: string, cellKey: string, refKey: string): Pick<OpenTake, 'cell' | 'ref' | 'undo' | 'redo'> {
     const file = (taken: boolean): void => {
       const change = (doc: CellDoc): void => {
         const list = (doc.taken?.[refKey] ?? []).filter((c) => c !== charId);
@@ -6320,7 +6333,7 @@ export class WorldState {
       const now = this.cells.getCached(cellKey);
       if (now) change(now); else void this.cells.get(cellKey).then(change).catch(() => {});
     };
-    openTake(player, { id, n, base: this.packCount?.(player, id) ?? 0, at: Date.now(), undo: () => file(false), redo: () => file(true) });
+    return { cell: cellKey, ref: refKey, undo: () => file(false), redo: () => file(true) };
   }
 
   // OT3-314: WHAT A CONTENT PICKUP CREDITS. The server does not have the content's refs (only

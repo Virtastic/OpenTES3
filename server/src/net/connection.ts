@@ -984,6 +984,7 @@ export class Connection implements Peer {
             log('info', 'state.owed_give_folded', { player: this.player!.name, items: owed });
           }
           // Finding 915: a pickup whose item the client never showed did not happen.
+          delete doc.openTakes;
           const takes = closeTakes(this.player!, () => (doc.inventory ??= []));
           if (takes.back.length > 0) markServerInv(doc, takes.back);
           if (takes.back.length + takes.undone.length > 0)
@@ -3393,6 +3394,11 @@ export class Connection implements Peer {
     const talkedTo = (this.ctx.players.getCached(this.player.charId)?.talkedTo ?? [])
       .map(parseRefKey).filter((r): r is ObjRef => r !== null).map(objRefToJs);
     if (talkedTo.length > 0) this.player.peer.sendEvent('SelfTalkedTo', { list: talkedTo });
+    const rec = this.ctx.players.getCached(this.player.charId); // finding 915: what a killed server left open
+    if (rec?.openTakes) {
+      this.ctx.world.resumeOpenTakes(this.player, rec.openTakes, rec.inventory ?? []);
+      this.ctx.players.update(this.player.charId, (doc) => { delete doc.openTakes; });
+    }
     syncStateOnJoin(this.ctx.stateCtx, this.player); // M2 late-joiner appearance/equipment sync
     this.ctx.quests.sendJournalSync(this.player); // M6 full journal state at join
     this.ctx.quests.sendGlobalSync(this.player); // Phase 4 character-shadowed quest globals

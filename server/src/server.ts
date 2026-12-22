@@ -27,7 +27,7 @@ import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-route
 import { saveSection } from './net/admin/settings-store';
 import { markServerInv } from './net/outbox'; // OT3-278
 import { giveItem } from './core/owedgives'; // OT3-1063 findings 098, 735
-import { takeKey } from './core/opentakes'; // OT3-1063 finding 915
+import { savedTakes, takeKey } from './core/opentakes'; // OT3-1063 finding 915
 import { orderedContent } from './net/admin/api-mods';
 import { regenerateTables } from './core/tablebuild';
 import { checkStamp, describeProblem, resolveTablesDir, sizesOf, tableContentList } from './core/tables';
@@ -1345,6 +1345,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     for (const i of playerStore.getCached(player.charId)?.inventory ?? []) if (takeKey(i.id) === k) n += i.n;
     for (const [id, c] of player.pendingAcquired ?? []) if (takeKey(id) === k) n += c;
     return n;
+  };
+  world.saveOpenTakes = (player) => { // finding 915
+    if (playerStore.getCached(player.charId)) playerStore.update(player.charId, (doc) => { doc.openTakes = savedTakes(player); }, 'sweep');
   };
   world.valueMoved = (player, cellKey, credit) => {
     if (player.system || !player.charId || !playerStore.getCached(player.charId)) return;

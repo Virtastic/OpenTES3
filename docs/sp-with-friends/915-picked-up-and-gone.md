@@ -17,9 +17,10 @@
   character, a dropped one is put back in the pack. The same page coming back with the item after all files the take
   again, so it is not there twice. A book taken from its window, an item picked up with the cursor and a shelf purchase
   are in the pack before the ask; the client says so (`native`) and they are left as they were.
-- **Proof:** `pickupdrop915.test.ts` (7 tests, on the wire and on the ledger; the lost item and the crossing declaration
+- **Proof:** `pickupdrop915.test.ts` (8 tests, on the wire and on the ledger, one on a killed server's disk; the lost item and the crossing declaration
   failed before), Lua runner for the `native` mark. Not played.
-- **Left:** a server killed outright (not restarted) in that round trip still loses the item.
+- **A server killed outright** (not restarted) ran no session's end and lost the item all the same. The open take stands in
+  the character's record now, written in one step with the take; the next login settles it by the recorded pack.
 - **Needs:** server rebuild and engine rebake, together: with an old client a book taken from its window in the last
   quarter of a second could be there twice.
 - **With it:** `slowanswers.test.ts`: buying, selling, a pickup, a chest emptied, a hand-in and a brew with every message

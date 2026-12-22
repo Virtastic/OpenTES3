@@ -261,9 +261,13 @@ export interface OwedSpawn { cellKey: string; x: number; y: number; z: number }
 /** Finding 916: the size the owner's engine rolled for effect `e` of the item worn in slot `s`. */
 export type WornRoll = { s: number; e: number; m: number };
 
+/** Finding 915: a pickup of `n` x `id` (ref `r` of cell `c`) the client had not shown yet; the pack held `b` before it. */
+export type SavedTake = { c: string; r: string; id: string; n: number; b: number };
+
 export interface PlayerDoc {
   appearance?: PlayerAppearanceDoc;
   equipment?: Record<number, string>; // slot -> recordId (keys stringify in JSON; normalized on load)
+  openTakes?: SavedTake[]; // finding 915: gone again within seconds; left over only by a killed server
   wornRolls?: WornRoll[]; // finding 916: a login is not another wearing
   inventory?: { id: string; n: number }[];
   // Per-item state the record id cannot express: wear, remaining enchantment charge, and
