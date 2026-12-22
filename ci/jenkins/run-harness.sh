@@ -313,11 +313,13 @@ elif [ "$HARNESS_LANES" -gt 1 ] && { [ "$HARNESS_BOOT_STAGGER" = 1 ] || { [ "$HA
   echo "==> boot stagger: one client boot at a time across $HARNESS_LANES lanes (HARNESS_BOOT_STAGGER=0 to turn off)"
 fi
 HARNESS_CPUS="${HARNESS_CPUS:-$(( $(nproc) / (HARNESS_LANES > 0 ? HARNESS_LANES : 1) ))}"
-# The list, expanded here so it can be dealt out: the named prefixes, or the whole suite minus
+# The list, expanded here so it can be dealt out: the named scenarios, or the whole suite minus
 # the standalone scenarios (s170 runs through run-fresh-install.sh), as mp-harness.mjs does.
 ALL=()
 if [ -n "${SCENARIOS:-}" ]; then
   for w in $SCENARIOS; do
+    # A bare id (s98) is that scenario only, not s987-s989, as mp-harness.mjs reads it; with a dash it is a prefix.
+    case "$w" in *-*) ;; *) w="$w-" ;; esac
     for f in wasm-build/mp-scenarios/"$w"*.mjs; do
       [ -e "$f" ] || continue
       # A standalone scenario (s170) runs through run-fresh-install.sh, which sets HARNESS_STANDALONE. Named in
