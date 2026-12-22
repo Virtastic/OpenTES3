@@ -4,11 +4,11 @@
 // bystander shout (OT3-510, s525) took the live NPC nearest the thief's avatar, and a companion
 // stands at its leader's shoulder: it shouted at its own side. Now actors.lua MP_CrimeShout skips
 // an NPC whose follow leader is the thief or a party friend. A recruits quest-free townsfolk (s114),
-// takes it into the shop (s117), stands it at A's shoulder, steals (s525): the peer's pick must be a
+// takes it into Arrille's shop (s117), stands it at A's shoulder, steals (s525): the peer's pick must be a
 // bystander, never the companion, and B still hears the shout.
 import assert from 'node:assert/strict';
 import { goToCompanion } from './_companion.mjs';
-import { PEACEFUL, pickShared, srvEvents } from './_phase.mjs';
+import { PEACEFUL, peerLines, pickShared, srvEvents } from './_phase.mjs';
 
 export const managedPeer = true;
 const STEP = 30_000;
@@ -16,6 +16,8 @@ const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
 const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
 const num = async (c, k) => Number(await c.eval(`window.omw.state.${k}||"0"`) || 0);
+const SHOP = "seyda neen, arrille's tradehouse"; // the cell mirror is lower case indoors
+const PORCH = { x: -12415, y: -70046, z: 430 }; // where its street door lands (refs: -2,-9)
 const dist2 = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 
 export default async function run(ctx) {
@@ -46,11 +48,18 @@ export default async function run(ctx) {
   assert.ok(claim && claim.by !== 'fork', `no shared follow claim for "${rec}": ${JSON.stringify(claim)}`);
   await goToCompanion(ctx, a, rec, start);
 
-  // Into the shop, both players; the companion follows A through the door (s117).
-  const outside = await cellOf(a);
+  // Into the shop, both players; the companion follows A through the door (s117). door:enter takes the
+  // NEAREST door, so each stands at Arrille's first: beside the companion it is some townsman's house.
+  await a.cmd(`snapto:${PORCH.x},${PORCH.y},${PORCH.z}`);
+  for (const until = Date.now() + 60_000; Date.now() < until; await ctx.sleep(1_000)) {
+    const q = (await probeOf(a))[rec];
+    if (q && dist2(q, PORCH) < 400) break;
+  }
+  await ctx.sleep(4_000); // the avatar and its follower settle on the peer
   for (const c of [a, b]) {
+    if (c === b) { await b.cmd(`snapto:${PORCH.x},${PORCH.y},${PORCH.z}`); await ctx.sleep(3_000); }
     await c.cmd('door:enter');
-    await c.waitFor(`String(window.omw.state.cell||"") !== ${JSON.stringify(outside)}`, STEP, `${c.name} went inside`);
+    await c.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(SHOP)}`, STEP, `${c.name} went into Arrille's`);
   }
   let near = Infinity;
   for (const until = Date.now() + 90_000; Date.now() < until; await ctx.sleep(1_000)) {
@@ -63,8 +72,9 @@ export default async function run(ctx) {
   ctx.log(`"${rec}" stands ${Math.round(near)} u from A in "${await cellOf(a)}"`);
   await ctx.sleep(3_000);
   const heardBefore = await num(b, 'thiefSays');
-  const tail = () => (ctx.serverLogTail ? ctx.serverLogTail(6000) : '');
-  const picksBefore = (tail().match(/\[mp\] thief shout for #\S+: \S+ at/g) || []).length;
+  // "[mp] thief shout for #<id>: <record id, may hold spaces> at <n> u" (actors.lua MP_CrimeShout).
+  const picksNow = () => peerLines(ctx).map((l) => /\[mp\] thief shout for #\S+: (.+) at \d+ u/.exec(l)?.[1]).filter(Boolean);
+  const picksBefore = picksNow().length;
 
   await a.cmd('takeowned');
   await a.waitFor('String(window.omw.state.takeOwned||"") !== ""', STEP, 'A picked something to steal');
@@ -72,10 +82,13 @@ export default async function run(ctx) {
   assert.ok(!String(what).startsWith('none'), `nothing owned in this shop: ${what}`);
   await a.waitFor('Number(window.omw.state.bounty||"0") > 0', 60_000, 'A is wanted (the theft was judged)');
   await b.waitFor(`Number(window.omw.state.thiefSays||"0") > ${heardBefore}`, 20_000, 'B heard a bystander shout "Thief!"')
-    .catch((e) => { throw new Error(`${e.message}\n  peer: ${(tail().match(/\[mp\] thief shout[^\n"]*/g) || []).join(' | ') || 'none'}`); });
-  const picks = (tail().match(/\[mp\] thief shout for #\S+: (\S+) at/g) || []).slice(picksBefore);
-  ctx.log(`peer picks: ${picks.join(' | ')}`);
+    .catch((e) => { throw new Error(`${e.message}\n  peer: ${peerLines(ctx).filter((l) => l.includes('[mp] thief shout')).join(' | ') || 'none'}`); });
+  const picks = picksNow().slice(picksBefore);
+  const q = await probeOf(a), me = JSON.parse(String(await a.eval('window.omw.state.pose||"null"')) || 'null');
+  const d3 = (r) => (q[r] && me ? Math.round(Math.hypot(q[r].x - me.x, q[r].y - me.y, q[r].z - me.z)) : null);
+  ctx.log(`peer picks: ${picks.join(' | ')} (from A now: ${picks.map(d3).join(', ')} u; the companion ${d3(rec)} u)`);
+  if (picks.length && !(d3(rec) < d3(picks[0]))) ctx.log('NOTE: the companion was not the NPC nearest A: a peer without the finding 200 fix would have picked the same one');
   assert.ok(picks.length > 0, 'the peer logged no pick for this theft');
-  for (const p of picks) assert.ok(!p.includes(`: ${rec} at`), `A's own companion "${rec}" shouted "Thief!" at A (finding 200): ${p}`);
+  for (const p of picks) assert.notEqual(p.toLowerCase(), rec, `A's own companion "${rec}" shouted "Thief!" at A (finding 200): ${p}`);
   ctx.log(`ok: a bystander shouted, never "${rec}"`);
 }
