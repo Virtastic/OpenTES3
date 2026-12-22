@@ -3701,6 +3701,30 @@ export class WorldState {
     if (here && !k.held) { k.held = true; metrics.actorRespawnHeld.inc(); }
     return here;
   }
+  /** OT3-1063 finding 1145: NOR ON TOP OF ANYBODY ELSE. Where the body of each recorded death lies ("<cellKey>|<refKey>"), and is
+   *  somebody within RISE_CLEAR of it who did not come in just now? A cell is judged whenever anybody is sent it, so a friend who
+   *  walked in late stood the strangers' dead up around the party already inside, out of the body it was searching. The original
+   *  brings a place back as you enter it, never around you. It waits killerHoldHours from the first time it had to (`heldH`), not
+   *  from when it was due: whose turn it is changes with every visitor. Memory only, as `killers`. */
+  private readonly deathSpots = new Map<string, { x: number; y: number; z: number; heldH?: number }>();
+  private static readonly RISE_CLEAR = 1_500; // about a room
+  private noteDeathSpot(cellKey: string, refKey: string, at: { x: number; y: number; z: number } | undefined): void {
+    const k = `${cellKey}|${refKey}`;
+    this.deathSpots.delete(k);
+    if (!at) return;
+    if (this.deathSpots.size >= WorldState.KILLERS_MAX) this.deathSpots.delete(this.deathSpots.keys().next().value!);
+    this.deathSpots.set(k, { x: at.x, y: at.y, z: at.z });
+  }
+  private somebodyBeside(cellKey: string, refKey: string, nowH: number): boolean {
+    const at = this.deathSpots.get(`${cellKey}|${refKey}`), hold = this.respawnRules.killerHoldHours;
+    if (!at || hold <= 0 || (at.heldH !== undefined && nowH - at.heldH >= hold)) return false;
+    const since = Date.now() - WorldState.SETTLED_IN_MS;
+    const here = this.roster.humansInWorld().some((p) => p.pose !== undefined && cellsVisible(p.cellKey, cellKey)
+      && Math.max(p.cellChangedAt ?? 0, p.joinedWorldAt ?? 0) <= since
+      && Math.hypot(p.pose.x - at.x, p.pose.y - at.y, p.pose.z - at.z) <= WorldState.RISE_CLEAR);
+    if (here && at.heldH === undefined) { at.heldH = nowH; metrics.actorRespawnHeld.inc(); }
+    return here;
+  }
   /** Distinct characters using `cellKey` (an exterior: its 3x3): whoever entered within the
    *  window, and whoever stands there now (their entry is refreshed). */
   private visitorsOf(cellKey: string, nowH: number): number {
@@ -3710,6 +3734,8 @@ export class WorldState {
     }
     return this.traffic.visitors(cellKey, nowH, this.respawnRules.windowHours);
   }
+  /** Finding 1145: whoever came in less than this ago is an entrant: what is due stands up for them, as in vanilla. */
+  static SETTLED_IN_MS = 10_000;
   private static readonly REVIVE_DUE_MAX = 512;
   private static readonly REVIVE_DUE_MS = 10 * 60_000;
   private static readonly MAX_FOLLOWERS = 16; // per player
@@ -5424,6 +5450,7 @@ export class WorldState {
     this.followWaiters.delete(ref.key); // a corpse is free for nobody
     const foe = this.combatOf.get(ref.key); // OT3-319: who it was fighting is a fighter of its death
     if (!phased) this.noteKillers(cellKey, ref.key, [...(hitters ?? []), foe]); // OT3-641: no respawn on top of them
+    if (!phased) this.noteDeathSpot(cellKey, ref.key, fellAt(body)); // finding 1145
     this.combatOf.delete(ref.key);
     this.chaseOf.delete(ref.key);
     this.fightToldBy.delete(ref.key);
@@ -8962,8 +8989,10 @@ export class WorldState {
       // is still in the cell, for at most killerHoldHours (nobody keeps a cell dead by standing
       // in it). A `reset` death is its witnesses' own fact already.
       if (!legacyStory && d.reset !== true && nowH - d.atH < after + rules.killerHoldHours && this.killerHere(cellKey, key)) continue;
+      if (!legacyStory && d.reset !== true && this.somebodyBeside(cellKey, key, nowH)) continue; // finding 1145
       delete deaths[key];
       this.dropKillers(`${cellKey}|${key}`);
+      this.deathSpots.delete(`${cellKey}|${key}`);
       // OT3-815 (s716): and the record of who fought it (OT3-715 greetOwners, kept 6 h and replayed
       // on every entry): kept, it told B's client B was a bystander of A's old fight with the actor
       // that now stands again, and B's own forced greeting from it (Barilzar) was refused for good.
