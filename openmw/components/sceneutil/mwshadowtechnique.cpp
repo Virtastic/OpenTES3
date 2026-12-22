@@ -2925,6 +2925,8 @@ bool MWShadowTechnique::cropShadowCameraToMainFrustum(Frustum& frustum, osg::Cam
             xMin = cx - half; xMax = cx + half;
             yMin = cy - half; yMax = cy + half;
         }
+        // OT3-2128: no GL_DEPTH_CLAMP here, so the casters between the sun and the view need room.
+        zMin = SceneUtil::WebShadowFit::casterNear(zMin, 1.0 / std::abs(oldLightP(2, 2)));
 #endif
         osg::Matrix m;
         m.makeTranslate(osg::Vec3d(-0.5*(xMax + xMin),

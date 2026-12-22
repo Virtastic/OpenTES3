@@ -2513,6 +2513,8 @@ em++ syntax-checked):** the "shadows" block of `wgpu_scene.cpp`, one field set b
    (`shadowcasting.*` through the WG5 bake, depth state and polygon offset from the caster state
    set; `casterDepthState` states the same). GL_DEPTH_CLAMP is not valid on WebGL2 (the OSG
    patch's `setModeValidity`), so WebGPU does not use `unclippedDepth` either.
+   Casters between the sun and the view are kept by the cascade's near plane instead (OT3-2128,
+   `webshadowfit.hpp` `casterNear`: two cells towards the sun).
 3. **Which array, which layer** (`CascadeArrays`, host-tested): OSG draws a view's cascade cameras
    as consecutive pre-render stages before the view's pass, so consecutive cascade passes of one
    size share an array (up to 8 layers) and any other pass ends the run. Assignments stick across

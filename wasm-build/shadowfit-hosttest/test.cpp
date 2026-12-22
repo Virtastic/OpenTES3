@@ -214,6 +214,49 @@ int main()
         }
         CHECK(outside == 0, "the fit covers every frustum corner while turning (%d outside)", outside);
     }
+    // OT3-2128: a caster between the sun and the view (a house behind the player) is inside the map's depth range.
+    // The cascade crop took the near plane from the view slice's corners; without GL_DEPTH_CLAMP what stands in
+    // front of it is clipped away and its shadow with it.
+    {
+        const double sceneRadius = 200000; // the base ortho: from the scene's bound to the last receiver
+        int oldLost = 0, lost = 0, receiversLost = 0, houses = 0;
+        double widest = 0;
+        for (double elev : { 15.0, 30.0, 45.0, 60.0 })
+            for (double far : { 512.0, 900.0, 4096.0 }) // low's map, high's first and last cascade
+                for (double yaw = 0; yaw < 360; yaw += 15)
+                {
+                    const double e = elev * kPi / 180.0;
+                    const Basis b = lightBasis(V { 0, std::cos(e), -std::sin(e) }); // the sun stands in the south
+                    const Frustum fr = makeFrustum(eye, yaw, 0, fov, aspect, n, far);
+                    double nearest = 1e30, farthest = -1e30;
+                    for (const V& p : fr.corners)
+                    {
+                        nearest = std::min(nearest, p.dot(b.dir));
+                        farthest = std::max(farthest, p.dot(b.dir));
+                    }
+                    // NDC of the base ortho, -1 at the scene's sunward bound, +1 at the last receiver.
+                    const double base = eye.dot(b.dir) - sceneRadius, unitsPerNdc = 0.5 * (farthest - base);
+                    const auto ndc = [&](double depth) { return (depth - base) / unitsPerNdc - 1.0; };
+                    const double nearNow = Fit::casterNear(ndc(nearest), unitsPerNdc);
+                    widest = std::max(widest, (1.0 - nearNow) * unitsPerNdc);
+                    if (nearNow > ndc(nearest) || nearNow < -1.0)
+                        ++receiversLost;
+                    // A house wall 300 units south of the player (between them and the sun), and a hill top 5000 off.
+                    for (const V& p : { V { 0, -300, 0 }, V { 0, -300, 600 }, V { 0, -5000, 3000 } })
+                    {
+                        const double d = ndc((V { eye.x, eye.y, 0 } + p).dot(b.dir));
+                        ++houses;
+                        oldLost += d < ndc(nearest);
+                        lost += d < nearNow;
+                    }
+                }
+        CHECK(oldLost > houses / 3, "a near plane at the view slice loses %d of %d casters towards the sun", oldLost, houses);
+        CHECK(lost == 0, "none is lost now (%d)", lost);
+        CHECK(receiversLost == 0, "the near plane never moves away from the sun or past the scene (%d)", receiversLost);
+        // A 24-bit step stays far below a shadow texel (0.5 unit and more).
+        CHECK(widest / 16777216.0 < 0.005, "the depth range stays fine (%.0f units, a step of %.4f)", widest, widest / 16777216.0);
+        CHECK(Fit::casterNear(-0.9, 30000) == -1.0, "a small scene (an interior) keeps its own bound");
+    }
     std::printf("%d failure(s)\n", failures);
     return failures;
 }

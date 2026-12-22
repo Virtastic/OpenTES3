@@ -19,6 +19,7 @@
 // power-of-two ceiling and the caller's grow-only latch absorb what still varies (the scene-bound
 // near/far).
 
+#include <algorithm>
 #include <cmath>
 
 namespace SceneUtil::WebShadowFit
@@ -62,6 +63,18 @@ namespace SceneUtil::WebShadowFit
         o.yMin = cy - half;
         o.yMax = cy + half;
         return o;
+    }
+
+    // OT3-2128: the near plane of a cascade cropped to the view slice, as NDC of the base ortho (-1: the
+    // scene's bound towards the sun). sliceNear: the slice's corner nearest the sun. Desktop GL draws what
+    // stands in front of that plane with GL_DEPTH_CLAMP, so a house behind the player still shades the
+    // ground before them; WebGL2 and the WebGPU pipelines have no clamp and clip it away, and its shadow
+    // came and went as the player turned. So the plane is moved towards the sun by two cells: with the sun
+    // 10 degrees up that is a caster 2,800 units high. A 24-bit map still steps by 0.002 units.
+    inline double casterNear(double sliceNear, double unitsPerNdc)
+    {
+        constexpr double reach = 16384.0;
+        return std::max(-1.0, sliceNear - reach / unitsPerNdc);
     }
 }
 

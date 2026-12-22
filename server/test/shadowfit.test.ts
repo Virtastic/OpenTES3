@@ -49,3 +49,16 @@ test('OT3-1415: computeShadowCameraSettings uses the world-anchored fit, not a f
   srcNoMatch(fn, /cx = std::floor\(cx \/ texelSize\) \* texelSize/, 'the old relative snap is gone');
   srcMatch(fn, /lightSide = positionedLight\.lightDir \^ worldUp;/, 'the light basis stays fixed to the world');
 });
+
+// OT3-2128: with the sun at the player's back a house behind them cast no shadow in front of them: the crop fitted the
+// near plane to the view slice, which is right only with GL_DEPTH_CLAMP, and the web has none on either renderer.
+test('OT3-2128: the cascade crop leaves room towards the sun for casters outside the view', engine, () => {
+  const src = readFileSync(tech, 'utf8');
+  const crop = src.slice(src.indexOf('bool MWShadowTechnique::cropShadowCameraToMainFrustum('), src.indexOf('bool MWShadowTechnique::adjustPerspectiveShadowMapCameraSettings('));
+  const web = crop.slice(crop.indexOf('#ifdef __EMSCRIPTEN__'), crop.indexOf('#endif\n        osg::Matrix m;'));
+  srcMatch(web, /zMin = SceneUtil::WebShadowFit::casterNear\(zMin, 1\.0 \/ std::abs\(oldLightP\(2, 2\)\)\);/);
+  srcMatch(crop, /Don't add a zMax culling plane/, 'the casters towards the sun are still drawn');
+  // The reason: neither renderer clamps. A renderer that does may drop the room again.
+  srcMatch(readFileSync(join(root, 'wasm-build', 'patches', 'osg-emscripten.patch'), 'utf8'), /setModeValidity\(GL_DEPTH_CLAMP,\s*false\)/);
+  srcNoMatch(readFileSync(join(root, 'wasm-build', 'webgpu', 'wgpu_scene.cpp'), 'utf8'), /unclippedDepth = true/);
+});
