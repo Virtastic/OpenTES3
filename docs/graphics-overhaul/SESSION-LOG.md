@@ -3301,3 +3301,12 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   program's two stage keys, 0 gone, 0 failed, translate 12/12, 0 fxc; server 74/75 (the one failure is pre-existing on the
   r6-sea-wind top). DECISIONS-PENDING row 62.
 - Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-22: research pass 320 (hotfix 16 stack: two broken server tests fixed)
+
+- `hf16-stack-r2.diff` corrected in place (`.bak` kept): r3-39 (distant land) made high write composite map 1024 and lengthened the
+  `high:` tier line; `webgfxsettings` and `webgpu-accept-sky` (s1002) still expected the old page. Test edits only.
+- Full order r2, r5-50..52 on `5c64fa402`: applies; 204 page/graphics test files 1299 pass, 1 fail (`icu-once`, also fails without the
+  stack), 125 skip; tsc ok. Whole suite on `351078be5`: no failure added. Details: hotfix16-plan section 7.
+- Notes only; no bake, sweep, push or deploy.

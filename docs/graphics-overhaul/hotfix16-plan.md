@@ -153,3 +153,23 @@ Apply order: `hf16-stack-r2.diff` -> `r5-50-lampamb.diff` -> `r5-51-lightquad-fi
   hashes identical** (no shader file changes: 0 WebGPU permutations, no capture refresh).
 - Engine defaults are off (`web lamp ambient = 0.0`, `web lamp shadow = false`); only the page turns them on (mid/high).
   Kill-list names `lampamb`, `lampshadow` added to config.ts `FX_EFFECTS`, the page list, the toml comment and the configcheck `why`.
+
+### Pass 320 (2026-12-22): `hf16-stack-r2.diff` corrected in place, two server tests it broke
+
+- **Cause: the r3-39 part (distant land, `hf16-39-distantland`).** Replayed component by component on `d3654e47b`: both tests
+  fail from the first diff on, no later diff adds one. The page behaviour is the approved one (row 39); two tests were stale:
+  - `webgfxsettings.test.ts` 'composite-map A/B knobs write nothing by default': high now writes `composite map resolution
+    = 1024`. The test expects 1024 on high, nothing with `?tier=high&distland=0`, and nothing on low and mid.
+  - `webgpu-accept-sky.test.ts` 'OT3-251: s1002 turns the camera ...': its regex pins the start of the `high:` tier line, where
+    r3-39/40 insert `wind: true, distland: true`. The regex now includes them; the shadow values it guards are unchanged.
+- **Fix:** both test edits are in `~/opentes3-work/gfx-diffs-combined/hf16-stack-r2.diff` (45 files, was 43); the old file is
+  `hf16-stack-r2.diff.bak`. Every other file's added and removed lines are identical to the .bak: no page, engine or shader change, so
+  the earlier syn-hooks and perm-check results still hold. The per-item `hf16-39..99` diffs (review only) are not updated.
+- **Apply order unchanged** (r2, r5-50, r5-51, r5-52): all four apply on `5c64fa402`.
+- **Page/graphics server tests on the full stack, `5c64fa402`** (204 files: every test naming index.html or `play`, plus
+  webgpu*, webgfx*, fx-*, configcheck* and the like): 1425 tests, **1299 pass, 1 fail, 125 skip**; `tsc --noEmit` ok.
+  The one failure is on the head without the stack too: `icu-once.test.ts` 'the post-link guards', whose fake openmw.js lacks the
+  `omwPlaying` symbol that link-openmw.sh requires since OT3-1502.
+- **Whole server suite, `351078be5`:** stack 5588 pass / 2 fail; bare head 5581 pass / 3 fail. The stack adds no failure. Both of the
+  stack's failures are on the bare head: icu-once and 'OT3-1010: no harness scenario waits for an interior ...'. The bare head's third,
+  'OT3-322: a flood of bucket keys ...', failed only there, with both suites running at once (likely load, not re-run).
