@@ -74,6 +74,8 @@
 #include "../mwbase/journal.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwmechanics/threat.hpp"
+#include "../mwphysics/collisiontype.hpp" // mp.footing
+#include "../mwphysics/raycasting.hpp"
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwworld/actionteleport.hpp"
 #include "../mwmechanics/mechanicsmanagerimp.hpp" // OT3-451: mp.noteForkAssault
@@ -1094,6 +1096,28 @@ namespace MWMP
                 return { sol::nullopt, sol::nullopt, sol::nullopt };
             const osg::Vec3f at = MWBase::Environment::get().getWorld()->spotBeside(ptr, direction, distance);
             return { at.x(), at.y(), at.z() };
+        };
+        // Findings 519, 520: WHAT CARRIES A BODY THE ENGINE MOVES -> is there anything below it (it stands,
+        // or a ray straight down meets something), does it swim. Nothing for a body that is not simulated
+        // now (out of every player's range, no collision): it does not fall. For the holder's checks:
+        // types.Actor.isOnGround and isSwimming take a local object only, and no global script has rays.
+        api["footing"] = [](const sol::object& obj) -> std::tuple<sol::optional<bool>, bool> {
+            const MWWorld::Ptr ptr = obj.is<MWLua::Object>() ? obj.as<MWLua::Object>().ptrOrEmpty() : MWWorld::Ptr();
+            MWBase::World* world = MWBase::Environment::get().getWorld();
+            if (ptr.isEmpty() || !ptr.isInCell() || !ptr.getClass().isActor() || !world->isActorCollisionEnabled(ptr)
+                || !MWMechanics::inSimProcessingRange(ptr))
+                return { sol::nullopt, false };
+            bool carried = world->isOnGround(ptr);
+            if (!carried)
+            {
+                const osg::Vec3f from = ptr.getRefData().getPosition().asVec3() + osg::Vec3f(0.f, 0.f, 20.f);
+                carried = world->getRayCasting()
+                              ->castRay(from, from - osg::Vec3f(0.f, 0.f, 100000.f), { ptr }, {},
+                                  MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door
+                                      | MWPhysics::CollisionType_HeightMap)
+                              .mHit;
+            }
+            return { carried, world->isSwimming(ptr) };
         };
         // OT3-562 (phases.hpp setVariantOf): variants.lua registers a fork body with its original
         // and the player ids whose fight it is, so an explicit "X"-> read made for one of them

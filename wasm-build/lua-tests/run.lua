@@ -10897,7 +10897,7 @@ do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('actors.lua has no bare teleport left (cell change, scripted position, snap, handoff, facing)',
-    ac:find('obj:teleport(', 1, true) == nil and select(2, ac:gsub('retry%.teleport%(obj, ', '')) == 9) -- 6: OT3-890's put-back; 7: finding 048's carryAway; 8: finding 049's sendHome; 9: finding 448's killHeld
+    ac:find('obj:teleport(', 1, true) == nil and select(2, ac:gsub('retry%.teleport%(obj, ', '')) == 10) -- 6: OT3-890's put-back; 7: finding 048's carryAway; 8: finding 049's sendHome; 9: finding 448's killHeld; 10: finding 519's voidHealOne
   check('MP_ActorCellChange retries its teleport',
     ac:find("retry.teleport(obj, cellArg, util.vector3(data.x or 0, data.y or 0, data.z or 0))", 1, true) ~= nil)
   check('the speaker-facing turn keeps rotation and onGround through the retry',
@@ -28739,11 +28739,12 @@ do
   local function run(data, opts)
     opts = opts or {}
     local v = function(x, y, z) return setmetatable({ x = x, y = y, z = z }, { __add = function(p, q) return { x = p.x + q.x, y = p.y + q.y, z = p.z + q.z } end }) end
-    local moves, asked = {}, {}
+    local moves, asked, born = {}, {}, {}
     local body = { cell = 'the room', position = v(10, 20, 30), isValid = function() return true end }
     local env = setmetatable({
       print = function() end, util = { vector3 = v }, puppets = { [7] = { obj = body } }, objects = { privateSpawnFor = {} },
-      playerScript = function() return body end,
+      playerScript = function() return body end, core = { getRealTime = function() return 5 end },
+      actors = { voidheal = { born = function(key, _, forId) born[key] = forId end } },
       world = { getCellByName = function(n) return n end, getExteriorCell = function(x, y) return x .. ',' .. y end,
         createObject = function(id)
           return { id = id, teleport = function(_, cell, pos, o) moves[#moves + 1] = { cell = cell, pos = pos, opts = o or {} } end }
@@ -29038,6 +29039,179 @@ do
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
   package.loaded['scripts.mp.placeheal'] = nil
+  package.loaded['openmw.util'].transform = nil
+end
+
+print('finding 519: an actor that fell out of the world comes back to where it stood (sim peer)')
+do
+  local names = { 'scripts.mp.actors', 'scripts.mp.retry', 'scripts.mp.placeheal', 'scripts.mp.voidheal' }
+  local function world(opts)
+    fresh()
+    for _, n in ipairs(names) do package.loaded[n] = nil end
+    local env = stubs.install({ system = true })
+    env.types.Player.objectIsInstance = function() return false end
+    env.types.NPC.objectIsInstance = function(o) return type(o) == 'table' and o.isNpc == true end
+    package.loaded['openmw.util'].transform = { rotateZ = function(y) return { yaw = y } end }
+    package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+    -- The engine's reading: is there anything below the body (nil: not simulated now), does it swim.
+    env.footing = {}
+    env.mp.footing = function(o) local f = env.footing[o.id]; if f == nil then return true, false end return f.carried, f.swims == true end
+    env.mp.spotBeside = function(o, dir, dist) return o.position.x - dist, o.position.y, o.position.z + 30 end
+    local cell = opts.cell
+    package.loaded['openmw.world'].activeActors = opts.live
+    local actors = require('scripts.mp.actors')
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function(o) return o.net end,
+      playerIdOf = function() return nil end, isMpPuppetFn = function() return false end,
+      ownCellKeyFn = function() return cell.key end, puppetsFn = function() return opts.avatars or {} end })
+    actors.handlers.MP_ActorAuthorityGrant({ cellKey = cell.key, epoch = 3, snapshot = { actors = {} } })
+    env.calls.prints = {}
+    return env, actors
+  end
+  local function body(id, cell, x, y, z, more)
+    local o = { id = id, recordId = 'db_assassin1b', count = 1, isNpc = true, cell = cell, startingCell = cell,
+      position = { x = x, y = y, z = z }, startingPosition = { x = x, y = y, z = z }, startingRotation = { start = true }, moves = {},
+      rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    for k, v in pairs(more or {}) do o[k] = v end
+    function o:isValid() return true end
+    function o:addScript() end
+    function o:sendEvent() end
+    function o:teleport(c, p, op) self.moves[#self.moves + 1] = { cell = c, pos = p, opts = op }; self.position = { x = p.x, y = p.y, z = p.z } end
+    return o
+  end
+  local room = { isExterior = false, name = "Balmora, Drarayne Thelas' House", key = "balmora, drarayne thelas' house" }
+  local out = { isExterior = true, gridX = -22, gridY = 18, name = '', waterLevel = 0, key = '-22,18' }
+  local function beats(env, actors, cellKey, live, n, fall)
+    for _ = 1, n do
+      env.advance(2)
+      if fall then for _, o in ipairs(live) do if env.footing[o.id] and env.footing[o.id].carried == false then o.position = { x = o.position.x, y = o.position.y, z = o.position.z - fall } end end end
+      actors.placeHealTick(env.now(), { [cellKey] = live })
+    end
+  end
+  local function at(o) return string.format('%.0f,%.0f,%.0f', o.position.x, o.position.y, o.position.z) end
+
+  -- It stood, was pushed through the wall, and falls.
+  local a = body('a', room, 100, 200, 50, { net = 41 })
+  local env, actors = world({ cell = room, live = { a } })
+  beats(env, actors, room.key, { a }, 2)
+  env.footing.a = { carried = false }
+  a.position = { x = 400, y = 200, z = -900 }
+  beats(env, actors, room.key, { a }, 1)
+  check('one reading with nothing below is not yet a fall', #a.moves == 0)
+  beats(env, actors, room.key, { a }, 1, 3000)
+  check('the second puts it back where it last stood, set down on the floor',
+    at(a) == '100,200,50' and #a.moves == 1 and a.moves[1].cell == room.name and a.moves[1].opts and a.moves[1].opts.onGround == true, at(a))
+  check('...and says so once', select(2, table.concat(env.calls.prints, '\n'):gsub('fell out of the world', '')) == 1, table.concat(env.calls.prints, '\n'))
+  env.footing.a = nil
+  beats(env, actors, room.key, { a }, 3)
+  check('...after which it is left alone', #a.moves == 1)
+
+  -- What an owed or script-placed actor that never stood anywhere has: the player it is for.
+  local b = body('b', room, 900, 900, -5000)
+  local me = body('me', room, 10, 20, 30)
+  local far = body('far', { isExterior = false, name = 'elsewhere' }, 11, 20, 30)
+  env, actors = world({ cell = room, live = { b }, avatars = { [7] = { obj = me }, [8] = { obj = far } } })
+  env.footing.b = { carried = false }
+  beats(env, actors, room.key, { b }, 2, 3000)
+  check('an actor that never had a floor (an assassin placed behind the wall) comes beside the player in the room',
+    at(b) == '-118,20,60', at(b))
+  -- Two players in the room: the one it was sent for.
+  b = body('b', room, 900, 900, -5000)
+  local other = body('other', room, 800, 800, 30)
+  env, actors = world({ cell = room, live = { b }, avatars = { [7] = { obj = me }, [8] = { obj = other } } })
+  actors.voidheal.born('o:b', env.now(), 7)
+  env.footing.b = { carried = false }
+  beats(env, actors, room.key, { b }, 2, 3000)
+  check('...beside the one it was sent for, not the nearest', at(b) == '-118,20,60', at(b))
+  b = body('b', room, 900, 900, -5000)
+  env, actors = world({ cell = room, live = { b } })
+  env.footing.b = { carried = false }
+  beats(env, actors, room.key, { b }, 5, 3000)
+  check('...and waits while nobody is there', #b.moves == 0)
+
+  -- A placed quest NPC restored under the world by a saved pose: its own spot.
+  local c = body('c', room, 100, 100, -90000, { contentFile = 'morrowind.esm', startingPosition = { x = 5, y = 6, z = 7 } })
+  env, actors = world({ cell = room, live = { c } })
+  env.footing.c = { carried = false }
+  beats(env, actors, room.key, { c }, 2, 3000)
+  check('a placed NPC with no other spot known goes to its placement', at(c) == '5,6,7' and c.moves[1].opts.rotation == c.startingRotation, at(c))
+  -- Outdoors there is always ground over it.
+  local d = body('d', out, -170000, 150000, -4000, { isNpc = false })
+  env, actors = world({ cell = out, live = { d } })
+  env.footing.d = { carried = false }
+  beats(env, actors, out.key, { d }, 2, 3000)
+  check('a creature under the land comes up through it where it is', d.moves[1] and d.moves[1].cell == '' and d.moves[1].opts.onGround == true
+    and d.position.x == -170000 and d.position.y == 150000, at(d))
+
+  -- A spot that drops it again: another one, and not for ever.
+  a = body('a', room, 100, 200, 50, { contentFile = 'morrowind.esm', startingPosition = { x = 5, y = 6, z = 7 } })
+  env, actors = world({ cell = room, live = { a } })
+  beats(env, actors, room.key, { a }, 1)
+  env.footing.a = { carried = false }
+  beats(env, actors, room.key, { a }, 4, 3000)
+  check('falling again from the same spot: the next one it has', #a.moves == 2 and a.moves[1].pos.x == 100 and a.moves[2].pos.x == 5, #a.moves)
+  beats(env, actors, room.key, { a }, 20, 3000)
+  check('three times in two minutes, then it is said and left', #a.moves == 3, #a.moves)
+  beats(env, actors, room.key, { a }, 60, 3000)
+  check('...and tried again later', #a.moves > 3, #a.moves)
+
+  -- Not a fall.
+  a = body('a', room, 100, 200, 5000)
+  env, actors = world({ cell = room, live = { a } })
+  beats(env, actors, room.key, { a }, 2)
+  a.position = { x = 100, y = 200, z = -3000 } -- Akulakhan's chasm, Tarhiel: a long way down, and a floor there
+  beats(env, actors, room.key, { a }, 3)
+  check('a long fall onto a floor is the game\'s own', #a.moves == 0)
+  env.footing.a = { carried = nil }
+  beats(env, actors, room.key, { a }, 3)
+  check('a body the engine does not move now is not judged', #a.moves == 0)
+  env.footing.a = { carried = false }
+  local dead = env.types.Actor.isDead
+  env.types.Actor.isDead = function() return true end
+  beats(env, actors, room.key, { a }, 3, 3000)
+  env.types.Actor.isDead = dead
+  check('a dead one is left', #a.moves == 0)
+
+  -- Over the seam between two floor pieces: a ray straight down finds nothing.
+  a = body('a', room, 100, 200, 50)
+  env, actors = world({ cell = room, live = { a } })
+  beats(env, actors, room.key, { a }, 1)
+  env.footing.a = { carried = false }
+  beats(env, actors, room.key, { a }, 4)
+  env.footing.a = nil
+  beats(env, actors, room.key, { a }, 1)
+  check('a body hovering over a seam for a few seconds is not moved', #a.moves == 0)
+  env.footing.a = { carried = false, swims = true }
+  a.position = { x = 700, y = 200, z = 20 }
+  beats(env, actors, room.key, { a }, 5)
+  check('...one floating outside the walls for ten seconds is', at(a) == '100,200,50', at(a))
+  a = body('a', room, 100, 200, 50, { contentFile = 'morrowind.esm', startingPosition = { x = 5, y = 6, z = 7 } })
+  env, actors = world({ cell = room, live = { a }, avatars = { [7] = { obj = me } } })
+  env.footing.a = { carried = false }
+  beats(env, actors, room.key, { a }, 8, 3000)
+  check('a placed actor never lands beside a player', #a.moves > 1 and a.moves[#a.moves].pos.x == 5, #a.moves)
+
+  -- THE CELL'S RECORD: no pose from under the world.
+  a = body('a', room, 100, 200, 50, { net = 41 })
+  env, actors = world({ cell = room, live = { a } })
+  beats(env, actors, room.key, { a }, 1)
+  env.footing.a = { carried = false }
+  a.position = { x = 400, y = 200, z = -900 }
+  beats(env, actors, room.key, { a }, 1)
+  local p = actors.voidheal.saved('o:a', a.position)
+  check('while it falls the cell\'s record keeps the last good spot', p.x == 100 and p.z == 50, tostring(p.z))
+  local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('...in the snapshot the holder sends', src:find('local at = actors.voidheal.saved(', 1, true) ~= nil and src:find('x = at.x, y = at.y, z = at.z,', 1, true) ~= nil)
+  -- The table does not grow with everything that ever walked by.
+  env.advance(actors.voidheal.KEEP + 10)
+  actors.voidheal.sweep(env.now())
+  check('a body not read for a while is forgotten', actors.voidheal.size() == 0, actors.voidheal.size())
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  check('voidheal.lua is installed with the other mp scripts', cm:find('scripts/mp/voidheal.lua', 1, true) ~= nil)
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua gives actors.lua the players\' bodies, and says who an owed actor is for',
+    g:find('puppetsFn = function() return puppets end', 1, true) ~= nil and g:find("actors.voidheal.born('o:' .. obj.id, core.getRealTime(), data.forId)", 1, true) ~= nil)
+  for _, n in ipairs(names) do package.loaded[n] = nil end
+  package.loaded['scripts.mp.quests'] = nil
   package.loaded['openmw.util'].transform = nil
 end
 

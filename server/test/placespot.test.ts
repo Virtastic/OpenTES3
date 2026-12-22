@@ -75,3 +75,8 @@ test('finding 518: the placement and every named spot go by the rule', { skip: s
   srcNoMatch(wait, /std::sin\(pos\.rot\[2\]\) \* 220/);
   srcMatch(read('mwmp/luabindings.cpp'), /api\["spotBeside"\] = [\s\S]{0,700}?->spotBeside\(/); // mpQuestSpawn, on the peer
 });
+
+test('finding 519: the holder can ask what carries a body: nothing for one the engine does not move, a ray only for one in the air', { skip: skipEngine }, () => {
+  const l = read('mwmp/luabindings.cpp');
+  srcMatch(l, /api\["footing"\] = [\s\S]{0,500}?!world->isActorCollisionEnabled\(ptr\)\s*\|\| !MWMechanics::inSimProcessingRange\(ptr\)\)\s*return \{ sol::nullopt, false \};\s*bool carried = world->isOnGround\(ptr\);\s*if \(!carried\)[\s\S]{0,300}?castRay\(from, from - osg::Vec3f\(0\.f, 0\.f, 100000\.f\), \{ ptr \}, \{\},[\s\S]{0,200}?CollisionType_HeightMap\)[\s\S]{0,80}?return \{ carried, world->isSwimming\(ptr\) \};/);
+});

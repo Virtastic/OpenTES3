@@ -1220,9 +1220,10 @@ local function snapshotCell(cellKey, epoch, live)
         if ownPlayer and ownPlayer:isValid() and types.NPC.objectIsInstance(obj) then
             pcall(function() disp = types.NPC.getBaseDisposition(obj, ownPlayer) - actors.appliedModOf(obj) end)
         end
+        local at = actors.voidheal.saved(refKeyOf(obj), obj.position) -- finding 519
         if addr and not variants.isVariant(obj) then snapActors[#snapActors + 1] = { -- OT3-268: runtime, re-sent by the server
             ref = addr.ref, net = addr.net,
-            x = obj.position.x, y = obj.position.y, z = obj.position.z,
+            x = at.x, y = at.y, z = at.z,
             rotZ = obj.rotation:getYaw(),
             hp = dyn.hp, mp = dyn.mp, ft = dyn.ft,
             dead = types.Actor.isDead(obj),
@@ -3980,8 +3981,69 @@ function actors.placeHealTick(now, byCell)
     for cellKey in pairs(held) do
         for _, obj in ipairs(byCell[cellKey] or {}) do
             guard.entry('actors.placeHealOne', actors.placeHealOne, obj, cellKey, now)
+            if mp.footing then guard.entry('actors.voidHealOne', actors.voidHealOne, obj, cellKey, now) end
         end
     end
+    actors.voidheal.sweep(now)
+end
+
+-- Finding 519: ANY LIVING ACTOR OF A HELD CELL WITH NOTHING BELOW IT is put back (voidheal.lua).
+actors.voidheal = require('scripts.mp.voidheal')
+
+-- The spots a lost body can go to, best first: { where it was last over a floor, beside the player it was
+-- made for, its placement, the land above it, beside the nearest player in the cell (never for an actor
+-- in the cell it is placed in) }.
+function actors.voidSpots(obj, key, cellKey)
+    local out, cell, p = {}, obj.cell, obj.position
+    local function add(what, x, y, z, rotation) out[#out + 1] = { what = what, x = x, y = y, z = z, rotation = rotation } end
+    local spot = actors.voidheal.spot(key, cellKey)
+    if spot then add('where it last stood', spot.x, spot.y, spot.z) end
+    local bornFor, near, nearD = actors.voidheal.bornFor(key), nil, nil
+    for id, a in pairs(deps.puppetsFn and deps.puppetsFn() or {}) do
+        local body = a.obj
+        if body and body:isValid() and cellKeyOf(body.cell) == cellKey then
+            local q = body.position
+            local d = id == bornFor and -1 or (q.x - p.x) ^ 2 + (q.y - p.y) ^ 2
+            if not nearD or d < nearD then near, nearD = body, d end
+        end
+    end
+    local function beside()
+        local x, y, z = mp.spotBeside(near, 1, 128)
+        if x then add('beside a player', x, y, z) end
+    end
+    if nearD == -1 then beside() end
+    local placed = obj.contentFile ~= nil and obj.startingCell == cell
+    if placed then
+        local at = obj.startingPosition
+        add('its placement', at.x, at.y, at.z, obj.startingRotation)
+    end
+    if cell.isExterior then add('the land above it', p.x, p.y, 0) end -- onGround starts at the land's height
+    if near and nearD ~= -1 and not placed then beside() end
+    return out
+end
+
+function actors.voidHealOne(obj, cellKey, now)
+    local carried = mp.footing(obj)
+    if carried == nil then return end -- not simulated now: it does not fall
+    local vh, key = actors.voidheal, refKeyOf(obj)
+    if not key then return end
+    if not carried and (obj.count == 0 or retry.pendingTeleport(obj) or types.Actor.isDead(obj)) then return end
+    local pos = obj.position
+    local verdict = vh.judge(key, now, pos, cellKey, carried)
+    if not verdict then return end
+    local line = string.format('[mp] %s (%s) fell out of the world in %s: body at (%.0f,%.0f,%.0f)',
+        tostring(obj.recordId), tostring(key), tostring(cellKey), pos.x, pos.y, pos.z)
+    if verdict == 'gaveup' then
+        print(line .. string.format(' -> put back %s times in %ss already: left for now', guard.int(vh.MAX_HEALS), guard.int(vh.HEAL_WINDOW)))
+        return
+    end
+    local spots = actors.voidSpots(obj, key, cellKey)
+    local to = spots[math.min(vh.heals(key) + 1, #spots)]
+    if not to then return end -- an interior with nobody in it: nobody misses it yet
+    vh.healed(key, now)
+    retry.teleport(obj, obj.cell.isExterior and '' or obj.cell.name, util.vector3(to.x, to.y, to.z), nil,
+        { rotation = to.rotation, onGround = true })
+    print(line .. string.format(' -> %s (%.0f,%.0f,%.0f)', to.what, to.x, to.y, to.z))
 end
 
 -- The cells this process holds, resolved (objects.lua polls their doors, #289).

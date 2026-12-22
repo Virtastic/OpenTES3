@@ -1755,6 +1755,7 @@ local function start()
         phaseHomeFn = objects.phaseHomeOf, -- OT3-1165: the cell whose phase view tagged an actor
         anyPhaseHomeFn = objects.anyPhaseHome,
         avatarPhaseFn = function(id) return avatarPhase[id] end, -- OT3-819: the phase of an avatar a summoner fights
+        puppetsFn = function() return puppets end, -- finding 519
         ownCellKeyFn = function() return ownCellKeyCache end,
         ownIdFn = function() return net.state == 'Joined' and net.playerId or nil end,
         actorDeathFn = function(obj)
@@ -4110,6 +4111,7 @@ local eventHandlers = {
                     if x then pos = util.vector3(x, y, z) end
                 end
                 local obj = world.createObject(data.recordId)
+                if mp.isSystem() then actors.voidheal.born('o:' .. obj.id, core.getRealTime(), data.forId) end -- finding 519
                 if private then
                     objects.privateSpawnFor[obj.id] = data.forId
                     if type(data.phase) == 'string' and data.phase ~= '' and mp.setRefPhases then
