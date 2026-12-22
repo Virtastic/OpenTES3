@@ -109,3 +109,74 @@ test('finding 055: refused without a conversation, for a line the content lacks,
   await settle();
   assert.deepEqual(orders(peer).map((e) => e.value), []);
 });
+
+// Finding 1375 (docs/sp-with-friends/1375-the-paid-blessing-never-came.md): `Cast "Almalexia's Blessing"
+// Player` in Mehra Helas's result stacked a cast on her AI-off copy: five gold gone, no blessing. The
+// cast is an order now (mwmp dialogueOrdersCast), admitted for the lines the content has (dialogueCasts).
+const CASTS = [['mehra helas', 'mehra helas', "almalexia's blessing"], ['tralas rendas', 'tralas rendas', 'shrine_maargan_npc_sp']];
+const MEHRA = { __refnum: { index: 4711, contentFile: 2 } };
+async function castRig(t: test.TestContext) {
+  const dataDir = tmpDataDir();
+  writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ dialogueCasts: CASTS }));
+  const server = await startServer({
+    requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 } }, // scriptClasses off
+  });
+  t.after(() => server.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  await peer.waitEvent('ActorAuthorityGrant');
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  const { playerId } = await c.joinAsNew('Cira');
+  c.sendCellChange('0,0', 0, 0, 0);
+  await c.waitEvent('PlayerCellChange');
+  return { peer, c, id: playerId };
+}
+const bless = (c: TestClient, args: Record<string, unknown> = {}, script = '@dialogue:mehra helas') =>
+  c.sendEvent('ScriptEffect', { ref: MEHRA, cellKey: '0,0', kind: 'cast', args: { spell: "Almalexia's Blessing", target: 'player', order: true, ...args }, script });
+
+test('finding 1375 scan: dialogueCastsOf reads the spells a result has an actor cast at the player', async () => {
+  const { dialogueCastsOf } = await import('../tools/dialogue-fights.mjs' as string) as {
+    dialogueCastsOf: (result: string, speaker: string) => [string, string, string][];
+  };
+  // The retail results, word for word.
+  assert.deepEqual(dialogueCastsOf('player->removeitem gold_001 5\r\nadditem gold_001 5\r\nCast "Almalexia\'s Blessing" Player', 'Mehra Helas'),
+    [['mehra helas', 'mehra helas', "almalexia's blessing"]]);
+  assert.deepEqual(dialogueCastsOf(';Lustidrike; CHOICE 1;\r\nCast Lustidrike_Cocktail Player\r\nGoodbye', 'lustidrike'),
+    [['lustidrike', 'lustidrike', 'lustidrike_cocktail']]);
+  assert.deepEqual(dialogueCastsOf('Cast "Cure Common Disease Other" Player\r\nCast "Cure Blight Disease" Player\r\nplayer->removespell corprus', 'divayth fyr'),
+    [['divayth fyr', 'divayth fyr', 'cure common disease other'], ['divayth fyr', 'divayth fyr', 'cure blight disease']]);
+  // Not at the player, a comment, the player's own selection, nobody to cast it.
+  assert.deepEqual(dialogueCastsOf('Cast "fireball" "fargoth"\r\n;Cast "x" Player\r\nplayer->Cast "x" Player', 'a'), []);
+  assert.deepEqual(dialogueCastsOf('Cast "x" Player', ''), []);
+});
+
+test('finding 1375: a blessing given in talk reaches the holder as an order to the speaker (class table off)', async (t) => {
+  const { peer, c, id } = await castRig(t);
+  await talk(c, MEHRA);
+  peer.inbox.events.length = 0;
+  bless(c, { actors: ['fargoth'] });
+  const got = await peer.waitEvent('ScriptOrder');
+  assert.deepEqual(got.value, {
+    ref: MEHRA, cellKey: '0,0', kind: 'cast', args: { spell: "Almalexia's Blessing", target: 'player', actors: ['mehra helas'] },
+    by: id, script: '@dialogue:mehra helas',
+  });
+});
+
+test('finding 1375: refused without a conversation, for a spell the results do not cast, and at anybody but the player', async (t) => {
+  const { peer, c } = await castRig(t);
+  peer.inbox.events.length = 0;
+  bless(c);
+  await settle();
+  assert.equal(orders(peer).length, 0, 'an order from a player who talks to nobody');
+  await talk(c, MEHRA);
+  peer.inbox.events.length = 0;
+  bless(c, { spell: 'fireball' });
+  bless(c, { spell: 'shrine_maargan_npc_sp' }); // Tralas Rendas's
+  bless(c, { target: 'fargoth' });
+  bless(c, { target: undefined });
+  await settle();
+  assert.deepEqual(orders(peer).map((e) => e.value), []);
+});

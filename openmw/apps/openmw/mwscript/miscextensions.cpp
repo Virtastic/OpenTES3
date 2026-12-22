@@ -1525,7 +1525,8 @@ namespace MWScript
         // empty = the caster itself (ExplodeSpell).
         static bool noteCastOrder(const MWWorld::Ptr& ptr, const ESM::RefId& spell, const ESM::RefId& target)
         {
-            if (!MWMP::notesEffectOn(ptr) || !MWMP::ordersPuppet(ptr))
+            // Finding 1375: or a dialogue result's cast at the player (a blessing bought in talk).
+            if (!MWMP::notesEffectOn(ptr) || !(MWMP::ordersPuppet(ptr) || MWMP::dialogueOrdersCast(ptr, target)))
                 return false;
             MWMP::ScriptNote note = MWMP::effectNote("cast", ptr);
             note.mOrder = true;

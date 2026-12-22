@@ -64,7 +64,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // integration (OT3-278): questCarriers/questContainers are derived from the data too (quest-items.mjs).
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
-const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCasts', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
   'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'magic']);
 
 interface ContentTableDoc {
@@ -111,6 +111,9 @@ interface ContentTableDoc {
   // ("Therana->StartCombat \"Ra'Zahr\"" in Ra'Zahr's "new clothes": ["ra'zahr", "therana",
   // "ra'zahr"]). Only these may come as a dialogue result's combat order (worldstate.ts).
   dialogueFights?: [string, string, string][];
+  // Finding 1375 (same tool): the spells a dialogue result has an actor cast at the player, as
+  // [speaker ('*' = any speaker), the caster, the spell] lower case (Mehra Helas's Almalexia's Blessing).
+  dialogueCasts?: [string, string, string][];
   // Finding 056 (same tool): the CALMING lines of the global scripts dialogue results start, as
   // [script, actor, 'fight' | 'stopcombat', value] lower case (PrisonSafe's "ervas aradil"->SetFight
   // 10: ["prisonsafe", "ervas aradil", "fight", 10]). With no class table these come as orders from
@@ -1387,6 +1390,18 @@ export class ContentTable {
     for (const r of rows) {
       if (!Array.isArray(r) || r.length !== 3 || !r.every((x) => typeof x === 'string')) continue;
       if ((r[0] === sp || r[0] === '*') && r[2] === tg && !out.includes(r[1])) out.push(r[1]);
+    }
+    return out;
+  }
+  /** Finding 1375: the actors a dialogue result of `speaker` has cast `spell` at the player
+   *  (dialogueCasts); empty when the data has no such line (or the table predates it). */
+  dialogueCastActors(speaker: string, spell: string): string[] {
+    const sp = speaker.toLowerCase(), id = spell.toLowerCase();
+    const rows = Array.isArray(this.doc.dialogueCasts) ? this.doc.dialogueCasts : [];
+    const out: string[] = [];
+    for (const r of rows) {
+      if (!Array.isArray(r) || r.length !== 3 || !r.every((x) => typeof x === 'string')) continue;
+      if ((r[0] === sp || r[0] === '*') && r[2] === id && !out.includes(r[1])) out.push(r[1]);
     }
     return out;
   }

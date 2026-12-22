@@ -672,6 +672,10 @@ namespace MWMP
      *  the caller then records a combat ORDER (mOrder, mTarget) for the holder instead of the
      *  local fight. Whatever the class table says (the server checks the line against the data). */
     bool dialogueOrdersFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
+    /** OT3-1063 finding 1375: a dialogue result has `actor`, a puppet on this client, cast at the
+     *  player (Mehra Helas's `Cast "Almalexia's Blessing" Player`): the holder's actor casts it. The
+     *  server admits it only for a line the data has. */
+    bool dialogueOrdersCast(const MWWorld::Ptr& actor, const ESM::RefId& target);
     /** Finding 056: with NO class table, a GLOBAL script a dialogue result started on this
      *  client (PrisonSafe, CorprusBeastSafe, fightStopOrdinators, fightStopWitches ...) that calms a
      *  puppet ("Ervas Aradil"->StopCombat, ->SetFight 10) stops itself on its first frame, so the

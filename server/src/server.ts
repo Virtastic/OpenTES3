@@ -1982,6 +1982,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   setRepairTalkProbe((refKey, playerId) => quests.isDialogueHolder(refKey, playerId)); // finding 221
   world.touchTalk = (refKey, playerId) => quests.touchTalk(refKey, playerId); // OT3-1063 finding 222
   world.dialogueFightActors = (speaker, target) => contentTable.dialogueFightActors(speaker, target); // finding 055
+  world.dialogueCastActors = (speaker, spell) => contentTable.dialogueCastActors(speaker, spell); // finding 1375
   world.dialogueCalmActors = (script, what, fight) => contentTable.dialogueCalmActors(script, what, fight); // finding 056
   world.talkedToByOther = (refKey, playerId) => quests.heldByOther(refKey, playerId); // OT3-357
   // OT3-902: a client-class script's order on the shared actor's own condition is taken only from a

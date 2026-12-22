@@ -18834,6 +18834,24 @@ do
   check('finding 055: a dialogue fight whose address is not the line\'s actor is refused', #selfEv == nSelf and env.calls.testSet.scriptOrder == 'combat:not-the-line')
   H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'guard', actors = { 'Ambusher' } }, by = 99, script = "@dialogue:ra'zahr" })
   check('finding 055: ...and carried out when it is (record ids compared lower case)', #selfEv == nSelf + 1 and selfEv[#selfEv].data.type == 'Combat' and selfEv[#selfEv].data.target == guard)
+  -- Finding 1375: a dialogue result's cast at the player (Mehra Helas's blessing, five gold) stacked a
+  -- cast on her AI-off copy, which never ran it. It is an order now, for the actor its line names.
+  do
+    local me = io.open('./openmw/apps/openmw/mwscript/miscextensions.cpp'):read('*a')
+    local pc = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
+    check('finding 1375: a cast at the player in a dialogue result is an order to the holder',
+      me:find('!(MWMP::ordersPuppet(ptr) || MWMP::dialogueOrdersCast(ptr, target))', 1, true) ~= nil
+      and pc:find('bool dialogueOrdersCast(const MWWorld::Ptr& actor, const ESM::RefId& target)', 1, true) ~= nil)
+    local mpmod, saved1375, casts = env.mp, env.mp and env.mp.castSpell, {}
+    if mpmod then
+      mpmod.castSpell = function(obj, spell, target) casts[#casts + 1] = { obj = obj, spell = spell, target = target } end
+      H({ ref = 'R', cellKey = '0,0', kind = 'cast', args = { spell = "Almalexia's Blessing", target = 'player', actors = { 'mehra helas' } }, by = 7, script = '@dialogue:mehra helas' })
+      check('finding 1375: a blessing addressed to another actor is refused', #casts == 0 and env.calls.testSet.scriptOrder == 'cast:not-the-line')
+      H({ ref = 'R', cellKey = '0,0', kind = 'cast', args = { spell = "Almalexia's Blessing", target = 'player', actors = { 'ambusher' } }, by = 7, script = '@dialogue:mehra helas' })
+      check('finding 1375: ...and the actor of the line casts it at the talker\'s avatar', #casts == 1 and casts[1].target == avatars[7])
+      mpmod.castSpell = saved1375
+    end
+  end
   -- Finding 056: a dialogue-started script's calm (PrisonSafe's "Ervas Aradil"->SetFight 10 and
   -- ->StopCombat) carries the actors of its content line (server: dialogueCalms).
   nSelf = #selfEv

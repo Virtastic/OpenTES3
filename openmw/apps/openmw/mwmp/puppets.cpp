@@ -1878,6 +1878,14 @@ namespace MWMP
         return runningScript().rfind("@dialogue:", 0) == 0;
     }
 
+    bool dialogueOrdersCast(const MWWorld::Ptr& actor, const ESM::RefId& target)
+    {
+        if (!isClient() || actor.isEmpty() || !actor.isInCell() || target != "Player")
+            return false;
+        const ESM::RefNum ref = actor.getCellRef().getRefNum();
+        return isPuppet(ref) && !isPlayerPuppet(ref) && runningScript().rfind("@dialogue:", 0) == 0;
+    }
+
     bool worldScriptRunning()
     {
         if (!isSimPeer())

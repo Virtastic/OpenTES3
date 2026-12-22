@@ -1442,6 +1442,9 @@ export class WorldState {
   /** Finding 055: the actors a dialogue result of `speaker` may set on `target` (content table
    *  dialogueFights). Unset = none: every dialogue combat order is refused, as before. */
   dialogueFightActors?: (speaker: string, target: string) => string[];
+  /** Finding 1375: the actors a dialogue result of `speaker` has cast `spell` at the player
+   *  (content-table.json dialogueCasts). Unset = none: every dialogue cast order is refused. */
+  dialogueCastActors?: (speaker: string, spell: string) => string[];
   /** Finding 056: the actors a dialogue-started script may calm (content table dialogueCalms).
    *  Unset = none: such an order is refused without a class table, as before. */
   dialogueCalmActors?: (script: string, what: 'stopcombat' | 'fight', fight?: number) => string[];
@@ -7070,10 +7073,10 @@ export class WorldState {
       // content has, from a player in (or just out of) a conversation; the peer checks the actor.
       delete args.actors;
       if (!player.system && script?.startsWith('@dialogue:')) {
-        const actors = this.dialogueFightOf(player, kind, args, script);
+        const actors = this.dialogueFightOf(player, kind, args, script) ?? this.dialogueCastOf(player, kind, args, script);
         if (!actors) {
           metrics.scriptEffects.inc({ kind, result: 'order_refused' });
-          log('warn', 'world.script_order_forged', { from: player.name, kind, cellKey, key: ref.key, script, why: 'not a dialogue fight' });
+          log('warn', 'world.script_order_forged', { from: player.name, kind, cellKey, key: ref.key, script, why: 'not a dialogue fight or cast' });
           return;
         }
         args.actors = actors;
@@ -7123,6 +7126,16 @@ export class WorldState {
     const talking = player.lastTalkKey !== undefined && this.talkingTo?.(player.lastTalkKey, player.id) === true;
     if (!talking) return undefined;
     const actors = this.dialogueFightActors?.(script.slice('@dialogue:'.length), target) ?? [];
+    return actors.length > 0 ? actors : undefined;
+  }
+
+  /** Finding 1375: the actors that may carry out this dialogue-result cast order (a spell the speaker's
+   *  results have them cast at the player), or undefined: not a cast at the player, no such line, or no
+   *  conversation behind it. */
+  private dialogueCastOf(player: Player, kind: string, args: Record<string, JsLike>, script: string): string[] | undefined {
+    if (kind !== 'cast' || typeof args.spell !== 'string' || typeof args.target !== 'string' || args.target.toLowerCase() !== 'player') return undefined;
+    if (player.lastTalkKey === undefined || this.talkingTo?.(player.lastTalkKey, player.id) !== true) return undefined;
+    const actors = this.dialogueCastActors?.(script.slice('@dialogue:'.length), args.spell) ?? [];
     return actors.length > 0 ? actors : undefined;
   }
 
