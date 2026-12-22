@@ -855,7 +855,8 @@ namespace OmwWgpu
         // OT3-1020: the geometry arenas (wg_arena.hpp). Static geometry and index lists are
         // sub-allocated in one buffer per kind, so a pass binds each once and a draw names its data
         // by firstIndex/baseVertex instead of a setVertexBuffer and a setIndexBuffer of its own.
-        // Each starts at `initial` and doubles up to `max` (256 MiB: WebGPU's default maxBufferSize);
+        // Each starts at `initial` and doubles up to `max` (256 MiB, or the device's maxBufferSize when
+        // that is smaller: beginFrame, OT3-1821);
         // a geometry they cannot hold keeps a buffer of its own. arenaMode: -1 not read yet
         // (beginFrame reads the setting), 0 off (?wgarena=0, __omwWgpuArena = false: every geometry
         // and primitive set has a buffer of its own, as before), 1 on.
@@ -4110,6 +4111,8 @@ namespace OmwWgpu
                 return b === true ? 1 : b === false ? 0 : -1;
             });
             I.arenaMode = omw::wg::arena::arenaWanted(url, flag) ? 1 : 0;
+            for (Impl::GpuArena* a : { &I.vertexArena, &I.index16Arena, &I.index32Arena })
+                a->max = omw::wg::arena::arenaCap(omw::wg::maxBufferSize());
             std::printf("[gpu] geometry arenas: %s\n",
                 I.arenaMode ? "on (static vertices and indices sub-allocated in shared buffers, bound once per pass; ?wgarena=0 for a buffer each)"
                             : "off (a buffer per geometry and per primitive set: ?wgarena=0 or __omwWgpuArena = false)");

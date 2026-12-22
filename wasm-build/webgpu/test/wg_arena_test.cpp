@@ -101,6 +101,23 @@ static void growth()
     CHECK(grownCapacity(0, 0, 10, 0, 100) >= 10); // no initial size: never a zero loop
 }
 
+// OT3-1821 (W4): the cap follows the device. Never past what it can make in one buffer, never past
+// 256 MiB, and an unknown limit keeps today's.
+static void deviceCap()
+{
+    const std::uint64_t MiB = 1 << 20;
+    CHECK(arenaCap(256 * MiB) == 256 * MiB); // WebGPU's default, what a core device has at least
+    CHECK(arenaCap(4096 * MiB) == 256 * MiB); // a bigger device: the arena still stops at 256
+    CHECK(arenaCap(128 * MiB) == 128 * MiB);
+    CHECK(arenaCap(0) == 256 * MiB); // the limits could not be read
+    CHECK(arenaCap(~std::uint64_t(0)) == 256 * MiB); // WGPU_LIMIT_U64_UNDEFINED
+    CHECK(arenaCap(100 * MiB + 3) == 100 * MiB); // a buffer size is a multiple of 4
+    // The growth under it: the last doubling stops at the device's limit instead of making a buffer the
+    // device refuses, and a geometry the arena cannot hold takes a buffer of its own (0).
+    CHECK(grownCapacity(64 * MiB, 60 * MiB, 8 * MiB, 16 * MiB, arenaCap(96 * MiB)) == 96 * MiB);
+    CHECK(grownCapacity(96 * MiB, 90 * MiB, 8 * MiB, 16 * MiB, arenaCap(96 * MiB)) == 0);
+}
+
 // Random geometry traffic over many frames against the invariants: aligned, disjoint, in bounds, a
 // freed range never handed out again before release(), counts exact; growth as the scene does it.
 static void stress()
@@ -274,6 +291,7 @@ static void passCalls()
 
 int main()
 {
+    deviceCap();
     passCalls();
     alignment();
     quarantine();

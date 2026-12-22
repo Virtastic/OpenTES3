@@ -95,6 +95,7 @@ namespace
         bool destroying = false;
         // Bit i set: kFeatures[i] was requested on the device (omw::wg::hasFeature).
         std::uint32_t features = 0;
+        std::uint64_t maxBufferSize = 0; // OT3-1821
         // WG6: the scene encodes and submits the frame itself (wg_device.hpp sceneOwnsSurface).
         bool sceneOwnsSurface = false;
     };
@@ -282,6 +283,9 @@ namespace
             return fail("requestDevice", str(message));
         g.device = device;
         g.queue = wgpuDeviceGetQueue(device);
+        WGPULimits deviceLimits = WGPU_LIMITS_INIT;
+        if (wgpuDeviceGetLimits(device, &deviceLimits) == WGPUStatus_Success)
+            g.maxBufferSize = deviceLimits.maxBufferSize;
 
         WGPUSurfaceCapabilities caps = {};
         if (wgpuSurfaceGetCapabilities(g.surface, g.adapter, &caps) == WGPUStatus_Success && caps.formatCount > 0)
@@ -464,6 +468,11 @@ namespace omw::wg
     WGPUTextureFormat surfaceFormat()
     {
         return g.format;
+    }
+
+    std::uint64_t maxBufferSize()
+    {
+        return g.maxBufferSize;
     }
 
     bool hasFeature(WGPUFeatureName feature)
