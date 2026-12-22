@@ -443,10 +443,12 @@ export function permutations() {
     program('water', waterDefines(r, true, RIPPLE_LAYOUTS[1024], false), `${tag} realistic, sky-only reflection`);
     program('water', waterDefines(r, false, RIPPLE_LAYOUTS[512], false), `${tag}, 512 ripple map (low), sky-only reflection`);
   }
-  // OT3-2503: ?rainlite=1 (low only) writes rain ripple detail = 1. Low has one shadow map and the dithered scene.
+  // Low only: ?rainlite=1 (OT3-2503) writes rain ripple detail = 1, and ?shore=1 (OT3-2489) the realistic water.
+  // Low has one shadow map and the dithered scene.
   const lowSets = (g) => !generatesMaps(g) && g.sceneDither === '1';
-  for (const r of [true, false]) for (const blur of [true, false]) {
-    program('water', waterDefines(r, false, RIPPLE_LAYOUTS[512], blur, '1'), `water ${r ? 'refraction' : 'no refraction'}, 512 ripple map (low)${blur ? '' : ', sky-only reflection'}, sparse rain`);
+  for (const real of [false, true]) for (const rain of ['2', '1']) for (const r of [true, false]) for (const blur of [true, false]) {
+    if (!real && rain === '2') continue; // above
+    program('water', waterDefines(r, real, RIPPLE_LAYOUTS[512], blur, rain), `water ${r ? 'refraction' : 'no refraction'}${real ? ' realistic' : ''}, 512 ripple map (low)${blur ? '' : ', sky-only reflection'}${rain === '1' ? ', sparse rain' : ''}`);
     for (const e of out.slice(-2)) { e[4] = ''; e[5] = lowSets; }
   }
   // shadow casting (mwshadowtechnique.cpp:937-947): one vertex shader, a fragment per alpha func

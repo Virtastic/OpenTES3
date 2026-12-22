@@ -77,3 +77,12 @@ test('rainlite (OT3-2503): low only, as WebGPU has the water with two ring grids
   const v = (q: string) => { const b = boot(`?stream&${q}`); return [b.cfg.get('Water/rain ripple detail'), b.fx.rainlite]; };
   assert.deepEqual([v('tier=low'), v('tier=mid&rainlite=1'), v('tier=high&rainlite=1')], [['2', false], ['2', false], ['2', false]]);
 });
+
+test('shore on low (OT3-2489): the tint is part of the water colour, so ?shore=1 brings that too; ?uwcolor=0 and the kill list still win', opts, () => {
+  const v = (q: string, over = {}) => { const b = boot(`?stream&${q}`, over); return [b.cfg.get('Water/web water colour'), b.cfg.get('Water/web shore tint'), b.fx.uwcolor]; };
+  assert.deepEqual(v('tier=low'), ['1', 'false', false]);
+  assert.deepEqual(v('tier=low&shore=1'), ['2', 'true', true]);
+  assert.deepEqual(v('tier=low&shore=1&uwcolor=0'), ['0', 'true', false]);
+  assert.deepEqual(v('tier=low&shore=1', { off: ['uwcolor'] }), ['0', 'true', false]);
+  assert.deepEqual(v('tier=mid&shore=1'), ['2', 'true', true]);
+});

@@ -74,7 +74,7 @@ test('OT3-2416: a harbour is no swamp: two open ways out to sea clear the water,
 });
 
 const ESM = join(process.env['OMW_MWDATA'] ?? join(ROOT, 'play', 'mwdata'), 'Morrowind.esm');
-test('OT3-2416: Seyda Neen on the retail land: clear water at the start, the dock, the bank and the lighthouse; Hla Oad stays swamp', { skip: host.skip ?? (existsSync(ESM) ? false : 'needs the retail data') }, () => {
+test('OT3-2416: Seyda Neen on the retail land: clear water at the start, the dock, the bank and the lighthouse; Hla Oad stays swamp', { skip: host.skip || (existsSync(ESM) ? false : 'needs the retail data') }, () => {
   const { heightAt } = landOf(ESM);
   const places: [string, number, number, number][] = [['start', -12288, -69632, 0], ['dock', -10200, -72000, 0], ['bank', -9568, -76312, 0], ['lighthouse', -9000, -73500, 0], ['Hla Oad', -45056, -36864, 1]];
   const land = places.map(([, x, y]) => [4096, 8192, 12288].flatMap((r) => Array.from({ length: 8 }, (_, d) => (heightAt(x + r * Math.cos(d * Math.PI / 4), y + r * Math.sin(d * Math.PI / 4)) > 0 ? 1 : 0))));
@@ -199,7 +199,7 @@ test('OT3-1306/1315/1147: the page -- TIER defaults as waterlook.hpp says, ?caus
   assert.equal(tier('mid'), 'true 2 true');
   assert.equal(tier('high'), 'true 2 true');
   srcMatch(html, /'web caustics = ' \+ \(\/\[\?&\]caustics=\(\[01\]\)/);
-  srcMatch(html, /'web water colour = ' \+ \(\/\[\?&\]uwcolor=\(\[01\]\)\(\?:&\|\$\)\/\.test\(__fxQ\) \? \(RegExp\.\$1 === '1' \? '2' : '0'\) : String\(REALWATER_TIER_DEFAULTS \? TIER\.waterColour : Math\.min\(TIER\.waterColour, 1\)\)\)/);
+  srcMatch(html, /'web water colour = ' \+ \(\/\[\?&\]uwcolor=\(\[01\]\)\(\?:&\|\$\)\/\.test\(__fxQ\) \? \(RegExp\.\$1 === '1' \? '2' : '0'\) : __outdoor\('shore'\) \? '2' : String\(REALWATER_TIER_DEFAULTS \? TIER\.waterColour : Math\.min\(TIER\.waterColour, 1\)\)\)/);
   // Maintainer 2026-12-09: the TIER table is on (mid and high real water, low only the free colour).
   srcMatch(html, /var REALWATER_TIER_DEFAULTS = true;/);
   srcMatch(html, /'web shore foam = ' \+ \(\/\[\?&\]foam=\(\[01\]\)/);
@@ -209,10 +209,10 @@ test('OT3-1306: WebGPU -- every water program carries webWaterRealism, and the r
   const m = await import(permPath);
   const all = m.permutations().filter((p: [string, Record<string, string>, string]) => p[0] === 'water.frag');
   const water = all.filter((p: [string, Record<string, string>]) => p[1].rainRippleDetail === '2');
-  assert.equal(all.length - water.length, 4, 'low with two grids of drop rings (OT3-2503)');
-  // OT3-1692: each of the 6 also exists with the single-tap (sky-only) reflection, reflectionBlurEnabled 0.
-  assert.equal(water.length, 12, 'mid/high plain and realistic at 1024, low plain at 512 (OT3-1174), each blurred and sky-only (OT3-1692)');
-  assert.equal(water.filter((p: [string, Record<string, string>]) => p[1].reflectionBlurEnabled === '0').length, 6);
+  assert.equal(all.length - water.length, 8, 'low, plain and realistic, with two grids of drop rings (OT3-2503)');
+  // OT3-1692: each of the 8 also exists with the single-tap (sky-only) reflection, reflectionBlurEnabled 0.
+  assert.equal(water.length, 16, 'plain and realistic, mid/high at 1024 and low at 512 (OT3-1174, OT3-2489), each blurred and sky-only (OT3-1692)');
+  assert.equal(water.filter((p: [string, Record<string, string>]) => p[1].reflectionBlurEnabled === '0').length, 8);
   for (const p of water) assert.ok(p[1].webWaterRealism === '0' || p[1].webWaterRealism === '1', p[2]);
-  assert.deepEqual(water.map((p: [string, Record<string, string>]) => `${p[1].waterRefraction}${p[1].webWaterRealism}`).sort(), ['00', '00', '00', '00', '01', '01', '10', '10', '10', '10', '11', '11']);
+  assert.deepEqual(water.map((p: [string, Record<string, string>]) => `${p[1].waterRefraction}${p[1].webWaterRealism}`).sort(), ['00', '01', '10', '11'].flatMap((x) => [x, x, x, x]));
 });

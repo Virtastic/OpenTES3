@@ -5105,9 +5105,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // ON BY DEFAULT per TIER since the maintainer's call 2026-12-09 (REALWATER_TIER_DEFAULTS = true):
            // mid and high get the TIER table, low keeps only the free part (waterColour 1).
            'web caustics = ' + (/[?&]caustics=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.caustics ? 'true' : 'false')) + '\n' +
-           'web water colour = ' + (/[?&]uwcolor=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? '2' : '0') : String(REALWATER_TIER_DEFAULTS ? TIER.waterColour : Math.min(TIER.waterColour, 1))) + '\n' +
+           'web water colour = ' + (/[?&]uwcolor=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? '2' : '0') : __outdoor('shore') ? '2' : String(REALWATER_TIER_DEFAULTS ? TIER.waterColour : Math.min(TIER.waterColour, 1))) + '\n' +
            'web shore foam = ' + (/[?&]foam=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.foam ? 'true' : 'false')) + '\n' +
-           // OT3-2067: lighter shallows and a soft waterline (low has no refraction colour to tint). Off until the maintainer's
+           // OT3-2067: lighter shallows and a soft waterline. The tint is part of water colour 2, which ?shore=1 brings
+           // along on low (OT3-2489; about 66 instructions more on the 935 of a water pixel). Off until the maintainer's
            // yes on the A/B pair: it lays a fifth of the water's colour over the floor, which makes clear shallows paler. ?shore=1.
            'web shore tint = ' + (__outdoor('shore') ? 'true' : 'false') + '\n' +
            // OT3-2066 (on: the maintainer's yes of 2026-12-22 on s2009's storm pair; ?seastate=0): the waves follow the
