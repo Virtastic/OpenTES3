@@ -6,7 +6,7 @@
 // composite-mapped terrain chunks, seen at a grazing angle), and west along the Bitter Coast --
 // and keeps a PNG of each: harness-out/s988/<tier>-<view>.png.
 //
-// Asserted: each frame is a rendered scene (s65's test: many colours, none dominating, neither
+// Asserted: each frame is a rendered scene (notScene: some colours, none dominating, neither
 // black nor white) and the GL layer raised no framebuffer error. NOT asserted: whether the land
 // looks right. Each view also logs the mean luminance of the band below the horizon
 // ("band lum N"): before OT3-917's composite-map fix that band went dark toward black at the
@@ -30,6 +30,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SOFTWARE_ADAPTER } from '../gpu-modes.mjs';
+import { KEEP_PAGE_LINES, notScene, pageLines } from './_wgproof.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 's988');
@@ -44,9 +45,10 @@ const VIEWS = [
   { name: 'coast', dx: -9000, dy: 1500, dz: 100 },   // west along the Bitter Coast
 ];
 
+// Natural hour and weather: a night or a fog has few colours (notScene).
 const scene = (what, f) => {
-  assert.ok(f.colours > 200 && f.dominant < 0.5 && f.meanLum > 8 && f.meanLum < 245,
-    `${what} is not a rendered scene: ${f.colours} colours, ${Math.round(f.dominant * 100)}% rgb(${f.dominantRgb}), mean luminance ${Math.round(f.meanLum)}`);
+  const why = notScene(f);
+  assert.ok(!why, `${what}: ${why}`);
 };
 
 export default async function run(ctx) {
@@ -57,7 +59,7 @@ export default async function run(ctx) {
   mkdirSync(OUT, { recursive: true });
   const NL = new RegExp(String.fromCharCode(92) + 'r?' + String.fromCharCode(92) + 'n');
   for (const tier of TIERS) {
-    const c = await ctx.launchClient(`vista-${tier}`, `&tier=${tier}`, BOOT);
+    const c = await ctx.launchClient(`vista-${tier}`, `&tier=${tier}`, { ...BOOT, newDocScript: KEEP_PAGE_LINES });
     await c.dismissTour();
     const r = c.renderer ?? {};
     const ai = r.adapterInfo ?? {};
@@ -75,8 +77,7 @@ export default async function run(ctx) {
     await ctx.sleep(8000); // let the distant chunks and their composite maps build
     const onWebGpu = c.renderer?.chosen === 'webgpu';
     if (onWebGpu) await c.eval('(window.Module && Module._omw_wgpu_mark_warm) ? (Module._omw_wgpu_mark_warm(), 1) : 0');
-    const tierLine = c.logMatches?.(/\[tier\] /)?.slice(-1)[0] ?? '';
-    ctx.log(`${tier}: ${tierLine.trim().slice(0, 160)}`);
+    ctx.log(`${tier}: ${((await pageLines(c)).filter((l) => /^\[tier\] /.test(l)).pop() ?? 'no [tier] line on the page').trim().slice(0, 160)}`);
     const pose = JSON.parse(await c.eval('window.omw.state.pose||"null"'));
     assert.ok(pose, `${tier}: the client has a pose`);
     for (const v of VIEWS) {
