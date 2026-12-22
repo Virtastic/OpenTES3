@@ -910,6 +910,34 @@ test('ScriptOrders: finding 188 an absolute Fight/Alarm order the privateAi hook
   assert.equal(r.toPeer().length, 2);
 });
 
+// Finding 625: girasScript's OnDeath runs `"Tidros Indaram"->SetFight 100` on his two brothers. One duellist's
+// kill turned the shared brothers on everybody who walked into the room, for good (the peer's snapshot keeps it).
+test('ScriptOrders: finding 625: a script that turns a peaceful quest NPC hostile turns the reporter\'s own copy, never the shared one', async () => {
+  const raise = (value = 100, script = 'girasScript') => o('aisetting', { op: 'set', setting: 'fight', value }, REF, script);
+  const copies = new Map<string, string>(), forks: string[] = [];
+  let answer: 'forked' | 'refused' | 'not_forkable' = 'forked', fight: number | undefined = 30;
+  const r = rig({
+    fork: (p) => { forks.push(p.charId); if (answer === 'forked') copies.set(p.charId, `fk-${p.name}`); return answer; },
+    extra: { variantRoute: (p) => copies.get(p.charId), sharedFight: () => fight },
+  });
+  const [a, b, c, d, e] = ['Avis', 'Bo', 'Cy', 'Dee', 'Eno'].map((n, i) => r.add(7 + i, n));
+  assert.equal(await r.orders.handle(a!, raise()), 'forwarded');
+  assert.equal(await r.orders.handle(b!, raise()), 'forwarded', 'the next duellist gets their own');
+  assert.deepEqual(r.toPeer().map((s) => [s.body.by, s.body.vphase]), [[7, 'fk-Avis'], [8, 'fk-Bo']]);
+  assert.equal(await r.orders.handle(a!, raise(90)), 'forwarded');
+  assert.deepEqual(forks, ['char-Avis', 'char-Bo'], 'a copy they already have is not asked for again');
+  answer = 'refused'; // he is dead in their world, say
+  assert.equal(await r.orders.handle(c!, raise(95)), 'fork_refused');
+  assert.equal(r.toPeer().length, 3, 'and the shared NPC is left alone');
+  answer = 'not_forkable'; // no quest NPC: as before
+  assert.equal(await r.orders.handle(d!, raise(96)), 'forwarded');
+  forks.length = 0;
+  assert.equal(await r.orders.handle(d!, raise(70)), 'forwarded', 'not hostile at 70');
+  fight = 90; // hostile to everybody already (a vampire clan)
+  assert.equal(await r.orders.handle(e!, raise(100, 'Vampire_Aundae')), 'forwarded');
+  assert.deepEqual(forks, []);
+});
+
 test('ScriptOrders: finding 514: two characters at the same quest step order their OWN copies of an NPC within seconds; both copies are ordered', async () => {
   const mine: Record<string, string | undefined> = { 'char-Avis': 'fkA', 'char-Bo': 'fkB' };
   const r = rig({ extra: { variantRoute: (p) => mine[p.charId] } });

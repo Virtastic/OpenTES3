@@ -90,6 +90,10 @@
 //     taken: it settles RETURN_SETTLE_MS first, so a script that flickers between two orders every
 //     frame costs one, and over the minute's bound it waits instead of being lost. A friend's copy of
 //     the script that runs a moment behind is still a repeat.
+//   - Finding 625: a script that turns a PEACEFUL quest NPC hostile (SetFight 80 or more, no
+//     StartCombat: girasScript on Giras Indaram's two brothers) turns it on its own character: the
+//     NPC forks for them, as a StartCombat does (OT3-358), and the copy gets the order. On the
+//     shared actor it was hostile to every player, and stayed so (the peer's snapshot keeps it).
 
 import { msg } from '../l10n';
 import { serverLine } from './chat';
@@ -101,6 +105,8 @@ import { log } from '../log';
 import type { Player } from './players';
 
 const MAX_RECORD_ID = 64;
+/** forkrule.lua HOSTILE_FIGHT: at or above this Fight an NPC attacks on sight. */
+const HOSTILE_FIGHT = 80;
 
 /** Every ScriptEffect kind that can arrive as an order. */
 export const ORDER_KINDS = new Set(['ai', 'combat', 'aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop', 'arm']);
@@ -214,6 +220,8 @@ export interface ScriptOrderDeps {
    *  fight is private from the first order. 'not_forkable' = not a story actor / not forkable:
    *  the shared actor, as before. Anything but forked / already / not_forkable drops the order. */
   forkForCombat?(p: Player, ref: ObjRef, cellKey: string): 'forked' | 'already' | 'capped' | 'unlicensed' | 'not_forkable' | 'no_player' | 'refused';
+  /** Finding 625: the shared actor's Fight as its holder last said it; undefined = not said yet. */
+  sharedFight?(refKey: string): number | undefined;
   /** OT3-357: is the ref phase-relevant (phase-refs.json lists it in its home cell)? */
   phaseRelevant?(p: Player, cellKey: string, refKey: string): boolean;
   /** OT3-357: relocate the ref for `p` (an at-rest `moved` fact to `dest`). True = written. */
@@ -433,7 +441,10 @@ export class ScriptOrders {
     const wkey = kind === 'werewolf' ? `${holder.id}|${vphase ?? ''}|${ref.key}` : undefined;
     if (wkey !== undefined && this.werewolf.get(wkey) === args.on) return drop('idempotent');
     const at = this.now();
-    const playerRelative = toPlayer || (kind === 'combat' && args.on !== true);
+    // Finding 625: hostile to the reporter, so it is an order about them too.
+    const turnsHostile = kind === 'aisetting' && args.setting === 'fight' && args.op === 'set' && vphase === undefined
+      && (args.value as number) >= HOSTILE_FIGHT && (this.deps.sharedFight?.(ref.key) ?? 0) < HOSTILE_FIGHT;
+    const playerRelative = toPlayer || turnsHostile || (kind === 'combat' && args.on !== true);
     const sig = argSig(args);
     // Finding 514: the same order to the same BODY. Two characters at one quest step each have their
     // own copy of the NPC (`vphase`): without it in anyKey the second copy was never ordered.
@@ -546,7 +557,7 @@ export class ScriptOrders {
     }
     // OT3-358: StartCombat on a story NPC forks it for the character before the order lands, so a
     // bystander in the same cell is never attacked by the shared original.
-    if (kind === 'combat' && args.on !== false && toPlayer && vphase === undefined && this.deps.forkForCombat) {
+    if ((turnsHostile || (kind === 'combat' && args.on !== false && toPlayer)) && vphase === undefined && this.deps.forkForCombat) {
       const forked = this.deps.forkForCombat(player, ref, cellKey);
       if (forked === 'forked' || forked === 'already') vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
       else if (forked !== 'not_forkable') return drop('fork_refused', { fork: forked });

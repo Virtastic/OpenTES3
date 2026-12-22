@@ -2162,6 +2162,7 @@ export class WorldState {
     storyConflict: (p, cellKey, refKey, script) => this.orderStoryConflict?.(p, cellKey, refKey, script),
     privateAi: (p, cellKey, ref, setting, value, script) => this.privateAiOrder(p, cellKey, ref, setting, value, script), // finding 188
     serverComputed: (script) => this.orderServerComputed?.(script) === true, // OT3-900
+    sharedFight: (refKey) => this.sharedAi.get(refKey)?.fight, // finding 625
     orderedFight: (p, refKey, target) => this.onOrderedFight?.(refKey, target, p.id), // finding 054
     aiOrdered: (p, ref, vphase) => { if (!p.system && p.charId) this.aiWaits.ordered(p.charId, ref, vphase); }, // finding 703
   });
