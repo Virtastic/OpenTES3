@@ -355,6 +355,7 @@ end
 -- `leaving` = 'sent' tells the page it may navigate.
 function net.leaving()
     if net.state == 'Joined' then
+        if net.beforeLeaving then pcall(net.beforeLeaving) end -- finding 416: the metered script notes (avatars.lua)
         pcall(outbox.drain)
         pcall(function() mp.sendEvent('PlayerLeaving', {}) end)
     end

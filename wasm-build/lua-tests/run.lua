@@ -28522,6 +28522,79 @@ do
     and pl:find("core.sendGlobalEvent('mpDialogueLine'", 1, true) ~= nil and cml:find('scripts/mp/cutmenu.lua', 1, true) ~= nil)
 end
 
+-- OT3-1063 finding 416: the Exit drained the outbox (finding 404) but not the script notes still
+-- behind the 20-a-second meter: they had not reached the outbox, and the tab took them with it.
+-- And a flood of notes (finding 435, live 2026-12-21) left nothing that said which script made it.
+print('avatars.lua / net.lua -- the Exit sends the notes the meter holds, and a flood is named (finding 416)')
+do
+  stubs.install({ system = false })
+  package.loaded['scripts.mp.avatars'] = nil
+  local seen = {}
+  local fake = { actors = { isHolderOf = function() return false end, noteAiDone = function() seen[#seen + 1] = 'aidone' end },
+    quests = { reportUnclassifiedScripts = function() end, noteDefaultActivate = function(n) seen[#seen + 1] = 'activate' .. n.i end },
+    objects = { claimEnableNote = function() return true end, EFFECT_KINDS = {}, onScriptNote = function(n) seen[#seen + 1] = n.kind end },
+    world = { toLocal = function(x) return x end, toNet = function(x) return x end } }
+  local saved = {}
+  for m, v in pairs(fake) do saved[m] = package.loaded['scripts.mp.' .. m]; package.loaded['scripts.mp.' .. m] = v end
+  local ok, av = pcall(require, 'scripts.mp.avatars')
+  for m in pairs(fake) do package.loaded['scripts.mp.' .. m] = saved[m] end
+  check('finding 416: avatars.lua loads under the stubs', ok, tostring(av))
+  if ok then
+    local C, mpmod, netm = package.loaded['openmw.core'], package.loaded['openmw.mp'], package.loaded['scripts.mp.net']
+    local savedNow, savedTake, savedState, savedSend = C.getRealTime, mpmod.takeScriptNotes, netm.state, mpmod.sendEvent
+    local t, frameNotes, printed = 1000, {}, {}
+    C.getRealTime = function() return t end
+    mpmod.takeScriptNotes = function() local n = frameNotes; frameNotes = {}; return n end
+    local function quiet(fn)
+      local savedPrint = _G.print
+      _G.print = function(...) printed[#printed + 1] = table.concat({ ... }, ' ') end
+      local okF, err = pcall(fn)
+      _G.print = savedPrint
+      if not okF then error(err) end
+    end
+    -- A dialogue result that fills the second's budget, its last effect behind it; then Exit.
+    for i = 1, 30 do frameNotes[i] = { kind = 'defaultactivate', i = i } end
+    frameNotes[31] = { kind = 'spawn', recordId = 'last' }
+    quiet(av.scriptNotesTick)
+    check('(setup) the meter holds a tail back', #av.pendingNotes() == 11 and #seen == 20, #av.pendingNotes() .. ' ' .. #seen)
+    frameNotes = { { kind = 'enable', ref = { id = 'x' }, on = true, script = 's' } } -- this very frame's
+    netm.state = 'Joined'
+    mpmod.sendEvent = function(name) if name == 'PlayerLeaving' then seen[#seen + 1] = 'leaving' end return true end
+    quiet(netm.leaving)
+    netm.state, mpmod.sendEvent = savedState, savedSend
+    check('finding 416: the Exit sends every held script note, in order, before PlayerLeaving',
+      #seen == 33 and seen[21] == 'activate21' and seen[31] == 'spawn' and seen[32] == 'enable' and seen[33] == 'leaving',
+      #seen .. ' ' .. table.concat(seen, ' ', math.min(#seen, 21)))
+    check('finding 416: nothing is left to send twice', #av.pendingNotes() == 0)
+    -- The flood: said with its kind and script, once a minute, in a line the page ships.
+    local function warnings() local n, last = 0, nil; for _, l in ipairs(printed) do if l:find('warning', 1, true) then n, last = n + 1, l end end return n, last end
+    printed = {}
+    for _ = 1, 45 * 125 do
+      t = t + 1 / 45
+      frameNotes = { { kind = 'aidone', ref = { id = 'a' }, script = 'ScriptX', cellKey = 'x' } }
+      quiet(av.scriptNotesTick)
+    end
+    local n, line = warnings()
+    check('finding 416: a client flooded with notes says which kind and script, once a minute', n == 2
+      and line:find('aidone', 1, true) ~= nil and line:find('ScriptX', 1, true) ~= nil, n .. ' ' .. tostring(line))
+    printed = {}
+    for f = 1, 45 * 125 do -- an ordinary client: a note every third frame
+      t = t + 1 / 45
+      frameNotes = f % 3 == 0 and { { kind = 'aidone', ref = { id = 'a' }, cellKey = 'x' } } or {}
+      quiet(av.scriptNotesTick)
+    end
+    check('finding 416: an ordinary client says nothing', warnings() == 0)
+    local page = io.open('./play/index.html')
+    if page then
+      local src = page:read('*a'); page:close()
+      check('finding 416: the page ships a line with "warning" in it', src:find('\\bwarn', 1, true) ~= nil)
+    end
+    C.getRealTime, mpmod.takeScriptNotes = savedNow, savedTake
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+  stubs.install({})
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

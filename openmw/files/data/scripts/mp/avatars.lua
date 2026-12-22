@@ -1417,6 +1417,33 @@ function M.dropPreRestoreToggles(notes, now)
     if dropped > 0 then print('[mp] script toggles before the restore: ' .. tostring(dropped) .. ' not reported, ' .. tostring(undone) .. ' undone') end
     return out
 end
+-- FINDING 416: WHICH SCRIPT FLOODS A CLIENT. The live case behind finding 435 could be timed from
+-- the server log but not named. One line a minute at most, and only when a client's engine wrote
+-- more notes than the meter could send ("warning": the page ships such a line to the server log).
+local FLOOD_WINDOW_S = 60
+local floodAt, floodTotal, floodBy = nil, 0, {}
+local function countNotes(notes, now)
+    if mp.isSystem() then return end
+    floodAt = floodAt or now
+    for _, n in ipairs(notes) do
+        local key = tostring(n.kind) .. ' from ' .. tostring(n.script or 'no script')
+        floodBy[key] = (floodBy[key] or 0) + 1
+        floodTotal = floodTotal + 1
+    end
+    if now - floodAt < FLOOD_WINDOW_S then return end
+    if floodTotal > NOTE_SENDS_PER_SEC * (now - floodAt) then
+        local top, most = '?', 0
+        for k, c in pairs(floodBy) do if c > most then top, most = k, c end end
+        print('[mp] warning: ' .. tostring(floodTotal) .. ' script notes in a minute, ' .. tostring(most)
+            .. ' of them ' .. top .. '; waiting: ' .. tostring(#pendingNotes))
+    end
+    floodAt, floodTotal, floodBy = now, 0, {}
+end
+local function sendNote(n)
+    -- OT3-278: one note that throws (a stale ref) must not drop the rest of the batch.
+    local ok, err = xpcall(function() M.dispatchNote(n) end, tostring) -- no `debug` library in the engine sandbox
+    if not ok then print(string.format('[mp] script note %s failed: %s', tostring(n.kind), tostring(err))) end
+end
 local function scriptNotesTick()
     quests.reportUnclassifiedScripts() -- OT3-95
     local ok, notes = pcall(mp.takeScriptNotes)
@@ -1425,6 +1452,7 @@ local function scriptNotesTick()
     -- dropped there (scriptfx.take); settled poses go out once (flushPoses).
     local fx, now = objects.scriptfx, core.getRealTime()
     if ok and notes then
+        countNotes(notes, now) -- finding 416
         for _, n in ipairs(notes) do
             if n.kind == 'theftseen' then
                 -- OT3-510: our theft had a witness (mechanicsmanagerimp commitCrime). Never
@@ -1464,10 +1492,20 @@ local function scriptNotesTick()
         batch[#batch + 1] = n
         noteSendCount = noteSendCount + 1
     end
-    for _, n in ipairs(batch) do
-        -- OT3-278: one note that throws (a stale ref) must not drop the rest of the batch.
-        local ok, err = xpcall(function() M.dispatchNote(n) end, tostring) -- no `debug` library in the engine sandbox
-        if not ok then print(string.format('[mp] script note %s failed: %s', tostring(n.kind), tostring(err))) end
+    for _, n in ipairs(batch) do sendNote(n) end
+end
+-- FINDING 416: A DELIBERATE EXIT SENDS WHAT THE METER STILL HOLDS. net.leaving drains the outbox
+-- (finding 404), but a note waiting here has not reached the outbox: PlayerLeaving ended the
+-- session, and the last effects of a busy dialogue or cell went with the tab. net.lua is required
+-- from here and cannot require this module, so it calls the hook.
+function net.beforeLeaving()
+    scriptNotesTick() -- this frame's notes, and what the second still allows
+    local rest = pendingNotes
+    pendingNotes = {}
+    for _, n in ipairs(rest) do
+        if n._effectKey then pendingEffects[n._effectKey] = nil end
+        forgetLevel(n)
+        sendNote(n)
     end
 end
 function M.dispatchNote(n)
