@@ -128,6 +128,7 @@ namespace MWGui
 
         bool mTrading;
         bool mUpdateNextFrame;
+        bool mPreviewHeld = false; // finding 928: the doll changes when the files of the new gear are here
 
         void toggleMaximized();
 

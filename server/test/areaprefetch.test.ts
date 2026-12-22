@@ -81,13 +81,14 @@ test('OT3-1697: the Travel window, the Recall mark and the party leader\'s trip 
   srcMatch(between(read('mwgui', 'travelwindow.cpp'), 'void TravelWindow::setPtr(', '\n    }\n'),
     /for \(const auto& dest : transport\)[\s\S]*addDestination\([\s\S]*prefetchDestination\([^;]*, false\);/);
   // The mark: asked for on a timer, so a login, a spell just learnt and a mark just set all count.
-  srcMatch(between(scene, 'void Scene::preloadCells(', '\n    }\n'), /mRecallTimer[\s\S]*prefetchRecallMark\(\)/);
-  const mark = between(scene, 'void Scene::prefetchRecallMark(', '\n    }\n');
+  srcMatch(between(scene, 'void Scene::preloadCells(', '\n    }\n'), /mPlayerTimer[\s\S]*prefetchPlayer\(\)/);
+  const mark = between(scene, 'bool Scene::prefetchMagicTrips(', '\n    }\n');
   srcMatch(mark, /MagicEffect::Recall/);
   srcMatch(mark, /getMarkedCell\(\)/);
   // The leader's trip, asked for by the player's script.
   srcMatch(read('mwmp', 'luabindings.cpp'), /api\["prefetchPlace"\][\s\S]{0,900}prefetchDestination\(/);
-  // No marker search: it lists the references of every exterior cell in the world, in one frame.
+  // Finding 930: the Interventions too, with a limit on the time their search may take in one frame.
+  srcMatch(mark, /findClosestMarker\([\s\S]{0,60}, 2\.0\)/);
   assert.ok(!/getClosestMarker/.test(scene));
 });
 

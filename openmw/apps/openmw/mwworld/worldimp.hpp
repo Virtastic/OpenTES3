@@ -1,6 +1,9 @@
 #ifndef GAME_MWWORLD_WORLDIMP_H
 #define GAME_MWWORLD_WORLDIMP_H
 
+#include <functional>
+#include <optional>
+
 #include <osg/Timer>
 #include <osg/Vec2i>
 #include <osg/Vec3f>
@@ -186,10 +189,18 @@ namespace MWWorld
 
         float feetToGameUnits(float feet);
 
-        MWWorld::ConstPtr getClosestMarker(const MWWorld::ConstPtr& ptr, const ESM::RefId& id);
-        MWWorld::ConstPtr getClosestMarkerFromExteriorPosition(const osg::Vec3f& worldPos, const ESM::RefId& id);
+        // outOfTime (finding 930): asked before a cell is read; true ends the search without an answer (nullopt). What
+        // was read stays, so the same search goes on when it is asked again.
+        std::optional<MWWorld::ConstPtr> getClosestMarker(
+            const MWWorld::ConstPtr& ptr, const ESM::RefId& id, const std::function<bool()>& outOfTime = {});
+        std::optional<MWWorld::ConstPtr> getClosestMarkerFromExteriorPosition(
+            const osg::Vec3f& worldPos, const ESM::RefId& id, const std::function<bool()>& outOfTime = {});
 
     public:
+        /// Finding 930: where teleportToClosestMarker would take the player, looking for \a budgetMs at most: nullopt
+        /// = not found out yet, ask again; an empty Ptr = nowhere.
+        std::optional<MWWorld::ConstPtr> findClosestMarker(const ESM::RefId& id, double budgetMs);
+
         WorldModel& getWorldModel() { return mWorldModel; }
         Scene& getWorldScene() { return *mWorldScene; }
 
@@ -620,6 +631,8 @@ namespace MWWorld
         void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos) override;
         void prefetchBodies(const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn,
             const std::string& key) override;
+        void prefetchShown(const std::vector<ESM::RefId>& items) override;
+        bool playerKitHere() override;
 
         /// List all references (filtered by \a type) detected by \a ptr. The range
         /// is determined by the current magnitude of the "Detect X" magic effect belonging to \a type.

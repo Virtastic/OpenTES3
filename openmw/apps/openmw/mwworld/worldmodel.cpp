@@ -417,20 +417,6 @@ MWWorld::Ptr MWWorld::WorldModel::getPtrByRefId(const ESM::RefId& name)
     return Ptr();
 }
 
-void MWWorld::WorldModel::getExteriorPtrs(const ESM::RefId& name, std::vector<MWWorld::Ptr>& out)
-{
-    const MWWorld::Store<ESM::Cell>& cells = mStore.get<ESM::Cell>();
-    for (MWWorld::Store<ESM::Cell>::iterator iter = cells.extBegin(); iter != cells.extEnd(); ++iter)
-    {
-        CellStore& cellStore = getOrInsertCellStore(*iter);
-
-        Ptr ptr = getPtrAndCache(name, cellStore);
-
-        if (!ptr.isEmpty())
-            out.push_back(ptr);
-    }
-}
-
 std::vector<MWWorld::Ptr> MWWorld::WorldModel::getAll(const ESM::RefId& id)
 {
     std::vector<Ptr> result;

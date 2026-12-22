@@ -1019,6 +1019,9 @@ namespace MWRender
     void NpcAnimation::showWeapons(bool showWeapon)
     {
         mShowWeapons = showWeapon;
+        if (showWeapon && holdKit())
+            return;
+
         mAmmunition.reset();
         if (showWeapon)
         {
@@ -1082,6 +1085,9 @@ namespace MWRender
     void NpcAnimation::showCarriedLeft(bool show)
     {
         mShowCarriedLeft = show;
+        if (show && holdKit())
+            return;
+
         const MWWorld::InventoryStore& inv = mPtr.getClass().getInventoryStore(mPtr);
         MWWorld::ConstContainerStoreIterator iter = inv.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
         if (show && iter != inv.end())
@@ -1190,8 +1196,28 @@ namespace MWRender
         mWeaponAnimationTime->setGroup(group, relativeDuration);
     }
 
+    // Finding 928: the player's own new gear waits for its files (World::playerKitHere), the game does not.
+    bool NpcAnimation::holdKit()
+    {
+        if (mPtr != MWMechanics::getPlayer() || MWBase::Environment::get().getWorld()->playerKitHere())
+            return false;
+        mKitHeld = true;
+        return true;
+    }
+
+    void NpcAnimation::showKitWhenHere()
+    {
+        if (!mKitHeld || !MWBase::Environment::get().getWorld()->playerKitHere())
+            return;
+        mKitHeld = false;
+        equipmentChanged(); // the weapon in hand with it (updateParts)
+    }
+
     void NpcAnimation::equipmentChanged()
     {
+        if (holdKit())
+            return;
+
         if (Settings::game().mShieldSheathing)
         {
             int weaptype = ESM::Weapon::None;

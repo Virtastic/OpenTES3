@@ -90,11 +90,6 @@ namespace MWWorld
                 fn(store);
         }
 
-        /// Get all Ptrs referencing \a name in exterior cells
-        /// @note Due to the current implementation of getPtr this only supports one Ptr per cell.
-        /// @note name must be lower case
-        void getExteriorPtrs(const ESM::RefId& name, std::vector<MWWorld::Ptr>& out);
-
         std::vector<MWWorld::Ptr> getAll(const ESM::RefId& id);
 
         size_t countSavedGameRecords() const;

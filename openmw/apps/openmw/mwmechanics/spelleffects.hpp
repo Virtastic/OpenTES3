@@ -34,6 +34,9 @@ namespace MWMechanics
     // Undoes permanent effects created by ESM::MagicEffect::AppliedOnce
     void onMagicEffectRemoved(
         const MWWorld::Ptr& target, ActiveSpells::ActiveSpellParams& spell, const ESM::ActiveEffect& effect);
+
+    /// Finding 929: the items a Bound effect puts on; none for any other effect.
+    std::vector<ESM::RefId> getBoundItems(const ESM::RefId& effectId);
 }
 
 #endif

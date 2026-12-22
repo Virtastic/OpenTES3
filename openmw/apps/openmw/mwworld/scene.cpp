@@ -45,8 +45,12 @@
 #include "../mwbase/world.hpp"
 
 #include "../mwmechanics/npcstats.hpp"
+#include "../mwmechanics/spelleffects.hpp"
+#include "../mwmechanics/summoning.hpp"
 
+#include "../mwrender/actorutil.hpp"
 #include "../mwrender/landmanager.hpp"
+#include "../mwrender/npcanimation.hpp"
 #include "../mwrender/postprocessor.hpp"
 #include "../mwrender/renderingmanager.hpp"
 
@@ -55,6 +59,7 @@
 #include "../mwmp/levelledprefetch.hpp"
 #include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/scriptplaces.hpp"
 #include "../mwphysics/actor.hpp"
 #include "../mwphysics/heightfield.hpp"
 #include "../mwphysics/object.hpp"
@@ -68,6 +73,7 @@
 #include "class.hpp"
 #include "containerstore.hpp"
 #include "esmstore.hpp"
+#include "inventorystore.hpp"
 #include "localscripts.hpp"
 #include "manualref.hpp"
 #include "player.hpp"
@@ -409,7 +415,9 @@ namespace
     // drops these under ?pfarea=0, for an A/B on one bake); 3: background, where a trip or a Recall
     // may take the player (OT3-1697; ?pftravel=0 drops these); 4: urgent, the place a returning
     // character is about to be put in (OT3-2220; Module.__omwArrived says when all of it is here); 5: urgent, a
-    // body about to be shown (Scene::prefetchBodies; Module.__omwBodyHere).
+    // body about to be shown (Scene::prefetchBodies; Module.__omwBodyHere); 6: idle, after everything else and one
+    // file at a time, what the player may need any moment; 7: idle too, but first: it lies in an open window
+    // (OT3-2369; ?idleahead=0 drops both).
     void postPrefetch(const std::string& files, int mode)
     {
         if (!files.empty())
@@ -417,8 +425,9 @@ namespace
     }
 
     // What a piece of clothing or armour, a weapon or a torch adds to the body that wears it.
-    void addWornModels(
-        const MWWorld::ESMStore& store, const ESM::RefId& item, bool female, std::vector<std::string_view>& models)
+    // `arms`: the parts seen in first person too.
+    void addWornModels(const MWWorld::ESMStore& store, const ESM::RefId& item, bool female,
+        std::vector<std::string_view>& models, bool arms = false)
     {
         const auto addParts = [&](const std::vector<ESM::PartReference>& parts) {
             for (const ESM::PartReference& partRef : parts)
@@ -426,6 +435,11 @@ namespace
                 const bool useFemale = (female && !partRef.mFemale.empty()) || (!female && partRef.mMale.empty());
                 const ESM::RefId& name = useFemale ? partRef.mFemale : partRef.mMale;
                 if (const ESM::BodyPart* part = store.get<ESM::BodyPart>().search(name))
+                    models.push_back(part->mModel.getOriginal());
+                if (!arms || name.empty())
+                    continue;
+                if (const ESM::BodyPart* part
+                    = store.get<ESM::BodyPart>().search(ESM::RefId::stringRefId(name.getRefIdString() + ".1st")))
                     models.push_back(part->mModel.getOriginal());
             }
         };
@@ -1816,12 +1830,9 @@ namespace MWWorld
 
 #ifdef __EMSCRIPTEN__
         prefetchNearbyFiles(playerPos, predictedPos);
-        mRecallTimer -= dt; // a login's restore, a spell learnt, an amulet bought, a mark set: all seen in time
-        if (mRecallTimer <= 0.f)
-        {
-            mRecallTimer = 10.f;
-            prefetchRecallMark();
-        }
+        mPlayerTimer -= dt;
+        if (mPlayerTimer <= 0.f)
+            prefetchPlayer(); // sets the timer
 #endif
 
         if (mPreloadEnabled)
@@ -2027,29 +2038,257 @@ namespace MWWorld
                 out.c_str(), key.c_str());
     }
 
-    void Scene::prefetchRecallMark()
+    void Scene::prefetchShown(const std::vector<ESM::RefId>& items)
+    {
+        const Ptr player = mWorld.getPlayerPtr();
+        const ESM::NPC* npc = player.get<ESM::NPC>()->mBase;
+        std::vector<std::string_view> models;
+        for (const ESM::RefId& item : items)
+            if (mIdleNamed.insert(item).second)
+                addWornModels(mWorld.getStore(), item, !npc->isMale(), models, true);
+        std::set<std::string> seen;
+        std::string out;
+        nameModels(models, seen, out);
+        postPrefetch(out, 7);
+    }
+
+    // The body of a werewolf, its skeletons and the hide it wears (NpcAnimation::updateNpcBase).
+    static void addWerewolf(const MWWorld::ESMStore& store, const ESM::NPC& npc, std::vector<std::string_view>& models)
+    {
+        const ESM::RefId race = ESM::RefId::stringRefId("werewolf");
+        for (const bool arms : { false, true })
+        {
+            for (const ESM::BodyPart* part : MWRender::NpcAnimation::getBodyParts(race, !npc.isMale(), arms, true))
+                if (part != nullptr)
+                    models.push_back(part->mModel.getOriginal());
+            models.push_back(Misc::ResourceHelpers::meshPathForESM3(
+                MWRender::getActorSkeleton(arms, !npc.isMale(), false, true)));
+        }
+        for (const std::string_view name : { "WerewolfHead", "WerewolfHair" })
+            if (const ESM::BodyPart* part = store.get<ESM::BodyPart>().search(ESM::RefId::stringRefId(name)))
+                models.push_back(part->mModel.getOriginal());
+        addWornModels(store, ESM::RefId::stringRefId("werewolfrobe"), !npc.isMale(), models);
+    }
+
+    bool Scene::playerKitHere()
+    {
+        const Ptr player = mWorld.getPlayerPtr();
+        const InventoryStore& inventory = player.getClass().getInventoryStore(player);
+        const ESM::RefId wolf = ESM::RefId::stringRefId("werewolf"); // finding 931: the whole body is new
+        std::vector<ESM::RefId> worn;
+        for (int slot = 0; slot < InventoryStore::Slots; ++slot)
+            if (const auto item = inventory.getSlot(slot); item != inventory.end())
+                worn.push_back(item->getCellRef().getRefId());
+        if (player.getClass().getNpcStats(player).isWerewolf())
+            worn.push_back(wolf);
+        const double now
+            = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (const std::vector<ESM::RefId> missing = mKitHold.ask(worn, now); !missing.empty())
+        {
+            const ESM::NPC* npc = player.get<ESM::NPC>()->mBase;
+            std::vector<std::string_view> models;
+            for (const ESM::RefId& item : missing)
+                if (item == wolf)
+                    addWerewolf(mWorld.getStore(), *npc, models);
+                else
+                    addWornModels(mWorld.getStore(), item, !npc->isMale(), models, true);
+            std::set<std::string> seen;
+            std::string out;
+            nameModels(models, seen, out);
+            if (!out.empty())
+                EM_ASM({ if (Module.__omwPrefetch) Module.__omwPrefetch(UTF8ToString($0), 5, 'me'); }, out.c_str());
+        }
+        return mKitHold.here(
+            EM_ASM_INT({ return Module.__omwBodyHere ? Module.__omwBodyHere('me') : 1; }) != 0, now);
+    }
+
+    void Scene::prefetchPlayer()
+    {
+        mPlayerTimer = 10.f;
+        const Ptr player = mWorld.getPlayerPtr();
+        const MWMechanics::NpcStats& stats = player.getClass().getNpcStats(player);
+        // Every effect the player's spells and enchanted things have.
+        std::set<ESM::RefId> effects;
+        const auto add = [&](const ESM::EffectList& list) {
+            for (const ESM::IndexedENAMstruct& effect : list.mList)
+                effects.insert(effect.mData.mEffectID);
+        };
+        for (const ESM::Spell* spell : stats.getSpells())
+            add(spell->mEffects);
+        const ContainerStore& pack = player.getClass().getContainerStore(player);
+        for (auto item = pack.cbegin(); item != pack.cend(); ++item)
+            if (const ESM::RefId id = item->getClass().getEnchantment(*item); !id.empty())
+                if (const ESM::Enchantment* enchantment = mWorld.getStore().get<ESM::Enchantment>().search(id))
+                    add(enchantment->mEffects);
+        prefetchIdle(effects);
+        if (!prefetchMagicTrips(effects))
+            mPlayerTimer = 0.2f;
+    }
+
+    bool Scene::prefetchMagicTrips(const std::set<ESM::RefId>& effects)
     {
         const Ptr player = mWorld.getPlayerPtr();
         const MWMechanics::NpcStats& stats = player.getClass().getNpcStats(player);
-        if (stats.getMarkedCell().empty())
-            return;
-        const auto recalls = [](const ESM::EffectList& effects) {
-            return std::any_of(effects.mList.begin(), effects.mList.end(),
-                [](const ESM::IndexedENAMstruct& e) { return e.mData.mEffectID == ESM::MagicEffect::Recall; });
-        };
-        bool can = false;
-        for (const ESM::Spell* spell : stats.getSpells())
-            can = can || recalls(spell->mEffects);
-        const ContainerStore& pack = player.getClass().getContainerStore(player);
-        for (auto item = pack.cbegin(); !can && item != pack.cend(); ++item)
-        {
-            const ESM::RefId id = item->getClass().getEnchantment(*item);
-            const ESM::Enchantment* enchantment
-                = id.empty() ? nullptr : mWorld.getStore().get<ESM::Enchantment>().search(id);
-            can = enchantment != nullptr && recalls(enchantment->mEffects);
-        }
-        if (can)
+        if (effects.count(ESM::MagicEffect::Recall) && !stats.getMarkedCell().empty())
             prefetchDestination(stats.getMarkedCell(), stats.getMarkedPosition().asVec3(), true);
+        // Finding 930. Only the cells around the landing: up to 110 MB that nobody asked for yet, and the
+        // distant land beyond them is half as much again.
+        bool found = true;
+        const std::pair<ESM::RefId, std::string_view> interventions[]
+            = { { ESM::MagicEffect::DivineIntervention, "divinemarker" },
+                  { ESM::MagicEffect::AlmsiviIntervention, "templemarker" } };
+        for (const auto& [effect, marker] : interventions)
+        {
+            if (!effects.count(effect))
+                continue;
+            const std::optional<ConstPtr> landing = mWorld.findClosestMarker(ESM::RefId::stringRefId(marker), 2.0);
+            if (!landing)
+                found = false;
+            else if (!landing->isEmpty())
+                prefetchDestination(landing->getCell()->getCell()->getId(),
+                    landing->getRefData().getPosition().asVec3(), false);
+        }
+        return found;
+    }
+
+    // Finding 929: the creature an effect calls, or the gear it puts on the player.
+    void Scene::addSummoned(const ESM::RefId& effect, std::vector<std::string_view>& models)
+    {
+        const MWWorld::ESMStore& store = mWorld.getStore();
+        // Asked of a summons only: the table behind it wants every one of Morrowind's settings, and the demo has none.
+        if (MWMechanics::isSummoningEffect(effect))
+            if (const ESM::RefId id = MWMechanics::getSummonedCreature(effect); mIdleNamed.insert(id).second)
+                if (const ESM::Creature* creature = store.get<ESM::Creature>().search(id))
+                    models.push_back(creature->mModel.getOriginal());
+        const Ptr player = mWorld.getPlayerPtr();
+        for (const ESM::RefId& item : MWMechanics::getBoundItems(effect))
+            if (mIdleNamed.insert(item).second)
+                addWornModels(store, item, !player.get<ESM::NPC>()->mBase->isMale(), models, true);
+    }
+
+    // Finding 932: WHO MAY YET APPEAR IN A CELL AND STANDS IN NO LIST: whom its scripts place, whom its casters summon.
+    // They are not held back when they appear: what is said about them meanwhile (a blow, a death) would be lost.
+    void Scene::addBrought(CellStore& cell, std::vector<std::string_view>& models)
+    {
+        const MWWorld::ESMStore& store = mWorld.getStore();
+        const auto addSpells = [&](const ESM::SpellList& spells) {
+            for (const ESM::RefId& id : spells.mList)
+                if (const ESM::Spell* spell = store.get<ESM::Spell>().search(id))
+                    for (const ESM::IndexedENAMstruct& effect : spell->mEffects.mList)
+                        if (MWMechanics::isSummoningEffect(effect.mData.mEffectID))
+                            addSummoned(effect.mData.mEffectID, models);
+        };
+        cell.forEachConst([&](const MWWorld::ConstPtr& ptr) {
+            if (ptr.getType() == ESM::NPC::sRecordId)
+                addSpells(ptr.get<ESM::NPC>()->mBase->mSpells);
+            else if (ptr.getType() == ESM::Creature::sRecordId)
+                addSpells(ptr.get<ESM::Creature>()->mBase->mSpells);
+            const ESM::RefId scriptId = ptr.getClass().getScript(ptr);
+            if (scriptId.empty() || !mIdleNamed.insert(scriptId).second)
+                return true;
+            const ESM::Script* script = store.get<ESM::Script>().search(scriptId);
+            if (script == nullptr)
+                return true;
+            for (const std::string& name : MWMP::placedByScript(script->mScriptText))
+            {
+                const ESM::RefId id = ESM::RefId::stringRefId(name);
+                if ((store.get<ESM::NPC>().search(id) == nullptr && store.get<ESM::Creature>().search(id) == nullptr)
+                    || !mIdleNamed.insert(id).second)
+                    continue;
+                const ManualRef ref(store, id);
+                collectRefModels(store, ref.getPtr(), models);
+            }
+            return true;
+        });
+    }
+
+    void Scene::prefetchIdle(const std::set<ESM::RefId>& effects)
+    {
+        const MWWorld::ESMStore& store = mWorld.getStore();
+        const VFS::Manager* vfs = mRendering.getResourceSystem()->getVFS();
+        const Ptr player = mWorld.getPlayerPtr();
+        const ESM::NPC* npc = player.get<ESM::NPC>()->mBase;
+        std::vector<std::string_view> models;
+        std::set<std::string> seen;
+        std::string out;
+        const auto addTexture = [&](const VFS::Path::Normalized& path) {
+            if (seen.insert(path.value()).second)
+                out += path.value() + '\n';
+        };
+        // THE GAME'S SPELL EFFECTS, WHOEVER CASTS: what is cast, flies, hits, bursts and calls (all named VFX_), their
+        // particles and the shimmer of enchanted things. 28 MB of the archives, 12 of it not in a new game's own list.
+        if (mIdleRound == 0)
+        {
+            for (const ESM::Static& object : store.get<ESM::Static>())
+                if (object.mId.startsWith("vfx_"))
+                    models.push_back(object.mModel.getOriginal());
+            for (const ESM::Weapon& bolt : store.get<ESM::Weapon>())
+                if (bolt.mId.startsWith("vfx_"))
+                    models.push_back(bolt.mModel.getOriginal());
+            nameModels(models, seen, out);
+            models.clear();
+            for (const ESM::MagicEffect& effect : store.get<ESM::MagicEffect>())
+                if (!effect.mParticle.empty())
+                    addTexture(Misc::ResourceHelpers::correctTexturePath(effect.mParticle.getNormalized(), *vfs));
+            for (int i = 0; i < 32; ++i)
+                addTexture(VFS::Path::Normalized(
+                    "textures/magicitem/caust" + std::string(i < 10 ? "0" : "") + std::to_string(i) + ".dds"));
+        }
+        // The pictures of things in the menus: 8 MB, 2 of it new.
+        else if (mIdleRound == 1)
+        {
+            const auto addIcons = [&](const auto& records) {
+                for (const auto& record : records)
+                    if (!record.mIcon.empty())
+                        addTexture(Misc::ResourceHelpers::correctIconPath(record.mIcon.getNormalized(), *vfs));
+            };
+            addIcons(store.get<ESM::Weapon>());
+            addIcons(store.get<ESM::Armor>());
+            addIcons(store.get<ESM::Clothing>());
+            addIcons(store.get<ESM::Miscellaneous>());
+            addIcons(store.get<ESM::Book>());
+            addIcons(store.get<ESM::Ingredient>());
+            addIcons(store.get<ESM::Potion>());
+            addIcons(store.get<ESM::Apparatus>());
+            addIcons(store.get<ESM::Light>());
+            addIcons(store.get<ESM::Lockpick>());
+            addIcons(store.get<ESM::Probe>());
+            addIcons(store.get<ESM::Repair>());
+        }
+        ++mIdleRound;
+
+        const ContainerStore& pack = player.getClass().getContainerStore(player);
+        for (auto item = pack.cbegin(); item != pack.cend(); ++item)
+            if (const ESM::RefId& id = item->getCellRef().getRefId(); mIdleNamed.insert(id).second)
+                addWornModels(store, id, !npc->isMale(), models, true);
+        for (const ESM::RefId& effect : effects)
+            addSummoned(effect, models);
+
+        // Finding 931: Sanies Lupinus breaks out at night, and on Solstheim others change.
+        static const std::set<ESM::RefId> solstheim{ ESM::RefId::stringRefId("Moesring Mountains Region"),
+            ESM::RefId::stringRefId("Felsaad Coast Region"), ESM::RefId::stringRefId("Isinfier Plains Region"),
+            ESM::RefId::stringRefId("Brodir Grove Region"), ESM::RefId::stringRefId("Thirsk Region"),
+            ESM::RefId::stringRefId("Hirstaang Forest Region") };
+        const GlobalVariableName pcWerewolf{ std::string_view("pcwerewolf") }; // Bloodmoon's; the demo has none
+        const MWMechanics::NpcStats& stats = player.getClass().getNpcStats(player);
+        const ESM::Spell* lupinus = store.get<ESM::Spell>().search(ESM::RefId::stringRefId("werewolf blood"));
+        if ((stats.isWerewolf() || (lupinus != nullptr && stats.getSpells().hasSpell(lupinus))
+                || (mWorld.getGlobalVariableType(pcWerewolf) != ' ' && mWorld.getGlobalInt(pcWerewolf) != 0)
+                || solstheim.count(player.getCell()->getCell()->getRegion()))
+            && mIdleNamed.insert(ESM::RefId::stringRefId("werewolf")).second)
+        {
+            addWerewolf(store, *npc, models);
+            addTexture(VFS::Path::Normalized("textures/werewolfoverlay.dds"));
+        }
+
+        // Each cell once while it is loaded.
+        std::erase_if(mIdleCells, [&](const CellStore* cell) { return !mActiveCells.count(const_cast<CellStore*>(cell)); });
+        for (CellStore* cell : mActiveCells)
+            if (mIdleCells.insert(cell).second)
+                addBrought(*cell, models);
+
+        nameModels(models, seen, out);
+        postPrefetch(out, 6);
     }
 
     void Scene::prefetchCellFiles(CellStore& cell, bool urgent)

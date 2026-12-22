@@ -1571,6 +1571,7 @@ function omwBootResourceMarks(entries){
      var sfsD = sfs && lastSfs ? { m: sfs.misses - lastSfs.misses, ms: Math.round(sfs.stallMs - lastSfs.stallMs), slow: (sfs.slow || 0) - (lastSfs.slow || 0), pf: (sfs.slowPf || 0) - (lastSfs.pf || 0), nopf: (sfs.slowNoPf || 0) - (lastSfs.nopf || 0) } : null;
      // sfsSlowPf=named/unnamed: of this window's slow reads, how many the cell prefetch had already
      // asked for (too late or too slow) and how many it never named (a gap in what it names).
+     // sfsIdle: pieces (2 MB) of sfsPf's that were fetched in idle time (findings 928, 929, 931, 932).
      // sfsSoon=files/ms[/lost]: sounds that waited for their bytes instead of the game (OT3-1124), how long on average,
      // and how many never came.
      // sfsSlowTop: the files the game waited on the NETWORK for, whole session, most first.
@@ -1604,7 +1605,7 @@ function omwBootResourceMarks(entries){
        + omwPhaseTelemetry(lastPhases, (lastPhases = globalThis.__omwPhases || null)) // OT3-1825
        + omwLongFrame(globalThis.__omwLong)
        + omwFxTelemetry(window.__omwFx, omwBrowserFamily(navigator.userAgent)) // OT3-1731: fx= fxOff= fam=
-       + (document.hidden || wasHidden ? ' hidden=1' : '') + (sfsD ? ' sfsMiss=' + sfsD.m + ' sfsStallMs=' + sfsD.ms + ' sfsWarm=' + (sfs.warmed || 0) + (sfs.warmErr ? ' sfsWarmErr=' + String(sfs.warmErr).replace(/\s+/g, '_') : '') + (sfs.warmDone ? ' sfsWarmDone=1' : '') + (sfs.cacheSlow ? ' sfsCacheSlow=1' : '') + (sfs.store ? ' sfsStore=' + sfs.store : '') + (sfs.pfFiles ? ' sfsPf=' + sfs.pfFiles + '/' + (sfs.pfFetched || 0) : '') + (sfs.soon ? ' sfsSoon=' + sfs.soon + '/' + Math.round(sfs.soonMs / sfs.soon) + (sfs.soonLost ? '/' + sfs.soonLost : '') : '') + (sfs.readErrors ? ' sfsReadErr=' + sfs.readErrors : '') + ' sfsSlow=' + sfsD.slow + (sfsD.slow ? ' sfsSlowPf=' + sfsD.pf + '/' + sfsD.nopf : '') + (slowTop ? ' sfsSlowTop=' + slowTop : '') + (sfs.roomMb !== undefined ? ' sfsRoomMb=' + sfs.roomMb : '') + ' sfsEvict=' + (sfs.evictions || 0) + ' sfsLru=' + (sfs.cached || 0) + '/' + (sfs.lruMax || 0) : '')
+       + (document.hidden || wasHidden ? ' hidden=1' : '') + (sfsD ? ' sfsMiss=' + sfsD.m + ' sfsStallMs=' + sfsD.ms + ' sfsWarm=' + (sfs.warmed || 0) + (sfs.warmErr ? ' sfsWarmErr=' + String(sfs.warmErr).replace(/\s+/g, '_') : '') + (sfs.warmDone ? ' sfsWarmDone=1' : '') + (sfs.cacheSlow ? ' sfsCacheSlow=1' : '') + (sfs.store ? ' sfsStore=' + sfs.store : '') + (sfs.pfFiles ? ' sfsPf=' + sfs.pfFiles + '/' + (sfs.pfFetched || 0) : '') + (sfs.idleFetched ? ' sfsIdle=' + sfs.idleFetched : '') + (sfs.soon ? ' sfsSoon=' + sfs.soon + '/' + Math.round(sfs.soonMs / sfs.soon) + (sfs.soonLost ? '/' + sfs.soonLost : '') : '') + (sfs.readErrors ? ' sfsReadErr=' + sfs.readErrors : '') + ' sfsSlow=' + sfsD.slow + (sfsD.slow ? ' sfsSlowPf=' + sfsD.pf + '/' + sfsD.nopf : '') + (slowTop ? ' sfsSlowTop=' + slowTop : '') + (sfs.roomMb !== undefined ? ' sfsRoomMb=' + sfs.roomMb : '') + ' sfsEvict=' + (sfs.evictions || 0) + ' sfsLru=' + (sfs.cached || 0) + '/' + (sfs.lruMax || 0) : '')
        + ' div p50=' + q(0.5) + ' p95=' + q(0.95) + ' max=' + q(0.999) + ' n=' + div.length
        + ' snaps=' + snaps + ' actorBatches/s=' + rate('a') + ' moves/s=' + rate('m')
        + (mouse ? ' mBig=' + mouse.big + ' mMax=' + mouse.max + ' mDrop=' + mouse.drop + ' mFree=' + mouse.free + ' mRaw=' + mouse.raw : '')
@@ -4166,6 +4167,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        // place a party leader went to (Scene::prefetchDestination). ?pftravel=0 drops them (A/B).
        if (mode === 3 && /[?&]pftravel=0\b/.test(location.search)) return;
        if (mode === 5 && /[?&]bodywait=0\b/.test(location.search)) return; // finding 927: as before, for a comparison
+       // Findings 928, 929: mode 6 = what a player may need any moment and the scene does not ask for, in idle time; 7 =
+       // the same, lying in an open window. Off with ?idleahead=0, and so is the wait for the player's own gear.
+       if (/[?&]idleahead=0\b/.test(location.search) && (mode >= 6 || who === 'me')) return;
+       if (mode >= 6) { if (window.StreamFS && StreamFS.prefetchIdle) StreamFS.prefetchIdle(String(text).split(String.fromCharCode(10)).filter(Boolean), mode === 7); return; }
        if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, mode === 1 || mode === 4 || mode === 5, mode === 2 ? 'area' : mode === 3 ? 'trip' : mode === 4 ? 'arrival' : mode === 5 ? 'body:' + who : undefined);
      } catch (e) {}
    },

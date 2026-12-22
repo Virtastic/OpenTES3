@@ -935,6 +935,8 @@ namespace MWRender
     void RenderingManager::update(float dt, bool paused)
     {
         reportStats();
+        if (mPlayerAnimation)
+            mPlayerAnimation->showKitWhenHere();
 #ifdef __EMSCRIPTEN__
         publishWebActorDraws(mViewer->getFrameStamp()->getFrameNumber()); // OT3-1108: window.__omwActorDraws
 #endif

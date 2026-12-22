@@ -77,7 +77,7 @@
 
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
-  const S = { worker: null, ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, pfSeen: new Set(), soon: new Map(), waits: new Map() };
+  const S = { worker: null, ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map() };
   const SOON_AGAIN_MS = 5000;
 
   // Streaming cost counters, exposed as window.__streamfsStats. Chunk misses block the main thread
@@ -1213,20 +1213,69 @@
     }
     return out;
   }
+  // The pieces of the archives `paths` lie in that are not here and (urgent: or) not named yet, as a request's
+  // `files`, and the models among them to scan for textures.
+  function piecesOf(paths, meshes, urgent) {
+    const files = [], at = new Map(), scan = [], mine = new Set();
+    for (const raw of paths) {
+      const hit = resolveVfs(raw);
+      if (!hit || !hit.src.pkey) continue;
+      const { src, off, size } = hit;
+      let fi = at.get(src.key);
+      if (fi === undefined) { fi = files.length; at.set(src.key, fi); files.push({ url: src.url, pkey: src.pkey, key: src.key, size: src.size, offs: [] }); }
+      for (let s = Math.floor(off / CHUNK) * CHUNK; s < off + size; s += CHUNK) {
+        const k = src.key + ':' + s;
+        if (S.cache.has(k) || mine.has(k) || (!urgent && S.pfSeen.has(k))) continue;
+        mine.add(k);
+        S.pfSeen.add(k);
+        files[fi].offs.push(s);
+      }
+      if (meshes !== false && /\.nif$/i.test(raw)) scan.push([fi, off, size]);
+    }
+    return { files, scan, named: mine.size };
+  }
   function pfNext() {
-    if (S.pfBusy || !S.pfQueue.length) return;
+    if (S.pfBusy) return;
+    const m = S.pfQueue.shift() || idleNext();
+    if (!m) return;
     S.pfBusy = true;
-    const m = S.pfQueue.shift();
     m.id = ++S.nextId;
     S.preloads.set(m.id, (d) => {
       S.preloads.delete(m.id);
       ST.pfFetched = (ST.pfFetched || 0) + (d.fetched || 0);
       S.pfBusy = false;
       for (const k of d.lost || []) S.pfSeen.delete(k); // finding 668: not named for good
-      if (d.tex && d.tex.length) window.StreamFS.prefetchPaths(texturePaths(d.tex), false);
+      if (m.idle) {
+        ST.idleFetched = (ST.idleFetched || 0) + (d.fetched || 0);
+        if (d.lost && d.lost.length && S.idleNamed.get(m.idle) < 3) S.idle.push(m.idle);
+      }
+      if (d.tex && d.tex.length) {
+        if (m.idle) nameIdle(texturePaths(d.tex), true);
+        else window.StreamFS.prefetchPaths(texturePaths(d.tex), false);
+      }
       pfNext();
     });
     S.worker.postMessage(m);
+  }
+  // Findings 928, 929: WHAT THE SCENE DOES NOT ASK FOR AND A PLAYER MAY NEED ANY MOMENT (the gear they carry, spell
+  // effects, what they can summon). S.idle holds files, not requests: which pieces one needs is looked up when its
+  // turn comes, so a piece the scene names meanwhile is the scene's. One file at a time, and none while a load
+  // or a body is waited for: the scene never stands behind more than one of them.
+  function idleNext() {
+    while (!S.urgentOut && S.idle.length) {
+      const path = S.idle.shift(), { files, scan, named } = piecesOf([path], undefined, false);
+      if (!named && !scan.length) continue;
+      S.idleNamed.set(path, (S.idleNamed.get(path) || 0) + 1);
+      return { prefetch: 1, files, chunk: CHUNK, meshes: scan, idle: path };
+    }
+    return null;
+  }
+  function nameIdle(paths, first) {
+    if (first) { const w = new Set(paths); S.idle = S.idle.filter((p) => !w.has(p)); }
+    const fresh = [...new Set(paths)].filter((p) => !S.idleNamed.get(p));
+    if (!first) for (const p of fresh) S.idleNamed.set(p, 0);
+    if (first) S.idle.unshift(...fresh); else S.idle.push(...fresh);
+    return fresh.length;
   }
 
   window.StreamFS = {
@@ -1531,23 +1580,7 @@
       if (!S.worker || !paths || !paths.length) return 0;
       const waited = tag === 'arrival' || String(tag).startsWith('body:');
       S.waits.delete(tag); // the last request of a name is the one that counts
-      const files = [], at = new Map(), scan = [], mine = new Set();
-      const add = (src, off, size, isMesh) => {
-        let fi = at.get(src.key);
-        if (fi === undefined) { fi = files.length; at.set(src.key, fi); files.push({ url: src.url, pkey: src.pkey, key: src.key, size: src.size, offs: [] }); }
-        for (let s = Math.floor(off / CHUNK) * CHUNK; s < off + size; s += CHUNK) {
-          const k = src.key + ':' + s;
-          if (S.cache.has(k) || mine.has(k) || (!urgent && S.pfSeen.has(k))) continue;
-          mine.add(k);
-          S.pfSeen.add(k);
-          files[fi].offs.push(s);
-        }
-        if (isMesh) scan.push([fi, off, size]);
-      };
-      for (const raw of paths) {
-        const hit = resolveVfs(raw);
-        if (hit && hit.src.pkey) add(hit.src, hit.off, hit.size, meshes !== false && /\.nif$/i.test(raw));
-      }
+      const { files, scan } = piecesOf(paths, meshes, urgent);
       const live = files.filter((f) => f.offs.length);
       if (!live.length && !scan.length) return 0;
       ST.pfFiles = (ST.pfFiles || 0) + paths.length;
@@ -1556,12 +1589,15 @@
         const m = { prefetch: 1, urgent: 1, files, chunk: CHUNK, meshes: scan, id: ++S.nextId };
         ST.pfUrgent = (ST.pfUrgent || 0) + 1;
         if (waited) S.waits.set(tag, m.id);
+        S.urgentOut++;
         S.preloads.set(m.id, (d) => {
           S.preloads.delete(m.id);
+          S.urgentOut--;
           if (S.waits.get(tag) === m.id) S.waits.delete(tag);
           ST.pfFetched = (ST.pfFetched || 0) + (d.fetched || 0);
           for (const k of d.named || []) S.pfSeen.add(k);
           for (const k of d.lost || []) S.pfSeen.delete(k);
+          pfNext();
         });
         if (scan.length) sendTexDir();
         S.worker.postMessage(m);
@@ -1573,6 +1609,15 @@
         pfNext();
       }
       return live.reduce((n, f) => n + f.offs.length, 0);
+    },
+
+    /** Findings 928, 929: files wanted sooner or later, the last in line (idleNext). `first`: they lie in an open window,
+     *  so before the others. Nothing on a Save-Data connection, or where the device keeps nothing. */
+    prefetchIdle(paths, first) {
+      if (!S.worker || (navigator.connection && navigator.connection.saveData) || (ST.cacheSlow && ST.store !== 'file')) return 0;
+      const n = nameIdle(paths, first);
+      pfNext();
+      return n;
     },
 
     /** Finding 924: is the place the player is about to be put in (tag 'arrival'), or a body (finding 927), here,
