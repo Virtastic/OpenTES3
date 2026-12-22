@@ -314,6 +314,104 @@ static void testParse()
     CHECK(back.enabled && back.resetHeal);
 }
 
+// Finding 1144: six in a corridor. The most hated is no target while it cannot be got at.
+static Presence probe(float d, bool fightable, bool inReach)
+{
+    Presence p = here(d);
+    p.probed = true;
+    p.fightable = fightable;
+    p.inReach = inReach;
+    return p;
+}
+
+static void testReach()
+{
+    Tunables t;
+    const auto fight = [&](Table& tab) {
+        tab.hit(A, 100.f, t); // the fighter in front
+        tab.damage(A, 10.f, false, t); // 21
+        tab.hit(B, 900.f, t); // the archer behind
+        tab.damage(B, 60.f, false, t); // 66
+    };
+    // The archer swims (floats, stands on a ledge right overhead): vanilla's canFight says no. It fights A at once.
+    {
+        Table tab;
+        fight(tab);
+        CHECK(tab.pick(any, t) == B);
+        const auto swim = [&](Key k) { return k == B ? probe(900.f, false, false) : probe(100.f, true, true); };
+        tab.tick(0.1f, swim, t);
+        CHECK(tab.pick(any, t) == A);
+        // An unprobed frame changes nothing; back on the ground B, who earned it, is the target again.
+        tab.tick(0.1f, [&](Key k) { return here(k == B ? 900.f : 100.f); }, t);
+        CHECK(tab.pick(any, t) == A);
+        tab.tick(0.1f, [&](Key k) { return probe(k == B ? 900.f : 100.f, true, k == A); }, t);
+        CHECK(tab.pick(any, t) == B);
+        // Nobody can be fought: the table's order stands (vanilla then flees).
+        tab.tick(0.1f, [&](Key) { return probe(900.f, false, false); }, t);
+        CHECK(tab.pick(any, t) == B);
+    }
+    // The archer stands behind the fighter who fills the corridor: canFight says yes, but no blow ever falls.
+    {
+        Table tab;
+        fight(tab);
+        tab.hit(C, 1000.f, t);
+        tab.damage(C, 50.f, false, t); // a second one behind, more hated than A too
+        const auto behind = [&](Key k) { return probe(k == A ? 100.f : 900.f, true, k == A); };
+        float onA = 0.f, firstA = -1.f;
+        for (int i = 0; i < 300; ++i) // 30 s
+        {
+            tab.tick(0.1f, behind, t);
+            if (tab.pick(any, t) == A)
+            {
+                tab.noteActs(); // A is in reach: it swings
+                onA += 0.1f;
+                if (firstA < 0.f)
+                    firstA = i * 0.1f;
+            }
+        }
+        CHECK(firstA > 2.5f && firstA < 3.5f);
+        CHECK(onA > 15.f); // more than half the time, and it still tries for the archer in between
+        CHECK(onA < 27.f);
+        // The archer comes within reach: passed over no longer.
+        for (int i = 0; i < 100 && tab.pick(any, t) != A; ++i)
+            tab.tick(0.1f, behind, t);
+        tab.tick(0.1f, [&](Key k) { return probe(100.f, true, k != C); }, t);
+        CHECK(tab.pick(any, t) == B);
+    }
+    // An actor that lands blows on its target (an archer, a mage) keeps it, whoever stands beside it.
+    {
+        Table tab;
+        fight(tab);
+        for (int i = 0; i < 100; ++i)
+        {
+            if (i % 20 == 0)
+                tab.noteActs(); // a shot every 2 s
+            tab.tick(0.1f, [&](Key k) { return probe(k == A ? 100.f : 900.f, true, k == A); }, t);
+            CHECK(tab.pick(any, t) == B);
+        }
+    }
+    // Nobody in reach (it runs after them): it keeps after the most hated.
+    {
+        Table tab;
+        fight(tab);
+        for (int i = 0; i < 100; ++i)
+        {
+            tab.tick(0.1f, [&](Key k) { return probe(k == A ? 600.f : 900.f, true, false); }, t);
+            CHECK(tab.pick(any, t) == B);
+        }
+    }
+    // One player: never probed, nothing changes.
+    {
+        Table tab;
+        tab.hit(A, 100.f, t);
+        CHECK(!tab.probeDue(1.f));
+        tab.hit(B, 100.f, t);
+        CHECK(tab.probeDue(1.f));
+        CHECK(!tab.probeDue(0.1f));
+        CHECK(tab.probeDue(0.2f));
+    }
+}
+
 int main()
 {
     testPullAndSwitch();
@@ -327,6 +425,7 @@ int main()
     testPlayerIds();
     testIdleReset();
     testParse();
+    testReach();
     std::printf("%d checks, %d failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }

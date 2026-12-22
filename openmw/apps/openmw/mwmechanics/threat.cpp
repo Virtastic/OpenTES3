@@ -25,6 +25,7 @@
 #include "../mwmp/puppets.hpp"
 
 #include "actorutil.hpp"
+#include "aicombataction.hpp"
 #include "aipackage.hpp"
 #include "aisequence.hpp"
 #include "creaturestats.hpp"
@@ -320,6 +321,11 @@ namespace MWMechanics::Threat
         if (!sides.empty())
             table.noteFight(); // finding 531: this fight can end, and reset the actor
 
+        // Finding 1144: whom it can fight and reach, asked four times a second when two players or more fight it.
+        const CreatureStats& own = actor.getClass().getCreatureStats(actor);
+        if (own.getAttackingOrSpell() || own.getKnockedDown() || own.isParalyzed())
+            table.noteActs();
+        const bool probe = table.probeDue(duration);
         const bool had = !table.empty();
         const auto dropped = table.tick(
             duration,
@@ -343,6 +349,14 @@ namespace MWMechanics::Threat
                 const auto side = sides.find(k);
                 if (side != sides.end())
                     p.distance = std::min(p.distance, side->second.dist);
+                if (probe && p.alive && p.sameSpace && p.visible)
+                {
+                    const MWWorld::Ptr foe = side != sides.end() ? targets[side->second.index] : body;
+                    p.probed = true;
+                    // A Chameleon's hidden moment is a dice roll per frame, not a place out of reach.
+                    p.fightable = isTargetMagicallyHidden(foe) || canFight(actor, foe);
+                    p.inReach = getMaxAttackDistance(actor) > getDistanceMinusHalfExtents(actor, foe);
+                }
                 return p;
             },
             t);

@@ -74,6 +74,9 @@ test('OT3-1077: the engine feeds the table (onHit, spell ticks, the fork\'s firs
     srcMatch(glue, /if \(!p\.exists\)\s+return p;\s+pidOf\(k\);/, 'the presence check refreshes the id while the body is here');
     srcMatch(glue, /if \(onSide\(target, k\)\)\s+stop\.push_back\(target\);/, 'a drop stops the fight with the gone body');
     srcMatch(glue, /keyOf\(target\) == k \|\| ownerKeyOf\(target\) == k/);
+    // Finding 1144: vanilla's canFight and the weapon's reach are asked of the body it would fight; a wound-up blow or a knockdown is no standstill.
+    srcMatch(glue, /own\.getAttackingOrSpell\(\) \|\| own\.getKnockedDown\(\) \|\| own\.isParalyzed\(\)\)\s+table\.noteActs\(\);/);
+    srcMatch(glue, /foe = side != sides\.end\(\) \? targets\[side->second\.index\] : body;[\s\S]{0,300}?p\.fightable = isTargetMagicallyHidden\(foe\) \|\| canFight\(actor, foe\);\s+p\.inReach = getMaxAttackDistance\(actor\) > getDistanceMinusHalfExtents\(actor, foe\);/);
     const cmake = read('CMakeLists.txt');
     srcMatch(cmake, /inbounddecode aggro/);
     srcMatch(cmake, /summoning\s+threat/);
