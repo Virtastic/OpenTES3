@@ -14,8 +14,9 @@
 me outta here." end with `ModFlee 100`. At Flee 100 an NPC always runs in a fight. In single player that is about the
 only player there is. Here the value went to the shared NPC.
 
-**How to reproduce.** Be a vampire, speak to a guard. A friend who is not a vampire is attacked beside that guard, or
-attacks him: the guard runs.
+**How to reproduce.** Be a vampire, speak to an NPC below level 10 (from level 10 up they answer "I don't fear you, vampire"
+and lose no courage; most guards are above it). A friend who is not a vampire is attacked beside that NPC, or attacks them:
+the NPC runs. s2102 plays it (not run yet).
 
 **Root cause.** What a conversation does to an NPC's Fight and Alarm is kept between the two when it is a raise (OT3-278,
 dialogue F7). Flee was left out, so a raise was relayed to the sim peer and to every screen. The peer keeps changed AI
