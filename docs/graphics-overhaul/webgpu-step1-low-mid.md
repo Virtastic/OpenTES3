@@ -3,7 +3,7 @@
 > **In short (computed, pass 330): low probably, mid is a coin toss.** Net saving at the Balmora street: **low about 34% (28 to 41), mid about 24% (19 to 30)**. The gate asks for 25% on both. Letting the new path also draw its solids **into the water's second picture** would bring mid to about 34%.
 
 OT3-1065, notes only, 2026-12-22. The gate is `docs/webgpu-engine/GATE-STEP1.md` on `ot3-fan-wgen`: cull + draw of the main thread, Balmora street, low **and** mid, median at least 25% lower, no pair under 15%.
-High is only reported. Pass 329 computed high alone, 27 to 29%. **That figure was too high:** it divided by a frame of 1,762 draws from 1 December.
+High is only reported. Pass 329 computed high alone, 27 to 29%. **That figure was too high:** it divided by a frame of 1,762 draws from 1 December, and that frame is Seyda Neen, not Balmora (pass 331: the position in the profile).
 
 ## What is known
 

@@ -3394,3 +3394,14 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Corrected: `perf-kept-draws-what-moves.md`, `low-tier-looks.md` (GPU time and `?aniso=` exist now), `pictures-2026-12-22.md` (lamp shadows are merged off), rows 63 and 72.
 - Next: judge the pictures of 23 December; read the outdoor `draws=` on mid from them; then s2581's count on a build of `ot3-fan-wgen`.
 - Notes only; no bake, sweep, push or deploy. The two models ran for ten seconds each; no test was needed.
+
+
+## 2026-12-22: research pass 331 (the main thread ranked; the 340 draws; the first five minutes)
+
+- `perf-kept-draws-what-moves.md`: OT3-2635 answered from counters that s2005 and s2009 had already saved. Outdoors on high the refusals are "the mesh changed", though it did not: copies of a mesh share the draw callback of the original, and with it the table of records and
+  the stamp (read in the code). Ticket OT3-2645, draft `kept-own-callback.diff`: syntax gate ok, no test, not run in a browser. A host model with the real slot table also gave a wrong shape in 0.7% of its frames; never seen in the game.
+- `perf-main-thread-what-is-left.md` (new): one frame by part, measured on 1 December on high, then what is left for low and mid, mostly computed or guessed. New: bones that carry nothing (OT3-2646).
+- `first-five-minutes.md` (new): one page for the maintainer, ten rows.
+- Corrected: the profile with 1,762 draws is Seyda Neen, not Balmora; the ship's grain is on in the next build; easing movements is not for Christmas.
+- Next: `lua` in `phases=` on low; `moved=` outdoors on high, with or without the fix; then the pictures of 23 December, and s2165.
+- Notes only; no bake, sweep, push or deploy. The syntax gate and the small host model ran through `ci/capped.sh`.

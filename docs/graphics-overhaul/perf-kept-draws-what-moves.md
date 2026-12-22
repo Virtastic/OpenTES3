@@ -10,7 +10,39 @@ Pass 328 found that keeping draws does not seem to pay ([`hotfix15-webgpu-proof.
 1. **The rehearsal could not show it.** `fa9f1157` does not contain findings 1320, 1321 and 1322 (`0988f038a`, `939579782`, `a418f1227`); they were committed 50 minutes later. Nor does `e737b718`. The next build is the first with them.
 2. **In a still room, what "moves" is people.** Everybody who stands there breathes, so their meshes get new corner points in every frame.
 3. **For 10 to 15 seconds after a load, still things are refused too**, and that is the expensive part. Finding 1321 should end it.
-4. **Outdoors on high there are about 340 more draws nobody can name yet** (OT3-2635).
+4. **Outdoors on high there are about 340 more. Pass 331 found the likely cause:** merged pieces of town that share one table of records (OT3-2645, next section).
+
+## The 340 draws outdoors (OT3-2635, pass 331)
+
+**The refusals were counted all along.** s2005 and s2009 save the engine's counters with each view (`webgpu.json`, `index.json`), also those the log leaves out. Settled views (`keepScene` under 2), high tier:
+
+| view | build | draws | not kept | refusals a frame: mesh changed / refused by the scene / everything else |
+|---|---|---|---|---|
+| Hla Oad, clear and fog, four views | `e737b718` | 1,584 to 1,624 | 368 to 389 | 9.3 to 18.1 / 0 / 0 |
+| Balmora, four views | `fa9f1157`, `e737b718` | 2,106 to 3,155 | 243 to 501 | 7.7 to 22.3 / up to 1.3 / 0 |
+| Seyda Neen, morning | `fa9f1157` | 1,988 | 80 | 3.1 / 0 / 0 |
+
+So it is always "the mesh changed" (`keepGeometry`). But at Hla Oad only about 9 meshes a frame did change, and the scene found the other meshes as they were (`records=345`).
+The numbers fit draws that make a record, lose it at the next look and wait 64 frames: with the two scene states of that build, 340 such draws give 10.3 new records a frame; 10.5 were counted.
+
+**The cause (read in the code).** The mesh's stamp is worked out once a pass and stored in the mesh's draw callback (`RecorderCallback::keepStamp`), next to its table of records.
+A copy of a mesh takes the *pointer* to that callback with it (`osg::Drawable`'s copy constructor). Object paging builds its merged pieces from such copies (`objectpaging.cpp`, `CopyOp`). Once the original has been on the screen, all pieces that begin with a copy of it share one callback.
+The first of them in a frame sets the stamp, and all others are compared with the wrong one. **That the 340 are these pieces is a conclusion**; no log names a draw. It would also explain why the count differs by place: it depends on what was seen before.
+
+**It can show a wrong shape.** If the first piece leaves the view just after the second has made its record, the third can be kept with the second's record and is drawn with its shape until the order changes.
+A small host model (the real slot table and back-off, my model of the rest) did so in 0.7% of its frames, and never with a callback for each mesh. Nobody has seen it in the game. The code is live.
+
+**The fix:** the callback remembers its mesh, and a copy gets its own. Draft `kept-own-callback.diff` (about 20 lines, one file; syntax gate ok in g++ and clang; no test yet, not run in a browser). Worth about 1.5 ms on high at Hla Oad (340 x 4.3 µs, computed).
+
+**What confirms it on the next build,** in a still outdoor view on high, 20 s or more after its load:
+
+| look at | without the fix | with it |
+|---|---|---|
+| `[gpu] draws not kept a frame: moved=` | hundreds | about `geometryUploads` times 2 to 4 (bodies times cameras) |
+| `keepGeometry` in the saved JSON | nearly all of `keepMiss` | small |
+| `keepTexture`, `keepUniform`, `keepChain` | near 0 | near 0. **If one of them is large, this explanation is wrong** |
+
+`keepMiss` and `keepRecords` should halve on the next build even without the fix, since finding 1320 leaves one scene state instead of two.
 
 ## What was read
 
@@ -27,7 +59,7 @@ So `moved=112` beside `keepMiss=4` means 112 draws that wait, not 112 checks tha
 | **Re-skinned bodies**, once for each camera that sees them | indoors on high 95 to 142 (42 to 57 meshes, 2.2 to 2.7 cameras); small room on low 13 (13 meshes, one camera) | counted: `moved` follows `geometryUploads` in 37 calm windows, r = 0.98, slope 2.3, nothing left over. None of these windows is outdoors on high |
 | **Still things after a load** | 120 to 230 more, for 10 to 15 s | counted; the cause is inferred, see below |
 | **Still things that wait after being refused several times** | 150 to 170 in one tavern window | computed: moved, less bodies, less new records |
-| **Unknown, outdoors on high** | about 340 of 1,584 (`e737b718`, a swamp, still for 15 s, 9 meshes re-skinned) | counted; that build prints no reason. About 10 new records a frame fit draws that are refused every time, so not still solids with constant state (the rebuild lead's reading) |
+| **Merged pieces that share a callback, outdoors on high** | about 340 of 1,584 (`e737b718`, a swamp, still for 15 s, 9 meshes re-skinned) | counted; the cause is read in the code (pass 331, section above). They are still solids after all |
 
 Always drawn in full, by design: particles and the interface (`kind`, 5 on low, 25 to 29 on high) and, on low, 4 draws that read a value their state does not set (`value`).
 
@@ -35,7 +67,7 @@ Always drawn in full, by design: particles and the interface (`kind`, 5 on low, 
 That does no harm by itself, because each copy has its own record, and both change.
 
 **After a load.** In the canton, 125 to 213 draws a frame were refused and recorded again, although no texture, bind group or pipeline was made. It dies away as the place one left is freed. That is what 1321
-describes: one object freed, and every record of the frame is refused. The log does not print the verdict, so this is an inference. In `scenekeep.test.ts` (host) the same event kept 0 of 120 draws before 1321 and 120 after.
+describes: one object freed, and every record of the frame is refused. The log does not print the verdict, but the saved counters do (pass 331): the unsettled views have 34 to 546 refusals a frame by the scene (`keepScene`), settled ones under 2. Where the waiting time is known, the unsettled ones came 4.5 to 7 s after a journey. In `scenekeep.test.ts` (host) the same event kept 0 of 120 draws before 1321 and 120 after.
 **It also explains pass 328's frames of 155 to 216 ms "with moonlight and contact shadows on".** All four of those night views were measured 4.5 to 7 s after the journey; the same views without the looks were measured after 12 to 19.5 s. Their number of uniform
 look-ups is two to three times as high, as when records are refused. So the looks are not shown to be at fault, nor cleared.
 
@@ -52,7 +84,7 @@ Times are for an idle machine, computed with 4.3 µs saved a draw (bench differe
 | | what | effort | gives | the line that proves it |
 |---|---|---|---|---|
 | 1 | **Nothing to build: findings 1320 to 1322**, in the release branch | - | 1321: in the canton, for 10 to 15 s after a load, 11 to 18 ms a frame less (measured difference, loaded machine; perhaps half when idle). 1320: at most 2.1 to 2.7 ms in a street (from its note). 1322: small | s2097: `graphMade` near 0; `held` above 0 and `refused` near 0 right after a journey. Perf line: `keepMiss` and `keepRecords` under 20 in the first window after the load |
-| 2 | **Name the outdoor draws** (OT3-2635): s2005 and s2009 print what `__omwWgpuPerf` already holds | an hour, harness only | nothing itself; the 340 draws are worth 1.5 ms | `unkept` and `keepGeometry`, `keepTexture`, `keepUniform`, `keepScene` in the VIEW line |
+| 2 | **A callback for each mesh** (OT3-2645, pass 331) | small, engine, draft ready | about 1.5 ms outdoors on high (computed) | `moved` outdoors falls to bodies times cameras |
 | 3 | Keep a body's draw when only its corner points changed: write them, use the record | days, engine, delicate | 0.4 to 0.6 ms in a full room on high, under 0.1 ms on low | `moved` near 0 with `geometryUploads` unchanged |
 | 4 | Wait longer and longer only for draws whose geometry changes, not for ones refused by the scene | small, engine | up to 0.7 ms for some seconds after a load, and only without 1321 | `moved` equal to 2.3 times `geometryUploads` in the second window after a load |
 

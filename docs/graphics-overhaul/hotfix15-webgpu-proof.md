@@ -173,7 +173,7 @@ overloaded: load average 68 to 72 during s2005, 94 to 130 around it, on 32 cores
 
 ### Against 2026-12-01
 
-Then (quiet machine, `docs/WEBGPU.md` round 10): Balmora street 1,762 draws, 31.8 ms: cull 7.4, recording 14.7 (8.3 µs a draw), the rest 10.5.
+Then (quiet machine, `docs/WEBGPU.md` round 10): a street 1,762 draws, 31.8 ms (written as Balmora; the profile's position is Seyda Neen, pass 331): cull 7.4, recording 14.7 (8.3 µs a draw), the rest 10.5.
 
 Absolute times cannot be compared, but recording against everything else in the same frame can, roughly: it was **0.86 to 0.92** then and is **1.03 to 1.32** outdoors tonight. If the rest of the frame is taken as the
 yardstick for how slow the machine was (about twice), a draw costs about 8 µs again. **So what kept draws were expected to save does not show** (23 to 40% a draw on the bench, `docs/WEBGPU.md` round 11). Reasons that could hide it: other views and hour, a longer view
