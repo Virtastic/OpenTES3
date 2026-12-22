@@ -3326,8 +3326,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const syncPhases = (mover?: Player): void => {
     // OT3-525: a cell change recounts the mover's own demand only (facts.ts reconcileFor); a
     // party shift it caused already ran the full one (refreshParty).
-    if (mover !== undefined) { for (const ck of phases.reconcileFor(mover)) retagCell(ck); return; }
-    for (const ck of phases.reconcile()) retagCell(ck);
+    const changed = mover !== undefined ? phases.reconcileFor(mover) : phases.reconcile();
+    for (const ck of changed) forks.rekeyCell(ck); // finding 682: before the peer drops the old key's copies
+    for (const ck of changed) retagCell(ck);
+    if (mover !== undefined) return;
     movedIndex.retain(new Set(roster.inWorld().filter((p) => p.system !== true).map((p) => p.charId))); // OT3-271
   };
   // A fact write: re-derive that one (character, cell); when the key moved, the peer holding the
@@ -3361,6 +3363,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }
     if (!r.ok) return false;
     const changed = phases.reconcile();
+    for (const ck of new Set([...changed, cellKey])) forks.rekeyCell(ck); // finding 682
     for (const d of dests) changed.add(d); // its arrival variants follow the fact (withPeerView)
     for (const ck of changed) retagCell(ck);
     // Moved between phases the peer already holds (the set is unchanged): only the avatar's tag.
@@ -3398,6 +3401,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-525: a cell change re-derives the mover and its party only (partyphase.ts refreshFor).
     const shifts = mover ? partyPhase.refreshFor(mover) : partyPhase.refresh();
     if (shifts.length === 0) return;
+    forks.gather(); // finding 682: the running fights go with them into the world they see now
     syncPhases(); // followers demand the anchor's key now, not their own (budget)
     for (const s of shifts) deliverShift(s);
   };
@@ -3577,6 +3581,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     keyOf: (charId, cellKey) => phases.keyOf(charId, cellKey),
     wantedKeyOf: (charId, cellKey) => phases.wantedKeyOf(charId, cellKey),
     worldOf: actsAs, // finding 680
+    near: (p, cellKey) => cellsVisible(p.cellKey, cellKey), // finding 682
+    holderOf: (cellKey) => world.holderOf(cellKey),
+    rehomeVariant: (peerId, from, refKey, phase, to, toPhase) => world.rehomeVariant(peerId, from, refKey, phase, to, toPhase),
     hasRoom: (cellKey) => phaseBudget.hasRoom(cellKey),
     requestVariant: (cellKey, refKey, phase, opts) => world.requestVariant(cellKey, refKey, phase, opts),
     recordOf: (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey) ?? contentTable.speakerRef(refKey)?.id, // OT3-1476: a script fight names its actor

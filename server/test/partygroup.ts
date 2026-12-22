@@ -26,6 +26,8 @@ export interface GroupWorld {
   peer: TestClient;
   epoch: number;
   join: (name: string) => Promise<Friend>;
+  /** Walks a friend to another cell (its centre when an exterior). */
+  walk: (f: Friend, cellKey: string) => Promise<void>;
   /** The first friend leads; everyone else is invited and accepts. */
   party: (leader: Friend, ...rest: Friend[]) => void;
   /** Real keyboard input just now (party credit's presence rule); `awake(f, false)` = AFK. */
@@ -36,11 +38,13 @@ export interface GroupWorld {
   copyDies: (phase: string, index: number, killer: Friend, recordId?: string) => void;
 }
 
-export async function groupWorld(t: TestContext, extraConfig: Record<string, unknown> = {}): Promise<GroupWorld> {
+/** `phaseRefs`: a phase-refs.json (home cell -> refKey -> {id}), for quest NPCs. */
+export async function groupWorld(t: TestContext, extraConfig: Record<string, unknown> = {}, phaseRefs?: Record<string, Record<string, { id: string }>>): Promise<GroupWorld> {
   const dataDir = tmpDataDir();
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: {} }));
   const saved = process.env.OMW_PHASE_TABLES;
-  process.env.OMW_PHASE_TABLES = pathJoin(dataDir, 'no-tables');
+  if (phaseRefs) writeFileSync(pathJoin(dataDir, 'phase-refs.json'), JSON.stringify(phaseRefs));
+  process.env.OMW_PHASE_TABLES = phaseRefs ? dataDir : pathJoin(dataDir, 'no-tables');
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     configOverride: { server: { password: PEER_PASS }, limits: { harness: true, maxConnsPerIp: 32 }, time: { scale: 0 }, ...extraConfig },
@@ -69,6 +73,12 @@ export async function groupWorld(t: TestContext, extraConfig: Record<string, unk
       const f = { c, id: me.id, name, charId: me.charId, me };
       awake(f);
       return f;
+    },
+    walk: async (f, cellKey) => {
+      const [x, y] = cellKey.includes(',') ? cellKey.split(',').map((n) => Number(n) * 8192 + 4096) : [0, 0];
+      f.c.sendCellChange(cellKey, x, y, 0);
+      await f.c.waitUntil(() => f.me.cellKey === cellKey, `${f.name} in ${cellKey}`);
+      awake(f);
     },
     party: (leader, ...rest) => {
       for (const f of rest) {

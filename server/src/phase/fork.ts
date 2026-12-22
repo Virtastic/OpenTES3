@@ -27,7 +27,8 @@
 // variant. On the variant's death every member's fact becomes `dead` (onDeath).
 //
 // DISENGAGE WITHOUT A KILL. When the variant is retired (nobody of the fork's phase in or beside
-// the cell any more: the attacker fled, logged out, or a quest fact moved them to another key)
+// the cell any more: the attacker fled or logged out; a key that only MOVED takes its fight along,
+// THE FIGHT GOES WITH ITS PEOPLE below)
 // the fork is dropped: the members' `forked` facts are cleared and they are back in the base
 // phase, where the original stands at full health. Nothing of the fight survives. This is the
 // simple choice and it cannot be abused: the copy's wounds never existed for anyone else, the
@@ -142,6 +143,9 @@ export interface Fork {
   /** The actors fought in this fork (refKey -> state). The first is the one that started it. */
   actors: Map<string, ForkActor>;
   since: number;
+  /** Finding 682: members who came to the fight after its first blow (gather). They leave it by
+   *  walking away; those of the first blow stay members until it ends. */
+  joined?: Set<string>;
 }
 
 export type ForkOutcome = 'forked' | 'already' | 'capped' | 'unlicensed' | 'not_forkable' | 'no_player' | 'refused';
@@ -175,6 +179,13 @@ export interface ForkDeps {
   /** OT3-1063 finding 680: the character whose world `charId` sees and acts in here (the party
    *  anchor they follow, partyphase.ts). Absent = their own. */
   worldOf?(charId: string, cellKey: string): string;
+  /** Finding 682: is this player in or beside the cell? With holderOf and rehomeVariant, the copies of
+   *  a running fight go with its people when the world they stand in changes. Absent = they do not. */
+  near?(p: ForkPlayer, cellKey: string): boolean;
+  /** The sim peer that simulates the cell. */
+  holderOf?(cellKey: string): number | undefined;
+  /** Re-files a copy under another phase of the cell (worldstate.ts; escort.ts uses the same). */
+  rehomeVariant?(peerId: number, fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string): boolean;
   /** Is there a peer phase slot for a new key in this cell? Absent = always. */
   hasRoom?(cellKey: string): boolean;
   requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number; seed?: VariantStats } & BlowOpts): { ok: boolean; reason?: string };
@@ -509,12 +520,88 @@ export class PhaseForks {
     }
   }
 
+  // OT3-1063 finding 682: THE FIGHT GOES WITH ITS PEOPLE. A fork's phase is one key, and a player's
+  // key is the one of the world they stand in: it moves when the party's anchor walks in on the
+  // fight (everybody near now stands in the anchor's world), when the anchor leaves it, goes offline
+  // or is changed (back to their own), and when any other fact of the cell is written. The copies
+  // stayed under the old key: nobody's phase, so the 2 s sweep retired them and the opponent stood
+  // whole again in the middle of the fight. Now the fight is carried along: whoever stands in it
+  // takes its facts (gather), and its copies are re-filed under the key they have now (rekey).
+
+  private holds(charId: string, f: Fork): boolean {
+    const cell = this.deps.facts(charId, f.cellKey);
+    for (const a of f.actors.values()) { const x = cell?.[a.refKey]; if (x?.t === 'forked' && x.id === f.id) return true; }
+    return false;
+  }
+
+  private here(f: Fork): ForkPlayer[] {
+    return [...this.deps.online()].filter((p) => p.system !== true && p.bot !== true && this.deps.near!(p, f.cellKey));
+  }
+
+  /** The party standing in a member's fight joins it, first the anchor whose world the members now
+   *  stand in, then the friends who follow a member. A party change or a cell change calls this
+   *  before the peer is told the new keys; the 2 s sweep catches the rest. */
+  gather(): void {
+    if (this.forks.size === 0 || !this.deps.near || !this.deps.worldOf) return;
+    for (const f of [...this.forks.values()]) {
+      const here = this.here(f);
+      const worldOf = new Map(here.map((p) => [p.charId, this.deps.worldOf!(p.charId, f.cellKey)]));
+      for (const c of [...(f.joined ?? [])]) {
+        if (worldOf.has(c) || [...worldOf.values()].includes(c) || !this.holds(c, f)) continue;
+        f.joined!.delete(c);
+        f.members = f.members.filter((m) => m !== c);
+        for (const a of f.actors.values()) this.rollback([c], f.cellKey, a.refKey, f.id);
+        log('info', 'phase.fork_left', { id: f.id, cellKey: f.cellKey, charId: c });
+      }
+      for (const [c, w] of worldOf) if (w !== c && f.members.includes(c) && !f.members.includes(w)) this.join(f, w);
+      for (const [c, w] of worldOf) if (w !== c && !f.members.includes(c) && f.members.includes(w) && this.holds(w, f)) this.join(f, c);
+    }
+  }
+
+  private join(f: Fork, charId: string): void {
+    const open = [...f.actors.values()].filter((a) => a.state === 'live' && this.deps.facts(charId, f.cellKey)?.[a.refKey] === undefined);
+    if (open.length === 0) return; // a story of their own about the opponent: they keep it
+    f.members.push(charId);
+    (f.joined ??= new Set()).add(charId);
+    for (const a of open) this.deps.writeFacts([charId], f.cellKey, a.refKey, { t: 'forked', id: f.id });
+    metrics.phaseForks.inc({ result: 'gathered' });
+    log('info', 'phase.fork_gathered', { id: f.id, cellKey: f.cellKey, charId, members: f.members.length });
+  }
+
+  /** Keys moved in `cellKey`: its fights' copies are re-filed under the key their people have now.
+   *  Called before the peer gets the cell state that drops the old key. While somebody still
+   *  stands under the old one the copies stay (a party whose members' keys split). */
+  rekeyCell(cellKey: string): void {
+    if (this.forks.size === 0 || !this.deps.near || !this.deps.rehomeVariant) return;
+    for (const f of this.forks.values()) if (f.cellKey === cellKey) this.rekey(f);
+  }
+
+  private rekey(f: Fork): void {
+    const votes = new Map<string, number>();
+    for (const p of this.here(f)) {
+      if (!f.members.includes(p.charId)) continue;
+      const w = this.deps.worldOf?.(p.charId, f.cellKey) ?? p.charId;
+      const k = this.holds(w, f) ? this.deps.keyOf(w, f.cellKey) : undefined;
+      if (k !== undefined) votes.set(k, (votes.get(k) ?? 0) + 1);
+    }
+    if (votes.size === 0 || votes.has(f.phase)) return;
+    const to = [...votes].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]![0];
+    const peer = this.deps.holderOf?.(f.cellKey);
+    if (peer === undefined) return;
+    const from = f.phase;
+    f.phase = to;
+    for (const a of f.actors.values()) if (a.state !== 'gone') this.deps.rehomeVariant!(peer, f.cellKey, a.refKey, from, f.cellKey, to);
+    metrics.phaseForks.inc({ result: 'rekeyed' });
+    log('info', 'phase.fork_rekeyed', { id: f.id, cellKey: f.cellKey, phase: from, toPhase: to });
+  }
+
   /** The 2 s pass, after world.sweepVariants: a fight whose variant is gone is abandoned (that
    *  actor goes back to the world: its fact cleared, the original whole), a fork with no fight
    *  left ends, and a `forked` fact no live fork owns (a restart, a write that outlived its
    *  fork) is cleared. */
   sweep(): number {
     let n = 0;
+    this.gather();
     for (const f of [...this.forks.values()]) {
       let changed = false;
       for (const a of f.actors.values()) {
