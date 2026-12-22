@@ -580,9 +580,11 @@ local function diffFactions()
         -- getFactionRank returns a 1-BASED rank and 0 when not a member
         -- (mwlua/types/npc.cpp:311). The wire carries that same 1-based number, so
         -- setFactionRank on the receiver is symmetric.
-        local rank = types.NPC.getFactionRank(player, id)
-        if rank and rank > 0 then
-            local reputation = types.NPC.getFactionReputation(player, id) or 0
+        local rank = types.NPC.getFactionRank(player, id) or 0
+        -- Finding 1160: and what a faction not joined yet thinks of us (ModPCFacRep from a quest for one of its
+        -- people): the engine keeps it for the day we join, so rank 0 travels when there is any, and when it is gone.
+        local reputation = types.NPC.getFactionReputation(player, id) or 0
+        if rank > 0 or reputation ~= 0 or factions[id] then
             local expelled = types.NPC.isExpelled(player, id) == true
             local fp = factionFingerprint(rank, reputation, expelled)
             if factions[id] ~= fp then

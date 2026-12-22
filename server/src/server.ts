@@ -807,7 +807,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const f = p ? playerStore.getCached(p.charId)?.factions : undefined;
       const want = factionId.toLowerCase();
       const hit = f && Object.entries(f).find(([k]) => k.toLowerCase() === want)?.[1];
-      return hit && !hit.expelled ? hit.rank : undefined;
+      return hit && !hit.expelled && hit.rank >= 1 ? hit.rank : undefined; // finding 1160: rank 0 = reputation without membership
     },
     partyIdOf: (playerId) => {
       const p = roster.get(playerId);

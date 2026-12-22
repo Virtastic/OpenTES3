@@ -198,7 +198,7 @@ local function applyAvatarDoc(id)
     if type(doc.factions) == 'table' then
         local list = {}
         for fid, f in pairs(doc.factions) do
-            if type(f) == 'table' then
+            if type(f) == 'table' and (f.rank or 1) >= 1 then -- finding 1160: rank 0 = a name with them, no membership
                 list[#list + 1] = { id = fid, rank = f.rank or 1, reputation = f.reputation or 0, expelled = f.expelled == true }
             end
         end

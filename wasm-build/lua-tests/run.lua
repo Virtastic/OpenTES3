@@ -5795,6 +5795,62 @@ do
   package.loaded['scripts.mp.quests'] = nil
 end
 
+print('quests.lua -- a guild\'s good opinion earned before joining it (finding 1160)')
+do
+  -- MV_MonsterDisease 60: "ModPCFacRep 5 "Imperial Legion"" to somebody who is in no Legion. The engine keeps it for
+  -- the day they join; the diff looked at memberships only, so the server never heard of it and the next login forgot it.
+  local function page()
+    fresh()
+    package.loaded['scripts.mp.quests'] = nil
+    local env = stubs.install({})
+    local st = { rank = {}, rep = {}, out = {}, env = env }
+    env.core.factions = { records = { { id = 'imperial legion', reactions = {} }, { id = 'temple', reactions = {} } } }
+    local N = env.types.NPC
+    N.getFactionRank = function(_, id) return st.rank[id] or 0 end
+    N.getFactionReputation = function(_, id) return st.rep[id] or 0 end
+    N.isExpelled = function(_, id) return st.out[id] == true end
+    N.joinFaction = function(_, id) st.rank[id] = st.rank[id] or 1 end
+    N.leaveFaction = function(_, id) st.rank[id] = nil end
+    N.setFactionRank = function(_, id, r) if st.rank[id] then st.rank[id] = r end end
+    N.setFactionReputation = function(_, id, v) st.rep[id] = v end
+    N.expel = function(_, id) st.out[id] = true end
+    N.clearExpelled = function(_, id) st.out[id] = nil end
+    env.types.Player.getCrimeLevel = function() return 0 end
+    st.q = require('scripts.mp.quests')
+    local me = { id = 'me' }
+    st.q.init({ playerFn = function() return me end })
+    st.sent = function()
+      local out = {}
+      for _, c in ipairs(env.calls.events) do if c.name == 'FactionUpdate' then out[#out + 1] = c.body end end
+      return out
+    end
+    return st
+  end
+  local st = page()
+  st.q.tick(100)
+  check('finding 1160: a newcomer known to no faction reports none', #st.sent() == 0)
+  st.rep['imperial legion'] = 5
+  st.q.tick(120)
+  local s1 = st.sent()
+  check('finding 1160: reputation with a faction not joined yet is reported', #s1 == 1 and s1[1].factionId == 'imperial legion'
+    and s1[1].rank == 0 and s1[1].reputation == 5, tostring(#s1))
+  st.q.tick(140)
+  check('finding 1160: ...once', #st.sent() == 1)
+  st.rep['imperial legion'] = 0
+  st.q.tick(160)
+  check('finding 1160: ...and so is its loss', #st.sent() == 2 and st.sent()[2].reputation == 0)
+  -- The next login.
+  st = page()
+  st.q.restoreStanding({ factions = { ['imperial legion'] = { rank = 0, reputation = 5, expelled = false }, temple = { rank = 2, reputation = 8, expelled = false } } })
+  check('finding 1160: the login gives it back, and no membership', st.rep['imperial legion'] == 5 and st.rank['imperial legion'] == nil,
+    tostring(st.rep['imperial legion']) .. '/' .. tostring(st.rank['imperial legion']))
+  check('finding 1160: ...beside the guilds they are in', st.rank.temple == 2 and st.rep.temple == 8)
+  st.q.tick(100)
+  st.q.tick(120)
+  check('finding 1160: ...without saying it again', #st.sent() == 0, tostring(#st.sent()))
+  package.loaded['scripts.mp.quests'] = nil
+end
+
 print('220 a guest does not carry Dagoth Gares\' curse home from another campaign')
 do
   fresh()
@@ -20613,6 +20669,17 @@ do
     check('...and its stats go to the body marked as a doc', events[1] and events[1].name == 'mpAvatarStats'
       and events[1].data.doc == true and events[1].data.dynamic.hp.c == 50)
     check('an ordinary doc is no reseed', events[1].data.reseed == nil)
+    do -- Finding 1160: a guild that only thinks well of them has not taken them in; the engine call JOINS what it is given.
+      local laid
+      av.avatarDocs[9].factions = { temple = { rank = 0, reputation = 5 }, redoran = { rank = 2, reputation = 9 } }
+      local mpF = require('openmw.mp')
+      local savedF = mpF.setAvatarFactions
+      mpF.setAvatarFactions = function(_, list) laid = list end
+      av.applyAvatarDoc(9)
+      check('finding 1160: the copy joins the guilds the player is in, not one they only have a name with',
+        laid and #laid == 1 and laid[1].id == 'redoran' and laid[1].rank == 2, tostring(laid and #laid))
+      mpF.setAvatarFactions, av.avatarDocs[9].factions = savedF, nil
+    end
     -- OT3-501: the server marks the doc it sends a peer that has just become canonical.
     local keptDoc = av.avatarDocs[9]
     av.avatarDocs[9] = { handover = true, spells = { 'fireball' }, stats = { dynamic = { hp = { c = 20, b = 80 } } } }
