@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1906: s1751-s1754 play the guild and clan steps the quest audit found most in need of a run (docs/quest-audit/
+// OT3-1906: s1751-s1755 play the guild and clan steps the quest audit found most in need of a run (docs/quest-audit/
 // guilds.md). A run costs a bake and an hour of two browsers, so this pins without a browser: each scenario imports, has
 // its JOURNEY.md row, and on the retail masters every speaker, topic, INFO, choice, target and levelled list it relies
 // on is what the game has.
@@ -15,11 +15,11 @@ const skip = existsSync(join(DIR, '_guildline.mjs')) ? false : 'wasm-build/ is n
 const MW = [process.env.OMW_MWDATA, join(ROOT, 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Bloodmoon.esm')));
 const retail = skip || (MW ? false : 'no retail masters under play/mwdata');
 const FILES = { s1751: 's1751-clan-war-count-and-cattle.mjs', s1752: 's1752-second-brother-waits-over-a-logout.mjs',
-  s1753: 's1753-dark-brotherhood-line-to-its-end.mjs', s1754: 's1754-fighters-two-escorts.mjs' };
+  s1753: 's1753-dark-brotherhood-line-to-its-end.mjs', s1754: 's1754-fighters-two-escorts.mjs', s1755: 's1755-two-clan-duels.mjs' };
 
 type Seam = { k: string; npc?: string; cell?: string; pos?: number[] };
 type Step = { act: string; quest: string; stage?: number; npc?: string; topic?: string | null; expectInfo?: string; cell?: string; script?: string; choices?: unknown[]; seams?: Seam[] };
-type Info = { id: string; actor?: string; result?: string; conds?: { type: string; name: string; value: number }[] };
+type Info = { id: string; actor?: string; result?: string; conds?: { type: string; fn: string; name: string; value: number }[] };
 type Rec = { type: string; subs: [string, Buffer][] };
 const load = async <T>(id: keyof typeof FILES): Promise<T> => await import(join(DIR, FILES[id])) as T;
 
@@ -45,7 +45,7 @@ const data = retail ? undefined : (async () => {
   return { db, plans, lists, scriptOf, info, placed: [...db.placed.values()] };
 })();
 
-test('OT3-1906: s1751-s1754 import, have unique ids and a JOURNEY.md row each', { skip }, async () => {
+test('OT3-1906: s1751-s1755 import, have unique ids and a JOURNEY.md row each', { skip }, async () => {
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), all = readdirSync(DIR);
   for (const [id, f] of Object.entries(FILES)) {
     assert.deepEqual(all.filter((x) => x.startsWith(`${id}-`)), [f], `${id} is unique`);
@@ -140,4 +140,40 @@ test('OT3-1906: s1752\'s writ, its two brothers and its hand-ins', { skip: retai
   assert.deepEqual(cells(m.NAVIL), [m.VILLA.toLowerCase()]);
   assert.deepEqual(cells(m.RANES), [], 'the second brother is placed nowhere');
   assert.match(db.scripts.get('bill_mt_writnavil')!, /placeatpc "?ranes ienith"?/i);
+});
+
+test('OT3-1906: s1755\'s two duels, line by line', { skip: retail }, async () => {
+  const { db, info, placed, scriptOf } = (await data)!;
+  type Line = { topic?: string; choice?: number; expectInfo: string; stage?: number };
+  const m = await load<{ ASK: Line[]; ARGUE: Line[]; PAID: Line[]; TELL: Line[]; FREE: Line[]; FORCED: Record<string, { npc: string; info: string; from: number; stage: number }>;
+    SON: string; MOTHER: string; CURSED: string; MANOR: string; TOMB: string; RICH: string; CURSE: string; RING: string; SHIELD: string; HEART: string }>('s1755');
+  const writes = (i: Info, quest: string, st: number, at: string) => assert.match(i.result ?? '', new RegExp(`Journal\\s+"?${quest}"?\\s+${st}\\b`, 'i'), at);
+  for (const [name, npc, quest] of [['ASK', m.MOTHER, m.RICH], ['ARGUE', m.SON, m.RICH], ['PAID', m.MOTHER, m.RICH], ['TELL', m.CURSED, m.CURSE], ['FREE', m.CURSED, m.CURSE]] as const) {
+    let topic = '', offered = '';
+    for (const l of m[name]) {
+      const at = `${name} ${l.topic ?? l.choice}`;
+      topic = l.topic ?? topic;
+      const i = info(topic, l.expectInfo);
+      assert.ok(i, `${at}: no INFO ${l.expectInfo} under "${topic}"`);
+      assert.equal(i.actor, npc, at);
+      if (l.stage) writes(i, quest, l.stage, at);
+      else assert.ok(!/journal/i.test(i.result ?? ''), `${at} writes a stage the scenario does not wait for`);
+      if (l.choice !== undefined) {
+        assert.match(offered, new RegExp(`" ${l.choice}(\\s|$)`), `${at} is offered by the line before`);
+        assert.deepEqual(i.conds!.filter((c) => c.type === '1' && c.fn === '50').map((c) => Number(c.value)), [l.choice], at);
+      }
+      offered = i.result ?? '';
+    }
+  }
+  assert.match(info('convinced my son', m.PAID[0]!.expectInfo)!.result!, new RegExp(`additem "${m.RING}" 1`, 'i'));
+  for (const x of [m.SHIELD, m.HEART]) assert.match(info('way to escape', m.FREE[0]!.expectInfo)!.result!, new RegExp(`Player->RemoveItem "${x}" 1`, 'i'));
+  for (const [quest, g] of Object.entries(m.FORCED)) {
+    const i = info('greeting 1', g.info)!;
+    assert.equal(i.actor, g.npc);
+    writes(i, quest, g.stage, `${quest}'s forced greeting`);
+    assert.deepEqual(i.conds!.map((c) => [c.name.toLowerCase(), Number(c.value)]), [[quest, g.from]]);
+    assert.match(db.scripts.get(scriptOf.get(g.npc)!)!, /ForceGreeting/i, `${g.npc}'s script greets`);
+  }
+  assert.match(db.scripts.get('sanvynscript')!.replace(/\s+/g, ' '), /player->GetHealth <= halfhealth \) StopCombat Player Journal "VA_VampRich" 65 ForceGreeting/i);
+  for (const [npc, cell] of [[m.SON, m.MANOR], [m.MOTHER, m.MANOR], [m.CURSED, m.TOMB]]) assert.deepEqual(placed.filter((p) => p.id === npc).map((p) => p.cell), [cell!.toLowerCase()], npc);
 });
