@@ -88,8 +88,8 @@ test('_wgproof editUrl keeps valueless switches and the fragment', { skip }, asy
 test('s1716: the scan exemplar records are the ones placed', { skip }, async () => {
   const s = await load(fileOf('s1716'));
   const placed = s.VIEWS.filter((v: any) => v.place).map((v: any) => v.place);
-  assert.deepEqual(placed, ['Flora_treedead_MH_01', 'ex_common_dormer_round', 'in_strong_platform', 'BM_ice_troll',
-    'VFX_FrostShield', 'VFX_LightningShield', 'VFX_AlterationArea', 'VFX_MysticismArea']);
+  assert.deepEqual(placed, ['Flora_treedead_MH_01', 'ex_common_dormer_round', 'in_strong_platform',
+    'VFX_FrostShield', 'VFX_LightningShield', 'VFX_AlterationArea', 'VFX_MysticismArea', 'BM_ice_troll']);
   assert.deepEqual(s.VIEWS.filter((v: any) => v.cast).map((v: any) => v.cast), ['frost shield', 'lightning shield']);
   const scan = join(ROOT, 'docs', 'graphics-overhaul', 'webgpu-permutation-scan.md');
   if (existsSync(scan)) for (const m of ['flora_treedead_mh_01.nif', 'ex_common_dormer_round.nif', 'in_strong_portal_chamber.nif', 'xice troll.nif', 'magic_area_alt.nif', 'magic_area_myst.nif', 'frost_shield.nif'])

@@ -16,7 +16,7 @@
 //   dormer-env3         ex_common_dormer_round (x\ex_common_dormer_round.nif): diffuse + env on unit 3 (key 2)
 //   portal-env3-blend   in_strong_platform (ACTI, i\in_strong_portal_chamber.nif): env(3), blend (key 6)
 //   troll-glow1         BM_ice_troll (Bloodmoon CREA, r\ice troll.nif): diffuse + glow on unit 1, blend (key 4;
-//                       hostile: shot as soon as it is in, S1716_TROLL=0 leaves it out)
+//                       hostile: the last view, shot as soon as it is in, S1716_TROLL=0 leaves it out)
 //   frost-shield        VFX_FrostShield (e\frost_shield.nif): additive + dark(1), UV anim 0,1 (key 9, pass 307 A)
 //   lightning-shield    VFX_LightningShield (e\lightning_shield.nif): the same key (pass 307 A)
 //   alteration-area     VFX_AlterationArea (e\magic_area_alt.nif): env(3), UV anim 0, additive (key 5, pass 307 B)
@@ -54,13 +54,14 @@ export const VIEWS = [
   { name: 'tree-gequal', place: 'Flora_treedead_MH_01', needs: 'Tribunal.esm' },
   { name: 'dormer-env3', place: 'ex_common_dormer_round' },
   { name: 'portal-env3-blend', place: 'in_strong_platform' },
-  { name: 'troll-glow1', place: 'BM_ice_troll', needs: 'Bloodmoon.esm', optional: 'S1716_TROLL' },
   { name: 'frost-shield', place: 'VFX_FrostShield' },
   { name: 'lightning-shield', place: 'VFX_LightningShield' },
   { name: 'alteration-area', place: 'VFX_AlterationArea' },
   { name: 'mysticism-area', place: 'VFX_MysticismArea' },
   { name: 'cast-frost-shield', cast: 'frost shield' },
   { name: 'cast-lightning-shield', cast: 'lightning shield' },
+  // LAST: a level 1 character is dead seconds after it, and every later view would show the death screen.
+  { name: 'troll-glow1', place: 'BM_ice_troll', actor: true, needs: 'Bloodmoon.esm', optional: 'S1716_TROLL' },
 ];
 
 export default async function run(ctx) {
@@ -89,6 +90,7 @@ export default async function run(ctx) {
       else {
         await reachPose(ctx, c, poseOf('street'));
         if (v.place) await runLine(ctx, c, 'fargoth', `PlaceAtPC "${v.place}" 1 ${RANGE} 0`);
+        if (v.actor) await c.waitFor(`Object.keys(JSON.parse(window.omw.state.actorProbe||"{}")).some((k) => k.toLowerCase() === ${JSON.stringify(v.place.toLowerCase())})`, 30_000, `${v.place} stands in the cell (no peer here: this engine places it itself)`);
         if (v.cast) {
           if (!castReady) { await prepareCast(c, ctx, v.cast, 'alteration'); castReady = true; }
           else { await c.cmd(`learnspell:${v.cast}`); await ctx.sleep(1_500); }
@@ -97,7 +99,8 @@ export default async function run(ctx) {
           await ctx.sleep(1_200); // the cast animation; the shield shell is on the body for its duration
         }
       }
-      await settleScene(ctx, c, { minS: 4, quietS: 3, capS: 45 });
+      if (v.actor) await ctx.sleep(2_000); // its mesh; no settling, it attacks
+      else await settleScene(ctx, c, { minS: 4, quietS: 3, capS: 45 });
       const path = join(OUT, `${tag}-${v.name}.png`);
       const f = await c.frameStats(undefined, path);
       const why = notScene(f);
