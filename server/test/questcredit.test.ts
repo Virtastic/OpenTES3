@@ -451,6 +451,35 @@ test('party credit hands on the story globals the stage sets (finding 087)', asy
   await w.close();
 });
 
+// OT3-1063 (finding 465): the Skaal ritual. Each standing stone's script writes two stages at once
+// (BM_Water 100 and BM_Stones 60) beside one `set stones to ( stones + 1 )`; the sixth stone makes
+// BM_Stones 80. The parenthesised sum was read as "an expression credit cannot repeat", so a friend
+// credited BM_Water 100 never counted that stone, their own stone wants BM_Water == 70, and their
+// count could never reach 6. The count is one per WRITER: two credited stages of one script are one stone.
+test('party credit hands on a counted increment once per writer (finding 465)', async () => {
+  const parsed = parseScript('Journal BM_Water 100\nJournal BM_Stones 60\nset stones to ( stones + 1 )\nset a to (a+2)\nset b to ( b + 1 ) * 2');
+  assert.deepEqual(parsed.globalSets[0]?.sets, [['stones', { add: 1 }], ['a', { add: 2 }], ['b', null]]);
+  const add = { set: {}, add: { stones: 1 } };
+  const rows: Record<string, { set: Record<string, number>; add: Record<string, number> }> =
+    { 'bm_water:100': add, 'bm_stones:60': add, 'bm_earth:100': add, 'bm_stones:62': add };
+  const from: Record<string, string[]> = { 'bm_water:100': ['script:stonewaterscript'], 'bm_stones:60': ['script:stonewaterscript'],
+    'bm_earth:100': ['script:stoneearthscript'], 'bm_stones:62': ['script:stoneearthscript'] };
+  const w = harness({ party: ['lead', 'mate'], rule: 'any', globals: (q, i) => rows[`${q}:${i}`], writers: (q, i) => from[`${q}:${i}`] });
+  const lead = w.add('lead');
+  (w.add('mate') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('mate', 'BM_Water', 70); w.setJournal('mate', 'BM_Earth', 70); w.setJournal('mate', 'BM_Stones', 50);
+  const stones = (): number | undefined => w.players.getCached('mate')?.globals?.stones;
+  w.quests.handleEvent(lead, 'JournalEntry', entry('BM_Water', 100));
+  assert.equal(stones(), 1, 'the friend counts the stone');
+  w.quests.handleEvent(lead, 'JournalEntry', entry('BM_Stones', 60));
+  assert.equal(w.journalOf('mate').BM_Stones, 60);
+  assert.equal(stones(), 1, 'the same script\'s second stage is the same stone');
+  w.quests.handleEvent(lead, 'JournalEntry', entry('BM_Earth', 100));
+  w.quests.handleEvent(lead, 'JournalEntry', entry('BM_Stones', 62));
+  assert.equal(stones(), 2, 'another stone counts again');
+  await w.close();
+});
+
 // OT3-1063 (finding 093): Raven Rock's CO_Choice. Falco's line writes 40 and sets ColonySide 1, Carnius's
 // writes 50 and sets it 2; both are finishing stages. A party member who had already sided with Falco
 // (40) was moved to 50 ("only forward") with ColonySide 2 when their friend sided with Carnius, and a

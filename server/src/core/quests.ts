@@ -1448,8 +1448,17 @@ export class Quests {
     const out: Array<[string, number]> = [];
     const ok = (g: string): boolean => !TIME_GLOBALS.has(g) && !CLIENT_GLOBALS.has(g) && !CHARACTER_GLOBALS.has(g) && !this.isWorldGlobal(g);
     for (const [g, v] of Object.entries(st.set)) if (ok(g)) out.push([g, v]);
+    // Finding 465: one count per WRITER, on the ledger the items use (096). A Skaal stone's script
+    // writes BM_Water 100 and BM_Stones 60 beside one `stones + 1`: both credited is still one stone.
+    const writers = this.ctx.stageWriters?.(questId.toLowerCase(), idx)?.filter((w) => w.length > 0) ?? [];
     for (const [g, n] of Object.entries(st.add)) {
       if (!ok(g) || st.set[g] !== undefined) continue;
+      const keys = writers.map((w) => `${w}|global:${g}`);
+      const had = this.ctx.players.getCached(m.charId)?.creditedItems ?? [];
+      if (keys.some((k) => had.includes(k))) continue;
+      if (keys.length > 0) this.ctx.players.update(m.charId, (doc) => {
+        doc.creditedItems = [...(doc.creditedItems ?? []), ...keys].slice(-MAX_CREDITED_ITEMS);
+      }, 'now');
       out.push([g, (this.storedGlobal(m.charId, g) ?? this.ctx.globalDefault?.(g) ?? 0) + n]);
     }
     return out;

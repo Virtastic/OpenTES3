@@ -847,7 +847,7 @@ export function parseScript(text) {
     for (const j of b.journals) standing.push({ quest: j.quest, index: j.index, rep: [...rep], raise, join });
   }
   // OT3-1063 (finding 087): per stage written in a block, the plain `set` statements (no ref) of
-  // that block: `set g to 1` -> [g, {v: 1}], `set g to g + 1` -> [g, {add: 1}], anything else
+  // that block: `set g to 1` -> [g, {v: 1}], `set g to g + 1` (or `( g + 1 )`) -> [g, {add: 1}], anything else
   // -> [g, null] (an expression party credit cannot repeat). Whether g is a global is the
   // scanner's call below (a script local of the same name is not one).
   const globalSets = [];
@@ -859,7 +859,11 @@ export function parseScript(text) {
       const [g, ...rhs] = e.args;
       let how = null;
       if (rhs.length === 1 && /^-?\d+$/.test(rhs[0])) how = { v: Number(rhs[0]) };
-      else if (rhs.length === 3 && rhs[0] === g && (rhs[1] === '+' || rhs[1] === '-') && /^\d+$/.test(rhs[2])) how = { add: (rhs[1] === '-' ? -1 : 1) * Number(rhs[2]) };
+      else {
+        // Finding 465: `set stones to ( stones + 1 )` is the same increment, one pair of brackets round it.
+        const m = /^(\S+?)\s*([+-])\s*(\d+)$/.exec(rhs.join(' ').replace(/^\(([^()]*)\)$/, '$1').trim());
+        if (m && m[1] === g) how = { add: (m[2] === '-' ? -1 : 1) * Number(m[3]) };
+      }
       sets.push([g, how]);
     }
     for (const j of b.journals) globalSets.push({ quest: j.quest, index: j.index, sets });

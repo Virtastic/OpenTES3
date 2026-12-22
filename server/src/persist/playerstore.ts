@@ -366,6 +366,7 @@ export interface PlayerDoc {
   // OT3-1063 (finding 096): the stage items party credit already gave this character, as
   // "<writer>|<item>" (writer: the stage's `info:`/`script:` source): one line's item is credited once,
   // whichever of the stages it writes credits it, and never again after a journal moved back. Capped.
+  // Finding 465: and the counted globals, as "<writer>|global:<name>" (a Skaal stone's `stones + 1`).
   creditedItems?: string[];
   // OT3-505: the engine's stolen-items registry (item id -> owner -> count), reported by the
   // client (PlayerStolen), handed back in the join record, moved by a trade. Capped (stolen.ts).

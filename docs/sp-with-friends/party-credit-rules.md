@@ -29,7 +29,7 @@ Counts: `node tools/scan-quests.mjs --data-dir play/mwdata` (Morrowind + Tribuna
 |---|---|---|---|
 | Journal + dated log entry | OT3-90, 100 | the stage, on the member's own calendar | all |
 | Topics | 085 | the topics the stage's line adds | 75 |
-| Story globals | 087 | set/add of story globals (never time, client, body or world globals) | 110 |
+| Story globals | 087, 465 | set/add of story globals (never time, client, body or world globals); a count once per writer (ledger `creditedItems`) | 122 |
 | Faction standing | 086 | reputation and PCRaiseRank, members in good standing only, capped at the last rank | 385 |
 | Faction join | 088 | PCJoinFaction (never a faction that expelled them; a rank is kept) | 6 |
 | Items | 095, 096, 098 | the line's AddItem, once per line and item (ledger `creditedItems`), never lost on a drop | 435 |
