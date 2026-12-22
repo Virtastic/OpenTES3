@@ -13157,6 +13157,15 @@ do
   local n = select(2, cr:gsub('!MWMP::isPuppet%(ptr%.getCellRef%(%)%.getRefNum%(%)%)', ''))
   check('CellStore::rest heals no copy (creatures and NPCs)', n == 2, tostring(n))
 end
+-- OT3-1063 finding 593: the werewolf's hide (werewolfrobe). The pack in the record holds the one worn at
+-- night, so a login as the wolf restored it and the change added a second; dawn took one.
+print('engine -- one werewolf hide, however the wolf came to be (finding 593)')
+do
+  local mm = io.open('./openmw/apps/openmw/mwmechanics/mechanicsmanagerimp.cpp'):read('*a')
+  local w = mm:match('void MechanicsManager::setWerewolf%(.-%)\n    {(.-)\n    }\n') or ''
+  check('the change wears a hide the pack already holds', w:find('if (robe == inv.end())\n                robe = inv.ContainerStore::add(hide, 1);', 1, true) ~= nil)
+  check('the change back takes every hide', w:find('inv.ContainerStore::remove(hide, inv.count(hide));', 1, true) ~= nil)
+end
 -- OT3-95: script classes. The engine consults the table; world scripts run on the holder only.
 print('scriptclasses.lua / engine -- each script class runs only where it should (OT3-95)')
 do

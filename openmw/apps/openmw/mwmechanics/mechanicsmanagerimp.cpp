@@ -2244,16 +2244,24 @@ namespace MWMechanics
 
         MWWorld::InventoryStore& inv = actor.getClass().getInventoryStore(actor);
 
+        // Finding 593: one hide, however the wolf came to be. A login as the wolf restores the pack with
+        // the hide it wore and then changes the body: a second was added each time and only one taken at
+        // dawn; the rest stayed in the pack, unseen (Class::showsInInventory) and with their weight.
+        const ESM::RefId hide = ESM::RefId::stringRefId("werewolfrobe");
         if (werewolf)
         {
             inv.unequipAll();
-            inv.equip(MWWorld::InventoryStore::Slot_Robe,
-                inv.ContainerStore::add(ESM::RefId::stringRefId("werewolfrobe"), 1));
+            MWWorld::ContainerStoreIterator robe = inv.begin();
+            while (robe != inv.end() && robe->getCellRef().getRefId() != hide)
+                ++robe;
+            if (robe == inv.end())
+                robe = inv.ContainerStore::add(hide, 1);
+            inv.equip(MWWorld::InventoryStore::Slot_Robe, robe);
         }
         else
         {
             inv.unequipSlot(MWWorld::InventoryStore::Slot_Robe);
-            inv.ContainerStore::remove(ESM::RefId::stringRefId("werewolfrobe"), 1);
+            inv.ContainerStore::remove(hide, inv.count(hide));
         }
 
         // An AVATAR on the peer fights with its owner's real form (backlog 152): the stat swap

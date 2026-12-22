@@ -261,6 +261,7 @@ export class ItemSources {
         this.count(s, 'unobservable-source-likely', 'chargen_cell'); continue;
       }
       if (isConjuredBound(id)) { this.count(s, 'explained', 'bound', 'class'); continue; } // conjured, temporary
+      if (id === 'werewolfrobe') { this.count(s, 'explained', 'form', 'class'); continue; } // finding 593: the engine's own hide on a werewolf
       if (isGenerated(id)) { this.count(s, 'explained', 'crafted', 'class'); continue; } // brewed / enchanted
       if (id === 'gold_001' && p.goldHint && now - p.goldHint.at <= CREDIT_BACK_MS) { this.count(s, 'explained', `gold_${p.goldHint.source}`, 'class'); continue; }
       const { left, kind, wild } = this.match(s, id, d, now);

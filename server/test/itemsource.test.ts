@@ -49,6 +49,9 @@ test('benign classes: baseline, chargen, bound, engine-minted, gold with a hint'
   s.observe(P('c3'), before(BASE), inv({ ...BASE, bound_dagger: 1, 'Generated:0x5': 1 }), 1000);
   assert.equal(got('explained', 'bound'), 1);
   assert.equal(got('explained', 'crafted'), 1);
+  // Finding 593: the hide the engine puts on a werewolf at each change is nobody's loot.
+  s.observe(P('c3w'), before(BASE), inv({ ...BASE, werewolfrobe: 1 }), 1000);
+  assert.equal(got('explained', 'form'), 1);
   s.observe(P('c4', { goldHint: { source: 'merchant', at: 900 } }), before({ gold_001: 10 }), inv({ gold_001: 300 }), 1000);
   assert.equal(got('explained', 'gold_merchant'), 1);
 });
