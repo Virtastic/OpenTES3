@@ -498,6 +498,9 @@ namespace OmwWgpu
         std::uint64_t waitingDraws() const;
         // OT3-1653: whether the texture is on the GPU as `src` describes it (its bytes are not needed again).
         bool textureUploaded(const TextureSource& src) const;
+        // OT3-2095: TextureSource::sampler of textures already drawn was changed: whatever was bound with the
+        // old ones is looked up again.
+        void samplersChanged();
 
         void beginPass(const PassTarget& target);
         void endPass();

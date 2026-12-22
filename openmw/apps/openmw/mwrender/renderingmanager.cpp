@@ -142,6 +142,15 @@ namespace
     };
 }
 
+#ifdef OMW_WEBGPU
+// OT3-2095: the WebGPU engine (wasm-build/webgpu/osg/osg_wgpu_bridge.cpp defines this): the filter or the
+// anisotropy of textures it already has was changed in place.
+namespace MWRender::WebGpu
+{
+    void textureFiltersChanged();
+}
+#endif
+
 namespace MWRender
 {
     class PreloadCommonAssetsWorkItem : public SceneUtil::WorkItem
@@ -1590,6 +1599,9 @@ namespace MWRender
 
         mTerrain->updateTextureFiltering();
         mWater->processChangedSettings({});
+#ifdef OMW_WEBGPU
+        WebGpu::textureFiltersChanged();
+#endif
 
         mViewer->startThreading();
     }

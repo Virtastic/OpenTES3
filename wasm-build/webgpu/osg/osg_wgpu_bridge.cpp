@@ -4852,6 +4852,28 @@ namespace MWRender::WebGpu
     }
 }
 
+// OT3-2095: the bridge half of the texture filter options (apps/openmw/mwrender/renderingmanager.cpp
+// updateTextureFiltering, OMW_WEBGPU only). textureSource keeps a texture's sampler with its upload, and a
+// filter set in place moves nothing it is checked against. Read again here, once per change of the option;
+// the pixels stay where they are.
+namespace MWRender::WebGpu
+{
+    void textureFiltersChanged()
+    {
+        bool changed = false;
+        for (auto& [tex, entry] : gTextures)
+        {
+            const SamplerDesc now = samplerOf(*tex);
+            if (now.key() == entry.src.sampler.key())
+                continue;
+            entry.src.sampler = now;
+            changed = true;
+        }
+        if (changed)
+            Scene::instance().samplersChanged();
+    }
+}
+
 // OT3-984: the bridge half of the opaque depth hook (apps/openmw/mwrender/transparentpass.cpp,
 // OMW_WEBGPU only). False while WebGPU is not running: TransparentDepthBinCallback then blits on GL
 // as before. True: the GL blit is skipped (it would reach only the hidden WebGL2 context); the

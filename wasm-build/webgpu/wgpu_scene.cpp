@@ -4161,6 +4161,11 @@ namespace OmwWgpu
         return mImpl->frameOpen;
     }
 
+    void Scene::samplersChanged()
+    {
+        ++mImpl->texGen;
+    }
+
     std::uint64_t Scene::waitingDraws() const
     {
         return mImpl->pipelineStats.waitingDraws;
