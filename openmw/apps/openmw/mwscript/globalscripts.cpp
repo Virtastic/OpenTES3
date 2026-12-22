@@ -154,6 +154,16 @@ namespace MWScript
         }
     }
 
+    void GlobalScripts::addScriptOnRecord(const ESM::RefId& name, const ESM::RefId& targetId)
+    {
+        if (isRunning(name))
+            return;
+        addScript(name);
+        const auto iter = mScripts.find(name);
+        if (iter != mScripts.end() && !targetId.empty())
+            iter->second->mTarget = std::make_pair(ESM::RefNum{}, targetId);
+    }
+
     void GlobalScripts::removeScript(const ESM::RefId& name)
     {
         const auto iter = mScripts.find(name);

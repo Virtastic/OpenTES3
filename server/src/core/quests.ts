@@ -167,6 +167,7 @@ export const QUEST_EVENTS = new Set([
 const MAX_SCRIPT_RUN_IDS = 512;
 // ...and an id there may carry a hyphen (vanilla BILL_TT_Bulfim_gra-Shugharz).
 const CENSUS_SCRIPT_ID = /^[A-Za-z0-9_ '-]{1,64}$/;
+const SCRIPT_TARGET_ID = /^[^\x00-\x1f\x7f]{1,64}$/; // finding 469: a record id
 // OT3-95: a script record id (MWScript ids are short; vanilla's longest is well under 32).
 const SCRIPT_ID = /^[A-Za-z0-9_ ]{1,64}$/;
 // A campaign's running global scripts: vanilla plus the expansions start well under a hundred.
@@ -1029,7 +1030,7 @@ export class Quests {
       }
       return out;
     };
-    const started = ids(body.get('started')), stopped = ids(body.get('stopped'));
+    const started = ids(body.get('started')), stopped = ids(body.get('stopped')), targets = body.get('targets');
     if (!started || !stopped || (started.length === 0 && stopped.length === 0)) {
       this.drop(player, 'GlobalScriptsUpdate', 'invalid shape');
       return;
@@ -1087,6 +1088,14 @@ export class Quests {
       doc.scripts = apply(doc.scripts);
       // OT3-278: a stopped script's locals go with it (a fresh StartScript starts fresh).
       if (doc.scriptVars) for (const s of stopped) delete doc.scriptVars[s];
+      // Finding 469: the NPC it was started on. A report without one keeps what is known.
+      if (doc.scriptTargets) for (const s of stopped) delete doc.scriptTargets[s];
+      if (targets instanceof Map) {
+        for (const [k, v] of targets) {
+          const id = typeof k === 'string' ? k.toLowerCase() : '', on = str(v)?.toLowerCase();
+          if (on && SCRIPT_TARGET_ID.test(on) && started.includes(id) && doc.scripts.includes(id)) (doc.scriptTargets ??= {})[id] = on;
+        }
+      }
     });
     if (started.length > 0) this.ctx.scriptsStarted?.(player, [...started]);
   }
@@ -1187,7 +1196,12 @@ export class Quests {
     const saved = player.system === true ? undefined : this.ctx.players.getCached(player.charId)?.scriptVars;
     const vars: Record<string, Record<string, number>> = {};
     for (const s of running) if (saved?.[s] && Object.keys(saved[s]!).length > 0) vars[s] = { ...saved[s]! };
-    player.peer.sendEvent('GlobalScriptsSync', { running: [...running], ...(Object.keys(vars).length > 0 ? { vars } : {}) });
+    // Finding 469: and the NPC each was started on (its orders without a ref mean that NPC).
+    const on = player.system === true ? undefined : this.ctx.players.getCached(player.charId)?.scriptTargets;
+    const targets: Record<string, string> = {};
+    for (const s of running) if (on?.[s]) targets[s] = on[s]!;
+    player.peer.sendEvent('GlobalScriptsSync', { running: [...running], ...(Object.keys(vars).length > 0 ? { vars } : {}),
+      ...(Object.keys(targets).length > 0 ? { targets } : {}) });
   }
 
   // OT3-541 / OT3-543: THE WORLD'S NEW GAME (core/worldsetup.ts). Vanilla's Startup, Tribunal's

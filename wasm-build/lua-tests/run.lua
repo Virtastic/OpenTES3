@@ -2809,6 +2809,28 @@ quests.tick(15)
 check('no change, no event', #scriptUpdates(env.calls) == 3)
 quests.handlers.MP_GlobalScriptsSync({ running = { 'MoveMehra', 'chargenstate' } })
 check('the join sync starts the campaign scripts and skips chargen ones', #startedIds == 1 and startedIds[1] == 'MoveMehra')
+-- Finding 469: a script a dialogue result started runs on the speaker; the relog must put it back on that NPC.
+do
+  local onNpc = {}
+  env.mp.startGlobalScript = function(id, _, _, rec) onNpc[id] = rec or false end
+  env.mp.globalScriptTargets = function() return { KarrodMovement = 'King Hlaalu Helseth' } end
+  running = { 'VampireCheck', 'KarrodMovement' }
+  quests.tick(20)
+  ups = scriptUpdates(env.calls)
+  local last = ups[#ups]
+  check('469: the report names the NPC a script was started on', #last.started == 1 and last.targets ~= nil
+    and last.targets.karrodmovement == 'king hlaalu helseth')
+  local n = #ups
+  quests.tick(25)
+  check('469: and only once', #scriptUpdates(env.calls) == n)
+  quests.handlers.MP_GlobalScriptsSync({ running = { 'karrodmovement', 'vampirecheck' }, targets = { karrodmovement = 'king hlaalu helseth' } })
+  check('469: the join sync starts it on that NPC, and the rest on nobody', onNpc.karrodmovement == 'king hlaalu helseth' and onNpc.vampirecheck == false)
+  env.mp.globalScriptTargets = nil -- an engine without the binding
+  running = { 'VampireCheck', 'KarrodMovement', 'Sleepers' }
+  quests.tick(30)
+  ups = scriptUpdates(env.calls)
+  check('469: no binding, no targets, the list still goes', ups[#ups].started[1] == 'sleepers' and ups[#ups].targets == nil)
+end
 
 -- ============================================================ quests.lua: the bot's talk activates the NPC it measured (s717)
 print('quests.lua -- testActivateNpc takes the NPC the bot measured, and says what it saw when it finds none')

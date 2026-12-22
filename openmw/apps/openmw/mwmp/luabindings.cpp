@@ -2150,6 +2150,15 @@ namespace MWMP
                     out[i++] = id.serializeText();
             return out;
         };
+        // Finding 469: { script id -> record id it was started on }, for the running ones that have a target.
+        api["globalScriptTargets"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            for (const auto& [id, desc] : MWBase::Environment::get().getScriptManager()->getGlobalScripts().getScripts())
+                if (desc->mRunning)
+                    if (const ESM::RefId target = desc->getId(); !target.empty())
+                        out[id.serializeText()] = target.serializeText();
+            return out;
+        };
         // 1.7.1: the topics the player KNOWS (DialogueManager::mKnownTopics) -- what AddTopic
         // and a conversation's hyperlinks unlock, and what NPCs offer. journal(player).topics
         // holds only the topics actually asked about, so an AddTopic unlock never travelled.
@@ -2162,7 +2171,8 @@ namespace MWMP
             return out;
         };
         api["startGlobalScript"] = [luaManager = context.mLuaManager](
-                                       std::string_view id, sol::optional<int> by, sol::optional<sol::object> target) {
+                                       std::string_view id, sol::optional<int> by, sol::optional<sol::object> target,
+                                       sol::optional<std::string_view> targetId) {
             // stringRefId, not deserializeText: the latter only resolves ids already interned
             // (see getDeadCount above) and a script this session never ran is exactly that.
             ESM::RefId script = ESM::RefId::stringRefId(id);
@@ -2173,16 +2183,21 @@ namespace MWMP
             ESM::RefNum targetRef;
             if (target && target->is<MWLua::Object>())
                 targetRef = target->as<MWLua::Object>().id();
+            // Finding 469: the relog names the record instead; its cell need not be loaded.
+            const ESM::RefId targetRecord = targetId ? ESM::RefId::stringRefId(*targetId) : ESM::RefId();
             // Queued like setDeadCount: script bookkeeping belongs to the main update, not a
             // Lua call in the middle of it. An unknown record logs and does nothing (addScript).
             luaManager->addAction(
-                [script, causer, targetRef] {
+                [script, causer, targetRef, targetRecord] {
                     if (causer > 0)
                         setGlobalScriptCauser(script.getRefIdString(), causer);
+                    auto& globals = MWBase::Environment::get().getScriptManager()->getGlobalScripts();
+                    if (!targetRecord.empty())
+                        return globals.addScriptOnRecord(script, targetRecord);
                     MWWorld::Ptr ptr;
                     if (targetRef.isSet())
                         ptr = MWBase::Environment::get().getWorldModel()->getPtr(targetRef);
-                    MWBase::Environment::get().getScriptManager()->getGlobalScripts().addScript(script, ptr);
+                    globals.addScript(script, ptr);
                 },
                 "MPStartGlobalScript");
         };

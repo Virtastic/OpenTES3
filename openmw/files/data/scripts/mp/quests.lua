@@ -1650,16 +1650,31 @@ local function diffGlobalScripts()
             now[string.lower(id)] = true
         end
     end
-    local started, stopped = {}, {}
-    for id in pairs(now) do
-        if not (reportedScripts and reportedScripts[id]) then started[#started + 1] = id end
+    -- Finding 469: the record a script was started on (a dialogue result's StartScript: the speaker).
+    -- Its orders without a ref mean that NPC, so the relog has to start it there again.
+    if client and mp.globalScriptTargets then
+        local okT, on = pcall(mp.globalScriptTargets)
+        for id, rec in pairs(okT and type(on) == 'table' and on or {}) do
+            if type(rec) == 'string' and rec ~= '' and now[string.lower(id)] then now[string.lower(id)] = string.lower(rec) end
+        end
+    end
+    local started, stopped, targets = {}, {}, nil
+    for id, on in pairs(now) do
+        local was = reportedScripts and reportedScripts[id]
+        if not was or (on ~= true and was ~= on) then
+            started[#started + 1] = id
+            if on ~= true then
+                targets = targets or {}
+                targets[id] = on
+            end
+        end
     end
     for id in pairs(reportedScripts or {}) do
         if not now[id] then stopped[#stopped + 1] = id end
     end
     reportedScripts = now
     if #started > 0 or #stopped > 0 then
-        mp.sendEvent('GlobalScriptsUpdate', { started = started, stopped = stopped })
+        mp.sendEvent('GlobalScriptsUpdate', { started = started, stopped = stopped, targets = targets })
     end
     diffScriptVars(now) -- OT3-278 (after the list: the server files vars only for listed scripts)
 end
@@ -1709,9 +1724,10 @@ handlers.MP_GlobalScriptsSync = function(data)
         pendingVarsUntil = core.getRealTime() + 30
     end
     local n = 0
+    local targets = type(data.targets) == 'table' and data.targets or {} -- finding 469
     for _, id in ipairs(data.running) do
         if type(id) == 'string' and scriptIsCampaign(id) then
-            local ok, err = pcall(mp.startGlobalScript, id)
+            local ok, err = pcall(mp.startGlobalScript, id, nil, nil, targets[string.lower(id)])
             if ok then n = n + 1
             else print('[mp] global scripts: could not start "' .. id .. '": ' .. tostring(err)) end
         end

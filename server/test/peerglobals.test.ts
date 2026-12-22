@@ -374,6 +374,23 @@ test('global script locals are stored on the character, bounded, dropped on stop
   assert.equal((h.docs.get('c1') as { scriptVars: Record<string, unknown> }).scriptVars['sleepers'], undefined);
 });
 
+// Finding 469: `StartScript` in a dialogue result runs on the speaker. The save game keeps that target; the record here did not, and
+// a relog started KarrodMovement (TR_Champion 20) with no ref: its `AiWander` threw before `Karrod->StartCombat Player`.
+test('finding 469: the NPC a global script was started on is kept with it and handed back at join', () => {
+  const h = harness(undefined);
+  const a = h.add(1);
+  const doc = () => h.docs.get('c1') as { scriptTargets?: Record<string, string> };
+  h.quests.handleEvent(a, 'GlobalScriptsUpdate', ev({ started: new Map([[1, 'KarrodMovement'], [2, 'sleepers']]),
+    targets: new Map<string, unknown>([['KarrodMovement', 'King Hlaalu Helseth'], ['notmine', 'fargoth'], ['sleepers', 7]]) }));
+  assert.deepEqual(doc().scriptTargets, { karrodmovement: 'king hlaalu helseth' }, 'only a listed script, only a record id');
+  h.quests.sendScriptsSync(a);
+  assert.deepEqual(sentOf(a, 'GlobalScriptsSync').at(-1), { running: ['karrodmovement', 'sleepers'], targets: { karrodmovement: 'king hlaalu helseth' } });
+  h.quests.handleEvent(a, 'GlobalScriptsUpdate', ev({ started: new Map([[1, 'karrodmovement']]) }));
+  assert.deepEqual(doc().scriptTargets, { karrodmovement: 'king hlaalu helseth' }, 'a report without a target forgets nothing');
+  h.quests.handleEvent(a, 'GlobalScriptsUpdate', ev({ stopped: new Map([[1, 'karrodmovement']]) }));
+  assert.equal(doc().scriptTargets?.['karrodmovement'], undefined, 'gone with the script');
+});
+
 // OT3-348: PCKnownWerewolf is the character's alone, but the peer's NPCs must judge that body by
 // it: a change reaches the peer as AvatarKnownWerewolf (only on a change), and AvatarState seeds kw.
 test('a known werewolf: the peer hears the change once, and AvatarState carries kw (OT3-348)', async () => {
