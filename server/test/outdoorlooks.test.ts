@@ -86,3 +86,8 @@ test('shore on low (OT3-2489): the tint is part of the water colour, so ?shore=1
   assert.deepEqual(v('tier=low&shore=1', { off: ['uwcolor'] }), ['0', 'true', false]);
   assert.deepEqual(v('tier=mid&shore=1'), ['2', 'true', true]);
 });
+
+test('aniso (OT3-2487): 16 on every tier; ?aniso=8 for a picture to judge, and nothing else', opts, () => {
+  const v = (q: string) => boot(`?stream&${q}`).cfg.get('General/anisotropy');
+  assert.deepEqual([v('tier=low'), v('tier=mid'), v('tier=high'), v('tier=low&aniso=8'), v('tier=low&aniso=4'), v('tier=low&aniso=99')], ['16', '16', '16', '8', '4', '16']);
+});

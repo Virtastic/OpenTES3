@@ -5428,7 +5428,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // creation and applied per-texture by the patched OSG. The engine default is only 4x;
            // bump the web build to 16x for crisp ground/road/floor textures at grazing angles
            // (the single biggest cheap sharpness win, near-zero cost on modern GPUs).
-           'anisotropy = 16\n' +
+           // ?aniso=2|4|8|16 for the A/B (OT3-2487): 8 saves an integrated GPU an estimated 0.3 to 0.6 ms, and
+           // ground seen at a flat angle from about 20 m on is a little softer.
+           'anisotropy = ' + ((/[?&]aniso=(2|4|8|16)(?:&|#|$)/.exec(location.search)||[])[1] || '16') + '\n' +
            // Trilinear mip filtering (engine default is 'nearest' mip = visible mip seams). Smooth
            // blending between mip levels; pairs with anisotropy=16. Cheap. ?mipnearest=1 reverts (QA).
            'texture mipmap = ' + (/[?&]mipnearest=1\b/.test(location.search) ? 'nearest' : 'linear') + '\n' +
