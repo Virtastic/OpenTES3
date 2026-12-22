@@ -247,3 +247,26 @@ test('788: what players sold to him is there once, and one who stands up again i
   await settle();
   assert.equal(await purse(), 30, 'and trades again');
 });
+
+// What becomes of a quest item its owner lays down before the hand-in: a home chest keeps it for them alone, and a
+// companion's or a pack animal's pack, which is one for everybody, does not take it. Checked, no defect.
+test('a quest item put away before the hand-in is still its owner\'s', async (t) => {
+  const w = await world(t);
+  const chest = { ref: R(60) }, companion = { ref: R(82) };
+  w.holds(chest, ['candle']);
+  w.holds(companion, ['candle'], { gold: 0 });
+  await settle();
+  const [a, b, c] = w.three;
+  for (const p of [a!, b!]) p.c.sendEvent('PlayerInventory', { items: [{ id: QUEST, n: 1 }] });
+  await settle();
+  const put = async (p: World['three'][number], at: Body, opId: number): Promise<unknown[]> => {
+    p.c.sendEvent('ContainerOpRequest', { ...at, cellKey: CELL, opId, op: 'put', itemId: QUEST, n: 1 } as never);
+    const r = (await p.c.waitEvent('ContainerOpResult', (v) => (v as Body)['opId'] === opId)).value as Body;
+    return [r['ok'], r['reason'] ?? r['code'] ?? null];
+  };
+  assert.deepEqual(await put(a!, companion, 901), [false, 'bound'], 'the companion\'s pack does not take it');
+  assert.equal((await put(a!, chest, 902))[0], true, 'the chest does');
+  assert.equal(await c!.take(chest, QUEST), false, 'a third player finds nothing in the chest');
+  assert.equal((await put(b!, chest, 903))[0], true, 'a second one lays their own beside it');
+  for (const p of [a!, b!]) assert.deepEqual([await p.take(chest, QUEST), await p.take(chest, QUEST)], [true, false], `${p.name} takes their own back, once`);
+});
