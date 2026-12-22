@@ -6489,6 +6489,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          var getHandle = function(){ return idb('readonly', function(st){ return st.get('mwdata'); }); };
          var putHandle = function(h){ return idb('readwrite', function(st){ return st.put(h, 'mwdata'); }); };
 
+         // Finding 1085: Windows keeps browsers out of Program Files, and Steam puts the game there.
+         var WIN_HINT = /win/i.test(navigator.platform || navigator.userAgent || '') && !/darwin/i.test(navigator.platform || '')
+           ? ' Windows does not let a browser open folders under Program Files, where Steam puts the game: copy the Data Files folder to Documents and choose the copy.' : '';
+         var NOT_THERE = 'Morrowind.esm and Morrowind.bsa were not found there. Pick the "Data Files" folder inside your Morrowind install.' + WIN_HINT;
+
          // The chooser panel, in the page's own dialog style (fatalOverlay's box).
          var wrap, note;
          function panel(remembered){
@@ -6529,7 +6534,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              if (!window.showDirectoryPicker) { dirInput.click(); return; }
              var h;
              try { h = await window.showDirectoryPicker({ id: 'mwdata', mode: 'read' }); }
-             catch(e){ if (e && e.name === 'AbortError') return; say('The folder could not be opened (' + (e && e.message || e) + ').'); return; }
+             catch(e){
+               // Finding 1085. A second press while the picker is open is nothing to tell. Chrome answers a folder
+               // under Program Files with its own "system files" box, and closing that arrives here as a cancel.
+               if (/already active/i.test((e && e.message) || '')) return;
+               if (e && e.name === 'AbortError') { if (WIN_HINT) say('No folder was chosen.' + WIN_HINT); return; }
+               if (e && e.name === 'SecurityError') { say('The browser would not open that folder.' + WIN_HINT); return; }
+               say('The folder could not be opened (' + (e && e.message || e) + ').'); return;
+             }
              try { await putHandle(h); } catch(e){ /* remembering is a convenience */ }
              fromHandle(h);
            };
@@ -6538,13 +6550,39 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          function say(m){ if (note) note.textContent = m; append('[local] ' + m, 'err'); }
          function busy(on){ if (wrap) wrap.querySelectorAll('button').forEach(function(b){ b.disabled = on; }); }
 
-         // A Morrowind install root (with "Data Files" inside) is accepted as well as Data Files.
+         // Data Files itself, the install around it, or a folder up to three above it (finding 1085: live,
+         // no player told "not found there" got in that session). Only folder names are read on the way, level by level.
+         async function findData(root){
+           for (var level = [root], d = 0; d <= 3 && level.length; d++) {
+             var next = [], only = null;
+             for (const h of level) {
+               var esm = false, bsa = false;
+               try {
+                 for await (const ent of h.entries()) {
+                   var n = ent[0].toLowerCase();
+                   if (ent[1].kind === 'directory') { if (n === 'data files') next.unshift(ent[1]); else if (next.length < 500) next.push(ent[1]); }
+                   else if (n === 'morrowind.esm') esm = true;
+                   else if (n === 'morrowind.bsa') bsa = true;
+                 }
+               } catch(e){ if (h === root) throw e; }
+               if (esm && bsa) return h;
+               if (esm && !only) only = h;
+             }
+             if (only) return only;
+             level = next;
+           }
+           return null;
+         }
+         function readFailed(e){
+           busy(false);
+           say(e && e.name === 'NotFoundError' ? 'The folder, or a file in it, is no longer there. Choose the folder again.'
+             : 'Reading the folder failed: ' + (e && e.message || e));
+         }
          async function fromHandle(root){
            busy(true);
            try {
-             var top = {};
-             for await (const ent of root.entries()) top[ent[0].toLowerCase()] = ent[1];
-             if (!top['morrowind.esm'] && top['data files'] && top['data files'].kind === 'directory') root = top['data files'];
+             root = await findData(root);
+             if (!root) { busy(false); say(NOT_THERE); return; }
              var list = [];
              async function walk(h, prefix){
                for await (const ent of h.entries()){
@@ -6564,7 +6602,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              }
              await mountAll(sized.map(function(f){ return { rel: f.rel, size: f.size, blob: function(){ return f.handle.getFile(); },
                mount: function(p){ StreamFS.mountLocal(p, f.handle, f.size); } }; }));
-           } catch(e){ busy(false); say('Reading the folder failed: ' + (e && e.message || e)); }
+           } catch(e){ readFailed(e); }
          }
          async function fromFiles(files){
            busy(true);
@@ -6573,14 +6611,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              var rel = String(f.webkitRelativePath || f.name).split('/').slice(1).join('/') || f.name;
              return { rel: rel, file: f };
            });
-           if (!arr.some(function(f){ return /^morrowind\.esm$/i.test(f.rel); })) {
-             var sub = arr.filter(function(f){ return /^data files\//i.test(f.rel); });
-             if (sub.length) arr = sub.map(function(f){ return { rel: f.rel.slice('data files/'.length), file: f.file }; });
-           }
+           // The same search as findData, over the list the browser made.
+           var at = null;
+           arr.forEach(function(f){
+             var m = /^((?:[^/]+\/){0,3})morrowind\.esm$/i.exec(f.rel);
+             if (m && (at === null || m[1].split('/').length < at.split('/').length)) at = m[1];
+           });
+           if (at) arr = arr.filter(function(f){ return f.rel.indexOf(at) === 0; }).map(function(f){ return { rel: f.rel.slice(at.length), file: f.file }; });
            try {
              await mountAll(arr.map(function(f){ return { rel: f.rel, size: f.file.size, blob: function(){ return Promise.resolve(f.file); },
                mount: function(p){ StreamFS.mountBlob(p, f.file, f.file.size); } }; }));
-           } catch(e){ busy(false); say('Reading the folder failed: ' + (e && e.message || e)); }
+           } catch(e){ readFailed(e); }
          }
 
          // OT3-1495: a loose plugin whose master is not in the folder (live: TR_Mainland.esm without
@@ -6612,7 +6653,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            files.forEach(function(f){ if (f.rel.indexOf('/') < 0) rootFiles.set(f.rel.toLowerCase(), f.rel); });
            if (!rootFiles.has('morrowind.esm') || !rootFiles.has('morrowind.bsa')) {
              busy(false);
-             say('Morrowind.esm and Morrowind.bsa were not found there. Pick the "Data Files" folder inside your Morrowind install.');
+             say(NOT_THERE);
              return;
            }
            if (!skip) {
