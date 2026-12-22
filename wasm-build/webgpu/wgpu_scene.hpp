@@ -500,6 +500,9 @@ namespace OmwWgpu
         std::uint64_t deferredDraws() const;
         // OT3-1653: whether the texture is on the GPU as `src` describes it (its bytes are not needed again).
         bool textureUploaded(const TextureSource& src) const;
+        // OT3-2219: the uniforms and samplers the baked module of this GLSL (as WebGL would compile it) reads;
+        // false when the bake does not hold it (wg_gllink.hpp Resolver).
+        bool bakedNames(const std::string& glsl, std::vector<omw::wg::gllink::Name>& out) const;
         // OT3-2095: TextureSource::sampler of textures already drawn was changed: whatever was bound with the
         // old ones is looked up again.
         void samplersChanged();

@@ -4275,6 +4275,32 @@ namespace OmwWgpu
         return it != mImpl->textures.end() && it->second.version == src.version;
     }
 
+    bool Scene::bakedNames(const std::string& glsl, std::vector<omw::wg::gllink::Name>& out) const
+    {
+        out.clear();
+        if (!ready() || glsl.empty())
+            return false;
+        const std::string hash16 = sha256Hex(glsl).substr(0, 16);
+        // The clip variant of a vertex shader too: it reads the plane its base may not.
+        for (const char* stage : { "vert", "frag" })
+        {
+            bool found = false;
+            for (const char* variant : { "", ".clip" })
+            {
+                const std::string path = mImpl->wgslRoot + "/" + hash16 + "." + stage + variant + ".wgsl";
+                std::string code, reflect, error;
+                Reflection r;
+                if (!readFile(path, code) || !readFile(path + ".reflect", reflect) || !parseReflection(reflect, r, error))
+                    continue;
+                found = true;
+                namesRead(r, code, out);
+            }
+            if (found)
+                return true;
+        }
+        return false;
+    }
+
     void Scene::setWgslRoot(std::string root)
     {
         mImpl->wgslRoot = std::move(root);

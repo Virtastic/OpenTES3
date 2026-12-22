@@ -35,6 +35,8 @@
 
 #pragma once
 
+#include "wg_gllink.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -716,6 +718,9 @@ namespace OmwWgpu
     // Parses the `.reflect` sidecar of a WGSL module (format in docs/WEBGPU.md "WG5 <-> WG6
     // module contract"). Unknown directives are an error: a newer bake must bump the version.
     bool parseReflection(std::string_view text, Reflection& out, std::string& error);
+    // OT3-2219: the uniforms and samplers of a module its WGSL reads, added to `out` (once each) with their
+    // GL types, as a linked GL program lists its active ones (wg_gllink.hpp).
+    void namesRead(const Reflection& r, std::string_view wgsl, std::vector<omw::wg::gllink::Name>& out);
 
     // Writes `count` source values into a block at `offset` with WGSL layout. Floats come as
     // floats; matrices as GL hands them to glUniformMatrix*fv (column-major, 9 or 16 floats per

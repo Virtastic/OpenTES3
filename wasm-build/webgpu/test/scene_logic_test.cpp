@@ -850,6 +850,29 @@ int main()
         CHECK(r.inputs.size() == 3 && r.inputs[2].slot == VertexSlot::TexCoord && r.inputs[2].index == 0);
         CHECK(r.writesClipDistances);
 
+        // OT3-2219: of those, what the module's WGSL reads (a member it only declares is not), once each.
+        {
+            std::vector<omw::wg::gllink::Name> names;
+            const char* wgsl = "struct A { osg_ProjectionMatrix: mat4x4<f32>, clipPlane: vec4<f32>, }\n"
+                               "struct B { osg_ModelViewMatrix: mat4x4<f32>, osg_NormalMatrix: mat3x3<f32>, }\n"
+                               "var diffuseMap: texture_2d<f32>;\n"
+                               "fn main_1() { let a = u.osg_ProjectionMatrix; let b = v.osg_ModelViewMatrix;\n"
+                               " let c = textureLoad(diffuseMap, p, 0); }\n";
+            namesRead(r, wgsl, names);
+            namesRead(r, wgsl, names); // the other variant of the same source
+            CHECK_EQ(names.size(), 3u);
+            CHECK(names.size() == 3 && names[0].name == "osg_ProjectionMatrix" && names[0].type == 0x8B5C && names[0].size == 1);
+            CHECK(names.size() == 3 && names[1].name == "osg_ModelViewMatrix");
+            CHECK(names.size() == 3 && names[2].name == "diffuseMap" && names[2].type == 0x8B5E);
+            Reflection lights;
+            CHECK(parseReflection("omw-wgsl-reflect 1\nstage fragment\nblock 0 3 2064\nuniform 0 3 0 int 0 PointLightCount\n"
+                                  "uniform 0 3 16 mat4 32 LightBuffer\n", lights, err));
+            names.clear();
+            namesRead(lights, "struct L { PointLightCount: i32, LightBuffer: array<mat4x4<f32>, 32>, }\n"
+                              "fn f() { let m = l.LightBuffer[i]; }", names);
+            CHECK(names.size() == 1 && names[0].name == "LightBuffer" && names[0].size == 32);
+        }
+
         const char* comp = "omw-wgsl-reflect 1\nstage compute\nworkgroup 16 16 1\n"
                            "storage 0 0 0 rgba16float write imageOut\n"
                            "storage 0 1 1 rgba16float read imageIn\n";

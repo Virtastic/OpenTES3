@@ -64,6 +64,7 @@
 
 #include "../wg_api.hpp"
 #include "../wg_device.hpp"
+#include "../wg_gllink.hpp"
 #include "../wg_glquiet.hpp"
 #include "../wg_gui.hpp"
 #include "../wg_keep.hpp"
@@ -1944,6 +1945,27 @@ namespace
     // (loud again) restores them even when nothing is recorded any more.
     omw::wg::glquiet::QuietExtensions<osg::GLExtensions> gQuietExtensions;
 
+    // Finding 826 (OT3-2219): a program the bake holds is neither compiled nor linked in the hidden context
+    // (wg_gllink.hpp): both wait for the driver's compiler on the main thread, about 25 times in the first
+    // world frame. ?wgrealgl=1 / __omwWgpuRealGl = true: compiled as before, to compare.
+    omw::wg::gllink::Programs<osg::GLExtensions> gPrograms;
+
+    void quietPrograms(osg::GLExtensions& ext, bool quiet)
+    {
+        static const bool real = EM_ASM_INT({
+            var m = /[?&]wgrealgl=([01])(&|#|$)/.exec(typeof location !== "undefined" ? location.search : "");
+            return m ? (m[1] === "1" ? 1 : 0) : globalThis.__omwWgpuRealGl === true ? 1 : 0;
+        });
+        if (real)
+            return;
+        if (quiet
+            && gPrograms.install(ext, [](const std::string& glsl, std::vector<omw::wg::gllink::Name>& out) {
+                   return Scene::instance().bakedNames(glsl, out);
+               }))
+            std::printf("[gpu] hidden GL quiet: baked programs are not compiled in WebGL (?wgrealgl=1 compiles them)\n");
+        gPrograms.quiet(quiet);
+    }
+
     bool hiddenGlQuietNow()
     {
         return gQuietExtensions.quiet();
@@ -1979,6 +2001,7 @@ namespace
         osg::GLExtensions* ext = osg::GLExtensions::Get(state->getContextID(), false);
         if (!ext)
             return;
+        quietPrograms(*ext, quiet); // before silence(): what it saves for a loud context is this glUseProgram
         if (quiet)
         {
             gQuietExtensions.silence(*ext);
