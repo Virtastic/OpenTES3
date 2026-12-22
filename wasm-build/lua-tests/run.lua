@@ -18503,8 +18503,39 @@ do
     check('the record catching up changes nothing', inv:countOf('iron arrow') == 19)
     doc(29, 3) -- the owner buys ten
     check('ten bought land', inv:countOf('iron arrow') == 29)
+    local C, clock = package.loaded['openmw.core'], 100 -- finding 535: a lower count waits 2 s
+    local realTime = C.getRealTime
+    C.getRealTime = function() return clock end
     doc(25, 3) -- the owner fired four the body did not (or sold them)
-    check('a lower doc sheds', inv:countOf('iron arrow') == 25)
+    clock = clock + 2.1; av.applyAvatarDoc(6); frame()
+    check('a lower doc sheds', inv:countOf('iron arrow') == 25, tostring(inv:countOf('iron arrow')))
+    -- Finding 535 (OT3-1969). The owner looses an arrow; its record says so `lag` s before this body looses the
+    -- same one (live 2026-12-13: 50 ms after the release).
+    local function loose() for _, it in ipairs(inv:getAll()) do if it.recordId == 'iron arrow' then it:remove(1) return true end end return false end
+    local function volley(from, lag, every)
+      local shots = 0
+      for n = from - 1, 0, -1 do
+        if n > 0 then doc(n, 3) else av.avatarDocs[6] = { inventory = { { id = 'p_restore_health_s', n = 3 } } }; av.applyAvatarDoc(6); frame() end
+        clock = clock + lag
+        if loose() then shots = shots + 1 end
+        clock = clock + every - lag
+        for _, w in pairs(av.spendWait or {}) do for _, at in pairs(w.at) do if clock >= at then av.applyAvatarDoc(6); frame() break end end end
+      end
+      return shots
+    end
+    check('finding 535: a quiver of 25 is 25 shots, the last one too', volley(25, 0.1, 3) == 25, 'left ' .. inv:countOf('iron arrow'))
+    doc(10, 3)
+    check('finding 535: control: ten bought land', inv:countOf('iron arrow') == 10, tostring(inv:countOf('iron arrow')))
+    local shots = volley(10, 0.1, 1.5)
+    check('finding 535: ...and shot quickly all ten leave', shots == 10, tostring(shots))
+    doc(10, 3); doc(4, 3)
+    check('finding 535: control: six sold are still there for a moment', inv:countOf('iron arrow') == 10, tostring(inv:countOf('iron arrow')))
+    clock = clock + 2.1
+    if av.spendWait then av.avatarDocDirty[6] = nil; av.tickSpendWait(clock) end
+    check('finding 535: control: ...then the doc is applied again', av.avatarDocDirty[6] == true)
+    av.applyAvatarDoc(6); frame()
+    check('finding 535: control: ...and they are gone', inv:countOf('iron arrow') == 4, tostring(inv:countOf('iron arrow')))
+    doc(25, 3); C.getRealTime = realTime
     for _, it in ipairs(inv:getAll()) do if it.recordId == 'p_restore_health_s' then it:remove(1) end end
     doc(25, 3)
     check('a record the body never spends itself is still the doc\'s (re-granted)', inv:countOf('p_restore_health_s') == 3)

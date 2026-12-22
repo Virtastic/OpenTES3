@@ -108,6 +108,10 @@ end
 -- able to do (a frame later: the engine applies a Lua inventory change at the end of the
 -- frame). Drained by shedProbeTick on the peer.
 local shedProbeAt = {}
+-- id -> { obj = body id, at = { recordId -> when } }: lower counts of ammunition and thrown weapons
+-- waiting for the shot they may be (finding 535, reconcile.spendableCut). When one is due the doc held
+-- is applied again (shedProbeTick marks it).
+M.spendWait = {}
 
 -- WHO OWNS WHAT A DOC CARRIES (OT3-278; the same table is in server/PROTOCOL.md at AvatarState).
 -- A doc is re-applied on every inventory / attribute / skill / level / spellbook change, and
@@ -133,7 +137,8 @@ local shedProbeAt = {}
 --                                                         `cure` (OT3-300) whoever granted it
 --   (a gain/cure that lands with no body yet -- a handover -- is folded into the held doc's seed)
 --   inventory counts                              client  as listed, except ammunition / thrown weapons
---                                                         (the body looses them): fall to the doc, rise only
+--                                                         (the body looses them): fall to the doc once it has
+--                                                         settled (reconcile.spendableCut), rise only
 --                                                         by what the doc gained (reconcile.spendableWant)
 --   item condition / charge / soul                both    first doc seeds; then only stacks whose client
 --                                                         stamp (itemStatesV) is newer than applied
@@ -247,9 +252,25 @@ local function applyAvatarDoc(id)
         local prevC = avatarDocCounts[id]
         local prevCounts = (prevC and prevC.obj == obj.id) and prevC.counts or nil
         if prevCounts then
+            -- Finding 535: a lower count waits until the shot it may be has left (spendableCut).
+            local w = M.spendWait[id]
+            if not w or w.obj ~= obj.id then w = { obj = obj.id, at = {} }; M.spendWait[id] = w end
+            local nowS = core.getRealTime()
             for _, e in ipairs(items) do
                 if isSpendable(e.id) then
-                    e.n = reconcile.spendableWant(e.n, prevCounts[e.id], reconcile.held(inventory, key, e.id))
+                    local held = reconcile.held(inventory, key, e.id)
+                    e.n = reconcile.spendableCut(w.at, e.id, reconcile.spendableWant(e.n, prevCounts[e.id], held),
+                        e.n < (prevCounts[e.id] or 0), held, nowS)
+                end
+            end
+            -- ...and the last one: the doc no longer lists the record at all.
+            if doc.inventory ~= nil then
+                local gone = {}
+                for rid in pairs(prevCounts) do if not counts[rid] and isSpendable(rid) then gone[rid] = true end end
+                for rid in pairs(w.at) do if not counts[rid] then gone[rid] = true end end
+                for rid in pairs(gone) do
+                    local n = reconcile.spendableCut(w.at, rid, 0, prevCounts[rid] ~= nil, reconcile.held(inventory, key, rid), nowS)
+                    if n > 0 then items[#items + 1] = { id = rid, n = n } end
                 end
             end
         end
@@ -560,7 +581,13 @@ end
 -- WHAT A SHED LEFT THE BODY ABLE TO DO (backlog 507), read a frame after the shed so the
 -- engine has applied it. One line per shed: encumbrance against capacity says whether the
 -- weight is still the reason the avatar will not walk, and the item line says what is left.
+function M.tickSpendWait(now)
+    for id, w in pairs(M.spendWait) do
+        for _, at in pairs(w.at) do if now >= at then avatarDocDirty[id] = true end end
+    end
+end
 local function shedProbeTick(now)
+    M.tickSpendWait(now)
     for id, at in pairs(shedProbeAt) do
         if now >= at then
             shedProbeAt[id] = nil
@@ -1840,6 +1867,7 @@ function M.forgetPlayer(id)
     avatarDocFails[id] = nil
     spellAddPending[id] = nil
     shedProbeAt[id] = nil
+    M.spendWait[id] = nil
     deadMismatchAt[id] = nil
     avatarBoundLast[id] = nil
     fallheal.forget(id) -- OT3-895

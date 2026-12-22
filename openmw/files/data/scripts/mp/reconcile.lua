@@ -578,6 +578,21 @@ end
 function R.spendableWant(docNow, docPrev, held)
     return math.min(docNow, held + math.max(0, docNow - (docPrev or 0)))
 end
+-- Finding 535: A LOWER COUNT WAITS FOR THE SHOT IT MAY BE. The owner's record can say one arrow fewer
+-- just before this body looses that same arrow (live 2026-12-13: 50 ms after the release). Taking one
+-- off then, and the shot taking another, left the body one short for good, and the last arrow of every
+-- quiver was shot by nobody. So a lower count is applied only once the record has not fallen for
+-- SPEND_SETTLE: by then the shot has left, and a count the shot did not explain (sold, dropped, a shot
+-- this body never loosed) still comes off. `wait` is this body's { record -> when }; `fell`: this
+-- doc lists fewer than the one before. Returns the count to use now.
+R.SPEND_SETTLE = 2.0
+function R.spendableCut(wait, rid, want, fell, held, now)
+    if want >= held then wait[rid] = nil; return want end
+    if fell or not wait[rid] then wait[rid] = now + R.SPEND_SETTLE end
+    if now < wait[rid] then return held end
+    wait[rid] = nil
+    return want
+end
 
 -- ---------------------------------------------------------------- item states a doc may write
 -- Which of a record's item-state entries a doc applied to an avatar body may write (OT3-278).
