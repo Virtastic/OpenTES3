@@ -2252,6 +2252,7 @@ function omwBootResourceMarks(entries){
  function omwGpuOverlay(title, detail){
    var M = window.Module, playing = !window.__omwMPEnabled && !!(M && M.__omwRunning); // fatalOverlay stops the engine
    fatalOverlay(title, detail);
+   window.__omwGpuGone = true; // the frame pump stops: no engine frame against a WebGL context that is gone
    if (!playing) return;
    setTimeout(function(){
      var saved = 0;
@@ -3080,20 +3081,21 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var retryRead = function(){ try { return JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null'); } catch (e) { return null; } };
    var retryCount = function(now){ var r = omwGpuRetryRec(retryRead(), now); sess('set', 'opentes3.gpuRetry', JSON.stringify({ n: (r ? r.n : 0) + 1, at: now })); };
    // Nobody was looking, or the computer slept until a moment ago: what is lost then is not the card's fault.
-   var beatAt = 0, wokeAt = 0;
+   // Not in the first two minutes of a start: a load keeps the page as busy as a sleep does.
+  var beatAt = 0, wokeAt = 0, watchAt = 0;
    var gpuAway = function(now){
      try { if (document.visibilityState === 'hidden') return true; } catch (e) {}
-     return beatAt > 0 && (now - beatAt >= 20000 || (wokeAt > 0 && now - wokeAt < 60000));
+     return beatAt > 0 && now - watchAt >= OMW_GPU_LOST_EARLY_MS && (now - beatAt >= 20000 || (wokeAt > 0 && now - wokeAt < 60000));
    };
    // One timer while WebGPU runs: notices a sleep (a second that took 20), and a start nobody answers
    // (finding 1314; seconds the page was free, so a long load does not count).
    var gpuWatch = function(M){
      if (typeof setInterval !== 'function') return;
      var waiting = 0;
-     beatAt = Date.now();
+     beatAt = watchAt = Date.now();
      setInterval(function(){
        var now = Date.now();
-       if (now - beatAt >= 20000) wokeAt = now;
+       if (now - beatAt >= 20000 && beatAt - watchAt >= OMW_GPU_LOST_EARLY_MS) wokeAt = now;
        beatAt = now;
        if (waiting < 0 || typeof M._omw_webgpu_state !== 'function') return;
        waiting = M._omw_webgpu_state() === 1 ? waiting + 1 : -1;
@@ -7605,6 +7607,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        function pumpFrame(e){
          if (e.data !== gen) return; // a superseded chain's tick (see `gen`)
          scheduled = false;
+         if (window.__omwGpuGone) return; // finding 1317: the graphics card is lost and the page is about to reload
          var a = performance.now();
          // OT3-1074: the GPU timer brackets the engine frame (WebGL2 only: a WebGPU boot's GL
          // context draws nothing the player sees).
