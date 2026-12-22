@@ -92,3 +92,31 @@ test('finding 1184: a friend whose quest is not there yet only walks along: the 
   await until(() => fact(w, b) === undefined, 'she is alive where Brannoc has still to find her');
   assert.equal(eventsOf(b.c, 'WorldKillCount').length, 0);
 });
+
+// Vivec carries Wraithguard (misc_wraithguard_no_equip), which the back path of the main quest is made from (CX_BackPath 50). Two
+// friends on the main quest, one kills him: both have lost his line (B8_MeetVivec), so both must have what he carried.
+test('friends on one main quest, one of them kills Vivec: whoever loses him is given the Wraithguard he carried', async (t) => {
+  const W = 'misc_wraithguard_no_equip';
+  const w = await groupWorld(t, {}, { [CELL]: { 'c:50:0': { id: 'vivec_god' } } }, {
+    'content-table.json': { uniqueActors: ['vivec_god'], questItems: [W], questCarriers: { vivec_god: [W] } },
+    'story-talk.json': { vivec_god: [['b8_meetvivec', 0, 49], ['b8_meetvivec', 51, 54]] },
+    'phase-ref-effects.json': { stages: {}, unattributed: [], writers: {} },
+    'phase-quests.json': { b8_meetvivec: { name: 'v', kind: 'main', stages: [1, 5, 50, 55], branches: [50, 55] }, errand: { name: 'e', kind: 'side', stages: [10, 100], branches: [100] } },
+  });
+  const a = await w.join('Avis'), b = await w.join('Brannoc'), c = await w.join('Cyra');
+  w.party(a, b, c);
+  for (const f of [a, b]) f.c.sendEvent('JournalEntry', { questId: 'b8_meetvivec', index: 5 });
+  c.c.sendEvent('JournalEntry', { questId: 'errand', index: 10 });
+  await settle(300);
+  w.blow(a, 50, 'vivec_god');
+  await until(() => w.server.forks.size === 1, 'the fight started');
+  w.copyDies(w.server.forks.all()[0]!.phase, 50, a, 'vivec_god');
+  await until(() => w.server.forks.size === 0, 'the fight is over');
+  await settle(500);
+  const has = (f: Friend) => (w.server.playerStore.getCached(f.charId)?.questLoot ?? []).filter((k) => k.endsWith(`|${W}`)).length;
+  assert.deepEqual([fact(w, a)?.t, has(a)], ['dead', 1], 'the killer');
+  assert.deepEqual([fact(w, b)?.t, has(b)], ['dead', 1], 'the friend who struck no blow');
+  assert.equal(has(c), 0, 'Cyra has no part in it');
+  await w.walk(c, '40,40');
+  await until(() => fact(w, c) === undefined, 'and can still meet him');
+});

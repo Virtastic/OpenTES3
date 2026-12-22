@@ -42,6 +42,9 @@ const OPPOSITE: Row[] = [
   // the Great Houses against each other
   ['brerama selas', 'ht_shishi', 10, 'hr_shishireport', 10], ['faves andas', 'hr_shishireport', 10, 'ht_shishi', 10], ['milyn faram', 'hh_odirniran', 10, 'ht_odirniran', 10], ['remasa othril', 'ht_odirniran', 10, 'hh_odirniran', 10],
   ['neminda', 'hh_disguisedarmor', 10, 'hr_guardsarethi', 50], ['odral helvi', 'hr_calderadisrupt', 10, 'hh_capturespy', 10],
+  // Orvas Dren: the Camonna Tong's man, whom the other two Hlaalu councillors' price and Ilmeni's friends want dead, is the way to Hortator too
+  ['orvas dren druglord', 'b6_omanihort', 5, 'b6_drenhortator', 0], ['orvas dren druglord', 'b6_uleshort', 5, 'b6_drenhortator', 0],
+  ['orvas dren druglord', 'hh_wincamonna', 10, 'b6_drenhortator', 0], ['orvas dren druglord', 'b6_omanihort', 20, 'hh_wincamonna', 10],
   // Raven Rock: one works for Falco, one for Carnius
   ['carnius magius', 'co_13', 20, 'co_12a', 0],
   // slavers and abolitionists, the Temple and the clans, the Ashlanders

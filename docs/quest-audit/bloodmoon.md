@@ -71,14 +71,14 @@ another lane.
 | co_11, co_12 | 10-70; 10-200 | rules | fixed 466 | rules | s1341 | - |
 | co_12a | 10-150 | fixed 634 (the assassin's walk) | fixed 466 | rules | s1142, s1341 | - |
 | co_13, co_13a | 1-70; 10-60 | rules | fixed 631 (the draugr) | rules | s1141, s1142 | two sides of Raven Rock in one party |
-| co_choice, co_estate | 22-50; 0-50 | rules | fixed 467 (the estate) | rules | s1142, s1220, s1341 | the estate's last stages |
+| co_choice, co_estate | 22-50; 0-50 | rules | fixed 467 (the estate) | rules | s1142, s1220, s1341; unrun s1460 | the last stages: read only |
 
 ## Open questions
 
 - **Two sides in one party** (CO_Choice 40 and 50): a follower sees the leader's colony (the rule of finding 066). Falco and Carnius
   stay alive for whom they still have work (1180); the rest is decision B of [opposite-sides.md](opposite-sides.md).
-- **A werewolf and a human in one party:** the hunts are tested for two hunters (637). A mixed party: no defect
-  found (table of [opposite-sides.md](opposite-sides.md)); at Castle Karstaag the human keeps Krish (1180; unrun s1885).
+- **A werewolf and a human in one party:** from the spirit bear to Hircine no defect
+  found (`bloodmoon-wolfandhuman.test.ts`, either one leading; table of [opposite-sides.md](opposite-sides.md)); at Castle Karstaag the human keeps Krish (1180; unrun s1885).
 - **A server restart in the middle of a hunt:** the store keeps the hunters (636); that half was read, not tested.
 - **Actors a script kills** (`SetHealth 0`: the Greathall's guard, Thirsk's dead, the two trackers, Falco Galenus): checked over the
   retail tables, every one dies a story death, so a stranger still finds them alive.
