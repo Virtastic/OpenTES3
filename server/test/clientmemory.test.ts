@@ -44,7 +44,7 @@ function fakeEl(): El {
   return e;
 }
 
-function page(search: string, tier: string, mp = true, used?: { mb: number }) {
+function page(search: string, tier: string, mp = true, used?: { mb: number | null }) {
   const m = /\/\*MEMWATCH\*\/([\s\S]*?)\/\*END MEMWATCH\*\//.exec(html);
   assert.ok(m, 'the MEMWATCH block is in play/index.html');
   let now = 1_000_000;
@@ -54,14 +54,14 @@ function page(search: string, tier: string, mp = true, used?: { mb: number }) {
   const body = fakeEl();
   let reloaded = 0;
   const win: Record<string, unknown> = {
-    __omwTier: { tier }, __omwMPEnabled: mp, Module: { wasmMemory: new Memory() },
+    __omwTier: { tier }, __omwMPEnabled: mp, Module: { wasmMemory: new Memory(), ...(used ? { _mi_process_info() {} } : {}) },
     omw: { state: { puppets: JSON.stringify({ 1: {}, 2: {}, 3: {} }) } },
   };
   const ctx = {
     window: win, location: { search, reload: () => { reloaded++; } }, performance: { memory: { usedJSHeapSize: 50 * 1048576 } },
     document: { body, createElement: () => fakeEl() }, setInterval: () => 0, setTimeout: () => 0, clearTimeout: () => {},
     WebAssembly: { Memory }, Date: { now: () => now }, append: (t: string, c?: string) => logs.push([t, c]),
-    ...(used ? { omwUsedHeapTelemetry: () => ' usedMb=' + used.mb + ' peakUsedMb=' + used.mb } : {}),
+    ...(used ? { omwUsedHeapTelemetry: () => (used.mb === null ? ' peakUsedMb=676' : ' usedMb=' + used.mb + ' peakUsedMb=' + used.mb) } : {}),
   };
   new Function(...Object.keys(ctx), m[1]!)(...Object.values(ctx));
   const M = win.__omwMem as { sample(): void; report(): Record<string, unknown>; level: string; heapMb: number; budgetMb: number;
@@ -157,4 +157,18 @@ test('page: with the allocator export a failed growth still shows the rejoin not
   p.M.sample();
   assert.equal(p.M.level, 'critical');
   srcMatch(p.note()!.textContent, /close to running out of memory/);
+});
+
+// OT3-1831 (finding 424): 133 of 133 live sessions with a [mem] line had only a false "critical": the
+// used count had gone below zero. No reading falls back to the wasm memory's size, still as log lines.
+test('finding 424: with no used reading the watch judges the heap size, and puts nothing on screen', opts, () => {
+  const used: { mb: number | null } = { mb: null };
+  const p = page('', 'high', true, used);
+  p.M.sample();
+  assert.equal(p.M.level, 'ok', '1536 of 4096 is not critical');
+  assert.equal(p.logs.length, 0);
+  p.heap.bytes = 4200 * 1048576; p.M.sample();
+  assert.equal(p.M.level, 'warn', 'a heap that grew past the budget is still said');
+  srcMatch(p.logs[0]![0], /^\[mem\] warn heapMb=4200 budgetMb=4096 tier=high/);
+  assert.equal(p.note(), undefined, 'no note for usage');
 });

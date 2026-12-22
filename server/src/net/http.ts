@@ -486,7 +486,8 @@ export function observeClientMemory(text: string): string | undefined {
   metrics.clientHeap.observe({ tier }, mb);
   // OT3-1547: ` usedMb=<n> peakUsedMb=<n>` (allocator in use), absent from older engines.
   const used = USED_RE.exec(text);
-  if (used) { const u = Math.min(Number(used[1]), 65536); if (u > 0) metrics.clientHeapUsed.observe({ tier }, u); }
+  // Finding 424: past the 16 GiB ceiling it is a count that went below zero, read unsigned by an older page.
+  if (used) { const u = Number(used[1]); if (u > 0 && u <= 16384) metrics.clientHeapUsed.observe({ tier }, u); }
   return 'heap';
 }
 

@@ -38,8 +38,8 @@ function fakeMod(cur: number, peak: number, bigint: boolean) {
     _mi_process_info: (...a: unknown[]) => {
       if (bigint && typeof a[0] !== 'bigint') throw new TypeError('Cannot convert 1024 to a BigInt');
       const dv = new DataView(buf);
-      dv.setBigUint64(Number(a[5]), BigInt(cur), true);
-      dv.setBigUint64(Number(a[6]), BigInt(peak), true);
+      dv.setBigInt64(Number(a[5]), BigInt(cur), true);
+      dv.setBigInt64(Number(a[6]), BigInt(peak), true);
     },
   };
 }
@@ -70,6 +70,22 @@ test('page: the allocator is never called before the runtime is up (a first visi
 
 test('page: onRuntimeInitialized marks the runtime up before anything else in it', pageOpts, () => {
   srcMatch(page, /onRuntimeInitialized: function\(\)\{\s*(?:\/\/[^\n]*\n\s*)*Module\.__omwRuntimeUp = true;/);
+});
+
+// OT3-1831 (finding 424): on the web mimalloc's committed count drifts below zero; read unsigned it was
+// 17592186044376 MB, on 11025 of 11664 live telemetry lines.
+test('finding 424: a committed count below zero is no reading, not 16 exabytes', pageOpts, () => {
+  assert.equal(helper()(fakeMod(-40 * 1048576, 676 * 1048576, false)), ' peakUsedMb=676');
+  assert.equal(helper()(fakeMod(-40 * 1048576, 676 * 1048576, true)), ' peakUsedMb=676');
+  assert.equal(helper()(fakeMod(-40 * 1048576, -1, false)), '');
+  assert.equal(helper()(fakeMod(0, 0, false)), '');
+});
+
+test('finding 424: the server files no impossible used-memory value (a page from before the fix)', () => {
+  metrics.clientHeapUsed.reset();
+  assert.equal(observeClientMemory('[telemetry] fps=60.0 tier=high heapMb=1536 jsMb=40 usedMb=17592186044376 peakUsedMb=17592186044376'), 'heap');
+  assert.equal(observeClientMemory('[telemetry] fps=60.0 tier=high heapMb=1536 jsMb=40 peakUsedMb=676'), 'heap');
+  srcNoMatch(renderMetrics(), /client_wasm_used_mb_count\{tier="high"\}/);
 });
 
 test('link: mi_process_info is exported and the ceiling comment says 16 GiB', linkOpts, () => {
