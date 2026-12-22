@@ -3,36 +3,39 @@
 The `/goal` text is the block below. The rest of this file explains it.
 
 ```
-Make OpenTES3 (v2, branch OpenTES3, Plane project OT3) a game friends can play from start to finish on play.opentes3.com: multiplayer gameplay first, WebGPU as the default renderer that never breaks, smooth on low-end machines.
+Make OpenTES3 (v2, branch OpenTES3, Plane project OT3) a game people can play from start to finish on play.opentes3.com, alone, in a party, or among hundreds of strangers: every quest works, WebGPU is the default renderer and never breaks, and it is smooth on low-end machines.
 
-DONE when A to E all hold on ONE release head, with the log lines, commit and engine hash shown here and in docs/GATE-EVIDENCE-V2.md:
-A. Gameplay: the 40-scenario gate list plus s170 and s241 passes twice in a row (HARNESS_RETRY=0, HARNESS_LANES=1, phase tables on, idle machine). A full sweep of the same head has no FAIL left unexplained. No urgent or high gameplay defect is open under OT3-1063. Loading in is quiet: no yelling, attacks or combat noise.
-B. Quests: docs/QUEST-COVERAGE.md shows the main quest and the first contract of every joinable faction passing for two players.
-C. WebGPU: default in Chrome, Edge and Firefox. The WebGPU scenario set passes with zero wgsl misses, no missing meshes or textures, no black screen, and no freeze over 1 s after loading. WebGL2 is used only when the browser has no WebGPU or as the last step after a GPU failure.
-D. Low-end: on the low tier at 1080p, Seyda Neen, Balmora, Vivec and one interior hold 30 fps (p50) with p95 frames under 50 ms, and a 60-minute session does not run out of memory. State which hardware each number came from; live telemetry from integrated GPUs counts, a fast desktop GPU alone does not.
-E. Release: deploy/build-prod.sh images are verified, the deploy dry run is clean, and I have the go/no-go.
+DONE when A to F all hold on ONE release head, with log lines, commit and engine hash shown here and in docs/GATE-EVIDENCE-V2.md:
+A. Gameplay: the 40-scenario gate list plus s170 and s241 passes twice in a row (HARNESS_RETRY=0, HARNESS_LANES=1, phase tables on, idle machine). A full sweep has no unexplained FAIL. No urgent or high gameplay defect is open under OT3-1063. Loading in is quiet: no yelling, attacks or combat noise.
+B. Every quest: ci/jenkins/run-quest-matrix.sh --presets fullgame plays all 772 plans (Morrowind, Tribunal, Bloodmoon) solo and in pair, with 0 leaks between characters. Every blocked row is fixed, or shown to be blocked in the original game too. docs/FULLGAME-COVERAGE.md has no "not covered" row, and each main quest and faction line is proven start, middle and end for a party.
+C. Crowds: with 100 and then 200 bots in the world, quests from every faction still complete. Strangers cannot block, steal, kill or advance someone else's quest. The world runs at real speed (sim/real 0.95 or more). State the player count measured, not hoped for.
+D. WebGPU: default in Chrome, Edge and Firefox. Its scenario set passes with zero wgsl misses, no missing meshes or textures, no black screen, no freeze over 1 s after loading. WebGL2 only when the browser has no WebGPU or as the last step after a GPU failure.
+E. Low-end: on the low tier at 1080p, Seyda Neen, Balmora, Vivec and one interior hold 30 fps (p50), p95 frames under 50 ms, and a 60-minute session does not run out of memory. Name the hardware; live integrated-GPU telemetry counts, a fast desktop GPU alone does not.
+F. Release: build-prod images verified, deploy dry run clean, and I have the go/no-go.
 
 HOW, every iteration:
-1. Sync git, Plane and the live logs (read-only). Work in this order: player reports, lost progress or data, crashes and freezes, multiplayer gameplay, quests, low-end speed, looks.
-2. Keep exactly one agent on OT3-1063 and one on OT3-1065; respawn a finished one before anything else. Fan out one agent per subsystem, each in its own worktree from OpenTES3.
-3. A defect counts only with a failing test, a scenario or a live log line. Fix the root cause, one ticket per commit, "CL (OT3-nnn): ...".
-4. Cherry-pick onto OpenTES3, run the Lua runner and full suite on a snapshot, bake engine and peer, prove on the Arc GPU with one lane. Every FAIL becomes a ticket. Code without a passing run is "unproven", never "done".
-5. Ship small: when a set is proven, build it and ask me to deploy it; do not hold it for the next bundle. After each deploy, read the next day's live logs and ticket every new error.
-6. Keep making the graphics better (lighting, god rays, water, shadows, textures, distance), without costing the low tier its frame rate. The look stays Morrowind and the HUD stays vanilla.
-7. Review new GitHub pull requests and issues; tell me which are worth taking and why.
+1. Sync git, Plane and the live logs (read-only). Order: player reports, lost progress, crashes and freezes, multiplayer and quests, crowds, low-end speed, looks.
+2. Exactly one agent on OT3-1063 and one on OT3-1065; respawn a finished one first. Fan out one agent per subsystem and per quest line, each in its own worktree from OpenTES3.
+3. A defect needs a failing test, a scenario or a live log line. Fix the root cause, one ticket per commit, "CL (OT3-nnn): ...".
+4. Cherry-pick onto OpenTES3, run the Lua runner and full suite on a snapshot, bake, prove on the Arc GPU with one lane. When the GPU is free, run the next quest-matrix slice. Without a passing run it is "unproven", never "done".
+5. Ship small: when a set is proven, build it and ask me to deploy it. After a deploy, read the next day's live logs and ticket new errors.
+6. Keep making the graphics better without costing the low tier its frame rate. Morrowind look, vanilla HUD.
+7. Review new GitHub pull requests and issues; say which are worth taking and why.
 
-LIMITS: follow CLAUDE.md and AGENTS.md (tests through ci/capped.sh, 8 GB RAM and 20 GB disk free). Fix WebGPU problems at the cause; do not roll it back to opt-in. Do not re-plan the closed OT3-308 soak. Never touch v1 or other services on the VPS. Stop and ask me before any push, any deploy or restart, any GitHub comment, merge or close, any product decision, and anything destructive.
+LIMITS: follow CLAUDE.md and AGENTS.md. Fix WebGPU at the cause; never roll it back to opt-in. The crowd runs are new work, not the closed OT3-308 soak. Never touch v1 or other services on the VPS. Stop and ask me before any push, deploy or restart, new server or cost, GitHub comment, merge or close, product decision, or anything destructive.
 ```
 
 ## Why this shape
 
 - **It names outcomes, not tickets.** Rewritten 2026-12-22 on the maintainer's order: gameplay with friends first,
   WebGPU as a default that works, and speed on low-end machines. The 2026-11-15 goal (gate plus audit Phase 1) is
-  kept inside it as A and B.
+  kept inside it as A and B. Every quest and crowds of strangers were added the same day.
 - **Plane is the queue.** The loop re-reads the current state rather than following a stale list.
 - **Proof, not code.** On 2026-12-22, 366 tickets are "Awaiting Bake/Sweep": written but unproven. So the exit
   conditions are runs that pass, not tickets touched.
-- **The numbers in D are proposed by the coordinator,** not measured and not yet confirmed by the maintainer. The
+- **Crowds are engineering, not only a test.** docs/CAPACITY-2026-11-16.md: one sim peer held 30 players in one town, and fell
+  to 0.61 of real speed with 30 spread over 20 places. C needs the peer cluster (module 17), which is off by default.
+- **The numbers in C and E are proposed by the coordinator,** not measured and not yet confirmed by the maintainer. The
   laptop's Arc A750 is a desktop card, so it cannot prove them alone.
 - **Expensive steps are batched.** A bake plus a full sweep takes hours (see CLAUDE.md), so the
   loop runs one only when nothing known is open.
