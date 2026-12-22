@@ -1509,6 +1509,13 @@
     record(on) { if (on) S.rec = S.rec || new Set(); else if (S.rec) { S.recDone = S.rec; S.rec = null; } },
     /** Finding 925: the game has started (index.html, the loading screen goes): the content files' room is given back. */
     started() { startMax = 0; evict(); },
+    /** Finding 1210: the page is going away (index.html, pagehide): the memory of every piece is given back now, not at
+     *  the browser's next collection. A page the browser brings back reads what it needs again. */
+    release() {
+      const held = [...S.cache.values()];
+      S.cache.clear();
+      for (const b of held) try { if (b.buffer.transfer) b.buffer.transfer(0); } catch (e) { /* the collection frees it */ }
+    },
     bootSet() {
       const byUrl = new Map();
       for (const [path, src] of S.urlSrcs) byUrl.set(new URL(src.url).origin + new URL(src.url).pathname, path);

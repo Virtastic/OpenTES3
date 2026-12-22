@@ -1839,7 +1839,7 @@ function omwBootResourceMarks(entries){
          // A deliberate leave: never let the unsaved-progress beforeunload guard turn the
          // one visible way out of a fatal into a "Leave site?" interrogation.
          window.__omwAllowLeave = true;
-         if (opts.actionHref) location.href = opts.actionHref; else location.reload();
+         if (opts.actionHref) location.replace(opts.actionHref); else location.reload(); // instead of the game: finding 1210
        });
        box.appendChild(b);
      }
@@ -3753,11 +3753,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      try {
        window.__omwSyncIdle(5000).then(function(idle){
          if (!idle) append('[quit] the save flush is still running after 5 s; leaving anyway', 'err');
-         location.href = '/';
+         window.__omwLeaveTo('/');
        });
        return;
      } catch(e){}
-     try { location.href = '/'; return; } catch(e){}
+     try { window.__omwLeaveTo('/'); return; } catch(e){}
    }
    append('[quit] engine exited — restarting');
    try { location.reload(); }
@@ -3795,6 +3795,15 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    if (window.__omwMPEnabled && window.omw && window.Module && Module.__omwRunning) window.omw.send('vis:' + (document.hidden ? 'hidden' : 'shown'));
  });
  window.addEventListener('pagehide', function(){ if (window.__omwSync) window.__omwSync(); });
+ /*LEFTPAGE*/
+ // Finding 1210: A GAME THAT IS LEFT MUST NOT STAY IN MEMORY BESIDE THE NEXT ONE. A page that follows the game in
+ // the tab's history makes the browser keep the whole game for a press of Back (its back/forward cache: a
+ // gigabyte and more, for minutes), so what the game leaves to takes its place in the history. And whichever way
+ // the page goes, the data files it holds (up to 384 MB) are handed back now: the browser counts them in the
+ // next page until it tidies up, 20 to 30 s later.
+ window.__omwLeaveTo = function(url){ location.replace(url); };
+ window.addEventListener('pagehide', function(){ try { if (window.StreamFS) window.StreamFS.release(); } catch (e) {} });
+ /*END LEFTPAGE*/
  (function(){
    var guard = function(e){ if (window.__omwAllowLeave) return; e.preventDefault(); e.returnValue = ''; return ''; };
    var armed = false;
@@ -8171,7 +8180,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       location.hash = keep.join('&');
       location.reload();
     } else {
-      location.assign(url.toString());
+      window.__omwLeaveTo(url.toString());
     }
   }
 
@@ -8196,7 +8205,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     try { sessionStorage.removeItem('opentes3:bootfrag'); sessionStorage.removeItem('opentes3:chatlog'); sessionStorage.removeItem('opentes3:resume'); localStorage.removeItem('opentes3:resume'); } catch (e) {}
     var go = function(){
       try { if (window.Module) Module.__omwRunning = false; } catch (e) {}
-      location.href = dest || '/join#characters';
+      window.__omwLeaveTo(dest || '/join#characters');
     };
     // Finding 404: the ack only means Lua took the command; the global context then sends the
     // outbox's held one-shots and PlayerLeaving and mirrors leaving=sent. Wait for that too,
