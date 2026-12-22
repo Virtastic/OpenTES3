@@ -379,7 +379,7 @@ function applyResult(state, text, npc = null, npcs = null) {
   }
 }
 
-const speakerFits = (npc, info, extra) => {
+export const speakerFits = (npc, info, extra) => {
   if (!npc) return false;
   if (info.actor && info.actor !== npc.id) return false;
   if (info.faction && (npc.faction !== info.faction || (info.rank ?? -1) > npc.rank)) return false;
