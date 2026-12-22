@@ -94,6 +94,7 @@
 
 #include "../mwmp/hazard.hpp"
 #include "../mwmp/placespot.hpp"
+#include "../mwmp/onewayroom.hpp"
 #include "../mwmp/puppets.hpp"
 #include "waterplane.hpp"
 
@@ -2904,6 +2905,11 @@ namespace MWWorld
 
     bool World::isTeleportingEnabled() const
     {
+        // OT3-1063 finding 808: online, no Recall out of a place nothing leads back into.
+        const MWWorld::ConstPtr player = getPlayerConstPtr();
+        if (MWMP::isClient() && player.isInCell()
+            && MWMP::teleportStaysOff(player.getCell()->getCell()->getNameId(), !player.getCell()->isExterior()))
+            return false;
         return mTeleportEnabled;
     }
 
