@@ -31,13 +31,14 @@ How the rows are counted:
   each proven for two players. No faction line meets that yet:
   - All 14 first steps are proven.
   - Line ends:
-    - 5 are written on this branch and have never run: Morag Tong, Fighters, Thieves, Legion and
-      Mages.
+    - 5 passed in the sweep of `bada13b8` (corrected 2026-12-22): Morag Tong (s494), Fighters and
+      Thieves (s495), Legion and Mages (s496).
     - 3 are covered by their own beats: the Blades (the main quest), the Ashlanders (s490's
       naming) and the Skaal (s722, s723, s729).
     - 6 have nothing: the Imperial Cult, the East Empire Company, the Temple, Hlaalu, Redoran and
       Telvanni.
-  - The middles exist only as matrix plans. Only the Fighters Guild's middle has run in pair, so
+  - The middles exist mostly as matrix plans. Seven guild scenarios have since played single middle
+    quests (s1120 to s1122, s1124, s1162, s1163, s1559); `quest-audit/guilds.md` says which. Only the Fighters Guild's middle has run in pair, so
     the Fighters Guild is the one line counted as matrix-only.
 - **The quest matrix only** means the s710 pair run played the dialogue path with B, the second
   character, one stage behind A. Each step had seams (hooks for items, kills and travel) and had
@@ -54,7 +55,7 @@ The last results are:
   leaks 0. Every block had a runner cause (OT3-933 to OT3-936), and each was fixed afterwards. No
   pair run has measured those fixes, and the matrix has never run Tribunal, Bloodmoon, or any
   faction past its first contract except the Fighters Guild.
-- **Never run**: s494, s495 and s496 (this branch). s996 (the main-quest party playtest).
+- **Never run** when this was written: s494, s495 and s496 (all three passed since). s996 (the main-quest party playtest).
 
 Sources:
 - `~/opentes3-work/logs/sweep-88b3e8a1.out` (in progress) and `sweep-0ed264dd.out`.
@@ -105,22 +106,22 @@ play these scenarios (docs/AUDIT-PHASE1-COVERAGE.md names each head). The other 
 
 | Faction | First step | Middle (matrix) | Line end | Gap → owner |
 |---|---|---|---|---|
-| Fighters Guild | s489, s436, s770 stash, s841 chat (PASS 12-04) | fg_: 32 plans, **pair run** f8a771dc: 21 seams/seams, 10 B blocked (OT3-933/936, fixed since), 1 orphan (fg_sanit, cut content) | **s495** FG_KillHardHeart (never) | the middle's re-run after OT3-933 to 936 → Mages, Fighters, Thieves (s1120-1139) |
-| Mages Guild | s480 (PASS 12-04); s996 (PASS 11-30) | mg_: 34 plans, never run | **s496** MG_Guildmaster, the Trebonius arena duel (never) | middle; the guild's own quests (escorts, the necromancer kills, MG_VampireCure) → s1120-1139 |
-| Thieves Guild | s481, s460, s810 (PASS 12-04) | tg_: 31 plans, never run | **s495** TG_KillHardHeart (never) | middle; the Bal Molagmer TG_SS_* side line (s460/s810 cover GreedySlaver only) → s1120-1139 |
+| Fighters Guild | s489, s436, s770 stash, s841 chat (PASS 12-04) | fg_: 32 plans, **pair run** f8a771dc: 21 seams/seams, 10 B blocked (OT3-933/936, fixed since), 1 orphan (fg_sanit, cut content) | **s495** FG_KillHardHeart, s1121 the road through Stacey (PASS, PASS) | s1120 KillBosses, s1571 a bounty (PASS, PASS); the escorts and the rest of the middle, per quest in `quest-audit/guilds.md` → Mages, Fighters, Thieves (s1120-1139) |
+| Mages Guild | s480 (PASS 12-04); s996 (PASS 11-30) | mg_: 34 plans, never run | **s496** MG_Guildmaster, the Trebonius arena duel (PASS) | s1122 reports, s1559 the returned book (PASS, PASS); s1430, s1431 written, never run; the rest of the middle: the guild's own quests (escorts, the necromancer kills, MG_VampireCure) → s1120-1139 |
+| Thieves Guild | s481, s460, s810 (PASS 12-04) | tg_: 31 plans, never run | **s495** TG_KillHardHeart (PASS) | s1124 the raid (PASS); s1432 to s1435 written, never run; the rest of the middle: the Bal Molagmer TG_SS_* side line (s460/s810 cover GreedySlaver only) → s1120-1139 |
 | Imperial Legion | s482 (PASS 12-04) | il_: 22 plans, never run | **s496** IL_Grandmaster, the Varus arena duel (never) | middle (the rescues, IL_KnightShield, IL_Courtesy) → Legion, Cult, EEC, Blades (s1140-1159) |
 | Imperial Cult | s483, s977 (PASS 12-04) | ic*_: 96 plans (alms, tokens, the oracle line), never run | **none** (IC29_Crusher, the top of the line) | middle and end → s1140-1159 |
 | East Empire Company (Morrowind, eb_) | s1147 EB_Express (PASS 12-04) | eb_: 12 plans, never run | none | the whole line (Canctunian Ponius's errands) → s1140-1159 |
 | East Empire Company (Bloodmoon, co_) | s987, s1142 CO_1 (PASS 12-04) | co_: 22 plans, never run; s462 Raven Rock ColonyState per character (PASS) | **none** (CO_13 / CO_Estate, the Factor's end) | middle and end → s1140-1159 |
 | Blades | s444 join, s493 A1_2 (PASS 12-04) | blades_: 14 trainer plans, never run | the Blades line is the main quest's (above) | the 14 trainer quests → s1140-1159 |
 | Tribunal Temple | s484 (PASS 12-04) | tt_: 31 plans (the pilgrimages, the shrines), never run | **none** (Patriarch: TT_Hassour and the Temple's top) | middle (the pilgrimage shrines are activator scripts) and end → Temple, Morag Tong, Ashlanders (s1160-1179) |
-| Morag Tong | s485, s430 a writ kill with a bystander, s1162 the writ in a party (PASS 12-04) | mt_: 49 plans (writs, Sanguine items), never run | **s494** MT_Grandmaster, both branches (never) | middle (the writs, the Sanguine items, the Dark Brotherhood contacts) → s1160-1179 |
+| Morag Tong | s485, s430 a writ kill with a bystander, s1162 the writ in a party (PASS 12-04) | mt_: 49 plans (writs, Sanguine items), never run | **s494** MT_Grandmaster, both branches (PASS) | s1162, s1163 two writs and one Sanguine item (PASS, PASS); the rest of the middle (the Dark Brotherhood contacts) → s1160-1179 |
 | Ashlanders (Urshilaku, Ahemmusa, Zainab, Erabenimsun) | s492, s490 (PASS 12-04) | b1-b4 lines in the main slice, pair run (b3_zainabbride B blocked@20, fixed since); b2a/b2b/b2c never in the pair filter | the Nerevarine naming (s490) | the Ahemmusa/Zainab/Erabenimsun side lines for two players → s1160-1179 |
 | House Hlaalu | s457, s488, s635 strongholds per character (PASS 12-04) | hh_: 31 plans, never run | **none** (HH_WinCamonna / Grandmaster; HH_BeroSupport's Garding arena duel shares s496's machinery) | middle and end → Hlaalu, Redoran, Telvanni (s1180-1199) |
 | House Redoran | s486; s490 Hortator (PASS 12-04) | hr_: 39 plans, never run | **none** (HR_Archmaster, the Bolvyn Venim arena duel: s496's machinery) | middle and end → s1180-1199 |
 | House Telvanni | s487; s490 (PASS 12-04) | ht_: 32 plans, never run | **none** (HT_Archmagister: Gothren's death, Aryon's lines) | middle and end → s1180-1199 |
 | Skaal (Bloodmoon) | s721, s722 (PASS 12-04) | bm_ Skaal plans in the bloodmoon slice, never run | s723 siege, s729 the six stones (PASS, PASS (0ed2)) | see Bloodmoon |
-| Rank-ups (7) and readmissions (7) | none | 14 plans in the guilds slice, never run | n/a | → s1120-1139 for the guilds, s1160-1199 for the Temple, Tong and Telvanni |
+| Rank-ups (7) and readmissions (7) | s1123: Fighters, Mages, Thieves rank-ups and the Thieves' readmission (PASS) | 14 plans in the guilds slice, never run | n/a | → s1120-1139 for the guilds, s1160-1199 for the Temple, Tong and Telvanni |
 
 ### The line ends written on this branch (domain owners, please note)
 
@@ -276,9 +277,9 @@ cat quest-matrix/full-<head>/summary.txt quest-matrix/full-<head>-classes/summar
 | Domain (scenario ids) | Gaps |
 |---|---|
 | Main quest (s1100-1119) | none uncovered. Optional hand-written scenarios for the Sleepers and A1_3 to A1_11 (matrix-only). |
-| Mages, Fighters, Thieves (s1120-1139) | the Mages and Thieves middles; the Fighters middle's re-run; the rank-ups and readmissions. s495 and s496 (the Mages half) are written, never run. |
+| Mages, Fighters, Thieves (s1120-1139) | the Mages and Thieves middles; the Fighters middle's re-run; the rank-ups and readmissions. s495 and s496 passed since. |
 | Legion, Cult, EEC, Blades (s1140-1159) | the Legion middle; the Imperial Cult's middle and end (IC29_Crusher); Morrowind's EEC line (eb_); Bloodmoon's EEC past CO_1 to CO_13 and CO_Estate; the 14 Blades trainer quests. s496 (the Legion half) is written, never run. |
-| Temple, Morag Tong, Ashlanders (s1160-1179) | the Temple's middle (the pilgrimages) and end; the Morag Tong's middle (writs, Sanguine items, Dark Brotherhood contacts); the Ahemmusa, Zainab and Erabenimsun side lines. s494 is written, never run. |
+| Temple, Morag Tong, Ashlanders (s1160-1179) | the Temple's middle (the pilgrimages) and end; the Morag Tong's middle (writs, Sanguine items, Dark Brotherhood contacts); the Ahemmusa, Zainab and Erabenimsun side lines. s494 passed since. |
 | Hlaalu, Redoran, Telvanni (s1180-1199) | each House's middle and end: HH Grandmaster (and HH_BeroSupport's Garding duel); HR_Archmaster (Bolvyn's arena duel: s496's machinery); HT_Archmagister (Gothren). |
 | Tribunal (s1200-1219) | a passing run of s1741, s1742 (TR_Bamz, TR_Assassins), s1748 (Karrod after a relog), s1569 (TR_MHAttack), s1450 (TR_Blade) and s1452 to s1454 (the Mournhold side quests): all are written. |
 | Bloodmoon (s1220-1239) | a first run of s1743 to s1747, s1462, s1463 and s1465: all are written. Without a scenario: BM_Morale past 20, BM_FrostGiant2, the Bloodskal blade, the Ingmar and Rumors openers. |

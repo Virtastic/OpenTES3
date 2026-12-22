@@ -1,0 +1,260 @@
+# Guild and vampire clan quest audit (2026-12-22)
+
+Every quest of the Fighters Guild (32), Mages Guild (34), Thieves Guild (31), Morag Tong (49) and the vampire clans
+(13): 159 quests, plus the 4 guild rank-ups and 3 readmissions the planner generates. Ids and stage numbers only. The
+Great Houses are in [houses-handover.md](houses-handover.md); the Temple (tt_, 31) has no per-quest audit yet.
+
+## Result
+
+| | Quests |
+|---|---|
+| A two-player scenario played the quest, or the part named in its row, and passed in its last logged run | 19, and 2 of the fixed ones |
+| Defect found and fixed here, the fix not played (findings 481 and 482) | 4 |
+| Checked by the rule tests and by reading, never played | 127 |
+| Needs a run before it can be called working | 5 (all vampire clans) |
+| Cut in the retail game, nothing can start it | 4 |
+| Known defect still open | 1 (mt_db_carecalmo stage 50, OT3-1929; counted under "never played") |
+
+Finding 480 (cures), 483 (bodies that did not stand again) and 484 (last copies) came out of this audit too. 480 and 484
+concern house quests; 483 concerns every shared kill below.
+
+## How deep this went
+
+- **Rule tests, all 159:** `server/test/guildhouseplans.test.ts` builds the plans, script classes, phase refs, kill
+  targets and quest items from the retail data and checks nine rules on every plan. Run it with `OMW_MWDATA=<Data Files>`.
+- **Steps, all 159:** the generated list of steps was read once.
+- **Scripts:** every script that writes a stage of these quests, the writ scripts by their eleven shapes.
+- **Dialogue:** read in full for the clans' quests named in the notes. For the guilds, only the lines that change
+  something besides the player's own journal, pack and standing. Ordinary lines were not read one by one.
+- **Class table:** the verdicts assume `[sharing] scriptClasses = true`, the decided production setting. The live server
+  ran without it on this date. Then finding 184 applies: a script's orders to an NPC are dropped, so the bystanders of
+  mt_writoran, mt_writguril and mt_writmavon are not calmed. The two clan duels were not checked in that mode.
+
+## What the verdicts mean
+
+- **played:** the scenarios named played the quest to its end, or the part in brackets, and passed in their last logged
+  run. A quest that a scenario only presets does not count.
+- **test:** the rule tests hold for this quest, and the server mechanism they rely on has its own tests. Not played.
+- **read:** steps, scripts or code were read and nothing was found. Not tested, not played.
+- **fixed n:** finding n broke it. A failing test proved it, the fix is committed, no scenario has played it.
+- **test (414):** an escort left waiting starts again after a logout or restart (finding 414 and its test).
+
+Columns: **party** is a member who did not do the step. **Strangers** is everything others may have done to the
+quest's people and things before you come.
+
+The rules behind "test", in words:
+
+- **Private kill** (AI Fight under 80): the first blow gives the attacker's party its own fight and body. Nobody else
+  sees it. Party members who shared the kill get the credit and their own loot.
+- **Shared kill** (80 or more): everyone sees one fight. The killers keep it dead; for everyone else it stands again
+  after 2 game hours, instead of 72.
+- **Quest item:** every character finds their own copy, bound to them.
+- **Escort:** each player gets their own copy of the follower.
+- **Shown, hidden or moved by a quest:** for that character only.
+
+## The quests
+
+### Fighters Guild (32)
+
+| Quest (its ends) | What it leans on | Solo | Party | Strangers | Relog, restart | Notes |
+|---|---|---|---|---|---|---|
+| fg_alofsfarm (100) | 1 shared kill | read | test | test | read |  |
+| fg_beneranbounty (100) | 1 shared kill | read | test | test | read |  |
+| fg_bigbosses (100, 110) | 1 private kill | played: s1121, fixed 482 | test | test | read | **finding 482**: the Skeleton Key that Stacey's script puts on the body was lost |
+| fg_corprusstalker (89, 90, 100) | 1 shared kill | read | test | test | read | the stalker is hostile: a shared fight, stands again after 2 game hours, dead for its killers |
+| fg_debtorc (100, 200) | talk only | read | read | test | read |  |
+| fg_debtstoine (100) | talk only | read | read | test | read |  |
+| fg_deseledebt (100) | talk only | read | read | test | read |  |
+| fg_dissaplamine (100, 110) | escort, own script | read | test | test | test (414) | Teres Arothan follows as a copy; the stage is written by his script on the player's client |
+| fg_duniraisupply (100, 110) | 1 private kill | read | test | test | read |  |
+| fg_egg_poachers (100) | 2 shared kills | read | test | test | read |  |
+| fg_elithpalsupply (100, 200) | talk only | read | read | test | read | Written, never run: s1435 |
+| fg_engaerbounty (100) | 1 private kill | read | test | test | read |  |
+| fg_findpudai (100) | 1 ordinary item | read | test | test | read | 7 eggs asked for, 7 placed, each taken per character |
+| fg_hungerloose (100) | 1 private kill | read | test | test | read |  |
+| fg_khajiitbounty (100) | 1 private kill | read | test | test | read |  |
+| fg_killbosses (100) | 3 private kills | played: s1120 | test | test | read | the three victims give the Thieves Guild's jobs: private forks, so no Thief loses them |
+| fg_killcronies (100) | 1 private kill | read | test | test | read | Written, never run: s1435 |
+| fg_killhardheart (100) | 1 private kill | played: s495 s1121 | test | test | read |  |
+| fg_nchurdamz (100, 110) | escort, own script | read | test | test | test (414) | Larienna Macrina and Hrelvesuu are shown per character; she follows as a copy |
+| fg_orcbounty (100) | 1 private kill | played: s1571 | test | played: s1571 | read |  |
+| fg_rathunt (105, 110) | 1 shared kill | played: s489 s436 | test | test | read | first contract: gp-quests owns it. 3 rats asked for, 3 placed, each death per character |
+| fg_sanit (100) | talk only | cut | cut | cut | cut | cut in the retail game: nothing writes it |
+| fg_silencemagistrate (100) | 1 private kill | read | test | test | read |  |
+| fg_silencetaxgirl (100) | 1 private kill | read | test | test | read |  |
+| fg_sottilde (100) | talk only | read | read | test | read |  |
+| fg_suranbandits (100, 110) | 1 shared kill | read | test | test | read |  |
+| fg_telasero (100, 110) | escort, own script | read | test | test | test (414) | Sondaale is shown and follows per character (phase ref) |
+| fg_telvanni_agents (100) | 1 private kill, 3 shared kills | read | test | test | read | 4 deaths wanted; every one is a private fork |
+| fg_tenimbounty (100) | 1 shared kill | read | test | test | read |  |
+| fg_tonguetoad (100) | talk only | read | read | test | read |  |
+| fg_vas (100, 105) | 1 shared kill, escort, own script | read | test | test | test (414) | Ulyne Henim is shown, follows, is hidden per character; Daris Adram is a private fork |
+| fg_verethigang (100) | 1 shared kill | read | test | test | read |  |
+
+### Mages Guild (34)
+
+| Quest (its ends) | What it leans on | Solo | Party | Strangers | Relog, restart | Notes |
+|---|---|---|---|---|---|---|
+| mg_advancement (100) | 1 ordinary item | read | test | test | read | only offered at a rank the plan generator cannot express; its lines are conditioned on rank and gold alone. Read, no shared state |
+| mg_apprentice (100, 200) | 1 shared kill | read | test | test | read |  |
+| mg_bcshrooms (100) | 4 ordinary items | played: s480 | test | test | read | first contract: gp-quests owns it |
+| mg_bethamez (100) | 1 ordinary item | read | test | test | read |  |
+| mg_bowl (100) | 1 ordinary item | read | test | test | read |  |
+| mg_dwarves (100) | 3 quest items | read | test | test | read |  |
+| mg_escortscholar1 (100) | escort, own script | read | test | test | test (414) | Tenyeminwe is a phase ref: one copy for each escorting player; a wait outlives a logout (finding 414). Written, never run: s1430 |
+| mg_escortscholar2 (100) | escort, own script | read | test | test | test (414) | Itermerel is a phase ref; the quest also hides and shows them, for that character only. Written, never run: s1430 s1431 |
+| mg_excavation (100, 110) | 1 quest item, own script | read | test | test | read | stage 40 comes from a client-class script |
+| mg_flowers (100) | 4 ordinary items | read | test | test | read |  |
+| mg_guildmaster (100) | 1 private kill, own script | played: s496 | test | test | read | the arena fight: s496. Written, never run: s1597 |
+| mg_joinus (100) | talk only | read | read | test | read |  |
+| mg_killnecro1 (100) | 1 shared kill | read | test | test | read | Written, never run: s1431 |
+| mg_killnecro2 (100) | talk only | read | read | test | read | Written, never run: s1431 |
+| mg_killtelvanni (100) | 5 private kills | read | test | test | read | five councillors, two of them hostile story kills or forks; opens only after the main quest |
+| mg_mzuleft (100) | 1 quest item | read | test | test | read |  |
+| mg_nchuleftbook (100) | 1 ordinary item | played: s1124 (the job only) | test | test | read |  |
+| mg_paydues (100) | talk only | read | read | test | read |  |
+| mg_potion (100) | talk only | read | read | test | read | Written, never run: s1430 |
+| mg_returnbook (100) | talk only | played: s1559 | read | test | read | both endings per character (findings 129, 130) |
+| mg_sabotage (100) | talk only | read | read | test | read | gemInDesk is written by a client-class desk script; the desk is a phase ref, the fake gem a quest item |
+| mg_science (100) | 1 ordinary item | read | test | test | read |  |
+| mg_sharn_necro (10) | 1 quest item | read | test | test | read |  |
+| mg_soulgem2 (100) | talk only | read | read | test | read | the soul flag is a local of Skink written by client-class scripts. Written, never run: s1431 |
+| mg_spycatch (100, 110) | talk only | read | read | test | read | Tiram Gadar and Ranis Athrys are hidden for that character only |
+| mg_staffmagnus (100) | 1 quest item | read | test | test | read |  |
+| mg_stealbook (100) | 1 quest item | read | test | test | read | same chest and book as mg_returnbook |
+| mg_stolenreport (100) | 2 quest items | played: s1122 | test | test | read |  |
+| mg_stopcompetition (100, 110) | 1 private kill | read | test | test | read | Written, never run: s1430 |
+| mg_telvanni (100) | talk only | cut | cut | cut | cut | cut in the retail game: nothing writes 10 or 100. mg_guildmaster does not need it |
+| mg_vampirecure (100) | 1 ordinary item | read | test | test | read | Written, never run: s1431 |
+| mg_vampvol2 (100) | 1 ordinary item | read | test | test | read |  |
+| mg_warlocksring (100) | 1 quest item | read | test | test | read |  |
+| mg_wisewoman (100, 110) | 1 shared kill, escort | read | test | test | test (414) | two escorts and one PositionCell, all on phase refs. Written, never run: s1431 |
+
+### Thieves Guild (31)
+
+| Quest (its ends) | What it leans on | Solo | Party | Strangers | Relog, restart | Notes |
+|---|---|---|---|---|---|---|
+| tg_aldruhndefenses (100) | 1 ordinary item | read | test | test | read |  |
+| tg_badgandosa (100) | 1 quest item | read | test | test | read |  |
+| tg_balmoradefenses (100, 110) | talk only | read | read | test | read |  |
+| tg_bitterbribe (100, 110, 120) | 1 quest item, own script | read | test | test | read | the bitter cup's two choices come from a client-class script. Written, never run: s1435 |
+| tg_brotherbragor (100, 110) | 1 ordinary item | read | test | test | read |  |
+| tg_brotherthief (100, 110) | 1 quest item | read | test | test | read | the key is put on Stacey by their own line and handed over; a quest item |
+| tg_cookbookalchemy (100, 110) | 1 ordinary item | read | test | test | read |  |
+| tg_dartsjudgement (100, 105) | 1 ordinary item | read | test | test | read |  |
+| tg_diamonds (100) | 1 ordinary item | played: s481 | test | test | read | first contract: gp-quests owns it |
+| tg_ebonystaff (100, 105, 110) | 1 quest item | read | test | test | read |  |
+| tg_enemyparley (100, 110) | talk only | read | read | test | read |  |
+| tg_grandmasterretort (100) | 1 ordinary item | read | test | test | read |  |
+| tg_hostage (100, 110) | talk only | read | read | test | read |  |
+| tg_killhardheart (100) | 1 private kill | played: s495 | test | test | read |  |
+| tg_killienith (100) | 1 shared kill, 1 scripted spawn | read, fixed 481 | test | test | fixed 481 | **finding 481**: Ranes Ienith is placed once by a script and was lost for good after 15 minutes, a logout or a restart |
+| tg_lootaldruhnmg (100) | 1 ordinary item | played: s1124 | test | test | read | the job hides nine Mages Guild members: for the thief alone (all phase refs) |
+| tg_manorkey (100) | 1 quest item | read | test | test | read |  |
+| tg_masterhelm (100) | 1 ordinary item | read | test | test | read |  |
+| tg_missionreport (100) | talk only | cut | cut | cut | cut | cut in the retail game: nothing writes it |
+| tg_overduepayments (100) | 3 ordinary items | read | test | test | read |  |
+| tg_redorancookbook (100) | talk only | read | read | test | read |  |
+| tg_sadrithmoradefenses (100, 110) | 1 ordinary item | read | test | test | read |  |
+| tg_ss_churchpolice (100) | 1 ordinary item | read | test | test | read | Written, never run: s1434 |
+| tg_ss_enamor (100) | talk only | read | read | test | read | enamorInChest is written on the player's client. Written, never run: s1433 |
+| tg_ss_generosity1 (100, 110) | 1 quest item | read | test | test | read | the amulet is handed over per character; Bolvyn Venim's fight is a private fork. Written, never run: s1432 |
+| tg_ss_generosity2 (100) | 1 quest item | read | test | test | read | Written, never run: s1433 |
+| tg_ss_greedyslaver (100, 110, 120) | 2 ordinary items | played: s460 s810 | test | test | read | both the sale and the kill branch are played. Written, never run: s1434 |
+| tg_ss_plutocrats (100) | 4 quest items, 4 ordinary items | read | test | test | read | Written, never run: s1434 |
+| tg_ss_yngling (100, 110) | 1 private kill, 1 quest item | read | test | test | read | Written, never run: s1432 s1433 |
+| tg_vintagebrandy (100) | 1 ordinary item | read | test | test | read |  |
+| tg_withershins (100) | 1 ordinary item | read | test | test | read |  |
+
+### Morag Tong (49)
+
+| Quest (its ends) | What it leans on | Solo | Party | Strangers | Relog, restart | Notes |
+|---|---|---|---|---|---|---|
+| mt_db_aldsotha (100) | 1 shared kill | read | test | test | read |  |
+| mt_db_assernerairan (100) | 1 shared kill | read | test | test | read |  |
+| mt_db_carecalmo (100) | talk only | read | read | test | read | **OT3-1929, open**: stage 50 (talk him down) cannot be reached, he attacks on sight; the end by the kill, with the same reward, works |
+| mt_db_contact (100) | talk only | read | read | test | read | dialogue only. Written, never run: s1422 |
+| mt_db_darys (100, 110) | talk only | read | read | test | read | dialogue, then Movis Darys' death or talk |
+| mt_grandmaster (100, 110) | talk only | played: s494, fixed 482 | read | test | read | s494 plays both ends, the hand-over and the duel. **Finding 482**: after the duel the Sanguine items and the amulet that Eno Hlaalu's script puts on the body were lost |
+| mt_s_balancedarmor (100) | 1 quest item | read | test | test | read |  |
+| mt_s_deepbiting (100) | 1 quest item | read | test | test | read |  |
+| mt_s_denial (100) | 1 quest item | read | test | test | read |  |
+| mt_s_fleetness (100) | 1 quest item | read | test | test | read | opens the Sanguine series |
+| mt_s_fluidevasion (100) | 1 quest item | read | test | test | read |  |
+| mt_s_glibspeech (100) | 1 quest item | read | test | test | read |  |
+| mt_s_golden (100) | 1 quest item | read | test | test | read |  |
+| mt_s_green (100) | 1 quest item | read | test | test | read |  |
+| mt_s_hewing (100) | 1 quest item | read | test | test | read |  |
+| mt_s_hornyfist (100) | 1 quest item | played: s1163 | test | test | read |  |
+| mt_s_impaling (100) | 1 quest item | read | test | test | read |  |
+| mt_s_leaping (100) | 1 quest item | read | test | test | read |  |
+| mt_s_martialcraft (100) | 1 quest item | read | test | test | read |  |
+| mt_s_nimblearmor (100) | 1 quest item | read | test | test | read |  |
+| mt_s_red (100) | 1 quest item | read | test | test | read |  |
+| mt_s_safekeeping (100) | 1 quest item | read | test | test | read |  |
+| mt_s_silver (100) | 1 quest item | read | test | test | read |  |
+| mt_s_smiting (100) | 1 quest item | read | test | test | read |  |
+| mt_s_stalking (100) | 1 quest item | read | test | test | read |  |
+| mt_s_stolidarmor (100) | 1 quest item | read | test | test | read |  |
+| mt_s_sublime (100) | 1 quest item | read | test | test | read | ends the middle of the series; mt_db_assernerairan waits for it |
+| mt_s_sureflight (100) | 1 quest item | read | test | test | read |  |
+| mt_s_swiftblade (100) | 1 quest item | read | test | test | read |  |
+| mt_s_transcendent (100) | 1 quest item | read | test | test | read |  |
+| mt_s_transfiguring (100) | 1 quest item | read | test | test | read |  |
+| mt_s_unseen (100) | 1 quest item | read | test | test | read |  |
+| mt_writbaladas (100, 110) | 1 private kill, own script | read | test | test | read | raises TelvanniDead, each character's own; opens only after the main quest |
+| mt_writbelvayn (100, 110) | 1 shared kill, own script | read | test | test | read |  |
+| mt_writbemis (100, 110) | 1 private kill, own script | read | test | test | read |  |
+| mt_writbero (100, 110) | 1 private kill, own script | read | test | test | read | opens only after the main quest |
+| mt_writbrilnosu (100, 110) | 1 private kill, own script | read | test | test | read |  |
+| mt_writgalasa (100, 110) | 1 private kill, own script | read | test | test | read | Written, never run: s1605 |
+| mt_writguril (100, 110) | 1 private kill, own script | played: s1163 | test | test | read | three bystanders are calmed by the script; its body carries a Sanguine item |
+| mt_writmavon (100, 110) | 1 private kill, own script | read | test | test | read | six bystanders are calmed by the script |
+| mt_writnavil (100, 110) | 1 shared kill, own script | read, fixed 481 | test | test | fixed 481 | **finding 481**, as tg_killienith: stage 100 needs both brothers, 75/85 need one |
+| mt_writneloth (100) | talk only | cut | cut | cut | cut | cut in the retail game: nothing writes it |
+| mt_writoran (100) | 1 private kill, own script | played: s485 | test | test | read | first contract: gp-quests owns it. 6 bystanders in the house are calmed by the script on the writ holder's client; the target himself is a private fork |
+| mt_writsadus (100, 110) | 1 shared kill, own script | played: s1162 (the job only) | test | test | read |  |
+| mt_writsaren (100, 110) | 1 private kill, own script | played: s1162 | played: s1162 | test | read | Written, never run: s1421 |
+| mt_writtherana (100, 110) | 1 private kill, own script | read | test | test | read | as mt_writbaladas |
+| mt_writvarro (100, 110) | 1 private kill, own script | read | test | test | read | opens only after the main quest |
+| mt_writvendu (100, 110) | 1 private kill, own script | read | test | test | read | a pair: 75/85 after one, 80/90 after both; both private forks |
+| mt_writyasalmibaal (100, 110) | 1 shared kill, own script | played: s430 (the kill) | test | test | read |  |
+
+### Vampire clans (13)
+
+| Quest (its ends) | What it leans on | Solo | Party | Strangers | Relog, restart | Notes |
+|---|---|---|---|---|---|---|
+| va_rimintil (100) | 1 private kill | read | test | test | read | private fork |
+| va_shashev (100) | 1 private kill, 1 quest item | read | test | test | read | private fork; the key is a quest item |
+| va_vampamulet (25, 30, 40, 50) | own script | needs a run | needs a run | needs a run | read | stage 50 as va_vamphunter 110 |
+| va_vampblood (40, 50) | 1 quest item | read | test | test | read | one potion, two buyers (va_vampblood2): each character finds one, so either quest but not both, as in the retail game |
+| va_vampblood2 (100) | 1 quest item | read | test | test | read | see va_vampblood |
+| va_vampchild (40, 120, 130) | 1 shared kill, 1 ordinary item | read | test | test | read | the ring and the potion are handed over in dialogue; Kjeld is hostile: shared fight, stands again after 2 game hours |
+| va_vampcountess (30, 50, 60, 70) | 1 shared kill, own script | needs a run | needs a run | needs a run | read | stage 70 as va_vamphunter 110. Merta is hostile: shared fight, stands again after 2 game hours |
+| va_vampcult (30, 90, 120, 130) | 1 private kill, own script | read | test | test | read | Irarak is a private fork; the talk before the kill is the character's own |
+| va_vampcurse (50, 100) | talk only | needs a run | needs a run | needs a run | needs a run | Mastrius' duel: his stat orders reach the talker's own copy and never the shared Mastrius (new test in phasefork.test.ts, class table on). 100 is written by nothing in retail; the quest ends at 90 |
+| va_vampdust (100) | 1 ordinary item | read | test | test | read | 3 of an ordinary item with 9 loose copies and merchants |
+| va_vamphunter (30, 80, 90, 100, 110) | 1 private kill, own script | needs a run | needs a run | needs a run | read | stage 110 is the clan cattle's own OnDeath script. They are levelled spawns; no scenario has killed one (s1751) |
+| va_vampmarara (40, 100) | talk only | read | read | test | read | Marara is hostile and speaks: a phase ref and a story kill, back after 2 game hours |
+| va_vamprich (80, 90) | own script | needs a run | needs a run | needs a run | needs a run | stage 65 needs Sanvyn Llethri's own script to see the fight begin and end: GetTarget is mirrored (OT3-356) |
+
+### Rank-ups and readmissions (7)
+
+| Plan | Solo | Party | Strangers | Relog, restart | Notes |
+|---|---|---|---|---|---|
+| rank: fighters guild | played: s1123 | played: s1123 | read | read | the rank is each character's own; the member beside is refused by the same NPC |
+| rank: mages guild | played: s1123 | played: s1123 | read | read | as above; dues start at rank 3 and were not played (mg_advancement) |
+| rank: thieves guild | played: s1123 | played: s1123 | read | read | as above |
+| rank: morag tong | read | read | read | read | the same line and check with another faction |
+| readmit: thieves guild | played: s1123 | played: s1123 | read | read | the fine and the count of expulsions are the character's own |
+| readmit: fighters guild | read | read | read | read | same mechanism, no scenario |
+| readmit: morag tong | read | read | read | read | same mechanism, no scenario |
+
+## What needs a run, in order of value
+
+1. **The clan cattle** (s1751) (va_vamphunter 110, va_vampcountess 70, va_vampamulet 50): the only guild or clan stages written
+   by the death of a levelled spawn. If the player's client does not run its script, three clan lines have no end.
+2. **mt_writnavil and tg_killienith** (s1752) with a logout between the two brothers (finding 481).
+3. **The two clan duels** (va_vampcurse 90, va_vamprich 65), with the class table on.
+4. **The escorts** fg_telasero, fg_vas, fg_nchurdamz and fg_dissaplamine for two players at once.
+5. **s1430 to s1435**, written earlier for the Mages and Thieves middles and never run.

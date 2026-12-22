@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1063 (the guild and house quest audit, docs/quest-audit/guilds-houses.md): EVERY PLAN OF THE QUEST-MATRIX
-// PRESETS `guilds` AND `houses`, CHECKED AGAINST THE RULES THAT LET MANY PLAYERS DO THE SAME QUEST.
+// OT3-1063 (the guild and house quest audits, docs/quest-audit/guilds.md and houses-handover.md): EVERY PLAN OF THE
+// QUEST-MATRIX PRESETS `guilds` AND `houses`, AND THE VAMPIRE CLANS' (va_), CHECKED AGAINST THE RULES THAT LET MANY PLAYERS DO THE SAME QUEST.
 //
 // The plans, the script classes, the phase refs, the kill targets and the quest items are all generated from the
 // retail masters here, so a change of a generator that would break one quest names that quest. The rules:
@@ -12,7 +12,10 @@
 //                script, or lies about in more copies than a quest item may have;
 //   scripts    - a stage no dialogue writes is written on the player's own client, by a script something runs;
 //   followers  - whoever a line's dialogue or script sends after the player is a phase ref, so each player gets a copy;
-//   speakers   - whoever a step talks to is not worn out by a stranger's fight: a private fork, or a story kill;
+//   speakers   - whoever a step talks to is not worn out by a stranger's fight: a private fork, a story kill or a
+//                phase ref (both stand again after two game hours instead of 72);
+//   effects    - whatever a line or script of a quest hides, shows, moves or puts something into is a phase ref, so the
+//                change is kept for the character who caused it and for nobody else;
 //   globals    - a global a step tests is a story global, which every character holds for themselves;
 //   locals     - a local that dialogue of these quests tests is never written by a world-class script alone.
 // Skipped without the retail masters (CI, the peer image): the per-rule unit tests cover the server side.
@@ -25,7 +28,7 @@ const ROOT = join(import.meta.dirname, '..', '..');
 const MW = [process.env.OMW_MWDATA, join(ROOT, 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Bloodmoon.esm')));
 const skip = MW ? false : 'no retail masters under play/mwdata';
 
-const MINE = /^(fg|mg|tg|mt|hh|hr|ht|tt)_/;
+const MINE = /^(fg|mg|tg|mt|va|hh|hr|ht|tt)_/;
 const FORK_BELOW_FIGHT = 80; // phase/fork.ts: a content actor under this is fought in a private fork
 const MAX_PLACED = 3; // tools/quest-items.mjs: more copies than this and an item is ordinary loot
 
@@ -70,15 +73,15 @@ const data = skip ? undefined : (async () => {
 /** Everything wrong with a rule, by plan, so a failure is a short list of quests and never a table dump. */
 const none = (bad: string[], what: string): void => assert.equal(bad.length, 0, `${what}: ${bad.length}\n  ${bad.slice(0, 20).join('\n  ')}`);
 
-test('guild and house plans: all 293 are generated', { skip }, async () => {
+test('guild and house plans: all 306 are generated', { skip }, async () => {
   const { plans } = (await data)!;
   const by = (re: RegExp) => plans.filter((p) => p.kind === 'quest' && re.test(p.id)).length;
-  assert.deepEqual({ guilds: by(/^(fg|mg|tg|mt)_/), houses: by(/^(hh|hr|ht)_/), temple: by(/^tt_/), ranks: plans.filter((p) => p.kind !== 'quest').length },
-    { guilds: 146, houses: 102, temple: 31, ranks: 14 });
+  assert.deepEqual({ guilds: by(/^(fg|mg|tg|mt)_/), clans: by(/^va_/), houses: by(/^(hh|hr|ht)_/), temple: by(/^tt_/), ranks: plans.filter((p) => p.kind !== 'quest').length },
+    { guilds: 146, clans: 13, houses: 102, temple: 31, ranks: 14 });
 });
 
 test('guild and house plans: every kill target can be killed by the next player too', { skip }, async () => {
-  const { plans, actors, placed, tables } = (await data)!;
+  const { plans, db, actors, placed, tables } = (await data)!;
   const bad: string[] = []; let seen = 0;
   for (const p of plans) for (const s of p.steps) {
     const targets = [...(s.act === 'kill' && s.npc ? [{ npc: s.npc, n: 1 }] : []),
@@ -90,6 +93,31 @@ test('guild and house plans: every kill target can be killed by the next player 
       else if (at === 0 && !story) bad.push(`${p.id}:${s.stage} ${npc}: placed nowhere and not owed to anyone`);
       else if (at > 0 && at < n) bad.push(`${p.id}:${s.stage} ${npc}: needs ${n}, ${at} placed`);
       else if (a.fight >= FORK_BELOW_FIGHT && !story) bad.push(`${p.id}:${s.stage} ${npc}: a shared fight, and no story kill`);
+    }
+  }
+  // Known, OT3-1928: the shrine's cuirass wants this one dead, and it stands again after 72 game hours, not two.
+  const SLOW = new Set(['tt_ruddyman:dreugh_koal']);
+  // The plans name one target a step; a quest script may count a second one (MT_WritVendu's pair, Navil's brother).
+  for (const [id, t0] of db.scripts) {
+    const t = code(t0), q = [...t.matchAll(JOURNAL)].map((m) => m[1]!.toLowerCase()).find((n) => MINE.test(n));
+    if (!q || !(tables.scriptClasses[id]?.attachedTo?.length || tables.scriptClasses[id]?.startedBy?.length)) continue;
+    for (const m of t.matchAll(/\bgetdeadcount\s*,?\s*(?:"([^"]+)"|([\w'-]+))/gi)) {
+      const npc = (m[1] ?? m[2])!.toLowerCase(), a = actors.get(npc), story = (tables.storyKills[npc]?.length ?? 0) > 0;
+      seen++;
+      if (!a) bad.push(`${q} (${id}) ${npc}: no such actor`);
+      else if (!placed.has(npc) && !story) bad.push(`${q} (${id}) ${npc}: placed nowhere and not owed to anyone`);
+      else if (a.fight >= FORK_BELOW_FIGHT && !story && !SLOW.has(`${q}:${npc}`)) bad.push(`${q} (${id}) ${npc}: a shared fight, and no story kill`);
+    }
+  }
+  // ...and a stage a dead actor's own script writes (Hrelvesuu, the clans' cattle): the same two ways, or a levelled
+  // spawn, whose list is rolled again after the kill (OT3-664).
+  for (const [id, t0] of db.scripts) {
+    const t = code(t0), q = [...t.matchAll(JOURNAL)].map((m) => m[1]!.toLowerCase()).find((n) => MINE.test(n));
+    if (!q || !/\bondeath\b/i.test(t)) continue;
+    for (const [npc, a] of actors) {
+      if (a.script !== id) continue;
+      seen++;
+      if (a.fight >= FORK_BELOW_FIGHT && placed.has(npc) && !(tables.storyKills[npc]?.length ?? 0)) bad.push(`${q} (${id}) ${npc}: a shared fight, and its script's stage is no story kill`);
     }
   }
   assert.ok(seen > 90, `${seen} kill targets looked at`);
@@ -146,7 +174,7 @@ test('guild and house plans: whoever a quest sends after the player follows each
   const FOLLOW = /(?:("[^"]+"|[\w']+)\s*->\s*)?\bai(?:follow|escort)\w*\s*,?\s*"?player\b/gi;
   const who = new Map<string, string>();
   const note = (id: string | undefined, why: string) => { if (id) who.set(id.replace(/"/g, '').toLowerCase(), why); };
-  const quest = (t: string) => [...t.matchAll(/\b(?:fg|mg|tg|mt|hh|hr|ht|tt)_\w+/gi)][0]?.[0];
+  const quest = (t: string) => [...t.matchAll(/\b(?:fg|mg|tg|mt|va|hh|hr|ht|tt)_\w+/gi)][0]?.[0];
   const cast = new Map<string, string>(); // the people of these plans: their own script may name no quest (eleedalscript)
   for (const p of plans) for (const s of p.steps) if (s.npc && actors.get(s.npc)?.script) cast.set(actors.get(s.npc)!.script, p.id);
   cast.delete('slavescript'); // every slave's: following is optional, the quests ask for freeing them
@@ -173,10 +201,28 @@ test('guild and house plans: a stranger\'s fight never takes the speaker of a st
     seen++;
     const a = actors.get(s.npc);
     if (!a || !placed.has(s.npc)) bad.push(`${p.id}:${s.stage} ${s.npc}: placed nowhere`);
-    else if (a.fight >= FORK_BELOW_FIGHT && !tables.storyKills[s.npc]?.length) bad.push(`${p.id}:${s.stage} ${s.npc}: AI Fight ${a.fight}, no story kill`);
+    else if (a.fight >= FORK_BELOW_FIGHT && !tables.storyKills[s.npc]?.length && !placed.get(s.npc)!.every((at) => tables.refs[at.cell]?.[at.key])) bad.push(`${p.id}:${s.stage} ${s.npc}: AI Fight ${a.fight}, no story kill, no phase ref`);
   }
   assert.ok(seen > 600, `${seen} talks looked at`);
   none(bad, 'speakers a stranger can kill for everyone');
+});
+
+test('guild and house plans: what a quest hides, shows, moves or fills changes for that character only', { skip }, async () => {
+  const { db, tables, placed, infos } = (await data)!;
+  const mine = (t: string, conds: Info['conds'] = []) => [...t.matchAll(/\b(?:journal|getjournalindex)\s*,?\s*"?(\w+)/gi)].map((m) => m[1]!.toLowerCase())
+    .concat(conds.filter((c) => c.type === '4').map((c) => c.name.toLowerCase())).find((q) => MINE.test(q));
+  const texts: [string, string][] = [];
+  for (const [id, t] of db.scripts) if (mine(code(t)) && (tables.scriptClasses[id]?.attachedTo?.length || tables.scriptClasses[id]?.startedBy?.length)) texts.push([`${mine(code(t))} (${id})`, code(t)]);
+  for (const i of infos) if (mine(code(i.result), i.conds)) texts.push([`${mine(code(i.result), i.conds)} (${i.actor ?? 'dialogue'})`, code(i.result)]);
+  const bad = new Set<string>(); let seen = 0;
+  for (const [where, t] of texts) for (const m of t.matchAll(/(?:"([^"]+)"|([\w'-]+))\s*->\s*"?(enable|disable|positioncell|position|additem)\b/gi)) {
+    const id = (m[1] ?? m[2])!.toLowerCase();
+    if (id === 'player') continue;
+    seen++;
+    for (const at of placed.get(id) ?? []) if (!tables.refs[at.cell]?.[at.key]) bad.add(`${where} ${m[3]!.toLowerCase()} ${id} ${at.key}`);
+  }
+  assert.ok(seen > 60, `${seen} effects looked at`);
+  none([...bad], 'effects everyone would see');
 });
 
 test('guild and house plans: a global a step tests is each character\'s own', { skip }, async () => {

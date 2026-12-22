@@ -1696,6 +1696,27 @@ test('finding 483 wired: a kill target due again stands up for the player who wa
   assert.equal(revives(66).length, 0, 'an ordinary bandit keeps the corpse rule');
 });
 
+// The guild audit (docs/quest-audit/guilds.md, VA_VampCurse 90): a dialogue line starts the fight and the speaker's
+// own script then writes nineteen stats at once, on the client that talked. The fight is the talker's fork, so the
+// stats must be the copy's: on the shared NPC they would undo the state everyone else's quest still needs.
+test('a dialogue duel\'s stat orders, right behind the claim, reach the talker\'s copy and never the shared NPC', async (t) => {
+  const { peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:70:1': { id: 'mastrius' } } },
+    undefined, false, {}, { scriptClasses: true });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  peer.sendEvent('ActorDisposition', { ref: R(70), cellKey: CELL, epoch, disposition: 50, ai: { fight: 30, flee: 10, alarm: 0 } });
+  await b.c.waitEvent('ActorDisposition');
+  a.c.sendEvent('DialogueLock', { ref: R(70), cellKey: CELL, want: true });
+  await a.c.waitEvent('DialogueLockResult');
+  a.c.sendEvent('ActorAI', { ref: R(70), cellKey: CELL, epoch: 0, combat: a.id });
+  for (const [stat, value] of [['strength', 120], ['health', 380], ['longblade', 90]] as const)
+    a.c.sendEvent('ScriptEffect', { ref: R(70), cellKey: CELL, kind: 'stat', args: { op: 'set', stat, value, order: true }, script: 'mastriusscript' });
+  const orders = () => evs(peer, 'ScriptOrder').filter((e) => e['kind'] === 'stat');
+  await peer.waitUntil(() => orders().length >= 3, 'the three stats reach the holder');
+  await settle(300);
+  assert.deepEqual(orders().map((e) => typeof e['vphase']), ['string', 'string', 'string'], 'all on the talker\'s copy');
+});
+
 test('OT3-270 wired: hostile kills in a cell mint no peer keys (budget)', async (t) => {
   const { server, peer, epoch, join } = await world(t);
   const players = [await join('Avis'), await join('Brannoc'), await join('Cyrus')];
