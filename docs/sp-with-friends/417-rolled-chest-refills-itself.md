@@ -50,4 +50,4 @@ spelling. The engine names every item in lower case.
 - `server/test/organic-roll.test.ts`: two tests. Before the fix the take was refused (`gone`) and the saved row kept its spelling.
 - Lua runner, block "finding 417": before the fix 20 passes without settling and no book in the chest; now 2 passes and all
   of it there. `frameworld.lua` now treats ids as the engine does.
-- Not proven in the running game: no scenario opens this chest yet.
+- `s1709-supply-chest-empties-once.mjs` opens the chest in the game, takes everything twice and reads the record. Not run yet.
