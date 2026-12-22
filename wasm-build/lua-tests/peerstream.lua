@@ -261,5 +261,33 @@ return function(check, stubs, fresh)
     check('SimFreeze answers for every cell at once, from one scan', n == CELLS and wrong == 0 and looked <= CELLS, n .. ' cells, ' .. looked .. ' looks')
   end
 
+  -- Finding 611: the page mirrors (window.omw.state, what scenarios and the page's telemetry read)
+  -- have no page on the peer: mp.set does nothing in a native build.
+  print('OT3-1063 finding 611: the sim peer builds no page mirrors')
+  local function mirrors(system)
+    fresh()
+    for _, m in ipairs({ 'actors', 'objects', 'world' }) do package.loaded['scripts.mp.' .. m] = nil end
+    local env = stubs.install({ system = system })
+    env.types.Player.objectIsInstance = function() return false end
+    env.types.Weapon = { TYPE = { Arrow = 12, Bolt = 13, MarksmanThrown = 11 } }
+    local set = {}
+    env.mp.set = function(k) set[#set + 1] = k end
+    local player = { id = 'player', isValid = function() return true end, position = { x = 0, y = 0, z = 0 },
+      cell = { isExterior = true, gridX = 9, gridY = 9, getAll = function() return {} end } }
+    env.world.players = { player }
+    local actors, objects = require('scripts.mp.actors'), require('scripts.mp.objects')
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+      isMpPuppetFn = function() return false end, ownCellKeyFn = function() return '9,9' end })
+    objects.init({ ownIdFn = function() return 7 end, playerFn = function() return player end, ownCellKeyFn = function() return '9,9' end })
+    for t = 1, 5 do env.advance(0.5); actors.tick(t * 0.5); objects.tick(t * 0.5) end
+    table.sort(set)
+    return ' ' .. table.concat(set, ' ') .. ' '
+  end
+  local page, peer = mirrors(false), mirrors(true)
+  check('a browser still mirrors its actors and net objects for the page', page:find(' actorCensus ', 1, true) ~= nil
+    and page:find(' actorProbe ', 1, true) ~= nil and page:find(' netObjects ', 1, true) ~= nil and page:find(' containerItems ', 1, true) ~= nil, page)
+  check('the peer mirrors nothing', peer == '  ', peer)
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('nor does it look for the door nearest its parked body', g:find('local function mirrorDoor(now)\n    if mp.isSystem() or now - lastDoorMirror < 0.5 then return end', 1, true) ~= nil)
   table.unpack = hadUnpack
 end

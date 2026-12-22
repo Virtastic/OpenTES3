@@ -1125,7 +1125,7 @@ end
 -- @testhook end
 
 local function mirrorDoor(now)
-    if now - lastDoorMirror < 0.5 then return end
+    if mp.isSystem() or now - lastDoorMirror < 0.5 then return end -- finding 611: no page on the peer
     lastDoorMirror = now
     local door = nearestDoor()
     if door then

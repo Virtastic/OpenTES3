@@ -3807,7 +3807,9 @@ function objects.tick(now)
     end
 
     guard.step('objects.mirror', function()
-        if now - lastMirror >= 0.5 then
+        -- Finding 611: for the page only. On the peer it wrote every net object and every container
+        -- the world ever opened out as JSON, twice a second, for a call that does nothing there.
+        if now - lastMirror >= 0.5 and not (mp.isSystem and mp.isSystem()) then
             lastMirror = now
             local netObjs = {}
             for netId, obj in pairs(netToObj) do

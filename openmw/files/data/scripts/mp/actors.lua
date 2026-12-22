@@ -3774,6 +3774,9 @@ function actors.tick(now)
         for refId, count in pairs(authKills) do
             if mp.getDeadCount(refId) ~= count then mp.setDeadCount(refId, count) end
         end
+        -- Finding 611: THE REST IS FOR THE PAGE (window.omw.state). The peer has none: mp.set does
+        -- nothing there, and it scanned every actor of every held cell three times to feed it.
+        if mp.isSystem and mp.isSystem() then return end
         local ownCell = deps.ownCellKeyFn()
         -- Ids arrive over LSER as doubles: format as integers so "1" never reads as "1.0".
         local holderId = holderOfCell[ownCell]
