@@ -58,9 +58,11 @@ test('1210: a page that goes away hands back its data files at once, kept by the
 test('1210: release() empties the memory of every piece, and a page brought back reads them again', opts, () => {
   const CHUNK = 2 * 1024 * 1024;
   let ctrl: Int32Array, data: Uint8Array, node: any;
+  const left: boolean[] = [], shown: ((e: any) => void)[] = [];
   class FakeWorker {
     onmessage: any = null; onerror: any = null; onmessageerror: any = null;
     postMessage(m: any) {
+      if (m.left !== undefined) left.push(m.left);
       if (m.init) Atomics.add(new Int32Array(m.ctrl), 7, 1); // up (finding 1343)
       if (m.init) { ctrl = new Int32Array(m.ctrl); data = new Uint8Array(m.data); }
       else if (m.own) { new Uint8Array(m.own, 32).fill(7); Atomics.store(new Int32Array(m.own, 0, 8), 0, 1); } // a piece in bites, whole already (OT3-2209)
@@ -73,6 +75,7 @@ test('1210: release() empties the memory of every piece, and a page brought back
   const window: Record<string, any> = { location, __omwLruDefault: 48 };
   const ctx = vm.createContext({
     window, self: { crossOriginIsolated: true }, location, navigator: {}, caches: {}, Worker: FakeWorker, Blob: class {},
+    addEventListener: (t: string, f: any) => { if (t === 'pageshow') shown.push(f); },
     URL: Object.assign(class extends URL {}, { createObjectURL: () => 'blob:x' }), SharedArrayBuffer, Atomics, Int32Array, Uint8Array: Bytes,
     Map, Set, Math, Date, JSON, Object, String, Number, RegExp, Error, Promise, performance, setTimeout, clearTimeout, console,
     FS: { createFile: () => (node = { node_ops: {}, stream_ops: {} }), ErrnoError: class {} },
@@ -88,8 +91,11 @@ test('1210: release() empties the memory of every piece, and a page brought back
   const held = made.filter((b) => b.length === CHUNK);
   assert.ok(held.length >= 3);
   SF.release();
+  assert.deepEqual(left, [true], 'the worker is told to let go of the files (finding 1345)');
   assert.equal(SF.stats().cached, 0);
   assert.deepEqual(held.map((b) => b.length), held.map(() => 0), 'the bytes are gone now, not when the browser next tidies up');
+  for (const f of shown.splice(0)) f({ persisted: true });
+  assert.deepEqual(left, [true, false], 'and may open them again when the page is brought back');
   const before = SF.stats().misses;
   assert.equal(read(1), 7, 'brought back from the browser\'s own cache, the page reads the piece again');
   assert.equal(SF.stats().misses, before + 1);

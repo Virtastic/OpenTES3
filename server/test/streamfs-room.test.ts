@@ -21,10 +21,11 @@ function store(quotaMb: number, files: Record<string, number>, locked: string[] 
   for (const [k, n] of Object.entries(files)) add(k, n);
   let cacheMb = 0;
   const used = () => [...disk.values()].reduce((n, f) => n + f.size, 0) + (cacheMb + otherMb) * MB;
+  const open = new Set<symbol>(); // the files held at this moment
   const handle = (name: string) => {
-    const f = disk.get(name)!;
+    const f = disk.get(name)!, id = Symbol(name); open.add(id);
     return {
-      getSize: () => f.size, flush: () => {}, close: () => {},
+      getSize: () => f.size, flush: () => {}, close: () => { open.delete(id); },
       truncate: (n: number) => { f.size = n; if (f.flags) f.flags = f.flags.slice(0, n); },
       read: (b: Uint8Array, o: { at: number }) => { if (f.flags) b.set(f.flags.subarray(o.at, o.at + b.length)); return Math.min(b.length, Math.max(0, f.size - o.at)); },
       write: (b: Uint8Array, o: { at: number }) => {
@@ -51,7 +52,7 @@ function store(quotaMb: number, files: Record<string, number>, locked: string[] 
     (d: any) => { said.push(d); if (d.askRoom) { asked++; if (answers) setTimeout(() => post({ data: { room: { quota: quotaMb * MB, usage: used() } } }), 1); } }, fetch, caches, navigator, class { n: number; constructor(b: Uint8Array) { this.n = b.length; } }) as (e: { data: any }) => void;
   const until = async (ok: () => any) => { for (const by = Date.now() + 8000; Date.now() < by;) { const v = ok(); if (v) return v; await new Promise((r) => setTimeout(r, 5)); } throw new Error('no answer'); };
   post({ data: { init: 1, ctrl: new SharedArrayBuffer(64), data: new SharedArrayBuffer(CHUNK), t0: 0 } }); // as StreamFS.init does, long before the first piece
-  return { disk, used, asked: () => asked, mute: () => { answers = false; }, setCache: (n: number) => { cacheMb = n; }, cache: () => cacheMb, said,
+  return { disk, used, open, tell: async (m: any) => { post({ data: m }); await new Promise((r) => setTimeout(r, 20)); }, asked: () => asked, mute: () => { answers = false; }, setCache: (n: number) => { cacheMb = n; }, cache: () => cacheMb, said,
     preload: async (pkey: string, chunks: number) => { await new Promise((r) => setTimeout(r, 20)); said.length = 0; post({ data: { preload: [{ url: 'https://h/' + pkey, pkey, size: chunks * CHUNK, offs: null }], chunk: CHUNK, id: 9 } }); await until(() => said.find((m) => m.preload === 9 && m.end)); },
     give: async (bytes: number) => { post({ data: { giveRoom: 7, bytes, chunk: CHUNK } }); return (await until(() => said.find((m) => m.gave === 7))).bytes as number; } };
 }
@@ -113,4 +114,21 @@ test('1340: the worker calls nothing that waits for the page in Firefox', { skip
   const code = src.split('\n').map((l) => l.replace(/(^|\s)\/\/.*$/, ''));
   // measured in Firefox 162 with the page held: these never answer; fetch with a stream reader, timers and the file store do
   for (const call of [/\.arrayBuffer\(\)/, /\.blob\(\)/, /\.text\(\)/, /\.json\(\)/, /storage\.(estimate|persist)/]) assert.deepEqual(code.filter((l) => call.test(l)), [], String(call));
+});
+
+// Finding 1345: a page left by a link or by Back stays in the browser's memory, and its worker with it: the files it had
+// open were locked for the next start, which downloaded them again (Firefox) or waited 2 s for each (Chromium).
+test('1345: a page that is left holds no file, and one that is brought back uses the store again', { skip }, async () => {
+  const s = store(400, {});
+  await s.preload('m.bsa', 2);
+  assert.equal(s.open.size, 2, 'the pieces and their marks');
+  await s.tell({ left: true });
+  assert.equal(s.open.size, 0);
+  await s.preload('n.bsa', 1); // the warm-up that was still running
+  assert.equal(s.open.size, 0, 'nor does it open another');
+  await s.tell({ left: false });
+  const used = s.used();
+  await s.preload('o.bsa', 1);
+  assert.equal(s.open.size, 2);
+  assert.ok(s.used() >= used + CHUNK, 'the piece is stored');
 });

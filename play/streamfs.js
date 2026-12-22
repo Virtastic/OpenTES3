@@ -408,8 +408,17 @@
       // none. Every caller goes on without the store for that file after OPFS_OPEN_MS, and at once from then on; an
       // answer that comes later is used. Longer than OPFS_MS, whose late answers count towards switching it off.
       const OPFS_OPEN_MS = 3000;
+      // Finding 1345: THE PAGE IS LEFT (release()). The browser may keep it in memory with every file it has open, and
+      // those are locked for the player's next start. They are closed now, and none is opened until it is brought back.
+      let opfsLeft = false;
+      function opfsLeave(left) {
+        opfsLeft = left;
+        if (!left) return;
+        for (const f of opfsFiles.values()) f.then((o) => { if (o) { try { o.h.close(); o.m.close(); } catch (err) { /* already gone */ } } });
+        opfsFiles.clear();
+      }
       function opfsFile(pkey) {
-        if (opfsOff || !pkey) return Promise.resolve(null);
+        if (opfsOff || opfsLeft || !pkey) return Promise.resolve(null);
         const f = opfsOpen(pkey);
         if (f.answered) return f;
         if (f.late) return Promise.resolve(null);
@@ -1059,6 +1068,7 @@
         if (m.warm) { warm(m.warm, m.chunk, m.budget, m.share); return; }
         if (m.giveRoom) { giveRoom(m.bytes, m.chunk).then((bytes) => postMessage({ gave: m.giveRoom, bytes })); return; }
         if (m.room) { roomIs(m.room); return; }
+        if (m.left !== undefined) { opfsLeave(m.left); return; }
         if (m.mountLocal) { handles.set(m.mountLocal.id, m.mountLocal.handle); return; }
         // A Blob (BSA from the Cache API) reads exactly like a File (slice + stream), so it
         // goes straight into the files map and the m.id read path below slices it locally.
@@ -1927,6 +1937,10 @@
       S.cache.clear();
       for (const s of S.slots) if (s.key) tell({ bite: s.gen, drop: 1 });
       S.slots = [];
+      if (S.worker) {
+        tell({ left: true });
+        if (typeof addEventListener === 'function') addEventListener('pageshow', () => tell({ left: false }), { once: true });
+      }
       for (const b of held) try { if (b.buffer.transfer) b.buffer.transfer(0); } catch (e) { /* the collection frees it */ }
     },
     bootSet() {
