@@ -18,8 +18,9 @@ type Timer = { t: number; n: number; f: () => void; off?: boolean };
 type Flow = { left: number; credit: number; ready: number[]; want: ((v: { value?: Uint8Array; done: boolean }) => void) | null; fail: ((e: Error) => void) | null; dead: boolean };
 export type Req = { start: number; end: number; at: number; got: number; cut: boolean };
 
-/** One hosted file of 800 MB. `stored`: the offsets the browser's file store already holds (undefined: no such store, the Cache API). */
-export function line(mbit: number, stored?: number[]) {
+/** One hosted file of 800 MB. `stored`: the offsets the browser's file store already holds (undefined: no such store, the Cache API).
+ *  `silent`: the store's files whose opening the browser never answers (finding 883). */
+export function line(mbit: number, stored?: number[], silent?: RegExp) {
   const tpl = /function workerSource\(\) \{\s*return `([\s\S]*?)`;\s*\}/.exec(readFileSync(SFS, 'utf8'));
   assert.ok(tpl, 'workerSource() template not found');
   const FILE = { url: 'https://h/mwdata/m.bsa', pkey: 'm', key: 'm.bsa', size: 400 * CHUNK };
@@ -81,7 +82,7 @@ export function line(mbit: number, stored?: number[]) {
     read: (b: Uint8Array, o: { at: number }) => { if (map) b.set(flags.subarray(o.at, o.at + b.length)); return b.length; },
     write: (b: Uint8Array, o: { at: number }) => { if (map) flags.set(b, o.at); return b.length; },
   });
-  const dir = { getDirectoryHandle: async () => dir, getFileHandle: async (name: string) => ({ createSyncAccessHandle: async () => handle(name.endsWith('.map')) }) };
+  const dir = { getDirectoryHandle: async () => dir, getFileHandle: async (name: string) => ({ createSyncAccessHandle: () => (silent?.test(name) ? new Promise<never>(() => {}) : Promise.resolve(handle(name.endsWith('.map')))) }) };
   const navigator = stored ? { storage: { getDirectory: async () => dir } } : {};
 
   const said: Msg[] = [];

@@ -301,8 +301,20 @@
       // of a handle reads or writes synchronously right after its await, so a caller already
       // holding it finishes before the close runs.
       const OPFS_OPEN = 64;
+      // Finding 883: THE BROWSER MAY NEVER ANSWER AN OPEN. Chrome left one file of the boot's 110 unanswered in
+      // 4 of 12 boots (2026-12-22): the boot's download waited for it to its cap of three minutes, with every
+      // byte there. The game's own reads had a deadline (OT3-683), the boot, the cell prefetch and the warm-up had
+      // none. Every caller goes on without the store for that file after OPFS_OPEN_MS, and at once from then on; an
+      // answer that comes later is used. Longer than OPFS_MS, whose late answers count towards switching it off.
+      const OPFS_OPEN_MS = 3000;
       function opfsFile(pkey) {
         if (opfsOff || !pkey) return Promise.resolve(null);
+        const f = opfsOpen(pkey);
+        if (f.answered) return f;
+        if (f.late) return Promise.resolve(null);
+        return Promise.race([f, nap(OPFS_OPEN_MS).then(() => { f.late = true; return null; })]);
+      }
+      function opfsOpen(pkey) {
         let f = opfsFiles.get(pkey);
         if (f) { opfsFiles.delete(pkey); opfsFiles.set(pkey, f); return f; }
         if (opfsFiles.size >= OPFS_OPEN) {
@@ -327,6 +339,7 @@
           if (!(err && err.name === 'NoModificationAllowedError')) { if (!opfsOff) postMessage({ store: 'cache' }); opfsOff = true; }
           return null;
         });
+        f.then(() => { f.answered = true; });
         opfsFiles.set(pkey, f);
         return f;
       }
