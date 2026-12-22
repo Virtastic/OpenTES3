@@ -1112,7 +1112,7 @@ namespace MWRender
                     const osg::Vec3f at(cameraPos.x() + radius * std::cos(a), cameraPos.y() + radius * std::sin(a), 0.f);
                     land[n++] = getTerrainHeightAt(at, cell->getWorldSpace()) > level;
                 }
-            mWaterSwampTarget = WaterLook::swampBlend(swampiness, WaterLook::enclosureOf(land, n));
+            mWaterSwampTarget = WaterLook::swampAt(swampiness, land, WaterLook::kEnclosureRings, WaterLook::kEnclosureDirs);
         }
 
         const WaterLook::Mixed target = WaterLook::waterAt(classId, mWaterSwampTarget);
