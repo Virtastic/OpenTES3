@@ -1,10 +1,10 @@
 # 556: a dropped connection took back what the player had just learned, not what they paid
 
 - **Where:** client Lua `identity.lua` (applyRecord, applyPhase2), `global.lua` (restoreTick).
-- **What:** when a connection dies without closing, the client notices after 12 seconds, and a server restart takes longer. The game goes on meanwhile. At the reconnect the client keeps its own pack, because it is newer than the server's copy. But it rebuilt the character sheet from the server's older record:
+- **What:** when a connection dies without closing, the client notices after 12 seconds, and a server restart takes longer. The game goes on meanwhile (an open conversation until the drop is noticed; walking, fighting and resting also after it). At the reconnect the client keeps its own pack, because it is newer than the server's copy. But it rebuilt the character sheet from the server's older record:
   - a skill point from a trainer, a skill book or practice was gone, the gold stayed spent;
   - a level-up was undone (the player could rest again for it);
-  - a bought or self-made spell left the spellbook until the next login, or for good if it was bought while the client already knew the link was down;
+  - a bought or self-made spell left the spellbook until the next login;
   - a disease cured by a potion or a temple came back, the potion or the gold stayed spent;
   - a new Mark was forgotten for the old one.
 - **Reproduce:** pull the network cable, train a skill within 12 seconds, plug it in again.
