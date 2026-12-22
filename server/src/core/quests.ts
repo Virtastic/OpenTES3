@@ -332,6 +332,8 @@ export interface QuestCtx {
   factionRanks?(id: string): number | undefined | 'unchecked';
   /** Finding 621: the most ranks one dialogue result gives in the faction (content table factionSteps). */
   factionSteps?: (factionId: string) => number;
+  /** Finding 1281: a script in this cell readmits an expelled member with nobody talking (expelledMG). */
+  forgivesIn?: (cellKey: string) => boolean;
   factionCheck?: 'observe' | 'enforce';
   // [limits] harness: the scenarios set ranks directly (setFactionRank test hooks).
   harness?: boolean;
@@ -2846,7 +2848,9 @@ export class Quests {
       // and its two steps are honest.
       const killCause = rises && this.ctx.killEffects?.ownKillEffect(player, 'faction') === true;
       if (rank - hadRank > (killCause ? Math.max(2, steps) : steps)) why.push('multi_step');
-      if ((rises || reinstated) && !killCause && !this.factionCause(player)) why.push('no_cause');
+      // Finding 1281: the Mages Guild readmits by the script on a ring in its halls, not by a conversation.
+      const forgiven = reinstated && !rises && this.ctx.forgivesIn?.(player.cellKey ?? '') === true;
+      if ((rises || reinstated) && !killCause && !forgiven && !this.factionCause(player)) why.push('no_cause');
       if (why.length > 0) {
         const enforce = this.ctx.factionCheck === 'enforce';
         // Enforce: a multi-step rise WITH a cause is clamped to what one result gives; anything else refused.

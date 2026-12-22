@@ -1924,6 +1924,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-284: peerWorldSeedOnly applies the full split with the class table off too.
     factionRanks: (id) => contentTable.factionRanks(id), // OT3-278
     factionSteps: (id) => contentTable.factionSteps(id), // finding 621
+    forgivesIn: (cellKey) => contentTable.forgivesIn(cellKey), // finding 1281
     factionCheck: config.limits.factionCheck,
     harness: config.limits.harness,
     storyGlobals: () => (config.sharing.scriptClasses || config.sharing.peerWorldSeedOnly ? contentTable.storyGlobals : undefined),
