@@ -13,11 +13,12 @@ type Who = Awaited<ReturnType<World['join']>>;
 const ASSASSIN = 'db_assassin1';
 let temp = 0;
 
-/** The character's script places an assassin; the simulator makes it and names it. */
-async function ambush(w: World, p: Who): Promise<number> {
+/** The character's script places an assassin; the simulator makes it and names it. `meanwhile`: before it has a name. */
+async function ambush(w: World, p: Who, meanwhile?: () => Promise<void>): Promise<number> {
   const at = { recordId: ASSASSIN, cellKey: CELL, x: 4100, y: 4100, z: 0, rotZ: 0, count: 1, actor: true };
   p.c.sendEvent('ObjectSpawnRequest', { ...at, tempId: ++temp });
   await w.peer.waitUntil(() => evs(w.peer, 'QuestSpawn').some((v) => v['forId'] === p.id), 'the ask');
+  await meanwhile?.();
   const tempId = 1000 + ++temp;
   w.peer.sendEvent('ObjectSpawnRequest', { ...at, tempId, forId: p.id });
   const netId = ((await w.peer.waitEvent('ObjectSpawnAck', (v) => (v as Body)['tempId'] === tempId)).value as { netId: number }).netId;
@@ -96,4 +97,23 @@ test('finding 774: a dead one is shown as a body to the friend who joins', async
   await settle(300);
   const names = b.c.inbox.events.filter((e) => ['ObjectPlace', 'ActorDeath'].includes(e.name) && [(e.value as Body)['netId'], (e.value as Body)['net']].includes(net)).map((e) => e.name);
   assert.deepEqual(names, ['ObjectPlace', 'ActorDeath']);
+});
+
+test('finding 774: the party forms, or the leader walks in, before the assassin has a name', async (t) => {
+  const w = await questWorld(t, {});
+  const a = await w.join('Ada'), b = await w.join('Bo'), c = await w.join('Cy');
+  const net = await ambush(w, b, async () => { await w.party(a, b); await settle(200); });
+  assert.deepEqual([all(w, b, b, net), all(w, a, b, net), all(w, c, b, net)], [YES, YES, NO]);
+});
+
+test('the connection of the one it is sent for drops before it has a name: it is theirs when they are back, or nobody\'s', async (t) => {
+  const w = await questWorld(t, {});
+  const a = await w.join('Ada'), b = await w.join('Bo');
+  let again: Who | undefined;
+  const net = await ambush(w, b, async () => { b.c.close(); await settle(200); again = await w.join('Bo', true); });
+  await settle(2500);
+  const there = shows(again!, net);
+  assert.equal(can(w, again!, net), there, 'what stands on their screen can be fought');
+  assert.deepEqual([shows(a, net), can(w, a, net)], [false, false], 'nobody else has it');
+  assert.equal(there, true);
 });
