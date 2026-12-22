@@ -1010,7 +1010,7 @@ function omwBootResourceMarks(entries){
        } catch (e) { try { g.p.value = on ? 0 : 1; } catch (x) {} }
      });
    };
-   function resumeAll(){ audioCtxs.forEach(function(c){ if(c.state==='suspended') c.resume(); }); }
+   function resumeAll(){ if (window.__omwParked) return; audioCtxs.forEach(function(c){ if(c.state==='suspended') c.resume(); }); }
    window.__omwResumeAudio = resumeAll;
    ['pointerdown','keydown','touchstart','click','pointerup','keyup'].forEach(function(ev){
      window.addEventListener(ev, resumeAll, {capture:true});
@@ -7311,8 +7311,21 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        // engine frame per refresh -- prod 2026-10-10/26: fps flat with session age in windows
        // never hidden, 0.72x of the same cell after two hide/show cycles, 0.39x after three.
        var scheduled = false, gen = 0;
+       // Finding 1090: A SINGLE-PLAYER GAME STANDS STILL WHILE ITS TAB IS HIDDEN, as the desktop game does while
+       // its window is minimised (Engine::frame, isWindowVisible): no frames, no sound. Online the world is
+       // shared and goes on, and so does the loading of a game that was started and left to it.
+       function park(on){
+         window.__omwParked = on;
+         if (on) (window.__omwAudioCtxs || []).forEach(function(c){ try { if (c.state === 'running') c.suspend(); } catch(_){} });
+         else {
+           try { if (window.__omwResumeAudio) window.__omwResumeAudio(); } catch(_){}
+           __t0 = performance.now(); __frames = 0; __accum = 0; // the fps of the time away is nobody's
+         }
+       }
        function scheduleNext(){
-         if (scheduled) return; scheduled = true;
+         if (scheduled) return;
+         if (document.hidden && !window.__omwMPEnabled && Module.__omwRunning) { park(true); return; }
+         scheduled = true;
          var g = gen;
          // Visible: run the frame INSIDE the rAF callback. Hidden: pace with a timer (~30fps
          // target; browsers throttle background timers further) and go through the
@@ -7426,6 +7439,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        // tick carries the old `gen` and is dropped when the tab shows again.
        document.addEventListener('visibilitychange', function(){
          if (document.hidden && scheduled) mc.port2.postMessage(++gen);
+         else if (!document.hidden && window.__omwParked) { park(false); scheduleNext(); }
        });
        mc.port2.postMessage(gen);
        append('[pump] frame pump started (rAF-paced when visible)');
