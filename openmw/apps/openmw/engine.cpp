@@ -785,6 +785,14 @@ void OMW::Engine::createWindow()
     }
 
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+#ifdef __EMSCRIPTEN__
+    // The page owns the canvas size: width/height above, and every later omw_set_resolution, are device
+    // pixels already capped to its budget (play/index.html omwRenderSize). With RESIZABLE, SDL's backend
+    // sizes the canvas from the CSS box itself, past that cap; with ALLOW_HIGHDPI, SDL_SetWindowSize
+    // multiplies the page's device pixels by devicePixelRatio again (live: 2667x1500 became 8001x4500),
+    // and the drawable size it reports is window x ratio, not the canvas the page clamped (OT3-1799).
+    flags &= ~static_cast<Uint32>(SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+#endif
     if (windowMode == Settings::WindowMode::Fullscreen)
         flags |= SDL_WINDOW_FULLSCREEN;
     else if (windowMode == Settings::WindowMode::WindowedFullscreen)
