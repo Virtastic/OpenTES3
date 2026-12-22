@@ -11,7 +11,7 @@
 //   3. B looks into the store room: no second rat there. B comes back.
 //   4. The spell is over. A goes into the store room again: the rat, nobody's now, stays in the tradehouse (B sees it),
 //      as in the original.
-// SEAMS: the spell is parked on the rat by castspellat: (it costs 225 magicka, which no new character has); A's health.
+// SEAMS: the spell is parked on the rat by castspellat: (it costs 225 magicka, which no new character has); both players' health.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: ?start= takes the tradehouse's name; the rat, let loose after the spell, is
 // still alive 20 s later (nobody strikes it; a dead one counts as there too).
 // RETAIL DATA + managed peer + TEST_HOOKS. Peer with finding 749's Lua. About 7 minutes. Unrun at commit time.
@@ -61,7 +61,7 @@ export default async function run(ctx) {
     assert.equal(await rowOf(c, RAT), null, `${c.name} sees a rat in the tradehouse before anything happened`);
   }
   await partyUp(ctx, a, [[b, 'cmd-b']]);
-  await toughen(ctx, a, 1);
+  for (const c of [a, b]) await toughen(ctx, c, 1); // B stands alone with the rat once the spell is over
 
   // --- 1. the store room, and the spell.
   await through(ctx, a, AT.house, STORE);
