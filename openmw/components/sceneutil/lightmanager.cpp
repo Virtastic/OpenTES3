@@ -748,6 +748,7 @@ namespace SceneUtil
                     auto* light = transform.mLightSource->getLight(frameNum);
                     light->setDiffuse(light->getDiffuse() * fade);
                     light->setSpecular(light->getSpecular() * fade);
+                    light->setAmbient(transform.mLightSource->getOwnAmbient() * fade);
                     transform.mLightSource->setLastAppliedFrame(frameNum);
                 }
 
@@ -819,6 +820,7 @@ namespace SceneUtil
         : osg::Node(copy, copyop)
         , mRadius(copy.mRadius)
         , mActorFade(copy.mActorFade)
+        , mOwnAmbient(copy.mOwnAmbient)
         , mLastAppliedFrame(copy.mLastAppliedFrame)
     {
         mId = sLightId++;

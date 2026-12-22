@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1065: the outdoor looks (play/index.html omwOutdoorLooks): each is on for its tiers, off for a
+// OT3-1065: the graphics overhaul's looks, indoors too (play/index.html omwOutdoorLooks): each is on for its tiers, off for a
 // capped integrated GPU when it says so, off with ?x=0, on with ?x=1, off for everyone with [fx] off, and
 // named in fx= telemetry when it is on. The page's own settings block is run as it is.
 import test from 'node:test';
@@ -13,6 +13,7 @@ const IGPU = 'ANGLE (Intel, Intel(R) UHD Graphics 630, OpenGL 4.6)';
 
 /** name -> the setting it writes, its value when on, the tiers it is on for, and whether a capped iGPU keeps it. */
 const LOOKS: Record<string, { key: string; on: string | Record<string, string>; tiers: string[]; igpu: boolean }> = {
+  lampamb: { key: 'Shaders/web lamp ambient', on: '0.08', tiers: ['low', 'mid', 'high'], igpu: true }, // no GPU name here: no HDR scene
   distland: { key: 'Terrain/composite map resolution', on: '1024', tiers: ['high'], igpu: false },
   seastate: { key: 'Water/web sea state', on: { low: '1', mid: '2', high: '2' }, tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   shore: { key: 'Water/web shore tint', on: 'true', tiers: ['mid', 'high'], igpu: true },
@@ -22,7 +23,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   ownstage: { key: 'Terrain/object paging script state', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
 };
 
-test('the page and this file name the same outdoor looks, and the server can switch each off', opts, () => {
+test('the page and this file name the same looks, and the server can switch each off', opts, () => {
   assert.deepEqual(Object.keys(lib().omwOutdoorLooks()), Object.keys(LOOKS));
   for (const name of Object.keys(LOOKS)) assert.ok((FX_EFFECTS as readonly string[]).includes(name), `${name} is in FX_EFFECTS`);
 });

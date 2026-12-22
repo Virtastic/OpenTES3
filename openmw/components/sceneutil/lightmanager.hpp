@@ -111,6 +111,8 @@ namespace SceneUtil
 
         float mActorFade;
 
+        osg::Vec4f mOwnAmbient;
+
         size_t mLastAppliedFrame;
 
         bool mEmpty = false;
@@ -148,7 +150,12 @@ namespace SceneUtil
         {
             mLight[0] = light;
             mLight[1] = new osg::Light(*light);
+            mOwnAmbient = light->getAmbient();
         }
+
+        // OT3-2059: the ambient setLight was given. The distance fade scales this one: no controller writes a light's
+        // ambient again each frame, as LightController does the diffuse.
+        const osg::Vec4f& getOwnAmbient() const { return mOwnAmbient; }
 
         /// Get the unique ID for this light source.
         int getId() const { return mId; }

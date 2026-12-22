@@ -2599,7 +2599,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // fx: { off: [...] } (server/src/config.ts FX_EFFECTS, keep in step); an effect listed there is
  // treated exactly like its per-player ?x=0, and a player's explicit ?x=... (QA) still wins.
  var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass'];
- // OT3-1065: the outdoor looks of the graphics overhaul, one line each: q = the page switch (?x=0 off,
+ // OT3-1065: the looks of the graphics overhaul (lamps, moon and shadows, then the outdoor ones),
+ // one line each: q = the page switch (?x=0 off,
  // ?x=1 on, for one boot), tiers = where it is on by default ('' = nowhere until the maintainer has seen
  // the A/B pair), igpu = whether an integrated GPU whose
  // tier was capped (omwTierGpuCap) gets it too, cfg = the settings.cfg line it writes, which is how
@@ -2607,6 +2608,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // so the tests' cut of the page (server/test/pagecut.ts) carries it.
  function omwOutdoorLooks(){
    return {
+     lampamb:    { q: /[?&]lampamb=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web lamp ambient = 0\.\d*[1-9]/m },
      distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m },
      seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sea state = [12]$/m },
      shore:    { q: /[?&]shore=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web shore tint = true$/m },
@@ -2654,7 +2656,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  }
  // OT3-1731: the [telemetry] fields for the look: fx= the effects this session really runs
  // (ssao, godrays, volfog, hdr, adapt, filmic, caustics, foam, uwcolor, pbr, gennormals, bloom,
- // vd24k (view distance past 16384), the outdoor looks (omwOutdoorLooks), igpucap when the iGPU cap
+ // vd24k (view distance past 16384), the overhaul's looks (omwOutdoorLooks), igpucap when the iGPU cap
  // changed the tier; '-' for none), fxOff= the server's kill list when not empty, fam= the
  // browser family (omwBrowserFamily). `fx` is window.__omwFx, set by the settings writer.
  function omwFxTelemetry(fx, family){
@@ -5037,6 +5039,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
               'web generated maps budget = ' + TIER.genBudget + '\n' +
               'web generated maps frame ms = ' + TIER.genFrameMs + '\n' : '') +
            // OT3-1065 C1: actor skin wrap + rim (TIER.skin: mid/high), ?skin=0|1 forces it for one boot.
+           // OT3-2059: interior lamps warm what faces away from them, every tier: a term the shader already adds.
+           // Less without the HDR scene (low, an integrated GPU), where nothing rolls a bright wall off.
+           // ?lampamb=0|1, or the share itself for one boot: ?lampamb=0.05..0.3.
+           ((function () { var m = /[?&]lampamb=(0?\.\d{1,3})(?:&|#|$)/.exec(__fxQ);
+                           var k = m ? Math.min(+m[1], 0.3) : __outdoor('lampamb') ? (__hdrPick.fs === true ? 0.12 : 0.08) : 0;
+                           return k > 0 ? 'web lamp ambient = ' + k + '\n' : ''; })()) +
            ((function () { var m = /[?&]skin=([01])(?:&|$)/.exec(location.search); return m ? m[1] === '1' : TIER.skin; })()
               ? 'actor skin = true\n' : '') +
            (__outdoor('stars') ? 'web star field = true\n' : '') + // OT3-2068: small stars and the Milky Way

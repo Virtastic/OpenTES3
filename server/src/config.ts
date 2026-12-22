@@ -1048,8 +1048,9 @@ export const ENUM_OPTIONS = {
 /** OT3-258: the browser families play/index.html omwBrowserFamily tells apart (keep in step). */
 export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'firefox', 'safari', 'other'] as const;
 
-/** OT3-1065: the outdoor looks: play/index.html omwOutdoorLooks() (keep in step). */
+/** OT3-1065: the graphics overhaul's looks, indoors too: play/index.html omwOutdoorLooks() (keep in step). */
 export const OUTDOOR_FX = [
+  'lampamb', // lamps, moon and shadows
   'distland', 'seastate', 'shore', 'stars', 'grasstint', 'wind', 'ownstage',
 ] as const;
 /** OT3-1743: the look effects [fx] off may name: play/index.html OMW_FX_EFFECTS (keep in step). */

@@ -1,0 +1,64 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// The light, shadow and interior looks (children of OT3-1065). For each: what the page writes on each tier, that its
+// own ?switch and the server's [fx] off list turn it off, that a native build and the sim peer keep it off, and the
+// engine sites the look depends on. The maths runs in the host tests; the pictures are s2005's.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import vm from 'node:vm';
+import { srcMatch } from './srcassert';
+import { withPageFns } from './pagecut';
+import { FX_EFFECTS } from '../src/config';
+
+const root = join(import.meta.dirname, '..', '..');
+const engine = existsSync(join(root, 'openmw', 'files', 'data')) ? {} : { skip: 'openmw/ is not part of the server image' };
+const page = existsSync(join(root, 'play', 'index.html')) ? {} : { skip: 'play/ is not part of the server image' };
+const read = (...p: string[]): string => readFileSync(join(root, ...p), 'utf8');
+
+// The page's own settings writer, run with a query string (and the server's [fx] off list): "Section/key" -> value.
+function pageSettings(search: string, fxOff: string[] = []): Map<string, string> {
+  const html = read('play', 'index.html');
+  const at = html.indexOf('var rW = (typeof window!==');
+  const end = html.indexOf("FS.writeFile('/settings.cfg', settingsCfg);", at);
+  assert.ok(at > 0 && end > at, 'index.html has the settings block');
+  const ctx: Record<string, unknown> = {
+    window: { __omwFxOff: fxOff }, navigator: { deviceMemory: 8, hardwareConcurrency: 8 }, location: { search },
+    ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {},
+    StreamFS: { engineOpts: () => [], applySetting: (s: string) => s },
+    OMW_FX_EFFECTS: [...FX_EFFECTS], // the page's list is the server's (fx-killlist.test.ts)
+  };
+  vm.runInNewContext(`${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx);
+  const out = new Map<string, string>();
+  let section = '';
+  for (const line of String(ctx.__out).split('\n')) {
+    const s = /^\[(.+)\]$/.exec(line.trim());
+    if (s) { section = s[1]!; continue; }
+    const kv = /^([^=]+?)\s*=\s*(.*)$/.exec(line);
+    if (kv) out.set(`${section}/${kv[1]}`, kv[2]!);
+  }
+  return out;
+}
+
+test('OT3-2059: interior lamps carry an ambient share, smaller where no tone curve rolls it off', page, () => {
+  const key = 'Shaders/web lamp ambient';
+  for (const tier of ['mid', 'high']) assert.equal(pageSettings(`?tier=${tier}&hdr=1`).get(key), '0.12', `${tier} with the HDR scene`);
+  assert.equal(pageSettings('?tier=high&lampamb=0.2').get(key), '0.2');
+  assert.equal(pageSettings('?tier=high&lampamb=0.9').get(key), '0.3', 'capped');
+  assert.equal(pageSettings('?tier=high&lampamb=0.2', ['lampamb']).get(key), '0.2', 'an explicit ?lampamb= wins');
+});
+
+test('OT3-2059: only an interior lamp one can see, at the flame\'s mean brightness; off outside the page', engine, () => {
+  const s = read('openmw', 'components', 'sceneutil', 'lightutil.cpp');
+  srcMatch(s, /if \(share > 0\.f && !isExterior && !esmLight\.mNegative && !esmLight\.mModelless\)/);
+  srcMatch(s, /createLightSource\(esmLight, lightMask, isExterior, lampAmbient\(esmLight, isExterior\)\)/);
+  srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb lamp ambient = 0\.0\n/);
+  // A lamp fades out with distance whole. Its ambient has no controller to write it again each frame, so the fade starts
+  // from the light's own, never from last frame's.
+  srcMatch(read('openmw', 'components', 'sceneutil', 'lightmanager.cpp'),
+    /light->setDiffuse\(light->getDiffuse\(\) \* fade\);\s*light->setSpecular\(light->getSpecular\(\) \* fade\);\s*light->setAmbient\(transform\.mLightSource->getOwnAmbient\(\) \* fade\);/);
+  // The term the look relies on, in the shader both renderers run.
+  for (const tree of [['openmw', 'files', 'shaders'], ['fsroot', 'resources', 'shaders']])
+    srcMatch(read(...tree, 'lib', 'light', 'util.glsl'), /ambientLight \+= light\.ambient\.xyz \* attenuation;/);
+});
