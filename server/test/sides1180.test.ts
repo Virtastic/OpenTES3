@@ -256,3 +256,24 @@ test('finding 569: two strangers struck him in the shared world, one of them rel
   assert.equal(counted(a), true);
   assert.equal(counted(back), true, 'their blow was forgotten');
 });
+
+for (const strikes of [false, true]) {
+  test(`findings 569 and 1360: a friend whose script had sent him for a walk ${strikes ? 'and who struck him first has begun the fight' : 'has begun no fight'}`, async (t) => {
+    const w = await groupWorld(t, {}, {}, TABLES);
+    const a = await w.join('Avis'), b = await w.join('Brannoc');
+    w.party(a, b);
+    await journal(a, 'fg_kill', 10);
+    await journal(b, 'tg_job', 10);
+    assert.equal(w.server.world.onWalkOrder!(b.me, CELL, X), 'forked', 'Brannoc\'s script gives him a leg');
+    let back = b;
+    if (strikes) { w.blow(b, 50, 'boss'); await settle(200); back = await reload(t, w, b); }
+    falls(w, [a.id]);
+    await until(() => w.server.forks.size === 0, 'he fell');
+    await settle(200);
+    assert.deepEqual(fact(w, a), { t: 'dead' }, 'Avis killed him');
+    if (!strikes) assert.equal(counted(b), false, 'Brannoc had no part in it');
+    await w.walk(back, FAR);
+    await settle(4500);
+    assert.deepEqual(fact(w, back), strikes ? { t: 'dead' } : undefined);
+  });
+}

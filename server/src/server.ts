@@ -164,7 +164,7 @@ import { RegionMap, partitionAnchors, AnchorSender, ringCells, type AnchorPlayer
 import { RemotePeers } from './peers/remotepeer';
 import { ClusterMap, isSpareKey, spareKey, type ClusterAction, type ClusterStats } from './peers/cluster';
 import { parseExterior, isChargenCell, isChargenArea, CHARGEN_EXTERIORS, cellsVisible } from './core/movement';
-import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type Fact } from './phase/facts';
+import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type CellFacts, type Fact } from './phase/facts';
 import { FactAdmin } from './phase/factadmin';
 import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
@@ -173,7 +173,7 @@ import { memberReplay, withoutMenuWaits, mirrorDelta, mirrorFor, type ViewMirror
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
-import { MovedIndex, hereRow, placedHere, placeOf, touchedDestinations } from './phase/relocate';
+import { MovedIndex, crossCell, hereRow, placedHere, placeOf, touchedDestinations } from './phase/relocate';
 import { itemsOf, laid, layer, walked, withItems, without } from './phase/layers';
 import { MAX_WALK_VARIANTS, type VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
@@ -1791,8 +1791,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const table = contentTable.scriptClasses;
     // OT3-777: and, with personalDayCounters, the day counters (client class then), so a
     // character's own count and its currentDay survive a cell reload.
-    // Finding 1280: and every client-class script that notes the day, whatever the config's own list says.
-    const patterns = [...config.sharing.ownLocalScripts, ...contentTable.dayKeeperScripts, ...(config.sharing.personalDayCounters ? contentTable.dayCounterScripts : [])];
+    // Findings 1280, 1391: and those that may not forget (scriptsToKeep), whatever the config's own list says.
+    const patterns = [...config.sharing.ownLocalScripts, ...contentTable.scriptsToKeep(), ...(config.sharing.personalDayCounters ? contentTable.dayCounterScripts : [])];
     if (!ownLocalOf || ownLocalOf.table !== table) ownLocalOf = { table, out: ownLocalScriptIds(table, patterns) };
     return ownLocalOf.out;
   };
@@ -1830,6 +1830,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     clockOffsetOf: (hours) => clockOffsetHours(hours, config.rules.restSky, config.rules.restClock ?? 'character'), // OT3-1063 finding 100
     // OT3-267; OT3-268: a viewer in a variant's phase may talk to / activate the NPC (the variant).
     phaseRefused: (p, name, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey) === undefined && world.phaseRefused(p, name, cellKey, refKey),
+    deadFor: (p, cellKey, refKey) => factsOf(worldCharOf(p, cellKey))?.[cellKey]?.[refKey]?.t === 'dead', // finding 775
     variantRoute: (p, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey), // OT3-269: the lock is per (ref, phase)
     // OT3-274: ghosts for whoever's phase lacks what they talk to / use.
     ghostEngage: (p, kind, cellKey, refKey, vphase) =>
@@ -3555,7 +3556,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const was = factsOf(from) ?? leftFacts.get(from)?.facts;
     const cells = new Set([...Object.keys(was ?? {}), ...Object.keys(factsOf(to) ?? {})]);
     for (const cellKey of cells) {
-      if (!cellsVisible(p.cellKey, cellKey) || world.viewAs?.(p, cellKey)) continue; // a stronghold view wins
+      if (world.viewAs?.(p, cellKey)) continue; // a stronghold view wins
+      if (!cellsVisible(p.cellKey, cellKey)) { // finding 773: whom a quest brought from there to where they stand
+        const here = (facts: CellFacts | undefined, refs: string[]) => (facts && refs.length ? Object.fromEntries(refs.flatMap((r) => (facts[r] ? [[r, facts[r]]] : []))) : undefined);
+        const a = was?.[cellKey], b = factsOf(to)?.[cellKey];
+        const refs = [...new Set([a, b].flatMap((x) => Object.keys(x ?? {}).filter((r) => { const f = x![r]; return crossCell(cellKey, f) && cellsVisible(p.cellKey, f.cell); })))];
+        if (refs.length) void world.pushViewShift(p, cellKey, here(a, refs), here(b, refs), SHIFT_DIFF_CAP);
+        continue;
+      }
       void world.pushViewShift(p, cellKey, was?.[cellKey], factsOf(to)?.[cellKey], SHIFT_DIFF_CAP);
       roster.interest.rephase(cellKey);
     }
@@ -3570,7 +3578,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     forks.gather(); // finding 682: the running fights go with them into the world they see now
     escorts.gather(); // finding 683: and the quest NPCs they walk
     syncPhases(); // followers demand the anchor's key now, not their own (budget)
-    for (const s of shifts) deliverShift(s);
+    for (const s of shifts) { deliverShift(s); quests.worldChanged(s.player); } // finding 775
     world.reconcileOwnTags(); // finding 744: the pets of whoever they walk with now
   };
   const phaseFacts: PhaseFacts = {
@@ -3813,7 +3821,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       void (async () => {
         const doc = await playerStore.get(charId);
         const f = doc?.facts?.[cellKey]?.[refKey];
-        if (f?.t === 'forked' && f.id === id) {
+        if (f?.t === 'forked' && f.id === id && !f.fell) { // finding 771: a death is written when they are back
           const left = laid(f, undefined); // findings 686, 760
           changeFact(charId, cellKey, refKey, left ? () => setFact(playerStore, charId, cellKey, refKey, left, factCapOf(cellKey)) : () => clearFact(playerStore, charId, cellKey, refKey));
           log('info', 'phase.fork_release_stored', { charId, cellKey, refKey, id });
@@ -3960,8 +3968,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (takers.length) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, takers, d.recordId);
   };
   world.variantSpared = (p, phase, kill) => { // finding 1180: a fight's copy only, and never who began the fight
-    const f = forks.find(kill.cellKey, kill.refKey, phase);
-    return f !== undefined && f.begunBy !== p.charId && killEffects.spared(kill, p);
+    const a = forks.find(kill.cellKey, kill.refKey, phase)?.actors.get(kill.refKey);
+    return a !== undefined && a.begunBy !== p.charId && killEffects.spared(kill, p);
   };
   world.variantGuest = (p, cellKey, refKey, phase, recordId) => escorts.guestOf(p.charId, cellKey, refKey, phase) || onlyWatches(p, cellKey, refKey, phase, recordId); // findings 496, 567
   // OT3-1063 findings 645 and 743: the body of an NPC who walked with somebody, settled before the `dead`
@@ -4612,11 +4620,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     progress: () => { for (const p of roster.humansInWorld()) progressCheck.sweep(p); },
     awayLeads: () => { social.sweepAwayLeads(); }, mutes: () => { social.sweepMutes(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
     busy: () => { busy.sweep((id) => roster.get(id)); }, variants: () => { forks.readHealth(); world.sweepVariants(); }, privateSpawns: () => { world.sweepPrivateSpawns(); },
-    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); }, respawnDead: () => { respawnDead.sweep(); }, skyFall: () => skyFall.sweep(),
+    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); quests.settleGreetings(); }, respawnDead: () => { respawnDead.sweep(); }, skyFall: () => skyFall.sweep(),
   }, ['simPeer']), 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
-  ctx.onPeerJoined = (mover?: Player) => { if (mover) escorts.returned(mover.charId); /* finding 741 */ refreshParty(mover); syncPhases(mover); simPeerPass(); pushStoryLicence(mover); pushPvpPairs(mover); }; // OT3-164: the actor list at once
+  ctx.onPeerJoined = (mover?: Player) => { if (mover) { escorts.returned(mover.charId); forks.returned(mover.charId); } /* findings 741, 772 */ refreshParty(mover); syncPhases(mover); simPeerPass(); pushStoryLicence(mover); pushPvpPairs(mover); }; // OT3-164: the actor list at once
   // The joiner's row goes out at once, not at the next beat: the world it may have left a
   // session in evicts that session on ITS next beat, and the write is what it keys on.
   ctx.onPlayerJoined = (p) => {

@@ -298,6 +298,7 @@
       <button class="ch-opt" id="src-local" type="button"><b>Use my Morrowind files</b><span>Pick your whole Data Files folder: the .esm and .bsa files with Music, Sound and Video. It is read on this computer and never uploaded.</span></button>
       <button class="ch-opt" id="src-demo" type="button"><b>Try the free demo</b><span>A small example world. No account and no game files needed.</span></button>
     </div>
+    <p class="note" id="sp-ask" role="status" hidden>Firefox is asking at the top of the window whether this site may keep its data. Say yes and your saves stay when the disk is nearly full. The game starts once you have answered.</p>
     <div class="sp-signin-row"><a class="ch-link" id="src-signin" href="/play" hidden>Have an invite? Sign in to play the server’s copy on any device</a></div>
     <label class="mw-check sp-safe-row">
       <input type="checkbox" id="sp-safe"> Play without my mods (safe mode)
@@ -459,7 +460,11 @@
    const safe = document.getElementById('sp-safe');
    if (safe && safe.checked) url = window.OmwChooser.withSafe(url);
    window.OmwChooser.remember('sp');
-   location.href = url;
+   const answer = window.OmwSpSaves && window.OmwSpSaves.askBeforePlay ? window.OmwSpSaves.askBeforePlay(20000) : null; // finding 1341
+   if (!answer) { location.href = url; return true; }
+   const note = document.getElementById('sp-ask');
+   if (note) note.hidden = false;
+   answer.then(() => { location.href = url; });
    return true;
  }
  // Themed error dialog (reuses the .modal styling) instead of a raw browser alert().

@@ -473,6 +473,8 @@ peerClientScripts = ["strong*", "dagothdoordetector", "endgame", "ashvampire", "
 # With scriptClasses on every client-class script is watched this way and this is not used.
 # Finding 1280: the client-class scripts on an object that read the calendar's Day (the ring that counts the
 # days of an expulsion from the Mages Guild, Ahnassi, Caius Cosades, ...) are always added, whatever this list says.
+# Finding 1391: so are those that hide their object once (Hircine at the Wild Hunt, the statues of his maze), that would
+# hand a thing out again (Maryn's chest), or whose local a quest stage hands on to a friend (the wounded bear's pack).
 ownLocalScripts = ["pub_*", "hessionscript"]
 # OT3-777: the world-only DAY COUNTERS (the scanner's why `day-counter`: WaitOneDay on Yagrum
 # Bagarn, Synnolian Tunifus, Iulus Truptor and Kaye; NarisaAdus; BolsIndalen; BrynjolfrScript)

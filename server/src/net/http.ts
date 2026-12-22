@@ -421,17 +421,23 @@ export function sendJson(res: ServerResponse, code: number, value: unknown): voi
 const MAX_CLIENT_LOG_BYTES = 64 * 1024; // OT3-586: was 256 KiB a request
 const MAX_CLIENT_LOG_LINES = 500;
 const MAX_CLIENT_LOG_LINE = 2000;
-// Per-IP budget: a token bucket refilling at ~1 batch/sec with a burst of 20. A client shipping
+// Per-IP budget: a token bucket refilling at 4 batches/sec with a burst of 40. A client shipping
 // on a 5 s timer never notices; something looping does.
-const CLIENT_LOG_BURST = 20;
+// Finding 1029: a page posts every 5 s and never sends a refused batch again, so eight friends in one house
+// (1.6 a second) lost whole batches, errors included. The bytes below are the limit that matters.
+const CLIENT_LOG_BURST = 40, CLIENT_LOG_POSTS_PER_S = 4;
 const clientLogBuckets = new Map<string, { tokens: number; at: number }>();
 // OT3-586: what reaches the log, in bytes: 20 requests of 256 KiB a second per address was
 // ~256 KB/s per IP into stdout and the log file. Per address 4 KiB/s (burst 64 KiB), and the
-// whole endpoint 64 KiB/s (burst 1 MiB); lines past either are counted, not logged.
+// whole endpoint 96 KiB/s (burst 1 MiB); lines past either are counted, not logged.
+// Finding 1029: errors and warnings have room of their own, as much again for each address and 64 KiB/s
+// for all, and take what the rest left before one is dropped: chatter can never push them out.
 const CLIENT_LOG_IP_BPS = 4 * 1024, CLIENT_LOG_IP_BURST = 64 * 1024;
-const CLIENT_LOG_ALL_BPS = 64 * 1024, CLIENT_LOG_ALL_BURST = 1024 * 1024;
-const clientLogBytes = new Map<string, { tokens: number; at: number }>();
-const clientLogAll = { tokens: CLIENT_LOG_ALL_BURST, at: Date.now() };
+const CLIENT_LOG_ALL_BPS = 96 * 1024, CLIENT_LOG_URGENT_BPS = 64 * 1024, CLIENT_LOG_ALL_BURST = 1024 * 1024;
+type Bucket = { tokens: number; at: number };
+interface LogRoom { ip: Map<string, Bucket>; all: Bucket; bps: number }
+const logRoom = (bps: number): LogRoom => ({ ip: new Map(), all: { tokens: CLIENT_LOG_ALL_BURST, at: Date.now() }, bps });
+const urgentRoom = logRoom(CLIENT_LOG_URGENT_BPS), chatterRoom = logRoom(CLIENT_LOG_ALL_BPS);
 function takeBytes(b: { tokens: number; at: number }, rate: number, burst: number, n: number, now: number): boolean {
   b.tokens = Math.min(burst, b.tokens + Math.max(0, now - b.at) / 1000 * rate);
   b.at = Math.max(b.at, now);
@@ -439,24 +445,44 @@ function takeBytes(b: { tokens: number; at: number }, rate: number, burst: numbe
   b.tokens -= n;
   return true;
 }
-/** OT3-586: may `n` more bytes from `ip` be logged? Exported for the test. */
-export function clientLogBytesAllowed(ip: string, n: number, now = Date.now()): boolean {
-  let b = clientLogBytes.get(ip);
+function takeRoom(room: LogRoom, ip: string, n: number, now: number): boolean {
+  let b = room.ip.get(ip);
   if (!b) {
-    if (clientLogBytes.size >= 4096) for (const [k, v] of clientLogBytes) if (now - v.at > 60_000) clientLogBytes.delete(k);
+    if (room.ip.size >= 4096) for (const [k, v] of room.ip) if (now - v.at > 60_000) room.ip.delete(k);
     b = { tokens: CLIENT_LOG_IP_BURST, at: now };
-    clientLogBytes.set(ip, b);
+    room.ip.set(ip, b);
   }
   // The address first: one sender out of budget must not spend the shared one.
   if (!takeBytes(b, CLIENT_LOG_IP_BPS, CLIENT_LOG_IP_BURST, n, now)) return false;
-  if (!takeBytes(clientLogAll, CLIENT_LOG_ALL_BPS, CLIENT_LOG_ALL_BURST, n, now)) { b.tokens += n; return false; }
+  if (!takeBytes(room.all, room.bps, CLIENT_LOG_ALL_BURST, n, now)) { b.tokens += n; return false; }
   return true;
+}
+/** OT3-586: may `n` more bytes from `ip` be logged? Exported for the test. */
+export function clientLogBytesAllowed(ip: string, n: number, now = Date.now(), level: 'error' | 'warn' | 'info' | 'debug' = 'info'): boolean {
+  return ((level === 'error' || level === 'warn') && takeRoom(urgentRoom, ip, n, now)) || takeRoom(chatterRoom, ip, n, now);
+}
+
+// Finding 1029: the WebGPU renderer's own counters were 60 % of the live log's bytes (one line or more every 5 s from
+// every page). The first three of a page and one a minute say the same. Never a line that reads as an error or a warning.
+const COUNTERS_RE = /^\[gpu\] (perf )?frame \d+( by name)?[ :(]/;
+const COUNTERS_FIRST = 3, COUNTERS_EVERY_MS = 60_000, COUNTERS_PAGES = 4096;
+const countersSeen = new Map<string, { n: number; at: number }>();
+/** Is this one more of the counters this page sent a moment ago? */
+export function clientLogRepeats(ip: string, session: string, text: string, now = Date.now()): boolean {
+  const m = COUNTERS_RE.exec(text);
+  if (!m || ['error', 'warn'].includes(clientLogLevel(text))) return false;
+  const key = `${ip}|${session}|${m[1] ?? ''}${m[2] ?? ''}`, seen = countersSeen.get(key);
+  if (seen && seen.n >= COUNTERS_FIRST && now - seen.at < COUNTERS_EVERY_MS) return true;
+  countersSeen.delete(key); // the page heard last goes last: the oldest is first out
+  countersSeen.set(key, { n: (seen?.n ?? 0) + 1, at: now });
+  if (countersSeen.size > COUNTERS_PAGES) countersSeen.delete(countersSeen.keys().next().value!);
+  return false;
 }
 
 function clientLogAllowed(ip: string): boolean {
   const now = Date.now();
   const b = clientLogBuckets.get(ip) ?? { tokens: CLIENT_LOG_BURST, at: now };
-  b.tokens = Math.min(CLIENT_LOG_BURST, b.tokens + (now - b.at) / 1000);
+  b.tokens = Math.min(CLIENT_LOG_BURST, b.tokens + (now - b.at) / 1000 * CLIENT_LOG_POSTS_PER_S);
   b.at = now;
   if (b.tokens < 1) { clientLogBuckets.set(ip, b); return false; }
   b.tokens -= 1;
@@ -679,7 +705,8 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
         observeClientGpuClass(text); // OT3-1499 IG4
         observeClientUnderwater(text); // OT3-1340
         observeClientRenderHealth(text); // OT3-1793
-        if (!clientLogBytesAllowed(ip, text.length + session.length + 64)) { metrics.clientLogDropped.inc(); continue; } // OT3-586
+        if (clientLogRepeats(ip, session, text)) { metrics.clientLogThinned.inc(); continue; } // finding 1029
+        if (!clientLogBytesAllowed(ip, text.length + session.length + 64, undefined, level)) { metrics.clientLogDropped.inc(); continue; } // OT3-586
         log(level, 'client.log', { ip, session, text });
       }
       res.writeHead(204);

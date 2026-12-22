@@ -153,7 +153,7 @@ test('a software renderer stops the run at once, a browser that changed renderer
   assert.equal(lost.all.length, 3, 'a new browser for that plan, and one for what was left');
   for (const p of plans.slice(0, 4)) assert.equal(lost.file(p.id).attempts.at(-1).row.verdict, 'played');
 
-  class Slow extends Toy { async eval(e: string) { return e.startsWith('window.__fps') ? 4 : super.eval(e); } }
+  class Slow extends Toy { override async eval(e: string) { return e.startsWith('window.__fps') ? 4 : super.eval(e); } }
   const slow = await crew(plans, tmpDir('qm-crew-'), { launch: async (name: string) => Object.assign(new Slow(name), { renderer: { tag: 'webgpu adapter=intel/gen-12hp' } }) });
   assert.ok(slow.said.some((l) => /4 fps with \d browsers.*: 1 team/.test(l)), slow.said.filter((l) => /fps/.test(l)).slice(0, 3).join('\n'));
   assert.equal(slow.out.played, 60, 'the last team plays on');

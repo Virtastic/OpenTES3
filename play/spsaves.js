@@ -446,13 +446,27 @@
   }
 
   // ---- durable storage ----------------------------------------------------------------------
+  // Finding 1341: FIREFOX SHOWS A QUESTION for this, at the address bar, and gives no page the mouse until it is
+  // answered. So nothing asks it inside the game (`playing`): the front page does, before the game starts, and the
+  // question is gone with that page. Chrome and Safari decide without a question and are asked as ever.
+  function asksPlayer(){ return typeof navigator !== 'undefined' && /\bFirefox\//.test(navigator.userAgent || ''); }
+  // On the way from the front page into the game: null (nothing to ask, go on now) or a promise that ends with the
+  // answer, after `ms` at the latest. Asked at every start until it is answered for good, as the game did.
+  function askBeforePlay(ms){
+    if (!asksPlayer() || !navigator.storage || !navigator.storage.persist || !navigator.permissions) return null;
+    return new Promise(function(done){
+      setTimeout(done, ms);
+      navigator.permissions.query({ name: 'persistent-storage' })
+        .then(function(p){ return p.state === 'prompt' ? navigator.storage.persist() : null; }).then(done, done);
+    });
+  }
   // Asked on the first save or import (a browser may prompt), remembered so it is asked once.
-  async function askPersist(storage){
+  async function askPersist(storage, playing){
     var ls = storage || (typeof localStorage !== 'undefined' ? localStorage : null), r = { persisted: null, asked: false };
     if (typeof navigator === 'undefined' || !navigator.storage) return r;
     try { r.persisted = navigator.storage.persisted ? await navigator.storage.persisted() : null; } catch (e) {}
     if (r.persisted) return r;
-    try { if (navigator.storage.persist) { r.persisted = await navigator.storage.persist(); r.asked = true; } } catch (e) {}
+    try { if (navigator.storage.persist && !(playing && asksPlayer())) { r.persisted = await navigator.storage.persist(); r.asked = true; } } catch (e) {}
     var warn = false;
     try { if (!r.persisted && ls && !ls.getItem('opentes3.sp.persistWarned')) { ls.setItem('opentes3.sp.persistWarned', '1'); warn = true; } } catch (e) {}
     r.warnOnce = warn;
@@ -475,7 +489,7 @@
     parseSave: parseSave, sourceOfSave: sourceOfSave, uniqueName: uniqueName, importTarget: importTarget,
     planMigration: planMigration, planSeed: planSeed, crc32: crc32, zipStore: zipStore, fmtBytes: fmtBytes,
     migrate: migrate, seed: seed, listSaves: listSaves, readSave: readSave, importSave: importSave,
-    deleteSave: deleteSave, newestInFs: newestInFs, exportFromFs: exportFromFs, askPersist: askPersist, usage: usage,
+    deleteSave: deleteSave, newestInFs: newestInFs, exportFromFs: exportFromFs, askPersist: askPersist, askBeforePlay: askBeforePlay, asksPlayer: asksPlayer, usage: usage,
     runningLock: runningLock, holdRunning: holdRunning, whenNotRunning: whenNotRunning, importDecision: importDecision,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

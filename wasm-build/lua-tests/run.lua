@@ -11392,6 +11392,7 @@ do
   end
   -- Relog inside the inn: the first replay of the session restores the rental.
   for k, v in pairs({ rent = 1, setup = 1, rentday = 5 }) do q.handlers.MP_MemberVarUpdate({ ref = pub, name = k, value = v, replay = true }) end
+  q.cellStateHere('Balmora, Eight Plates') -- finding 1390: it came with the state of the cell
   check('the first replay of a session restores the rental', vars.rent == 1 and vars.setup == 1 and vars.rentday == 5)
   q.tick(e.now())
   check('the restore itself is not echoed back', sent('rent') == nil)
@@ -11648,6 +11649,64 @@ for _, classes in ipairs({ 'on', 'off' }) do
   check('and eleven more' .. say, g.exp == 22, tostring(g.exp))
   visit(29)
   check('and the guild takes the player back' .. say, g.expelled == 0 and g.exp == 0, g.expelled .. ' ' .. g.exp)
+end
+
+print("finding 1390 quests.lua -- what the login restored of an object's memory is no reason to file the rest of it before the cell's state is here")
+do
+  local e, q = questEnv() -- a new page: every local at 0, the server's state of the cell still on its way
+  local cell = { isExterior = false, name = 'Mournhold, The Winged Guar' }
+  local player = { id = 'player', cell = cell }
+  q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'mournhold, the winged guar' end })
+  local therdon = { id = 'therdon', recordId = 'therdon', contentFile = 'tribunal.esm', isValid = function() return true end, cell = cell }
+  cell.getAll = function() return { therdon } end
+  local vars = { change = 0, nolore = 0 }
+  e.world.mwscript.getLocalScript = function(o) return o.id == 'therdon' and { recordId = 'therdonScript', variables = vars } or nil end
+  q.handlers.MP_ScriptClasses({ world = {}, client = { 'therdonscript' }, both = {} })
+  local function sent(name)
+    for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == name then return c.body.value end end
+  end
+  q.handlers.MP_MemberVarUpdate({ ref = therdon, name = 'change', value = 1, replay = true }) -- the login; `nolore` 1 is not among it
+  for _ = 1, 8 do e.advance(1); q.tick(e.now()) end
+  check('a 0 nobody has restored yet does not go out over the stored value', sent('nolore') == nil, tostring((sent('nolore'))))
+  q.handlers.MP_MemberVarUpdate({ ref = therdon, name = 'nolore', value = 1, replay = true })
+  q.cellStateHere('Mournhold, The Winged Guar')
+  vars.change = 2
+  for _ = 1, 8 do e.advance(1); q.tick(e.now()) end
+  check('and once the state is here a change is filed', sent('change') == 2 and sent('nolore') == nil, tostring((sent('change'))))
+end
+
+print("finding 1391 quests.lua -- with script classes off, what these scripts do by themselves is filed and is there at the next login")
+for _, x in ipairs({
+  { 'hircine1Script', 'speech', 1, 'finding 131: Hircine has begun to speak' },
+  { 'beastbearScript', 'companion', 1, 'findings 787 and 1270: the bear lets the arrow be taken' },
+  { 'werestatue1Script', 'doonce', 1, 'finding 887: the statue has let its werewolf out' },
+  { 'werestatue2Script', 'doonce', 1, 'finding 887: and the other kind' },
+}) do
+  local filed
+  local function page(named, play)
+    local e, q = questEnv()
+    local cell = { isExterior = false, name = 'Solstheim, Mortrag Glacier: Entry' }
+    local player = { id = 'player', cell = cell }
+    q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'solstheim, mortrag glacier: entry' end })
+    local obj = { id = 'obj', recordId = 'obj', contentFile = 'bloodmoon.esm', isValid = function() return true end, cell = cell }
+    cell.getAll = function() return { obj } end
+    local vars = { [x[2]] = 0 }
+    e.world.mwscript.getLocalScript = function(o) return o.id == 'obj' and { recordId = x[1], variables = vars } or nil end
+    q.handlers.MP_OwnScripts({ ids = named and { string.lower(x[1]) } or { 'pub_balmora_eight' } })
+    if filed then q.handlers.MP_MemberVarUpdate({ ref = obj, name = x[2], value = filed, replay = true }) end
+    q.cellStateHere('Solstheim, Mortrag Glacier: Entry')
+    for i = 1, 12 do
+      if i == 7 and play then vars[x[2]] = x[3] end -- nobody clicked and nobody spoke
+      e.advance(1); q.tick(e.now())
+    end
+    for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == x[2] then filed = c.body.value end end
+    return vars[x[2]]
+  end
+  page(false, true)
+  check(x[4] .. ': not filed by a page that was not told of the script', filed == nil, tostring(filed))
+  page(true, true)
+  check(x[4] .. ': filed', filed == x[3], tostring(filed))
+  check(x[4] .. ': known after a login', page(true, false) == x[3])
 end
 
 print("OT3-153 quests.lua -- with the class table off, OwnScripts names the rent scripts; nothing else is watched")
@@ -20401,6 +20460,55 @@ do
   objects.handlers.MP_WorldCellState({ cellKey = '2,-9', deaths = { 'c:9:1' },
     foreign = { ['c:812:1'] = { from = 'Vivec, Arena', x = 100, y = 200, z = 300, rotZ = 1.5 } } })
   check('finding 1142: an NPC a quest moved here is named once, with the others\' deaths', times == 1, times)
+  -- Finding 773: the world we see has it at home again (we left the leader whose quest had moved it).
+  local home, cells = {}, { room = { isExterior = false, name = 'Ebonheart' }, home = { isExterior = false, name = 'Vivec, Arena' } }
+  objects.reset()
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return 'Ebonheart' end, noticeFn = function() end,
+    homeFromQuestFn = function(o) home[#home + 1] = o.id; o.cell = cells.home; return true end })
+  local function bring()
+    home = {}
+    objects.handlers.MP_ObjectRelocate({ refKey = 'c:812:1', from = 'vivec, arena', cellKey = 'ebonheart', x = 1, y = 2, z = 3, rotZ = 0 })
+    mehra.cell = cells.room
+  end
+  bring()
+  objects.handlers.MP_ObjectRelocate({ refKey = 'c:812:1', from = 'vivec, arena', cellKey = 'vivec, arena', home = true })
+  check('finding 773: told that it stands at home again, the game takes it there', #home == 1 and mehra.enabled == true, #home)
+  objects.handlers.MP_WorldCellState({ cellKey = 'vivec, arena', disabled = {} })
+  check('finding 773: once', #home == 1, #home)
+  bring()
+  objects.handlers.MP_WorldCellState({ cellKey = 'vivec, arena', disabled = { 'c:812:1' } })
+  check('finding 773: a home that still hides it leaves it where it is', #home == 0 and mehra.enabled == true, #home)
+  objects.handlers.MP_WorldCellState({ cellKey = 'vivec, arena', disabled = {} })
+  check('finding 773: a home that does not hide it any more has it back', #home == 1 and mehra.enabled == true, #home)
+  bring()
+  objects.handlers.MP_WorldCellState({ cellKey = 'ebonheart', foreign = { ['c:812:1'] = { from = 'vivec, arena', x = 1, y = 2, z = 3, rotZ = 0 } } })
+  check('finding 773: the cell it was brought to names it: it stays', #home == 0 and mehra.enabled == true)
+  objects.handlers.MP_CellSnapshotReplace({ cellKey = 'ebonheart', disabled = {} })
+  check('finding 773: a replaced frame says nothing about it', mehra.enabled == true)
+  objects.handlers.MP_WorldCellState({ cellKey = 'ebonheart' })
+  check('finding 773: that cell does not name it any more: it is not shown there', #home == 0 and mehra.enabled == false)
+  objects.handlers.MP_WorldCellState({ cellKey = 'vivec, arena', disabled = {} })
+  check('finding 773: and it stands at home at the next visit there', #home == 1 and mehra.enabled == true, #home)
+  -- Finding 776: a frame that replaces a neighbouring cell's view is about that cell, not about the one we stand in.
+  local mine = { id = 'mine', count = 1, enabled = false, isValid = function() return true end, recordId = 'hidden here' }
+  local theirs = { id = 'theirs', count = 1, enabled = false, isValid = function() return true end, recordId = 'hidden there' }
+  local near = { isExterior = true, gridX = 3, gridY = -9, getAll = function() return { mine } end }
+  local far = { isExterior = true, gridX = 3, gridY = -8, getAll = function() return { theirs } end }
+  local hadCell = W.getExteriorCell
+  W.getExteriorCell = function(_, y) return y == -8 and far or near end
+  objects.init({ playerFn = function() return { cell = near } end, ownCellKeyFn = function() return '3,-9' end, noticeFn = function() end })
+  objects.handlers.MP_CellSnapshotReplace({ cellKey = '3,-8', disabled = {} })
+  check('finding 776: a neighbouring cell\'s frame shows nobody a quest hides where we stand', mine.enabled == false)
+  check('finding 776: and brings back what that cell does not hide any more', theirs.enabled == true)
+  objects.handlers.MP_CellSnapshotReplace({ cellKey = '3,-9', disabled = {} })
+  check('finding 776: our own cell\'s frame does so here', mine.enabled == true)
+  W.getExteriorCell = hadCell
+  -- Our companion walks with us: the stream places it.
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return 'Ebonheart' end, noticeFn = function() end,
+    homeFromQuestFn = function() return false end })
+  bring()
+  objects.handlers.MP_WorldCellState({ cellKey = 'vivec, arena', disabled = {} })
+  check('finding 773: one that walks with us is not sent home', mehra.cell == cells.room and mehra.enabled == true)
   local gl = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('VariantRehome reaches variants.lua', gl:find('handlers.MP_VariantRehome = function(data) variants.rehome(data) end', 1, true) ~= nil)
   package.loaded['scripts.mp.objects'] = nil
@@ -36692,6 +36800,13 @@ do
   local o = rise('addamasartus', cave, cave, { x = 900, y = 20, z = 30 })
   check('a bandit killed at the entrance comes back at his own place, facing as he was placed',
     #o.moves == 1 and went(o) == 'Addamasartus|10,20,30' and o.moves[1].opts and o.moves[1].opts.rotation == o.startingRotation, went(o))
+  local function told(cell, home, content) -- finding 1145: the server is told where that will be
+    local b = require('scripts.mp.shared').fell({ contentFile = content, cell = cell, startingCell = home, position = { x = 1, y = 2, z = 3 },
+      startingPosition = { x = 10, y = 20, z = 30 }, rotation = { getYaw = function() return 0 end } }, {})
+    return b.x .. '>' .. (b.home and b.home.x .. ',' .. b.home.y .. ',' .. b.home.z or 'none')
+  end
+  check('finding 1145: a death says where its actor will rise', told(cave, cave, 'm') == '1>10,20,30' and told(road, field, 'm') == '1>10,20,30'
+    and told(cave, road, 'm') == '1>none' and told(cave, cave, nil) == '1>none', told(cave, cave, 'm'))
   check('...once he is alive, and wanders around that place', o.moves[1] ~= nil and not o.moves[1].dead and homes[o] == '10,20,30', homes[o])
   o = rise('-3,-8', road, field, { x = 900, y = 20, z = 30 })
   check('...outdoors over a cell border too', #o.moves == 1 and went(o) == '|10,20,30', went(o))

@@ -15,7 +15,7 @@ type Who = Awaited<ReturnType<World['join']>>;
 const HR = { [HOME]: { [`c:${NPC}:0`]: 1 } };
 
 const pit = (t: test.TestContext) => questWorld(t, {}, {
-  storyKills: { [NAME]: [{ quest: QUEST, index: 50, from: 30 } as { quest: string; index: number }, { quest: 'hr_archmaster', index: 70 }] },
+  storyKills: { [NAME]: [{ quest: QUEST, index: 50, from: 30 } as { quest: string; index: number }, { quest: 'hr_archmaster', index: 70, from: 50 } as { quest: string; index: number }] },
   tables: { 'actor-homes.json': HR, 'phase-refs.json': { [HOME]: { [`c:${NPC}:0`]: { id: NAME, ops: ['move'] } }, [CELL]: { [`c:${NPC}:0`]: { id: NAME, ops: ['move'], home: HOME } } } } });
 const stage = async (p: Who, idx: number) => { p.c.sendEvent('JournalEntry', { questId: QUEST, index: idx }); await settle(150); };
 const bring = async (w: World, p: Who) => {
@@ -25,15 +25,16 @@ const bring = async (w: World, p: Who) => {
 };
 const phaseOf = (w: World, p: Who) => w.server.world.playerPhaseKey?.(p.charId, CELL);
 const kills = (p: Who): number => Number(evs(p.c, 'WorldKillCount').filter((b) => b['refId'] === NAME).at(-1)?.['count'] ?? 0);
-const falls = async (w: World, by: Who, deathNo = 1) => {
+const falls = async (w: World, by: Who, deathNo = 1, helper?: Who) => {
   const vphase = phaseOf(w, by);
-  w.peer.sendEvent('ActorHitBy', { ref: R(NPC), cellKey: CELL, epoch: w.epoch, vphase, by: by.id });
+  for (const p of helper ? [helper, by] : [by]) w.peer.sendEvent('ActorHitBy', { ref: R(NPC), cellKey: CELL, epoch: w.epoch, vphase, by: p.id });
   await settle(80);
   w.peer.sendEvent('ActorDeath', { ref: R(NPC), cellKey: CELL, epoch: w.epoch, vphase, deathNo, killedRecordId: NAME, killerPlayerId: by.id });
   await settle(500);
 };
 
-for (const [what, own] of [['has not begun the quest', undefined], ['is on the same step', 30]] as const) {
+for (const [what, own, helps] of [['has not begun the quest', undefined, false], ['is a step behind (his death writes nothing yet)', 20, false],
+  ['is a step behind and struck a blow too', 20, true], ['is on the same step', 30, false]] as const) {
   test(`finding 567: the leader's duel, watched by a friend who ${what}`, async (t) => {
     const w = await pit(t);
     const a = await w.join('Ada'), b = await w.join('Bo');
@@ -44,10 +45,10 @@ for (const [what, own] of [['has not begun the quest', undefined], ['is on the s
     assert.equal(w.fact(a, NPC, HOME)?.t, 'moved', 'he is in the pit for Ada');
     for (const p of [a, b]) w.server.roster.get(p.id)!.lastInputAt = Date.now();
     assert.equal(w.server.world.avatarPhaseKey(w.server.roster.get(b.id)!, CELL), w.server.world.avatarPhaseKey(w.server.roster.get(a.id)!, CELL), 'Bo stands in the pit as Ada sees it');
-    await falls(w, a);
+    await falls(w, a, 1, helps ? b : undefined);
     assert.equal(w.fact(a, NPC, HOME)?.t, 'dead');
     assert.equal(kills(a), 1);
-    if (own === undefined) {
+    if (own !== 30) {
       assert.notEqual(w.fact(b, NPC, HOME)?.t, 'dead');
       assert.equal(kills(b), 0, 'he stands at home for Bo, and the pit asks the count: he must come for them too');
     } else {

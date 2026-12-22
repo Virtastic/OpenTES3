@@ -1,13 +1,14 @@
 # Script classes on or off: what each fix needs
 
 Checked 2026-12-22 on `ot3-fan-hf15scen` (665a4f984), for the decision on `[sharing] scriptClasses` at the Christmas release.
+Corrected the same day for findings 886, 1280, 1390 and 1391: the rows marked **cured** were failures when this was first counted.
 **Read in the code, nothing was played for it.** Live runs with the switch OFF today.
 
 ## The answer
 
-- **Turn it ON, if the release gate passes with it on.** With OFF, 12 of the findings fixed since live do not reach the
-  player, or only in part (11 once fe8d9cf63 is merged, which repairs 1280). With ON it is two: one is a real fault that OFF
-  has too (886), one can hardly be noticed (297).
+- **Turn it ON, if the release gate passes with it on.** With OFF, 6 of the findings fixed since live do not reach the
+  player, or only in part: 472, 526, 630, 637, 890 and 1180. It was 12: findings 1280 and 1391 cured five (131, 787, 887,
+  1270, 1280), and 886 is repaired for both settings. With ON one is left, and it can hardly be noticed (297).
 - **What is missing for ON is proof, not code.** The scenarios that turn the switch on themselves have passed on earlier
   builds, but no log shows the release gate, or the proof list of finding 061, run with it on. The first such run is the rehearsal
   planned on fa9f1157.
@@ -23,7 +24,7 @@ OnDeath, in the fix, the test or the text. Each of the 165 was judged for both s
 | hold in both settings | 132 (for 66 of them the switch cannot matter) |
 | the defect exists only with ON, and the fix holds there | 18 |
 | the defect exists only with OFF, and the fix holds there | 2 |
-| **fail in at least one setting, or work only in part** | **13** |
+| **fail in at least one setting, or work only in part** | **13**, of which 6 are cured since |
 
 Limits: the 13 were traced through the code by two readers. Most of the "holds" were read, not traced. The other 487 findings were left out by a search for
 words, so one that depends on the switch without naming anything of it could be missing.
@@ -32,21 +33,21 @@ words, so one that depends on the switch without naming anything of it could be 
 
 | finding | OFF | ON | its test covers | what the player loses | repair for that setting |
 |---|---|---|---|---|---|
-| [131-global-script-cross-cell-writes](../sp-with-friends/131-global-script-cross-cell-writes.md) | part | holds | OFF only | A relog or reload during Hircine's opening speech brings back waking 8 but speech 0: he never speaks again, BM_WildHunt stays at 20 and the player is held in the glacier. | name `hircine1script` in `[sharing] ownLocalScripts` |
+| [131-global-script-cross-cell-writes](../sp-with-friends/131-global-script-cross-cell-writes.md) | **cured** (was part) | holds | OFF only | A relog or reload during Hircine's opening speech brings back waking 8 but speech 0: he never speaks again, BM_WildHunt stays at 20 and the player is held in the glacier. | done in finding 1391: the server names the script |
 | [297-dagoth-shield-reads-shared-heart](../sp-with-friends/297-dagoth-shield-reads-shared-heart.md) | holds | part | OFF only | Dagoth Ur can keep his last shield (Shield 50) if the Heart is struck four times within a minute. Next to nothing: his script refills him to 1,000 health anyway, and the next blow on the Heart ends the fight. | rate spell orders per spell, as finding 065 did for stats (`scriptorders.ts` `rateKind`) |
 | [472-robot-bet-death-shared-with-the-party](../sp-with-friends/472-robot-bet-death-shared-with-the-party.md) | FAILS | holds | ON only | A friend standing by the wager gets the robot's death on their own count and can never settle their own bet, so MS_BattleBots2 does not open for them. | none cheap: the bettor is known only from the ordered fight |
 | [526-ghostgate-stays-down-for-friends-and-companions](../sp-with-friends/526-ghostgate-stays-down-for-friends-and-companions.md) | FAILS | holds | ON only | A friend sees the gate still shut after someone presses the switch and has to press it too. | none cheap: the press is handed to the peer only for a world-class script |
 | [630-script-resurrect-never-rises](../sp-with-friends/630-script-resurrect-never-rises.md) | FAILS | holds | ON only | The innocent of the werewolf cure does not rise for his second death, so BM_WolfGiver stays at 110. The spriggans of CO_10 do not rise either, so CO_10 stops at 10 or 20 (Unel Lloran sends everybody away below 30). BM_Trees can be finished: its seeds lie on the riekling. A forest spriggan never lets her body be opened. | none cheap: Resurrect is an order |
 | [637-friends-hunt-counts-go-negative](../sp-with-friends/637-friends-hunt-counts-go-negative.md) | part | holds | ON only | Two friends on BM_Ceremony2 or BM_BearHunt2 each lose the other's hunters from their count, it can go below zero, and the stage that waits for zero (50 / 30) may never come. | none cheap: OnDeath needs the grant |
-| [787-no-companion-share-for-the-credited-friend](../sp-with-friends/787-no-companion-share-for-the-credited-friend.md) | FAILS | holds | neither | The friend credited with BM_Beasts 30 still cannot take the arrow out of the bear. | name `beastbearscript` in `ownLocalScripts` |
-| [886-puzzle-canal-closed-after-login](../sp-with-friends/886-puzzle-canal-closed-after-login.md) | part | FAILS | neither | Who solves the Puzzle Canal, logs out and later walks back in finds both bridges gone: for good with ON; with OFF until they let themselves drown once more. Who logs in inside the room is probably safe (scripts wait for the restore there). Whether the shrine can be reached without the bridges was not checked. | **repaired** after this was counted (OT3-2335): the server keeps the bridges for whoever has the glow and the force field gone, whatever the script does on a new page |
-| [887-hidden-once-stands-again-after-relog](../sp-with-friends/887-hidden-once-stands-again-after-relog.md) | part | holds | ON only | After a relog every statue in Hircine's maze stands again and can let out another werewolf. | name `werestatue1script`, `werestatue2script` in `ownLocalScripts` |
+| [787-no-companion-share-for-the-credited-friend](../sp-with-friends/787-no-companion-share-for-the-credited-friend.md) | **cured** (was FAILS) | holds | OFF (1391) | The friend credited with BM_Beasts 30 still cannot take the arrow out of the bear. | done in finding 1391 |
+| [886-puzzle-canal-closed-after-login](../sp-with-friends/886-puzzle-canal-closed-after-login.md) | **cured** (was part) | **cured** (was FAILS) | both | Who solves the Puzzle Canal, logs out and later walks back in finds both bridges gone: for good with ON; with OFF until they let themselves drown once more. Who logs in inside the room is probably safe (scripts wait for the restore there). Without the bridges the shrine cannot be reached on foot (see the notes below). | **repaired** after this was counted (OT3-2335): the server keeps the bridges for whoever has the glow and the force field gone, whatever the script does on a new page |
+| [887-hidden-once-stands-again-after-relog](../sp-with-friends/887-hidden-once-stands-again-after-relog.md) | **cured** (was part) | holds | both (OFF: 1391) | After a relog every statue in Hircine's maze stands again and can let out another werewolf. | done in finding 1391 |
 | [890-hunter-killed-while-its-friend-is-away](../sp-with-friends/890-hunter-killed-while-its-friend-is-away.md) | part | holds | ON only | A killer on the same hunt loses one from their own huntercount, which then cannot end at zero. | as 637 |
 | [1180-friend-lost-the-giver-my-quest-killed](../sp-with-friends/1180-friend-lost-the-giver-my-quest-killed.md) | part | holds | OFF only | The friend who only stood by gets Corprus and stage A2_2_6thHouse 50 from a death that is not theirs. | as 637, or `killEffectCheck = "enforce"` (see the end) |
-| [1270-friend-away-while-the-box-is-read](../sp-with-friends/1270-friend-away-while-the-box-is-read.md) | part | holds | OFF only | As 787: the friend credited with BM_Beasts 30 cannot take the arrow out of the bear. | as 787 |
-| [1280-mages-guild-never-took-you-back](../sp-with-friends/1280-mages-guild-never-took-you-back.md) | FAILS | holds | ON only | A member the Mages Guild has expelled, who looks in once per session, is never taken back. | done in fe8d9cf63 (ot3-fan-b4-guildplay): the server names every client script that notes the day |
+| [1270-friend-away-while-the-box-is-read](../sp-with-friends/1270-friend-away-while-the-box-is-read.md) | **cured** (was part) | holds | OFF only | As 787: the friend credited with BM_Beasts 30 cannot take the arrow out of the bear. | as 787 |
+| [1280-mages-guild-never-took-you-back](../sp-with-friends/1280-mages-guild-never-took-you-back.md) | **cured** (was FAILS) | holds | both | A member the Mages Guild has expelled, who looks in once per session, is never taken back. | done in fe8d9cf63 (ot3-fan-b4-guildplay): the server names every client script that notes the day |
 
-Why they fail, with the place in the code:
+Why they failed, with the place in the code (131, 787, 886, 887, 1270 and 1280 as they were before their cure):
 
 - **131:** quests.lua:952-959 files nothing while the player stands in the target's own cell and leaves it to that cell's own watch (quests.lua:1036-1062), which with the switch off covers only the scripts named in OwnScripts. wildhuntStartScript sets bm_hircine.speech to 1 with the player already in Mortrag Glacier: Entry, and hircine1Script (client class) is not named. The other rows (cell checks, talk watch) hold.
 - **297:** On, the page orders the shield changes and all AddSpell/RemoveSpell on one actor share 6 a minute (scriptorders.ts:257, 485-486; only stat orders are split by name). Four Keening hits need 7 (rem01 add02 rem02 add03 add04 rem03 rem04), so within 60 s the last is dropped as rate; the page has already removed its own copy and does not ask again. The wrong-Heart read the finding fixed does not exist when on. The scenario s1700 runs off. Read in code, not played.
@@ -63,6 +64,12 @@ Why they fail, with the place in the code:
 - **1280:** expelledMG is client class and not in ownLocalScripts, so OFF its myDay is never filed (quests.lua:1037-1058, config.ts:756). Same for the day in ahnassiScript, NibaniMaesa and SvenjaThirsk.
 
 887: whether the server lets the second werewolf be placed was not traced to the end.
+
+886, the shrine without the bridges: worked out from the retail meshes and placements, not played. The floor ends on the
+south side at y 4,320 and goes on at y 5,344, both about 320 above the water: a gap of some 1,020 units with nothing to climb
+out on at the north side. On foot or swimming there is no way; with both bridges the far hall is reached. Levitation crosses,
+and so may a strong Jump. The quest is `TT_PuzzleCanal`, one of the Pilgrimages of the Seven Graces, which the Temple asks
+for before it gives higher duties. The main quest does not ask for it.
 
 ## What else players lose with OFF
 
@@ -91,7 +98,7 @@ These are older than the 165, and only ON repairs them.
   s715 and s729 pass with OFF, but both set these stages by hook. Karrod's duel (TR_Champion) does not begin by itself with OFF; the player can strike
   first, as s714 does.
 - **A script forgets at logout.** 468 of the 774 client scripts on placed objects keep a variable of their own. With OFF the
-  server files it only after a click or a talk, or if the script is named in `ownLocalScripts`. With ON it files all of them.
+  server files it only after a click or a talk, or if the script is named in `ownLocalScripts` or by the server itself (1280, 1391). With ON it files all of them.
 - **A friend who only stood by runs the death script too** (findings 066, 637, 890, 1180 share this).
 - **What a script does to an NPC's disposition** (OT3-451) stays on the page (read, not traced).
 
@@ -117,11 +124,8 @@ is what the gate run has to stand in for.
 
 ## If it stays OFF
 
-One line repairs 131, 787, 1270 and the statues of 887 (1280 has its own repair). It has not been tried, and side effects were not checked:
-
-```toml
-ownLocalScripts = ["pub_*", "hessionscript", "beastbearscript", "hircine1script", "werestatue1script", "werestatue2script"]
-```
+131, 787, 1270, 1280 and the statues of 887 need no setting any more: the server names their scripts from the tables, whatever
+`ownLocalScripts` says ([1391](../sp-with-friends/1391-forgotten-with-script-classes-off.md)). It needs a build with new tables.
 
 472, 526, 630, 637, 890 and 1180 have no such cheap repair. `killEffectCheck = "enforce"` might stop 1180, but it also refuses
 honest fighters outside the party, and it has not passed a playtest.

@@ -146,15 +146,16 @@ export interface ForkActor { refKey: string; recordId?: string; state: 'live' | 
   there?: ReadonlySet<string>;
   /** Finding 1180: members who stood by while it fell and still need the dead for a quest of their own. The death is
    *  theirs only for as long as they stay (deps.onLoan). */
-  spared?: ReadonlySet<string> }
+  spared?: ReadonlySet<string>;
+  /** Finding 569: who began the fight with it: the character, whatever session they are on. Absent while it only walks
+   *  (finding 1360): who sent it somewhere has not raised a hand against it. */
+  begunBy?: string }
 
 export interface Fork {
   id: string;
   cellKey: string;
   phase: string;
   members: string[];
-  /** Who began it: the character, whatever session they are on (finding 569). */
-  begunBy: string;
   attacker: number;
   /** The actors fought in this fork (refKey -> state). The first is the one that started it. */
   actors: Map<string, ForkActor>;
@@ -364,6 +365,7 @@ export class PhaseForks {
       const f = this.forks.get(cur.id);
       if (f && f.actors.get(req.refKey)?.state === 'live' && this.deps.variantState(f.cellKey, req.refKey, f.phase) === 'live') {
         if (req.walk) return 'already';
+        f.actors.get(req.refKey)!.begunBy ??= p.charId; // it was on a walk
         this.deps.requestVariant(f.cellKey, req.refKey, f.phase, { combat: p.id });
         count('already');
         return 'already';
@@ -418,7 +420,7 @@ export class PhaseForks {
       const weaken = this.deps.weaken?.(actorId, running.members); // OT3-900
       const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { ...foe, ...blow, ...this.poseOf(cur), ...this.seeded([p.charId, ...running.members], req), ...(weaken ? { weaken } : {}) });
       if (!v.ok) { this.rollback(join, req.cellKey, req.refKey, running.id); return this.capped(p, req, v.reason ?? 'variant_refused'); }
-      running.actors.set(req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live' });
+      running.actors.set(req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live', ...(req.walk ? {} : { begunBy: p.charId }) });
       count(req.allyOf !== undefined ? 'ally_joined' : 'joined');
       log('info', 'phase.fork_joined', { id: running.id, cellKey: req.cellKey, refKey: req.refKey, refId: actorId ?? null, phase: running.phase,
         ...(req.allyOf !== undefined ? { allyOf: req.allyOf } : {}) });
@@ -456,8 +458,8 @@ export class PhaseForks {
       // A cell with MAX_VARIANTS_PER_CELL forks already is as full as a capped budget.
       return this.capped(p, req, v.reason ?? 'variant_refused');
     }
-    this.forks.set(id, { id, cellKey: req.cellKey, phase, members: uniq, attacker: p.id, begunBy: p.charId, since: this.now(), ...(req.walk ? { walk: { orderedAt: this.now() } } : {}),
-      actors: new Map([[req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live' }]]),
+    this.forks.set(id, { id, cellKey: req.cellKey, phase, members: uniq, attacker: p.id, since: this.now(), ...(req.walk ? { walk: { orderedAt: this.now() } } : {}),
+      actors: new Map([[req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live', ...(req.walk ? {} : { begunBy: p.charId }) }]]),
       // Finding 685: an anchor who is not in the fight (away from the keyboard, or just gone) only lends
       // it their world: out of it when they leave (gather), or the others' kill was theirs too.
       ...(listed.includes(world) || world === p.charId ? {} : { joined: new Set([world]) }) });
@@ -547,7 +549,22 @@ export class PhaseForks {
     log('info', 'phase.fork_killed', { id: f.id, cellKey: f.cellKey, refKey: d.refKey, refId: a.recordId ?? d.recordId ?? null,
       held: [...f.actors.values()].some((x) => x.state === 'live') });
     if (![...f.actors.values()].some((x) => x.state === 'live')) this.finish(f, 'killed');
+    else this.markFell(f, a);
     return true;
+  }
+
+  /** Finding 771: A DEATH THAT WAITS FOR THE FIGHT'S END IS ON THE RECORD. It was this process's alone: a player who logged
+   *  out, or a server that restarted, before the other opponents were done took it along, and whoever they had killed
+   *  stood there again, with the kill counted. The key does not move for it (overlayOf reads the id alone). */
+  private markFell(f: Fork, a: ForkActor): void {
+    const held = f.members.filter((c) => (a.there?.has(c) ?? true) && !a.spared?.has(c) && this.held(c, f.cellKey, a.refKey)?.id === f.id);
+    if (held.length) this.deps.writeFacts(held, f.cellKey, a.refKey, { t: 'forked', id: f.id, fell: true });
+  }
+
+  /** The fight `charId`'s record has them in with this actor. */
+  private held(charId: string, cellKey: string, refKey: string): Extract<Fact, { t: 'forked' }> | undefined {
+    const x = this.deps.facts(charId, cellKey)?.[refKey];
+    return x?.t === 'forked' ? x : undefined;
   }
 
   /** The human witnesses of a copy's death who are not members of its fight (finding 196). */
@@ -579,6 +596,8 @@ export class PhaseForks {
     const a = this.find(cellKey, refKey, phase)?.actors.get(refKey);
     if (!a || a.state !== 'dead') return false;
     a.state = 'live';
+    const f = this.find(cellKey, refKey, phase)!, fell = f.members.filter((c) => this.held(c, cellKey, refKey)?.fell && this.held(c, cellKey, refKey)!.id === f.id);
+    if (fell.length) this.deps.writeFacts(fell, cellKey, refKey, { t: 'forked', id: f.id }); // finding 771
     // Finding 1240: nothing of the death it rose from, or who was spared then (1180) or away (693) still
     // is at the next one, although they struck: the kill counted for them and the actor stood again.
     delete a.witnesses;
@@ -717,7 +736,10 @@ export class PhaseForks {
         into.actors.set(a.refKey, a);
       }
       const holding = loaded.filter((c) => { const x = this.deps.facts(c, cellKey)?.[a.refKey]; return x?.t === 'forked' && x.id === from.id; });
-      this.deps.writeFacts(holding, cellKey, a.refKey, { t: 'forked', id: into.id });
+      for (const fell of [false, true]) { // finding 771
+        const of = holding.filter((c) => (this.held(c, cellKey, a.refKey)?.fell === true) === fell);
+        if (of.length) this.deps.writeFacts(of, cellKey, a.refKey, { t: 'forked', id: into.id, ...(fell ? { fell } : {}) });
+      }
       for (const c of from.members) if (!loaded.includes(c)) this.deps.clearStored?.(c, cellKey, a.refKey, from.id); // OT3-816
     }
     // Everybody who stands here is in every fight of it, as a friend who walks in is (join).
@@ -871,16 +893,24 @@ export class PhaseForks {
     if (this.wounds.size > 0) this.pruneWounds();
     for (const p of this.deps.online()) {
       if (p.system === true || p.bot === true) continue;
-      const all = this.deps.allFacts(p.charId);
-      if (!all) continue;
-      for (const [cellKey, cell] of Object.entries(all)) {
-        for (const [refKey, fact] of Object.entries(cell)) {
-          if (fact.t !== 'forked' || this.forks.has(fact.id) || this.deps.ownsId?.(fact.id) === true) continue;
-          this.deps.writeFacts([p.charId], cellKey, refKey, undefined);
-          metrics.phaseForks.inc({ result: 'stale' });
-          log('info', 'phase.fork_stale', { charId: p.charId, cellKey, refKey });
-          n++;
-        }
+      n += this.returned(p.charId);
+    }
+    return n;
+  }
+
+  /** The fights on `charId`'s record that no longer run (they were away at the end, or the server restarted): whom they had
+   *  killed in one is dead (finding 771), everybody else is back in the world. Also when they walk into a cell
+   *  (finding 772: until the next pass an NPC they had fought would not follow them). */
+  returned(charId: string): number {
+    let n = 0;
+    for (const [cellKey, cell] of Object.entries(this.deps.allFacts(charId) ?? {})) {
+      for (const [refKey, fact] of Object.entries(cell)) {
+        if (fact.t !== 'forked' || this.forks.has(fact.id) || this.deps.ownsId?.(fact.id) === true) continue;
+        this.deps.writeFacts([charId], cellKey, refKey, fact.fell ? { t: 'dead' } : undefined);
+        if (fact.fell) this.deps.onDead?.([charId], cellKey, refKey, this.deps.recordOf?.(cellKey, refKey)?.toLowerCase(), 'fork');
+        metrics.phaseForks.inc({ result: 'stale' });
+        log('info', 'phase.fork_stale', { charId, cellKey, refKey, fell: fact.fell === true });
+        n++;
       }
     }
     return n;

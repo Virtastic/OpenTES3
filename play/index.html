@@ -2630,6 +2630,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // ctx: { message, runMs, hidden (or just woken), rtMs (since the last rt-oom, -1 none), rec ({ n, at }:
  // this tab's retries, each within the gap of the one before), now }. snap: the driver could not import the canvas's texture (omwCanvasSnap).
  var OMW_GPU_RETRY_GAP_MS = 30 * 60 * 1000, OMW_GPU_RETRY_MAX = 3;
+ var OMW_GPU_STUCK_S = [20, 60]; // finding 1319 (gpuWatch)
  function omwGpuRetryRec(rec, now){ return rec && rec.n > 0 && now - rec.at >= 0 && now - rec.at < OMW_GPU_RETRY_GAP_MS ? rec : null; }
  function omwGpuLostPlan(ctx){
    var msg = String(ctx.message || ''), rec = omwGpuRetryRec(ctx.rec, ctx.now);
@@ -3094,16 +3095,27 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      try { if (document.visibilityState === 'hidden') return true; } catch (e) {}
      return beatAt > 0 && now - watchAt >= OMW_GPU_LOST_EARLY_MS && (now - beatAt >= 20000 || (wokeAt > 0 && now - wokeAt < 60000));
    };
-   // One timer while WebGPU runs: notices a sleep (a second that took 20), and a start nobody answers
-   // (finding 1314; seconds the page was free, so a long load does not count).
+   // One timer while WebGPU runs: notices a sleep (a second that took 20), a start nobody answers
+   // (finding 1314; seconds the page was free, so a long load does not count), and a card that hangs without the
+   // browser reporting a loss (finding 1319): one and the same frame not finished for OMW_GPU_STUCK_S such seconds with
+   // the page in sight. Longer where a driver may be building pipelines: some were made just before that frame, or
+   // the game started less than two minutes ago. The engine watches its frames anyway (wg_losttrail.hpp).
    var gpuWatch = function(M){
      if (typeof setInterval !== 'function') return;
-     var waiting = 0;
+     var waiting = 0, stuck = 0, stuckFor = 0;
+     var hangs = function(now, gap){
+       var f = M._omw_webgpu_state() === 2 ? Number(M._omw_webgpu_stuck_frame()) : 0;
+       if (!f || f !== stuck || document.visibilityState === 'hidden' || gap >= 20000) { stuck = f; stuckFor = 0; return; }
+       if (gap < 3000) stuckFor++; // else the page was busy: an answer could not have come in
+       var pipes = Number(M._omw_webgpu_stuck_pipelines()), limit = OMW_GPU_STUCK_S[pipes > 0 || now - watchAt < OMW_GPU_LOST_EARLY_MS ? 1 : 0];
+       if (stuckFor >= limit) gpuBroken('gpu-stuck', 'frame ' + f + ' did not finish in ' + limit + ' s, new pipelines ' + pipes, true);
+     };
      beatAt = watchAt = Date.now();
      setInterval(function(){
-       var now = Date.now();
+       var now = Date.now(), gap = now - beatAt;
        if (now - beatAt >= 20000 && beatAt - watchAt >= OMW_GPU_LOST_EARLY_MS) wokeAt = now;
        beatAt = now;
+       if (typeof M._omw_webgpu_stuck_frame === 'function') hangs(now, gap);
        if (waiting < 0 || typeof M._omw_webgpu_state !== 'function') return;
        waiting = M._omw_webgpu_state() === 1 ? waiting + 1 : -1;
        if (waiting >= 30) { waiting = -1; window.omwWebGpuFail('start-failed', 'the graphics card did not answer in 30 s'); }
@@ -3512,13 +3524,15 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // Finding 1311: a pipeline that could not be built or a burst of refused frames is no failure of the card,
    // and often a moment's: WebGPU starts anew once, like after a lost device; only when it comes again within
    // OMW_GPU_RETRY_GAP_MS does this tab go on with WebGL2.
-   function gpuBroken(why, detail){
+   function gpuBroken(why, detail, lighter){
      if (failing) return;
      listLost();
      var now = Date.now();
      if (!omwGpuLostPlan({ message: '', runMs: -1, hidden: false, rtMs: -1, rec: retryRead(), now: now }).retry) { window.omwWebGpuFail(why, detail); return; }
      retryCount(now);
-     append('[renderer] webgpu failed: ' + why + ' (' + detail.slice(0, 200) + ') -- reloading on webgpu', 'err');
+     var mask = (window.__omwRt ? window.__omwRt.mask : 0) | OMW_RT_LIGHTER;
+     if (lighter) rtKeep(mask); // a hang, as for a loss that names one (omwGpuLostPlan)
+     append('[renderer] webgpu failed: ' + why + ' (' + detail.slice(0, 200) + ') -- reloading on webgpu' + (lighter ? ', lighter (R' + omwRtRung(mask) + ')' : ''), 'err');
      gpuReloadSame('Restarting the graphics', 'The graphics stopped working for a moment. Your game is safe. Reloading…');
    }
    // The engine's uncaptured-error callback (omw_webgpu.cpp onUncapturedError); the engine has
@@ -5518,9 +5532,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        } catch(e){ append('[settings err] '+e,'err'); }
        FS.mkdirTree('/userdata');
        // Ask the browser for durable storage: without persist(), IndexedDB (saves, settings)
-       // and the Cache API archive are LRU-evictable under storage pressure.
+       // and the Cache API archive are LRU-evictable under storage pressure. Not in Firefox, whose question
+       // keeps the mouse from the game (finding 1341): there the front page asks before the game starts.
        try {
-         if (navigator.storage && navigator.storage.persist)
+         if (navigator.storage && navigator.storage.persist && !(window.OmwSpSaves && window.OmwSpSaves.asksPlayer()))
            navigator.storage.persist().then(function(granted){
              append('[storage] persistent storage ' + (granted ? 'GRANTED' : 'not granted (evictable)'));
            });
@@ -5640,7 +5655,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            } catch(e){ return; }
            __spAsked = true;
            try { localStorage.setItem('opentes3.sp.persistAsked', '1'); } catch(e){}
-           window.OmwSpSaves.askPersist().then(function(r){
+           window.OmwSpSaves.askPersist(null, true).then(function(r){
              append('[sp] durable storage ' + (r.persisted ? 'granted' : 'not granted'));
              if (!r.persisted && r.warnOnce) __spToast('Your saves are kept in this browser, which may clear them when space runs low. Export them from the front page to keep a copy.');
            });

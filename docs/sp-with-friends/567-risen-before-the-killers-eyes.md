@@ -35,3 +35,18 @@
 - **Left:** characters who already have the count from the live build keep it: nothing in their record says whose duel it was.
 - **Proof:** `server/test/watchedduel.test.ts` and the last test of `server/test/questmpcopy765.test.ts`; all failed first. The scripts were read in
   `Morrowind.esm`. Not played. Peer image rebuild (server only).
+
+## A friend one step behind
+
+- **What:** two holes in the rule above, both for a party friend whose quest has begun but does not ask for the duel yet:
+  - Trebonius: at `MG_Guildmaster` 10 or 20 it was enough to watch. His script turns back at its top (`if ( GetJournalIndex MG_Guildmaster < 50 )
+    Return`), which the scanner did not read, so his death counted as a step of the friend's quest at any stage. 20 more rows of
+    `story-kills.json` had the same hole or a stage too low;
+  - Venim (`B5_VenimHort` 10 and 20, `HR_Archmaster` 10) and the others: whoever only watched was spared already (finding 1181), but one
+    blow struck beside the leader was enough to have him counted dead, and their own duel was gone.
+- **Fix:** `tools/scan-quests.mjs` `killStages` reads the early return; `content-table.ts` `killAhead` asks whether the death is of use to them at
+  their stage (`from`, `asks`).
+- **Proof:** "is a step behind and struck a blow too" in `server/test/watchedduel.test.ts` and "a stage below which the script returns at its top" in
+  `server/test/questscan.test.ts`; both failed first. For Trebonius only the table row is tested, not a duel. The changed rows were compared with the
+  retail scripts. Not played. Peer image rebuild (server and tables).
+- **Ticket:** OT3-2563.

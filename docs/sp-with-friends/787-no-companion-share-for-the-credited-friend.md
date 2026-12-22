@@ -18,3 +18,5 @@ in findings 096 and 786. On the retail data that is the bear alone (30 opens the
 **Proof.** `server/test/scriptlocalcredit786.test.ts` "787", which failed before. Not played.
 
 **Needs:** a peer rebuild (tables). No engine rebake.
+
+**With script classes off** this was not cured until [1391](1391-forgotten-with-script-classes-off.md): the page did not file the bear's `companion`.

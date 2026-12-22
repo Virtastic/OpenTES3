@@ -1050,10 +1050,11 @@ local function armOwnCellWatches(now)
         -- Finding 1280: an object the server's cell state named no locals for holds none there: every local
         -- a script has starts at 0, so what its first frames set (the ring that counts the days of an
         -- expulsion from the Mages Guild: myDay) is news. Read as the baseline it was never filed. Not
-        -- before the state is here: ours would go out over the older value it brings.
+        -- before the state is here: ours would go out over the older value it brings. Finding 1390: nor with part of
+        -- its memory here since the login (ownKnown): the rest still reads 0.
         local own = oks and script and ownKnown[obj.id]
         local told = cellStateAt[string.lower(cellKey or '')]
-        if oks and script and okr and isOwnScript(rid) and npcAddr(obj) and (own or (told and now >= told + 1)) then
+        if oks and script and okr and isOwnScript(rid) and npcAddr(obj) and told and (own or now >= told + 1) then
             armed = armed + 1
             local watch = memberWatch[obj.id]
             if not own then

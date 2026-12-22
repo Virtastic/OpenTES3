@@ -111,6 +111,7 @@ namespace MWMechanics
     };
     MWWorld::Ptr getPlayer() { return {}; }
     bool walksWithPlayer(const MWWorld::Ptr& p) { return MWMP::has(sCompanions, &p.mRef->mRef); }
+    int playerSide(const MWWorld::Ptr& p) { return walksWithPlayer(p) ? 1 : 0; }
     bool zTurn(const MWWorld::Ptr& p, float a)
     {
         p.mRef->mData.mPosition.rot[2] = a;

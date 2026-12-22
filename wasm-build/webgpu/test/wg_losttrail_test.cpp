@@ -36,5 +36,31 @@ int main()
     Trail n;
     n.finished(5.0);
     CHECK(n.describe(6.0) == "no frame was sent");
+
+    // Finding 1319: the frame the page may be waiting for.
+    Trail s;
+    CHECK(s.stuckFrame() == 0 && s.stuckPipelines() == 0);
+    CHECK(s.submitted(FrameWork{ 1, 0.0, 10, 1, 4 }));
+    CHECK(s.stuckFrame() == 1 && s.stuckPipelines() == 4);
+    CHECK(!s.submitted(FrameWork{ 2, 16.0, 10, 1, 7 }));
+    CHECK(!s.submitted(FrameWork{ 3, 33.0, 10, 1, 0 }));
+    CHECK(s.stuckFrame() == 1 && s.stuckPipelines() == 4);
+    s.finished(40.0);
+    CHECK(s.stuckFrame() == 0 && s.stuckPipelines() == 0);
+    // Frame 4 made none itself, but it waits behind those of frame 2.
+    CHECK(s.submitted(FrameWork{ 4, 50.0, 10, 1, 0 }));
+    CHECK(s.stuckFrame() == 4 && s.stuckPipelines() == 7);
+    s.finished(60.0);
+    CHECK(s.submitted(FrameWork{ 5, 70.0, 10, 1, 0 }));
+    CHECK(s.stuckFrame() == 5 && s.stuckPipelines() == 0);
+    // The browser answers with an error: no hang, the text for a loss stays, and the next frame is watched.
+    s.gaveUp();
+    CHECK(s.stuckFrame() == 0);
+    CHECK(s.describe(80.0).rfind("frame 5 was sent 10 ms before and did not finish", 0) == 0);
+    CHECK(s.submitted(FrameWork{ 6, 90.0, 10, 1, 0 }));
+    CHECK(s.stuckFrame() == 6);
+    s.finished(95.0);
+    s.gaveUp();
+    CHECK(s.submitted(FrameWork{ 7, 99.0, 10, 1, 0 }) && s.stuckFrame() == 7);
     return CHECK_DONE();
 }
