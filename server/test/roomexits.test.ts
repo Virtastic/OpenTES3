@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { MW } from './esmfacts';
+import { BY_SCRIPT, LOCKED, SCRIPTED, STORY } from './closedrooms';
 import { entersSealedPlace } from '../src/core/questplace';
 
 const APP = join(import.meta.dirname, '..', '..', 'openmw', 'apps', 'openmw');
@@ -97,32 +98,10 @@ function shut(w: World, ok: (d: Door) => boolean): string[] {
   return [...w.rooms].filter((c) => !free.has(c)).sort();
 }
 
-/** No door leads out. Everybody who gets in there was put there by a quest's script. */
-const BY_SCRIPT = {
-  'magas volar': 'the amulet takes them back (findings 691, 809)',
-  'solstheim, mortrag glacier: entry': 'Hircine sends them home; a quest place, /stuck stays in it (692, 808)',
-  'solstheim, mortrag glacier: outer ring': 'the same', 'solstheim, mortrag glacier: inner ring': 'the same',
-  "solstheim, mortrag glacier: huntsman's hall": 'the same',
-  ...Object.fromEntries(['central gearworks', 'chamber of sohleh', 'dome of kasia', 'dome of serlyn', 'dome of sotha sil', 'dome of the imperfect',
-    'dome of udok', 'hall of delirium', 'hall of mileitho', 'hall of sallaemu', 'hall of theuda', 'inner flooded halls', 'outer flooded halls']
-    .map((c) => [`sotha sil, ${c}`, 'the Mazed Band, once Almalexia is dead; a quest place (692)'])),
-};
 /** Left over in the files: no door, script or line of dialogue leads into them. */
 const UNUSED = ['character stuff wonderland', 'clutter warehouse - everything must go!', 'draugr test', "ken's test hole", "mark's script testing cell",
   "mark's vampire test cell", 'mournhold', 'mournhold temple', 'mournhold, royal palace', 'redoran interior', 'redoran interior2', 'solstheim',
   'sotha sil,', 'toddtest', 'vor lair, chambers of alta vor', 'vor lair, interior'];
-/** Every way out passes a door with a script on it. */
-const SCRIPTED = {
-  'imperial prison ship': 'the start of the game',
-  "bamz-amschend, king's walk": 'a crawl space: the script asks yes or no', 'bamz-amschend, passage of the walker': 'the same',
-  'bamz-amschend, skybreak gallery': 'the same', 'norenen-dur': 'the same', 'norenen-dur, basilica of divine whispers': 'the same',
-  'norenen-dur, citadel of myn dhrur': 'the same', 'norenen-dur, the grand stair': 'the same', 'norenen-dur, the teeth that gnash': 'the same',
-  'norenen-dur, the wailingdelve': 'the same',
-  'mournhold, royal palace throne room': 'barred for the duellist until Karrod yields: strike him (703)',
-  "mournhold, royal palace: barenziah's chambers": 'sealed for whoever has the assassins at 85, until the three are dead',
-  'raven rock, bar': 'finding 813', "raven rock, factor's estate": 'finding 813', 'raven rock, mine entrance': 'finding 813',
-  'raven rock, mine': 'through the entrance', 'raven rock, abandoned mine shaft': 'through the mine',
-};
 const noData = { skip: MW === undefined || !existsSync(join(MW, 'Tribunal.esm')) || !existsSync(join(MW, 'Bloodmoon.esm')) };
 const same = (got: string[], want: string[], what: string): void => {
   const g = new Set(got), w = new Set(want);
@@ -139,8 +118,8 @@ test('813: every interior of the game: the rooms whose way out is no plain door 
   for (const c of UNUSED) assert.equal(w.doors.filter((d) => d.to === c && d.from !== c).length, 0, `${c}: a door leads in`);
   const scripted = shut(w, (d) => d.script === '');
   same(scripted.filter((c) => !none.includes(c)), Object.keys(SCRIPTED), 'only a scripted door leads out');
-  // The captain's body in the lower level has the key; the lock is the original's, and /stuck leads out.
-  same(shut(w, (d) => d.script === '' && !d.locked).filter((c) => !scripted.includes(c)), ['prelude shipwreck, cabin'], 'only a locked door leads out');
+  same(shut(w, (d) => d.script === '' && !d.locked).filter((c) => !scripted.includes(c)), LOCKED, 'only a locked door leads out');
+  for (const c of STORY) assert.ok(w.rooms.has(c), `${c}: no such room`);
 });
 
 test('813: the doors out of a room that a script hides are Raven Rock\'s five, and the rule covers each (retail)', noData, async () => {
