@@ -20,6 +20,7 @@
   "rawGl": {
     "openmw/apps/openmw/engine": "none: reads the GL strings and limits",
     "openmw/apps/openmw/mwrender/distortion": "path: recordDistortionBin",
+    "openmw/apps/openmw/mwrender/instancedivisor": "read: VertexAttribDivisor",
     "openmw/apps/openmw/mwrender/luminancecalculator": "off: only for a technique with hdr = true, and none of ours has it (eyeadapt.omwfx does it in passes of its own)",
     "openmw/apps/openmw/mwrender/npcanimation": "same: behind the web build's early return (DepthClearCallback)",
     "openmw/apps/openmw/mwrender/pingpongcanvas": "path: recordPostCanvas",
