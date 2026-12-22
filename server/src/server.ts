@@ -1074,6 +1074,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-650: a fellowship's channel is replayed to its members (scope 'fellowship:<id>'),
     // which is what lets friends in different time zones read what was said while they slept.
     history: (player, channel, text, factionScopeKey, at) => {
+      // Finding 1114: a line said under a staff mute reached nobody. Kept, the replay (which asks who is muted
+      // at that moment) handed it to everybody who joined after the mute had ended.
+      if (socialRef?.isMuted(SocialStore.SERVER_MUTER, player.accountKey) === true) return;
       let scope: string = channel;
       if (channel === 'faction') { // OT3-650: one scope per faction, replayed to its members
         if (factionScopeKey === undefined) return;
