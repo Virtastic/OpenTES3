@@ -2603,6 +2603,7 @@ local script = {
         MP_ForgetDeclared = function(data) identity.forgetDeclared(data and data.kind) end,
         MP_SelfName = function(data) identity.applyServerName(data) end, -- OT3-988
         MP_ForgetSpells = function(data) identity.forgetSpells(data and data.ids) end,
+        MP_BodyNow = function() identity.bodyNow() end, -- finding 987
         MP_SpellMinted = function(data)
             pcall(function()
                 types.Actor.spells(self):add(data.id)

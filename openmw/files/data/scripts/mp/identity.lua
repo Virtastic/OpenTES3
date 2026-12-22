@@ -652,6 +652,16 @@ local function snapSpells()
     return set
 end
 
+-- Finding 987: A STAGE'S SPELLS GO WITH IT. A quest line or a transformation that gives or takes spells wrote its
+-- stage at once and its spells at the next look, up to a second later: a page closed or reloaded in between was
+-- cured by the journal and a vampire for good, or had PCVampire 1 and none of the powers. Asked for by quests.lua
+-- in the frame of the stage; looked at again for a second, since the script a line starts runs a frame later.
+local bodyUntil = nil
+function identity.bodyNow()
+    bodyUntil = 0 -- from the next tick's clock
+    nextAt.progression = 0
+end
+
 -- Spellbook add/remove diff (the 1 s progression cadence; also from the acquisition pass when a
 -- fee is paid, finding 092). Routed through global for the same reason equipment is
 -- (mpEquipmentOut): toNet lives in the global-only record registry, and a raw local dynamic id
@@ -1344,6 +1354,8 @@ function identity.tick(now)
     step('identity.progression', function()
         if baselineReady and now >= nextAt.progression then
             nextAt.progression = now + INTERVALS.progression
+            if bodyUntil == 0 then bodyUntil = now + 1 end
+            if bodyUntil and now < bodyUntil then nextAt.progression = now + 0.1 else bodyUntil = nil end -- finding 987
             talkedToTick()
             local prog = snapProgression()
             -- Finding 063: a corpse's base is missing its abilities' share; never declared.
@@ -2099,6 +2111,8 @@ function identity.applyRecord(record)
     local live = record.sameEngine and liveSheet() or nil -- finding 556: before the rebuild below
     if live then
         record._told = keepLiveSheet(record, live)
+        record.statSpells = {} -- finding 987: these numbers were read with the book of this engine
+        for id in pairs(live.spells) do record.statSpells[#record.statSpells + 1] = id end
         if extrasOwn then keepLiveExtras(record) end -- finding 598
     elseif not record.sameEngine then heldSpells = {} end
     sheetOwn, extrasOwn = false, false -- until this restore is done the numbers here are nobody's
@@ -2147,8 +2161,10 @@ function identity.abilityRestoreShift(record)
             end
         end
     end)
+    -- Finding 987: the points inside the numbers are those of the book they were taken with, which a stored
+    -- tail may have moved on from; the spells put back below bring their own.
     local ids = {}
-    for _, id in pairs(record.spells) do ids[#ids + 1] = id end
+    for _, id in pairs(type(record.statSpells) == 'table' and record.statSpells or record.spells) do ids[#ids + 1] = id end
     local ability = core.magic.SPELL_TYPE and core.magic.SPELL_TYPE.Ability
     return shared.abilityRestoreShift(active, ids, function(id)
         local ok, effects = pcall(function()
@@ -2327,6 +2343,8 @@ local function applyPhase2(record)
         if record._told then -- finding 556: the server has not heard what this engine kept
             last.progression, last.skills, last.level, last.levelExtra, last.mark = nil, nil, nil, nil, nil
             last.spells = record._told
+        elseif record.statSpells then -- finding 987: the replay says the book, nobody the numbers
+            last.progression, last.skills = nil, nil
         end
         if record._ownExtras then -- finding 598: nor of these
             last.powers, last.stolen = nil, nil

@@ -1642,10 +1642,12 @@ local function restoreTick()
         for slot, id in pairs(record.equipment) do slots[slot] = worldmp.toLocal(id) end
         record.equipment = slots
     end
-    if record.spells then
-        local spells = {}
-        for k, id in pairs(record.spells) do spells[k] = worldmp.toLocal(id) end
-        record.spells = spells
+    for _, field in ipairs({ 'spells', 'statSpells' }) do -- finding 987: the second
+        if record[field] then
+            local spells = {}
+            for k, id in pairs(record[field]) do spells[k] = worldmp.toLocal(id) end
+            record[field] = spells
+        end
     end
     if type(record.selection) == 'table' then -- OT3-278 (state F6)
         if type(record.selection.spell) == 'string' then record.selection.spell = worldmp.toLocal(record.selection.spell) end

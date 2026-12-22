@@ -3454,6 +3454,19 @@ do
   check('finding 1156: ...and so is the story global the line sets', #gv == 1 and gv[1].name == 'storystep' and gv[1].value == 2, tostring(#gv))
   quests.tick(100.3)
   check('finding 1156: once', #st.sent('GlobalScriptsUpdate') == before + 1)
+  -- Finding 987: and the spells the line gives or takes, with the points they stand for.
+  local asked = 0
+  st.player = { sendEvent = function(_, name) if name == 'MP_BodyNow' then asked = asked + 1 end end }
+  quests.onQuestUpdate('hh_stronghold', 70)
+  quests.tick(100.4)
+  check('finding 987: a stage asks the player script for the book in the same frame', asked == 1, tostring(asked))
+  quests.onGlobalWritten('PCVampire', 1) -- Vampire_Berne_PC: six spells and this, no journal
+  quests.tick(100.5)
+  check('finding 987: ...and so does becoming a vampire, which writes no stage', asked == 2, tostring(asked))
+  quests.onGlobalWritten('PCVampire', 1)
+  quests.onGlobalWritten('StoryStep', 3)
+  quests.tick(100.6)
+  check('finding 987: ...not any global', asked == 2, tostring(asked))
 end
 
 -- ============================================================ quests.lua: the bot's talk activates the NPC it measured (s717)
@@ -25051,7 +25064,7 @@ do
       net.onOpen()
       net.onJson(json.encode({ t = 'SessionHelloOk', serverName = 'test' }))
       net.onJson(json.encode({ t = 'SessionWelcome', playerId = 7, sessionToken = (opts and opts.token) or 'tok', motd = '',
-        characters = {}, characterId = char or 'c1', flags = { oseq = seq } }))
+        characters = {}, characterId = char or 'c1', flags = { oseq = seq }, playerRecord = opts and opts.record or nil }))
     end
     welcome(oseq)
     local function events(name)
@@ -25263,6 +25276,28 @@ do
     s = session(5, { pre = withStore })
     s.ob.send('ContainerOpRequest', { cellKey = 'Balmora', ref = 1234, op = 'take' })
     check('finding 405: an object-addressed event (net ids a later session may renumber) is never stored', noEntries(store['c1']), tostring(store['c1']))
+
+    -- Finding 987: THE SPELLS THAT GO WITH A STAGE. Vampire_Cure_PC takes the eight vampire spells and sets PCVampire
+    -- -1; the global was stored with the tail and the book was not: cured by the journal, a vampire for good.
+    store = {}
+    s = session(5, { pre = withStore })
+    s.ob.send('PlayerSpellbook', { add = { 'corprus immunity', '$dynamic3' }, remove = { 'Vampire Attributes', 'vampire touch' } })
+    s = session(5, { pre = withStore, record = { spells = { 'fireball', 'vampire attributes', 'vampire touch' } } })
+    local book = s.events('PlayerSpellbook')
+    check('finding 987: a closed tab\'s spells are said again by the next page, without that engine\'s own ids',
+      #book == 1 and table.concat(book[1].add, ',') == 'corprus immunity' and table.concat(book[1].remove, ',') == 'Vampire Attributes,vampire touch',
+      #book == 1 and (table.concat(book[1].add, ',') .. ' / ' .. table.concat(book[1].remove, ',')) or tostring(#book))
+    local rec = s.net.playerRecord
+    check('finding 987: ...and the character this page builds has them', table.concat(rec.spells, ',') == 'fireball,corprus immunity',
+      table.concat(rec.spells, ','))
+    check('finding 987: ...with the book its stored numbers were taken with',
+      type(rec.statSpells) == 'table' and table.concat(rec.statSpells, ',') == 'fireball,vampire attributes,vampire touch')
+    store = {}
+    s = session(5, { pre = withStore, record = { spells = { 'fireball' } } })
+    check('finding 987: nothing stored: the record as it came', table.concat(s.net.playerRecord.spells, ',') == 'fireball'
+      and s.net.playerRecord.statSpells == nil)
+    s.ob.send('PlayerSpellbook', { add = { '$dynamic3' }, remove = {} })
+    check('finding 987: a book of nothing but this engine\'s own ids is not stored', noEntries(store['c1']), tostring(store['c1']))
   end
 
   -- Finding 1157: THE RELOADED PAGE HEARS ITS OWN TAIL. 405 replays it to the server; but the page is new, its
@@ -31632,6 +31667,75 @@ do
   identity.applyRecord({ stats = { attributes = { agility = 55 } } })
   identity.equipRetryTick(1.0)
   check('...a record without spells: written as stored', env.attrs.agility.base == 55, tostring(env.attrs.agility.base))
+end
+
+-- OT3-1063 finding 987: THE SPELLS OF A CHANGE CUT SHORT. The stored numbers go with the stored book; a tail that
+-- moves the book on (a vampire cured, or made, in the last second of a closed page) must take its points along.
+print('identity.lua -- the spells and the numbers of a change cut short (finding 987)')
+do
+  local function page()
+    fresh()
+    package.loaded['scripts.mp.shared'] = nil
+    env = stubs.install({})
+    env.core.magic.SPELL_TYPE = { Spell = 0, Ability = 1 }
+    env.core.magic.spells.records['vampire attributes'] = { id = 'vampire attributes', type = 1,
+      effects = { { id = 'fortifyattribute', affectedAttribute = 'strength', magnitudeMin = 20, magnitudeMax = 20 } } }
+    env.core.magic.spells.records['vampire skills'] = { id = 'vampire skills', type = 1,
+      effects = { { id = 'fortifyskill', affectedSkill = 'longblade', magnitudeMin = 30, magnitudeMax = 30 } } }
+    env.skills.longblade = { base = 5, current = 5, damage = 0, progress = 0 }
+    return require('scripts.mp.identity')
+  end
+  local function sent(name)
+    local n, body = 0, nil
+    for _, c in ipairs(env.calls.events) do if c.name == name then n, body = n + 1, c.body end end
+    return n, body
+  end
+  local identity = page()
+  identity.applyRecord({ stats = { attributes = { strength = 60 }, skills = { longblade = 70 } },
+    spells = { 'fireball' }, statSpells = { 'fireball', 'vampire attributes', 'vampire skills' } })
+  identity.equipRetryTick(1.0)
+  check('finding 987: cured: the vampire\'s points go with the spells', env.attrs.strength.base == 40 and env.skills.longblade.base == 40,
+    env.attrs.strength.base .. '/' .. env.skills.longblade.base)
+  identity.tick(5)
+  local _, at = sent('PlayerAttributes')
+  local _, sk = sent('PlayerSkills')
+  check('finding 987: ...and the server is told', at and at.strength == 40 and sk and sk.longblade == 40)
+
+  identity = page()
+  identity.applyRecord({ stats = { attributes = { strength = 40 }, skills = { longblade = 40 } },
+    spells = { 'fireball', 'vampire attributes', 'vampire skills' }, statSpells = { 'fireball' } })
+  identity.equipRetryTick(1.0)
+  check('finding 987: made a vampire: the spells put their points on numbers that never had them',
+    env.attrs.strength.base == 40 and env.skills.longblade.base == 40, env.attrs.strength.base .. '/' .. env.skills.longblade.base)
+
+  -- What the running page says, and when.
+  identity = page()
+  env.spellbook:add('fireball')
+  identity.markBaselineReady()
+  identity.tick(10)
+  env.calls.events = {}
+  env.spellbook:add('vampire attributes')
+  env.attrs.strength.base = 50
+  identity.tick(10.05)
+  check('(setup) the book waits for its second', (sent('mpSpellbookOut')) == 0)
+  identity.bodyNow()
+  identity.tick(10.1)
+  local n, said = sent('mpSpellbookOut')
+  local na, attrs = sent('PlayerAttributes')
+  check('finding 987: asked for, the book and the numbers go at once', n == 1 and said.add[1] == 'vampire attributes'
+    and na == 1 and attrs.strength == 50, n .. '/' .. na)
+  env.spellbook:add('vampire skills') -- the script the stage started runs a frame later
+  identity.tick(10.25)
+  check('finding 987: ...and what the line\'s script does just after', (sent('mpSpellbookOut')) == 2, tostring((sent('mpSpellbookOut'))))
+  identity.tick(12)
+  env.spellbook:add('hearthfire')
+  identity.tick(12.3)
+  check('finding 987: ...then once a second again', (sent('mpSpellbookOut')) == 2, tostring((sent('mpSpellbookOut'))))
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('finding 987 wired: the ids are this engine\'s, and the player script answers',
+    gl:find("for _, field in ipairs({ 'spells', 'statSpells' }) do", 1, true) ~= nil
+    and pl:find('MP_BodyNow = function() identity.bodyNow() end', 1, true) ~= nil)
 end
 
 -- OT3-1063 finding 556: A RECONNECT TOOK BACK WHAT THE PLAYER HAD JUST LEARNED. The link dies silently

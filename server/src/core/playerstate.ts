@@ -1857,7 +1857,13 @@ export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: '
 //       removed at each dawn by WereChangeScript / WereChange2Script / HircineRingScript: the
 //       client added them itself (`c`), or the character is a lycanthrope. Removing a werewolf
 //       form's own gifts helps nobody, so this is no cure a cheat can buy.
+// Finding 987: ...and a cure told LATE. The page closed in the second after it: the journal and PCVampire were heard
+// then, the spells come from the next page's storage, past the journal's window. Handed back, the character was
+// cured on paper and a vampire (or a corprus carrier) for good. The cure on the character's record is the cause:
+//   "vampire ..." spells: PCVampire -1 (Vampire_Cure_PC sets it as it takes them; no way back to vampirism).
+//   "corprus": A2_3_CorprusCure 50 (Fyr's potion; its result gives the immunity too).
 const VAMPIRE_BLOOD = /^vampire blood /;
+const VAMPIRE_SPELL = /^vampire (attributes|skills|immunities|sun damage|touch|(aundae|berne|quarra) specials)$/;
 const VAMPIRE_ATTRIBUTES = 'vampire attributes';
 const WEREWOLF_FORM = new Set(['werewolf vision', 'werewolf regeneration', 'werewolf resists']);
 function transformationRemoval(doc: PlayerDoc | undefined, id: string, src: 'c' | 'p' | undefined, adding: readonly string[]): boolean {
@@ -1866,6 +1872,8 @@ function transformationRemoval(doc: PlayerDoc | undefined, id: string, src: 'c' 
     const has = (list: readonly string[] | undefined) => (list ?? []).some((sp) => String(sp).toLowerCase() === VAMPIRE_ATTRIBUTES);
     return has(adding) || has(doc?.spells) || charGlobal(doc, 'pcvampire') === 1;
   }
+  if (VAMPIRE_SPELL.test(lc)) return charGlobal(doc, 'pcvampire') === -1;
+  if (lc === 'corprus') return charStage(doc, 'a2_3_corpruscure') >= 50;
   if (lc === LYCANTHROPY) return charGlobal(doc, 'pcwerewolf') === 1;
   if (WEREWOLF_FORM.has(lc)) return src === 'c' || isLycanthrope(doc);
   return false;
@@ -3957,6 +3965,12 @@ const JOIN_SEED = { bars: true } as const;
 function charGlobal(doc: PlayerDoc | undefined, name: string): number | undefined {
   for (const [k, v] of Object.entries(doc?.globals ?? {})) if (k.toLowerCase() === name) return typeof v === 'number' ? v : undefined;
   return undefined;
+}
+/** A character's stage of a quest, any case; -1 for none. */
+function charStage(doc: PlayerDoc | undefined, quest: string): number {
+  let at = -1;
+  for (const [k, v] of Object.entries(doc?.journal ?? {})) if (typeof v === 'number' && k.toLowerCase() === quest) at = Math.max(at, v);
+  return at;
 }
 /** OT3-328: the game made this character a lycanthrope: the disease, or PCWerewolf 1 (-2: Hircine's Ring). */
 export function isLycanthrope(doc: PlayerDoc | undefined): boolean {

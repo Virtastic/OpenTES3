@@ -553,6 +553,8 @@ function quests.onGlobalWritten(name, value)
     globalName[name] = globalName[name] or engineName
     if globals[name] == value then return end -- echo of our own apply, or no real change
     globals[name] = value
+    -- Finding 987: a transformation is as much a one-off as a stage, and Vampire_<Clan>_PC writes none.
+    if (name == 'pcvampire' or name == 'pcwerewolf') and globalsSeeded and not mp.isSystem() then stageWritten = true end
     -- OT3-283: the hook fires INSIDE the writing script's run, so its causer is current now.
     if mp.isSystem() and mp.currentCauser then
         local okBy, by = pcall(mp.currentCauser)
@@ -2679,7 +2681,11 @@ function quests.tick(now)
         for _, e in ipairs(retry) do guard.entry('quests.pendingApply', applyJournalEntry, e.q, e.i, e.stamp, e.regress) end
     end
     local withStage = stageWritten and journalSynced
-    if withStage then stageWritten, nextDiffAt, nextScriptsAt = false, 0, 0 end -- finding 1156
+    if withStage then
+        stageWritten, nextDiffAt, nextScriptsAt = false, 0, 0 -- finding 1156
+        local player = playerObj()
+        if player then pcall(function() player:sendEvent('MP_BodyNow', {}) end) end -- finding 987
+    end
     if now >= nextDiffAt then
         nextDiffAt = shared.nextBeat(now, 'diffs')
         guard.step('quests.diffGlobals', diffGlobals)

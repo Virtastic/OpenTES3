@@ -783,6 +783,7 @@ dispatch.SessionWelcome = function(msg)
     end
     -- OT3-278: what the server has applied; nil from an older server (the outbox stays off).
     outbox.onWelcome(type(net.flags.oseq) == 'number' and net.flags.oseq or nil, net.characterId, msg.sessionToken)
+    outbox.storedBook(net.playerRecord) -- finding 987: here, before a replay's Ack empties the tail
     mp.set('characterId', net.characterId)
     mp.set('characterCount', tostring(#net.characters))
     pcall(function() mp.set('characters', json.encode(net.characters)) end)
