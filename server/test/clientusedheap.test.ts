@@ -32,6 +32,7 @@ test('page: the telemetry line keeps heapMb and adds usedMb/peakUsedMb', pageOpt
 function fakeMod(cur: number, peak: number, bigint: boolean) {
   const buf = new ArrayBuffer(4096);
   return {
+    __omwRuntimeUp: true,
     wasmMemory: { buffer: buf },
     _malloc: () => (bigint ? BigInt(1024) : 1024),
     _mi_process_info: (...a: unknown[]) => {
@@ -48,6 +49,27 @@ test('page: usedMb/peakUsedMb come from mi_process_info, Number or BigInt pointe
   assert.equal(helper()(fakeMod(300 * 1048576, 512 * 1048576, true)), ' usedMb=300 peakUsedMb=512');
   assert.equal(helper()({ wasmMemory: { buffer: new ArrayBuffer(8) }, _malloc: () => 8 }), '', 'older engine: nothing');
   assert.equal(helper()(undefined), '');
+});
+
+// OT3-1063 finding 455: the memory watch samples every 5 s from page load. On a first visit the game data
+// is still downloading then: the wasm exports exist, but initRuntime has not run (the run dependencies
+// hold it), and a _malloc into an uninitialised mimalloc never returns. The tab froze for good.
+test('page: the allocator is never called before the runtime is up (a first visit froze for good)', pageOpts, () => {
+  let calls = 0;
+  const mod: Record<string, unknown> = { ...fakeMod(700 * 1048576, 900 * 1048576, false) };
+  const { _malloc: malloc, _mi_process_info: info } = mod as { _malloc: () => number; _mi_process_info: (...a: unknown[]) => void };
+  mod._malloc = () => { calls++; return malloc(); };
+  mod._mi_process_info = (...a: unknown[]) => { calls++; info(...a); };
+  delete mod.__omwRuntimeUp; // exports assigned, main not started
+  const read = helper();
+  assert.equal(read(mod), '', 'nothing to report yet');
+  assert.equal(calls, 0, 'no call into the engine while the run dependencies hold it');
+  mod.__omwRuntimeUp = true;
+  assert.equal(read(mod), ' usedMb=700 peakUsedMb=900', 'reported once the runtime is up');
+});
+
+test('page: onRuntimeInitialized marks the runtime up before anything else in it', pageOpts, () => {
+  srcMatch(page, /onRuntimeInitialized: function\(\)\{\s*(?:\/\/[^\n]*\n\s*)*Module\.__omwRuntimeUp = true;/);
 });
 
 test('link: mi_process_info is exported and the ceiling comment says 16 GiB', linkOpts, () => {

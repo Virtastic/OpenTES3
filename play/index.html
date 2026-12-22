@@ -581,7 +581,11 @@ function omwBootResourceMarks(entries){
  var omwMiBuf = 0;
  function omwUsedHeapTelemetry(mod){
    try {
-     if (!mod || typeof mod._mi_process_info !== 'function' || typeof mod._malloc !== 'function' || !mod.wasmMemory) return '';
+     // OT3-1063 finding 455: the exports exist as soon as the wasm is instantiated, but the allocator is
+     // not set up before initRuntime, which the run dependencies hold until the game data is in. A
+     // _malloc before that never returns: every first visit (277 MB to download, this called at 5 s)
+     // froze for good, and only a reload, with the data stored, got in.
+     if (!mod || !mod.__omwRuntimeUp || typeof mod._mi_process_info !== 'function' || typeof mod._malloc !== 'function' || !mod.wasmMemory) return '';
      if (!omwMiBuf) omwMiBuf = Number(mod._malloc(64));
      if (!omwMiBuf) return '';
      var b = omwMiBuf, cur = b + 40, peak = b + 48; // 8 size_t out-params; current_commit, peak_commit = 6th, 7th
@@ -2837,7 +2841,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        // viewer do, and a resize while the loading screen showed called into them half-built
        // (prod: "memory access out of bounds" at boot). Remembered, and replayed on the first
        // frame (the pump below), so the window still ends up the right size.
-       if (!(window.Module && Module._omw_set_resolution && Module.__omwRunning !== undefined)){
+       // __omwRunning alone is not enough: killEngine() makes it false before the engine exists (finding 455).
+       if (!(window.Module && Module.__omwRuntimeUp && Module._omw_set_resolution && Module.__omwRunning !== undefined)){
          window.__omwResizePending = true; return;
        }
        var cssW = window.innerWidth || 1280, cssH = window.innerHeight || 720;
@@ -2906,7 +2911,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var eff = scl / base;   // effective factor after the clamp
      if (Math.abs(eff - (window.__ssaaCurrent || 1)) < 0.02) { window.__ssaaCurrent = eff; return; }
      window.__ssaaCurrent = eff;
-     if (!(window.Module && Module._omw_set_resolution)) return; // engine not up yet; boot reads omw_ss
+     if (!(window.Module && Module.__omwRuntimeUp && Module._omw_set_resolution)) return; // engine not up yet; boot reads omw_ss
      var rw = Math.max(320, Math.round(dw * scl)), rh = Math.max(240, Math.round(dh * scl));
      window.__renderW = rw; window.__renderH = rh;
      window.__guiScale = rw / cssW;
@@ -2958,7 +2963,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        // ccall marshals the string itself, which also removes the malloc/free pair entirely.
        // Verified both ways by the old memory64 gate (the raw form passes on wasm32 and
        // breaks on wasm64; ccall passes on both).
-       if (t && window.Module && Module.ccall){
+       if (t && window.Module && Module.__omwRuntimeUp && Module.ccall){ // finding 455: a paste on the loading screen froze the engine's start
          Module.ccall('omw_set_clipboard', null, ['string'], [t]);
        }
      } catch(ex){ append('[clipboard] paste failed: ' + ex); }
@@ -4756,7 +4761,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            window.__omwSync = function(){
              // Flush in-memory settings to the config file first (Options only saves on window
              // CLOSE — without this, changing settings then refreshing loses them), then sync.
-             try { if (Module._omw_save_settings && Module.__omwRunning !== undefined) Module._omw_save_settings(); } catch(e){}
+             // Not before the runtime is up (finding 455): behind a boot fatal __omwRunning is already false.
+             try { if (Module.__omwRuntimeUp && Module._omw_save_settings && Module.__omwRunning !== undefined) Module._omw_save_settings(); } catch(e){}
              window.__omwSyncfs();
            };
            setInterval(window.__omwSync, 15000);
@@ -6185,6 +6191,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      } catch(e){}
    } },
    onRuntimeInitialized: function(){
+     Module.__omwRuntimeUp = true; // finding 455: calls into the engine's exports are safe from here on
      // wasm compiled, instantiated and the runtime is up. Everything before this is download +
      // WebAssembly.compile; everything after is game data, the ESM store and engine init.
      if (window.__omwMark) window.__omwMark('runtimeInit');
