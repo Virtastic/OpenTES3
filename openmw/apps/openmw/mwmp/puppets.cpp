@@ -42,6 +42,7 @@
 
 #include <unordered_map>
 #include <unordered_set>
+#include <deque>
 #include <utility>
 
 namespace
@@ -1838,6 +1839,12 @@ namespace MWMP
             return v;
         }
 
+        std::deque<std::pair<ESM::RefNum, int>>& formerAvatars()
+        {
+            static std::deque<std::pair<ESM::RefNum, int>> v;
+            return v;
+        }
+
         std::unordered_map<std::string, int>& globalCausers()
         {
             static std::unordered_map<std::string, int> v;
@@ -1951,9 +1958,30 @@ namespace MWMP
     void setAvatarPlayer(ESM::RefNum ref, int playerId)
     {
         if (playerId > 0)
+        {
             avatarPlayers()[ref] = playerId;
-        else
-            avatarPlayers().erase(ref);
+            return;
+        }
+        const auto it = avatarPlayers().find(ref);
+        if (it == avatarPlayers().end())
+            return;
+        // Finding 973: bodies of the last while; a RefNum is never given out twice in a session.
+        constexpr std::size_t sMaxFormer = 256;
+        formerAvatars().emplace_back(ref, it->second);
+        if (formerAvatars().size() > sMaxFormer)
+            formerAvatars().pop_front();
+        avatarPlayers().erase(it);
+    }
+
+    int avatarPlayerOnce(ESM::RefNum ref)
+    {
+        if (const int player = avatarPlayer(ref); player > 0)
+            return player;
+        const auto& former = formerAvatars();
+        for (auto it = former.rbegin(); it != former.rend(); ++it)
+            if (it->first == ref)
+                return it->second;
+        return 0;
     }
 
     int avatarPlayer(ESM::RefNum ref)

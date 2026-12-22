@@ -11670,6 +11670,10 @@ do
     check('finding 960: harm from a player without consent is still taken off', removed.burn == true and removed.summoned == true)
     check('finding 960: a spell that heals and burns is harm', removed.mixed == true)
     check("finding 960: the duel partner's and an NPC's harm stays", not removed.duel and not removed.npc)
+    -- The duel ends (a death, a logout, ten minutes): what B put on A before that ends with it.
+    av.eventHandlers.mpAvatarPolicy({ me = '1', hands = { bodyA = '1', bodyB = '2', bodyC = '3' }, mayHitMe = {} })
+    pcall(av.engineHandlers.onUpdate, 0.016)
+    check('finding 973: a poison of the duel is gone from the player when the duel is', removed.duel == true and not removed.npc)
   end
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
 end

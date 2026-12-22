@@ -730,6 +730,9 @@ namespace MWMP
     /** The player id an avatar belongs to (mp.setAvatarPlayer), 0 when it is not an avatar. */
     void setAvatarPlayer(ESM::RefNum ref, int playerId);
     int avatarPlayer(ESM::RefNum ref);
+    /** Finding 973: the same for a body that is gone (its player logged out, or has a new one). A spell it
+     *  cast still runs, and still is that player's. */
+    int avatarPlayerOnce(ESM::RefNum ref);
     /** OT3-1063 (finding 018), SIM PEER: the server's party id of each player in a party
      *  (mp.setPlayerParties, from PvpPairs pt), the whole table each time. partyOfPlayer: 0 = none.
      *  A blow of a member of a follower's leader's party is a friendly hit (mwmp/friendlyfire.hpp).

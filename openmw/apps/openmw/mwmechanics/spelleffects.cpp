@@ -4,6 +4,7 @@
 
 // Unconditional: the native sim peer needs MWMP::isAvatarUnharmed (OT3-294); the other MWMP
 // uses below stay inside their __EMSCRIPTEN__ blocks.
+#include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
 #include "threat.hpp" // OT3-1077: the sim peer's threat table
 
@@ -412,6 +413,32 @@ namespace
             }
         }
         return MWMechanics::MagicApplicationResult::Type::APPLIED;
+    }
+
+    // Finding 973 (sim peer): HARM ENDS WITH THE PERMISSION TO DO IT. applyProtections asks once, when an
+    // effect lands. A poison put on somebody, or on their summon or companion, in a duel went on after the
+    // duel was over, and killed. Asked again at every tick. The caster may be gone by then: logging out ends a duel.
+    bool harmOutlivedItsFight(const MWWorld::Ptr& target, const MWMechanics::ActiveSpells::ActiveSpellParams& spellParams,
+        const ESM::ActiveEffect& effect)
+    {
+        if (!MWMP::isSimPeer() || !(effect.mFlags & ESM::ActiveEffect::Flag_Applied)
+            || !spellParams.hasFlag(ESM::ActiveSpells::Flag_Temporary) || target.isEmpty()
+            || !target.getClass().isActor() || spellParams.getCaster() == target.getCellRef().getRefNum())
+            return false;
+        const auto* record
+            = MWBase::Environment::get().getESMStore()->get<ESM::MagicEffect>().search(effect.mEffectId);
+        if (record == nullptr || !(record->mData.mFlags & ESM::MagicEffect::Harmful))
+            return false;
+        int side = MWMP::avatarPlayerOnce(spellParams.getCaster());
+        if (side <= 0)
+        {
+            const MWWorld::Ptr caster = MWBase::Environment::get().getWorldModel()->getPtr(spellParams.getCaster());
+            if (caster.isEmpty())
+                return false;
+            side = MWMechanics::playerSide(caster);
+        }
+        const int targetSide = side > 0 ? MWMechanics::playerSide(target) : 0;
+        return !MWMP::playerSidesMayFight(side, targetSide, MWMP::pvpPairAllowed(side, targetSide));
     }
 
     const std::unordered_map<ESM::RefId, std::string_view>& getBoundItemsMap()
@@ -1339,7 +1366,7 @@ namespace MWMechanics
                 MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicCorprusWorsens}");
             return { MagicApplicationResult::Type::APPLIED, receivedMagicDamage, affectedHealth };
         }
-        else if (shouldRemoveEffect(target, effect))
+        else if (shouldRemoveEffect(target, effect) || harmOutlivedItsFight(target, spellParams, effect))
         {
             onMagicEffectRemoved(target, spellParams, effect);
             return { MagicApplicationResult::Type::REMOVED, receivedMagicDamage, affectedHealth };

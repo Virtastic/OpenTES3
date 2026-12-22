@@ -184,6 +184,20 @@ test('finding 972: the area spell of a summon or companion asks before it lands 
   srcMatch(util, /getCombatTargets\(foes\)/, 'or they fight somebody of ours');
 });
 
+test('finding 973: harm that was allowed when it landed ends with the permission, also when its caster has left', srcOpts, () => {
+  const src = read('mwmechanics', 'spelleffects.cpp');
+  const apply = fnOf(src, 'MagicApplicationResult applyMagicEffect(');
+  const gate = apply.search(/else if \(shouldRemoveEffect\(target, effect\) \|\| harmOutlivedItsFight\(target, spellParams, effect\)\)\s*\{\s*onMagicEffectRemoved\(target, spellParams, effect\);/);
+  assert.ok(gate > 0, 'asked at every tick, and what it did to the stats is given back');
+  assert.ok(gate < apply.indexOf('applied |= applyActorMagicEffect('), 'before this tick hurts');
+  const over = fnOf(src, 'bool harmOutlivedItsFight(');
+  srcMatch(over, /if \(!MWMP::isSimPeer\(\)/, 'clients and single player: vanilla');
+  srcMatch(over, /Flag_Applied/, 'what is still landing is the gate of finding 962');
+  srcMatch(over, /Flag_Temporary/, 'a disease or a curse is not a blow');
+  srcMatch(over, /ESM::MagicEffect::Harmful/, 'a heal stays');
+  srcMatch(over, /MWMP::avatarPlayerOnce\(spellParams\.getCaster\(\)\)/, 'a caster who logged out');
+});
+
 test('finding 966: the blast of an enchanted strike goes the way of its blow, for whoever stands in it', srcOpts, () => {
   const cast = read('mwmechanics', 'spellcasting.cpp');
   const blast = fnOf(cast, 'void CastSpell::explodeSpell(');
