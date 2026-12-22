@@ -722,7 +722,7 @@ by itself; nothing here needs a server restart. Keys are in `[simPeer]` (config.
 | Failure | What the server does |
 |---|---|
 | Peer process exits | Restarted after `restartBackoffMs`, doubling per early crash (15 s .. 300 s). |
-| 5 early crashes in a row (crash loop) | Peer *disabled* (`simpeer.disabled`, kind `crash_loop`), then retried for ever: one probe at a time, `recoverRetryMinSec` (60) doubling to `recoverRetryMaxSec` (300). |
+| 5 early crashes in a row (crash loop), no other peer up (with one up, only the crashing peer waits, 5 minutes a try: finding 617) | Peer *disabled* (`simpeer.disabled`, kind `crash_loop`), then retried for ever: one probe at a time, `recoverRetryMinSec` (60) doubling to `recoverRetryMaxSec` (300). |
 | Refused at hello: `BAD_PROTO` / `BAD_ENGINE` (wrong image, scripts differ) / `BAD_CONTENT` | Disabled, kind `misconfig`; retried only every `misconfigRetrySec` (900). The log line's `operator` field says what to fix. |
 | Never says hello (wedged while loading) | Killed after `startTimeoutMs`; during an outage that counts as a failed probe. |
 | Alive but silent (holds cells, sends nothing) | Killed and restarted (`simpeer.restart_silent`). |

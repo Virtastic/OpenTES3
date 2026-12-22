@@ -580,8 +580,12 @@ export class SimPeerSupervisor {
     if (this.disabled !== undefined) {
       this.disablePermanently(this.disabled.reason); // a failed recovery probe: back off further
     } else if (streak >= SimPeerSupervisor.CRASH_LOOP_LIMIT) {
-      log('error', 'simpeer.crash_loop', { key, streak });
-      this.disablePermanently(`crash loop: ${streak} early exits in a row`);
+      // Finding 617: another peer is up and simulating, so this is one slot's trouble, not the supervisor's.
+      // disablePermanently stops EVERY peer. This key alone waits out its backoff (now the longest) and is
+      // tried again; its cells fail over to the others meanwhile (cluster.ts). None healthy: as before.
+      const othersUp = [...this.peers.values()].filter((p) => p.helloAt !== undefined && !p.stopping).length;
+      log('error', 'simpeer.crash_loop', { key, streak, othersUp, retryInMs: backoff });
+      if (othersUp === 0) this.disablePermanently(`crash loop: ${streak} early exits in a row`);
     }
   }
 

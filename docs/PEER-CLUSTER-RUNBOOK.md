@@ -162,7 +162,8 @@ Metrics and log lines:
 | `omwmp_avatar_peer_handovers_total` | grows slowly | a player reports health/magicka jumping when walking: check `region.avatar_handover` around that time |
 | `simpeer.cells_unsimulated` | only for seconds after a slot dies | standing: a slot is down and nothing took its cells |
 | `simpeer.crashed` on different keys right after `cluster.moved why=failover` | never | a cluster that kills whichever engine takes it (a bad cell): turn the cluster off (section 5) and keep the log |
-| `simpeer.disabled` | never | five early crashes of ONE slot disable the whole supervisor (every slot is stopped and recovery probes one peer at a time): the world is unsimulated until it recovers. Treat as an outage; `server/README.md` "When the sim peer dies" |
+| `simpeer.crash_loop` | never | one slot died five times while starting. With another slot up, it alone is retried every 5 minutes and its cells go to the others (finding 617): read its `simpeer.crashed` lines |
+| `simpeer.disabled` | never | no healthy slot is left, or a peer was refused for its content or engine: every slot is stopped and recovery probes one peer at a time. The world is unsimulated until it recovers. Treat as an outage; `server/README.md` "When the sim peer dies" |
 | `sim.busy_refused` | rare | frequent with sim/real at 1.0: the 72 budget is too tight for this box |
 
 Staff tools that work per slot: the dashboard's rolling peer restart restarts the slots one at a

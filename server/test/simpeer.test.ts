@@ -471,6 +471,35 @@ test('sim peer: consecutive early crashes escalate the backoff and then disable 
   assert.equal(sup.disabledState?.kind, 'crash_loop');
 });
 
+// Finding 617: with several peers (cluster slots, regions, a warm spare) one that crash-loops took every
+// healthy one down with it: the whole world stood still because one slot could not start.
+test('sim peer: one peer in a crash loop never stops the healthy ones; it is retried alone (finding 617)', async () => {
+  const { sup, spawned, advance } = harness();
+  sup.ensure('c0');
+  sup.noteHello('c0');
+  const spawnedAs = (from: number) => spawned.length - from;
+  for (let i = 0; i < 7; i++) {
+    const before = spawned.length;
+    advance(300_000); // the longest backoff
+    sup.ensure('c0');
+    sup.ensure('c1');
+    assert.equal(spawnedAs(before), 1, `crash ${i}: only c1 is started again`);
+    spawned.at(-1)!.child.emit('exit', 1, null);
+    await tick();
+    assert.equal(sup.disabledReason, undefined, `crash ${i}: the supervisor stays on while c0 runs`);
+    assert.ok(sup.has('c0'), `crash ${i}: c0 keeps running`);
+    assert.deepEqual(spawned[0]!.child.killed, [], `crash ${i}: c0 is not told to stop`);
+    sup.ensure('c1');
+    assert.equal(spawnedAs(before), 1, `crash ${i}: c1 waits out its backoff`);
+  }
+  // The last healthy peer gone too, and c1 dies once more: that is the outage of before.
+  spawned[0]!.child.emit('exit', 1, null);
+  advance(300_000);
+  sup.ensure('c1');
+  spawned.at(-1)!.child.emit('exit', 1, null);
+  assert.equal(sup.disabledState?.kind, 'crash_loop', 'with no healthy peer left the slow recovery takes over');
+});
+
 // OT3-278: "disabled" is not permanent. A crash loop is retried on a capped exponential backoff,
 // one full start + hello at a time, for ever; the first hello clears it.
 test('sim peer: a crash-looped peer is retried with capped backoff and recovers on hello', async () => {
