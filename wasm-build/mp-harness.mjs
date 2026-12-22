@@ -18,7 +18,7 @@
 // server/dist and its own throwaway --user-data-dir (repo hard rule: the user's real Chrome must
 // be untouchable).
 import { spawn, execSync, spawnSync } from 'node:child_process';
-import { moveLines } from './harness-loglines.mjs';
+import { moveLines, tellRefused } from './harness-loglines.mjs';
 import { errorPageOf, httpProblem, playPort } from './harness-health.mjs';
 import { imeStep, tabletEmulation, touchTracker } from './harness-input.mjs'; // OT3-326: a real IME composition; OT3-321: a tablet's fingers
 import { walkFailure, parseWalkReport, flatDist, WALK_MIRRORS_EXPR, nextHeading, headingText } from './harness-walk.mjs'; // OT3-997: a walk that went nowhere says who, where and why
@@ -744,6 +744,7 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   ], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
 
   const logs = [];
+  tellRefused(logs, (l) => console.log(`[harness] ${name}: ${l}`));
   const handle = {
     name,
     // OT3-257: the browser's pid (its GPU process is a descendant: gpu-memory.mjs) and profile.

@@ -4,7 +4,7 @@
 // player went (a death and its respawn, a down, a refused move, a private corpse hidden).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const MOD = join(import.meta.dirname, '..', '..', 'wasm-build', 'harness-loglines.mjs');
@@ -45,4 +45,21 @@ test('moveLines keeps only the newest `cap`, and tolerates an empty log', opts, 
   assert.ok(got[0].includes('"n":60') && got[39].includes('"n":99'), 'the last 40, oldest first');
   assert.deepEqual(m.moveLines(''), []);
   assert.deepEqual(m.moveLines(undefined), []);
+});
+
+test('finding 1398: a value the engine refused is told in the run log, also when the scenario passes', opts, async () => {
+  const { tellRefused } = await import(MOD) as { tellRefused: (logs: string[], say: (l: string) => void, cap?: number) => void };
+  const logs: string[] = ['[log] before'], said: string[] = [];
+  tellRefused(logs, (l) => said.push(l), 2);
+  logs.push('[log] [21:57:44.912 E] Refused, not a number: the camera at (nan nan nan), mode 1');
+  logs.push('[log] an ordinary line', '[error] Refused, not a number: a rotation (nan 0 0)');
+  logs.push('[log] Refused, not a number: a third one');
+  assert.equal(logs.length, 5, 'every line is still kept');
+  assert.equal(said.length, 2, 'the first two are told, an ordinary line is not');
+  assert.match(said[0]!, /the camera at/);
+  assert.match(said[1]!, /a rotation/);
+});
+
+test('finding 1398: the harness tells them for every client', opts, () => {
+  assert.match(readFileSync(join(import.meta.dirname, '..', '..', 'wasm-build', 'mp-harness.mjs'), 'utf8'), /const logs = \[\];\n\s*tellRefused\(logs, /);
 });

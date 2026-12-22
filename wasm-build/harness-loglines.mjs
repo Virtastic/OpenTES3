@@ -25,3 +25,14 @@ export function moveLines(log, cap = 40) {
   }
   return cap > 0 && out.length > cap ? out.slice(-cap) : out;
 }
+
+/** Finding 1398: the engine writes "Refused, not a number: ..." when it keeps a broken value out of the
+ *  camera, a body or a shadow view. A client's console is not kept after a run, so the first `cap` of a
+ *  client go to the run log as they come, also in a scenario that passes. */
+export function tellRefused(logs, say, cap = 5) {
+  let told = 0;
+  logs.push = (...lines) => {
+    for (const l of lines) if (told < cap && String(l).includes('Refused, not a number')) { told++; say(String(l).slice(0, 400)); }
+    return Array.prototype.push.apply(logs, lines);
+  };
+}
