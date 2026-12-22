@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { log } from '../log';
 import { metrics } from '../metrics';
+import { guardedInterval, guardedTimeout } from '../core/beat';
 
 /** The one public world (OT3-28). */
 export const WORLD_ID = 'vvardenfell';
@@ -362,7 +363,7 @@ export class WorldSupervisor {
 
   startPolling(intervalMs = 5_000): void {
     if (this.pollTimer) return;
-    this.pollTimer = setInterval(() => void this.poll(), intervalMs);
+    this.pollTimer = guardedInterval('worlds_poll', () => this.poll(), intervalMs);
     this.pollTimer.unref();
   }
 
@@ -387,7 +388,7 @@ export class WorldSupervisor {
     // holds a slot and a port for the life of the gateway, and a handful of them make the box
     // answer "no capacity" with nothing actually running. The grace is longer than the drain
     // main.ts asks for, so a healthy world is never killed mid-flush.
-    const kill = setTimeout(() => {
+    const kill = guardedTimeout('world_kill', () => {
       if (this.worlds.get(id) !== w) return; // it exited; nothing to escalate to
       log('warn', 'world.sigkill_escalated', { id, pid: w.child.pid ?? -1 });
       killGroup(w.child, this.deps.spawner === undefined);
@@ -410,7 +411,7 @@ export class WorldSupervisor {
     return new Promise((resolve) => {
       let left = alive.length;
       const done = (): void => { if (--left === 0) { clearTimeout(t); resolve(); } };
-      const t = setTimeout(resolve, WorldSupervisor.STOP_GRACE_MS + 5_000);
+      const t = guardedTimeout('world_stop_wait', resolve, WorldSupervisor.STOP_GRACE_MS + 5_000);
       t.unref();
       for (const w of alive) w.child.once('exit', done);
     });
@@ -429,7 +430,7 @@ export class WorldSupervisor {
       await new Promise<void>((resolve) => {
         if (running.child.exitCode !== null || running.child.signalCode !== null) return resolve();
         const done = (): void => { clearTimeout(t); resolve(); };
-        const t = setTimeout(done, WorldSupervisor.STOP_GRACE_MS + 5_000);
+        const t = guardedTimeout('world_stop_wait', done, WorldSupervisor.STOP_GRACE_MS + 5_000);
         t.unref?.();
         running.child.once('exit', done);
       });

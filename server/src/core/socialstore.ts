@@ -17,6 +17,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../persist/sqlite';
 import { join } from 'node:path';
+import { guardedMicrotask } from './beat';
 
 // Keys are ACCOUNT keys, never player ids: player ids are per-session, so an id-keyed
 // friendship would expire on every reconnect.
@@ -328,7 +329,7 @@ export class SocialStore {
   private keptFresh(): void {
     if (this.keptChecked) return;
     this.keptChecked = true;
-    queueMicrotask(() => { this.keptChecked = false; });
+    guardedMicrotask('social_kept', () => { this.keptChecked = false; });
     const v = (this.read('PRAGMA data_version').get() as { data_version: number }).data_version;
     if (v !== this.keptVersion) { this.dropKept(); this.keptVersion = v; }
   }

@@ -36,6 +36,7 @@ import { itemSources } from './itemsource';
 import { departures } from './departures';
 import { moveStolen, type StolenEntry } from './stolen';
 import { parseNamedStacks, pickNamed, type ItemMax, type NamedStack } from './containerstates';
+import { guardedTimeout } from './beat';
 
 export type Item = { id: string; n: number };
 /** One stack's state (persist/playerstore.ts ItemStateDoc): n, condition, charge, soul. */
@@ -237,7 +238,7 @@ export class Trades {
 
   private later(ms: number, fn: () => void): () => void {
     if (this.d.later) return this.d.later(ms, fn);
-    const h = setTimeout(fn, ms);
+    const h = guardedTimeout('trade', fn, ms);
     h.unref?.();
     return () => clearTimeout(h);
   }

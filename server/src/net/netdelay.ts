@@ -9,6 +9,7 @@
 // every <everyS> seconds, which is what a TCP retransmit or a Wi-Fi roam looks like to the
 // game (loss on TCP is a stall, never a gap). Unset: `netDelay` is undefined and the hot
 // path is one `if`.
+import { guardedTimeout } from '../core/beat';
 
 interface StallSpec { ms: number; everyMs: number }
 
@@ -43,7 +44,7 @@ export class NetDelay {
     // unref'd: a queued frame must never hold a dying process up (a heartbeat re-arms this
     // forever on a socket that is already closed). A test that only exercises the FIFO has to
     // hold the loop itself.
-    this.timer = setTimeout(() => this.drain(), Math.max(0, head.due - this.clock()));
+    this.timer = guardedTimeout('net_delay', () => this.drain(), Math.max(0, head.due - this.clock()));
     this.timer.unref();
   }
 

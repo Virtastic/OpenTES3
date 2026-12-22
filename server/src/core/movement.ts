@@ -22,6 +22,7 @@ import { MSG_PLAYER_STATE_BATCH, packPlayerStateBatch } from '../proto/input';
 // past two peer frames (the peer streams at ~20 Hz), and short enough that a dead peer's
 // last word does not pin players for perceptible time.
 import { PEER_POSE_FRESH_MS } from './players';
+import { guardedInterval } from './beat';
 
 // 66 ms. A 50 ms tick (matching the peer's 20 Hz avatar cadence) was tried for s172 #179 and measured
 // no gain over the host's own run-to-run noise (p50 425-525 ms either way) for ~33% more near-tier
@@ -388,7 +389,7 @@ export class MoveBroadcaster {
   }
 
   start(): void {
-    this.timer = setInterval(() => this.tick(), this.intervalMs);
+    this.timer = guardedInterval('movement', () => this.tick(), this.intervalMs, true);
     this.timer.unref();
   }
 

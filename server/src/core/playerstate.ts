@@ -41,6 +41,7 @@ import { progressCheck, INCREASES_PER_LEVEL, PROGRESS_STEP } from './progressche
 import { refusals } from './refusals';
 import { triageLevel } from './triage';
 import { noteUnstolen, parseStolen } from './stolen';
+import { guardedTimeout } from './beat';
 
 const MAX_RECORD_ID = 64;
 // A DoS BOUND, NOT A GAMEPLAY BOUND -- and the difference is the whole point. This was 512
@@ -474,7 +475,7 @@ function applyEquipment(ctx: StateCtx, player: Player, final: boolean): void {
   }
   if (missing.length > 0 && !final) {
     if (!claim.timer) {
-      claim.timer = setTimeout(() => { claim.timer = undefined; if (player.equipClaim === claim) applyEquipment(ctx, player, true); }, EQUIP_RECHECK_MS);
+      claim.timer = guardedTimeout('equip_recheck', () => { claim.timer = undefined; if (player.equipClaim === claim) applyEquipment(ctx, player, true); }, EQUIP_RECHECK_MS);
       claim.timer.unref?.();
     }
     // Wear what it does hold now; the rest follows when the pack shows it.

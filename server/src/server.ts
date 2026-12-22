@@ -58,7 +58,7 @@ import { Combat } from './core/combat';
 import { Quests, presentForCredit } from './core/quests';
 import { clockOffsetHours } from './core/worldtime';
 import { KillEffects } from './core/killeffects';
-import { beat } from './core/beat';
+import { beat, guardedImmediate, guardedInterval, guardedTimeout } from './core/beat';
 import { RecentBlows } from './core/blows';
 import { Social, socialTuning, loadWireSecret } from './core/social';
 import { CombatLinger } from './core/combatlinger';
@@ -589,7 +589,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   let downedRef: Downed | undefined; // OT3-323: /live rules.downed (assigned where Downed is built)
   const restartCountdown = new RestartCountdown({
     now: () => Date.now(),
-    setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
+    setTimer: (fn, ms) => { const t = guardedTimeout('restart_countdown', fn, ms); t.unref?.(); return t; },
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
     broadcast: (m) => broadcastChat(roster, serverLine(m)),
     restart: (reason) => { log('warn', 'server.restart_requested', { reason }); process.kill(process.pid, 'SIGTERM'); },
@@ -732,7 +732,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   let pvpPairsTimer: ReturnType<typeof setTimeout> | undefined;
   const pushPvpPairsSoon = (): void => {
     if (pvpPairsTimer) return;
-    pvpPairsTimer = setTimeout(() => { pvpPairsTimer = undefined; pushPvpPairs(); }, 100);
+    pvpPairsTimer = guardedTimeout('pvp_pairs_soon', () => { pvpPairsTimer = undefined; pushPvpPairs(); }, 100);
     pvpPairsTimer.unref?.();
   };
   const pvpConsent = new PvpConsent({ // OT3-163
@@ -914,7 +914,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // real one (respawnDowned with downed on: the penalty hook; respawnNow off) when it ends.
   const deathWait = new DeathWait((config.rules.respawnDelaySeconds ?? RESPAWN_DELAY_DEFAULT_SEC) * 1000, {
     now: () => Date.now(),
-    setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
+    setTimer: (fn, ms) => { const t = guardedTimeout('death_wait', fn, ms); t.unref?.(); return t; },
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
     byId: (id) => roster.get(id),
     load: (charId) => playerStore.getCached(charId)?.deathWait,
@@ -945,7 +945,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     facingDeg: dr.reviveFacingDeg ?? 75,
   }, {
     now: () => Date.now(),
-    setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
+    setTimer: (fn, ms) => { const t = guardedTimeout('downed', fn, ms); t.unref?.(); return t; },
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
     byId: (id) => roster.get(id),
     humans: () => roster.inWorld().filter((p) => p.system !== true),
@@ -1031,7 +1031,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.ownedHome = (cellKey) => strongholdAt(cellKey) !== undefined; // OT3-1063 finding 330
   world.onUnlock = (p, cellKey) => hooks.lockOpened({ id: p.id, name: p.name, rank: p.rank }, cellKey);
-  const pluginTick = setInterval(() => hooks.tick(Date.now()), TICK_MS);
+  const pluginTick = guardedInterval('plugins', () => hooks.tick(Date.now()), TICK_MS);
   pluginTick.unref();
 
   // How much scrollback a newcomer is handed. Enough to see what the room is talking about,
@@ -1496,31 +1496,33 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   } else {
     cureCheck.effectsOf = cureCheck.dialogueEffects = cureCheck.constantEffectsOf = cureCheck.speakerOf = undefined;
   }
-  const cureTick = setInterval(() => cureCheck.sweep(), 500);
+  const cureTick = guardedInterval('cures', () => cureCheck.sweep(), 500);
   (cureTick as { unref?: () => void }).unref?.();
   // OT3-953: a blocked event loop names itself (server.loop_stalled).
   const loopWatch = new LoopWatch(() => performance.now());
-  const loopTick = setInterval(() => loopWatch.tick(), LOOP_TICK_MS);
+  const loopTick = guardedInterval('loop_watch', () => loopWatch.tick(), LOOP_TICK_MS);
   (loopTick as { unref?: () => void }).unref?.();
   castCheck.mode = config.limits.castCheck; // casting plausibility, observe only
   castCheck.isPower = (id) => contentTable.spellType(id) === 5;
   progressCheck.mode = config.limits.progressCheck; // OT3-384, observe only
   progressCheck.spellMode = config.limits.spellCheck; // OT3-383, observe only
-  const itemSourceTick = setInterval(() => {
-    itemSources.sweep();
-    departures.sweep(); // OT3-1522: held redeclares whose way back never came
+  const itemSourceTick = guardedInterval('item_sources', beat({
+    itemSources: () => itemSources.sweep(),
+    departures: () => departures.sweep(), // OT3-1522: held redeclares whose way back never came
     // OT3-668: a service fee the pack was never seen to pay, noted once its window has passed,
     // also for a player who declares nothing more (feepair.ts).
-    for (const p of roster.inWorld()) {
-      const late = p.system ? undefined : unpaidFee(p);
-      if (late) noteUnpaidFee((a, k) => moderation.noteAnomaly(a, k), p, late);
-    }
-  }, 5_000);
+    unpaidFees: () => {
+      for (const p of roster.inWorld()) {
+        const late = p.system ? undefined : unpaidFee(p);
+        if (late) noteUnpaidFee((a, k) => moderation.noteAnomaly(a, k), p, late);
+      }
+    },
+  }), 5_000);
   (itemSourceTick as { unref?: () => void }).unref?.();
   // OT3-379: money supply, wealth spread and merchant purses, one slice of saved rows per tick.
   const econStats = new EconStats({ source: sqliteEconSource(join(sharedDir, 'players.db'), join(opts.dataDir, 'world', 'world.db')) });
   const econUnhooks = econStats.hookMetrics();
-  const econTick = setInterval(() => econStats.tick(), ECON_TICK_MS);
+  const econTick = guardedInterval('economy', () => econStats.tick(), ECON_TICK_MS);
   (econTick as { unref?: () => void }).unref?.();
   // OT3-278: a body hurt by the peer just before its session closed stays a while (core/combatlinger.ts).
   const combatLinger = new CombatLinger({
@@ -1997,7 +1999,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return roster.humansInWorld().filter((h) => h.charId && h.system !== true && h.bot !== true && blows.has(h.charId)).map((h) => h.charId);
     },
     send: (cellKey, ref, w) => world.sendWeaken(cellKey, ref, w),
-    schedule: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return { cancel: () => clearTimeout(t) }; },
+    schedule: (fn, ms) => { const t = guardedTimeout('weaken', fn, ms); t.unref(); return { cancel: () => clearTimeout(t) }; },
   });
   quests.onFought = (cellKey, ref, vphase) => deathWeakens.onFought(cellKey, ref, vphase);
   world.orderServerComputed = (script) => script.toLowerCase() === WEAKEN_SCRIPT;
@@ -2173,7 +2175,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       },
       partyJoined: (acct: string, leader: string) => {
         const l = otherLayerOf(leader);
-        if (l !== undefined) setImmediate(() => { layerHandoff(acct, l, 'joining your party in its part of the world', 'party'); });
+        if (l !== undefined) guardedImmediate('party_layer', () => { layerHandoff(acct, l, 'joining your party in its part of the world', 'party'); });
       },
     } : {}),
     busyOf: (p) => busy.isBusy(p.id),
@@ -2293,7 +2295,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
     }
   };
-  const relayTimer = layerRelay ? setInterval(() => {
+  const relayTimer = layerRelay ? guardedInterval('layer_relay', () => {
     try { for (const m of layerRelay.take(worldId)) deliverRelayed(m); }
     catch (err) { log('warn', 'layers.relay_take_failed', { error: String(err) }); } // SQLITE_BUSY: next poll
   }, config.gateway.layers!.relayPollMs) : undefined;
@@ -2366,7 +2368,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     downed: (id) => downed?.isDowned(id) ?? false,
     inCombat: (id) => busy.inCombat(id),
   });
-  const mailTick = setInterval(() => {
+  const mailTick = guardedInterval('mail', () => {
     try { mail.sweep(); } catch (err) { log('warn', 'mail.sweep_failed', { error: String(err) }); }
   }, 60_000);
   mailTick.unref?.();
@@ -2403,7 +2405,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     audit: (row) => adminAudit.write(row),
     count: (result) => metrics.stuck.inc({ result }),
   });
-  const stuckTick = setInterval(() => stuck.sweep(), 1_000);
+  const stuckTick = guardedInterval('stuck', () => stuck.sweep(), 1_000);
   stuckTick.unref?.();
 
   // OT3-943: a water lever's level is the puller's (core/ownwater.ts): their client says the water
@@ -3083,7 +3085,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
 
   // OT3-1086: each player's blows, counted from every peer line, said once a minute (combat.summary).
   const combatStats = new CombatStats();
-  const combatTick = setInterval(() => {
+  const combatTick = guardedInterval('combat_summary', () => {
     for (const s of combatStats.drain((id) => roster.get(id)?.name)) log('info', 'combat.summary', { ...s });
   }, 60_000);
   (combatTick as { unref?: () => void }).unref?.();
@@ -3661,7 +3663,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       log('info', 'quest.corpse_loot', { name: p.name, cellKey, refKey, item });
     },
     metric: (result) => metrics.questCorpseLoot.inc({ result }),
-    schedule: (fn, ms) => { setTimeout(fn, ms).unref(); },
+    schedule: (fn, ms) => { guardedTimeout('quest_loot', fn, ms).unref(); },
     now: () => Date.now(),
     // OT3-758; OT3-1063 (finding 069): not while the killers' own corpse is on its way (seedForkCorpse
     // hides it itself when nothing comes, or nothing is left to take).
@@ -3947,7 +3949,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const clusterPassSoon = (): void => {
     if (clusterPassQueued) return;
     clusterPassQueued = true;
-    setImmediate(() => { clusterPassQueued = false; simPeerPass(); });
+    guardedImmediate('cluster_pass', () => { clusterPassQueued = false; simPeerPass(); });
   };
   const runClusterActions = (acts: ClusterAction[], now: number): void => {
     for (const a of acts) {
@@ -3981,7 +3983,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // first; either runs the pass that grants.
     const due = cluster?.freezeDeadline;
     if (due !== undefined && clusterTimer === undefined) {
-      clusterTimer = setTimeout(() => { clusterTimer = undefined; simPeerPass(); }, Math.max(0, due - now) + 20);
+      clusterTimer = guardedTimeout('cluster_freeze', () => { clusterTimer = undefined; simPeerPass(); }, Math.max(0, due - now) + 20);
       clusterTimer.unref?.();
     }
   };
@@ -4500,7 +4502,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
     }
   };
-  const simPeerTick = setInterval(beat({ // finding 706: a throw in one pass is not the end of the world
+  const simPeerTick = guardedInterval('two_seconds', beat({ // finding 706: a throw in one pass is not the end of the world
     party: () => refreshParty(), phases: () => { syncPhases(); }, simPeer: () => simPeerPass(), storyLicence: () => pushStoryLicence(),
     calms: () => pushCalms(), partyUpdates: () => { social.pushPartyUpdates(); }, pvpPairs: () => pushPvpPairs(undefined, true),
     casts: () => { for (const p of roster.humansInWorld()) castCheck.sweep(p); },
@@ -4508,7 +4510,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     awayLeads: () => { social.sweepAwayLeads(); }, mutes: () => { social.sweepMutes(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
     busy: () => { busy.sweep((id) => roster.get(id)); }, variants: () => { forks.readHealth(); world.sweepVariants(); }, privateSpawns: () => { world.sweepPrivateSpawns(); },
     escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); }, respawnDead: () => { respawnDead.sweep(); },
-  }), 2_000);
+  }, ['simPeer']), 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
   ctx.onPeerJoined = (mover?: Player) => { if (mover) escorts.returned(mover.charId); /* finding 741 */ refreshParty(mover); syncPhases(mover); simPeerPass(); pushStoryLicence(mover); pushPvpPairs(mover); }; // OT3-164: the actor list at once
@@ -4520,8 +4522,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     pushStoryLicence(); // OT3-164: map the joiner before their first swing, not up to 2 s later
     markPlayed();
     // OT3-337: quest loot owed from a body while they were away, once their world has loaded.
-    setTimeout(() => { if (p.inWorld) questLoot.settle(p.charId); }, 10_000).unref();
-    setTimeout(() => { if (p.inWorld) mail.onJoin(p); }, 8_000).unref(); // OT3-650: letters waiting
+    guardedTimeout('quest_loot_owed', () => { if (p.inWorld) questLoot.settle(p.charId); }, 10_000).unref();
+    guardedTimeout('mail_waiting', () => { if (p.inWorld) mail.onJoin(p); }, 8_000).unref(); // OT3-650: letters waiting
     try { socialStore.setPresence(p.accountKey, presenceWorld, p.name, p.cellKey, false, Date.now(), 'public', p.charId); }
     catch (err) { log('warn', 'presence.join_write_failed', { error: String(err) }); }
   };
@@ -4689,10 +4691,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       simPeers.stop(r);
     }
   };
-  const simHealthTick = setInterval(() => {
-    feedSimHealth();
-    feedRegionHealth();
-    checkSlowPeers();
+  // Finding 568: each alone, so that a throw in one never keeps the players of a dead simulator in a frozen world.
+  const simHealthTick = guardedInterval('sim_health', beat({ simHealth: feedSimHealth, regionHealth: feedRegionHealth, slowPeers: checkSlowPeers, outage: () => {
     for (const [r, h] of regionHealth) {
       if (!h.takeEviction()) continue;
       const inside = roster.humansInWorld().filter((p) => p.cellKey !== undefined && regionMap.regionOf(p.cellKey) === r);
@@ -4714,7 +4714,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       log('error', 'sim.outage_exit', { unsimulatedMs: simHealth.unsimulatedMs(), reason: simPeers.disabledReason ?? null });
       if (opts.onSimOutageExit) opts.onSimOutageExit(); else process.kill(process.pid, 'SIGTERM');
     }
-  }, 2_000);
+  } }, ['simHealth', 'outage']), 2_000);
   simHealthTick.unref();
   feedSimHealth();
   metrics.simPeerRunning.addCollector(() => simPeers.running);
@@ -4979,7 +4979,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const broadcastServerRoster = (): void => { social.presenceDeltas(); };
 
   publishPresence();
-  const presenceTick = setInterval(() => {
+  const presenceTick = guardedInterval('presence', () => {
     // WRAPPED, BECAUSE A THROW HERE KILLED THE WHOLE WORLD. Everything below writes to the
     // shared social database, which every world process has open at once. A synchronous throw
     // out of a timer callback is an uncaughtException, and main.ts turns that into

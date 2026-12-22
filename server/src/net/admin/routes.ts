@@ -90,6 +90,7 @@ import { engineStatus, resolveLatestRelease, startEngineUpdate } from './update-
 import { listSaves, saveDownload, saveUploadUrl, saveUploaded, type SavesDeps } from './api-saves';
 import type { LogEntry } from '../../log';
 import { readCharacterCards } from '../../persist/playerstore';
+import { guardedTimeout } from '../../core/beat';
 
 export interface AdminDeps {
   dataDir: string;
@@ -1446,7 +1447,7 @@ export function adminRoutes(deps: AdminDeps) {
       // Answer BEFORE going down, or the page sees a dropped socket and reports a failure
       // for something that actually worked.
       json(res, 200, { ok: true });
-      setTimeout(() => deps.restart(`admin dashboard (${ctx.accountKey})`), 250).unref();
+      guardedTimeout('admin_restart', () => deps.restart(`admin dashboard (${ctx.accountKey})`), 250).unref();
       return true;
     }
     if (method === 'POST' && path === '/admin/api/peers/rolling-restart' && deps.rollingRestartPeers) {

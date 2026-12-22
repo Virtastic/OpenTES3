@@ -7,6 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { openDb } from '../persist/sqlite';
 import { log } from '../log';
+import { guardedInterval } from './beat';
 
 export type ScheduledKind = 'say' | 'motd';
 export interface ScheduledRow { id: number; at: number; kind: ScheduledKind; text: string; by: string }
@@ -26,7 +27,7 @@ export class Schedule {
   }
 
   start(): void {
-    this.timer ??= setInterval(() => this.tick(), SCHEDULE_TICK_MS);
+    this.timer ??= guardedInterval('schedule', () => this.tick(), SCHEDULE_TICK_MS);
     this.timer.unref();
   }
 

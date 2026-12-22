@@ -247,6 +247,7 @@ import type { Fact } from '../phase/facts';
 import type { EscortGuest, EscortWait } from '../phase/escort';
 import type { RespawnDue } from '../phase/respawndead';
 import type { FollowerPack } from '../phase/followerpack';
+import { beat, guardedInterval, guardedTimeout } from '../core/beat';
 
 /** OT3-1849 (finding 436): one unanswered choice menu: the INFO that offers it, under its topic
  *  (or greeting), and the journal stage the menu belongs to. Quest and topic are lower case. A menu
@@ -846,10 +847,8 @@ export class PlayerStore {
     this.db = openDb(join(dataDir, 'players.db'), PLAYER_MIGRATIONS);
     this.worldId = worldId;
     this.pruneExpired();
-    this.sweepTimer = setInterval(() => {
-      void this.flushAll();
-      if (Date.now() - this.prunedAt >= PRUNE_EVERY_MS) this.pruneExpired();
-    }, SWEEP_MS);
+    this.sweepTimer = guardedInterval('players', beat({ playersFlush: () => this.flushAll(),
+      playersPrune: () => { if (Date.now() - this.prunedAt >= PRUNE_EVERY_MS) this.pruneExpired(); } }), SWEEP_MS);
     this.sweepTimer.unref();
   }
 
@@ -1152,18 +1151,18 @@ export class PlayerStore {
     } else if (flush === 'soon') {
       this.soonKeys.add(key);
       if (!this.soonTimer) {
-        this.soonTimer = setTimeout(() => {
+        this.soonTimer = guardedTimeout('players_soon', () => {
           this.soonTimer = undefined;
           const keys = [...this.soonKeys];
           this.soonKeys.clear();
-          void timeFlush('players', async () => this.commitKeys(keys));
+          return timeFlush('players', async () => this.commitEach(keys));
         }, this.soonMs);
         this.soonTimer.unref();
       }
     } else if (flush === 'debounced' && !this.debounce.has(key)) {
-      const timer = setTimeout(() => {
+      const timer = guardedTimeout('players_debounce', () => {
         this.debounce.delete(key);
-        void this.flushKey(key);
+        return this.flushKey(key);
       }, EQUIP_DEBOUNCE_MS);
       timer.unref();
       this.debounce.set(key, timer);
@@ -1235,7 +1234,7 @@ export class PlayerStore {
   }
 
   async flushKey(key: string): Promise<void> {
-    await timeFlush('players', async () => { this.commitKeys([key]); });
+    await timeFlush('players', async () => { this.commitEach([key]); });
   }
 
   /** Writes `keys` (the dirty ones) in one transaction. Synchronous. */
@@ -1248,12 +1247,38 @@ export class PlayerStore {
    *  The caller must applyStaged() them, or unstage() them if it cannot. */
   stageKeys(keys: readonly string[]): StagedDoc[] {
     const out: StagedDoc[] = [];
-    for (const key of keys) {
-      const st = this.stage(key);
-      if (st) out.push(st);
+    try {
+      for (const key of keys) {
+        const st = this.stage(key);
+        if (st) out.push(st);
+      }
+    } catch (err) {
+      // Finding 568: these rows go together or not at all. None goes: they are marked for the next flush again.
+      this.unstage([...out, ...keys.filter((k) => this.cache.has(k)).map((key) => ({ key }))]);
+      throw err;
     }
     return out;
   }
+
+  /** Writes the dirty docs among `keys` that need not land together: one that cannot be encoded keeps nobody
+   *  else's from the disk (finding 568). */
+  private commitEach(keys: readonly string[]): void {
+    const staged = keys.flatMap((k) => this.stageOr(k) ?? []);
+    if (staged.length) this.applyStaged(staged);
+  }
+
+  /** stage(), or nothing for a doc that cannot be encoded: it stays marked for the next flush. */
+  private stageOr(key: string): StagedDoc | undefined {
+    try { return this.stage(key); } catch (err) {
+      this.unstage([{ key }]);
+      metrics.persistFlushFailed.inc({ store: 'players' });
+      if (!this.unsavable.has(key)) log('error', 'players.doc_unsavable', { player: key, error: String(err), stack: (err as Error)?.stack });
+      this.unsavable.add(key);
+      return undefined;
+    }
+  }
+  /** Said once per character (stageOr). */
+  private readonly unsavable = new Set<string>();
 
   /** Writes staged docs in one players.db transaction; on failure they are dirty again.
    *  `also` runs in the same transaction (OT3-954: atomic.ts's redo record). */
@@ -1272,7 +1297,7 @@ export class PlayerStore {
   }
 
   /** A staged write did not land: the docs are dirty again and their fact rows unknown. */
-  unstage(staged: readonly StagedDoc[]): void {
+  unstage(staged: readonly { key: string; snap?: string }[]): void {
     for (const st of staged) {
       if (!this.cache.has(st.key)) continue;
       this.dirty.add(st.key);
@@ -1448,7 +1473,7 @@ export class PlayerStore {
         const s0 = performance.now();
         const staged: StagedDoc[] = [];
         while (i < keys.length && (staged.length === 0 || performance.now() - s0 < FLUSH_SLICE_MS)) {
-          const st = this.stage(keys[i++]!);
+          const st = this.stageOr(keys[i++]!);
           if (st) staged.push(st);
         }
         if (staged.length) this.applyStaged(staged);

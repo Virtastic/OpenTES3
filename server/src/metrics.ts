@@ -846,7 +846,7 @@ export const metrics = {
   bytesOut: reg(new Counter('opentes3_bytes_out_total', 'Bytes written to player sockets (divide rate() by opentes3_sessions_in_world for bytes/session).', [])),
   bytesIn: reg(new Counter('opentes3_bytes_in_total', 'Bytes read from player sockets.', [])),
   serverCrashes: reg(new Counter('opentes3_server_crashes_total', 'Process-level crashes caught by the last-gasp handler.', ['kind'])),
-  beatFailures: reg(new Counter('opentes3_beat_failures_total', 'Passes of the two-second beat that threw (core/beat.ts); the others ran.', ['pass'])),
+  beatFailures: reg(new Counter('opentes3_beat_failures_total', 'Timers and sweeps that threw (core/beat.ts, server.beat_failed names it); the world went on.', ['pass'])),
   accountsCreated: reg(new Counter('opentes3_accounts_created_total', 'Accounts created (password and SSO).', [])),
   clientErrors: reg(new Counter('opentes3_client_errors_total', 'Error-level lines the page and engine posted to /clientlog.', [])),
   // OT3-586: /clientlog lines past the per-address or whole-endpoint byte budget (not logged).

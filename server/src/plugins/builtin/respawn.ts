@@ -38,6 +38,7 @@ import type { Plugin, PluginApi, PluginPlayer } from '../api';
 import { msg } from '../../l10n';
 import { serverLine } from '../../core/chat';
 import { questPlaceEntry } from '../../core/questplace';
+import { guardedTimeout } from '../../core/beat';
 
 export const DOWNED_MS = 30_000;
 const REVIVE_HP_FRACTION = 0.25;
@@ -197,7 +198,7 @@ export const respawn: Plugin = {
       return;
     }
     if (party.length === 0) { respawnNow(api, player); return; }
-    const timer = setTimeout(() => { downed.delete(player.id); respawnNow(api, player); }, DOWNED_MS);
+    const timer = guardedTimeout('respawn', () => { downed.delete(player.id); respawnNow(api, player); }, DOWNED_MS);
     timer.unref?.();
     downed.set(player.id, timer);
     const secs = Math.round(DOWNED_MS / 1000);

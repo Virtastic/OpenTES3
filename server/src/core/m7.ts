@@ -30,6 +30,7 @@ import { brewLimits } from './brewlimit';
 import { noteTimeSkip } from './stalestates';
 import { mapTilesOf, parseTiles, putMapTiles, TILES_PER_REPLY } from './maptiles';
 import { addShown, parseShown } from './mapshown';
+import { beat, guardedInterval, guardedTimeout } from './beat';
 
 const MAX_CELL_KEY = 128;
 // A DoS bound, not a gameplay bound. 1024 is inside what a thorough player explores across
@@ -285,7 +286,7 @@ export class WorldM7 {
   start(): void {
     this.clock.start();
     if (!this.resetTimer) {
-      this.resetTimer = setInterval(() => { this.weather.sweepSilent(); void this.sweepResets(); }, RESET_TICK_MS);
+      this.resetTimer = guardedInterval('m7', beat({ weather: () => this.weather.sweepSilent(), cellResets: () => this.sweepResets() }), RESET_TICK_MS);
       this.resetTimer.unref();
     }
   }
@@ -766,7 +767,7 @@ export class WorldM7 {
         player.peer.sendEvent('WorldMapTiles', { tiles: all.slice(i, i + TILES_PER_REPLY) as never, ...(last ? { last: true } : {}) });
         if (last) { this.mapPumps.delete(player); return; }
       }
-      const t = setTimeout(() => part(behind ? i : i + TILES_PER_REPLY), behind ? 100 : 15);
+      const t = guardedTimeout('map_tiles', () => part(behind ? i : i + TILES_PER_REPLY), behind ? 100 : 15);
       t.unref?.();
       this.mapPumps.set(player, t);
     };

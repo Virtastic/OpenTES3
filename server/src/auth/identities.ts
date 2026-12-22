@@ -20,6 +20,7 @@ import { openDb } from '../persist/sqlite';
 import { validAccountName, validEmail, type AccountStore } from '../core/accounts';
 import type { Identity, ProviderId } from './oidc';
 import { log } from '../log';
+import { guardedInterval } from '../core/beat';
 
 function identityKey(iss: string, sub: string): string {
   return createHash('sha256').update(`${iss}\n${sub}`).digest('hex');
@@ -243,7 +244,7 @@ export class LoginTicketStore {
         log('error', 'tickets.store_unavailable', { dir: sharedDir, error: String(err) });
       }
     }
-    this.timer = setInterval(() => this.sweep(), 30_000);
+    this.timer = guardedInterval('tickets_sweep', () => this.sweep(), 30_000);
     this.timer.unref();
   }
 

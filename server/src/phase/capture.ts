@@ -64,6 +64,7 @@ import { PROTO_KEYS } from '../proto/lser';
 import { census, metrics } from '../metrics';
 import { canonical, MAX_INV_DELTA_ITEMS, type CellFacts, type Fact } from './facts';
 import { itemsOf, layer, put, withItems, without, withLock } from './layers';
+import { guardedTimeout } from '../core/beat';
 
 export type CaptureKind = 'enable' | 'disable' | 'setdelete' | 'kill' | 'death' | 'move' | 'lock' | 'unlock'
   | 'additem' | 'removeitem' | 'ai' | 'combat' | 'resurrect';
@@ -291,7 +292,7 @@ export class PhaseCapture {
     }
     const prev = this.held.get(key);
     if (prev) clearTimeout(prev.timer); // the newer report of the same slot supersedes
-    const timer = setTimeout(() => {
+    const timer = guardedTimeout('capture_held', () => {
       if (this.held.get(key)?.timer !== timer) return;
       this.held.delete(key);
       if (this.fresh(ev.cellKey, ev.refKey, ev.kind)) { count('deduped'); this.correct(ev); return; }

@@ -26,6 +26,7 @@ import { Readable } from 'node:stream';
 import { log } from '../../log';
 import { extractEntry, listEntries, normaliseEntryPath, ZipError } from '../../core/zip';
 import { streamToFile, trackProgress } from './mod-install';
+import { guardedInterval } from '../../core/beat';
 
 export interface EngineDeps { clientDir: string; dataDir: string }
 
@@ -263,7 +264,7 @@ async function updateEngine(
     // otherwise pin the single-flight lock until the server restarts.
     let lastBytes = -1;
     let lastGrowth = Date.now();
-    const watcher = setInterval(() => {
+    const watcher = guardedInterval('engine_download', () => {
       try {
         const b = statSync(zipPath).size;
         if (b !== lastBytes) { lastBytes = b; lastGrowth = Date.now(); }

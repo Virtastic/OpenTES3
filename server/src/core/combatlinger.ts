@@ -19,6 +19,7 @@
 
 import type { Player } from './players';
 import { log } from '../log';
+import { guardedTimeout } from './beat';
 
 type Timer = ReturnType<typeof setTimeout>;
 type Bar = { c: number; b: number };
@@ -61,7 +62,7 @@ export class CombatLinger {
   begin(p: Player): boolean {
     if (this.d.lingerMs <= 0 || p.system === true || p.bot === true || !p.inWorld) return false;
     if (!this.inCombat(p) || this.d.downed(p.id)) return false;
-    const set = this.d.setTimer ?? ((fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; });
+    const set = this.d.setTimer ?? ((fn, ms) => { const t = guardedTimeout('combat_linger', fn, ms); t.unref?.(); return t; });
     const body: Body = { id: p.id, charId: p.charId, name: p.name, ...(p.cellKey ? { cellKey: p.cellKey } : {}),
       dead: false, timer: set(() => this.end(p.id, 'expired'), this.d.lingerMs) };
     this.bodies.set(p.id, body);

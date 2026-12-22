@@ -104,7 +104,7 @@ test('OT3-980: an offline member with no handle keeps the name it had in the wor
 test('the server ticks pushPartyUpdates every 2 s with the sim-peer pass', () => {
   const src = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
   // Finding 706: the beat's passes by name, each guarded on its own, in this order.
-  const tick = /const simPeerTick = setInterval\(beat\(\{([\s\S]*?)\n  \}\), 2_000\);/.exec(src);
+  const tick = /const simPeerTick = guardedInterval\([^\n]*beat\(\{([\s\S]*?)\n  \}, \[[^\n]*\]\), 2_000\);/.exec(src);
   assert.ok(tick, 'the 2 s sim-peer tick is not where it was');
   srcMatch(tick[1]!, /simPeer: \(\) => simPeerPass\(\), storyLicence: \(\) => pushStoryLicence\(\),\s*calms: \(\) => pushCalms\(\), partyUpdates: \(\) => \{ social\.pushPartyUpdates\(\); \}/);
 });

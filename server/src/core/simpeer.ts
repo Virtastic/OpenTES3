@@ -22,6 +22,7 @@ import { metrics } from '../metrics';
 import { isPeerTriageLine, peerTriageLevel } from './triage';
 import { RING_MARGIN_PEER_SLACK } from '../peers/regions';
 import { aggroSpec, type AggroSettings } from './aggro';
+import { guarded, guardedInterval, guardedTimeout } from './beat';
 
 export interface SimPeerSettings {
   enabled: boolean;
@@ -491,13 +492,13 @@ export class SimPeerSupervisor {
       for (const [text, r] of repeats) if (r.n > 0) log(r.level, 'simpeer.output', { key, text, times: r.n });
       repeats.clear();
     };
-    const flushTimer = setInterval(flush, 1000);
+    const flushTimer = guardedInterval('simpeer_output', flush, 1000);
     flushTimer.unref();
     child.once('exit', () => { clearInterval(flushTimer); flush(); });
     const forward = (stream: NodeJS.ReadableStream | null | undefined, isErr: boolean): void => {
       if (!stream) return;
       let pending = '';
-      stream.on('data', (chunk: Buffer) => {
+      stream.on('data', guarded('simpeer_line', (chunk: Buffer) => { // finding 568
         const text = chunk.toString();
         if (isErr) stderrTail = (stderrTail + text).slice(-4000);
         pending += text;
@@ -525,7 +526,7 @@ export class SimPeerSupervisor {
           if (repeats.size < 256) repeats.set(text, { level, n: 0 });
           log(level, 'simpeer.output', { key, text });
         }
-      });
+      }));
     };
     forward(child.stdout, false);
     forward(child.stderr, true);
@@ -641,7 +642,7 @@ export class SimPeerSupervisor {
 
   startSweeper(intervalMs = 15_000): void {
     if (this.sweepTimer) return;
-    this.sweepTimer = setInterval(() => this.sweep(), intervalMs);
+    this.sweepTimer = guardedInterval('simpeer_sweep', () => this.sweep(), intervalMs);
     this.sweepTimer.unref();
   }
 
@@ -657,7 +658,7 @@ export class SimPeerSupervisor {
     // an hour later). Without this the exit handler never runs, the entry stays in `peers`
     // as `stopping`, ensure() sees "existing" and returns, the idle reaper frees nothing, and
     // every zombie counts against maxPeers until at_cap refuses a peer to a live world.
-    peer.killTimer = setTimeout(() => {
+    peer.killTimer = guardedTimeout('simpeer_kill', () => {
       if (this.peers.get(key) !== peer) return;
       log('warn', 'simpeer.kill_escalated', { key, graceMs: SimPeerSupervisor.STOP_GRACE_MS });
       try { peer.child.kill('SIGKILL'); } catch { /* already gone */ }

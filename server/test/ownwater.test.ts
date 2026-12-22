@@ -127,7 +127,7 @@ test('wired: the connection routes CellWater to it and forgets a leaver; the ser
   const conn = readFileSync(fileURLToPath(new URL('../src/net/connection.ts', import.meta.url)), 'utf8');
   const srv = readFileSync(fileURLToPath(new URL('../src/server.ts', import.meta.url)), 'utf8');
   assert.ok(conn.includes('if (this.ctx.ownWater?.handleEvent(this.player, name, value)) return; // OT3-943'));
-  assert.ok(conn.includes('this.ctx.ownWater?.forget(this.player); // OT3-943'));
+  assert.ok(conn.includes('this.ctx.ownWater?.forget(player); }); // OT3-943'));
   assert.ok(srv.includes('const ownWater = new OwnWater({') && srv.includes('tableLevel: (cellKey) => contentTable.cellWater?.levelOf(cellKey),'));
   assert.ok(srv.includes('    ownWater, // OT3-943'));
 });

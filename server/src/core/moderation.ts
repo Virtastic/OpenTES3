@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDb, tx } from '../persist/sqlite';
 import { log } from '../log';
+import { beat, guardedInterval } from './beat';
 
 const MIGRATIONS = [
   {
@@ -544,7 +545,7 @@ export class Moderation {
     pruneReports();
     // Finding 670: a world that stays up for weeks kept what players wrote past retentionDays,
     // until the next deploy. Hourly; a run after the db is gone is caught where each logs.
-    setInterval(() => { this.chat.pruneSoon(); pruneReports(); }, PRUNE_EVERY_MS).unref();
+    guardedInterval('retention', beat({ pruneChat: () => this.chat.pruneSoon(), pruneReports }), PRUNE_EVERY_MS).unref();
   }
 
   // Called on the close path so a shutdown cannot truncate the evidence trail.
