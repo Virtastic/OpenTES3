@@ -136,7 +136,7 @@ type Msg = Record<string, any>;
 function page(search = '') {
   const sent: Msg[] = [];
   let worker: any = null;
-  class FakeWorker { onmessage: any = null; onerror: any = null; onmessageerror: any = null; constructor() { worker = this; } postMessage(m: Msg) { if (!m.init) sent.push(m); } }
+  class FakeWorker { onmessage: any = null; onerror: any = null; onmessageerror: any = null; constructor() { worker = this; } postMessage(m: Msg) { if (m.init) Atomics.add(new Int32Array(m.ctrl), 7, 1); else sent.push(m); } }
   const node = () => ({ node_ops: { getattr: () => ({}) }, stream_ops: {} });
   const location = { href: 'https://play.example/', origin: 'https://play.example', search };
   const window: Record<string, any> = { location };

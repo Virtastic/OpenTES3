@@ -24,6 +24,7 @@ function page(keep: number) {
     onmessage: any = null; onerror: any = null; onmessageerror: any = null;
     constructor() { worker = this; }
     postMessage(m: any) {
+      if (m.init) Atomics.add(new Int32Array(m.ctrl), 7, 1); // up (finding 1343)
       if (m.init) ctrl = new Int32Array(m.ctrl);
       else if (m.preload) ask = m;
       else if (m.gen) {

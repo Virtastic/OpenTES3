@@ -34,7 +34,7 @@ function page(search = '') {
     onerror: unknown = null;
     onmessageerror: unknown = null;
     constructor() { worker = this; }
-    postMessage(m: Msg) { if (!m.init) sent.push(m); }
+    postMessage(m: Msg) { if (m.init) Atomics.add(new Int32Array(m.ctrl), 7, 1); else sent.push(m); }
   }
   const node = () => ({ node_ops: { getattr: () => ({}) }, stream_ops: {} });
   const location = { href: 'https://play.example/', origin: 'https://play.example', search };

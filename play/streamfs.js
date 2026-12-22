@@ -77,7 +77,7 @@
 
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
-  const S = { worker: null, ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
+  const S = { worker: null, told: null, noWorker: false, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
   const SOON_AGAIN_MS = 5000;
 
   // Streaming cost counters, exposed as window.__streamfsStats. Chunk misses block the main thread
@@ -1055,7 +1055,7 @@
         }
         if (m.texUrl) { if (texDir) for (const f of texDir.srcs) if (f.pkey === m.texUrl[0]) f.url = m.texUrl[1]; return; }
         if (m.preload) { preload(m.preload, m.chunk, m.id); return; }
-        if (m.init) { ctrl = new Int32Array(m.ctrl); data = new Uint8Array(m.data); pageT0 = m.t0; askSpare(); return; }
+        if (m.init) { ctrl = new Int32Array(m.ctrl); Atomics.add(ctrl, 7, 1); data = new Uint8Array(m.data); pageT0 = m.t0; askSpare(); return; }
         if (m.warm) { warm(m.warm, m.chunk, m.budget, m.share); return; }
         if (m.giveRoom) { giveRoom(m.bytes, m.chunk).then((bytes) => postMessage({ gave: m.giveRoom, bytes })); return; }
         if (m.room) { roomIs(m.room); return; }
@@ -1166,6 +1166,55 @@
     if (n !== beatWas || beatAt < t0) { beatWas = n; beatAt = t; }
     return t - beatAt > ACK_MS;
   }
+  // Finding 1343: THE WORKER MAY NEVER COME UP. It counts once in ctrl[7] when it does. One that has not after START_TICKS
+  // half seconds in which the page was free (a blocked page may be what holds it up), or that reports an error before, is
+  // ended and made once more; the second gets what the first was told. That one is never ended: if it is only slow it is
+  // used from the moment it is up. Until then the page reads by itself, after one wait of ACK_MS (S.noWorker).
+  const START_TICKS = 10;
+  const isUp = () => Atomics.load(S.ctrl, 7) > 0;
+  function tell(m) {
+    // A read is not told again: the page has helped itself by then.
+    if (S.told && m.gen === undefined && m.bite === undefined) { if (isUp()) S.told = null; else S.told.push(m); }
+    S.worker.postMessage(m);
+  }
+  // Finding 1340: the worker may not ask the browser itself. No answer or none to be had: no limit is known.
+  const room = () => { const st = navigator.storage, say = (v) => tell({ room: { quota: (v && v.quota) || 0, usage: (v && v.usage) || 0 } });
+    try { st.estimate().then(say, () => say(null)); } catch (e) { say(null); } };
+  const fromWorker = (e) => { if (e.data && e.data.askRoom) { room(); return; } if (e.data && e.data.bite) { slotsDone(); return; } if (e.data && e.data.gave) { const p = S.preloads.get(e.data.gave); if (p) p(e.data); return; } if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && (e.data.preload !== undefined || e.data.soon !== undefined)) { const p = S.preloads.get(e.data.preload || e.data.soon); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.full) ST.full = 1; if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
+  // [0] done gen, [1] bytes, [2] reads in flight, [3] oldest start, [4] failed attempts,
+  // [5] last read gen the worker picked up, [6] last gen the page gave up on (OT3-683),
+  // [7] the worker's count: it is up, and busy (findings 1340, 1343)
+  function startWorker() {
+    const ctrlBuf = new SharedArrayBuffer(32), dataBuf = new SharedArrayBuffer(CHUNK);
+    S.ctrl = new Int32Array(ctrlBuf);
+    S.data = new Uint8Array(dataBuf);
+    const w = S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
+    ST.workerStarts = (ST.workerStarts || 0) + 1;
+    w.postMessage({ init: 1, ctrl: ctrlBuf, data: dataBuf, t0: S.t0 });
+    let ticks = 0, failed = false;
+    w.onmessage = fromWorker;
+    // OT3-683: a worker that died says why (the stall's next report carries it).
+    w.onerror = (e) => { ST.workerErr = String((e && e.message) || 'error').slice(0, 200); failed = true; };
+    w.onmessageerror = () => { ST.workerErr = 'messageerror'; };
+    const look = () => {
+      if (isUp()) { S.told = null; return; }
+      if (++ticks < START_TICKS && !failed) { setTimeout(look, 500); return; }
+      if (!ST.workerErr) ST.workerErr = 'never up';
+      if (S.told) {
+        const told = S.told;
+        S.told = null;
+        w.terminate();
+        S.slots = []; S.biteBad = 0; S.biteOff = 0; // they wait for the first one's word
+        startWorker();
+        for (const m of told) S.worker.postMessage(m);
+        return;
+      }
+      // Nobody waits any longer for what only a worker brings.
+      S.noWorker = S.gaveUp = true;
+      for (const end of [...S.bootWaits]) end(null);
+    };
+    setTimeout(look, 500);
+  }
   // Blocks until lo..hi of the slot's chunk are here. The chunk, or null: read it the old way.
   function biteSync(s, lo, hi, t0) {
     for (;;) {
@@ -1173,7 +1222,7 @@
       if (st === 1) { const key = s.key; slotsDone(); return S.cache.get(key) || null; }
       if (st === 2) { biteFailed(s); return null; }
       if (slotHas(s, lo, hi)) {
-        S.worker.postMessage({ bite: s.gen });
+        tell({ bite: s.gen });
         ST.bites = (ST.bites || 0) + 1;
         return s.buf;
       }
@@ -1181,7 +1230,7 @@
       if (t > BITE_MS || stopped || (t > ACK_MS && !Atomics.load(s.hd, 5))) {
         s.up = Atomics.load(s.hd, 5) === 1;
         if (stopped) Atomics.store(s.hd, 5, 0); // the old way does not wait another 4 s for the same worker
-        S.worker.postMessage({ bite: s.gen, drop: 1 });
+        tell({ bite: s.gen, drop: 1 });
         biteFailed(s);
         return null;
       }
@@ -1199,6 +1248,7 @@
       return hit;
     }
     const lo = pos - start, hi = Math.min(lo + len, end - start);
+    const direct = !!src.url && S.noWorker && !isUp(); // finding 1343
     let slot = S.slots.find((s) => s.key === cacheKey);
     if (slot && slotHas(slot, lo, hi)) { ST.hits++; return slot.buf; } // copied by readSync before anything else runs
     const t0 = performance.now(), again = !!slot;
@@ -1207,16 +1257,16 @@
     const seq = S.lastMiss && S.lastMiss.key === cacheKey.slice(0, cacheKey.lastIndexOf(':')) && S.lastMiss.end === start;
     S.lastMiss = { key: cacheKey.slice(0, cacheKey.lastIndexOf(':')), end };
     const next = seq && src.url && end - start === CHUNK && end < size ? { start: end, end: Math.min(end + CHUNK, size) } : null;
-    if (again) { Atomics.store(slot.hd, 5, 0); S.worker.postMessage({ bite: slot.gen, again: 1 }); }
-    else if (BITES && len > 0 && !seq && src.pkey && src.url.startsWith(location.origin + '/') && t0 >= S.biteOff && (slot = openSlot(cacheKey, ++generation, end - start))) {
-      S.worker.postMessage({ url: src.url, pkey: src.pkey, start, end, gen: slot.gen, chunk: CHUNK, own: slot.raw, need: pos });
+    if (again) { Atomics.store(slot.hd, 5, 0); tell({ bite: slot.gen, again: 1 }); }
+    else if (!direct && BITES && len > 0 && !seq && src.pkey && src.url.startsWith(location.origin + '/') && t0 >= S.biteOff && (slot = openSlot(cacheKey, ++generation, end - start))) {
+      tell({ url: src.url, pkey: src.pkey, start, end, gen: slot.gen, chunk: CHUNK, own: slot.raw, need: pos });
     }
     let chunk = null, picked = false;
     if (slot) { chunk = biteSync(slot, lo, hi, t0); picked = slot.up; }
     const gen = chunk ? 0 : ++generation;
     // The worker's time to pick this one up runs from now, unless it did not pick the bite up either.
     const asked = slot && !chunk && Atomics.load(slot.hd, 5) ? performance.now() : t0;
-    if (!chunk) S.worker.postMessage(Object.assign({ start, end, gen, next, chunk: CHUNK }, src,
+    if (!chunk && !direct) tell(Object.assign({ start, end, gen, next, chunk: CHUNK }, src,
       slot ? { budget: Math.max(12000, Math.min(48000, 58000 - (performance.now() - t0))) } : null)); // the 70 s below are for both
     // Spin until the worker signals completion. The worker thread runs independently, so
     // this terminates; local reads complete in ~1-5ms. (Atomics.wait is disallowed on
@@ -1228,6 +1278,7 @@
     // eviction-thrashing working set shows up as misses climbing without bytes growing.
     let own = null;
     while (!chunk && Atomics.load(S.ctrl, 0) !== gen) {
+      if (direct) { ST.pageReads = (ST.pageReads || 0) + 1; own = pageRead(src.url, start, end); break; }
       // Above the worker's whole budget (a prefetch wait, 3 s, a cache read, 3 s, its own fetch,
       // 48 s, plus the backoff between attempts, ~6 s): a slow network fails as "read failed" with
       // the reason, never as a bare timeout here.
@@ -1247,6 +1298,7 @@
         if (stopped && (picked || Atomics.load(S.ctrl, 5) >= gen)) ST.stopped = (ST.stopped || 0) + 1;
         else ST.unacked = (ST.unacked || 0) + 1;
         ST.lastUnacked = cacheKey.slice(cacheKey.lastIndexOf('/') + 1) + ' at ' + Math.round((Date.now() - S.t0) / 1000) + 's';
+        if (!isUp()) S.noWorker = true;
         own = syncRange(src.url, start, end);
         break;
       }
@@ -1283,6 +1335,14 @@
     if (!slot || chunk !== slot.buf) keepChunk(cacheKey, chunk); // a bite's when it is whole (slotsDone)
     if (!again) ST.bytes += n;
     return chunk;
+  }
+
+  // Finding 1343: with no worker the page has the worker's four attempts, not one: a read that fails is a broken file.
+  function pageRead(url, start, end) {
+    for (let i = 1; ; i++) {
+      try { return syncRange(url, start, end); } catch (e) { if (i > 3 || /HTTP 4/.test(e && e.message)) throw e; }
+      for (const till = performance.now() + 400 * i * i; performance.now() < till;);
+    }
   }
 
   // OT3-683: the read the worker never picked up, done on this thread. A synchronous XHR is the
@@ -1426,7 +1486,7 @@
     };
     for (const [n, src] of looseFiles()) add(n, src, 0, src.size);
     for (const a of rankedArchives()) for (const [n, e] of bsaDir(a) || []) add(n, S.urlSrcs.get(a), e[0], e[1]);
-    if (names.length) S.worker.postMessage({ texDir: { srcs, names: names.join('|'), where: new Float64Array(where) } });
+    if (names.length) tell({ texDir: { srcs, names: names.join('|'), where: new Float64Array(where) } });
   }
   // The worker named the textures its models carry: the engine's texture lookup is textures/<name>
   // with .dds preferred over the name's own extension.
@@ -1482,7 +1542,7 @@
       }
       pfNext();
     });
-    S.worker.postMessage(m);
+    tell(m);
   }
   // Findings 928, 929: WHAT THE SCENE DOES NOT ASK FOR AND A PLAYER MAY NEED ANY MOMENT (the gear they carry, spell
   // effects, what they can summon). S.idle holds files, not requests: which pieces one needs is looked up when its
@@ -1550,21 +1610,8 @@
       if (!LRU_MAX) LRU_MAX = (typeof window !== 'undefined' && window.__omwLruDefault | 0) || 128;
       if (!self.crossOriginIsolated) throw new Error('streamfs needs crossOriginIsolated (COOP/COEP)');
       S.t0 = Date.now();
-      // [0] done gen, [1] bytes, [2] reads in flight, [3] oldest start, [4] failed attempts,
-      // [5] last read gen the worker picked up, [6] last gen the page gave up on (OT3-683)
-      const ctrlBuf = new SharedArrayBuffer(32);
-      const dataBuf = new SharedArrayBuffer(CHUNK);
-      S.ctrl = new Int32Array(ctrlBuf);
-      S.data = new Uint8Array(dataBuf);
-      S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
-      S.worker.postMessage({ init: 1, ctrl: ctrlBuf, data: dataBuf, t0: S.t0 });
-      // Finding 1340: the worker may not ask the browser itself. No answer or none to be had: no limit is known.
-      const room = () => { const st = navigator.storage, say = (v) => S.worker.postMessage({ room: { quota: (v && v.quota) || 0, usage: (v && v.usage) || 0 } });
-        try { st.estimate().then(say, () => say(null)); } catch (e) { say(null); } };
-      S.worker.onmessage = (e) => { if (e.data && e.data.askRoom) { room(); return; } if (e.data && e.data.bite) { slotsDone(); return; } if (e.data && e.data.gave) { const p = S.preloads.get(e.data.gave); if (p) p(e.data); return; } if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && (e.data.preload !== undefined || e.data.soon !== undefined)) { const p = S.preloads.get(e.data.preload || e.data.soon); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.full) ST.full = 1; if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
-      // OT3-683: a worker that died says why (the stall's next report carries it).
-      S.worker.onerror = (e) => { ST.workerErr = String((e && e.message) || 'error').slice(0, 200); };
-      S.worker.onmessageerror = () => { ST.workerErr = 'messageerror'; };
+      S.told = [];
+      startWorker();
       try { Object.defineProperty(window, '__streamfsStats', { get: () => window.StreamFS.stats() }); } catch (e) {}
     },
 
@@ -1707,7 +1754,7 @@
       // archive "did not fit", the warm-up reported done after the small archives (38 chunks),
       // and every new area waited on the network (prod 2026-10-17, c3iqmpok: 173 misses at
       // ~0.7 s each on an 87 fps machine). Every file is queued; a big one warms as far as fits.
-      const send = (budget) => { if (files.length) S.worker.postMessage({ warm: files.map(({ url, pkey, size }) => ({ url, pkey, size })), chunk: CHUNK, budget, share }); };
+      const send = (budget) => { if (files.length) tell({ warm: files.map(({ url, pkey, size }) => ({ url, pkey, size })), chunk: CHUNK, budget, share }); };
       if (navigator.storage && navigator.storage.estimate) {
         navigator.storage.estimate().then((est) => {
           const free = Math.max(0, (est.quota || 0) - (est.usage || 0));
@@ -1737,16 +1784,18 @@
       if (!S.worker || !files.length || typeof caches === 'undefined' || (navigator.connection && navigator.connection.saveData)) return Promise.resolve(null);
       startMax = content + START_SPARE <= START_LIMIT ? content + START_SPARE : 0;
       const id = ++S.nextId;
+      if (S.gaveUp && !isUp()) return Promise.resolve(null);
       return new Promise((resolve) => {
-        const end = (v) => { S.preloads.delete(id); resolve(v); };
+        const end = (v) => { clearTimeout(timer); S.bootWaits.delete(end); S.preloads.delete(id); resolve(v); };
         const timer = setTimeout(() => end(null), maxMs || 180000);
+        S.bootWaits.add(end);
         // Into the LRU in arrival order while it has room (the content files come first in `items`),
         // under the key readSync looks up. What does not fit stays in the store.
         S.preloads.set(id, (d) => {
           if (d.buf && S.cache.size < lruMax() - 8) { S.cache.set(files[d.fi].key + ':' + d.s, d.buf); ST.preMem = (ST.preMem || 0) + 1; }
           delete d.buf;
           if (onProgress) try { onProgress(d); } catch (e) {} if (d.end) { clearTimeout(timer); end(d); } });
-        S.worker.postMessage({ preload: files.map(({ url, pkey, size, offs, whole }) => ({ url, pkey, size, offs, whole })), chunk: CHUNK, id });
+        tell({ preload: files.map(({ url, pkey, size, offs, whole }) => ({ url, pkey, size, offs, whole })), chunk: CHUNK, id });
       });
     },
     // Finding 1088: a save did not fit into the browser's storage. The stored pieces of the game's files, which
@@ -1758,7 +1807,7 @@
         const id = ++S.nextId, end = (n) => { clearTimeout(timer); S.preloads.delete(id); resolve(n); };
         const timer = setTimeout(() => end(0), 10000);
         S.preloads.set(id, (d) => end(d.bytes || 0));
-        S.worker.postMessage({ giveRoom: id, bytes: Math.max(bytes * 2, 64 * 1048576), chunk: CHUNK });
+        tell({ giveRoom: id, bytes: Math.max(bytes * 2, 64 * 1048576), chunk: CHUNK });
       });
     },
     /** OT3-1124: can `path` be read now without blocking the game? 1 = yes: in memory, or not a file this page
@@ -1766,7 +1815,7 @@
      *  enough: the read would still wait for the worker.) 2 = no: that fetch failed (the worker's four attempts);
      *  the answer for SOON_AGAIN_MS, then asking fetches again. */
     soon(path) {
-      const hit = S.worker ? resolveVfs(path) : null;
+      const hit = S.worker && !(S.gaveUp && !isUp()) ? resolveVfs(path) : null;
       if (!hit || !hit.size) return 1;
       const { url, pkey, key, size } = hit.src, chunks = [];
       for (let s = Math.floor(hit.off / CHUNK) * CHUNK; s < hit.off + hit.size; s += CHUNK) if (!S.cache.has(key + ':' + s)) chunks.push({ url, pkey, start: s, end: Math.min(s + CHUNK, size), chunk: CHUNK });
@@ -1787,7 +1836,7 @@
         ST.soon = (ST.soon || 0) + 1; ST.soonMs = (ST.soonMs || 0) + performance.now() - t0;
         if (!d.ok) ST.soonLost = (ST.soonLost || 0) + 1;
       });
-      S.worker.postMessage({ soon: chunks, id });
+      tell({ soon: chunks, id });
       return 0;
     },
 
@@ -1831,7 +1880,7 @@
           pfNext();
         });
         if (scan.length) sendTexDir();
-        S.worker.postMessage(m);
+        tell(m);
       } else {
         // Finding 668: the cells around the player before the area behind a door (up to 84 cells of it).
         // OT3-1697: and between the two, where a trip may take them (a Travel window is open, or a Follow card).
@@ -1855,7 +1904,7 @@
      *  its textures too? Yes when none was named, and when this browser can keep nothing (no file store, the cache given up as too slow;
      *  or no room left for more, finding 1088):
      *  waiting would only fetch it all twice. */
-    arrived(tag = 'arrival') { return S.waits.has(tag) && !ST.full && !(ST.cacheSlow && ST.store !== 'file') ? 0 : 1; },
+    arrived(tag = 'arrival') { return S.waits.has(tag) && !(S.gaveUp && !isUp()) && !ST.full && !(ST.cacheSlow && ST.store !== 'file') ? 0 : 1; },
 
     // Which chunks the engine read while recording, as [{path, offs}] -- the list preload() takes.
     // Recording starts at init and ends with record(false) (index.html: when the boot is released).
@@ -1876,7 +1925,7 @@
     release() {
       const held = [...S.cache.values()];
       S.cache.clear();
-      for (const s of S.slots) if (s.key) S.worker.postMessage({ bite: s.gen, drop: 1 });
+      for (const s of S.slots) if (s.key) tell({ bite: s.gen, drop: 1 });
       S.slots = [];
       for (const b of held) try { if (b.buffer.transfer) b.buffer.transfer(0); } catch (e) { /* the collection frees it */ }
     },
@@ -1900,7 +1949,7 @@
       const src = S.urlSrcs.get(path);
       if (!src) return;
       src.url = new URL(url, location.href).href;
-      if (S.texDir) S.worker.postMessage({ texUrl: [src.pkey, src.url] });
+      if (S.texDir) tell({ texUrl: [src.pkey, src.url] });
     },
 
     // Mount a local `FileSystemFileHandle` at FS path `path` with known byte size. The handle
@@ -1908,7 +1957,7 @@
     // demand — nothing is copied into browser memory up front.
     mountLocal(path, handle, size) {
       const id = S.nextId++;
-      S.worker.postMessage({ mountLocal: { id, handle } });
+      tell({ mountLocal: { id, handle } });
       const src = { id, size }; // size: the worker refuses a re-opened file that is not this one
       return makeNode(path, size, function (buffer, offset, length, position) {
         return readSync(src, 'id' + id, size, buffer, offset, length, position);
@@ -1920,7 +1969,7 @@
     // no main-thread stall, unlike streaming from S3. The Blob is posted to the worker once.
     mountBlob(path, blob, size) {
       const id = S.nextId++;
-      S.worker.postMessage({ mountBlob: { id, blob } });
+      tell({ mountBlob: { id, blob } });
       const src = { id };
       return makeNode(path, size, function (buffer, offset, length, position) {
         return readSync(src, 'id' + id, size, buffer, offset, length, position);
