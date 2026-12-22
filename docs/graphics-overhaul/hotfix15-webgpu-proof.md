@@ -141,6 +141,10 @@ The failures on `0bc4bf81a` were not about the picture either: a log line read w
 
 ## 6. The rehearsal of `fa9f1157` on the Arc: where a frame goes (pass 328, 2026-12-22)
 
+> **Corrected by pass 329** ([`perf-kept-draws-what-moves.md`](perf-kept-draws-what-moves.md)). `fa9f1157` does not contain findings 1320 to 1322, so it cannot show what they save. What "moves" in a still room is people. The kept share and
+> the counts of `moved` below come from **rooms**, not from outdoor views: no outdoor view on high has that line in these logs. The 480 is a window during a load. The single frames of 155 to 216 ms were taken 4.5 to 7 s after a journey, in all four views, and look like refused
+> records, not like the looks.
+
 Read from `~/opentes3-work/logs/rc-fa9f1157/` (s2005 in `lightlooks.log`, 21:00 UTC, and the `[gpu] perf` lines of the other runs). WebGPU, Arc A750.
 
 **What these logs cannot say.** There is **no graphics time in them at all**: s2005 starts with `gputime=0`, and `drawMs=0` means "not measured". The time of OSG's cull is not in them either. The machine was

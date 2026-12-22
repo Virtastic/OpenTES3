@@ -3371,3 +3371,14 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - `hotfix15-webgpu-proof.md` section 6: the rehearsal of `fa9f1157`. No graphics time in the logs. Recording the draws is 41 to 57% of the frame on high; what kept draws should save does not show; loaded machine.
 - INDEX: the top 10 is now three lists, low, mid and high.
 - Notes only; no bake, sweep, push or deploy. Two of this pass's runs were stopped by itself (a wrong constant; a longer question).
+
+
+## 2026-12-22: research pass 329 (kept draws; what small machines get)
+
+- `perf-kept-draws-what-moves.md` (new): `fa9f1157` has none of findings 1320 to 1322. "moved" is a draw's last reason, counted in every frame it waits. Indoors it is re-skinned bodies, one draw per camera (r = 0.98); after a load 120 to 230 still draws
+  a frame more for 10 to 15 s, by inference finding 1321's cause; outdoors on high about 340 without a known reason (OT3-2635, harness only).
+- `hotfix15-webgpu-proof.md` section 6 corrected: its kept share and `moved` counts come from rooms; its long night frames come right after journeys.
+- `low-tier-looks.md`: the live log against s2097's goal, by place, tier and renderer. The main thread limits nearly every integrated machine. The older table had missed an RDNA 2 Radeon. The `[gl]` line has another session id than `[telemetry]`: join them by address and time inside the pipe.
+- INDEX: OT3-1127 (lower resolution) enters low's list, stars leave it; mid unchanged; high's rebuild row has a computed share.
+- Next: the first build with 1320 to 1322 (s2097, s2005, s2581 on an idle machine), then the reasons outdoors, then a week of live `gpuMs=`.
+- Notes only; no bake, sweep, push or deploy.

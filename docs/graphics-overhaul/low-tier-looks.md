@@ -28,6 +28,41 @@ bandwidth and blending are left out, so these are the least it can be.
 Four low sessions say nothing certain. None was in Vivec, and the log has no picture size: nobody can say who drew 1080p. OT3-2488 adds
 `mpix=` (2.1 = 1080p). From OT3-1837 on, integrated GPUs with four or fewer logical cores become low too, so there will be more.
 
+### The same log against the goal (pass 329, 10 to 22 December, hotfix 13)
+
+Goal: 1080p on low, median 33 ms, p95 under 50 ms, in Seyda Neen, Balmora, Vivec and one interior (s2097). Each value here is the mean of a 5 s window, so **p95 is of windows, not of frames: the true p95 is worse**. The log has no picture
+size and no graphics time. Hidden tabs and worlds still settling are left out. **It is at most six machines with integrated graphics (one of them on low) and two on low whose GPU has no name: a hint, not a statistic.**
+
+| tier, renderer | place | windows | median, ms | p95, ms | main thread, median | goal |
+|---|---|---|---|---|---|---|
+| **low, WebGPU**, UHD 620 (one machine, mostly during character creation) | Seyda Neen | 67 | 24 (4 windows after creation: 33) | 61 | 25 | **misses p95** |
+| | indoors, nearly all the census office | 237 | 20 | 27 | 19 | meets it |
+| low, WebGL2, GPU name hidden (one machine) | Seyda Neen | 200 | 44 | 56 | 17 | **misses both** |
+| | Balmora | 29 | 40 | 49 | 17 | **misses the median** |
+| | indoors | 238 | 31 | 40 | 8 | meets it |
+| low, WebGPU, GPU name hidden (one machine) | Seyda Neen, Balmora, indoors | 370 | 17 | 19 to 23 | 6 to 10 | meets it |
+| high, WebGPU, integrated (4 machines) | Seyda Neen | 248 | 21 | 43 | 21 | - |
+| | Balmora | 38 | 17 | 20 | 12 | - |
+| | Vivec | 35 | 37 | 54 | 36 | - |
+| | indoors | 560 | 17 | 32 | 10 | - |
+| high, WebGL2, integrated (one machine, 12 sessions) | everywhere | 674 | 17 | 18 | 8 | - |
+
+Nobody on low was in Vivec, and **nobody at all played on mid**. By chip, on high with WebGPU: Iris Xe 16.6 ms, Xe-LPG 16.7, **a Radeon of the RDNA 2 kind 27.6 (all of it main thread, view distance already at its floor)**, a UHD 605 149 (11 windows).
+
+**What limits them.** With integrated graphics it is **the main thread**: 159 of 176 windows under 30 fps on high with WebGPU, 6 of 12 on low (the others: file reads and causes the log cannot name). The exceptions are the UHD 605, slow on
+both sides, and the low machine on WebGL2: 363 of its 371 slow windows are neither main thread nor file reads. That leaves its graphics card or its screen. The table above this one missed the Radeon, whose name is written with a space.
+
+**The three changes that would help these players most**
+
+1. **Draws that are really kept.** The live build keeps few of them: OT3-1874, 1875, 2246 and 2250 and findings 1320 to 1322 came later (OT3-2234 is Linux only). **In the Christmas release.** How much it gives on such a laptop, nobody has measured.
+2. **Weak machines start on low, and integrated graphics get smaller shadows and a shorter view** (OT3-1837, OT3-1499). Live, integrated chips still start with 16,384 units on high. **In the release.** The Radeon will probably stay on high, with the smaller
+   limits: the rule asks for four logical cores or fewer, and its count is not known.
+3. **A lower picture resolution while the graphics card is the limit** (OT3-1127). **Not in the release**, and for few: it does nothing for a machine held back by its main thread. `?rainlite=1` is in the release, but off, and helps only by the sea in rain.
+
+Not graphics, but the same main thread: the cheaper Lua handles (OT3-2211) were taken out until after the release.
+
+**What the release adds to this log:** `gpuMs=`, `mpix=`, `gpu=` and `cores=`. A week of them answers what this table cannot.
+
 ### What a low frame spends on the GPU (UHD 620, 1920x1080)
 
 | part | counted, instructions a pixel (of them roots and powers) | computed |

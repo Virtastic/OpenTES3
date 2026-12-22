@@ -3,12 +3,12 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
-## Status (pass 328, 2026-12-22, branch `ot3-fan-hf15scen`)
+## Status (pass 329, 2026-12-22, branch `ot3-fan-hf15scen`)
 
 - **Live:** hotfix 13 (`541aa95e601e`), WebGPU by default.
 - **The WebGPU engine is being rebuilt** (ordered 2026-12-22; plan on `ot3-fan-wgen`, `docs/webgpu-engine/PLAN.md`), after Christmas, in five steps. **Every note it touches has a line "Rebuild (pass 328)" under its title**: obsolete, easier, cheaper or unchanged, and the step. `grep -h "Rebuild (pass 328)" docs/graphics-overhaul/*.md` lists them all.
 - **Landed and waiting for a bake:** the map without haze (OT3-2521), bloom without the plain sky (OT3-2522), the figure without the weather and the sky's shine (OT3-2527), no occlusion over fog (OT3-2495), shade counted once (OT3-2420), the figure's smooth edges (OT3-1519), smoke that follows the hour (OT3-1296), a calm creek without surf (OT3-2528), sharper clouds at the horizon (OT3-1292), a dry seabed (OT3-2556), fine grain (OT3-2213), smooth edges on high (OT3-2069), lamp shadows off (OT3-1178, `f812aee84`), clean ghosts (OT3-2475), grass that draws right (OT3-2494).
-- **New this pass:** [`paging-what-pops-at-the-cell-edge.md`](paging-what-pops-at-the-cell-edge.md) is now a proposal, with corrected counts; where a frame's time goes on the Arc ([`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) section 6).
+- **New this pass:** why kept draws did not seem to pay ([`perf-kept-draws-what-moves.md`](perf-kept-draws-what-moves.md)): `fa9f1157` does not have findings 1320 to 1322; what "moves" in a still room is people. What real players on small machines get ([`low-tier-looks.md`](low-tier-looks.md)): the main thread holds back nearly all of them.
 - **Not judged yet:** the pictures of the next build; there was none newer than `fa9f1157`.
 - **Changes to engine and shaders for the Christmas release end on 23 December, 12:00 UTC;** all new code on 24 December, 12:00 UTC.
 - **Decisions waiting:** in plain words at the top of [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md). Nothing new from this pass.
@@ -17,7 +17,7 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 
 Ranked by what a player sees for each millisecond it costs, **for each tier by itself**. "Main" is the page's main thread, "GPU" the graphics card. **Nearly every cost is computed or a guess**: no look has been timed on an integrated GPU, and no picture of the current build exists. "Rebuild n" = comes with that step; do not build it on the old path.
 
-**Before anything else, on every tier:** look at the Christmas build (s2145, s2005, s2009, and s2097 on a small laptop), and let s2581 on an idle machine say what a draw costs. Both lists below may change with it.
+**Before anything else, on every tier:** look at the Christmas build (s2145, s2005, s2009, and s2097 on a small laptop), and let s2581 on an idle machine say what a draw costs. **It is the first build with findings 1320 to 1322**: measure 20 s or more after a load, and take no baseline from an older one. The lists below may change with it.
 
 ### All tiers: costs next to nothing per frame
 
@@ -29,20 +29,24 @@ Ranked by what a player sees for each millisecond it costs, **for each tier by i
 
 ### Low (must not get slower)
 
+Live, integrated graphics are held back by the main thread, not by the graphics card (159 of 176 slow windows on high, 6 of 12 on low; at most six machines). What helps most is in the Christmas build already: draws that are really kept, and weak machines that start on low.
+
 | # | item | what players get | cost a frame | state |
 |---|---|---|---|---|
 | 1 | **A, B, C** | as above | - | - |
 | 2 | **Lighter rain on water** (`?rainlite=1`, OT3-2503) | steady frames by the sea in rain, and room for the looks below | GPU **-7 ms** with half a screen of sea in rain (computed, UHD 620) | in code, off; pictures |
 | 3 | **Rebuild 1 and 2** (solid things, ground) | more frames on machines held back by the main thread | main: the gate asks for 25% less cull and draw; GPU at most +5% | designed |
-| 4 | **Moonlight** (`?moonlight=1`) | nights lit from where the moon stands | 0 or less | in code, off on low |
-| 5 | **Shoreline, then foam** (`?shore=1`, `?foam=1`) | a sea that meets the land softly | GPU 0.4 + 0.2 ms (computed), paid by `?aniso=8` (0.3 to 0.6) | in code, off; shader bake |
-| 6 | **Windows that glow at night** (OT3-1245) | towns that look lived in | GPU: ten operations on panes; at most 52 small draws | rules and list built; **rebuild 2** |
-| 7 | **People seen as far as on mid** | nobody appears at 3,072 units | today 20 to 25 draws a person; a few in the new path | **rebuild 3** |
-| 8 | **Haze** (`?volfog=1`) | depth in the landscape | GPU 0.7 to 1.1 ms (computed), paid only in rain | in code, off; after s2097 |
-| 9 | **Small plants at the cell edge** | fewer that appear at once | see the note; low has no far objects at all, so no size setting helps | **rebuild 2**, with a fade |
-| 10 | **Stars** (`?stars=1`) | clear nights | GPU up to 1.5 ms (computed) | in code, off; last |
+| 4 | **Lower resolution while the graphics card is the limit** (OT3-1127) | steady frames on the machines whose card is too slow | GPU: about 0.56 of the pixel cost at 0.75 (computed); main 0 | designed, page only, not in the release; first a week of the live `gpuMs=` |
+| 5 | **Moonlight** (`?moonlight=1`) | nights lit from where the moon stands | 0 or less | in code, off on low |
+| 6 | **Shoreline, then foam** (`?shore=1`, `?foam=1`) | a sea that meets the land softly | GPU 0.4 + 0.2 ms (computed), paid by `?aniso=8` (0.3 to 0.6) | in code, off; shader bake |
+| 7 | **Windows that glow at night** (OT3-1245) | towns that look lived in | GPU: ten operations on panes; at most 52 small draws | rules and list built; **rebuild 2** |
+| 8 | **People seen as far as on mid** | nobody appears at 3,072 units | today 20 to 25 draws a person; a few in the new path | **rebuild 3** |
+| 9 | **Haze** (`?volfog=1`) | depth in the landscape | GPU 0.7 to 1.1 ms (computed), paid only in rain | in code, off; after s2097 |
+| 10 | **Small plants at the cell edge** | fewer that appear at once | see the note; low has no far objects at all, so no size setting helps | **rebuild 2**, with a fade |
 
 ### Mid
+
+Nobody has played on mid since 10 December (live log), so no number here comes from a player. The order did not change in pass 329.
 
 | # | item | what players get | cost a frame | state |
 |---|---|---|---|---|
@@ -64,7 +68,7 @@ Ranked by what a player sees for each millisecond it costs, **for each tier by i
 | 1 | **A, B, C** | as above | - | - |
 | 2 | **Ground drawn once** (OT3-1073) | the same picture, faster | 123 to 132 ground passes in view become 50 to 56 (counted) | as on mid |
 | 3 | **Simpler far objects** (OT3-1128) | the same picture, faster; then true hills far away | GPU: 19 to 30% fewer far triangles (counted), draws unchanged | built, off (`?farshape=1`, `?farhills=1`) |
-| 4 | **Rebuild 1 and 2** | the room for 7 to 10 | step 1 alone is at the edge of its gate on high (plan) | designed |
+| 4 | **Rebuild 1 and 2** | the room for 7 to 10 | step 1 alone: 27 to 29% of cull and draw in Balmora, the gate asks for 25% (computed, pass 329; it takes mostly draws that are kept already) | designed |
 | 5 | **Cliffs without drawn-out stone** (OT3-1152) | as on mid | GPU, not measured | built, off |
 | 6 | **Rounder pots, barrels, posts, trunks** (OT3-2501) | no corners on round things | no more draws; triangles up, not measured | built, `4d18e5eab`, off (`?meshround=1`); shadows need the rule in the plan |
 | 7 | **Windows that glow at night; lamp posts from afar** | towns at night, near and from a hill | small | rebuild 2; in code, off |
@@ -72,7 +76,7 @@ Ranked by what a player sees for each millisecond it costs, **for each tier by i
 | 9 | **Light that bounces** (`ot3-fan-b7-bounce`) | rooms and streets that are lit, not only lamps | not known | **rebuild 5**; the largest change of all, and the dearest |
 | 10 | **Steady lamp shadows** (part shadow) | shadows by lamplight that do not swing | not known | **rebuild 5** |
 
-**What drops out:** the new build looked at and the first places in pictures (now the condition above), sharp letters on 4K (OT3-1521: look again once smooth edges are seen), fog once on the water's bottom (OT3-1541: a fault, an hour's work, do it when the water is touched). **Just below:** clouds without a repeating pattern (OT3-1303), light through leaves (OT3-1219, step 2).
+**What drops out:** the new build looked at and the first places in pictures (now the condition above), sharp letters on 4K (OT3-1521: look again once smooth edges are seen), fog once on the water's bottom (OT3-1541: a fault, an hour's work, do it when the water is touched). **Just below:** stars on low (`?stars=1`, up to 1.5 ms, computed), clouds without a repeating pattern (OT3-1303), light through leaves (OT3-1219, step 2).
 
 **The order across the tiers:** A, B and C first, since everyone gets them and they cost nothing. Then what is built and only waits for pictures. The rebuild is the largest single gain in frame time, but nobody sees it by itself; what it makes possible starts with step 2.
 
@@ -109,7 +113,7 @@ Older summaries: [`SUMMARY-2026-12.md`](SUMMARY-2026-12.md) (passes 42-75), [`ST
 | Sky / weather | [`sky-time-of-day-colour-curves.md`](sky-time-of-day-colour-curves.md), [`renderer-pair-sky-band-decision.md`](renderer-pair-sky-band-decision.md), [`sky-weather-tiers-and-shared-sky.md`](sky-weather-tiers-and-shared-sky.md) | [`solstheim-look.md`](solstheim-look.md), `archive/sky-weather-sunglare-particles.md`, `archive/sky-scattering-from-weather-colours.md`, `archive/night-sky-moons-stars.md`, `archive/fog-exterior-aerial-weather.md`, `archive/weather-overcast-light-cloud-shadows.md`, `archive/rain-storm-wet-world-lightning.md`, `archive/storms-ash-blight-particles-veils.md` |
 | Materials, meshes, terrain, effects | [`what-players-see-up-close.md`](what-players-see-up-close.md) (pass 324), [`materials-what-retail-leaves-out.md`](materials-what-retail-leaves-out.md) (every default a path fills in, OT3-2450), [`paging-what-pops-at-the-cell-edge.md`](paging-what-pops-at-the-cell-edge.md) (pass 327), [`terrain-composite-map-lod-border.md`](terrain-composite-map-lod-border.md), [`terrain-texture-transitions-height-blend.md`](terrain-texture-transitions-height-blend.md), [`textures-web-formats-replacers-roadmap.md`](textures-web-formats-replacers-roadmap.md) (pass 265: formats, licences, ranked plan) | [`paging-lamps-banners-beyond-active-grid.md`](paging-lamps-banners-beyond-active-grid.md), [`renderer-msaa-alpha-test-foliage.md`](renderer-msaa-alpha-test-foliage.md), [`renderer-atlas-shared-state-black-holes.md`](renderer-atlas-shared-state-black-holes.md), [`s992-black-land-4af9ae17.md`](s992-black-land-4af9ae17.md), actors (`actors-*.md`, [`animation-smooth-transitions-blending.md`](animation-smooth-transitions-blending.md)), effects (`effects-*.md`), `archive/materials-*.md`, `archive/meshes-*.md`, `archive/textures-*.md`, `archive/particles-lighting-classes-glow-census.md`, look plans `look-OT3-*-plan.md` |
 | Post-processing (AA, tone, HDR) | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) (bloom, colour against the original), [`day-paler-than-the-original.md`](day-paler-than-the-original.md) (why our noon is paler, OT3-2529), `archive/post-tonemap-bloom-grading.md`, `archive/post-antialiasing.md` | `archive/post-ssao-sharpen.md`, `archive/aa-release-5-measured.md`, UI sharpness: [`ui-hidpi-gui-scale-text-icons.md`](ui-hidpi-gui-scale-text-icons.md), [`ui-inventory-doll-hidpi-aliasing.md`](ui-inventory-doll-hidpi-aliasing.md), [`ui-world-map-blocky-coast.md`](ui-world-map-blocky-coast.md) |
-| Performance / telemetry | [`perf-s90-draw-attribution.md`](perf-s90-draw-attribution.md), [`live-telemetry-2026-12-04.md`](live-telemetry-2026-12-04.md), [`cell-crossing-hitches.md`](cell-crossing-hitches.md) | per-frame CPU bundle: [`perf-webgl2-uniform-apply-walk.md`](perf-webgl2-uniform-apply-walk.md), [`perf-osg-refcount-mutex-stale-builder.md`](perf-osg-refcount-mutex-stale-builder.md), [`perf-osg-stategraph-light-churn.md`](perf-osg-stategraph-light-churn.md), [`perf-webgpu-bindresources-same-graph.md`](perf-webgpu-bindresources-same-graph.md), [`perf-webgl2-glue-per-call-overhead.md`](perf-webgl2-glue-per-call-overhead.md), [`perf-webgpu-draw-timers-in-production.md`](perf-webgpu-draw-timers-in-production.md), [`perf-ico-flush-deleted-gl-objects.md`](perf-ico-flush-deleted-gl-objects.md), [`perf-osg-patch-bundle-fl1-sg2-ua1b.md`](perf-osg-patch-bundle-fl1-sg2-ua1b.md); [`perf-low-tier-budget-review.md`](perf-low-tier-budget-review.md), [`perf-local-map-rtt-cell-crossing.md`](perf-local-map-rtt-cell-crossing.md), [`perf-webgpu-s994-far-shore-frame.md`](perf-webgpu-s994-far-shore-frame.md), [`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md), `archive/perf-cpu-draw-calls.md`, `archive/perf-low-tier-laptops.md` |
+| Performance / telemetry | [`perf-kept-draws-what-moves.md`](perf-kept-draws-what-moves.md) (pass 329), [`perf-s90-draw-attribution.md`](perf-s90-draw-attribution.md), [`live-telemetry-2026-12-04.md`](live-telemetry-2026-12-04.md), [`cell-crossing-hitches.md`](cell-crossing-hitches.md) | per-frame CPU bundle: [`perf-webgl2-uniform-apply-walk.md`](perf-webgl2-uniform-apply-walk.md), [`perf-osg-refcount-mutex-stale-builder.md`](perf-osg-refcount-mutex-stale-builder.md), [`perf-osg-stategraph-light-churn.md`](perf-osg-stategraph-light-churn.md), [`perf-webgpu-bindresources-same-graph.md`](perf-webgpu-bindresources-same-graph.md), [`perf-webgl2-glue-per-call-overhead.md`](perf-webgl2-glue-per-call-overhead.md), [`perf-webgpu-draw-timers-in-production.md`](perf-webgpu-draw-timers-in-production.md), [`perf-ico-flush-deleted-gl-objects.md`](perf-ico-flush-deleted-gl-objects.md), [`perf-osg-patch-bundle-fl1-sg2-ua1b.md`](perf-osg-patch-bundle-fl1-sg2-ua1b.md); [`perf-low-tier-budget-review.md`](perf-low-tier-budget-review.md), [`perf-local-map-rtt-cell-crossing.md`](perf-local-map-rtt-cell-crossing.md), [`perf-webgpu-s994-far-shore-frame.md`](perf-webgpu-s994-far-shore-frame.md), [`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md), `archive/perf-cpu-draw-calls.md`, `archive/perf-low-tier-laptops.md` |
 | Memory / loading | [`first-boot.md`](first-boot.md) (page load to the Seyda Neen dock, low-end), [`memory-budget.md`](memory-budget.md), [`perf-memory-loading-caches.md`](perf-memory-loading-caches.md), [`loading-cell-travel-transitions.md`](loading-cell-travel-transitions.md) | `archive/perf-memory-gpu-budget.md`, `archive/loading-first-look.md`, [`demo-path.md`](demo-path.md) |
 | Audio | [`audio-web.md`](audio-web.md) | [`perf-webaudio-listener-fanout.md`](perf-webaudio-listener-fanout.md) |
 | First person | [`first-person-view.md`](first-person-view.md) | `archive/first-person-viewmodel-walls-shadow.md` |
@@ -123,7 +127,9 @@ Older summaries: [`SUMMARY-2026-12.md`](SUMMARY-2026-12.md) (passes 42-75), [`ST
 | WebGPU float32-filterable | [`webgpu-float32-filterable.md`](webgpu-float32-filterable.md) (pass 273: no shipped 32f texture; latent hole guarded by draft f32filt.diff, P3) | |
 | Process | [`first-boot.md`](first-boot.md) (first impression), [`SESSION-LOG.md`](SESSION-LOG.md) (newest passes, queue), [`SESSION-LOG-ARCHIVE.md`](SESSION-LOG-ARCHIVE.md) (passes 1-25) | [`stranded-work-audit.md`](stranded-work-audit.md), [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md), [`STANDING-INSTRUCTIONS.md`](STANDING-INSTRUCTIONS.md) |
 
-### Pass summaries 293 to 328, newest first
+### Pass summaries 293 to 329, newest first
+
+**Kept draws, and what small machines get (pass 329):** [`perf-kept-draws-what-moves.md`](perf-kept-draws-what-moves.md) (new), [`low-tier-looks.md`](low-tier-looks.md) (the live log against the goal), [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) section 6 corrected; low's list gets the lower resolution, stars drop out.
 
 **What the rebuild changes, things that appear, where the time goes (pass 328):** a line "Rebuild (pass 328)" in 45 notes; [`paging-what-pops-at-the-cell-edge.md`](paging-what-pops-at-the-cell-edge.md) as a proposal, counted again with hills and the sea in the way; [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) section 6 (s2005 on the Arc); a top 10 for each tier.
 
