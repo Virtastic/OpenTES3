@@ -78,7 +78,7 @@ test('the engine: only outdoors, only this object, and both the material and the
   const anim = read('apps', 'openmw', 'mwrender', 'animation.cpp');
   srcMatch(anim, /if \(mObjectRoot && Settings::shaders\(\)\.mWebPlumeLight && SceneUtil::WebClamps::isPlume\(model\)\n\s+&& \(ptr\.getCell\(\)->isExterior\(\) \|\| ptr\.getCell\(\)->isQuasiExterior\(\)\)\)\n\s+NifOsg::lightPlume\(\*mObjectRoot\);/);
   const cpp = read('components', 'nifosg', 'particle.cpp');
-  const fn = cpp.slice(cpp.indexOf('class LightPlumeVisitor'), cpp.indexOf('bool lightPlume('));
+  const fn = cpp.slice(cpp.indexOf('class LightPlumeVisitor'), cpp.indexOf('void lightPlume('));
   srcMatch(fn, /new osg::StateSet\(\*old, osg::CopyOp::SHALLOW_COPY\)/, 'the template\'s state is shared with the plumes indoors');
   srcMatch(fn, /new ParticleColorAffector\(\*keys/, 'so are its colour keys');
   srcMatch(fn, /setNormal\(osg::Vec3f\(0\.f, 0\.f, 1\.f\)\)/, 'up, or it goes dark at 16:00 and under a northern moon');

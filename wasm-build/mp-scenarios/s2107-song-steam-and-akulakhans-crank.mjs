@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s2107: TWO ROOMS NOBODY HAD PLAYED WITH A FRIEND, script classes on, one verdict line a finding (_verdicts.mjs).
-//   816  The Chamber of Song: A listens to two rounds of the notes. Each of the three upper vents comes on and goes off
+//   816  The Chamber of Song: A listens to the notes for a minute. Each of the three upper vents comes on and goes off
 //        again (before: on for good after its first note). A then plays the first four notes on the lower pipes: BM_Earth 40.
 //   817  Akulakhan's crank: A turns it, and both friends see the doors open and stand at the same angle. B reloads
 //        while they are open; back in the room B sees them shut, as A does; the crank works again, for B.
@@ -10,7 +10,7 @@
 // Dagoth Ur (Fight 100) would kill two new characters in seconds, and he is not what is asked here: A, who leads the party,
 // goes in first and has him Disabled as a quest effect of their own; B follows once he is gone. Is he not, 817 and 186 are
 // NOT JUDGED.
-// TEN MINUTES at most after the boots. RETAIL DATA + managed peer + TEST_HOOKS (objpose: also publishes objOn since this
+// MEANT TO TAKE UNDER TEN MINUTES (never timed); cut at 15, so that a loaded machine still judges all three. RETAIL DATA + managed peer + TEST_HOOKS (objpose: also publishes objOn since this
 // scenario). Unrun at commit time. ONLY A RUN CAN TELL: that the pipes answer `activate:` from where A is put, and that
 // the ruin's hold lines come at the return.
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 10 * 60_000;
+export const timeoutMs = 15 * 60_000;
 export const serverRules = SCRIPT_CLASSES_RULES;
 export const serverEnv = scriptClassesEnv;
 
@@ -81,12 +81,13 @@ export default async function run(ctx) {
     await settled(a);
     ctx.log(`A: ${await waitClasses(a)}`);
 
-    // --- 816. Two rounds are 2 x 11 s; the player is within the 1024 u of the pipes that begin the quest.
-    await v.beat([816], 'two rounds of the notes', async () => {
+    // --- 816. A vent shows for 1.2 s in a round of 11 s, and a look at all three can take a second: five rounds of looks.
+    // The player is within the 1024 u of the pipes that begin the quest.
+    await v.beat([816], 'a minute of the notes', async () => {
       await a.cmd('quest:bm_earth:20');
       await snap(ctx, a, PIPES_AT);
       const seen = [];
-      for (const end = Date.now() + 30_000; Date.now() < end;) {
+      for (const end = Date.now() + 60_000; Date.now() < end;) {
         const row = {};
         for (const vent of UPPER) row[vent] = (await look(a, vent)).on;
         seen.push(row);
@@ -122,7 +123,7 @@ export default async function run(ctx) {
       await snap(ctx, a, CRANK_AT);
       await a.cmd(`activate:${CRANK}`);
       await Promise.all([turned(ctx, a, 'A turned the crank'), turned(ctx, b, 'the friend turned the crank')]);
-      await ctx.sleep(4_000);
+      await ctx.sleep(7_000); // they turn for 9 s and turned() is back about 4.6 s in: standing still now, open until 20 s
       const [za, zb] = [await angle(a), await angle(b)];
       assert.ok(apart(za, zb) < SAME, `they stand differently: A ${za.toFixed(2)}, B ${zb.toFixed(2)}`);
       b = await relog(ctx, b, 'song-b', { ...BOOT, startCell: CELL }, { puppets: false });

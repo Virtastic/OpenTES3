@@ -255,6 +255,9 @@ const EXTERIOR = /^-?\d+,-?\d+$/;
 export class ScriptOrders {
   static ORDER_REPEAT_MS = 10_000;
   static MAX_PER_REF_KIND_PER_MIN = 6;
+  /** Finding 1361: a scripted walk is two orders a leg (stand, go on), and a short leg takes some eight seconds: the
+   *  seventh in a minute was dropped, and the script waited for an arrival nobody had been sent to. */
+  static MAX_AI_PER_REF_PER_MIN = 30;
   static MAX_PER_CHAR_PER_MIN = 60;
   static ORDER_DEFER_STEP_MS = 2_000;
   static ORDER_DEFER_MAX_MS = 120_000;
@@ -306,6 +309,8 @@ export class ScriptOrders {
     return true;
   }
 
+  private static perRef(kind: string): number { return kind === 'ai' ? ScriptOrders.MAX_AI_PER_REF_PER_MIN : ScriptOrders.MAX_PER_REF_KIND_PER_MIN; }
+
   /** The number of the same order inside the window, or undefined. */
   private repeated(key: string, at: number): number | undefined {
     const prev = this.recent.get(key);
@@ -347,7 +352,7 @@ export class ScriptOrders {
       if (!player) return;
       const at = this.now();
       const full = (k: string, max: number) => (this.rates.get(k) ?? []).filter((t) => at - t < 60_000).length >= max;
-      if ((full(rateKey, ScriptOrders.MAX_PER_REF_KIND_PER_MIN) || full(`p|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN))
+      if ((full(rateKey, ScriptOrders.perRef(o.kind)) || full(`p|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN))
         && at - since < ScriptOrders.ORDER_DEFER_MAX_MS) { arm(); return; }
       this.handle(player, o, true).catch((err) => log('error', 'world.script_order_settle_failed', { from: player.name, key: o.ref.key, error: String(err) }));
     };
@@ -483,7 +488,7 @@ export class ScriptOrders {
     // the duel's end seven more: one bucket of six for the kind dropped the seventh (`rate`), so the
     // paid-for Karrod kept his Fatigue and the restore lost a stat. The per-character bound stands.
     const rateKind = kind === 'stat' && typeof args.stat === 'string' ? `stat:${args.stat}` : kind;
-    if (!this.withinRate(`k|${player.charId}|${ref.key}|${rateKind}`, ScriptOrders.MAX_PER_REF_KIND_PER_MIN, at)
+    if (!this.withinRate(`k|${player.charId}|${ref.key}|${rateKind}`, ScriptOrders.perRef(kind), at)
       || !this.withinRate(`p|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN, at)) return drop('rate');
     if (wkey !== undefined) {
       if (this.werewolf.size >= ScriptOrders.MAX_REMEMBERED && !this.werewolf.has(wkey)) this.werewolf.clear();

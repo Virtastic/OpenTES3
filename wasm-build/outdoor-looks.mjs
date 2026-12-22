@@ -19,17 +19,6 @@ const SNOW = { x: -158720, y: 166912, z: 1000 };
 const POINT = { x: -14432, y: -76824, z: 400 }, BANK = { x: -9568, y: -76312, z: 400 }, BEACH = { x: -21088, y: -75800, z: 400 };
 
 export const LOOKS = {
-  seastate: {
-    ticket: 'OT3-2066', decides: true, line: { mid: 'web sea state = 2', high: 'web sea state = 2', low: 'web sea state = 1' }, off: 'web sea state = 0',
-    what: 'the open sea follows the wind (flat water in fog, taller and faster waves in a storm) and keeps its waves in the distance',
-    scenes: [
-      { name: 'sea-storm', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'thunder', region: BC, frames: 3, what: 'Seyda Neen, the point past the docks: open sea in a thunderstorm; three frames 0.7 s apart' },
-      { name: 'sea-ashwind', ...POINT, yaw: 210, pitch: 12, hour: 12, weather: 'ash', region: BC, frames: 3, what: 'the same place looking a little down, in the wind of an ash storm (the strongest sea)' },
-      { name: 'sea-clear', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'clear', region: BC, what: 'the same place at noon under a clear sky: near today\'s sea close by, waves kept further out' },
-      { name: 'sea-far', ...from('hill-coast'), hour: 12, weather: 'clear', region: AI, what: 'from the hill north-east of Seyda Neen over the coast: the far sea' },
-      { name: 'sea-fog', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'foggy', region: BC, what: 'the same place in fog, no wind: the flattest sea' },
-    ],
-  },
   grasstint: {
     ticket: 'OT3-2070', decides: true, base: '&grass=1', line: 'web ground tint = true',
     what: 'grass as dark as the ground it stands on (both pictures have ?grass=1; grass itself stays off by default)',
@@ -96,6 +85,17 @@ export const LOOKS = {
       { name: 'shore-dusk', ...BEACH, yaw: 180, pitch: 14, hour: 18, weather: 'clear', region: BC, what: 'the beach west of Seyda Neen (cell -3,-10) at 18:00: the tint must not glow' },
     ],
   },
+  seastate: {
+    ticket: 'OT3-2066', line: { mid: 'web sea state = 2', high: 'web sea state = 2', low: 'web sea state = 1' }, off: 'web sea state = 0',
+    what: 'the open sea follows the wind (flat water in fog, taller and faster waves in a storm) and keeps its waves in the distance',
+    scenes: [
+      { name: 'sea-storm', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'thunder', region: BC, frames: 3, what: 'Seyda Neen, the point past the docks: open sea in a thunderstorm; three frames 0.7 s apart' },
+      { name: 'sea-ashwind', ...POINT, yaw: 210, pitch: 12, hour: 12, weather: 'ash', region: BC, frames: 3, what: 'the same place looking a little down, in the wind of an ash storm (the strongest sea)' },
+      { name: 'sea-clear', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'clear', region: BC, what: 'the same place at noon under a clear sky: near today\'s sea close by, waves kept further out' },
+      { name: 'sea-far', ...from('hill-coast'), hour: 12, weather: 'clear', region: AI, what: 'from the hill north-east of Seyda Neen over the coast: the far sea' },
+      { name: 'sea-fog', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'foggy', region: BC, what: 'the same place in fog, no wind: the flattest sea' },
+    ],
+  },
   stars: {
     ticket: 'OT3-2068', line: 'web star field = true', what: 'many small stars and a faint Milky Way on clear nights',
     scenes: [
@@ -126,10 +126,10 @@ export const LOOKS = {
     ticket: 'OT3-1296', line: 'web plume light = true', what: 'chimney smoke takes the light of the hour: dark at night, coloured at sunset, white by day; before, it shines at midnight',
     // From the start of the game to the chimney of the house in the east, 1,290 units: smoke from z 728 to about 1,000.
     scenes: [
-      { name: 'plume-midnight', ...SPAWN, yaw: 93.6, pitch: -23, hour: 0, weather: 'clear', region: BC, what: 'Seyda Neen, the chimney east of the start, at midnight: the smoke is moonlit, no longer white' },
+      { name: 'plume-midnight', ...SPAWN, yaw: 93.6, pitch: -23, hour: 0, sky: true, weather: 'clear', region: BC, what: 'Seyda Neen, the chimney east of the start, at midnight: the smoke is moonlit, no longer white' },
       { name: 'plume-sunset', ...SPAWN, yaw: 93.6, pitch: -23, hour: 18.5, weather: 'clear', region: BC, what: 'the same at 18:30, the reddest light: the smoke is dimmer and a little warm' },
       { name: 'plume-noon', ...SPAWN, yaw: 93.6, pitch: -23, hour: 12, weather: 'clear', region: BC, what: 'the same at noon: no difference to speak of' },
-      { name: 'plume-steam', x: 124416, y: -1550, z: 1200, yaw: 352, pitch: 5, hour: 0, weather: 'clear', region: MM, what: 'Molag Amur (cell 15,-1), three fumaroles 1,000 to 1,400 units north at midnight: the steam is dark too' },
+      { name: 'plume-steam', x: 124416, y: -1550, z: 700, yaw: 352, pitch: 5, hour: 0, sky: true, weather: 'clear', region: MM, what: 'Molag Amur (cell 15,-1), three fumaroles 1,000 to 1,400 units north at midnight: the steam is dark too' },
     ],
   },
 };
