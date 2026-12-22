@@ -1,6 +1,7 @@
 #ifndef OPENMW_MWGUI_COMPANIONWINDOW_H
 #define OPENMW_MWGUI_COMPANIONWINDOW_H
 
+#include "pickedstack.hpp"
 #include "referenceinterface.hpp"
 #include "windowbase.hpp"
 
@@ -48,6 +49,7 @@ namespace MWGui
         SortFilterItemModel* mSortModel;
         CompanionItemModel* mModel;
         int mSelectedItem;
+        PickedStack<MWWorld::Ptr> mPicked;
         bool mUpdateNextFrame;
 
         Misc::NotNullPtr<DragAndDrop> mDragAndDrop;

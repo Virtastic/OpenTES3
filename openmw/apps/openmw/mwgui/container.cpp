@@ -98,7 +98,7 @@ namespace MWGui
         if (MyGUI::InputManager::getInstance().isControlPressed())
             count = 1;
 
-        mSelectedItem = mSortModel->mapToSource(index);
+        mPicked.set(object);
 
         if (count > 1 && !shift)
         {
@@ -122,6 +122,9 @@ namespace MWGui
     {
         if (mModel == nullptr)
             return;
+        mSelectedItem = mPicked.find(*mModel, count);
+        if (mSelectedItem == -1)
+            return;
 
         const ItemStack item = mModel->getItem(mSelectedItem);
 
@@ -134,6 +137,9 @@ namespace MWGui
     void ContainerWindow::transferItem(MyGUI::Widget* /*sender*/, std::size_t count)
     {
         if (mModel == nullptr)
+            return;
+        mSelectedItem = mPicked.find(*mModel, count);
+        if (mSelectedItem == -1)
             return;
 
         const ItemStack item = mModel->getItem(mSelectedItem);

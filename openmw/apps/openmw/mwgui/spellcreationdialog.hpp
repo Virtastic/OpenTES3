@@ -26,6 +26,8 @@ namespace MWGui
     public:
         EditEffectDialog();
 
+        bool isQuestion() const override { return true; }
+
         void onOpen() override;
         bool exit() override;
 

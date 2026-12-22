@@ -2,6 +2,7 @@
 #define MGUI_CONTAINER_H
 
 #include "itemmodel.hpp"
+#include "pickedstack.hpp"
 #include "referenceinterface.hpp"
 #include "windowbase.hpp"
 
@@ -65,6 +66,7 @@ namespace MWGui
         SortFilterItemModel* mSortModel;
         ItemModel* mModel;
         int mSelectedItem;
+        PickedStack<MWWorld::Ptr> mPicked;
         bool mUpdateNextFrame;
         bool mTreatNextOpenAsLoot;
         MyGUI::Button* mDisposeCorpseButton;

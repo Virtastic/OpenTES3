@@ -2,6 +2,7 @@
 #define MGUI_Inventory_H
 
 #include "mode.hpp"
+#include "pickedstack.hpp"
 #include "windowpinnablebase.hpp"
 
 #include "../mwrender/characterpreview.hpp"
@@ -93,6 +94,7 @@ namespace MWGui
         Misc::NotNullPtr<ItemTransfer> mItemTransfer;
 
         int mSelectedItem;
+        PickedStack<MWWorld::Ptr> mPicked;
 
         MWWorld::Ptr mPtr;
 

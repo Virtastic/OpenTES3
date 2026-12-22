@@ -217,6 +217,8 @@ namespace MWGui
     public:
         EditNoteDialog();
 
+        bool isQuestion() const override { return true; }
+
         void onOpen() override;
 
         void showDeleteButton(bool show);

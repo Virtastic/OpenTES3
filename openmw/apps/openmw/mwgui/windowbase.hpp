@@ -111,6 +111,8 @@ namespace MWGui
         void onOpen() override;
         void onClose() override;
         bool exit() override { return true; }
+        /// A question about one of the open windows: it goes when the window does (WindowManager::withdrawQuestions).
+        virtual bool isQuestion() const { return false; }
     };
 
     /// A window that cannot be the target of a drag&drop action.

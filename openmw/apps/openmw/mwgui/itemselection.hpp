@@ -20,6 +20,8 @@ namespace MWGui
     public:
         ItemSelectionDialog(const std::string& label);
 
+        bool isQuestion() const override { return true; }
+
         bool exit() override;
 
         typedef MyGUI::delegates::MultiDelegate<> EventHandle_Void;

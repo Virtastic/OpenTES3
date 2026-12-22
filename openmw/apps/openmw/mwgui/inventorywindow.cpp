@@ -358,11 +358,12 @@ namespace MWGui
             else
                 dialog->eventOkClicked += MyGUI::newDelegate(this, &InventoryWindow::dragItem);
 
-            mSelectedItem = index;
+            mPicked.set(object);
         }
         else
         {
             mSelectedItem = index;
+            mPicked.set(object);
 
             if (mTrading || mPendingControllerAction == ControllerAction::Sell)
                 sellItem(nullptr, count);
@@ -415,6 +416,9 @@ namespace MWGui
 
     void InventoryWindow::dragItem(MyGUI::Widget* /*sender*/, std::size_t count)
     {
+        mSelectedItem = mPicked.find(*mTradeModel, count);
+        if (mSelectedItem == -1)
+            return;
         ensureSelectedItemUnequipped(static_cast<int>(count));
         mDragAndDrop->startDrag(mSelectedItem, mSortModel, mTradeModel, mItemView, count);
         notifyContentChanged();
@@ -422,6 +426,9 @@ namespace MWGui
 
     void InventoryWindow::transferItem(MyGUI::Widget* /*sender*/, std::size_t count)
     {
+        mSelectedItem = mPicked.find(*mTradeModel, count);
+        if (mSelectedItem == -1)
+            return;
         ensureSelectedItemUnequipped(static_cast<int>(count));
         mItemTransfer->apply(mTradeModel->getItem(mSelectedItem), count, *mItemView);
         notifyContentChanged();
@@ -429,6 +436,9 @@ namespace MWGui
 
     void InventoryWindow::sellItem(MyGUI::Widget* /*sender*/, std::size_t count)
     {
+        mSelectedItem = mPicked.find(*mTradeModel, count);
+        if (mSelectedItem == -1)
+            return;
         ensureSelectedItemUnequipped(static_cast<int>(count));
         const ItemStack& item = mTradeModel->getItem(mSelectedItem);
         const ESM::RefId& sound = item.mBase.getClass().getUpSoundId(item.mBase);

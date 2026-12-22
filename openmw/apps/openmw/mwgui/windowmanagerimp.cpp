@@ -1494,6 +1494,8 @@ namespace MWGui
 
         if (mGuiModes.empty() || mGuiModes.back() != mode)
         {
+            withdrawQuestions();
+
             // If this mode already exists somewhere in the stack, just bring it to the front.
             if (std::find(mGuiModes.begin(), mGuiModes.end(), mode) != mGuiModes.end())
             {
@@ -1562,6 +1564,8 @@ namespace MWGui
 
     void WindowManager::popGuiMode(bool forceExit)
     {
+        withdrawQuestions();
+
         if (mDragAndDrop && mDragAndDrop->mIsOnDragAndDrop)
         {
             mDragAndDrop->finish();
@@ -1619,6 +1623,8 @@ namespace MWGui
             popGuiMode();
             return;
         }
+
+        withdrawQuestions();
 
         std::vector<GuiMode>::iterator it = mGuiModes.begin();
         while (it != mGuiModes.end())
@@ -2425,6 +2431,21 @@ namespace MWGui
                 return;
             window->setVisible(false);
             updateControllerButtonsOverlay();
+        }
+    }
+
+    // The world goes on under an open window, so a death, a guard or a killed merchant can close it or put
+    // another over it while it asks "how many?". Left up, the question held every key and click of the
+    // game, and its answer went to a window that had nothing in it any more.
+    void WindowManager::withdrawQuestions()
+    {
+        while (!mCurrentModals.empty() && mCurrentModals.back()->isQuestion())
+        {
+            WindowModal* question = mCurrentModals.back();
+            question->exit();
+            question->setVisible(false);
+            if (!mCurrentModals.empty() && mCurrentModals.back() == question)
+                break;
         }
     }
 

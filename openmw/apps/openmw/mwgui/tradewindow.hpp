@@ -1,6 +1,7 @@
 #ifndef MWGUI_TRADEWINDOW_H
 #define MWGUI_TRADEWINDOW_H
 
+#include "pickedstack.hpp"
 #include "referenceinterface.hpp"
 #include "windowbase.hpp"
 
@@ -90,6 +91,7 @@ namespace MWGui
         MyGUI::TextBox* mMerchantGold;
 
         int mItemToSell;
+        PickedStack<MWWorld::Ptr> mPicked;
 
         int mCurrentBalance;
         int mCurrentMerchantOffer;

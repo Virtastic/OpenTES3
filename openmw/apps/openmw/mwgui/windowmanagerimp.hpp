@@ -467,6 +467,7 @@ namespace MWGui
         MWWorld::Ptr mSelectedWeapon;
 
         std::vector<WindowModal*> mCurrentModals;
+        void withdrawQuestions();
 
         // Markers placed manually by the player. Must be shared between both map views (the HUD map and the map
         // window).

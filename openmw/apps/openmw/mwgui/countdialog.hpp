@@ -14,6 +14,8 @@ namespace MWGui
     {
     public:
         CountDialog();
+
+        bool isQuestion() const override { return true; }
         void openCountDialog(const std::string& item, const std::string& message, const int maxCount);
         void setCount(int count);
 
