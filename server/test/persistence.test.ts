@@ -99,7 +99,9 @@ test('playerstore repairs saved maximums the attributes contradict', async () =>
   await store.close();
   const store2 = new PlayerStore(dataDir);
   const doc = await store2.get('control');
-  assert.deepEqual(doc?.stats?.dynamic, { hp: { c: 35, b: 57 }, mp: { c: 30, b: 30 }, ft: { c: 200, b: 200 } });
+  // OT3-2191 (finding 1121): the current keeps its share of the maximum (30 of 50 is 18 of 30), as in the
+  // engine. The template's bars are long gone; what saves 30/50 today is a Fortify Intelligence.
+  assert.deepEqual(doc?.stats?.dynamic, { hp: { c: 35, b: 57 }, mp: { c: 18, b: 30 }, ft: { c: 200, b: 200 } });
   await store2.close();
   // A real racial multiplier is left alone: a Breton Atronach is 3.5x.
   const d = { stats: { level: 3, attributes: { intelligence: 50 }, dynamic: { hp: { c: 80, b: 80 }, mp: { c: 175, b: 175 }, ft: { c: 1, b: 1 } } } };

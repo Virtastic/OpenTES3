@@ -612,8 +612,16 @@ export function repairBases(doc: PlayerDoc): BaseRepair[] {
   const out: BaseRepair[] = [];
   const dyn = doc.stats?.dynamic, a = doc.stats?.attributes;
   if (!dyn || !a) return out;
-  const set = (stat: BaseRepair['stat'], d: { b: number }, to: number) => {
-    if (d.b !== to) out.push({ stat, from: d.b, to });
+  // OT3-2191 (sp-with-friends 1121): MAGICKA AND FATIGUE KEEP THEIR SHARE OF THE MAXIMUM, as in the
+  // engine whenever an attribute moves (creaturestats.cpp setAttribute, recalculateMagicka). The saved
+  // maximum has a running drain or a worn Fortify in it, this one has not, and the login puts the
+  // effect back on, which scales the current by the ratio: with the old current left standing, a full
+  // bar under Drain Intelligence was half empty after each login, and a spent bar under a Fortify
+  // Intelligence ring grew. Health is not scaled: no attribute moves its maximum after creation.
+  const set = (stat: BaseRepair['stat'], d: { c: number; b: number }, to: number) => {
+    if (d.b === to) return;
+    out.push({ stat, from: d.b, to });
+    if (stat !== 'hp' && d.b > 0) d.c = to * Math.min(1, d.c / d.b);
     d.b = to;
   };
   const at = (id: string) => typeof a[id] === 'number' ? Math.max(0, a[id] - (a[`${id}_damage`] ?? 0)) : undefined;
