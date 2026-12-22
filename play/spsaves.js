@@ -299,12 +299,16 @@
   function locksApi(){ return root.navigator && root.navigator.locks ? root.navigator.locks : null; }
   // Game tab: resolves (true) once the lock is held, false where Web Locks do not exist. Held
   // until the tab goes away.
-  function holdRunning(source, locks){
+  // Finding 1080: another tab that already runs this game makes this one wait, for as long as it is
+  // open. onWait is called once when the wait has lasted a second (an import holds the lock for less).
+  function holdRunning(source, locks, onWait){
     locks = locks || locksApi();
     if (!locks) return Promise.resolve(false);
     return new Promise(function(granted){
-      locks.request(runningLock(source), function(){ granted(true); return new Promise(function(){}); })
-        .catch(function(){ granted(false); });
+      var tell = onWait ? setTimeout(onWait, 1000) : 0;
+      var done = function(v){ if (tell) clearTimeout(tell); granted(v); };
+      locks.request(runningLock(source), function(){ done(true); return new Promise(function(){}); })
+        .catch(function(){ done(false); });
     });
   }
   // The decision, given whether the lock could be taken now (lock: null when a game holds it)

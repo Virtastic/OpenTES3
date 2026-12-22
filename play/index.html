@@ -5077,6 +5077,22 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        // key bindings and settings run against IndexedDB directly; a failure there never holds
        // the boot (the player plays with what is there and the move retries next time).
        var __userRoot = '/userdata';
+       /*SPTAB*/
+       // Finding 1080: a second tab of the same single-player game waits for the first (two running
+       // copies would write over each other's saves). The loading screen says so, over the download
+       // lines that go on behind it, and the game starts by itself once the other tab is closed.
+       var __spTabWait = (function(){
+         var iv = 0;
+         function say(){
+           window.__omwLoading.set(null, window.OmwSpSaves.sourceLabel(window.__omwSpSource) + ' is open in another tab',
+             'Close that tab and the game starts here. Only one tab at a time can use your saves.');
+         }
+         return {
+           on: function(){ if (iv) return; append('[sp] waiting: this game is open in another tab', 'warn'); say(); iv = setInterval(say, 500); },
+           off: function(){ if (!iv) return; clearInterval(iv); iv = 0; window.__omwLoading.set(null, 'Loading', ''); }
+         };
+       })();
+       /*END SPTAB*/
        if (!window.__omwMPEnabled && window.OmwSpSaves) {
          window.__omwSpSource = window.OmwSpSaves.sourceOf(location.search);
          __userRoot = window.OmwSpSaves.spPaths(window.__omwSpSource).root;
@@ -5093,8 +5109,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // The "single player running" lock before the mount: an import from the front page
            // refuses while it is held (spsaves.js holdRunning), and one already writing
            // finishes before this tab reads the store.
-           .then(function(){ return window.OmwSpSaves.holdRunning(window.__omwSpSource); })
-           .then(function(held){ if (held === false) append('[sp] no Web Locks here: an import in another tab is not blocked while this game runs'); },
+           .then(function(){ return window.OmwSpSaves.holdRunning(window.__omwSpSource, null, __spTabWait.on); })
+           .then(function(held){ __spTabWait.off(); if (held === false) append('[sp] no Web Locks here: an import in another tab is not blocked while this game runs'); },
                  function(){})
            .then(function(){ __mountUserStore(); removeRunDependency('sp-store'); });
        } else __mountUserStore();
