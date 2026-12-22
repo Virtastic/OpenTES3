@@ -992,6 +992,24 @@ test('finding 131: member-writes lists a dialogue-started global script\'s objec
   assert.deepEqual(t.memberWrites, { 'script:therdoncellcheck': { 'mournhold, the winged guar': { 'c:7:0': ['change'] } } }, JSON.stringify(t.memberWrites));
 });
 
+// OT3-1957 (finding 640): a DIALOGUE RESULT that sets another object's local in a cell the player is not in (Savile
+// Imayn, by the slave market, sells a slave who stands in the pit: `set "ciralinde".slaveStatus to 2`), and
+// one that first sends the object there (S'Bakha stands beside Savile and is put in the pit). A result that
+// writes an object of the speaker's own cell, or the speaker, is covered by the conversation's watch.
+test('finding 640: member-writes lists the cross-cell object locals a dialogue result sets', () => {
+  const t = run([[
+    glob('gamehour'),
+    scpt('slavescript', 'begin slaveScript\nshort slaveStatus\nend slaveScript'),
+    npc('savile', 'savileScript'), npc('ciralinde', 'slaveScript'), npc("s'bakha", 'slaveScript'), npc('neighbour', 'slaveScript'),
+    dial('ciralinde', 0), info({ id: 'd1', actor: 'savile', result: '"Ciralinde"->PositionCell 1030 -2660 180 180 "Tel Aruhn, Underground"\nSet "Ciralinde".slaveStatus to 2' }),
+    dial("s'bakha", 0), info({ id: 'd2', actor: 'savile', result: '"S\'Bakha"->PositionCell 1030 -2660 180 180 "Tel Aruhn, Underground"\nSet "S\'Bakha".slaveStatus to 2' }),
+    dial('background', 0), info({ id: 'd3', actor: 'savile', result: 'set neighbour.slaveStatus to 1' }),
+    cellRefs('Slave Market', [[1, 'savile'], [2, "s'bakha"], [3, 'neighbour']]),
+    cellRefs('Tel Aruhn, Underground', [[4, 'ciralinde']]),
+  ]]);
+  assert.deepEqual(t.memberWrites, { 'slave market': { 'tel aruhn, underground': { 'c:4:0': ['slavestatus'], 'c:2:0': ['slavestatus'] } } }, JSON.stringify(t.memberWrites));
+});
+
 // OT3-1882 (finding 498): a chest a client-class script counts from ANOTHER cell (boneScript, a
 // dialogue-started global, wherever the player is; staceyScript in Vivec for a chest in Ghostgate).
 // The character's own copy of it reaches their engine only with that cell's state, so after a relog

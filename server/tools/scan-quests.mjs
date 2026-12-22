@@ -466,11 +466,20 @@ export function memberWritesOf(text) {
  *  watches never saw such a write and the server refused it as out of reach, so it lived only in
  *  the engine for the session: lost at relog, and an older value the character had filed replayed
  *  over it at the target's cell entry. The server accepts exactly these cross-cell writes from a
- *  character in (or just leaving) the writer cell; the client watches these targets there. */
-export function memberWrites(placed, scripts, classes) {
+ *  character in (or just leaving) the writer cell; the client watches these targets there.
+ *  Finding 640: a DIALOGUE RESULT writes the same way (Savile Imayn, outside in the slave market, sells a
+ *  slave who stands in the pit: `set "ciralinde".slaveStatus to 2`). The writer cell is where the
+ *  speaker is placed (the info's own actor, else its cell filter); the target cell is where the same
+ *  result sends the object (PositionCell), else its home. */
+export function memberWrites(placed, scripts, classes, dials = new Map()) {
   const byObj = new Map(); // object id -> [refKey, cell][]
   for (const [refKey, p] of placed) if (p.cell) (byObj.get(p.id) ?? byObj.set(p.id, []).get(p.id)).push([refKey, p.cell]);
   const out = {};
+  const add = (w, cell, refKey, v) => {
+    if (cell === w) return; // the same cell: the own-cell reach covers it
+    const vars = (((out[w] ??= {})[cell] ??= {})[refKey] ??= []);
+    if (!vars.includes(v)) { vars.push(v); vars.sort(); }
+  };
   for (const [id, text] of scripts) {
     if (classes[id]?.run !== 'client') continue;
     const own = classes[id].attachedTo ?? [];
@@ -487,14 +496,35 @@ export function memberWrites(placed, scripts, classes) {
     for (const w of from) {
       for (const [obj, v] of writes) {
         for (const [refKey, cell] of byObj.get(obj) ?? []) {
-          if (cell === w) continue; // the same cell: the own-cell reach covers it
-          const vars = (((out[w] ??= {})[cell] ??= {})[refKey] ??= []);
-          if (!vars.includes(v)) { vars.push(v); vars.sort(); }
+          add(w, cell, refKey, v);
         }
       }
     }
   }
+  const cells = new Set([...placed.values()].flatMap((p) => (p.cell ? [p.cell] : [])));
+  for (const dial of dials.values()) {
+    for (const i of dial.infos.values()) {
+      const writes = i.result ? memberWritesOf(i.result) : [];
+      if (writes.length === 0) continue;
+      const from = i.actor ? (byObj.get(i.actor.toLowerCase()) ?? []).map(([, c]) => c)
+        : i.cell ? [...cells].filter((c) => c.startsWith(i.cell.toLowerCase())) : [];
+      for (const [obj, v] of writes) {
+        if (obj === i.actor?.toLowerCase()) continue;
+        const sent = sentTo(i.result, obj);
+        for (const [refKey, home] of byObj.get(obj) ?? []) for (const w of from) add(w, sent ?? home, refKey, v);
+      }
+    }
+  }
   return out;
+}
+
+/** The interior a result's `"obj"->PositionCell x y z r "Cell"` puts `obj` in (lowercased), if any. */
+function sentTo(text, obj) {
+  for (const raw of text.split(/\r?\n/)) {
+    const m = stripComment(raw).trim().toLowerCase().match(/^(?:"([^"]+)"|([a-z_][\w']*))\s*->\s*positioncell\b.*"([^"]+)"\s*$/);
+    if (m && (m[1] ?? m[2]) === obj) return m[3];
+  }
+  return undefined;
 }
 
 /** Finding 498 (OT3-1882): container-reads.json -- cellKey -> refKey -> [items]: the placed containers a
@@ -3010,7 +3040,7 @@ export function scan(files, opts = {}) {
   // OT3-780, and the other NPCs whose dialogue lowers a bounty (OT3-1063 finding 052).
   const memberReadRefs = memberReads(db.placed, db.scripts, classes); // finding 117 (OT3-1580)
   report.memberReads = Object.values(memberReadRefs).reduce((n, c) => n + Object.keys(c).length, 0);
-  const memberWriteRefs = memberWrites(db.placed, db.scripts, classes); // finding 130 (OT3-1594)
+  const memberWriteRefs = memberWrites(db.placed, db.scripts, classes, db.dials); // finding 130 (OT3-1594)
   const contReads = containerReads(db.placed, db.scripts, classes, db.kinds); // finding 498 (OT3-1882)
   report.containerReads = Object.values(contReads).reduce((n, c) => n + Object.keys(c).length, 0);
   const clientLocals = clientLocalRefs(db.placed, classes); // finding 185
