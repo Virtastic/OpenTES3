@@ -681,7 +681,7 @@ played. Tier 3: played, changed since. Tier 4: the rest. Inside a tier, plans so
 
 **The other endings (`--endings`, OT3-2308).** One character plays one way through a quest. A stage only another
 way reaches gets a plan and a character of its own (`hh_bankfraud+100`), played from the quest's start with no
-hook on its journal: 347 plans more, tier 5, after the rest. Off unless asked for.
+hook on its journal: 372 plans more, tier 5, after the rest. Off unless asked for.
 
 **What a step may ask of the runner:** `before` (lines asked first in the same talk), `leave` (the answer that
 puts a menu off, given before goodbye), `spots` (a speaker a script puts at one of several places), `bring` (a

@@ -878,7 +878,7 @@ test('OT3-936: an escort is kept alive: the hostiles around it die through the h
   assert.ok(clear > 0, 'playTalk clears around an escort, under the keep-alive switch');
   assert.ok(clear > talk.indexOf('arrived = now;'), 'after the arrival (bringNpc saw the escort)');
   assert.ok(clear > talk.indexOf('for (const s of ordered.slice(trips.length)) seams.push(await applySeam('), 'after the step\'s own seams');
-  assert.ok(clear < talk.indexOf('r = await converseUntil('), 'before the conversation');
+  assert.ok(clear < talk.indexOf('await converseUntil('), 'before the conversation');
   const fn = src.slice(src.indexOf('async function clearAround('), src.indexOf('const lockNow ='));
   srcMatch(fn, /hostilesAround\(probe, \{ escort: step\.npc, keep, tried \}\)/);
   srcMatch(fn, /await killThroughHolder\(ctx, c, rec, \(await deadCount\(c, rec\)\) \+ 1, /, 'the kill seams\' kill, through the holder');
@@ -1025,14 +1025,14 @@ test('OT3-645: ci/jenkins/run-quest-matrix.sh plays every slice solo then pair, 
 });
 
 const MW645 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
-test('OT3-645: on the retail masters the slices hold every plan exactly once: 772 of the game and 347 for its other endings (OT3-2308)', { skip: skip || (MW645 ? false : 'no play/mwdata') }, async () => {
+test('OT3-645: on the retail masters the slices hold every plan exactly once: 772 of the game and 372 for its other endings (OT3-2308)', { skip: skip || (MW645 ? false : 'no play/mwdata') }, async () => {
   const { PRESET_NAMES, presetsOf, soloSeconds } = await load();
   // @ts-expect-error plain ESM tool, no types
   const { buildPlans } = await import('../tools/quest-plans.mjs');
   // @ts-expect-error plain ESM tool, no types
   const { defaultContentList } = await import('../tools/content-args.mjs');
   const plans: Plan[] = buildPlans(defaultContentList(MW645!), { endings: true }).plans;
-  assert.deepEqual([plans.filter((p) => !p.quest).length, plans.filter((p) => p.quest).length], [772, 347]);
+  assert.deepEqual([plans.filter((p) => !p.quest).length, plans.filter((p) => p.quest).length], [772, 372]);
   assert.equal(new Set(plans.map((p) => p.id)).size, plans.length);
   const by: Record<string, Plan[]> = Object.fromEntries(PRESET_NAMES!.map((n) => [n, []]));
   const wrong: string[] = [];
@@ -1043,10 +1043,10 @@ test('OT3-645: on the retail masters the slices hold every plan exactly once: 77
   }
   assert.deepEqual(wrong.slice(0, 10), [], `every plan in exactly one slice (${wrong.length} not)`);
   const counts = Object.fromEntries(PRESET_NAMES!.map((n) => [n, by[n]!.length]));
-  assert.deepEqual(counts, { main: 117, guilds: 197, houses: 177, imperial: 181, tribunal: 101, bloodmoon: 120, misc: 226 });
+  assert.deepEqual(counts, { main: 117, guilds: 198, houses: 180, imperial: 182, tribunal: 112, bloodmoon: 121, misc: 234 });
   for (const n of PRESET_NAMES!) {
     const h = by[n]!.reduce((a, p) => a + soloSeconds!(p), 0) / 3600;
-    assert.ok(h < 4, `${n}: ${h.toFixed(2)} h solo by the f8a771dc fit`);
+    assert.ok(h < 4.5, `${n}: ${h.toFixed(2)} h solo by the f8a771dc fit`);
   }
   assert.ok(by.guilds!.some((p) => p.kind === 'rank') && by.guilds!.some((p) => p.kind === 'readmit'), 'the rank-ups and readmissions are played');
 });

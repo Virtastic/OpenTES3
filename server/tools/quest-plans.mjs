@@ -1350,19 +1350,27 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     if (!tried.has(key)) tried.set(key, planQuest(q, not));
     return tried.get(key);
   }
-  function wayTo(q, stage, exclude, most = 60) {
-    const tries = [new Map([...exclude].filter(([s]) => s !== stage)), new Map()], seen = new Set();
-    for (let n = 0; n < tries.length && n < most; n++) {
-      const not = tries[n], plan = pathWithout(q, not), k = plan.steps.findIndex((x) => x.stage === stage && x.act !== 'hook');
-      if (k >= 0 && !plan.steps.slice(0, k + 1).some(shut)) return structuredClone(plan);
-      const without = (st) => {
+  const ways = new Map(); // quest -> what the ways found so far left out, each with the stage it led to
+  function wayTo(q, stage, exclude, most = 150) {
+    // Endings lie side by side (TR09_Journalist 100, 110 and 120: the same bribe, another answer): the ways
+    // already found come first, without the stage they led to, then with one stage more.
+    const less = (w, st) => new Map([...w].filter(([s]) => s !== st));
+    const found = (ways.get(q.id) ?? []).map((w) => less(w, stage)), near = [...found, ...found.flatMap((w) => [...w.keys()].map((st) => less(w, st)))];
+    const tries = [...near, less(exclude, stage), new Map()], guesses = [], seen = new Set();
+    for (let n = 0; n < near.length + most && (tries.length || guesses.length); n++) {
+      const not = (n >= near.length && n % 2 ? guesses.shift() ?? tries.shift() : tries.shift() ?? guesses.shift()), plan = pathWithout(q, not), k = plan.steps.findIndex((x) => x.stage === stage && x.act !== 'hook');
+      if (k >= 0 && !plan.steps.slice(0, k + 1).some(shut)) {
+        ways.set(q.id, [...(ways.get(q.id) ?? []), new Map([...not, [stage, `not on the way`]])]);
+        return structuredClone(plan);
+      }
+      const without = (st, to = tries) => {
         if (st === null || st === undefined || st === stage || not.has(st)) return;
         const more = new Map([...not, [st, `not on the way to ${stage}`]]), key = [...more.keys()].sort((a, b) => a - b).join();
-        if (!seen.has(key)) { seen.add(key); tries.push(more); }
+        if (!seen.has(key)) { seen.add(key); to.push(more); }
       };
       // Not there at all: a step before it took the other branch, or one after it went past it. Else without
       // what shut it, or what shut the first step before it that is shut, or without that step.
-      if (k < 0) { for (const x of plan.steps.filter((x) => x.stage < stage && !not.has(x.stage)).reverse()) without(x.stage); continue; }
+      if (k < 0) { for (const x of plan.steps.filter((x) => x.stage < stage && !not.has(x.stage)).reverse()) without(x.stage, guesses); continue; } // no cause known: a guess, every other try
       const e = plan.steps.slice(0, k).findIndex(shut);
       if (e >= 0) { without(causeOf(plan.steps, e, q.id)); without(plan.steps[e].stage); }
       without(causeOf(plan.steps, k, q.id));
@@ -1398,7 +1406,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       const line = step.mayAnswerFirst?.[0];
       // Crime level (function 43): the same ending, for whoever has a price on their head (Larrius Varro 30).
       const wanted = line && infoById.get(line)?.conds.some((c) => { const k = decodeCond(c); return k.kind === 'func' && k.fn === 43 && compare(0, k.cmp, k.value); });
-      trial.set(stage, found ? `another way through the quest: plan ${id}` : wanted ? `only with a price on your head: INFO ${line} answers everybody else` : `no way there: ${line ? `INFO ${line} answers before INFO ${step.expectInfo}` : (step.seams ?? []).find((x) => x.k === 'unsupported')?.what} whichever way the quest is played`);
+      trial.set(stage, found ? `another way through the quest: plan ${id}` : wanted ? `only with a price on your head: INFO ${line} answers everybody else` : `${line && !infoById.get(step.expectInfo)?.actor ? 'no way there with the speakers a plan can name (a nameless line, others may say it)' : 'no way there'}: ${line ? `INFO ${line} answers before INFO ${step.expectInfo}` : (step.seams ?? []).find((x) => x.k === 'unsupported')?.what} whichever way the quest is played`);
       const again = planQuest(q, trial);
       const hooks = (p) => p.steps.filter((x) => x.act === 'hook').length;
       if (hooks(again) > hooks(main)) { // the rest of the quest stands on this stage: the step stays
@@ -1414,12 +1422,14 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     // What no path plays though nothing in the files forbids it: the main path took a branch it did not come
     // back from (mv_strayedpilgrim 40 to 100). A plain "another branch" stays what it was: said, not played.
     const setters_ = (st) => (setters.get(`${q.id}:${st}`) ?? []).length > 0;
-    for (const st of [...main.stages].reverse()) {
+    for (const st of endings ? [...main.stages].reverse() : []) { // a long search, for --endings alone
       const has = (p) => p.steps.some((x) => x.stage === st && !shut(x));
       const why = main.skipped.find((x) => x.stage === st)?.why ?? '';
       if (main.steps.some((x) => x.stage === st) || others.some(has) || !setters_(st) || /^(?:another branch|another way|no way|only with|no setter|no placed|a creature)/.test(why)) continue;
-      const found = wayTo(q, st, exclude, 40);
-      if (!found || found.steps.some((x) => x.act === 'hook')) continue;
+      const found = wayTo(q, st, exclude, 150);
+      if (!found) continue;
+      const hook = found.steps.findIndex((x) => x.act === 'hook'); // past the stage: the way ends before it
+      if (hook >= 0) found.steps = found.steps.slice(0, hook);
       others.push(Object.assign(found, { id: `${q.id}+${st}`, quest: q.id }));
       const said = main.skipped.find((x) => x.stage === st);
       if (said) said.why = `another way through the quest: plan ${q.id}+${st}`; else main.skipped.push({ stage: st, why: `another way through the quest: plan ${q.id}+${st}` });
