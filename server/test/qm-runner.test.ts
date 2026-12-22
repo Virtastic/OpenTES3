@@ -1143,7 +1143,7 @@ test('OT3-1030: run-quest-matrix.sh --presets fullgame plays every slice solo th
 });
 
 const MW1030 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
-test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estimate is 2476 steps, about 11 h solo and 23 h pair', { skip: skip || (MW1030 ? false : 'no play/mwdata') }, async () => {
+test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estimate is 2475 steps, about 11 h solo and 23 h pair', { skip: skip || (MW1030 ? false : 'no play/mwdata') }, async () => {
   const { presetFilter, estimatePresets, PRESET_NAMES } = await load();
   // @ts-expect-error plain ESM tool, no types
   const { buildPlans } = await import('../tools/quest-plans.mjs');
@@ -1155,7 +1155,7 @@ test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estima
   assert.equal(plans.length, 772);
   const e = estimatePresets!(plans, ['fullgame']);
   assert.deepEqual(e.slices.map((r) => [r.preset, r.plans]), PRESET_NAMES!.map((n) => [n, { main: 104, guilds: 160, houses: 133, imperial: 144, tribunal: 59, bloodmoon: 67, misc: 105 }[n]]));
-  assert.deepEqual([e.total.plans, e.total.withSteps, e.total.steps], [772, 755, 2476]);
+  assert.deepEqual([e.total.plans, e.total.withSteps, e.total.steps], [772, 755, 2475]);
   assert.ok(e.total.soloH > 10.5 && e.total.soloH < 12, `solo ${e.total.soloH.toFixed(2)} h`);
   assert.ok(e.total.pairH > 21 && e.total.pairH < 24, `pair ${e.total.pairH.toFixed(2)} h`);
   for (const r of e.slices) assert.ok(r.pairH < 12, `${r.preset}: ${r.pairH.toFixed(2)} h pair fits one 720-minute s710 budget`);

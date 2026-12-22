@@ -216,6 +216,7 @@ export function footprints(plans, src) {
       for (const s of step.seams ?? []) {
         if (s.k === 'journal') add(dom, `j:${s.quest}`, s.value);
         else if (s.k === 'global') add(dom, `g:${s.name}`, s.value);
+        else if (s.k === 'vampire') { add(dom, 'g:pcvampire', 1); add(dom, 'g:vampclan', ['aundae', 'berne', 'quarra'].indexOf(s.clan) + 1); last ??= 'it makes the character a vampire, whom most people will not speak to'; }
         else if (s.k === 'item') add(dom, `i:${s.id}`, s.n);
         else if (s.k === 'faction') for (let r = 1; r <= s.rank; r++) add(dom, `f:${s.id}`, r);
         else if (s.k === 'expel') add(dom, `x:${s.faction}`, 1);

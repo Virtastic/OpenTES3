@@ -31,6 +31,7 @@
 // A quest plan whose journal no record of the load order writes is `orphan: true` (OT3-888).
 // A SEAM is { k, ... } with k one of: journal (quest, value), global (name, value), item (id, n),
 // faction (id, rank: 1-based), skill (id, value), attribute (id, value), reputation (faction, value),
+// vampire (clan: the game's own Vampire_<Clan>_PC script; OT3-2378),
 // disposition (npc, value), local (npc, name, value), dead (npc, n?, cell, pos, spots?: every placed
 // body when n > 1, OT3-884), expel (faction), level (value), hour (value, why: the character's
 // clock, for a local the speaker's script sets from GameHour; OT3-888),
@@ -112,6 +113,8 @@ const CMP = ['eq', 'ne', 'gt', 'ge', 'lt', 'le'];
 /** Functions about the NPC's own state (Reputation, FactionRankDiff, Detected, Alarmed, Level,
  *  Attacked, Health, CreatureTarget, FriendHit, Fight, Hello, Alarm, Flee, ShouldAttack): seamsFor
  *  judges them leniently, so a greeting filtering on one is not predicted to answer. */
+/** The vampire clans in the order of the game's VampClan (1, 2, 3). */
+const CLANS = ['aundae', 'berne', 'quarra'];
 const NPC_STATE_FN = new Set([3, 47, 48, 49, 61, 62, 64, 65, 66, 67, 68, 69, 70, 71]);
 const EASY_FN = { 4: 100, 7: 100, 8: 50, 9: 100, 43: 0, 40: 0, 41: 0, 58: 0, 60: 0, 72: 0, 73: 0, 3: 0, 47: 0, 48: 0, 49: 0, 65: 0, 66: 0, 67: 0, 68: 0, 69: 0, 70: 0, 71: 0, 62: 0, 63: 0, 64: 0 };
 
@@ -131,6 +134,34 @@ export function satisfying(cmp, v) {
   if (cmp === 'lt') return v > 0 ? 0 : null;
   if (cmp === 'ne') return v === 0 ? 1 : 0;
   return null;
+}
+/** When a script disables and enables its own owner, by the journal alone: { hide, show }, each a list
+ *  of guards, each a list of { quest, cmp, value }. Null when it never does, or when anything else than
+ *  the journal, its own `enabled` local, GetDisabled or MenuMode is in a guard. */
+export function journalPresence(text) {
+  const out = { hide: [], show: [] }, stack = [];
+  const read = (expr) => {
+    const e = expr.replace(/[()]/g, ' ').trim();
+    if (/^(getdisabled|menumode|enabled)\s*(==|!=)\s*[01]$/i.test(e)) return [];
+    const m = /^getjournalindex\s*,?\s*"?([^"]+?)"?\s*(==|!=|>=|<=|>|<)\s*(\d+)$/i.exec(e);
+    return m ? [{ quest: m[1].trim().toLowerCase(), cmp: { '==': 'eq', '!=': 'ne', '>=': 'ge', '<=': 'le', '>': 'gt', '<': 'lt' }[m[2]], value: Number(m[3]) }] : null;
+  };
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.replace(/;.*$/, '').trim(), head = /^(if|elseif|else|endif)\b\s*(.*)$/i.exec(line);
+    if (head) {
+      const k = head[1].toLowerCase();
+      if (k !== 'if') stack.pop();
+      if (k === 'if' || k === 'elseif') stack.push(read(head[2]));
+      else if (k === 'else') stack.push(null);
+      continue;
+    }
+    const m = /^(enable|disable)\b/i.exec(line);
+    if (!m) continue;
+    if (stack.includes(null)) return null;
+    const guard = stack.flat();
+    if (guard.length) out[m[1].toLowerCase() === 'enable' ? 'show' : 'hide'].push(guard);
+  }
+  return out.hide.length && out.show.length ? out : null;
 }
 /** The refs a script or result line enables (`"Ulyne Henim"->Enable`, `ghost_npc_peakstar->Enable`),
  *  lower case. */
@@ -432,6 +463,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
   }
   // Each actor's own script (OT3-871: a local seam the script recomputes every frame cannot hold).
   const scriptOf = new Map();
+  const selfShown = new Map(); // script -> journalPresence
   for (const [sid, objs] of db.attached) for (const o of objs) scriptOf.set(o, sid);
   // MOVES (OT3-871): a line or a script that PositionCells an NPC sends the later steps to the new
   // spot. Caius's "orders" (A1_10) puts Mehra Milo in the Ministry of Truth's holding cells;
@@ -648,6 +680,13 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
         } else if (c.fn === 38 || c.fn === 44 || c.fn === 45 || c.fn === 63) {
           // TalkedToPc (or a speaker-less sex/race test): what the greeting just did; the run decides.
           seams.push({ k: 'requires', what: `function #${c.fn} ${c.cmp} ${c.value}` });
+        } else if (c.fn === 60) { // PcVampire (OT3-2378)
+          if (compare(state.globals.get('pcvampire') === 1 ? 1 : 0, c.cmp, c.value)) continue;
+          // The clan the line names, else the speaker's own, else any.
+          const named = info.conds.map(decodeCond).find((d) => d.kind === 'global' && d.name === 'vampclan' && d.cmp === 'eq')?.value;
+          const clan = CLANS[named - 1] ?? CLANS.find((x) => String(npc?.faction ?? '').includes(x)) ?? CLANS[0];
+          if (v >= 1 && !(state.globals.get('pcvampire'))) seams.push({ k: 'vampire', clan });
+          else seams.push({ k: 'unsupported', what: `function #60 ${c.cmp} ${c.value}` }); // nothing here cures one
         } else if (c.fn === 5) { // PcReputation
           if (compare(0, c.cmp, c.value)) continue;
           seams.push(v === null ? { k: 'unsupported', what: `PC reputation ${c.cmp} ${c.value}` } : { k: 'pcreputation', value: v });
@@ -671,6 +710,8 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       if (!fac) return null;
       if ((state.faction.get(fac) ?? 0) < extra.pcRank + 1) seams.push({ k: 'faction', id: fac, rank: extra.pcRank + 1 });
     }
+    const bitten = seams.find((x) => x.k === 'vampire');
+    if (bitten) for (let i = seams.length - 1; i >= 0; i--) if (seams[i].k === 'global' && (seams[i].name === 'pcvampire' || (seams[i].name === 'vampclan' && CLANS[seams[i].value - 1] === bitten.clan))) seams.splice(i, 1); // the turning sets them
     if (npc && extra && extra.disposition > dispositionOf(npc, state)) {
       // The runner's seam is ModDisposition by `value`: enough to lift even a base below 0.
       seams.push({ k: 'disposition', npc: npc.id, value: Math.max(extra.disposition, Math.ceil(extra.disposition - dispositionOf(npc, state, false))) });
@@ -815,6 +856,25 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     }
     return null;
   }
+  /** The journal seam that brings out a speaker whose own script hides them (OT3-2308: Constans
+   *  Atrius is disabled until CO_9 10 or CO_12a 40), applied to `sim`; none when they are out, when
+   *  only the plan's own quest brings them, or when more than the journal decides it. */
+  function wakes(npc, sim, chain, questId) {
+    const own = ownPresence(npc.id);
+    if (!own) return [];
+    const holds = (g) => g.every((c) => compare(sim.journal.get(c.quest) ?? 0, c.cmp, c.value));
+    if (!own.hide.some(holds) || own.show.some(holds)) return [];
+    for (const g of own.show) {
+      const v = g.length === 1 ? satisfying(g[0].cmp, g[0].value) : null;
+      if (!v || g[0].quest === questId || v <= (sim.journal.get(g[0].quest) ?? 0)) continue;
+      if (chain.some((l) => l.info.conds.map(decodeCond).some((d) => d.kind === 'journal' && d.name === g[0].quest && !compare(v, d.cmp, d.value)))) continue;
+      const seam = { k: 'journal', quest: g[0].quest, value: v };
+      applySeam(sim, seam);
+      return [seam];
+    }
+    return [];
+  }
+  const ownPresence = (id) => { const sid = scriptOf.get(id); if (!sid) return null; if (!selfShown.has(sid)) selfShown.set(sid, journalPresence(db.scripts.get(sid))); return selfShown.get(sid); };
   /** The greeting `npc` answers with, once every one that ends the talk or opens a choice has been
    *  stopped where a seam can stop it (added to `seams`, applied to `sim`): a filter of it failed by
    *  a later stage of ANOTHER quest (Felvan Ienith's "journal MS_Warlords < 50" Goodbye) or an item
@@ -911,8 +971,8 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       const lead = [...dial.infos.values()];
       const domFor = (n) => lead.slice(0, lead.indexOf(chain[0].info)).some((x) => dominates(x, chain[0].info, n));
       if (domFor(npc)) npc = chainSpeakers(chain, nearCell).find((n) => !domFor(n)) ?? npc;
-      const seams = [];
       const sim = cloneState(state);
+      const seams = wakes(npc, sim, chain, questId);
       let ok = true, first = [];
       for (const [li, link] of chain.entries()) {
         const s = seamsFor(link.info, sim, npc);
@@ -1032,6 +1092,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
   function applySeam(s, x) {
     if (x.k === 'journal') s.journal.set(x.quest, x.value);
     else if (x.k === 'global') s.globals.set(x.name, x.value);
+    else if (x.k === 'vampire') { s.globals.set('pcvampire', 1); s.globals.set('vampclan', CLANS.indexOf(x.clan) + 1); }
     else if (x.k === 'item') s.items.set(x.id, (s.items.get(x.id) ?? 0) + x.n);
     else if (x.k === 'dead') s.dead.add(x.npc);
     else if (x.k === 'faction') s.faction.set(x.id, Math.max(s.faction.get(x.id) ?? 0, x.rank));

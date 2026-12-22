@@ -745,3 +745,26 @@ test('OT3-2308: a readmission is asked of a speaker of that faction whose greeti
   assert.deepEqual([cult.npc, cult.expectInfo, cult.choices], ['crito', 'cult-ask', [{ n: 1, expectInfo: 'cult-paid' }]]);
   assert.equal(p['readmit:thieves'].steps[0].expectInfo, 'thief-ask');
 });
+
+test('OT3-2378: a line only a vampire hears makes the character one, of the clan the line or its speaker names (VA_VampChild, VA_VampDust)', () => {
+  const p = run([...quest('q_clan', [10, 20], 20), ...quest('q_any', [1], 1), ...quest('q_own', [1], 1),
+    dial('greeting 5', 2), info({ id: 'g-dead', actor: 'raxle', conds: [['01601', 1]], result: 'Goodbye' }), info({ id: 'g-any' }), // PcVampire != 1
+    dial('errand', 0),
+    info({ id: 'e-one', actor: 'raxle', conds: [['04JX0q_clan', 0], ['01600', 1], ['02sX0vampclan', 2]], result: 'Journal q_clan 10' }),
+    info({ id: 'e-two', actor: 'raxle', conds: [['04JX0q_clan', 10], ['01600', 1]], result: 'Journal q_clan 20' }),
+    dial('dust', 0), info({ id: 'd', actor: 'siri', conds: [['01600', 1]], result: 'Journal q_any 1' }),
+    dial('blood', 0), info({ id: 'b', actor: 'dhau', conds: [['01600', 1]], result: 'Journal q_own 1' }),
+    fact('clan quarra', [0]), npc('raxle'), npc('siri'), npc('dhau', { faction: 'clan quarra' }), ...hall('raxle', 'siri', 'dhau')]).byId;
+  assert.deepEqual(p.q_clan.steps.map((s: { seams: object[] }) => s.seams), [[{ k: 'vampire', clan: 'berne' }], []], 'once is enough, and it opens the greeting');
+  assert.deepEqual([p.q_any.steps[0].seams, p.q_own.steps[0].seams], [[{ k: 'vampire', clan: 'aundae' }], [{ k: 'vampire', clan: 'quarra' }]]);
+  assert.equal(p.q_clan.class, 'seams');
+});
+
+test('OT3-2308: a speaker whose own script hides them until another quest\'s stage is met at that stage (CO_13a 60: Constans Atrius is not in the shrine before CO_9 10)', () => {
+  const recs = (q: string) => [...quest('q_end', [60], 60), ...quest('q_nine', [10, 50], 50),
+    scpt('constans', `begin constans\nshort enabled\nif ( enabled == 0 )\nif ( GetDisabled == 0 )\nif ( GetJournalIndex "${q}" < 10 )\nDisable\nendif\nendif\nendif\nif ( enabled == 0 )\nif ( GetDisabled == 1 )\nif ( GetJournalIndex "${q}" >= 10 )\nEnable\nset enabled to 1\nendif\nendif\nendif\nend`),
+    dial('greeting 1', 2), info({ id: 'g', actor: 'con', conds: [['04JX4q_end', 60]], result: 'Journal q_end 60' }),
+    npc('con', { script: 'constans' }), ...hall('con')];
+  assert.deepEqual(run(recs('q_nine')).byId.q_end.steps[0].seams, [{ k: 'journal', quest: 'q_nine', value: 10 }]);
+  assert.deepEqual(run(recs('q_end')).byId.q_end.steps[0].seams, [], 'the plan\'s own quest is not moved for it');
+});
