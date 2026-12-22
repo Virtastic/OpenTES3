@@ -17,6 +17,7 @@ const LOST = /Error adding NPC part|RigGeometry did not find bone/i;
 
 export default async function run(ctx) {
   const c = await ctx.launchClient('s1911-cat', '', BOOT);
+  await c.dismissTour(); // the first-join card takes the Escape that closes the windows
   // ui:Interface opens the inventory, map, magic and stats windows (s1011); Escape closes them.
   const windows = async (what) => {
     await c.cmd('ui:Interface');
