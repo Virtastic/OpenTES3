@@ -205,6 +205,9 @@ export interface Player {
   // guest's murder and let the guest walk. Set on join from the world's view, updated on
   // every CrimeUpdate, and what AvatarState carries.
   bounty?: number;
+  /** Finding 560: the last figure this client CLAIMED and we took (CrimeUpdate). It knows that much,
+   *  whatever older `base` it still names (quests.ts crime). Unset at every join (seedBounty). */
+  bountyClaimed?: number;
   // PlayerActiveSpells budget (playerstate.ts handleActiveSpells).
   activeOpsWindowAt?: number;
   activeOpsInWindow?: number;

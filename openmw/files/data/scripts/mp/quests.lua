@@ -207,7 +207,7 @@ local globalQueued = {} -- name -> true while it is in globalQueue
 local factions = {} -- factionId -> fingerprint string
 local factionsSeeded = false
 local bounty = nil -- last seen crime level
-local serverBounty = nil -- crime-law F7: the last server total we applied (sent as `base`)
+local serverBounty = nil -- crime-law F7: the server total we know of: the last it said, or our last claim (finding 560); sent as `base`
 local peerLevel = {} -- peer only: last level per avatar id (or 'shared'), backlog 140
 
 -- THE AVATAR'S BOUNTY IS THE SERVER'S NEWEST WORD (OT3-278), peer only. Two messages carry it:
@@ -574,6 +574,9 @@ local function diffCrime()
         -- crime-law F7: `base`, the server total we last applied, so a claim that crosses a
         -- peer-reported raise in flight is read relative to it, not as a drop.
         outbox.send('CrimeUpdate', { bounty = level, base = serverBounty, kind = kind })
+        -- OT3-1063 finding 560: what we claimed we know. Left at the login's 0, the paid fine was
+        -- { 0, base 0 }: "no change" to a record of 35, so the thief paid and stayed wanted.
+        serverBounty = level
     end
 end
 
@@ -591,6 +594,14 @@ end
 function quests.noteServerBounty(n)
     n = tonumber(n)
     if n ~= nil then serverBounty = n end
+end
+-- The peer reported a crime of ours (MP_PlayerCrime): `total` is the server's new record. Returns the
+-- level our player must carry: that total plus what we have not claimed yet (the diff runs once a
+-- second): a theft just made is added to it, a fine just paid stays paid (finding 560).
+function quests.levelAfterRaise(level, total)
+    local unsent = serverBounty ~= nil and level - serverBounty or math.max(0, level - total)
+    quests.noteServerBounty(total)
+    return math.max(0, math.floor(total + unsent + 0.5))
 end
 
 -- ================================================================== dialogue topics

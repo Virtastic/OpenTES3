@@ -8861,8 +8861,8 @@ do
   do -- crime-law F7: a client applies the PlayerCrime total once and sends its base
     local gl = src('openmw/files/data/scripts/mp/global.lua')
     local ql = src('openmw/files/data/scripts/mp/quests.lua')
-    check('MP_PlayerCrime with a total sets max(own, total), never adds it on top',
-      gl:find("types.Player.setCrimeLevel(player, math.max(level, math.floor(data.total + 0.5)))", 1, true) ~= nil)
+    check('MP_PlayerCrime with a total takes that total, never adds the increment on top',
+      gl:find("types.Player.setCrimeLevel(player, quests.levelAfterRaise(level, data.total))", 1, true) ~= nil)
     check('the client CrimeUpdate carries the server base it last applied',
       ql:find("outbox.send('CrimeUpdate', { bounty = level, base = serverBounty, kind = kind })", 1, true) ~= nil)
     -- Finding 201 (clean HUD): a reported crime raises the bounty and says nothing in chat.
@@ -23563,6 +23563,41 @@ do
   c = crimes()
   check('a witnessed pickpocket tags its raise pickpocket', c[#c].bounty == 30 and c[#c].kind == 'pickpocket')
   package.loaded['scripts.mp.quests'] = nil
+
+  -- Finding 560: OUR OWN CLAIMS MOVE THE BASE. Base stayed the login's 0, so the paid fine went out
+  -- as { 0, base 0 } and the server read "no change": 35 gold paid and still wanted for 35.
+  do
+    local e2, q2 = questEnv()
+    local lv, t2 = 0, 0
+    e2.types.Player.getCrimeLevel = function() return lv end
+    e2.types.Player.setCrimeLevel = function(_, n) lv = n end
+    local function sentCrimes()
+      local out = {}
+      for _, c2 in ipairs(e2.calls.events) do if c2.name == 'CrimeUpdate' then out[#out + 1] = c2.body end end
+      return out
+    end
+    local function tick2() t2 = t2 + 1.1; e2.advance(1.1); q2.tick(t2) end
+    q2.handlers.MP_CrimeUpdate({ bounty = 0 }) -- the login's record
+    tick2()
+    e2.calls.events = {}
+    lv = 35; tick2()
+    lv = 70; tick2()
+    lv = 0; tick2()
+    local s2 = sentCrimes()
+    check('finding 560: each claim names the one before it as its base (theft, theft, the paid fine)', #s2 == 3
+      and s2[1].base == 0 and s2[2].base == 35 and s2[3].bounty == 0 and s2[3].base == 70,
+      s2[2] and s2[3] and (tostring(s2[2].base) .. ' ' .. tostring(s2[3].base)) or tostring(#s2))
+    -- A peer raise (PlayerCrime total) keeps what we have not told the server yet: a theft of 10...
+    lv = 10
+    check('finding 560: an unsent theft is added to the peer\'s new total', q2.levelAfterRaise(lv, 40) == 50, tostring(q2.levelAfterRaise and 'x'))
+    lv = 50; e2.calls.events = {}; tick2()
+    s2 = sentCrimes()
+    check('...and claimed against that total', #s2 == 1 and s2[1].bounty == 50 and s2[1].base == 40)
+    -- ...and a fine paid in the same second is not undone by the raise.
+    lv = 0
+    check('finding 560: a fine paid just before a raise leaves only the raise', q2.levelAfterRaise(lv, 90) == 40)
+    package.loaded['scripts.mp.quests'] = nil
+  end
 
   -- the peer: MP_CrimeShout -> the nearest live NPC near the avatar says 'thief'
   fresh()

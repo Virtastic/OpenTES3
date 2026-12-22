@@ -1791,6 +1791,7 @@ export class Quests {
   // only ever writes a personal bounty to the player's own doc, so read it from there).
   seedBounty(player: Player): void {
     player.bounty = this.ctx.players.getCached(player.charId)?.bounty ?? 0;
+    delete player.bountyClaimed;
   }
 
   sendJournalSync(player: Player): void {
@@ -2704,7 +2705,13 @@ export class Quests {
     // added to the current record instead of being read as a drop (which refused the client's
     // theft, flagged an honest player and, with the late PlayerCrime, counted the raise twice).
     const baseRaw = finite(body.get('base'));
-    const base = baseRaw !== undefined && baseRaw >= 0 ? baseRaw : undefined;
+    // OT3-1063 finding 560: AND ITS OWN CLAIMS. `base` was only ever what the server had SAID, so a
+    // client that logged in at 0 and stole 35 still named base 0 with the paid fine: 35 + (0 - 0)
+    // kept the bounty, handed it back, and the guard took the gold again (live 2026-12-18); a second
+    // theft of 35 made 105. What this client claimed and we took, it knows; only a raise it has not
+    // heard of (the peer's) lies above that.
+    const said = baseRaw !== undefined && baseRaw >= 0 ? baseRaw : undefined;
+    const base = said === undefined ? undefined : Math.max(said, player.bountyClaimed ?? 0);
     const claimed = bounty;
     if (player.system !== true && base !== undefined && base < (player.bounty ?? 0)) {
       bounty = Math.min(MAX_BOUNTY, Math.max(0, (player.bounty ?? 0) + (claimed - base))); // integration: the rebased figure keeps wire's bound
@@ -2752,6 +2759,7 @@ export class Quests {
     }
     this.ctx.players.update(player.charId, (doc) => (doc.bounty = bounty));
     player.bounty = bounty;
+    player.bountyClaimed = claimed;
     (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty, byId: player.id, ...this.charKey(player), ...(typeof kind === 'string' ? { kind } : {}) });
     if (before > 0 && bounty === 0 && player.system !== true) this.crimeCleared(player);
     if (bounty !== claimed) player.peer.sendEvent('CrimeUpdate', { bounty }); // converge the client

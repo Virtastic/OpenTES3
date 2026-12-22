@@ -2267,8 +2267,7 @@ local eventHandlers = {
             if type(data.total) == 'number' then
                 -- crime-law F7: the server's new record. Idempotent: a CrimeUpdate echo that
                 -- already carried this raise is not added to again.
-                quests.noteServerBounty(data.total)
-                types.Player.setCrimeLevel(player, math.max(level, math.floor(data.total + 0.5)))
+                types.Player.setCrimeLevel(player, quests.levelAfterRaise(level, data.total))
             else
                 types.Player.setCrimeLevel(player, math.max(0, math.floor(level + data.bounty + 0.5)))
             end
