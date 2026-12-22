@@ -409,7 +409,8 @@ export function speakerCreditLocals(stages, infoActor, scripts, classes, placed,
 /** Finding 786: a script's own local that is all that stops it from handing its reward over again. DaedraBoethiah2 gives
  *  Goldbrand, writes DA_Boethiah 70 and sets `state` to 10; it asks for the quest at 60 OR LATER and for state 0. A friend
  *  who was credited 70, and Goldbrand with it, had state 0: one click on the shrine was a second Goldbrand. Every other
- *  shrine asks for a stage it has left. Returns { quest: { index: ["local@refKey"] } } for creditLocals (096's mirror). */
+ *  shrine asks for a stage it has left. Finding 787: and `companion`, whatever is paid: it opens an actor's pack to the
+ *  player (beastBearScript with BM_Beasts 30: the arrow is taken out of the bear). Returns { quest: { index: ["local@refKey"] } } for creditLocals (096's mirror). */
 export function scriptCreditLocals(scripts, classes, placed) {
   const refsOf = new Map(); // object id -> [refKey]
   for (const [refKey, p] of placed ?? []) {
@@ -435,6 +436,7 @@ export function scriptCreditLocals(scripts, classes, placed) {
       const conds = [...open.map((o) => o.cond), b.cond];
       for (const [quest, index] of b.stages) {
         for (const [name, value] of b.sets) {
+          if (name === 'companion') { row(quest, index, name); continue; } // finding 787: "Companion Share" in its talk
           const own = conds.map((c) => new RegExp(`(?:^|[\\s(])${name}\\s*(==|!=|<=|>=|<|>|=)\\s*(-?\\d+)`, 'i').exec(c)).filter(Boolean);
           const spent = own.some((m) => holds(m[1], 0, Number(m[2])) && !holds(m[1], value, Number(m[2])));
           const stillAsked = conds.every((c) => {

@@ -4,6 +4,8 @@
 // 70 and sets its own `state` to 10. It asks for the quest at 60 or later, so only `state` stops it from paying again.
 // The friend beside the finisher is credited 70 and Goldbrand, but kept `state` 0: their own click on the shrine paid
 // them a second one. phase-quests.json creditLocals now names that local, and party credit hands it on (096's path).
+// Finding 787: `companion` is what puts "Companion Share" in an actor's talk. The wounded bear of BM_Beasts sets it on
+// the client that writes 30; the friend credited 30 could not take the arrow out of the bear.
 // Retail part skips without the masters.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -44,15 +46,33 @@ test('786: the local that is all that keeps a script from paying twice is credit
   assert.deepEqual(rowsOf(shrine('>= 60'), 'client', 9), {}, 'one object, not every one of a kind');
 });
 
-test('786: on the retail data that is Boethiah\'s shrine, and the friend is credited 70 with Goldbrand and with it',
+test('787: the local that opens or closes an actor\'s pack to the player is credited with the stage', () => {
+  const bear = (name: string): string => `Begin Bear
+short ${name}
+if ( riekkilled >= 5 )
+\tif ( GetJournalIndex DA_X < 30 )
+\t\tJournal DA_X 30
+\t\tset ${name} to 1
+\tendif
+endif
+End`;
+  assert.deepEqual(rowsOf(bear('companion')), { da_x: { 30: ['companion@c:1:0'] } });
+  assert.deepEqual(rowsOf(bear('doonce')), {}, 'any other local that pays nothing');
+});
+
+test('786, 787: on the retail data that is Boethiah\'s shrine and the bear, and the friend is credited 70 with Goldbrand and with it',
   { skip: MW === undefined || !existsSync(join(MW, 'Bloodmoon.esm')) }, async () => {
     // @ts-ignore -- a plain .mjs tool, no types
     const { defaultContentList } = await import('../tools/content-args.mjs') as { defaultContentList(d: string): string[] };
     const db = sq.load(defaultContentList(MW!));
     const scanned = sq.scan(defaultContentList(MW!)) as { quests: Record<string, { creditLocals?: Record<string, string[]> }>; scriptClasses: object };
-    assert.deepEqual(sq.scriptCreditLocals(db.scripts, scanned.scriptClasses, db.placed), { da_boethiah: { 70: ['state@c:320831:0'] } });
+    assert.deepEqual(sq.scriptCreditLocals(db.scripts, scanned.scriptClasses, db.placed), {
+      da_boethiah: { 70: ['state@c:320831:0'] },
+      bm_beasts: { 30: ['companion@c:19439:2'], 40: ['companion@c:19439:2'] },
+    });
     const tables = buildEffectTables(scanned as never, scanned.quests as never);
     assert.deepEqual(tables.stageLocals?.get('da_boethiah:70'), ['state@c:320831:0']);
+    assert.deepEqual(tables.stageLocals?.get('bm_beasts:30'), ['companion@c:19439:2']);
     const s = creditServer(['first', 'friend'], tables);
     for (const who of ['first', 'friend']) s.setJournal(who, 'da_boethiah', 60);
     const seen = s.write('first', 'da_boethiah', 70)['friend']!;
