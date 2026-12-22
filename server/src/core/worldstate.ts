@@ -2510,9 +2510,12 @@ export class WorldState {
   /** A request on a ref absent from the requester's phase: refused, logged and counted. True =
    *  refused (the caller answers with its own refusal shape). */
   phaseRefused(p: Player, name: string, cellKey: string, refKey: string): boolean {
-    if (this.refPresentFor(p, cellKey, refKey)) return false;
+    // Finding 567: a copy at rest that fell to somebody else is theirs to search; for `p` it rises in a moment.
+    const v = p.system === true || !this.variants.hasAny(cellKey) ? undefined : this.variants.get(cellKey, refKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE);
+    const theirs = v?.state !== 'dead' || !v.owners || v.owners.has(p.charId);
+    if (theirs && this.refPresentFor(p, cellKey, refKey)) return false;
     metrics.phaseRefused.inc({ event: name });
-    log('warn', 'phase.refused', { from: p.name, name, cellKey, refKey, reason: PHASE_REFUSED });
+    log('warn', 'phase.refused', { from: p.name, name, cellKey, refKey, reason: theirs ? PHASE_REFUSED : 'not_their_kill' });
     return true;
   }
 
@@ -2673,7 +2676,7 @@ export class WorldState {
         const have = this.variants.get(cellKey, r, k);
         if (have?.kind === 'escort') continue;
         if (have?.kind === 'rest') { // finding 765: it stands where it was last seen, not back at the quest's spot
-          if (have.state === 'dead' && Date.now() - (have.diedAt ?? 0) >= WorldState.REST_RISE_MS) this.raiseRest(cellKey, have);
+          if (this.restRises(cellKey, have)) this.raiseRest(cellKey, have);
           have.viewers = this.phaseChars(cellKey, k);
           continue;
         }
@@ -2697,12 +2700,19 @@ export class WorldState {
   /** Finding 765: how long a copy at rest lies dead for those whose kill it was not. */
   static REST_RISE_MS = 2000;
 
+  /** Finding 567: ...and not before the eyes of who killed it: a killer who stands in the world of a friend
+   *  whose kill it was not (the friend leads) had two seconds to search the body. */
+  private restRises(cellKey: string, v: Variant): boolean {
+    if (v.kind !== 'rest' || v.state !== 'dead' || Date.now() - (v.diedAt ?? 0) < WorldState.REST_RISE_MS) return false;
+    return !v.owners || ![...this.phaseChars(cellKey, v.phase)].some((c) => v.owners!.has(c));
+  }
+
   /** Finding 765: a copy at rest somebody else killed stands up again, a new body on the holder (the dead
    *  one went with the cell state in between), for those who still have the NPC there. */
   private raiseRest(cellKey: string, v: Variant): void {
     this.variants.noteRevive(cellKey, v.refKey, v.phase);
     this.calmVariantFight(cellKey, v);
-    for (const k of ['stats', 'foe', 'fighting', 'fightSeenBy', 'diedAt'] as const) delete v[k];
+    for (const k of ['stats', 'foe', 'fighting', 'fightSeenBy', 'diedAt', 'owners'] as const) delete v[k];
     const ref = parseRefKey(v.refKey);
     if (ref) this.relayVariant(cellKey, this.authority.holderOf(cellKey) ?? 0, 'ActorRevive', { ...objRefToJs(ref), cellKey, [VARIANT_FIELD]: v.phase, script: true }, v.phase, cellKey);
     log('info', 'phase.rest_risen', { cellKey, key: v.refKey, phase: v.phase });
@@ -2881,6 +2891,7 @@ export class WorldState {
     // Finding 765: a copy at rest is everybody's at that stage, strangers too. As for a quest's own spawn
     // (finding 163) the death is the fighters' and their party's: the others see it fall, no more.
     const owners = v?.kind === 'rest' && recordId ? this.killOwnerIds?.(vkill, present) : undefined;
+    if (v && owners) v.owners = new Set(present.filter((p) => owners.has(p.id)).map((p) => p.charId)); // finding 567
     const looksOn = (p: Player): boolean => guest(p) || (owners !== undefined && !owners.has(p.id));
     const out = lToJs(body) as Record<string, JsLike>;
     this.relayActor(cellKey, player.id, 'ActorDeath', out, ref.key, cellKey, { body: { ...out, mute: true }, to: looksOn });
@@ -3035,13 +3046,16 @@ export class WorldState {
   sweepVariants(): number {
     if (this.variants.size === 0) return 0;
     let n = 0;
+    const rises = new Set<string>(); // finding 567: whoever killed it has gone
     for (const cellKey of this.variants.cellKeys()) {
       for (const v of this.variants.inCell(cellKey)) {
         if (v.kind === 'escort') continue; // OT3-271: escort.ts keeps it through a grace (abandonment)
         if (v.kind === 'rest') v.viewers = this.phaseChars(cellKey, v.phase); // finding 765: who came or left since
         if (!this.phaseHasMembers(cellKey, v.phase) && this.retireVariant(cellKey, v.refKey, v.phase, 'phase_empty')) n++;
+        else if (v.owners && this.restRises(cellKey, v)) rises.add(cellKey);
       }
     }
+    for (const cellKey of rises) this.resendPeerCell(cellKey);
     return n;
   }
 
@@ -7206,7 +7220,10 @@ export class WorldState {
   private forkCorpseOf(p: Player, doc: CellDoc, cellKey: string, refKey: string): NonNullable<CellDoc['forkCorpses']>[string] | undefined {
     const fc = this.bodyRow(p, doc, cellKey, refKey);
     const t = fc && this.factsFor(p, cellKey)?.[refKey]?.t;
-    return t === 'dead' || t === 'forked' ? fc : undefined;
+    if (t === 'dead' || t === 'forked') return fc;
+    // Finding 567: their kill, lying in the world of a friend for whom it was not one.
+    const v = fc && this.variants.get(cellKey, refKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE);
+    return v?.state === 'dead' && v.owners?.has(p.charId) ? fc : undefined;
   }
   /** The row of a body `p` earned, while it is fresh. */
   private bodyRow(p: Player, doc: CellDoc, cellKey: string, refKey: string): NonNullable<CellDoc['forkCorpses']>[string] | undefined {

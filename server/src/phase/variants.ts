@@ -111,6 +111,8 @@ export interface Variant {
   place?: string;
   /** Finding 765: when it died: it stands up again for those whose kill it was not. */
   diedAt?: number;
+  /** Finding 567: the characters whose kill it was: theirs to search, and it does not rise while they look on. */
+  owners?: Set<string>;
 }
 
 export type VariantPose = NonNullable<Variant['pose']>;
