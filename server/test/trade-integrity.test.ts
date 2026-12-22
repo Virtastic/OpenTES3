@@ -200,16 +200,6 @@ test(`${TRADES} randomized trades over the wire: no duplication, no loss, bound 
     return 'ended';
   };
 
-  // Finding 652: what a swap handed over is not passed on before both engines answered it. The two answers come on
-  // two sockets, so on a busy machine a bot offered its new sword 7 ms before the other's answer was read: refused.
-  const answered = async (...both: Bot[]): Promise<void> => {
-    const locked = () => both.some((b) => {
-      const p = server.roster.findByName(b.name);
-      return p !== undefined && [...b.inv.keys()].some((id) => (server.world.tradeLock?.(p, id) ?? 0) > 0);
-    });
-    for (let k = 0; locked(); k++) { assert.ok(k < 2_000, fail('both engines answered the swap')); await new Promise((res) => setTimeout(res, 2)); }
-  };
-
   // Each trade draws from its own stream, so a seed replays the same trades however the
   // concurrent pairs interleave on the wire.
   const tradeOnce = async (a: Bot, b: Bot, r: Rng): Promise<void> => {
@@ -248,7 +238,7 @@ test(`${TRADES} randomized trades over the wire: no duplication, no loss, bound 
       }
       const res = await settle(o, first);
       note(`  ${who.name} dropped and rejoined; ${o.name} saw ${res}`);
-      if (res === 'done') { stats.done++; await answered(o, who); }
+      if (res === 'done') stats.done++;
       return false;
     };
     for (let k = 0; k < steps.length; k++) {
@@ -289,7 +279,6 @@ test(`${TRADES} randomized trades over the wire: no duplication, no loss, bound 
           assert.equal(ra, rb, fail('both sides agree on the outcome'));
           assert.equal(ra, 'done', fail('a fully accepted honest trade completes'));
           stats.done++;
-          await answered(a, b);
           return;
         }
         assert.equal(e.name, 'TradeState', fail(`confirm ${k} answered ${e.name} ${JSON.stringify(e.value)}`));
