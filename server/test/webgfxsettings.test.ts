@@ -309,3 +309,13 @@ test('finding 1040: single player keeps the navigation mesh of the places left b
     for (const tier of ['low', 'mid', 'high']) assert.equal(pageSettings(`?tier=${tier}`, { mp }).get('Navigator')?.has('enable') ?? false, false);
   }
 });
+
+test('OT3-1654: the low tier keeps 24 MB of decoded sounds by the engine\'s count (the browser holds twice that); mid and high keep the engine\'s 64', both, () => {
+  const sound = parseCfg(readFileSync(defaultsPath, 'utf8')).get('Sound')!;
+  assert.deepEqual([sound.get('buffer cache min'), sound.get('buffer cache max')], ['56', '64'], 'the engine defaults');
+  for (const mp of [true, false]) {
+    const low = pageSettings('?tier=low', { mp }).get('Sound');
+    assert.deepEqual([low?.get('buffer cache min'), low?.get('buffer cache max')], ['16', '24']);
+    for (const tier of ['mid', 'high']) assert.equal(pageSettings(`?tier=${tier}`, { mp }).get('Sound')?.has('buffer cache max') ?? false, false, tier);
+  }
+});

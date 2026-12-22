@@ -4826,6 +4826,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // never given back. A smaller cache only means a place walked again is built again, in the
            // background. Online it matters in character creation alone (mwmp/clientnavmesh.hpp).
            (__tier === 'high' ? '' : '[Navigator]\nmax nav mesh tiles cache size = ' + (__tier === 'low' ? 32 : 64) * 1048576 + '\n') +
+           // OT3-1654: decoded sounds kept for the next time they are heard. The engine counts them as 16-bit
+           // samples; in the browser they are 32-bit AudioBuffers outside its heap, so its 64 MB is 128.
+           (__tier === 'low' ? '[Sound]\nbuffer cache min = 16\nbuffer cache max = 24\n' : '') +
            '[Shaders]\n' +
            // OT3-1104 (QA only; nothing is written without the parameter, so the engine default
            // stands: on, half an 8-bit step of noise on the scene write and on the gamma pass's output,
