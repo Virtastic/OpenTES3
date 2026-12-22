@@ -2339,7 +2339,7 @@ export class WorldState {
   private relayActor(cellKey: string, exceptId: number, name: string, body: JsLike, refKey: string, tagCell = cellKey,
     alt?: { body: JsLike | null; to: (p: Player) => boolean }): void {
     const vphase = variantPhaseOf(body); // OT3-268: an event about a variant reaches its phase only
-    if (vphase !== undefined) { this.relayVariant(cellKey, exceptId, name, body as Record<string, JsLike>, vphase, tagCell); return; }
+    if (vphase !== undefined) { this.relayVariant(cellKey, exceptId, name, body as Record<string, JsLike>, vphase, tagCell, alt); return; }
     // OT3-278: never to a character in creation -- it runs these actors itself (authorityEnter).
     const phased = this.phaseStream.phased(this.phaseStream.judgeCell(tagCell, refKey)); // OT3-1165: or its tag home
     const send = (b: JsLike, a: JsLike | null) => this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
@@ -2363,6 +2363,8 @@ export class WorldState {
   /** A variant died on the peer. Not written to the shared cell doc: P7/P8 record the fact for
    *  the characters in its phase from this (refKey is the ORIGINAL's). */
   onVariantDeath?: (death: VariantDeath) => void;
+  /** OT3-1063 finding 496: does `p` only walk along with this escort copy (escort.ts guestOf)? */
+  variantGuest?: (p: Player, cellKey: string, refKey: string, phase: string) => boolean;
 
   /** The peer's view of a cell: every active phase side by side (OT3-206), then the variants
    *  (the original retagged "every phase but K", a `variants` row per live one). */
@@ -2423,13 +2425,15 @@ export class WorldState {
 
   /** An event about a variant: to the system peers as is, to the humans in its phase without the
    *  variant's name, to nobody else. Discrete and low-rate (the poses ride the K-tagged batch). */
-  private relayVariant(cellKey: string, exceptId: number, name: string, body: Record<string, JsLike>, vphase: string, tagCell: string): void {
+  private relayVariant(cellKey: string, exceptId: number, name: string, body: Record<string, JsLike>, vphase: string, tagCell: string,
+    alt?: { body: JsLike | null; to: (p: Player) => boolean }): void {
     const plain = withoutVariantField(body);
+    const altPlain = alt?.body ? withoutVariantField(alt.body as Record<string, JsLike>) : undefined;
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
       if (p.id === exceptId) return;
       if (p.system === true) { p.peer.sendEvent(name, body); return; }
       if ((this.viewerPhaseKey(p, tagCell) ?? BASE_PHASE) !== vphase) return;
-      p.peer.sendEvent(name, plain);
+      p.peer.sendEvent(name, altPlain && alt!.to(p) ? altPlain : plain);
     });
   }
 
@@ -2496,7 +2500,11 @@ export class WorldState {
     const deathNo = finite(body.get('deathNo'));
     if (deathNo === undefined) { this.invalid(player, 'ActorDeath'); return; }
     if (!this.variants.noteDeath(cellKey, ref.key, vphase, deathNo)) return; // duplicate
-    this.relayActor(cellKey, player.id, 'ActorDeath', lToJs(body) as Record<string, JsLike>, ref.key);
+    // OT3-1063 finding 496: an escort's guest (escort.ts) sees it die; the death is not theirs: no
+    // OnDeath on their engine (a stage of a quest they never took), no tally, no credit.
+    const guest = (p: Player): boolean => this.variantGuest?.(p, cellKey, ref.key, vphase) === true;
+    const out = lToJs(body) as Record<string, JsLike>;
+    this.relayActor(cellKey, player.id, 'ActorDeath', out, ref.key, cellKey, { body: { ...out, mute: true }, to: guest });
     const killer = finite(body.get('killerPlayerId'));
     const recordId = str(body.get('killedRecordId'), MAX_RECORD_ID);
     // OT3-549: the holder's engine bumped its own death counter for the copy's record, and the
@@ -2507,6 +2515,7 @@ export class WorldState {
     for (const p of this.roster.inWorld()) {
       if (p.system === true || p.bot || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) !== vphase) continue;
       if (p.id !== killer && !cellsVisible(p.cellKey, cellKey)) continue;
+      if (guest(p)) continue;
       witnesses.push(p.id);
       // Per-character tallies only: the shared tally (and the peer's) did not lose that NPC.
       if (recordId && this.charKills) p.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.charKills.bump(p.charId, recordId) });

@@ -234,7 +234,7 @@ export type DynamicStatDoc = {
 export type ItemStateDoc = { n?: number; condition?: number; charge?: number; soul?: string; own?: true };
 
 import type { Fact } from '../phase/facts';
-import type { EscortWait } from '../phase/escort';
+import type { EscortGuest, EscortWait } from '../phase/escort';
 
 /** OT3-1849 (finding 436): one unanswered choice menu: the INFO that offers it, under its topic
  *  (or greeting), and the journal stage the menu belongs to. Quest and topic are lower case. A menu
@@ -403,6 +403,9 @@ export interface PlayerDoc {
   // OT3-1063 finding 414: the escorted NPCs that still follow this character (phase/escort.ts THE
   // WAIT), by content-ref key: a copy left behind walks on when they are back.
   escortWaits?: Record<string, EscortWait>;
+  // OT3-1063 finding 496: escorts this character only walked along with (phase/escort.ts THE GUEST),
+  // by content-ref key: the NPC goes home in their world once they have left it.
+  escortGuests?: Record<string, EscortGuest>;
   // OT3-265: the content list (file names, load order) every c:<index>:<contentFile> key in
   // THIS doc (facts, memberVars, dispositions, talkedTo) is written against. Stamped on every
   // flush once the world's list is known; a doc stamped under another list is remapped by
@@ -449,6 +452,7 @@ export function remapPlayerDocKeys(doc: PlayerDoc, idxMap: Map<number, number>):
   perCell(doc.memberVars);
   if (doc.dispositions) doc.dispositions = rekey(doc.dispositions);
   if (doc.escortWaits) doc.escortWaits = rekey(doc.escortWaits);
+  if (doc.escortGuests) doc.escortGuests = rekey(doc.escortGuests);
   if (doc.talkedTo) {
     const out: string[] = [];
     for (const k of doc.talkedTo) {

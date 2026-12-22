@@ -1056,6 +1056,11 @@ export class ContentTable {
     return this.phaseRefIds.get(`${cellKey.toLowerCase()}|${refKey}`);
   }
 
+  /** Finding 496: the quests whose stages change this ref (phase-refs.json `stages`; [] without a table). */
+  phaseRefQuests(cellKey: string, refKey: string): string[] {
+    return [...new Set((this.phaseRefStages.get(`${cellKey.toLowerCase()}|${refKey}`) ?? []).map((s) => s.slice(0, s.lastIndexOf(':'))))];
+  }
+
   /** OT3-445: how many refs of this cell some quest can change (0 without a table). */
   phaseRefCountIn(cellKey: string): number {
     return this.phaseRefs.get(cellKey.toLowerCase())?.size ?? 0;

@@ -3617,6 +3617,18 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     holderOf: (cellKey) => world.holderOf(cellKey), // OT3-1063 finding 342: re-keys a copy
     waits: (charId) => playerStore.getCached(charId)?.escortWaits, // OT3-1063 finding 414
     setWait: setEscortWait,
+    onQuest: (charId, home, refKey) => { // OT3-1063 finding 496
+      const quests = contentTable.phaseRefQuests(home, refKey);
+      const journal = lowerJournal(playerStore.getCached(charId)?.journal);
+      return quests.length === 0 || quests.some((q) => journal[q] !== undefined);
+    },
+    guests: (charId) => playerStore.getCached(charId)?.escortGuests,
+    setGuest: (charId, refKey, g) => playerStore.update(charId, (doc) => {
+      if (g) { (doc.escortGuests ??= {})[refKey] = g; return; }
+      if (!doc.escortGuests) return;
+      delete doc.escortGuests[refKey];
+      if (Object.keys(doc.escortGuests).length === 0) delete doc.escortGuests;
+    }, 'soon'),
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
   });
   world.onEscortOrder = (p, home, cellKey, refKey, escort) => escorts.start(p.id, home, cellKey, refKey, escort);
@@ -3653,6 +3665,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const f = forks.find(d.cellKey, d.refKey, d.phase);
     if (f?.actors.get(d.refKey)?.state === 'live') world.seedForkCorpse(d.cellKey, d.refKey, d.phase, f.members, d.recordId);
   };
+  world.variantGuest = (p, cellKey, refKey, phase) => escorts.guestOf(p.charId, cellKey, refKey, phase); // finding 496
   world.onVariantDeath = (d) => { forkCorpse(d); if (!forks.onDeath(d) && !escorts.onDeath(d)) relocatedDeath(d); };
   world.onSharedUniqueDeath = (cellKey, refKey, credited, recordId) => { forks.sharedDeath(cellKey, refKey, credited, recordId); }; // OT3-270
   world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);

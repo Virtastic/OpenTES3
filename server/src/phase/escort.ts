@@ -50,6 +50,14 @@
 // escort again when that character is in or beside the cell and their fact still has the NPC at that
 // place. Only a real end drops it: arrival (their fact changed), a non-follow order, a death, staff.
 //
+// THE GUEST (OT3-1063 finding 496). A party member who walks along but whose own journal has no entry
+// of a quest that moves this NPC is a member like the others while it runs (one copy, one phase), but
+// the escort's end is not theirs: kept, the NPC stood at the destination, or was dead, in their world
+// for good, and their own quest could not start it (`refused`: it is not where the quest orders it).
+// Their record keeps a mark (EscortGuest). Once the escort is over and they have left the place, the
+// fact goes and the NPC is home again for them. Not sooner: a party that follows the guest's world
+// (partyphase.ts, the anchor) still needs it there for the quest holder's last line.
+//
 // RESTART. Variants are runtime state: on a restart every escort is gone. The fact sweep then
 //   - clears a `forked` fact no live fork owns (fork.ts sweep, ownsId): the NPC is home again;
 //   - drops the `id` from a `moved` fact no live escort owns: the NPC stays at the last
@@ -82,6 +90,10 @@ export interface EscortOrder { x: number; y: number; z: number; duration: number
 /** Finding 414: an NPC that still follows this character (PlayerDoc.escortWaits, by refKey). `at` =
  *  where the server last placed it; absent = it never left its home cell. */
 export interface EscortWait { home: string; at?: { cell: string } & Pose; escortTo?: EscortOrder }
+
+/** Finding 496: this character only walked along (PlayerDoc.escortGuests, by refKey). `died` = the
+ *  cell the copy died in. */
+export interface EscortGuest { home: string; died?: string }
 
 export interface Escort {
   id: string;
@@ -128,6 +140,11 @@ export interface EscortDeps {
   /** Finding 414: the character's waits, and the write of one (undefined = drop it). */
   waits?(charId: string): Record<string, EscortWait> | undefined;
   setWait?(charId: string, refKey: string, w: EscortWait | undefined): void;
+  /** Finding 496: does this character's own journal hold a quest that moves this NPC? (absent = yes) */
+  onQuest?(charId: string, home: string, refKey: string): boolean;
+  /** Finding 496: the character's guest marks, and the write of one (undefined = drop it). */
+  guests?(charId: string): Record<string, EscortGuest> | undefined;
+  setGuest?(charId: string, refKey: string, g: EscortGuest | undefined): void;
   tell?(playerId: number, m: Msg): void; // OT3-721: a coded server line
   now?(): number;
 }
@@ -157,6 +174,7 @@ export class EscortForks {
   /** Finding 414: `charIds` are still followed by the NPC, last placed at `pose` in `cellKey`. */
   private keepWait(charIds: string[], home: string, refKey: string, cellKey: string, pose?: Pose, escortTo?: EscortOrder): void {
     for (const c of charIds) {
+      if (this.guest(c, refKey) && !this.onQuest(c, home, refKey)) continue; // finding 496: it never followed them
       this.deps.setWait?.(c, refKey, { home, ...(cellKey !== home && pose ? { at: { cell: cellKey, ...pose } } : {}), ...(escortTo ? { escortTo } : {}) });
     }
   }
@@ -246,6 +264,7 @@ export class EscortForks {
     if (!v.ok) { this.restore(members, home, refKey, id, cur); return this.capped(p, home, refKey, v.reason ?? 'variant_refused', resume); }
     this.escorts.set(id, { id, home, refKey, cellKey, phase, members, playerId: p.id, since: this.now(),
       ...(escortTo ? { escortTo } : {}), ...(pose ? { pose } : {}) });
+    for (const c of members) this.mark(c, refKey, c !== p.charId && !this.onQuest(c, home, refKey) ? { home } : undefined);
     this.keepWait(members, home, refKey, cellKey, pose, escortTo);
     this.count('forked');
     log('info', 'phase.escort', { id, home, cellKey, refKey, phase, player: p.id, members: members.length, escort: escortTo !== undefined });
@@ -342,6 +361,7 @@ export class EscortForks {
     this.escorts.delete(e.id);
     const holding = e.members.filter((c) => this.holds(c, e.home, e.refKey, e.id));
     for (const c of holding) this.dropWait(c, e.refKey);
+    for (const c of holding) if (this.guest(c, e.refKey)) this.mark(c, e.refKey, { home: e.home, died: e.cellKey });
     if (holding.length) this.deps.writeFacts(holding, e.home, e.refKey, { t: 'dead' }, false);
     this.count('killed');
     log('info', 'phase.escort_end', { id: e.id, refKey: e.refKey, why: 'killed' });
@@ -438,7 +458,43 @@ export class EscortForks {
         }
       }
     }
-    return n + this.resumeWaits();
+    return n + this.releaseGuests() + this.resumeWaits();
+  }
+
+  private onQuest(charId: string, home: string, refKey: string): boolean { return this.deps.onQuest?.(charId, home, refKey) ?? true; }
+  private guest(charId: string, refKey: string): EscortGuest | undefined { return this.deps.guests?.(charId)?.[refKey]; }
+  private mark(charId: string, refKey: string, g: EscortGuest | undefined): void {
+    if (g || this.guest(charId, refKey)) this.deps.setGuest?.(charId, refKey, g);
+  }
+
+  /** Finding 496: is this character a guest of the escort whose copy is (cellKey, refKey, phase), their
+   *  own journal still without the quest? Its death is not theirs (worldstate.ts variantDeath). */
+  guestOf(charId: string, cellKey: string, refKey: string, phase: string): boolean {
+    const e = this.of(charId, refKey);
+    return e !== undefined && e.cellKey === cellKey && e.phase === phase
+      && this.guest(charId, refKey) !== undefined && !this.onQuest(charId, e.home, refKey);
+  }
+
+  /** Finding 496: the escorts that are over: a guest who has left the place gets the NPC back home. */
+  private releaseGuests(): number {
+    let n = 0;
+    for (const p of this.deps.online()) {
+      if (p.system === true || p.bot === true) continue;
+      for (const [refKey, g] of Object.entries(this.deps.guests?.(p.charId) ?? {})) {
+        const f = this.deps.facts(p.charId, g.home)?.[refKey];
+        if (f && (f.t === 'forked' || f.t === 'moved') && f.id !== undefined) continue; // it still runs (or the sweeps above and fork.ts clear it)
+        const at = f?.t === 'dead' ? g.died : f?.t === 'moved' ? f.cell : undefined;
+        // Another fact, their own kill, or a quest of theirs by now (a death they saw is still not theirs).
+        if (at === undefined || (f?.t === 'moved' && this.onQuest(p.charId, g.home, refKey))) { this.mark(p.charId, refKey, undefined); continue; }
+        if (this.deps.near(p.charId, at)) continue;
+        this.mark(p.charId, refKey, undefined);
+        this.deps.writeFacts([p.charId], g.home, refKey, undefined, false);
+        this.count('guest_home');
+        log('info', 'phase.escort_guest_home', { charId: p.charId, home: g.home, refKey, was: f!.t, at });
+        n++;
+      }
+    }
+    return n;
   }
 
   /** OT3-323 staff (/forks end): end a stuck escort. Its copy is retired on the peer; `here` keeps

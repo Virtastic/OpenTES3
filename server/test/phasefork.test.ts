@@ -895,6 +895,44 @@ test('OT3-783 wired: a storied shared death is dead only for the credited witnes
   assert.equal(vb.deaths.includes('c:63:1') || vb.disabled.includes('c:63:1'), false, 'past 2 h it stands again for the bystander');
 });
 
+// OT3-1063 (finding 496): the party friend beside an escort whose own journal has not got its quest. The copy
+// dies: they see the body, but their engine is told not to run its OnDeath (it wrote the failure stage
+// of a quest they never took), no kill counts for them, and once they have left the giver is alive.
+test('finding 496 wired: an escort dies beside a friend who is not on its quest: muted, no tally, and the giver is back once they leave', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world',
+    { [CELL]: { 'c:50:0': { id: 'fargoth', ops: ['aifollow'], stages: ['eq:20', 'eq:100'] } as { id: string } } });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const acct = (id: number) => server.roster.get(id)!.accountKey;
+  a.c.sendEvent('PartyInvite', { acct: acct(b.id) });
+  await a.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyInvite');
+  b.c.sendEvent('PartyAccept', { acct: acct(a.id) });
+  await b.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyAccept');
+  a.c.sendEvent('JournalEntry', { questId: 'eq', index: 20 });
+  await settle(300);
+  server.roster.get(b.id)!.lastInputAt = Date.now(); // at the keyboard (party credit's presence rule)
+  const row = (c: string) => server.playerStore.getCached(c)?.facts?.[CELL]?.[X];
+  assert.equal(server.world.onEscortOrder!(server.roster.get(a.id)!, CELL, CELL, X, undefined), 'forked');
+  assert.equal(row(b.charId)?.t, 'forked', 'the friend walks along with the same copy');
+  assert.deepEqual(server.playerStore.getCached(b.charId)?.escortGuests, { [X]: { home: CELL } });
+  assert.equal(server.playerStore.getCached(a.charId)?.escortGuests, undefined, 'the quest holder is no guest');
+  assert.equal(server.playerStore.getCached(b.charId)?.escortWaits, undefined, 'it does not wait for the guest');
+  const K = server.phases.keyOf(a.charId, CELL)!;
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'fargoth' });
+  await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length >= 1, 'the friend sees it die');
+  await settle(300);
+  assert.equal(evs(a.c, 'ActorDeath')[0]!['mute'], undefined);
+  assert.equal(evs(b.c, 'ActorDeath')[0]!['mute'], true, "the friend's engine does not run the OnDeath");
+  assert.equal(evs(a.c, 'WorldKillCount').some((v) => v['refId'] === 'fargoth'), true);
+  assert.equal(evs(b.c, 'WorldKillCount').some((v) => v['refId'] === 'fargoth'), false, 'nor does the kill count for them');
+  assert.equal(row(b.charId)?.t, 'dead', 'the body stays while they stand by it');
+  b.c.sendCellChange('40,40', 40 * 8192 + 4096, 40 * 8192 + 4096, 0);
+  for (let i = 0; i < 40 && row(b.charId) !== undefined; i++) await settle(200);
+  assert.equal(row(b.charId), undefined, 'the giver is alive at home for them');
+  assert.equal(row(a.charId)?.t, 'dead', 'and dead for the one who lost the escort');
+  assert.equal(server.playerStore.getCached(b.charId)?.escortGuests, undefined);
+});
+
 // OT3-812: with no per-character credit rule every witness is credited, but the storied fact is the
 // kill's owners': a death no human fought (a guard, a fall) is every witness's; a player's kill is theirs.
 test('OT3-783 wired: with no per-character credit rule every witness of an unfought storied death holds it', async (t) => {
