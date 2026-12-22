@@ -138,7 +138,7 @@ of them passed when it last ran (2026-12-04, `bada13b8`; s1263 on `4af9ae17`). S
 | what | solo | party | strangers | notes and open questions |
 |---|---|---|---|---|
 | Slaves: free them with the key (153 placed) | read | read | fixed 641 | the one you freed is gone for you alone. A slave already hidden in the saved world of the live server is not brought back |
-| Slaves bought from Savile Imayn (6 names) | fixed 640 | read | fixed 640 | the sale is kept over a relog; needs the engine half of finding 499 too |
+| Slaves bought from Savile Imayn (6 names) | fixed 640 | read | fixed 640 | the sale is kept over a relog; needs the engine half of finding 499 too. s1891 plays the sale, the freeing and the relog for two strangers; it has not been run |
 | Friend's kill of a target you already killed | n/a | fixed 642 | n/a | characters whose count is already 2 are not repaired |
 | The Sandas tomb's cursed chest | fixed 643 | fixed 643 | fixed 643 | that the risen guardians then take the order to fight was only read |
 | Tarhiel, the falling wizard | fixed 644 | fixed 644 | fixed 644 | only wrong once script classes are on. One event for everybody near: a player who comes after another's fall finds the body, or sees him drop without the platform (finding 027) |
