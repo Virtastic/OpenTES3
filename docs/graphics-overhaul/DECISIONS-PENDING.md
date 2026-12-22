@@ -16,7 +16,7 @@ rays > water; mid SSAO > HDR > water > haze. Watch after ship: `hotfix15-watch.m
 
 ## Waiting for the maintainer now (pass 324, 2026-12-22), in plain words
 
-Rows 60 to 63 and 65 are in code, off, behind a switch, and a scenario (not run yet) takes their before and after pictures. Rows 66 to 70 are proposals. Nothing below stops the release.
+Rows 60 to 63 and 65 are in code, off, behind a switch, and a scenario (not run yet) takes their before and after pictures. Rows 66 to 68 and 70 are proposals. Nothing below stops the release.
 
 | row | question | what a player gets | recommendation |
 |---|---|---|---|
@@ -28,13 +28,13 @@ Rows 60 to 63 and 65 are in code, off, behind a switch, and a scenario (not run 
 | 67 | Walls, floors and ground with their own grain up close? | no blur at arm's length, on 184 even materials (wood, stone, plaster, soil, metal); bricks and carved walls stay as they are. Tested draft, off, `?grain=1` shows it ([`textures-sharper-up-close.md`](textures-sharper-up-close.md)) | yes to landing it switched off; on after you have seen the pictures |
 | 68 | May the **low** tier spend up to 3 ms of graphics time, never main-thread time? The rule today is "nothing at all" | low gets haze, grain, stars and a shore, and still holds 30 fps ([`low-tier-looks.md`](low-tier-looks.md)) | yes, once the build measures graphics time |
 | **47** | You approved shafts of light indoors on the mid tier. **May we take that back?** | nothing is lost: the draft looks for bright window panes, and in Morrowind's rooms they are dark, so it would draw streaks from candles and lit walls. The high tier had the same fault until today (OT3-2146) | **yes, take it back**; real shafts are step 11 of [`roadmap-after-christmas.md`](roadmap-after-christmas.md) |
-| 69 | Chimney smoke that takes the light of the hour? | dark at night, coloured at sunset, a little greyer by day; today it shines at midnight. The original has the fault too, so this is a small step away from it. Tested draft ([`what-players-see-up-close.md`](what-players-see-up-close.md)) | yes |
 | 70 | Which steps of the roadmap after Christmas, and in which order? | twelve steps with days, risk and needs | the order in [`roadmap-after-christmas.md`](roadmap-after-christmas.md); stop after step 9 and look at the numbers |
 
 ## A. Decided and shipping (or live)
 
 | row | item | where | state |
 |---|---|---|---|
+| 69 | chimney smoke and fumarole steam take the light of the hour outdoors (OT3-1296), `?plume=0` ([`what-players-see-up-close.md`](what-players-see-up-close.md)) | commit "CL (OT3-1296)" | **decided: yes (maintainer, 2026-12-22)**; in code, on for every tier, needs an engine rebake; pictures `plume-*` of s2009 not taken yet |
 | 1 | rank1-all CPU bundle (OT3-1503/1514/1513/1506/1502/1510), `rank1-all.diff` `fb4978c9dfe0` | coordinator landing; proof `hotfix15-proof-window.md` | hotfix 15, unproven; bar no worse + no visual diff |
 | - | served `[fx] off` list + fx=/fam= telemetry | coordinator landing; run 5 of the window | hotfix 15, unproven |
 | 2 | iGPU cap IG1/IG4 + FX1 (OT3-1499/1500), `rank2-all-r2.diff` | `3cf6baf4a`; s1614 `cdb44dd97` | hotfix 15, unproven |

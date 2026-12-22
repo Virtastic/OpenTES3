@@ -13,7 +13,7 @@
 //   farlamps (?farlamps=)    a town's lamp posts from afar
 //   shore (?shore=)          lighter shallows, a soft waterline
 //   blizzard (?blizzard=)    a blizzard's flakes hold their place while the player runs (`run` scenes)
-// then what ships on: stars, distland, ownstage (and what the plan lists after them). Clients are shared:
+// then what ships on: stars, distland, ownstage, plume (and what the plan lists after them). Clients are shared:
 // one with every look of the run off takes all the before pictures (one more with ?grass=1 for grasstint), an
 // after client has one look on, or two that no scene of the other shows (SHARE in the plan): each row of the
 // page is one look's change. The clock is frozen and rested to the scene's hour, the weather forced, first

@@ -22,7 +22,7 @@ Order: stability on WebGPU first (a failure there is a blank world), then what l
 |---|---|---|---|---|---|
 | 1 | **Prove the WebGPU set** on the next bake | a world that always draws | running | `2e333f582`, then a bake with OT3-2219 and OT3-2234 | [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) |
 | 2 | **A blocked read asks for its own bytes first** (OT3-2209) | shorter freezes when something new comes into view | 1 day to land and watch | **draft, tested**; page only, `?sfsfirst=0` | [`loading-archive-order.md`](loading-archive-order.md) step 4 |
-| 3 | **Smoke that is dark at night** (OT3-1296) | towns at night and at sunset look right | an hour to land | **draft, tested**; rebake | [`what-players-see-up-close.md`](what-players-see-up-close.md) 1 |
+| 3 | **Smoke that is dark at night** (OT3-1296) | towns at night and at sunset look right | landed | **in code, on** (yes, 2026-12-22); rebake, pictures of s2009 | [`what-players-see-up-close.md`](what-players-see-up-close.md) 1 |
 | 4 | **Doll without stairs** (OT3-1519) | the picture every player opens all the time | an hour to land | **draft, tested**; rebake | [`what-players-see-up-close.md`](what-players-see-up-close.md) 2 |
 | 5 | **Archives in play order** (OT3-2208), with a new first-download list | first loads in a quarter of the time (bench) | half a day, one recording, a release | tool written; row 66 | [`loading-archive-order.md`](loading-archive-order.md) |
 | 6 | **Read graphics time** (OT3-1893), and the size of the picture beside it | nothing by itself; until then every look's cost is a guess | one s989 run, one log query, an hour for the size | in code, not baked | [`webgpu-gpu-time.md`](webgpu-gpu-time.md) |
@@ -407,7 +407,7 @@ ticket carries the item; "comment" = measurement numbers added to that ticket.
 | `fire-flames-candles-torches.md` | FL1: OT3-1188 (P1); FL2: OT3-1195 (P2); FL3: OT3-1204 (P2, LOOK CALL); FL4: OT3-1213 (P2); FL5: OT3-1230 (P3); FL6: OT3-1240 (P3) |
 | `particles-soft-fade-size-eye.md` | SP1+SP2: OT3-1254 (P2); SP3: OT3-1260 (P1); SP4: OT3-1266 (P3); SP5: OT3-1271 (P3) |
 | `particles-lighting-classes-glow-census.md` | GL1: OT3-1312 (P1); GL2: OT3-1320 (P2); GL3: OT3-1328 (P2); spell colour finding: in OT3-1188 (FL1) |
-| `smoke-steam-plumes-lit-wind-distance.md` | SM1+SM2: OT3-1296 (P1); SM3: OT3-1337 (P2); SM4: OT3-1342 (P2); SM5: OT3-1346 (P2); SM6: folded OT3-1149; SM7: OT3-1350 (P3, LOOK CALL) |
+| `smoke-steam-plumes-lit-wind-distance.md` | SM1: OT3-1296, landed 2026-12-22 for the four smoke models outdoors, with a facing that does part of SM2; SM2 proper open; SM3: OT3-1337 (P2); SM4: OT3-1342 (P2); SM5: OT3-1346 (P2); SM6: folded OT3-1149; SM7: OT3-1350 (P3, LOOK CALL) |
 | `effects-enchant-glow-lit-or-emissive.md` | G1: OT3-1170 (P1); G2: OT3-1177 (P2); G3: OT3-1184 (P3, LOOK CALL) |
 | `effects-blood-hit-splats.md` | BL1: OT3-1202 (P1); BL2: OT3-1210 (P2); BL3: OT3-1220 (P1); BL4: OT3-1226 (P2, LOOK CALL); BL5 (with S4): OT3-1262 (P3, LOOK CALL); BL6: OT3-1233 (P3, LOOK CALL) |
 | `effects-spells-in-depth.md` | S2: OT3-1246 (P2, LOOK CALL); S3: OT3-1255 (P2); S4 (+BL5): OT3-1262 (P3, LOOK CALL); S5 bolt contact: OT3-1270 (dup of OT3-1285, shipped rel. 6); S5 mirrored effects, shield loops: OT3-1286 (dup of OT3-1285, shipped rel. 6 via effectfx.lua); S6: folded OT3-1149; S7: OT3-1301 (P3, LOOK CALL); S8: folded OT3-1158; vfx_restore_glow02 no mips: comment OT3-1070 |

@@ -29,6 +29,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   blizzard: { key: 'Game/web blizzard anchor', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   mirror: { key: 'Water/web reflection distance', on: '8192', tiers: [], igpu: false }, // off until the maintainer's yes (A/B first)
   farlamps: { key: 'Terrain/object paging lamps', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  plume: { key: 'Shaders/web plume light', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
 };
 
 test('the page and this file name the same looks, and the server can switch each off', opts, () => {

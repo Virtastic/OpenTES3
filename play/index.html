@@ -2806,7 +2806,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      todease: { q: /[?&]todease=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ease time of day = true$/m },
      blizzard: { q: /[?&]blizzard=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web blizzard anchor = true$/m },
      mirror: { q: /[?&]mirror=([01])(?:&|#|$)/, tiers: '', igpu: false, cfg: /^web reflection distance = [1-9]/m },
-     farlamps: { q: /[?&]farlamps=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^object paging lamps = true$/m }
+     farlamps: { q: /[?&]farlamps=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^object paging lamps = true$/m },
+     plume: { q: /[?&]plume=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web plume light = true$/m }
    };
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
@@ -5379,6 +5380,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // OT3-2456: by day the light sum stops at 1 where no display curve holds it (low, an integrated GPU, no float
            // scene; the engine leaves it alone with one). No pass, no shader more. Off until the maintainer has seen the pair (s2005).
            (__outdoor('suncap') ? 'web sun cap = true\n' : '') +
+           (__outdoor('plume') ? 'web plume light = true\n' : '') + // OT3-1296: chimney smoke takes the light of the hour
            // OT3-1065 C1: actor skin wrap + rim (TIER.skin: every tier; a uniform branch on actor
            // pixels, no pass, no shader more), ?skin=0|1 forces it for one boot.
            ((function () { var m = /[?&]skin=([01])(?:&|$)/.exec(location.search); return m ? m[1] === '1' : TIER.skin; })()

@@ -110,6 +110,23 @@ namespace SceneUtil::WebClamps
                 return e.mLevel;
         return 0.f;
     }
+
+    // OT3-1296: chimney smoke and the steam of the fumaroles. Their puffs are born black and an emission of 0.65 to
+    // 0.95 is added to hide that, so they shine at midnight and keep no sunset. Outdoors that much goes into the
+    // colour the light falls on instead (NifOsg::lightPlume). Steam over lava keeps its emission, lava does light it;
+    // so does the red cloud over Red Mountain. A path as the VFS has it, like above.
+    inline bool isPlume(std::string_view path)
+    {
+        return path == "meshes/chimney_smoke02.nif" || path == "meshes/chimney_smoke_small.nif"
+            || path == "meshes/chimney_smoke_green.nif" || path == "meshes/x/ex_volcano_steam.nif";
+    }
+
+    // One channel of a plume's colour key with the emission it had. Not whiter than 0.8: sun and sky together are well
+    // over 1, so by day the smoke is white all the same, and at night it does not stand out like chalk.
+    inline float plumeColour(float key, float emission)
+    {
+        return std::min(0.8f, key + emission);
+    }
 }
 
 #endif

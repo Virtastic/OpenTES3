@@ -122,6 +122,16 @@ export const LOOKS = {
       { name: 'stage-uvirith', x: 85302, y: -707, z: 1100, yaw: 13, pitch: -8, hour: 12, weather: 'clear', region: MM, what: "from the south of Uvirith's Grave (cell 10,-1), 11,000 units: the Telvanni tower" },
     ],
   },
+  plume: {
+    ticket: 'OT3-1296', line: 'web plume light = true', what: 'chimney smoke takes the light of the hour: dark at night, coloured at sunset, white by day; before, it shines at midnight',
+    // From the start of the game to the chimney of the house in the east, 1,290 units: smoke from z 728 to about 1,000.
+    scenes: [
+      { name: 'plume-midnight', ...SPAWN, yaw: 93.6, pitch: -23, hour: 0, weather: 'clear', region: BC, what: 'Seyda Neen, the chimney east of the start, at midnight: the smoke is moonlit, no longer white' },
+      { name: 'plume-sunset', ...SPAWN, yaw: 93.6, pitch: -23, hour: 18.5, weather: 'clear', region: BC, what: 'the same at 18:30, the reddest light: the smoke is dimmer and a little warm' },
+      { name: 'plume-noon', ...SPAWN, yaw: 93.6, pitch: -23, hour: 12, weather: 'clear', region: BC, what: 'the same at noon: no difference to speak of' },
+      { name: 'plume-steam', x: 124416, y: -1550, z: 1200, yaw: 352, pitch: 5, hour: 0, weather: 'clear', region: MM, what: 'Molag Amur (cell 15,-1), three fumaroles 1,000 to 1,400 units north at midnight: the steam is dark too' },
+    ],
+  },
 };
 export const REGIONS = [BC, AI, GL, WG, ASH, MM, IP];
 

@@ -4,14 +4,18 @@
 #include <optional>
 
 #include <osg/Geometry>
+#include <osg/Material>
 #include <osg/MatrixTransform>
 #include <osg/ValueObject>
+
+#include <osgParticle/ModularProgram>
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/rng.hpp>
 #include <components/nif/data.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
 #include <components/sceneutil/riggeometry.hpp>
+#include <components/sceneutil/webclamps.hpp>
 
 namespace
 {
@@ -125,6 +129,12 @@ namespace NifOsg
     void ParticleSystem::setQuota(int quota)
     {
         mQuota = quota;
+    }
+
+    void ParticleSystem::setNormal(const osg::Vec3f& normal)
+    {
+        (*mNormalArray)[0] = normal;
+        mNormalArray->dirty();
     }
 
     osgParticle::Particle* ParticleSystem::createParticle(const osgParticle::Particle* ptemplate)
@@ -264,6 +274,7 @@ namespace NifOsg
         : osgParticle::Operator(copy, copyop)
     {
         mData = copy.mData;
+        mLift = copy.mLift;
     }
 
     void ParticleColorAffector::operate(osgParticle::Particle* particle, double /* dt */)
@@ -273,6 +284,9 @@ namespace NifOsg
         osg::Vec4f color = mData.interpKey(time);
         float alpha = color.a();
         color.a() = 1.0f;
+        if (mLift > 0.f)
+            for (int i = 0; i < 3; ++i)
+                color[i] = SceneUtil::WebClamps::plumeColour(color[i], mLift);
 
         particle->setColorRange(osgParticle::rangev4(color, color));
         particle->setAlphaRange(osgParticle::rangef(alpha, alpha));
@@ -739,6 +753,87 @@ namespace NifOsg
                 }
             }
         }
+    }
+
+    namespace
+    {
+        class LightPlumeVisitor : public osg::NodeVisitor
+        {
+        public:
+            LightPlumeVisitor()
+                : osg::NodeVisitor(osg::NodeVisitor::TRAVERSE_ALL_CHILDREN)
+            {
+            }
+
+            // The loader hangs a particle system, its programs and its material on one group (handleParticleSystem).
+            void apply(osg::Group& node) override
+            {
+                const osg::StateSet* stateset = node.getStateSet();
+                const auto* material = stateset
+                    ? static_cast<const osg::Material*>(stateset->getAttribute(osg::StateAttribute::MATERIAL))
+                    : nullptr;
+                const float emission = material ? material->getEmission(osg::Material::FRONT).r() : 0.f;
+                if (emission > 0.f)
+                {
+                    ParticleSystem* particles = nullptr;
+                    osgParticle::ModularProgram* program = nullptr;
+                    int index = -1;
+                    for (unsigned int i = 0; i < node.getNumChildren(); ++i)
+                    {
+                        if (auto* p = dynamic_cast<ParticleSystem*>(node.getChild(i)))
+                            particles = p;
+                        else if (auto* m = dynamic_cast<osgParticle::ModularProgram*>(node.getChild(i)))
+                            for (int j = 0; j < m->numOperators() && !program; ++j)
+                                if (dynamic_cast<ParticleColorAffector*>(m->getOperator(j)))
+                                {
+                                    program = m;
+                                    index = j;
+                                }
+                    }
+                    // The light leaves the material only when the colour keys can take it.
+                    if (particles && program)
+                    {
+                        const auto* keys = static_cast<const ParticleColorAffector*>(program->getOperator(index));
+                        osg::ref_ptr<ParticleColorAffector> lifted = new ParticleColorAffector(*keys);
+                        lifted->setLift(emission);
+                        program->removeOperator(index);
+                        program->addOperator(lifted);
+                        particles->setNormal(osg::Vec3f(0.f, 0.f, 1.f));
+                        darken(node);
+                        darken(*particles);
+                    }
+                }
+                traverse(node);
+            }
+
+        private:
+            // The state belongs to every clone of the model. The shaders read the uniform, which the shader visitor
+            // put beside the program: here or on the particle system.
+            static void darken(osg::Node& node)
+            {
+                const osg::StateSet* old = node.getStateSet();
+                if (!old)
+                    return;
+                const osg::Vec4f none(0.f, 0.f, 0.f, 1.f);
+                osg::ref_ptr<osg::StateSet> stateset = new osg::StateSet(*old, osg::CopyOp::SHALLOW_COPY);
+                if (const osg::StateSet::RefAttributePair* pair = old->getAttributePair(osg::StateAttribute::MATERIAL))
+                {
+                    osg::ref_ptr<osg::Material> material = new osg::Material(
+                        static_cast<const osg::Material&>(*pair->first), osg::CopyOp::SHALLOW_COPY);
+                    material->setEmission(osg::Material::FRONT_AND_BACK, none);
+                    stateset->setAttribute(material, pair->second);
+                }
+                if (old->getUniform("osg_FrontMaterial_emission"))
+                    stateset->addUniform(new osg::Uniform("osg_FrontMaterial_emission", none));
+                node.setStateSet(stateset);
+            }
+        };
+    }
+
+    void lightPlume(osg::Node& object)
+    {
+        LightPlumeVisitor visitor;
+        object.accept(visitor);
     }
 
 }

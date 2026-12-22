@@ -37,6 +37,9 @@ namespace NifOsg
 
         void setQuota(int quota);
 
+        /// The one normal of all its particles, in its own space.
+        void setNormal(const osg::Vec3f& normal);
+
         void drawImplementation(osg::RenderInfo& renderInfo) const override;
 
     private:
@@ -171,8 +174,12 @@ namespace NifOsg
 
         void operate(osgParticle::Particle* particle, double dt) override;
 
+        /// OT3-1296: this much more in every colour key (SceneUtil::WebClamps::plumeColour).
+        void setLift(float lift) { mLift = lift; }
+
     private:
         Vec4Interpolator mData;
+        float mLift = 0.f;
     };
 
     class GravityAffector : public osgParticle::Operator
@@ -279,6 +286,14 @@ namespace NifOsg
         std::optional<int> mGeometryEmitterTarget;
         osg::observer_ptr<osg::Vec3Array> mCachedGeometryEmitter;
     };
+
+    /// OT3-1296: the smoke of this one object takes the light of the hour: the emission of its particle systems moves
+    /// into their colour keys, and they face up. The model it was cloned from, and with it the smoke indoors, stays as
+    /// it was. Every particle system has one normal, (1, 1, 1) turned with its object, and a chimney's is away from the
+    /// sun from 16:00 to nightfall: without its emission the smoke would go half dark in broad daylight. Facing up it
+    /// has the light of open ground at every hour, moonlit or not (MWWorld::NightLight::keepGround), however the house
+    /// was turned. For objects that stand upright, with no turned node above the system (true of the models of isPlume).
+    void lightPlume(osg::Node& object);
 
 }
 
