@@ -24454,6 +24454,31 @@ do
   end
 end
 
+-- Finding 393's open point: the server chooses which copy's wear changes hands, so it is told what is worn.
+do
+  local sent, eq = {}, { [16] = { recordId = 'local_dagger', count = 1, condition = 5, enchantmentCharge = 3 } }
+  local names = { playerScript = function() return {} end, reconcile = require('scripts.mp.reconcile'),
+    types = { Actor = { getEquipment = function() return eq end }, Item = { itemData = function(o) return o end } },
+    worldmp = { toNet = function(x) return x == 'local_dagger' and 'net_dagger' or x end },
+    mp = { sendEvent = function(n, b) sent[#sent + 1] = { n = n, b = b } end } }
+  local fn = excerpt('./openmw/files/data/scripts/mp/global.lua', '    mpSocial = function(data)\n', '\n    end,\n',
+    'local t = {', 'end }\nreturn t.mpSocial', names)
+  check('mpSocial is where the finding 393 test expects it', fn ~= nil)
+  if fn then
+    local social = fn()
+    social({ op = 'TradeConfirm', acct = '' })
+    social({ op = 'MailSend', name = 'X', payload = '{}' })
+    social({ op = 'TradeOffer', payload = '[]' })
+    local w = sent[1] and sent[1].b.worn and sent[1].b.worn[1] or {}
+    check('finding 393: a confirm names the worn stacks with their state, by the id the server knows',
+      w.id == 'net_dagger' and w.n == 1 and w.condition == 5 and w.charge == 3 and #sent[1].b.worn == 1)
+    check('finding 393: a letter names them too, an offer does not', sent[2].b.worn ~= nil and sent[2].b.payload == '{}' and sent[3].b.worn == nil)
+    eq = nil
+    social({ op = 'TradeConfirm', acct = '' })
+    check('finding 393: with nothing on, the confirm still goes', sent[4] ~= nil and sent[4].n == 'TradeConfirm' and #sent[4].b.worn == 0)
+  end
+end
+
 -- Finding 35: retry.teleport ran onLanded unguarded on the immediate path.
 do
   package.loaded['scripts.mp.retry'] = nil

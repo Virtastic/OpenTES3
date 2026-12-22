@@ -2314,6 +2314,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     downed: (id) => (downed?.isDowned(id) ?? false) || deathWait.isWaiting(id),
     contained: (p) => config.economy.containTrade && world.isContained(p),
     statesOf: (charId) => playerStore.getCached(charId)?.itemStates,
+    itemMax: (id) => contentTable.itemMax(id), // finding 393
     setStates: (charId, states) => playerStore.update(charId, (doc) => {
       if (Object.keys(states).length) doc.itemStates = states; else delete doc.itemStates;
     }, 'now'),

@@ -4109,7 +4109,15 @@ local eventHandlers = {
         }
         local op = tostring(data.op or '')
         if not OPS[op] then return end
+        local worn -- finding 393
+        if op == 'TradeConfirm' or op == 'MailSend' then
+            local okW, w = pcall(function()
+                return reconcile.wornStacks(types.Actor.getEquipment(playerScript()), types.Item.itemData, worldmp.toNet)
+            end)
+            if okW then worn = w end
+        end
         mp.sendEvent(op, {
+            worn = worn,
             name = data.name, acct = data.acct, mode = data.mode, id = data.id,
             target = data.target, kind = data.kind, payload = data.payload,
             reason = data.reason, value = data.value,

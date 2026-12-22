@@ -28,7 +28,7 @@ function pair(invs: Record<string, Item[]>, states: Record<string, States>) {
     ev(from, 'TradeConfirm'); ev(to, 'TradeConfirm'); ev(from, 'TradeConfirm'); ev(to, 'TradeConfirm');
     from.tradeHoldUntil = undefined; to.tradeHoldUntil = undefined;
   };
-  return { players, sent, trade };
+  return { players, sent, trade, trades };
 }
 
 test('a worn sword traded keeps its wear, and trading it back and forth repairs nothing', () => {
@@ -83,4 +83,40 @@ test('OT3-990: fitStates cuts each bucket to the stacks the pack holds', () => {
   const short: States = { ring: [{ n: 1, charge: 4 }] };
   assert.equal(fitStates(short, [{ id: 'ring', n: 3 }]), false, 'a bucket covering fewer stacks than held is not padded');
   assert.deepEqual(short, { ring: [{ n: 1, charge: 4 }] });
+});
+
+// Finding 393's open point: the giver's engine takes the spare copy and keeps the worn one (global.lua
+// MP_TradeApply); the server moved the state of the first stack of its record, which was the worn one's.
+const lua = (rows: Record<string, unknown>[]) => new Map(rows.map((r, i) => [i + 1, new Map(Object.entries(r))])) as never;
+function giveOne(record: States[string], n: number, worn?: Record<string, unknown>[]) {
+  const total = record.reduce((sum, st) => sum + (st.n ?? 1), 0);
+  const invs = { A: [{ id: 'iron_dagger', n: total }], B: [] as Item[] };
+  const states: Record<string, States> = { A: { iron_dagger: record }, B: {} };
+  const { players: [a, b], trades } = pair(invs, states);
+  const ev = (p: Player, name: string, body: Record<string, unknown> = {}) => trades.handleEvent(p, name, new Map(Object.entries(body)) as never);
+  ev(a!, 'TradeRequest', { name: 'B' }); ev(b!, 'TradeAccept', { name: 'A' });
+  ev(a!, 'TradeOffer', { payload: JSON.stringify([{ id: 'iron_dagger', n }]) });
+  const w = worn ? { worn: lua(worn) } : {};
+  ev(a!, 'TradeConfirm', w); ev(b!, 'TradeConfirm'); ev(a!, 'TradeConfirm', w); ev(b!, 'TradeConfirm');
+  return { kept: states.A!.iron_dagger, got: states.B!.iron_dagger };
+}
+
+test('393: the spare copy changes hands with its own wear, whichever of the two comes first', () => {
+  const worn = { id: 'iron_dagger', n: 1, condition: 5 };
+  assert.deepEqual(giveOne([{ n: 1, condition: 5 }, { n: 1, condition: 400 }], 1, [worn]),
+    { kept: [{ n: 1, condition: 5 }], got: [{ n: 1, condition: 400 }] }, 'a whole spare does not arrive broken');
+  assert.deepEqual(giveOne([{ n: 1, condition: 400 }, { n: 1, condition: 5 }], 1, [{ ...worn, condition: 400 }]),
+    { kept: [{ n: 1, condition: 400 }], got: [{ n: 1, condition: 5 }] }, 'a broken spare is not repaired by the trade');
+  assert.deepEqual(giveOne([{ n: 1, charge: 3 }, { n: 1, charge: 60 }], 1, [{ id: 'iron_dagger', n: 1, charge: 3 }]),
+    { kept: [{ n: 1, charge: 3 }], got: [{ n: 1, charge: 60 }] }, 'nor does a charged spare arrive empty');
+});
+
+test('393: both copies, a record that lists one stack only, and a worn stack nobody holds', () => {
+  const worn = [{ id: 'Iron_Dagger', n: 1, condition: 5 }];
+  assert.deepEqual(giveOne([{ n: 1, condition: 5 }, { n: 1, condition: 400 }], 2, worn),
+    { kept: undefined, got: [{ n: 1, condition: 400 }, { n: 1, condition: 5 }] }, 'giving both gives both');
+  assert.deepEqual(giveOne([{ n: 2, condition: 9 }], 1, [{ id: 'iron_dagger', n: 1, condition: 9000 }]),
+    { kept: [{ n: 1, condition: 9 }], got: [{ n: 1, condition: 9 }] }, 'the words of a client make no state');
+  assert.deepEqual(giveOne([{ n: 1, condition: 5 }, { n: 1, condition: 400 }], 1),
+    { kept: [{ n: 1, condition: 400 }], got: [{ n: 1, condition: 5 }] }, 'an older client names nothing: as before');
 });

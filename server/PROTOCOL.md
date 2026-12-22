@@ -45,8 +45,9 @@ Corrections, each checked against the validator or handler named:
   `SessionWelcome.flags.duels` tells the client, which then forwards harmful spells at another
   player with pvp off and lets the server's plugin judge them (absent = on).
 - Trade (OT3-177), client -> server: `TradeRequest {name}`, `TradeAccept {name}`, `TradeOffer
-  {payload: JSON [{id,n}] <=12 lines}`, `TradeConfirm` (1st = lock, 2nd = accept once both
-  locked; any offer change unlocks both), `TradeCancel`, `TradeApplied {id, short}`. Server ->
+  {payload: JSON [{id,n}] <=12 lines}`, `TradeConfirm {worn?}` (1st = lock, 2nd = accept once both
+  locked; any offer change unlocks both; `worn`: `[{id, n, condition?, charge?, soul?}]`, the stacks
+  the giver has on, given away last; absent = the record's first stacks go; also on `MailSend`), `TradeCancel`, `TradeApplied {id, short}`. Server ->
   client: `TradeAsk {fromName}`, `TradeState {id, with, mine, theirs, myStage, theirStage}`,
   `TradeApply {id, remove, add}` (docs already swapped and ledgered in trades.db; the client's
   inventory declarations are held until it acks), `TradeEnd {ok, why?}`.
