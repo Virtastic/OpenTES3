@@ -3751,7 +3751,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     facts: (charId, cellKey) => factsOf(charId)?.[cellKey],
     allFacts: (charId) => playerStore.getCached(charId)?.facts,
     writeFacts: (charIds, cellKey, refKey, fact, quiet, skipPlayerId) => charIds.map((c) => {
-      const next = walked(factsOf(c)?.[cellKey]?.[refKey], fact); // finding 708
+      const next = walked(factsOf(c)?.[cellKey]?.[refKey], fact); // findings 708, 762
       return changeFact(c, cellKey, refKey,
         next ? () => setFact(playerStore, c, cellKey, refKey, next, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey), skipPlayerId, quiet);
     }).every(Boolean),

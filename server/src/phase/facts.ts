@@ -51,7 +51,8 @@ import { LEVEL, layer, layersOf } from './layers';
 export type Fact =
   | { t: 'dead' }
   | { t: 'disabled'; under?: Fact }
-  | { t: 'enabled'; under?: Fact }
+  // Finding 762: `lent` = not of their own quest: the world of a friend who walks with the NPC, for the walk.
+  | { t: 'enabled'; lent?: true; under?: Fact }
   // OT3-271: `id` = the escort fork (phase/escort.ts) still walking the NPC: while it is set the
   // destination side is unique to that fork (two escorts of one NPC never share a copy); it is
   // dropped when the escort ends, and the NPC then lives at `cell`/`pos` for the character.
@@ -97,7 +98,8 @@ export function validFact(f: unknown): f is Fact {
   const o = f as Record<string, unknown>;
   if (o['under'] !== undefined && (o['t'] === 'dead' || !validFact(o['under']) || !(LEVEL[o['under'].t] < LEVEL[o['t'] as Fact['t']]))) return false;
   switch (o['t']) {
-    case 'dead': case 'disabled': case 'enabled': return true;
+    case 'dead': case 'disabled': return true;
+    case 'enabled': return o['lent'] === undefined || o['lent'] === true;
     case 'moved': return typeof o['cell'] === 'string' && o['cell'].length <= MAX_KEY_LEN && vec3(o['pos']) && vec3(o['rot'])
       && (o['here'] === undefined || o['here'] === true)
       && (o['id'] === undefined || (typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64));

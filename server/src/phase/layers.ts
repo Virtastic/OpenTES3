@@ -92,16 +92,38 @@ export function standsAsShared(f: Fact | undefined, home: string): boolean {
 /** Finding 708: where and how the ref stands, whatever it carries and whatever its lock. */
 export const standing = (f: Fact | undefined): Fact | undefined => without(f, 'invDelta', 'lock');
 
-/** Finding 708: what a walk (phase/escort.ts) leaves of `was` when it writes `next`: the walk's own place
- *  changes, what each character's quests gave the NPC stays with that character. */
-export function walked(was: Fact | undefined, next: Fact | undefined): Fact | undefined {
-  const rest = without(was, 'forked', 'moved');
-  return next === undefined ? rest : put(rest, next);
-}
-
 /** What a fight (phase/fork.ts) leaves of `was` when it writes `next`: its own layer changes, or death ends
  *  the rest; `undefined` takes the fight off again (finding 686: the quest's item is theirs again). */
 export function laid(was: Fact | undefined, next: Fact | undefined): Fact | undefined {
-  const rest = without(was, 'forked');
-  return next === undefined ? rest : put(rest, next);
+  return next === undefined ? without(noLoan(was), 'forked') : put(without(was, 'forked'), next);
+}
+
+// ---- findings 708 and 762: an NPC who walks with a character (phase/escort.ts) ----
+
+/** Do two characters have the ref in the same place and state? What it carries is each one's own. */
+export function sameStand(a: Fact | undefined, b: Fact | undefined): boolean {
+  const of = (f: Fact | undefined): string => JSON.stringify(layersOf(standing(f))
+    .map((l) => (l.t === 'enabled' ? 'enabled' : l.t === 'moved' ? [l.cell, l.pos, l.rot, l.id ?? null] : l.t === 'forked' ? ['forked', l.id] : l.t)));
+  return of(a) === of(b);
+}
+
+/** Finding 762: a loan for a walk goes with it (a restart leaves its `forked` to fork.ts's sweep). */
+function noLoan(f: Fact | undefined): Fact | undefined {
+  return stack(layersOf(f).filter((l) => !(l.t === 'enabled' && l.lent)));
+}
+
+/** `was` without the walk itself; what the character's own quests did to the NPC stays. */
+export function unwalked(was: Fact | undefined): Fact | undefined {
+  return stack(layersOf(noLoan(was)).filter((l) => l.t !== 'forked' && !(l.t === 'moved' && l.id !== undefined)));
+}
+
+/** What a walk leaves of `was` when it writes `next`; what each character's quests gave the NPC stays with
+ *  that character. `forked`: it walks in its own cell; `moved`: it is in another one, or was left there;
+ *  `dead`; undefined: it is over, the NPC stands where it did before; 'home': the same, and it is no longer
+ *  where the walk left it either (a guest, finding 496). */
+export function walked(was: Fact | undefined, next: Fact | undefined | 'home'): Fact | undefined {
+  if (next === undefined) return unwalked(was);
+  if (next === 'home') return without(unwalked(was), 'moved', 'dead');
+  // A walk that comes back into its own cell: the place it had in the other one goes.
+  return stack([...layersOf(was).filter((l) => l.t !== 'forked' && !(l.t === 'moved' && l.id !== undefined)), ...layersOf(next)]);
 }

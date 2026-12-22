@@ -144,7 +144,8 @@ const NONPHASE_CENSUS: ReadonlySet<CaptureKind> = new Set<CaptureKind>(['enable'
 /** Finding 760: a script Enables the ref. A hide comes off and shows what it covered; a ref the world
  *  does not show is theirs as `enabled`. `baseOn`: the shared row (undefined: the content's default). */
 function shown(cur: Fact | undefined, baseOn: boolean | undefined): Fact | undefined | 'noop' {
-  if (cur?.t === 'forked') return 'noop'; // their own copy of it stands here
+  // Their own copy of it stands here. Finding 762: one lent for a friend's walk is theirs from now on.
+  if (cur?.t === 'forked') return layer(cur, 'enabled')?.lent ? put(cur, { t: 'enabled' }) : 'noop';
   if (cur?.t === 'disabled') {
     const f = without(cur, 'disabled');
     return baseOn === false && !layer(f, 'enabled') ? put(f, { t: 'enabled' }) : f;

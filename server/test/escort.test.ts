@@ -13,6 +13,7 @@ import { srcMatch } from './srcassert';
 import assert from 'node:assert/strict';
 import { PhaseIndex, type CellFacts, type Fact } from '../src/phase/facts';
 import { MovedIndex, touchedDestinations } from '../src/phase/relocate';
+import { walked } from '../src/phase/layers';
 import { VariantRegistry, withPeerVariants } from '../src/phase/variants';
 import { EscortForks, ESCORT_GRACE_MS, ESCORT_REFUSED_TEXT, type EscortDeps, type EscortGuest } from '../src/phase/escort';
 import { PhaseForks } from '../src/phase/fork';
@@ -56,7 +57,7 @@ function rig(opts: { room?: () => boolean; party?: Record<string, string[]>; off
     online: () => members(),
     facts: (c, cell) => facts.get(c)?.[cell],
     allFacts: (c) => facts.get(c),
-    writeFacts: (cs, cell, ref, f, quiet) => { quietWrites.push(quiet); for (const c of cs) write(c, cell, ref, f); return true; },
+    writeFacts: (cs, cell, ref, f, quiet) => { quietWrites.push(quiet); for (const c of cs) write(c, cell, ref, walked(facts.get(c)?.[cell]?.[ref], f)); return true; },
     keyOf: (c, cell) => index.keyOf(c, cell),
     wantedKeyOf: (c, cell) => index.wantedKeyOf(c, cell),
     hasRoom: () => opts.room?.() ?? true,
