@@ -1915,6 +1915,7 @@ export class WorldState {
         this.roster.get(playerId)?.peer.sendEvent('ActorAuthorityGrant', { cellKey, epoch, snapshot: withHomes });
         if (withHomes !== snapshot) this.enqueue(() => this.fileAwayFromGrant(cellKey, withHomes), cellKey);
         this.replayFollows(playerId, cellKey); // a new holder (a restarted peer) learns who follows whom
+        if (this.peerMayHold !== undefined) this.replayFights(playerId, cellKey, epoch, withHomes); // finding 615
         // A cell that just got a simulator may have swings parked on it (combat.ts `hold`),
         // from the window where it had none. Deliver them now rather than having cost those
         // players the attack.
@@ -3502,6 +3503,21 @@ export class WorldState {
       holder.peer.sendEvent('ActorAI', { ...objRefToJs(f.ref), cellKey, epoch: 0, follow: f.follow, ...(f.escort ? { escort: f.escort } : {}) });
     }
   }
+  // Finding 615: A PATCH HANDED TO ANOTHER PEER BRINGS ITS FIGHTS. The new holder has the snapshot
+  // (places, bars, script state), but who was attacking whom lived in the old engine only: a creature
+  // or guard provoked by a player stood down in the middle of the fight. Several peers only: with one,
+  // a grant is a restarted engine, and what it does then is unchanged.
+  private replayFights(holderId: number, cellKey: string, epoch: number, snapshot: ActorSnapshot): void {
+    const holder = this.roster.get(holderId);
+    const actors = (snapshot as { actors?: unknown } | null | undefined)?.actors;
+    if (holder?.system !== true || !Array.isArray(actors)) return;
+    for (const a of actors as JsLike[]) {
+      const key = snapshotEntryKey(a);
+      const foe = key === undefined ? undefined : this.combatOf.get(key);
+      const ref = foe !== undefined && this.roster.get(foe)?.inWorld ? parseRefKey(key!) : undefined;
+      if (ref) holder.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, epoch, combat: foe! });
+    }
+  }
   // THE COMPANION SURVIVES THE WORLD'S RESTART. replayFollows only ever helped a restarted
   // PEER; a restarted world process had an empty map and every companion stood where it was
   // left. The claims live in the doc of the cell the companion stands in (storeFollow, written
@@ -4241,6 +4257,12 @@ export class WorldState {
     if (!toHolder) return;
     const addr = objRefToJs(ref);
     from.peer.sendEvent('ActorHandoff', { ...addr, cellKey: toCellKey, holderId: toHolderId });
+    // Finding 615: and whom it follows. The claim went to the peers near the place it was made; one
+    // further on, already holding this cell, never heard it, and the companion stopped at the border.
+    const f = this.followedBy.get(ref.key);
+    if (f !== undefined && f.follow >= 0) {
+      toHolder.peer.sendEvent('ActorAI', { ...addr, cellKey: toCellKey, epoch: 0, follow: f.follow, ...(f.escort ? { escort: f.escort } : {}) });
+    }
     const foe = this.combatOf.get(ref.key);
     if (foe !== undefined && this.roster.get(foe)?.inWorld) {
       toHolder.peer.sendEvent('ActorAI', { ...addr, cellKey: toCellKey, epoch: this.authority.currentEpoch(toCellKey) ?? 0, combat: foe });

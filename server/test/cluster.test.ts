@@ -588,15 +588,26 @@ test('on the wire: a live cluster is handed between peers without a dormant mome
   const moving = prep.cells.includes('21,21') ? '21,21' : '1,1';
   const watcher = moving === '21,21' ? far : near;
   watcher.inbox.events.length = 0;
+  // Finding 615: two creatures of the old peer's: one fighting this player, one that has calmed down.
+  const fightRef = (index: number) => ({ __refnum: { index, contentFile: 0 } });
+  for (const i of [5, 6]) c0.sendEvent('ActorAI', { cellKey: moving, epoch: server.world.epochOf(moving), ref: fightRef(i), combat: watcher.playerId });
+  c0.sendEvent('ActorAI', { cellKey: moving, epoch: server.world.epochOf(moving), ref: fightRef(6), combat: false });
+  await new Promise((r) => setTimeout(r, 200));
+  c1.inbox.events.length = 0;
   c1.sendEvent('CellsLoaded', { cells: prep.cells });
   const freeze = (await c0.waitEvent('SimFreeze', undefined, 10_000)).value as { cells: string[] };
   assert.ok(freeze.cells.includes(moving), 'the old peer is asked for a fresh snapshot of the moving cells');
   const epochOf = (ck: string): number | undefined => server.world.epochOf(ck);
   // A fresh snapshot of the player's cell, distinguishable from the periodic one.
-  c0.sendEvent('ActorSnapshot', { cellKey: moving, epoch: epochOf(moving)!, actors: [{ ref: { index: 5, contentFile: 0 }, x: 1, y: 2, z: 3, rotZ: 0, hp: 42 }] });
+  c0.sendEvent('ActorSnapshot', { cellKey: moving, epoch: epochOf(moving)!, actors: [{ ref: fightRef(5), x: 1, y: 2, z: 3, rotZ: 0, hp: 42 },
+    { ref: fightRef(6), x: 1, y: 2, z: 3, rotZ: 0, hp: 9 }] });
   const grant = (await c1.waitEvent('ActorAuthorityGrant', (v) => (v as Grant).cellKey === moving, 10_000)).value as
     Grant & { snapshot: { actors: Record<string, { hp: number }> } };
   assert.equal(Object.values(grant.snapshot.actors)[0]?.hp, 42, 'the new holder starts from the fresh snapshot');
+  await new Promise((r) => setTimeout(r, 200));
+  const fights = c1.inbox.events.filter((e) => e.name === 'ActorAI').map((e) => e.value as { ref: { __refnum: { index: number } }; combat?: number });
+  assert.deepEqual(fights.map((f) => [f.ref.__refnum.index, f.combat]), [[5, watcher.playerId]],
+    'the new holder is told of the fight that is running, and only of that one (finding 615)');
   if (moving === '21,21') assert.ok(grant.epoch > g0, 'a new epoch fences the old peer');
   await c0.waitEvent('ActorAuthorityRevoke', (v) => (v as Grant).cellKey === moving, 5_000);
   await new Promise((r) => setTimeout(r, 300));

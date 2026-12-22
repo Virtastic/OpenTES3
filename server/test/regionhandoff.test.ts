@@ -134,6 +134,67 @@ test('on the wire: a player and a fighting creature cross the west/east border a
   assert.equal(left(west, 'ActorHandoff'), 0, 'the holder it came back to keeps it');
 });
 
+// Finding 615: the follow claim went to the peers that heard the companion's cell when it was made, and
+// was replayed only with a cell's grant. A companion recruited away from a border walked into a cell
+// the next peer already held, and that peer had never heard who it follows: it stopped at the line.
+test('on the wire: a companion recruited far from the border still follows on the other side (finding 615)', async (t) => {
+  const PASS = 'peer-secret-companion';
+  const spawned: string[] = [];
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 16 },
+      simPeer: { regions: TWO_CFG as never, warmSpare: false } },
+    simPeerSpawner: (key) => { spawned.push(key); return fakeChild(); } });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  server.config.simPeer.binary = '/bin/true';
+  const until = async (what: string, ok: () => boolean, ms = 15_000) => {
+    const end = Date.now() + ms;
+    while (!ok()) {
+      if (Date.now() > end) assert.fail(`timed out: ${what}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  };
+  const join = async (name: string, cell: string, x: number) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    c.playerId = (await c.joinAsNew(name))['playerId'] as number;
+    await c.waitEvent('PlayerList');
+    c.sendCellChange(cell, x, 10, 0);
+    return c;
+  };
+  const a = await join('Leader', '-5,0', -5 * 8192 + 4096);
+  await join('Elsewhere', '1,0', 8192 + 4096); // so east runs, and already holds the cells at the border
+  await until('west spawned', () => spawned.includes('west'));
+  const west = await TestClient.simPeer(server.port, PASS, 'simpeer-west');
+  t.after(() => west.close());
+  await until('east spawned', () => spawned.includes('east'));
+  const east = await TestClient.simPeer(server.port, PASS, 'simpeer-east');
+  t.after(() => east.close());
+  await until('both hold their side', () => server.world.holderOf('-5,0') === west.playerId && server.world.holderOf('0,0') === east.playerId);
+
+  const ref = { __refnum: { index: 88, contentFile: 0 } };
+  a.sendEvent('DialogueLock', { ref, cellKey: '-5,0', want: true });
+  await a.waitEvent('DialogueLockResult');
+  a.sendEvent('ActorAI', { cellKey: '-5,0', epoch: 0, ref, follow: a.playerId });
+  await west.waitEvent('ActorAI', (v) => (v as { follow?: number }).follow === a.playerId);
+  const follows = () => east.inbox.events.filter((e) => e.name === 'ActorAI' && (e.value as { follow?: number }).follow === a.playerId);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(follows().length, 0, 'east is five cells away and has not heard of it');
+
+  // They walk east together; the companion is reported cell by cell by its holder.
+  for (let x = -5; x < 0; x++) {
+    a.sendCellChange(`${x + 1},0`, (x + 1) * 8192 + 100, 10, 0);
+    await until(`west holds ${x},0`, () => server.world.holderOf(`${x},0`) === west.playerId);
+    west.sendEvent('ActorCellChange', { cellKey: `${x},0`, epoch: server.world.epochOf(`${x},0`), ref, toCellKey: `${x + 1},0`, x: (x + 1) * 8192 + 50, y: 10, z: 0 });
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  await west.waitEvent('ActorHandoff', (v) => (v as { cellKey: string }).cellKey === '0,0');
+  await until('east is told whom the companion follows', () => follows().length > 0, 3_000);
+  const told = follows();
+  assert.equal(told.length, 1, 'once');
+  assert.equal((told[0]!.value as { cellKey: string }).cellKey, '0,0');
+});
+
 test('on the wire: at a border the character\'s mid-session changes reach every peer that drives a body of them (OT3-501)', async (t) => {
   const PASS = 'peer-secret-refresh';
   const spawned: string[] = [];
