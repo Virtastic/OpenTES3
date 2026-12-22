@@ -142,7 +142,7 @@ behind "test" (private and shared kills, quest items, escorts) are explained in 
 | ht_fleshamulet (100) | 1 quest item | read | test | test | read |  |
 | ht_fyrmessage (100) | talk only | read | read | test | read |  |
 | ht_killneloth (100) | nothing | cut | cut | cut | cut | no line or script in the retail data writes it |
-| ht_minecure (100) | own script | fixed 480 | test | test | read | **finding 480**: the cure of the queen never counted, and Aryon's line stopped here. No scenario |
+| ht_minecure (100) | own script | fixed 480 | test | test | read | **finding 480**: the cure of the queen never counted, and Aryon's line stopped here. Written, never run: s1871 |
 | ht_monopoly (100, 200) | talk only | read | read | test | read |  |
 | ht_muck (100) | 1 ordinary item | played: s487 | test | played: s487 | read |  |
 | ht_nchuleftkey (100) | 1 quest item | read | test | test | read |  |
@@ -188,8 +188,8 @@ each character's own.
 
 ## What needs a run, in order of value
 
-1. **ht_minecure and hh_stronghold 140**, the cure of the queen (finding 480). HT_MineCure blocks the rest of Aryon's line.
-   s1441 covers the Hlaalu one and was never run.
+1. **s1871**: ht_minecure for two strangers, the cure of the queen (finding 480). It blocks the rest of Aryon's line. The
+   Hlaalu queen (hh_stronghold 140) uses the same fix and has no scenario: s1441 kills her instead.
 2. **Shishi and Odirniran** (finding 620): six quests of three Houses, with a stranger of another House present.
 3. **The rival lords with the owner in the party** (finding 624).
 4. **hh_twinlamps1 and hh_twinlamps3**, two players escorting at once (finding 623).
