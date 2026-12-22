@@ -2062,8 +2062,7 @@ function omwBootResourceMarks(entries){
      try { if (window.__omwSync) window.__omwSync(); } catch(ex){}
      append('GPU context lost', 'err');
      fatalOverlay('Graphics context lost',
-       'The browser reset the GPU context (driver reset or resource pressure). '
-       + 'Your saves are safe. Reloading…');
+       'The browser lost the graphics card for a moment. Your game is safe. Reloading…');
      // OT3-1063 finding 168: a reload the page starts itself must not meet its own "Leave site?"
      // guard (armed while the engine runs), and it waits for the save flush to land (OT3-999).
      setTimeout(function(){ window.__omwGpuReload(); }, 2500);
@@ -5598,14 +5597,16 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          var TOKEN = window.__omwLockerToken || '';
          var HTTP = lockerHttpBase();
          function api(path, opts){ opts=opts||{}; opts.headers=Object.assign({ authorization:'Bearer '+TOKEN }, opts.headers||{}); return fetch(HTTP+path, opts); }
-         // EVERY locker failure lands here.
-         function bounce(msg){ append('[locker] '+msg,'err');
-           fatalOverlay('Sign-in needed', msg+' Returning to sign in…', false);
-           // The auto-redirect is a deliberate leave too — without the flag it raised the
-           // browser's "Leave site?" dialog on top of the overlay whenever the guard was armed.
-           setTimeout(function(){ window.__omwAllowLeave = true; location.href='/'; }, 2400); }
-         try { StreamFS.init(); } catch(e){ return bounce('Streaming unavailable (needs a Chromium browser on desktop).'); }
-         if (!TOKEN || !HTTP) return bounce('No locker session. Please sign in again.');
+         // Every failure of this step lands here (finding 587): it says which one it was and stays until the
+         // player presses its button. `why` is for the log only.
+         function lockerStop(title, msg, why, o){ append('[locker] '+title+(why ? ' ('+why+')' : ''),'err');
+           fatalOverlay(title, msg, !(o && o.actionLabel), o); }
+         function signedOut(why){
+           lockerStop('Your session has ended', 'Sign in again to keep playing. Your character is saved on the server.', why,
+             { kicker: 'Morrowind Online', actionLabel: 'Sign in', actionHref: '/play#mperror=not_signed_in' }); }
+         try { StreamFS.init(); } catch(e){ return lockerStop('This browser cannot run the game',
+           'Open this page in Chrome, Edge or Firefox on a computer.', e && e.message || e, { actionLabel: 'Back', actionHref: '/' }); }
+         if (!TOKEN || !HTTP) return signedOut('no token');
          addRunDependency('mw-local');
 
          // Native SubtleCrypto over the whole file: it must match the server's node-crypto
@@ -6063,7 +6064,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          (async function(){
            var files;
            try { files = (await (await api('/locker/files')).json()).files; }
-           catch(e){ return bounce('Could not reach your locker on the server.'); }
+           catch(e){ return lockerStop('The server did not answer',
+             'Check your internet connection, then reload to try again.', e && e.message || e); }
            // The wizard runs when the locker is EMPTY, and also when it is merely INCOMPLETE:
            // an account that uploaded before the manifest knew about music/videos/voices has
            // the plugins but none of the media, and would otherwise silently keep playing a
@@ -6126,13 +6128,15 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                + ': this server provides the game files.');
            } else if (!files || !files.length){
              if (!needed.length) {
-               return bounce(neededFailed
-                 ? 'Your sign-in could not be verified (' + neededFailed + '). Please sign in again.'
-                 : 'This server has no game manifest configured yet. Ask the operator to add one.');
+               if (neededFailed === 'HTTP 401') return signedOut(neededFailed);
+               return lockerStop('Could not check your game files',
+                 'The server could not say which files it needs. Wait a minute, then reload to try again.', neededFailed || 'empty list');
              }
              append('[locker] first visit — showing the upload wizard.');
-             try { files = await runWizard(needed, []); } catch(e){ return bounce('Upload failed: '+(e&&e.message||e)); }
-             if (!files || !files.length) return bounce('No files were accepted. Make sure you picked a real Morrowind Data Files folder.');
+             try { files = await runWizard(needed, []); } catch(e){ return lockerStop('Your files were not sent',
+               'Something went wrong on the way to the server. Check your internet connection, then reload to try again.', e && e.message || e); }
+             if (!files || !files.length) return lockerStop('No Morrowind files found',
+               'Choose the folder named Data Files inside your Morrowind folder.', '', { actionLabel: 'Try again' });
            } else if (missing.length){
              append('[locker] have '+have.length+' of '+needed.length+' — missing: '
                + missing.map(function(m){ return m.name; }).join(', '));
@@ -6150,7 +6154,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                } else {
                  fatalOverlay('Your game files are incomplete',
                    'This server needs: '+missingReq.map(function(m){ return m.name; }).join(', ')
-                   + '. The uploader could not open ('+(e&&e.message||e)+'). Reload to try again.', false);
+                   + '. Reload to add them.');
                  return;
                }
              }
@@ -6168,7 +6172,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            window.__omwAllowLeave = true;
            history.replaceState(null, '', location.pathname + location.search + '#' + hf);
            location.reload();
-         })().catch(function(e){ bounce('Unexpected error: '+(e&&e.message||e)); });
+         })().catch(function(e){ lockerStop('Could not check your game files',
+           'Something went wrong. Reload to try again.', e && e.message || e); });
        }
 
        // --- ?src=local: mount the player's OWN Data Files folder (single player, OT3-293) ------
@@ -6665,8 +6670,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // and keep the run dependency held so the engine never boots on the stale config.
            append('[mw load err] '+e,'err');
            fatalOverlay('Could not load Morrowind data',
-             'A game file failed to download or unpack (' + (e && e.message || e) + '). '
-             + 'Check your connection and reload. Your saves are safe.');
+             'A game file did not arrive in one piece. Check your internet connection, then reload to try again.');
          });
        } catch(e){ if(!(e&&e.__skip)) append('[mw setup err] '+e,'err'); }
 
@@ -6702,7 +6706,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          true, { actionLabel: window.__omwMPEnabled ? 'Rejoin' : 'Reload' });
        return;
      }
-     fatalOverlay('The game hit a fatal error', String(w||'') + ' . Your saves are safe, and reloading may fix it.');
+     fatalOverlay('The game hit a fatal error', window.__omwMPEnabled
+       ? 'Reload to keep playing. Your progress is saved on the server.'
+       : 'Reload to keep playing. Your saves are kept in this browser.');
    },
    setStatus: (t)=>{ if(t){ append('[status] '+t);
      // Emscripten reports the wasm/.data preload as "Downloading data... (x/y)" — feed the bar.
@@ -6962,8 +6968,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // (openmw-demo.data, OT3-1072) fails the same way and is named for what it is.
    if (/openmw(-demo)?\.data/.test(__rj)) {
      fatalOverlay('Could not download the game',
-       (/openmw-demo\.data/.test(__rj) ? 'The free demo (openmw-demo.data)' : 'The game data (openmw.data)') + ' failed to download (' + __rj + '). '
-       + 'Check your connection and reload.');
+       (/openmw-demo\.data/.test(__rj) ? 'The free demo' : 'Part of the game') + ' did not download. '
+       + 'Check your internet connection, then reload to try again.');
    }
    // A GAME ARCHIVE THAT WILL NOT ARRIVE AT BOOT. streamfs has already retried (4 tries, 12 s
    // each) when this rejects; before the engine's first frame the read is the engine opening a
@@ -6973,8 +6979,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    else if (/^streamfs: read (failed|timeout)/.test(String(e.reason && e.reason.message || e.reason))
        && !(window.Module && window.Module.__omwRunning !== undefined)) {
      fatalOverlay('Could not download the game',
-       'A game file did not download after several tries (' + (e.reason && e.reason.message || e.reason) + '). '
-       + 'Check your connection and reload.');
+       'A game file did not arrive after several tries. Check your internet connection, then reload to try again.');
    }
    else if (__netBoot) {
      fatalOverlay('The download was interrupted',
