@@ -80,46 +80,6 @@ test('engine: every scope of the frame feeds a phase, plus the update and render
 });
 
 // phases= is an average over 5 s: one frame of a second in it reads as a few ms. The parts of the
-// window's longest frame are said on their own (live, 2026-12-13..22: 267 of 809 windows with a frame
-// over 200 ms showed no stream wait and no pipeline that explained it).
-test('page: long= names the parts of the longest frame of the window, once', pageOpts, () => {
-  const m = /\n function omwLongFrame\(f\)\{[\s\S]*?\n \}\n/.exec(page);
-  assert.ok(m, 'omwLongFrame is defined');
-  const long = new Function(m![0] + '; return omwLongFrame;')() as (f: Any) => string;
-  assert.equal(long({ t: 1240.4, ms: { wrld: 1100.2, lua: 90, gc: 61, rend: 40, upd: 3 } }), ' long=1240/wrld:1100,lua:90,gc:61,rend:40');
-  assert.equal(long({ t: 130, ms: { rend: 128, lua: 1.4 } }), ' long=130/rend:128', 'parts under 5 ms are left out');
-  assert.equal(long(null), '', 'no long frame, nothing');
-  assert.equal(long(undefined), '', 'an older engine: nothing');
-  srcMatch(page, /\+ omwLongFrame\(globalThis\.__omwLong\)/);
-  srcMatch(page, /globalThis\.__omwLong = null;/, 'the next window starts without it');
-});
-
-test('engine: the longest frame over 100 ms since the last publish is kept with its parts',
-  existsSync(app) && cxx ? {} : { skip: 'needs openmw/ and g++' }, () => {
-    const dir = tmpDir('longframe-');
-    writeFileSync(join(dir, 't.cpp'), `
-#include "phasesplit.hpp"
-#include <cstdio>
-using namespace OMW::PhaseSplit;
-static void show() { double p[PhaseCount]; double ms = takeLongFrame(p); std::printf("%.0f:%.0f:%.0f:%.0f ", ms, p[World], p[Lua], p[Gc]); }
-int main() {
-  add(Render, 40); endFrame(1); show();                                      // an ordinary frame
-  add(World, 300); add(Lua, 20); add(Gc, 15); endFrame(2);                   // gc is inside lua: not added twice
-  add(World, 700); add(Lua, 9); endFrame(3);
-  add(World, 200); endFrame(4); show();
-  show();                                                                    // taken: gone
-  add(World, 99); endFrame(5); show();
-  std::printf("%.0f", totals().mMs[World]);
-}`);
-    execFileSync('g++', ['-std=c++20', '-Wall', '-Werror', '-I', app, join(dir, 't.cpp'), '-o', join(dir, 't')]);
-    assert.equal(execFileSync(join(dir, 't')).toString(), '0:0:0:0 709:700:9:0 0:0:0:0 0:0:0:0 1299');
-    const eng = readFileSync(join(app, 'engine.cpp'), 'utf8');
-    srcMatch(eng, /globalThis\.__omwLong/);
-    const lua = readFileSync(join(app, 'mwlua', 'luamanagerimp.cpp'), 'utf8');
-    srcMatch(lua, /PhaseSplit::Scope \w+\(OMW::PhaseSplit::Gc\);[^\n]*\n#endif\s*lua_gc\(mLua\.unsafeState\(\), LUA_GCSTEP, steps\);/);
-  });
-
-// phases= is an average over 5 s: one frame of a second in it reads as a few ms. The parts of the
 // window's longest frame are said on their own (live, 2026-12-13..22: in 232 of the 809 windows with a
 // frame over 200 ms neither stream waits nor pipelines made up half of it; 123 changed cell, 109 did not).
 test('page: long= names the parts of the longest frame of the window, once', pageOpts, () => {
