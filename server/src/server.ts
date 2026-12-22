@@ -986,6 +986,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     isKillEffect: (a, k) => contentTable.isKillEffect(a, k), // OT3-319
     isKillSpell: (a, s) => contentTable.isKillSpell(a, s), // OT3-616: Dagoth Gares' corprus
     ownDeath: (r) => contentTable.effectTables?.ownDeaths?.has(r) === true, // finding 472: Ignatius's robots
+    keepsForStory: (r, p, fighters) => { // finding 1180
+      const of = (charId: string) => lowerJournal(playerStore.getCached(charId)?.journal);
+      return contentTable.storyGoesOnWith(r, of(p.charId), fighters.flatMap((id) => { const h = roster.get(id); return h ? [of(h.charId)] : []; }));
+    },
     talking: (p) => quests.talkingOrJustTalked(p.id), // OT3-319
     isHuman: (id) => { const h = roster.get(id); return !!h && h.system !== true && h.bot !== true; }, // OT3-319
     playerOf: (id) => roster.get(id), // OT3-616: a death's owners are kept by character
@@ -3700,6 +3704,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }),
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
     ownsId: (id) => escorts.owns(id), // OT3-271
+    onLoan: (charIds, cellKey, refKey) => respawnDead.loan(charIds, cellKey, refKey), // finding 1180
     onDead: (charIds, cellKey, refKey, recordId, how) => {
       questLoot.onDead(charIds, cellKey, refKey, recordId, how);
       if (how === 'fork') respawnDead.note(charIds, cellKey, refKey, recordId); // OT3-1063 finding 497
@@ -3833,6 +3838,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (d.from !== undefined) return; // a relocated copy: relocatedDeath's own ask
     const takers = forks.corpseTakers(d);
     if (takers.length) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, takers, d.recordId);
+  };
+  world.variantSpared = (p, phase, kill) => { // finding 1180: a fight's copy only, and never who began the fight
+    const f = forks.find(kill.cellKey, kill.refKey, phase);
+    return f !== undefined && f.attacker !== p.id && killEffects.spared(kill, p);
   };
   world.variantGuest = (p, cellKey, refKey, phase) => escorts.guestOf(p.charId, cellKey, refKey, phase); // finding 496
   // OT3-1063 findings 645 and 743: the body of an NPC who walked with somebody, settled before the `dead`

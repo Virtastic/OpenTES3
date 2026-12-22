@@ -999,6 +999,38 @@ export class ContentTable {
   dialogueSaleOf(id: string): number | undefined { return this.dialogueSaleMap.get(id.toLowerCase()); }
   get dialogueSaleCount(): number { return this.dialogueSaleMap.size; }
 
+  /** Finding 1180: story-talk.json -- actor -> [quest, from, to]: the stages (0 = not begun) at which that actor has a line
+   *  that moves the quest on (tools/scan-quests.mjs storyTalk). */
+  private storyTalkRows = new Map<string, [string, number, number][]>();
+  setStoryTalk(table: Record<string, unknown>): void {
+    const out = new Map<string, [string, number, number][]>();
+    for (const [actor, rows] of Object.entries(table ?? {})) {
+      if (!Array.isArray(rows)) continue;
+      const good = rows.filter((r): r is [string, number, number] => Array.isArray(r) && typeof r[0] === 'string' && typeof r[1] === 'number' && typeof r[2] === 'number')
+        .map(([q, lo, hi]): [string, number, number] => [q.toLowerCase(), lo, hi]);
+      if (good.length > 0) out.set(actor.toLowerCase(), good);
+    }
+    this.storyTalkRows = out;
+  }
+  get storyTalkCount(): number { return this.storyTalkRows.size; }
+
+  /** Finding 1180: a party member stood by while a friend killed `actor`: does their own story with the dead go on? True when
+   *  the actor still has a line that moves a quest of theirs on (begun or not: the guild boss a rival guild wants dead)
+   *  and the kill was not for them too. It was when a quest of theirs under way wants this death; an ending that is
+   *  only there because somebody died (`deathEndings`) wants it when a fighter is on that quest as well. A kill no
+   *  quest of the fighters asked for stays shared, as before, between friends on one quest with the actor and when the
+   *  body carries a quest item (it may be what they came for). Journals keyed lower case. */
+  storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[]): boolean {
+    const id = actor.toLowerCase();
+    const lines = (this.storyTalkRows.get(id) ?? []).filter(([q, lo, hi]) => { const at = journal[q] ?? 0; return at >= lo && at <= hi; });
+    if (lines.length === 0) return false;
+    const on = (j: Readonly<Record<string, number>>, q: string): boolean => j[q] !== undefined && this.effectTables?.questFinishing?.get(q)?.has(j[q]!) !== true;
+    const orders = (j: Readonly<Record<string, number>>) => (this.storyKills.get(id) ?? []).filter((k) => on(j, k.quest) && j[k.quest]! < k.index);
+    if (orders(journal).some((k) => this.effectTables?.deathEndings?.get(k.quest)?.has(k.index) !== true || fighters.some((f) => on(f, k.quest)))) return false;
+    if (fighters.some((f) => orders(f).length > 0)) return true;
+    return this.questItemsCarriedBy(id).length === 0 && !lines.some(([q]) => on(journal, q) && fighters.some((f) => on(f, q)));
+  }
+
   /** OT3-951: speaker-refs.json -- cellKey -> refKey -> record id of every placed NPC whose own
    *  dialogue results cast at or remove a spell from the player (tools/scan-quests.mjs speakerRefs:
    *  Divayth Fyr, the temple healers), in the world's key space. The cure check takes a
@@ -1608,6 +1640,13 @@ export class ContentTable {
         log('info', 'content_table.dialogue_sales', { items: table.dialogueSaleCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_dialogue_sales', { error: String(err) });
+      }
+      // finding 1180: who still has something to tell whom. Missing = a party shares every kill, as before.
+      try {
+        table.setStoryTalk(JSON.parse(await readFile(join(phaseDir, 'story-talk.json'), 'utf8')) as Record<string, unknown>);
+        log('info', 'content_table.story_talk', { actors: table.storyTalkCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_story_talk', { error: String(err) });
       }
       // finding 192: the objects whose scripts raise a player stat by an amount. Missing = none.
       try {

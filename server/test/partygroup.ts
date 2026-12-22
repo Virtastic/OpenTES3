@@ -43,13 +43,16 @@ export interface GroupWorld {
   copyDies: (phase: string, index: number, killer: Friend, recordId?: string) => void;
 }
 
-/** `phaseRefs`: a phase-refs.json (home cell -> refKey -> {id}), for quest NPCs. */
-export async function groupWorld(t: TestContext, extraConfig: Record<string, unknown> = {}, phaseRefs?: Record<string, Record<string, { id: string; stages?: string[]; ops?: string[] }>>): Promise<GroupWorld> {
+/** `phaseRefs`: a phase-refs.json (home cell -> refKey -> {id}), for quest NPCs. `tables`: any other phase
+ *  table by file name (story-kills.json, story-talk.json, ...). */
+export async function groupWorld(t: TestContext, extraConfig: Record<string, unknown> = {}, phaseRefs?: Record<string, Record<string, { id: string; stages?: string[]; ops?: string[] }>>,
+  tables: Record<string, unknown> = {}): Promise<GroupWorld> {
   const dataDir = tmpDataDir();
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: {} }));
   const saved = process.env.OMW_PHASE_TABLES;
   if (phaseRefs) writeFileSync(pathJoin(dataDir, 'phase-refs.json'), JSON.stringify(phaseRefs));
-  process.env.OMW_PHASE_TABLES = phaseRefs ? dataDir : pathJoin(dataDir, 'no-tables');
+  for (const [file, table] of Object.entries(tables)) writeFileSync(pathJoin(dataDir, file), JSON.stringify(table));
+  process.env.OMW_PHASE_TABLES = phaseRefs || Object.keys(tables).length > 0 ? dataDir : pathJoin(dataDir, 'no-tables');
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     configOverride: { server: { password: PEER_PASS }, limits: { harness: true, maxConnsPerIp: 32 }, time: { scale: 0 }, ...extraConfig },

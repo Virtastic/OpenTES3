@@ -101,7 +101,7 @@ test('OT3-2064: the distant chunks ask, the loaded cells do not', opts, () => {
 });
 
 test('OT3-2064: the retail stages stand one at a time', retail, async () => {
-  const { readRecords, sub, zstr } = await import('../tools/esm-reader.mjs') as unknown as {
+  const { readRecords, sub, zstr } = await import('../tools/esm-reader.mjs' as string) as unknown as {
     readRecords: (p: string) => Iterable<{ type: string; subs: [string, Buffer][] }>; sub: (r: unknown, n: string) => Buffer | undefined; zstr: (b?: Buffer) => string };
   const blocks: string[] = [], texts = new Map<string, string>(), byScript = new Map<string, Set<string>>();
   for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) {

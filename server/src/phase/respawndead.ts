@@ -40,6 +40,11 @@ export class RespawnDead {
     for (const c of charIds) this.deps.setDue(c, refKey, { cell: cellKey, atH: this.deps.nowH() + RESPAWN_DEAD_HOURS });
   }
 
+  /** Finding 1180: a death that is not theirs (fork.ts `spared`): due at once, so it goes when they have left the place. */
+  loan(charIds: string[], cellKey: string, refKey: string): void {
+    for (const c of charIds) this.deps.setDue(c, refKey, { cell: cellKey, atH: this.deps.nowH() });
+  }
+
   /** The 2 s pass. Returns how many stood up. */
   sweep(): number {
     let n = 0;

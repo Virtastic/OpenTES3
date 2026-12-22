@@ -71,7 +71,7 @@ function run(files: Buffer[][], overrides?: object, masters: string[][] = []) {
     const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
-    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined, containerReads: (existsSync(join(out, 'container-reads.json')) ? j('container-reads.json') : undefined) as Record<string, Record<string, string[]>> | undefined, organicLoot: (existsSync(join(out, 'organic-loot.json')) ? j('organic-loot.json') : undefined) as { lists: Record<string, { cn: number; fl: number; e: [string, number][] }>; conts: Record<string, [number, string][]>; refs: Record<string, Record<string, string>> } | undefined };
+    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), talk: j('story-talk.json') as Record<string, [string, number, number][]>, refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined, containerReads: (existsSync(join(out, 'container-reads.json')) ? j('container-reads.json') : undefined) as Record<string, Record<string, string[]>> | undefined, organicLoot: (existsSync(join(out, 'organic-loot.json')) ? j('organic-loot.json') : undefined) as { lists: Record<string, { cn: number; fl: number; e: [string, number][] }>; conts: Record<string, [number, string][]>; refs: Record<string, Record<string, string>> } | undefined };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -345,6 +345,28 @@ test('quest table: `byDeath` lists the endings that hinge on a death a lower end
   const q = Object.fromEntries(Object.entries(t.quests as Record<string, { byDeath?: number[] }>).map(([k, v]) => [k.toLowerCase(), v.byDeath]));
   assert.deepEqual(q.q_cure, [200]);
   assert.equal(q.q_kill, undefined, 'both endings want the same death: it is the quest');
+});
+
+// Finding 1180: who still has a line that moves whose quest on, read when a friend's quest kills them.
+test('story talk: per actor the stages at which a line of theirs moves a quest on (finding 1180)', () => {
+  const t = run([[
+    dial('Q_JOB', 4), ...[1, 10, 50].map((n) => info({ id: `j${n}`, index: n })), info({ id: 'j100', index: 100, finished: true }), info({ id: 'j120', index: 120, finished: true }),
+    dial('talk', 0), info({ id: 't1', actor: 'Boss', result: 'Journal Q_JOB 10' }),
+    info({ id: 't2', actor: 'boss', conds: [['04JX3Q_JOB', 50], ['14JX4Q_JOB', 100]], result: 'Journal Q_JOB 100' }), // >= 50, < 100
+    info({ id: 't3', actor: 'rival', conds: [['04JX2Q_JOB', 10]], result: 'Journal Q_JOB 120' }), // > 10, and no way back from 100
+    info({ id: 't4', actor: 'late', conds: [['04JX0Q_JOB', 100]], result: 'Journal Q_JOB 120' }), // asks for the ending itself
+    info({ id: 't5', actor: 'asker', conds: [['04JX0Q_JOB', 10]], result: 'Choice "Yes" 1 "No" 2' }),
+    info({ id: 't6', actor: 'asker', conds: [['01500', 1]], result: 'Journal Q_JOB 50' }),
+    info({ id: 't7', actor: 'chatter', result: 'Goodbye' }),
+    info({ id: 't8', faction: 'Guild', result: 'Journal Q_JOB 10' }), // anybody of the guild
+    dial('greeting 9', 2), info({ id: 'g1', actor: 'door', conds: [['04JX5Q_JOB', 9]], result: 'Journal Q_JOB 10' }), // <= 9
+  ]]);
+  assert.deepEqual(t.talk.boss, [['q_job', 0, 9], ['q_job', 50, 99]]);
+  assert.deepEqual(t.talk.rival, [['q_job', 11, 99], ['q_job', 101, 119]]);
+  assert.deepEqual(t.talk.late, [['q_job', 100, 100]]);
+  assert.ok(t.talk.asker?.some(([q, lo, hi]) => q === 'q_job' && lo <= 10 && hi >= 10));
+  assert.deepEqual(t.talk.door, [['q_job', 0, 9]]);
+  assert.deepEqual(Object.keys(t.talk).sort(), ['asker', 'boss', 'door', 'late', 'rival']);
 });
 
 // OT3-1063 finding 503: the journal stages no line and no running script writes.

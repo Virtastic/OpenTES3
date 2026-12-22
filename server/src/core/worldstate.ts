@@ -2555,6 +2555,8 @@ export class WorldState {
   onVariantDeath?: (death: VariantDeath) => void;
   /** OT3-1063 finding 496: does `p` only walk along with this escort copy (escort.ts guestOf)? */
   variantGuest?: (p: Player, cellKey: string, refKey: string, phase: string) => boolean;
+  /** Finding 1180: did `p` only stand by at the death of this fight copy, their own story with the dead going on? */
+  variantSpared?: (p: Player, phase: string, kill: { recordId: string; cellKey: string; refKey: string; killerId?: number; foe?: number; hitters?: number[] }) => boolean;
   /** Finding 740: what the NPCs who walk with a character carry (phase/followerpack.ts). */
   followerPacks?: FollowerPacks;
   /** Finding 630: a script stood a variant up again (forks.noteRevive). */
@@ -2720,11 +2722,20 @@ export class WorldState {
     if (!this.variants.noteDeath(cellKey, ref.key, vphase, deathNo, fellAt(body))) return; // duplicate
     // OT3-1063 finding 496: an escort's guest (escort.ts) sees it die; the death is not theirs: no
     // OnDeath on their engine (a stage of a quest they never took), no tally, no credit.
-    const guest = (p: Player): boolean => this.variantGuest?.(p, cellKey, ref.key, vphase) === true;
-    const out = lToJs(body) as Record<string, JsLike>;
-    this.relayActor(cellKey, player.id, 'ActorDeath', out, ref.key, cellKey, { body: { ...out, mute: true }, to: guest });
     const killer = finite(body.get('killerPlayerId'));
     const recordId = str(body.get('killedRecordId'), MAX_RECORD_ID);
+    const vfoe = this.combatOf.get(ref.key); // OT3-319
+    const vhitters = this.hittersFor(player, body, ref.key, vphase);
+    this.blows.forget(ref.key, vphase);
+    const vkill = { recordId: (recordId ?? '').toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}),
+      refKey: ref.key, ...(vfoe !== undefined ? { foe: vfoe } : {}), ...(vhitters ? { hitters: vhitters } : {}) };
+    const spared: number[] = []; // finding 1180: they see it die as a guest does, and their story with the dead goes on
+    if (recordId && this.variantSpared) for (const p of this.roster.inWorld()) {
+      if (p.system !== true && !p.bot && (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) === vphase && this.variantSpared(p, vphase, vkill)) spared.push(p.id);
+    }
+    const guest = (p: Player): boolean => this.variantGuest?.(p, cellKey, ref.key, vphase) === true || spared.includes(p.id);
+    const out = lToJs(body) as Record<string, JsLike>;
+    this.relayActor(cellKey, player.id, 'ActorDeath', out, ref.key, cellKey, { body: { ...out, mute: true }, to: guest });
     // OT3-549: the holder's engine bumped its own death counter for the copy's record, and the
     // peer's GetDeadCount is the WORLD's tally (its scripts read it). The world lost nobody: the
     // unchanged tally goes back, and actors.lua (authKills) holds the peer to it.
@@ -2738,18 +2749,13 @@ export class WorldState {
       // Per-character tallies only: the shared tally (and the peer's) did not lose that NPC.
       if (recordId && this.charKills) p.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.tallyKill(p, cellKey, ref.key, recordId) });
     }
-    const vfoe = this.combatOf.get(ref.key); // OT3-319
-    const vhitters = this.hittersFor(player, body, ref.key, vphase);
-    this.blows.forget(ref.key, vphase);
-    const vkill = { recordId: (recordId ?? '').toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}),
-      refKey: ref.key, ...(vfoe !== undefined ? { foe: vfoe } : {}), ...(vhitters ? { hitters: vhitters } : {}) };
     // OT3-269/292: OnDeath for the phase's credited only; before onKill, which forgets the fights.
     this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, vkill);
     if (recordId) this.onKill?.({ ...vkill, witnesses });
     const from = this.variants.get(cellKey, ref.key, vphase)?.from; // OT3-678: a relocated copy's home cell
     this.onVariantDeath?.({ cellKey, refKey: ref.key, phase: vphase, ...(recordId ? { recordId } : {}),
-      ...(killer !== undefined ? { killerId: killer } : {}), witnesses, deathNo, ...(from !== undefined ? { from } : {}) });
-    log('info', 'phase.variant_death', { cellKey, key: ref.key, phase: vphase, refId: recordId ?? null, witnesses: witnesses.length });
+      ...(killer !== undefined ? { killerId: killer } : {}), witnesses, ...(spared.length > 0 ? { spared } : {}), deathNo, ...(from !== undefined ? { from } : {}) });
+    log('info', 'phase.variant_death', { cellKey, key: ref.key, phase: vphase, refId: recordId ?? null, witnesses: witnesses.length, ...(spared.length > 0 ? { spared: spared.length } : {}) });
     this.ghosts.releaseRef(cellKey, ref.key, vphase); // OT3-274: the fight's ghosts fade; the corpse ghost shows dead
   }
 

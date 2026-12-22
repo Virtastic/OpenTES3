@@ -85,6 +85,8 @@ export interface EffectTables {
    *  it 2, Carnius; CO_4 100/110's ColonyService). Each character makes that choice in their own
    *  dialogue; party credit never makes it for them. */
   choiceStages?: Map<string, Set<number>>;
+  /** Finding 505/1180: quest -> its endings that hinge on a death a lower ending does not need (phase-quests.json `byDeath`). */
+  deathEndings?: Map<string, Set<number>>;
   /** OT3-1063 (finding 108): stages only a sleeper's own dream writes (phase-quests.json `dreams`:
    *  A1_Dreams 1-15, A1_SleepersAwake 3, BM_WildHunt 20). Never party-credited. */
   dreamStages?: Map<string, Set<number>>;
@@ -245,6 +247,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const stageScripts = new Map<string, string[]>();
   const questFinishing = new Map<string, Set<number>>();
   const choiceStages = new Map<string, Set<number>>();
+  const deathEndings = new Map<string, Set<number>>();
   const dreamStages = new Map<string, Set<number>>();
   const bodyStages = new Map<string, Set<number>>();
   const journeyStages = new Map<string, Set<number>>();
@@ -484,7 +487,10 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         for (const m of valuesOf.values()) if (m.size > 1) for (const list of m.values()) for (const i of list) choice.add(i);
         // OT3-1063 (finding 505): so is one that hinges on a death a lower ending does not need (TT_CuringTouch 200):
         // the one who died is the writer's own copy, and the member's may be alive.
-        if (Array.isArray(row.byDeath)) for (const i of row.byDeath as unknown[]) if (typeof i === 'number' && fin.has(i)) choice.add(i);
+        if (Array.isArray(row.byDeath)) for (const i of row.byDeath as unknown[]) if (typeof i === 'number' && fin.has(i)) {
+          choice.add(i);
+          (deathEndings.get(ql) ?? deathEndings.set(ql, new Set()).get(ql)!).add(i);
+        }
         // OT3-1063 (finding 094): an ending written by one answer of a dialogue Choice is a choice too.
         if (Array.isArray(row.choices)) {
           const groups: number[][] = [];
@@ -550,7 +556,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageAsked, stageMaps, stageStanding, stageGlobals, stageItems, stageSpells, stageSky, stageLocals, stageScripts, questFinishing, choiceStages, dreamStages, bodyStages, journeyStages, unwrittenStages, pickStages, clockStages, ownDeaths, endingGroups, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
+  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageAsked, stageMaps, stageStanding, stageGlobals, stageItems, stageSpells, stageSky, stageLocals, stageScripts, questFinishing, choiceStages, deathEndings, dreamStages, bodyStages, journeyStages, unwrittenStages, pickStages, clockStages, ownDeaths, endingGroups, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
 }
 
 /** Finding 1000: one region's sky a stage gives: ModRegion's chances and ChangeWeather's weather, region lowercase. */

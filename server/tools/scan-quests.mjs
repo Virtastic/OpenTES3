@@ -2200,6 +2200,45 @@ export function dialogueSales(dials) {
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
+/** OT3-1063 (finding 1180): story-talk.json -- actor -> [[quest, from, to]]: the stages of `quest` at which that actor
+ *  (by name, no line anybody of a class or faction could say) has a line that moves it on, 0 = not begun. A
+ *  finished quest is not moved on by a line that does not ask for that very stage (HR_GuardGuarherds 200, "she died", is no
+ *  need for Drulene Falen at 100). Read when a friend's quest kills them: whose story is not over with them keeps them. */
+export function storyTalk(dials, quests) {
+  const out = {};
+  for (const dial of dials.values()) {
+    if (dial.type === 4) continue;
+    for (const info of dial.infos.values()) {
+      if (!info.actor || !info.result) continue;
+      for (const st of [...parseScript(info.result).stagesSet, ...choiceAnswerStages(dial, info)]) {
+        let lo = 0, hi = st.index - 1, asked = false;
+        for (const c of info.conds) {
+          if (c.type !== '4' || c.name?.toLowerCase() !== st.quest || typeof c.value !== 'number') continue;
+          if (c.cmp === '0') { lo = Math.max(lo, c.value); hi = Math.min(hi, c.value); }
+          else if (c.cmp === '2') lo = Math.max(lo, c.value + 1);
+          else if (c.cmp === '3') lo = Math.max(lo, c.value);
+          else if (c.cmp === '4') hi = Math.min(hi, c.value - 1);
+          else if (c.cmp === '5') hi = Math.min(hi, c.value);
+          if (['0', '2', '3'].includes(c.cmp) && lo > 0) asked = true;
+        }
+        const rows = (out[info.actor.toLowerCase()] ??= []);
+        for (const end of (quests[st.quest]?.branches ?? []).filter((b) => b >= lo && b <= hi && !(asked && b === lo)).sort((a, b) => a - b)) {
+          if (end > lo) rows.push([st.quest, lo, end - 1]);
+          lo = end + 1;
+        }
+        if (lo <= hi) rows.push([st.quest, lo, hi]);
+      }
+    }
+  }
+  for (const [actor, rows] of Object.entries(out)) {
+    const uniq = [...new Map(rows.map((r) => [r.join('|'), r])).values()]
+      .filter((r, _i, all) => !all.some((o) => o !== r && o[0] === r[0] && o[1] <= r[1] && o[2] >= r[2]))
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1] || a[2] - b[2]));
+    if (uniq.length) out[actor] = uniq; else delete out[actor];
+  }
+  return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
 /** OT3-974: ref-souls.json -- cellKey -> refKey -> {id, soul} for every placed object the content
  *  files fill with a soul (a CELL ref's XSOL: thirty filled gems in the retail data, eight on the
  *  Balmora Mages Guild's shelves). The server hands that soul to the character who picks the gem
@@ -3523,6 +3562,8 @@ export function scan(files, opts = {}) {
   report.menuLocalRefs = Object.values(menuWaits).reduce((n, c) => n + Object.keys(c).length, 0);
   const speakers = speakerRefs(db.placed, db.dials); // OT3-951
   const sales = dialogueSales(db.dials); // finding 193
+  const talk = storyTalk(db.dials, quests); // finding 1180
+  report.storyTalk = Object.keys(talk).length;
   report.dialogueSales = Object.keys(sales).length;
   report.speakerRefs = Object.values(speakers).reduce((n, c) => n + Object.keys(c).length, 0);
   const souls = refSouls(db.placed); // OT3-974
@@ -3539,7 +3580,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, containerReads: contReads, clientLocals, blessings, menuWaits, statRaises, sales, speakers, souls, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, containerReads: contReads, clientLocals, blessings, menuWaits, statRaises, sales, talk, speakers, souls, stashes, globalDefaults, report };
 }
 
 /*
@@ -3871,6 +3912,7 @@ export function writeTables(outDir, t) {
   if (t.menuWaits) w('menu-locals.json', t.menuWaits); // finding 171 (optional for the server)
   w('stat-raise-refs.json', t.statRaises ?? {}); // finding 192 (OT3-1682; always written, optional for the server)
   w('dialogue-sales.json', t.sales ?? {}); // finding 193 (OT3-1686; always written, optional for the server)
+  if (t.talk) w('story-talk.json', t.talk); // finding 1180 (OT3-2240; optional for the server)
   if (t.speakers) w('speaker-refs.json', t.speakers); // OT3-951 (optional for the server)
   if (t.souls) w('ref-souls.json', t.souls); // OT3-974 (optional for the server)
   if (t.stashes) w('stash-chests.json', t.stashes); // OT3-179

@@ -120,6 +120,8 @@ export interface VariantDeath {
   recordId?: string;
   killerId?: number;
   witnesses: number[];
+  /** Finding 1180: who stood by with their own story with the dead unfinished: they see it, it is not theirs. */
+  spared?: number[];
   deathNo: number;
   /** OT3-678: the original's home cell when the copy stood in another one (a relocated NPC). */
   from?: string;
