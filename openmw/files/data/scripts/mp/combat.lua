@@ -1088,7 +1088,7 @@ function combat.friendlyLeaders(victim, attackerId)
     end
     return forkrule.friendlyBy(leaders, a, parties)
 end
-local spellFriendly, spellFriendlyN = {}, 0 -- "<victim id>|<player id>" -> friendly spells so far
+local spellFriendly, spellFriendlyN = {}, 0 -- "spell|strike|<victim id>|<player id>" -> friendly ones so far
 
 -- What forkrule.decide needs to know about a blow or a spell of `attackerId` on `victim`.
 local function forkInfo(victim, attackerId)
@@ -1102,23 +1102,39 @@ local function forkInfo(victim, attackerId)
     return info
 end
 
+-- OT3-1063 (finding 018): one more friendly spell or enchanted strike of `attackerId` on a follower of
+-- theirs or of their party's: the count and the side the verdict needs. Strikes count apart from spells, as
+-- the victim counts blows (companion.lua friendlyHits): a strike never forks before its own blow does.
+local function noteFriendly(info, victim, attackerId, what)
+    local by = combat.friendlyLeaders(victim, attackerId)
+    if by == nil then return end
+    local key = what .. '|' .. tostring(victim.id) .. '|' .. string.format('%.0f', tonumber(attackerId) or 0)
+    if spellFriendly[key] == nil then
+        if spellFriendlyN >= 512 then spellFriendly, spellFriendlyN = {}, 0 end
+        spellFriendlyN = spellFriendlyN + 1
+    end
+    spellFriendly[key] = (spellFriendly[key] or 0) + 1
+    info.follower, info.friendlyHits = true, spellFriendly[key]
+    local body = deps.puppetObjOf and deps.puppetObjOf(attackerId)
+    info.party = by == 'party' and not (mp.sidesMayFight and body and mp.sidesMayFight(victim, body)) -- not in a duel
+end
+
 -- OT3-1063 (finding 532): A WEAPON'S ENCHANTMENT GOES WHERE ITS BLOW WENT. An avatar's on-strike
 -- enchantment on an actor whose blow may be withheld for a fork (mwmp/strikehold.hpp) is recorded by
 -- the engine instead of landing (avatars.lua heldStrikeTick). The verdict is the blow's own
 -- (forkrule.lua, companion.lua): `fork` -> held for the copy like a spell (finding 530); `spare` ->
 -- nothing, as the blow does nothing; otherwise the blow landed here and so does the enchantment.
--- The blow asks for the fork, with its damage; this never does. A blow on a follower of the
--- striker or of the striker's party is the engine's friendly hit: it lands.
+-- The blow asks for the fork, with its damage; this never does. On a follower of the striker or of
+-- the striker's party the first three are friendly hits and land; a later one goes the way of the
+-- blow (finding 673: withheld from a friend, held for the copy of the leader's own fork).
 function combat.onHeldStrike(playerId, victim, item, indexes)
     local okv, valid = pcall(function() return victim:isValid() end)
     if not (okv and valid) or type(item) ~= 'string' then return end
     local data = { attackerId = playerId, spellId = item, indexes = indexes, strike = true, target = {} }
-    local verdict = nil
-    if combat.friendlyLeaders(victim, playerId) == nil then
-        local info = forkInfo(victim, playerId)
-        if not info then return end
-        verdict = forkrule.decide(info)
-    end
+    local info = forkInfo(victim, playerId)
+    if not info then return end
+    noteFriendly(info, victim, playerId, 'strike')
+    local verdict = forkrule.decide(info)
     local till = spellLandFor[heldKey(victim, playerId)]
     if verdict == 'fork' and not (till and till > core.getRealTime()) then
         holdSpell(victim, data)
@@ -1133,18 +1149,7 @@ function combat.forkGate(victim, attackerId)
     if attackerId == nil or variants.isVariant(victim) then return false end
     local info = forkInfo(victim, attackerId)
     if not info then return false end
-    local by = combat.friendlyLeaders(victim, attackerId)
-    if by ~= nil then -- OT3-1063 (finding 018)
-        local key = tostring(victim.id) .. '|' .. string.format('%.0f', tonumber(attackerId) or 0)
-        if spellFriendly[key] == nil then
-            if spellFriendlyN >= 512 then spellFriendly, spellFriendlyN = {}, 0 end
-            spellFriendlyN = spellFriendlyN + 1
-        end
-        spellFriendly[key] = (spellFriendly[key] or 0) + 1
-        info.follower, info.friendlyHits = true, spellFriendly[key]
-        local body = deps.puppetObjOf and deps.puppetObjOf(attackerId)
-        info.party = by == 'party' and not (mp.sidesMayFight and body and mp.sidesMayFight(victim, body)) -- not in a duel
-    end
+    noteFriendly(info, victim, attackerId, 'spell')
     local verdict = forkrule.decide(info)
     if verdict == 'spare' and info.party then return true, true end
     if verdict ~= 'fork' then return false end

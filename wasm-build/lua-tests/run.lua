@@ -16606,6 +16606,43 @@ do
     for _ = 1, 6 do step(0.3) end
     check('a story actor spared the blow is spared the enchantment', #cast == 0, #cast)
     combat.handlers.MP_StoryLicense({ actors = {}, players = {} })
+    -- OT3-1063 finding 673: findings 532 and 525 met here. A friend's 4th and later blows on a party
+    -- member's companion are withheld, the leader's own 4th forks, but the enchantment of each landed.
+    do
+      local savedStorage, savedActors, savedSides = package.loaded['openmw.storage'], package.loaded['scripts.mp.actors'], env.mp.sidesMayFight
+      local values = { parties = { ['5'] = 7, ['6'] = 7 } }
+      package.loaded['openmw.storage'] = { globalSection = function()
+        return { set = function(_, k, v) values[k] = v end, get = function(_, k) return values[k] end, getCopy = function(_, k) return values[k] end } end }
+      local leader = 6
+      package.loaded['scripts.mp.actors'] = { followersOf = function(pid) return tonumber(pid) == leader and { k = { obj = origs[42] } } or {} end }
+      cast, clock = {}, clock + 100
+      for _ = 1, 3 do land(5, origs[42], 'viper', { 0 }) end
+      check('finding 673: a friend\'s first three enchanted blows on a companion land as friendly hits', #cast == 3 and cast[3].on == 'o42', #cast)
+      land(5, origs[42], 'viper', { 0 })
+      land(5, origs[42], 'viper', { 0 })
+      variants.applyCellState('3,4', row('c:42:1'))
+      for _ = 1, 6 do step(0.3) end
+      variants.applyCellState('3,4', nil)
+      check('finding 673: ...the enchantment of the 4th and later is withheld with its blow, and never comes later', #cast == 3, #cast)
+      env.mp.sidesMayFight = function() return true end
+      cast = {}
+      land(5, origs[42], 'viper', { 0 })
+      check('finding 673: ...in a duel with its leader the blow forks, so it waits for the copy', #cast == 0, #cast)
+      variants.applyCellState('3,4', row('c:42:1'))
+      for _ = 1, 6 do step(0.3) end
+      variants.applyCellState('3,4', nil)
+      check('finding 673: ...and lands there', #cast == 1 and cast[1].on == 'v' .. n, #cast)
+      env.mp.sidesMayFight = nil
+      leader, cast, clock = 5, {}, clock + 100
+      package.loaded['scripts.mp.actors'] = { followersOf = function(pid) return tonumber(pid) == leader and { k = { obj = origs[43] } } or {} end }
+      for _ = 1, 3 do land(5, origs[43], 'viper', { 0 }) end
+      check('finding 673: the leader\'s own first three land on its companion', #cast == 3 and cast[3].on == 'o43', #cast)
+      land(5, origs[43], 'viper', { 0 })
+      check('finding 673: ...the 4th forks the fight, so its enchantment does not land on the companion', #cast == 3, #cast)
+      package.loaded['openmw.storage'], package.loaded['scripts.mp.actors'], env.mp.sidesMayFight = savedStorage, savedActors, savedSides
+      cast, clock = {}, clock + 100
+      step(0.1)
+    end
     -- Without the peer's body of the striker nothing is thrown.
     check('a strike whose striker or victim is gone is dropped', pcall(land, 77, nil, 'viper', { 0 }) and #cast == 0)
     local avs = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
