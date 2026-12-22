@@ -424,6 +424,9 @@ function variants.rehome(data)
     if not v then return end
     forget(v)
     if v.obj then byObj[v.obj.id] = v end
+    -- Finding 687: another copy of him in that place (two fights with him became one): this one takes it.
+    local other = (byCell[data.toCellKey] or {})[slotOf(data.ref, data.toPhase)]
+    if other then retire(other, 'replaced') end
     v.cellKey, v.phase = data.toCellKey, data.toPhase
     byCell[v.cellKey] = byCell[v.cellKey] or {}
     byCell[v.cellKey][slotOf(v.refKey, v.phase)] = v

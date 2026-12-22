@@ -590,6 +590,7 @@ export class PhaseForks {
    *  before the peer is told the new keys; the 2 s sweep catches the rest. */
   gather(): void {
     if (this.forks.size === 0 || !this.deps.near || !this.deps.worldOf) return;
+    this.mergeMet();
     for (const f of [...this.forks.values()]) {
       const here = this.here(f);
       const worldOf = new Map(here.map((p) => [p.charId, this.deps.worldOf!(p.charId, f.cellKey)]));
@@ -600,6 +601,62 @@ export class PhaseForks {
       for (const [c, w] of worldOf) if (w !== c && f.members.includes(c) && !f.members.includes(w)) this.join(f, w);
       for (const [c, w] of worldOf) if (w !== c && !f.members.includes(c) && f.members.includes(w) && this.holds(w, f)) this.join(f, c);
     }
+  }
+
+  /** Finding 687: TWO FIGHTS THAT MEET IN ONE WORLD ARE ONE FIGHT. Friends who each fought in a world of
+   *  their own (the leader was away and their stories differ, or they were no party yet) now stand in one.
+   *  A world has one key, so only one of the fights could stay in it: the other lost its people, and the
+   *  sweep dropped it with every blow they had struck. Every opponent comes along instead, and one that
+   *  both were fighting is there once: the copy that is worse off. */
+  private mergeMet(): void {
+    if (this.forks.size < 2 || !this.deps.rehomeVariant) return;
+    const met = new Map<string, Fork>();
+    for (const f of [...this.forks.values()]) {
+      const worlds = new Set(this.here(f).filter((p) => f.members.includes(p.charId)).map((p) => this.deps.worldOf!(p.charId, f.cellKey)));
+      if (worlds.size !== 1) continue; // nobody here, or its people do not stand together (dropApart)
+      const w = [...worlds][0]!;
+      const k = `${f.cellKey}|${w}`;
+      const other = met.get(k);
+      const [into, from] = other && !this.holds(w, other) && this.holds(w, f) ? [f, other] : [other ?? f, f];
+      if (into !== from) this.merge(into, from);
+      met.set(k, into);
+    }
+  }
+
+  private merge(into: Fork, from: Fork): void {
+    const cellKey = into.cellKey;
+    const peer = this.deps.holderOf?.(cellKey);
+    if (peer === undefined) return; // no sim peer to move the copies: at a later pass
+    this.forks.delete(from.id);
+    const loaded = from.members.filter((c) => this.deps.allFacts(c) !== undefined);
+    for (const c of loaded) if (!into.members.includes(c)) { into.members.push(c); if (from.joined?.has(c)) (into.joined ??= new Set()).add(c); }
+    const left = (f: Fork, a: ForkActor): number => (this.deps.variantHp?.(cellKey, a.refKey, f.phase) ?? a.hp)?.c ?? Infinity;
+    for (const a of from.actors.values()) {
+      if (a.state === 'gone') continue; // it went back to the world, its facts with it
+      const b = into.actors.get(a.refKey);
+      if (b?.state === 'dead' || (b?.state === 'live' && a.state === 'dead')) {
+        // He fell in one of the two fights: a death for who was there, and nobody else's.
+        if (a.state === 'live') this.deps.retireVariant(cellKey, a.refKey, from.phase, 'met');
+        this.release(from, a);
+        continue;
+      }
+      if (b?.state === 'live' && left(into, b) <= left(from, a)) this.deps.retireVariant(cellKey, a.refKey, from.phase, 'met');
+      else {
+        this.deps.rehomeVariant!(peer, cellKey, a.refKey, from.phase, cellKey, into.phase); // takes the place of the other copy
+        into.actors.set(a.refKey, a);
+      }
+      const holding = loaded.filter((c) => { const x = this.deps.facts(c, cellKey)?.[a.refKey]; return x?.t === 'forked' && x.id === from.id; });
+      this.deps.writeFacts(holding, cellKey, a.refKey, { t: 'forked', id: into.id });
+      for (const c of from.members) if (!loaded.includes(c)) this.deps.clearStored?.(c, cellKey, a.refKey, from.id); // OT3-816
+    }
+    // Everybody who stands here is in every fight of it, as a friend who walks in is (join).
+    const here = this.here(into).map((p) => p.charId).filter((c) => into.members.includes(c));
+    for (const a of into.actors.values()) {
+      const open = a.state !== 'live' ? [] : here.filter((c) => standsAsShared(this.deps.facts(c, cellKey)?.[a.refKey]));
+      if (open.length) this.deps.writeFacts(open, cellKey, a.refKey, { t: 'forked', id: into.id });
+    }
+    metrics.phaseForks.inc({ result: 'merged' });
+    log('info', 'phase.fork_merged', { id: into.id, from: from.id, cellKey, phase: into.phase, actors: into.actors.size, members: into.members.length });
   }
 
   /** `charId` is out of the fight, with what it left so far: an opponent who fell while they were

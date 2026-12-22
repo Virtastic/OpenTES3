@@ -19124,6 +19124,18 @@ do
   variants.applyCellState('2,-9', { { ref = 'c:812:1', phase = 'E2', from = 'Vivec, Arena', follow = 5 } })
   check('the new cell\'s row matches the body it already has (kept, not respawned)',
     variants.dump('2,-9') == '2,-9: c:812:1|E2=ready' and variants.resolve({ ref = orig, vphase = 'E2' }) == v)
+  -- Finding 687: two fights with him became one: the copy that takes the slot replaces the one in it
+  -- (the order comes before the cell state), which stayed standing in that phase, nobody's to end.
+  variants.applyCellState('2,-9', { { ref = 'c:812:1', phase = 'E2', from = 'Vivec, Arena', follow = 5 },
+    { ref = 'c:812:1', phase = 'E3', from = 'Vivec, Arena' } })
+  variants.tick(100); variants.tick(101)
+  local other = variants.resolve({ ref = orig, vphase = 'E3' })
+  local gone = {}
+  function v:remove() gone[self.id] = true end
+  variants.rehome({ ref = 'c:812:1', phase = 'E3', toCellKey = '2,-9', toPhase = 'E2' })
+  check('finding 687: a copy moved onto another one\'s place replaces it', other ~= nil and other ~= v
+    and variants.resolve({ ref = orig, vphase = 'E2' }) == other and tags[other.id] == 'E2')
+  check('finding 687: and the one that stood there is gone', gone[v.id] == true and not variants.isVariant(v))
   variants.reset()
   local sl = io.open('./openmw/files/data/scripts/mp/scriptorders.lua'):read('*a')
   check('scriptorders.lua: an order routed to a copy keeps its vphase', sl:find('vphase = data.vphase }', 1, true) ~= nil)
