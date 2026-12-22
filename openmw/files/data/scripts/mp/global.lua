@@ -1844,6 +1844,7 @@ local function start()
     -- it never double-drives or broadcasts them as cell NPCs.
     actors.init({
         playerFn = playerScript,
+        posesAgainFn = function(cellKey) objects.scriptfx.sayAgain(cellKey) end, -- finding 817
         -- Runtime-spawned actors: named by the server through the object-sync path, addressed
         -- by net id on the actor stream (actors.lua actorAddr / actorOf).
         netIdOf = objects.netIdOf,

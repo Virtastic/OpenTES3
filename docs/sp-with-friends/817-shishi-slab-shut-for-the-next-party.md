@@ -16,7 +16,10 @@
   peer starts with the skull and the slab both fresh, so its poses are forgotten as before.
 - **Kept:** Nchuleftingth's wall hides itself at the next visit. Akulakhan's, Arkngthand's and Dagoth Ur's doors shut again by
   themselves. Those are all the shared movers of the retail game. Sound loops still last for the epoch.
-- **Open:** a sim peer that loses its connection and dials again without restarting counts as a new one, so the fault is back
-  until it does restart. Rare; not fixed.
+- **A sim peer that dials again:** the server forgets the poses of a connection that ended, and a move that comes to rest while
+  the line is down reached nobody. So the sim peer keeps where its scripts left each thing and says it again at every grant
+  of a room (`scriptfx.lua` `sayAgain`, `actors.lua`). The server passes on only what is news. Whoever is in the room, came
+  while the line was down, or comes later has it right.
 - **Proof:** the test, on a real server with a scripted sim peer, and `scriptfx.test.ts`. That the peer's own skull and slab stay
-  as they were while the room is unloaded is read from the engine's cell store, not played. Server rebuild. OT3-2468.
+  as they were while the room is unloaded is read from the engine's cell store, not played. The redial: the second test
+  there and the Lua runner ("finding 817"). Server and peer rebuild. Scenarios s2106 and s2107, unrun. OT3-2468.

@@ -23879,6 +23879,27 @@ do
     and sent[1].body.rotZ == 1.5 and sent[1].body.x == 1 and sent[1].body.cellKey == 'balmora, clagius clanler: outfitter')
   fx.flushPoses(now + 5)
   check('...once', #sent == 1)
+  -- Finding 817, the open end: the server forgets the poses of a sim peer that redials, and hears none while the line is
+  -- down. A room granted again is told where the peer's scripts left its things.
+  sent = {}
+  fx.sayAgain('Balmora, Clagius Clanler: Outfitter')
+  check('finding 817: a room granted again is told where its gate stands, as a place and not as a turn',
+    #sent == 1 and sent[1].name == 'ObjectPose' and sent[1].body.ref == gate and math.abs(sent[1].body.rotX - 1.92) < 1e-6
+    and sent[1].body.x == 1 and sent[1].body.t == nil, tostring(#sent))
+  fx.sayAgain('vivec, high fane')
+  check('finding 817: another room is told nothing', #sent == 1)
+  fx.take({ kind = 'pose', ref = gate, cellKey = 'balmora, clagius clanler: outfitter', x = 1, y = 2, z = 3, rotX = 0.5, rotY = 0, rotZ = 1.5 }, now + 6)
+  fx.sayAgain('balmora, clagius clanler: outfitter')
+  check('finding 817: a gate on its way is said once it rests, not where it stood before', #sent == 1)
+  fx.flushPoses(now + 7); sent = {}
+  fx.sayAgain('balmora, clagius clanler: outfitter')
+  check('finding 817: ...and then the last place', #sent == 1 and sent[1].body.rotX == 0.5)
+  do
+    local act = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+    local grant = act:match('actors%.handlers%.MP_ActorAuthorityGrant = function.-\nend') or ''
+    check('finding 817: the grant of a cell asks for it', grant:find('deps.posesAgainFn(cellKey)', 1, true) ~= nil
+      and io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a'):find('posesAgainFn = function(cellKey) objects.scriptfx.sayAgain(cellKey) end', 1, true) ~= nil)
+  end
   check('a pose is consumed before the meter', fx.take({ kind = 'pose', ref = gate, cellKey = 'x', x = 0 }, now) == true)
   sent = {}
   fx.flushPoses(now + 1); sent = {} -- the gate's pose above
