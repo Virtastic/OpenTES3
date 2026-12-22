@@ -24,11 +24,13 @@ const CELL = '0,0';
 const NPC_A = 'c:10:1'; // killed by q_a:20
 const NPC_B = 'c:11:1'; // disabled by q_a:30 AND by q_b:10 (shared)
 const CHEST = 'c:12:1'; // locked by q_b:5
+const NPC_C = 'c:13:1'; // ordered to follow the player by q_c:40 (finding 415)
 const REFS = {
   [CELL]: {
     [NPC_A]: { id: 'npc_a', ops: ['kill'], stages: ['q_a:20'] },
     [NPC_B]: { id: 'npc_b', ops: ['disable'], stages: ['q_a:30', 'q_b:10'] },
     [CHEST]: { id: 'chest_b', ops: ['lock'], stages: ['q_b:5'] },
+    [NPC_C]: { id: 'npc_c', ops: ['aifollow'], stages: ['q_c:40'] },
   },
 };
 const SCAN_REFS = { [CELL]: Object.fromEntries(Object.entries(REFS[CELL]).map(([k, v]) => [k.replace(/:1$/, ':0'), v])) };
@@ -37,8 +39,9 @@ const EFFECTS = { stages: {
   'q_a:30': [{ op: 'disable', target: 'npc_b' }],
   'q_b:5': [{ op: 'lock', target: 'chest_b' }],
   'q_b:10': [{ op: 'disable', target: 'npc_b' }],
+  'q_c:40': [{ op: 'aifollow', target: 'npc_c', args: ['player', '0'] }],
 } };
-const QUESTS = { q_a: { name: 'Quest A', stages: [10, 20, 30] }, q_b: { name: 'Quest B', stages: [5, 10] } };
+const QUESTS = { q_a: { name: 'Quest A', stages: [10, 20, 30] }, q_b: { name: 'Quest B', stages: [5, 10] }, q_c: { name: 'Quest C', stages: [10, 40, 50] } };
 const TOKEN = 'ot3-277-token';
 const staff = { id: -5, name: 'Staff', accountKey: 'staff', rank: 2 } as Player;
 
@@ -312,6 +315,42 @@ test('acceptance: resetting a quest brings back the NPC it killed for that chara
   const B2 = await rejoin('Brannoc');
   const bb = await cellBody(B2.c);
   assert.ok(bb.disabled.includes(NPC_A) && !bb.disabled.includes(NPC_B));
+});
+
+// OT3-1063 finding 415: an escorted NPC left waiting in its HOME cell has no fact on the character
+// (escort.ts THE WAIT), so a staff quest reset found nothing to clear and it followed them again.
+test('finding 415: a quest reset drops the wait of an escort that quest started, offline and online', async (t) => {
+  const { server, dataDir, join, leave } = await world(t);
+  const A = await join('Avis');
+  const wait = { home: CELL };
+  const put = (ref: string) => server.playerStore.update(A.charId, (doc) => { (doc.escortWaits ??= {})[ref] = wait; }, 'soon');
+  const waits = () => Object.keys(server.playerStore.getCached(A.charId)?.escortWaits ?? {}).sort();
+  // Online: q_c:40 is the stage that orders npc_c to follow; q_b only touches chest_b.
+  await journal(A.c, 'q_c', 40);
+  put(NPC_C); put(NPC_A);
+  await server.admin.exec(staff, 'facts', ['Avis', 'clearquest', 'q_b', '--', 'other', 'quest']);
+  assert.deepEqual(waits(), [NPC_A, NPC_C], 'another quest leaves them waiting');
+  const r = await server.admin.exec(staff, 'facts', ['Avis', 'clearquest', 'q_c', '--', 'quest', 'reset']);
+  assert.deepEqual(waits(), [NPC_A], 'the escort q_c ordered no longer waits');
+  srcMatch(r, /no longer follow[\s\S]*c:13:1/, 'staff are told');
+  // One ref, a cell and everything.
+  await server.admin.exec(staff, 'facts', ['Avis', 'clear', CELL, NPC_A, '--', 'one']);
+  assert.deepEqual(waits(), []);
+  put(NPC_C);
+  await server.admin.exec(staff, 'facts', ['Avis', 'clearcell', CELL, '--', 'cell']);
+  assert.deepEqual(waits(), []);
+  put(NPC_C);
+  await server.admin.exec(staff, 'facts', ['Avis', 'clearall', '--', 'all']);
+  assert.deepEqual(waits(), []);
+  // `/quest set` to a stage at or past the order keeps it; below it, or a clear, drops it (offline).
+  put(NPC_C);
+  await settle();
+  await leave(A.c, 'Avis');
+  const stored = () => (readPlayerDoc(dataDir, A.charId) as { escortWaits?: Record<string, unknown> }).escortWaits;
+  await server.admin.exec(staff, 'quest', ['set', 'Avis', 'q_c', '50']);
+  assert.deepEqual(stored(), { [NPC_C]: wait }, 'moved on past the order: it still follows');
+  await server.admin.exec(staff, 'quest', ['set', 'Avis', 'q_c', '10']);
+  assert.equal(stored(), undefined, 'set back before the order: the wait is gone, on disk');
 });
 
 test('restore: the snapshot\'s facts come back, the phase index re-derives at once, the rejoin sees them', async (t) => {

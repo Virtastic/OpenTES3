@@ -164,7 +164,7 @@ import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
 import { MovedIndex, touchedDestinations } from './phase/relocate';
 import type { VariantDeath } from './phase/variants';
-import { EscortForks } from './phase/escort';
+import { EscortForks, type EscortWait } from './phase/escort';
 import { soakFactsSource } from './phase/soakfacts';
 
 export interface PhaseFacts {
@@ -3379,6 +3379,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     clear: (charId: string, cellKey: string, refKey: string) =>
       changeFact(charId, cellKey, refKey, () => clearFact(playerStore, charId, cellKey, refKey)),
   };
+  // OT3-1063 finding 414: the escorts that wait for a character (escort.ts THE WAIT).
+  const setEscortWait = (charId: string, refKey: string, w: EscortWait | undefined): void => {
+    playerStore.update(charId, (doc) => {
+      if (w) { (doc.escortWaits ??= {})[refKey] = w; return; }
+      if (!doc.escortWaits) return;
+      delete doc.escortWaits[refKey];
+      if (Object.keys(doc.escortWaits).length === 0) delete doc.escortWaits;
+    }, 'soon');
+  };
   // OT3-277: staff view / reset of a character's facts, through phaseFacts only (factadmin.ts).
   factAdmin = new FactAdmin({
     facts: (charId) => playerStore.getCached(charId)?.facts,
@@ -3389,6 +3398,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       await playerStore.releaseCached(charId);
     },
     clear: (charId, cellKey, refKey) => phaseFacts.clear(charId, cellKey, refKey),
+    waits: (charId) => playerStore.getCached(charId)?.escortWaits, // OT3-1063 finding 415
+    dropWait: (charId, refKey) => setEscortWait(charId, refKey, undefined),
     online: (charId) => { const p = roster.activeForChar(charId); return p?.inWorld && p.system !== true ? p : undefined; },
     worldOf: (charId, cellKey) => { const p = roster.activeForChar(charId); return p ? partyPhase.worldOf(p, cellKey) : undefined; },
     charName: (charId) => roster.activeForChar(charId)?.name ?? accounts.characterOwner(charId)?.name,
@@ -3605,12 +3616,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     near: (charId, cellKey) => roster.inWorld().some((p) => p.system !== true && p.charId === charId && cellsVisible(p.cellKey, cellKey)),
     holderOf: (cellKey) => world.holderOf(cellKey), // OT3-1063 finding 342: re-keys a copy
     waits: (charId) => playerStore.getCached(charId)?.escortWaits, // OT3-1063 finding 414
-    setWait: (charId, refKey, w) => playerStore.update(charId, (doc) => {
-      if (w) { (doc.escortWaits ??= {})[refKey] = w; return; }
-      if (!doc.escortWaits) return;
-      delete doc.escortWaits[refKey];
-      if (Object.keys(doc.escortWaits).length === 0) delete doc.escortWaits;
-    }, 'soon'),
+    setWait: setEscortWait,
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
   });
   world.onEscortOrder = (p, home, cellKey, refKey, escort) => escorts.start(p.id, home, cellKey, refKey, escort);

@@ -526,7 +526,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
             : `Set ${got.label}'s ${questId} to ${index} (spawn cooldowns cleared; applies on their next login).`
           : `Cleared ${got.label}'s ${questId} (applies on their next login).`;
         const parts = fellBack ? [fellBack, head] : [head];
-        if (facts && (facts.removed.length || facts.kept.length || facts.failed.length)) parts.push(clearSummary(got.label, facts, `quest ${questId}`));
+        if (facts && (facts.removed.length || facts.kept.length || facts.failed.length || facts.waits.length)) parts.push(clearSummary(got.label, facts, `quest ${questId}`));
         if (effects) parts.push(applied ? questEffectsSummary(got.label, applied) : 'No world changes applied: no effect tables on this world.');
         return parts.join('\n');
       }
