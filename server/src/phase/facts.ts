@@ -41,6 +41,7 @@ import type { PlayerDoc } from '../persist/playerstore';
 import type { PhaseOverlay } from './peertags';
 import { rankOfOverlay, type PhaseBudget, type Demand } from './budget';
 import { withInvDelta, type Item } from './inventory';
+import { DEATH_POSES } from './deathposes';
 import { arrivalViewerFacts, foreignOf, type ArrivalRow } from './relocate';
 
 /** One fact about one ref, as THIS character's world has it. A tagged union: extend by `t`. */
@@ -481,6 +482,8 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
     const f = facts[r]!;
     switch (f.t) {
       case 'dead':
+        // Finding 690: what their own death script turned stays turned (a pose fact below wins).
+        for (const [ref, pose] of Object.entries(DEATH_POSES.get(cellKey.toLowerCase())?.get(r) ?? {})) if (facts[ref]?.t !== 'moved') moved[ref] = { ...pose };
         if (deaths.has(r)) break;
         // OT3-1481 (s1221 on 9e83068c, both tries): a ref some script of the cell Enables is shown
         // as the corpse it is, not hidden. hunter3Script ("if GetDisabled == 1 and BM_Ceremony2 >=
