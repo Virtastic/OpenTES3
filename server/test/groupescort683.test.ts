@@ -119,3 +119,30 @@ test('finding 683: the leader was away from the keyboard when the walk began, an
   assert.equal(live(w, X).length, 1, 'Brannoc still has him');
   assert.equal(tag(w, b), live(w, X)[0]!.phase);
 });
+
+test('finding 683: the quest holder falls and wakes far away: the friend beside the NPC walks him on (findings 210, 296)', async (t) => {
+  const w = await groupWorld(t, {}, REFS_Q);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.server.playerStore.update(a.charId, (d) => { (d.journal ??= {})['pilgrimage'] = 10; }, 'soon'); // not Brannoc's quest
+  w.party(a, b);
+  await settle();
+  assert.equal(w.server.world.onEscortOrder?.(a.me, CELL, CELL, X), 'forked');
+  await settle(300);
+  assert.equal(live(w, X)[0]?.follow, a.id);
+  await w.walk(a, FAR);
+  await until(() => live(w, X)[0]?.follow === b.id, 'he follows Brannoc now', 30_000 /* LEAD_AWAY_MS first */);
+  assert.equal(tag(w, b), live(w, X)[0]!.phase, 'who sees him');
+});
+
+test('finding 683: the quest holder drops: the friend beside the NPC keeps him (finding 210)', async (t) => {
+  const w = await groupWorld(t, {}, REFS_Q);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.server.playerStore.update(a.charId, (d) => { (d.journal ??= {})['pilgrimage'] = 10; }, 'soon');
+  w.party(a, b);
+  await settle();
+  assert.equal(w.server.world.onEscortOrder?.(a.me, CELL, CELL, X), 'forked');
+  await settle(300);
+  a.c.close();
+  await until(() => live(w, X)[0]?.follow === b.id, 'he follows Brannoc now', 15_000);
+  assert.equal(tag(w, b), live(w, X)[0]!.phase, 'who sees him');
+});

@@ -61,7 +61,7 @@
 // THE PARTY'S WORLD (OT3-1063 finding 683). A party stands in its anchor's world, so that world must
 // hold the copy, or the NPC is gone for the one walking it as soon as the leader is near. The anchor
 // takes the walk's fact when a member who walks it stands in their world (gather), as a guest when it
-// is not their quest, and is out of it when they part. A guest never leads the NPC on.
+// is not their quest, and is out of it when they part. Lending the world is all they do: they never lead the NPC on.
 //
 // GONE FOR A MOMENT (OT3-1063 finding 741). A logout or a dropped connection takes a member out of the
 // escort (their record is not loaded) while the copy walks on with a friend. Their record still names
@@ -308,7 +308,6 @@ export class EscortForks {
       const joined = c === world && !listed.includes(c); // finding 683: away from the keyboard: only their world
       if (joined) (e.joined ??= new Set()).add(c); // out of it when they part (gatherAt)
       this.mark(c, refKey, c === p.charId || (!joined && this.onQuest(c, home, refKey)) ? undefined : { home, ...(joined ? { joined: true } : {}) });
-      if (joined) { const e = this.escorts.get(id)!; (e.joined ??= new Set()).add(c); } // out of it when they part (gatherAt)
     }
     this.keepWait(members, home, refKey, cellKey, pose, escortTo);
     this.count('forked');
@@ -340,6 +339,9 @@ export class EscortForks {
     return !g || (g.joined ? this.deps.onQuest?.(c, home, refKey) === true : this.onQuest(c, home, refKey));
   }
   private walks(e: Escort, c: string): boolean { return this.theirs(c, e.home, e.refKey); }
+  /** Does `c` go along with the NPC: whose quest it is, or a friend who set out with them (they walk him
+   *  on when the other drops or dies, findings 210 and 296). Not an anchor who only lends their world. */
+  private along(e: Escort, c: string): boolean { return !e.joined?.has(c) || this.walks(e, c); }
 
   /** Finding 683 (THE PARTY'S WORLD). A party or a cell change calls this before the peer is told the
    *  new keys; the 2 s sweep catches the rest. */
@@ -350,7 +352,7 @@ export class EscortForks {
 
   private gatherAt(e: Escort, cellKey: string): void {
     const near = e.members.filter((c) => this.deps.near(c, cellKey));
-    const worlds = new Set(near.filter((c) => this.walks(e, c)).map((c) => this.world(c, cellKey)));
+    const worlds = new Set(near.filter((c) => this.along(e, c)).map((c) => this.world(c, cellKey)));
     for (const c of [...(e.joined ?? [])]) {
       if (near.includes(c) || worlds.has(c) || this.walks(e, c)) continue;
       e.joined!.delete(c);
@@ -446,7 +448,9 @@ export class EscortForks {
   }
 
   private rekey(e: Escort): void {
-    const near = e.members.filter((c) => this.walks(e, c) && this.deps.near(c, e.cellKey));
+    const here = e.members.filter((c) => this.along(e, c) && this.deps.near(c, e.cellKey));
+    const owners = here.filter((c) => this.walks(e, c));
+    const near = owners.length > 0 ? owners : here;
     const keys = (near.length > 0 ? near : e.members).map((c) => this.keyIn(e, c, e.cellKey));
     if (keys.includes(e.phase)) return;
     const lead = this.deps.player(e.playerId)?.charId;
@@ -513,7 +517,7 @@ export class EscortForks {
   private rebindFollow(e: Escort): void {
     const cur = this.deps.player(e.playerId);
     const beside = (p: ForkPlayer): boolean => p.system !== true && p.bot !== true
-      && e.members.includes(p.charId) && this.walks(e, p.charId) && this.deps.near(p.charId, e.cellKey);
+      && e.members.includes(p.charId) && this.along(e, p.charId) && this.deps.near(p.charId, e.cellKey);
     // Finding 741: a friend only had it while its owner was away: it goes on with the owner.
     const owner = cur?.charId === e.owner ? undefined : [...this.deps.online()].find((p) => p.charId === e.owner && beside(p));
     if (cur && !owner && cur.system !== true && e.members.includes(cur.charId)) {
@@ -562,7 +566,7 @@ export class EscortForks {
       if (st === undefined) { this.end(e, 'variant_gone', true); n++; continue; }
       this.rekey(e);
       this.rebindFollow(e);
-      if (e.members.some((c) => this.walks(e, c) && this.deps.near(c, e.cellKey))) { e.awaySince = undefined; continue; }
+      if (e.members.some((c) => this.along(e, c) && this.deps.near(c, e.cellKey))) { e.awaySince = undefined; continue; }
       e.awaySince ??= now;
       if (now - e.awaySince >= ESCORT_GRACE_MS) {
         this.deps.retireVariant(e.cellKey, e.refKey, e.phase, 'escort_abandoned');
