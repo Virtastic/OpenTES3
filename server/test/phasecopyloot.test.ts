@@ -1,0 +1,134 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// Finding 780: THE BODY OF AN ACTOR A QUEST BROUGHT IN IS ITS KILLERS' TO LOOT. An actor only some
+// characters' worlds hold (an `enabled` fact, or a ref a script Enables) dies as the `dead` fact of
+// whoever killed it, and that fact put the body out of their phase: it lay on their screens and
+// every open of it was dropped in silence. Almalexia in the Clockwork City carries Barilzar's
+// Mazed Band, the only way out of Sotha Sil. The holder is now asked for the body at the death,
+// before it stands its copy up again, and each killer loots their own copy of it (as finding 069).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join as pathJoin } from 'node:path';
+import { startServer } from '../src/server';
+import { WorldState } from '../src/core/worldstate';
+import { TestClient, tmpDataDir } from './helpers';
+
+const CELL = '0,0', PEER_PASS = 'peer-pass', X = 'c:63:1', BAND = 'mazed_band_end', SWORD = 'sword of almalexia';
+const R = (i: number) => ({ __refnum: { index: i, contentFile: 1 } });
+const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+type Body = Record<string, unknown>;
+type Item = { id: string; n: number };
+const BODY: Item[] = [{ id: BAND, n: 1 }, { id: SWORD, n: 1 }];
+
+async function world(t: test.TestContext, over: { shown?: 'fact' | 'script' } = {}) {
+  const dir = tmpDataDir();
+  writeFileSync(pathJoin(dir, 'content-table.json'), JSON.stringify({}));
+  // 'script': the retail case, a ref some script Enables (enableTargets); 'fact': only a character's fact shows it
+  writeFileSync(pathJoin(dir, 'phase-refs.json'), JSON.stringify({ [CELL]: { 'c:63:0': { id: 'almalexia_warrior',
+    ops: over.shown === 'fact' ? ['disable'] : ['disable', 'enable'] } } }));
+  writeFileSync(pathJoin(dir, 'script-classes.json'), JSON.stringify({ almalexiascript: { run: 'client' } }));
+  const saved = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = dir;
+  const server = await startServer({ requireGameData: false, dataDir: dir, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 }, sharing: { scriptClasses: true } } });
+  if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
+  t.after(async () => { await server.flush(); await server.close(); });
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'simpeer-world');
+  t.after(() => peer.close());
+  peer.sendCellChange(CELL, 4096, 4096, 0);
+  const grant = await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === CELL);
+  const epoch = (grant.value as { epoch: number }).epoch;
+  const join = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    await c.joinAsNew(name);
+    c.sendCellChange(CELL, 4096, 4096, 0);
+    await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === CELL), 'arrived');
+    return { c, me: server.roster.inWorld().find((p) => p.name === name)! };
+  };
+  type Who = Awaited<ReturnType<typeof join>>;
+  const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
+  const enable = (...who: Who[]) => { for (const w of who) assert.equal(server.phaseFacts.set(w.me.charId, CELL, X, { t: 'enabled' }), true); };
+  /** The peer reports the kill; what it was asked, in order. */
+  const kill = async (killer: Who, deathNo: number, hitters: Who[] = [killer]) => {
+    peer.inbox.events.length = 0;
+    peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo, killedRecordId: 'almalexia_warrior',
+      killerPlayerId: killer.me.id, hitters: hitters.map((h) => h.me.id) });
+    await settle(400);
+    return peer.inbox.events.map((e) => e.name).filter((n) => n === 'ContainerSeedAsk' || n === 'ActorRevive');
+  };
+  /** The peer's answer to the ask it was sent (nothing when it was never asked). */
+  const answer = async (contents: Item[]) => {
+    const ask = evs(peer, 'ContainerSeedAsk').pop();
+    if (ask) peer.sendEvent('ContainerOpen', { ref: R(63), cellKey: CELL, corpse: ask['corpse'] as number, contents });
+    await settle(200);
+  };
+  /** The peer says the copy it was told to stand up stands. */
+  const revived = () => peer.sendEvent('ActorRevive', { ref: R(63), cellKey: CELL, epoch });
+  const open = async (who: Who): Promise<Item[] | undefined> => {
+    who.c.inbox.events.length = 0;
+    who.c.sendEvent('ContainerOpen', { ref: R(63), cellKey: CELL, contents: [] });
+    await settle(400);
+    return evs(who.c, 'ContainerState').pop()?.['items'] as Item[] | undefined;
+  };
+  let opId = 100;
+  const take = async (who: Who, itemId: string, n = 1): Promise<Body> => {
+    const id = ++opId;
+    who.c.sendEvent('ContainerOpRequest', { ref: R(63), cellKey: CELL, opId: id, op: 'take', itemId, n });
+    await who.c.waitUntil(() => evs(who.c, 'ContainerOpResult').some((v) => v['opId'] === id), 'answered');
+    return evs(who.c, 'ContainerOpResult').find((v) => v['opId'] === id)!;
+  };
+  return { server, peer, join, evs, enable, kill, answer, revived, open, take };
+}
+
+for (const shown of ['fact', 'script'] as const) {
+  test(`finding 780 wired: the killer of a quest-enabled actor loots its body (shown by ${shown})`, async (t) => {
+    const w = await world(t, { shown });
+    const a = await w.join('Avis');
+    if (shown === 'fact') w.enable(a);
+    const order = await w.kill(a, 1);
+    assert.equal(order[0], 'ContainerSeedAsk', `the holder is asked for the body before it stands its copy up (${order.join(',')})`);
+    await w.answer(BODY);
+    const items = await w.open(a);
+    assert.deepEqual(items?.map((i) => i.id).sort(), [BAND, SWORD], 'the killer is sent what is on the body');
+    assert.equal((await w.take(a, BAND))['ok'], true, 'and takes the band');
+    assert.equal((await w.take(a, BAND))['reason'], 'gone', 'once');
+  });
+}
+
+test('finding 780 wired: two friends who killed her together each loot a body of their own', async (t) => {
+  const w = await world(t);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  await w.kill(a, 1, [a, b]);
+  await w.answer(BODY);
+  for (const who of [a, b]) {
+    assert.deepEqual((await w.open(who))?.map((i) => i.id).sort(), [BAND, SWORD], `${who.me.name}'s own copy of the body`);
+    assert.equal((await w.take(who, BAND))['ok'], true, `${who.me.name} has a band`);
+  }
+});
+
+test('finding 780 wired: a holder that never answers, or answers late, opens nothing of the next character\'s', async (t) => {
+  const was = WorldState.FORK_CORPSE_WAIT_MS;
+  WorldState.FORK_CORPSE_WAIT_MS = 300;
+  t.after(() => { WorldState.FORK_CORPSE_WAIT_MS = was; });
+  const w = await world(t);
+  const a = await w.join('Avis');
+  await w.kill(a, 1);
+  await settle(400);
+  await w.answer(BODY);
+  assert.equal(await w.open(a), undefined);
+  const doc = await w.server.world['cells'].get(CELL);
+  assert.equal(doc.containers[X], undefined, 'a late answer never becomes the shared row');
+  assert.equal(doc.forkCorpses?.[X], undefined);
+});
+
+test('finding 780 wired: a body a script enables lies there at every return, and still holds its loot the next day', async (t) => {
+  const w = await world(t);
+  const a = await w.join('Avis');
+  await w.kill(a, 1);
+  await w.answer(BODY);
+  const doc = await w.server.world['cells'].get(CELL);
+  doc.forkCorpses![X]!.at -= 86_400_000;
+  assert.deepEqual((await w.open(a))?.map((i) => i.id).sort(), [BAND, SWORD]);
+});

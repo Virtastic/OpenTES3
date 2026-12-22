@@ -16457,6 +16457,13 @@ do
   local said = false
   for _, line in ipairs(env.mp._calls.prints) do if line:find('no copy of that ref in phase J', 1, true) then said = true end end
   check('...and says so once in the log', said)
+  -- Finding 780: the body of a quest-enabled actor (no phase of its own) is answered in the handler
+  -- itself: the server's next message stands the object up again.
+  env.types.Actor.inventory = function() return { getAll = function() return { { recordId = 'mazed_band_end', count = 1 } } end } end
+  objects.handlers.MP_ContainerSeedAsk({ ref = orig, cellKey = FARA, corpse = 7 })
+  o = opens()
+  check('finding 780: the body of a phase copy is read at once and answered under the ask\'s number',
+    #o == 3 and o[3].corpse == 7 and o[3].ref == orig and o[3].cellKey == FARA and o[3].vphase == nil and has(o[3], 'mazed_band_end') and o[3].gold == nil)
   local src = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   local h = src:sub((src:find('handlers.MP_ContainerSeedAsk = function(data)', 1, true)))
   check('the copy branch runs on the peer only and before the original is resolved',

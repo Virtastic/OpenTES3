@@ -4749,6 +4749,7 @@ export class WorldState {
         // from A), so the peer stands its copy up again (the OT3-634 resurrect, re-sent until it
         // answers), and the ended fight's greeting record is forgotten.
         if (ref.kind === 'ref') {
+          this.seedCopyCorpse(cellKey, ref.key, took.map((p) => p.charId), deadRecord); // finding 780: before the revive
           this.noteReviveDue(cellKey, ref.key);
           this.flushRevives(cellKey);
         }
@@ -6606,6 +6607,7 @@ export class WorldState {
   // screens (OT3-758's hide), so it never invites a take the server must refuse.
   static FORK_CORPSE_WAIT_MS = 8000;
   static FORK_CORPSE_TTL_MS = 6 * 3600_000; // the body goes at their next load of the cell anyway
+  static KEPT_CORPSE_TTL_MS = 14 * 86400_000; // finding 780: a body some script enables lies there at every load (finding 071)
   static MAX_FORK_CORPSES = 32; // per cell (the oldest goes)
   private readonly forkCorpseAsks = new Map<string, { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>;
     waiters: { player: Player; body: LTable }[]; gifts?: { charId: string; item: string; n: number }[] }>();
@@ -6665,6 +6667,30 @@ export class WorldState {
     return true;
   }
 
+  // OT3-1063 (finding 780): A PHASE COPY'S BODY IS ITS KILLERS' TOO. An actor only some characters'
+  // worlds hold (an `enabled` fact, or a ref a script Enables: Almalexia in the Clockwork City,
+  // Hircine's aspects, Solstheim's draugr and hunters) is no fork: its death writes the killers'
+  // `dead` fact and the peer stands its one object up again for the next character. The body lay on
+  // the killers' screens and every open was dropped (absent_in_phase); Almalexia's holds the Mazed
+  // Band, the only way out of Sotha Sil. The holder is asked for the body before it is told to
+  // stand it up; `corpse` names the ask (the object has no phase of its own) and comes back with the answer.
+  private copyCorpseNo = 0;
+  private static copyCorpseKey(cellKey: string, refKey: string, no: number): string { return `${cellKey}|${refKey}|copy:${no}`; }
+  private seedCopyCorpse(cellKey: string, refKey: string, chars: string[], recordId?: string): void {
+    const ref = parseRefKey(refKey);
+    const holder = this.authority.holderOf(cellKey);
+    const hp = holder === undefined ? undefined : this.roster.get(holder);
+    const members = [...new Set(chars.filter(Boolean))];
+    if (!ref || hp?.system !== true || members.length === 0) return;
+    const no = ++this.copyCorpseNo;
+    const k = WorldState.copyCorpseKey(cellKey, refKey, no);
+    const timer = setTimeout(() => this.enqueue(() => this.forkCorpseUnanswered(k, cellKey, refKey), cellKey), WorldState.FORK_CORPSE_WAIT_MS);
+    (timer as { unref?: () => void }).unref?.();
+    this.forkCorpseAsks.set(k, { chars: members, ...(recordId ? { recordId } : {}), timer, waiters: [] });
+    hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey, corpse: no });
+    log('info', 'world.container_seed_ask', { player: null, cellKey, key: refKey, holder, why: 'copy_corpse', members: members.length });
+  }
+
   private async forkCorpseUnanswered(k: string, cellKey: string, refKey: string): Promise<void> {
     const ask = this.forkCorpseAsks.get(k);
     if (!ask) return;
@@ -6701,8 +6727,8 @@ export class WorldState {
       return { hide: true };
     }
     const rows = (doc.forkCorpses ??= {});
-    rows[refKey] = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now() };
-    for (const g of ask.gifts ?? []) this.giveToCorpse(cellKey, refKey, rows[refKey]!, g.charId, g.item, g.n); // finding 482
+    const row = rows[refKey] = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now() } as NonNullable<CellDoc['forkCorpses']>[string];
+    for (const g of ask.gifts ?? []) this.giveToCorpse(cellKey, refKey, row, g.charId, g.item, g.n); // finding 482
     const keys = Object.keys(rows);
     if (keys.length > WorldState.MAX_FORK_CORPSES) {
       keys.sort((a, b) => rows[a]!.at - rows[b]!.at);
@@ -6718,7 +6744,7 @@ export class WorldState {
   private forkCorpseOf(p: Player, doc: CellDoc, cellKey: string, refKey: string): (CellDoc['containers'][string] & { chars: string[]; at: number }) | undefined {
     const fc = doc.forkCorpses?.[refKey];
     if (!fc || p.system === true || !p.charId || !fc.chars.includes(p.charId)) return undefined;
-    if (Date.now() - fc.at > WorldState.FORK_CORPSE_TTL_MS) {
+    if (Date.now() - fc.at > (this.corpseIn(cellKey)?.(refKey) === true ? WorldState.KEPT_CORPSE_TTL_MS : WorldState.FORK_CORPSE_TTL_MS)) {
       delete doc.forkCorpses![refKey];
       if (Object.keys(doc.forkCorpses!).length === 0) delete doc.forkCorpses;
       this.cells.markDirty(cellKey);
@@ -6891,6 +6917,18 @@ export class WorldState {
     // original's, and a read that outlived both the copy and the ask is stale.
     const vphase = player.system === true ? variantPhaseOf(Object.fromEntries(body)) : undefined;
     let corpseStrip = false;
+    const copyNo = player.system === true && vphase === undefined ? finite(body.get('corpse')) : undefined; // finding 780
+    if (copyNo !== undefined) {
+      const k = WorldState.copyCorpseKey(cellKey, ref.key, copyNo);
+      const ask = this.forkCorpseAsks.get(k);
+      const contents = body.get('contents') === undefined ? [] : parseItems(body.get('contents'));
+      if (contents === undefined) { this.invalid(player, 'ContainerOpen'); return; }
+      if (!ask) return; // answered too late: never the shared row's contents
+      const { hide } = this.forkCorpseAnswered(k, doc, cellKey, ref.key, contents, ask);
+      if (hide) await this.hideCorpseForNow(ask.chars, cellKey, ref.key);
+      for (const w of ask.waiters) if (this.online(w.player)) await this.containerOpen(w.player, w.body, 'answered');
+      return;
+    }
     if (vphase !== undefined) {
       const k = `${cellKey}|${ref.key}|${vphase}`;
       if (await this.followerPackAnswered(cellKey, ref.key, vphase, body)) return; // finding 740

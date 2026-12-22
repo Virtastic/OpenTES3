@@ -2635,6 +2635,16 @@ handlers.MP_ContainerSeedAsk = function(data)
         print('[mp] container seed ask: ref not resolvable here, the server falls back')
         return
     end
+    -- Finding 780: THE BODY OF AN ACTOR A QUEST BROUGHT IN. It is the killers' alone, and the next
+    -- message from the server stands this one object up again, so it is read and answered HERE (as a
+    -- copy's is, above), under the ask's own number.
+    if data.corpse ~= nil then
+        local snapshot = snapshotContainer(obj, true)
+        if snapshot then
+            mp.sendEvent('ContainerOpen', { ref = data.ref, cellKey = data.cellKey, corpse = data.corpse, contents = countsToItems(snapshot) })
+        end
+        return
+    end
     local live = false
     if types.Actor.objectIsInstance(obj) then
         local okd, dead = pcall(function() return types.Actor.isDead(obj) end)
