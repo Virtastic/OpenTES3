@@ -252,6 +252,8 @@ export interface PhaseIndexDeps {
  *  the header) and the overlay itself. Keys undefined = base. */
 interface Derived { viewerKey: string | undefined; key: string | undefined; overlay: PhaseOverlay }
 
+const NOTHING: Derived = { viewerKey: undefined, key: undefined, overlay: overlayOf(undefined) };
+
 /** The ACTIVE phases per cell, derived from members' facts. Derivation (hash + projection) is
  *  cached per (character, cell) and redone only after `factsChanged` for that character.
  *  OT3-275: with a budget, which peer keys are active is decided by reconcile() (budget.ts);
@@ -270,12 +272,16 @@ export class PhaseIndex {
   constructor(private deps: PhaseIndexDeps, readonly budget?: PhaseBudget) {}
 
   private entry(charId: string, cellKey: string): Derived {
+    // Finding 767: no facts, or away and their record not loaded. Never remembered: it still said "nothing of
+    // their own" when somebody who had dropped out for a moment was back.
+    const all = this.deps.facts(charId);
+    if (all === undefined) return NOTHING;
     let per = this.cache.get(charId);
     if (!per) { per = new Map(); this.cache.set(charId, per); }
     let e = per.get(cellKey);
     if (!e) {
       this.recomputes++;
-      const f = this.deps.facts(charId)?.[cellKey];
+      const f = all[cellKey];
       const arr = this.deps.arrivals?.(charId, cellKey);
       const overlay = overlayOf(f, cellKey, arr);
       e = { viewerKey: phaseKeyOf(arr?.length ? arrivalViewerFacts(f, arr) : f), key: peerKeyOfOverlay(overlay), overlay };

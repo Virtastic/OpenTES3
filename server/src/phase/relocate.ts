@@ -104,6 +104,8 @@ export function arrivalViewerFacts(facts: CellFacts | undefined, rows: readonly 
   return out;
 }
 
+const NOWHERE: Map<string, ArrivalRow[]> = new Map();
+
 /** charId -> destination -> rows, rebuilt lazily after `invalidate`. */
 export class MovedIndex {
   private cache = new Map<string, Map<string, ArrivalRow[]>>();
@@ -113,10 +115,12 @@ export class MovedIndex {
   constructor(private facts: (charId: string) => Record<string, CellFacts> | undefined) {}
 
   private of(charId: string): Map<string, ArrivalRow[]> {
+    const facts = this.facts(charId);
+    if (facts === undefined) return NOWHERE; // finding 767: away, their record not loaded: never remembered
     let m = this.cache.get(charId);
     if (!m) {
       this.rebuilds++;
-      m = arrivalsOf(this.facts(charId));
+      m = arrivalsOf(facts);
       this.cache.set(charId, m);
     }
     return m;
