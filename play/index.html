@@ -3488,6 +3488,20 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      if (e.target === canvas && document.pointerLockElement !== canvas)
        window.__omwUnlockedDowns = (window.__omwUnlockedDowns | 0) + 1;
    }, true);
+   /*SIDEBUTTONS*/
+   // Finding 602: THE MOUSE'S SIDE BUTTONS ARE THE GAME'S while it runs. SDL's emscripten backend drops
+   // buttons 3 and 4, so nothing could be bound to them, and the browser took them for Back and Forward:
+   // a thumb on the mouse in a fight brought up "Leave site?". Their default is prevented (Chrome goes
+   // back on the release) and the engine gets them as SDL's X1 and X2.
+   ['mousedown', 'mouseup'].forEach(function(type){
+     window.addEventListener(type, function(e){
+       if ((e.button !== 3 && e.button !== 4) || !(window.Module && Module.__omwRunning)) return;
+       e.preventDefault();
+       if (type === 'mousedown' && e.target !== canvas) return;
+       if (Module.__omwRuntimeUp && Module._omw_mouse_button) Module._omw_mouse_button(e.button + 1, type === 'mousedown' ? 1 : 0);
+     }, true);
+   });
+   /*END SIDEBUTTONS*/
    canvas.addEventListener('pointerdown', function(){
      try {
        // __omwUiHold: an HTML overlay (chat/social) owns the mouse — never re-grab the lock

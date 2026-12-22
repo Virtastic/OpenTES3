@@ -1491,6 +1491,27 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_set_clipboard(const char* text)
         SDL_SetClipboardText(text);
 }
 
+// A side button of the mouse (SDL_BUTTON_X1, SDL_BUTTON_X2). SDL's emscripten backend drops them, so the
+// page hands them over (index.html SIDEBUTTONS); as an SDL event they take the way of every other button:
+// bound in Options, saved, seen by Lua. A release is only passed for a button that is down.
+extern "C" EMSCRIPTEN_KEEPALIVE void omw_mouse_button(int button, int down)
+{
+    static bool held[2] = { false, false };
+    if (button != SDL_BUTTON_X1 && button != SDL_BUTTON_X2)
+        return;
+    bool& isHeld = held[button - SDL_BUTTON_X1];
+    if (isHeld == (down != 0))
+        return;
+    isHeld = down != 0;
+    SDL_Event event{};
+    event.type = isHeld ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+    event.button.state = isHeld ? SDL_PRESSED : SDL_RELEASED;
+    event.button.button = static_cast<Uint8>(button);
+    event.button.clicks = 1;
+    SDL_GetMouseState(&event.button.x, &event.button.y);
+    SDL_PushEvent(&event);
+}
+
 // OT3-13: the omw_debug_* exports (teleport, give a weapon, set the hour ...) are QA hooks. A
 // release bake leaves them out so devtools cannot call them; TEST_HOOKS=1 bakes compile them in.
 #ifdef OMW_TEST_HOOKS
