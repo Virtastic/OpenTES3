@@ -26,7 +26,6 @@ local actors = {}
 local SNAPSHOT_SECONDS = 5
 -- How often a non-holder re-sweeps its cell for actors to puppet. Cheap (per-key
 -- idempotent) and must keep running: cell actors stream in after the cell-change event.
-local ATTACH_SWEEP_SECONDS = 1
 local STATS_MIN_INTERVAL = 0.25
 -- Equipment changes far less often than stats and costs more to apply (the puppet has to
 -- create the items), so it is diffed on a slower beat.
@@ -46,8 +45,8 @@ local lastSnapshot = 0
 -- reported back as CellsLoaded once their actors are active here. cellKey -> true.
 local pendingLoad = {}
 local lastLoadCheck = 0
-local lastMirror = 0
-local lastAttachSweep = 0
+local nextMirror = 0
+local nextAttachSweep = 0
 local watchKillRecord = nil -- record whose shared kill tally the scenarios watch
 local batchesIn = 0 -- diagnostic: ActorMoveBatch frames applied as a non-holder
 -- refKey -> { cellKey, frame }: where MP_ActorCellChange sent an actor. obj.cell still names
@@ -3918,8 +3917,8 @@ function actors.tick(now)
     -- clients, yet the non-holder's NPCs ran their own AI and drifted hundreds of units.)
     -- attachActorPuppets is per-key idempotent, so re-running it is cheap and also picks up
     -- actors that spawn or wander in later.
-    if now - lastAttachSweep >= ATTACH_SWEEP_SECONDS then
-        lastAttachSweep = now
+    if now >= nextAttachSweep then
+        nextAttachSweep = shared.nextBeat(now, 'attach')
         local ownCell = deps.ownCellKeyFn()
         local holder = ownCell and holderOfCell[ownCell]
         if ownCell and holder and holder ~= deps.ownIdFn() and not held[ownCell] then
@@ -3967,8 +3966,8 @@ function actors.tick(now)
         guard.step('actors.reportLoaded', actors.reportLoaded)
     end
 
-    if now - lastMirror >= 0.5 then
-        lastMirror = now
+    if now >= nextMirror then
+        nextMirror = shared.nextBeat(now, 'mirror')
         -- OT3-278: a puppet row whose body is gone (cell unloaded, removed) is dropped; nothing
         -- else removed it, and the table grew for the life of the world.
         for key, row in pairs(puppetActors) do

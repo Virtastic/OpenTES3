@@ -2862,7 +2862,7 @@ check('the seeding pass broadcasts nothing', #globalUpdates(env.calls) == 0,
 for i = 1, 40 do env.setGlobal('churn' .. i, 1) end
 env.setGlobal('quest_important', 1)
 
--- Drain over several ticks. DIFF_INTERVAL is 1s, so advance a second each time.
+-- Drain over several ticks. The diffs run once a second, so advance a second each time.
 local seen = {}
 for t = 1, 6 do
   quests.tick(t)
@@ -22967,11 +22967,11 @@ do
   local cells, done = { a = { epoch = 1 }, b = { epoch = 1 }, c = { epoch = 1 } }, {}
   local names = { guard = freshGuard(), held = cells, frameNo = 0, actors = { flushSettlingMoves = function() end, departing = {} },
     onDeathWatch = {}, variants = { tick = function() error('variants boom') end }, ghosts = { tick = function() end },
-    lastAttachSweep = 1e9, ATTACH_SWEEP_SECONDS = 1, actorsByCell = function() return {} end,
+    nextAttachSweep = 1e9, actorsByCell = function() return {} end,
     broadcastCell = function(k) if k == 'b' then error('Object is not available') end; done[#done + 1] = k end,
     lastSnapshot = 0, SNAPSHOT_SECONDS = 1, snapshotCell = function(k) done[#done + 1] = 'snap:' .. k end,
-    lastMirror = 1e9 }
-  local fn, err = excerpt('./openmw/files/data/scripts/mp/actors.lua', 'function actors.tick(now)\n', '\n    if now - lastMirror >= 0.5 then',
+    nextMirror = 1e9 }
+  local fn, err = excerpt('./openmw/files/data/scripts/mp/actors.lua', 'function actors.tick(now)\n', '\n    if now >= nextMirror then',
     nil, 'end\nreturn actors.tick', names)
   check('actors.tick is where this test expects it', fn ~= nil, tostring(err))
   if fn then
@@ -25801,6 +25801,7 @@ do
   local slw, pre = {}, {}
   local names = {
     scriptLockWatch = slw, preActivateLock = pre, lockCauser = {}, lockWatch = {}, doorPending = {},
+    poll = { know = function(watch, id, v) watch[id] = v end },
     containerOpenPending = {}, LOCK_WATCH_SECONDS = 4, CONTAINER_OPEN_DELAY = 0.2,
     deps = { playerFn = function() return me end },
     core = { getRealTime = function() return 100 end },
@@ -26712,6 +26713,11 @@ dofile('./wasm-build/lua-tests/heldcost.lua')(check, stubs, fresh)
 
 print('OT3-2038 what a copy costs the browser per frame')
 dofile('./wasm-build/lua-tests/framecost.lua').checks(check)
+do
+  local cellpoll = dofile('./wasm-build/lua-tests/cellpoll.lua')
+  cellpoll.checks(check, stubs)
+  cellpoll.beats(check)
+end
 
 print('finding 711: the mirrors only the scenarios read are not built for a player')
 do

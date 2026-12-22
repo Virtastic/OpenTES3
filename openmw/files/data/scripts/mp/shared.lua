@@ -167,6 +167,19 @@ function shared.newFlinch(self)
     return M
 end
 
+-- Finding 712: WHAT RUNS ONCE A SECOND HAS ITS OWN MOMENT IN THE SECOND. Armed as "now + 1", whatever was
+-- once due in the same frame (the first frame, and any long one) stayed in one frame for the rest of
+-- the session, and that frame was the hitch a slow machine showed every second. On a grid each finds
+-- its own place again. The wait is never longer than the period.
+shared.BEATS = { -- name -> { period, moment } in seconds, two frames apart at 20 fps
+    poll = { 1, 0 }, mirror = { 0.5, 0.1 }, attach = { 1, 0.22 }, plates = { 0.5, 0.35 }, diffs = { 1, 0.47 },
+    scripts = { 5, 0.72 },
+}
+function shared.nextBeat(now, name)
+    local period, moment = shared.BEATS[name][1], shared.BEATS[name][2]
+    return now + period - (now - moment) % period
+end
+
 function shared.shortestArc(a)
     while a > math.pi do a = a - 2 * math.pi end
     while a < -math.pi do a = a + 2 * math.pi end

@@ -128,7 +128,6 @@ quests._lockAddr = lockAddr -- test handle
 local locklessSaid = {} -- obj.id -> true: said once that it was let through without a lock
 
 
-local DIFF_INTERVAL = 1.0 -- globals / factions / crime poll (PROTOCOL.md §M6: 1 s diff)
 local MEMBER_WATCH_SECONDS = 6 -- MemberVarUpdate piggybacks on an interaction window
 -- Finding 173: an activation's watch stays open while the script keeps moving (each change
 -- re-arms the 6 s), up to this long after the activation. cavein_script counts 5 s down after the
@@ -2446,7 +2445,7 @@ function quests.tick(now)
         for _, e in ipairs(retry) do guard.entry('quests.pendingApply', applyJournalEntry, e.q, e.i, e.stamp, e.regress) end
     end
     if now >= nextDiffAt then
-        nextDiffAt = now + DIFF_INTERVAL
+        nextDiffAt = shared.nextBeat(now, 'diffs')
         guard.step('quests.diffGlobals', diffGlobals)
         guard.step('quests.diffFactions', diffFactions)
         guard.step('quests.diffCrime', diffCrime)
@@ -2454,7 +2453,7 @@ function quests.tick(now)
     end
     if journalSynced then guard.step('quests.diffReactions', quests.diffReactions, now) end -- OT3-278 (state F7)
     if now >= nextScriptsAt then
-        nextScriptsAt = now + SCRIPTS_INTERVAL
+        nextScriptsAt = shared.nextBeat(now, 'scripts')
         guard.step('quests.diffGlobalScripts', diffGlobalScripts)
     end
     if lockGrantedAt then

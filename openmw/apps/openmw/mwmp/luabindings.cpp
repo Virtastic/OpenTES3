@@ -25,6 +25,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm/attr.hpp>
+#include <components/esm/defs.hpp> // mp.cellWatch
 #include <components/esm/refid.hpp>
 #include <components/esm3/loadbsgn.hpp>
 #include <components/esm3/loadclas.hpp>
@@ -59,6 +60,7 @@
 #include "../mwgui/tradewindow.hpp"
 #include "../mwgui/windowmanagerimp.hpp"
 #include "../mwworld/cellref.hpp"
+#include "../mwworld/cellstore.hpp" // mp.cellWatch
 #include "../mwworld/containerstore.hpp"
 #endif
 #include "../mwworld/containerstore.hpp" // OT3-1659: mp.dropItem (every build)
@@ -1575,6 +1577,36 @@ namespace MWMP
                 angles.z(), angles.x(), cls.getWalkSpeed(ptr), cls.getCurrentSpeed(ptr), stats.isDead(),
                 static_cast<int>(stats.getDrawState()), stats.getAttackingOrSpell(), attackKindOf(stats), bars, gear,
                 mind };
+        };
+        // Finding 712: mp.cellWatch(cell, own) -> a number that changes when anything objects.lua's
+        // enablePoll reads there changes: the locks and traps of the cell's doors and containers, and
+        // with `own` (the player's cell) which objects it holds and whether each is enabled. nil for a
+        // cell not loaded: the poll reads that one itself. A field read there must be added here
+        // (streamstamp.test.ts).
+        api["cellWatch"] = [](const sol::object& cell, bool own) -> sol::optional<double> {
+            if (!cell.is<MWLua::GCell>())
+                return sol::nullopt;
+            const MWWorld::CellStore* store = cell.as<MWLua::GCell>().mStore;
+            if (store == nullptr || store->getState() != MWWorld::CellStore::State_Loaded)
+                return sol::nullopt;
+            StreamStamp stamp;
+            store->forEachConst([&](const MWWorld::ConstPtr& ptr) {
+                const bool lockable = ptr.getType() == ESM::REC_DOOR || ptr.getType() == ESM::REC_CONT;
+                if (ptr.mRef->isDeleted() || (!own && !lockable))
+                    return true;
+                const MWWorld::CellRef& ref = ptr.getCellRef();
+                const ESM::RefNum id = ref.getRefNum();
+                stamp.add((static_cast<std::uint64_t>(static_cast<std::uint32_t>(id.mContentFile)) << 32) | id.mIndex);
+                if (own)
+                    stamp.add(ptr.getRefData().isEnabled() ? 1 : 0);
+                if (!lockable)
+                    return true;
+                stamp.add(ref.isLocked() ? 1 : 0);
+                stamp.add(static_cast<std::uint64_t>(static_cast<std::int64_t>(ref.getLockLevel())));
+                stamp.add(ref.getTrap().empty() ? 0 : std::hash<ESM::RefId>{}(ref.getTrap()));
+                return true;
+            });
+            return stamp.value();
         };
         api["setPuppetAiState"] = [](const sol::object& obj, int package, std::string_view target) {
             if (!obj.is<MWLua::Object>())

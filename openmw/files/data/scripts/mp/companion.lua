@@ -27,6 +27,9 @@ local reportedCast = false
 local hitLogArmed = false -- the peer-only hit log (onUpdate)
 local hitBySent = {} -- attacker object id -> real time last reported (mpActorHitBy, kill credit)
 local nextPoll = 0
+-- Finding 712: every NPC of a street starts in one frame, and polled in one frame ever after. Each has its own
+-- moment in the second now (a grid, or the first long frame would bring them together again).
+local pollMoment = math.random() * POLL
 -- The last thing we told the global script, so a follower standing still says nothing at all.
 -- Starts nil, which is also "following nobody" -- so an ordinary NPC, which is almost all of
 -- them, never sends a single event in its life.
@@ -178,7 +181,7 @@ end
 -- the only one re-issued -- which also means an escort's destination is never touched.
 local REISSUE_RANGE = 450 -- under the engine's own followDistance + 384, so we never guess high
 local REISSUE_EVERY = 3 -- seconds between attempts: this can never become a per-frame loop
-local lastPos, lastReissue = nil, nil
+local lastPos, lastPosAt, lastReissue = nil, 0, nil
 
 -- Is `target` a player's body here: the player itself (the recruiter's own client), or on the
 -- peer an avatar (a Generated NPC; combat.lua publishes the set in the mpStory section)?
@@ -213,13 +216,14 @@ local function reissueStalledFollow()
         lastPos = nil
         return
     end
+    local now = core.getRealTime()
+    if lastPos and now - lastPosAt < POLL * 0.95 then return end -- "standing still" is for a second (finding 712)
     local pos = self.position
     local moved = lastPos == nil or (pos - lastPos):length() > 1
-    lastPos = pos
+    lastPos, lastPosAt = pos, now
     if moved then return end -- it is following fine; nothing to fix
     local okd, dist = pcall(function() return (target.position - pos):length() end)
     if not okd or dist >= REISSUE_RANGE then return end -- still too far for the engine to start
-    local now = core.getRealTime()
     if lastReissue and now - lastReissue < REISSUE_EVERY then return end
     lastReissue = now
     if mpapi.isSystem and mpapi.isSystem() then
@@ -443,7 +447,7 @@ return guard.script({
             end
             local now = core.getRealTime()
             if now < nextPoll then return end
-            nextPoll = now + POLL
+            nextPoll = now + POLL - (now - pollMoment) % POLL
             -- The peer's dummy is nobody: a script's "StartCombat Player" fights an avatar here.
             if isPeer then pcall(function()
                 local targets = I.AI.getTargets('Combat')

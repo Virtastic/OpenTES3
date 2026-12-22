@@ -341,7 +341,7 @@ local remoteIdentity = {} -- id -> {appearance=, equipment=, dynamic=} (M2; kept
 local puppetDeaths = {} -- id -> how many times a friend's bars hit zero on this screen (survives the puppet's despawn)
 local puppetRecordIds = {} -- identity fingerprint -> generated NPC record id (immutable)
 local ownCellKeyCache = nil
-local lastPuppetMirror = 0
+local nextPuppetMirror = 0
 -- Inbound frames the engine shed past its 4 MB cap (a throttled background tab). Only the
 -- lossy tiers are shed, but a shed actor batch can still leave an NPC parked where it was:
 -- one ResyncRequest per second while the counter moves trues the own cell up.
@@ -1670,8 +1670,8 @@ local function puppetTick()
             end
         end
     end
-    if now - lastPuppetMirror >= 0.5 then
-        lastPuppetMirror = now
+    if now >= nextPuppetMirror then
+        nextPuppetMirror = shared.nextBeat(now, 'plates')
         guard.step('puppetTick.mirrorPuppets', mirrorPuppets)
         guard.step('puppetTick.pushNameplates', pushNameplates)
         -- OT3-278: ghosts and (flags.playerCollision off) strangers do not block us.

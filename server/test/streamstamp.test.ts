@@ -69,3 +69,22 @@ test('finding 618: mp.streamBody returns what the single properties return, in t
   const lua = readFileSync(ACTORS, 'utf8');
   srcMatch(lua, /local ok, num, place, gx, gy, count, x, y, z, yaw, pitch, walk, speed, dead, stance, using, kind, bars, gear, mind\n\s+= pcall\(mp\.streamBody, obj\)/);
 });
+
+// Finding 712: the same stamp for the client's object poll. That the poll says the same with it as
+// without it is the Lua runner's (wasm-build/lua-tests/cellpoll.lua, on a model of this binding).
+test('finding 712: mp.cellWatch covers every field the object poll reads', src, () => {
+  const cpp = readFileSync(BINDINGS, 'utf8');
+  const at = cpp.indexOf('api["cellWatch"]');
+  assert.ok(at > 0, 'mp.cellWatch is missing');
+  const body = cpp.slice(at, cpp.indexOf('\n        };', at));
+  for (const field of [/State_Loaded\)\s+return sol::nullopt/, /isDeleted\(\)/, /id\.mContentFile/, /id\.mIndex/, /isEnabled\(\)/, /isLocked\(\)/,
+    /getLockLevel\(\)/, /getTrap\(\)/, /REC_DOOR/, /REC_CONT/])
+    srcMatch(body, field, `the stamp leaves out ${field.source}`);
+  // What the poll reads off an object: a read added there has to be added to the stamp too.
+  const lua = readFileSync(join(ACTORS, '..', 'objects.lua'), 'utf8');
+  const from = lua.indexOf("guard.step('objects.enablePoll'");
+  const poll = lua.slice(from, lua.indexOf('\n    end)\n', from)).replace(/--[^\n]*/g, '');
+  const reads = new Set([...poll.matchAll(/obj[:.](\w+)|types\.(\w+\.\w+)\(obj|objects\.(\w+)[(,] ?obj/g)].map((m) => m[1] ?? m[2] ?? m[3]));
+  assert.deepEqual([...reads].sort(), ['Door.isTeleport', 'Lockable.getLockLevel', 'Lockable.isLocked', 'Player.objectIsInstance',
+    'doorOpens', 'enabled', 'id', 'isValid', 'trapPoll']); // the doors' swing is the peer's, which reads every cell
+});

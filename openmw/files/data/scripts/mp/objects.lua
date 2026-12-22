@@ -119,6 +119,13 @@ local lockWatch = {} -- obj.id -> {obj=, locked=, level=, until_=}
 -- of the player's own cell rather than a watch window. Entries double as the echo mute:
 -- a network apply writes the new value here before touching the object.
 local enableWatch = {}
+-- Finding 712: the poll reads a cell's objects only when the engine's stamp of the cell moved
+-- (mp.cellWatch). That is right only while enableWatch, scriptLockWatch and trapWatch hold what the
+-- last poll read, so whoever else writes one of them does it through poll.know: every cell is read again.
+local poll = { at = 0, stamps = {} } -- stamps: cell key -> the stamp the last poll left settled
+function poll.know(watch, id, value)
+    if watch[id] ~= value then watch[id] = value; poll.stamps = {} end
+end
 -- OT3-612: obj.id -> { want, polls } for a network apply not yet landed. `obj.enabled = x` is a
 -- DEFERRED action (mwlua/objectbindings.cpp addAction): it lands after this Lua update, so the
 -- enable poll running in the same frame read the OLD value against the new enableWatch and
@@ -174,6 +181,7 @@ local function applyEnabled(obj, want)
     noteEcho(obj, want) -- OT3-1027: before the watch moves (it reads the last queued value)
     enableWatch[obj.id] = want
     enablePending[obj.id] = { want = want, polls = 0 }
+    poll.stamps = {} -- the poll counts it until it lands
     pcall(function() obj.enabled = want end)
 end
 -- OT3-1580 (s1555 on 4af9ae17, both tries): A PRE-RESTORE TOGGLE THAT IS NOT REPORTED MUST NOT
@@ -245,8 +253,6 @@ local trapWatch = {}
 -- relays nothing (only the activating player does), so the puppet hit a shut door and
 -- snapped through (#289). obj.id -> open (boolean); doubles as the echo mute.
 local doorStateWatch = {}
-local nextEnablePoll = 0
-local ENABLE_POLL = 1.0 -- seconds; a reveal appearing within a second reads as instant
 local containerWatch = {} -- obj.id -> {obj=, last={id->n}, nextPoll=, until_=}
 local containerData = {} -- refKey -> {items={id->n}, seq=number} (server truth mirror)
 -- OT3-272: obj.id -> true once this session's local copy holds our world's quest delta for a ref
@@ -1120,7 +1126,7 @@ function objects.onActivate(object, actor)
     preActivateLock[object.id] = nil
     if types.Lockable.objectIsInstance(object) and lockBefore
         and not lockCauser[object.id] and not types.Lockable.isLocked(object) then
-        scriptLockWatch[object.id] = false
+        poll.know(scriptLockWatch, object.id, false)
         sendAddressed('ObjectLock', object, { lockLevel = nil, hand = true }) -- OT3-381: a key opened it: the character's own
     end
 
@@ -2374,7 +2380,7 @@ end
 -- not see the change as a script's and report it a second time. That duplicate arrived after a
 -- friend's unlock on a slow client and locked the door again under them (s32, #144/#147).
 function objects.noteLockSent(obj, level)
-    if obj then scriptLockWatch[obj.id] = level or false end
+    if obj then poll.know(scriptLockWatch, obj.id, level or false) end
 end
 
 -- OT3-366: one poll step for one lockable: a trap that was there and is gone is reported once.
@@ -2393,7 +2399,7 @@ end
 local function removeTrap(obj)
     local okI, isLock = pcall(function() return obj and types.Lockable.objectIsInstance(obj) end)
     if not (okI and isLock) then return false end
-    trapWatch[obj.id] = false -- the poll must not report it back
+    poll.know(trapWatch, obj.id, false) -- the poll must not report it back
     return (pcall(types.Lockable.setTrapSpell, obj, nil))
 end
 handlers.MP_ObjectTrap = function(data)
@@ -2409,7 +2415,7 @@ handlers.MP_ObjectLock = function(data)
     if not (okI and isLock) then return end
     -- Mute the lock watchers: a network apply must not bounce back as a local change.
     lockWatch[obj.id] = nil
-    scriptLockWatch[obj.id] = data.lockLevel or false
+    poll.know(scriptLockWatch, obj.id, data.lockLevel or false)
     if data.lockLevel then
         pcall(function() types.Lockable.lock(obj, data.lockLevel) end)
     else
@@ -3002,7 +3008,7 @@ handlers.MP_WorldCellState = function(data)
             local obj = resolveRefKey(refKey)
             if obj and obj:isValid() and types.Lockable.objectIsInstance(obj) then
                 lockWatch[obj.id] = nil
-                scriptLockWatch[obj.id] = lockInfo.lockLevel or false
+                poll.know(scriptLockWatch, obj.id, lockInfo.lockLevel or false)
                 if lockInfo.lockLevel then
                     pcall(function() types.Lockable.lock(obj, lockInfo.lockLevel) end)
                 else
@@ -3329,7 +3335,7 @@ function objects.claimEnableNote(n)
     if othersNet(obj) then
         local pendN = enablePending[obj.id]
         if pendN and pendN.want == on then enablePending[obj.id] = nil end
-        if not muted then enableWatch[obj.id] = on end
+        if not muted then poll.know(enableWatch, obj.id, on) end
         n._claimed = false
         return false
     end
@@ -3339,7 +3345,7 @@ function objects.claimEnableNote(n)
     -- which read like the cause of a bystander's broken view. The server already knows the variant
     -- (it asked for it); nothing goes out and nothing is logged.
     if variants.isVariant(obj) then
-        enableWatch[obj.id] = on
+        poll.know(enableWatch, obj.id, on)
         n._claimed = false
         return false
     end
@@ -3365,7 +3371,7 @@ function objects.claimEnableNote(n)
     keepScriptValue(obj, on) -- OT3-855: this script's value outlives the apply still in flight
     -- The watch takes the script's value now, so the poll reads no change of its own while the
     -- note waits for the meter (OT3-869).
-    enableWatch[obj.id] = on
+    poll.know(enableWatch, obj.id, on)
     n._claimed = true
     return true
 end
@@ -3578,12 +3584,28 @@ function objects.tick(now)
         -- Phase 4: watch the player's cell for scripted enable/disable. Cheap (a boolean read
         -- per object at 1 Hz) and only for the cell we are standing in. The fallback behind
         -- onScriptNote above, for an engine baked before the choke-point hook existed.
-        if now >= nextEnablePoll then
-            nextEnablePoll = now + ENABLE_POLL
+        if now >= poll.at then
+            poll.at = shared.nextBeat(now, 'poll')
             local player = deps.playerFn()
             local cell = player and player.cell
             if cell then
-                for _, obj in ipairs(cell:getAll()) do
+                local peer = mp.isSystem()
+                local function keyOf(c) return c.isExterior and (c.gridX .. ',' .. c.gridY) or c.name end
+                -- Finding 712: these reads were the longest Lua a client ran: 650 objects of Seyda Neen
+                -- in one frame, every second, to find them as they were. Forgotten first, so a poll that
+                -- throws reads everything the next time, as it did. A cell of an earlier poll is read
+                -- again too: an object carried there and back may have been read elsewhere meanwhile.
+                local before, settled = poll.stamps, {}
+                poll.stamps = {}
+                local function unchanged(c, key, own)
+                    local stamp = not peer and mp.cellWatch and mp.cellWatch(c, own) or nil
+                    settled[key] = stamp
+                    return stamp ~= nil and before[key] == stamp
+                end
+                local ownKey = keyOf(cell)
+                local ownStamp = 'own ' .. ownKey
+                local ownSame = unchanged(cell, ownStamp, true)
+                for _, obj in ipairs(ownSame and {} or cell:getAll()) do
                     if obj:isValid() and not types.Player.objectIsInstance(obj) then
                         local on = obj.enabled
                         local was = enableWatch[obj.id]
@@ -3614,14 +3636,14 @@ function objects.tick(now)
                                 sendAddressed('ObjectEnabled', obj, { enabled = on })
                             end
                         end
+                        if enablePending[obj.id] then settled[ownStamp] = nil end -- to be counted again
                     end
                 end
                 -- Locks, over the 3x3 (doors and containers only, so it stays cheap): the door a
                 -- script locks is often in the NEXT cell over from where the player stands --
                 -- an exterior loads its neighbours, and a village straddles a cell line.
                 -- On the peer, every held cell too (the dummy's 3x3 is not where the NPCs are).
-                local function keyOf(c) return c.isExterior and (c.gridX .. ',' .. c.gridY) or c.name end
-                local cells, seen = { cell }, { [keyOf(cell)] = true }
+                local cells, seen = { cell }, { [ownKey] = true }
                 local function addCell(c)
                     local k = keyOf(c)
                     if not seen[k] then seen[k] = true; cells[#cells + 1] = c end
@@ -3636,12 +3658,14 @@ function objects.tick(now)
                         end
                     end
                 end
-                local peer = mp.isSystem()
                 if peer and deps.heldCellsFn then
                     for _, c in ipairs(deps.heldCellsFn()) do addCell(c) end
                 end
-                for _, c in ipairs(cells) do
-                    for _, kind in ipairs({ types.Door, types.Container }) do
+                for i, c in ipairs(cells) do
+                    local key = i == 1 and ownStamp or not peer and keyOf(c) or ''
+                    local same = ownSame
+                    if i > 1 then same = unchanged(c, key, false) end
+                    for _, kind in ipairs(same and {} or { types.Door, types.Container }) do
                         local okL, list = pcall(function() return c:getAll(kind) end)
                         for _, obj in ipairs(okL and list or {}) do
                             if obj:isValid() then
@@ -3670,11 +3694,14 @@ function objects.tick(now)
                                     local by = lockCauser[obj.id] -- OT3-283
                                     lockCauser[obj.id] = nil
                                     sendAddressed('ObjectLock', obj, { lockLevel = level or nil, by = by })
+                                elseif had ~= level then
+                                    settled[key] = nil -- the watch's to report; ours if it ends first
                                 end
                             end
                         end
                     end
                 end
+                poll.stamps = settled
             end
         end
     end)
@@ -3765,7 +3792,7 @@ function objects.tick(now)
                 elseif locked ~= watch.locked then
                     watch.locked = locked
                     local level = locked and types.Lockable.getLockLevel(obj) or nil
-                    scriptLockWatch[id] = level or false -- the cell poll must not report it again
+                    poll.know(scriptLockWatch, id, level or false) -- the cell poll must not report it again
                     sendAddressed('ObjectLock', obj, { lockLevel = level, hand = level == nil or nil }) -- OT3-381: opened inside the activation window (lockpick, key, spell): the character's own
                 end
             end
@@ -4016,7 +4043,7 @@ function objects.reset()
     enableEchoes = {} -- OT3-1027
     netApplied = {} -- OT3-1580
     doorStateWatch = {}
-    nextEnablePoll = 0
+    poll.at, poll.stamps = 0, {}
     containerWatch = {}
     containerData = {}
     invDeltaApplied = {} -- OT3-272
