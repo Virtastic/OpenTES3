@@ -57,7 +57,7 @@ async function boot(t: test.TestContext, dir: string) {
   return { server, close, peerIn, enter, standing, rows, place };
 }
 
-test('finding 705: the hunter a quest counts and the bought pet stand on the next sim peer; an ambusher and a rat of the old one do not', async (t) => {
+test('finding 705: the hunter a quest counts and the bought pet stand on the next sim peer; a rat of the old one does not', async (t) => {
   const r = await boot(t, tmpDataDir());
   const peer = await r.peerIn('simpeer-one');
   const a = await TestClient.connect(r.server.port);
@@ -74,10 +74,10 @@ test('finding 705: the hunter a quest counts and the bought pet stand on the nex
   peer.close();
   await settle(500);
   const next = await r.peerIn('simpeer-two');
-  assert.deepEqual(await r.standing(), ['rat_pack_rerlas', 'skaal_hunter']);
+  assert.deepEqual(await r.standing(), ['ambusher', 'rat_pack_rerlas', 'skaal_hunter']); // finding 903: every private spawn, until its own rule takes it
   const state = await next.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL);
-  const placed = (state.value as { placed?: { netId: number; phase?: string }[] }).placed ?? [];
-  assert.ok(placed.some((p) => p.netId === hunter && p.phase === `own:${me.charId}`), `the new peer is told to build it: ${JSON.stringify(placed).slice(0, 300)}`);
+  const placed = (state.value as { placed?: { netId: number; own?: string }[] }).placed ?? [];
+  assert.ok(placed.some((p) => p.netId === hunter && p.own === `own:${me.charId}`), `the new peer is told to build it: ${JSON.stringify(placed).slice(0, 300)}`);
   await next.waitEvent('ActorAI', (v) => (v as { net?: number; follow?: number }).net === pet && (v as { follow?: number }).follow === me.id);
 });
 

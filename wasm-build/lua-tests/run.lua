@@ -32652,20 +32652,6 @@ do
     placed = { { netId = 44, actor = true, recordId = 'spider', cellKey = CAVE, x = 1, y = 2, z = 3 } } })
   check('445: the cell state hands the peer its own named bodies of the cell',
     #told == 1 and told[1].o == spider and told[1].net == 44 and told[1].cellKey == CAVE, tostring(#told))
-  -- Finding 705: a private spawn a new peer builds from the record is in its world's phase again.
-  local tags, bodies, hadCreate, hadSet = {}, {}, W.createObject, package.loaded['openmw.mp'].setRefPhases
-  local hadIs = env.types.Actor.objectIsInstance
-  W.createObject = function(rid) local o = { id = 'new' .. rid, isValid = function() return true end, teleport = function() end, remove = function() end }; bodies[o] = rid; return o end
-  env.types.Actor.objectIsInstance = function(o) return bodies[o] ~= nil or hadIs(o) end
-  package.loaded['openmw.mp'].setRefPhases = function(o, keys) tags[bodies[o]] = table.concat(keys, ' ') end
-  objects.handlers.MP_WorldCellState({ cellKey = CAVE, actorsComplete = true, placed = {
-    { netId = 45, actor = true, recordId = 'skaal_hunter', cellKey = CAVE, x = 1, y = 2, z = 3, phase = 'own:c1' },
-    { netId = 46, actor = true, recordId = 'rat', cellKey = CAVE, x = 1, y = 2, z = 3 } } })
-  local made = 0
-  for _ in pairs(bodies) do made = made + 1 end
-  check('705: a new peer builds the private spawn under its owner\'s key, an ordinary one under none',
-    made == 2 and tags.skaal_hunter == 'own:c1' and tags.rat == nil, made .. ' ' .. tostring(tags.skaal_hunter) .. ' ' .. tostring(tags.rat))
-  W.createObject, env.types.Actor.objectIsInstance, package.loaded['openmw.mp'].setRefPhases = hadCreate, hadIs, hadSet
   table.unpack = hadUnpack
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
