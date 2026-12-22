@@ -33,13 +33,13 @@ test('a side button reaches the game, pressed and released, and never the browse
   assert.equal(fire('mousedown', 4), true); assert.equal(fire('mouseup', 4), true);
   assert.deepEqual(got.splice(0), ['4:1', '4:0', '5:1', '5:0'], "SDL's numbers for them: X1 is 4, X2 is 5");
   for (const n of [0, 1, 2]) { assert.equal(fire('mousedown', n), false); assert.equal(fire('mouseup', n), false); }
-  assert.deepEqual(got, [], 'the other buttons stay with SDL');
+  assert.equal(got.length, 0, 'the other buttons stay with SDL');
   assert.equal(fire('mousedown', 3, panel), true, 'over a page panel the browser does not leave either');
   fire('mouseup', 3, panel);
   assert.deepEqual((got.splice(0) as string[]).filter((x) => x.endsWith(':1')), [], 'but the game does not hear a press on the panel');
   Module.__omwRunning = false; Module.__omwRuntimeUp = false;
   assert.equal(fire('mousedown', 3), false, 'before the game runs the browser keeps its Back');
-  assert.deepEqual(got, []);
+  assert.equal(got.length, 0);
   const eng = readFileSync(ENGINE, 'utf8');
   const fn = eng.slice(eng.indexOf('void omw_mouse_button('), eng.indexOf('void omw_mouse_button(') + 900);
   srcMatch(fn, /SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP/);
