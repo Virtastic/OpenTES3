@@ -1722,10 +1722,15 @@ local function pushAvatarPolicy()
     local placed = (net.flags and net.flags.clientAuthority) == true
     -- ...and the engine's fall damage: a placed avatar's falls are its owner's to claim.
     if mp.setAvatarsPlaced then pcall(mp.setAvatarsPlaced, placed) end
+    -- Finding 1027: the hands are ONE list for every body, so they are written once, where each body looks
+    -- (avatar.lua pvp.handOf). In each body's own event they were packed and unpacked players times players:
+    -- half a frame with 200 in the world, at every cell change of anybody. Only where the store refuses do
+    -- they travel with the event: a body without them would judge nobody.
+    local kept = pcall(function() require('openmw.storage').globalSection('mpPvp'):set('hands', hands) end)
     for pid, p in pairs(puppets) do
         if p.obj and p.obj:isValid() then
             local may = M.pvpMay[tostring(pid)] or {}
-            pcall(function() p.obj:sendEvent('mpAvatarPolicy', { me = tostring(pid), hands = hands, mayHitMe = may, placed = placed,
+            pcall(function() p.obj:sendEvent('mpAvatarPolicy', { me = tostring(pid), hands = not kept and hands or nil, mayHitMe = may, placed = placed,
                 border = M.borderOf[tostring(pid)] == true }) end)
         end
     end

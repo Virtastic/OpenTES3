@@ -28,10 +28,11 @@ local fallheal = require('scripts.mp.fallheal') -- OT3-916: the floor search's c
 -- PvP POLICY, pushed by avatars.lua (mpAvatarPolicy) on spawn, on every server PvpPairs and on
 -- a cadence. The peer resolves avatar-vs-avatar melee NATIVELY, so the server's pvp plugin
 -- never sees it: the server asks the plugin per pair and this body learns who may hurt it.
--- hands = {[object id] = player id} (avatar bodies and their followers); mayHitMe = {[player
+-- hands = {[object id] = player id} (avatar bodies and their followers), the same for every body and so kept
+-- once, in the mpPvp storage section (finding 1027; pvp.handOf); mayHitMe = {[player
 -- id] = true}; me = this body's player id. A blow from a hand not in mayHitMe is refused;
 -- an NPC's blow (not a hand) is untouched. Default deny: nothing pushed = no PvP.
-local pvp = { hands = {}, mayHitMe = {}, me = nil }
+local pvp = { hands = nil, mayHitMe = {}, me = nil } -- hands: only when an event brought them
 local placed = false -- the WoW model: global.lua stands this body on its owner's poses (mpAvatarPolicy)
 -- OT3-500: this peer drives this body but another region's peer owns the player's cell (mpAvatarPolicy
 -- `border`). A blow landing here is cancelled and sent on to that peer (avatars.lua mpAvatarBorderHit);
@@ -290,15 +291,22 @@ local hitHandlerRegistered = false
 -- Veto player-on-player damage the server's one rule does not allow (pvp-pairs.ts). An NPC's
 -- blow is untouched -- only a player's hand (their avatar, follower or summon) is judged.
 -- Whose hand is this object? A player id (string) or nil for the world's own actors.
+function pvp.handOf(id)
+    if pvp.me == nil then return nil end -- told nothing yet: not judged
+    if pvp.hands then return pvp.hands[id] end
+    local ok, hand = pcall(function() return require('openmw.storage').globalSection('mpPvp'):get('hands')[id] end)
+    return ok and hand or nil
+end
 function pvp.ownerOf(a)
     local ok, aid = pcall(function() return a and a.id end)
     if not (ok and aid) then return nil end
-    if pvp.hands[aid] then return pvp.hands[aid] end
+    local hand = pvp.handOf(aid)
+    if hand then return hand end
     -- A SUMMON IS ITS SUMMONER'S HAND. The peer summons for every player, and a summon attacks
     -- what its master engages; the engine records who summoned what.
     local okm, master = pcall(mp.summonerOf, a)
     local okid, mid = pcall(function() return master and master.id end)
-    if okm and okid and mid then return pvp.hands[mid] end
+    if okm and okid and mid then return pvp.handOf(mid) end
     return nil
 end
 -- May this object hurt this body? true for the world's actors and for the body's own hands.
@@ -511,7 +519,7 @@ return guard.script({
             if type(data) ~= 'table' then return end
             placed = data.placed == true
             if type(data.pvp) == 'table' then
-                pvp.hands = type(data.pvp.hands) == 'table' and data.pvp.hands or {}
+                pvp.hands = type(data.pvp.hands) == 'table' and data.pvp.hands or nil
                 pvp.mayHitMe = type(data.pvp.mayHitMe) == 'table' and data.pvp.mayHitMe or {}
                 pvp.me = data.pvp.me
             end
@@ -995,7 +1003,7 @@ return guard.script({
         end,
         mpAvatarPolicy = function(data)
             if data.placed ~= nil then placed = data.placed == true end
-            if type(data.hands) == 'table' then pvp.hands = data.hands end
+            if type(data.hands) == 'table' then pvp.hands = data.hands elseif data.me ~= nil then pvp.hands = nil end
             if type(data.mayHitMe) == 'table' then pvp.mayHitMe = data.mayHitMe end
             if data.me ~= nil then pvp.me = tostring(data.me) end
             if data.border ~= nil then border = data.border == true end

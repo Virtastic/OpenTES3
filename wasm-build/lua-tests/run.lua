@@ -29556,6 +29556,7 @@ end
 
 dofile('./wasm-build/lua-tests/peerstream.lua')(check, stubs, fresh)
 dofile('./wasm-build/lua-tests/heldcost.lua')(check, stubs, fresh)
+dofile('./wasm-build/lua-tests/handshare.lua')(check, stubs)
 
 print('OT3-2038 what a copy costs the browser per frame')
 dofile('./wasm-build/lua-tests/framecost.lua').checks(check)
