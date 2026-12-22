@@ -114,11 +114,38 @@
       // boots let in on the settle cap). A fast link finishes a chunk in ~0.2 s and never yields.
       // OT3-648: bg may be an object; once its .wanted is set (the game is waiting on exactly this
       // chunk, see pfFlight) it no longer yields: the game's read is this fetch.
+      //
+      // Finding 668: WHAT ARRIVED BEFORE A REQUEST WAS CUT OFF IS KEPT (its budget ran out, 12 s of silence, a
+      // drop, or it gave way to the game), and the next request for that chunk asks for the rest only. It
+      // started over from the chunk's first byte: on a line of 1 Mbit/s, where 2 MB takes 17 s, no more than
+      // one chunk at a time ever completed. At most PARTS of them, the newest; a request takes its part out
+      // of the map while it runs.
+      const parts = new Map(), PARTS = 6; // address without its query | range -> {buf, got}
+      // THE LINE'S SPEED, over all requests together: slowness = ms a byte, 0 until known. Halfway to each
+      // new second's, so one slow second counts at once and a fast one has to last.
+      let slowness = 0, flying = 0, winAt = 0, winGot = 0;
+      const sample = () => {
+        const t = Date.now() - winAt;
+        if (t > 0 && winGot > 0) slowness = slowness ? (slowness + t / winGot) / 2 : t / winGot;
+        winAt = Date.now(); winGot = 0;
+      };
+      // How many chunks may be fetched beside a read the game waits on: as many as the line carries in 6 s,
+      // four at most; on less than about 3 Mbit/s none (the read has the line to itself).
+      const LANES = 4;
+      const room = (chunk) => (slowness ? Math.min(LANES, Math.floor(6000 / (slowness * chunk))) : LANES);
       async function rangeFetch(url, start, end, tries = ATTEMPTS, budget = BUDGET_MS, bg = false) {
         let last;
         const seen = [];
         const fail = (err) => new Error(String(err && err.message || err) + ' [' + seen.join('; ') + ']');
         const begun = Date.now();
+        const pkey = url.split('?')[0] + '|' + start + '-' + end;
+        const part = parts.get(pkey) || { buf: null, got: 0 };
+        parts.delete(pkey);
+        const keep = () => {
+          if (!part.got) return;
+          parts.set(pkey, part);
+          if (parts.size > PARTS) parts.delete(parts.keys().next().value);
+        };
         const clock = () => Math.max(0, Math.min(ATTEMPT_MS, budget - (Date.now() - begun)));
         for (let i = 0; i < tries; i++) {
           if (i) await new Promise((r) => setTimeout(r, 400 * i * i));
@@ -127,35 +154,47 @@
           let t = setTimeout(() => ac.abort(), clock());
           const t0 = Date.now();
           let what = '', got = 0, yielded = false;
+          if (!flying++) { winAt = t0; winGot = 0; }
           const yi = bg && setInterval(() => { if (fg > 0 && !bg.wanted && Date.now() - t0 > 1500) { yielded = true; ac.abort(); } }, 100);
           try {
-            const r = await fetch(url, { headers: { Range: 'bytes=' + start + '-' + (end - 1) }, signal: ac.signal });
+            const r = await fetch(url, { headers: { Range: 'bytes=' + (start + part.got) + '-' + (end - 1) }, signal: ac.signal });
             what = r.status + ' cl=' + r.headers.get('content-length') + ' cr=' + r.headers.get('content-range');
             if (r.ok || r.status === 206) {
               const whole = r.status !== 206, want = whole ? end : end - start;
-              const buf = new Uint8Array(want), rd = r.body.getReader();
-              while (got < want) {
+              const into = whole ? { buf: new Uint8Array(want), got: 0 } : part;
+              if (!into.buf) into.buf = new Uint8Array(want);
+              // The rest was asked for: an answer that says it starts elsewhere is not spliced on.
+              const cr = r.headers.get('content-range');
+              if (into.got && cr && !cr.startsWith('bytes ' + (start + into.got) + '-')) { into.got = 0; throw new Error('wrong range'); }
+              const rd = r.body.getReader();
+              while (into.got < want) {
                 const { done, value } = await rd.read();
                 if (done) break;
                 clearTimeout(t); t = setTimeout(() => ac.abort(), clock());
-                const n = Math.min(value.length, want - got);
-                buf.set(value.subarray(0, n), got); got += n;
+                const n = Math.min(value.length, want - into.got);
+                into.buf.set(value.subarray(0, n), into.got); into.got += n; got += n;
+                winGot += n;
+                if (Date.now() - winAt >= 1000) sample();
               }
-              if (got < want) throw new Error('short body ' + got + '/' + want);
+              if (into.got < want) throw new Error('short body ' + into.got + '/' + want);
               if (whole) rd.cancel().catch(() => {});
-              return whole ? buf.subarray(start, end) : buf;
+              return whole ? into.buf.subarray(start, end) : into.buf;
             }
             last = new Error('HTTP ' + r.status);
             last.http = r.status;
           } catch (err) { last = err; }
-          finally { clearTimeout(t); if (yi) clearInterval(yi); }
-          if (yielded) { const y = new Error('yielded to a game read'); y.yielded = true; throw y; }
+          finally {
+            clearTimeout(t); if (yi) clearInterval(yi);
+            if (!--flying && winGot > 262144) sample(); // a last short window; a small file says nothing
+          }
+          if (yielded) { keep(); const y = new Error('yielded to a game read'); y.yielded = true; throw y; }
           seen.push((what || 'no response') + ' ' + (last && (last.name + ': ' + last.message) || '').slice(0, 60) + ' got=' + got + ' ' + (Date.now() - t0) + 'ms');
           // OT3-482: the page's waiting overlay counts failed attempts (ctrl[4]).
           if (typeof ctrl !== 'undefined' && ctrl) Atomics.add(ctrl, 4, 1);
           // A 4xx is an answer, not a blip: no retry (408/429 are blips).
           if (last.http >= 400 && last.http < 500 && last.http !== 408 && last.http !== 429) throw fail(last);
         }
+        keep();
         throw fail(last);
       }
       // OT3-648: THE CELL PREFETCH'S CHUNKS IN FLIGHT, ckey -> {wanted, done}. Crossing into a cell
@@ -525,14 +564,26 @@
           if (!buf) { postMessage({ preload: id, done, total, bytes, have }); return; }
           give(j.fi, j.s, buf);
         };
-        const lane = async () => { while (next < jobs.length) await one(jobs[next++]); };
+        // Finding 668: as many at once as the line completes in their time, one at least. The first goes
+        // alone until its speed is known (one chunk, or a second of it): four at once on 1 Mbit/s all
+        // ran out of time, and so did the next four, to the end of the list.
+        let since = 0;
+        const may = (k) => !k || (slowness ? k < room(chunk) : Date.now() - since > 1200);
+        const lane = async (k) => {
+          for (;;) {
+            while (next < jobs.length && !may(k)) await nap(25);
+            if (next >= jobs.length) return;
+            await one(jobs[next++]);
+          }
+        };
         // The content files FIRST, as when they led the job list: their chunks take the page's LRU
         // before the sounds and movies do, and what did not come whole goes ahead of the rest.
         if (wholes.length) {
           await Promise.all(wholes.map(whole));
           jobs.sort((a, b) => (b.first ? 1 : 0) - (a.first ? 1 : 0)); // stable: order kept within each
         }
-        await Promise.all([lane(), lane(), lane(), lane()]);
+        since = Date.now();
+        await Promise.all(Array.from({ length: LANES }, (_, k) => lane(k)));
         postMessage({ preload: id, end: true, done, total, bytes, have });
       }
       // THE NEXT CELL'S FILES, BEFORE IT IS ENTERED (Scene::prefetchNearbyFiles via the page).
@@ -593,8 +644,11 @@
         }
         here.sort((a, b) => a.fi - b.fi || a.off - b.off); // neighbours share a chunk
         let next = 0, fetched = 0;
-        const one = async (j) => {
-          if (!urgent) while (fg > 0) await nap(25); // the game is waiting on a read: it goes first
+        // Lane k may fetch: in the background never beside a read the game waits on; urgent, beside it, as
+        // far as the line has room for both (finding 668).
+        const may = (k) => k < (room(chunk) || 1) && (fg === 0 || (urgent && room(chunk) > 0));
+        const one = async (j, k) => {
+          while (!may(k)) await nap(25);
           const end = Math.min(j.s + chunk, j.f.size);
           const ckey = 'https://sfs.chunk/' + encodeURIComponent(j.f.pkey) + '/' + j.s;
           let buf;
@@ -606,7 +660,7 @@
               if (buf) await opfsAdopt(j.f.pkey, ckey, j.s, buf, chunk);
             }
             if (!buf) {
-              const r = await chunkFetch(ckey, j.f.url, j.s, end, 2, 20000, { wanted: urgent });
+              const r = await chunkFetch(ckey, j.f.url, j.s, end, 2, 20000, { wanted: urgent && room(chunk) > 0 });
               buf = r.buf;
               if (!r.joined) {
                 fetched++;
@@ -614,7 +668,7 @@
               }
             }
           } catch (err) {
-            if (err && err.yielded) return one(j); // waits out the game's read, then this chunk again
+            if (err && err.yielded) return one(j, k); // waits out the game's read, then this chunk again
             buf = undefined; /* the engine reads it itself on entry */
           }
           if (buf && uses.has(j.k)) keep.set(j.k, buf);
@@ -670,8 +724,14 @@
             }
           }
         };
-        const lane = async () => { while (next < jobs.length) await one(jobs[next++]); };
-        const lanes = () => Promise.all(Array.from({ length: urgent ? 4 : 2 }, lane));
+        const lane = async (_, k) => {
+          for (;;) {
+            while (next < jobs.length && !may(k)) await nap(25);
+            if (next >= jobs.length) return;
+            await one(jobs[next++], k);
+          }
+        };
+        const lanes = () => Promise.all(Array.from({ length: urgent ? LANES : 2 }, lane));
         await Promise.all([lanes(), (async () => { for (const x of here) await scan(x); })()]);
         while (next < jobs.length) await lanes(); // textures found after a lane had run out of work
         postMessage({ prefetched: m.id, fetched, chunks: jobs.length, tex: [...tex], named });

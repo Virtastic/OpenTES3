@@ -119,6 +119,23 @@ rf = load(async (url, opts) => { calls++; return new Response(new ReadableStream
 rf = load(async () => new Response(new Uint8Array(3), { status: 206, headers: { 'content-range': 'bytes 0-2/9' } }), 1000);
 await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && /206 cl=\S+ cr=bytes 0-2\/9 .*got=3 \d+ms/.test(e.message) && e.message.split('; ').length === 4);
 
+// Finding 668: a body cut short is not downloaded again: the next attempt asks for the rest, also in a later call.
+{
+  const file = Uint8Array.from({ length: 64 }, (_, i) => i), asked = [];
+  let give = 3;
+  rf = load(async (url, opts) => {
+    const [a, b] = /bytes=(\d+)-(\d+)/.exec(opts.headers.Range).slice(1).map(Number);
+    asked.push(a);
+    return new Response(file.slice(a, Math.min(b + 1, a + give)), { status: 206, headers: { 'content-range': 'bytes ' + a + '-' + b + '/64' } });
+  }, 1000);
+  await assert.rejects(rf('u?sig=1', 8, 24, 2), /short body 6\/16/);
+  give = 64;
+  assert.deepEqual([...(await rf('u?sig=2', 8, 24))], [...file.slice(8, 24)], 'the two halves make the chunk');
+  assert.deepEqual(asked, [8, 11, 14]);
+  assert.equal((await rf('u?sig=2', 8, 24)).length, 16);
+  assert.equal(asked.at(-1), 8, 'a finished chunk leaves nothing behind');
+}
+
 // WARM-UP BUDGET (prod 2026-10-17): chunks already in the store cost nothing, so a file mostly
 // cached from a past visit is still finished; new bytes stop at the budget.
 {
