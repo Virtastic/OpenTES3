@@ -46,7 +46,11 @@
 //         different character talks to it the order waits (re-checked every ORDER_DEFER_STEP_MS)
 //         and goes out when that conversation ends, or after ORDER_DEFER_MAX_MS (the ~2 min park
 //         cap of DECISIONS-V2 OT3-413). The latest waiting order per NPC wins.
-//     A full per-character walking copy (a new variant kind) is the larger follow-up.
+//   - Finding 1360: an AiTravel inside the cell gives the character their own copy of such an NPC (a
+//     fork without a fight, phase/fork.ts), and the rest of the walk goes to it. One shared Fargoth
+//     could not lead two watchers to his stump: each script pulled him off the other's route, every arrival
+//     was told to both, and whoever talked to him held each leg for up to two minutes. The
+//     rule above is what is left when the cell has no slot for another copy.
 //   - OT3-902: an order on the actor's OWN condition (SetHealth / SetMagicka, AddSpell /
 //     RemoveSpell, SetFight ..., Resurrect) that reaches the SHARED actor while humans fight it is
 //     taken only from a character whose story agrees with the fight's. Each client runs its own
@@ -228,6 +232,10 @@ export interface ScriptOrderDeps {
   phaseRelevant?(p: Player, cellKey: string, refKey: string): boolean;
   /** OT3-357: relocate the ref for `p` (an at-rest `moved` fact to `dest`). True = written. */
   relocateForOrder?(p: Player, ref: ObjRef, cellKey: string, dest: { cellKey: string; x: number; y: number; z: number }, script?: string): boolean;
+  /** Finding 1360: `p`'s own copy of the ref for a walk inside its cell (phase/fork.ts). False = the shared one walks. */
+  walk?(p: Player, ref: ObjRef, cellKey: string): boolean;
+  /** Finding 1360: that walk is over (the next leg leaves the cell). True = there was one. */
+  walkEnd?(p: Player, ref: ObjRef, cellKey: string): boolean;
   /** OT3-357: is a character other than `p` in conversation with the ref? */
   talkedToByOther?(p: Player, refKey: string): boolean;
   /** OT3-902: does `p`'s story disagree with a fighter of the shared actor on a story global that
@@ -243,7 +251,7 @@ export interface ScriptOrderDeps {
   /** Finding 054: `p`'s script ordered actor `refKey` to fight the actor of record `target`. */
   orderedFight?(p: Player, refKey: string, target: string): void;
   /** Finding 703: `p`'s script gave the actor (or its phase copy) an AI package (core/aiwaits.ts). */
-  aiOrdered?(p: Player, ref: ObjRef, vphase: string | undefined): void;
+  aiOrdered?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string): void;
 }
 
 /** The exterior cell a world position falls in. */
@@ -437,6 +445,17 @@ export class ScriptOrders {
       }
     }
 
+    const mineKey = `c|${player.charId}|${ref.key}|${kind}|${argSig(args)}`;
+    // Finding 1360: before the repeat checks: another character's same order moved another body.
+    if (kind === 'ai' && args.package === 'travel' && this.deps.phaseRelevant?.(player, cellKey, ref.key) === true) {
+      const leaves = EXTERIOR.test(cellKey) && exteriorCellOf(args.x as number, args.y as number) !== cellKey;
+      if (leaves) {
+        if (vphase !== undefined && this.deps.walkEnd?.(player, ref, cellKey) === true) vphase = undefined;
+      } else if (vphase === undefined && this.repeated(mineKey, this.now()) === undefined && this.deps.walk?.(player, ref, cellKey) === true) {
+        vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
+      }
+    }
+
     // Finding 054: an NPC ordered to fight another NPC fights for this character's quest (the
     // fight is the shared originals', but its deaths are theirs, killeffects.ts). Noted before the
     // repeat checks: a friend on the same quest step whose copy of the order is the idempotent
@@ -460,7 +479,7 @@ export class ScriptOrders {
     // own copy of the NPC (`vphase`): without it in anyKey the second copy was never ordered.
     const slot = stateSlot(kind, args);
     const appliedKey = slot === undefined ? undefined : `${holder.id}|${vphase ?? ''}|${ref.key}|${slot}`;
-    const mineKey = `c|${player.charId}|${ref.key}|${kind}|${sig}`, anyKey = playerRelative ? undefined : `w|${vphase ?? ''}|${ref.key}|${kind}|${sig}`;
+    const anyKey = playerRelative ? undefined : `w|${vphase ?? ''}|${ref.key}|${kind}|${sig}`;
     if (!settledReturn) {
       const askKey = `${player.charId}|${ref.key}|${slot ?? ''}`;
       const since = slot === undefined ? 0 : this.turned(askKey, sig);
@@ -583,7 +602,7 @@ export class ScriptOrders {
       ...objRefToJs(ref), cellKey, kind, args, by: player.id, ...(script !== undefined ? { script } : {}),
       ...(vphase !== undefined ? { vphase } : {}),
     });
-    if (kind === 'ai') this.deps.aiOrdered?.(player, ref, vphase); // finding 703
+    if (kind === 'ai') this.deps.aiOrdered?.(player, ref, vphase, cellKey); // finding 703
     const slot = stateSlot(kind, args);
     if (slot !== undefined) {
       if (this.applied.size >= ScriptOrders.MAX_REMEMBERED) this.applied.clear();

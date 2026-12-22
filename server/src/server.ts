@@ -173,7 +173,7 @@ import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
 import { MovedIndex, hereRow, placedHere, placeOf, touchedDestinations } from './phase/relocate';
 import { itemsOf, laid, layer, walked, withItems } from './phase/layers';
-import type { VariantDeath } from './phase/variants';
+import { MAX_WALK_VARIANTS, type VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
 import { FollowerPacks } from './phase/followerpack';
 import { RespawnDead } from './phase/respawndead';
@@ -3714,7 +3714,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     near: (p, cellKey) => cellsVisible(p.cellKey, cellKey), // finding 682
     holderOf: (cellKey) => world.holderOf(cellKey),
     rehomeVariant: (peerId, from, refKey, phase, to, toPhase) => world.rehomeVariant(peerId, from, refKey, phase, to, toPhase),
-    hasRoom: (cellKey) => phaseBudget.hasRoom(cellKey),
+    hasRoom: (cellKey, walk) => phaseBudget.hasRoom(cellKey, walk ? 1 : 2), // finding 1360: a walk leaves the last slots to fights
     requestVariant: (cellKey, refKey, phase, opts) => world.requestVariant(cellKey, refKey, phase, opts),
     recordOf: (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey) ?? contentTable.speakerRef(refKey)?.id, // OT3-1476: a script fight names its actor
     assaultCrime: () => config.phases.forkAssaultCrime, // OT3-540
@@ -3729,6 +3729,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     weaken: (recordId, members) => deathWeakens.forVariant(recordId, members), // OT3-900
     retireVariant: (cellKey, refKey, phase, why) => world.retireVariant(cellKey, refKey, phase, why),
     variantState: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.state,
+    walkRoom: (cellKey) => world.variants.inCell(cellKey).length < MAX_WALK_VARIANTS, // finding 1360
+    variantPose: (cellKey, refKey, phase) => { const v = world.variants.get(cellKey, refKey, phase); return v?.seenAt ?? v?.pose; },
+    variantFights: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.fighting === true, // finding 1360
     variantHp: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.stats?.hp, // OT3-363
     fell: (id) => { // OT3-363
       const h = roster.get(id);
@@ -3849,7 +3852,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       changeFact(charId, home, refKey, next ? () => setFact(playerStore, charId, home, refKey, next, factCapOf(home)) : () => clearFact(playerStore, charId, home, refKey), undefined, true);
     },
   });
-  world.onEscortOrder = (p, home, cellKey, refKey, escort) => escorts.start(p.id, home, cellKey, refKey, escort);
+  // Finding 1360: it was on a walk of theirs and now follows them: from where it is, not from its post.
+  world.onEscortOrder = (p, home, cellKey, refKey, escort) => {
+    const pose = home === cellKey ? forks.endWalk(p.charId, home, refKey, 'follows')?.pose : undefined;
+    return escorts.start(p.id, home, cellKey, refKey, escort, false, pose ? { cell: cellKey, ...pose } : undefined);
+  };
+  world.onWalkOrder = (p, cellKey, refKey) => forks.request({ cellKey, refKey, playerId: p.id, walk: true });
+  world.onWalkEnd = (p, cellKey, refKey) => forks.endWalk(p.charId, cellKey, refKey, 'left_cell') !== undefined;
+  world.onCopyOrdered = (cellKey, refKey, phase) => forks.walkOrdered(cellKey, refKey, phase);
   world.onEscortOrderEnd = (p, refKey, spoken) => escorts.orderOnEscorted(p.charId, refKey, spoken);
   world.onVariantCellChange = (from, cellKey, refKey, phase, toCellKey, pose) => escorts.onCellChange(from.id, cellKey, refKey, phase, toCellKey, pose);
   world.onForkRequest = (req) => forks.request(req); // OT3-808: the outcome answers the peer

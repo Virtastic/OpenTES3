@@ -2367,16 +2367,26 @@ export class WorldState {
       });
       return v === 'captured';
     },
+    walk: (p, ref, cellKey) => this.walkCopy(p, ref.key, cellKey), // finding 1360
+    walkEnd: (p, ref, cellKey) => this.onWalkEnd?.(p, cellKey, ref.key) === true,
     talkedToByOther: (p, refKey) => this.talkedToByOther?.(refKey, p.id) === true,
     storyConflict: (p, cellKey, refKey, script, stages) => this.orderStoryConflict?.(p, cellKey, refKey, script, stages),
     privateAi: (p, cellKey, ref, setting, value, script) => this.privateAiOrder(p, cellKey, ref, setting, value, script), // finding 188
     serverComputed: (script) => this.orderServerComputed?.(script) === true, // OT3-900
     sharedFight: (refKey) => this.sharedAi.get(refKey)?.fight, // finding 625
     orderedFight: (p, refKey, target) => this.onOrderedFight?.(refKey, target, p.id), // finding 054
-    aiOrdered: (p, ref, vphase) => { if (!p.system && p.charId) this.aiWaits.ordered(p.charId, ref, vphase); }, // finding 703
+    aiOrdered: (p, ref, vphase, cellKey) => { // finding 703
+      if (p.system || !p.charId) return;
+      this.aiWaits.ordered(p.charId, ref, vphase);
+      if (vphase !== undefined) this.onCopyOrdered?.(cellKey, ref.key, vphase); // finding 1360
+    },
   });
   /** Finding 703: the walks characters' scripts wait for (core/aiwaits.ts). */
   private readonly aiWaits = new AiWaits();
+  /** Finding 1360 (server.ts): a walk of a character's own copy of an NPC (phase/fork.ts): begin, end, go on. */
+  onWalkOrder?: (p: Player, cellKey: string, refKey: string) => ForkOutcome;
+  onWalkEnd?: (p: Player, cellKey: string, refKey: string) => boolean;
+  onCopyOrdered?: (cellKey: string, refKey: string, phase: string) => void;
   /** Finding 054 (server.ts): a character's script ordered one NPC to fight another (killeffects.ts). */
   onOrderedFight?: (refKey: string, targetRecordId: string, playerId: number) => void;
   /** OT3-900 (server.ts): a script whose orders on other actors the server computes itself. */
@@ -3055,6 +3065,7 @@ export class WorldState {
     pose?: { x: number; y: number; z: number; rotZ: number }): boolean {
     const v = this.variants.rehome(fromCell, refKey, phase, toCell, toPhase, pose);
     if (!v) return false;
+    if (phase !== toPhase) this.aiWaits.rekeyed(refKey, phase, toPhase); // finding 1360
     const peer = this.roster.get(peerId);
     if (peer?.system === true) peer.peer.sendEvent('VariantRehome', { ref: refKey, phase, toCellKey: toCell, toPhase });
     this.onVariantRenamed?.(fromCell, refKey, phase, toCell, toPhase);
@@ -3072,6 +3083,12 @@ export class WorldState {
     this.resendPeerCell(cellKey);
     this.ghosts.releaseRef(cellKey, refKey, phase); // OT3-274
     this.calmVariantFight(cellKey, v); // OT3-679
+    if (v.state === 'live' && (why === 'phase_empty' || why === 'walk_quiet' || why === 'staff')) { // finding 1360
+      const waiting = new Set(this.aiWaits.lost(refKey, phase, cellKey)), ref = parseRefKey(refKey);
+      if (ref && waiting.size > 0) for (const p of this.roster.inWorld()) {
+        if (p.charId && waiting.has(p.charId) && this.hears(p, cellKey)) p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
+      }
+    }
     return true;
   }
 
@@ -4565,6 +4582,16 @@ export class WorldState {
           log('warn', 'actor.dropped', { from: player.name, name, cellKey, why: 'travel destination beyond reach', x, y });
           return;
         }
+        // Finding 1360: a line that sends the speaker across the room (Mehra Milo to the back of the library), and with
+        // script classes off a script's walk, are this character's: their own copy walks, the others keep theirs.
+        const leaves = parseExterior(cellKey) !== undefined && (Math.floor(x / 8192) !== home.x || Math.floor(y / 8192) !== home.y);
+        if (!body.has(VARIANT_FIELD) && ref.kind === 'ref' && !leaves
+          && this.phaseCapture?.relevant(this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key) === true && this.walkCopy(player, ref.key, cellKey)) {
+          const phase = this.variantRouteFor(player, cellKey, ref.key);
+          if (phase !== undefined) body.set(VARIANT_FIELD, phase);
+        }
+        const copy = str(body.get(VARIANT_FIELD), 128);
+        if (copy !== undefined && player.charId) { this.aiWaits.ordered(player.charId, ref, copy); this.onCopyOrdered?.(cellKey, ref.key, copy); }
         this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['travel']), ref.key); // OT3-577
         return;
       }
@@ -7064,6 +7091,12 @@ export class WorldState {
   private forkForOrder(p: Player, ref: ObjRef, cellKey: string) {
     const home = this.refHome(p, cellKey, ref.key) ?? cellKey;
     return (this.storyRelevant?.(home, ref.key, undefined) === true ? this.onCombatOrderFork?.(p, home, ref.key) : undefined) ?? 'not_forkable' as const;
+  }
+
+  /** Finding 1360: does this character now have a copy of the NPC for a walk? Only where the original itself stands. */
+  private walkCopy(p: Player, refKey: string, cellKey: string): boolean {
+    const got = (this.refHome(p, cellKey, refKey) ?? cellKey) === cellKey ? this.onWalkOrder?.(p, cellKey, refKey) : undefined;
+    return got === 'forked' || got === 'already';
   }
 
   /** Finding 055: the actors this dialogue-result combat order may move (a fight the content's

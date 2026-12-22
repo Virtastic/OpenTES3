@@ -58,10 +58,11 @@ test('a stranger\'s script sends him away while he is in my fight: theirs walks,
   w.peer.inbox.events.length = 0;
   order(s, 'ai', travel);
   await until(() => orders(w, 'ai').length > 0, 'the walk');
-  assert.deepEqual(orders(w, 'ai').map((o) => o['vphase']), [undefined], 'the one the stranger sees walks');
+  const S = phase(w, s);
+  assert.ok(S !== undefined && S !== K, 'the stranger has one of their own for it (finding 1360)');
+  assert.deepEqual(orders(w, 'ai').map((o) => o['vphase']), [S], 'which walks');
   assert.equal(fact(w, a), 'forked');
   assert.equal(phase(w, a), K);
-  assert.equal(phase(w, s), undefined);
   // The copy's own walk is another body's: the same order from A is no repeat of the stranger's.
   order(a, 'ai', travel);
   await until(() => orders(w, 'ai').length === 2, 'A\'s own walks when A\'s script says so');

@@ -47,6 +47,8 @@ export const VARIANT_FIELD = 'vphase';
 /** The tag an original carries when EVERY active phase has a variant of it: present nowhere. */
 export const NO_PHASE = '~none';
 export const MAX_VARIANTS_PER_CELL = 16;
+/** Finding 1360: with this many copies in a cell, no further scripted walk gets one: the rest are for fights. */
+export const MAX_WALK_VARIANTS = 8;
 export const MAX_VARIANTS = 512;
 const MAX_KEY = 128;
 
