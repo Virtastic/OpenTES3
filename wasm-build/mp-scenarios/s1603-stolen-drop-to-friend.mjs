@@ -8,7 +8,7 @@
 //   3. A drops it and picks it up again: A's mark is unchanged (your own drop moves nothing).
 //   4. No Lua error; nothing from the server naming either player.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the nearest owned item is carriable and a single copy
-// (drop: drops the whole stack); the net object is the only one in the cell.
+// (drop: drops the whole stack; by the files it is Elone's misc_com_bottle_14, 189 u from the door).
 // RETAIL DATA + managed peer + TEST_HOOKS (takeowned, drop:, takenet:). Server-only fix: no
 // rebake expected. Unrun at commit time.
 import assert from 'node:assert/strict';
@@ -25,7 +25,8 @@ export const serverRules = '\n[rules]\nrespawnCellKey = ""\n';
 const SHOP = "Seyda Neen, Arrille's Tradehouse";
 const MA = 1603, MB = 1604;
 const lc = (s) => String(s).toLowerCase();
-const netCount = 'Object.keys(JSON.parse(window.omw.state.netObjects||"{}")).length';
+/** Expression: the net ids of `item` lying in the world on this screen (netObjects: {netId: record}). */
+const netsOf = (item) => `Object.entries(JSON.parse(window.omw.state.netObjects||"{}")).filter(([,r])=>String(r).toLowerCase()===${JSON.stringify(lc(item))}).map(([k])=>k)`;
 const markTotal = (doc, item) => (doc?.stolen ?? []).filter((e) => lc(e.item) === lc(item)).reduce((s, e) => s + Number(e.count || 0), 0);
 
 async function markIs(ctx, marker, item, want, what) {
@@ -35,10 +36,10 @@ async function markIs(ctx, marker, item, want, what) {
 
 async function hand(ctx, giver, taker, item, what) {
   await giver.cmd(`drop:${item}`);
-  await taker.waitFor(`${netCount} === 1`, STEP, `${taker.name} sees ${what} on the ground`);
-  const netId = await taker.eval('Object.keys(JSON.parse(window.omw.state.netObjects))[0]');
+  await taker.waitFor(`${netsOf(item)}.length === 1`, STEP, `${taker.name} sees ${what} on the ground`);
+  const netId = await taker.eval(`${netsOf(item)}[0]`);
   await taker.cmd(`takenet:${netId}`);
-  await taker.waitFor(`${netCount} === 0`, STEP, `${what} left the world on ${taker.name}`);
+  await taker.waitFor(`${netsOf(item)}.length === 0`, STEP, `${what} left the world on ${taker.name}`);
   await ctx.sleep(6_000);
   assert.ok(await countOf(taker, item) >= 1, `${taker.name} does not hold ${what}`);
 }

@@ -87,7 +87,7 @@ export default async function run(ctx) {
   ctx.log('ok: 1. a finished character finds the office looted; the evidence chest is kept');
 
   // --- 2. relog: a fresh engine, still looted.
-  a = await relogFresh(ctx, a, 'cl-a2', BOOT);
+  a = await relogFresh(ctx, a, 'cl-a', BOOT);
   await intoOfficeFinished(ctx, a);
   await lootedFor(ctx, a, '2');
   ctx.log('ok: 2. after a relog the office is still looted');
