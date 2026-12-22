@@ -479,7 +479,7 @@ type Body = Record<string, unknown>;
 /** Lays `facts` over a cellStateBody-shaped body, in place. No facts: the body is untouched
  *  (byte-identical to the base frame). */
 export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts | undefined, arrivals?: readonly ArrivalRow[],
-  corpse?: (refKey: string) => boolean): void {
+  corpse?: (refKey: string) => boolean | { x: number; y: number; z: number; rotZ: number }): void {
   // OT3-271: the refs of other cells that stand HERE for this viewer (relocate.ts). None: no key.
   const foreign = foreignOf(arrivals);
   if (foreign) body['foreign'] = foreign;
@@ -506,8 +506,11 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
         // 10: Enable") turned the hide straight back on a relogged engine, where the content ref
         // is alive: the hunter A killed stood again. A recorded death is killed on arrival with
         // its OnDeath muted (actors.lua killRecorded1), and a corpse reads GetDisabled 0.
-        if (corpse?.(r) === true) { deaths.add(r); enabled.delete(r); disabled.delete(r); corpses = true; }
-        else hide(r);
+        // Finding 1140: so is whoever this viewer killed in a private fight, laid where it fell.
+        { const body = corpse?.(r) ?? false;
+          if (body === false) { hide(r); break; }
+          deaths.add(r); enabled.delete(r); disabled.delete(r); corpses = true;
+          if (body !== true) moved[r] = { ...body }; }
         break;
       case 'disabled': hide(r); break;
       case 'enabled': disabled.delete(r); enabled.add(r); break;

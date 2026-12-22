@@ -107,6 +107,7 @@ export interface Variant {
   ownThings?: { id: string; n: number }[];
 }
 
+export type VariantPose = NonNullable<Variant['pose']>;
 /** Finding 864. */
 export interface VariantSeen { ai?: Record<string, number>; disp?: number; fx?: unknown[] }
 
@@ -215,11 +216,13 @@ export class VariantRegistry {
   }
 
   /** The peer says the variant died. False for a duplicate (same or older deathNo) or an unknown variant. */
-  noteDeath(cellKey: string, refKey: string, phase: string, deathNo: number): boolean {
+  /** `at` (finding 1140): where it fell; absent, where it was last seen. */
+  noteDeath(cellKey: string, refKey: string, phase: string, deathNo: number, at?: VariantPose): boolean {
     const v = this.get(cellKey, refKey, phase);
     if (!v || (v.deathNo ?? -Infinity) >= deathNo) return false;
     v.deathNo = deathNo;
     v.state = 'dead';
+    if (at) v.pose = at;
     return true;
   }
 

@@ -44,7 +44,7 @@ export interface GroupWorld {
 }
 
 /** `phaseRefs`: a phase-refs.json (home cell -> refKey -> {id}), for quest NPCs. */
-export async function groupWorld(t: TestContext, extraConfig: Record<string, unknown> = {}, phaseRefs?: Record<string, Record<string, { id: string; stages?: string[] }>>): Promise<GroupWorld> {
+export async function groupWorld(t: TestContext, extraConfig: Record<string, unknown> = {}, phaseRefs?: Record<string, Record<string, { id: string; stages?: string[]; ops?: string[] }>>): Promise<GroupWorld> {
   const dataDir = tmpDataDir();
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: {} }));
   const saved = process.env.OMW_PHASE_TABLES;

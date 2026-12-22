@@ -669,9 +669,9 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                 if dead and v.state ~= 'dead' then
                     v.state = 'dead'
                     t.deathNo = (t.deathNo or 0) + 1
-                    mp.sendEvent('ActorDeath', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase,
+                    mp.sendEvent('ActorDeath', shared.fell(v.obj, { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase,
                         killerPlayerId = deps and deps.ownIdFn and deps.ownIdFn() or nil,
-                        deathNo = t.deathNo, killedRecordId = v.obj.recordId })
+                        deathNo = t.deathNo, killedRecordId = v.obj.recordId }))
                     print(string.format('[mp] variant %s|%s died', v.refKey, v.phase))
                 elseif not dead and v.state == 'dead' then
                     v.state = 'ready'

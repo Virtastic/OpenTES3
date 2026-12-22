@@ -107,6 +107,8 @@ export interface CaptureDeps {
   writeFacts(charIds: string[], cellKey: string, refKey: string, fact: Fact | undefined, skipPlayerId?: number, settle?: boolean): boolean;
   /** The characters a capture by `charId` is written for (P11: the party). Default: just them. */
   sharers?(charId: string, ev?: CaptureEvent): string[];
+  /** Finding 1140: a script cleared the body of this dead ref away for these characters. */
+  clearBody?(charIds: string[], cellKey: string, refKey: string): void;
   /** The peer applied an enable/disable we did not take into the world: put its copy back. */
   correctPeer?(peerId: number, cellKey: string, refKey: string, on: boolean, baseOn: boolean | undefined): void;
   /** OT3-287 (S7): may this HUMAN's effect be written? 'refuse' = enforce mode said no. */
@@ -325,6 +327,9 @@ export class PhaseCapture {
   private write(ev: CaptureEvent, charId: string): 'written' | 'noop' | 'conflict' {
     const cur = this.deps.facts(charId, ev.cellKey)?.[ev.refKey];
     const next = this.nextFact(ev, charId, cur);
+    if (cur?.t === 'dead' && (ev.kind === 'disable' || (ev.kind === 'setdelete' && ev.args.deleted !== false))) {
+      this.deps.clearBody?.(this.deps.sharers?.(charId, ev) ?? [charId], ev.cellKey, ev.refKey);
+    }
     if (next === 'conflict' || next === 'noop') return next;
     if (next === undefined && cur === undefined) return 'noop';
     const rises = ev.kind === 'resurrect'; // finding 630: the one effect a `dead` fact gives way to

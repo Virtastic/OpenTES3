@@ -5787,7 +5787,7 @@ do
   check('...a slain body is still stood up', #resurrected == 1 and resurrected[1] == 'mudcrab')
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   local edge = src:find("if dead and not tracked.dead and actors.bornCorpse(obj, tracked) then", 1, true)
-  local send = src:find("mp.sendEvent('ActorDeath', {", 1, true)
+  local send = src:find("mp.sendEvent('ActorDeath', shared.fell(obj, {", 1, true) -- finding 1140: with where it fell
   check('the holder tests for a born corpse before its ActorDeath, and seeds its loot instead',
     edge ~= nil and send ~= nil and edge < send
     and src:find("tracked.dead = true -- OT3-1464: the record's corpse: no ActorDeath, its loot seeded", 1, true) ~= nil)
@@ -16703,12 +16703,17 @@ do
     vh.current = vh.current + 7
   end
   deadSet[vobj.id] = true
+  local hadRot = vobj.rotation
+  vobj.rotation = { getYaw = function() return 1.5 end }
   env.calls.events = {}
   variants.broadcast('3,4', 5, 4, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
   local death = nil
   for _, e in ipairs(env.calls.events) do if e.name == 'ActorDeath' then death = e.body end end
   check('death reported under the original + vphase, with the record', death and death.ref == orig and death.vphase == 'K'
     and death.deathNo == 1 and death.killedRecordId == 'smuggler')
+  check('finding 1140: a copy\'s death says where it fell', death and vobj.position and death.x == vobj.position.x and death.z == vobj.position.z
+    and death.rotZ == 1.5, death and tostring(death.x))
+  vobj.rotation = hadRot
   env.calls.events = {}
   variants.broadcast('3,4', 5, 5, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
   local again = false

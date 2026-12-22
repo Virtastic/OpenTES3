@@ -867,7 +867,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 local okL, isLev = pcall(mp.isLevelledSpawn, obj)
                 lev = (okL and isLev == true) or nil
             end
-            mp.sendEvent('ActorDeath', {
+            mp.sendEvent('ActorDeath', shared.fell(obj, {
                 cellKey = cellKey,
                 epoch = epoch,
                 ref = actorAddr(obj) and actorAddr(obj).ref or nil,
@@ -879,7 +879,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 lev = lev,
                 -- Kill credit: every player whose hand landed a blow in the last 30 s.
                 hitters = (function() local h = actors.hittersOf(obj) return #h > 0 and h or nil end)(),
-            })
+            }))
             actors.forgetHits(obj)
             if deps.corpseFn then pcall(deps.corpseFn, obj) end -- #297: our copy is the loot
         elseif not dead then

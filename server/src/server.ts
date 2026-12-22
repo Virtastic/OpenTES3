@@ -3583,6 +3583,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return ok;
     },
     sharers: (charId, ev) => partyPhase.sharers(charId, ev),
+    clearBody: (chars, cellKey, refKey) => world.clearBody(chars, cellKey, refKey), // finding 1140
     placedApart: (charId, cellKey, refKey) => { // finding 763
       const p = roster.activeForChar(charId);
       return p !== undefined && world.placedApart(p, cellKey, refKey);

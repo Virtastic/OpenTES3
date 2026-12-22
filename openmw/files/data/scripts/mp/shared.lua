@@ -717,4 +717,15 @@ function shared.useBit(use, inMenu, forced)
     return use ~= nil and use ~= 0 and use ~= false and not inMenu
 end
 
+-- Finding 1140: WHERE AN ACTOR FELL rides its death report (`body`, returned): its killers find it there when
+-- they come back, as the server's record of a private fight has no other word on it.
+function shared.fell(obj, body)
+    pcall(function()
+        local p = obj.position
+        body.x, body.y, body.z = p.x, p.y, p.z
+        body.rotZ = obj.rotation:getYaw()
+    end)
+    return body
+end
+
 return shared
