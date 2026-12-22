@@ -3809,6 +3809,8 @@ function objects.tick(now)
         if not (okV and v) then pendingSpawns[tempId] = nil; pendingDrops[tempId] = nil end
     end
 
+    -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+    -- Finding 711: for the scenarios only. The page reads none of it, and a player paid for it twice a second.
     guard.step('objects.mirror', function()
         -- Finding 611: for the page only. On the peer it wrote every net object and every container
         -- the world ever opened out as JSON, twice a second, for a call that does nothing there.
@@ -3836,6 +3838,7 @@ function objects.tick(now)
             mp.set('containerItems', json.encode(conts))
         end
     end)
+    -- @testhook end
 end
 
 -- OT3-972: `stacks`, the moved units by state as this engine saw them in the container

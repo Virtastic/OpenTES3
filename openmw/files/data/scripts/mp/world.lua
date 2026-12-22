@@ -1062,6 +1062,8 @@ end
 
 -- ================================================================== tick / mirror
 
+-- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+-- Finding 711: for the scenarios only. The page reads none of it, and a player paid for it twice a second.
 local function mirror()
     local localT = readLocalTime()
     if localT then
@@ -1127,6 +1129,7 @@ local function mirror()
     mp.set('netRecordInfo', json.encode(described))
     mp.set('recordsSynced', string.format('%.0f', recordsSynced))
 end
+-- @testhook end
 
 local function tickRecordDeps(now)
     for localId, entry in pairs(pendingDeps) do
@@ -1154,10 +1157,12 @@ function worldmp.tick(now)
     guard.step('worldmp.tickWeather', tickWeather, now)
     guard.step('worldmp.tickPersonalSky', tickPersonalSky, now) -- OT3-1021
     guard.step('worldmp.tickMap', tickMap, now)
+    -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     if now - lastMirror >= MIRROR_INTERVAL then
         lastMirror = now
         guard.step('worldmp.mirror', mirror)
     end
+    -- @testhook end
 end
 
 -- OT3-1063 finding 720: A REST IS TOLD BEFORE WHAT IT CHANGED. The jump detector runs every TICK, the

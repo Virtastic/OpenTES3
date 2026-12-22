@@ -26513,6 +26513,55 @@ dofile('./wasm-build/lua-tests/peerstream.lua')(check, stubs, fresh)
 print('OT3-2038 what a copy costs the browser per frame')
 dofile('./wasm-build/lua-tests/framecost.lua').checks(check)
 
+print('finding 711: the mirrors only the scenarios read are not built for a player')
+do
+  local function rd(f) return io.open(f):read('*a') end
+  local function strip(src) -- strip-testhooks.awk, in Lua
+    local out, skip = {}, false
+    for line in (src .. '\n'):gmatch('([^\n]*)\n') do
+      if line:match('^%s*%-%- @testhook begin') then skip = true; out[#out + 1] = ''
+      elseif line:match('^%s*%-%- @testhook end') then skip = false; out[#out + 1] = ''
+      else out[#out + 1] = skip and '' or line end
+    end
+    return table.concat(out, '\n')
+  end
+  local MP = './openmw/files/data/scripts/mp/'
+  local page = rd('./play/index.html')
+  -- Each was rebuilt twice a second: a walk over objects, records or friends, and its JSON.
+  for file, keys in pairs({
+    actors = { 'activeActorsRaw', 'actorCensus' },
+    objects = { 'netObjects', 'netObjectNames', 'containerItems' },
+    quests = { 'journalEngine', 'globalVars', 'factions', 'topicsApplied', 'cellNpcs', 'memberVars', 'cellScripted' },
+    world = { 'gameTime', 'skyWeather', 'weatherOverrides', 'netRecords', 'netRecordInfo' },
+    global = { 'doorOpen', 'doorLocked' },
+  }) do
+    local src = rd(MP .. file .. '.lua')
+    local rel = strip(src)
+    for _, key in ipairs(keys) do
+      local set = "mp.set('" .. key .. "'"
+      check(file .. '.lua: ' .. key .. ' is mirrored in a test build only, and the page does not read it',
+        src:find(set, 1, true) ~= nil and rel:find(set, 1, true) == nil and page:find('%f[%w]' .. key .. '%f[%W]') == nil)
+    end
+  end
+  -- A beat whose function was blanked must be blanked too, or it says "attempt to call a nil value" forever.
+  for file, names in pairs({ quests = { 'mirror' }, world = { 'mirror' }, global = { 'mirrorDoor' } }) do
+    local rel = strip(rd(MP .. file .. '.lua')):gsub('%-%-[^\n]*', '')
+    for _, n in ipairs(names) do
+      check(file .. '.lua: nothing in a release calls ' .. n .. '()',
+        rel:find('%f[%w_]' .. n .. '%(') == nil and rel:find(', ' .. n .. ')', 1, true) == nil)
+    end
+  end
+  -- The one the page does read of the friends' mirror is how many there are.
+  local gl = strip(rd(MP .. 'global.lua'))
+  local a = gl:find('local function mirrorPuppets()', 1, true)
+  local body = gl:sub(a, gl:find('\nend', a, true))
+  check('mirrorPuppets reads no friend\'s gear, spells or stance in a release',
+    not body:find('getEquipment', 1, true) and not body:find('activeSpells', 1, true) and not body:find('Actor.spells', 1, true)
+      and body:find("mp.set('puppets'", 1, true) ~= nil)
+  check('...and the page only counts them', select(2, page:gsub('state%.puppets', '')) == 1
+    and page:find("Object.keys(JSON.parse((window.omw && window.omw.state && window.omw.state.puppets) || '{}')).length", 1, true) ~= nil)
+end
+
 print('OT3-1063 finding 268: a returning character finds the chargen rooms as looted, not restocked (chargenseal.lua)')
 do
   package.loaded['scripts.mp.chargenseal'] = nil

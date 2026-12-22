@@ -3922,7 +3922,9 @@ function actors.tick(now)
         local holderId = holderOfCell[ownCell]
         mp.set('authorityHolder', holderId and string.format('%.0f', holderId) or 'none')
         mp.set('isHolder', tostring(held[ownCell] ~= nil))
-        mp.set('actorCount', tostring(#cellActors(ownCell)))
+        local ownActors = cellActors(ownCell)
+        mp.set('actorCount', tostring(#ownActors))
+        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
         -- Diagnostic: unfiltered active-actor census (distinguishes "filter too strict" from
         -- "content ships no actors"; the clean Example Suite ships none).
         local raw, census = 0, {}
@@ -3934,6 +3936,7 @@ function actors.tick(now)
         end
         mp.set('activeActorsRaw', tostring(raw))
         pcall(function() mp.set('actorCensus', json.encode(census)) end) -- OT3-278: json.encode throws on a NaN
+        -- @testhook end
         local puppeted = 0
         for _ in pairs(puppetActors) do puppeted = puppeted + 1 end
         mp.set('puppetedActors', tostring(puppeted))
@@ -3947,7 +3950,7 @@ function actors.tick(now)
         -- so the page's NPC path/facing/no-pose telemetry leaves it out.
         local me = world.players[1]
         local mePos = me and me:isValid() and me.position
-        for _, obj in ipairs(cellActors(ownCell)) do
+        for _, obj in ipairs(ownActors) do
             local rec = obj.recordId
             -- n: how many of this record stand in the cell. First-wins by record means two
             -- clients can be looking at DIFFERENT fish (s42 #117: slaughterfish_small 4859 u

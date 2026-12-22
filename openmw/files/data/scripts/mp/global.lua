@@ -973,6 +973,8 @@ local function mirrorPuppets()
     local m = {}
     for id, p in pairs(puppets) do
         if p.obj:isValid() then
+            m[kit.idKey(id)] = 1 -- what the page reads: how many there are (finding 711)
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
             local pos = p.obj.position
             local eq = {}
             local ok, slots = pcall(types.Actor.getEquipment, p.obj)
@@ -1010,7 +1012,6 @@ local function mirrorPuppets()
                 name = rec and rec.name or p.name, eq = eq, actives = actives, dead = okD and dead or false, were = okW and were == true or false,
                 vamp = okV and vamp == true or false, falls = p.falls or 0,
                 flags = lastFlags[id] or 0, jumps = jumpEdges[id] or 0, stance = okS and st or -1 }
-            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
             -- OT3-1538: what DRAWS this friend see-through, as the engine holds it (mp.testActorFade:
             -- the Invisibility modifier and Chameleon magnitude in its MagicEffects, the Animation's
             -- alpha). `actives` says the relay landed; this says the effect reached the renderer.
@@ -1126,6 +1127,8 @@ local function nearestContentRef(recordId, ok, quiet)
 end
 -- @testhook end
 
+-- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+-- Finding 711: for the scenarios only. The page reads none of it, and a player paid for it twice a second.
 local function mirrorDoor(now)
     if mp.isSystem() or now - lastDoorMirror < 0.5 then return end -- finding 611: no page on the peer
     lastDoorMirror = now
@@ -1135,6 +1138,7 @@ local function mirrorDoor(now)
         mp.set('doorLocked', tostring(types.Lockable.isLocked(door)))
     end
 end
+-- @testhook end
 
 -- Does the cell a stored position names still exist in THIS load order? A character parked
 -- in a removed mod's interior (or a disabled expansion's cell) has a cellKey nothing here
@@ -4758,7 +4762,9 @@ return guard.script({
                 tickStep('combat.tickStoryFights', function() combat.tickStoryFights(now) end) -- OT3-787: a story script's SetFight forks (peer only)
                 tickStep('av.localSummonsTick', av.localSummonsTick) -- summons spawn on the peer while it holds our cell
                 tickStep('worldmp.tick', function() worldmp.tick(now) end)
+                -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
                 tickStep('mirrorDoor', function() mirrorDoor(now) end)
+                -- @testhook end
                 tickStep('retry.tick', function() retry.tick(now) end) -- a teleport that threw last frame lands now; a refused remove too (480)
                 tickStep('av.avatarStreamTick', function() av.avatarStreamTick(now) end) -- Phase 3: peer streams authoritative avatar poses
                 -- Re-pushed on a cadence, not only on change: the veto FAILS OPEN (an empty

@@ -2321,6 +2321,8 @@ function quests.onCellChanged()
     if lockHeld then quests.releaseLock('cellchange') end
 end
 
+-- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+-- Finding 711: for the scenarios only. The page reads none of it, and a player paid for it twice a second.
 local function mirror()
     local j = {}
     for id, idx in pairs(journal) do j[id] = idx end
@@ -2399,6 +2401,7 @@ local function mirror()
     end
     mp.set('cellScripted', json.encode(scripted))
 end
+-- @testhook end
 
 -- PAST CHARGEN, EVERYTHING THE CENSUS EXIT GIVES. CharGenDoorExitCaptain is the one place
 -- vanilla re-enables the menus, and nothing re-runs it: a character whose windows went missing
@@ -2463,10 +2466,12 @@ function quests.tick(now)
         end
     end
     guard.step('quests.tickMemberVars', tickMemberVars, now)
+    -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     if now - lastMirror >= MIRROR_INTERVAL then
         lastMirror = now
         guard.step('quests.mirror', mirror)
     end
+    -- @testhook end
 end
 
 function quests.reset()
