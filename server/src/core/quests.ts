@@ -989,7 +989,8 @@ export class Quests {
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
     const mod = finite(body.get('mod'));
     if (!ref || ref.kind !== 'ref' || !cellKey || mod === undefined) { this.drop(player, 'ScriptDisposition', 'invalid shape'); return; }
-    if (!cellsVisible(player.cellKey, cellKey)) { this.drop(player, 'ScriptDisposition', 'from afar'); return; }
+    // Finding 730: or somebody absent whom the conversation is about (Fargoth's good word with Arrille).
+    if (!cellsVisible(player.cellKey, cellKey) && !this.talkingOrJustTalked(player.id, now)) { this.drop(player, 'ScriptDisposition', 'from afar'); return; }
     const recent = (this.scriptDispAt.get(player.id) ?? []).filter((t) => now - t < 60_000);
     if (recent.length >= Quests.SCRIPT_DISP_PER_MIN) {
       this.scriptDispAt.set(player.id, recent);
@@ -999,7 +1000,11 @@ export class Quests {
     recent.push(now);
     this.scriptDispAt.set(player.id, recent);
     if (this.scriptDispAt.size > 4096) this.scriptDispAt.clear();
-    const m = Math.max(-100, Math.min(100, Math.round(mod)));
+    // `add`: the client has not met this NPC yet this session and does not know what we hold.
+    const add = finite(body.get('add'));
+    const had = add === undefined ? undefined : this.ctx.players.getCached(player.charId)?.dispositions?.[ref.key];
+    const before = had && (had.m ?? this.modOf(ref.key, had.d));
+    const m = Math.max(-100, Math.min(100, Math.round(add !== undefined && before !== undefined ? before + add : mod)));
     const base = this.sharedDispositionOf?.(ref.key);
     const d = Math.max(0, Math.min(100, Math.round((base ?? 50) + m)));
     const script = str(body.get('script'), 64);

@@ -2166,10 +2166,13 @@ function actors.noteScriptDisposition(n)
     if base == nil then base = before - (dispApplied[key] or 0) end
     local now = (n.recordId == 'set') and value or (before + value)
     local mod = math.max(-100, math.min(100, math.floor(now - base + 0.5)))
+    -- Finding 730: somebody this session has not met (Arrille in his shop, swayed by Fargoth's line). The server
+    -- may hold what they thought of us before, and tells us on entering only: it adds the change itself.
+    local add = n.recordId == 'mod' and dispMod[key] == nil and value or nil
     dispBase[key], dispMod[key] = base, mod
     applyPersonal(obj)
     local cellKey = n.cellKey or actors.cellKeyOfObj(obj)
-    local body = cellKey and withAddr({ cellKey = cellKey, mod = mod, script = n.script }, obj)
+    local body = cellKey and withAddr({ cellKey = cellKey, mod = mod, add = add, script = n.script }, obj)
     if body then outbox.send('ScriptDisposition', body) end
 end
 

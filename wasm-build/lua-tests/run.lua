@@ -23443,6 +23443,17 @@ do
   actors.noteScriptDisposition({ kind = 'disposition', ref = npc, recordId = 'nonsense', value = 1, before = 1 })
   actors.noteScriptDisposition({ kind = 'disposition', ref = npc, recordId = 'mod' })
   check('a malformed note sends nothing', #sent() == 2)
+  -- Finding 730: Fargoth's result sways Arrille, who is in a room this session has not seen. The server may
+  -- hold an older modifier for him, so the change itself goes out and is added there.
+  local arrille = { id = 'arrille', contentFile = 'morrowind.esm', isValid = function() return true end,
+    cell = { isExterior = false, name = "Seyda Neen, Arrille's Tradehouse" } }
+  engine[arrille.id] = 90
+  actors.noteScriptDisposition({ kind = 'disposition', ref = arrille, cellKey = "seyda neen, arrille's tradehouse",
+    recordId = 'mod', value = 40, before = 50, script = '@dialogue:fargoth' })
+  check('finding 730: somebody else swayed by a line, not met yet: the change goes out as a change',
+    sent()[3] and sent()[3].add == 40 and sent()[3].cellKey == "seyda neen, arrille's tradehouse", tostring(sent()[3] and sent()[3].add))
+  check('finding 730: one we have a modifier for goes out whole, as before', sent()[1].add == nil or sent()[1].add == sent()[1].mod)
+  table.remove(env.calls.events)
   local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('avatars.lua routes the disposition note to actors.noteScriptDisposition',
     av:find("elseif n.kind == 'disposition' then\n            actors.noteScriptDisposition(n)", 1, true) ~= nil)

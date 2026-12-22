@@ -2490,6 +2490,22 @@ namespace MWMP
             ESM::RefId::stringRefId(script));
     }
 
+    bool lineSwaysAnother(const MWWorld::Ptr& target)
+    {
+        if (scriptCalmsFarActor(target))
+            return true;
+        if (!isClient() || target.isEmpty() || !target.isInCell())
+            return false;
+        const ESM::RefNum ref = target.getCellRef().getRefNum();
+        if (!ref.hasContentFile() || isPlayerPuppet(ref))
+            return false;
+        constexpr std::string_view line = "@dialogue:";
+        const std::string& script = runningScript();
+        return script.rfind(line, 0) == 0
+            && !Misc::StringUtils::ciEqual(
+                std::string_view(script).substr(line.size()), target.getCellRef().getRefId().toString());
+    }
+
     std::vector<std::string> takeUnclassifiedScripts()
     {
         std::vector<std::string> out;

@@ -6,6 +6,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { srcMatch } from './srcassert';
 import { Quests } from '../src/core/quests';
 import type { Player, Roster } from '../src/core/players';
 import type { PlayerDoc } from '../src/persist/playerstore';
@@ -68,4 +70,32 @@ test('script disposition: clamped, content refs in sight only, never from a peer
   assert.equal(docs.get('p99'), undefined);
   for (let i = 0; i < 40; i++) q.handleEvent(a, 'ScriptDisposition', ev({ ref: REF, cellKey: 'vivec, arena', mod: i }));
   assert.equal(Object.values(docs.get('p1')!.dispositions!)[0]!.m, 18, 'the budget (20 a minute, one spent above) keeps the 19th of the burst, mod 18');
+});
+
+// OT3-1063 finding 730: a line can sway somebody who is not there. Fargoth, given his ring back, puts in a good word
+// with Arrille (+40), who is in his shop; the change stayed on the player's own page and a reload forgot it.
+test('730: a conversation\'s word about somebody in another cell is kept, added to what they thought before', () => {
+  const { q, a, docs } = scene();
+  const far = { ref: REF, cellKey: 'balmora, nerano manor', mod: 40, add: 40, script: '@dialogue:fargoth' };
+  q.handleEvent(a, 'ScriptDisposition', ev(far));
+  assert.equal(docs.get('p1'), undefined, 'nobody is being talked to: refused, as before');
+  q.talkingOrJustTalked = (id: number) => id === 1;
+  q.handleEvent(a, 'ScriptDisposition', ev(far));
+  const of = () => Object.values(docs.get('p1')!.dispositions!)[0]!;
+  assert.deepEqual(of(), { cellKey: 'balmora, nerano manor', d: 80, m: 40 });
+  // Another day: the page knows nothing of the 40 yet, and somebody speaks ill of the player.
+  q.handleEvent(a, 'ScriptDisposition', ev({ ...far, mod: -25, add: -25 }));
+  assert.equal(of().m, 15);
+  q.sendPersonalDispositions(a, 'balmora, nerano manor');
+  assert.equal(sentOf(a, 'ActorDisposition').at(-1)!.personal, 15);
+});
+
+const PUPPETS = new URL('../../openmw/apps/openmw/mwmp/puppets.cpp', import.meta.url);
+test('730: the engine notes it for anybody but the speaker', existsSync(PUPPETS) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
+  const stats = readFileSync(new URL('../../openmw/apps/openmw/mwscript/statsextensions.cpp', import.meta.url), 'utf8');
+  const note = stats.slice(stats.indexOf('void noteScriptDisposition('), stats.indexOf('void updateBaseRecord('));
+  srcMatch(note, /!MWMP::ordersPuppet\(ptr\) && !MWMP::lineSwaysAnother\(ptr\)/);
+  const at = readFileSync(PUPPETS, 'utf8');
+  const fn = at.slice(at.indexOf('bool lineSwaysAnother('), at.indexOf('takeUnclassifiedScripts()'));
+  srcMatch(fn, /scriptCalmsFarActor\(target\)[\s\S]*"@dialogue:"/);
 });

@@ -204,7 +204,8 @@ namespace
     // the peer, and with the class table off nothing is noted.
     void noteScriptDisposition(const MWWorld::Ptr& ptr, const char* op, int value, int before)
     {
-        if (!MWMP::isClient() || !MWMP::notesEffectOn(ptr) || !MWMP::ordersPuppet(ptr))
+        if (!MWMP::isClient() || !MWMP::notesEffectOn(ptr)
+            || (!MWMP::ordersPuppet(ptr) && !MWMP::lineSwaysAnother(ptr)))
             return;
         MWMP::ScriptNote note = MWMP::effectNote("disposition", ptr);
         note.mRecordId = op;

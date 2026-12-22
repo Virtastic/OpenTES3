@@ -651,6 +651,11 @@ namespace MWMP
      *  awake, so there is no puppet to order through: the caller notes the change with the actor's
      *  record id (mTarget), and the server keeps a content calm on the character's own record. */
     bool scriptCalmsFarActor(const MWWorld::Ptr& target);
+    /** Finding 730: a dialogue result changes what somebody OTHER than its speaker thinks of the player
+     *  (Fargoth's `"arrille"->ModDisposition 40`), here or in a cell not loaded, or a dialogue-started
+     *  script does it far away. The speaker's own change is read when the conversation ends (quests.lua);
+     *  this one was noted by nobody. */
+    bool lineSwaysAnother(const MWWorld::Ptr& target);
     /** OT3-307: this is the sim peer and the script executing now is a WORLD-class one (never a
      *  dialogue result or "@activate", never with an empty class table): what it shows or plays
      *  here reaches nobody unless it is noted. Both-class scripts run on every client too and
