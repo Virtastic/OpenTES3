@@ -3,17 +3,18 @@
 // s1630 (OT3-1063 finding 210, OT3-1696): AN ESCORT COPY FOLLOWS THE CHARACTER, NOT THE SESSION.
 // A and B party in Seyda Neen (social:). A asks a phase-relevant NPC to escort them (s340's
 // escort: chain); the server forks A's private copy, shared with B (phase.escort). Then:
-//   1. A RELOGS (a new session id) while B stands beside the copy. Within 10 s of the logout the
-//      server hands the copy to B (phase.escort_rebound, player = B's id); it is not ended while A
-//      is away, and it leads B on (at least 100 u nearer the destination on B's screen).
-//   2. B LOGS OUT while the relogged A stands beside it. The copy is A's again, under A's NEW
-//      session: rebound to A, or ended and started again for A at once (phase.escort_resumed,
-//      finding 414: a character out of the world is no member of the running copy). It leads A on.
-// Before 502cad277 the copy kept following A's dead session id and stood frozen in both beats.
+//   1. A LOGS OUT while B stands by. Within 10 s the server hands the copy to B (phase.escort_rebound,
+//      player = B's id); it is not ended, and it leads B on (at least 100 u nearer the destination).
+//   2. A LOGS IN AGAIN, a new session id. The escort is A's: the copy goes back to A, under the NEW
+//      session (finding 741: within a sweep or two of A being beside it, B still there).
+//   3. B LOGS OUT. The copy is still A's, not ended, and it leads A on.
+// Before 502cad277 the copy kept following A's dead session id and stood frozen in every beat.
+// The guide walks up to 480 u ahead of its charge and waits there, so each beat costs about 400 u of
+// the 1500 u road: the walkers start behind it, or it arrives before the last beat.
 import assert from 'node:assert/strict';
 import { pickUntil } from './_probe.mjs';
 import { FARGOTH, VODUNIUS, srvEvents } from './_phase.mjs';
-import { relogFresh } from './_journey.mjs';
+import { joinFresh } from './_journey.mjs';
 
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 export const bootTimeoutMs = 420_000;
@@ -72,8 +73,10 @@ export default async function run(ctx) {
     (pa, pb) => PICK.find((r) => pa[r] && pb[r] && !pa[r].dead && dist2(pa[r], DEST) > 1_300), 120_000);
   assert.ok(rec, `need one of ${PICK.join(', ')} visible to both, over 1300 u from the destination`);
   const s = pa[rec];
-  await a.cmd(`snapto:${Math.round(s.x + 80)},${Math.round(s.y)},${Math.round(s.z + 8)}`);
-  await b.cmd(`snapto:${Math.round(s.x - 80)},${Math.round(s.y)},${Math.round(s.z + 8)}`);
+  // Both behind him on his road (away from DEST), 80 u apart.
+  const l = dist2(s, DEST) || 1, ux = (s.x - DEST.x) / l, uy = (s.y - DEST.y) / l;
+  await a.cmd(`snapto:${Math.round(s.x + 90 * ux)},${Math.round(s.y + 90 * uy)},${Math.round(s.z + 8)}`);
+  await b.cmd(`snapto:${Math.round(s.x + 90 * ux - 80 * uy)},${Math.round(s.y + 90 * uy + 80 * ux)},${Math.round(s.z + 8)}`);
   await ctx.sleep(4_000);
   await a.cmd(`dlg:${rec}`);
   await a.waitFor('/"granted":true/.test(window.omw.state.dialogueLock||"")', 15_000, `A: the dialogue lock on "${rec}" was granted`);
@@ -90,34 +93,37 @@ export default async function run(ctx) {
   assert.equal(members, 2, `B does not share A's escort (${JSON.stringify(started[started.length - 1])})`);
   const since = (event, t) => srvEvents(ctx, event, 1e9).filter((e) => Date.parse(e.ts) >= t);
 
-  // Beat 1: A relogs, B beside the copy.
-  const q = (await probeOf(b))[rec] || s;
-  await b.cmd(`snapto:${Math.round(q.x - 80)},${Math.round(q.y)},${Math.round(q.z + 8)}`);
-  await ctx.sleep(3_000);
+  const rebound = async (t, player, ms) => {
+    for (const until = Date.now() + ms; ;) {
+      const hit = since('phase.escort_rebound', t).find((e) => e.id === escId && String(e.player) === player);
+      if (hit || Date.now() > until) return hit;
+      await ctx.sleep(500);
+    }
+  };
+  const lines = (t) => JSON.stringify(['phase.escort_rebound', 'phase.escort_rejoined', 'phase.escort_end', 'phase.escort_resumed', 'phase.escort_stale'].flatMap((n) => since(n, t)));
+  const notEnded = (t, when) => assert.equal(since('phase.escort_end', t).filter((e) => e.id === escId).length, 0, `the copy was ended ${when}: ${lines(t)}`);
+
+  // Beat 1: A logs out, B walks on with the copy.
   const bId = String(await b.eval('window.omw.state.playerId||""'));
   const t1 = Date.now();
-  a = await relogFresh(ctx, a, 'sc-a', BOOT); // its a.close() is the logout
+  a.close();
+  const r1 = await rebound(t1, bId, 30_000);
+  assert.ok(r1, `the copy (escort ${escId}) did not go to B (${bId}), who stood by, after A's logout (old session ${claimant}): ${lines(t1)}`);
+  assert.ok(Date.parse(r1.ts) - t1 < 10_000, `the copy was rebound only ${Math.round((Date.parse(r1.ts) - t1) / 1000)} s after A's logout`);
+  await leads(ctx, b, rec, 45_000, 'A logged out, B walks on');
+  notEnded(t1, 'while B walked with it');
+
+  // Beat 2: A is back, B beside the copy: it is A's escort again, under the new session.
+  const t2 = Date.now();
+  a = await joinFresh(ctx, 'sc-a', BOOT);
   const aId = String(await a.eval('window.omw.state.playerId||""'));
   assert.notEqual(aId, claimant, 'SCENARIO ASSUMPTION: the relog gave A a new session id');
-  const r1 = since('phase.escort_rebound', t1).find((e) => e.id === escId);
-  assert.ok(r1, `the copy (escort ${escId}) was not rebound after A's logout (old session ${claimant})`);
-  assert.equal(String(r1.player), bId, `the copy went to player ${r1.player}, not to B (${bId}) who stood beside it`);
-  assert.ok(Date.parse(r1.ts) - t1 < 10_000, `the copy was rebound only ${Math.round((Date.parse(r1.ts) - t1) / 1000)} s after A's logout`);
-  await leads(ctx, b, rec, 45_000, 'A relogged, B walks on');
-  const ended = since('phase.escort_end', t1).filter((e) => e.id === escId);
-  assert.equal(ended.length, 0, `the copy was ended while B walked with it: ${JSON.stringify(ended)}`);
+  assert.ok(await rebound(t2, aId, 30_000), `A is back and the copy did not go back to A's new session ${aId} within 30 s (finding 741): ${lines(t2)}`);
 
-  // Beat 2: the relogged A beside the copy, B logs out. The copy is A's again.
-  const q2 = (await probeOf(a))[rec] || (await probeOf(b))[rec] || s;
-  await a.cmd(`snapto:${Math.round(q2.x + 80)},${Math.round(q2.y)},${Math.round(q2.z + 8)}`);
-  await ctx.sleep(4_000);
-  const t2 = Date.now();
+  // Beat 3: B logs out; it leads A on.
   b.close();
-  const mine = () => since('phase.escort_rebound', t2).find((e) => String(e.player) === aId)
-    ?? since('phase.escort', t2).find((e) => String(e.player) === aId);
-  for (const until = Date.now() + 30_000; !mine() && Date.now() < until;) await ctx.sleep(500);
-  assert.ok(mine(), `B logged out and the copy did not go back to A's new session ${aId} within 30 s: ${JSON.stringify(['phase.escort_rebound', 'phase.escort_end', 'phase.escort_resumed', 'phase.fork_stale'].flatMap((n) => since(n, t2)))}`);
-  await ctx.sleep(6_000); // a copy started again stands up at the NPC's own place first
+  await ctx.sleep(6_000); // two sweeps
+  notEnded(t2, "when A came back or B logged out");
   await leads(ctx, a, rec, 60_000, 'B logged out, A walks on under the new session');
-  ctx.log(`PASS: escort ${escId} of "${rec}" went to B while A relogged, then to A's new session when B left`);
+  ctx.log(`PASS: escort ${escId} of "${rec}" went to B while A was away, back to A's new session when A returned, and stayed A's when B left`);
 }
