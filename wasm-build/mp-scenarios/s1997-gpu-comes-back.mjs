@@ -7,8 +7,8 @@
 // One client joins on WebGPU and loses its device (the page's own handler, as in s1613). A script that
 // runs before the page (newDocScript, so before the reloaded page too) answers the next requests as
 // ANSWERS says: the page's probe gets no adapter, then a dead device, then a good one; the engine's own
-// first device is refused, its second is real. Asserted: the reloaded page chose webgpu with no fallback,
-// both waits are in its log, the client is Joined again, and frames are being presented.
+// first device is refused, its second is real. Asserted: the client is Joined again, every answer was used, both waits
+// are in the page's log, frames are being presented, and the page is on webgpu with no fallback after them.
 //
 // Run: HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s1997 ... bash ci/jenkins/run-harness.sh (a run
 // without WebGPU has nothing to prove and says so). Pinned without a browser by server/test/webgpu-start.test.ts.
@@ -49,8 +49,6 @@ export default async function run(ctx) {
   await c.eval('String((window.omwWebGpuDeviceLost(1, "s1997 forced device loss"), 1))');
   await c.waitFor(`window.__omwRenderer && window.__omwRenderer.at > ${before.at} && window.omw && window.omw.state.state === "Joined"`,
     JOIN, 'reloaded after the loss and Joined again');
-  const after = JSON.parse(await c.eval(DECISION));
-  assert.deepEqual([after.chosen, !!after.fellBack], ['webgpu', false], `a GPU that needed a moment ended on ${JSON.stringify(after)}`);
   // Joined comes first: the engine's second request is a 250 ms timer, which the loading world holds up (first run,
   // 2e333f58: read at once, the last answer was still there and its pipelines landed on the new device after it).
   await c.waitFor('sessionStorage.getItem("omwTestGpu") === "[]"', 30_000, 'every injected answer was used: the engine asked again');
@@ -59,6 +57,8 @@ export default async function run(ctx) {
   assert.equal(lines.filter((l) => ENGINE_WAITS.test(l)).length, 1, 'the engine asked again once');
   const n = Number(await c.eval('String(Module._omw_webgpu_frames())'));
   await c.waitFor(`Module._omw_webgpu_frames() > ${n + 60}`, 60_000, 'frames are presented on the new device');
+  const after = JSON.parse(await c.eval(DECISION));
+  assert.deepEqual([after.chosen, !!after.fellBack], ['webgpu', false], `a GPU that needed a moment ended on ${JSON.stringify(after)}`);
   ctx.log('PASS: no adapter, a dead device and a refused device later, the session is back on WebGPU');
   c.close();
 }

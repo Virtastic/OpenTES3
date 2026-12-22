@@ -145,3 +145,39 @@ test('a GPU remembered as failing is tried again by a new version of the game', 
   assert.equal((await start({ ls, ss: second.ss, gpu: HW(), globals: A })).r.reason, 'failed-this-tab:device-lost');
   assert.equal((await start({ ls, ss: second.ss, gpu: HW(), globals: B })).r.chosen, 'webgpu');
 });
+
+// On 2e333f582 the client was Joined before the engine had asked its second time (250 ms after the refusal, and
+// only once the boot lets the main thread go): the scenario read the answers at once and failed, while the client
+// drew on WebGPU a moment later.
+test('s1997: the engine may ask its last time after the join, and a WebGL2 after that still fails', existsSync(scenUrl) ? {} : { skip: 'wasm-build/ is not here' }, async () => {
+  const { default: run } = await import(scenUrl.href) as { default: (ctx: unknown) => Promise<void> };
+  const play = async (end: string, comesBack = true) => {
+    let used = false, frames = 0, lost = false;
+    const log = ['no-adapter', 'no-device'].map((r) => `[renderer] the GPU is not back yet (${r}): asking again in 500 ms`)
+      .concat('[gpu] start refused (requestDevice: s1997 refused), asking again in 250 ms');
+    const c = {
+      close() {},
+      async eval(e: string) {
+        if (e.includes('omwWebGpuDeviceLost')) { lost = true; return '1'; }
+        if (e.includes('setItem')) return '1';
+        if (e.includes('__omwRenderer')) return JSON.stringify({ chosen: used ? end : 'webgpu', fellBack: used && end !== 'webgpu', at: lost ? 2 : 1 });
+        if (e.includes('__pageKept')) return JSON.stringify(log); // _wgproof.mjs pageLines
+        if (e.includes('getElementById("log")')) return log.join('\n');
+        if (e.includes('omwTestGpu')) return used ? '[]' : '["good"]';
+        if (e.includes('_omw_webgpu_frames')) return String(frames);
+        throw new Error(`not expected: ${e}`);
+      },
+      async waitFor(e: string, _ms: number, what: string) {
+        if (e.includes('omwTestGpu')) { if (!comesBack) throw new Error(`timed out: ${what}`); used = true; }
+        if (e.includes('_omw_webgpu_frames')) frames += 100;
+      },
+    };
+    const renderer = process.env['HARNESS_RENDERER'];
+    process.env['HARNESS_RENDERER'] = 'webgpu';
+    try { await run({ launchClient: async () => c, log() {}, sleep: async () => {} }); }
+    finally { if (renderer === undefined) delete process.env['HARNESS_RENDERER']; else process.env['HARNESS_RENDERER'] = renderer; }
+  };
+  await play('webgpu');
+  await assert.rejects(play('webgl2'), /ended on/);
+  await assert.rejects(play('webgpu', false), /timed out/, 'the engine never asked again');
+});

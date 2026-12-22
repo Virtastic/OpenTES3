@@ -18,6 +18,7 @@
   tries a refused start four times with a fresh adapter each time, the last one without the optional features. Any
   other load asks once, as before.
 - **Proof:** `server/test/webgpu-start.test.ts` and `wasm-build/webgpu/test/wg_adapter_test.cpp` (both failed first).
-  Scenario s1997 injects all four answers in a real browser; it has not run yet.
+  Scenario s1997 injects all four answers in a real browser. On 2e333f582 the client came back on WebGPU, but the scenario
+  looked before the engine had asked its last time and failed; it waits for that now and has not run again yet.
 - **Not covered:** Chrome refuses a site that lost the GPU twice within 2 minutes until the player loads the page
   again or 2 minutes pass; that load is on WebGL2 and the next one asks for WebGPU again.
