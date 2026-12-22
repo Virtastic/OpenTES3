@@ -96,6 +96,13 @@ void MWWorld::LocalScripts::add(const ESM::RefId& scriptName, const Ptr& ptr)
     {
         try
         {
+            // OT3-1494: the same script on the same ref is already running: nothing to do. Its
+            // locals are kept either way (Locals::configure is once only); the old path only moved
+            // it to the end of the list and logged "tried to add local script twice" on every MP
+            // re-registration (a puppet's teleport, a phase revive's undelete or respawn).
+            if (isRunning(scriptName, ptr))
+                return;
+
             ptr.getRefData().setLocals(*script);
 
             for (auto iter = mScripts.begin(); iter != mScripts.end(); ++iter)

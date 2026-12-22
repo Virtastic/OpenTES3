@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-721: MESSAGE CODES AND THE STRING TABLE. Every player-facing line the server sends is a
 // stable code plus its parameters (`{code, args}`), and it still carries the English sentence as
 // `text`, so a client that knows no codes (an older bake, a bot) shows what it always showed. The

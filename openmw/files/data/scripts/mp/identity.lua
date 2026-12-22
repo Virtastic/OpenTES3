@@ -75,6 +75,10 @@ local USED_MIN_GAP = 0.5
 local usedKind = {} -- recordId -> true for a used-up kind seen in the pack (kept: a used-up stack is gone)
 local usedNow, usedAt = false, nil
 local function isUsedKind(item)
+    -- OT3-1063 (finding 040): gold paid out too. A trainer, a strider, a spell merchant take the fee
+    -- in the frame the service lands, and the skill or the cell change goes out within a second
+    -- while the fall waited for the 2 s beat: a tab closed in between kept the service and the gold.
+    if item.recordId == 'gold_001' then return true end
     for _, k in ipairs(USED_KINDS) do
         local T = types[k]
         if T and T.objectIsInstance then
@@ -154,6 +158,20 @@ local pendingPhase2 = nil -- rejoin record awaiting the post-chargen stats pass
 -- OT3-613: the saved active effects, re-added on the tick AFTER the stats pass (see applyPhase2).
 local pendingActives = nil
 local phase2At = 0
+-- Finding 063 (OT3-1063): A DEATH TAKES THE ABILITIES OFF, AND THEIR SHARE OF THE BASE WITH THEM.
+-- An ability's Fortify Attribute / Fortify Skill is applied to the BASE (spelleffects.cpp,
+-- Flag_AffectsBaseValues): The Lover's +25 Agility, Lady's Grace, The Steed. When the death
+-- animation ends, Actors::killDeadActors clears every active spell, which takes those points back
+-- off the base, and the engine puts the abilities on again only once the body is alive
+-- (ActiveSpells::update, !isDead). So from the corpse's last frame until a few frames after the
+-- resurrect, the base read 25 lower: snapProgression declared it, the server stored the drop
+-- (a decrease is never budgeted), and the respawn's real base came back as a +25 raise
+-- (live 2026-12-01: WHEEZYOUTTAHERE agility 40 -> 65 one second after each respawn,
+-- `state.implausible_gain stat_raise`, deferred, then `attr_no_level`). A tab closed during the
+-- 60 s death wait kept the lowered base for good. The attributes and skills are therefore not
+-- declared while dead, nor for ABILITY_SETTLE_TICKS frames after: the last declaration stands.
+local ABILITY_SETTLE_TICKS = 10
+local progressionHold = 0
 -- OT3-899: a restored werewolf's health bar, put back on the update AFTER its transformation.
 -- NPC.setWerewolf is a deferred action queued behind the restore's own stat writes, and the
 -- transformation refills the bar (setHealth(float): current = the new base), so a bar written
@@ -343,16 +361,45 @@ local scriptLoss = { hp = 0, ft = 0 }
 identity._scriptLoss = scriptLoss -- test handle
 local SCRIPT_LOSS_INDEX = { hp = 0, ft = 2 }
 local SCRIPT_LOSS_STAT = { hp = 'health', ft = 'fatigue' }
+-- OT3-1031: THE PART THE ENGINE ALSO SHOWED. A non-lethal health loss is applied to the local bar
+-- as well (statsextensions.cpp), so the script's next GetHealth reads it: werehungerScript drains
+-- 23% of the bar each game hour, and in the Wait dialog (an hour a frame) every drain read the bar
+-- from before the last one, ten of them killing a wolf vanilla leaves at 7%. `shown` is that part
+-- of `scriptLoss`; `inflight` the shown amounts already claimed, each held HOLD_S: a peer report
+-- taken before the avatar got the claim must not put them back (heldBar).
+local scriptShown = { hp = 0, ft = 0 }
+local scriptInflight = { hp = {}, ft = {} }
+identity._scriptShown, identity._scriptInflight = scriptShown, scriptInflight -- test handles
+local SCRIPT_LOSS_HOLD_S = 2 -- a claim's round trip (0.25 s claim step + server + the peer's 4 Hz report) with room
 function identity.scriptLossWatch()
     for k, i in pairs(SCRIPT_LOSS_INDEX) do
         local ok, v = pcall(function() return mp.takeSelfScriptLoss(i) or 0 end)
         if ok and type(v) == 'number' and v > 0 and v < math.huge then scriptLoss[k] = scriptLoss[k] + v end
+        local okS, sv = pcall(function() return mp.takeSelfScriptLossShown(i) or 0 end)
+        if okS and type(sv) == 'number' and sv > 0 and sv < math.huge then scriptShown[k] = math.min(scriptLoss[k], scriptShown[k] + sv) end
     end
+end
+-- What to write for bar `k` from a peer report: the report, less what of the shown losses it may
+-- not carry yet (shown and not claimed yet, or claimed within HOLD_S). A report that already
+-- carries them is taken as is; one that does not (taken before the avatar got the claim) cannot
+-- lift the bar back over them, and never lower than the report less them, so a real raise on the
+-- peer (a revive) still shows. `localNow` is the bar now. The engine's newest shown loss is taken
+-- first: a report handled before this frame's identity.tick must count it too.
+function identity.heldBar(k, report, localNow, now)
+    local list = scriptInflight[k]
+    if type(report) ~= 'number' or not list then return report end
+    identity.scriptLossWatch()
+    local held = scriptShown[k]
+    for i = #list, 1, -1 do
+        if now - list[i].at > SCRIPT_LOSS_HOLD_S then table.remove(list, i) else held = held + list[i].n end
+    end
+    if held <= 0 or type(localNow) ~= 'number' then return report end
+    return math.min(report, math.max(localNow, report - held))
 end
 -- The peer rules our bars: put what is owed on `claim` (a bar not claimed yet gets the peer's
 -- last word as `c` and `d = 0`, so the server reads no gain from it). Tenths are sent; the rest
 -- stays owed for the next claim (a per-frame drain is small). True = something was added.
-function identity.claimScriptLoss(claim, peerOf, dyn)
+function identity.claimScriptLoss(claim, peerOf, dyn, now)
     local any = false
     for k in pairs(SCRIPT_LOSS_INDEX) do
         local send = math.floor(scriptLoss[k] * 10) / 10
@@ -360,6 +407,11 @@ function identity.claimScriptLoss(claim, peerOf, dyn)
             claim[k] = claim[k] or { c = math.floor((peerOf(k) or dyn[k].c) + 0.5), b = dyn[k].b, d = 0 }
             claim[k].script = send
             scriptLoss[k] = scriptLoss[k] - send
+            local shownPart = math.min(send, scriptShown[k]) -- OT3-1031: now in flight, held a while
+            if shownPart > 0 then
+                scriptShown[k] = scriptShown[k] - shownPart
+                if type(now) == 'number' then table.insert(scriptInflight[k], { n = shownPart, at = now }) end
+            end
             any = true
         end
     end
@@ -368,8 +420,9 @@ end
 -- No fresh peer word (our own bars rule again): the loss is ours to apply, here.
 function identity.applyScriptLossLocally()
     for k, statName in pairs(SCRIPT_LOSS_STAT) do
-        local owed = scriptLoss[k]
+        local owed = scriptLoss[k] - scriptShown[k] -- OT3-1031: the shown part is on the bar already
         scriptLoss[k] = 0
+        scriptShown[k] = 0
         if owed > 0 then
             pcall(function()
                 local st = Actor.stats.dynamic[statName](self)
@@ -378,7 +431,11 @@ function identity.applyScriptLossLocally()
         end
     end
 end
-function identity.dropScriptLoss() scriptLoss.hp, scriptLoss.ft = 0, 0 end
+function identity.dropScriptLoss()
+    scriptLoss.hp, scriptLoss.ft = 0, 0
+    scriptShown.hp, scriptShown.ft = 0, 0
+    scriptInflight.hp, scriptInflight.ft = {}, {}
+end
 local PEER_RULES_S = 5 -- server/src/core/players.ts INPUT_DRIVING_MS, the same predicate
 local BASE_RECLAIM_S, BASE_RECLAIM_MAX = 11, 3 -- past playerstate.ts BASE_STEP_WINDOW_MS (10 s)
 local trackLocalChange -- defined below; the report handler needs it first
@@ -562,6 +619,32 @@ local function snapSpells()
         set[spell.id] = true
     end
     return set
+end
+
+-- Spellbook add/remove diff (the 1 s progression cadence; also from the acquisition pass when a
+-- fee is paid, finding 092). Routed through global for the same reason equipment is
+-- (mpEquipmentOut): toNet lives in the global-only record registry, and a raw local dynamic id
+-- on the wire is the bug M7 exists to close.
+function identity.spellbookTick()
+    local spells = snapSpells()
+    if last.spells then
+        local add, remove = {}, {}
+        for id in pairs(spells) do
+            if not last.spells[id] then add[#add + 1] = id end
+        end
+        for id in pairs(last.spells) do
+            if not spells[id] then remove[#remove + 1] = id end
+        end
+        if #add > 0 or #remove > 0 then
+            core.sendGlobalEvent('mpSpellbookOut', { add = add, remove = remove })
+        end
+    else
+        local add = {}
+        for id in pairs(spells) do add[#add + 1] = id end
+        table.sort(add)
+        if #add > 0 then core.sendGlobalEvent('mpSpellbookOut', { add = add, remove = {} }) end
+    end
+    last.spells = spells
 end
 
 -- ACTIVE EFFECTS, for the avatar. Levitate, Water Walking, Fortify Speed, Chameleon, a potion,
@@ -1098,6 +1181,9 @@ function identity.tick(now)
         end
         if dead and not wasDead then deathSentAt = now end
         wasDead = dead
+        -- Finding 063: hold the base declarations while dead and for a few frames after.
+        if dead then progressionHold = ABILITY_SETTLE_TICKS
+        elseif progressionHold > 0 then progressionHold = progressionHold - 1 end
     end)
 
     step('identity.scriptLossWatch', function() identity.scriptLossWatch() end) -- OT3-622
@@ -1176,7 +1262,7 @@ function identity.tick(now)
                 end
                 fall.owed = 0
                 fall.kd = false
-                if identity.claimScriptLoss(claim, function(k) return tracked[k].peer end, dyn) then any = true end -- OT3-622
+                if identity.claimScriptLoss(claim, function(k) return tracked[k].peer end, dyn, now) then any = true end -- OT3-622
                 if any then
                     mp.sendEvent('PlayerStatsDynamic', claim)
                     if claim.hp then mp.set('hpClaim', guard.int(claim.hp.c) .. '+' .. tostring(claim.hp.d)) end
@@ -1214,14 +1300,16 @@ function identity.tick(now)
             nextAt.progression = now + INTERVALS.progression
             talkedToTick()
             local prog = snapProgression()
+            -- Finding 063: a corpse's base is missing its abilities' share; never declared.
+            local held = progressionHold > 0 or Actor.isDead(self)
             -- Server contract (playerstate.ts parseNumberMap): the body IS the flat map.
             local fp = fingerprint(prog.attributes)
-            if fp ~= last.progression then
+            if fp ~= last.progression and not held then
                 last.progression = fp
                 mp.sendEvent('PlayerAttributes', prog.attributes)
             end
             local sfp = fingerprint(prog.skills)
-            if sfp ~= last.skills then
+            if sfp ~= last.skills and not held then
                 last.skills = sfp
                 mp.sendEvent('PlayerSkills', prog.skills)
             end
@@ -1256,30 +1344,11 @@ function identity.tick(now)
                     if #fresh > 0 then oneShot('PlayerBooksRead', { list = fresh }) end
                 end
             end
+            identity.reportPowers() -- OT3-1596 (finding 132)
+            identity.corprusTick() -- OT3-1598 (finding 134)
             identity.reportStolen() -- OT3-505
             -- Spellbook add/remove diff on the same 1 s cadence.
-            local spells = snapSpells()
-            if last.spells then
-                local add, remove = {}, {}
-                for id in pairs(spells) do
-                    if not last.spells[id] then add[#add + 1] = id end
-                end
-                for id in pairs(last.spells) do
-                    if not spells[id] then remove[#remove + 1] = id end
-                end
-                if #add > 0 or #remove > 0 then
-                    -- Routed through global for the same reason equipment is (mpEquipmentOut):
-                    -- toNet lives in the global-only record registry, and a raw local dynamic id
-                    -- on the wire is the bug M7 exists to close.
-                    core.sendGlobalEvent('mpSpellbookOut', { add = add, remove = remove })
-                end
-            else
-                local add = {}
-                for id in pairs(spells) do add[#add + 1] = id end
-                table.sort(add)
-                if #add > 0 then core.sendGlobalEvent('mpSpellbookOut', { add = add, remove = {} }) end
-            end
-            last.spells = spells
+            identity.spellbookTick()
         end
     end)
 
@@ -1316,8 +1385,16 @@ function identity.tick(now)
                     if (counts[id] or 0) < (seen[id] or last.acquired[id] or 0) then declareNow = true end
                 end
                 -- OT3-669: a used-up kind went down (drunk, read, eaten, broken): declare it now.
+                -- OT3-1063 (finding 090): and ANY record that went down with the dialogue window
+                -- open. A player cannot drop or sell in dialogue, so a fall there is a topic's
+                -- RemoveItem: a quest item handed in (Hasphat's Dwemer puzzle box, a delivery, a
+                -- ring returned). Its reward (AddItem, gold) is an acquisition and goes out at once,
+                -- the stage within the second, but the hand-in waited for the 2 s beat: a reload
+                -- in between kept the item AND the reward, and the quest-giver no longer asks for it.
+                local talking = false
+                pcall(function() talking = I.UI.getMode() == 'Dialogue' end)
                 for id, before in pairs(last.acquired) do
-                    if usedKind[id] and (counts[id] or 0) < (seen[id] or before) then usedNow = true end
+                    if (usedKind[id] or talking) and (counts[id] or 0) < (seen[id] or before) then usedNow = true end
                 end
                 for id, n in pairs(counts) do
                     local before = last.acquired[id] or 0
@@ -1381,6 +1458,10 @@ function identity.tick(now)
             if usedNow and (usedAt == nil or now - usedAt >= USED_MIN_GAP or now < usedAt) then
                 nextAt.inventory = 0
                 usedAt, usedNow = now, false
+                -- Finding 092: a spellmaker's fee went out here while the spell it bought waited for
+                -- the 1 s spellbook diff (and then its record's ack and one more diff): a reload in
+                -- between kept the payment and lost the spell. The book goes out with the fee.
+                if last.spells and not restoring then identity.spellbookTick() end
             end
             if next(creditedUndeclared) ~= nil and now >= nextAt.inventory then last.inventory = nil end
             diffSend('inventory', 'PlayerInventory', snapInventory, now, function(_, snap)
@@ -1522,6 +1603,7 @@ function identity.reset()
     activeSeen, activeSeeded, restoredIds = {}, false, {} -- OT3-834
     nextAt = { appearance = 0, equipment = 0, dynamic = 0, progression = 0, inventory = 0, acquire = 0, active = 0, activesSave = 0 }
     wasDead = false
+    progressionHold = 0 -- finding 063
     restoring = false
     recordTaken, lookHeldSince, lookHoldSaid = false, nil, false -- OT3-987: a new connection's record
     pendingPhase2 = nil
@@ -1631,6 +1713,88 @@ function identity.applyUi(ui)
     return okKeys, okNotes
 end
 -- The engine's keys and notes to the server, each when it changed. Returns what was sent.
+-- OT3-1596 (finding 132): the used greater powers {id -> at (absolute game hours)}. A save game
+-- kept them (SpellState::mUsedPowers); without a copy in the record every relog recharged every
+-- once-a-day power. Snapshot on change (the 1 s progression tick); the record's copy put back
+-- whole at the restore. Pure list helpers so the Lua runner can test them without an engine.
+function identity.powerList(raw)
+    local list = {}
+    if type(raw) ~= 'table' then return list end
+    for _, e in ipairs(raw) do
+        if type(e) == 'table' and type(e.id) == 'string' and type(e.at) == 'number' and e.at >= 0 then
+            list[#list + 1] = { id = e.id, at = e.at }
+        end
+    end
+    table.sort(list, function(a, b) return a.id < b.id end)
+    return list
+end
+function identity.powersFromRecord(map)
+    local raw = {}
+    if type(map) == 'table' then
+        for id, at in pairs(map) do raw[#raw + 1] = { id = id, at = at } end
+    end
+    return identity.powerList(raw)
+end
+function identity.applyPowers(map)
+    if not mp.setUsedPowers then return false end
+    local list = identity.powersFromRecord(map)
+    local ok = pcall(mp.setUsedPowers, list)
+    if ok then last.powers = fingerprint(list) end
+    return ok
+end
+function identity.reportPowers()
+    if not mp.usedPowers then return false end
+    local ok, raw = pcall(mp.usedPowers)
+    if not ok then return false end
+    local list = identity.powerList(raw)
+    local fp = fingerprint(list)
+    if fp == last.powers then return false end
+    last.powers = fp
+    mp.sendEvent('PlayerPowers', { list = list })
+    return true
+end
+-- OT3-1598 (finding 134): the Corprus worsenings {w = count, next = absolute game hours}. A save
+-- game kept them on the disease (ActiveSpellParams mWorsenings/mNextWorsening); a relog rebuilt the
+-- disease at 0, so the Fortify Strength/Endurance share of every worsening went and the next came a
+-- day after the login. The record's copy waits (pendingCorprus) until the engine has applied the
+-- disease again, then is put back once; until then nothing is reported, so the fresh 0 never
+-- overwrites the record. No disease (cured, or never had it) reports none, which clears it.
+local pendingCorprus = nil
+function identity.corprusFromRecord(rec)
+    if type(rec) ~= 'table' then return nil end
+    local w, n = rec.w, rec.next
+    if type(w) ~= 'number' or type(n) ~= 'number' or w < 0 or w ~= math.floor(w) or n < 0 then return nil end
+    return { w = w, next = n }
+end
+function identity.applyCorprus(rec)
+    pendingCorprus = identity.corprusFromRecord(rec)
+    last.corprus = nil
+    return identity.corprusTick()
+end
+function identity.corprusTick()
+    if not mp.corprusState then return false end
+    local ok, st = pcall(mp.corprusState)
+    if not ok then return false end
+    if pendingCorprus then
+        if type(st) ~= 'table' then return false end -- not applied yet: wait, report nothing
+        local p = pendingCorprus
+        pendingCorprus = nil
+        local okSet = mp.setCorprusState and pcall(mp.setCorprusState, p.w, p.next)
+        if okSet then
+            local ok2, st2 = pcall(mp.corprusState)
+            if ok2 then st = st2 end
+        end
+    end
+    local cur = nil
+    if type(st) == 'table' and type(st.worsenings) == 'number' and type(st.next) == 'number' then
+        cur = { w = st.worsenings, next = st.next }
+    end
+    local fp = cur and (cur.w .. '@' .. cur.next) or 'none'
+    if fp == last.corprus then return false end
+    last.corprus = fp
+    mp.sendEvent('PlayerCorprus', cur or {})
+    return true
+end
 function identity.reportUi()
     if pendingUi or pendingSelection then return false, false end
     local sentKeys, sentNotes = false, false
@@ -1747,6 +1911,41 @@ function identity.applyRecord(record)
     phase2At = core.getRealTime() + 0.5
 end
 
+-- Finding 063 follow-up (s1342): the stored base already holds every ability's points; the shift
+-- that keeps the purge-and-re-add below from counting an ability twice (shared.abilityRestoreShift).
+-- {} when the record carries no spells (then nothing is purged or re-added).
+function identity.abilityRestoreShift(record)
+    if type(record) ~= 'table' or type(record.spells) ~= 'table' or next(record.spells) == nil then return {} end
+    local function effectsOf(list, magOf)
+        local out = {}
+        for _, e in ipairs(list or {}) do
+            local id = string.lower(tostring(e.id))
+            local stat = (id == 'fortifyattribute' and e.affectedAttribute) or (id == 'fortifyskill' and e.affectedSkill) or nil
+            if type(stat) == 'string' and stat ~= '' then out[#out + 1] = { stat = string.lower(stat), mag = magOf(e) } end
+        end
+        return out
+    end
+    local active = {}
+    pcall(function()
+        for _, sp in pairs(Actor.activeSpells(self)) do
+            if sp.affectsBaseValues then
+                active[#active + 1] = { id = sp.id, effects = effectsOf(sp.effects, function(e) return e.magnitudeThisFrame end) }
+            end
+        end
+    end)
+    local ids = {}
+    for _, id in pairs(record.spells) do ids[#ids + 1] = id end
+    local ability = core.magic.SPELL_TYPE and core.magic.SPELL_TYPE.Ability
+    return shared.abilityRestoreShift(active, ids, function(id)
+        local ok, effects = pcall(function()
+            local r = core.magic.spells.records[id]
+            if not r or ability == nil or r.type ~= ability then return nil end
+            return effectsOf(r.effects, function(e) return e.magnitudeMin end)
+        end)
+        return ok and effects or nil
+    end)
+end
+
 local function applyPhase2(record)
     -- OT3-899: is the record a werewolf's, and is this body one already (then setWerewolf(true)
     -- below changes nothing, health included)?
@@ -1778,17 +1977,20 @@ local function applyPhase2(record)
                 end
             end)
         end
+        -- Finding 063 follow-up: each base less the points of a record ability not active yet
+        -- (it adds them again on the next update) and plus those of an active one the purge takes off.
+        local shift = identity.abilityRestoreShift(record)
         for id, v in pairs(stats.attributes or {}) do
             local base = id:match('^(.-)_damage$')
             local stat = Actor.stats.attributes[base or id]
             if stat and base then stat(self).damage = v
-            elseif stat then stat(self).base = v end
+            elseif stat then stat(self).base = math.max(0, v + (shift[string.lower(id)] or 0)) end
         end
         for id, v in pairs(stats.skills or {}) do
             local base = id:match('^(.-)_damage$') -- OT3-448: snapProgression's skill damage
             local stat = NPC.stats.skills[base or id]
             if stat and base then pcall(function() stat(self).damage = v end)
-            elseif stat then stat(self).base = v end
+            elseif stat then stat(self).base = math.max(0, v + (shift[string.lower(id)] or 0)) end
         end
         -- OT3-278 (state F2): progress toward each skill's next point, after its base.
         for id, v in pairs(type(stats.skillProgress) == 'table' and stats.skillProgress or {}) do
@@ -1853,11 +2055,17 @@ local function applyPhase2(record)
         end
         -- The Mark spot (backlog 155). Its own pcall: an older engine has no setMark.
         if record.mark and type(record.mark.cell) == 'string' and record.mark.cell ~= '' then
-            pcall(mp.setMark, record.mark.cell, record.mark.x or 0, record.mark.y or 0, record.mark.z or 0)
+            pcall(mp.setMark, record.mark.cell, record.mark.x or 0, record.mark.y or 0, record.mark.z or 0,
+                tonumber(record.mark.rz) or 0) -- finding 091: the facing
         end
         -- OT3-505: this character's stolen marks (none = an empty registry: the last
         -- character's marks on this engine are not theirs).
         identity.applyStolen(record.stolen)
+        -- OT3-1596 (finding 132): the greater powers already used today, as a save game kept
+        -- them. Always replaced, so none (nil) clears the last character's on this engine.
+        identity.applyPowers(record.powers)
+        -- OT3-1598 (finding 134): the Corprus worsenings, put back once the disease is applied.
+        identity.applyCorprus(record.corprus)
         -- Skill books already read (OT3-16): flagged again so a re-read teaches nothing.
         if type(record.usedBooks) == 'table' then
             for _, id in ipairs(record.usedBooks) do

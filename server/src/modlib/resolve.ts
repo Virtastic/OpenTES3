@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // A mod list -> what it adds to openmw.cfg. The one implementation behind the sim peer's cfg,
 // the browser manifest (mwdata-mods.json) and the browser's own single-player mod manager.
 

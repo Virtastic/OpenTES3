@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-843: the sim peer's threat-lite target rank (openmw/apps/openmw/mwmp/threatrule.hpp) is
 // compiled with the host c++ and checked on the s651 layout: a tank 400 u off who keeps hitting
 // takes the creature off a healer it is biting in melee. OT3-478 clamped the rank at 0, so both
@@ -9,6 +9,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -63,7 +64,7 @@ test('OT3-843: threatrule.hpp ranks the hitting tank ahead of the bitten healer 
     assert.equal(cc.status, 0, `compile failed:\n${(cc.stderr || '').slice(0, 4000)}`);
     const run = spawnSync(exe, [], { encoding: 'utf8', timeout: 60_000 });
     assert.equal(run.status, 0, `checks failed:\n${(run.stdout || '').slice(-4000)}`);
-    assert.match(run.stdout, /\d+ checks, 0 failed/);
+    srcMatch(run.stdout, /\d+ checks, 0 failed/);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
@@ -71,7 +72,7 @@ test('OT3-843: threatrule.hpp ranks the hitting tank ahead of the bitten healer 
 
 test('OT3-843: AiSequence ranks avatar targets with threatRank, never a clamp at 0', existsSync(SEQ) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
   const seq = readFileSync(SEQ, 'utf8');
-  assert.match(seq, /#include "\.\.\/mwmp\/threatrule\.hpp"/);
-  assert.match(seq, /distTo = MWMP::threatRank\(/);
-  assert.doesNotMatch(seq, /d > 0\.f \? d \* d : 0\.f/);
+  srcMatch(seq, /#include "\.\.\/mwmp\/threatrule\.hpp"/);
+  srcMatch(seq, /distTo = MWMP::threatRank\(/);
+  srcNoMatch(seq, /d > 0\.f \? d \* d : 0\.f/);
 });

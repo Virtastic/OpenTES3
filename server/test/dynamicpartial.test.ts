@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-685: a PlayerStatsDynamic right after a respawn was refused as 'shape' (state.invalid_body,
 // a StateRefused, a counted refusal). identity.lua sends only the bars it changed while ITS peer
 // clock (5 s past the last SelfStats) says the peer rules; the server drops its own mark at every
@@ -8,6 +8,7 @@
 // the client's full snapshot follows. A body with no usable bar is still refused.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { onLog } from '../src/log';
 import { refusals } from '../src/core/refusals';
@@ -53,5 +54,5 @@ test('a partial bar claim after the server dropped the peer\'s mark is not refus
   a.sendEvent('PlayerStatsDynamic', { hp: { c: 'x', b: 80 } });
   await fence(a);
   assert.equal(warned.length, 1, 'a body with no usable bar is still refused');
-  assert.match(warned[0]!, /"why":"shape"/);
+  srcMatch(warned[0]!, /"why":"shape"/);
 });

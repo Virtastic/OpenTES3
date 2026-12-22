@@ -15,8 +15,9 @@
 #include <components/vfs/pathutil.hpp>
 #include <components/widgets/imagebutton.hpp>
 
+#include <cstdlib> // OT3-1643: OPENMW_MP_URL in updateMenu
+
 #ifdef __EMSCRIPTEN__
-#include <cstdlib>
 #include <emscripten.h>
 #endif
 
@@ -341,7 +342,10 @@ namespace MWGui
         // local New Game — the server keeps the one save, continuously. The buttons are
         // OMITTED rather than left to dead-end on the StateManager's refusal. The list is
         // rebuilt on every updateMenu, so the non-MP local game keeps all three.
-        const bool mpJoined = MWMP::NetManager::instance().state() == MWMP::NetManager::State::Joined;
+        // OT3-1643: the whole online session, not only while the socket is Joined: during a drop
+        // or a server restart's reconnect the player is still in the world, and New Game, Save and
+        // Load there would fork the server's character.
+        const bool mpJoined = std::getenv("OPENMW_MP_URL") != nullptr;
 
         if (state == MWBase::StateManager::State_Running)
             buttons.emplace_back("return");

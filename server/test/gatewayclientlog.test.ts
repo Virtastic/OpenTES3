@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // THE PAGE'S ERROR REPORTER REACHES THE GATEWAY. play/index.html ships warnings and errors to
 // POST /clientlog; on the deployed site that lands on the gateway directory, which only a
 // world knew how to answer -- so every client-side failure report was a 404 and the two
@@ -7,6 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -63,5 +64,5 @@ test('POST /clientlog on the gateway is recorded as client.log', async (t) => {
     method: 'OPTIONS', headers: { origin: 'http://localhost:8910', 'access-control-request-method': 'PUT' },
   });
   assert.equal(pre.status, 204);
-  assert.match(pre.headers.get('access-control-allow-methods') ?? '', /\bPUT\b/);
+  srcMatch(pre.headers.get('access-control-allow-methods') ?? '', /\bPUT\b/);
 });

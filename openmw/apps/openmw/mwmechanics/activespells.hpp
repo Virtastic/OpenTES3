@@ -172,6 +172,17 @@ namespace MWMechanics
 
         void skipWorsenings(double hours);
 
+        /// OT3-1598 (finding 134): the Corprus worsenings of the first running Corprus disease, and
+        /// when the next comes (absolute game hours, day * 24 + hour). A save game kept them
+        /// (ActiveSpellParams mWorsenings/mNextWorsening); the browser's relog rebuilds the disease
+        /// from the spellbook at 0, so the Fortify share of every worsening went and the next one
+        /// came a day after the login. False while no Corprus disease has been applied yet.
+        bool getCorprusState(int& worsenings, double& nextHours) const;
+        /// Puts them back on that disease. The worsenings past the current count lay their
+        /// helpful share (the Fortify Attribute) again; the harmful share (Damage Attribute) is in
+        /// the declared damage already. False while no applied Corprus disease is running.
+        bool setCorprusState(const MWWorld::Ptr& actor, int worsenings, double nextHours);
+
         void unloadActor(const MWWorld::Ptr& ptr);
     };
 }

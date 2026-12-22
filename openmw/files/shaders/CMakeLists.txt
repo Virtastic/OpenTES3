@@ -17,6 +17,7 @@ set(SHADER_FILES
     lib/util/quickstep.glsl
     lib/util/coordinates.glsl
     lib/util/distortion.glsl
+    lib/util/dither.glsl
     lib/core/fragment.glsl
     lib/core/fragment.h.glsl
     lib/core/fragment_multiview.glsl
@@ -32,6 +33,9 @@ set(SHADER_FILES
     lib/light/bindings.glsl
     lib/light/bindings-legacy.glsl
     lib/light/clamp.glsl
+    lib/light/skylight.glsl
+    lib/light/pbrlite.glsl
+    lib/light/pbrlite_brdf.glsl
     lib/light/util.glsl
     lib/light/struct.glsl
     lib/sky/passes.glsl
@@ -48,6 +52,7 @@ set(SHADER_FILES
     compatibility/objects.frag
     compatibility/terrain.vert
     compatibility/terrain.frag
+    compatibility/terrain_layers.frag
     compatibility/terrain_composite.vert
     compatibility/terrain_composite.frag
     compatibility/shadows_vertex.glsl

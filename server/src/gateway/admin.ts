@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The multiplayer server's dashboard.
 //
 // The same page (web/app.js) and the same route table (net/admin/routes.ts) a game serves,

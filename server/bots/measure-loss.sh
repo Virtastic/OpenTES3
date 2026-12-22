@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+# SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 #
 # OT3-444 / OT3-402: behaviour under packet loss, one command. Runs the `loss` soak profile (30 in
 # one town, 30 spread, with the playtest config) once per link shape and writes <out>/loss.json:

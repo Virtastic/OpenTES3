@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-991: a stack a declaration left out of the pack, declared back, was judged as a brand-new
 // item: its state had left the record (the stale path keeps no bucket for a record the pack no
 // longer holds; on the fresh path the next peer report drops it), so a modified client declared a

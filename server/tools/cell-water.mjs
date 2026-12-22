@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-534: the CELL WATER table. Each interior cell with a water surface, its water level, and
 // the points a player arrives at in it (load door DODT destinations and travel service
 // destinations into the cell). The server reads it so a respawn point is never under an

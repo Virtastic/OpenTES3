@@ -25,3 +25,5 @@ CUSTOM: scripts/mp/puppet.lua
 CUSTOM: scripts/mp/avatar.lua
 # Attached on demand by the cell holder to apply a recorded death (see selfkill.lua).
 CUSTOM: scripts/mp/selfkill.lua
+# OT3-1063 finding 186: attached by stageanims.lua to hold a quest stage's one-shot group at its end.
+CUSTOM: scripts/mp/stageanimself.lua

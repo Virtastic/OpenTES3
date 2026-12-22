@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-667: A PARTY TAKES THE SILT STRIDER, AS A REAL CLIENT SENDS IT. Release sweep 5 failed the
 // gate scenario s407 with "the member was never offered to follow the leader's trip", next to a
 // refused fare (world.merchant_gold_refused not_talking). The question that mattered: can real
@@ -111,7 +111,7 @@ async function boot(t: TestContext, from: Spot) {
 
 let opSeq = 0;
 /** The talk, the Travel window, the click. `order`: how the client's reports of the click arrive. */
-async function leaderTravels(lead: Who, from: Spot, to: Spot, order: 'jump-first' | 'fare-before-cell' | 'cell-first') {
+async function leaderTravels(lead: Who, from: Spot, to: Spot, order: 'jump-first' | 'fare-before-cell' | 'cell-first', hours?: number) {
   // The conversation the Travel window is opened from, and the purse the window mirrors.
   lead.c.sendEvent('DialogueLock', { ref: NPC, cellKey: from.cellKey, want: true });
   const lock = (await lead.c.waitEvent('DialogueLockResult')).value as { granted: boolean };
@@ -125,7 +125,7 @@ async function leaderTravels(lead: Who, from: Spot, to: Spot, order: 'jump-first
   const jump = () => lead.c.sendCellChange(from.cellKey, to.x, to.y, to.z); // the old key, the new spot
   const cell = () => lead.c.sendCellChange(to.cellKey, to.x, to.y, to.z);
   const closed = () => lead.c.sendEvent('DialogueLock', { ref: NPC, cellKey: from.cellKey, want: false });
-  const claim = () => lead.c.sendEvent('PartyTravel', { state: from.cellKey, value: FARE });
+  const claim = () => lead.c.sendEvent('PartyTravel', { state: from.cellKey, value: FARE, ...(hours !== undefined ? { hours } : {}) });
   const fare = () => lead.c.sendEvent('ContainerOpRequest', { ref: NPC, cellKey: from.cellKey, opId, op: 'gold', goldDelta: FARE });
   if (order === 'jump-first') { jump(); closed(); claim(); cell(); fare(); }
   else if (order === 'fare-before-cell') { jump(); closed(); fare(); claim(); cell(); }
@@ -204,4 +204,50 @@ test('a leader who claims a trip and never leaves offers nothing (OT3-579 holds 
   lead.c.sendCellChange(SEYDA.cellKey, SEYDA.x + 600, SEYDA.y, SEYDA.z);
   await sleep(200);
   assert.equal(mate.c.inbox.events.filter((e) => e.name === 'PartyFollowPrompt').length, 0, 'still in the cell: no offer');
+});
+
+// Finding 082: a member who follows a strider or boat trip spends its hours, as the leader's
+// Travel window did (travelwindow.cpp rest + advanceTime), instead of arriving hours "early" on a
+// clock that never moved and unhealed by the journey. A guide's trip (0 h) and a summon carry none.
+for (const [what, from, to, order, claimed, want] of [
+  ['silt strider, 3 h', SEYDA, BALMORA, 'jump-first', 3, 3],
+  ['a claim beyond a day is clamped', SEYDA, BALMORA, 'jump-first', 500, 24],
+  ['guild guide, 0 h', GUILD_A, GUILD_B, 'cell-first', 0, undefined],
+  ['an older client (no hours)', SEYDA, BALMORA, 'jump-first', undefined, undefined],
+] as const) {
+  test(`finding 082: ${what}: PartyFollowGo hands the member the trip's hours`, async (t) => {
+    const { lead, mate } = await boot(t, from);
+    await leaderTravels(lead, from, to, order, claimed);
+    const prompt = (await mate.c.waitEvent('PartyFollowPrompt')).value as Prompt;
+    mate.c.sendEvent('PartyFollow', { acct: prompt.leaderAcct });
+    const go = (await mate.c.waitEvent('PartyFollowGo')).value as { hours?: number };
+    assert.equal(go.hours, want);
+  });
+}
+
+// Finding 151: a member who says yes after the leader has gone on (a door into a house or a
+// dungeon locked in the member's world, a second trip, a Recall) lands where the TRIP ended, as
+// their own ticket would have put them: not wherever the leader went next, for the first fare.
+test('finding 151: the leader has gone on before the yes: the member lands at the trip\'s end', async (t) => {
+  const { lead, mate, gold } = await boot(t, SEYDA);
+  await leaderTravels(lead, SEYDA, BALMORA, 'jump-first');
+  const prompt = (await mate.c.waitEvent('PartyFollowPrompt')).value as Prompt;
+  // The leader walks on: the server's record of them is now another cell.
+  lead.me().cellKey = GUILD_A.cellKey;
+  lead.me().pose = { ...lead.me().pose!, x: GUILD_A.x, y: GUILD_A.y, z: GUILD_A.z };
+  mate.c.sendEvent('PartyFollow', { acct: prompt.leaderAcct });
+  const go = (await mate.c.waitEvent('PartyFollowGo')).value as Spot & { paid?: number };
+  assert.deepEqual([go.cellKey, go.x, go.y, go.z, go.paid], [BALMORA.cellKey, BALMORA.x, BALMORA.y, BALMORA.z, FARE],
+    'the member is set down at the strider port the trip ended at, for that trip\'s fare');
+  assert.equal(await gold(mate, PURSE - FARE), PURSE - FARE);
+});
+
+test('finding 151: the leader still in the trip\'s cell: the member lands on their live spot', async (t) => {
+  const { lead, mate } = await boot(t, SEYDA);
+  await leaderTravels(lead, SEYDA, BALMORA, 'cell-first');
+  const prompt = (await mate.c.waitEvent('PartyFollowPrompt')).value as Prompt;
+  lead.me().pose = { ...lead.me().pose!, x: BALMORA.x + 300 };
+  mate.c.sendEvent('PartyFollow', { acct: prompt.leaderAcct });
+  const go = (await mate.c.waitEvent('PartyFollowGo')).value as Spot;
+  assert.deepEqual([go.cellKey, go.x], [BALMORA.cellKey, BALMORA.x + 300], 'beside the leader, where they stand now');
 });

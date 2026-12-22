@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // A DEPLOY MUST NOT SIGN EVERYONE OUT. Locker sessions are how a signed-in player reaches the
 // locker and their saves, and they advertise a 24 h life -- but the store was a bare in-memory
 // Map, so every restart silently invalidated every one of them mid-session. The player does not
@@ -41,4 +41,23 @@ test('a locker session survives a restart, and expiry/revocation still hold', as
   const t2 = memOnly.mint('cara');
   assert.equal(memOnly.resolve(t2), 'cara');
   assert.equal(new LockerSessionStore().resolve(t2), undefined);
+});
+
+// OT3-1485: a token in use slides. Prod 2026-12-03: tabs past the 24 h life streamed /mwdata
+// with a dead token, so every read was a 404 (voices lost, meshes marker_error).
+test('a locker session that keeps being used does not expire under the player', async () => {
+  const dir = tmpDataDir();
+  const ttl = 200;
+  const s = new LockerSessionStore(ttl, dir);
+  const token = s.mint('dana');
+  // Used every 60 ms for well past one TTL.
+  for (let i = 0; i < 8; i++) {
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(s.resolve(token), 'dana', `the token died mid-session after ${(i + 1) * 60} ms`);
+  }
+  // The renewal is persisted: a restart keeps it.
+  assert.equal(new LockerSessionStore(ttl, dir).resolve(token), 'dana');
+  // An idle token still expires.
+  await new Promise((r) => setTimeout(r, ttl + 20));
+  assert.equal(new LockerSessionStore(ttl, dir).resolve(token), undefined, 'an idle token outlived its TTL');
 });

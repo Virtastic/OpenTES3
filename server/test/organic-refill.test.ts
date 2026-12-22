@@ -35,3 +35,25 @@ test('a flagged chest never drops a view that holds what the character put there
   assert.equal(expireOrganicViews(stash, 1e6), false);
   assert.ok(stash.views.victim);
 });
+
+// OT3-1063 finding 099: a plant regrows on the picker's OWN clock. A friend who rested or waited
+// 30 days beside it sees it full again (single player's monthly refill); a friend whose clock is
+// far ahead of the world's never has another opener's world-clock pass drop their view early.
+test('an organic view refills on its owner\'s personal clock, never early for another', () => {
+  const plant: any = { items: [{ id: 'ingred_x', n: 3 }], stateSeq: 1, organic: true };
+  const world = 100;
+  // B has rested 40 days: their view is stamped on their clock.
+  const offB = 40 * 24;
+  const vb = containerView(plant, 'b', false, true, world + offB);
+  vb.items.length = 0;
+  const va = containerView(plant, 'a', false, true, world);
+  va.items.length = 0;
+  // A opens a day later (world clock): B's view is NOT dropped though its stamp is 40 days ahead.
+  assert.equal(expireOrganicViews(plant, world + 24, { charId: 'a', nowH: world + 24 }), false);
+  assert.ok(plant.views.b);
+  // B rests 30 more days (world clock unchanged): B's own open drops B's view only.
+  assert.equal(expireOrganicViews(plant, world + 24, { charId: 'b', nowH: world + 24 + offB + ORGANIC_REFILL_HOURS }), true);
+  assert.equal(plant.views.b, undefined);
+  assert.ok(plant.views.a);
+  // Without the personal clock (the old code) B's 30-day rest refilled nothing.
+});

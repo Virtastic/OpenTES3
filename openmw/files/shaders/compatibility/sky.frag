@@ -3,6 +3,7 @@
 #version 120
 
 #include "lib/sky/passes.glsl"
+#include "lib/util/dither.glsl"
 
 uniform int pass;
 uniform sampler2D diffuseMap;
@@ -108,6 +109,12 @@ void main()
         processSunflashQuery();
         return;
     }
+
+#if @sceneDither
+    // OT3-1104: half an 8-bit step of screen-fixed noise before the 8-bit scene write (lib/util/dither.glsl):
+    // the night sky's gradient is the darkest one in the frame.
+    color.rgb += omw_dither(gl_FragCoord.xy);
+#endif
 
     gl_FragData[0] = color;
 }

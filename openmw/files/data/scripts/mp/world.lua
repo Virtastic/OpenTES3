@@ -51,6 +51,10 @@ local SNAP_HOURS = 48.0
 -- An unexplained local jump this large means the ENGINE advanced time (rest/wait/script).
 local LOCAL_JUMP_HOURS = 0.05
 local MAX_REQUEST_HOURS = 30 * 24 -- server cap (worldtime.ts MAX_ADVANCE_HOURS)
+-- Finding 126: the largest local jump still taken as the engine's own advance (sent as several
+-- requests of at most MAX_REQUEST_HOURS). A jail term runs bounty/100 days; a year covers a
+-- 36,500 bounty. Beyond it the jump is a desync and the slew takes the world's time.
+local MAX_JUMP_HOURS = 365 * 24
 -- How long a record may wait for a record it REFERENCES to be acked (see registerRecord).
 local DEP_WAIT_SECONDS = 15
 
@@ -65,6 +69,12 @@ local adoptedClock = false
 local targetAbs = nil -- ...as absolute game hours
 local lastLocalAbs = nil -- our own clock at the previous tick (jump detector baseline)
 local lastTickAt = nil
+-- Finding 199: when the oldest in-flight rest hours were adopted (tick time), and how long a
+-- heartbeat keeps them held waiting for their TimeOffset answer; a server advance over
+-- ECHO_HOURS past its projected clock is a shared rest's echo (the server took the hours).
+local pendingSince = nil
+local PENDING_HOLD_SECONDS = 30
+local ECHO_HOURS = 0.5
 local timeScale = nil
 local timeRequests = 0 -- WorldTimeRequests WE originated (mechanism evidence)
 -- Hours we adopted locally on the strength of a request the server has not answered yet. A
@@ -72,8 +82,25 @@ local timeRequests = 0 -- WorldTimeRequests WE originated (mechanism evidence)
 -- it went, because the server's clock is the truth from then on.
 local pendingJump = 0
 -- OT3-108: hours THIS character has rested past the shared clock (the server's TimeOffset).
--- Our sky runs this far ahead of the world's; the world's clock never moves for a rest.
+-- Our clock runs this far ahead of the world's; the world's clock never moves for a rest.
+-- OT3-1096: this is the CHARACTER's clock -- GameHour, Day, Month, Year and DaysPassed as every
+-- script and dialogue filter on this engine reads them -- and the drawn sky can stay behind it:
 local personalOffset = 0
+-- Finding 198: the server's whole offset (TimeOffset `hours`) at its last answer. Each answer
+-- covers only the hours its own request added (a jail term over 30 days goes out in parts).
+local personalRaw = 0
+-- OT3-1096: the part of personalOffset the sky shows (TimeOffset `sky`: whole days under the
+-- server's shared sky), so the engine draws the sun, moons and torches personalOffset - skyOffset
+-- hours behind the clock (mp.setSkyLagHours, DateTimeManager::getSkyTimeStamp): the world's
+-- hour, which the friend beside us sees and the sim peer burns a vampire by.
+local skyOffset = 0
+-- The server keeps our sky behind our clock (TimeOffset `split`); until it says so, a rest of
+-- ours moves the sky with the clock, as before.
+local splitSky = false
+-- The hours of our own rest that the sky is held back for before the server has answered it
+-- (the jump detector's; TimeOffset replaces them with the filed offset, a refusal drops them).
+local pendingSky = 0
+local skyLagApplied = 0
 local timeRefused = 0 -- refusals received (mechanism evidence)
 local timeApplied = 0 -- WorldTime bodies applied
 
@@ -104,6 +131,9 @@ local pendingRecords = {} -- tempId -> local record id
 -- mpItemAcquiredOut and credited the moment the ack names it (see MP_RecordCreateAck).
 local pendingAcquired = {} -- local record id -> count gained before the ack
 local MAX_PENDING_ACQUIRED = 64
+-- Finding 092: a just-made spell added to the book before its record had a net id. Its add goes
+-- out in the ack handler itself, not a spellbook diff (1 s) later.
+local pendingSpellAdds = {} -- local record id -> true
 -- localId -> {dep=<local id it references>, until_=} : a record whose RecordCreate must
 -- WAIT for another record's ack (see registerRecord).
 local pendingDeps = {}
@@ -272,6 +302,20 @@ end
 
 -- ================================================================== clock
 
+-- OT3-1096: tell the engine how far its sky runs behind its clock.
+local function applySkyLag()
+    local lag = personalOffset - skyOffset + pendingSky
+    if lag ~= lag or lag < 0 then lag = 0 end -- NaN or a sky ahead of the clock: no lag
+    if lag == skyLagApplied then return end
+    if not mp.setSkyLagHours then return end -- an engine baked before the binding
+    local ok, err = pcall(mp.setSkyLagHours, lag)
+    if not ok then
+        print('[mp] setSkyLagHours failed: ' .. tostring(err))
+        return
+    end
+    skyLagApplied = lag
+end
+
 local function tickClock(now)
     local localT = readLocalTime()
     if not localT then return end
@@ -283,13 +327,26 @@ local function tickClock(now)
     if lastLocalAbs and lastTickAt then
         local expectedDrift = (now - lastTickAt) * (timeScale or 0) / 3600
         local jump = localAbs - lastLocalAbs - expectedDrift
-        if jump > LOCAL_JUMP_HOURS and jump <= MAX_REQUEST_HOURS then
-            timeRequests = timeRequests + 1
-            outbox.send('WorldTimeRequest', { advanceHours = jump, reason = 'rest' }) -- OT3-278
+        if jump > LOCAL_JUMP_HOURS and jump <= MAX_JUMP_HOURS then
+            -- Finding 126: a jail sentence is bounty / iDaysinPrisonMod (100) days, so a bounty
+            -- over 3000 jails for more than the server's 30-day cap per request. That jump was
+            -- never reported and the slew snapped the prisoner's clock back a month or more:
+            -- the sentence's days were lost for their quests and timers. Sent in parts instead.
+            for _, part in ipairs(worldmp.requestParts(jump)) do
+                timeRequests = timeRequests + 1
+                outbox.send('WorldTimeRequest', { advanceHours = part, reason = 'rest' }) -- OT3-278
+            end
             -- Adopt it locally: the server will echo it back as WorldTime and the slew
             -- must not then treat our own rest as a gap to close twice.
             if targetAbs then targetAbs = targetAbs + jump end
             pendingJump = pendingJump + jump
+            pendingSince = pendingSince or now -- finding 199
+            -- OT3-1096: our rest moves our clock, not the world's sky: hold the sky back now,
+            -- not a round trip later (the sun flashed to the rested hour and back).
+            if splitSky then
+                pendingSky = pendingSky + jump
+                applySkyLag()
+            end
         end
     end
 
@@ -576,6 +633,11 @@ function worldmp.isDynamicId(id) return isDynamicId(id) end
 -- it only after the ack, so a drop in between was refused as unowned (s108: equiptest, drop
 -- 1.1 s later, `object.unowned_drop_refused held 0`). Credit it at the ack instead -- in the
 -- ack handler itself, so it still precedes the first declaration that names the net id.
+function worldmp.spellOnRegister(localId)
+    if type(localId) ~= 'string' or not inFlight(localId) then return end
+    pendingSpellAdds[localId] = true
+end
+
 function worldmp.creditOnRegister(localId, n)
     if type(localId) ~= 'string' or type(n) ~= 'number' or n < 1 then return end
     if pendingAcquired[localId] == nil then
@@ -670,9 +732,26 @@ local handlers = {}
 handlers.MP_WorldTime = function(data)
     if type(data.gameHour) ~= 'number' then return end
     target = data
-    targetAbs = targetAbsOf(data) + personalOffset
+    -- Finding 199: a heartbeat between a rest and its TimeOffset answer dropped the rest's
+    -- in-flight hours (pendingJump = 0), so until the answer the target sat that many hours
+    -- behind the clock and the slew walked the character's calendar back (a day counter could
+    -- see Day go back and forward). Keep them held -- unless the server's own clock took them
+    -- (a shared rest, [rules] restsPersonal off: the WorldTime is the echo) or no answer came.
+    local serverAbs = targetAbsOf(data)
+    local held = pendingJump
+    if held > 0 and targetAbs then
+        local advance = serverAbs - (targetAbs - personalOffset - pendingJump)
+        if advance > ECHO_HOURS then held = math.max(0, held - advance) end
+    end
+    if held > 0 and pendingSince and lastTickAt and lastTickAt - pendingSince > PENDING_HOLD_SECONDS then
+        held = 0
+    end
+    targetAbs = serverAbs + personalOffset + held
     timeApplied = timeApplied + 1
-    pendingJump = 0
+    pendingJump = held
+    if held == 0 then pendingSince = nil end
+    pendingSky = splitSky and math.min(pendingSky, held) or 0
+    applySkyLag()
     -- ADOPT THE WORLD'S CLOCK OUTRIGHT ON ARRIVAL. The server's clock free-runs whether or
     -- not anyone is connected, so a world left alone for an afternoon is game-DAYS ahead of
     -- a client that just booted. Slewing that difference walks the sky through cycle after
@@ -825,6 +904,10 @@ handlers.MP_RecordCreateAck = function(data)
     local gained = pendingAcquired[localId]
     pendingAcquired[localId] = nil
     if gained then outbox.send('PlayerItemAcquired', { id = data.recordNetId, n = gained }) end
+    if pendingSpellAdds[localId] then
+        pendingSpellAdds[localId] = nil
+        outbox.send('PlayerSpellbook', { add = { data.recordNetId }, remove = {} })
+    end
 end
 
 -- The server would not mint the record (caps or ceiling, backlog 323): forget the pending
@@ -832,7 +915,7 @@ end
 handlers.MP_RecordCreateRefused = function(data)
     if data.tempId ~= nil then
         local localId = pendingRecords[data.tempId]
-        if localId then pendingAcquired[localId] = nil end
+        if localId then pendingAcquired[localId] = nil; pendingSpellAdds[localId] = nil end
         pendingRecords[data.tempId] = nil
     end
     print('[mp] record refused: ' .. tostring(data.reason))
@@ -897,16 +980,36 @@ worldmp.handlers = handlers
 -- OT3-278: `sky` is the part of the offset our clock shows (whole days under the server's shared
 -- sky rule): the sun here is the peer's sun, which is what burns a vampire. An older server sends
 -- only `hours`.
+-- OT3-1096: `clock` is the part our CLOCK applies (what scripts and dialogue read), `sky` the part
+-- the drawn sky shows, `split` that the server keeps them apart ([rules] restClock = "character"
+-- under the shared sky). A server before OT3-1096 sends no `clock`: the clock is the sky, as before.
 handlers.MP_TimeOffset = function(data)
-    local hours = tonumber(data.sky) or tonumber(data.hours) or 0
-    if targetAbs then targetAbs = targetAbs - pendingJump + (hours - personalOffset) end
-    pendingJump = 0
+    local sky = tonumber(data.sky) or tonumber(data.hours) or 0
+    local hours = tonumber(data.clock) or sky
+    -- Finding 198: swap out only the in-flight hours THIS answer covers (the growth of the
+    -- server's total). A 40-day jail term is two requests and two answers; the first dropped the
+    -- whole jump and added back 720 h, so the slew snapped the prisoner's calendar back ten days
+    -- until the second answer, and every day counter saw two new days.
+    local raw = tonumber(data.hours) or hours
+    local covered = math.min(pendingJump, math.max(0, raw - personalRaw))
+    if targetAbs then targetAbs = targetAbs - covered + (hours - personalOffset) end
+    pendingJump = pendingJump - covered
+    if pendingJump <= 0 then pendingSince = nil end -- finding 199
+    personalRaw = raw
     personalOffset = hours
+    skyOffset = math.min(sky, hours)
+    splitSky = data.split == true
+    -- Finding 198: hours still in flight (a later part's answer) keep the sky held back.
+    pendingSky = splitSky and math.min(pendingSky, pendingJump) or 0
+    applySkyLag()
 end
 
 function worldmp.timeRefused()
     if targetAbs and pendingJump > 0 then targetAbs = targetAbs - pendingJump end
     pendingJump = 0
+    pendingSince = nil
+    pendingSky = 0 -- OT3-1096: the clock goes back, so the sky is not held behind it
+    applySkyLag()
     timeRefused = timeRefused + 1
 end
 
@@ -955,6 +1058,10 @@ local function mirror()
             abs = math.floor(absHours(localT) * 100 + 0.5) / 100,
         }))
     end
+    -- OT3-1096: the hour the sky is drawn at, and how far it is behind the clock above.
+    local okh, skyHour = pcall(function() return mp.skyHour and mp.skyHour() end)
+    mp.set('skyHour', (okh and type(skyHour) == 'number') and string.format('%.2f', skyHour) or '')
+    mp.set('skyLag', string.format('%.2f', skyLagApplied))
     mp.set('timeScale', timeScale and string.format('%.2f', timeScale) or '')
     mp.set('clockWritable', clockWritable == nil and '' or tostring(clockWritable))
     mp.set('timeApplied', string.format('%.0f', timeApplied))
@@ -1049,7 +1156,13 @@ function worldmp.reset()
     timeRequests = 0
     timeRefused = 0
     pendingJump = 0
+    pendingSince = nil
     personalOffset = 0
+    personalRaw = 0
+    skyOffset = 0 -- OT3-1096: the next world's TimeOffset says again
+    splitSky = false
+    pendingSky = 0
+    applySkyLag()
     timeApplied = 0
     ownRegion = nil
     regionHolder = {}
@@ -1332,6 +1445,18 @@ end
 
 function worldmp.init(d)
     deps = d
+end
+
+-- Finding 126: a local jump as the requests that carry it, each within the server's cap.
+function worldmp.requestParts(jump)
+    local parts = {}
+    local left = jump
+    while left > MAX_REQUEST_HOURS do
+        parts[#parts + 1] = MAX_REQUEST_HOURS
+        left = left - MAX_REQUEST_HOURS
+    end
+    if left > 0 then parts[#parts + 1] = left end
+    return parts
 end
 
 -- Exposed for the Lua unit runner (wasm-build/lua-tests): the dayspassed math is pure.

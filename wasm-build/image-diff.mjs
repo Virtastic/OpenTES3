@@ -235,10 +235,19 @@ export function sceneStats(img, { maxDominant = 0.5 } = {}) {
 export function blackLand(img, { top = 0.78, maxShare = 0.005 } = {}) {
   const rows = Math.max(0, Math.min(img.height, Math.floor(img.height * top)));
   const n = rows * img.width;
+  // A black pixel counts only inside a solid 3x3 black patch (s992 on 4af9ae17: night canopy
+  // speckle reached 0.55% exact black with no pixel whose 8 neighbours are black; land drawn
+  // black is a solid stretch).
+  const w = img.width, d = img.data;
+  const isB = (x, y) => { const o = (y * w + x) * 4; return d[o] === 0 && d[o + 1] === 0 && d[o + 2] === 0; };
   let pixels = 0;
-  for (let i = 0; i < n; i++) {
-    const o = i * 4;
-    if (img.data[o] === 0 && img.data[o + 1] === 0 && img.data[o + 2] === 0) pixels++;
+  for (let y = 1; y < rows - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      if (!isB(x, y)) continue;
+      let solid = true;
+      for (let b = -1; b <= 1 && solid; b++) for (let a = -1; a <= 1; a++) if (!isB(x + a, y + b)) { solid = false; break; }
+      if (solid) pixels++;
+    }
   }
   const share = n ? Number((pixels / n).toFixed(4)) : 0;
   return { share, pixels, black: share > maxShare };
@@ -264,6 +273,31 @@ export function warningMagenta(img, { top = 0.78 } = {}) {
     if (lo >= 24 && g * 3 < lo && lo * 100 >= hi * 55) pixels++;
   }
   return { share: n ? Number((pixels / n).toFixed(5)) : 0, pixels };
+}
+
+/**
+ * OT3-1104: NIGHT POSTERIZATION. The web scene is written to an 8-bit target and the adjustments
+ * pass lifts it with pow(rgb, 1 / gamma) (1.2 on the web), so the screen's dark levels are only
+ * the images of whole scene levels: scene 0..4 -> 0, 3, 4, 6, 8. A night still of 88b3e8a1's s992
+ * has NO pixel at green levels 1, 2, 5, 7, 9, 12, 15, 18 and 22, against 8,000-62,000 at each
+ * neighbour. This counts, over the top `top` of the frame (the HUD sits lower), the green levels
+ * from `from` to `to` that no pixel has, and the histogram of that range. `gaps` empty is a frame
+ * whose dark end has every level (the dither's pass: none from 3 to 30). A frame with no pixel in
+ * the range at all says nothing (`empty`).
+ * Returns { gaps: [levels], counts: [count per level from..to], pixels (in range), empty }.
+ */
+export function levelGaps(img, { top = 0.78, from = 1, to = 30 } = {}) {
+  const rows = Math.max(0, Math.min(img.height, Math.floor(img.height * top)));
+  const n = rows * img.width;
+  const counts = new Array(to - from + 1).fill(0);
+  let pixels = 0;
+  for (let i = 0; i < n; i++) {
+    const g = img.data[i * 4 + 1];
+    if (g >= from && g <= to) { counts[g - from]++; pixels++; }
+  }
+  const gaps = [];
+  for (let l = from; l <= to; l++) if (counts[l - from] === 0) gaps.push(l);
+  return { gaps, counts, pixels, empty: pixels === 0 };
 }
 
 /** The pair against the thresholds: { pass, reasons[] }. */

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-291: WHAT A CLIENT-CLASS SCRIPT ORDERS A PEER-OWNED ACTOR TO DO.
 //
 // With [sharing] scriptClasses on, a client-class script (it reads the player, the journal or a
@@ -59,10 +59,29 @@
 //     ('story_mismatch'). The same rule as the class table off (quests.ts OT3-670: the peer's copy
 //     of the script runs on the fighter's value). A fighter's own copy is always taken, and with
 //     nobody fighting it, nothing changes.
+//   - Finding 124: a RELATIVE stat order (ModHealth, ModRestoration ...) on one actor is a one-shot
+//     of that actor, not of each client. The scripts issuing them gate the change on a local of the
+//     actor (Vampire_Aundae/_Berne/_Quarra's `done`, Plague_Gedna's `doonce`, the spriggans'
+//     `playonce`), and on a client that local is the client's: every friend whose client first sees
+//     a clan vampire, and every relog or page reload, ran `ModRestoration 75` again, so the one
+//     shared vampire climbed +75 per visit; Gedna Relvel gained level*800 health per arriving
+//     client. Per (holder session, actor or copy, script, stat, |value|) the server keeps the net
+//     sign of what it forwarded; an order is taken only while the net stays 0 or the first order's
+//     sign (a bribe and its restore: -40 then +40, again for the next briber). Anything past that
+//     is dropped ('mod_applied'). Finding 125 widens it to ModCurrent<stat> and the relative AI
+//     settings (ModFight ...); dialogue results stay per line. The actor's death (resurrect:
+//     spriggans) and a new holder session (fresh actors) forget it.
 //   - OT3-900: an order from a script whose effect on other actors the server computes itself
 //     (ashvampire: each ash vampire a character killed weakens THEIR Dagoth Ur, core/deathweakens.ts)
 //     is dropped ('server_computed'): the weakening comes from the character's facts, not a copy of
 //     the script that any witness of a vampire's death might run.
+//   - Finding 188 (OT3-1673): a CALMING SetAlarm / SetFight (an absolute value below the shared
+//     actor's) from a script that reads a story global, on a shared actor nobody is fighting, is
+//     the reporter's own view of that actor, not a change of it ('private'): Tribunal's
+//     karrodfightstopScript / helsethScript calm the King's guards and Helseth for the duellist
+//     (karrodFightStart is theirs); a friend in the throne room is still reported, Helseth keeps
+//     his Alarm for everyone, and the view ends with the duellist's session. worldstate.ts
+//     privateAiOrder keeps it and rewrites the holder's Fight/Alarm beats for that one player.
 
 import { msg } from '../l10n';
 import { serverLine } from './chat';
@@ -76,13 +95,22 @@ import type { Player } from './players';
 const MAX_RECORD_ID = 64;
 
 /** Every ScriptEffect kind that can arrive as an order. */
-export const ORDER_KINDS = new Set(['ai', 'combat', 'aisetting', 'cast', 'spell', 'stat', 'resurrect']);
+export const ORDER_KINDS = new Set(['ai', 'combat', 'aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop', 'arm']);
 /** The kinds that exist ONLY as orders (worldstate.ts SCRIPT_EFFECT_KINDS adds them). */
-export const ORDER_ONLY_KINDS = ['aisetting', 'cast', 'spell', 'stat', 'resurrect'] as const;
+export const ORDER_ONLY_KINDS = ['aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop', 'arm'] as const;
 
 const AI_SETTINGS = new Set(['fight', 'flee', 'alarm', 'hello']);
 const DYNAMIC_STATS = new Set(['health', 'magicka', 'fatigue']);
 const MAX_STAT = 10_000;
+// Finding 065: a client-class script's Set/Mod<Attribute> and Set/Mod<Skill> on a shared NPC
+// (karrodScript, ColonyAssassin's Falco, mastriusScript), by the Lua stat id. Base values only.
+export const BASE_STATS = new Set(['strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck',
+  'block', 'armorer', 'mediumarmor', 'heavyarmor', 'bluntweapon', 'longblade', 'axe', 'spear', 'athletics',
+  'enchant', 'destruction', 'alteration', 'illusion', 'conjuration', 'mysticism', 'restoration', 'alchemy', 'unarmored',
+  'security', 'sneak', 'acrobatics', 'lightarmor', 'shortblade', 'marksman', 'mercantile', 'speechcraft', 'handtohand']);
+const MAX_BASE_STAT = 1_000;
+/** OT3-1659: the most one Drop order may name (retail drops 1). */
+const MAX_DROP = 100;
 
 /** Argument shape of the order-only kinds (objects.lua effectArgs); ai / combat are checked by
  *  worldstate.ts scriptEffectArgsOk. Strict on types and bounds. */
@@ -99,6 +127,10 @@ export function orderArgsOk(kind: string, a: Record<string, JsLike>): boolean {
     case 'spell':
       return id(a.spell) && (a.added === undefined || typeof a.added === 'boolean');
     case 'stat':
+      if (typeof a.stat === 'string' && BASE_STATS.has(a.stat)) {
+        return (a.op === 'set' || a.op === 'mod') && fin(a.value) && Number.isInteger(a.value)
+          && (a.op === 'set' ? a.value >= 0 && a.value <= MAX_BASE_STAT : Math.abs(a.value) <= MAX_BASE_STAT);
+      }
       // SetHealth 0 is a kill (the engine never orders it); an order keeps the actor standing.
       return (a.op === 'set' || a.op === 'mod' || a.op === 'modcurrent') && typeof a.stat === 'string'
         && DYNAMIC_STATS.has(a.stat) && fin(a.value) && Math.abs(a.value) <= MAX_STAT
@@ -106,6 +138,12 @@ export function orderArgsOk(kind: string, a: Record<string, JsLike>): boolean {
         && !(a.op === 'set' && a.value < 0);
     case 'resurrect':
       return true;
+    case 'werewolf': // OT3-1652: BecomeWerewolf / UndoWerewolf
+      return typeof a.on === 'boolean';
+    case 'drop': // OT3-1659: Drop from a peer actor's inventory (the holder drops up to what it has)
+      return id(a.item) && fin(a.count) && Number.isInteger(a.count) && a.count >= 1 && a.count <= MAX_DROP;
+    case 'arm': // OT3-1665: AddItem of a weapon/ammo on a peer actor (the holder tops up to count, never above)
+      return id(a.item) && fin(a.count) && Number.isInteger(a.count) && a.count >= 1 && a.count <= MAX_DROP;
   }
   return false;
 }
@@ -120,10 +158,10 @@ export type OrderResult =
   | 'forwarded' | 'peer' | 'unknown' | 'out_of_reach' | 'no_holder' | 'own_holder' | 'absent_in_phase'
   | 'target' | 'bounds' | 'duplicate' | 'idempotent' | 'rate' | 'follower_owned' | 'follower_cap'
   | 'escort_forked' | 'escort_already' | 'escort_capped' | 'escort_refused' | 'escort_ended' | 'fork_refused'
-  | 'relocated' | 'deferred' | 'story_mismatch' | 'server_computed';
+  | 'relocated' | 'deferred' | 'story_mismatch' | 'server_computed' | 'mod_applied' | 'private';
 
 /** OT3-902: the order kinds that change the ordered actor's own condition. */
-export const SELF_KINDS = new Set(['stat', 'spell', 'aisetting', 'resurrect']);
+export const SELF_KINDS = new Set(['stat', 'spell', 'aisetting', 'resurrect', 'werewolf']);
 
 /** OT3-902: the first story global (of the order's script) on which `reporter` disagrees with a
  *  fighter of the actor, and that fighter; undefined = the reporter fights it, nobody does, or
@@ -180,6 +218,11 @@ export interface ScriptOrderDeps {
   /** OT3-900: is what this script does to other actors the server's to compute (ashvampire's
    *  weakening of Dagoth Ur: core/deathweakens.ts)? Its orders are then dropped ('server_computed'). */
   serverComputed?(script: string): boolean;
+  /** Finding 188: keep an absolute Fight / Alarm order as `p`'s own view of the shared actor
+   *  (worldstate.ts privateAiOrder). True = kept there, never forwarded. */
+  privateAi?(p: Player, cellKey: string, ref: ObjRef, setting: string, value: number, script: string): boolean;
+  /** Finding 054: `p`'s script ordered actor `refKey` to fight the actor of record `target`. */
+  orderedFight?(p: Player, refKey: string, target: string): void;
 }
 
 /** The exterior cell a world position falls in. */
@@ -197,7 +240,11 @@ export class ScriptOrders {
   private static readonly MAX_REMEMBERED = 4096;
 
   private readonly recent = new Map<string, number>(); // dedupe key -> at
+  /** Finding 124: one-shot relative stat orders, key -> { net, first } (see the header). */
+  private readonly modNet = new Map<string, { net: number; first: number }>();
   private readonly rates = new Map<string, number[]>(); // rate key -> times
+  /** OT3-1652: (holder session, phase copy, actor) -> the werewolf state last forwarded. */
+  private readonly werewolf = new Map<string, boolean>();
   /** OT3-357: refKey -> the travel / wander order waiting for another player's conversation. */
   private readonly deferred = new Map<string, { timer: NodeJS.Timeout; since: number }>();
 
@@ -273,6 +320,14 @@ export class ScriptOrders {
       const c = this.deps.storyConflict?.(player, cellKey, ref.key, o.script);
       if (c) return drop('story_mismatch', { global: c.global, fighter: c.fighter });
     }
+    // Finding 188: a story script's calming of a shared actor is the reporter's view of it. Before
+    // the repeat checks: each character's identical calming is their own.
+    if (kind === 'aisetting' && args.op === 'set' && vphase === undefined && o.script !== undefined
+      && !o.script.startsWith('@dialogue:') && typeof args.setting === 'string' && typeof args.value === 'number'
+      && this.deps.privateAi?.(player, cellKey, ref, args.setting, args.value, o.script) === true) {
+      log('info', 'world.script_order', { from: player.name, kind, cellKey, key: ref.key, script: o.script, private: String(args.setting) });
+      return this.count(kind, 'private');
+    }
     if (kind === 'ai') {
       const pkg = args.package;
       if (pkg === 'travel') {
@@ -294,15 +349,56 @@ export class ScriptOrders {
       }
     }
 
+    // Finding 054: an NPC ordered to fight another NPC fights for this character's quest (the
+    // fight is the shared originals', but its deaths are theirs, killeffects.ts). Noted before the
+    // repeat checks: a friend on the same quest step whose copy of the order is the idempotent
+    // repeat of this one ordered the same fight.
+    if (kind === 'combat' && args.on !== false && target !== undefined && !toPlayer) this.deps.orderedFight?.(player, ref.key, target);
+
     // Repeats and rate. A player-relative order (it names or means the reporter) is per
     // character; any other is the same order whoever sends it.
+    // OT3-1652 (finding 176): the werewolf form is a STATE of the actor: wildwereScript orders
+    // BecomeWerewolf every frame on every client that sees a hound. Only a change is relayed (per
+    // holder session, so a restarted peer's fresh actor takes it again).
+    const wkey = kind === 'werewolf' ? `${holder.id}|${vphase ?? ''}|${ref.key}` : undefined;
+    if (wkey !== undefined && this.werewolf.get(wkey) === args.on) return drop('idempotent');
     const at = this.now();
     const playerRelative = toPlayer || (kind === 'combat' && args.on !== true);
     const sig = argSig(args);
     if (this.seen(`c|${player.charId}|${ref.key}|${kind}|${sig}`, at)) return drop('duplicate');
     if (!playerRelative && this.seen(`w|${ref.key}|${kind}|${sig}`, at)) return drop('idempotent');
-    if (!this.withinRate(`k|${player.charId}|${ref.key}|${kind}`, ScriptOrders.MAX_PER_REF_KIND_PER_MIN, at)
+    // Finding 065 (s1343): a stat order is rated per STAT. Ra'tesh's bribe is seven stat orders on
+    // Karrod in one frame (Short Blade, Block, Medium Armor, Strength, Speed, Health, Fatigue) and
+    // the duel's end seven more: one bucket of six for the kind dropped the seventh (`rate`), so the
+    // paid-for Karrod kept his Fatigue and the restore lost a stat. The per-character bound stands.
+    const rateKind = kind === 'stat' && typeof args.stat === 'string' ? `stat:${args.stat}` : kind;
+    if (!this.withinRate(`k|${player.charId}|${ref.key}|${rateKind}`, ScriptOrders.MAX_PER_REF_KIND_PER_MIN, at)
       || !this.withinRate(`p|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN, at)) return drop('rate');
+    if (wkey !== undefined) {
+      if (this.werewolf.size >= ScriptOrders.MAX_REMEMBERED && !this.werewolf.has(wkey)) this.werewolf.clear();
+      this.werewolf.set(wkey, args.on === true);
+    }
+
+    // Finding 124: a relative stat change is the actor's one-shot, not each client's.
+    // Finding 125: the same for the other relative changes to the actor's own condition: a
+    // ModFight / ModAlarm / ModFlee / ModHello (clientScript's `"Audenian Valius"->ModFight 30`
+    // once its `state` local is set, per client) and a ModCurrent<stat> (PlagueOrdBasement's
+    // `modcurrentfatigue -10000` knockout under its `knockedout` local). A dialogue result is a
+    // line the player chose (an insult's ModFight 10 is repeatable in the single-player game too):
+    // never deduped here.
+    const relative = (kind === 'stat' && (args.op === 'mod' || args.op === 'modcurrent'))
+      || (kind === 'aisetting' && args.op === 'mod');
+    if (relative && typeof args.value === 'number' && args.value !== 0 && !(o.script ?? '').startsWith('@dialogue:')) {
+      const what = kind === 'stat' ? `${args.op}:${String(args.stat)}` : `ai:${String(args.setting)}`;
+      const key = `${holder.id}|${vphase ?? ''}|${ref.key}|${(o.script ?? '').toLowerCase()}|${what}|${Math.abs(args.value)}`;
+      const sign = Math.sign(args.value);
+      const cur = this.modNet.get(key);
+      const next = (cur?.net ?? 0) + sign;
+      const first = cur?.first ?? sign;
+      if (next !== 0 && next !== first) return drop('mod_applied', { stat: String(args.stat ?? args.setting), value: args.value });
+      if (this.modNet.size >= ScriptOrders.MAX_REMEMBERED && !cur) this.modNet.clear();
+      this.modNet.set(key, { net: next, first });
+    }
 
     // A follower / escort of THIS character: one owner per actor (the recruit's arbitration).
     if (kind === 'ai' && toPlayer && (args.package === 'follow' || args.package === 'escort')) {
@@ -403,6 +499,14 @@ export class ScriptOrders {
     const t = setTimeout(step, ScriptOrders.ORDER_DEFER_STEP_MS);
     t.unref?.();
     this.deferred.set(o.ref.key, { timer: t, since });
+  }
+
+  /** Finding 124: the actor died (or was reset): its next life takes its scripts' changes again. */
+  forgetActor(refKey: string): void {
+    const tag = `|${refKey}|`;
+    for (const k of this.modNet.keys()) if (k.includes(tag)) this.modNet.delete(k);
+    // OT3-1652: a respawned actor is a man again; its next BecomeWerewolf is a change.
+    for (const k of this.werewolf.keys()) if (k.endsWith(`|${refKey}`)) this.werewolf.delete(k);
   }
 
   /** Clears waiting orders (shutdown, tests). */

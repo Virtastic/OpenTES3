@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-867: where s651 (wasm-build/mp-scenarios/_journey.mjs flankInCell) stands its two players
 // beside the shore mudcrab. On 80f43aa0 the crab stood 30 u inside -2,-9 and A was put 400 u west
 // of it, in -3,-9: A's actor probe lists A's own cell only, so every sample read "no crab" and

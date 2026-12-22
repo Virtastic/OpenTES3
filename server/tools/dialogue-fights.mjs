@@ -1,0 +1,66 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// Finding 055: THE NPC-ON-NPC FIGHTS A DIALOGUE RESULT STARTS. In the retail data six INFO results
+// set one NPC on another: Ra'Zahr's "new clothes" (Therana->StartCombat "Ra'Zahr"), Hlormar
+// Wine-Sot's "Sosia's offer" (StartCombat "Sosia Caristiana"), Tul's "the choice I give you"
+// (Sterdecan->StartCombat Tul), Saprius Entius's greeting (StartCombat "Ordinator Wander_ILPE_1")
+// and Athyn Sarethi's greeting (the two assassins on him). A result runs on the talker's client,
+// where those actors are AI-off puppets of the sim peer's, so the client sends the fight as an
+// order (mwmp/puppets dialogueOrdersFight) and the server admits only a line the data has
+// (content-table.json dialogueFights, worldstate.ts). A fight on the player is the talker's own
+// combat claim and is not listed.
+const ARG = String.raw`(?:"([^"]+)"|([\w'.-]+))`;
+const FIGHT_RE = new RegExp(String.raw`^\s*(?:` + ARG + String.raw`\s*->\s*)?startcombat\s*,?\s*` + ARG + String.raw`\s*$`, 'i');
+
+/** [speaker ('*' when the INFO names none), actor, target] for each NPC-on-NPC StartCombat line of
+ *  one dialogue result, lower case. An implicit actor is the speaker (none without one). */
+export function dialogueFightsOf(result, speaker) {
+  const sp = String(speaker ?? '').toLowerCase();
+  const out = [];
+  for (const raw of String(result).split(/\r?\n/)) {
+    const m = FIGHT_RE.exec(raw.replace(/;.*$/, ''));
+    if (!m) continue;
+    const actor = (m[1] ?? m[2] ?? sp).toLowerCase();
+    const target = (m[3] ?? m[4]).toLowerCase();
+    if (target === 'player' || !actor) continue;
+    out.push([sp || '*', actor, target]);
+  }
+  return out;
+}
+
+// Finding 056: THE CALMS A DIALOGUE-STARTED SCRIPT ORDERS. A dialogue result's `StartScript
+// PrisonSafe` (the Temple's pass into the Ministry of Truth prison), CorprusBeastSafe (Divayth
+// Fyr's corprus beasts), fightStopOrdinators, fightStopWitches, ColonyAssassin ... run on the
+// talker's client and stop themselves on their first frame, so the sim peer never runs them, and
+// their `"<actor>"->StopCombat` / `->SetFight <calm>` landed on AI-off puppets only. The engine now
+// orders them (mwmp/puppets globalScriptOrdersPuppet) and the server admits only these lines
+// (content-table.json dialogueCalms [script, actor, 'fight' | 'stopcombat', value], worldstate.ts).
+// Only CALMING lines: a SetFight at or above HOSTILE_FIGHT would set a shared NPC on everyone
+// for one character's story (ShishiOdirniranFights' Fight 90 on the rival house), and stays local.
+export const HOSTILE_FIGHT = 80;
+const CALM_RE = new RegExp(String.raw`^\s*` + ARG + String.raw`\s*->\s*(stopcombat|setfight)\b\s*,?\s*(-?\d+)?\s*$`, 'i');
+const START_RE = /\bstartscript\s*,?\s*(?:"([^"]+)"|([\w]+))/ig;
+
+/** The global scripts one dialogue result starts, lower case. */
+export function scriptsStartedBy(result) {
+  const out = [];
+  for (const raw of String(result).split(/\r?\n/)) {
+    for (const m of raw.replace(/;.*$/, '').matchAll(START_RE)) out.push((m[1] ?? m[2]).toLowerCase());
+  }
+  return out;
+}
+
+/** [actor, 'stopcombat' | 'fight', value] for each calming line of a script's text, lower case. */
+export function calmLinesOf(text) {
+  const out = [];
+  for (const raw of String(text).split(/\r?\n/)) {
+    const m = CALM_RE.exec(raw.replace(/;.*$/, ''));
+    if (!m) continue;
+    const actor = (m[1] ?? m[2]).toLowerCase();
+    if (actor === 'player') continue;
+    if (m[3].toLowerCase() === 'stopcombat') { if (m[4] === undefined) out.push([actor, 'stopcombat', 0]); continue; }
+    const v = Number(m[4]);
+    if (m[4] !== undefined && v >= 0 && v < HOSTILE_FIGHT) out.push([actor, 'fight', v]);
+  }
+  return out;
+}

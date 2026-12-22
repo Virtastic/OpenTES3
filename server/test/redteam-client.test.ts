@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // MODIFIED-CLIENT RED TEAM (MP-BACKLOG 358-370): each block is one row, asserting the refusal
 // AND that the honest shape of the same message still lands. Server-side rules only; the peer
 // half (global.lua stacking, #359) is covered by the Lua runner's source checks.
@@ -297,6 +297,21 @@ test('#363 a non-holder\'s position claims are bounded to 5 a minute', async (t)
   await fence(c, peer);
   const got = peer.inbox.events.filter((e) => e.name === 'ActorAI').map((e) => (e.value as { position: { x: number } }).position.x);
   assert.deepEqual(got, [1, 2, 3, 4, 5], 'the first five relay, the sixth is dropped');
+});
+
+// OT3-1063 (docs/sp-with-friends/005): TELEKINESIS. A loose object (dropped, spawned, moved) taken
+// from past the hand's 512 u, within what Telekinesis reaches (~2400 u for a 100 ft spell), was
+// refused as unreachable and noted for moderation. It is taken, counted, and nobody is flagged.
+test('a loose object taken from Telekinesis range (1500 u) is taken, not refused or flagged', async (t) => {
+  const { server } = await boot(t);
+  const { c } = await join(t, server, 'Lifter', '5,6');
+  await c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '5,6');
+  c.sendEvent('ObjectSpawnRequest', { tempId: 1, recordId: 'gold_001', cellKey: '5,6', x: 1500, y: 0, z: 0, rotZ: 0, count: 1 });
+  const id = ((await c.waitEvent('ObjectSpawnAck')).value as { netId: number }).netId;
+  c.sendEvent('ObjectTakeRequest', { opId: 1, net: id, cellKey: '5,6' });
+  const r = (await c.waitEvent('ObjectTakeResult', (v) => (v as { opId: number }).opId === 1)).value as { ok: boolean; reason?: string };
+  assert.equal(r.ok, true, `refused: ${r.reason}`);
+  assert.equal((await anomaliesOf(server.port, TOKEN, 'lifter')).object_reach ?? 0, 0, 'an honest Telekinesis take was flagged');
 });
 
 test('#364 a loose object must be within reach; a streamed actor is not an object', async (t) => {
@@ -649,9 +664,11 @@ test('#369/OT3-278 a stat rises from a per-key bucket: clamped, never refused wh
   let refused = c.waitEvent('StateRefused');
   c.sendEvent('PlayerLevel', { level: 5, reputation: 5 }); // +2
   assert.equal(((await refused).value as { kind: string }).kind, 'PlayerLevel');
-  refused = c.waitEvent('StateRefused');
-  c.sendEvent('PlayerLevel', { level: 3, reputation: 16 }); // +11
-  assert.equal(((await refused).value as { kind: string }).kind, 'PlayerLevel');
+  // +11: OT3-1063 (finding 043) holds back the reputation alone (the window's 10 land, the
+  // rest waits for the refill); the message is no longer refused.
+  c.sendEvent('PlayerLevel', { level: 3, reputation: 16 });
+  await settle();
+  assert.equal(server.playerStore.getCached(charId)?.stats?.reputation, 15, 'reputation +10 per window');
   c.sendEvent('PlayerLevel', { level: 4, reputation: 15 });
   await settle();
   assert.equal(c.inbox.events.filter((e) => e.name === 'StateRefused' && (e.value as { kind: string }).kind !== 'PlayerLevel').length, 0,

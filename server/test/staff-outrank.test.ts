@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-295: every staff action that names somebody goes through ONE resolver (core/admin.ts
 // resolveTarget) with the outrank rule, online AND offline; every exit writes an explicit audit
 // outcome (ok | refused | error) with why, the target's key and name at the time, the args and
@@ -7,6 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -145,7 +146,7 @@ for (const c of CASES) {
   test(`/${c.cmd}: refused on a higher-ranked account's ONLINE character, audited as refused`, async () => {
     const { admin, audit, fx } = setup({ online: [victim] });
     const out = await admin.exec(lower, c.cmd, c.args(who));
-    assert.match(out, /not below your rank/, out);
+    srcMatch(out, /not below your rank/, out);
     assert.deepEqual([fx.edits, fx.disconnects, fx.bans, fx.mutes, fx.restores, fx.renames, fx.cleared, fx.sent], [[], [], [], [], [], [], [], []], 'no effect');
     const row = audit.recent()[0]!;
     assert.equal(row.outcome, 'refused');
@@ -160,7 +161,7 @@ for (const c of CASES) {
     const names = c.target === 'account' ? [victim] : [name, victim, ACCOUNTS[victim]!.chars[0]!.id];
     for (const w of names) {
       const out = await admin.exec(lower, c.cmd, c.args(w));
-      assert.match(out, /not below your rank/, `${c.cmd} ${w}: ${out}`);
+      srcMatch(out, /not below your rank/, `${c.cmd} ${w}: ${out}`);
       const row = audit.recent()[0]!;
       assert.equal(row.outcome, 'refused');
       assert.equal(row.why, 'outrank');
@@ -171,7 +172,7 @@ for (const c of CASES) {
 
 test('a dashboard owner (account rank 0, role owner) is protected offline too', async () => {
   const { admin, fx } = setup();
-  assert.match(await admin.exec(actor(2), 'unstick', ['Owner Char', 'x']), /they are the owner/);
+  srcMatch(await admin.exec(actor(2), 'unstick', ['Owner Char', 'x']), /they are the owner/);
   assert.deepEqual(fx.edits, []);
 });
 
@@ -195,7 +196,7 @@ test('the same actions work on a lower-ranked character named with a space, a qu
 
 test('an orphaned character (its account erased) has standing 0 and is marked in the audit', async () => {
   const { admin, audit, fx } = setup();
-  assert.match(await admin.exec(actor(1), 'unstick', ['Lost One', 'stuck']), /Moved Lost One/);
+  srcMatch(await admin.exec(actor(1), 'unstick', ['Lost One', 'stuck']), /Moved Lost One/);
   assert.deepEqual(fx.edits, ['orph#1']);
   const row = audit.recent()[0]!;
   assert.equal(row.outcome, 'ok');

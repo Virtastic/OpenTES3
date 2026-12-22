@@ -49,6 +49,15 @@ namespace Shader
 
         void setWeatherParticleOcclusion(bool value) { mWeatherParticleOcclusion = value; }
 
+        /// OT3-1181: with PBR-lite on, a state set whose diffuse texture has a material class
+        /// (materials.yaml) other than the root's default gets matF0 and matParams uniforms.
+        /// `painted` off ([Shaders] pbr painted, ?painted=0) leaves M2's painted scale out.
+        void setPbrLite(bool on, bool painted)
+        {
+            mPbrLite = on;
+            mPbrPainted = painted;
+        }
+
         void apply(osg::Node& node) override;
 
         void apply(osg::Drawable& drawable) override;
@@ -74,6 +83,8 @@ namespace Shader
 
         bool mSupportsNormalsRT;
         bool mWeatherParticleOcclusion = false;
+        bool mPbrLite = false;
+        bool mPbrPainted = true;
 
         ShaderManager& mShaderManager;
         Resource::ImageManager& mImageManager;

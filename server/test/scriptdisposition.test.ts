@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-451: a client-class script's SetDisposition / ModDisposition outside dialogue becomes the
 // character's own modifier (ScriptDisposition): stored like a persuasion, replayed on entering
 // the cell, told to the holder; bounded to a content NPC in sight and a per-minute budget.

@@ -7,6 +7,7 @@
 // Skips when the wasm-build tree is absent (the peer image's server/-only copy).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -81,5 +82,5 @@ test('OT3-1010: no harness scenario waits for an interior on the cell mirror by 
   assert.ok(scanned > 100, `scanned ${scanned} harness modules`);
   assert.deepEqual(bad, []);
   const s905 = readFileSync(join(WB, 'mp-scenarios', 's905-boat-to-seyda-neen.mjs'), 'utf8');
-  assert.match(s905, /toLowerCase\(\) === \$\{JSON\.stringify\(SHIP_KEY\)\}/, 's905 waits for the ship by its lower-case key');
+  srcMatch(s905, /toLowerCase\(\) === \$\{JSON\.stringify\(SHIP_KEY\)\}/, 's905 waits for the ship by its lower-case key');
 });

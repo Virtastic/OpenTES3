@@ -40,11 +40,20 @@ uniform float far;
 
 #include "lib/core/fragment.h.glsl"
 
+// OT3-1199/1216: PBR-lite on the ground (per-pixel only): the root's default material, so it is
+// matte when dry and wet in rain.
+#define PBR_LITE (@pbrLite && PER_PIXEL_LIGHTING)
+#if PBR_LITE
+#include "lib/light/pbrlite.glsl"
+varying vec3 passPbrUp; // world up in view space (terrain.vert)
+#endif
+
 #include "vertexcolors.glsl"
 #include "shadows_fragment.glsl"
 
 #include "lib/material/parallax.glsl"
 #include "fog.glsl"
+#include "lib/util/dither.glsl"
 #include "compatibility/normals.glsl"
 
 void main()
@@ -76,6 +85,9 @@ void main()
 #if @reconstructNormalZ
     normal.z = sqrt(1.0 - dot(normal.xy, normal.xy));
 #endif
+    // OT3-1157 (CM3): the relief fades out before the composite LOD border (chunks of a cell and
+    // more, from 8192 units, draw no normal map), so it does not end on a line.
+    normal = normalize(vec3(normal.xy * (1.0 - smoothstep(6000.0, 8192.0, euclideanDepth)), normal.z));
     vec3 viewNormal = normalToView(normal);
 #else
     vec3 viewNormal = normalize(gl_NormalMatrix * passNormal);
@@ -89,6 +101,22 @@ void main()
 #if !PER_PIXEL_LIGHTING
     lighting = mix(shadedLighting, passLighting, shadowing);
     specular = mix(shadedSpecular, passSpecular, shadowing);
+#elif PBR_LITE
+    // ---- OT3-1199 PBR-lite (begin): lib/light/pbrlite.glsl, doLightingPbr ------------------------
+    float pbrWet = pbrWetness(viewNormal, passPbrUp);
+    gl_FragData[0].xyz *= 1.0 - PBR_WET_DARKEN * pbrWet;
+    float pbrRough = mix(matParams.x, PBR_WET_ROUGHNESS, pbrWet);
+    float pbrA = pbrAlpha(pbrRough, viewNormal);
+    vec3 pbrF0v = matF0.xyz;
+    vec3 diffuseLight, ambientLight, specularLight, glassLight;
+    doLightingPbr(gl_FragCoord.xy, passViewPos, viewNormal, pbrF0v, pbrA, 1.0, 0.0, shadowing,
+        diffuseLight, ambientLight, specularLight, glassLight);
+    lighting = diffuseColor.xyz * diffuseLight + getAmbientColor().xyz * ambientLight + getEmissionColor().xyz;
+    specular = specularLight;
+    if (pbrState.x > 0.0)
+        specular += pbrAmbientSpecular(normalize(passViewPos), viewNormal, passPbrUp, pbrF0v, pbrRough);
+    clampLighting(lighting);
+    // ---- OT3-1199 PBR-lite (end) ----------------------------------------------------------------
 #else
 #if @specularMap
     float shininess = 128.0; // TODO: make configurable
@@ -106,7 +134,12 @@ void main()
 
     gl_FragData[0].xyz = gl_FragData[0].xyz * lighting + specular;
 
-    gl_FragData[0] = applyFogAtDist(gl_FragData[0], euclideanDepth, linearDepth, far);
+    gl_FragData[0] = applyFogAtDistView(gl_FragData[0], euclideanDepth, linearDepth, far, passViewPos);
+
+#if @sceneDither
+    // OT3-1104: half an 8-bit step of screen-fixed noise before the 8-bit scene write (lib/util/dither.glsl).
+    gl_FragData[0].rgb += omw_dither(gl_FragCoord.xy);
+#endif
 
 #if !@disableNormals && @writeNormals
     gl_FragData[1].xyz = viewNormal * 0.5 + 0.5;

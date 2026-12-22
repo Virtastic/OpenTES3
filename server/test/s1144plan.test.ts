@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1144 plays the Imperial Cult's ranks for two players: two promotions by Lalatia's real
 // "advancement", the Maran Amulet her greeting gives at the third rank, once per character. This
 // pins, without a browser, its shape and, on the retail masters, every INFO it expects; Lalatia's
@@ -7,18 +7,19 @@
 // token stage (engine order); and that the seams meet the cult's rank 1 and rank 2 requirements.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { checkLines, checkShape, firstLine, journalCond, skipRetail, skipShape, source, MW, type Line } from './fullgameplan';
 
 const ID = 's1144', FILE = 's1144-imperial-cult-ranks-and-tokens.mjs';
 
 test('s1144: one scenario, the cult ranks and the Maran Amulet, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
-  assert.match(s, /FACTION = 'imperial cult', TOKEN = 'ic0_maran_token', AMULET = 'maran amulet'/);
-  assert.match(s, /export const managedPeer = true/);
+  srcMatch(s, /FACTION = 'imperial cult', TOKEN = 'ic0_maran_token', AMULET = 'maran amulet'/);
+  srcMatch(s, /export const managedPeer = true/);
   for (const [k, v] of [['personality', 40], ['willpower', 40], ['speechcraft', 30], ['unarmored', 15]] as const) {
-    assert.match(s, new RegExp(`setStat\\(ctx, c, '(attr|skill)', '${k}', ${v}, why\\)`), `the ${k} seam`);
+    srcMatch(s, new RegExp(`setStat\\(ctx, c, '(attr|skill)', '${k}', ${v}, why\\)`), `the ${k} seam`);
   }
-  assert.match(s, /ModPCFacRep 10 "Imperial Cult"/);
+  srcMatch(s, /ModPCFacRep 10 "Imperial Cult"/);
 });
 
 const fn = (n: number, v: number) => (c: { type: string; fn: string; value: number | null }[]) => c.some((x) => x.type === '1' && Number(x.fn) === n && x.value === v);
@@ -59,5 +60,15 @@ test("s1144 on the retail masters: the seams meet the cult's rank 1 and rank 2 r
     assert.ok(40 >= need.attr1 && 40 >= need.attr2, `rank ${r} attributes ${need.attr1}/${need.attr2}`);
     assert.ok(30 >= need.primary && 15 >= need.favoured, `rank ${r} skills ${need.primary}/${need.favoured}`);
     assert.ok(10 >= need.reputation, `rank ${r} reputation ${need.reputation}`);
+  }
+  // OT3-1460: the engine's own check (npcstats.cpp hasSkillsForRank): the faction skills sorted, the
+  // best >= primary, the second AND the third >= favoured. Judge the scenario's setskill: seams with
+  // every other skill at 0, so a seam set that leans on the character's defaults fails here.
+  const seamed = new Map([...source(FILE).matchAll(/setStat\(ctx, c, 'skill', '(\w+)', (\d+)/g)].map((m) => [m[1]!, Number(m[2])]));
+  const levels = skills.map((k) => seamed.get(k!) ?? 0).sort((x, y) => y - x);
+  for (const r of [1, 2]) {
+    const need = f.ranks[r]!;
+    assert.ok(levels[0]! >= need.primary && levels[1]! >= need.favoured && levels[2]! >= need.favoured,
+      `rank ${r}: the seamed faction skills ${levels.slice(0, 3).join('/')} miss ${need.primary}/${need.favoured}/${need.favoured}`);
   }
 });

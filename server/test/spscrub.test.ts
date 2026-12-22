@@ -1,10 +1,11 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-322 (M4): a single-player boot of play/index.html leaves no online credential where a Lua
 // mod can read it (mp.getResumeToken reads sessionStorage 'omwmp:resume'; the page's own name for it
 // is 'opentes3:resume' since OT3-713, play/storagealias.js keeps the two one key).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
@@ -55,7 +56,7 @@ test('the scrub runs in preRun on every boot without ?mp=, before the online ENV
   const pre = html.indexOf('preRun: [function(){');
   assert.ok(call > pre && call < mp, 'in preRun, before the multiplayer block');
   const exit = /window\.__omwExitToLauncher = function\(dest\)\{([\s\S]*?)var go = /.exec(html)![1]!;
-  assert.match(exit, /sessionStorage\.removeItem\('opentes3:resume'\)/);
+  srcMatch(exit, /sessionStorage\.removeItem\('opentes3:resume'\)/);
   // The online-only ENV credentials are set inside the ?mp= branch alone.
   for (const k of ['OPENMW_MP_PASS', 'OPENMW_MP_TICKET', 'OPENMW_MP_URL']) {
     const at = html.indexOf(`ENV.${k} =`);

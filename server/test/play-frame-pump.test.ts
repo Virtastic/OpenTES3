@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The page's frame pump (play/index.html onRuntimeInitialized). Every hide/show of the tab used to
 // leave one more rAF loop running, each a full engine frame per refresh, so fps fell with every
 // alt-tab (prod 2026-10-10/26: 0.72x after two hide/show cycles, 0.39x after three). The scheduler

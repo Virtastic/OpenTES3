@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278 (editions): the releases of Morrowind's masters this project knows, by SIZE and, where
 // a public source gives it, by HASH (sizes and hashes are not game content). Used to NAME an
 // edition in a refusal and in the harness preflight (wasm-build/data-edition.json carries the

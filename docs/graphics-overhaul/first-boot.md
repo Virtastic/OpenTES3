@@ -1,0 +1,134 @@
+# First boot on low-end hardware: page load to the Seyda Neen dock (OT3-1065, pass 226, 2026-12-04)
+
+Notes only. Area: memory / loading, performance. Evidence: the live client telemetry of 2026-12-01
+(`~/opentes3-work/logs/live-chargen-20261201/*.log`: 8 `[boot]` timelines, the `[mw] preloaded` lines, the
+`[sfs] slow read` lines, the `chargen=1` telemetry windows of 3 sessions), `play/index.html` and `play/streamfs.js`
+on OpenTES3 `d1c55352a`. No harness run, no bake (the hotfix 13 proof was running). Companion of
+`archive/loading-first-look.md` (what is on screen), `archive/loading-boot-and-streaming.md` (OT3-1072/1118/1124, the
+demo split), `perf-memory-loading-caches.md` and `webgl2-program-link-stalls.md` (OT3-1649).
+
+## The boot path today, with the live numbers
+
+| step | warm (returning, same engine) | cold, new character | source |
+|---|---|---|---|
+| page script | 0.2-0.5 s | 0.2-0.3 s | `[boot] scriptStart` |
+| downloads held before the engine starts | 99 MB from the device store, 0 fetched | **277 MB, 241-277 MB fetched** (281 chunks) | `[mw] preloaded` |
+| engine start (wasm instantiate incl. compile) | 1.5-2.8 s | 18.4-24.5 s (download-bound) | `engineStart` |
+| first frame | 4.0-6.7 s | 22.6-27.4 s | `firstFrame` |
+| intro movie | - | 27.4 -> 30.5 s | `videoStart/End` |
+| released (playing) | 7.7-11.0 s | 33.7 s (MP), 42.8 s (SP) | `released` |
+
+What the cold 277 MB is: `openmw.data` (33.5 MB br) and `openmw.wasm` (5.7 MB br) go first, then the blocking
+`StreamFS.preload` list of `play/index.html` (~line 5620-5705): the ESMs (~93 MB raw), the arrival sounds, and for a
+new character (`__omwNewGame`) **79 archive chunks of 2 MB (158 MB)** recorded once by s183's `bootSet` (Jenkins #245),
+the 35 chargen voice files, and `mw_intro.bik` (26 MB). The 2 MB chunk is the unit (`streamfs.js:56`), so a 40 KB
+mesh costs a whole chunk.
+
+Time spent on that hold per connection (277 MB, payload only):
+
+| link | time |
+|---|---|
+| 10 Mbit/s (weak DSL, rural 4G) | ~3 min 40 s |
+| 25 Mbit/s | ~1 min 30 s |
+| 50 Mbit/s | ~45 s |
+| 100 Mbit/s | ~22 s (the live cold sessions: 18-24 s) |
+
+The wasm compile itself is not the problem: `instantiateStreaming` is used (`play/index.html:404-426`), and the warm
+`engineStart` of 1.5-2.8 s includes it. Chrome's code cache makes the second visit cheaper still.
+
+## The top 3 first-impression stalls
+
+### S1. A new player waits 1.5-4 minutes on a 10-25 Mbit/s line before anything moves
+
+158 MB of the hold are archive chunks for the prison ship. The bar moves, but on a slow link this is the single
+largest wait of the whole first session, and most of it is padding: whole 2 MB chunks for small files.
+
+### S2. The ship's boot set is stale, so the prison ship still blocks on cold reads
+
+The chunk list was recorded once and the asset pack and engine changed since. The live new-character sessions show
+blocking reads **inside the Imperial Prison Ship** with `pf=0` (nobody had named the chunk), 0.4-0.76 s each, about
+4.5 s in total, at chunks that are not in the list:
+
+| read | chunk index (MB / 2) | in the list? |
+|---|---|---|
+| `Morrowind.bsa@252MB` 758 ms (tx_vine_01, tx_urn_01, tx_turf00) | 126 | no (124, 127 are) |
+| `Morrowind.bsa@276MB` 621 ms | 138 | no |
+| `Morrowind.bsa@164MB` 464 ms | 82 | no |
+| `Morrowind.bsa@48MB` 639 ms, `@58MB` 415 ms | 24, 29 | no |
+| `openmw-web-assets.bsa@66MB` 679 ms, `@42MB` 630 ms | 33, 21 | no |
+
+Several of these hold Seyda Neen exterior meshes (`ex_hlaalu_*`, `ex_imp_*`): the hatch-area prefetch (OT3-762,
+mode 2) named them in the background, but the engine read them first. The list both misses what is read now and
+carries chunks that are no longer read (it is never re-checked).
+
+### S3. Leaving the ship: 1-3 s freezes on the dock and in the census office
+
+The `chargen=1` windows at `cell=-2,-9` (3 sessions) show `worstFrameMs` of **3241, 2110, 587, 392 ms** with
+`sfsStallMs` of 1167, 2032, 569, 340 ms in the same windows: the freezes are cold reads, not GPU. The slow reads
+there are actor animation and creature files: `xbase_animkna.kf` / `base_animkna.nif` (the beast-race skeleton:
+Argonian/Khajiit dock NPCs, or a beast player) at `Morrowind.bsa@16-20MB` (chunks 8-10, three reads of 570-779 ms),
+`shalk.nif` / `xshalk.kf` 817 ms, `azura.nif` / `xazura.kf` 761 ms. The cell prefetch names the model files of the
+landing area (`Scene::prefetchNearbyFiles`), but the `.kf` animation sources and the `x*.nif` skeletons that an
+actor loads on spawn are not in what it names. The player then spends minutes in the boat dialogue, name, race and
+class menus: plenty of idle time to fetch them.
+
+### Shader compile burst (not ranked: no integrated-GPU data)
+
+The `chargen=1` ship windows open at `fps=5.3 worstFrameMs=267` on one session and settle at 110 fps within 5 s;
+that is the first-frame program link burst described in `webgl2-program-link-stalls.md` (~30 links, most during
+the boot). No integrated-GPU chargen session exists in the logs (all three are `tier=high`), so the cost there is
+not measured. The fix is already planned: OT3-1649 part 2 / the loading-screen prewarm list (P2) and the parallel
+link (P1). This note adds one thing to it: **the intro movie (3+ s) and the chargen menus are a natural prewarm
+window** for the ship's and Seyda Neen's program set, since the GPU is idle behind a video. No new ticket.
+
+The draw count and GPU cost of the ship cell on an iGPU: not measured. The ship is a small interior (3-13 actors in
+telemetry, 110-200 fps on high tier). It is not the first-impression problem; the reads are.
+
+## Cheap fixes (not in any pending patch)
+
+| # | fix | effort | saves | risk |
+|---|---|---|---|---|
+| F1 | **Regenerate the new-game boot set** from a fresh s183-style record (or from the live `[sfs] slow read ... cell=imperial prison ship` offsets), and add a server-side unit test that flags it as stale when the asset pack's file table changes (chunk indices of the files the ship's ESM refs name). | S | ~4.5 s of ship stalls on a cold new character | none: a stale entry costs one extra 2 MB fetch |
+| F2 | **Split the new-game hold**: block only on the chunks the first ship frame needs (the ship's own meshes/textures, chargen voice line 1), and move the rest of the 158 MB plus the Seyda Neen chunks to a background fetch started at release; the player sits in menus for minutes. Optionally fetch the boot set by file extent instead of whole 2 MB chunks. | S-M (page only, no rebake) | on a 25 Mbit/s line, roughly a minute of the 1.5 min hold (needs a measured split) | a cold read in the ship if the split is too tight: measure with the slow-read lines |
+| F3 | **Name actor animation files in the area prefetch**: when the landing area's actors are known (or for the fixed chargen path: `-2,-9`), add their skeleton `x*.nif` and `.kf` sources (`xbase_anim*.kf`, `xbase_animkna.*`, creature `x<name>.kf`) to the background prefetch the moment the ship is released. Page-only for the fixed chargen list; engine-side (`prefetchNearbyFiles`) for the general case. | S (list) / M (engine) | the 1-3 s freezes on the Seyda Neen dock | none for the list |
+| - | Shader prewarm during the intro movie: fold into OT3-1649 part 2 (above). | - | - | - |
+
+Rebake: F1-F2 and F3's list are `play/index.html` only (no rebake, but they ship with the engine image). F3's general
+form is engine C++ (rebake). Multiplayer risk: none; all three change only what is fetched and when. Look: unchanged.
+
+Proof for each: a cold new-character boot (fresh profile, throttled to 25 Mbit/s) with the `[mw] preloaded`,
+`[boot]` and `[sfs] slow read` lines; the bar is zero `pf=0` slow reads in `imperial prison ship` and no
+`worstFrameMs` over 250 ms with `sfsStallMs` behind it at `-2,-9`.
+
+## Tickets
+
+Filed as Backlog, children of OT3-1065: **F1 = OT3-1683** (stale boot set), **F2 = OT3-1684** (split the 277 MB hold), **F3 = OT3-1685** (actor animation prefetch for Seyda Neen).
+
+## OT3-1683: re-recording the new-game boot set (pass 227)
+
+- **Where the list lives:** `play/index.html`, the `if (window.__omwNewGame) [ ... ]` block after the comment
+  `// OT3-1683 bootset-stamp: recorded=... dirs=...` (archive path + 2 MB chunk indices). It was produced by s183's
+  `[bootset]` log line (`StreamFS.bootSet()`, `play/streamfs.js`), which only covers init up to the boot's release
+  (`StreamFS.record(false)` in index.html). The ship's own reads after the release were never recorded: that is why
+  live sessions block on `pf=0` chunks inside the ship.
+- **Staleness test:** `server/test/bootsetstale.test.ts` (helpers in `wasm-build/mp-scenarios/_bootset.mjs`). The stamp
+  is a hash of each archive's directory (Morrowind/Tribunal/Bloodmoon `.bsa` + `play/moddata/openmw-web-assets.bsa`);
+  a mismatch with play/'s archives fails, and so does any chunk of a model referenced in "Imperial Prison Ship"
+  (Morrowind.esm refs -> MODL -> archive, later wins) missing from the list. While the stamp reads `dirs=unknown`
+  (the Jenkins #245 list) both data checks report as a TODO, not a failure. Today: every ship *model* chunk is
+  covered; the live misses are textures and the hatch-side exterior meshes, which only a recording catches.
+- **Recorder:** `wasm-build/mp-scenarios/s1683-record-bootset.mjs` (never run yet). A cold real new game (#mpnew=1),
+  three windows: `boot` (to the release), `ship` (60 s on the ship after it), `dock` (30 s after a script Position to
+  -2,-9; for OT3-1685's background prefetch, not the blocking list). Boot + ship is the new list, printed as
+  `[bootset:paste]` lines with the current stamp.
+- **Procedure (coordinator, on the next baked images, after the hotfix 13 proof):** from the sweep worktree pinned to
+  the baked commit,
+  ```
+  SRC=<wt> HOST_SRC=<wt> ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 HARNESS_LANES=1 HARNESS_RETRY=0 \
+    SCENARIOS="s1683" LOG=~/opentes3-work/s1683-bootset.log bash ci/jenkins/run-harness.sh
+  grep -o '\[bootset:paste\] .*' ~/opentes3-work/s1683-bootset.log | sed 's/^\[bootset:paste\] //'
+  ```
+  Replace the stamp comment and the `[ ... ]` array in index.html with that block (keep the indentation and the
+  `.forEach(...)` that follows), run `ci/capped.sh 4 -- npx tsx --test test/bootsetstale.test.ts` (no TODO left, all
+  pass), rebake the engine. A larger list grows the blocking hold (S1/OT3-1684): check the printed MB before taking it.
+  Proof on live: zero `[sfs] slow read ... pf=0` lines in `imperial prison ship` for new characters.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-713 (rename phase 2): browser storage keys are opentes3* now, and the old omw* keys keep
 // working (play/storagealias.js, the same file as server/web/storagealias.js). Nobody is signed
 // out, no single-player bookkeeping is orphaned, and the readers that still use the old names
@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -140,7 +141,9 @@ test('installing twice wraps once', () => {
 });
 
 test('the gateway copy and the page copy are the same file', { skip: noPlay }, () => {
-  assert.equal(readFileSync(PLAY_COPY, 'utf8'), SRC);
+  // The licence line differs by design (play/ is GPL, server/web/ AGPL: NOTICE); the code must not.
+  const body = (x: string) => x.replace(/^\/\/ SPDX-License-Identifier: [^\n]*\n/m, '');
+  assert.equal(body(readFileSync(PLAY_COPY, 'utf8')), body(SRC));
 });
 
 /** Index of the first <script ...> tag of an HTML text, and of the alias script's tag. */
@@ -155,7 +158,7 @@ test('every page that touches storage loads the alias first, and the engine imag
     assert.ok(o.alias >= 0 && o.alias === o.first, `play/${f}: storagealias.js is its first script`);
   }
   const docker = readFileSync(join(REPO, 'Dockerfile'), 'utf8');
-  assert.match(docker, /^COPY play\/index\.html .*play\/storagealias\.js .*\/srv\/$/m, 'the engine image serves it');
+  srcMatch(docker, /^COPY play\/index\.html .*play\/storagealias\.js .*\/srv\/$/m, 'the engine image serves it');
 });
 
 test('the gateway pages load the alias first', () => {

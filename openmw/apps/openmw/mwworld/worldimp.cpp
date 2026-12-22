@@ -3245,7 +3245,7 @@ namespace MWWorld
         MWWorld::CellStore* cell = mPlayer->getPlayer().getCell();
         if (cell->isExterior())
         {
-            float hour = getTimeStamp().getHour();
+            float hour = mTimeManager->getSkyTimeStamp().getHour(); // OT3-1096: the world's night
             return mWeatherManager->useTorches(hour);
         }
         else
@@ -3269,7 +3269,7 @@ namespace MWWorld
 
     float World::getSunPercentage() const
     {
-        return mWeatherManager->getSunPercentage(getTimeStamp().getHour());
+        return mWeatherManager->getSunPercentage(mTimeManager->getSkyTimeStamp().getHour()); // OT3-1096
     }
 
     float World::getPhysicsFrameRateDt() const
@@ -3497,7 +3497,9 @@ namespace MWWorld
             mWeatherManager->playerTeleported(playerRegion, isExterior);
         }
 
-        const TimeStamp time = getTimeStamp();
+        // OT3-1096: the sky is drawn at the world's hour, which a character's own rest does not move
+        // (DateTimeManager::getSkyTimeStamp; the same stamp when nothing lags).
+        const TimeStamp time = mTimeManager->getSkyTimeStamp();
         mWeatherManager->update(duration, paused, time, isExterior);
     }
 

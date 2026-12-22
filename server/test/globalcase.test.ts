@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-800: AN MWSCRIPT GLOBAL IS ONE VARIABLE, WHATEVER ITS CASE. The engine names a global in two
 // spellings: a Lua-side write by name reports it as given ("Rent_Vos_Varo"), and every mwscript
 // write and the store's pairs lowercase it ("rent_vos_varo"). The character's doc was keyed by the

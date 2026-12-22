@@ -323,6 +323,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         # Without it every Exit to the character screen was a 404 here.
         if self.path.split('?', 1)[0] == '/join':
             self.path = '/launcher.html' + self.path[len('/join'):]
+        # /import-save is play/import-save.html (deploy/Caddyfile @importsave, OT3-1063).
+        if self.path.split('?', 1)[0] == '/import-save':
+            self.path = '/import-save.html' + self.path[len('/import-save'):]
         # Self-host path: list whatever is actually in mwdata/ so the game page can load a real
         # "Data Files" folder copied there as-is. That lets a host ship the game data WITH the
         # server — the player just opens the page, nothing to upload and no launcher step — and

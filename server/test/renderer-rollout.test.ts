@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-258 (WG16): the WebGPU rollout as the server states it. [renderer] in config (webgpu =
 // off | opt-in | default, webgpuFor = browser families) is published on GET /worlds as
 // `renderer`, and a `webgpu-off` file in the shared dir is the live kill switch. WebGL2 stays
@@ -8,6 +8,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig, RENDERER_FAMILIES } from '../src/config';
@@ -20,7 +21,7 @@ test('[renderer] ships opt-in with no family, and a config without the table loa
   assert.deepEqual(cfg.renderer, { webgpu: 'opt-in', webgpuFor: [] });
   for (const d of productKeys(cfg).filter((k) => k.key.startsWith('[renderer]'))) assert.deepEqual(d.value, d.ships, d.key);
   const dflt = readFileSync(new URL('../config.default.toml', import.meta.url), 'utf8');
-  assert.match(dflt, /\[renderer\][\s\S]*?\nwebgpu = "opt-in"\n[\s\S]*?\nwebgpuFor = \[\]\n/);
+  srcMatch(dflt, /\[renderer\][\s\S]*?\nwebgpu = "opt-in"\n[\s\S]*?\nwebgpuFor = \[\]\n/);
   // An operator file written before [renderer] existed.
   const old = tmpDir('omw-rr-old-');
   writeFileSync(join(old, 'config.toml'), '[server]\nname = "x"\n');
@@ -80,5 +81,5 @@ test('GET /worlds publishes the rollout beside maintenance and singlePlayer', as
 
 test('the gateway wires [renderer] and the shared dir into the directory', () => {
   const main = readFileSync(new URL('../src/gateway/main.ts', import.meta.url), 'utf8');
-  assert.match(main, /renderer: rendererPolicy\(config\.renderer, sharedDir\),/);
+  srcMatch(main, /renderer: rendererPolicy\(config\.renderer, sharedDir\),/);
 });

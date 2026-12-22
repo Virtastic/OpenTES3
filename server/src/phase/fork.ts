@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-269 (P7): A PLAYER'S FIGHT WITH A PER-CHARACTER ACTOR FORKS INTO THE ATTACKER'S PHASE.
 //
 // THE TRIGGER: THE FIRST BLOW, WITHHELD. The sim peer resolves every melee swing natively (the
@@ -128,7 +128,10 @@ export interface ForkPlayer { id: number; charId: string; cellKey?: string; syst
 
 /** live: its variant fights; dead: it died in the fork (the fact waits for the fork's end);
  *  gone: its variant was retired without a death (it goes back to the world). */
-export interface ForkActor { refKey: string; recordId?: string; state: 'live' | 'dead' | 'gone'; /** the variant's last seen health (OT3-363) */ hp?: { c: number; b: number } }
+export interface ForkActor { refKey: string; recordId?: string; state: 'live' | 'dead' | 'gone'; /** the variant's last seen health (OT3-363) */ hp?: { c: number; b: number };
+  /** OT3-1063 finding 196: characters who saw the copy die in the fork's phase without being
+   *  members (a friend who partied up mid-fight and follows a member, OT3-273). */
+  witnesses?: string[] }
 
 export interface Fork {
   id: string;
@@ -154,6 +157,10 @@ export function forkLandsBlow(outcome: ForkOutcome): boolean {
 }
 
 export interface ForkDeps {
+  /** OT3-1476: the record id of a content ref, for a request that names none (a script's
+   *  StartCombat, OT3-358: server.ts onCombatOrderFork knows only the ref). Never gates the
+   *  fork (the story licence reads the request's own id); it names the fork's actor. */
+  recordOf?(cellKey: string, refKey: string): string | undefined;
   player(id: number): ForkPlayer | undefined;
   /** Online humans (the stale-fact sweep reads their facts). */
   online(): Iterable<ForkPlayer>;
@@ -280,6 +287,10 @@ export class PhaseForks {
       count('story_unlicensed'); // OT3-644: their own world's story actor, theirs to kill
     }
     if (this.deps.forkable && !this.deps.forkable(req, story)) { count('refused_not_forkable'); return 'not_forkable'; }
+    // OT3-1476: a script-started fork (OT3-358) names no record: the fork's actor, its log line
+    // (phase.fork refId), the fighter's peer story (OT3-670), the death weakening (OT3-900) and
+    // the party sharers read it from the content tables. The story gate above is unchanged.
+    const actorId = rid ?? this.deps.recordOf?.(req.cellKey, req.refKey)?.toLowerCase();
     const cur = this.deps.facts(p.charId, req.cellKey)?.[req.refKey];
     if (cur?.t === 'forked') {
       if (this.deps.ownsId?.(cur.id) === true) { count('refused_has_fact'); return 'refused'; } // OT3-271: escorting it
@@ -334,13 +345,13 @@ export class PhaseForks {
         count('refused_write');
         return 'refused';
       }
-      this.deps.beforeFight?.(p, rid);
-      const weaken = this.deps.weaken?.(rid, running.members); // OT3-900
+      this.deps.beforeFight?.(p, actorId);
+      const weaken = this.deps.weaken?.(actorId, running.members); // OT3-900
       const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}), ...(weaken ? { weaken } : {}) });
       if (!v.ok) { this.rollback(join, req.cellKey, req.refKey, running.id); return this.capped(p, req, v.reason ?? 'variant_refused'); }
-      running.actors.set(req.refKey, { refKey: req.refKey, ...(rid ? { recordId: rid } : {}), state: 'live' });
+      running.actors.set(req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live' });
       count(req.allyOf !== undefined ? 'ally_joined' : 'joined');
-      log('info', 'phase.fork_joined', { id: running.id, cellKey: req.cellKey, refKey: req.refKey, refId: rid ?? null, phase: running.phase,
+      log('info', 'phase.fork_joined', { id: running.id, cellKey: req.cellKey, refKey: req.refKey, refId: actorId ?? null, phase: running.phase,
         ...(req.allyOf !== undefined ? { allyOf: req.allyOf } : {}) });
       this.deps.onForked?.(p, req.cellKey, req.refKey);
       return 'forked';
@@ -348,7 +359,7 @@ export class PhaseForks {
 
     const wanted = (c: string) => this.deps.wantedKeyOf(c, req.cellKey);
     const mine = wanted(p.charId);
-    const listed = this.deps.sharers?.(p, { cellKey: req.cellKey, refKey: req.refKey, ...(rid ? { recordId: rid } : {}) }) ?? [p.charId];
+    const listed = this.deps.sharers?.(p, { cellKey: req.cellKey, refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}) }) ?? [p.charId];
     // Only characters who stand in the attacker's phase of the cell now land in the fork's phase
     // with them (same facts + the same fork id = the same key), and none who hold a fact on X.
     const members = [p.charId, ...listed.filter((c) => c !== p.charId
@@ -364,8 +375,8 @@ export class PhaseForks {
     }
     const phase = this.deps.keyOf(p.charId, req.cellKey);
     if (phase === undefined) { this.rollback(uniq, req.cellKey, req.refKey, id); return this.capped(p, req, 'not_admitted'); }
-    this.deps.beforeFight?.(p, rid);
-    const weaken = this.deps.weaken?.(rid, uniq); // OT3-900
+    this.deps.beforeFight?.(p, actorId);
+    const weaken = this.deps.weaken?.(actorId, uniq); // OT3-900
     const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}), ...(weaken ? { weaken } : {}) });
     if (!v.ok) {
       this.rollback(uniq, req.cellKey, req.refKey, id);
@@ -373,9 +384,9 @@ export class PhaseForks {
       return this.capped(p, req, v.reason ?? 'variant_refused');
     }
     this.forks.set(id, { id, cellKey: req.cellKey, phase, members: uniq, attacker: p.id, since: this.now(),
-      actors: new Map([[req.refKey, { refKey: req.refKey, ...(rid ? { recordId: rid } : {}), state: 'live' }]]) });
+      actors: new Map([[req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live' }]]) });
     count('forked');
-    log('info', 'phase.fork', { id, cellKey: req.cellKey, refKey: req.refKey, refId: rid ?? null, phase, attacker: p.id, members: uniq.length });
+    log('info', 'phase.fork', { id, cellKey: req.cellKey, refKey: req.refKey, refId: actorId ?? null, phase, attacker: p.id, members: uniq.length });
     this.deps.onForked?.(p, req.cellKey, req.refKey);
     return 'forked';
   }
@@ -413,6 +424,20 @@ export class PhaseForks {
     // death paid no quest loot (questloot.ts returns without a record): Barilzar's Mazed Band never
     // came, and his corpse refused the take as absent_in_phase. The death names the record.
     if (!a.recordId && d.recordId) a.recordId = d.recordId.toLowerCase();
+    // OT3-1063 FINDING 196: A FRIEND WHO PARTIED UP MID-FIGHT. The fork's members are fixed when
+    // it starts (the attacker and the party then); a friend invited after the first blow follows
+    // the anchor into the fork's phase (partyphase.ts), fights the copy, and worldstate's
+    // variantDeath bumped their per-character tally as a witness of the phase. The `dead` fact
+    // went to the members only, so the actor stood again in that friend's own world with their
+    // GetDeadCount saying it was killed (finding 163's mismatch, through a fork). Every human
+    // witness in the fork's phase takes the death with the members.
+    const extra: string[] = [];
+    for (const id of d.witnesses) {
+      const w = this.deps.player(id);
+      if (!w || w.system === true || w.bot === true || f.members.includes(w.charId) || extra.includes(w.charId)) continue;
+      extra.push(w.charId);
+    }
+    if (extra.length) a.witnesses = extra;
     metrics.phaseForks.inc({ result: 'killed' });
     log('info', 'phase.fork_killed', { id: f.id, cellKey: f.cellKey, refKey: d.refKey, refId: a.recordId ?? d.recordId ?? null,
       held: [...f.actors.values()].some((x) => x.state === 'live') });
@@ -439,7 +464,14 @@ export class PhaseForks {
   private release(f: Fork, a: ForkActor): void {
     const holding = f.members.filter((c) => { const x = this.deps.facts(c, f.cellKey)?.[a.refKey]; return x?.t === 'forked' && x.id === f.id; });
     if (holding.length) this.deps.writeFacts(holding, f.cellKey, a.refKey, a.state === 'dead' ? { t: 'dead' } : undefined);
-    if (holding.length && a.state === 'dead') this.deps.onDead?.(holding, f.cellKey, a.refKey, a.recordId, 'fork');
+    // Finding 196: a non-member witness (loaded, no fact of their own on it yet) takes the death too.
+    const seen = a.state === 'dead' ? (a.witnesses ?? []).filter((c) => this.deps.allFacts(c) !== undefined && this.deps.facts(c, f.cellKey)?.[a.refKey] === undefined) : [];
+    if (seen.length) {
+      this.deps.writeFacts(seen, f.cellKey, a.refKey, { t: 'dead' });
+      log('info', 'phase.fork_death_witness', { id: f.id, cellKey: f.cellKey, refKey: a.refKey, witnesses: seen.length });
+    }
+    const credited = [...holding, ...seen];
+    if (credited.length && a.state === 'dead') this.deps.onDead?.(credited, f.cellKey, a.refKey, a.recordId, 'fork');
     for (const c of f.members) {
       if (holding.includes(c) || this.deps.allFacts(c) !== undefined) continue; // loaded: facts() answered for them
       this.deps.clearStored?.(c, f.cellKey, a.refKey, f.id);
@@ -514,7 +546,11 @@ export class PhaseForks {
       const p = this.deps.player(id);
       if (!p || p.system === true || p.bot === true) continue;
       const had = this.deps.facts(p.charId, cellKey)?.[refKey];
-      if (had !== undefined && !(had.t === 'moved' && had.cell === cellKey)) continue;
+      // OT3-1440 (s1340): an item a quest gave the NPC (`invDelta`, Ra'Zahr's skirt) or a quest's
+      // enable (`enabled`) is no death and no absence: the body is here for them, so `dead` takes
+      // its place. Without it B, whose dialogue gave Ra'Zahr the skirt and set Therana on him, got
+      // the OnDeath but no `dead`: Ra'Zahr would stand again for B at the reset.
+      if (had !== undefined && !(had.t === 'moved' && had.cell === cellKey) && had.t !== 'invDelta' && had.t !== 'enabled') continue;
       chars.push(p.charId);
     }
     if (chars.length) this.deps.writeFacts(chars, cellKey, refKey, { t: 'dead' });

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Standing has to make the ROUND TRIP, and for a long time it only made half of it: faction
 // rank/reputation/expulsion and crime bounty were written to the character doc and never read
 // back by anything, so "your standing follows you" was true on the way out and false on the

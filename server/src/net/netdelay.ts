@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // HARNESS-ONLY LINK SHAPING (backlog #212). The browser harness drives raw CDP with no
 // emulateNetworkConditions, so every latency feel bug (#197, #205, #211) was invisible on the

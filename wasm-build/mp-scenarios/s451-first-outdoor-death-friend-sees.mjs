@@ -41,7 +41,10 @@ const SPOTS = [
   { x: -4500, y: -53500, z: 900, cell: '-1,-7' },
 ];
 let WILD = SPOTS[0], WILD_CELL = SPOTS[0].cell;
-const creatureBites = (ctx) => (String(ctx.serverLogTail(1e9)).match(/hit on peer: Generated:0x[0-9a-f]+ by (?!Generated:)[^\n"]*? ok=true/g) || []).length;
+// OT3-1602 (bada13b8): a MISS is a creature on the pair too. A kwama forager swung at A five times in
+// the 8 s window, all misses (ok=false), so the spot read quiet; it then turned on B at the body and
+// its hit knocked B's revive ('downed.revive_cancel ... clientCause knocked'). Every swing counts.
+const creatureBites = (ctx) => (String(ctx.serverLogTail(1e9)).match(/hit on peer: Generated:0x[0-9a-f]+ by (?!Generated:)[^\n"]*? ok=(true|false)/g) || []).length;
 const HOME = { x: -12288, y: -69632 };
 const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
 const upExpr = '(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()';

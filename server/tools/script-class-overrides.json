@@ -10,6 +10,106 @@
    "run": "client",
    "reason": "OT3-943: the Temple Sewers West flood is the character's who pulled the lever (DECISIONS-V2 OT3-943): their client raises its own water and declares it for its avatar; the Black Dart SetHealth 25 is ordered to the peer (OT3-291 dynamic-stat order).",
    "textHash": "62363cbdb189ff98"
+  },
+  "sotha_machine2": {
+   "run": "client",
+   "reason": "OT3-1063 finding 119: the Dome of Serlyn fabricant machine is one interlock split over two lever scripts. sotha_machine1 (lever 1, door 1, the fabricant timer) is client class (GetStandingPC) and reads \"act_sotha_mach_door2\".state; sotha_machine2 (lever 2, door 2) ran on the sim peer, so its door2.state never reached any client's engine: lever 1 was never locked by an open door 2 and the machine kept making fabricants with door 2 open, and lever 2 judged door 1 by the peer's copy, not the character's. Both levers run on the character's own client, like the water levers (OT3-943).",
+   "textHash": "39422648d28c0aa2"
+  },
+  "holamayancover": {
+   "run": "client",
+   "reason": "OT3-1063 finding 128: the Holamayan monastery cover opens only at dawn (6-8) and dusk (18-20) GameHour. As a world script it ran on the sim peer's world clock, so a character who waited to dawn on their own clock (OT3-1096) still found it shut, and the main-quest entrance needed a real-time wait. Each character's own client turns its own cover, like the water levers (OT3-943). The cover is collision only, and no NPC or peer logic reads it (MoveMehra names the cell, not the cover).",
+   "textHash": "d5e66f8babc58e76"
+  },
+  "sothalever1": {
+   "run": "client",
+   "reason": "OT3-1063 finding 178: a Sotha Sil lever opens its door with PlayGroup and a door .state local. PlayGroup on the sim peer never reaches a client (no animation relay) and peer member writes never reach a client's engine, so on the peer every lever-door stayed shut on every player's screen (the Clockwork City path). Like sotha_machine2 (finding 119) and the OT3-943 levers, the lever, its door and the interlock (sothalever1 reads act_sotha_pre_door6.state) run on the character's own client.",
+   "textHash": "5e16f682d85eb87a"
+  },
+  "sothalever2": {
+   "run": "client",
+   "reason": "OT3-1063 finding 178: a Sotha Sil lever opens its door with PlayGroup and a door .state local. PlayGroup on the sim peer never reaches a client (no animation relay) and peer member writes never reach a client's engine, so on the peer every lever-door stayed shut on every player's screen (the Clockwork City path). Like sotha_machine2 (finding 119) and the OT3-943 levers, the lever, its door and the interlock (sothalever1 reads act_sotha_pre_door6.state) run on the character's own client.",
+   "textHash": "e83cfc68a98ae3af"
+  },
+  "sothalever3": {
+   "run": "client",
+   "reason": "OT3-1063 finding 178: a Sotha Sil lever opens its door with PlayGroup and a door .state local. PlayGroup on the sim peer never reaches a client (no animation relay) and peer member writes never reach a client's engine, so on the peer every lever-door stayed shut on every player's screen (the Clockwork City path). Like sotha_machine2 (finding 119) and the OT3-943 levers, the lever, its door and the interlock (sothalever1 reads act_sotha_pre_door6.state) run on the character's own client.",
+   "textHash": "21b7cafda03facae"
+  },
+  "sothalever4": {
+   "run": "client",
+   "reason": "OT3-1063 finding 178: a Sotha Sil lever opens its door with PlayGroup and a door .state local. PlayGroup on the sim peer never reaches a client (no animation relay) and peer member writes never reach a client's engine, so on the peer every lever-door stayed shut on every player's screen (the Clockwork City path). Like sotha_machine2 (finding 119) and the OT3-943 levers, the lever, its door and the interlock (sothalever1 reads act_sotha_pre_door6.state) run on the character's own client.",
+   "textHash": "e5e1a9c722a2e52d"
+  },
+  "sothalever5": {
+   "run": "client",
+   "reason": "OT3-1063 finding 178: a Sotha Sil lever opens its door with PlayGroup and a door .state local. PlayGroup on the sim peer never reaches a client (no animation relay) and peer member writes never reach a client's engine, so on the peer every lever-door stayed shut on every player's screen (the Clockwork City path). Like sotha_machine2 (finding 119) and the OT3-943 levers, the lever, its door and the interlock (sothalever1 reads act_sotha_pre_door6.state) run on the character's own client.",
+   "textHash": "1b03a2d81b0b983f"
+  },
+  "sothalever6": {
+   "run": "client",
+   "reason": "OT3-1063 finding 178: a Sotha Sil lever opens its door with PlayGroup and a door .state local. PlayGroup on the sim peer never reaches a client (no animation relay) and peer member writes never reach a client's engine, so on the peer every lever-door stayed shut on every player's screen (the Clockwork City path). Like sotha_machine2 (finding 119) and the OT3-943 levers, the lever, its door and the interlock (sothalever1 reads act_sotha_pre_door6.state) run on the character's own client.",
+   "textHash": "c1ec374ba4bc2ae5"
+  },
+  "sothalever8": {
+   "run": "client",
+   "reason": "OT3-1063 finding 178: a Sotha Sil lever opens its door with PlayGroup and a door .state local. PlayGroup on the sim peer never reaches a client (no animation relay) and peer member writes never reach a client's engine, so on the peer every lever-door stayed shut on every player's screen (the Clockwork City path). Like sotha_machine2 (finding 119) and the OT3-943 levers, the lever, its door and the interlock (sothalever1 reads act_sotha_pre_door6.state) run on the character's own client.",
+   "textHash": "dd395678264aeda8"
+  },
+  "sothalever9": {
+   "run": "client",
+   "reason": "OT3-1063 finding 178: a Sotha Sil lever opens its door with PlayGroup and a door .state local. PlayGroup on the sim peer never reaches a client (no animation relay) and peer member writes never reach a client's engine, so on the peer every lever-door stayed shut on every player's screen (the Clockwork City path). Like sotha_machine2 (finding 119) and the OT3-943 levers, the lever, its door and the interlock (sothalever1 reads act_sotha_pre_door6.state) run on the character's own client.",
+   "textHash": "8e10ddc0bdebd9fa"
+  },
+  "sothalever10": {
+   "run": "client",
+   "reason": "OT3-1063 finding 178: a Sotha Sil lever opens its door with PlayGroup and a door .state local. PlayGroup on the sim peer never reaches a client (no animation relay) and peer member writes never reach a client's engine, so on the peer every lever-door stayed shut on every player's screen (the Clockwork City path). Like sotha_machine2 (finding 119) and the OT3-943 levers, the lever, its door and the interlock (sothalever1 reads act_sotha_pre_door6.state) run on the character's own client.",
+   "textHash": "07ec6cca3e13feb3"
+  },
+  "sothalever11": {
+   "run": "client",
+   "reason": "OT3-1063 finding 178: a Sotha Sil lever opens its door with PlayGroup and a door .state local. PlayGroup on the sim peer never reaches a client (no animation relay) and peer member writes never reach a client's engine, so on the peer every lever-door stayed shut on every player's screen (the Clockwork City path). Like sotha_machine2 (finding 119) and the OT3-943 levers, the lever, its door and the interlock (sothalever1 reads act_sotha_pre_door6.state) run on the character's own client.",
+   "textHash": "b27c4578321a4173"
+  },
+  "sothalightscript": {
+   "run": "client",
+   "reason": "OT3-1063 finding 178: the Dome of Serlyn's lights/steam read act_sotha_mach_door1/2.state, which only the client-class sotha_machine1/2 write (finding 119): on the peer they read a door that never opens, so the red light and the steam never changed. They run on the character's client with the machine.",
+   "textHash": "dde701f874312616"
+  },
+  "sothasteam1script": {
+   "run": "client",
+   "reason": "OT3-1063 finding 178: the Dome of Serlyn's lights/steam read act_sotha_mach_door1/2.state, which only the client-class sotha_machine1/2 write (finding 119): on the peer they read a door that never opens, so the red light and the steam never changed. They run on the character's client with the machine.",
+   "textHash": "bfcc5ed067d30e12"
+  },
+  "sothasteam2script": {
+   "run": "client",
+   "reason": "OT3-1063 finding 178: the Dome of Serlyn's lights/steam read act_sotha_mach_door1/2.state, which only the client-class sotha_machine1/2 write (finding 119): on the peer they read a door that never opens, so the red light and the steam never changed. They run on the character's client with the machine.",
+   "textHash": "ca1ae70ab744ed4f"
+  },
+  "frelenecelldoor": {
+   "run": "client",
+   "reason": "OT3-1063 finding 179: Frelene's cell door copies its lock into \"Frelene Acques\".doorLocked, which her client-class freleneAcquesScript and her dialogue (HR_Stronghold 141-144) read. On the peer the write never reached a client: she always spoke as if locked in. The character's client runs it against its own copy of the door.",
+   "textHash": "725ef868b2fc025d"
+  },
+  "bardoor1script": {
+   "run": "client",
+   "reason": "OT3-1063 finding 179: The Mournhold chamber door (in_mh_door_02_bar1_uni) sets \"active_assassin_unique\".doorcheck, read by the client-class barAssScript (the TR_Assassins night attack). On the peer the write never reached the reader. The opener's client runs it.",
+   "textHash": "ad9a2ceaa2186a5b"
+  },
+  "hircinechestscript": {
+   "run": "client",
+   "reason": "OT3-1063 finding 179: Hircine's chest sets \"tharsten heart-fang2\".fangtalk 1, read by the client-class heartfanghuntScript and Heart-Fang's dialogue (BM_WildHunt). On the peer the write never reached a client. The opener's client runs it.",
+   "textHash": "dd999420dc21a0c6"
+  },
+  "bill_gts_cursed_chest": {
+   "run": "client",
+   "reason": "OT3-1063 finding 179: the Sandas tomb chest sets the skeleton champions' getimBoy, read by their client-class BILL_GTs_Skeletal_Guardians (StartCombat Player). On the peer the write never reached the readers: the risen guardians never attacked. The opener's client runs it.",
+   "textHash": "3de17e6c9fa39c41"
+  },
+  "weatherpowerscript": {
+   "run": "client",
+   "reason": "OT3-1063 finding 182: the Dwemer Coherer in the TR_ShowPower power box (act_dwe_powerbox00) hides itself until act_dwe_powerbox00.PowerOn is 1, a local the client-class powerboxScript sets when the character places the coherer. On the peer PowerOn stayed 0, so the peer kept the coherer disabled over the client's Enable: the placed coherer never showed. The character's client runs it against its own box.",
+   "textHash": "9902f202af64d558"
   }
  }
 }

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-292: A KILL'S SCRIPT CONSEQUENCES ARE THE KILLER'S (with [sharing] scriptClasses OFF).
 //
 // With the class table off every engine runs every MWScript. An NPC dies on the sim peer and
@@ -104,6 +104,13 @@ export class KillEffects {
   private fights: Recent = new Map();
   // OT3-616: refKey -> human id -> when it last targeted them (ActorAI combat). Weak evidence.
   private targets: Recent = new Map();
+  // Finding 054: refKey (the ordered attacker) or `rec:<record id>` (the actor it was ordered to
+  // fight) -> human id -> when their script ordered that fight. Kept ORDER_MS.
+  private ordered: Recent = new Map();
+  // Finding 136: the ordered attacker's refKey -> the record id it was ordered to fight (last order).
+  private orderedTarget = new Map<string, string>();
+  /** Finding 054: how long a scripted NPC-on-NPC fight stays its orderer's. */
+  static ORDER_MS = 120_000;
 
   /** OT3-319: `playerId` landed a harmful hit on actor `refKey` (combat.ts actorHit). */
   noteFight(refKey: string, playerId: number, now = Date.now()): void {
@@ -116,19 +123,43 @@ export class KillEffects {
     this.note(this.targets, refKey, playerId, now);
   }
 
+  /** OT3-1063 (finding 054): `playerId`'s quest script ordered actor `refKey` to fight the actor of
+   *  record `targetRecordId` (a dialogue result's `Therana->StartCombat "Ra'Zahr"`, scriptorders.ts).
+   *  Neither is a human's fight, so a death in it named no fighter and every witness owned it: a
+   *  friend standing in the room took the quest NPC's `dead` fact for good. The fight is the
+   *  ordering character's: both actors count them as a fighter for ORDER_MS. */
+  noteOrderedFight(refKey: string, targetRecordId: string, playerId: number, now = Date.now()): void {
+    this.note(this.ordered, refKey, playerId, now);
+    this.note(this.ordered, `rec:${targetRecordId.toLowerCase()}`, playerId, now);
+    if (this.ctx.mode() !== 'off') {
+      if (this.orderedTarget.size >= 4096 && !this.orderedTarget.has(refKey)) this.orderedTarget.delete(this.orderedTarget.keys().next().value as string);
+      this.orderedTarget.set(refKey, targetRecordId.toLowerCase());
+    }
+  }
+
+  /** Finding 136: the NPC fight a script ordered actor `refKey` into, while it is live (ORDER_MS):
+   *  its target's record and the humans whose scripts ordered it. Undefined when none. */
+  orderedFightOf(refKey: string, now = Date.now()): { target: string; by: number[] } | undefined {
+    const target = this.orderedTarget.get(refKey);
+    const m = this.ordered.get(refKey);
+    if (target === undefined || !m) return undefined;
+    const by = [...m].filter(([, at]) => now - at <= KillEffects.ORDER_MS).map(([id]) => id);
+    return by.length > 0 ? { target, by } : undefined;
+  }
+
   private note(map: Recent, refKey: string, playerId: number, now: number): void {
     if (this.ctx.mode() === 'off' || (this.ctx.isHuman && !this.ctx.isHuman(playerId))) return;
     let m = map.get(refKey);
     if (!m) {
-      if (map.size >= 4096) KillEffects.pruneRecent(map, now);
+      if (map.size >= 4096) KillEffects.pruneRecent(map, now, map === this.ordered ? KillEffects.ORDER_MS : KillEffects.ASSIST_MS);
       map.set(refKey, (m = new Map()));
     }
     m.set(playerId, now);
   }
 
-  private static pruneRecent(map: Recent, now: number): void {
+  private static pruneRecent(map: Recent, now: number, ms = KillEffects.ASSIST_MS): void {
     for (const [k, m] of map) {
-      for (const [id, at] of m) if (now - at > KillEffects.ASSIST_MS) m.delete(id);
+      for (const [id, at] of m) if (now - at > ms) m.delete(id);
       if (m.size === 0) map.delete(k);
     }
   }
@@ -146,6 +177,12 @@ export class KillEffects {
     if (human(kill.killerId)) out.add(kill.killerId);
     for (const id of kill.hitters ?? []) if (human(id)) out.add(id);
     recent(this.fights);
+    // Finding 054: a fight a character's quest script ordered is theirs (noteOrderedFight).
+    for (const key of [kill.refKey, `rec:${kill.recordId.toLowerCase()}`]) {
+      for (const [id, at] of (key !== undefined ? this.ordered.get(key) : undefined) ?? []) {
+        if (now - at <= KillEffects.ORDER_MS && human(id)) out.add(id);
+      }
+    }
     if (out.size > 0) return [...out];
     if (human(kill.foe)) out.add(kill.foe);
     recent(this.targets);
@@ -175,7 +212,8 @@ export class KillEffects {
       // late report of it must not be judged against an older, fought one.
       this.settled = this.settled.filter((o) => o.recordId !== d.recordId || o.cellKey !== d.cellKey);
     }
-    if (kill.refKey !== undefined) { this.fights.delete(kill.refKey); this.targets.delete(kill.refKey); }
+    if (kill.refKey !== undefined) { this.fights.delete(kill.refKey); this.targets.delete(kill.refKey); this.ordered.delete(kill.refKey); this.orderedTarget.delete(kill.refKey); }
+    this.ordered.delete(`rec:${kill.recordId.toLowerCase()}`);
     if (this.deaths.length > KillEffects.MAX) this.deaths.splice(0, this.deaths.length - KillEffects.MAX);
   }
 
@@ -235,6 +273,24 @@ export class KillEffects {
     return d === undefined || this.flag(reporter, 'global', name, d);
   }
 
+  /** OT3-1480: THE PEER'S COPY OF A KILL'S ONDEATH COUNTER IS AN ECHO. With the class table off
+   *  the actor's local script runs on the peer (its body dies there) AND on the engine of every
+   *  human who saw it die; the killer's own OnDeath write is the one that counts (allowGlobal).
+   *  The peer's write is credited to the same character (its causer, OT3-283) and used to be
+   *  stored and sent to them as well: both engines wrote "set huntersdead to ( huntersdead + 1 )"
+   *  from their own copy, and when one engine's value reached the other before its own OnDeath
+   *  read, the death counted twice (s1221: hunter2Script's huntersdead 12 after 10 deaths,
+   *  huntercount -1, so BM_Ceremony2 50 never came). true = this peer write of `name` is the
+   *  OnDeath of a death in the window that `credited` owns and saw (a cell they can see): their
+   *  own engine runs that OnDeath, so the peer's copy is not applied to their character. */
+  peerKillEcho(credited: Player, name: string, now = Date.now()): boolean {
+    if (credited.system === true || this.ctx.mode() === 'off' || this.deaths.length === 0) return false;
+    this.prune(now);
+    const lower = name.toLowerCase();
+    return this.deaths.some((d) => this.ctx.isKillGlobal(d.recordId, lower) && cellsVisible(credited.cellKey, d.cellKey)
+      && (this.owns(d.fighters, credited) || d.owners?.has(credited.charId) === true));
+  }
+
   /** OT3-616: A SPELL A DEAD NPC'S ONDEATH GIVES (s445). Dagoth Gares' CorprusOnPC says
    *  `player->AddSpell "Corprus"` beside its journal stage, and the Skaal werewolf's script gives
    *  "werewolf blood" (the only two in the retail data); with the class table off every witness's
@@ -262,15 +318,33 @@ export class KillEffects {
     return d === undefined || this.flag(reporter, kind, what, d);
   }
 
+  /** Finding 190: did the reporter itself just kill (WINDOW_MS, a cell it sees; the killer, a
+   *  party member sharing it, or every witness of a death no human fought) an actor whose OnDeath
+   *  script gives this kind of effect? That death is the cause of the effect: sjoringScript
+   *  (Fighters Guild master) and enoHlaaluScript (Morag Tong grandmaster) run PCRaiseRank twice
+   *  from OnDeath with no dialogue and no journal write. Off mode keeps no deaths: never a cause. */
+  ownKillEffect(reporter: Player, kind: 'item' | 'faction' | 'topic', now = Date.now()): boolean {
+    if (reporter.system === true || !this.ctx.isKillEffect) return false;
+    this.prune(now);
+    return this.deaths.some((d) => this.ctx.isKillEffect!(d.recordId, kind) && cellsVisible(reporter.cellKey, d.cellKey) &&
+      (this.owns(d.fighters, reporter) || d.owners?.has(reporter.charId) === true));
+  }
+
   /** OT3-319: does witness `p`'s own kill tally (GetDeadCount, Dead filters) count this death?
    *  Yes for a death no human is named for (a guard, a fall: every witness, as before), the
-   *  killer, a party member sharing the kill and an assist; a bystander is counted (observe) or
-   *  not credited (enforce). Off: every witness. */
+   *  killer, a party member sharing the kill and an assist; a bystander is not credited, in
+   *  observe and enforce alike (logged as a bystander tally either way). Off: every witness.
+   *  OT3-1452 (s1340 on f3fde568): observe used to count the bystander. The tally is the server's
+   *  own delivery like deathOwners, not a client report a false refusal could hurt, and OT3-812
+   *  already gives the storied `dead` fact to the owners only: so the witness of B's ordered fight
+   *  (Therana on Ra'Zahr) held GetDeadCount 1 for a Ra'Zahr still standing in A's world, and every
+   *  Dead filter and kill-count gate read him as dead. */
   tallyCredit(p: Player, kill: KillInfo, now = Date.now()): boolean {
     if (this.ctx.mode() === 'off' || p.system === true) return true;
     const fighters = this.fightersOf(kill, now);
     if (this.owns(fighters, p)) return true;
-    return this.flag(p, 'tally', kill.recordId, { recordId: kill.recordId, cellKey: kill.cellKey, fighters, at: now });
+    this.flag(p, 'tally', kill.recordId, { recordId: kill.recordId, cellKey: kill.cellKey, fighters, at: now });
+    return false;
   }
 
   /** OT3-292: whose engine may run this death's client-class OnDeath (script classes ON, the

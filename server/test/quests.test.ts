@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M6 quest layer: journal monotonic-max arbitration (+ regress allowlist), shared vs
 // individual mode for journal and factions, global-var seq ordering and time-global
 // exclusion, member vars, crime, dialogue-lock contention and release paths, and
@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer, type RunningServer } from '../src/server';
 import type { DeepPartial, Config } from '../src/config';
 import { TestClient, tmpDataDir } from './helpers';
@@ -102,7 +103,7 @@ test('journal, factions and crime are per character', async (t) => {
       'the script-changed faction reaction comes back');
     // OT3-454: the sync names its journal (character + revision), so a rejoin of the same one
     // keeps stages its engine reached while the last link was dying.
-    assert.match(String((sync.value as { epoch?: unknown }).epoch), /^.+:$/, 'character and the first revision');
+    srcMatch(String((sync.value as { epoch?: unknown }).epoch), /^.+:$/, 'character and the first revision');
     // Bob, who reported nothing, gets an empty map (not Alice's).
     b.sendEvent('ResyncRequest', { cellKey: '0,0' }); // any round-trip to keep b alive
     back.close();
@@ -508,6 +509,45 @@ test('the journal sync carries the entries in the order they were earned, with t
   assert.ok(first.d >= 1 && first.m >= 1 && first.dm >= 1, 'stamped with the world clock');
   assert.ok(third.d > first.d, 'the later entry carries a later day');
   assert.deepEqual([third.d, third.m, third.dm], [daysPassed(clock), clock.month, clock.day], 'stamped with the clock as it stood');
+});
+
+// OT3-1063 (finding 011): a journal entry written by a speaker's dialogue ("I showed %Name my
+// Wizard's Staff.") keeps the speaker's name in the log, so the relog's rebuild names the NPC,
+// not the player. A bad name is no name (the rebuild then uses the player, as before).
+test('the journal log keeps the speaker of each entry for the relog\'s rebuild', async (t) => {
+  const { server } = await boot(t);
+  const a = await TestClient.connect(server.port);
+  await a.joinAsNew('Alice');
+  await a.waitEvent('PlayerList');
+  await a.waitEvent('JournalSync');
+  a.sendEvent('JournalEntry', { questId: 'mg_staffofmagnus', index: 10, actor: 'Trebonius Artorius' });
+  a.sendEvent('JournalEntry', { questId: 'a1_1_thelefthanded', index: 10 });
+  a.sendEvent('JournalEntry', { questId: 'a1_2_antabolisinformant', index: 10, actor: 'x'.repeat(65) });
+  a.sendEvent('JournalEntry', { questId: 'ms_lookout', index: 20, actor: 'bad\u0001name' });
+  await fence(a, a);
+  await server.flush();
+  a.close();
+  await a.closed;
+  const again = await TestClient.connect(server.port);
+  t.after(() => again.close());
+  await again.joinExisting('Alice');
+  const sync = (await again.waitEvent('JournalSync')).value as { journalLog: { q: string; i: number; n?: string }[] };
+  assert.deepEqual(sync.journalLog.map((e) => [e.q, e.i, e.n]), [
+    ['mg_staffofmagnus', 10, 'Trebonius Artorius'],
+    ['a1_1_thelefthanded', 10, undefined],
+    ['a1_2_antabolisinformant', 10, undefined],
+    ['ms_lookout', 20, undefined],
+  ]);
+});
+
+test('speakerArg: an NPC name, or nothing', async () => {
+  const { speakerArg, MAX_SPEAKER_NAME } = await import('../src/core/quests');
+  assert.equal(speakerArg('  Fargoth '), 'Fargoth');
+  assert.equal(speakerArg(''), undefined);
+  assert.equal(speakerArg(7), undefined);
+  assert.equal(speakerArg('a'.repeat(MAX_SPEAKER_NAME)), 'a'.repeat(MAX_SPEAKER_NAME));
+  assert.equal(speakerArg('a'.repeat(MAX_SPEAKER_NAME + 1)), undefined);
+  assert.equal(speakerArg('tab\there'), undefined);
 });
 
 test('a full journal log and a large quest map fit one JournalSync frame', async () => {

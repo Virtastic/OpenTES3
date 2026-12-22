@@ -486,10 +486,12 @@ namespace MWGui
         mGuiModeStates[GM_Rest] = GuiModeState({ mWaitDialog->getProgressBar(), mWaitDialog });
 
         auto spellCreationDialog = std::make_unique<SpellCreationDialog>();
+        mSpellCreationDialog = spellCreationDialog.get();
         mGuiModeStates[GM_SpellCreation] = GuiModeState(spellCreationDialog.get());
         mWindows.push_back(std::move(spellCreationDialog));
 
         auto enchantingDialog = std::make_unique<EnchantingDialog>();
+        mEnchantingDialog = enchantingDialog.get();
         mGuiModeStates[GM_Enchanting] = GuiModeState(enchantingDialog.get());
         mWindows.push_back(std::move(enchantingDialog));
 

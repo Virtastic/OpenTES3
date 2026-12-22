@@ -61,6 +61,7 @@ import { cellOf } from './_dayone.mjs';
 import { jump } from './_trib.mjs';
 import { forceWeather, pinHour, poseNow, reachPose, setupCamera } from './_fixedpose.mjs';
 import { awaitSky, envNum, openPass, webgpuBakeHere } from './_webgpuab.mjs';
+import { profileQuery } from '../frame-profile.mjs';
 import { SERVER_RULES } from '../look-ab.mjs';
 import { SKY_ARRIVE_S, SKY_REGIONS, SKY_WEATHER, WATER_INTERIOR, WATER_SPOTS, WATER_VIEWS, clipVerdict, ripplesVerdict } from '../webgpu-accept-sky.mjs';
 
@@ -90,7 +91,7 @@ export default async function run(ctx) {
   const chromeArgs = UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [];
 
   try {
-    const a = await ctx.launchClient('water', '', { ...BOOT, chromeArgs });
+    const a = await ctx.launchClient('water', profileQuery(), { ...BOOT, chromeArgs });
     try {
       await a.dismissTour().catch(() => {});
       pass.client(a);

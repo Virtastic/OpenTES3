@@ -10,6 +10,7 @@
 #include <components/nif/effect.hpp>
 #include <components/nif/node.hpp>
 #include <components/nif/property.hpp>
+#include <components/nif/texture.hpp>
 #include <stdexcept>
 namespace Nif
 {
@@ -22,6 +23,7 @@ namespace Nif
     void NiGeometry::read(NIFStream*) { throw std::logic_error("stub"); }
     void NiGeometry::post(Reader&) { throw std::logic_error("stub"); }
     std::unique_ptr<btCollisionShape> NiTriShape::getCollisionShape() const { throw std::logic_error("stub"); }
+    std::unique_ptr<btCollisionShape> NiTriStrips::getCollisionShape() const { throw std::logic_error("stub"); } // OT3-1131
     void NiGeometryData::read(NIFStream*) { throw std::logic_error("stub"); }
     void NiTriBasedGeomData::read(NIFStream*) { throw std::logic_error("stub"); }
     void NiTriShapeData::read(NIFStream*) { throw std::logic_error("stub"); }
@@ -39,4 +41,11 @@ namespace Nif
     void NiKeyframeController::post(Reader&) { throw std::logic_error("stub"); }
     void NiSkinInstance::read(NIFStream*) { throw std::logic_error("stub"); }
     void NiSkinInstance::post(Reader&) { throw std::logic_error("stub"); }
+    // OT3-1075: the texture remap test builds NiSourceTexture records.
+    void NiSourceTexture::read(NIFStream*) { throw std::logic_error("stub"); }
+    void NiSourceTexture::post(Reader&) { throw std::logic_error("stub"); }
+    // OT3-1131: the node-collapse test hangs texturing and z-buffer properties on nodes.
+    void NiTexturingProperty::read(NIFStream*) { throw std::logic_error("stub"); }
+    void NiTexturingProperty::post(Reader&) { throw std::logic_error("stub"); }
+    void NiZBufferProperty::read(NIFStream*) { throw std::logic_error("stub"); }
 }

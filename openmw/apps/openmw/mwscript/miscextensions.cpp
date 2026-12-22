@@ -821,6 +821,27 @@ namespace MWScript
             }
         };
 
+        // OT3-1659 (finding 177): true when a Drop is an ORDER for the holder (a client-class
+        // script on a puppet). mRecordId = the item, mCount = the amount. Same deferral as a
+        // spell order (finding 147): an actor the holder has not marked yet gets it at the mark.
+        static bool noteDropOrder(const MWWorld::Ptr& ptr, const ESM::RefId& item, int amount)
+        {
+            if (!MWMP::notesEffectOn(ptr))
+                return false;
+            const bool now = MWMP::ordersPuppet(ptr);
+            if (!now && !MWMP::defersOrder(ptr))
+                return false;
+            MWMP::ScriptNote note = MWMP::effectNote("drop", ptr);
+            note.mOrder = true;
+            note.mRecordId = item.getRefIdString();
+            note.mCount = amount;
+            if (now)
+                MWMP::recordScriptNote(std::move(note));
+            else
+                MWMP::deferOrder(std::move(note));
+            return true;
+        }
+
         template <class R>
         class OpDrop : public Interpreter::Opcode0
         {
@@ -845,6 +866,19 @@ namespace MWScript
 
                 if (!ptr.getClass().isActor())
                     return;
+
+                // OT3-1659 (finding 177): a client-class script dropping an item from a PUPPET
+                // (slaveScript / eleedalScript: a freed slave drops Slave_Bracer_Left/Right) is an
+                // ORDER for the holder: the sim peer's actor drops it, and the peer reports the
+                // item on the ground to everyone. Here the item only leaves the puppet (the
+                // script's GetItemCount reads 0 and it stops); nothing is placed: a local copy
+                // looked like a drop out of the PLAYER's pack, was refused, and the peer's slave
+                // kept its bracers.
+                if (noteDropOrder(ptr, item, amount))
+                {
+                    ptr.getClass().getContainerStore(ptr).remove(item, amount);
+                    return;
+                }
 
                 MWWorld::InventoryStore* invStorePtr = nullptr;
                 if (ptr.getClass().hasInventoryStore(ptr))

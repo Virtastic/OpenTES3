@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // OT3-650 (decision OT3-424): MAIL between characters, with items and gold attached, for two
 // players who are never online together. No auction house: a letter goes to one named character.

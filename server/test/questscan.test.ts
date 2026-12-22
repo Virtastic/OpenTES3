@@ -4,7 +4,8 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { srcMatch } from './srcassert';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,7 +70,7 @@ function run(files: Buffer[][], overrides?: object, masters: string[][] = []) {
     const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
-    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number> };
+    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined, organicLoot: (existsSync(join(out, 'organic-loot.json')) ? j('organic-loot.json') : undefined) as { lists: Record<string, { cn: number; fl: number; e: [string, number][] }>; conts: Record<string, [number, string][]>; refs: Record<string, Record<string, string>> } | undefined };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -183,8 +184,8 @@ test('cycles and unresolved targets are reported, not fatal', () => {
   assert.deepEqual(t.report.cycles[0], ['cyca', 'cycb', 'cyca']);
   const ops = t.stages['q_loop:1'].effects.map((e: { op: string; ref?: string }) => `${e.op}:${e.ref ?? ''}`);
   assert.ok(ops.includes('disable:x') && ops.includes('enable:y'), ops.join(','));
-  assert.match(t.stdout, /unresolved: nosuchscript/);
-  assert.match(t.stdout, /cycle: cyca -> cycb -> cyca/);
+  srcMatch(t.stdout, /unresolved: nosuchscript/);
+  srcMatch(t.stdout, /cycle: cyca -> cycb -> cyca/);
 });
 
 test('a later file in the load order replaces a script and adds a stage', () => {
@@ -320,6 +321,29 @@ test('run classes: GetCollidingPC / GetStandingPC read the player (OT3-307)', ()
   assert.deepEqual([c.blocked.run, c.blocked.why, c.blocked.analysis.readsPlayer], ['client', ['reads-player'], ['pc-func:getcollidingpc']]);
 });
 
+// OT3-1063 finding 053: the engine's own player locals (OnPCEquip, OnPCAdd, OnPCDrop, OnPCHitMe,
+// OnPCRepair, PCSkipEquip) are declared by the script that reads them; declared, they still read
+// the player. Vanilla's theranaSkirtScript and brownBookScript, word for word.
+test('run classes: a declared OnPCEquip / PCSkipEquip reads the player (finding 053)', () => {
+  const book = (id: string, script: string) => record('BOOK', [['NAME', z(id)], ['SCRI', z(script)]]);
+  const clot = (id: string, script: string) => record('CLOT', [['NAME', z(id)], ['SCRI', z(script)]]);
+  const c = run([[
+    scpt('theranaskirtscript', 'Begin theranaSkirtScript\n\nshort OnPCEquip\n\nif ( OnPCEquip == 1 )\n\tSet "Therana".wearingClothes to 1\nelse\n\tSet "Therana".wearingClothes to 0\nendif\n\nEnd'),
+    clot("therana's skirt", 'theranaSkirtScript'),
+    scpt('councilortopicstelvanni', 'Begin CouncilorTopicsTelvanni\n\nAddTopic "Master Aryon"\n\nEnd'),
+    scpt('brownbookscript', 'Begin brownBookScript\n\nshort doOnce\nshort OnPCEquip\n\nif ( doOnce == 1 )\n\tReturn\nendif\n\nif ( OnActivate == 1 )\n\tStartScript CouncilorTopicsTelvanni\n\tSet doOnce to 1\n\tActivate\nendif\n\nif ( OnPCEquip == 1 )\n\tStartScript CouncilorTopicsTelvanni\n\tSet doOnce to 1\nendif\n\nEnd'),
+    book('bk_brownbook426', 'brownBookScript'),
+    scpt('skipper', 'Begin Skipper\nshort PCSkipEquip\nset PCSkipEquip to 1\nEnd'), book('bk_skip', 'Skipper'),
+    // an ordinary local stays an ordinary local
+    scpt('counter', 'Begin Counter\nshort onpcount\nset onpcount to onpcount + 1\nif ( onpcount > 3 )\n  Disable\nendif\nEnd'), acti('ctr', 'Counter'),
+  ]]).classes;
+  assert.deepEqual([c.theranaskirtscript.run, c.theranaskirtscript.why, c.theranaskirtscript.analysis.readsPlayer], ['client', ['reads-player'], ['onpc']]);
+  assert.deepEqual([c.brownbookscript.run, c.brownbookscript.why, c.brownbookscript.analysis.readsPlayer], ['client', ['reads-player'], ['onpc']]);
+  assert.equal(c.brownbookscript.analysis.onActivate, true);
+  assert.deepEqual([c.skipper.run, c.skipper.analysis.readsPlayer], ['client', ['onpc']], 'writing PCSkipEquip acts on the player');
+  assert.deepEqual([c.counter.run, c.counter.why], ['world', ['world-only']]);
+});
+
 test('run classes: the overrides file is applied last', () => {
   const c = run([runRecs()], { _comment: 'x', overrides: { PlayerRead: { run: 'world', reason: 'test' } } }).classes;
   assert.deepEqual([c.playerread.run, c.playerread.why], ['world', ['override', 'reads-player']]);
@@ -337,7 +361,7 @@ test('run classes: every script has exactly one of world/client/both, and the re
   }
   assert.deepEqual(t.report.scriptRun.counts, counts);
   assert.equal(t.report.scriptRun.reasons.unreferenced + (t.report.scriptRun.reasons.ambient ?? 0), counts.both);
-  assert.match(t.stdout, /Run classes: world \d+, client \d+, both \d+; reasons: /);
+  srcMatch(t.stdout, /Run classes: world \d+, client \d+, both \d+; reasons: /);
 });
 
 test('both scripts: every place the content still names an unreferenced script is listed (OT3-451 #13)', () => {
@@ -368,8 +392,8 @@ test('both scripts: every place the content still names an unreferenced script i
   assert.equal(b.unreferencedWithSites, 3);
   assert.deepEqual(b.unreferencedSites.watched, { scriptrunning: 1, stopscript: 1 });
   assert.deepEqual(b.unreferencedSites.loner2, { mention: 1 });
-  assert.match(t.stdout, /Both scripts: 4 \(ambient 1, unreferenced 3\); 3 unreferenced named elsewhere/);
-  assert.match(t.stdout, /unreferenced but named: watched \(scriptrunning 1, stopscript 1;/);
+  srcMatch(t.stdout, /Both scripts: 4 \(ambient 1, unreferenced 3\); 3 unreferenced named elsewhere/);
+  srcMatch(t.stdout, /unreferenced but named: watched \(scriptrunning 1, stopscript 1;/);
 });
 
 test('the checked-in overrides file parses', async () => {
@@ -412,8 +436,8 @@ test('ref effects: every kind, through a StartScript chain from a dialogue resul
   assert.ok(!e.some((x) => x.cmd === 'sethealth' && x.args[0] === '50'), 'SetHealth 50 is not a kill');
   const byOp = t.report.refEffects.byOp;
   for (const op of ['disable', 'enable', 'delete', 'move', 'additem', 'removeitem', 'kill', 'startcombat', 'lock', 'unlock', 'aifollow', 'aiescort', 'aitravel', 'resurrect']) assert.ok(byOp[op] > 0, op);
-  assert.match(t.stdout, /Ref effects \(questGlobal\): \d+/);
-  assert.match(t.stdout, /Phase-relevant refs: \d+ in \d+ cells/);
+  srcMatch(t.stdout, /Ref effects \(questGlobal\): \d+/);
+  srcMatch(t.stdout, /Phase-relevant refs: \d+ in \d+ cells/);
 });
 
 test('ref effects: implicit targets (dialogue speaker, attached object, bare StartScript) and player effects', () => {
@@ -494,7 +518,7 @@ test('phase locks: FLTV / KNAM / TNAM of phase-relevant refs only; a plugin edit
   assert.equal(t.locks.home[rk('untouched')], undefined, 'a ref no quest touches is not in the table');
   assert.equal(t.locks.home[rk('giver')], undefined, 'an unlocked phase ref is not in the table');
   assert.ok(t.report.locks.allLocked >= 4 && t.report.locks.phaseLocked === 3, JSON.stringify(t.report.locks));
-  assert.match(t.stdout, /Content locks: 3 phase-relevant refs locked/);
+  srcMatch(t.stdout, /Content locks: 3 phase-relevant refs locked/);
   // A plugin re-places the pebble without a lock: the later file's ref replaces the master's.
   const plugin = [locked('Home', [[(1 << 24) | (HOME.indexOf('pebble') + 1), 'pebble']])];
   const t2 = run([recs, plugin], undefined, [[], ['f0.esm']]);
@@ -512,7 +536,7 @@ test('report.blindSpots counts uncaptured statements, quest kinds and unattribut
   assert.equal(bs.statementsWithoutTables.placeatpc, 1);
   assert.equal(bs.quests.total, Object.keys(t.quests).length);
   assert.equal(typeof bs.unattributedGlobalsGated, 'number');
-  assert.match(t.stdout, /Blind spots: /);
+  srcMatch(t.stdout, /Blind spots: /);
 });
 
 // OT3-504 (solvability #8): the journal id's prefix decides main/faction (the setter's speaker
@@ -565,6 +589,130 @@ test('phase-relevant refs: a door a script locks beside a per-character global i
     'listed for the effect check (ungated), so enforce does not refuse the renter');
 });
 
+// OT3-1429 (s1185): bandenIndarysScript hides Indarys Manor's lord from a Redoran by GetPCRank.
+// A faction read is per character, so the ref is phase-relevant; a GetPCCell read is not.
+test('phase-relevant refs: a ref a script shows or hides by the player\'s faction rank (rival stronghold lords)', () => {
+  const room = ['banden', 'cellread'];
+  const t = run([[
+    glob('gamehour'),
+    scpt('bandenscript', ['Begin BandenScript', 'if ( CellChanged == 0 )', '  Return', 'endif',
+      'if ( GetPCRank "Redoran" == -1 )', '  Enable', 'else', '  Disable', 'endif', 'End'].join('\n')),
+    npc('banden', 'BandenScript'),
+    scpt('cellscript', 'Begin CellScript\nif ( GetPCCell "Home" == 1 )\n  Disable\nendif\nEnd'), npc('cellread', 'CellScript'),
+    cellRefs('Manor', room.map((id, i): [number, string] => [i + 1, id])),
+  ]]);
+  const key = (id: string) => `c:${room.indexOf(id) + 1}:0`;
+  assert.deepEqual(t.refs.manor?.[key('banden')]?.ops, ['disable', 'enable'], JSON.stringify(t.refs));
+  assert.equal(t.refs.manor?.[key('cellread')], undefined, 'a GetPCCell read stays shared');
+});
+
+// OT3-1577 (finding 053): the six Telvanni Mouths hide themselves on `GetDeadCount "<councillor>" > 0`.
+// The tally is the character's own (a councillor's death is the killer's fork); on the peer the
+// script read the world's tally, which never moves, so the Mouth never vanished, even for the
+// killer. araraUvulasScript word for word; Ilnori's (a `change` another script sets) and an arena
+// fighter's (a StartCombat) stay world, and so do their refs.
+test('finding 053: a death-gated self-disable (the Telvanni Mouths) is client class and its ref is phase-relevant', () => {
+  const room = ['arara uvulas', 'ilnori_faustus', 'fighter'];
+  const t = run([[
+    glob('gamehour'),
+    scpt('ararauvulasscript', 'Begin araraUvulasScript\n\nshort noLore\n\nif ( CellChanged == 0 )\n\treturn\nendif\n\nif ( GetDeadCount "Neloth" > 0 )\n\tDisable\nendif\n\nEnd'),
+    npc('arara uvulas', 'araraUvulasScript'),
+    scpt('ilnoriscript', 'Begin IlnoriScript\nshort change\nshort doonce\nif ( doonce = 0 )\n\tif ( change == 1 )\n\t\tDisable\n\t\tset doonce to 1\n\tendif\nendif\nif ( getdeadcount ilnori_faustus >= 1 )\n\tdisable\nendif\nEnd'),
+    npc('ilnori_faustus', 'IlnoriScript'),
+    scpt('fightscript', 'Begin FightScript\nif ( GetDeadCount "fore" > 0 )\n\tStartCombat "fore"\nendif\nEnd'),
+    npc('fighter', 'FightScript'),
+    cellRefs('Council', room.map((id, i): [number, string] => [i + 1, id])),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.ararauvulasscript.run, c.ararauvulasscript.why, c.ararauvulasscript.analysis.readsPlayer], ['client', ['reads-player'], ['dead-count']]);
+  assert.equal(c.ilnoriscript.run, 'world', 'a local another script sets is not a death gate');
+  assert.equal(c.fightscript.run, 'world', 'a death-gated fight is not a self-disable');
+  const key = (id: string) => `c:${room.indexOf(id) + 1}:0`;
+  assert.deepEqual(t.refs.council?.[key('arara uvulas')], { id: 'arara uvulas', ops: ['disable'], stages: [] }, JSON.stringify(t.refs));
+  assert.equal(t.refs.council?.[key('ilnori_faustus')], undefined);
+  assert.ok((t.refEffects.unattributed as Eff[]).some((e) => e.target === 'arara uvulas' && e.op === 'disable'),
+    'listed for the effect check, so enforce does not refuse the killer');
+});
+
+// OT3-1579 (finding 116): MS_JobHunt's Ilnori Faustus and Therdon leave (Disable) on a `change` local
+// that only a dialogue-started CellCheck script sets: the character's own object local. On the peer
+// the first talker's forwarded value sent them away for everyone. IlnoriScript word for word; a twin
+// whose gate the peer's own world script sets stays world.
+test('finding 116: a self-disable gated by a local only the character writes (Ilnori, Therdon) is client class and its ref is phase-relevant', () => {
+  const room = ['ilnori_faustus', 'twin', 'lone'];
+  const ilnori = 'Begin IlnoriScript\n\nshort change\nshort nolore\nshort doonce\nshort doonceB\n\nif ( doonce = 0 )\n\tif ( change == 1 )\n\t\tDisable\n\t\tset doonce to 1\n\tendif\nendif\n\nif ( doonceB = 0 )\n\tif ( getdeadcount ilnori_faustus >= 1 )\n\t\tif ( CellChanged == 1 )\n\t\t\tdisable\n\t\t\tset doonceB to 1\n\t\tendif\n\tendif\nendif\n\nEnd';
+  const t = run([[
+    glob('gamehour'),
+    dial('become an adventurer', 0),
+    info({ id: 'i1', actor: 'ilnori_faustus', result: 'Journal "MS_JobHunt" 1\r\nStartScript IlnoriCellCheck' }),
+    scpt('ilnoricellcheck', 'Begin IlnoriCellCheck\n\nif ( GetJournalIndex "MS_JobHunt" == 1 )\n\tif ( CellChanged == 1 )\n\t\tset ilnori_faustus.change to 1\n\t\tStopScript, IlnoriCellCheck\n\tendif\nendif\n\nEnd'),
+    scpt('ilnoriscript', ilnori), npc('ilnori_faustus', 'IlnoriScript'),
+    scpt('twinscript', ilnori.replace('IlnoriScript', 'TwinScript')), npc('twin', 'TwinScript'),
+    scpt('twinworld', 'Begin TwinWorld\nif ( GetSecondsPassed > 0 )\n\tset twin.change to 1\nendif\nEnd'), npc('lone', 'TwinWorld'),
+    cellRefs('Craftsmen', room.map((id, i): [number, string] => [i + 1, id])),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.ilnoriscript.run, c.ilnoriscript.analysis.readsPlayer], ['client', ['member-gate']]);
+  assert.equal(c.twinscript.run, 'world', 'a gate the peer\'s own world script writes stays world');
+  const key = (id: string) => `c:${room.indexOf(id) + 1}:0`;
+  assert.deepEqual(t.refs.craftsmen?.[key('ilnori_faustus')]?.ops, ['disable'], JSON.stringify(t.refs));
+  assert.equal(t.refs.craftsmen?.[key('twin')], undefined);
+});
+
+// OT3-1580 (finding 117): Therdon2Script (the smithy) Enables Therdon there once his tavern self's
+// `change` is 1 -- another object's local, written only by the dialogue-started TherdonCellCheck.
+// On the peer the first talker's value showed Therdon2 to everyone. Now a member-gate (client
+// class, ref phase-relevant), and member-reads.json names Therdon's ref so the server can restore
+// the character's own `change` at login. A twin whose gate a world script writes stays world.
+test('finding 117: a toggle gated by ANOTHER object\'s local only the character writes (Therdon2) is client class; member-reads names that ref', () => {
+  const t2 = 'Begin Therdon2Script\n\nshort giveitem\nshort nolore\nshort doonce\nshort doonceB\n\nif ( therdon.change == 1 )\n\tif ( getdeadcount therdon < 1 )\n\t\tif ( doonce = 0 )\n\t\t\tEnable\n\t\t\tset doonce to 1\n\t\tendif\n\tendif\nelseif ( doonceB = 0 )\n\tDisable\n\tset doonceB to 1\nendif\n\nEnd';
+  const t = run([[
+    glob('gamehour'),
+    dial('smithing work', 0),
+    info({ id: 'i1', actor: 'therdon', result: 'Journal "MS_JobHunt" 20\r\nStartScript TherdonCellCheck' }),
+    scpt('therdoncellcheck', 'Begin TherdonCellCheck\n\nif ( CellChanged == 1 )\n\tset therdon.change to 1\n\tStopScript, TherdonCellCheck\nendif\n\nEnd'),
+    scpt('therdonscript', 'Begin TherdonScript\n\nshort change\nshort doonce\n\nif ( doonce = 0 )\n\tif ( change == 1 )\n\t\tDisable\n\t\tset doonce to 1\n\tendif\nendif\n\nEnd'),
+    npc('therdon', 'TherdonScript'),
+    scpt('therdon2script', t2), npc('therdon2', 'Therdon2Script'),
+    scpt('twinscript', 'Begin TwinScript\nshort change\nEnd'), npc('twin', 'TwinScript'),
+    scpt('twin2script', t2.replace('Therdon2Script', 'Twin2Script').replace(/therdon/g, 'twin')), npc('twin2', 'Twin2Script'),
+    scpt('twinworld', 'Begin TwinWorld\nif ( GetSecondsPassed > 0 )\n\tset twin.change to 1\nendif\nEnd'), npc('lone', 'TwinWorld'),
+    cellRefs('Tavern', [[1, 'therdon'], [3, 'twin'], [5, 'lone']]),
+    cellRefs('Smithy', [[2, 'therdon2'], [4, 'twin2']]),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.therdon2script.run, c.therdon2script.analysis.readsPlayer], ['client', ['member-gate']]);
+  assert.equal(c.twin2script.run, 'world', 'a gate the peer\'s own world script writes stays world');
+  assert.deepEqual(t.refs.smithy?.['c:2:0']?.ops, ['disable', 'enable'], JSON.stringify(t.refs.smithy));
+  assert.equal(t.refs.smithy?.['c:4:0'], undefined);
+  assert.deepEqual(t.memberReads, { tavern: { 'c:1:0': ['change'] } }, 'only refs a CLIENT script reads across objects');
+});
+
+// OT3-1580 (finding 117, pass 45's lead b): MS_HolyElf's highPocketsScript Disables High Pockets on
+// `disable == 1`, which only the dialogue-started HolmarCellCheck writes (stage 100/200, next cell).
+// On the peer one character's ending sent him away for every friend, who could then never start
+// MS_HolyElf. Its other lines are a RemoveItem from his own pack (a phase ref's item fact) and an
+// OnDeath that writes Holmar's local (granted to the killers): client class is right for all three.
+test('finding 117: highPocketsScript (own RemoveItem, OnDeath writing another local) is a member-gate too', () => {
+  const hp = 'Begin highPocketsScript\n\nshort change\nshort control\nshort disable\nshort nolore\nshort doonce\n\nif ( disable == 1 )\n\tif ( doonce = 0 )\n\t\tDisable\n\t\tset doonce to 1\n\tendif\nendif\n\nif ( change == 1 )\n\tRemoveItem common_pants_06 1\n\tRemoveItem "ring of icegrip" 1\n\tset change to 2\nendif\n\nif ( OnDeath == 1 )\n\tset holmar.elfdeath to 1\nendif\n\nEnd';
+  const t = run([[
+    glob('gamehour'),
+    dial('ms_holyelf', 4), info({ id: 's100', index: 100, text: 'Done.' }),
+    dial('sermons', 0),
+    info({ id: 'i1', actor: 'high_pockets', result: 'Journal "MS_HolyElf" 100\r\nStartScript HolmarCellCheck' }),
+    scpt('holmarcellcheck', 'begin HolmarCellCheck\n\nif ( GetJournalIndex MS_HolyElf = 100 )\n\tif ( CellChanged == 1 )\n\t\tset holmar.disable to 1\n\t\tset high_pockets.disable to 1\n\t\tStopScript HolmarCellCheck\n\tendif\nendif\n\nEnd'),
+    scpt('highpocketsscript', hp), npc('high_pockets', 'highPocketsScript'),
+    scpt('twinscript', hp.replace('highPocketsScript', 'TwinScript').replace('RemoveItem common_pants_06 1', 'player->RemoveItem common_pants_06 1')), npc('twin', 'TwinScript'),
+    scpt('twinworld', 'Begin TwinWorld\nif ( GetSecondsPassed > 0 )\n\tset twin.disable to 1\nendif\nEnd'), npc('lone', 'TwinWorld'),
+    cellRefs('Godsreach', [[1, 'high_pockets'], [2, 'twin'], [3, 'lone']]),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.highpocketsscript.run, c.highpocketsscript.analysis.readsPlayer], ['client', ['member-gate']]);
+  assert.equal(c.twinscript.run !== 'world' && c.twinscript.analysis.readsPlayer.includes('member-gate'), false,
+    'a RemoveItem on the player is not its own pack: not this grammar');
+  assert.ok(t.refs.godsreach?.['c:1:0']?.ops.includes('disable'), JSON.stringify(t.refs.godsreach));
+});
+
 test('OT3-717: phase-ref-effects.json names each stage\'s writers (a dialogue result, a script, a StartScript chain\'s last script)', () => {
   const t = run([[
     dial('hh_guard', 4), info({ id: 's50', index: 50, text: 'Drarel' }),
@@ -578,4 +726,238 @@ test('OT3-717: phase-ref-effects.json names each stage\'s writers (a dialogue re
   assert.deepEqual(t.refEffects.writers['hh_guard:50'], ['info:greeting 5:g1', 'script:chained', 'script:ringsummon']);
   const en = effs(t, 'hh_guard:50').filter((e) => e.op === 'enable' && e.target === 'drarel');
   assert.deepEqual(en.map((e) => e.source), ['info:greeting 5:g1'], 'only the greeting makes the enable');
+});
+
+// OT3-1063 finding 052: guard-refs.json names every placed NPC whose dialogue can lower the bounty,
+// not only class Guard: a Thieves Guild fixer's "price on your head" (Choice 1 of the fixer's own
+// line, an info with no speaker filter of its own) and a quest giver's reward (SetPCCrimeLevel 0).
+// A fine paid to them was logged quest.crime_drop_nonguard and counted as an anomaly against the
+// honest player, and fineGuardCheck = "enforce" refused it.
+test('finding 052: the fine speakers are the guards, the fixers of a fine topic and the quest givers who clear a bounty', () => {
+  const dir = tmpDir('questscan-fine-');
+  try {
+    const npcRec = (id: string, cls: string, faction = '') => record('NPC_', [['NAME', z(id)], ['CNAM', z(cls)], ...(faction ? [['ANAM', z(faction)] as Sub] : [])]);
+    const recs = [
+      npcRec('imperial guard', 'Guard'),
+      npcRec('phane rielle', 'Thief', 'Thieves Guild'),
+      npcRec('habasi', 'Thief', 'Thieves Guild'),
+      npcRec('torasa aram', 'Commoner'),
+      npcRec('arrille', 'Trader'),
+      npcRec('tg cutpurse', 'Thief', 'Thieves Guild'),
+      dial('price on your head', 0),
+      info({ id: 'p1', actor: 'phane rielle', text: 'Word on the street is...', result: 'Choice "Thanks. I\'ll pay it." 1 "No thanks." 2' }),
+      info({ id: 'p2', text: "Smart thinking. I'll take care of everything.", conds: [['01500', 1]], result: 'Player->RemoveItem Gold_001 CrimeGoldDiscount\r\nSetPCCrimeLevel 0\r\nPayFineThief' }),
+      info({ id: 'p3', faction: 'Thieves Guild', text: 'There are those that can take care of that.' }),
+      dial('south wall', 0),
+      info({ id: 's1', actor: 'habasi', text: 'Well done.', result: 'Journal TG_BalmoraDefenses 100\r\nSetPCCrimeLevel 0\r\nPayFineThief' }),
+      dial('boots of blinding speed', 0),
+      info({ id: 'b1', actor: 'torasa aram', text: 'Thief!', result: 'SetPCCrimeLevel 10000\r\nSet PCThief to 1\r\nGoodbye' }),
+      dial('wares', 0),
+      info({ id: 'w1', actor: 'arrille', text: 'Nothing.', result: '; PayFine is not called here\r\nGoodbye' }),
+      cellRefs('Balmora, South Wall Cornerclub', [[1, 'habasi'], [2, 'tg cutpurse'], [3, 'arrille']]),
+      cellRefs('Sadrith Mora, Wolverine Hall', [[4, 'phane rielle'], [5, 'torasa aram'], [6, 'imperial guard']]),
+    ];
+    const p = join(dir, 'f0.esm');
+    writeFileSync(p, Buffer.concat([header(), ...recs]));
+    const out = join(dir, 'out');
+    const ov = join(dir, 'overrides.json');
+    writeFileSync(ov, JSON.stringify({ overrides: {} }));
+    const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, p], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const g = JSON.parse(readFileSync(join(out, 'guard-refs.json'), 'utf8')) as Record<string, Record<string, number>>;
+    const named = (cellKey: string) => Object.keys(g[cellKey] ?? {}).sort();
+    // FRMR n of f0 is c:n:0.
+    assert.deepEqual(named('balmora, south wall cornerclub'), ['c:1:0'], 'Habasi clears a bounty in her reward; the cutpurse and the trader never do');
+    assert.deepEqual(named('sadrith mora, wolverine hall'), ['c:4:0', 'c:6:0'], 'the fixer Phane Rielle and the guard; Torasa Aram only RAISES a bounty');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// OT3-1063 (finding 097): MoonAndStar writes A2_6_Incarnate 50, then (after two GetPCRank ifs) starts
+// All_Hortator / All_Nerevarine and adds the Hortator topics. The statements after a nested if were
+// put in a block of their own, with no stage: party credit never handed those topics on, and never
+// started the driver scripts, so a friend credited the stage was never named Hortator by them.
+test('finding 097: a writer\'s statements after a nested if keep its stage; the quest-driver scripts it starts are listed', () => {
+  const t = run([[
+    dial('q_star', 4),
+    info({ id: 'n', name: true, text: 'The Star' }),
+    info({ id: 's29', index: 29, text: 'At the hand.' }),
+    info({ id: 's50', index: 50, text: 'I took the ring.', finished: true }),
+    dial('the ring', 0),
+    info({ id: 'r1', actor: 'azura', result: [
+      'Journal "q_star" 50',
+      'if ( GetPCRank, Redoran >= 0 )',
+      '\tmodFactionReaction, "Redoran", "Nerevarine", 4',
+      'endif',
+      'StartScript All_Count',
+      'StartScript Mover',
+      'AddTopic "house hortator"',
+    ].join('\n') }),
+    scpt('all_count', 'Begin All_Count\nif ( GetJournalIndex q_star >= 50 )\n\tif ( GetJournalIndex q_star >= 29 )\n\t\tJournal q_named 50\n\t\tStopScript All_Count\n\tendif\nendif\nEnd'),
+    scpt('mover', 'Begin Mover\nif ( GetJournalIndex q_star >= 50 )\n\tPlayer->PositionCell 0 0 0 0 "Somewhere"\n\tStopScript Mover\nendif\nEnd'),
+  ]]);
+  assert.deepEqual(t.quests.q_star.topics?.['50'], ['house hortator'], 'the AddTopic after the nested if is the stage\'s');
+  assert.deepEqual(t.quests.q_star.scripts?.['50'], ['all_count'],  'the journal-only driver is listed; a script that moves the player never is');
+});
+
+// OT3-1593 (finding 129): a container's script that counts its own contents runs on the character's
+// client. Every chest is the character's own copy (OT3-82); the peer keeps the shared row, so on the
+// peer landDeedChest (HH_ReplaceDocs) never saw the fake deed a character put in, and
+// sirilonweChest (MG_ReturnBook) always saw the book the content places there. landDeedChest word
+// for word; a creature's own ammo count (replenishammo) and a chest that counts ANOTHER ref's
+// contents stay world.
+test('finding 129: a container script counting its own contents (landDeedChest, sirilonweChest) is client class', () => {
+  const cont = (id: string, script: string) => record('CONT', [['NAME', z(id)], ['SCRI', z(script)], ['FLAG', i32(8)]]);
+  const crea = (id: string, script: string) => record('CREA', [['NAME', z(id)], ['SCRI', z(script)]]);
+  const t = run([[
+    glob('gamehour'),
+    scpt('odralhelviscript', 'begin odralHelviScript\n;for HH_ReplaceDocs\nshort replacedDocs\nend odralHelviScript'),
+    npc('odral helvi', 'odralHelviScript'),
+    scpt('landdeedchest', 'Begin landDeedChest\n;for HH_ReplaceDocs\n;short replacedDocs in "Odral Helvi"\nif ( GetItemCount "bk_landdeedfake_hhrd" > 0 )\n\tif ( "Odral Helvi".replacedDocs == 0 )\n\t\tSet "Odral Helvi".replacedDocs to 1\n\tendif\nelse\n\tif ( "Odral Helvi".replacedDocs == 1 )\n\t\tSet "Odral Helvi".replacedDocs to 0\n\tendif\nendif\nEnd'),
+    cont('chest_small_02_hhrd', 'landDeedChest'),
+    scpt('replenishammo', 'Begin replenishammo\nIf ( GetItemCount centurion_projectile_dart < 2 )\n\tadditem "centurion_projectile_dart" 5\nendif\nEnd'),
+    crea('centurion_projectile', 'replenishammo'),
+    scpt('otherchest', 'Begin otherChest\nif ( "chest_small_02_hhrd"->GetItemCount "bk_landdeedfake_hhrd" > 0 )\n\tPlaySound "Door Open"\nendif\nEnd'),
+    cont('other_chest', 'otherChest'),
+    cellRefs('Records', [[1, 'chest_small_02_hhrd'], [2, 'other_chest'], [3, 'centurion_projectile']]),
+    cellRefs('Caldera', [[4, 'odral helvi']]),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.landdeedchest.run, c.landdeedchest.why], ['client', ['container-view']]);
+  assert.equal(c.replenishammo.run, 'world', 'a creature\'s own inventory is the peer\'s');
+  assert.equal(c.otherchest.run, 'world', 'another ref\'s count is not this copy');
+});
+
+// OT3-1594 (finding 130): an attached client-class script that SETS another object's local in
+// another cell (landDeedChest in the Hlaalu records sets Odral Helvi's replacedDocs in Caldera)
+// is listed in member-writes.json, writer cell -> target cell -> ref -> locals, so the server can
+// accept that write for the character and the client can watch it. A world script's write, and a
+// write to an object in the writer's own cell, are not listed.
+test('finding 130: member-writes lists the cross-cell object locals a client-class script sets', () => {
+  const cont = (id: string, script: string) => record('CONT', [['NAME', z(id)], ['SCRI', z(script)], ['FLAG', i32(8)]]);
+  const t = run([[
+    glob('gamehour'),
+    scpt('odralhelviscript', 'begin odralHelviScript\nshort replacedDocs\nshort near\nend odralHelviScript'),
+    npc('odral helvi', 'odralHelviScript'),
+    npc('clerk', 'odralHelviScript'),
+    scpt('landdeedchest', 'Begin landDeedChest\nif ( GetItemCount "bk_landdeedfake_hhrd" > 0 )\n\tif ( "Odral Helvi".replacedDocs == 0 )\n\t\tSet "Odral Helvi".replacedDocs to 1\n\t\tset clerk.near to 1\n\tendif\nelse\n\tSet "Odral Helvi".replacedDocs to 0\nendif\nEnd'),
+    cont('chest_small_02_hhrd', 'landDeedChest'),
+    scpt('worldwriter', 'Begin worldWriter\nif ( GetSecondsPassed > 0 )\n\tset "odral helvi".near to 1\nendif\nEnd'),
+    npc('lone', 'worldWriter'),
+    cellRefs('Records', [[1, 'chest_small_02_hhrd'], [2, 'clerk'], [3, 'lone']]),
+    cellRefs('Caldera', [[4, 'odral helvi']]),
+  ]]);
+  assert.equal(t.classes.landdeedchest.run, 'client');
+  assert.notEqual(t.classes.worldwriter.run, 'client');
+  assert.deepEqual(t.memberWrites, { records: { caldera: { 'c:4:0': ['replaceddocs'] } } }, JSON.stringify(t.memberWrites));
+});
+
+// OT3-1595 (finding 131): a client-class GLOBAL script started from dialogue (TherdonCellCheck)
+// sets an NPC's local on CellChanged, from whatever cell the player is in. Its rows are keyed
+// "script:<id>" (no writer cell); the server honours them while that script runs for the character.
+test('finding 131: member-writes lists a dialogue-started global script\'s object-local writes under script:<id>', () => {
+  const t = run([[
+    glob('gamehour'),
+    scpt('therdonscript', 'begin therdonScript\nshort change\nend therdonScript'),
+    npc('therdon', 'therdonScript'),
+    scpt('therdoncellcheck', 'Begin TherdonCellCheck\nif ( CellChanged == 1 )\n\tset therdon.change to 1\n\tStopScript, TherdonCellCheck\nendif\nEnd'),
+    dial('drink away', 0), info({ id: 'd1', actor: 'therdon', result: 'StartScript TherdonCellCheck' }),
+    cellRefs('Mournhold, The Winged Guar', [[7, 'therdon']]),
+  ]]);
+  assert.equal(t.classes.therdoncellcheck.run, 'client');
+  assert.deepEqual(t.memberWrites, { 'script:therdoncellcheck': { 'mournhold, the winged guar': { 'c:7:0': ['change'] } } }, JSON.stringify(t.memberWrites));
+});
+
+// OT3-1607 (finding 137): a plant (Organic/Respawn CONT) whose entry is a levelled list is written
+// to organic-loot.json with the lists it reaches (nested too), its entries and its placed refs, so
+// the server can roll each character's own copy. A plain chest and a plant of fixed items are not.
+test('finding 137: organic-loot.json holds each plant record\'s levelled entries and its refs', () => {
+  const npco = (n: number, id: string) => { const b = Buffer.alloc(36); b.writeInt32LE(n, 0); b.write(id, 4, 'latin1'); return b; };
+  const i16 = (v: number) => { const b = Buffer.alloc(2); b.writeInt16LE(v, 0); return b; };
+  const levi = (id: string, cn: number, fl: number, e: [string, number][]) => record('LEVI', [['NAME', z(id)], ['DATA', i32(fl)], ['NNAM', u8(cn)], ['INDX', i32(e.length)],
+    ...e.flatMap(([i, l]): Sub[] => [['INAM', z(i)], ['INTV', i16(l)]])]);
+  const cont = (id: string, flag: number, items: [number, string][]) => record('CONT', [['NAME', z(id)], ['FLAG', i32(flag)], ...items.map(([n, i]): Sub => ['NPCO', npco(n, i)])]);
+  const t = run([[
+    levi('random_pearl', 50, 0, [['ingred_pearl_01', 1]]),
+    levi('random_outer', 10, 2, [['random_pearl', 1], ['ingred_ash_salts_01', 5]]),
+    cont('kollop_01', 3, [[1, 'random_pearl']]),
+    cont('flora_mix', 3, [[2, 'random_outer']]),
+    cont('flora_fixed', 3, [[1, 'ingred_marshmerrow_01']]),
+    cont('chest_lev', 8, [[1, 'random_pearl']]),
+    cellRefs('Bitter Coast', [[1, 'kollop_01'], [2, 'flora_mix'], [3, 'flora_fixed'], [4, 'chest_lev']]),
+  ]]);
+  const l = t.organicLoot!;
+  assert.ok(l, 'organic-loot.json written');
+  assert.deepEqual(l.conts, { kollop_01: [[1, 'random_pearl']], flora_mix: [[2, 'random_outer']] });
+  assert.deepEqual(l.lists.random_pearl, { cn: 50, fl: 0, e: [['ingred_pearl_01', 1]] });
+  assert.deepEqual(l.lists.random_outer, { cn: 10, fl: 2, e: [['random_pearl', 1], ['ingred_ash_salts_01', 5]] });
+  assert.deepEqual(l.refs['bitter coast'], { 'c:1:0': 'kollop_01', 'c:2:0': 'flora_mix' });
+});
+
+// OT3-1636 (finding 162): Bloodmoon's ColonyBaroShip shows Baro Egnatius's ship (hull, trapdoor, door)
+// exactly while Baro stands. Baro is the character's (ColonyBaro: client class, toggled on
+// ColonyService / CO_5), but the mirror script was world class: the peer read its own Baro at the
+// content default and kept the ship moored for everyone from day one. ColonyBaroShip word for word
+// (ColonyBaro cut to its toggle); a twin mirroring a ref only a world script toggles stays world.
+test('finding 162: a self-toggle mirroring a client-toggled ref\'s GetDisabled (Baro\'s ship) is client class and its refs are phase-relevant', () => {
+  const ship = 'Begin ColonyBaroShip\n\nif ( "Baro Egnatius"->GetDisabled == 1 )\n\tif ( GetDisabled == 0 )\n\t\tDisable\n\tendif\nelseif ( "Baro Egnatius"->GetDisabled == 0 )\n\tif ( GetDisabled == 1 )\n\t\tEnable\n\tendif\nendif\n\n\nEnd';
+  const room = ['baro egnatius', 'ex_co_ship_baro', 'lone', 'twin_ship'];
+  const t = run([[
+    glob('colonyservice'),
+    scpt('colonybaro', 'Begin ColonyBaro\nif ( GetJournalIndex CO_5 >= 70 )\n\tDisable\nendif\nif ( GetDisabled == 1 )\n\tif ( ColonyService >= 5 )\n\t\tEnable\n\tendif\nendif\nEnd'),
+    npc('baro egnatius', 'ColonyBaro'),
+    scpt('colonybaroship', ship), npc('ex_co_ship_baro', 'ColonyBaroShip'),
+    scpt('loneworld', 'Begin LoneWorld\nif ( GetSecondsPassed > 0 )\n\tDisable\nendif\nEnd'), npc('lone', 'LoneWorld'),
+    scpt('twinship', ship.replace('ColonyBaroShip', 'TwinShip').replace(/Baro Egnatius/g, 'lone')), npc('twin_ship', 'TwinShip'),
+    cellRefs('Raven Rock', room.map((id, i): [number, string] => [i + 1, id])),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.colonybaroship.run, c.colonybaroship.analysis.readsPlayer], ['client', ['mirror-gate']]);
+  assert.equal(c.twinship.run, 'world', 'a mirror of a ref only a world script toggles stays world');
+  const key = (id: string) => `c:${room.indexOf(id) + 1}:0`;
+  assert.deepEqual(t.refs['raven rock']?.[key('ex_co_ship_baro')]?.ops, ['disable', 'enable'], JSON.stringify(t.refs));
+  assert.equal(t.refs['raven rock']?.[key('twin_ship')], undefined);
+});
+
+// OT3-1638 (finding 164): Tribunal's IgnatiusScript2 sets Ignatius's own DisabledBots once each of
+// his eight bots has GetDeadCount 1, and his reward greeting reads that local. The bots are the
+// character's (IgnatiusBBot2Script, client class, enables and disables them), but the tally script
+// was world class: the peer read the world's count, so one friend's kills paid every friend at the
+// stage, and after two had fought them `== 1` never held again. A twin counting actors only a world
+// script toggles stays world.
+test('finding 164: a kill tally of actors a client script toggles (IgnatiusScript2) is client class', () => {
+  const tally = (name: string, a: string, b: string) => `Begin ${name}\nshort DisabledBots\nshort nolore\nif ( MenuMode == 1 )\n\tReturn\nendif\nif ( DisabledBots == 1 )\n\tReturn\nendif\nif ( GetDeadCount ${a} == 1 )\n\tif ( GetDeadCount "${b}" == 1 )\n\t\tset DisabledBots to 1\n\tendif\nendif\nEnd`;
+  const t = run([[
+    scpt('ignatiusbbot2script', 'begin IgnatiusBBot2Script\nif ( GetJournalIndex MS_BattleBots2 < 1 )\n\tcenturion_spider_bbot3->disable\n\t"centurion_steam_bbot4"->disable\nelse\n\tcenturion_spider_bbot3->enable\n\tcenturion_steam_bbot4->enable\nendif\nend'),
+    npc('script_ignbbot2', 'IgnatiusBBot2Script'),
+    scpt('ignatiusscript2', tally('IgnatiusScript2', 'centurion_spider_bbot3', 'centurion_steam_bbot4')), npc('ignatius_flaccus2', 'IgnatiusScript2'),
+    scpt('worldtoggle', 'Begin WorldToggle\nif ( GetSecondsPassed > 0 )\n\tlone_a->Disable\nendif\nEnd'), npc('toggler', 'WorldToggle'),
+    scpt('twintally', tally('TwinTally', 'lone_a', 'lone_b')), npc('twin_npc', 'TwinTally'),
+    npc('centurion_spider_bbot3', ''), npc('centurion_steam_bbot4', ''), npc('lone_a', ''), npc('lone_b', ''),
+    cellRefs("Mournhold, Ignatius Flaccus' House", [[1, 'script_ignbbot2'], [2, 'ignatius_flaccus2'], [3, 'centurion_spider_bbot3'], [4, 'centurion_steam_bbot4'], [5, 'toggler'], [6, 'twin_npc'], [7, 'lone_a'], [8, 'lone_b']]),
+  ]]);
+  const c = t.classes;
+  assert.equal(c.ignatiusbbot2script.run, 'client');
+  assert.deepEqual([c.ignatiusscript2.run, c.ignatiusscript2.analysis.readsPlayer], ['client', ['dead-tally']]);
+  assert.equal(c.twintally.run, 'world', 'a tally of actors only a world script toggles stays world');
+});
+
+// OT3-1639 (finding 165): Drulene Falen's druleneScript sets her own corkyFollow to 1 once Corky
+// (guar_llovyn_unique) follows within 1000 units, and her "Corky" sale line reads that local.
+// Llovyn Andus's dialogue orders Corky to AiFollow the player, which on the peer forks him into a
+// copy only that character's phase sees, so the peer's causer-less druleneScript on the shared
+// Drulene read the original at the farm and nobody could sell him. The watch is the character's:
+// client class. A twin watching a guar a world script has follow an NPC stays world.
+test('finding 165: a watch of a follower dialogue orders to follow the player (druleneScript) is client class', () => {
+  const watch = (name: string, guar: string) => `Begin ${name}\nshort corkyFollow\nfloat counter\nif ( corkyFollow == 2 )\n\tReturn\nendif\nif ( counter < 3 )\n\tSet counter to ( counter + GetSecondsPassed )\nendif\nSet counter to 0\nif ( "${guar}"->GetCurrentAiPackage == 3 )\n\tif ( GetDistance "${guar}" < 1000 )\n\t\tSet corkyFollow to 1\n\tendif\nendif\nEnd`;
+  const t = run([[
+    scpt('drulenescript', watch('druleneScript', 'guar_llovyn_unique')), npc('drulene falen', 'druleneScript'),
+    scpt('worldherd', 'Begin WorldHerd\nif ( GetSecondsPassed > 0 )\n\t"lone_guar"->AiFollow "herder" 0 0 0 0 0\nendif\nEnd'), npc('herder', 'WorldHerd'),
+    scpt('twinwatch', watch('TwinWatch', 'lone_guar')), npc('twin_npc', 'TwinWatch'),
+    npc('guar_llovyn_unique', ''), npc('lone_guar', ''), npc('llovyn andus', ''),
+    dial('corky', 0), info({ id: '1', actor: 'llovyn andus', text: 'Say hello, Corky!', result: '"guar_llovyn_unique"->AiFollow Player 0 0 0 0 0\nSet corkyFollow to 1' }),
+    cellRefs("Drulene Falen's Hut", [[1, 'drulene falen'], [2, 'guar_llovyn_unique'], [3, 'herder'], [4, 'twin_npc'], [5, 'lone_guar'], [6, 'llovyn andus']]),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.drulenescript.run, c.drulenescript.analysis.readsPlayer], ['client', ['follow-watch']]);
+  assert.equal(c.twinwatch.run, 'world', 'a watch of a guar that follows an NPC, not the player, stays world');
 });

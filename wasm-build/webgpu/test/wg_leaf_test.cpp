@@ -10,10 +10,14 @@
 //     issues the same GL calls, across program links (the slots' epoch);
 //   - LocationGenerations + refreshChanged: a kept batch, refreshed only at the locations applied
 //     since, holds exactly what asking every uniform again gives;
+//   - OT3-1029 (round 7): refreshApplied (the applies since, through the batch's LocationIndex)
+//     answers again exactly the asks refreshChanged answers, each once, and falls back to it when the
+//     apply log does not reach back; LocationIndex finds every location it holds;
 //   - the ?wgleaf switch and the builtin staleness flag.
 #include "../wg_leaf.hpp"
 #include "check.hpp"
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <random>
@@ -360,6 +364,194 @@ namespace
         CHECK(owners.of(&a).counter() == 1 && owners.of(&b).counter() == 0 && owners.of(&a).counter() == 1);
     }
 
+    // OT3-1029 (round 7): two kept copies of a batch, one refreshed by refreshChanged (every ask
+    // looked at), one by refreshApplied (the applies since, by location): the same asks answered,
+    // each once, over random applies, gaps longer than the log, re-links (an ask's new location) and
+    // tables too full to index.
+    void appliedRefresh()
+    {
+        for (int round = 0; round < 400; ++round)
+        {
+            const int locations = 70 + static_cast<int>(rnd(300)); // a batch's locations are distinct
+            int relinked = locations;
+            const std::size_t n = 1 + rnd(64);
+            std::vector<int> askLocation(n);
+            std::set<int> used;
+            for (int& l : askLocation)
+            {
+                if (rnd(6) == 0)
+                {
+                    l = -1; // volatile (a builtin): never refreshed
+                    continue;
+                }
+                do
+                    l = static_cast<int>(rnd(static_cast<unsigned>(locations)));
+                while (used.count(l));
+                used.insert(l);
+            }
+            L::LocationGenerations gens;
+            std::vector<std::int16_t> locA(n), locB(n);
+            for (std::size_t i = 0; i < n; ++i)
+                locA[i] = locB[i] = static_cast<std::int16_t>(askLocation[i]);
+            std::int16_t key[L::LocationIndex::kSlots];
+            std::uint8_t ask[L::LocationIndex::kSlots];
+            bool indexed = L::LocationIndex::build(key, ask, locB.data(), n);
+            CHECK(indexed); // up to 64 distinct locations fit 128 slots
+            for (std::size_t i = 0; i < n; ++i)
+                if (askLocation[i] >= 0)
+                    CHECK(L::LocationIndex::find(key, ask, askLocation[i]) == static_cast<int>(i));
+            std::uint64_t since = gens.counter();
+            for (int draw = 0; draw < 60; ++draw)
+            {
+                // mostly a few applies (a leaf's material and light list), sometimes more than the log
+                const unsigned applies = rnd(8) == 0 ? 40 + rnd(100) : rnd(12);
+                for (unsigned a = 0; a < applies; ++a)
+                    gens.issued(rnd(15) == 0 ? -1 : static_cast<int>(rnd(static_cast<unsigned>(locations))));
+                std::vector<int> answeredA, answeredB;
+                // a re-link now and then: an ask answered from another location from now on
+                const bool relink = rnd(25) == 0;
+                const std::size_t moved = rnd(static_cast<unsigned>(n));
+                std::vector<int> nowLocation = askLocation;
+                if (relink && askLocation[moved] >= 0)
+                    nowLocation[moved] = relinked++; // a location no other ask has
+                const long ra = L::refreshChanged(gens, since, locA.data(), n, [&](std::size_t i) {
+                    answeredA.push_back(static_cast<int>(i));
+                    return nowLocation[i];
+                });
+                const long rb = L::refreshApplied(gens, since, locB.data(), n, indexed, key, ask, [&](std::size_t i) {
+                    answeredB.push_back(static_cast<int>(i));
+                    return nowLocation[i];
+                });
+                CHECK(ra == rb);
+                std::sort(answeredA.begin(), answeredA.end());
+                std::vector<int> sortedB = answeredB;
+                std::sort(sortedB.begin(), sortedB.end());
+                CHECK(answeredA == sortedB);
+                CHECK(std::adjacent_find(sortedB.begin(), sortedB.end()) == sortedB.end()); // each once
+                CHECK(locA == locB);
+                askLocation = nowLocation;
+                since = gens.counter();
+                // the index still finds every ask by the location it was last answered from
+                if (indexed)
+                    for (std::size_t i = 0; i < n; ++i)
+                        if (locB[i] >= 0)
+                            CHECK(L::LocationIndex::find(key, ask, locB[i]) == static_cast<int>(i));
+            }
+            // A drop (-2) stops both alike.
+            const int some = askLocation[0] >= 0 ? askLocation[0] : 0;
+            locA[0] = locB[0] = static_cast<std::int16_t>(some);
+            indexed = L::LocationIndex::build(key, ask, locB.data(), n);
+            gens.issued(some);
+            CHECK(L::refreshChanged(gens, since, locA.data(), n, [&](std::size_t) { return -2; }) == -1);
+            CHECK(L::refreshApplied(gens, since, locB.data(), n, indexed, key, ask, [&](std::size_t) { return -2; }) == -1);
+        }
+        // The log: what appliedSince reports, and that it refuses to look past kLog.
+        L::LocationGenerations g;
+        g.issued(3);
+        g.issued(5);
+        g.issued(3);
+        std::vector<int> seen;
+        CHECK(g.appliedSince(0, [&](int l) { seen.push_back(l); }));
+        CHECK((seen == std::vector<int>{ 5, 3 })); // each location at its last apply
+        seen.clear();
+        CHECK(g.appliedSince(3, [&](int l) { seen.push_back(l); }) && seen.empty());
+        for (std::size_t i = 0; i < L::LocationGenerations::kLog; ++i)
+            g.issued(-1);
+        CHECK(!g.appliedSince(2, [&](int) {})); // 65 applies back: the caller scans its asks
+        CHECK(g.appliedSince(3, [&](int) {}));
+        // A table that cannot hold the batch says so.
+        std::int16_t key[L::LocationIndex::kSlots];
+        std::uint8_t ask[L::LocationIndex::kSlots];
+        std::vector<std::int16_t> many(L::LocationIndex::kSlots + 1);
+        for (std::size_t i = 0; i < many.size(); ++i)
+            many[i] = static_cast<std::int16_t>(i);
+        CHECK(!L::LocationIndex::build(key, ask, many.data(), many.size()));
+        CHECK(L::LocationIndex::find(key, ask, -1) == -1);
+    }
+
+    // OT3-1029 (round 8): what the leaf applied at a location, recorded at the apply: a kept batch's
+    // refresh answers each location applied since from the record, which must be exactly what the
+    // program's last-applied list holds there (the reference below), with a token taken at that apply
+    // (tokens never repeat, so a member whose last write had it holds those values).
+    void appliedRecords()
+    {
+        struct Value
+        {
+            int v = 0;
+        };
+        std::vector<Value> pool(40);
+        std::uint64_t tokens = 0;
+        for (int round = 0; round < 200; ++round)
+        {
+            const int locations = 70 + static_cast<int>(rnd(200)); // more than a batch can ask (64)
+            L::LocationGenerations gens;
+            std::map<int, std::pair<const Value*, std::uint64_t>> applied; // the reference: location -> (value, token)
+            // a batch over some of the locations
+            const std::size_t n = 1 + rnd(64);
+            std::vector<std::int16_t> loc(n);
+            std::set<int> used;
+            for (auto& l : loc)
+            {
+                int x;
+                do
+                    x = static_cast<int>(rnd(static_cast<unsigned>(locations)));
+                while (used.count(x));
+                used.insert(x);
+                l = static_cast<std::int16_t>(x);
+            }
+            std::int16_t key[L::LocationIndex::kSlots];
+            std::uint8_t ask[L::LocationIndex::kSlots];
+            bool indexed = L::LocationIndex::build(key, ask, loc.data(), n);
+            std::uint64_t since = gens.counter();
+            for (int draw = 0; draw < 50; ++draw)
+            {
+                const unsigned applies = rnd(8) == 0 ? 40 + rnd(60) : rnd(10);
+                for (unsigned a = 0; a < applies; ++a)
+                {
+                    const int l = rnd(12) == 0 ? -1 : static_cast<int>(rnd(static_cast<unsigned>(locations)));
+                    const Value* v = &pool[rnd(static_cast<unsigned>(pool.size()))];
+                    const std::uint64_t t = ++tokens;
+                    gens.issued(l, v, t);
+                    if (l >= 0)
+                        applied[l] = { v, t };
+                }
+                std::vector<int> refreshed;
+                const long r = L::refreshApplied(gens, since, loc.data(), n, indexed, key, ask, [&](std::size_t i) {
+                    const L::LocationGenerations::Applied rec = gens.appliedAt(loc[i]);
+                    const auto it = applied.find(loc[i]);
+                    CHECK(it != applied.end());
+                    if (it != applied.end())
+                    {
+                        CHECK(rec.value == it->second.first);
+                        CHECK(rec.token == it->second.second);
+                    }
+                    refreshed.push_back(static_cast<int>(i));
+                    return static_cast<int>(loc[i]);
+                });
+                CHECK(r == static_cast<long>(refreshed.size()));
+                // every location of the batch applied since was refreshed, and only those
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    const bool changed = gens.changedSince(loc[i], since);
+                    CHECK(changed == (std::find(refreshed.begin(), refreshed.end(), static_cast<int>(i)) != refreshed.end()));
+                }
+                since = gens.counter();
+            }
+            // what was never applied has no record; nor has a negative location
+            for (int l = 0; l < locations + 5; ++l)
+                if (!applied.count(l))
+                    CHECK(gens.appliedAt(l).value == nullptr && gens.appliedAt(l).token == 0);
+            CHECK(gens.appliedAt(-1).value == nullptr);
+        }
+        // issued() without a record (the leaf before round 8): the location's record is empty.
+        L::LocationGenerations g;
+        Value v;
+        g.issued(4, &v, 7);
+        CHECK(g.appliedAt(4).value == &v && g.appliedAt(4).token == 7);
+        g.issued(4);
+        CHECK(g.appliedAt(4).value == nullptr && g.appliedAt(4).token == 0);
+    }
+
     void switches()
     {
         CHECK(L::leafWanted(-1, -1));
@@ -381,6 +573,8 @@ int main()
     mergeOrder();
     applyThroughLikeOsg();
     keptAnswers();
+    appliedRefresh();
+    appliedRecords();
     switches();
     std::printf("wg_leaf_test: %d checks, %d failed\n", omwcheck::passes() + omwcheck::failures(), omwcheck::failures());
     return omwcheck::failures() ? 1 : 0;

@@ -1,10 +1,11 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-106: persisted parties — invite/accept, leave, kick, pass lead, cap of 6, reconnect.
 
 import { unwire } from './helpers';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { Social, PARTY_MAX } from '../src/core/social';
 import { SocialStore } from '../src/core/socialstore';
 import type { Player, Roster } from '../src/core/players';
@@ -225,12 +226,11 @@ test('summon a friend (OT3-450): off by default; party only; the target pays and
 
   let now = 1_700_000_000_000;
   const purse = new Map<string, number>([['b', 100], ['c', 10]]);
-  const fighting = new Set<string>(); const jailed = new Set<string>();
+  const fighting = new Set<string>();
   const w = world(new SocialStore(':memory:'), {
     now: () => now,
     summon: { enabled: true, fareGold: 50, cooldownMs: 300_000, denyCells: ['Dagoth Ur'] },
     inCombat: (p) => fighting.has(p.accountKey),
-    jailed: (p) => jailed.has(p.accountKey),
     chargeGold: (p, gold) => {
       const have = purse.get(p.accountKey) ?? 0;
       if (have < gold) return false;
@@ -245,9 +245,7 @@ test('summon a friend (OT3-450): off by default; party only; the target pays and
   assert.equal(w.social.summonRequest(a, 'a'), 'self');
   fighting.add('b');
   assert.equal(w.social.summonRequest(a, 'b'), 'in_combat', 'the target is fighting');
-  fighting.delete('b'); jailed.add('a');
-  assert.equal(w.social.summonRequest(a, 'b'), 'jailed', 'the summoner is in jail');
-  jailed.delete('a');
+  fighting.delete('b');
   (a as { cellKey: string }).cellKey = 'Dagoth Ur, Outer Facility';
   assert.equal(w.social.summonRequest(a, 'b'), 'no_teleport');
   (a as { cellKey: string }).cellKey = 'Balmora, Guild of Mages';
@@ -506,8 +504,8 @@ test('OT3-392: a stranger who is not in this world, a friend or LFG-listed canno
 
 test('OT3-336: a ban message names the appeal path', async () => {
   const { banDetail } = await import('../src/net/connection.js');
-  assert.match(banDetail('this account is banned', 'appeals@example.org'), /appeal.*appeals@example\.org/);
-  assert.match(banDetail('x'), /appeal to the server operators\.$/);
+  srcMatch(banDetail('this account is banned', 'appeals@example.org'), /appeal.*appeals@example\.org/);
+  srcMatch(banDetail('x'), /appeal to the server operators\.$/);
 });
 
 test('group travel trusts only a real cell change; a follow obeys the summon rules and explains only the landing (OT3-579)', () => {

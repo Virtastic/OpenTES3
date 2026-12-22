@@ -9,8 +9,10 @@
 --   * remove(n), and the source side of split(n) and moveInto(), change counts AT ONCE;
 --   * the add side of moveInto() lands in applyDelayedActions(), which runs after every event
 --     handler and the global onUpdate of the frame;
---   * a moved object's own count reads 0 from the call on and it never gets a parentContainer:
---     the container adds a NEW object at the end of the frame.
+--   * a moved object's own count reads 0 from the call until the end of the frame. Then, if it
+--     stacked with an item already held, that stack grew and the moved object stays at 0;
+--     otherwise it is the SAME object (same id: ContainerStore::addNewStack keeps the RefNum and
+--     registerPtr repoints it), back at its count, with the destination as its parentContainer.
 -- So within one frame countOf/getAll see removals but not adds. On a sim peer many network
 -- events land in one frame, and every read-then-add reconcile raced itself: an avatar granted
 -- the same shortfall twice, an equipped item fabricated three times at spawn (backlog 507),
@@ -207,6 +209,18 @@ function R.readState(item, itemData)
     local oks, sl = pcall(function() return d.soul end)
     if oks and type(sl) == 'string' and sl ~= '' then st.soul = sl end
     return st
+end
+
+-- Units of `localId` in `inventory` whose gem holds a soul (finding 051: MP_SelfItemStates says
+-- "soul captured" when the peer's report raises it).
+function R.soulUnits(inventory, localId, itemData)
+    local n = 0
+    for _, item in ipairs(inventory:getAll()) do
+        if item.recordId == localId and (item.count or 1) > 0 and R.readState(item, itemData).soul then
+            n = n + (item.count or 1)
+        end
+    end
+    return n
 end
 
 -- One text per distinct state ('' = none), to count a container's units by state.
@@ -439,6 +453,9 @@ end
 --   onlyListed    with shed: bring the listed records to their counts (n = 0 removes them all)
 --                 and leave every other record as it is
 --   log           optional function(message)
+--   states        optional { [recordId] = bucket }: with shed, a surplus goes from the units no
+--                 stateful entry of the doc's bucket names first (OT3-1475); needs itemData
+--   itemData      types.Item.itemData, to read each stack's state
 -- Returns { added = n, removed = n, unresolved = {ids}, pending = bool }. `pending` means adds
 -- are in flight or a surplus is still on its way in: call again next frame, and it converges.
 function R.reconcileInventory(opts)
@@ -448,13 +465,48 @@ function R.reconcileInventory(opts)
     for _, e in ipairs(opts.items or {}) do
         if e.id then want[e.id] = (want[e.id] or 0) + (e.n or 1) end
     end
-    local function removeFromStacks(recordId, n)
-        local done = 0
+    -- OT3-1475: A SURPLUS IS SHED FROM THE UNITS THE DOC'S STATES DO NOT NAME. The first stacks
+    -- went whatever they held, so an avatar holding a filled and an empty petty gem, its owner
+    -- having put the EMPTY one away, shed the filled one; the state gate (itemStatesToApply) never
+    -- wrote the record's unchanged soul back, the body's next report said "no soul", and that
+    -- report (the soul is the peer's outright) emptied the record (s1030 leg 2 round 2). With
+    -- `opts.states[recordId]` (the doc's bucket) and `opts.itemData`, the units a
+    -- stateful entry matches are kept for it and the rest go first; then anything.
+    local function removeFromStacks(recordId, n, bucket)
+        local stacks = {}
         for _, item in ipairs(inv:getAll()) do
-            if done >= n then break end
             if item.recordId == recordId and (item.count or 1) > 0 then
-                local take = math.min(n - done, item.count or 1)
-                if pcall(function() item:remove(take) end) then done = done + take end
+                stacks[#stacks + 1] = { item = item, left = item.count or 1, keep = 0,
+                    st = (type(bucket) == 'table' and opts.itemData) and R.readState(item, opts.itemData) or nil }
+            end
+        end
+        if type(bucket) == 'table' and opts.itemData then
+            for _, w in ipairs(bucket) do
+                if type(w) == 'table' and isStateful(w) then
+                    local want = math.max(1, math.floor(tonumber(w.n) or 1))
+                    for _, s in ipairs(stacks) do
+                        if want <= 0 then break end
+                        local free = s.left - s.keep
+                        if free > 0 and sameAs(s.st, w) then
+                            local k = math.min(free, want)
+                            s.keep, want = s.keep + k, want - k
+                        end
+                    end
+                end
+            end
+        end
+        local done = 0
+        for pass = 1, 2 do
+            for _, s in ipairs(stacks) do
+                if done >= n then break end
+                local avail = pass == 1 and (s.left - s.keep) or s.left
+                if avail > 0 then
+                    local take = math.min(n - done, avail)
+                    if pcall(function() s.item:remove(take) end) then
+                        done, s.left = done + take, s.left - take
+                        if s.keep > s.left then s.keep = s.left end
+                    end
+                end
             end
         end
         return done
@@ -475,7 +527,7 @@ function R.reconcileInventory(opts)
             end
         elseif short < 0 and opts.shed then
             local surplus = -short
-            local done = removeFromStacks(recordId, math.min(surplus, landed))
+            local done = removeFromStacks(recordId, math.min(surplus, landed), opts.states and opts.states[recordId])
             out.removed = out.removed + done
             if opts.log then opts.log(string.format('sheds %d x %s (doc says %d, had %d, %d on the way)', done, recordId, n, landed, coming)) end
             -- Whatever is still in flight lands after this frame; the next pass removes it.

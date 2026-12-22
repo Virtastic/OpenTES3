@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // #53: a weather holder that goes indoors stops re-saying its weather (the engine stops the
 // outdoor sim in an interior) but never declares a region change, so the region froze for
 // everyone outside. After 3x the 60 s re-say with no WorldWeather, the seat is released and

@@ -103,6 +103,7 @@ add_openmw_dir (mwmechanics
     drawstate spells activespells npcstats aipackage aisequence aipursue alchemy aiwander aitravel aifollow aiavoiddoor aibreathe
     aicast aiescort aiface aiactivate aicombat recharge repair enchanting pathfinding pathgrid security spellcasting spellresistance
     disease pickpocket levelledlist combat steering obstacle autocalcspell difficultyscaling aicombataction summoning
+    threat
     character actors objects aistate weaponpriority spellpriority weapontype spellutil
     spelleffects
     )
@@ -119,7 +120,7 @@ add_openmw_dir (mwbase
 # Modified by Virtastic (https://virtastic.app) for OpenTES3, 2026:
 # mwmp = omw-mp/1 multiplayer client transport (WebSocket; native builds compile no-op stubs).
 add_openmw_dir (mwmp
-    websocket netmanager luabindings puppets phases partymarkers inbounddecode
+    websocket netmanager luabindings puppets phases partymarkers inbounddecode aggro
     )
 
 # Main executable

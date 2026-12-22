@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-974: a filled soul gem the content files place (a CELL ref's XSOL: thirty in the retail data,
 // eight on the Balmora Mages Guild's shelves) reached the picker's record EMPTY. A content take
 // named no soul the server knew, and the client's own word on a soul is never taken (the peer's

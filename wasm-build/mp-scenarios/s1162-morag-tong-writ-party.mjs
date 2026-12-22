@@ -44,6 +44,7 @@ import { RETAIL, killUntil, partyUp, srvEvents, standingExpr } from './_phase.mj
 import { GOLD, countOf, factionOf, toughen } from './_journey.mjs';
 import { MARKS, converse, findings, pair, reaches, relogBoth, seam, stageNow, stageByHook, stored, storedStage } from './_trib.mjs';
 import { scriptMove } from './_contract.mjs';
+import { goodbye } from './_dialogue.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -128,7 +129,16 @@ export default async function run(ctx) {
   await converse(ctx, a, ENO, [{ topic: 'sarayn sadus', expectInfo: INFO.sadus }], { side: 0 });
   await reaches(a, SADUS, 10, `Eno's "sarayn sadus" for A (INFO ${INFO.sadus})`);
   assert.ok((await countOf(a, 'writ_sadus')) >= 1, 'A holds no writ_sadus');
-  const r = await converse(ctx, b, ENO, [{ topic: 'sarayn sadus' }], { side: Math.PI });
+  // OT3-1463 (59a34a14 proof): Morrowind lists a topic only when the speaker has an INFO for it
+  // that passes its filters. Every "sarayn sadus" writ line wants MT_WritYasalmibaal 100, so for B
+  // the topic stays out of the list even after topic: teaches it: "not-offered" IS the gate
+  // holding, never a failure of the step.
+  const r = await converse(ctx, b, ENO, [{ topic: 'sarayn sadus' }], { side: Math.PI })
+    .catch(async (e) => {
+      if (!/not-offered/.test(String(e?.message))) throw e;
+      await goodbye(b).catch(() => {});
+      return { info: 'not-offered' };
+    });
   await ctx.sleep(3_000);
   if (String(r.info) === INFO.sadus || (await stageNow(b, SADUS)) !== null) {
     f.add(`B, without ${YASAL}, was given the Sadus writ (answered ${r.info}, ${SADUS} ${await stageNow(b, SADUS)}): A's progress opened B's gate`);

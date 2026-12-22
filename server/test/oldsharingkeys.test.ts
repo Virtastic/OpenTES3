@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-51/OT3-113: journal, quest globals, factions and crime are per character, so the
 // [sharing] journal/questVars/factions/crime switches are gone. An old config.toml still
 // carrying them loads, keeps map, and the server says once that they are ignored.

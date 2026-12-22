@@ -13,8 +13,11 @@
 //          (journal < 10): 10; "dreams and visions" (< 20) = 6104246921143712024: 20 and the menu;
 //          choice 1 = 30679170362445611569: 30 and the topic "white guar".
 //   guar:  guar_white_unique (exterior 9,15), whiteguarScript: within 512 below 60: AiEscort, 50.
-//   her:   Ashamanu (exterior 8,15), ashamanuScript: within 256 at <= 50: 60/65. Killed with blows
-//          through the peer (hitn:) for "amulet of ashamanu (unique)" (her quest loot).
+//   her:   Ashamanu (exterior 8,15), ashamanuScript: within 256 at <= 50: 60/65. A CORPSE BY HER
+//          RECORD (NPDT health 0; journal 60/65: "I found the corpse of a woman"): she loads dead
+//          on every engine and "amulet of ashamanu (unique)" is looted from her body (OT3-1464:
+//          the scenario killed her and asked her to stand; the peer took her first sight for A's
+//          kill and stood her up alive at 0 HP for B).
 //   hand:  "white guar" at 65 = 3188417923451722673, at 60 = 2840286572377417556 (holding the
 //          amulet): both "Ashamanu"->Disable, "Guar_White_UNIQUE"->Disable, 70. "amulet of ashamanu"
 //          = 145351405091549046: 80, the amulet taken, "shield of the undaunted" given.
@@ -25,18 +28,19 @@
 //      Ashamanu (SEAM): 60/65. A kills her and holds the amulet. B, at the camp, does not move.
 //   3. A hands in: 70 (the guar and Ashamanu Disabled by the line) and 80, the shield.
 //   4. B goes to the guar: it must still be there for B (FINDING otherwise: A's 70 removed the
-//      guar from B's world) and it writes B's 50; B beside Ashamanu: she must stand for B (FINDING
-//      otherwise: A's kill took her and the amulet from B); B kills its own, hands in: 70, 80.
+//      guar from B's world) and it writes B's 50; B beside Ashamanu: her corpse must lie there for B
+//      (FINDING otherwise: A's loot took her and the amulet from B); B loots its own: 70, 80.
 //   5. both relog with fresh browsers: 80 and the shield for each, engine and stored record.
-// THE HOOKS: snapto: (the walks), hitn: (the blows), toughen, give: (the amulet when the loot did
+// THE HOOKS: snapto: (the walks), loot: (the body's window take), give: (the amulet when the loot did
 // not come: a FINDING and a SEAM), bot: (dialogue). The guar, Ashamanu and Urshamusa are the game's.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: a far snapto from Seyda Neen reaches the Ashlander camp
 // (s430 snaps as far); the guar's and Ashamanu's local scripts run on the near player's engine (or
 // the peer credits that player's journal); a character outlasts Ashamanu (Fight 30: she fights back).
 // RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, killUntil, privateKillProof, standingExpr } from './_phase.mjs';
-import { STEP, countOf, give, hasExpr, toughen } from './_journey.mjs';
+import { BOOT, RETAIL, deadExpr, standingExpr } from './_phase.mjs';
+import { STEP, countOf, give, hasExpr } from './_journey.mjs';
+import { takeFrom } from './_daedric.mjs';
 import { snapTo } from './_dayone.mjs';
 import { MARK, MARKS, converse, findings, reaches, relogBoth, sameAs, seam, snapshotOf, stageNow, stored, storedHas, storedStage } from './_trib.mjs';
 
@@ -82,8 +86,9 @@ async function quest(ctx, c, f, other) {
   const fifty = await c.waitFor(`(function(){var j=JSON.parse(window.omw.state.journalEngine||"{}");for(var k in j)if(k.toLowerCase()==="${QUEST}")return j[k]>=50;return false;})()`, 30_000, '50').then(() => true, () => false);
   if (!fifty) f.add(`${c.name} stood beside the white guar and its script wrote no ${QUEST} 50 (journal ${await stageNow(c, QUEST)})`);
   await walkTo(ctx, c, 'her', "the guar's escort to Ashamanu");
-  const her = await c.waitFor(standingExpr(ASHAMANU), 60_000, 'her').then(() => true, () => false);
-  if (!her) f.add(`${ASHAMANU} is not standing on ${c.name}'s screen${other ? ` after ${other} killed theirs` : ''}`);
+  // OT3-1464: her record's health is 0: a corpse on every engine, never a standing actor.
+  const her = await c.waitFor(deadExpr(ASHAMANU), 60_000, 'her corpse').then(() => true, () => false);
+  if (!her) f.add(`${ASHAMANU}'s corpse is not on ${c.name}'s screen${other ? ` after ${other} looted theirs` : ''}${(await c.eval(standingExpr(ASHAMANU))) ? ' (she STANDS: a born corpse stood up)' : ''}`);
   const near = await c.waitFor(`(function(){var j=JSON.parse(window.omw.state.journalEngine||"{}");for(var k in j)if(k.toLowerCase()==="${QUEST}")return j[k]===60||j[k]===65;return false;})()`, 30_000, '60').then(() => true, () => false);
   if (!near) {
     f.add(`${c.name} stood beside Ashamanu and her script wrote neither 60 nor 65 (journal ${await stageNow(c, QUEST)})`);
@@ -92,13 +97,8 @@ async function quest(ctx, c, f, other) {
     await reaches(c, QUEST, 65, 'the quest: hook');
   }
   if (her) {
-    await toughen(ctx, c, 3);
-    const k = await killUntil(ctx, c, ASHAMANU, { dmg: 60, every: 1_500, budgetMs: 180_000 });
-    if (k.n < 0) f.add(`${c.name} never killed ${ASHAMANU} (${k.how}${k.why ? `: ${k.why}` : ''})`);
-    else {
-      const proof = await privateKillProof(ctx, c, ASHAMANU, k.marks, { item: AMULET }).catch((e) => ({ error: e.message }));
-      ctx.log(`ok: ${c.name} killed ${ASHAMANU} (${k.n} blows, ${k.how}); the amulet: ${JSON.stringify(proof)}`);
-    }
+    const how = await takeFrom(ctx, c, ASHAMANU, AMULET).catch((e) => { f.add(`${c.name} could not loot ${AMULET} from ${ASHAMANU}'s corpse: ${e.message}`); return null; });
+    if (how) ctx.log(`ok: ${c.name} took ${AMULET} from ${ASHAMANU}'s corpse (${how})`);
   }
   if ((await countOf(c, AMULET)) < 1) {
     f.add(`${c.name} holds no ${AMULET} after Ashamanu (her quest loot did not reach the pack)`);

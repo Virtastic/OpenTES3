@@ -37,19 +37,25 @@ export function parseStolen(list: LValue | undefined): StolenEntry[] | undefined
 }
 
 /** Move the stolen marks of the given items from `from` to `to` (both replaced, not mutated).
- *  The given copies are taken to be the stolen ones first: per owner min(mark, given) moves,
- *  so a trade never launders. `changed` is false when no given item was marked. */
+ *  The given copies are taken to be the stolen ones first, so a trade never launders: up to `n`
+ *  marks move in all, the owners in list order. OT3-1687 (finding 194): it used to move
+ *  min(mark, n) PER OWNER, so one copy stolen from two owners carried both marks (two marks on
+ *  one item for the receiver) and the giver's kept copy went clean. `changed` is false when no
+ *  given item was marked. */
 export function moveStolen(from: readonly StolenEntry[], to: readonly StolenEntry[], items: readonly { id: string; n: number }[]):
 { from: StolenEntry[]; to: StolenEntry[]; changed: boolean } {
   const src = from.map((e) => ({ ...e })), dst = to.map((e) => ({ ...e }));
   let changed = false;
   for (const it of items) {
     const want = it.id.toLowerCase();
+    let left = it.n; // the given copies not yet matched to a mark
     for (const e of src) {
+      if (left <= 0) break;
       if (e.item.toLowerCase() !== want || e.count <= 0) continue;
-      const n = Math.min(e.count, it.n);
+      const n = Math.min(e.count, left);
       if (n <= 0) continue;
       e.count -= n;
+      left -= n;
       const have = dst.find((d) => d.item.toLowerCase() === want && d.owner.toLowerCase() === e.owner.toLowerCase() && (d.faction === true) === (e.faction === true));
       if (have) have.count = Math.min(MAX_COUNT, have.count + n);
       else dst.push({ item: e.item, owner: e.owner, ...(e.faction ? { faction: true } : {}), count: n });

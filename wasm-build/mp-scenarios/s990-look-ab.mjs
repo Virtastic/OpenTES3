@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s990 (OT3-955, OT3-956, OT3-957, OT3-958, OT3-925, OT3-918, OT3-964): THE LOOK A/B OF THE OT3-917
+// s990 (OT3-955, OT3-956, OT3-957, OT3-958, OT3-925, OT3-918, OT3-964, OT3-1108, OT3-1104, OT3-1126, OT3-1110, OT3-1131, OT3-1175): THE LOOK A/B OF THE OT3-917
 // AUDIT'S FOUR GRAPHICS CALLS, and of the WebGL2 sun glare and the bloomlinear technique, side by
 // side, for a person to choose from. A measurement, not a gate: it SKIPS unless
 // MEASURE_ON=1 (docs/MEASUREMENTS.md), like s989. Retail, the managed sim peer, WebGL2 clients on
@@ -35,8 +35,91 @@
 //                            (window.__glPerFrame, the median of 12 readings: glDraws, and
 //                            glDrawsDelta against the before): the draw-call drop the fix buys.
 //                            FAILS only when the counter did not arm; the drop itself is recorded
-// Variants that boot alike share one boot (high with no switch is the baseline of four tickets),
-// so the default selection is 21 boots, one after the other, one client at a time.
+//   OT3-1108 actors' draws   high, all with ?glcount=1: the default page against ?noactors=1 (every
+//                            actor and the player hidden in the main view, the TEST_HOOKS export
+//                            omw_debug_hide_actors) and ?noactors=1&noshadow=1; views ground,
+//                            street (Seyda Neen), balmora-street. Per shot also the engine's own
+//                            actor count (window.__omwActorDraws: actorDraws { main, shadow,
+//                            actors } per frame). The actors' share (actorShare: glDraws with less
+//                            without, over with) is logged per view. FAILS when a ?noactors=1 boot
+//                            still draws actors (the engine count's main > 0: a release engine or
+//                            the hook missing) or the counter did not arm; the share is recorded
+//                            (>= 25% at balmora-street: OT3-1114; under 10%: drop it)
+//   OT3-1104 night dither    high, rested to hour 23 (look-ab.mjs NIGHT_HOUR), Clear: ?dither=0
+//                            (the baseline: the 8-bit scene write and the gamma pass undithered)
+//                            against the default page (both dithered, [Shaders] web scene dither);
+//                            views ground, street, hill-coast. FAILS when a default-page shot has
+//                            an empty green level from 3 to 30 above the HUD (levelGaps,
+//                            levelsVerdict: the posterized night levels); the baseline's empty
+//                            levels are recorded beside it
+//   OT3-1126 bc trees        rides OT3-964's two boots (?meshalpha=0 / the default, ?glcount=1):
+//                            views bc-tree (a flora_bc_tree_01 at ~28 m from the bc spot) and
+//                            bctree-near (spot bctree, ~5 m under its crown, looking up): the
+//                            trees' soft-alpha cards tested at 64; glDrawsDelta and the look
+//                            (holes, dark halos) are recorded, not judged
+//   OT3-1110 HDR scene       high: base (the 8-bit scene, the noon base boot) against
+//                            ?floatscene=1 (RGBA16F and the highlight shoulder, white point 2);
+//                            views inland, street, hill-coast. FAILS on any shader compile/link or
+//                            technique error in the float boot's console (shaderErrors); its
+//                            "[pp] scene target" line says whether the float target was used;
+//                            and ?floatscene=1&filmic=1&adapt=1 (high-hdr: steps 2-3, the filmic
+//                            curve and eye adaptation) at noon (OT3-1110), dusk 19:00 (-dusk: inland,
+//                            street, hill-coast), night 23:00 (-night: ground, street, hill-coast,
+//                            'levels' on the hdr boot). MEASURE_LOOK_TICKETS=1110 selects all three.
+//                            The interior walk-out (eye adaptation settling) lands with OT3-1194's
+//                            interior spots
+//   OT3-1131 MOP rebuild     the same before/after for the alpha pass over every placed world mesh
+//                            (views hill-isles, isles-trees, bc-ferns, bc-pond, gash-chokeweed); the
+//                            after boot FAILS on a NIF load error or a mesh fix mismatch ('nif',
+//                            look-ab.mjs nifErrors). Also run alone as s1350.
+//   OT3-1175 sunless light   high, noon: Overcast (forced, ?wxlight=0 against the default page) and Clear
+//                            (?wxlight=0 against the default page, the noon base boot the other tickets
+//                            share); views ground, street, hill-isles. The weather's Glare_View splits
+//                            the sun's light into a shadowed beam and unshadowed sky light
+//                            (lib/light/skylight.glsl): Overcast should have no shadow-map edges and a wall
+//                            facing away from the sun near one facing it, Clear should not change (its
+//                            diff share should be 0). Recorded, not judged; the maintainer picks.
+//   OT3-1185 first-person     high: ?vmdepth=0 (before: the arms in the world's depth) against
+//            arms at a wall   ?vmdepth=1 (after: the default, written so the boot is its own); views
+//                            fp-wall-claymore, fp-wall-longsword, fp-wall-hands (first person 41
+//                            units from Caius Cosades' house wall, an iron claymore / longsword
+//                            drawn, bare hands in the spell stance) and fp-back-claymore (200 units
+//                            back, the control). A view's `hold` (look-ab.mjs VIEWS) is equipped
+//                            (equip:<id>:16) and drawn (stance:) before the pose, read back from
+//                            the mirror (equippedIds, stance); views without one are posed with
+//                            nothing drawn
+//   OT3-1157 generated maps  high: base against ?gennormals=2 (full size + gloss) and ?gennormals=1
+//                            (half size); views balmora-street and vivec-walls (noon); the lamp-lit
+//                            interiors are s1280's (DRAWUP_PLACES=balmora-mages,arkngthand
+//                            DRAWUP_QUERY=&gennormals=2). The 'on' boots FAIL on a shader error;
+//                            the look is the maintainer's call
+//   OT3-1199 PBR-lite        high and mid: base against ?pbr=1 (the tier's parts; high also without
+//                            the hemisphere, ?pbrambient=0) at balmora-street, glass-closeup (glass
+//                            armour laid on the Seyda Neen street with PlaceItem through the
+//                            mwscript: hook, VIEWS place), noon, clear (Arkngthand is s1280's). The frame
+//                            p50/p95 pairs are the per-tier budget's record (perf-budget.md)
+//   OT3-1216 wetness         high and mid in RAIN at balmora-street: base, ?pbr=1&wet=1, and on high
+//                            ?pbr=1&wet=0 (wetness alone off)
+//   OT3-1186 / OT3-1115     the volumetric look (aerial haze, god rays; OFF by default until the
+//   volumetric look          look call): ?volfog=0&godrays=0 against ?volfog=1&godrays=1, an
+//                            Ashlands ash storm at ash-vista (high and mid), Balmora at dusk
+//                            (19:00), the Bitter Coast at dawn (07:00, Foggy); OT3-1115 ?godrays=0
+//                            against ?godrays=1 into the morning sun (hill-sun). The 'on' boots FAIL
+//                            on a shader or technique error
+//   OT3-1170 enchant glow    high at hour 1 (night): ?glowlit=1 (before: the glow in the lit
+//                            env-map slot) against ?glowlit=0 (after: its own slot, an emission;
+//                            the default written explicitly); views fp-glow-fireblade (Fireblade:
+//                            the NIF's shine plus the fire glow) and fp-glow-flamesword, first
+//                            person on the Balmora street, the blade drawn (`hold`)
+//   OT3-1174 ripple map      low: ?ripplemap=1024&ripplesleep=0 (before: the old map, both passes
+//                            every exterior frame) against ?ripplemap=512&ripplesleep=1 (after:
+//                            low's default written explicitly); views shore and balmora-street.
+//                            The pictures should agree; the call is the frame time per shot
+//   OT3-1260 storm puffs     high in a forced ash storm: ?eyefade=0 (before: puffs at full alpha
+//                            to the near plane) against ?eyefade=1 (after); views street and
+//                            balmora-street
+// Variants that boot alike share one boot (high with no switch is the baseline of five tickets),
+// so the default selection is 74 boots, one after the other, one client at a time.
 //
 // Per boot: the tier and switches on the URL; the settings the page wrote (/settings.cfg) are read
 // back and each switch's engine key checked (a switch that did not reach the engine fails the run:
@@ -98,11 +181,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { measuring, num } from './_measure.mjs';
 import { runLine } from './_trib.mjs';
-import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
+import { compareImages, decodePng, diffImage, encodePng, levelGaps, sceneStats } from '../image-diff.mjs';
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
-import { GL_SAMPLE, POSE_TOL, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, engineStopped, faceCommand, glSummary, glareVerdict,
-  hourSpreadOf, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, shaderErrors, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
+import { ACTOR_SAMPLE, GL_SAMPLE, NIF_ERROR_RE, nifErrors, POSE_TOL, actorDrawsOf, actorShare, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, engineStopped, faceCommand, glSummary, glareVerdict,
+  placements, hourSpreadOf, holdCommands, STANCE_MIRROR, LEVELS_FROM, LEVELS_TO, levelsVerdict, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, shaderErrors, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'look-ab');
@@ -144,7 +227,7 @@ function alias(from, to) {
 }
 
 // The weathers whose fog fills most of a frame: the scene check allows a dominant colour up to 80% in them.
-export const THICK = new Set(['foggy', 'ash', 'blight', 'snow', 'blizzard']);
+export const THICK = new Set(['foggy', 'overcast', 'ash', 'blight', 'snow', 'blizzard']);
 
 async function forceWeather(ctx, c, weather) {
   const idx = WEATHER[weather];
@@ -191,6 +274,23 @@ async function setupCamera(ctx, c) {
   }
   throw new Error(p && !p.cam ? 'the pose mirror has no camera (an engine baked before the OT3-955 mirror: rebake)'
     : `the camera is ${p?.cam?.mode ?? '?'} after PCForce1stPerson, not FirstPerson`);
+}
+
+/** OT3-1185: runs holdCommands' steps, each read back (the item in hand, the stance mirror).
+ *  Returns the new held state; a step that does not take is thrown with what the mirror says. */
+async function applyHold(ctx, c, held, hold) {
+  const { cmds, next } = holdCommands(held, hold);
+  for (const cmd of cmds) {
+    await c.cmd(cmd);
+    const eq = /^equip:(.+):16$/.exec(cmd);
+    if (eq) await c.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(eq[1])}) >= 0`, 15_000, `${eq[1]} is in hand`);
+    const st = /^stance:(\w+)$/.exec(cmd);
+    if (st) {
+      await c.waitFor(`window.omw.state.stance === ${JSON.stringify(STANCE_MIRROR[st[1]])}`, 10_000, `the ${st[1]} stance`);
+      await ctx.sleep(1500); // the draw animation ends
+    }
+  }
+  return next;
 }
 
 /** Puts the body and the camera at `want` (poseOf) and reads it back until it matches: snap when
@@ -306,12 +406,15 @@ async function shootRun(ctx, run, plan) {
     ctx.log(`  ${run.name}: camera ${out.camera}, vanity off; path ${run.path.join(' > ')}`);
 
     let spot = null, spotT = 0, spotCounters = null, region0 = out.joinedAt.region;
+    let held = { item: null, stance: 'none' }; // setupCamera's stance:none
     for (const view of run.path) {
       const pose = poseOf(view);
       const uses = shotsOf(view);
       const firstAtSpot = pose.spot !== spot;
       let reached;
       try {
+        // OT3-1185: the hands as the view wants them, before the pose (a drawn weapon is posed with).
+        held = await applyHold(ctx, c, held, VIEWS[view].hold);
         if (firstAtSpot) {
           // Arrival: the snap, then (into another region) the weather's transition, then the turn.
           reached = await reachPose(ctx, c, pose, { snap: true });
@@ -332,6 +435,18 @@ async function shootRun(ctx, run, plan) {
         for (const s of uses) out.shots[s.file] = { error: `pose: ${errMsg(e)}` };
         if (firstAtSpot) spot = null; // the next view of this spot snaps again
         continue;
+      }
+      // OT3-1199: a close-up's pieces (VIEWS place), laid in front of the read-back pose once a run.
+      if (VIEWS[view].place && !out[`placed_${view}`]) {
+        const at = await poseNow(c);
+        const lines = placements(view, at);
+        try {
+          for (const [rec, x, y, z, rot] of lines) await runLine(ctx, c, 'fargoth', `PlaceItem "${rec}" ${x} ${y} ${z} ${rot}`);
+          out[`placed_${view}`] = lines;
+          ctx.log(`  ${run.name} ${view}: placed ${lines.map((l) => l[0]).join(', ')}`);
+        } catch (e) {
+          out.problems.push(`${view}: could not place ${lines.map((l) => l[0]).join(', ')}: ${errMsg(e)}`);
+        }
       }
       const st = await settle(ctx, c, firstAtSpot ? SPOT_MIN_S : MIN_S);
       // The settle may take a while: the pose is read again right before the shot.
@@ -378,10 +493,17 @@ async function shootRun(ctx, run, plan) {
         glDraws = glSummary(reads);
         if (!glDraws) out.problems.push(`${view}: no GL call count (?glcount=1 did not arm: window.__glPerFrame never had a draw)`);
       }
+      // OT3-1108: the actors' own draws per frame over a second (the engine counter, every boot).
+      const ad0 = JSON.parse(String(await c.eval(ACTOR_SAMPLE).catch(() => 'null')) || 'null');
+      await ctx.sleep(1000);
+      const actorDraws = actorDrawsOf(ad0, JSON.parse(String(await c.eval(ACTOR_SAMPLE).catch(() => 'null')) || 'null'));
+      if (run.params.noactors && !(actorDraws && actorDraws.main === 0)) {
+        out.problems.push(`${view}: ?noactors=1 did not hide the actors (engine actor draws ${JSON.stringify(actorDraws)}: a release engine, or the hook is missing)`);
+      }
       for (const s of uses) {
         alias(first, join(OUT, s.file));
         if (still && s.still) alias(still, join(OUT, s.still));
-        out.shots[s.file] = { view, scene: stats, means, frame: perf.frame, engine: perf.engine, glDraws, still: s.still, pose: chk.measured, poseTries: reached.tries ?? 1, ...settleRec };
+        out.shots[s.file] = { view, scene: stats, means, frame: perf.frame, engine: perf.engine, glDraws, actorDraws, still: s.still, pose: chk.measured, poseTries: reached.tries ?? 1, ...settleRec };
       }
       if (!stats.scene) out.problems.push(`${view}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
       const k = st.last ?? {};
@@ -421,9 +543,24 @@ async function shootRun(ctx, run, plan) {
       else if (out.shaderErrors.length) out.problems.push(`${out.shaderErrors.length} shader/technique error line(s): ${out.shaderErrors.slice(0, 3).map((l) => l.slice(0, 160)).join(' | ')}`);
       else ctx.log(`  ${run.name}: no shader compile/link failure or technique error in the console (${run.query})`);
     }
+    // OT3-1131: what the boot's console says about NIF loads and the mesh fix list. Recorded for
+    // every boot; a run with the 'nif' assert fails on any.
+    out.nifErrors = nifErrors(c?.logMatches?.(NIF_ERROR_RE) ?? []);
+    for (const l of out.nifErrors.slice(0, 10)) ctx.log(`  ${run.name}: NIF ${l.slice(0, 240)}`);
+    if (run.asserts?.includes('nif')) {
+      if (!c?.logMatches) out.problems.push('no console to read for NIF errors');
+      else if (out.nifErrors.length) out.problems.push(`${out.nifErrors.length} NIF / mesh fix error line(s): ${out.nifErrors.slice(0, 3).map((l) => l.slice(0, 160)).join(' | ')}`);
+      else ctx.log(`  ${run.name}: no NIF load error or mesh fix mismatch in the console (${run.query})`);
+    }
     await c?.close?.();
   }
   return out;
+}
+
+/** OT3-1104: the empty green levels of a shot (levelGaps over LEVELS_FROM..LEVELS_TO), or null. */
+function gapsOf(file) {
+  if (!existsSync(file)) return null;
+  try { return levelGaps(decodePng(readFileSync(file)), { from: LEVELS_FROM, to: LEVELS_TO }); } catch { return null; }
 }
 
 function compare(a, b, diffPath) {
@@ -454,7 +591,7 @@ export default async function run(ctx) {
     const shot = r.shots[s.file];
     const row = { ticket: s.ticket, variant: s.variant, view: s.view, file: s.file, boot: r.name, tier: r.tier, query: r.query, weather: r.weather };
     if (!shot || shot.error) return { ...row, error: shot?.error ?? (r.problems.find((p) => p.startsWith('ERROR')) || 'not shot') };
-    Object.assign(row, { means: shot.means ?? null, frameP50: shot.frame.p50, frameP95: shot.frame.p95, frameP99: shot.frame.p99, engineP50: shot.engine.p50, glDraws: shot.glDraws ?? null, colours: shot.scene.colours, meanLum: shot.scene.meanLum,
+    Object.assign(row, { means: shot.means ?? null, frameP50: shot.frame.p50, frameP95: shot.frame.p95, frameP99: shot.frame.p99, engineP50: shot.engine.p50, glDraws: shot.glDraws ?? null, actorDraws: shot.actorDraws ?? null, colours: shot.scene.colours, meanLum: shot.scene.meanLum,
       pose: shot.pose, poseTries: shot.poseTries, settleS: shot.settleS, settled: shot.settled, settleReason: shot.settleReason, sinceSpotS: shot.sinceSpotS, sinceBootS: shot.sinceBootS,
       streamfs: shot.counters ? { misses: shot.counters.misses, stallMs: shot.counters.stallMs, bytes: shot.counters.bytes, hits: shot.counters.hits, evictions: shot.counters.evictions } : null,
       paging: shot.counters ? { groups: shot.counters.pagingGroups, instances: shot.counters.pagingInstances } : null,
@@ -472,6 +609,12 @@ export default async function run(ctx) {
     Object.assign(row, { against: p.base, ssim: cmp.ssim ?? null, diffShare: cmp.diffShare ?? null, diff: cmp.error ? null : diff, diffError: cmp.error });
     const baseRow = rows.find((x) => x.ticket === p.ticket && x.variant === p.base && x.view === p.view);
     if (row.glDraws && baseRow?.glDraws) row.glDrawsDelta = row.glDraws.draw - baseRow.glDraws.draw;
+    // OT3-1108: the share of the base's draws the hidden actors (and, with noshadow, their and
+    // everything's shadows) were.
+    if (p.ticket === 'OT3-1108') {
+      row.actorShare = actorShare(baseRow?.glDraws, row.glDraws);
+      ctx.log(`OT3-1108 ${p.view}: ${p.variant}: ${row.actorShare === null ? 'no share (a count missing)' : `${Math.round(row.actorShare * 1000) / 10}% of the draws`}; engine actor draws with them ${JSON.stringify(baseRow?.actorDraws ?? null)}`);
+    }
     ctx.log(`${p.ticket} ${p.view}: ${p.variant} vs ${p.base}: ${cmp.error ?? `ssim ${cmp.ssim}, ${Math.round(cmp.diffShare * 1000) / 10}% differ`}; frame p50 ${row.frameP50} vs ${baseRow?.frameP50} ms`
       + (Number.isFinite(row.glDrawsDelta) ? `; GL draws/frame ${row.glDraws.draw} vs ${baseRow.glDraws.draw} (${row.glDrawsDelta >= 0 ? '+' : ''}${row.glDrawsDelta})` : ''));
     if (p.asserts.includes('glare')) {
@@ -479,8 +622,16 @@ export default async function run(ctx) {
       row.glare = glareVerdict(baseRow?.means, row.means);
       ctx.log(`${p.ticket} ${p.view}: ${p.variant} against ${p.base}: ${row.glare.reason} (luminance ${row.glare.dLum}, red - blue ${row.glare.dWarm}; means ${JSON.stringify(row.means)} vs ${JSON.stringify(baseRow?.means ?? null)})`);
     }
+    if (p.asserts.includes('levels')) {
+      // OT3-1104: the night shot must have every dark green level (the dither reached the frame);
+      // the baseline's gaps (?dither=0: the posterized levels) are recorded beside it.
+      const ga = gapsOf(join(OUT, p.a)), gb = gapsOf(join(OUT, p.b));
+      row.levels = { ...levelsVerdict(gb), gaps: gb?.gaps ?? null, baseGaps: ga?.gaps ?? null };
+      ctx.log(`${p.ticket} ${p.view}: ${p.variant}: ${row.levels.reason}; ${p.base} empty levels ${ga ? (ga.gaps.join(',') || 'none') : '?'}`);
+    }
   }
-  const glareFails = rows.filter((r) => r.glare && !r.glare.ok).map((r) => `${r.ticket} ${r.variant} ${r.view}: ${r.glare.reason}`);
+  const glareFails = rows.filter((r) => r.glare && !r.glare.ok).map((r) => `${r.ticket} ${r.variant} ${r.view}: ${r.glare.reason}`)
+    .concat(rows.filter((r) => r.levels && !r.levels.ok).map((r) => `${r.ticket} ${r.variant} ${r.view}: ${r.levels.reason}`));
   for (const r of rows) if (r.still) ctx.log(`${r.ticket} ${r.variant} ${r.view}: standing still 1 s apart: ssim ${r.stillSsim} (${Math.round((r.stillDiffShare ?? 0) * 1000) / 10}% differ)`);
 
   // The same named view is the same camera on every boot, and the boots' clocks agree.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-927: every refusal social.ts answers with (SocialResult {op, ok: false, detail}) reads as a
 // sentence. social.lua turns a detail into a cl.social.fail.* code through SOCIAL_FAIL /
 // SOCIAL_FAIL_BY_OP, and anything it does not list fell back to "{op}: {detail}": a tester
@@ -8,6 +8,7 @@
 // The page's status line shows the sentence social.lua rendered (socialResult.text).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { STRINGS } from '../src/l10n';
 
@@ -61,13 +62,13 @@ test('every literal refusal social.ts sends has a sentence for its op', opts, ()
 });
 
 test('the first refusals a tester meets read as sentences', opts, () => {
-  assert.match(en['cl.social.fail.not_friends']!, /friend request/);
+  srcMatch(en['cl.social.fail.not_friends']!, /friend request/);
   assert.ok(luaByOp().get('ReportPlayer:too_soon'), 'ReportPlayer too_soon has its own words');
   assert.ok(luaByOp().get('ReportPlayer:no_reason'), 'ReportPlayer no_reason has its own words');
 });
 
 test('the page shows the sentence social.lua rendered, not its own table', opts, () => {
-  assert.match(lua, /mp\.set\('socialResult', json\.encode\(\{[^}]*text = \(not SOCIAL_SILENT\[data\.op\]\) and l10n\.render\(status\)/,
+  srcMatch(lua, /mp\.set\('socialResult', json\.encode\(\{[^}]*text = \(not SOCIAL_SILENT\[data\.op\]\) and l10n\.render\(status\)/,
     'social.lua mirrors the rendered sentence');
   const m = /\/\*SOCIALTEXT\*\/([\s\S]*?)\/\*END SOCIALTEXT\*\//.exec(html);
   assert.ok(m, 'SOCIALTEXT block present');

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Finding the game data inside a mod archive.
 //
 // THIS IS THE STEP EVERY OTHER TOOL HANDS TO A HUMAN. Nexus has no packaging standard for

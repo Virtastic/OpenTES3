@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-388 (decision OT3-426): the door link table and its observe-mode check.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -102,4 +102,47 @@ test('doorLinkCheck = off judges nothing', async (t) => {
   c.sendCellChange('0,0', 0, 0, 0); await pause(60);
   c.sendCellChange('Inn B', 0, 0, 0); await pause(100);
   assert.equal(refusals.recent(me.accountKey).filter((r) => r.check === 'door_link').length, 0);
+});
+
+// OT3-1063 finding 016: a Propylon index (warp_andra & co: Player->PositionCell) moves the player
+// between chambers no door joins. The engine names the script on the move (OT3-349); it explains
+// the change as a conversation or a cast does, so an honest trip is not counted against the check.
+test('a cell change a script made (PlayerCellChange.script) is not a door-link miss; the same change without one is', async (t) => {
+  const server = await boot(t);
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Warper');
+  await c.waitEvent('PlayerList');
+  const me = server.roster.inWorld().find((p) => p.name === 'Warper')!;
+  me.joinedWorldAt = Date.now() - 60_000;
+  const seen = () => refusals.recent(me.accountKey).filter((r) => r.check === 'door_link').length;
+  c.sendCellChange('Inn A', 0, 0, 0); await pause(60);
+  c.sendEvent('PlayerCellChange', { cellKey: 'Inn B', x: 100, y: 0, z: 0, script: 'warp_andra' }); await pause(100);
+  assert.equal(seen(), 0, 'a scripted warp between unlinked cells is explained');
+  assert.equal(server.api.cellOfPlayer?.(me.id), 'Inn B');
+  c.sendEvent('PlayerCellChange', { cellKey: 'Inn A', x: 0, y: 0, z: 0, script: '' }); await pause(100);
+  assert.equal(seen(), 1, 'an empty script name explains nothing');
+});
+
+// OT3-1063 finding 155: an arrest window read for over a minute, then "Go to jail": the release at
+// a PrisonMarker in a cell the arrest's cell has no door to. The accepted bounty drop explains it
+// (once), as it explains the same-cell release (finding 153).
+test('a jail release into an unlinked cell after a sentence is not a door-link miss; a second one is', async (t) => {
+  const server = await boot(t);
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Convict');
+  await c.waitEvent('PlayerList');
+  const me = server.roster.inWorld().find((p) => p.name === 'Convict')!;
+  me.joinedWorldAt = Date.now() - 60_000;
+  const seen = () => refusals.recent(me.accountKey).filter((r) => r.check === 'door_link').length;
+  c.sendCellChange('0,0', 0, 0, 0); await pause(60);
+  me.lastDialogueAt = Date.now() - 90_000; // the arrest window opened 90 s ago
+  me.sentenceAt = Date.now(); // the bounty drop the server accepted for "Go to jail"
+  c.sendCellChange('Inn B', 0, 0, 0); await pause(100);
+  assert.equal(seen(), 0, 'the jail release was counted as a door-link miss');
+  c.sendCellChange('0,0', 0, 0, 0); await pause(60);
+  const before = seen();
+  c.sendCellChange('Inn B', 0, 0, 0); await pause(100);
+  assert.equal(seen() - before, 1, 'the sentence explains one release only');
 });

@@ -145,9 +145,17 @@ export function stepOffPoint(watcher, mover, puppet, k = 0, far = 600) {
  */
 export const NIGHT_MIN_COLOURS = 150;
 export const MAX_ONE_COLOUR = 0.5;
-export function isScene(stats, { night = false } = {}) {
+/**
+ * OT3-1295: a SPARSE view is mostly water and sky (s1068's seyda-shore, seyda-coast, balmora-street):
+ * real frames with 182-197 colours at 4 bits, 8-21% in one colour. The colour floor drops to 150 and
+ * one colour may hold a quarter of the frame at most; a black, white or one-colour frame still fails.
+ */
+export const SPARSE_MIN_COLOURS = 150;
+export const SPARSE_MAX_ONE_COLOUR = 0.25;
+export function isScene(stats, { night = false, sparse = false } = {}) {
   if (!stats) return false;
   if (!(stats.meanLum < 245)) return false;
+  if (sparse && !night) return stats.colours > SPARSE_MIN_COLOURS && stats.dominant < SPARSE_MAX_ONE_COLOUR && stats.meanLum > 8;
   if (night) {
     const oneColour = stats.fineDominant ?? stats.dominant;
     return stats.colours > NIGHT_MIN_COLOURS && oneColour < MAX_ONE_COLOUR && stats.meanLum > 4;

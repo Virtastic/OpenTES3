@@ -1,6 +1,8 @@
 # Third-party licenses
 
-OpenTES3 is licensed under the GNU GPL v3 (see [`LICENSE`](LICENSE)). It builds
+OpenTES3 is licensed under the GNU GPL v3 or later (see [`LICENSE`](LICENSE)),
+and its multiplayer server in `server/` under the GNU AGPL v3 or later (see
+[`server/LICENSE`](server/LICENSE)); [`NOTICE`](NOTICE) has the exact map. It builds
 on a number of third-party projects, each of which keeps its own license. This
 file is an informational summary; the authoritative terms for each component are
 in that project's own source tree / license file. License names below are the
@@ -14,7 +16,9 @@ configuration.
 | OpenMW (the engine this project is based on) | GPL-3.0-or-later | https://github.com/OpenMW/openmw |
 
 The `openmw/` tree, the WASM build changes, and everything else in this
-repository (`play/`, `wasm-build/`, `fsroot/` config, scripts) are GPLv3.
+repository (`play/`, `wasm-build/`, `fsroot/` config, scripts) are GPLv3. The
+server in `server/` is AGPLv3, except the files ported from OpenMW that
+[`NOTICE`](NOTICE) lists, which stay GPLv3.
 
 ## Bundled / linked dependencies
 

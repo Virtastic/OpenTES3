@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-379: ECONOMY OBSERVABILITY. How much gold exists, who holds it, how full the merchants'
 // purses are, and whether gold leaves the world as fast as it enters.
 //

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // F3 entry point: run the world supervisor + directory.
 //
 //   node dist/gateway.mjs --worlds ./worlds --port 8080
@@ -257,6 +257,7 @@ const directory = await startDirectory({
     modDoc: () => presentMods(gameDataDir(sharedDir), readModDoc(sharedDir)),
     allowStockSwap: () => config.content.allowStockSwap,
     meshCleanup: () => config.engine.meshCleanup,
+    meshCollisionFixes: () => config.engine.meshCollisionFixes,
     dataOrigin: () => config.content.dataOrigin,
     mayServe: frontDoor.mwdataGate,
   }),

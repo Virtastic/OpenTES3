@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M3: refKey forms, spawn ack/place ordering, cell-scoped fan-out, tombstones,
 // container first-open capture + transactional conservation, WorldCellState on
 // entry/resync, doc persistence + netId continuity across restart.
@@ -744,6 +744,19 @@ test('ActorDisposition cm: bounded from the holder, stripped from a talker (OT3-
   const got = (await bob.waitEvent('ActorDisposition')).value as { cm?: Record<string, unknown> };
   assert.deepEqual(got.cm, { fh: 4, att: true, al: false }, 'three bounded fields, nothing else');
 
+  // OT3-1063 (finding 015): `alp`, who the witness is alarmed ABOUT, relays as positive player ids
+  // (at most 32); an empty list stays a list (alarmed about nobody, not the shared flag).
+  bob.inbox.events.length = 0;
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 52, cm: { fh: 0, att: false, al: true, alp: [7, 0, -3, 2.5, 'x', 9] } });
+  assert.deepEqual(((await bob.waitEvent('ActorDisposition')).value as { cm?: unknown }).cm, { fh: 0, att: false, al: true, alp: [7, 9] },
+    'the alarmed-about list reaches every client');
+  bob.inbox.events.length = 0;
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 53, cm: { fh: 0, att: false, al: true, alp: [] } });
+  assert.deepEqual(((await bob.waitEvent('ActorDisposition')).value as { cm?: unknown }).cm, { fh: 0, att: false, al: true, alp: [] });
+  bob.inbox.events.length = 0;
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 54, cm: { fh: 0, att: false, al: true, alp: Array.from({ length: 40 }, (_, i) => i + 1) } });
+  assert.equal((((await bob.waitEvent('ActorDisposition')).value as { cm: { alp: number[] } }).cm.alp).length, 32, 'bounded');
+
   bob.inbox.events.length = 0;
   peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 51, cm: 'nope' });
   const plain = (await bob.waitEvent('ActorDisposition')).value as { cm?: unknown };
@@ -982,6 +995,83 @@ test('a talk to an NPC in a fight: its opponent is refused busy_combat, another 
   await carol.waitEvent('ActorAI', (v) => (v as { combat?: unknown }).combat === false);
   carol.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
   assert.equal(((await carol.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted)).value as { granted: boolean }).granted, true, '...and talks once the fight is over');
+});
+
+// OT3-1063 (finding 083): A FOLLOW CLAIM ON THE PLAYER'S OWN COPY (a variant: the escort copy, or
+// the copy an earlier escort left at rest in another cell) was dropped ("follow claim on a
+// variant"): a dialogue "follow me" to the relocated copy did nothing, and "wait here" to a running
+// escort copy left it following. It now goes to escort.ts, and never to the shared original.
+test('a follow claim on a variant the player sees starts or ends their escort copy, never the original (finding 083)', async (t) => {
+  const { server, peer, human } = await heldCell(t);
+  const { c: alice, playerId: aliceId } = await human('Alice');
+  const w = server.world as unknown as { variantRouteFor: (...a: unknown[]) => string | undefined };
+  w.variantRouteFor = () => 'k1';
+  const orders: Array<[number, string, boolean]> = [];
+  const ends: number[] = [];
+  let outcome: 'forked' | 'already' | 'refused' = 'forked';
+  server.world.onEscortOrder = (p, _home, _cell, _ref, escort) => { orders.push([p.id, _ref, escort !== undefined]); return outcome; };
+  server.world.onEscortOrderEnd = (p) => { ends.push(p.id); return true; };
+  const fence = async (tag: string) => {
+    alice.sendEvent('ChatSend', { text: tag });
+    await alice.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === tag);
+  };
+  peer.inbox.events.length = 0;
+
+  // Without the conversation (the copy's own re-report): nothing, and no moderation.
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: aliceId });
+  await fence('v0');
+  assert.deepEqual(orders, [], 'no order without the conversation');
+
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  await alice.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted);
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: aliceId, escort: { x: 1, y: 2, z: 3, duration: 0 } });
+  await fence('v1');
+  assert.deepEqual(orders, [[aliceId, 'c:300:0', true]], '"follow me" to the copy starts her escort there');
+
+  // escort.ts cannot (say the copy is dead): refused out loud so her puppet drops the package.
+  outcome = 'refused';
+  alice.inbox.events.length = 0;
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: aliceId });
+  assert.equal(((await alice.waitEvent('ScriptOrderRefused')).value as { why?: string }).why, 'follower_owned');
+
+  // "Wait here": the escort ends where the copy stands.
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC });
+  await fence('v2');
+  assert.deepEqual(ends, [aliceId], 'the dismissal ends her escort');
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorAI' && 'follow' in (e.value as object)).length, 0,
+    'the shared original was never ordered');
+});
+
+// OT3-1614 (finding 143): A SCRIPT/DIALOGUE ESCORT COPY ATTACKED ON THE ROAD. A client or peer baked
+// before finding 142 read the ACTIVE package (AiCombat on top of the Escort) and reported "follows
+// nobody"; the puppets dropped the Escort and the escorting client's echo ended the escort there,
+// leaving the copy at rest mid-road. A dismissal while the copy fights someone else is ignored;
+// one while it fights the claimant (they turned on it) or after the fight still ends it.
+test('a variant escort is not ended by a dismissal while the copy fights someone else (finding 143)', async (t) => {
+  const { server, human } = await heldCell(t);
+  const { c: alice, playerId: aliceId } = await human('Alice');
+  const w = server.world as unknown as { variantRouteFor: (...a: unknown[]) => string | undefined;
+    variants: { get: (...a: unknown[]) => { fighting?: boolean; foe?: number } | undefined } };
+  w.variantRouteFor = () => 'k1';
+  let copy: { fighting?: boolean; foe?: number } | undefined = { fighting: true };
+  w.variants.get = (_c, _r, phase) => (phase === 'k1' ? copy : undefined);
+  const ends: number[] = [];
+  server.world.onEscortOrderEnd = (p) => { ends.push(p.id); return true; };
+  const fence = async (tag: string) => {
+    alice.sendEvent('ChatSend', { text: tag });
+    await alice.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === tag);
+  };
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC });
+  await fence('f0');
+  assert.deepEqual(ends, [], 'the echo of a fight with a wolf does not end the escort');
+  copy = { fighting: true, foe: aliceId };
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC });
+  await fence('f1');
+  assert.deepEqual(ends, [aliceId], 'a copy fighting its own leader is no escort any more');
+  copy = { fighting: false };
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC });
+  await fence('f2');
+  assert.deepEqual(ends, [aliceId, aliceId], 'after the fight a dismissal ends it as before');
 });
 
 // OT3-278 (dialogue F5): A SECOND PLAYER ON THE SAME ESCORT is never refused in silence. A

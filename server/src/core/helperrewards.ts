@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-91: helping must pay. When a partied player reaches a quest stage and a co-present
 // partner gets nothing from the party quest credit (not on that quest at all: another
 // faction's; or already past the stage), that partner is a HELPER and is paid gold from the

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278 (re-ticket pending): WHERE DID THAT ITEM COME FROM? An OBSERVE-ONLY attributor.
 //
 // A character's inventory is DECLARED by its client (PlayerInventory, playerstate.ts). The server
@@ -43,11 +43,13 @@
 import { metrics } from '../metrics';
 import { log } from '../log';
 import type { Player } from './players';
+import { isChargenCell } from './movement';
 
 export type ItemSourceMode = 'observe' | 'off';
 export type CreditKind = 'pickup' | 'container' | 'trade' | 'staff' | 'reward' | 'quest' | 'script' | 'purchase'
   | 'sale' // OT3-278: a merchant purse fell (the player was paid) -- carries the gold amount
-  | 'barter' | 'grant' | 'harvest' | 'alchemy'; // OT3-314: client-reported (reportCredits)
+  | 'barter' | 'grant' | 'harvest' | 'alchemy' // OT3-314: client-reported (reportCredits)
+  | 'returned'; // finding 059: a refused drop the client put back into the pack (classification only)
 export type ItemResult = 'explained' | 'unobservable-source-likely' | 'unexplained';
 /** OT3-314: what an `explained` rests on (exact id, a wildcard, or a benign class). */
 export type ExplainBasis = 'exact' | 'wildcard' | 'class';
@@ -57,6 +59,17 @@ export const CREDIT_BACK_MS = 30_000; // the same window economy.ts gives a gold
  *  effect that made it, so it is never a possession -- not in the pack, not a credit, not a stored
  *  equipment slot. Retail names every one bound_* (the sMagicBound*ID GMSTs). */
 export function isConjuredBound(id: string): boolean { return id.toLowerCase().startsWith('bound_'); }
+/** Finding 073: A GOLD PILE IS gold_001 IN THE PACK. The world's gold refs are gold_005, gold_010,
+ *  gold_025 and gold_100; a take of one (ActionTake, InventoryWindow::pickUpObject: Class::isGold,
+ *  count *= value) adds count x value of gold_001 to the inventory, and gold_005..gold_100 never
+ *  appear there. A pickup credit named the ref's record and one unit, so it never matched the gold
+ *  the declaration showed (live 2026-12-03: two gold_025 piles in Seyda Neen, 50 gold unexplained,
+ *  both credits left unspent). Every credit is therefore kept in pack units. Retail's pile values
+ *  are their suffixes (Gold_005 = 5 ... Gold_100 = 100). */
+export function goldUnits(id: string | undefined, n: number): { id: string | undefined; n: number } {
+  const m = id === undefined ? null : /^gold_(005|010|025|100)$/i.exec(id);
+  return m ? { id: 'gold_001', n: n * Number(m[1]) } : { id, n };
+}
 export const PENDING_MS = 10_000;     // a credit may land this long after the declaration
 export const RING = 32;               // credits kept per character
 export const MAX_PENDING = 16;        // unmatched increases held per character
@@ -122,6 +135,7 @@ export class ItemSources {
   credit(p: Player, kind: CreditKind, id: string | undefined, n: number, cellKey?: string, now = Date.now(), client = false): void {
     if (this.mode === 'off' || p.system === true || !p.charId) return;
     const s = this.state(p.charId, p.accountKey);
+    ({ id, n } = goldUnits(id, n));
     const lid = id?.toLowerCase();
     const uses = lid === undefined ? (WILDCARD_USES[kind] ?? 1) : Math.max(1, Math.floor(n));
     // A credit that arrives after the declaration settles what is waiting for it first.
@@ -161,8 +175,10 @@ export class ItemSources {
     if (p.system === true || !p.charId || n <= 0) return 0;
     const s = this.chars.get(p.charId);
     if (!s) return 0;
-    const lid = id.toLowerCase();
-    let need = Math.floor(n);
+    const g = goldUnits(id, n);
+    const lid = g.id!.toLowerCase();
+    const scale = Math.floor(g.n) / Math.max(1, Math.floor(n)); // spent units are reported in the caller's units
+    let need = Math.floor(g.n);
     for (let k = 1; k <= RING && need > 0; k++) {
       const c = s.ring[(s.head - k + RING) % RING];
       if (!c || c.client || c.id !== lid || c.n <= 0 || now - c.at > CREDIT_BACK_MS) continue;
@@ -171,7 +187,7 @@ export class ItemSources {
       c.n -= t;
       need -= t;
     }
-    return Math.floor(n) - need;
+    return Math.floor((Math.floor(g.n) - need) / scale);
   }
 
   /**
@@ -230,6 +246,13 @@ export class ItemSources {
       const id = e.id.toLowerCase();
       if (baseline) { this.count(s, 'explained', 'baseline', 'class'); continue; }
       if (p.inChargen === true) { this.count(s, 'explained', 'chargen', 'class'); continue; }
+      // Finding 058: the census office and the prison ship report nothing (objects.lua chargen
+      // cells: each character's private opening), so what a character takes there -- the office's
+      // silverware, its Firmament book, the barrel's ring -- reaches the server only in the first
+      // declarations after the door, with no credit. Likely, never unexplained.
+      if (isChargenCell(p.cellKey) || (p.chargenCellLeftAt !== undefined && now - p.chargenCellLeftAt <= CREDIT_BACK_MS)) {
+        this.count(s, 'unobservable-source-likely', 'chargen_cell'); continue;
+      }
       if (isConjuredBound(id)) { this.count(s, 'explained', 'bound', 'class'); continue; } // conjured, temporary
       if (isGenerated(id)) { this.count(s, 'explained', 'crafted', 'class'); continue; } // brewed / enchanted
       if (id === 'gold_001' && p.goldHint && now - p.goldHint.at <= CREDIT_BACK_MS) { this.count(s, 'explained', `gold_${p.goldHint.source}`, 'class'); continue; }
@@ -269,11 +292,11 @@ export class ItemSources {
    * barter buy, a script grant, a harvest). Read-only, and only a LABEL for the redeclare count
    * (core/departures.ts basis): it never widens or narrows what a declaration may store.
    */
-  clientCredit(p: Player, id: string, now = Date.now()): boolean {
+  clientCredit(p: Player, id: string, now = Date.now(), kind?: CreditKind): boolean {
     const s = p.charId ? this.chars.get(p.charId) : undefined;
     if (!s) return false;
     const lid = id.toLowerCase();
-    for (const c of s.ring) if (c && c.client && c.id === lid && now - c.at <= CREDIT_BACK_MS) return true;
+    for (const c of s.ring) if (c && c.client && c.id === lid && now - c.at <= CREDIT_BACK_MS && (!kind || c.kind === kind)) return true;
     return false;
   }
 

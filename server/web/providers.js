@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // The sign-in providers' marks, shared by the front door (play.html) and the dashboard's
 // login (app.js). Copied verbatim from play/launcher.html's PROVIDER_ICONS, so every sign-in

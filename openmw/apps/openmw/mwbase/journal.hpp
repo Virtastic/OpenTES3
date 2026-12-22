@@ -73,6 +73,15 @@ namespace MWBase
         /// with an empty journal and rebuilds it from the server's ordered log (backlog 257);
         /// stamping every replayed entry "today" dated the whole campaign to the relog.
 
+        virtual void addEntryNamed(const ESM::RefId& id, int index, std::string_view actorName, int day, int month,
+            int dayOfMonth)
+            = 0;
+        ///< Multiplayer (OT3-1063 finding 011): an entry rebuilt from the server's log, written as
+        /// its SPEAKER wrote it: the speaker's escapes (%Name, %Race, %Class, %Faction, %Rank,
+        /// %NextPCRank) from the NPC record named `actorName` (the speaker need not be loaded),
+        /// the player's own from the player. An empty name: the player is the actor, as
+        /// addEntryAt. `day` < 0: dated today.
+
         virtual void setJournalIndex(const ESM::RefId& id, int index) = 0;
         ///< Set the journal index without adding an entry.
 

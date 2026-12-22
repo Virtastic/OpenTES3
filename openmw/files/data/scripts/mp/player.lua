@@ -10,6 +10,8 @@ local async = require('openmw.async')
 local input = require('openmw.input')
 local types = require('openmw.types')
 local mp = require('openmw.mp')
+local pagevis = require('scripts.mp.pagevis') -- OT3-1063 finding 028
+local visState = pagevis.new()
 local I = require('openmw.interfaces')
 local self = require('openmw.self')
 local nearby = require('openmw.nearby')
@@ -144,7 +146,15 @@ local function poseCamMirror()
             end
         end
         local m = camera.getMode()
-        return { mode = camModeOf[m] or tostring(m), yaw = camera.getYaw(), pitch = camera.getPitch() }
+        local out = { mode = camModeOf[m] or tostring(m), yaw = camera.getYaw(), pitch = camera.getPitch() }
+        -- OT3-1063 (finding 017): WHERE the camera draws from, and how far behind it really sits
+        -- (the third-person distance after the obstacle cast). A frame half covered by a wall
+        -- beside the camera could only be guessed at from mode and pitch.
+        local okPos, at = pcall(function() return camera.getPosition() end)
+        if okPos and at then out.x, out.y, out.z = at.x, at.y, at.z end
+        local okD, dist = pcall(function() return camera.getThirdPersonDistance() end)
+        if okD and type(dist) == 'number' then out.dist = dist end
+        return out
     end)
     return ok and v or nil
 end
@@ -191,7 +201,9 @@ local GOLD_SERVICE_MODES = {
 
 local barterTarget = nil -- harness 'barter:open' / 'svc:open': the NPC whose purse is mirrored
 -- The service windows the harness may open on an NPC (svc:open:<Mode>); the UI mode names.
-local SERVICE_MODES = { Barter = true, Training = true, Travel = true, SpellCreation = true, Enchanting = true }
+-- OT3-1063: Companion too (svc:open:Companion:<recordId>): the companion share a scenario hands
+-- items through (share:give:/share:take: below).
+local SERVICE_MODES = { Barter = true, Training = true, Travel = true, SpellCreation = true, Enchanting = true, Companion = true }
 local walkCmd = nil -- harness 'walk:<dx>,<dy>,<ms>' injection
 local jumpFrames = 0 -- harness 'jump': frames left holding the jump control (an edge the input sender cannot miss)
 -- harness 'use:<ms>' -- wait, that name is taken by the inventory hook; this is 'press:<ms>':
@@ -472,6 +484,7 @@ local SNAP_COOLDOWN_S = 2.0
 local teleportSeq = nil
 local lastOwnPos = nil -- teleport (single-frame jump) detector; see PlayerCellChange below
 local selfScriptMove = nil -- OT3-349: the last script move of us (mp.takeSelfScriptMove), with `at`
+local selfLoneTeleport = nil -- finding 025: our last follower-less teleport (mp.takeSelfLoneTeleport), with `at`
 -- WHERE WE ANNOUNCED WE WENT, and until when a sample from anywhere else is stale. The input
 -- sequence alone cannot tell: a sample the peer produced BEFORE it applied our teleport still
 -- acknowledges inputs we sent after it, so it passed as fresh, sat 900 units from us, and
@@ -720,6 +733,8 @@ local function deadGuardTick()
 end
 
 local function movementTick()
+    -- OT3-1063 finding 028: a session (re)joined in a background tab is told so.
+    if pagevis.tick(visState, mp.status().state == 'Joined') then mp.sendEvent('ClientVisibility', { hidden = true }) end
     if mp.status().state ~= 'Joined' then
         lastCellKey = nil -- rejoin resends PlayerCellChange (required to become visible)
         simAcc = 0 -- time spent unjoined is not movement the avatar owes
@@ -777,6 +792,11 @@ local function movementTick()
             core.sendGlobalEvent('mpPlayerScriptMoved', { cellKey = m.cellKey, x = m.x, y = m.y, z = m.z, script = m.script })
         end
     end
+    -- Finding 025: a Recall / Intervention of us (the engine leaves the followers behind).
+    if mp.takeSelfLoneTeleport then
+        local okL, l = pcall(mp.takeSelfLoneTeleport)
+        if okL and type(l) == 'table' then l.at = now; selfLoneTeleport = l end
+    end
     -- NEVER ANNOUNCE THE ORIGIN. The engine reports (0,0,0) for a frame or two before the
     -- player is actually placed in the world, and the join-time cell change is sent the
     -- instant we are Joined -- so a player who then STANDS STILL leaves the server holding
@@ -797,10 +817,18 @@ local function movementTick()
         end
         local scriptCause = jumped and shared.scriptJumpCause(selfScriptMove, key, pos.x, pos.y, pos.z, now) or nil
         if scriptCause then selfScriptMove = nil end
-        mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z, script = scriptCause })
+        local alone = shared.loneJump(selfLoneTeleport, key, pos.x, pos.y, pos.z, now) or nil
+        if alone then selfLoneTeleport = nil end
+        mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z, script = scriptCause, alone = alone })
         if travelWatch and (not travelWatch.until_ or now < travelWatch.until_) then
-            local fare = math.max(0, travelWatch.gold - goldCount())
-            core.sendGlobalEvent('mpSocial', { op = 'PartyTravel', state = travelWatch.cell, value = fare })
+            -- Finding 152: only a trip the window SOLD (gold left, no script or lone jump).
+            local drop = travelWatch.gold - goldCount()
+            if shared.tripBought(drop, scriptCause, alone) then
+                -- OT3-1063 (finding 038): per head -- the drop paid for our followers too.
+                local fare = shared.perHeadFare(drop, travelWatch.followers)
+                local hours = shared.travelHours(travelWatch.from, pos, travelWatch.exterior, core.getGMST('fTravelTimeMult'))
+                core.sendGlobalEvent('mpSocial', { op = 'PartyTravel', state = travelWatch.cell, value = fare, hours = hours })
+            end
             travelWatch = nil
         end
     end
@@ -829,8 +857,12 @@ local function movementTick()
     -- server relays CombatCast to the cell and every observer's puppet plays MP_CastFx.
     local useCtl = (self.controls.use or 0) ~= 0
     if useCtl and not prevUseCtl and types.Actor.getStance(self) == types.Actor.STANCE.Spell then
-        local spell = types.Actor.getSelectedSpell(self)
-        if spell then core.sendGlobalEvent('mpCombatCast', { spellId = spell.id }) end
+        -- OT3-1063 (sp-with-friends 004): ...and the selected ENCHANTED ITEM or scroll, when no
+        -- spell is selected. Only a spell was said, so a Recall ring or a scroll of Divine
+        -- Intervention left no cast trace and its same-cell teleport was refused as a cheat.
+        local cast = shared.pressedCast(function() return types.Actor.getSelectedSpell(self) end,
+            function() return types.Actor.getSelectedEnchantedItem(self) end)
+        if cast then core.sendGlobalEvent('mpCombatCast', cast) end
     end
     prevUseCtl = useCtl
 
@@ -1005,10 +1037,11 @@ local downedJoined = false
 -- World::vanityRotateCamera, not to the body), so it is set while the server says we are down,
 -- held there if the death animation's camera lands after us, with I.Camera's mode control off
 -- (TogglePOV / vanity cannot take it back); on the stand-up the view we had while alive comes back.
+-- OT3-1076: the same orbit over the body while a death is waited out (downedUi.death below).
 local function downedCamera(dead)
     local okC, camera = pcall(require, 'openmw.camera')
     if not okC or not camera then return end
-    local down = downedState.isDowned()
+    local down = downedState.isDowned() or (downedUi.death ~= nil and downedUi.death.isWaiting())
     local okM, mode = pcall(camera.getMode)
     if not okM then return end
     if not down and not dead and not downedUi.camOn and (mode == camera.MODE.FirstPerson or mode == camera.MODE.ThirdPerson) then
@@ -1017,15 +1050,66 @@ local function downedCamera(dead)
     if down then
         if not downedUi.camOn then
             downedUi.camOn = true
+            downedUi.camPitched = false
             pcall(I.Camera.disableModeControl, 'mpdowned')
         end
-        if mode ~= camera.MODE.Preview then pcall(camera.setMode, camera.MODE.Preview) end
+        if mode ~= camera.MODE.Preview then pcall(camera.setMode, camera.MODE.Preview)
+        elseif not downedUi.camPitched and downedUi.death ~= nil and downedUi.death.isWaiting() then
+            -- OT3-1076: the camera stays ON the body. Preview orbits the head bone at the pitch
+            -- the death left it (s1300 on fb7ea79e: 0.00, level), so once the body lay down it was
+            -- below the frame for the whole minute: 30 s and 59 s showed only the shore. Tilted
+            -- down once, on entry (Preview does not follow the body's rotation, so it holds; the
+            -- mouse can still orbit it: Looking is not one of the held switches).
+            downedUi.camPitched = true
+            pcall(camera.setPitch, require('scripts.mp.deathwait').CAM_PITCH)
+        end
     elseif downedUi.camOn then
         downedUi.camOn = false
+        -- OT3-1076: level again before the mode goes back (the 3rd-person camera hands its pitch
+        -- to the body: the respawned player would look at their feet).
+        if downedUi.camPitched then downedUi.camPitched = false; pcall(camera.setPitch, 0) end
         pcall(I.Camera.enableModeControl, 'mpdowned')
         pcall(camera.setMode, downedUi.camAlive or camera.MODE.ThirdPerson) -- 1st person queues past the stand-up
     end
 end
+-- OT3-1076: "You have died." The wait before the respawn (scripts/mp/deathwait.lua): the server's
+-- PlayerDeathWait starts it, MP_DoResurrect ends it. Morrowind's own message box over a dimmed
+-- screen, the body's controls held off, game windows closed; chat (the page's hold) stays.
+-- Mirrors deathWait (the state) and deathWaitDrawn (the texts on screen) for the scenarios (s1300).
+-- On downedUi, not a new top-level local (player.lua is near Lua 5.4's 200-local limit).
+downedUi.death = (function()
+    local deathwait = require('scripts.mp.deathwait')
+    local denv = nil
+    local function dengine()
+        if not denv and not mp.isSystem() then denv = deathwait.engineEnv() end
+        return denv
+    end
+    local P = types.Player
+    return deathwait.new({
+        now = function() return core.getRealTime() end,
+        text = function(code, args) return l10n.text(code, args) end,
+        render = function(v)
+            local e = dengine(); if e then e.render(v) end
+            pcall(mp.set, 'deathWaitDrawn', json.encode({ title = v.title, line = v.line, secs = v.secs }))
+        end,
+        hide = function() if denv then denv.hide() end; pcall(mp.set, 'deathWaitDrawn', '') end,
+        getSwitch = function(k)
+            local ok, v = pcall(P.getControlSwitch, self, P.CONTROL_SWITCH[k])
+            if ok then return v end
+            return nil
+        end,
+        setSwitch = function(k, on) pcall(P.setControlSwitch, self, P.CONTROL_SWITCH[k], on) end,
+        closeMode = function(mode) pcall(function() I.UI.removeMode(mode) end) end,
+        -- OT3-1076: a resumed wait finds the body the join stood up at a sliver: it lies down again.
+        layDown = function()
+            pcall(function()
+                if not types.Actor.isDead(self) then types.Actor.stats.dynamic.health(self).current = 0 end
+            end)
+        end,
+        mirror = function(st) pcall(mp.set, 'deathWait', json.encode(st)) end,
+        destroy = function() if denv then denv.destroy() end end,
+    })
+end)()
 -- OT3-296: on-screen touch controls (scripts/mp/touch.lua). The page sends touch:<op>; the
 -- tick runs after playercontrols (mp.omwscripts is attached after the builtins) and before
 -- movementTick, so the input sent to the server carries it like a key press.
@@ -1233,8 +1317,13 @@ local function dispatch(cmd)
         local lang = cmd:match('^lang:(%a+)$')
         if lang then l10n.setLang(lang); mp.set('lang', l10n.lang) end
 
+        -- OT3-1063 finding 028: kept, and sent only to a Joined session (pagevis.lua); each new
+        -- session is told a hidden tab in movementTick.
         local vis = cmd:match('^vis:(%a+)$')
-        if vis then mp.sendEvent('ClientVisibility', { hidden = vis == 'hidden' }) end
+        if vis then
+            local tell = pagevis.said(visState, vis == 'hidden', mp.status().state == 'Joined')
+            if tell ~= nil then mp.sendEvent('ClientVisibility', { hidden = tell }) end
+        end
 
         local uiWhich = cmd:match('^openui:(%a+)$')
         if uiWhich then core.sendGlobalEvent('mpOpenUi', { which = uiWhich }) end
@@ -1380,9 +1469,15 @@ local function dispatch(cmd)
         local tradeDir, tradeId = cmd:match('^barter:(sell):(.+)$')
         if not tradeDir then tradeDir, tradeId = cmd:match('^barter:(buy):(.+)$') end
         if not tradeDir then tradeDir, tradeId = cmd:match('^barter:(buypaid):(.+)$') end
+        -- OT3-1063: share:give:<recordId> / share:take:<recordId>: one item between the pack and the
+        -- companion of an open Companion window (svc:open:Companion:<recordId>); no purse moves.
+        local shareDir, shareId = cmd:match('^share:(give):(.+)$')
+        if not shareDir then shareDir, shareId = cmd:match('^share:(take):(.+)$') end
+        if shareDir then tradeDir, tradeId = (shareDir == 'give') and 'sell' or 'buy', shareId end
         if tradeDir then
             if barterTarget and barterTarget:isValid() then
-                core.sendGlobalEvent('mpTestBarter', { merchant = barterTarget, id = tradeId, sell = tradeDir == 'sell', pay = tradeDir == 'buypaid' })
+                core.sendGlobalEvent('mpTestBarter', { merchant = barterTarget, id = tradeId, sell = tradeDir == 'sell', pay = tradeDir == 'buypaid',
+                    share = shareDir ~= nil })
             else
                 print('[mp] barter:' .. tradeDir .. ': no barter window open (barter:open first)')
             end
@@ -1491,6 +1586,17 @@ local function dispatch(cmd)
             core.sendGlobalEvent('mpGrantItem', { id = grantId })
             pendingTestEquip = { id = grantId, slot = tonumber(grantSlot), until_ = core.getRealTime() + 5 }
         end
+        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+        -- unequip:<slot>: take off what a slot holds, the rest stays on (OT3-1085, s1313: the same
+        -- character fights with its fists, then with a dagger, then with its fists again).
+        local unSlot = cmd:match('^unequip:(%d+)$')
+        if unSlot then
+            local eq = {}
+            pcall(function() for slot, it in pairs(types.Actor.getEquipment(self)) do eq[slot] = it end end)
+            eq[tonumber(unSlot)] = nil
+            pcall(types.Actor.setEquipment, self, eq)
+        end
+        -- @testhook end
         -- give:<recordId> puts one in the pack without equipping it; use:<recordId> uses it
         -- the way the inventory click does (drink a potion, read a scroll, light a torch).
         local giveId = cmd:match('^give:(.+)$')
@@ -1720,6 +1826,15 @@ local function dispatch(cmd)
         -- chest:open / chest:put / chesttake work on (OT3-179, s690: a rented room's stash).
         local adoptRec = cmd:match('^chest:adopt:(.+)$')
         if adoptRec then core.sendGlobalEvent('mpTestAdoptChest', { id = adoptRec }) end
+        -- chest:pick: the adopted chest's lock opens the way a lockpick or an Open spell opens it
+        -- (no script, nothing sent here): chest:open first, so the activation's lock watch reports
+        -- it as the character's own hand unlock (OT3-1619: mwscript:<chest>:Unlock is a quest
+        -- fact of the runner's world, which a party follower shares by design).
+        if cmd == 'chest:pick' then core.sendGlobalEvent('mpTestChestPick', {}) end
+        -- chest:locked: mirror whether the adopted chest is locked on THIS engine (chestLocked).
+        -- OT3-1619 (s1564): what finding 150 broke is the follower's own engine showing the
+        -- anchor's pick; the server serves an ordinary chest's contents whatever its lock.
+        if cmd == 'chest:locked' then core.sendGlobalEvent('mpTestChestLocked', {}) end
         local openNet = cmd:match('^chest:open:?(%d*)$')
         if openNet then core.sendGlobalEvent('mpChestOpen', { netId = tonumber(openNet) }) end
         local putId = cmd:match('^chest:put:(.+)$')
@@ -1739,6 +1854,12 @@ local function dispatch(cmd)
         if hitRec then
             core.sendGlobalEvent('mpTestHit', { record = hitRec, damage = tonumber(hitNdmg) })
         end
+        -- OT3-1163 (s1320): hitnet:<netId>:<dmg> -- a blow at ONE named runtime actor, dead or
+        -- alive here: what a player whose screen kept a corpse standing sends.
+        local hitNet, hitNetDmg = cmd:match('^hitnet:(%d+):([%d.]+)$')
+        if hitNet then
+            core.sendGlobalEvent('mpTestHit', { net = tonumber(hitNet), damage = tonumber(hitNetDmg) })
+        end
         -- UNARMED variant. Morrowind's hand-to-hand damages FATIGUE, not health, and the engine
         -- fills only one of the two -- so without a way to send this shape no scenario could
         -- reproduce the server dropping every unarmed swing. Separate command rather than an
@@ -1751,6 +1872,13 @@ local function dispatch(cmd)
         end
         -- M5: CAST a damaging spell at an NPC (castat:<recordId>:<magnitude>). Distinct from
         -- hitn: that is the melee path; this one goes through spelleffects.cpp.
+        -- OT3-1538 (s1581): castspellat:<spellId>:<recordId> -- the same magic path with a NAMED
+        -- shared spell (retail `light`, a Target spell its caster never receives), so the peer
+        -- applies it to the NPC it holds (combat.lua MP_CombatSpellHit).
+        local csSpell, csRec = cmd:match('^castspellat:([^:]+):(.+)$')
+        if csSpell then
+            core.sendGlobalEvent('mpTestCastAt', { record = csRec, spell = csSpell })
+        end
         local castRec, castMag = cmd:match('^castat:(.+):([%d.]+)$')
         if castRec then
             core.sendGlobalEvent('mpTestCastAt', { record = castRec, magnitude = tonumber(castMag) })
@@ -1808,6 +1936,8 @@ local function dispatch(cmd)
         if enRec then core.sendGlobalEvent('mpTestSetEnabled', { id = enRec, on = enOn == '1' }) end
         -- activate:<recordId>: the hand's Activate on the nearest content object of that record
         -- (a lever, a crank, a chest), through the engine's own activation (s211).
+        -- OT3-1629 (s1567): dispose: presses the open loot window's Dispose of Corpse (test builds).
+        if cmd == 'dispose' then core.sendGlobalEvent('mpTestDisposeCorpse', {}) end
         local actRec = cmd:match('^activate:(.+)$')
         if actRec then core.sendGlobalEvent('mpTestActivate', { id = actRec }) end
         -- objpose:<recordId>: publish objPose for the nearest ref of that record (s225, OT3-307).
@@ -1818,6 +1948,10 @@ local function dispatch(cmd)
         -- ':'; the line may.
         local msRec, msLine = cmd:match('^mwscript:([^:]+):(.+)$')
         if msRec then core.sendGlobalEvent('mpTestRunScript', { id = msRec, line = msLine }) end
+        -- OT3-1578: mwscriptas:<scriptId>:<recordId>:<line>: the same line run as that script (a
+        -- client-class script's Cast on a puppet is an order for the holder: s1481 leg 7).
+        local asScript, asRec, asLine = cmd:match('^mwscriptas:([^:]+):([^:]+):(.+)$')
+        if asScript then core.sendGlobalEvent('mpTestRunScript', { id = asRec, line = asLine, scope = asScript }) end
         -- OT3-469 (s780): the quick keys and map notes a relog must keep, set through the same
         -- engine bindings the restore uses. quickkey:<1-9>:<item|spell|magicitem|none>[:<id>]
         -- assigns one key (the other eight as the engine holds them); mapnote:<text> adds a
@@ -2209,6 +2343,19 @@ local script = {
                 })
                 if rep then mp.set('walkReport', json.encode(rep)) end
             end
+            -- OT3-1076: the death wait's notice, lock and window guard, and the orbit over the body.
+            -- Real time, not the frame's dt: the countdown runs in a menu too (the Escape menu).
+            local deathWaitAt = core.getRealTime()
+            local function deathWaitTick()
+                local t = core.getRealTime()
+                local rdt = t - deathWaitAt
+                deathWaitAt = t
+                local dw = downedUi.death
+                if not dw or not dw.isWaiting() then return end
+                local okM, mode = pcall(function() return I.UI.getMode() end)
+                pcall(dw.update, rdt, { mode = okM and mode or nil, pageHold = pageHold })
+                pcall(downedCamera, true)
+            end
             local function ownWaterTick()
                 if mp.isSystem() then return end
                 local key = cellKey()
@@ -2256,10 +2403,21 @@ local script = {
                 step('ownWaterTick', ownWaterTick) -- OT3-943: after the cell change is sent
                 step('downedTick', downedTick) -- OT3-294
                 step('standUpTick', standUpTick) -- OT3-532
+                step('deathWaitTick', deathWaitTick) -- OT3-1076
             end
         end)(),
     },
     eventHandlers = {
+        -- Finding 082: a member who followed the leader's strider or boat spends the trip's hours
+        -- as the Travel window spent them for the leader (travelwindow.cpp: rest(hours, true) and
+        -- advanceTime(hours)). The clock's jump reaches the server as our rest (world.lua), and
+        -- what the rest healed is banked into the claim, as the sleep: hook's hours are.
+        MP_TravelRest = function(data)
+            local hours = math.max(0, math.min(math.floor(tonumber(data and data.hours) or 0), 24))
+            if hours <= 0 or not mp.restHours then return end
+            local ok, healed = pcall(mp.restHours, hours, true)
+            if ok and type(healed) == 'table' then identity.bankGain(healed) end
+        end,
         -- OT3-278: COMBAT VOICES COME FROM THE HOLDER. The peer's engine runs the real AI, which
         -- rolls iVoiceAttackOdds per swing and picks the line (DialogueManager::say) -- to a
         -- headless engine. It tells Lua which info it picked (luamanagerimp onDialogueResponse);
@@ -2390,12 +2548,22 @@ local script = {
                 -- OT3-532: ...and now it can: the peer's living bar, confirmed like the server's
                 -- death refusal (downed.lua newStandUp), stands us up (not while the server says we are down). Queued BEFORE the write below, so the resurrect's
                 -- refill normally lands first; standUpTick covers the frame where it does not.
-                if standUp.report(okd and isDead == true, data.hp.c, downedState.isDowned(), core.getRealTime()) then
+                -- OT3-1076: nor while the server has us waiting out a death: only its PlayerResurrect
+                -- (the respawn, a party heal) ends that. A peer body built alive meanwhile (a relog
+                -- seeded at a sliver: s1300 on d302fd67) stood the corpse up under the notice.
+                local waitingDeath = downedUi.death ~= nil and downedUi.death.isWaiting()
+                if standUp.report(okd and isDead == true, data.hp.c, downedState.isDowned() or waitingDeath, core.getRealTime()) then
                     identity.rebaseBars()
                     mp.resurrect()
                     print(string.format('[mp] stood up on the peer\'s word: hp=%.1f/%.1f', data.hp.c, tonumber(data.hp.b) or 0))
                 end
-                d.health(self).current = data.hp.c
+                -- OT3-1031: a script loss this engine showed and claimed is not put back by a
+                -- report the avatar sent before it got the claim (identity.heldBar). Never while
+                -- the engine holds us dead: the stand-up above needs the peer's bar as it is.
+                -- A corpse waiting out its death keeps an empty bar (no living sliver under the notice).
+                local hpNow = d.health(self).current
+                d.health(self).current = (okd and isDead == true) and (waitingDeath and 0 or data.hp.c)
+                    or identity.heldBar('hp', data.hp.c, hpNow, core.getRealTime())
                 if mpB then d.magicka(self).current = mpB.c end
                 if ftB then d.fatigue(self).current = ftB.c end
             end)
@@ -2479,6 +2647,7 @@ local script = {
             end
             downedState.onResurrect(data)
             downedState.flush()
+            pcall(downedUi.death.onResurrect) -- OT3-1076: up again: the notice closes, the controls come back
             if data and data.restoreHp then
                 local d = types.Actor.stats.dynamic
                 d.health(self).current = d.health(self).base
@@ -2494,6 +2663,8 @@ local script = {
         end,
         -- OT3-294: downed and hold-to-revive, forwarded by global.lua only with flags.downed.
         MP_PlayerDowned = function(data) downedState.onDowned(data); downedState.flush() end,
+        -- OT3-1076: the server's death wait {leftMs, totalMs} (global.lua forwards it).
+        MP_PlayerDeathWait = function(data) if not mp.isSystem() then downedUi.death.onWait(data) end end,
         -- OT3-278: we left Joined (drop, world switch). Every window whose server state is gone
         -- closes (barter, container, dialogue, services, the page's Interface hold), held
         -- controls are released, the page's trade card and prompts are cleared, and the busy
@@ -2501,6 +2672,9 @@ local script = {
         MP_SessionReset = function()
             pcall(function() if I.UI.getMode() ~= nil then I.UI.setMode() end end)
             pageHold, uiBusy, uiBusySentAt, lastUiModeSaid = false, false, -1e9, nil
+            -- OT3-1435: the next Joined arms a new restore hold (global.lua restoreTarget); the
+            -- player's first move after it must release that one too, not only the first session's.
+            tookControlsSaid = false
             restoregate.reset(core.getRealTime()) -- integration: a gate of the dead session never stays shut
             liveContainerOpen, barterTarget = false, nil
             pcall(function()
@@ -2516,6 +2690,7 @@ local script = {
             mp.set('sessionReset', tostring(core.getRealTime()))
             downedUi.marks = {}
             if plates then plates.setStatus(nameplates.mergeStatus(downedUi.status, {})) end
+            pcall(downedUi.death.reset) -- OT3-1076: the next join's PlayerDeathWait brings a running wait back
         end,
         -- OT3-278: who is in a window / away / AFK (server busy.ts), drawn on their plate.
         MP_PlayerBusyMarks = function(data)
@@ -2553,6 +2728,16 @@ local script = {
         end,
         UiModeChanged = function(data)
             core.sendGlobalEvent('mpItemSourceMode', { mode = data.newMode, arg = data.arg }) -- OT3-314
+            -- OT3-1435: A CONVERSATION IS THE PLAYER'S OWN ACT. The post-login restore hold
+            -- (global.lua restorePositionTick, 8 s) let go only on a movement key or a script's
+            -- move; a guide's Travel service is neither, so a trip bought in those seconds was
+            -- teleported straight back to the login spot, fare paid (s1243 on hbada13b8: A
+            -- Caldera -> Balmora -> Caldera in 56 ms, 7 s after the rejoin). The engine's late
+            -- placement never opens a dialogue: talking ends the hold like a key does.
+            if not tookControlsSaid and (data.newMode == 'Dialogue' or data.newMode == 'Travel') then
+                tookControlsSaid = true
+                core.sendGlobalEvent('mpPlayerTookControls', {})
+            end
             -- OT3-105/278: the busy claim follows the UI mode mirror (uiModeMirrorTick, renewed).
             if pageHold and (data.newMode == 'Interface' or data.oldMode == 'Interface') then
                 if data.oldMode == 'Interface' then pageHold = false end
@@ -2566,7 +2751,13 @@ local script = {
             local function talking(m) return m == 'Dialogue' or GOLD_SERVICE_MODES[m] ~= nil end
             -- OT3-79: watch for the trip a Travel window buys (closes with the teleport).
             if data.newMode == 'Travel' then
-                travelWatch = { cell = cellKey(), gold = goldCount() }
+                -- finding 038: the followers the window counted in its prices, read as it opens.
+                local okF, nF = pcall(function() return mp.travelFollowers and mp.travelFollowers() end)
+                -- Finding 082: where the trip starts and whether from an exterior (hours are spent).
+            local here = cellKey()
+            travelWatch = { cell = here, gold = goldCount(), followers = (okF and type(nF) == 'number') and nF or 0,
+                from = { x = self.position.x, y = self.position.y },
+                exterior = type(here) == 'string' and string.match(here, '^%-?%d+,%-?%d+$') ~= nil }
             elseif data.oldMode == 'Travel' and travelWatch then
                 travelWatch.until_ = core.getRealTime() + 3
             end

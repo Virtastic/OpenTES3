@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Step 7 gate (OT3-56/59/62/113): two players on one quest at different stages both finish it
 // without affecting each other. Journal, story global and NPC local flag are all per character;
 // the peer's dummy is neutral (server/docs/PEER-DUMMY-PLAYER.md): a peer write with no charId

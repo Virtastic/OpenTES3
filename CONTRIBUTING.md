@@ -18,8 +18,10 @@ PRs are welcome. A few ground rules:
 - Engine changes must be gated `#ifdef __EMSCRIPTEN__` (C++) or `#if @useGLES`
   (GLSL) so the desktop OpenMW code path stays byte-for-byte intact — see
   [`WASM_ADAPTATIONS.md`](WASM_ADAPTATIONS.md) for the house style.
-- By contributing you agree your work is licensed under **GPL-3.0-or-later**
-  like the rest of the project.
+- By contributing you agree your work is licensed under the license of the files
+  you change: **AGPL-3.0-or-later** in `server/` (except the few files whose header
+  says GPL-3.0-or-later), **GPL-3.0-or-later** everywhere else, with the additional
+  terms in [`NOTICE`](NOTICE).
 - Build instructions are in the [README](README.md). A PR that can't be built
   isn't dead on arrival — CI/deploy runs are maintainer-only, so a maintainer
   will build and test your change.

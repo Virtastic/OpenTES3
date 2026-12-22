@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1145 plays the Imperial Legion's knighthood (IL_KnightShield: the Lord's Mail, then
 // Chrysamere, with Varus Vatinius) for two players on the _contract.mjs skeleton. This pins, without
 // a browser, its shape and, on the retail masters, every INFO it expects; Varus's first "lord's
@@ -8,17 +8,18 @@
 // ask for; the planner's steps; where Varus stands (the start cell).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { checkLines, checkShape, choiceCond, firstLine, journalCond, placedAt, plannerSteps, skipRetail, skipShape, source, type Line } from './fullgameplan';
 
 const ID = 's1145', FILE = 's1145-imperial-legion-knight-shield.mjs';
 
 test('s1145: one scenario, on the skeleton, Imperial Legion + IL_KnightShield, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
-  assert.match(s, /from '\.\/_contract\.mjs'/);
-  assert.match(s, /QUEST = 'il_knightshield', FACTION = 'imperial legion'/);
-  assert.match(s, /export const RANK = 8;/);
-  assert.match(s, /join: \{ npc: VARUS, seam: RANK/);
-  assert.match(s, /hand: \{ npc: VARUS, stage: 100, takes: \[\[BLADE, 1\]\]/);
+  srcMatch(s, /from '\.\/_contract\.mjs'/);
+  srcMatch(s, /QUEST = 'il_knightshield', FACTION = 'imperial legion'/);
+  srcMatch(s, /export const RANK = 8;/);
+  srcMatch(s, /join: \{ npc: VARUS, seam: RANK/);
+  srcMatch(s, /hand: \{ npc: VARUS, stage: 100, takes: \[\[BLADE, 1\]\]/);
 });
 
 const holds = (item: string) => (c: { type: string; name: string }[]) => c.some((x) => x.type === '5' && x.name === item);

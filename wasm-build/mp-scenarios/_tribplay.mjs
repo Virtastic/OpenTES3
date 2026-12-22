@@ -1,0 +1,199 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-1050, OT3-1051: A TABLE-DRIVEN TWO-PLAYER QUEST PLAYER FOR TRIBUNAL. Shared by s1450-s1454.
+// Library, not a scenario (leading underscore).
+//
+// A scenario is a table of STEPS, one list per character per round. Every step is one real
+// conversation (or one real kill) in the NPC's own cell; what the run does not play is a logged
+// SEAM (`pre`: a quest: / gvar: / give: / ModDisposition hook, the same ones s714-s719 use). After
+// EVERY step the library asks the two questions the whole ticket is about:
+//   - did the character that did NOT act move? Its journal (the watched quests), its story globals
+//     and its weather overrides must read exactly what they read after its own last step
+//     (_trib.mjs sameAs), and its pack must hold the same count of every item the step paid out;
+//   - did the actor get what the data says (the stage written, the items paid)?
+// Before a step talks to an NPC (or kills one) the character must SEE that actor standing: an NPC
+// the other character spoke to, robbed or killed is still there for this one (a shared actor, a
+// private story). A wrong answer is a FINDING (collected, the scenario fails at the end naming every
+// one); the step then continues with the hook so one run names every seam it crossed.
+// The two characters run in turn: round 1, A's list then B's list; later rounds swap or repeat.
+// At the end both relog, each must come back at its own last stage of every quest, and players.db
+// (told apart by the marker story global) must agree.
+// WRITTEN WITHOUT A RUN (no harness in the authoring session).
+import assert from 'node:assert/strict';
+import { standingExpr } from './_phase.mjs';
+import { countOf, give } from './_journey.mjs';
+import { closeAll } from './_dialogue.mjs';
+import { converse } from './_contract.mjs';
+import { go, slay } from './_daedric.mjs';
+import { MARKS, findings, globalByHook, pair, relogBoth, sameAs, seam, skipped, snapshotOf, stageByHook, stageNow, stageWithin, stored, storedGlobal, storedHas, storedStage } from './_trib.mjs';
+
+export { findings, seam, skipped };
+
+/** A static placed once in each cell the Tribunal tables move between (Morrowind/Tribunal.esm), for
+ *  go()'s PositionCell hook: it needs an ENABLED content ref near the player. Pinned by tribplan. */
+export const ANCH = {
+  'mournhold, royal palace throne room': 'in_mh_throne_room_01',
+  "mournhold, royal palace: barenziah's chambers": 'light_bar8_unique',
+  'mournhold, royal palace: courtyard': 'ex_mh_palace_courtyard',
+  "mournhold, royal palace: guards' quarters": 'in_mh_corner_01',
+  'mournhold, museum of artifacts': 'in_mh_int_entrance_01',
+  'maar gan, outpost': 'furn_bannerd_wa_shop_d4_02',
+  "mournhold, craftsmen's hall": 'in_mh_doorjamb_01',
+  "bamz-amschend, radac's forge": 'furn_dwrv_bookshelf00',
+  'mournhold temple: high chapel': 'in_mh_temple_01',
+  'mournhold temple: office of the lord archcanon': 'in_mh_int_center_01',
+  'mournhold temple: reception area': 'furn_de_r_table_03',
+  'mournhold temple: infirmary': 'in_mh_temple_tower_01',
+  'mournhold temple: hall of ministry': 'in_mh_temple_tower_01',
+  'mournhold temple: basement': 'furn_de_rope_03',
+  'mournhold, great bazaar': 'ex_mh_road_03',
+  'mournhold, godsreach': 'ex_mh_sewer_trapdoor_01',
+  'mournhold, the winged guar': 'in_mh_int_rail_01',
+  'mournhold, temple courtyard': 'ex_mh_wall_02',
+  'mournhold, llethan manor': 'in_mh_int_stairs_01',
+  'mournhold, bookseller': 'in_mh_int_corner_02',
+  'mournhold, pawnbroker': 'in_mh_int_corner_02',
+  'mournhold, trader': 'in_mh_int_corner_02',
+  'mournhold, secret office': 'furn_de_rug_big_08',
+  "mournhold, geon auline's house": 'in_mh_int_entrance_01',
+  'mournhold, vacant manor': 'in_mh_int_entrance_01',
+  "mournhold, ignatius flaccus' house": 'in_mh_int_stairs_01',
+  'mournhold, thendas manor': 'in_mh_int_entrance_01',
+  'mournhold, sadri manor': 'in_mh_wall_01_sadri',
+  'mournhold, andoren manor': 'in_mh_int_center_01',
+  'mournhold, velas manor': 'in_mh_int_stairs_01',
+  'old mournhold: west sewers': 'in_m_sewer_bend',
+  'old mournhold: residential sewers': 'in_m_sewer_fountain_01',
+};
+
+const low = (s) => String(s).toLowerCase();
+
+/** The seam hooks a step runs before it talks. Each is logged. */
+async function applyPre(ctx, c, p) {
+  if (p.quest) await stageByHook(ctx, c, p.quest[0], p.quest[1], p.why ?? 'a stage this run does not play');
+  else if (p.gvar) await globalByHook(ctx, c, p.gvar[0], p.gvar[1], p.why ?? 'a story global this run does not play');
+  else if (p.item) {
+    seam(ctx, c, `${p.item[1]} x ${p.item[0]} by the give: hook (${p.why ?? 'an item this run does not play'})`);
+    await give(ctx, c, p.item[0], p.item[1]);
+  } else if (p.disp) {
+    seam(ctx, c, `${p.disp[0]}'s disposition +${p.disp[1]} by ModDisposition on it (${p.why ?? "the planner's seam"})`);
+    await c.cmd(`mwscript:${p.disp[0]}:ModDisposition ${p.disp[1]}`);
+    await ctx.sleep(2_000);
+  } else throw new Error(`unknown pre ${JSON.stringify(p)}`);
+}
+
+const talkSteps = (talk) => talk.map(([k, info]) => (typeof k === 'number' ? { choice: k, expectInfo: info } : k === 'greets' ? { greets: info } : { topic: k, expectInfo: info }));
+
+/**
+ * @param spec { tag, start, quests: string[], globals: string[], rounds: [{ a: Step[], b: Step[] }], expect?: { a?, b? } }
+ *   Step: { q, stage, npc, cell, at: [x,y,z], talk: [[topic|choiceNumber, infoId]...], pre?: [], gets?: [item], soft?: true, why? }
+ *      or { kill: rec, cell, at, pre? }   or { pre: [...] } (hooks only)
+ *   expect.<who>: { globals: { name: value }, items: [id] } checked live and in players.db at the end.
+ */
+export async function playTwo(ctx, spec) {
+  if (skipped(ctx)) return;
+  const f = findings(ctx);
+  let { a, b, boot } = await pair(ctx, spec.tag, spec.start);
+  const who = { a, b };
+  const watch = { quests: spec.quests, globals: spec.globals };
+  const last = {}; // the stage each character's own plays ended each quest on
+  const exp = { a: await snapshotOf(a, watch), b: await snapshotOf(b, watch) };
+  const seen = new Set();
+  const find = (m) => { if (m && !seen.has(m)) { seen.add(m); f.add(m); } };
+  const fallbacks = [];
+
+  const walk = async (c, st, at) => {
+    const cell = low(await c.eval('window.omw.state.cell||""'));
+    if (cell !== low(st.cell)) await go(ctx, c, ANCH, st.cell, { x: at[0] + 120, y: at[1], z: at[2] + 10 }, `the walk to ${st.npc ?? st.kill}`);
+  };
+
+  const play = async (key, st) => {
+    const c = who[key], other = who[key === 'a' ? 'b' : 'a'], ok = key === 'a' ? 'b' : 'a';
+    const label = `${c.name}${st.q ? ` ${st.q} ${st.stage}` : ''} ${st.npc ?? st.kill ?? 'hooks'}`;
+    ctx.log(`-- ${label}`);
+    const items = Object.fromEntries(await Promise.all((st.gets ?? []).map(async (i) => [i, await countOf(other, i)])));
+    if (st.cell) await walk(c, st, st.at);
+    for (const p of st.pre ?? []) {
+      await applyPre(ctx, c, p);
+      if (p.quest) { last[key] ??= {}; last[key][low(p.quest[0])] = Math.max(last[key][low(p.quest[0])] ?? 0, p.quest[1]); }
+    }
+    const who_ = st.npc ?? st.kill;
+    if (who_) {
+      const stands = await c.waitFor(standingExpr(who_), 60_000, 'x').then(() => true, () => false);
+      if (!stands) find(`${c.name} does not see ${who_} standing in "${st.cell}" before ${st.q ?? 'the kill'} ${st.stage ?? ''}: the other character's turn changed an actor this one has not met`);
+    }
+    let played = true;
+    if (st.kill) await slay(ctx, c, st.kill);
+    else if (st.talk) {
+      try {
+        await converse(ctx, c, st.npc, talkSteps(st.talk), { side: key === 'a' ? 0 : Math.PI });
+      } catch (e) {
+        if (!st.soft) throw e;
+        played = false;
+        await closeAll(c).catch(() => {});
+        fallbacks.push(`${label}: ${String(e.message).split('\n')[0]}`);
+        ctx.log(`UNPLAYED (${label}): the conversation failed (${String(e.message).split('\n')[0]}); the stage comes from the quest: hook`);
+      }
+    }
+    if (st.q && st.stage !== undefined) {
+      if (played && !(await stageWithin(c, st.q, st.stage, 60_000))) {
+        find(`${c.name}: ${label} did not write ${st.q} ${st.stage} (engine journal ${await stageNow(c, st.q)})`);
+        played = false;
+      }
+      if (!played) await stageByHook(ctx, c, st.q, st.stage, st.soft ? 'a creature speaker the harness could not talk to' : 'the dialogue did not write it: FINDING above');
+      if (!played && st.soft) for (const i of st.gets ?? []) await applyPre(ctx, c, { item: [i, 1], why: 'the unplayed line pays it' });
+      last[key] ??= {};
+      last[key][low(st.q)] = st.stage;
+    }
+    await ctx.sleep(1_500);
+    // The actor got what the data says, and the other character did not.
+    if (played) for (const i of st.gets ?? []) {
+      if ((await countOf(c, i)) < 1) find(`${c.name} holds no ${i} after ${label}`);
+      const n = await countOf(other, i);
+      if (n !== items[i]) find(`${other.name}'s ${i} went ${items[i]} -> ${n} when ${c.name} played ${label}: a reward leaked to the other character`);
+    }
+    const o1 = await snapshotOf(other, watch);
+    find(sameAs(exp[ok], o1, other.name, label));
+    exp[ok] = o1;
+    exp[key] = await snapshotOf(c, watch);
+  };
+
+  for (const [i, round] of spec.rounds.entries()) {
+    ctx.log(`== round ${i + 1}`);
+    for (const key of ['a', 'b']) for (const st of round[key] ?? []) await play(key, st);
+  }
+
+  // --- the live end state, then relog and players.db.
+  for (const key of ['a', 'b']) {
+    const c = who[key];
+    for (const [n, v] of Object.entries(spec.expect?.[key]?.globals ?? {})) {
+      const got = (await snapshotOf(c, { quests: [], globals: [n] })).globals[n];
+      if (String(got ?? 0) !== String(v)) find(`${c.name}'s ${n} reads ${got} after the run (${v} expected)`);
+    }
+  }
+  await ctx.sleep(6_000);
+  [a, b] = await relogBoth(ctx, a, b, spec.tag, boot);
+  who.a = a; who.b = b;
+  for (const [key, c, m] of [['a', a, MARKS.a], ['b', b, MARKS.b]]) {
+    const d = await stored(ctx, m);
+    for (const [q, s] of Object.entries(last[key] ?? {})) {
+      assert.equal(await stageNow(c, q), s, `${c.name}'s journal after the relog: ${q} ${await stageNow(c, q)}, want ${s}`);
+      assert.equal(storedStage(d, q), s, `${c.name}'s stored ${q}: ${storedStage(d, q)}, want ${s}`);
+    }
+    for (const q of spec.quests) if (!(low(q) in (last[key] ?? {})) && (await stageNow(c, q)) !== null)
+      find(`${c.name} came back from the relog with ${q} at ${await stageNow(c, q)}: it never played that quest`);
+    for (const [n, v] of Object.entries(spec.expect?.[key]?.globals ?? {})) {
+      const got = storedGlobal(d, n);
+      if (String(got ?? 0) !== String(v)) find(`${c.name}'s stored ${n} is ${got} (${v} expected)`);
+    }
+    for (const i of spec.expect?.[key]?.items ?? []) {
+      if ((await countOf(c, i)) < 1) find(`${c.name} came back from the relog without ${i}`);
+      if (!storedHas(d, i)) find(`${c.name}'s stored record holds no ${i}`);
+    }
+  }
+  const errs = a.luaErrors().concat(b.luaErrors());
+  assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
+  if (fallbacks.length) ctx.log(`UNPLAYED steps (logged for the ticket): ${fallbacks.join(' | ')}`);
+  f.check(spec.what ?? spec.tag);
+  ctx.log(`PASS: ${spec.pass ?? spec.tag}`);
+}

@@ -1,17 +1,19 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-917: the web build's graphics defaults, run as the page runs them. index.html builds the
 // engine's defaults layer (settings.cfg) per quality tier; this lifts that block out of the page,
 // runs it in a vm for each tier, and checks the values that decide how the world looks.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { withPageFns } from './pagecut';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const indexPath = join(root, 'play', 'index.html');
@@ -51,7 +53,7 @@ function pageSettings(search: string, opts: { mp?: boolean } = {}): Cfg {
     append: () => {},
     StreamFS: { engineOpts: () => [], applySetting: (s: string) => s },
   };
-  vm.runInNewContext(`${src}\nthis.__out = settingsCfg;`, ctx);
+  vm.runInNewContext(`${withPageFns(html, src)}\nthis.__out = settingsCfg;`, ctx);
   return parseCfg(String(ctx.__out));
 }
 
@@ -163,7 +165,7 @@ const ctlPath = join(root, 'openmw', 'files', 'data', 'scripts', 'mp', 'viewdist
 test('OT3-958: the thick weathers\' fog never moves with the dynamic view distance; the lighter weathers that end past the floor follow it', existsSync(ctlPath) ? engineSrc : { skip: 'openmw/ is not part of the server image' }, (t) => {
   const lua = readFileSync(ctlPath, 'utf8');
   const minFloor = Number(/^M\.MIN_FLOOR = (\d+)/m.exec(lua)?.[1]);
-  assert.match(lua, /math\.min\(ceiling, math\.max\(M\.MIN_FLOOR, ceiling \* 0\.5\)\)/, 'floorOf as this test models it');
+  srcMatch(lua, /math\.min\(ceiling, math\.max\(M\.MIN_FLOOR, ceiling \* 0\.5\)\)/, 'floorOf as this test models it');
   assert.equal(minFloor, 4096);
   // Which weathers' fog follows the distance somewhere in [floor, ceiling]. At the old 16384
   // reference high's list stopped at overcast (rain ended at 7373, under high's 8192 floor).
@@ -214,11 +216,12 @@ test('the web FogManager clips the weather\'s land fog through WebFog::distantLa
   const src = readFileSync(fogmgrPath, 'utf8');
   const body = src.slice(src.indexOf('void FogManager::configure(float viewDistance, float fogDepth'), src.indexOf('float FogManager::getFogStart'));
   const web = body.slice(body.indexOf('#ifdef __EMSCRIPTEN__'), body.indexOf('#else'));
-  assert.match(web, /WebFog::distantLandFog\(Settings::fog\(\)\.mDistantLandFogStart,\s*Settings::fog\(\)\.mDistantLandFogEnd, dlFactor, dlOffset, viewDistance\)/);
-  assert.match(web, /mLandFogStart = land\.mStart;\s*mLandFogEnd = land\.mEnd;/);
-  // The weather (weather.cpp) passes RenderingManager::mViewDistance, which the Options slider moves.
+  srcMatch(web, /WebFog::distantLandFog\(Settings::fog\(\)\.mDistantLandFogStart,\s*Settings::fog\(\)\.mDistantLandFogEnd, dlFactor, dlOffset, viewDistance\)/);
+  srcMatch(web, /mLandFogStart = land\.mStart;\s*mLandFogEnd = land\.mEnd;/);
+  // The weather (weather.cpp) passes the fog's view distance: RenderingManager::mViewDistance as it
+  // glides (OT3-1047), which the Options slider moves (snapping).
   const rm = readFileSync(join(root, 'openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), 'utf8');
-  assert.match(rm, /mFog->configure\(mViewDistance, fogDepth, underwaterFog, dlFactor, dlOffset, color\);/);
+  srcMatch(rm, /mFog->configure\(mFogViewDistance\.mInit \? mFogViewDistance\.mCur : mViewDistance, fogDepth, underwaterFog, dlFactor, dlOffset, color\);/);
 });
 
 test('?modernfog=0 still turns the distant fog off', page, () => {

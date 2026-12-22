@@ -2,6 +2,8 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "nifloader.hpp"
 
+#include "particlesort.hpp"
+
 #include <mutex>
 #include <string_view>
 
@@ -37,6 +39,7 @@
 
 #include <osg/AlphaFunc>
 #include <osg/BlendFunc>
+#include <osg/Depth>
 #include <osg/FrontFace>
 #include <osg/Material>
 #include <osg/PolygonMode>
@@ -276,6 +279,18 @@ namespace NifOsg
     bool Loader::getSoftEffectEnabled()
     {
         return sSoftEffectEnabled;
+    }
+
+    float Loader::sEnvMapScale = 1.f;
+
+    void Loader::setEnvMapScale(float scale)
+    {
+        sEnvMapScale = scale;
+    }
+
+    float Loader::getEnvMapScale()
+    {
+        return sEnvMapScale;
     }
 
     class LoaderImpl
@@ -623,7 +638,9 @@ namespace NifOsg
             attachNiSourceTexture("envMap", textureEffect->mTexture.getPtr(), textureEffect->wrapS(),
                 textureEffect->wrapT(), uvSet, stateset, boundTextures);
 
-            stateset->addUniform(new osg::Uniform("envMapColor", osg::Vec4f(1, 1, 1, 1)));
+            // OT3-1313 (M3): PBR-lite scales the authored sphere map (Loader::setEnvMapScale).
+            const float envScale = Loader::getEnvMapScale();
+            stateset->addUniform(new osg::Uniform("envMapColor", osg::Vec4f(envScale, envScale, envScale, 1)));
             return true;
         }
 
@@ -1467,6 +1484,25 @@ namespace NifOsg
             std::vector<const Nif::NiProperty*> drawableProps;
             collectDrawableProperties(nifNode, parent, drawableProps);
             applyDrawableProperties(parentNode, drawableProps, composite, true, animflags);
+
+            // OT3-1271: an additive system that writes no depth is order independent: skip the per-frame
+            // depth pass and sort (the blend and depth state were just applied from the last NiAlphaProperty
+            // and NiZBufferProperty, so inherited properties are included).
+            if (const osg::StateSet* ss = parentNode->getStateSet())
+            {
+                const osg::BlendFunc* blend
+                    = static_cast<const osg::BlendFunc*>(ss->getAttribute(osg::StateAttribute::BLENDFUNC));
+                const osg::StateAttribute* depthAttr = ss->getAttribute(osg::StateAttribute::DEPTH);
+                const osg::Depth* depth = static_cast<const osg::Depth*>(depthAttr);
+                // No explicit Depth attribute: the write mask is inherited and unknown, keep the sort.
+                // Depth test off with no write (GL_DEPTH_TEST mode OFF) also writes nothing.
+                const bool testOff = ss->getMode(GL_DEPTH_TEST) == osg::StateAttribute::OFF;
+                const bool known = depth != nullptr || testOff;
+                const bool depthWrite = depth != nullptr && depth->getWriteMask();
+                if (blend && known
+                    && isOrderIndependentBlend(blend->getSource(), blend->getDestination(), depthWrite))
+                    partsys->setSortMode(osgParticle::ParticleSystem::NO_SORT);
+            }
 
             // particle system updater (after the emitters and modifiers in the scene graph)
             // I think for correct culling needs to be *before* the ParticleSystem, though osg examples do it the other

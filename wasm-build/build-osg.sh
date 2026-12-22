@@ -90,7 +90,21 @@ SYS_INC="$EM_LIBEXEC/cache/sysroot/include"
 # makes an ERROR rather than a warning. -Wno-deprecated-register is the C++11 spelling and does
 # not cover it. This only bites through the "|| ninja" fallback (which builds every plugin) —
 # but that fallback is precisely what runs whenever anything above is missing.
+#
+# _OPENTHREADS_ATOMIC_USE_GCC_BUILTINS=1 (OT3-1162). OpenThreads picks its atomics with
+# CHECK_CXX_SOURCE_RUNS (CMakeModules/CheckAtomicOps.cmake): the GCC __sync builtins test COMPILES
+# under emscripten, but cmake runs it through the emulator, emsdk's node 22, and emscripten 6.0.1's
+# output refuses to start below node 24 ("requires node v24.0.0 (detected v22.16.0)", exit 1). So
+# every test "failed" and OpenThreads fell back to _OPENTHREADS_ATOMIC_USE_MUTEX: every
+# osg::Referenced::ref()/unref() (each ref_ptr copy or assignment) locked and unlocked a pthread
+# mutex, ~6% of the cull + draw CPU on both renderers (osg-bench, node --cpu-prof). wasm with
+# -pthread has lock-free 32- and 64-bit atomics (i32/i64.atomic.rmw.*), which is what the builtins
+# compile to, so the result is set here instead of run: check_source_runs skips a defined result.
+# It changes osg::Referenced's layout (OpenThreads::Atomic _refCount and an AtomicPtr observer set
+# instead of a mutex pointer and an int), so everything built against deps/wasm64/include (the
+# engine) must be rebuilt with the new headers: the check after the staging below says which.
 emcmake cmake .. \
+  -D_OPENTHREADS_ATOMIC_USE_GCC_BUILTINS:INTERNAL=1 \
   -G Ninja \
   -DBUILD_OSG_APPLICATIONS:BOOL=OFF \
   -DBUILD_OSG_EXAMPLES:BOOL=OFF \
@@ -154,4 +168,11 @@ cp -f lib/*.a "$DW/lib/"
 mkdir -p "$DW/include"
 cp -R "$SRC/include/." "$DW/include/"
 cp -R "$BUILD/include/." "$DW/include/"
+# OT3-1162: refuse a stack whose reference counts would go through a mutex again.
+if ! grep -q '^#define _OPENTHREADS_ATOMIC_USE_GCC_BUILTINS' "$DW/include/OpenThreads/Config" \
+   || grep -q '^#define _OPENTHREADS_ATOMIC_USE_MUTEX' "$DW/include/OpenThreads/Config"; then
+  echo "FATAL: $DW/include/OpenThreads/Config does not select the GCC atomic builtins (OT3-1162):" >&2
+  grep ATOMIC "$DW/include/OpenThreads/Config" >&2 || true
+  exit 1
+fi
 echo "OSG libs + headers staged into $DW ($WASM_ARCH)"

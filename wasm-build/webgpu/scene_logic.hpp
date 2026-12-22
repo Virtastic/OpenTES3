@@ -274,6 +274,18 @@ namespace OmwWgpu
         float depthNear = 0.f, depthFar = 1.f;
     };
 
+    // OT3-1029 (round 8): two draws' fixed-function state are the same (every field: what
+    // derivePipelineState and the depth range read, and the rest).
+    inline bool sameGlState(const GlDrawState& a, const GlDrawState& b)
+    {
+        return a.blend == b.blend && a.srcRGB == b.srcRGB && a.dstRGB == b.dstRGB && a.srcAlpha == b.srcAlpha
+            && a.dstAlpha == b.dstAlpha && a.eqRGB == b.eqRGB && a.eqAlpha == b.eqAlpha && a.depthTest == b.depthTest
+            && a.depthWrite == b.depthWrite && a.depthFunc == b.depthFunc && a.cull == b.cull && a.cullFace == b.cullFace
+            && a.frontFace == b.frontFace && a.colorMask == b.colorMask && a.polygonOffset == b.polygonOffset
+            && a.offsetFactor == b.offsetFactor && a.offsetUnits == b.offsetUnits && a.alphaToCoverage == b.alphaToCoverage
+            && a.depthNear == b.depthNear && a.depthFar == b.depthFar;
+    }
+
     // OT3-922: the depth function GL applied for an osg::Depth. SceneUtil::AutoDepth (which
     // ReplaceDepthVisitor puts in place of every scene osg::Depth) applies the mirrored function
     // when AutoDepth::isReversed() (depth.hpp getReversedDepthFunction: LESS <-> GREATER, LEQUAL
@@ -1333,13 +1345,15 @@ namespace OmwWgpu
     class MissCounts
     {
     public:
-        void add(bool texture, MissKind kind, std::uint32_t id)
+        // `n` misses at once (OT3-1029 round 9: a block's unused names, counted per draw, added per name).
+        void add(bool texture, MissKind kind, std::uint32_t id, std::uint32_t n = 1)
         {
             const std::size_t i = static_cast<std::size_t>(id) * 6 + (texture ? 3 : 0) + static_cast<std::size_t>(kind);
             if (i >= mCounts.size())
                 mCounts.resize(std::max<std::size_t>(i + 1, mCounts.size() * 2), 0);
-            if (mCounts[i]++ == 0)
+            if (n && mCounts[i] == 0)
                 mTouched.push_back(static_cast<std::uint32_t>(i));
+            mCounts[i] += n;
         }
         void clear()
         {

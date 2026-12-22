@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-648: s850's hitch analysis (wasm-build/mp-scenarios/_hitch.mjs) on a synthetic recording:
 // percentiles, the overlay-free frames, each hitch's causes, and a door's load time. The scenario
 // itself needs the harness; this pins what its numbers mean.

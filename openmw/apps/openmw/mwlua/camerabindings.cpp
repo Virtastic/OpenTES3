@@ -97,7 +97,10 @@ namespace MWLua
         api["getBaseViewDistance"] = [] { return Settings::camera().mViewingDistance.get(); };
         api["getViewDistance"] = [renderingManager]() { return renderingManager->getViewDistance(); };
         api["setViewDistance"]
-            = [renderingManager](const FiniteFloat d) { renderingManager->setViewDistance(d, true); };
+            = [renderingManager](const FiniteFloat d, sol::optional<bool> snap) {
+                  // OT3-1047: the land fog glides to the new distance unless `snap` (a pin, the ceiling)
+                  renderingManager->setViewDistance(d, true, !snap.value_or(false));
+              };
 
         api["getViewTransform"] = [camera]() { return LuaUtil::TransformM{ camera->getViewMatrix() }; };
 

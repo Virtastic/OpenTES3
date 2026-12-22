@@ -23,6 +23,20 @@ namespace Settings
         SettingValue<float> mAutoExposureSpeed{ mIndex, "Post Processing", "auto exposure speed",
             makeMaxStrictSanitizerFloat(0.0001f) };
         SettingValue<bool> mTransparentPostpass{ mIndex, "Post Processing", "transparent postpass" };
+        // OT3-1068: shaders/edgeaa.omwfx appended after the chain (PostProcessor::loadChain).
+        SettingValue<bool> mEdgeAntialiasing{ mIndex, "Post Processing", "edge antialiasing" };
+        // OT3-1110 (web build): an RGBA16F scene target, and the white point of adjustments' shoulder.
+        SettingValue<bool> mWebFloatScene{ mIndex, "Post Processing", "web float scene" };
+        SettingValue<float> mWebWhitePoint{ mIndex, "Post Processing", "web white point",
+            makeClampSanitizerFloat(1, 16) };
+        // OT3-1110 steps 2 and 3 (web build): the filmic curve with the light's exposure, and eye
+        // adaptation (shaders/eyeadapt.omwfx) with its clamps in stops; both only on the float scene.
+        SettingValue<bool> mWebFilmic{ mIndex, "Post Processing", "web filmic" };
+        SettingValue<bool> mWebEyeAdaptation{ mIndex, "Post Processing", "web eye adaptation" };
+        SettingValue<float> mWebAdaptationBrighten{ mIndex, "Post Processing", "web adaptation brighten",
+            makeClampSanitizerFloat(0, 2) };
+        SettingValue<float> mWebAdaptationDarken{ mIndex, "Post Processing", "web adaptation darken",
+            makeClampSanitizerFloat(0, 3) };
     };
 }
 

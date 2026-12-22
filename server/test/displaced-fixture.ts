@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-876: a synthetic world for tools/displaced-npcs.mjs -- two tiny ESMs and a world.db whose
 // interior snapshots hold displaced actors. Shared by displacednpcs.test.ts (the tool) and
 // deploy-displaced.test.ts (deploy-compose.sh step 5b running it on the host).

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-583: a social request must not be a probe. partyInvite answered blocked / private /
 // not_online / in_party ahead of the stranger gate and requestFriend answered blocked / private,
 // so anyone could learn, for any handle, whether that player had blocked them, their privacy

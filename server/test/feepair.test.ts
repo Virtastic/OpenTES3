@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-668: a service fee (a travel fare, training, a spell, a repair) raises an NPC's purse with
 // no BarterDone behind it, and every travel NPC in Morrowind.esm starts with 0 barter gold, so
 // every honest trip was noted as merchant_gold_delta. A fee is now excused when the server sees

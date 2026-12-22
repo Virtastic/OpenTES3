@@ -130,6 +130,10 @@ local locklessSaid = {} -- obj.id -> true: said once that it was let through wit
 
 local DIFF_INTERVAL = 1.0 -- globals / factions / crime poll (PROTOCOL.md §M6: 1 s diff)
 local MEMBER_WATCH_SECONDS = 6 -- MemberVarUpdate piggybacks on an interaction window
+-- Finding 173: an activation's watch stays open while the script keeps moving (each change
+-- re-arms the 6 s), up to this long after the activation. cavein_script counts 5 s down after the
+-- answer and ends at state 4; the plain 6 s window filed state 2 and a relog set the charge off again.
+local MEMBER_WATCH_MAX = 60
 local MEMBER_POLL = 0.25
 local MIRROR_INTERVAL = 0.5
 local MAX_GLOBALS_PER_TICK = 24 -- stay well inside the server's 60 msg/s bucket
@@ -236,6 +240,13 @@ local memberApplied = {} -- "<recordId>.<var>" -> value (inbound MemberVarUpdate
 -- again). ownReplayed: obj.id -> {name} whose cell-state replay this session already applied once.
 local ownKnown = {}
 local ownReplayed = {}
+-- Finding 130 (OT3-1594): member-writes.json rows from the server (MP_MemberWrites): a client-class
+-- script on a ref in `from` sets `vars` of `ref` in `cellKey`. While we stand in `from`, each target
+-- is watched and its changes filed under ITS cell (armCrossWatches). crossSent[obj.id][name]: a
+-- value this session wrote there; the engine's copy is then newer than anything the server can
+-- replay (a cell entry's state, the login restore), so such a replay is skipped.
+local crossRows = {}
+local crossSent = {}
 
 -- Dialogue lock (PROTOCOL.md §M6 DialogueLock/DialogueLockResult).
 local lockPending = nil -- GameObject we asked for and have not heard back about
@@ -330,9 +341,17 @@ local function applyJournalEntry(questId, index, stamp, regress)
     -- the engine journal starts EMPTY every session and is rebuilt from JournalSync: with
     -- index-only, every player's journal read blank after a relog while their quests still
     -- gated correctly. Repeats are safe — Topic::addEntry dedupes by info id.
+    -- OT3-1063 (finding 011): `stamp.n`, the speaker the entry was written by (the server's log
+    -- keeps it), rebuilds the text as their dialogue wrote it: "I showed %Name my Wizard's Staff."
+    -- named the PLAYER after every relog. A live relay (no stamp) carries it as `stamp = { n = }`
+    -- too, dated today (d = -1).
     local ok = pcall(function()
-        if stamp then
-            mp.addJournalEntryAt(questId, index, stamp.d, stamp.m, stamp.dm)
+        local named = stamp and type(stamp.n) == 'string' and stamp.n ~= '' and stamp.n or nil
+        if stamp and stamp.d then
+            if named then mp.addJournalEntryAt(questId, index, stamp.d, stamp.m, stamp.dm, named)
+            else mp.addJournalEntryAt(questId, index, stamp.d, stamp.m, stamp.dm) end
+        elseif named and mp.addJournalEntryAt then
+            mp.addJournalEntryAt(questId, index, -1, 0, 0, named)
         else
             quest:addJournalEntry(index)
         end
@@ -392,7 +411,39 @@ function quests.onQuestUpdate(questId, stage, by)
     journalSent = journalSent + 1
     -- OT3-283: on the peer, the player whose activation / started script / kill ran the
     -- script that wrote this entry (the server credits that character alone).
-    outbox.send('JournalEntry', { questId = questId, index = stage, by = causerArg(by) })
+    -- OT3-1063 (finding 011): and the speaker whose dialogue wrote it, kept in the server's log
+    -- so the relog's rebuild names them (%Name), not the player.
+    outbox.send('JournalEntry', { questId = questId, index = stage, by = causerArg(by), actor = quests.entrySpeaker(questId, stage) })
+end
+
+-- OT3-1063 (finding 011): the speaker of this stage's journal entry on this engine (the engine
+-- adds the entry before onQuestUpdate reports the stage), or nil: a script's entry, a stage set
+-- without an entry (SetJournalIndex), an older engine without the field. The entry is matched by
+-- the stage's INFO id, so another stage's speaker is never taken. Pure but for the engine reads
+-- it is handed (journal entries, the quest's infos), so the Lua runner drives it with stubs.
+function quests.speakerOf(entries, infos, stage)
+    local infoId
+    for _, info in ipairs(infos or {}) do
+        if info.questStage == stage then infoId = info.id; break end
+    end
+    if not infoId then return nil end
+    for i = #entries, math.max(1, #entries - 32), -1 do
+        local e = entries[i]
+        if e and e.id == infoId then
+            local n = e.actorName
+            return (type(n) == 'string' and n ~= '') and n or nil
+        end
+    end
+    return nil
+end
+function quests.entrySpeaker(questId, stage)
+    local player = playerObj()
+    if not player then return nil end
+    local ok, name = pcall(function()
+        local rec = core.dialogue.journal.records[questId]
+        return quests.speakerOf(types.Player.journal(player).journalTextEntries, rec and rec.infos, stage)
+    end)
+    return ok and name or nil
 end
 
 -- ================================================================== mwscript globals
@@ -812,14 +863,25 @@ function quests.onActivate(object, actor)
         last = safeSnapshot(script),
         nextPoll = core.getRealTime() + MEMBER_POLL,
         until_ = core.getRealTime() + MEMBER_WATCH_SECONDS,
+        cap = core.getRealTime() + MEMBER_WATCH_MAX, -- finding 174
     }
 end
 
 local function flushMemberVars(watch)
+    if watch.cross then
+        -- Finding 131 (OT3-1595): standing in the target's own cell, its own-cell watch files the
+        -- change (relayed as usual); this one waits, unchanged, until we have left.
+        local player = playerObj()
+        local okp, cell = pcall(function() return player and player.cell end)
+        if okp and cell and string.lower(cellKeyOf(cell) or '') == string.lower(watch.cellKey) then return end
+    end
     local snap = scriptVarSnapshot(watch.script)
     for name, value in pairs(snap) do
-        if watch.last[name] ~= value then
+        if watch.only and not watch.only[string.lower(name)] then
+            -- finding 130: a cross-cell watch files only the locals the table names
+        elseif watch.last[name] ~= value then
             watch.last[name] = value
+            watch.moved = true -- finding 174
             if watch.own then watch.own[name] = value end
             -- The OBJECT's cell (1.7.1), which the server validates against our reach: inferred
             -- from ours, an NPC's locals were filed under whatever cell the player stood in.
@@ -832,7 +894,12 @@ local function flushMemberVars(watch)
                 local oks, rid = pcall(function() return watch.script.recordId end)
                 if oks and type(rid) == 'string' then sid = rid end
             end
-            if a then outbox.send('MemberVarUpdate', { ref = a.ref, net = a.net, name = name, value = value, cellKey = (okk and key) or watch.cellKey, script = sid }) end
+            if watch.cross then
+                -- Finding 130 (OT3-1594): the target's own cell (it may not be loaded), and never expendable.
+                crossSent[watch.obj.id] = crossSent[watch.obj.id] or {}
+                crossSent[watch.obj.id][name] = value
+                if a then outbox.send('MemberVarUpdate', { ref = a.ref, name = name, value = value, cellKey = watch.cellKey, cross = true }) end
+            elseif a then outbox.send('MemberVarUpdate', { ref = a.ref, net = a.net, name = name, value = value, cellKey = (okk and key) or watch.cellKey, script = sid }) end
         end
     end
 end
@@ -924,19 +991,88 @@ local function armOwnCellWatches(now)
     end
 end
 
+-- OT3-1063 (finding 130, OT3-1594): A CLIENT SCRIPT HERE WRITES AN OBJECT LOCAL IN ANOTHER CELL.
+-- sirilonweChest (Vivec's guild) sets Edwinna's bookInBox in Ald-ruhn's; landDeedChest Odral's
+-- replacedDocs in Caldera. The own-cell watches above only see objects in our cell, so such a write
+-- lived in the engine alone: lost at relog, and replayed over by an older filed value at the
+-- target's cell entry. While we stand in a row's writer cell, its target is resolved (its store
+-- loaded) and watched; a change goes out under the target's cell, which the server accepts for
+-- exactly these rows. The baseline is the engine's value at arming (what the replays gave it).
+local function armCrossWatches(now)
+    if mp.isSystem() or #crossRows == 0 or not (deps and deps.resolveInCellFn) then return end
+    local player = playerObj()
+    local okp, cell = pcall(function() return player and player.cell end)
+    if not (okp and cell) then return end
+    local here = string.lower(cellKeyOf(cell) or '')
+    for _, row in ipairs(crossRows) do
+        -- Finding 131 (OT3-1595): a "script:<id>" row (a dialogue-started global such as
+        -- TherdonCellCheck) is armed while that global runs, wherever we stand: it writes on
+        -- CellChanged, right after we left the target's cell, so the watch must be there before.
+        local active = row.from == here
+        if not active and row.script then
+            local okR, running = pcall(function()
+                local gs = world.mwscript.getGlobalScript(row.script)
+                return gs and gs.isRunning
+            end)
+            active = okR and running == true
+        end
+        if active then
+            local obj = deps.resolveInCellFn(row.cellKey, row.ref)
+            local oks, script = false, nil
+            if obj then oks, script = pcall(world.mwscript.getLocalScript, obj) end
+            if oks and script then
+                -- Its own key: an own-cell watch of the same object (we may stand by Therdon while
+                -- his CellCheck runs) keeps working beside it.
+                local watch = memberWatch['x:' .. obj.id]
+                if not watch then
+                    memberWatch['x:' .. obj.id] = {
+                        obj = obj, script = script, last = safeSnapshot(script), cellKey = row.cellKey,
+                        cross = true, only = row.vars, nextPoll = now + HELD_WATCH_POLL, poll = HELD_WATCH_POLL,
+                        until_ = now + 2 * SCRIPTED_SCAN_INTERVAL,
+                    }
+                else
+                    watch.until_ = now + 2 * SCRIPTED_SCAN_INTERVAL
+                end
+            end
+        end
+    end
+end
+
 -- OT3-278: each watch isolated. A flush that threw (script.variables is userdata that throws,
 -- watch.obj a handle gone stale) starved every later watch and mirror() for good; that watch
 -- is dropped now, said once per 5 s.
 local function tickMemberVars(now)
     guard.step('quests.armHeldWatches', armHeldWatches, now)
     guard.step('quests.armOwnCellWatches', armOwnCellWatches, now)
+    guard.step('quests.armCrossWatches', armCrossWatches, now) -- finding 130 (OT3-1594)
+    -- Finding 172: NO LOCAL IS FILED WHILE A SCRIPT'S MESSAGE BOX WAITS FOR ITS ANSWER. An activator
+    -- that asks (WolfDoorScript's riddle at Hrothmund's Barrow, cavein_script's satchel, a crawl
+    -- space, the ice wall) sets its "asked" local before the answer: filed and replayed after a
+    -- relog with no box on screen, GetButtonPressed reads -1 for good and the activator never asks
+    -- again (the wolf door: controlvar 1 is neither "ask" nor "open"). Vanilla cannot save over
+    -- such a box either. The diff waits (its watch kept alive) and goes out once the box is answered.
+    if not mp.isSystem() and mp.messageBox then
+        local okB, box = pcall(mp.messageBox)
+        if okB and box ~= nil then
+            for _, watch in pairs(memberWatch) do
+                if watch.until_ ~= math.huge then watch.until_ = math.max(watch.until_, now + 2 * (watch.poll or MEMBER_POLL)) end
+                if watch.cap then watch.cap = math.max(watch.cap, now + MEMBER_WATCH_MAX) end -- finding 174
+            end
+            return
+        end
+    end
     for id, watch in pairs(memberWatch) do
         local okV, valid = pcall(function() return watch.obj:isValid() end)
         if now > watch.until_ or not (okV and valid) then
             memberWatch[id] = nil
         elseif now >= watch.nextPoll then
             watch.nextPoll = now + (watch.poll or MEMBER_POLL)
-            if not guard.entry('quests.flushMemberVars', flushMemberVars, watch) then memberWatch[id] = nil end
+            watch.moved = nil
+            if not guard.entry('quests.flushMemberVars', flushMemberVars, watch) then memberWatch[id] = nil
+            elseif watch.moved and watch.cap and watch.until_ ~= math.huge then
+                -- finding 174: still moving -- keep watching until it rests (or the cap)
+                watch.until_ = math.max(watch.until_, math.min(now + MEMBER_WATCH_SECONDS, watch.cap))
+            end
         end
     end
 end
@@ -1175,7 +1311,9 @@ local handlers = {}
 handlers.MP_JournalEntry = function(data)
     local index = asInt(data.index)
     if type(data.questId) ~= 'string' or index == nil then return end
-    applyJournalEntry(data.questId, index, nil, data.regress == true)
+    -- OT3-1063 (finding 011): a stage credited from someone else's dialogue names its speaker.
+    local stamp = (type(data.actor) == 'string' and data.actor ~= '') and { n = data.actor } or nil
+    applyJournalEntry(data.questId, index, stamp, data.regress == true)
 end
 
 handlers.MP_JournalSync = function(data)
@@ -1202,7 +1340,8 @@ handlers.MP_JournalSync = function(data)
         local idx = asInt(e.i)
         if type(e.q) == 'string' and idx and type(e.d) == 'number' then
             -- OT3-278: each isolated: one that throws must not lose the rest or journalSynced.
-            guard.entry('JournalSync.log', applyJournalEntry, e.q, idx, { d = asInt(e.d), m = asInt(e.m) or 1, dm = asInt(e.dm) or 1 })
+            guard.entry('JournalSync.log', applyJournalEntry, e.q, idx, { d = asInt(e.d), m = asInt(e.m) or 1, dm = asInt(e.dm) or 1,
+                n = type(e.n) == 'string' and e.n or nil }) -- OT3-1063 finding 011: the speaker
         end
     end
     -- OT3-278: a stage this client wrote that the sync does not include yet -- still in the
@@ -1260,6 +1399,9 @@ handlers.MP_JournalSync = function(data)
     if type(data.factionReactions) == 'table' then guard.entry('JournalSync.factionReactions', quests.applyReactions, data.factionReactions) end -- OT3-278 (state F7)
     journalSynced = true
     syncEpoch = epoch
+    -- OT3-1669 (finding 186): objects that went active before the journal arrived (a relog into the
+    -- Heart chamber) are held now, from the journal just restored.
+    guard.entry('JournalSync.stageanims', require('scripts.mp.stageanims').recheck, function(q) return journal[q] end)
     carry = nil
     local nResent = 0
     for questId, index in pairs(resend) do
@@ -1575,6 +1717,23 @@ handlers.MP_GlobalScriptsSync = function(data)
     if n > 0 then print('[mp] started ' .. tostring(n) .. ' campaign global scripts') end
 end
 
+-- Finding 130 (OT3-1594): The server's rows (at join). { w = { { from, cellKey, ref, vars = { ... } }, ... } }
+handlers.MP_MemberWrites = function(data)
+    if mp.isSystem() or type(data) ~= 'table' or type(data.w) ~= 'table' then return end
+    local rows = {}
+    for _, r in ipairs(data.w) do
+        if type(r) == 'table' and type(r.from) == 'string' and type(r.cellKey) == 'string' and type(r.ref) == 'string' and type(r.vars) == 'table' then
+            local only, n = {}, 0
+            for _, v in ipairs(r.vars) do if type(v) == 'string' then only[string.lower(v)] = true; n = n + 1 end end
+            local from = string.lower(r.from)
+            local sid = string.match(from, '^script:(.+)$') -- finding 131 (OT3-1595)
+            if n > 0 then rows[#rows + 1] = { from = from, script = sid, cellKey = r.cellKey, ref = r.ref, vars = only } end
+        end
+    end
+    crossRows = rows
+    print('[mp] member writes: ' .. tostring(#rows) .. ' cross-cell targets')
+end
+
 handlers.MP_MemberVarUpdate = function(data)
     if type(data.name) ~= 'string' or type(data.value) ~= 'number' then return end
     local obj = data.ref
@@ -1597,6 +1756,9 @@ handlers.MP_MemberVarUpdate = function(data)
     -- locals for the whole session, and the server holds only what this client sent. Applied, it
     -- undid what the script did on the entry frame (a publican's end of rental). The first replay
     -- of a session (after a relog) still restores.
+    -- Finding 130 (OT3-1594): this session wrote that local from another cell; the engine's value is
+    -- newer than any replay (the cell state filed before, the login restore still queued).
+    if data.replay and crossSent[obj.id] and crossSent[obj.id][data.name] ~= nil then return end
     local own = ownKnown[obj.id]
     if data.replay then
         local okr, rid = pcall(function() return script.recordId end)
@@ -1617,6 +1779,8 @@ handlers.MP_MemberVarUpdate = function(data)
     end
     local watch = memberWatch[obj.id]
     if watch then watch.last[data.name] = data.value end -- never re-diff a network apply
+    local xw = obj.id ~= nil and memberWatch['x:' .. tostring(obj.id)] or nil -- finding 131: nor in the cross-cell watch
+    if xw then xw.last[data.name] = data.value end
     local ok, err = pcall(function() script.variables[data.name] = data.value end)
     if not ok then
         print('[mp] memberVar "' .. data.name .. '" not settable: ' .. tostring(err))

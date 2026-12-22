@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-969: an item's wear, charge and soul travel through a container. A row held an id and a
 // count only: a filled soul gem put into a chest lost its soul on the server (the put's debit
 // took it off the record, the row had nowhere for it), and a gem looted from a chest reached the

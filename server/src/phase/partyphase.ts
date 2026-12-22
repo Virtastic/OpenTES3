@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-273 (P11): A PARTY TOGETHER SHARES ONE WORLD: THE ANCHOR'S.
 //
 // THE RESOLVER. "Whose world does player P see and act in, in cell C?" (worldOf):
@@ -49,6 +49,14 @@ export const SHIFT_DIFF_CAP = 48;
 /** THE party co-presence predicate (party credit, effect sharing and the shared view). */
 export function partyNear(a: { cellKey?: string }, b: { cellKey?: string }): boolean {
   return a.cellKey !== undefined && b.cellKey !== undefined && cellsVisible(a.cellKey, b.cellKey);
+}
+
+/** OT3-1063 (finding 105): the party members standing with `p` (p included when online): each
+ *  member account's active character that is in the world and partyNear p. The loot binding's
+ *  party window (OT3-178) took only the looter's own cellKey, so a friend a step across an
+ *  exterior border (Seyda Neen, Balmora, Vivec straddle one) had no share of the item. */
+export function partyAround<P extends Player>(p: P, accounts: readonly string[], active: (acct: string) => P | undefined): P[] {
+  return accounts.map(active).filter((m): m is P => m !== undefined && m.inWorld && partyNear(p, m));
 }
 
 export interface PartyRef { id: number; leader: string; members: string[] }

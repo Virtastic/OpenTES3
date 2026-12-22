@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-677: test temp dirs clean themselves up (tmpdirs.ts). A small test file is run in a child
 // process with a private TMPDIR, and what that child left behind is counted after it has exited:
 // nothing, whether its tests passed or failed; everything with OMW_KEEP_TEST_DIRS=1.

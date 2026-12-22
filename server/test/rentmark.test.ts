@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-56 (B4): inn rent globals and the Mark/Recall spot are one character's. Two players rent
 // different rooms and Mark different spots; each doc holds only its own, nothing is relayed.
 import test from 'node:test';

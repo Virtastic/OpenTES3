@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // "You cannot drop what you do not have" — finally enforceable.
 //
 // Two things blocked it. fromInventory fixed the first (this op is the generic "place an

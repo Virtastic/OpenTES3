@@ -2,6 +2,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,7 +55,7 @@ test('/restore disconnects the target first, restores, and writes an audit row',
   } as never);
   const staff = { id: 1, name: 'Admin', accountKey: 'staff', rank: 2 } as Player;
   const reply = await admin.exec(staff, 'restore', ['Bob', '60', 'duped', 'gold']);
-  assert.match(String(reply), /Restored Bob/);
+  srcMatch(String(reply), /Restored Bob/);
   assert.deepEqual(order, ['disconnect', 'revoke', 'restore bob#1']);
   const row = audit.recent()[0]!;
   assert.equal(row.cmd, 'restore');

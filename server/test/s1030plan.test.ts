@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // s1030 (wasm-build/mp-scenarios/s1030-item-states-honest-paths.mjs) is the harness proof for the
 // item-state fixes that had unit tests only: OT3-965, 968, 969, 972, 973, 974, 975, 991, 992. A
 // harness run costs an engine bake, a peer build and minutes of two browsers; this pins, in a
@@ -17,6 +17,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -40,6 +41,8 @@ interface S1030 {
   managedPeer: boolean; serverRules: string;
   parseStacks: (s: string) => { n: number; condition: number | null; charge: number | null; soul: string | null }[];
   tally: (st: { n?: number; soul?: string | null }[], soul: string) => { filled: number; empty: number; other: number };
+  rechargeRefused: (o: { keptDelta: number; recordCharge: unknown; engineCharge: unknown; allowed: number; claim: number }) => string | null;
+  netRows: (rows: { key: string; who: string; n: number; st: unknown[] }[], base: { key: string; who: string; n: number }[] | null) => { key: string; who: string; n: number }[];
   rowStacks: (dataDir: string, cellKey: string, id: string) => Promise<{ key: string; who: string; n: number; st: { n?: number; soul?: string | null; condition?: number }[] }[]>;
 }
 const load = async (): Promise<S1030> => await import(pathToFileURL(S1030).href) as S1030;
@@ -58,7 +61,7 @@ test('s1030: the plan covers all nine item-state tickets, legs 1-6 in order', { 
   const body = src();
   for (const p of s.PLAN) assert.ok(new RegExp(`ctx\\.log\\([\`']ok ${p.leg}[ :(]`).test(body), `leg ${p.leg} logs no "ok ${p.leg}" line`);
   assert.equal(s.managedPeer, true);
-  assert.match(s.serverRules, /\[metrics\][\s\S]*enabled = true/, 's1030 reads counters: the metrics must be on');
+  srcMatch(s.serverRules, /\[metrics\][\s\S]*enabled = true/, 's1030 reads counters: the metrics must be on');
 });
 
 test('s1030: stacks parse as itemstates:/contstates: print them, and tally counts units by soul', { skip }, async () => {
@@ -212,4 +215,34 @@ test('s1030: the scanner writes the ref-souls.json row leg 6 checks for (retail)
   };
   const table = refSouls(loadEsm([MW]).placed);
   assert.deepEqual(table[s.CONTENT_GEM.cell.toLowerCase()]?.[s.CONTENT_GEM.ref], { id: s.CONTENT_GEM.id, soul: s.CONTENT_GEM.soul });
+});
+
+test('s1030 (OT3-1605): leg 2 judges the barrel rows net of its seeded stock, and takes a seeded gem before the give', { skip }, async () => {
+  const s = await load();
+  const st: unknown[] = [];
+  // The barrel's random_pos list rolled one empty petty gem into the shared row; another barrel of the cell holds two.
+  const base = [{ key: 'b1', who: 'row', n: 1, st }, { key: 'b2', who: 'row', n: 2, st }];
+  assert.deepEqual(s.netRows([{ key: 'b1', who: 'row', n: 2, st }, { key: 'b2', who: 'row', n: 2, st }], base), [{ key: 'b1', who: 'row', n: 1, st }]);
+  // A's put landed in A's view: the shared row's seeded gem is not A's.
+  assert.deepEqual(s.netRows([{ key: 'b1', who: 'row', n: 1, st }, { key: 'b1', who: 'view:a', n: 1, st }], base), [{ key: 'b1', who: 'view:a', n: 1, st }]);
+  assert.deepEqual(s.netRows([{ key: 'b1', who: 'row', n: 1, st }], null), [{ key: 'b1', who: 'row', n: 1, st }]);
+  const body = src();
+  const seededAt = body.indexOf("'leg 2: the barrel as seeded'");
+  assert.ok(seededAt > 0, 'leg 2 does not read the barrel before it puts');
+  assert.ok(seededAt < body.indexOf('await give(ctx, a, GEM, 1)'), 'leg 2 gives the empty gem before it reads what the barrel was seeded with');
+  assert.equal((body.match(/, rowBase\)/g) ?? []).length, 2, "leg 2's two row checks of the gem are not judged net of the baseline");
+});
+
+test('s1030 (OT3-1606): leg 4b takes a claim put back before it was declared as refused, nothing else', { skip }, async () => {
+  const s = await load();
+  const o = { keptDelta: 0, recordCharge: 40.67, engineCharge: 40.77, allowed: 75, claim: 150 };
+  assert.equal(s.rechargeRefused({ ...o, keptDelta: 1 }), 'kept_charge');
+  // proof-f694ab05: the avatar's report overtook the declaration; record and engine back at ~40.
+  assert.equal(s.rechargeRefused(o), 'put_back');
+  assert.equal(s.rechargeRefused({ ...o, engineCharge: 150 }), null, 'the forged 150 still on the engine is not refused yet');
+  assert.equal(s.rechargeRefused({ ...o, recordCharge: 150 }), null, 'a record that took the 150 is the cheat kept');
+  assert.equal(s.rechargeRefused({ ...o, recordCharge: 90 }), null, 'a record over the natural allowance');
+  assert.equal(s.rechargeRefused({ ...o, recordCharge: undefined }), null);
+  const body = src();
+  assert.ok(/refusal = rechargeRefused\(/.test(body), 'leg 4b does not judge through rechargeRefused');
 });

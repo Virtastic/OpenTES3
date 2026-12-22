@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-666: AN ITEM ACQUIRED AND USED UP BETWEEN TWO DECLARATIONS DOES NOT COME BACK.
 //
 // s428 (release sweep on fa334381): a potion granted and drunk inside one 2 s inventory diff was

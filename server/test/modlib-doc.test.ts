@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The modlib additions for the browser's single-player manager (OT3-293): groundcover override,
 // explicit plugin order, doc-level masters check/fix, origins and the doc merge, the reported
 // master cycle and the deterministic folder sort. The server defaults are pinned by

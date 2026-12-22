@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-715: A FORCED GREETING FROM A FOUGHT ACTOR IS ITS FIGHTERS'.
 //
 // A local script that greets on a beaten actor (Tribunal's dandrasScript: `GetHealth <= 50` ->

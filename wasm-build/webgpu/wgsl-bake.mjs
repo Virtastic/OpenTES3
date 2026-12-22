@@ -296,6 +296,87 @@ export function checkPrograms(programs, wgslOf) {
   return problems;
 }
 
+// OT3-1029 (round 12): the uniform blocks of a WGSL module as naga laid them out (WGSL's uniform address
+// space rules over the struct naga wrote): Map('group:binding' -> { size, members: Map(name -> offset) }),
+// the names as naga spells them less a trailing '_' (naga's escape of a name ending in a digit).
+const WGSL_LAYOUT = { f32: [4, 4], i32: [4, 4], u32: [4, 4], 'vec2<f32>': [8, 8], 'vec2<i32>': [8, 8], 'vec2<u32>': [8, 8],
+  'vec3<f32>': [16, 12], 'vec3<i32>': [16, 12], 'vec3<u32>': [16, 12], 'vec4<f32>': [16, 16], 'vec4<i32>': [16, 16], 'vec4<u32>': [16, 16],
+  'mat3x3<f32>': [16, 48], 'mat4x4<f32>': [16, 64] };
+const wgslTypeLayout = (t) => {
+  const arr = /^array<(.+),\s*(\d+)>$/.exec(t);
+  if (arr) { const e = wgslTypeLayout(arr[1]); const stride = Math.ceil(e[1] / 16) * 16; return [Math.max(16, e[0]), stride * Number(arr[2])]; }
+  const l = WGSL_LAYOUT[t];
+  if (!l) throw new Error(`no uniform layout for WGSL type ${t}`);
+  return l;
+};
+export function wgslUniformLayouts(wgsl) {
+  const out = new Map();
+  for (const v of wgsl.matchAll(/@group\((\d+)\)\s*@binding\((\d+)\)\s*var<uniform>\s+[A-Za-z_]\w*\s*:\s*([A-Za-z_]\w*)\s*;/g)) {
+    const st = new RegExp(`struct\\s+${v[3]}\\s*\\{([\\s\\S]*?)\\n\\}`).exec(wgsl);
+    if (!st) throw new Error(`no struct ${v[3]}`);
+    let off = 0, align = 16;
+    const members = new Map();
+    for (const m of st[1].matchAll(/^\s*([A-Za-z_]\w*)\s*:\s*(.+?),?\s*$/gm)) {
+      const [a, s] = wgslTypeLayout(m[2].trim().replace(/,$/, ''));
+      off = Math.ceil(off / a) * a;
+      members.set(m[1].replace(/_$/, ''), off);
+      off += s;
+      align = Math.max(align, a);
+    }
+    out.set(`${v[1]}:${v[2]}`, { size: Math.ceil(off / align) * align, members });
+  }
+  return out;
+}
+// The `.reflect` sidecar's blocks: Map('group:binding' -> { size, members: Map(name -> offset) }).
+export function reflectBlocks(reflect) {
+  const out = new Map();
+  for (const line of reflect.split('\n')) {
+    const w = line.split(' ');
+    if (w[0] === 'block') out.set(`${w[1]}:${w[2]}`, { size: Number(w[3]), members: new Map() });
+    else if (w[0] === 'uniform') out.get(`${w[1]}:${w[2]}`)?.members.set(w[6], Number(w[3]));
+  }
+  return out;
+}
+// Each module's sidecar blocks against its WGSL (size, every reflected member at naga's offset), and every
+// program's two stages agreeing on each binding both declare (size and the offset of every shared name):
+// the WG6 scene merges such a binding into one slice both read (SHARED_BLOCKS, FRAME_BLOCK). Problems.
+export function checkBlocks(programs, wgslOf, reflectOf) {
+  const problems = [];
+  const layouts = new Map();
+  const moduleBlocks = (h, stage) => {
+    if (layouts.has(h)) return layouts.get(h);
+    const w = wgslOf(h), r = reflectOf(h);
+    if (w === undefined || r === undefined) { layouts.set(h, null); return null; }
+    const rb = reflectBlocks(r);
+    let wb;
+    try { wb = wgslUniformLayouts(w); } catch (err) { problems.push(`${h}.${stage}: ${err.message}`); layouts.set(h, null); return null; }
+    for (const [k, b] of rb) {
+      const x = wb.get(k);
+      if (!x) { problems.push(`${h}.${stage}: block ${k} is reflected but not declared`); continue; }
+      if (x.size !== b.size) problems.push(`${h}.${stage}: block ${k} is ${x.size} bytes in the WGSL, ${b.size} in the sidecar`);
+      for (const [name, off] of b.members) {
+        const w = x.members.has(name) ? name : `omw_m2_${name}`; // (a mat2 is declared as a vec4 of that name)
+        if (!x.members.has(w)) problems.push(`${h}.${stage}: ${name} is reflected in block ${k} but not in its struct`);
+        else if (x.members.get(w) !== off) problems.push(`${h}.${stage}: ${name} at ${x.members.get(w)} in the WGSL, ${off} in the sidecar`);
+      }
+    }
+    layouts.set(h, rb);
+    return rb;
+  };
+  for (const [v, f] of programs) {
+    const vb = moduleBlocks(v, 'vert'), fb = moduleBlocks(f, 'frag');
+    if (!vb || !fb) continue;
+    for (const [k, b] of vb) {
+      const o = fb.get(k);
+      if (!o) continue;
+      if (o.size !== b.size) problems.push(`${v}.vert/${f}.frag: block ${k} is ${b.size} bytes in the vertex stage, ${o.size} in the fragment stage`);
+      for (const [name, off] of b.members)
+        if (o.members.has(name) && o.members.get(name) !== off) problems.push(`${v}.vert/${f}.frag: ${name} in block ${k} at ${off} and ${o.members.get(name)}`);
+    }
+  }
+  return problems;
+}
+
 export function bake(corpus, tools, outDir) {
   const work = mkdtempSync(join(tmpdir(), 'omw-wgsl-'));
   const ok = [], failed = [];
@@ -307,7 +388,7 @@ export function bake(corpus, tools, outDir) {
       else pre.set(e.hash, p.pre);
     }
     const byHash = new Map(corpus.sources.map((e) => [e.hash, e]));
-    const wgslByHash = new Map();
+    const wgslByHash = new Map(), reflectByHash = new Map();
     let tables = new Map();
     try {
       tables = pairLocations((corpus.programs || []).filter(([v, f]) => pre.has(v) && pre.has(f)),
@@ -329,8 +410,12 @@ export function bake(corpus, tools, outDir) {
       }
       ok.push({ hash: e.hash, stage: e.stage, template: e.template, bytes: Buffer.byteLength(r.wgsl), paired: tables.has(e.hash), ...(r.clip ? { clip: true } : {}) });
       wgslByHash.set(e.hash, r.wgsl);
+      reflectByHash.set(e.hash, r.reflect);
     }
     for (const p of checkPrograms(corpus.programs || [], (h) => wgslByHash.get(h))) failed.push({ hash: '-', stage: 'program', step: 'interface', error: p });
+    // OT3-1029 (round 12): the blocks as naga laid them out, and both stages' shared bindings alike.
+    for (const p of checkBlocks(corpus.programs || [], (h) => wgslByHash.get(h), (h) => reflectByHash.get(h)))
+      failed.push({ hash: '-', stage: 'program', step: 'blocks', error: p });
   } finally { rmSync(work, { recursive: true, force: true }); }
   return { ok, failed };
 }

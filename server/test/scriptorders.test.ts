@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-291: a client-class script's order on a peer-owned actor (AiFollow, StartCombat, Cast,
 // SetFight, SetHealth ...) reaches the holder as ScriptOrder {kind, ref, cellKey, args, by},
 // validated, deduped and rate-bounded; "player" is always the reporter.
@@ -110,6 +110,94 @@ test('ScriptOrders: reach, holder, phase, peer and unknown kinds are refused and
   assert.equal(await own.orders.handle(own.add(7, 'Avis'), o('resurrect', {})), 'own_holder');
 });
 
+test("ScriptOrders: finding 065 (s1343) Ra'tesh's bribe and the duel's restore -- fourteen stat orders on Karrod -- all reach the peer", async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const bribe: Array<[string, number]> = [['shortblade', -20], ['block', -20], ['mediumarmor', -20], ['strength', -40], ['speed', -30], ['health', -100], ['fatigue', -100]];
+  const results: string[] = [];
+  for (const [stat, v] of bribe) results.push(await r.orders.handle(a, o('stat', { op: 'mod', stat, value: v }, REF, 'karrodScript')));
+  r.tick(20_000); // the duel
+  for (const [stat, v] of bribe) results.push(await r.orders.handle(a, o('stat', { op: 'mod', stat, value: -v }, REF, 'karrodScript')));
+  assert.deepEqual(results, Array(14).fill('forwarded'), 'every stat of the bribe and of the restore is ordered');
+  assert.equal(r.toPeer().length, 14);
+  // One stat still has its own bound.
+  const results2: string[] = [];
+  for (let i = 0; i < ScriptOrders.MAX_PER_REF_KIND_PER_MIN + 1; i++) {
+    r.tick(10);
+    results2.push(await r.orders.handle(a, o('stat', { op: 'mod', stat: 'speed', value: i + 1 }, REF, 'karrodScript')));
+  }
+  assert.equal(results2.at(-1), 'rate', 'one stat ordered past its own bound');
+});
+
+test('ScriptOrders: finding 124 a clan vampire\'s ModRestoration 75 (Vampire_Aundae `done`) is the actor\'s one-shot, not each client\'s', async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const b = r.add(8, 'Brin');
+  const res = o('stat', { op: 'mod', stat: 'restoration', value: 75 }, REF, 'Vampire_Aundae');
+  assert.equal(await r.orders.handle(a, res), 'forwarded', 'the first client to see her');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, res), 'mod_applied', 'a friend\'s client arriving later: its local `done` was 0');
+  r.tick(3_600_000);
+  assert.equal(await r.orders.handle(a, res), 'mod_applied', 'A\'s relog (a fresh client, `done` 0 again)');
+  assert.equal(r.toPeer().length, 1, '+75 once, as in the single-player game');
+  assert.equal(await r.orders.handle(a, o('stat', { op: 'mod', stat: 'restoration', value: 75 }, REF2, 'Vampire_Aundae')), 'forwarded', 'another vampire');
+  // Her death forgets it: a respawned or resurrected actor takes it again.
+  r.orders.forgetActor(REF.key);
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, res), 'forwarded', 'her next life');
+  // Gedna Relvel (Plague_Gedna): two friends of one level arriving minutes apart boost her once.
+  const g = (v: number) => o('stat', { op: 'mod', stat: 'health', value: v }, REF2, 'Plague_Gedna');
+  assert.equal(await r.orders.handle(a, g(2000)), 'forwarded');
+  r.tick(120_000);
+  assert.equal(await r.orders.handle(b, g(2000)), 'mod_applied');
+});
+
+test('ScriptOrders: finding 125 ModFight and ModCurrent<stat> from a one-shot script are the actor\'s once; a dialogue line is not deduped', async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const b = r.add(8, 'Brin');
+  // clientScript: `"Audenian Valius"->ModFight 30` once each client sees bk_clientlist.
+  const fight = o('aisetting', { op: 'mod', setting: 'fight', value: 30 }, REF, 'clientScript');
+  assert.equal(await r.orders.handle(a, fight), 'forwarded', 'the first friend with the list');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, fight), 'mod_applied', 'a second friend: Audenian is +30 once, not +60');
+  r.tick(3_600_000);
+  assert.equal(await r.orders.handle(a, fight), 'mod_applied', 'a relog');
+  // PlagueOrdBasement: `modcurrentfatigue -10000` under `knockedout`.
+  const ko = o('stat', { op: 'modcurrent', stat: 'fatigue', value: -10000 }, REF2, 'PlagueOrdBasement');
+  assert.equal(await r.orders.handle(a, ko), 'forwarded');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, ko), 'mod_applied');
+  // An insult's ModFight 10 (a dialogue result) is the player's line each time, as in the single-player game.
+  const insult = o('aisetting', { op: 'mod', setting: 'fight', value: 10 }, REF2, '@dialogue:12345');
+  assert.equal(await r.orders.handle(a, insult), 'forwarded');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(a, insult), 'forwarded');
+  // Set forms stay idempotent and outside the rule.
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, o('aisetting', { op: 'set', setting: 'fight', value: 90 }, REF, 'clientScript')), 'forwarded');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(a, o('aisetting', { op: 'set', setting: 'fight', value: 90 }, REF, 'clientScript')), 'forwarded');
+  assert.equal(r.toPeer().length, 6);
+});
+
+test("ScriptOrders: finding 124 a weakening and its restore pair up -- the next briber's bribe and restore reach Karrod, a second concurrent bribe does not stack", async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const b = r.add(8, 'Brin');
+  const k = (v: number) => o('stat', { op: 'mod', stat: 'strength', value: v }, REF, 'karrodScript');
+  assert.equal(await r.orders.handle(a, k(-40)), 'forwarded', 'A\'s bribe');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, k(-40)), 'mod_applied', 'B\'s bribe while A\'s holds: Karrod is weakened once, not -80');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(a, k(40)), 'forwarded', 'A\'s restore after the duel');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, k(40)), 'mod_applied', 'B\'s restore: never above the record');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, k(-40)), 'forwarded', 'a later bribe works again');
+  assert.equal(await r.orders.handle(b, k(40)), 'forwarded', 'and its restore');
+});
+
 test('ScriptOrders: a per-frame order is one order; repeats come back after the window; rate per ref per kind', async () => {
   const r = rig();
   const a = r.add(7, 'Avis');
@@ -137,7 +225,14 @@ test('ScriptOrders: argument bounds -- no lethal SetHealth, casts at the player 
   assert.equal(orderArgsOk('stat', { op: 'set', stat: 'health', value: 0 }), false, 'SetHealth 0 is a kill, never an order');
   assert.equal(orderArgsOk('stat', { op: 'set', stat: 'health', value: 50 }), true);
   assert.equal(orderArgsOk('stat', { op: 'mod', stat: 'health', value: -20000 }), false);
-  assert.equal(orderArgsOk('stat', { op: 'mod', stat: 'strength', value: 5 }), false);
+  // Finding 065: attributes and skills are base-stat orders (set | mod, integers within 1000).
+  assert.equal(orderArgsOk('stat', { op: 'mod', stat: 'strength', value: -40 }), true, 'karrodScript ModStrength -40');
+  assert.equal(orderArgsOk('stat', { op: 'set', stat: 'agility', value: 5 }), true, "ColonyAssassin's Falco SetAgility 5");
+  assert.equal(orderArgsOk('stat', { op: 'mod', stat: 'shortblade', value: -20 }), true);
+  assert.equal(orderArgsOk('stat', { op: 'modcurrent', stat: 'strength', value: 5 }), false, 'no current for a base stat');
+  assert.equal(orderArgsOk('stat', { op: 'set', stat: 'strength', value: -1 }), false);
+  assert.equal(orderArgsOk('stat', { op: 'mod', stat: 'strength', value: 2000 }), false);
+  assert.equal(orderArgsOk('stat', { op: 'set', stat: 'flying', value: 5 }), false);
   assert.equal(orderArgsOk('aisetting', { op: 'set', setting: 'fight', value: 100 }), true);
   assert.equal(orderArgsOk('aisetting', { op: 'set', setting: 'fight', value: 101 }), false);
   assert.equal(orderArgsOk('aisetting', { op: 'mod', setting: 'disposition', value: 1 }), false);
@@ -465,4 +560,234 @@ test('GreetOwners: OT3-902 recentFighters is the shared actor\'s strikers within
   assert.deepEqual(g.recentFighters(cell, ref.key, 90_000, 95_000), ['char-b'], "A's last blow is 94 s old: out of the window");
   assert.deepEqual(g.recentFighters(cell, ref.key, 90_000, 200_000), [], 'the fight lapsed');
   assert.deepEqual(g.recentFighters('-2,-9', ref.key, 90_000, 60_000), [], 'another cell');
+});
+
+// OT3-1063 finding 054: an NPC ordered to fight another NPC (HT_TheranaClothes 72's
+// `Therana->StartCombat "Ra'Zahr"`) fights for the ordering character: the order is noted for each
+// character that sent it, the idempotent repeat of a friend on the same step too; a fight on the
+// player, a StopCombat and a refused order are not.
+test('ScriptOrders: finding 054 an NPC-on-NPC StartCombat names its orderer (killeffects)', async () => {
+  const noted: string[] = [];
+  const r = rig({ extra: { orderedFight: (p, refKey, target) => { noted.push(`${p.name}|${refKey}|${target}`); } } });
+  const a = r.add(7, 'Avis'), b = r.add(8, 'Bo');
+  assert.equal(await r.orders.handle(a, o('combat', { on: true, target: "Ra'Zahr" })), 'forwarded');
+  assert.equal(await r.orders.handle(b, o('combat', { on: true, target: "Ra'Zahr" })), 'idempotent', 'one fight on the shared actors');
+  assert.deepEqual(noted, ["Avis|c:4242:0|ra'zahr", "Bo|c:4242:0|ra'zahr"]);
+  await r.orders.handle(r.add(9, 'Cy'), o('combat', { on: true, target: 'player' }));
+  await r.orders.handle(r.add(10, 'Di'), o('combat', { on: false, target: "ra'zahr" }));
+  await r.orders.handle(r.add(11, 'Far', '20,20'), o('combat', { on: true, target: "ra'zahr" }));
+  assert.equal(noted.length, 2, 'not a fight on the player, a StopCombat or an order out of reach');
+});
+
+test('ScriptOrders: OT3-1652 (finding 176) BecomeWerewolf on a peer NPC reaches the holder once per change; a respawn takes it again', async () => {
+  assert.equal(orderArgsOk('werewolf', { on: true }), true);
+  assert.equal(orderArgsOk('werewolf', { on: false }), true);
+  assert.equal(orderArgsOk('werewolf', {}), false);
+  assert.equal(orderArgsOk('werewolf', { on: 1 }), false);
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const b = r.add(8, 'Brin');
+  const ww = (on: boolean, ref = REF) => o('werewolf', { on }, ref, 'skaalwere1Script');
+  assert.equal(await r.orders.handle(a, ww(true)), 'forwarded', 'the first client to see the siege werewolf');
+  const sent = r.toPeer();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.body.kind, 'werewolf');
+  assert.deepEqual(sent[0]!.body.args, { on: true });
+  // wildwereScript calls BecomeWerewolf every frame, on every client that sees a hound.
+  for (let i = 0; i < 30; i++) {
+    r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+    assert.equal(await r.orders.handle(i % 2 ? a : b, ww(true)), 'idempotent');
+  }
+  assert.equal(r.toPeer().length, 1, 'one form change, not one per frame or per client');
+  assert.equal(await r.orders.handle(a, ww(true, REF2)), 'forwarded', 'another hound');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(a, ww(false)), 'forwarded', 'UndoWerewolf is a change');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, ww(true)), 'forwarded', 'and turning again is one');
+  // The actor died and respawned a man: its script's next BecomeWerewolf turns it again.
+  r.orders.forgetActor(REF.key);
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, ww(true)), 'forwarded');
+  assert.equal(r.toPeer().length, 5);
+});
+
+test('ScriptOrders: OT3-1659 (finding 177) a freed slave\'s Drop on a peer NPC reaches the holder as a drop order', async () => {
+  assert.equal(orderArgsOk('drop', { item: 'slave_bracer_left', count: 1 }), true);
+  assert.equal(orderArgsOk('drop', { item: 'slave_bracer_left', count: 0 }), false);
+  assert.equal(orderArgsOk('drop', { item: 'slave_bracer_left', count: 1.5 }), false);
+  assert.equal(orderArgsOk('drop', { item: 'slave_bracer_left', count: 101 }), false);
+  assert.equal(orderArgsOk('drop', { item: '', count: 1 }), false);
+  assert.equal(orderArgsOk('drop', { count: 1 }), false);
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const drop = (item: string) => o('drop', { item, count: 1 }, REF, 'slaveScript');
+  assert.equal(await r.orders.handle(a, drop('slave_bracer_left')), 'forwarded');
+  assert.equal(await r.orders.handle(a, drop('slave_bracer_right')), 'forwarded', 'the other bracer is another order');
+  const sent = r.toPeer();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0]!.body.kind, 'drop');
+  assert.deepEqual(sent[0]!.body.args, { item: 'slave_bracer_left', count: 1 });
+  assert.deepEqual(sent[1]!.body.args, { item: 'slave_bracer_right', count: 1 });
+});
+
+test('ScriptOrders: OT3-1665 (finding 183) SadriFight arming Golena Sadri on a peer NPC reaches the holder as an arm order', async () => {
+  assert.equal(orderArgsOk('arm', { item: 'ebony arrow_sadri', count: 50 }), true);
+  assert.equal(orderArgsOk('arm', { item: 'ebony arrow_sadri', count: 0 }), false);
+  assert.equal(orderArgsOk('arm', { item: 'ebony arrow_sadri', count: 101 }), false);
+  assert.equal(orderArgsOk('arm', { item: 'ebony arrow_sadri', count: 2.5 }), false);
+  assert.equal(orderArgsOk('arm', { count: 50 }), false);
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const b = r.add(8, 'Brutus');
+  const arm = () => o('arm', { item: 'ebony arrow_sadri', count: 50 }, REF, 'SadriFight');
+  assert.equal(await r.orders.handle(a, arm()), 'forwarded');
+  assert.equal(await r.orders.handle(a, arm()), 'duplicate', 'the same character\'s repeat is deduped');
+  assert.equal(await r.orders.handle(b, arm()), 'idempotent', 'a friend\'s copy of the same top-up is one order');
+  const sent = r.toPeer();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.body.kind, 'arm');
+  assert.deepEqual(sent[0]!.body.args, { item: 'ebony arrow_sadri', count: 50 });
+});
+
+// Finding 188 (OT3-1063): Tribunal's karrodfightstopScript (on the King's guards) and helsethScript
+// calm the throne room for the duellist (SetAlarm 0 / SetFight 0, gated on karrodFightStart, a story
+// global). With scriptClasses on, the order reached the SHARED guard: a friend stealing in the room
+// went unreported, Helseth kept Alarm 0 for the world, and an unfinished duel never restored it.
+test('wired: finding 188 a duel\'s SetAlarm 0 / SetFight 0 on a shared guard is the duellist\'s view only; restore and logout end it', async (t) => {
+  const dir = tmpDir('f188-', t);
+  writeFileSync(join(dir, 'script-classes.json'), JSON.stringify({
+    karrodfightstopscript: { run: 'client', why: ['story-global'], attachedTo: ['royal guard_tienius'], analysis: { globalsRead: ['karrodFightStart', 'KarrodBeaten'] } },
+  }));
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = dir;
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try {
+    server = await startServer({
+      requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, sharing: { scriptClasses: true } },
+    });
+  } finally {
+    if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  }
+  t.after(() => server.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  const grant = await peer.waitEvent('ActorAuthorityGrant');
+  const epoch = (grant.value as { epoch?: number }).epoch ?? 0;
+  const join2 = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    c.playerId = (await c.joinAsNew(name)).playerId;
+    await c.waitEvent('JournalSync');
+    c.sendCellChange('0,0', 0, 0, 0);
+    await c.waitEvent('PlayerCellChange', (v) => (v as { cellKey?: string }).cellKey === '0,0');
+    return c;
+  };
+  const a = await join2('Avis');
+  t.after(() => a.close());
+  const b = await join2('Brannoc');
+  t.after(() => b.close());
+  const pause = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+  const beat = (fight: number, alarm: number) => peer.sendEvent('ActorDisposition', { ref: WREF, cellKey: '0,0', epoch, ai: { fight, flee: 0, alarm } });
+  const lastAi = (c: TestClient) => {
+    const d = c.inbox.events.filter((e) => e.name === 'ActorDisposition' && (e.value as { ai?: unknown }).ai !== undefined);
+    return (d[d.length - 1]?.value as { ai?: Record<string, number> } | undefined)?.ai;
+  };
+  const set = (c: TestClient, setting: string, value: number) => c.sendEvent('ScriptEffect', {
+    ref: WREF, cellKey: '0,0', kind: 'aisetting', args: { op: 'set', setting, value, order: true }, script: 'karrodfightstopScript' });
+  const orders = () => peer.inbox.events.filter((e) => e.name === 'ScriptOrder' && (e.value as { kind: string }).kind === 'aisetting');
+
+  beat(40, 100); // the guard's record values, as the holder reports them
+  await pause();
+  assert.equal(lastAi(b)?.alarm, 100);
+  // A's duel starts: the guard's script calms it on A's client.
+  set(a, 'alarm', 0);
+  set(a, 'fight', 0);
+  await pause();
+  assert.equal(orders().length, 0, 'the calming never reaches the shared guard on the holder');
+  assert.deepEqual({ ...lastAi(a) }, { fight: 0 }, 'A is told: the guard is calm for A');
+  assert.equal(lastAi(b)?.alarm, 100, 'B was told nothing new: the guard still reports B');
+  // The holder's next beat: B sees the shared values, A keeps their calm guard.
+  beat(40, 90);
+  await pause();
+  assert.deepEqual({ ...lastAi(b) }, { fight: 40, flee: 0, alarm: 90 }, 'B sees the shared guard');
+  assert.deepEqual({ ...lastAi(a) }, { fight: 0, flee: 0, alarm: 0 }, 'A sees their duel\'s calm guard under the holder\'s beat');
+  // The duel ends (KarrodBeaten): the script's own restore ends A's view, nothing reaches the shared guard.
+  set(a, 'fight', 40);
+  set(a, 'alarm', 90);
+  await pause();
+  assert.equal(orders().length, 0, 'a restore to the shared value is not a shared change');
+  assert.deepEqual({ ...lastAi(a) }, { alarm: 90 });
+  beat(40, 100);
+  await pause();
+  assert.equal(lastAi(a)?.alarm, 100, 'after the restore A follows the shared guard again');
+  // An unfinished duel: A calms the guard and logs out; nothing of it outlives the session.
+  set(a, 'alarm', 0);
+  await pause();
+  assert.equal(lastAi(a)?.alarm, 0);
+  a.close();
+  await pause(400);
+  assert.equal(orders().length, 0);
+  beat(30, 100);
+  await pause();
+  assert.equal(lastAi(b)?.alarm, 100);
+  assert.equal((metrics.scriptOrders.get({ kind: 'aisetting', result: 'private' }) ?? 0) >= 5, true);
+});
+
+// Finding 189 (OT3-1675): vivecArenaScript sends SetFight 100 then StartCombat Player on Trebonius (a
+// shared actor until the StartCombat forks him). The raise reached the SHARED actor, who then attacked
+// every avatar. A Fight raise from a script that also sends StartCombat is now dropped (the fork
+// carries the hostility); a raise from a script with no StartCombat (vampire clans) is forwarded as before.
+test('wired: finding 189 a StartCombat script\'s SetFight raise on a shared actor is dropped; a raise with no StartCombat is forwarded', async (t) => {
+  const dir = tmpDir('f189-', t);
+  writeFileSync(join(dir, 'script-classes.json'), JSON.stringify({
+    vivecarenascript: { run: 'client', why: ['story-global'], attachedTo: ['common_ring_01_arena'], analysis: { globalsRead: ['ArenaFight'], refWrites: ['positioncell', 'setfight', 'startcombat'] } },
+    vampire_aundae: { run: 'client', why: ['story-global'], attachedTo: ['aleri duro'], analysis: { globalsRead: ['VA_VampHunter'], refWrites: ['additem', 'addspell', 'setfight'] } },
+  }));
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = dir;
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try {
+    server = await startServer({
+      requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, sharing: { scriptClasses: true } },
+    });
+  } finally {
+    if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  }
+  t.after(() => server.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  const grant = await peer.waitEvent('ActorAuthorityGrant');
+  const epoch = (grant.value as { epoch?: number }).epoch ?? 0;
+  const c = await TestClient.connect(server.port);
+  c.playerId = (await c.joinAsNew('Avis')).playerId;
+  t.after(() => c.close());
+  await c.waitEvent('JournalSync');
+  c.sendCellChange('0,0', 0, 0, 0);
+  await c.waitEvent('PlayerCellChange', (v) => (v as { cellKey?: string }).cellKey === '0,0');
+  const pause = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+  peer.sendEvent('ActorDisposition', { ref: WREF, cellKey: '0,0', epoch, ai: { fight: 30, flee: 0, alarm: 0 } });
+  await pause();
+  const orders = () => peer.inbox.events.filter((e) => e.name === 'ScriptOrder' && (e.value as { kind: string }).kind === 'aisetting');
+  const raise = (script: string) => c.sendEvent('ScriptEffect', {
+    ref: WREF, cellKey: '0,0', kind: 'aisetting', args: { op: 'set', setting: 'fight', value: 100, order: true }, script });
+  raise('vivecArenaScript');
+  await pause();
+  assert.equal(orders().length, 0, 'the arena\'s Fight 100 never reaches the shared actor');
+  raise('Vampire_Aundae');
+  await pause();
+  assert.equal(orders().length, 1, 'a raise from a script with no StartCombat is the shared order, as before');
+});
+
+test('ScriptOrders: finding 188 an absolute Fight/Alarm order the privateAi hook keeps is never forwarded; a dialogue line is', async () => {
+  const kept: string[] = [];
+  const r = rig({ extra: { privateAi: (_p, _c, _r, setting, value, script) => { kept.push(`${script}:${setting}=${value}`); return true; } } });
+  const a = r.add(7, 'Avis');
+  assert.equal(await r.orders.handle(a, o('aisetting', { op: 'set', setting: 'alarm', value: 0 }, REF, 'karrodfightstopScript')), 'private');
+  assert.equal(await r.orders.handle(a, o('aisetting', { op: 'mod', setting: 'fight', value: 10 }, REF, 'karrodfightstopScript')), 'forwarded');
+  assert.equal(await r.orders.handle(a, o('aisetting', { op: 'set', setting: 'fight', value: 0 }, REF, '@dialogue:x')), 'forwarded');
+  assert.deepEqual(kept, ['karrodfightstopScript:alarm=0']);
+  assert.equal(r.toPeer().length, 2);
 });

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M7 custom-record store: <dataDir>/world/records.db (SQLite). Player-made records (enchanted
 // items, custom spells/potions) get a SERVER-issued recordNetId here — M3 showed that
 // client-local dynamic record ids collide across clients, so a peer resolving a raw

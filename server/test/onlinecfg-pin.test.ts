@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-293 part 2: SINGLE PLAYER'S MODS MUST NOT MOVE ONE BYTE OF THE ONLINE CFG. The online
 // client's openmw.cfg is built inline in play/index.html (buildLoadOrder + the hosted data
 // path's waitCfg), and the peer refuses a client whose content list differs (BAD_CONTENT).
@@ -7,9 +7,11 @@
 // every line it writes. Written before single player's mod wiring touched the page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
+import { withPageFns } from './pagecut';
 
 const PAGE = join(import.meta.dirname, '..', '..', 'play', 'index.html');
 const page = existsSync(PAGE) ? readFileSync(PAGE, 'utf8') : '';
@@ -35,7 +37,7 @@ export function onlineCfg(win: Record<string, unknown>, search = ''): { cfg: str
     cfg: ['resources=./resources', 'data=./resources/vfs-mw', 'data-local=/userdata/data', 'user-data=/userdata',
       'data=/mwdata', 'config="/userdata/config/openmw"'],
   };
-  vm.runInNewContext(`${blo}\n${compose}`, ctx);
+  vm.runInNewContext(withPageFns(page, `${blo}\n${compose}`), ctx);
   return { cfg: written, log };
 }
 
@@ -73,5 +75,5 @@ test('online: the single-player cfg hook is absent, so nothing rewrites the pinn
   const plain = onlineCfg({ ...base }).cfg;
   const hooked = onlineCfg({ ...base, __omwSpFinishCfg: (l: string[]) => l.concat('# sp') }).cfg;
   assert.equal(hooked, `${plain}\n# sp`, 'the cut includes the guarded hook, and only it differs');
-  assert.doesNotMatch(plain, /omwsp|# sp/);
+  srcNoMatch(plain, /omwsp|# sp/);
 });

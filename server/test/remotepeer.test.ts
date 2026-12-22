@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-502 (peer cluster Stage 3): a sim peer on another host signs in with ITS OWN token, serves
 // one peer key, and never defines the world's content list (peers/remotepeer.ts). Off by default.
 import test from 'node:test';

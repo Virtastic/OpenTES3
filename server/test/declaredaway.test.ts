@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-992: a drop or put whose PlayerInventory declaration got there first (OT3-591) lost the
 // record's state: the declaration had already taken the stack and its state off the record, so the
 // drop's placement was judged against nothing (the claim stood: a worn cuirass dropped at full

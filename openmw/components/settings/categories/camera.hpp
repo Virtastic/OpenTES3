@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #ifndef OPENMW_COMPONENTS_SETTINGS_CATEGORIES_CAMERA_H
 #define OPENMW_COMPONENTS_SETTINGS_CATEGORIES_CAMERA_H
 
@@ -27,6 +29,9 @@ namespace Settings
         SettingValue<float> mFirstPersonFieldOfView{ mIndex, "Camera", "first person field of view",
             makeClampSanitizerFloat(1, 179) };
         SettingValue<bool> mReverseZ{ mIndex, "Camera", "reverse z" };
+        // OT3-1185 (FP1): the web build draws the first-person arms and weapon in the front 1% of the
+        // depth range (objects.vert viewmodelDepth). false = the old shared depth (the A/B, ?vmdepth=0).
+        SettingValue<bool> mWebViewmodelDepth{ mIndex, "Camera", "web viewmodel depth" };
     };
 }
 

@@ -20,6 +20,7 @@ local Drift = require('scripts.mp.drift') -- OT3-278: player puppets' drift tele
 local drift = nil -- created on the first player pose
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278
+local EffectFx = require('scripts.mp.effectfx') -- OT3-1063 finding 012: what relayed magic shows here
 
 -- G2 render LOD. tier arrives stamped on each MP_Pose by global.lua (which knows where the
 -- local player is); 0 = near, 1 = mid, 2 = far.
@@ -121,7 +122,8 @@ local function markPuppet(on)
     -- A PLAYER's body, not an NPC's (backlog 342): the crime/witness/sneak exemptions ask the
     -- registry rather than guessing from "no content file". setPuppet(false) unmarks both.
     if ok and on and playerId ~= nil then
-        pcall(function() mp.setPlayerPuppet(self.object, true) end)
+        -- OT3-1063 (finding 022): and whose (the party rules ask for the friend behind it).
+        pcall(function() mp.setPlayerPuppet(self.object, true, playerId) end)
     end
     do
         mp.set('puppetMark', ok and (on and 'marked' or 'unmarked') or ('failed:' .. tostring(err)))
@@ -138,6 +140,16 @@ local degraded = false
 local degradedKey = nil
 -- Backlog 310: the last local swing at this puppet; the stats drop it caused plays the feel.
 local lastSwingAt, lastSwingPos, lastPunchSoundAt = 0, nil, 0
+-- OT3-1220: blood for a blow somebody ELSE landed (a friend, an NPC). The watcher never gets
+-- that CombatHit (it goes to the victim's owner), only the bar drop; magic that hurts arrives
+-- as MP_EffectFx first, and the first MP_Stats after a spawn is a resync, not a blow.
+local statsSeen, magicFxAt = false, 0
+local OTHERS_BLOOD_MAGIC_WINDOW_S = 1.0
+local function othersBloodPos()
+    local box = self.object:getBoundingBox()
+    local util = require('openmw.util')
+    return box.center + util.vector3(0, 0, box.halfSize.z * 0.4)
+end
 local SWING_FEEL_WINDOW_S = 1.0
 local interp = Interp.new()
 -- OT3-840: POSES ARE FOR THE CELL THE BODY STANDS IN NOW. The engine hands a local event to an
@@ -388,15 +400,21 @@ end
 -- movement takes back from on its own. Magic is not predicted (C++ parks it, puppets.hpp).
 local hitPredictedAt = 0 -- real time of the last predicted, not yet confirmed, hit
 local hitPredictCount = 0 -- test mirror
+local blowMissedCount = 0 -- OT3-1093 test mirror: misses the peer rolled for our blows on this body
 local function playFlinch()
     local anim = require('openmw.animation')
     local hits = {}
     for i = 1, 5 do if anim.hasGroup(self, 'hit' .. i) then hits[#hits + 1] = 'hit' .. i end end
     if #hits > 0 then anim.playBlended(self, hits[math.random(#hits)], { priority = anim.PRIORITY.Hit }) end
 end
+-- OT3-1093: OFF unless the server turns it on. The local roll that decides `attack.successful`
+-- here is not the roll that lands: the peer's avatar rolls the blow again (npc.cpp evaluateHit),
+-- so a predicted hit was a coin flip against the real one, and with a fresh character's chances
+-- (5-30%) most predicted connects never landed ("my hits do nothing"). The peer's verdict is the
+-- only one now: the bar drop plays a hit (MP_Stats below), its SelfBlow plays a miss (mpBlowMissed).
 local function hitPredictionOn()
     local ok, v = pcall(function() return require('openmw.storage').globalSection('mpCombat'):get('hitPrediction') end)
-    return not (ok and v == false) -- server flag SessionWelcome.flags.hitPrediction; absent = on
+    return ok and v == true -- server flag SessionWelcome.flags.hitPrediction; absent = off
 end
 -- mphases: untagged meets everything; two tagged refs meet when they share a key (phases.hpp
 -- phaseMasksMeet). mp.phasesMeet when the engine binds it, else the same rule over mp.refPhases.
@@ -429,7 +447,9 @@ local function predictHit(attack)
         if health > 0 then
             core.sound.playSound3d('Health Damage', self)
             if attack.hitPos and I.Combat and I.Combat.spawnBloodEffect then I.Combat.spawnBloodEffect(attack.hitPos) end
-        end -- a punch's sound the engine already played (combat.cpp getHandToHandDamage)
+        else -- a punch: the engine no longer voices a puppet's from its own roll (OT3-1093, combat.cpp)
+            core.sound.playSound3d(math.random(2) == 1 and 'Hand To Hand Hit' or 'Hand To Hand Hit 2', self)
+        end
         -- No flinch on what looks like the killing blow or the knockout: death/knockdown are the peer's.
         local hp = types.Actor.stats.dynamic.health(self).current
         local ft = types.Actor.stats.dynamic.fatigue(self).current
@@ -437,6 +457,10 @@ local function predictHit(attack)
     end)
 end
 
+-- OT3-1167: what our own last swing at this body was made with (ammo, else weapon), kept until
+-- the peer's verdict on that blow arrives (mpBlowLanded).
+local swungObject, swungAt = nil, 0
+local BLOW_VERDICT_S = 3
 local function onHitIntercept(attack)
     if attack.mpTest then
         print(string.format('[mp] puppet intercept: %s key=%s pid=%s', tostring(self.object.recordId),
@@ -449,8 +473,14 @@ local function onHitIntercept(attack)
     -- OT3-339: a client-class script on this puppet (the Heart of Lorkhan, the writ bodyguards)
     -- runs only here and must see the player's blow: OnPCHitMe, and HitOnMe <weapon> for a hit
     -- that landed (the engine skips any other class; the peer's avatar blow covers those).
-    if not playerId and attack.attacker and types.Player.objectIsInstance(attack.attacker) then
-        pcall(mp.notePcHit, self.object, attack.ammo or (weapon and weapon.recordId) or nil, attack.successful == true)
+    local okMe, byMe = pcall(function() return attack.attacker ~= nil and types.Player.objectIsInstance(attack.attacker) end)
+    byMe = okMe and byMe == true
+    if not playerId and byMe then
+        -- OT3-1167: OnPCHitMe only. HitOnMe follows the PEER's roll (SelfBlow ok -> mpBlowLanded
+        -- below), not this engine's: the two rolls are independent and only the peer's lands.
+        swungObject = attack.ammo or (weapon and weapon.recordId) or nil
+        swungAt = core.getRealTime()
+        pcall(mp.notePcHit, self.object, swungObject, false)
     end
     core.sendGlobalEvent('mpCombatHit', {
         victim = self.object,
@@ -463,6 +493,9 @@ local function onHitIntercept(attack)
         ammoId = attack.ammo,
         hitPos = attack.hitPos and { x = attack.hitPos.x, y = attack.hitPos.y, z = attack.hitPos.z } or nil,
         mpTest = attack.mpTest == true, -- Phase 4C: test-hook hits always ride the relay
+        -- OT3-1093: our own player's swing (or arrow) met this body here: combat.lua keeps it as
+        -- the contact the peer's verdict on that blow (SelfBlow) answers.
+        byMe = byMe or nil,
     })
     -- THE FEEL OF THE BLOW is NOT this roll's to give (backlog 310): the local swing and the
     -- avatar's on the peer are independent rolls, so a hit sound here was a coin flip against
@@ -470,11 +503,11 @@ local function onHitIntercept(attack)
     -- swing; the MP_Stats drop that follows plays the sound (and the blood, at this position).
     lastSwingAt = core.getRealTime()
     lastSwingPos = attack.hitPos
-    -- ...EXCEPT A PUNCH, WHICH THIS ENGINE HAS ALREADY VOICED. getHandToHandDamage (combat.cpp)
-    -- plays 'Hand To Hand Hit' before the hit reaches this handler, so the fatigue drop's punch
-    -- below played it a second time: every bare-handed blow sounded twice (prod 2026-10-23).
-    if not weapon and attack.successful and attack.damage and attack.damage.fatigue then lastPunchSoundAt = lastSwingAt end
-    predictHit(attack) -- OT3-289
+    -- A PUNCH IS NOT VOICED HERE EITHER (OT3-1093). getHandToHandDamage (combat.cpp) used to play
+    -- 'Hand To Hand Hit' from this engine's own roll before the hit reached this handler (and the
+    -- drop below skipped its copy, lastPunchSoundAt); it skips a puppet victim now, so the
+    -- fatigue drop the peer's landed punch causes is the one sound.
+    predictHit(attack) -- OT3-289 (off by default, OT3-1093)
     return false -- cancel local damage; the owner applies it
 end
 
@@ -565,6 +598,69 @@ local CATCHUP_S = 0.15
 -- for puppets only (character.cpp).
 local PUPPET_MAX_SPEED = 1.25
 local YAW_DEADBAND = 0.02 -- rad, ~1.1 degrees: below it a puppet is facing, not turning
+local gaitScale = {} -- OT3-1082: [run] -> mp.gaitSpeedScale, once the body's animations answer
+
+-- OT3-1063 (finding 012): WHAT ANOTHER ENGINE'S MAGIC SHOWS ON THIS BODY (scripts/mp/effectfx.lua).
+-- A burst is vanilla's playEffects for an effect the relay applied here: the hit sound and the hit
+-- static, looping under the effect's own id for a ContinuousVfx one (the engine stops that loop when
+-- the applied effect ends). A glow is the looping static of an effect that is never applied to a
+-- copy (a shield, a burning body), kept in the glow book until the relay's remove or its expiry.
+local glowBook = EffectFx.newBook()
+local glowShown = {} -- effect id -> true: its glow is on this body
+local glowCheckAt = 0
+local function effectRecord(id)
+    local rec
+    pcall(function() rec = core.magic.effects.records[id] end)
+    return rec
+end
+local function hitModel(eff)
+    local static = types.Static.record((eff.hitStatic and eff.hitStatic ~= '') and eff.hitStatic or 'VFX_DefaultHit')
+    return static and static.model
+end
+local function playHitSound(eff)
+    local snd = eff.hitSound
+    if not snd or snd == '' then
+        local skill = core.stats.Skill.records[eff.school]
+        snd = skill and skill.school and skill.school.hitSound
+    end
+    if snd and snd ~= '' then core.sound.playSound3d(snd, self) end
+end
+local function playBurst(id)
+    local eff = effectRecord(id)
+    if not eff then return end
+    pcall(playHitSound, eff)
+    pcall(function()
+        local model = hitModel(eff)
+        if model then
+            require('openmw.animation').addVfx(self, model,
+                { loop = eff.continuousVfx == true, vfxId = id, particleTextureOverride = eff.particle })
+        end
+    end)
+end
+local function refreshGlow(now)
+    local add, remove = EffectFx.diff(glowShown, EffectFx.bookWanted(glowBook, now))
+    if #add == 0 and #remove == 0 then return end
+    local anim = require('openmw.animation')
+    for _, id in ipairs(remove) do
+        pcall(anim.removeVfx, self, EffectFx.GLOW_PREFIX .. id)
+        glowShown[id] = nil
+    end
+    for _, id in ipairs(add) do
+        local eff = effectRecord(id)
+        pcall(function()
+            local model = eff and hitModel(eff)
+            if model then
+                anim.addVfx(self, model, { loop = true, vfxId = EffectFx.GLOW_PREFIX .. id, particleTextureOverride = eff.particle })
+            end
+        end)
+        glowShown[id] = true
+    end
+end
+local function glowTick(now)
+    if now < glowCheckAt or (glowBook.list[1] == nil and next(glowShown) == nil) then return end
+    glowCheckAt = now + 1
+    refreshGlow(now)
+end
 
 local function onUpdate(dt)
     -- OT3-278: the helpers beside the motion run isolated: one that throws every frame is said
@@ -600,6 +696,7 @@ local function onUpdate(dt)
         end)
     end
     while swingProbes[1] and now >= swingProbes[1].at do guard.step('puppet.probeSwing', probeSwing, table.remove(swingProbes, 1).label) end
+    guard.step('puppet.glowTick', glowTick, now) -- OT3-1063 finding 012: a glow whose remove never came expires
     guard.step('puppet.equipTick', equipTick, now)
     -- IDLE MEANS "NOTHING NEW TO CHASE", NOT "STOP WHERE YOU STAND".
     --
@@ -725,8 +822,12 @@ local function onUpdate(dt)
     if farOff then -- NPC/creature puppets only: a friend on a slow link legitimately trails farther, and a pop there is worse than the lag (s172 #180: 5 snaps)
         farSince = farSince or now
         if now - farSince > FAR_SNAP_S then
-            print(string.format('[mp] puppet far-gap snap: %.0f u off (flat %.0f, dz %.0f%s) for %.1f s (%s)', farGapD, dist2d, dz,
-                floorGap and ': off its holder\'s floor' or '', now - farSince, tostring(actorKey or playerId)))
+            -- OT3-1063 finding 027: and WHAT and where. A runtime spawn's key (o:@0x331, live 2026-12-01
+            -- 11:17, dz 199 three times) names nothing a later reader can find in the peer log.
+            local okR, rec = pcall(function() return self.object.recordId end)
+            print(string.format('[mp] puppet far-gap snap: %.0f u off (flat %.0f, dz %.0f%s) for %.1f s (%s) %s copy z %.0f holder z %.0f',
+                farGapD, dist2d, dz, floorGap and ': off its holder\'s floor' or '', now - farSince, tostring(actorKey or playerId),
+                okR and tostring(rec) or '?', pos.z, target.z))
             requestSnap(target, 'far')
             farSince = nil
         end
@@ -815,6 +916,21 @@ local function onUpdate(dt)
     if types.Actor.getMaxSpeed and types.Creature and types.Creature.objectIsInstance(self) then speedOf = types.Actor.getMaxSpeed end
     local okT, top = pcall(speedOf, self)
     if not okT or type(top) ~= 'number' or top <= 0 then top = 150 end
+    -- OT3-1082: ...AND ITS GAIT'S. A creature's run covers its formula speed x the run animation's
+    -- velocity over the walk's (9.7 for the kwama forager, whose run is a leap), and the engine now
+    -- moves a creature copy at exactly that average (mwmp/puppetgait.hpp). Steered against the
+    -- formula alone, the copy was asked for 9.7 times what was meant, and capped at 1.25 x a crawl.
+    -- Kept once known (a body's animations do not change; 1 is asked again: no animation yet).
+    if types.Creature and types.Creature.objectIsInstance(self) and mp.gaitSpeedScale then
+        local run = self.controls.run and true or false
+        local g = gaitScale[run]
+        if not g then
+            local okG, v = pcall(mp.gaitSpeedScale, self, run)
+            g = (okG and type(v) == 'number' and v > 0) and v or 1
+            if g ~= 1 then gaitScale[run] = g end
+        end
+        top = top * g
+    end
     local cx, cy = vx, vy
     if steering then cx, cy = vx + dx / math.max(CATCHUP_S, dt or 0), vy + dy / math.max(CATCHUP_S, dt or 0) end
     local fwd, side = Interp.bodyControls(cx, cy, curYaw, top, PUPPET_MAX_SPEED)
@@ -882,6 +998,7 @@ return guard.script({
         -- OT3-840: see activeSince.
         onActive = function()
             activeSince = core.getRealTime()
+            glowShown, glowCheckAt = {}, 0 -- OT3-1063: a body coming back into view shows its glows again
             interp:clear()
             placed = false
         end,
@@ -890,6 +1007,24 @@ return guard.script({
         end,
     },
     eventHandlers = {
+        -- OT3-1093: THE PEER ROLLED OUR BLOW ON THIS BODY AS A MISS (SelfBlow ok=false, routed here by
+        -- combat.lua to the body our swing met). Vanilla's miss cue, as omw/combat/local.lua plays it
+        -- on the victim of a player's failed attack -- the cue onHitIntercept cancelled with the
+        -- local chain. A landed blow needs nothing: its bar drop plays the hit (MP_Stats).
+        -- OT3-1167: THE PEER ROLLED OUR BLOW ON THIS BODY AS A HIT (SelfBlow ok=true, routed here by
+        -- combat.lua). A client-class script on this puppet now sees HitOnMe <weapon>, the peer's
+        -- verdict instead of this engine's own roll (landedOnly: OnPCHitMe was set at the swing).
+        mpBlowLanded = function()
+            if not swungObject or core.getRealTime() - swungAt > BLOW_VERDICT_S then return end
+            local id = swungObject
+            swungObject = nil
+            pcall(mp.notePcHit, self.object, id, true, true)
+        end,
+        mpBlowMissed = function()
+            pcall(function() core.sound.playSound3d('miss', self) end)
+            blowMissedCount = blowMissedCount + 1
+            pcall(function() mp.set('blowMissed', tostring(blowMissedCount)) end)
+        end,
         -- OT3-103: an emote from the owner's chat line; playFresh over the idle, if the body
         -- has the group at all (pcall: an unknown group throws in the engine).
         MP_Emote = function(e)
@@ -986,6 +1121,8 @@ return guard.script({
                 return before ~= nil and v and v.c ~= nil and v.c < before
             end
             local hpDrop = apply(d.health(self), data.hp)
+            local resync = not statsSeen
+            statsSeen = true
             apply(d.magicka(self), data.mp)
             local ftDrop = apply(d.fatigue(self), data.ft)
             -- THE FEEL OF THE BLOW (backlog 310): the bar drop is what actually landed on the
@@ -1016,6 +1153,19 @@ return guard.script({
                     flinch()
                     if recent and lastSwingPos and I.Combat and I.Combat.spawnBloodEffect then
                         I.Combat.spawnBloodEffect(lastSwingPos)
+                    elseif not recent and not resync and type(data.hit) == 'table' and I.Combat and I.Combat.spawnBloodEffect
+                        and type(data.hit.x) == 'number' and type(data.hit.y) == 'number' and type(data.hit.z) == 'number' then
+                        I.Combat.spawnBloodEffect(require('openmw.util').vector3(data.hit.x, data.hit.y, data.hit.z)) -- OT3-1220b: the holder's contact point
+                        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                        print(string.format('[mp] OT3-1220 spray %.0f,%.0f,%.0f', data.hit.x, data.hit.y, data.hit.z)) -- s1580's contact check
+                        -- @testhook end
+                    elseif not recent and not resync and I.Combat and I.Combat.spawnBloodEffect
+                        and core.getRealTime() - magicFxAt > OTHERS_BLOOD_MAGIC_WINDOW_S
+                        and next(EffectFx.bookWanted(glowBook, core.getRealTime())) == nil then
+                        I.Combat.spawnBloodEffect(othersBloodPos()) -- OT3-1220
+                        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                        local at = othersBloodPos(); print(string.format('[mp] OT3-1220 spray %.0f,%.0f,%.0f', at.x, at.y, at.z)) -- s1580
+                        -- @testhook end
                     end
                 elseif ftDrop and recent then
                     if core.getRealTime() - lastPunchSoundAt > SWING_FEEL_WINDOW_S then
@@ -1039,6 +1189,9 @@ return guard.script({
         MP_Kill = function()
             dead = true
             zeroControls()
+            -- A corpse does not glow (vanilla's updateContinuousVfx drops a dead body's loops).
+            glowBook = EffectFx.newBook()
+            pcall(refreshGlow, core.getRealTime())
             pcall(function() types.Actor.stats.dynamic.health(self).current = 0 end)
         end,
         MP_Revive = function()
@@ -1065,6 +1218,36 @@ return guard.script({
                     anim.addVfx(self, static.model, { vfxId = eff.id, particleTextureOverride = eff.particle })
                 end
             end)
+        end,
+        -- OT3-1063 (finding 012): what the owner's or the holder's magic shows on this body.
+        -- { burst = { effect ids applied by the relay just now }, glow = { key = record id,
+        -- ids = { GLOW_ONLY effect ids }, ttl = seconds, sound = bool }, unglow = record id,
+        -- reset = true: drop every glow first }.
+        MP_EffectFx = function(data)
+            if type(data) ~= 'table' or dead then return end
+            -- A resync hands the whole set over (OT3-1063 finding 013): the glows held go first.
+            if data.reset == true then glowBook = EffectFx.newBook() end
+            for _, id in ipairs(type(data.burst) == 'table' and data.burst or {}) do
+                if type(id) == 'string' then playBurst(id); magicFxAt = core.getRealTime() end
+            end
+            local now = core.getRealTime()
+            local g = data.glow
+            if type(g) == 'table' and type(g.key) == 'string' and type(g.ids) == 'table' then
+                local ids = {}
+                for _, id in ipairs(g.ids) do
+                    if type(id) == 'string' and EffectFx.GLOW_ONLY[id] then ids[#ids + 1] = id end
+                end
+                local ttl = math.min(EffectFx.TTL_MAX, math.max(0, tonumber(g.ttl) or EffectFx.TTL_MAX))
+                EffectFx.bookAdd(glowBook, g.key, ids, now + ttl)
+                if g.sound then
+                    for _, id in ipairs(ids) do
+                        local eff = effectRecord(id)
+                        if eff then pcall(playHitSound, eff) end
+                    end
+                end
+            end
+            if type(data.unglow) == 'string' then EffectFx.bookRemove(glowBook, data.unglow) end
+            refreshGlow(now)
         end,
         -- The holder stopped driving this actor: it left the cell, changed cell, or (with
         -- data.degraded) the peer is gone and nobody simulates it. Re-enable AI (the

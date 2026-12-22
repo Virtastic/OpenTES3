@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-503 slice 2 (layers, OFF by default): the world side of the account lease. A layer admits
 // a session only under the account's lease, renews it on the presence beat, drops a session
 // whose lease moved, and fences every character write on it. Two in-process worlds on one
@@ -7,6 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -170,7 +171,7 @@ test('two layers on one shared store: refuse the other layer, fence and drop a s
   await in0b.waitJson('SessionHelloOk');
   in0b.register('Stranded', 'hunter22');
   const refused = await in0b.waitDisconnect('SUPERSEDED');
-  assert.match(String(refused['detail']), new RegExp(layerId(5)));
+  srcMatch(String(refused['detail']), new RegExp(layerId(5)));
 
   // A write in the holding layer lands.
   w1.playerStore.update(p.charId, (d) => { d.kills = { mudcrab: 1 }; }, 'now');
@@ -187,7 +188,7 @@ test('two layers on one shared store: refuse the other layer, fence and drop a s
   assert.deepEqual(docOnDisk(sharedDir, p.charId)?.kills, { mudcrab: 1 }, 'the layer that lost the lease wrote nothing');
   // ...and its presence beat drops the session (a renewal is due a third of leaseSec in).
   const gone = await in1.waitDisconnect('SUPERSEDED', 8_000);
-  assert.match(String(gone['detail']), /another layer/);
+  srcMatch(String(gone['detail']), /another layer/);
 });
 
 // Slice 3: THE HANDOFF. Layer 1 hands a player to layer 0: what the world applied is written

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Per-field help for the settings UI.
 //
 // Voice matches config.default.toml's own comments: say what it does AND why the default is
@@ -47,6 +47,7 @@ export const SECTION_HELP: Record<string, string> = {
   dev: 'Development and testing aids. Should be off on anything real.',
   notifications: 'Outgoing email and webhook alerts. Entirely optional, with no SMTP host set nothing is sent, and password recovery is simply not offered.',
   simPeer: 'The headless OpenMW the server runs itself to simulate NPCs.',
+  aggro: 'Who an NPC fights when several players are on it: a threat table per NPC, earned by damage, healing and pulling. Takes effect when the world simulator restarts.',
   gateway: 'How this game finds the multiplayer server, and the credential it proves itself with. The multiplayer server fills it in for the world it starts.',
   worlds: 'How many games the multiplayer server may run at once, and the memory it may commit to them. Read by the multiplayer server only.',
 };
@@ -124,7 +125,7 @@ export const HELP: Record<string, FieldHelp> = {
   'respawn.killerHoldHours': { text: 'A due respawn waits while a character that fought the actor is still in the cell, for at most this many game hours. 0 = no wait.' },
   'economy.refuseUnownedPuts': { text: 'Refuse selling or putting into a merchant an item the server does not believe the player holds (or an unknown record). Off: count and log only.' },
   'economy.redeclareCheck': { text: 'The redeclare dupe: an item that left a player\'s pack by a trade, a drop or a put (or a sale into a merchant) and is then declared back with no server-seen way back. "observe" (default) lets it land and counts it (omwmp_item_redeclared_total); "enforce" refuses it and flags the account; "off" records nothing. Move to enforce only after a playtest shows no honest redeclares.' },
-  'economy.containTrade': { text: 'Accounts that are quarantined or on probation cannot trade with other players, as they cannot drop or put items.' },
+  'economy.containTrade': { text: 'Accounts that are quarantined cannot trade with other players, as they cannot drop or put items. (New accounts on probation can, since OT3-1102.)' },
 
   // --- sharing --------------------------------------------------------------------------
   'sharing.map': { text: 'Share explored map territory.' },

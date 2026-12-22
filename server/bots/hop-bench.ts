@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-525: what ONE human cell change costs the server with N players in the world. N players are
 // seated straight into the roster (fake peers that drop what they are sent) over a contiguous
 // grid of exteriors, like gate 08; one real protocol client then hops between two cells K times,

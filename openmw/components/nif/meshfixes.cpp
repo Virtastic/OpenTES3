@@ -14,6 +14,7 @@
 #include "niffile.hpp"
 #include "node.hpp"
 #include "property.hpp"
+#include "texture.hpp"
 
 namespace Nif
 {
@@ -49,6 +50,40 @@ namespace Nif
                         return &shape;
                 }
             return nullptr;
+        }
+
+        // OT3-1131: every NiTriShape / NiTriStrips of that name leaves the collision shape.
+        bool removeCollision(NIFFile& file, std::string_view name)
+        {
+            bool hit = false;
+            for (const auto& rec : file.mRecords)
+                if (rec && (rec->mRecordType == RC_NiTriShape || rec->mRecordType == RC_NiTriStrips))
+                {
+                    auto& geometry = static_cast<NiGeometry&>(*rec);
+                    if (Misc::StringUtils::ciEqual(geometry.mName, name))
+                    {
+                        geometry.mNoCollision = true;
+                        hit = true;
+                    }
+                }
+            return hit;
+        }
+
+        // OT3-1400: every NiTriShape / NiTriStrips of that name gets the hidden flag.
+        bool hideShape(NIFFile& file, std::string_view name)
+        {
+            bool hit = false;
+            for (const auto& rec : file.mRecords)
+                if (rec && (rec->mRecordType == RC_NiTriShape || rec->mRecordType == RC_NiTriStrips))
+                {
+                    auto& geometry = static_cast<NiGeometry&>(*rec);
+                    if (Misc::StringUtils::ciEqual(geometry.mName, name))
+                    {
+                        geometry.mFlags |= NiAVObject::Flag_Hidden;
+                        hit = true;
+                    }
+                }
+            return hit;
         }
 
         // OT3-964: a drawn shape and the NiAlphaProperty the loader gives it -- the last one on
@@ -199,6 +234,24 @@ namespace Nif
                 data.mUVList[fix.mUVSet][v] = *fix.mUV;
             return true;
         }
+        // OT3-1075: every external NiSourceTexture named `from` names `to` instead. Names compare
+        // as the VFS does (case-insensitive, either slash). False when the file names no such texture.
+        bool remapTexture(NIFFile& file, const MeshFix& fix)
+        {
+            const std::string from = normalizePath(*fix.mTextureFrom);
+            bool hit = false;
+            for (const auto& rec : file.mRecords)
+                if (rec && rec->mRecordType == RC_NiSourceTexture)
+                {
+                    auto& texture = static_cast<NiSourceTexture&>(*rec);
+                    if (texture.mExternal != 0 && normalizePath(texture.mFile) == from)
+                    {
+                        texture.mFile = fix.mTextureTo;
+                        hit = true;
+                    }
+                }
+            return hit;
+        }
     }
 
     void makeAlphaTested(NiAlphaProperty& property, std::uint8_t threshold)
@@ -256,6 +309,47 @@ namespace Nif
                 const YAML::Node f = fixes[j];
                 const std::string fwhere = std::format("{}.fixes[{}]", where, j);
                 MeshFix fix;
+                if (f["texture"])
+                {
+                    // OT3-1075: texture: {from: <name>, to: <name>}
+                    const YAML::Node t = f["texture"];
+                    if (f["shape"] || f["vertex"] || f["drop_triangle"] || f["alpha"] || f["threshold"])
+                        throw std::runtime_error(fwhere + ": texture is a fix of its own (no shape, vertex, drop_triangle or alpha)");
+                    if (!t.IsMap() || !t["from"] || !t["to"])
+                        throw std::runtime_error(fwhere + ": texture needs {from: <name>, to: <name>}");
+                    fix.mTextureFrom = t["from"].as<std::string>();
+                    fix.mTextureTo = t["to"].as<std::string>();
+                    if (fix.mTextureFrom->empty() || fix.mTextureTo.empty())
+                        throw std::runtime_error(fwhere + ": texture from and to must not be empty");
+                    entry.mFixes.push_back(std::move(fix));
+                    continue;
+                }
+                if (f["hide"])
+                {
+                    // OT3-1400: hide: <shape name>
+                    if (f["shape"] || f["vertex"] || f["drop_triangle"] || f["alpha"] || f["threshold"] || f["collision"])
+                        throw std::runtime_error(fwhere + ": hide is a fix of its own (the shape name is its value)");
+                    fix.mShape = f["hide"].as<std::string>();
+                    if (fix.mShape.empty())
+                        throw std::runtime_error(fwhere + ": hide needs a shape name");
+                    fix.mHide = true;
+                    entry.mFixes.push_back(std::move(fix));
+                    continue;
+                }
+                if (f["collision"])
+                {
+                    // OT3-1131: collision: none, shape: <name>
+                    if (f["vertex"] || f["drop_triangle"] || f["alpha"] || f["threshold"])
+                        throw std::runtime_error(fwhere + ": collision is a fix of its own (no vertex, drop_triangle or alpha)");
+                    if (f["collision"].as<std::string>() != "none")
+                        throw std::runtime_error(fwhere + ": collision: the only kind is none");
+                    if (!f["shape"] || f["shape"].as<std::string>().empty())
+                        throw std::runtime_error(fwhere + ": collision: none needs a shape");
+                    fix.mNoCollision = true;
+                    fix.mShape = f["shape"].as<std::string>();
+                    entry.mFixes.push_back(std::move(fix));
+                    continue;
+                }
                 if (f["alpha"])
                 {
                     if (f["vertex"] || f["drop_triangle"])
@@ -311,7 +405,8 @@ namespace Nif
         return it == mEntries.end() ? nullptr : &it->second;
     }
 
-    MeshFixStats applyMeshFixes(NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes)
+    MeshFixStats applyMeshFixes(
+        NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes, bool collisionFixes)
     {
         MeshFixStats stats;
         std::string hex;
@@ -351,10 +446,24 @@ namespace Nif
                 for (std::size_t i = 0; i < group.size(); ++i)
                     ++((all ? matched[0] : matched[i]) ? stats.mApplied : stats.mSkipped);
             }
+            // OT3-1075: texture names. Always applied (no switch): a remap only ever replaces the
+            // checker texture of a name no archive holds.
+            for (const MeshFix& fix : entry.mFixes)
+                if (fix.mTextureFrom)
+                    ++(remapTexture(file, fix) ? stats.mApplied : stats.mSkipped);
+            // OT3-1400: marker boxes hidden. Always applied (no switch): it only stops a drawn
+            // untextured box, and collision does not read the flag.
+            for (const MeshFix& fix : entry.mFixes)
+                if (fix.mHide)
+                    ++(hideShape(file, fix.mShape) ? stats.mApplied : stats.mSkipped);
+            // OT3-1131: shapes out of the collision shape, only under the server's switch.
+            for (const MeshFix& fix : entry.mFixes)
+                if (fix.mNoCollision && collisionFixes)
+                    ++(removeCollision(file, fix.mShape) ? stats.mApplied : stats.mSkipped);
             // Drops are applied highest index first, so one drop does not move the next.
             std::vector<const MeshFix*> order;
             for (const MeshFix& fix : entry.mFixes)
-                if (!fix.mAlphaTest)
+                if (!fix.mAlphaTest && !fix.mTextureFrom && !fix.mNoCollision && !fix.mHide)
                     order.push_back(&fix);
             std::stable_sort(order.begin(), order.end(), [](const MeshFix* a, const MeshFix* b) {
                 return a->mDropTriangle.value_or(0) > b->mDropTriangle.value_or(0);

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // A RESTART IS NOT A FAILURE, and the two halves of that have to agree.
 //
 // The server drains gracefully — every live session is told SHUTDOWN before the socket goes —

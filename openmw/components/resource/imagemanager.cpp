@@ -2,10 +2,13 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "imagemanager.hpp"
 
+#include "generatedmaps.hpp"
+
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
 
+#include <chrono>
 #include <cstdlib>
 
 #include <atomic>
@@ -13,12 +16,14 @@
 #include <osgDB/Registry>
 
 #include <components/debug/debuglog.hpp>
+#include <components/misc/crosstiming.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/sceneutil/glextensions.hpp>
 #include <components/vfs/manager.hpp>
 #include <components/vfs/pathutil.hpp>
 
 #include "objectcache.hpp"
+#include "s3tcdecode.hpp"
 
 #ifdef OSG_LIBRARY_STATIC
 // This list of plugins should match with the list in the top-level CMakelists.txt.
@@ -97,6 +102,35 @@ namespace Resource
         sTransientLoadFailures.fetch_add(1, std::memory_order_relaxed);
     }
 
+    std::atomic_bool ImageManager::sBuildMissingMips{ true };
+
+#ifdef __EMSCRIPTEN__
+    namespace
+    {
+        // OT3-1070: a block-compressed world texture stored without mips, decoded to RGB(A)8 so
+        // the renderer can build its chain (WebGL2 refuses glGenerateMipmap on compressed data,
+        // and WebGPU writes such a texture one level). Returns null when it does not apply or
+        // the data is short; the image then stays as it was.
+        osg::ref_ptr<osg::Image> decodeForMips(const osg::Image& image, std::string_view path)
+        {
+            const std::optional<S3tcFormat> format = s3tcFormatOf(image.getPixelFormat());
+            if (!format || image.isMipmap() || image.r() != 1 || image.data() == nullptr
+                || !buildsMissingMips(path))
+                return nullptr;
+            const int channels = s3tcDecodedChannels(*format);
+            osg::ref_ptr<osg::Image> decoded = new osg::Image;
+            decoded->allocateImage(
+                image.s(), image.t(), 1, channels == 3 ? GL_RGB : GL_RGBA, GL_UNSIGNED_BYTE);
+            if (!decodeS3tc(*format, image.data(), image.getTotalSizeInBytes(), image.s(), image.t(),
+                    decoded->data()))
+                return nullptr;
+            decoded->setFileName(image.getFileName());
+            decoded->setOrigin(image.getOrigin());
+            return decoded;
+        }
+    }
+#endif
+
     ImageManager::ImageManager(const VFS::Manager* vfs, double expiryDelay)
         : ResourceManager(vfs, expiryDelay)
         , mWarningImage(createWarningImage())
@@ -105,6 +139,13 @@ namespace Resource
     }
 
     ImageManager::~ImageManager() {}
+
+    bool ImageManager::namesakeMapExists(VFS::Path::NormalizedView path) const
+    {
+        if (mVFS->exists(path))
+            return true;
+        return mGeneratedMaps && mGeneratedMaps->request(path) == GeneratedMaps::State::Ready;
+    }
 
     osg::ref_ptr<osg::Image> ImageManager::getImage(VFS::Path::NormalizedView path, bool disableFlip)
     {
@@ -119,11 +160,19 @@ namespace Resource
         if (sHeadless)
             return mWarningImage;
 
+        // OT3-1157: a generated map (never in the VFS, never in the object cache: the store owns it).
+        if (mGeneratedMaps)
+            if (osg::ref_ptr<osg::Image> generated = mGeneratedMaps->find(path))
+                return generated;
+
         osg::ref_ptr<osg::Object> obj = mCache->getRefFromObjectCache(path);
         if (obj)
             return osg::ref_ptr<osg::Image>(static_cast<osg::Image*>(obj.get()));
         else
         {
+            // OT3-1676: a miss inside a cell crossing counts as crossTex= (read + decode; the GL upload
+            // happens later, at the first draw).
+            Misc::CrossTiming::Scope crossTex(Misc::CrossTiming::Tex);
             // A missing file stays the warning image for good. One that is there and still failed was
             // cut off mid-read: hand the warning image back UNCACHED so the next load tries again.
             // ponytail: a genuinely corrupt file is re-read on every load; cache it if that ever shows in a profile.
@@ -291,6 +340,28 @@ namespace Resource
             }
 
 #ifdef __EMSCRIPTEN__
+            // OT3-1070: give a compressed world texture without stored mips a chain. Retail holds
+            // 31 such world textures (the Bloodmoon bear armour a_bear_*, the Mournhold sewer walls
+            // and burnt door, the waterfalls, tx_blade00, the Nordic claymore edge, fire, smoke and
+            // summon particles, ...: 0.85 M texels in all); the other 260 single-level DDS files are
+            // GUI (menu_*, tx_menu*, target, tx_scroll_bar, icons/, bookart/) and stay as they are.
+            // Once per file: the cache keeps the decoded image.
+            static double sMipBuildMs = 0;
+            static int sMipBuilt = 0;
+            bool mipBuiltNow = false;
+            if (sBuildMissingMips && image->isCompressed() && !image->isMipmap())
+            {
+                const auto start = std::chrono::steady_clock::now();
+                if (osg::ref_ptr<osg::Image> decoded = decodeForMips(*image, path.value()))
+                {
+                    image = decoded;
+                    ++sMipBuilt;
+                    mipBuiltNow = true;
+                    sMipBuildMs
+                        += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                }
+            }
+
             // F17 measurement. WebGL2 rejects glGenerateMipmap on block-compressed data, so the OSG
             // patch drops MIN_FILTER to LINEAR for any compressed texture that arrives without
             // stored mips -- costing not just aliasing but GPU texture-cache thrash at range, and
@@ -312,7 +383,9 @@ namespace Resource
                 }
                 // Republish on a cadence rather than every image: this runs for every texture the
                 // game loads, and the point is the ratio, not the exact instant.
-                if ((sTotal & 0x3F) == 0)
+                // OT3-1070: also on every texture given a chain (31 in retail), so mipsBuilt and its
+                // cost are current; compressedNoMips counts what is left (the GUI's, when it works).
+                if ((sTotal & 0x3F) == 0 || mipBuiltNow)
                 {
                     // Field-by-field, not an object literal: EM_ASM is a variadic macro, so the
                     // commas inside `{ a: $0, b: $1 }` would split it into extra macro arguments.
@@ -322,8 +395,11 @@ namespace Resource
                         s.total = $0;
                         s.compressed = $1;
                         s.compressedNoMips = $2;
+                        s.mipsBuilt = $3;
+                        s.mipBuildMs = $4;
+                        s.mipGen = $5;
                         globalThis.__omwTexStats = s;
-                    }, sTotal, sCompressed, sCompressedNoMips);
+                    }, sTotal, sCompressed, sCompressedNoMips, sMipBuilt, sMipBuildMs, sBuildMissingMips ? 1 : 0);
                     // clang-format on
                 }
             }

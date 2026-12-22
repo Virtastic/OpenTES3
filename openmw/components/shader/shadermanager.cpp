@@ -1211,6 +1211,10 @@ namespace Shader
             { "forcePPL", "0" },
             { "clamp", "1" },
             { "preLightEnv", "0" },
+            { "glowMap", "0" }, // OT3-1170: a template outside the ShaderVisitor never has the glow
+            { "glowMapUV", "0" },
+            { "normalMapFollowsDiffuse", "0" }, // OT3-1242
+            { "specularMapFollowsDiffuse", "0" },
             { "radialFog", "0" },
             { "exponentialFog", "0" },
             { "reverseZ", "0" },
@@ -1224,7 +1228,9 @@ namespace Shader
             { "numViews", "1" },
             { "particle", "0" },
             { "particlePointLighting", "1" },
+            { "weatherLight", "0" }, // OT3-1175: renderingmanager.cpp sets it from [Shaders] weather light
             { "useGLES", "0" },
+            { "sceneDither", "0" }, // OT3-1104: renderingmanager.cpp sets it on the web
         };
     }
 }

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1167 plays a Temple promotion, an expulsion and a readmission for two players at one
 // steward. Pins, without a browser, the scenario's shape, and on the retail masters: the three lines
 // (Temple speakers of rank 8; the RankRequirement 3 filter of the raise, the PCExpelled filter of
@@ -8,6 +8,7 @@
 // two lines.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { infoOf, resultHas, retail, shape, skipRetail, skipUnless, MW, type Info } from './tmaplan';
 
 const FILE = 's1167-temple-rank-expel.mjs';
@@ -16,10 +17,10 @@ const fn = (i: Info, code: string, value: number) => assert.ok(i.conds.some((c) 
 
 test('s1167: one scenario of that id, only A is raised and expelled, documented in JOURNEY.md', { skip: skipUnless(FILE) }, () => {
   const s = shape(FILE);
-  assert.match(s, /FACTION = 'temple'/);
-  assert.match(s, /a\.cmd\(`mwscript:\$\{TULS\}:Player->PCExpell "Temple"`\)/);
+  srcMatch(s, /FACTION = 'temple'/);
+  srcMatch(s, /a\.cmd\(`mwscript:\$\{TULS\}:Player->PCExpell "Temple"`\)/);
   assert.ok(!/b\.cmd\(`(mwscript|setskill)/.test(s), 'B gets no requirement and no expulsion');
-  assert.match(s, /f\.add\(`B, with none of the second rank's requirements/);
+  srcMatch(s, /f\.add\(`B, with none of the second rank's requirements/);
 });
 
 test('s1167 on the retail masters: the lines, the steward and the planner\'s seams agree', { skip: skipRetail(FILE) }, async () => {

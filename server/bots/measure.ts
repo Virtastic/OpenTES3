@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The measurement reports of docs/MEASUREMENTS.md: each reads what a run left behind, writes a
 // machine-readable <name>.json next to it, prints a short text and exits 1 on FAIL. Missing data is
 // a FAIL (an unjudged threshold does not hold), as in bots/soak-verdict.ts.

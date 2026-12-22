@@ -16,11 +16,15 @@
 // itself hidden by the MWScript ToggleMenus line (mwscript: on Fargoth; checked by the bottom-left
 // HUD box changing while the scene does not), the settings that shape the lighting read back from
 // /settings.cfg ([Shadows], [Shaders] lighting method / max lights, [Camera], [Fog], [Terrain],
-// [Post Processing], [Video], [Water]). Then, per HOUR BLOCK (drawup.mjs HOUR_ORDER: noon 12, dusk
-// 19, night 23; DRAWUP_HOURS picks): back to the Seyda Neen start, rest to the hour (pinHour),
+// [Post Processing], [Video], [Water]). OT3-1106: DRAWUP_QUERY (page switches, e.g. &noshadow=1,
+// &maxlights=8, &gamma=1) goes on the client's URL for the attribution runs, recorded in the
+// manifest, findings.json and the sheet title; anything but &name=value pairs FAILS the run. Then,
+// per HOUR BLOCK (drawup.mjs HOUR_ORDER: noon 12, dusk 19, night 23 by default; nightfall 20 and
+// late 1 when DRAWUP_HOURS names them): back to the Seyda Neen start, rest to the hour (pinHour),
 // Clear forced in every region of the route (ChangeWeather on Fargoth, drawup.mjs REGIONS), and
 // per PLACE (drawup.mjs PLACES; DRAWUP_PLACES picks):
-//   exteriors  seyda-street, seyda-docks, isles-fields, vivec-canton, balmora-street, ghostgate:
+//   exteriors  seyda-street, seyda-docks, isles-fields, vivec-canton, balmora-street, ghostgate,
+//              bitter-rock (OT3-1106: s992's night band on terrain_rock_bc_17/18, cell -2,-7):
 //              snapto: + face: to the place's pose, read back (reachPose); the sky the engine
 //              draws waited for to be Clear (awaitSky, DRAWUP_SKY_S 180 s);
 //   interiors  vivec-waistworks (44 light refs), balmora-mages (30), arkngthand (a Dwemer ruin,
@@ -29,7 +33,9 @@
 //              DRAWUP_INTERIORS=all shoots them in every hour block).
 //   At each: an ANCHOR still (settled, the view distance pinned at the tier's ceiling: _webgpuab.mjs
 //   pass.shot, harness-out/drawup/<renderer>-<place>-<hour>.png), paired across the renderers on
-//   index.html when both passes are on record for one engine; then three SEQUENCES, a full-res
+//   index.html when both passes are on record for one engine, and (OT3-1120) checked: more than
+//   0.5% exact black above the HUD (the OT3-811 black land; a place's blackMax may raise it) or any
+//   warning-magenta pixel (a missing texture) FAILS the run (drawup.mjs anchorCheck); then three SEQUENCES, a full-res
 //   frame every DRAWUP_CADENCE_MS (200) through Page.captureScreenshot at the window's native size
 //   (DRAWUP_WINDOW 1280,720), each frame with its engine state (drawup.mjs FRAME_STATE: pose, view
 //   distance and why, sky, hour, cell, region, frame time, paging chunks, streamed reads, and the
@@ -76,8 +82,8 @@ import { awaitSky, envNum, openPass } from './_webgpuab.mjs';
 import { decodePng, encodePng } from '../image-diff.mjs';
 import { SERVER_RULES, faceCommand, snapCommand } from '../look-ab.mjs';
 import { GPU_COUNTERS_RE, HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
-import { CADENCE_MS, CLEAR, DETECT, FRAME_STATE, HOURS, HUD_BOX, REGIONS, SCENE_BOX, SEQUENCES, STILL, TURN, WALK, boxesOn, contactSheet, createAnalyzer, drawBox,
-  drawupIndex, drawupMinutes, drawupPlan, drawupSheet, encodeApng, fovOfSettings, frameGrids, frameStateOf, framesToKeep, gateFindings, meanAbsDiff, placeNamed,
+import { CADENCE_MS, CLEAR, DETECT, anchorCheck, FRAME_STATE, HOURS, HUD_BOX, REGIONS, SCENE_BOX, placeWeather, regionWeathers, SEQUENCES, STILL, TURN, WALK, boxesOn, contactSheet, createAnalyzer, drawBox,
+  drawupIndex, drawupMinutes, drawupPlan, drawupQuery, drawupSheet, encodeApng, fovOfSettings, frameGrids, frameStateOf, framesToKeep, gateFindings, meanAbsDiff, placeNamed,
   rankFindings, sequenceMs, settingsSections, stateSummary, thumbOf, turnTarget } from '../drawup.mjs';
 
 const list = (name) => (process.env[name] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -95,6 +101,8 @@ const GATE = process.env.DRAWUP_GATE === '1';
 const GATE_LEVELS = envNum('DRAWUP_GATE_LEVELS', 20);
 const UNCAPPED = process.env.DRAWUP_UNCAPPED !== '0';
 const READ_CFG = "(function(){try{var fs=(typeof FS!=='undefined')?FS:(window.Module&&Module.FS);return fs?fs.readFile('/settings.cfg',{encoding:'utf8'}):''}catch(e){return ''}})()";
+// OT3-1106: the attribution runs' page switches (A: none, B: &noshadow=1, C: &maxlights=8, D: &gamma=1).
+const QUERY = drawupQuery(process.env.DRAWUP_QUERY);
 const OUTDOORS = '/^-?\\d+,-?\\d+$/.test(String(window.omw.state.cell||""))';
 const SEYDA = placeNamed('seyda-street');
 
@@ -148,13 +156,15 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   assert.ok(PLAN, `the plan: ${PLAN_ERROR}`);
+  assert.ok(!QUERY.error, QUERY.error); // refused, never dropped: the run would be read as another
   const pass = openPass(ctx, { dir: 'drawup', title: 's1280 draw-up: the anchor stills', ticket: 'OT3-1032', sampleS: 2,
     intro: 'OT3-1032: each place and hour\'s settled still before its sequences, the same camera on both renderers. The sequences and their findings are on drawup.html.' });
   const { failures, manifest } = pass;
   const OUT = pass.out, R = pass.renderer;
   const FR = `${R}-frames`;
   mkdirSync(join(OUT, FR), { recursive: true });
-  ctx.log(`pass ${R} (SMOKE_GL=${process.env.SMOKE_GL ?? '(unset)'}); tier ${TIER}; ${PLAN.segments.length} segments (${PLAN.blocks.join(', ')}; ${PLAN.places.join(', ')}); `
+  manifest.checks.query = QUERY.query;
+  ctx.log(`pass ${R} (SMOKE_GL=${process.env.SMOKE_GL ?? '(unset)'}); tier ${TIER}; page switches ${QUERY.query || '(none: run A)'}; ${PLAN.segments.length} segments (${PLAN.blocks.join(', ')}; ${PLAN.places.join(', ')}); `
     + `cadence ${CADENCE} ms, turn ${TURN_CFG.totalDeg} deg at ${TURN_CFG.rateDegS} deg/s, walk ${WALK_CFG.ms} ms, still ${STILL_CFG.ms} ms; view distance ${VD_FREE ? 'free' : 'pinned at the ceiling'}; budget ${Math.round(timeoutMs / 60_000)} min`);
   const chromeArgs = UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [];
   const segments = [];
@@ -245,6 +255,14 @@ export default async function run(ctx) {
     const place = placeNamed(seg.place);
     const rec = { key: seg.key, place: seg.place, hour: seg.hour, hourValue: seg.hourValue, interior: seg.interior, what: place.what, problems: [], sequences: [] };
     const fail = (m) => { rec.problems.push(m); failures.push(`${seg.key}: ${m}`); ctx.log(`  ${seg.key}: FAIL ${m}`); };
+    // OT3-1120: every anchor still proves the black land (OT3-811) and missing textures absent.
+    const checkAnchor = (img) => {
+      const chk = anchorCheck(img, place);
+      rec.blackLand = chk.blackLand;
+      rec.magenta = chk.magenta;
+      ctx.log(`  ${seg.key}: anchor exact black ${Math.round(chk.blackLand.share * 1000) / 10}%, warning magenta ${chk.magenta.pixels} px`);
+      for (const m of chk.problems) fail(`anchor (${seg.place}, ${seg.hour}): ${m}`);
+    };
     let want = null, arrival = null;
     try {
       if (place.interior) {
@@ -258,10 +276,11 @@ export default async function run(ctx) {
         await toOutdoors(ctx, c);
         want = { ...place.spot, yaw: place.yaw, pitch: place.pitch };
         await reachPose(ctx, c, want, { snap: true });
-        const sky = await awaitSky(ctx, c, CLEAR, { timeoutS: SKY_S });
+        const wantSky = placeWeather(place);
+        const sky = await awaitSky(ctx, c, wantSky, { timeoutS: SKY_S });
         rec.sky = sky;
-        if (sky.mirror && !sky.arrived) fail(`the sky is not Clear after ${sky.waitedS} s: ${sky.reason}`);
-        else ctx.log(`  ${seg.key}: sky ${sky.mirror ? `Clear (${sky.waitedS} s)` : sky.reason}`);
+        if (sky.mirror && !sky.arrived) fail(`the sky is not weather ${wantSky} after ${sky.waitedS} s: ${sky.reason}`);
+        else ctx.log(`  ${seg.key}: sky ${sky.mirror ? `weather ${wantSky} (${sky.waitedS} s)` : sky.reason}`);
         const p = await poseNow(c);
         want = { ...want, x: p?.x ?? want.x, y: p?.y ?? want.y };
         await reachPose(ctx, c, want, { snap: false });
@@ -270,14 +289,16 @@ export default async function run(ctx) {
       rec.cell = String(await c.eval('window.omw.state.cell||""').catch(() => ''));
       // The anchor: a settled still at the place's pose (paired across the renderers).
       if (!VD_FREE) {
-        const { shot } = await pass.shot(c, seg.key, { what: `${place.what} (${seg.hour})`, night: !place.interior && seg.hour !== 'noon', dim: !!place.interior });
+        const { shot, img } = await pass.shot(c, seg.key, { what: `${place.what} (${seg.hour})`, night: !place.interior && seg.hour !== 'noon', dim: !!place.interior });
         rec.anchor = shot.file;
         anchors.push(seg.key);
+        checkAnchor(img);
       } else {
         const st = await settleScene(ctx, c, { minS: 4, quietS: 3, capS: 60 });
         const file = `${R}-${seg.key}.png`;
         await c.screenshot(join(OUT, file));
         rec.anchor = file;
+        checkAnchor(decodePng(readFileSync(join(OUT, file))));
         rec.anchorSettled = st.verdict.settled;
         rec.viewDist = (await viewDistNow(c)).raw;
       }
@@ -309,7 +330,7 @@ export default async function run(ctx) {
   }
 
   try {
-    c = await ctx.launchClient('drawup', `&tier=${TIER}`, { ...BOOT, chromeArgs });
+    c = await ctx.launchClient('drawup', `&tier=${TIER}${QUERY.query}`, { ...BOOT, chromeArgs });
     await c.dismissTour().catch(() => {});
     pass.client(c);
     await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 180_000, 'the character is settled').catch(() => {});
@@ -332,8 +353,11 @@ export default async function run(ctx) {
         const h = await pinHour(ctx, c, HOURS[block]);
         ctx.log(`  hour ${h.h0} -> ${h.hour} (want ${HOURS[block]})${h.problem ? ` WRONG: ${h.problem}` : ''}`);
         if (h.problem) failures.push(`hour ${block}: ${h.problem}`);
-        const filed = await forceWeather(ctx, c, REGIONS, CLEAR);
-        for (const r of REGIONS) if (!filed.includes(r)) failures.push(`hour ${block}: Clear not filed in ${r} (ChangeWeather on Fargoth)`);
+        // OT3-1651: Clear everywhere, except a place's own weather (Moesring: Blizzard).
+        for (const [r, w] of regionWeathers()) {
+          const filed = await forceWeather(ctx, c, [r], w);
+          if (!filed.includes(r)) failures.push(`hour ${block}: weather ${w} not filed in ${r} (ChangeWeather on Fargoth)`);
+        }
         if (!VD_FREE) await pass.pinViewDist(c);
       } catch (e) {
         failures.push(`hour ${block}: ${errMsg(e)}`);
@@ -349,11 +373,11 @@ export default async function run(ctx) {
     // The findings, the sheet, the index (both renderers on record).
     const rows = segments.flatMap((s) => s.sequences.flatMap((q) => (q.findings ?? []).map((f) => ({ key: s.key, place: s.place, hour: s.hour, ...f }))));
     const lean = segments.map((s) => ({ ...s, sequences: s.sequences.map(({ findings, ...q }) => ({ ...q, findings: findings ?? [] })) }));
-    const record = { renderer: R, engine: manifest.engine, at: manifest.at, ticket: 'OT3-1032', window: windowSize, tier: TIER, cadenceMs: CADENCE, turn: TURN_CFG, walk: WALK_CFG, still: STILL_CFG,
+    const record = { renderer: R, engine: manifest.engine, at: manifest.at, ticket: 'OT3-1032', window: windowSize, tier: TIER, query: QUERY.query, cadenceMs: CADENCE, turn: TURN_CFG, walk: WALK_CFG, still: STILL_CFG,
       viewDistance: VD_FREE ? 'free' : 'pinned at the ceiling', detect: DETECT, settings, hud, plan: PLAN, segments: lean, findings: rows };
     writeFileSync(join(OUT, `${R}-findings.json`), JSON.stringify(record, null, 1) + '\n');
-    writeFileSync(join(OUT, `${R}-drawup.html`), drawupSheet({ renderer: R, engine: manifest.engine, at: manifest.at, segments: lean, settings, hud,
-      notes: [`tier ${TIER}, window ${windowSize}, view distance ${VD_FREE ? 'free' : 'pinned at the ceiling'}, frame every ${CADENCE} ms`] }));
+    writeFileSync(join(OUT, `${R}-drawup.html`), drawupSheet({ renderer: R, engine: manifest.engine, at: manifest.at, segments: lean, settings, hud, query: QUERY.query,
+      notes: [`tier ${TIER}, window ${windowSize}, view distance ${VD_FREE ? 'free' : 'pinned at the ceiling'}, frame every ${CADENCE} ms`, `page switches (DRAWUP_QUERY): ${QUERY.query || 'none (run A, the shipped look)'}`] }));
     const byR = {};
     for (const r of ['webgl2', 'webgpu']) {
       const f = join(OUT, `${r}-findings.json`);

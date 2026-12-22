@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstddef>
@@ -53,6 +54,51 @@ namespace omw::wg::shadows
         r.nearDist = i == 0 ? n : splitDistance(n, f, i, m, ratio, bias);
         r.farDist = i + 1 == m ? f : splitDistance(n, f, i + 1, m, ratio, bias);
         return r;
+    }
+
+    // OT3-1048: the web's split (mwshadowtechnique.cpp webCascadeSplit). The same formula over the
+    // FIXED range [0, maximum shadow map distance] (ciLog is 0 at n = 0), clamped into the scene's
+    // [near, far] only so a short view never gets an empty cascade: what is on screen does not move
+    // it. With ratio 0.5 and two maps the split is a quarter of the distance.
+    inline double webSplitDistance(double maxDistance, double i, double m, double ratio, double bias,
+        double sceneNear, double sceneFar)
+    {
+        double ci = (1.0 - ratio) * maxDistance * i / m + bias;
+        if (sceneFar > sceneNear)
+            ci = ci < sceneNear ? sceneNear : (ci > sceneFar ? sceneFar : ci);
+        return ci;
+    }
+
+    // OT3-1048: the receivers' cascade blend (shadows_fragment.glsl unshadowedLightRatio). `xy` are
+    // a fragment's coordinates in each cascade's map (0..1), `sample` what that cascade's compare
+    // gives; inside (0,1) a cascade samples, and its inner region (5%..95%) takes a share that ramps
+    // from 0 at its edge to 1 a band (kCascadeBlend of the map) further in; the rest passes on; what
+    // nothing takes goes to the last cascade sampled. Returns the shadowing (1 = lit).
+    constexpr double kCascadeBlend = 0.1;
+    struct CascadeTap
+    {
+        double x, y, z;
+        double sample;
+    };
+    inline double blendCascades(const std::vector<CascadeTap>& taps)
+    {
+        double remaining = 1.0, blended = 0.0, last = 1.0;
+        for (const CascadeTap& t : taps)
+        {
+            if (remaining <= 0.0)
+                break;
+            if (!(t.x < 1.0 && t.y < 1.0 && t.x > 0.0 && t.y > 0.0))
+                continue;
+            last = t.sample;
+            const double ex = std::min(t.x - 0.05, 0.95 - t.x), ey = std::min(t.y - 0.05, 0.95 - t.y);
+            double w = std::min(ex, ey) / kCascadeBlend;
+            w = w < 0.0 ? 0.0 : (w > 1.0 ? 1.0 : w);
+            if (t.z >= 1.0 || t.z <= 0.0)
+                w = 0.0;
+            blended += remaining * w * last;
+            remaining *= 1.0 - w;
+        }
+        return blended + remaining * last;
     }
 
     // ---- stable light basis (:1908) ---------------------------------------------------------

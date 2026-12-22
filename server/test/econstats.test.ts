@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-379: economy observability. The sliced pass (never more than one slice of rows per tick),
 // money supply and wealth quantiles, merchant purse totals, the sink/source ratio, the gauges,
 // the real SQLite source, and the trade.short counter.

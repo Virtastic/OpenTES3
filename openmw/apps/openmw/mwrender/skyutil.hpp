@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #ifndef OPENMW_MWRENDER_SKYUTIL_H
 #define OPENMW_MWRENDER_SKYUTIL_H
 
@@ -34,6 +36,10 @@ namespace MWRender
         float mCloudBlendFactor;
 
         osg::Vec4f mFogColor;
+        // OT3-1186: the land fog depth at this hour over the day depth (night fog), and the aerial
+        // haze's scale height for this weather (webaerial.hpp).
+        float mFogDepthRatio = 1.f;
+        float mAerialHeight = 1800.f;
 
         osg::Vec4f mAmbientColor;
 

@@ -5,6 +5,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -224,7 +225,7 @@ test('a stage nothing playable sets becomes a hook step; --quests narrows the pl
   assert.deepEqual(Object.keys(t.byId), ['q_odd']);
   const p = t.byId.q_odd;
   assert.deepEqual(p.steps.map((x: { act: string; stage: number }) => [x.act, x.stage]), [['hook', 10], ['talk', 20]]);
-  assert.match(p.steps[0].why, /persuasion/);
+  srcMatch(p.steps[0].why, /persuasion/);
   assert.equal(p.class, 'unplayable');
   assert.equal(t.summary.total, 1);
   assert.ok(!JSON.stringify(t).includes('"text"'), 'dialogue text leaked into the plans');
@@ -259,8 +260,8 @@ test('OT3-865: a side branch whose seam makes an earlier INFO answer a later ste
   assert.equal(p.steps[0].mayAnswerFirst, undefined);
   assert.equal(p.complete, true);
   const why = Object.fromEntries(p.skipped.map((x: { stage: number; why: string }) => [x.stage, x.why]));
-  assert.match(why[10], /another branch \(its global gmurder makes INFO murder2 answer stage 20 first\)/);
-  assert.match(why[5], /another branch \(its global gmurder makes INFO murder1 answer stage 20 first\)/);
+  srcMatch(why[10], /another branch \(its global gmurder makes INFO murder2 answer stage 20 first\)/);
+  srcMatch(why[5], /another branch \(its global gmurder makes INFO murder1 answer stage 20 first\)/);
 });
 
 test('OT3-865: a speaker some script Enables is marked enableable; others are not', () => {
@@ -292,7 +293,7 @@ test('OT3-871: a stage whose own journal makes an earlier line answer a later st
   assert.deepEqual(stagesOf(p), [['talk', 20]]);
   assert.equal(p.steps[0].mayAnswerFirst, undefined);
   assert.deepEqual(p.steps[0].choices, [{ n: 2, expectInfo: 'outsider' }]);
-  assert.match(whyOf(p)[10] ?? '', /another branch \(its journal q_yng makes INFO still answer stage 20 first\)/);
+  srcMatch(whyOf(p)[10] ?? '', /another branch \(its journal q_yng makes INFO still answer stage 20 first\)/);
 });
 
 test('OT3-871: the character\'s sex decides SameSex; a choice line that answers first passes the stage over (B7_DrathaHort 5/10, B7_AryonHort 50/55)', () => {
@@ -305,7 +306,7 @@ test('OT3-871: the character\'s sex decides SameSex; a choice line that answers 
   const toWoman = run(recs(true)).byId.q_sex; // a man asks a woman: the other-sex line answers choice 2
   assert.deepEqual(stagesOf(toWoman), [['talk', 10]]);
   assert.deepEqual(toWoman.steps[0].choices, [{ n: 2, expectInfo: 'other-sex' }]);
-  assert.match(whyOf(toWoman)[5] ?? '', /INFO other-sex answers choice 2 first/);
+  srcMatch(whyOf(toWoman)[5] ?? '', /INFO other-sex answers choice 2 first/);
   const toMan = run(recs(false)).byId.q_sex; // same sex: stage 5, and 10 is not this character's to hear
   assert.deepEqual(stagesOf(toMan)[0], ['talk', 5]);
   assert.deepEqual(toMan.steps[0].choices, [{ n: 2, expectInfo: 'same-sex' }]);
@@ -420,9 +421,9 @@ test('OT3-888: the hour a script leaves a local at, and a local that follows its
 test('OT3-871: s710\'s dead seam waits for the victim and holds only on this client\'s GetDeadCount; speaker seams wait for the speaker', { skip: existsSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm-build', 'mp-scenarios', 's710-quest-matrix.mjs')) ? false : 'wasm-build/ is not in this build context' }, () => {
   const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm-build', 'mp-scenarios', 's710-quest-matrix.mjs'), 'utf8');
   const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf("default: break; // unsupported"));
-  assert.match(dead, /waitFor\(standing\(s\.npc\)/);
-  assert.match(dead, /killThroughHolder\(ctx, c, s\.npc, k \+ 1,/); // OT3-881: through the peer, held on GetDeadCount (qm-runner.test.ts)
-  assert.doesNotMatch(dead, /deadOrGoneExpr/, 'a victim merely out of the probe is not a kill');
+  srcMatch(dead, /waitFor\(standing\(s\.npc\)/);
+  srcMatch(dead, /killThroughHolder\(ctx, c, s\.npc, k \+ 1,/); // OT3-881: through the peer, held on GetDeadCount (qm-runner.test.ts)
+  srcNoMatch(dead, /deadOrGoneExpr/, 'a victim merely out of the probe is not a kill');
   const talk = src.slice(src.indexOf('const ordered = seamOrder(step.seams);'));
   assert.ok(talk.indexOf('bringNpc(') < talk.indexOf('ordered.slice(trips.length)'), 'the speaker is brought before the seams on it');
 });
@@ -455,7 +456,7 @@ test('OT3-871: a kill step names the follower and the player\'s cell its stage s
   assert.deepEqual([duel.act, duel.npc, duel.follower, duel.pcCell], ['kill', 'bolvyn', undefined, 'vivec, arena']);
   const src = existsSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm-build', 'mp-scenarios', 's710-quest-matrix.mjs'))
     ? readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm-build', 'mp-scenarios', 's710-quest-matrix.mjs'), 'utf8') : null;
-  if (src) { assert.match(src, /step\.pcCell && !\(await cellNow\(c\)\)\.startsWith\(step\.pcCell\)/); assert.match(src, /fetchLine\(step\.follower/); }
+  if (src) { srcMatch(src, /step\.pcCell && !\(await cellNow\(c\)\)\.startsWith\(step\.pcCell\)/); srcMatch(src, /fetchLine\(step\.follower/); }
 });
 
 test('OT3-882: Journal only raises the index -- a line writing 50 then 49 leaves the character at 50 (A2_4_MiloGone)', () => {
@@ -556,7 +557,7 @@ test('OT3-882: a line an earlier one always answers before is never planned (A2_
   // the low-rank line (PC rank >= 4, the same TalkedToPC filter) before it.
   assert.equal(p.class, 'unplayable');
   assert.ok(!p.steps.some((x: Step) => x.act === 'talk'), JSON.stringify(p.steps));
-  assert.match(p.steps.find((x: Step) => x.act === 'hook')?.why ?? '', /INFO low-first always answers before INFO high-first/);
+  srcMatch(p.steps.find((x: Step) => x.act === 'hook')?.why ?? '', /INFO low-first always answers before INFO high-first/);
   // ... unless another speaker fits the line and has no such earlier line of its own.
   const guards = run([...quest('q_booze', [30], 30),
     dial('booze', 0),
@@ -602,7 +603,7 @@ test('OT3-884: a stage whose seam kills a later step\'s speaker is another branc
     dial('reward', 0), info({ id: 'paid', actor: 'eydis', conds: [['04JX3q_alof', 15]], result: 'Journal q_alof 100' }),
     npc('eydis'), npc('alof'), ...hall('eydis', 'alof')]).byId.q_alof;
   assert.deepEqual(stagesOf(p), [['talk', 10], ['talk', 30], ['talk', 100]]);
-  assert.match(whyOf(p)[15] ?? '', /alof's death leaves stage 30 no speaker/);
+  srcMatch(whyOf(p)[15] ?? '', /alof's death leaves stage 30 no speaker/);
   for (const s of p.steps as Step[]) assert.ok(!(s.seams ?? []).some((x) => x.k === 'dead' && x.npc === 'alof'), 'no step kills the speaker of a later one');
 });
 
@@ -644,8 +645,8 @@ test('OT3-888: a stage the path takes instead that casts the same shadow is anot
   assert.equal(p.steps[1].expectInfo, 'open');
   assert.deepEqual(p.steps[1].choices, [{ n: 1, expectInfo: 'give90' }]);
   assert.equal(p.steps[1].mayAnswerFirst, undefined);
-  assert.match(whyOf(p)[35] ?? '', /another branch .* INFO done answer stage 41 first/);
-  assert.match(whyOf(p)[40] ?? '', /another branch .* INFO done answer stage 41 first/);
+  srcMatch(whyOf(p)[35] ?? '', /another branch .* INFO done answer stage 41 first/);
+  srcMatch(whyOf(p)[40] ?? '', /another branch .* INFO done answer stage 41 first/);
 });
 
 test('OT3-888: a topic only the first conversation can ask is firstTalk (A2_4_MiloPrisonSafe: the Grand Inquisitor\'s later greetings are SetFight and Goodbye)', () => {

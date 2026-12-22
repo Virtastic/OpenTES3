@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-11 / OT3-14: the quest/phase scanner. Reads a load order's CELL/REFR, DIAL/INFO, SCPT,
 // SSCR, GLOB and scripted-object records and writes five tables and a report:
 //
@@ -89,10 +89,15 @@ export const DEFAULT_OVERRIDES = join(dirname(fileURLToPath(import.meta.url)), '
 // chargenstate and every quest global -- is per-character story state.
 const TIME_GLOBALS = new Set(['gamehour', 'day', 'month', 'year', 'dayspassed']);
 const WORLD_GLOBALS = new Set(['weather', 'nextweather', 'weatherregion', 'currentweather', 'blightdisease', 'ghostfence', 'gamehourlast']);
+// OT3-1063 (finding 087): globals a stage sets that party credit never hands on: one body's state
+// (quests.ts CHARACTER_GLOBALS, and BM_Ceremony2's WerewolfClawMult, the werewolf form's claws),
+// the engine's own (CLIENT_GLOBALS) and Mournhold's sky (AMBIENT_GLOBALS).
+const NOT_CREDITED_GLOBALS = new Set(['pcvampire', 'vampclan', 'vampkills', 'pcwerewolf', 'pcknownwerewolf', 'pcknownreset',
+  'werewolfclawmult', 'chargenstate', 'random100', 'mournweather']);
 
 // Functions that read or act on the player without naming it. Lowercase. Anything starting
 // pc / getpc / setpc / modpc / onpc is matched by pattern as well (PCRaiseRank, GetPCRank,
-// OnPCEquip ...), once declared locals and GLOB names are ruled out.
+// OnPCEquip ...), once declared locals (except PC_LOCALS below) and GLOB names are ruled out.
 const PLAYER_FUNCS = new Set([
   'placeatpc', 'forcegreeting', 'getbuttonpressed', 'showrestmenu', 'enablerestmenu', 'showmap', 'fillmap',
   'enablebirthmenu', 'enableclassmenu', 'enablenamemenu', 'enableracemenu', 'enablestatreviewmenu',
@@ -111,6 +116,14 @@ const JOURNAL_FUNCS = new Set(['journal', 'setjournalindex', 'getjournalindex', 
 const REF_WRITES = new Set([...EFFECTS, 'sethealth', 'modhealth', 'startcombat', 'stopcombat', 'aifollowcell', 'aiescortcell', 'setatstart', 'rotate', 'rotateworld', 'setangle', 'setscale', 'equip', 'drop', 'cast', 'explodespell']);
 REF_WRITES.delete('set'); REF_WRITES.delete('journal'); REF_WRITES.delete('setjournalindex'); REF_WRITES.delete('addtopic');
 const isPlayerFunc = (w) => PLAYER_FUNCS.has(w) || /^(get|set|mod|on)?pc[a-z]/.test(w);
+// OT3-1063 (finding 053): the locals the ENGINE sets from the player's own hands (mwscript's
+// special locals: the object was equipped, added, dropped, hit or repaired by the player; or,
+// written, PCSkipEquip keeps the player's equip from happening). A script declares them
+// (`short OnPCEquip`), so the declared-local rule above hid them, and a script whose only player
+// read was one ran on the peer, where no player carries, equips or reads anything: Therana's
+// skirt never told her it was worn (HT_TheranaClothes 70), and the three councillor books (brown,
+// red, yellow 426) opened, and gave their topics, to the first reader of each copy only.
+const PC_LOCALS = new Set(['onpcequip', 'onpcadd', 'onpcdrop', 'onpchitme', 'onpcrepair', 'pcskipequip']);
 // OT3-307: what only the senses perceive -- a sound or an animation group on the script's OWN
 // object. A script whose every effect is one of these (an ambient loop, a waving banner) reads
 // nothing shared and changes nothing anyone else keeps: each engine can run it for itself.
@@ -122,6 +135,314 @@ const COSMETIC_OPS = new Set(['playsound3d', 'playsound3dvp', 'playloopsound3d',
 const AMBIENT_WORDS = new Set([...COSMETIC_OPS, 'if', 'elseif', 'else', 'endif', 'while', 'endwhile', 'set', 'to',
   'return', 'and', 'or', 'menumode', 'cellchanged', 'getsoundplaying', 'getsecondspassed', 'random',
   'getcurrentweather', 'getdisabled', 'idle', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']);
+
+/*
+ * Finding 053 (OT3-1577): A DEATH-GATED SELF-DISABLE. The six Telvanni Mouths
+ * (araraUvulasScript and its five siblings) read nothing but `CellChanged` and
+ * `GetDeadCount "<councillor>"`, and `Disable` their own object once the councillor is dead.
+ * GetDeadCount is the character's own kill tally (a councillor's death is that character's
+ * fork, OT3-269/270; each engine is sent its character's tallies), so on the peer the script read
+ * the world's tally, which never moves: the Mouth never vanished, not even for the killer. Such a
+ * script reads the player (run class client) and its Disable is a per-character fact (the ref is
+ * phase-relevant, see refEffects). Deliberately narrow: every statement must be one of if /
+ * elseif / else / endif / return, a CellChanged or GetDeadCount condition, a read or `Set` of a
+ * local the script sets itself, or a bare Disable / SetDelete. Returns the actors whose death it
+ * reads, or null.
+ */
+export function deathGatedSelfDisable(text) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
+  const locals = new Set(), set = new Set(), dead = new Set();
+  let disables = false;
+  for (const l of lines) {
+    const m = l.match(/^(short|long|float)\s+([^\s,;]+)/);
+    if (m) locals.add(m[2]);
+    const s = l.match(/^set\s+([^\s.]+)\s+to\s+-?\d+$/);
+    if (s) set.add(s[1]);
+  }
+  for (const l of lines) {
+    if (/^(short|long|float|begin|end|endif|else|return)\b/.test(l)) continue;
+    if (/^(disable|setdelete(\s+1)?)$/.test(l)) { disables = true; continue; }
+    const s = l.match(/^set\s+([^\s.]+)\s+to\s+-?\d+$/);
+    if (s && locals.has(s[1])) continue;
+    const c = l.match(/^(?:if|elseif)\s*\((.*)\)$/);
+    if (!c) return null;
+    const cond = c[1].trim();
+    if (/^cellchanged\s*(==|=)\s*[01]$/.test(cond)) continue;
+    const d = cond.match(/^getdeadcount\s*,?\s*(?:"([^"]+)"|(\S+))\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/);
+    if (d) { dead.add(d[1] ?? d[2]); continue; }
+    const v = cond.match(/^([a-z_]\w*)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/);
+    if (v && locals.has(v[1]) && set.has(v[1])) continue;
+    return null;
+  }
+  return disables && dead.size ? [...dead].sort() : null;
+}
+
+/*
+ * Finding 116 (OT3-1579): A MEMBER-GATED SELF-TOGGLE. Finding 053's class, gated by an object
+ * local instead of a kill tally: MS_JobHunt's Ilnori Faustus (IlnoriScript: `change == 1` ->
+ * Disable, he leaves to be an adventurer) and Therdon (TherdonScript: he leaves the tavern for
+ * the smithy). Their `change` is written by no line of their own script, only by a script the
+ * character's dialogue starts (IlnoriCellCheck / TherdonCellCheck: `set ilnori_faustus.change to
+ * 1` on the next CellChanged), so it is that character's object local (filed per character,
+ * OT3-113, replayed with the cell). On the peer the script read the value forwarded from whoever
+ * talked first, and Disabled the NPC for the whole world: one character's chat sent Ilnori and
+ * Therdon away for every friend, who could then never start or finish the quest. Same narrow
+ * grammar as deathGatedSelfDisable, plus: a condition on an own local the script never sets (the
+ * gate), and a bare Enable. Returns those gate locals (non-empty), or null. The caller
+ * (classifyScripts) still requires every writer of each gate to be a character's own (a dialogue
+ * result, or a script that runs on the client); a local the peer's world scripts write stays world.
+ * Finding 117 (OT3-1580): another object's local is a gate too (`therdon.change == 1` in
+ * Therdon2Script, which Enables Therdon at the smithy once he has left the tavern), returned as
+ * "<object>.<local>". A character's locals are replayed with the cell they are filed under, so a
+ * client reading one across cells would see 0 after a relog: memberReads (member-reads.json)
+ * names those refs, and the server restores them at login (viewmirror.ts memberReplay).
+ */
+const MEMBER_COND = /^(?:"([^"]+)"|([a-z_][\w']*))\.([a-z_]\w*)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/;
+
+/** Finding 162 (OT3-1636): A SELF-TOGGLE THAT MIRRORS ANOTHER REF'S ENABLE. Bloodmoon's
+ *  ColonyBaroShip (Baro Egnatius's ship, its trapdoor and its door at Raven Rock) does nothing but
+ *  `if ( "Baro Egnatius"->GetDisabled == 1 ) Disable elseif ( ... == 0 ) Enable`. Baro is a phase
+ *  ref (ColonyBaro, client class: he comes at ColonyService 5 and goes at CO_5 70), so his state is
+ *  the character's; on the peer the script read the peer's Baro, who stands at the content default
+ *  for ever, and kept the ship moored for everyone from day one and after he left. Such a script
+ *  reads the character's world (`mirror-gate`: client class, its objects phase refs) when every
+ *  mirrored ref is toggled by a client-class script. Same narrow grammar as finding 053: only
+ *  if / elseif / else / endif / return, conditions `[x->]GetDisabled == 0|1`, a bare Enable or
+ *  Disable. Returns the mirrored ids (lowercased, sorted, non-empty), or null. */
+export function mirrorGatedSelfToggle(text) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
+  const mirrored = new Set();
+  let toggles = false;
+  for (const l of lines) {
+    if (/^(begin|end|endif|else|return)\b/.test(l)) continue;
+    if (/^(enable|disable)$/.test(l)) { toggles = true; continue; }
+    const c = l.match(/^(?:if|elseif)\s*\((.*)\)$/);
+    if (!c) return null;
+    const m = c[1].trim().match(/^(?:(?:"([^"]+)"|([a-z_][\w']*))\s*->\s*)?getdisabled\s*(==|!=|=)\s*[01]$/);
+    if (!m) return null;
+    const who = m[1] ?? m[2];
+    if (who) mirrored.add(who);
+  }
+  return toggles && mirrored.size ? [...mirrored].sort() : null;
+}
+
+/** Finding 164 (OT3-1638): A SCRIPT THAT ONLY TALLIES KILLS OF THE CHARACTER'S ACTORS. Tribunal's
+ *  IgnatiusScript2 (Ignatius Flaccus's second house, MS_BattleBots2) does nothing but set its own
+ *  `DisabledBots` once `GetDeadCount <bot> == 1` holds for all eight bots, and his reward greeting
+ *  is gated on that local. The bots are the character's (IgnatiusScript / IgnatiusBBot2Script,
+ *  client class, enable, disable and start them), and their kills the character's tally (OT3-319),
+ *  but IgnatiusScript2 was world class: the peer read the WORLD's tally, so one friend's kills
+ *  paid every friend at the stage, and once two had fought the bots the count was 2 and `== 1`
+ *  never held again. Its sibling IgnatiusScript (same checks) was already client class. Narrow:
+ *  only if / elseif / else / endif / return, locals declared and set to numbers, conditions on
+ *  `MenuMode`, its own locals or `GetDeadCount <id>`; no other statement. Returns the counted ids
+ *  (lowercased, sorted, non-empty), or null. The caller requires each to be toggled or started by
+ *  a character's own script. */
+export function deadCountTally(text) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
+  const locals = new Set(), dead = new Set();
+  for (const l of lines) { const m = l.match(/^(short|long|float)\s+([^\s,;]+)/); if (m) locals.add(m[2]); }
+  for (const l of lines) {
+    if (/^(short|long|float|begin|end|endif|else|return)\b/.test(l)) continue;
+    const s = l.match(/^set\s+([^\s.]+)\s+to\s+-?\d+$/);
+    if (s && locals.has(s[1])) continue;
+    const c = l.match(/^(?:if|elseif)\s*\((.*)\)$/);
+    if (!c) return null;
+    const cond = c[1].trim();
+    if (/^menumode\s*(==|=)\s*[01]$/.test(cond)) continue;
+    const d = cond.match(/^getdeadcount\s*,?\s*(?:"([^"]+)"|(\S+))\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/);
+    if (d) { dead.add(d[1] ?? d[2]); continue; }
+    const v = cond.match(/^([a-z_]\w*)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/);
+    if (v && locals.has(v[1])) continue;
+    return null;
+  }
+  return dead.size ? [...dead].sort() : null;
+}
+
+/** Finding 165 (OT3-1639): A SCRIPT THAT ONLY WATCHES WHETHER THE CHARACTER'S FOLLOWER IS FOLLOWING
+ *  AND NEAR. Drulene Falen's druleneScript sets her own `corkyFollow` to 1 once Corky
+ *  (guar_llovyn_unique) runs AiFollow (`GetCurrentAiPackage == 3`) within 1000 units of her, and her
+ *  "Corky" sale line is gated on that local. Corky follows a character because Llovyn Andus's
+ *  dialogue ordered him to: on the peer that order forks him into a copy only that character's
+ *  phase sees (escort.ts), so the peer's causer-less copy of druleneScript, running on the shared
+ *  Drulene, read the untouched original at Llovyn's farm and nobody could ever sell Corky (and a
+ *  value it did set would have been relayed to everyone in the hut). Each client's puppet of its own
+ *  Corky reports the holder's package (OT3-356), so the character's client is where the question
+ *  has its answer. (On retail data the offer is also shadowed by Drulene's earlier "He's doing fine"
+ *  line, filtered on Corky alive only, so this matters to a data patch that fixes her line order.) Narrow: only if / elseif / else / endif / return, locals declared and set to
+ *  numbers or to `( <local> + GetSecondsPassed )`, conditions on `MenuMode`, its own locals,
+ *  `"X"->GetCurrentAiPackage` or `GetDistance "X"`; no other statement. Returns the watched ids
+ *  (lowercased, sorted, non-empty), or null. The caller requires each to be ordered to follow or
+ *  escort the player by dialogue or by a character's own script. */
+export function followWatch(text) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
+  const locals = new Set(), watched = new Set();
+  const cmp = '(==|>=|<=|!=|>|<|=)\\s*-?\\d+(?:\\.\\d+)?';
+  for (const l of lines) { const m = l.match(/^(short|long|float)\s+([^\s,;]+)/); if (m) locals.add(m[2]); }
+  for (const l of lines) {
+    if (/^(short|long|float|begin|end|endif|else|return)\b/.test(l)) continue;
+    const s = l.match(/^set\s+([^\s.]+)\s+to\s+(.*)$/);
+    if (s && locals.has(s[1])) {
+      const v = s[2].trim();
+      if (/^-?\d+(\.\d+)?$/.test(v)) continue;
+      const g = v.match(/^\(\s*([a-z_]\w*)\s*\+\s*getsecondspassed\s*\)$/);
+      if (g && locals.has(g[1])) continue;
+      return null;
+    }
+    const c = l.match(/^(?:if|elseif)\s*\((.*)\)$/);
+    if (!c) return null;
+    const cond = c[1].trim();
+    if (/^menumode\s*(==|=)\s*[01]$/.test(cond)) continue;
+    const a = cond.match(new RegExp(`^(?:"([^"]+)"|([a-z_][\\w']*))\\s*->\\s*getcurrentaipackage\\s*${cmp}$`));
+    if (a) { watched.add(a[1] ?? a[2]); continue; }
+    const d = cond.match(new RegExp(`^getdistance\\s*,?\\s*(?:"([^"]+)"|([a-z_][\\w']*))\\s*${cmp}$`));
+    if (d) { if ((d[1] ?? d[2]) === 'player') return null; watched.add(d[1] ?? d[2]); continue; }
+    const v = cond.match(new RegExp(`^([a-z_]\\w*)\\s*${cmp}$`));
+    if (v && locals.has(v[1])) continue;
+    return null;
+  }
+  return watched.size ? [...watched].sort() : null;
+}
+
+/** Finding 117 (OT3-1580): the other objects' locals a script reads in a condition
+ *  (`if ( therdon.change == 1 )`), as [object, local] pairs, lowercased, sorted, deduplicated. */
+export function memberReadsOf(text) {
+  const out = new Set();
+  for (const raw of text.split(/\r?\n/)) {
+    const l = stripComment(raw).trim().toLowerCase();
+    const c = l.match(/^(?:if|elseif|while)\s*\((.*)\)$/);
+    if (!c) continue;
+    const re = /(?:"([^"]+)"|([a-z_][\w']*))\.([a-z_]\w*)/g;
+    let m;
+    while ((m = re.exec(c[1]))) out.add(`${m[1] ?? m[2]}\u0000${m[3]}`);
+  }
+  return [...out].sort().map((k) => k.split('\u0000'));
+}
+
+/** Finding 117 (OT3-1580): member-reads.json -- cellKey -> refKey -> [locals]: every placed ref
+ *  whose local a CLIENT-class script reads as `<object>.<local>` (other than through its own
+ *  attached script). A character's locals are filed per cell and replayed with that cell, so
+ *  after a relog such a script read 0 for a ref in a cell not loaded yet (Therdon2Script at the
+ *  smithy reading Therdon's `change` in the tavern). The server sends the character's own values
+ *  of these at login. */
+export function memberReads(placed, scripts, classes) {
+  const want = new Map(); // object id -> Set(local)
+  for (const [id, text] of scripts) {
+    if (classes[id]?.run !== 'client') continue;
+    const own = new Set(classes[id].attachedTo ?? []);
+    for (const [obj, v] of memberReadsOf(text)) if (!own.has(obj)) (want.get(obj) ?? want.set(obj, new Set()).get(obj)).add(v);
+  }
+  const out = {};
+  for (const [refKey, p] of placed) {
+    const vars = p.cell ? want.get(p.id) : undefined;
+    if (vars) (out[p.cell] ??= {})[refKey] = [...vars].sort();
+  }
+  return out;
+}
+
+/** OT3-1063 (finding 185): client-local-refs.json -- cellKey -> refKey -> script id: every placed ref
+ *  whose attached script is CLIENT class (or a day counter, which personalDayCounters files per
+ *  character). Such a script's locals are each character's own (filed on the character); a value in
+ *  the shared cell record can only be the sim peer's dummy run from before OT3-792 dropped those
+ *  writes (live 2026-11-16..28), and the server leaves it out of the cell snapshot. */
+export function clientLocalRefs(placed, classes) {
+  const scriptOf = new Map(); // object id -> script id
+  for (const [id, row] of Object.entries(classes)) {
+    const dayCounter = row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('day-counter');
+    if (row?.run !== 'client' && !dayCounter) continue;
+    for (const obj of row.attachedTo ?? []) if (typeof obj === 'string') scriptOf.set(obj.toLowerCase(), id.toLowerCase());
+  }
+  const out = {};
+  for (const [refKey, p] of placed) {
+    const script = p.cell ? scriptOf.get(String(p.id).toLowerCase()) : undefined;
+    if (script) (out[p.cell] ??= {})[refKey] = script;
+  }
+  return out;
+}
+
+/** Finding 130 (OT3-1594): the other objects' locals a script SETS (`set "odral helvi".replacedDocs
+ *  to 1`, `set holmar.elfdeath to 1`), as [object, local] pairs, lowercased, sorted, deduplicated. */
+export function memberWritesOf(text) {
+  const out = new Set();
+  for (const raw of text.split(/\r?\n/)) {
+    const l = stripComment(raw).trim().toLowerCase();
+    const m = l.match(/^set\s+(?:"([^"]+)"|([a-z_][\w']*))\.([a-z_]\w*)\s+to\b/);
+    if (m) out.add(`${m[1] ?? m[2]}\u0000${m[3]}`);
+  }
+  return [...out].sort().map((k) => k.split('\u0000'));
+}
+
+/** Finding 130 (OT3-1594): member-writes.json -- writer cellKey -> target cellKey -> refKey ->
+ *  [locals]: an attached CLIENT-class script whose object stands in the writer cell sets the
+ *  local of a ref placed in ANOTHER cell (sirilonweChest sets Edwinna's bookInBox, landDeedChest
+ *  Odral's replacedDocs, alvisTeriScript Neminda's murderedAlvisTeri, ...). The client's own-cell
+ *  watches never saw such a write and the server refused it as out of reach, so it lived only in
+ *  the engine for the session: lost at relog, and an older value the character had filed replayed
+ *  over it at the target's cell entry. The server accepts exactly these cross-cell writes from a
+ *  character in (or just leaving) the writer cell; the client watches these targets there. */
+export function memberWrites(placed, scripts, classes) {
+  const byObj = new Map(); // object id -> [refKey, cell][]
+  for (const [refKey, p] of placed) if (p.cell) (byObj.get(p.id) ?? byObj.set(p.id, []).get(p.id)).push([refKey, p.cell]);
+  const out = {};
+  for (const [id, text] of scripts) {
+    if (classes[id]?.run !== 'client') continue;
+    const own = classes[id].attachedTo ?? [];
+    // Finding 131 (OT3-1595): a client-class GLOBAL script (started from dialogue: TherdonCellCheck,
+    // HolmarCellCheck, VelasCellCheck, ...) has no cell of its own; it runs wherever the player
+    // is, typically writing on CellChanged, i.e. right after the player left the target's cell.
+    // Its rows are keyed "script:<id>"; the server accepts them only while that script is (or
+    // just was) running for the character.
+    const global = own.length === 0 && (classes[id].classes ?? []).includes('global');
+    if (own.length === 0 && !global) continue;
+    const writes = memberWritesOf(text).filter(([obj]) => !own.includes(obj));
+    if (writes.length === 0) continue;
+    const from = global ? new Set([`script:${id}`]) : new Set(own.flatMap((o) => (byObj.get(o) ?? []).map(([, c]) => c)));
+    for (const w of from) {
+      for (const [obj, v] of writes) {
+        for (const [refKey, cell] of byObj.get(obj) ?? []) {
+          if (cell === w) continue; // the same cell: the own-cell reach covers it
+          const vars = (((out[w] ??= {})[cell] ??= {})[refKey] ??= []);
+          if (!vars.includes(v)) { vars.push(v); vars.sort(); }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function memberGatedSelfToggle(text) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
+  const locals = new Set(), set = new Set(), gates = new Set();
+  let toggles = false;
+  for (const l of lines) {
+    const m = l.match(/^(short|long|float)\s+([^\s,;]+)/);
+    if (m) locals.add(m[2]);
+    const s = l.match(/^set\s+([^\s.]+)\s+to\s+-?\d+$/);
+    if (s) set.add(s[1]);
+  }
+  for (const l of lines) {
+    if (/^(short|long|float|begin|end|endif|else|return)\b/.test(l)) continue;
+    if (/^(disable|enable|setdelete(\s+1)?)$/.test(l)) { toggles = true; continue; }
+    const s = l.match(/^set\s+([^\s.]+)\s+to\s+-?\d+$/);
+    if (s && locals.has(s[1])) continue;
+    // Finding 117 (OT3-1580, highPocketsScript): items moved in or out of its OWN inventory (a
+    // client-class item op on a phase ref is the character's fact, phase/inventory.ts), and a
+    // number written to another object's local (on a client: that character's own, OT3-113).
+    if (/^(removeitem|additem)\s*,?\s*(?:"[^"]+"|[\w']+)\s*,?\s*\d+$/.test(l)) continue;
+    if (/^set\s+(?:"[^"]+"|[a-z_][\w']*)\.[a-z_]\w*\s+to\s+-?\d+$/.test(l)) continue;
+    const c = l.match(/^(?:if|elseif)\s*\((.*)\)$/);
+    if (!c) return null;
+    const cond = c[1].trim();
+    if (/^(cellchanged|ondeath)\s*(==|=)\s*[01]$/.test(cond)) continue;
+    if (/^getdeadcount\s*,?\s*(?:"[^"]+"|\S+)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/.test(cond)) continue;
+    const v = cond.match(/^([a-z_]\w*)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/);
+    if (v && locals.has(v[1])) { if (!set.has(v[1])) gates.add(v[1]); continue; }
+    const x = cond.match(MEMBER_COND);
+    if (x) { gates.add(`${x[1] ?? x[2]}.${x[3]}`); continue; } // finding 117: another object's local
+    return null;
+  }
+  return toggles && gates.size ? [...gates].sort() : null;
+}
 
 /**
  * OT3-279: a full-text pass over one script body. Every statement and condition, comments
@@ -161,6 +482,7 @@ export function analyzeScript(text, globalNames) {
       setTarget = head + 1; // written, not read
       const tgt = toks[setTarget].w;
       if (!tgt.includes('.') && isGlobal(tgt)) gWrite.add(tgt);
+      if (locals.has(tgt) && PC_LOCALS.has(tgt)) player.add('onpc'); // finding 053: PCSkipEquip
     }
     if (cmd && REF_WRITES.has(cmd)) writes.add(cmd);
     // OT3-307: a command on another ref (`x->Cmd`): the peer's copy of that ref is the one
@@ -183,7 +505,7 @@ export function analyzeScript(text, globalNames) {
       const w = x.w;
       if (w === 'player') { player.add('player-ref'); return; }
       if (w.includes('.')) return; // ref.localvar
-      if (locals.has(w)) return;
+      if (locals.has(w)) { if (PC_LOCALS.has(w)) player.add('onpc'); return; } // finding 053
       if (globalNames.has(w)) { gRead.add(w); return; }
       if ((cmd === 'startscript' || cmd === 'stopscript') && i === head + 1) return; // a script id, not a function
       if (w === 'onactivate') onActivate = true;
@@ -194,6 +516,8 @@ export function analyzeScript(text, globalNames) {
       else if (isPlayerFunc(w)) player.add(`pc-func:${w}`);
     });
   }
+  // Finding 053 (OT3-1577): a self-disable gated by GetDeadCount reads the character's own tally.
+  if (deathGatedSelfDisable(text)) player.add('dead-count');
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
     cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}) };
@@ -209,6 +533,18 @@ export function isAmbient(a, onActor) {
     && a.refWrites.length === 0 && a.globalsWritten.length === 0 && a.starts.length === 0;
 }
 
+/** OT3-1063 finding 129 (OT3-1593): a script carried by a CONTAINER that counts its own contents
+ *  (`GetItemCount x` with no `ref->`). Every chest is looted from the character's own copy
+ *  (OT3-82 containerView): a put or a take lands on that copy, and the peer keeps only the shared
+ *  row. On the peer such a script read the content default forever: landDeedChest (HH_ReplaceDocs)
+ *  never saw the fake deed a character put in, so Odral's `replacedDocs` stayed 0 and the honest
+ *  ending never came; sirilonweChest (MG_ReturnBook) always saw the book the content places there,
+ *  so Edwinna's `bookInBox` said "returned" for a character who still carried it. The character's
+ *  own client holds its own copy (cell state carries the view), so the script runs there. */
+export function readsOwnContents(text) {
+  return text.split(/\r?\n/).some((l) => { const s = stripComment(l).trim(); return !s.includes('->') && /\bgetitemcount\b/i.test(s); });
+}
+
 /** OT3-777: a world-only script that is a DAY COUNTER: it reads the calendar (Day, Month, Year,
  *  DaysPassed; never GameHour) and does nothing but write its own locals -- no player read, no
  *  global write, no ref write, no StartScript, no command on another ref, no OnActivate /
@@ -219,8 +555,9 @@ export function isAmbient(a, onActor) {
  *  clock is per character), so on the peer's shared clock a personal rest never advances it.
  *  The class stays `world` (why gets `day-counter`); [sharing] personalDayCounters moves these
  *  to the character's client at load (content-table.ts). GameHour readers (HolamayanCover, the
- *  werewolf scripts) are not counters: they make shared, visible world effects, and with
- *  [rules] restSky = shared a rest offset is whole days, so the rester's hour is the world's. */
+ *  werewolf scripts) are not counters: they make shared, visible world effects on the peer's
+ *  (the world's) clock. OT3-1096: the client-class GameHour readers (lookoutScript, sleeperScript,
+ *  the colony scripts) see the character's own clock, a rest included in full ([rules] restClock). */
 const CALENDAR_GLOBALS = new Set(['day', 'month', 'year', 'dayspassed']);
 export function isDayCounter(a) {
   return a.globalsRead.length > 0 && a.globalsRead.every((g) => CALENDAR_GLOBALS.has(g)) && a.otherRef !== true
@@ -283,18 +620,26 @@ const OPS = { '==': 'eq', '=': 'eq', '>=': 'ge', '>': 'gt', '<=': 'le', '<': 'lt
 
 /**
  * Parse a script body into blocks of effects. Returns
- *   { effects: [{ op, ref, args, line, stages: [{quest, index}] }], stagesSet: [{quest,index}] }
+ *   { effects: [{ op, ref, args, line, stages: [{quest, index}] }], stagesSet: [{quest,index}],
+ *     alternatives: [{quest, a, b}], topics: [{quest, index, topic}] }
+ * OT3-1463: `alternatives` are two stages of one quest written in different arms of the same
+ * if/elseif/else chain (BILL_MT_WritSaren's OnDeath: "Journal MT_WritSaren 80" if the kill was
+ * seen, else 90). One run of the script writes only one of them, so neither is ever a step on the
+ * way to the other.
  * where `stages` are the stages the effect is attributed to (same-block Journal calls and
  * enclosing GetJournalIndex conditions).
  */
 export function parseScript(text) {
-  const blocks = [{ journals: [], effects: [], conds: [], gates: [] }];
+  const blocks = [{ journals: [], effects: [], conds: [], gates: [], arms: [], facreps: [] }];
+  let chains = 0;
   const all = [];
   // Enclosing if-frames; each has conds (the stage-attributing GetJournalIndex >=/==/> tests)
   // and gates (OT3-264: every GetJournalIndex test, any comparison) for its current branch.
-  const stack = [{ conds: [], gates: [] }];
+  // Each if-frame also carries its chain id and the current arm (0 for the `if`, +1 per elseif/else).
+  const stack = [{ conds: [], gates: [], chain: -1, arm: 0, block: blocks[0] }];
   let cur = blocks[0];
-  const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates }; blocks.push(cur); };
+  const armsNow = () => stack.slice(1).map((f) => [f.chain, f.arm]);
+  const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates, arms: armsNow(), facreps: [] }; blocks.push(cur); };
   const lines = text.split(/\r?\n/);
   lines.forEach((raw, ln) => {
     const line = stripComment(raw).trim();
@@ -310,19 +655,27 @@ export function parseScript(text) {
         gates.push({ quest: m[1].toLowerCase(), cmp: OPS[m[2]], value: n });
         if (['eq', 'ge', 'gt'].includes(OPS[m[2]])) conds.push({ quest: m[1].toLowerCase(), index: OPS[m[2]] === 'gt' ? n + 1 : n });
       }
-      if (head === 'if') stack.push({ conds, gates }); else Object.assign(stack[stack.length - 1], { conds, gates });
+      if (head === 'if') stack.push({ conds, gates, chain: chains++, arm: 0 });
+      else if (stack.length > 1) Object.assign(stack[stack.length - 1], { conds, gates, arm: stack[stack.length - 1].arm + 1 });
       newBlock(conds, gates);
+      if (stack.length > 1) stack[stack.length - 1].block = cur;
       return;
     }
     if (head === 'else') {
       const outer = stack[stack.length - 2] ?? { conds: [], gates: [] };
-      Object.assign(stack[stack.length - 1], { conds: outer.conds, gates: outer.gates });
+      if (stack.length > 1) Object.assign(stack[stack.length - 1], { conds: outer.conds, gates: outer.gates, arm: stack[stack.length - 1].arm + 1 });
       newBlock(outer.conds, outer.gates);
+      if (stack.length > 1) stack[stack.length - 1].block = cur;
       return;
     }
     if (head === 'endif') {
       if (stack.length > 1) stack.pop();
-      newBlock(stack[stack.length - 1].conds, stack[stack.length - 1].gates);
+      // OT3-1063 (finding 097): the statements after a nested if run on the same path as the ones
+      // before it: the enclosing arm's block goes on (MoonAndStar's AddTopic "Redoran Hortator" and
+      // StartScript All_Hortator follow its GetPCRank ifs, and were credited with no stage at all).
+      const outer = stack[stack.length - 1];
+      if (outer.block) cur = outer.block;
+      else newBlock(outer.conds, outer.gates);
       return;
     }
     if (head === 'begin' || head === 'end') return;
@@ -332,6 +685,13 @@ export function parseScript(text) {
     if (arrow) { ref = (arrow[2] ?? arrow[1]).toLowerCase(); rest = arrow[3]; }
     const w = words(rest);
     const op = w[0]?.toLowerCase();
+    // OT3-1063 (finding 086): ModPCFacRep beside a Journal is the stage's faction reward; kept
+    // apart from the effect table (no world effect), read by stageStanding below.
+    if (op === 'modpcfacrep' && !ref) {
+      const n = Number(w[1]);
+      if (Number.isFinite(n) && Number.isInteger(n)) cur.facreps.push({ delta: n, faction: w[2]?.toLowerCase() || null });
+      return;
+    }
     if (!op || !EFFECTS.has(op)) return;
     const args = w.slice(1).map((a) => a.toLowerCase());
     if (op === 'set' && args[0] === undefined) return;
@@ -343,6 +703,20 @@ export function parseScript(text) {
     all.push(eff);
   });
   const stagesSet = [];
+  // OT3-1063 (finding 085): the topics an AddTopic in the SAME block as a `Journal quest index`
+  // adds (EB_Express 20's "delivery for Llaalam Dredil"). Whoever's journal reaches the stage has
+  // been given them; party credit hands them on with the stage (quests.ts creditParty).
+  const topics = [];
+  const topicSeen = new Set();
+  for (const e of all) {
+    if (e.op !== 'addtopic' || !e.args[0]) continue;
+    for (const j of e.block.journals) {
+      const k = `${j.quest}:${j.index}:${e.args[0]}`;
+      if (topicSeen.has(k)) continue;
+      topicSeen.add(k);
+      topics.push({ quest: j.quest, index: j.index, topic: e.args[0] });
+    }
+  }
   for (const e of all) {
     const st = [...e.block.journals, ...e.block.conds];
     const seen = new Set();
@@ -350,7 +724,82 @@ export function parseScript(text) {
     delete e.block;
   }
   for (const b of blocks) stagesSet.push(...b.journals);
-  return { effects: all, stagesSet };
+  // OT3-1063 (finding 086): per stage written in a block, the faction reputation and the
+  // PCRaiseRank that block gives the player beside it (faction null = the speaker's own, as the
+  // engine's ModPCFacRep / PCRaiseRank with no faction argument).
+  const standing = [];
+  for (const b of blocks) {
+    if (b.journals.length === 0) continue;
+    const rep = new Map();
+    for (const r of b.facreps) rep.set(r.faction, (rep.get(r.faction) ?? 0) + r.delta);
+    const raise = b.effects.filter((e) => e.op === 'pcraiserank' && !e.ref).map((e) => e.args[0] || null);
+    // OT3-1063 (finding 088): PCJoinFaction beside the stage (A1_1_FindSpymaster 14's Blades).
+    const join = b.effects.filter((e) => e.op === 'pcjoinfaction' && !e.ref).map((e) => e.args[0] || null);
+    for (const j of b.journals) standing.push({ quest: j.quest, index: j.index, rep: [...rep], raise, join });
+  }
+  // OT3-1063 (finding 087): per stage written in a block, the plain `set` statements (no ref) of
+  // that block: `set g to 1` -> [g, {v: 1}], `set g to g + 1` -> [g, {add: 1}], anything else
+  // -> [g, null] (an expression party credit cannot repeat). Whether g is a global is the
+  // scanner's call below (a script local of the same name is not one).
+  const globalSets = [];
+  for (const b of blocks) {
+    if (b.journals.length === 0) continue;
+    const sets = [];
+    for (const e of b.effects) {
+      if (e.op !== 'set' || e.ref || !e.args[0]) continue;
+      const [g, ...rhs] = e.args;
+      let how = null;
+      if (rhs.length === 1 && /^-?\d+$/.test(rhs[0])) how = { v: Number(rhs[0]) };
+      else if (rhs.length === 3 && rhs[0] === g && (rhs[1] === '+' || rhs[1] === '-') && /^\d+$/.test(rhs[2])) how = { add: (rhs[1] === '-' ? -1 : 1) * Number(rhs[2]) };
+      sets.push([g, how]);
+    }
+    for (const j of b.journals) globalSets.push({ quest: j.quest, index: j.index, sets });
+  }
+  // OT3-1063 (finding 095): per stage written in a block, the items that block hands the player
+  // (`Player->AddItem x n`, never gold: the helper reward pays a helper). B8_MeetVivec 50's
+  // Wraithguard: a member credited the stage without it could never finish the main quest.
+  const itemGives = [];
+  for (const b of blocks) {
+    if (b.journals.length === 0) continue;
+    const items = [];
+    for (const e of b.effects) {
+      if (e.op !== 'additem' || e.ref !== 'player' || !e.args[0] || e.args[0] === 'gold_001') continue;
+      const n = Number(e.args[1] ?? 1);
+      if (Number.isInteger(n) && n > 0) items.push([e.args[0], n]);
+    }
+    for (const j of b.journals) itemGives.push({ quest: j.quest, index: j.index, items });
+  }
+  // OT3-1063 (finding 109): per stage written in a block, the spells that block adds to and
+  // removes from the player (`Player->AddSpell x` / `Player->RemoveSpell x`): Divayth Fyr's potion
+  // (A2_3_CorprusCure 50) takes Corprus away and gives the three immunities beside the stage.
+  const spellGives = [];
+  for (const b of blocks) {
+    if (b.journals.length === 0) continue;
+    const add = [], remove = [];
+    for (const e of b.effects) {
+      if (e.ref !== 'player' || !e.args[0]) continue;
+      if (e.op === 'addspell') add.push(e.args[0]);
+      else if (e.op === 'removespell') remove.push(e.args[0]);
+    }
+    for (const j of b.journals) spellGives.push({ quest: j.quest, index: j.index, add, remove });
+  }
+  const alternatives = [];
+  const altSeen = new Set();
+  const writes = blocks.flatMap((b) => b.journals.map((j) => ({ ...j, arms: b.arms })));
+  for (let i = 0; i < writes.length; i++) {
+    for (let k = i + 1; k < writes.length; k++) {
+      const [x, y] = [writes[i], writes[k]];
+      if (x.quest !== y.quest || x.index === y.index) continue;
+      const split = x.arms.some(([c, arm]) => y.arms.some(([c2, arm2]) => c2 === c && arm2 !== arm));
+      if (!split) continue;
+      const [a, b] = x.index < y.index ? [x.index, y.index] : [y.index, x.index];
+      const key = `${x.quest}:${a}:${b}`;
+      if (altSeen.has(key)) continue;
+      altSeen.add(key);
+      alternatives.push({ quest: x.quest, a, b });
+    }
+  }
+  return { effects: all, stagesSet, alternatives, topics, standing, globalSets, itemGives, spellGives };
 }
 
 /**
@@ -397,6 +846,58 @@ export function killStages(text, ownActor) {
   return out;
 }
 
+/**
+ * OT3-1063 finding 186: the ONE-SHOT ANIMATIONS a quest stage leaves behind. A `PlayGroup`/`LoopGroup`
+ * of a terminal group (Death, Death1..n: a group that ends and holds its last frame, the wreck) run by
+ * a script under a journal stage: an enclosing `if ( GetJournalIndex Q >= N )` (or `== N`, `> N-1`), or,
+ * outside any such gate, the one stage the script itself writes (EndGame: `Journal C3_DestroyDagoth 20`
+ * then `"in_akulakhan00"->PlayGroup, Death1`). Vanilla keeps the played group in the save
+ * (RefData::mAnimationState); a browser client never loads a save, so the client puts the group back
+ * at its end on every cell load for a character whose journal is at or past the stage
+ * (scripts/mp/stageanims.lua, whose table must equal this list). Returns
+ * [{ script, target (lower-case object id, null = the script's own object), group, quest, index }].
+ */
+export function terminalStageAnims(scriptId, text) {
+  const out = [];
+  const lines = text.split(/\r?\n/);
+  let written = null, writes = 0;
+  for (const raw of lines) {
+    const w = words(stripComment(raw).trim().replace(/^("[^"]*"|[^\s"]+?)\s*->\s*/, ''));
+    const op = w[0]?.toLowerCase();
+    if ((op === 'journal' || op === 'setjournalindex') && w[1] && /^\d+$/.test(w[2] ?? '')) {
+      const k = `${w[1].toLowerCase()}:${Number(w[2])}`;
+      if (k !== written) { written = k; writes++; }
+    }
+  }
+  const gateIn = (line) => {
+    const m = line.match(/getjournalindex\s*,?\s*"?([^"\s,)]+)"?\s*\)?\s*(==|>=|>)\s*(\d+)/i);
+    if (!m) return null;
+    return { quest: m[1].toLowerCase(), index: Number(m[3]) + (m[2] === '>' ? 1 : 0) };
+  };
+  const stack = [null];
+  for (const raw of lines) {
+    const line = stripComment(raw).trim();
+    if (!line) continue;
+    const head = line.toLowerCase().match(/^(if|elseif|else|endif)\b/)?.[1];
+    const outer = () => stack[stack.length - 2] ?? null;
+    if (head === 'if') { stack.push(gateIn(line) ?? stack[stack.length - 1]); continue; }
+    if (head === 'elseif') { stack[stack.length - 1] = gateIn(line) ?? outer(); continue; }
+    if (head === 'else') { stack[stack.length - 1] = outer(); continue; }
+    if (head === 'endif') { if (stack.length > 1) stack.pop(); continue; }
+    const tm = line.match(/^("([^"]*)"|([^\s"]+?))\s*->\s*/);
+    const w = words(tm ? line.slice(tm[0].length) : line);
+    const op = w[0]?.toLowerCase();
+    if (op !== 'playgroup' && op !== 'loopgroup') continue;
+    const group = (w[1] ?? '').replace(/"/g, '').toLowerCase();
+    if (!/^death\d*$/.test(group)) continue;
+    let gate = stack[stack.length - 1];
+    if (!gate && writes === 1) { const [q, i] = written.split(':'); gate = { quest: q, index: Number(i) }; }
+    if (!gate) continue;
+    out.push({ script: scriptId.toLowerCase(), target: tm ? (tm[2] ?? tm[3]).toLowerCase() : null, group, ...gate });
+  }
+  return out;
+}
+
 /** Pick a load order from a Data Files directory: the three retail masters found there, in the
  *  engine's order. OT3-278 (tables): it used to take EVERY top-level plugin, sorted by name, so a
  *  stray or disabled .esp fed the tables while dashboard mods (mods/<slug>/) were never seen.
@@ -425,6 +926,13 @@ export function load(files) {
   const organic = new Set();      // OT3-585: CONT ids flagged Organic or Respawns
   const emptyConts = new Set();   // OT3-179: CONT ids whose record holds no items (no NPCO)
   const guardNpcs = new Set();    // OT3-780: NPC_ ids of class Guard
+  const actorIds = new Set();     // OT3-1063 (finding 048): NPC_ and CREA record ids
+  const npcClass = new Map();     // OT3-1063 finding 052: NPC_ id -> class (CNAM), the last record winning
+  const npcFaction = new Map();   // ... and its faction (ANAM)
+  const spellTypes = new Map();   // OT3-1063 finding 109: SPEL id -> SPDT type (2 disease, 3 blight)
+  const contItems = new Map();    // OT3-1607 (finding 137): CONT id -> its NPCO entries [count, id]
+  const levItems = new Map();     // ... and LEVI id -> { cn, fl, e: [[id, level]] }
+  const actorItems = new Map();   // OT3-1608 (finding 138): NPC_/CREA id -> its NPCO entries [count, id]
   const names = files.map((f) => f.replace(/^.*[\\/]/, '').toLowerCase());
   for (const [fi, f] of files.entries()) {
     let dial = null;
@@ -437,6 +945,10 @@ export function load(files) {
         const hd = sub(rec, 'SCHD');
         const id = zstr(hd ? hd.subarray(0, 32) : sub(rec, 'NAME')).toLowerCase();
         if (id) scripts.set(id, zstr(sub(rec, 'SCTX')));
+      } else if (t === 'SPEL') {
+        const id = zstr(sub(rec, 'NAME')).toLowerCase();
+        const d = sub(rec, 'SPDT');
+        if (id && d && d.length >= 4) spellTypes.set(id, d.readInt32LE(0));
       } else if (t === 'SSCR') {
         const id = zstr(sub(rec, 'NAME')).toLowerCase();
         if (id) startup.add(id);
@@ -475,6 +987,7 @@ export function load(files) {
           actor: zstr(sub(rec, 'ONAM')).toLowerCase() || undefined,
           faction: zstr(sub(rec, 'FNAM')).toLowerCase() || undefined,
           rank: d && d.length >= 9 ? d.readInt8(8) : -1,
+          cls: zstr(sub(rec, 'CNAM') ?? Buffer.alloc(0)).toLowerCase() || undefined, // finding 052: the speaker's class filter
           cell: zstr(sub(rec, 'ANAM')).toLowerCase() || undefined,
           pcFaction: zstr(sub(rec, 'DNAM')).toLowerCase() || undefined,
           isName: rec.subs.some(([k, v]) => k === 'QSTN' && v.length && v[0]),
@@ -530,16 +1043,39 @@ export function load(files) {
         const s = sub(rec, 'SCRI');
         const id = zstr(sub(rec, 'NAME')).toLowerCase();
         if (id && INTERACTABLE.has(t)) kinds.set(id, t);
+        if (id && (t === 'NPC_' || t === 'CREA')) {
+          actorIds.add(id); // OT3-1063 (finding 048)
+          // OT3-1608 (finding 138): a merchant's restocking levelled entries are rolled from it.
+          actorItems.set(id, rec.subs.filter(([k, v]) => k === 'NPCO' && v.length >= 5).map(([, v]) => [v.readInt32LE(0), zstr(v.subarray(4, 36))]));
+        }
         // OT3-585: a container that refills (CONT FLAG: 1 Organic, 2 Respawns), so the server never
         // has to take a client's word for it. A later record replaces an earlier one's flags.
         // OT3-780: an NPC of class Guard (CNAM), the last record's class winning.
         if (id && t === 'NPC_') {
-          if (zstr(sub(rec, 'CNAM') ?? Buffer.alloc(0)).toLowerCase() === 'guard') guardNpcs.add(id); else guardNpcs.delete(id);
+          const cls = zstr(sub(rec, 'CNAM') ?? Buffer.alloc(0)).toLowerCase();
+          if (cls === 'guard') guardNpcs.add(id); else guardNpcs.delete(id);
+          npcClass.set(id, cls);
+          npcFaction.set(id, zstr(sub(rec, 'ANAM') ?? Buffer.alloc(0)).toLowerCase());
         }
         if (id && t === 'CONT') {
           const fl = sub(rec, 'FLAG');
           if (fl && fl.length >= 4 && (fl.readUInt32LE(0) & 3) !== 0) organic.add(id); else organic.delete(id);
           if (rec.subs.some(([k]) => k === 'NPCO')) emptyConts.delete(id); else emptyConts.add(id); // OT3-179
+          // OT3-1607 (finding 137): what a plant is rolled from (NPCO: int32 count, 32-byte id).
+          contItems.set(id, rec.subs.filter(([k, v]) => k === 'NPCO' && v.length >= 5).map(([, v]) => [v.readInt32LE(0), zstr(v.subarray(4, 36))]));
+        }
+        // OT3-1607 (finding 137): a levelled item list (DATA flags 1 Each / 2 AllLevels, NNAM
+        // chance-none, INAM id + INTV level per entry). A later record replaces an earlier one.
+        if (id && t === 'LEVI') {
+          const d = sub(rec, 'DATA'), nn = sub(rec, 'NNAM');
+          const e = [];
+          for (let i = 0; i < rec.subs.length; i++) {
+            const [k, v] = rec.subs[i];
+            if (k !== 'INAM') continue;
+            const nx = rec.subs[i + 1];
+            e.push([zstr(v), nx?.[0] === 'INTV' && nx[1].length >= 2 ? nx[1].readInt16LE(0) : 1]);
+          }
+          levItems.set(id, { cn: nn && nn.length ? nn[0] : 0, fl: d && d.length >= 4 ? d.readUInt32LE(0) : 0, e });
         }
         if (s && id) {
           const sid = zstr(s).toLowerCase();
@@ -556,7 +1092,7 @@ export function load(files) {
     if (!refsById.has(id)) refsById.set(id, []);
     refsById.get(id).push({ refKey, cell });
   }
-  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs };
+  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs, actorIds, npcClass, npcFaction, spellTypes, contItems, levItems, actorItems };
 }
 
 // OT3-278 (wire F3): what a player can reach for -- containers, doors, activators, the carryable
@@ -579,6 +1115,49 @@ export function refPositions(placed, kinds, organic = new Set()) {
   return out;
 }
 
+/** OT3-1607 (finding 137): organic-loot.json -- every organic / respawning container record whose
+ *  entries reach a levelled item list ({ conts: id -> [[count, id]] }), the lists those entries
+ *  reach, nested lists included ({ lists: id -> { cn, fl, e } }), and their placed refs
+ *  ({ refs: cellKey -> refKey -> cont id }). The server rolls each character's own copy of a plant
+ *  from it, as vanilla rolls the plant at each regrowth (core/organic-loot.ts). */
+export function organicLoot(placed, organic, contItems = new Map(), levItems = new Map(), actorItems = new Map()) {
+  const lists = {}, conts = {}, refs = {}, restock = {}, restockRefs = {};
+  const reach = (id, depth = 0) => {
+    const l = levItems.get(id.toLowerCase());
+    if (!l || depth > 8 || lists[id.toLowerCase()]) return;
+    lists[id.toLowerCase()] = l;
+    for (const [e] of l.e) reach(e, depth + 1);
+  };
+  for (const id of organic) {
+    const es = contItems.get(id);
+    if (!es || !es.some(([, e]) => levItems.has(e.toLowerCase()))) continue;
+    conts[id] = es;
+    for (const [, e] of es) reach(e);
+  }
+  for (const [refKey, p] of placed) if (conts[p.id]) (refs[p.cell] ??= {})[refKey] = p.id;
+  // OT3-1608 (finding 138): an actor's RESTOCKING (negative-count) levelled entries, and its placed
+  // refs: the server re-rolls the sold units at each merchant restock, as ContainerStore::restock.
+  for (const [id, es] of actorItems) {
+    const lev = es.filter(([n, e]) => n < 0 && levItems.has(e.toLowerCase()));
+    if (!lev.length) continue;
+    restock[id] = lev;
+    for (const [, e] of lev) reach(e);
+  }
+  for (const [refKey, p] of placed) if (restock[p.id] && p.cell) (restockRefs[p.cell] ??= {})[refKey] = p.id;
+  return { lists, conts, refs, restock, restockRefs };
+}
+
+/** OT3-1063 (finding 048): actor-homes.json -- cellKey -> refKey -> 1 for every placed NPC or
+ *  creature (NPC_, CREA), the cell the content files load it in. ref-positions.json leaves actors
+ *  out on purpose (their content pose would refuse an honest barter), so it cannot say where an
+ *  actor's home is: the server files a companion away from home (awayActors / visitors) and names
+ *  the home in a grant only for an actor this table knows (ContentTable.actorHome). */
+export function actorHomes(placed, actorIds) {
+  const out = {};
+  for (const [refKey, p] of placed) if (p.cell && actorIds?.has(p.id)) (out[p.cell] ??= {})[refKey] = 1;
+  return out;
+}
+
 /** OT3-574: evidence-chests.json -- cellKey -> refKey -> 1 for every placed `stolen_goods`
  *  container (the chest an arrest files confiscated goods into; the engine finds it by that id). */
 export function evidenceChests(placed) {
@@ -590,6 +1169,36 @@ export function evidenceChests(placed) {
 /** OT3-780: guard-refs.json -- cellKey -> refKey -> 1 for every placed NPC of class Guard, so a
  *  fine paid or a sentence served in dialogue with any guard is a guard's (core/quests.ts
  *  fineGuardCheck), not only one that arrested someone since the server started. */
+/** OT3-1063 finding 052: a dialogue result that LOWERS the speaker's listener's bounty: a fine paid
+ *  (PayFine, PayFineThief), a sentence (GoToJail) or the crime level set to 0. A SetPCCrimeLevel to
+ *  anything else (Tribunal's Torasa Aram: 10000 and up) raises it and is the client's own claim. */
+export const LOWERS_CRIME = /\b(?:PayFine(?:Thief)?|GoToJail)\b|\bSetPCCrimeLevel\s+0+(?![\d.])/i;
+
+/** OT3-1063 finding 052: every NPC id whose dialogue can lower the player's bounty, beside the
+ *  guards: the Thieves Guild's bounty fixers ("price on your head": Phane Rielle, Arantamo,
+ *  Rissinia, Tongue-Toad) and the quest givers whose reward clears it (Aengoth, Habasi, Big Helende,
+ *  Ahnassi, Larrius Varro). Who may speak an info is its own filter: the actor (ONAM), the class
+ *  (CNAM), the faction (FNAM). An info with none of them is a reply in a conversation the topic's
+ *  named speakers lead ("price on your head"'s "Smart thinking... I'll take care of everything" is
+ *  Choice 1 of the fixers' own line), so it takes the topic's named actors. */
+export function fineNpcs(dials, guardNpcs, npcClass = new Map(), npcFaction = new Map()) {
+  const out = new Set(guardNpcs ?? []);
+  for (const dial of dials?.values() ?? []) {
+    for (const info of dial.infos.values()) {
+      if (!LOWERS_CRIME.test(String(info.result ?? '').replace(/;[^\n]*/g, ''))) continue;
+      if (info.actor) { out.add(info.actor); continue; }
+      if (info.cls || info.faction) {
+        for (const [id, cls] of npcClass) {
+          if ((!info.cls || cls === info.cls) && (!info.faction || npcFaction.get(id) === info.faction)) out.add(id);
+        }
+        continue;
+      }
+      for (const other of dial.infos.values()) if (other.actor) out.add(other.actor);
+    }
+  }
+  return out;
+}
+
 export function guardRefs(placed, guardNpcs) {
   const out = {};
   for (const [refKey, p] of placed) if (p.cell && guardNpcs?.has(p.id)) (out[p.cell] ??= {})[refKey] = 1;
@@ -605,6 +1214,227 @@ export function scriptCastsAtPlayer(text) {
   const out = new Set();
   for (const re of [CAST_AT_PLAYER, EXPLODE_SPELL]) for (const x of String(text ?? '').matchAll(re)) out.add((x[1] ?? x[2]).toLowerCase());
   return [...out].sort();
+}
+
+/** OT3-1063 (finding 108): stages only a sleeper's own dream writes. A stage whose every writer
+ *  (OT3-717 `writers`) is a script that reads GetPCSleep -- the Sixth House dreams (Sleepers:
+ *  A1_Dreams 1/5/10/15, A1_SleepersAwake 3), Hircine's werewolf dreams (wereDreamScript1-3), the
+ *  Dark Brotherhood's sleeper attack (dbAttackScript: TR_DBAttack 10) -- is the sleeper's own
+ *  experience: party credit must not hand it to a friend who was awake beside them, or the friend's
+ *  own dream (a one-time message) never comes. Returns quest (lowercase) -> sorted stage indices. */
+export function sleepStages(writers, scripts, attached = new Map(), placed = new Map(), classes = null) {
+  const asleep = new Map();
+  // OT3-1063 (pass 106): a writer nothing runs -- no object carries it, no StartScript or startup
+  // names it (script-classes `unreferenced`; Tribunal's dbdartScript, a leftover twin of the
+  // ambusher's own TR_DBAttack 20 line) -- writes nothing in play, so it does not make a sleeper's
+  // stage everyone's. Only with the classes known, and at least one live writer must remain.
+  const dead = (id) => {
+    const e = classes?.[id];
+    return !!e && !(e.attachedTo?.length) && !(e.startedBy?.length) && !(e.classes ?? []).includes('startup');
+  };
+  const reads = (id) => /\bgetpcsleep\b/i.test(String(scripts.get(id) ?? '').replace(/;[^\n]*/g, ''));
+  // OT3-1063 (finding 166): the ambusher's own script. TR_DBAttack 10 is written by
+  // db_assassinScript's OnDeath, the local script of the db_assassin* records that only
+  // dbattackScript's PlaceAtPC (a GetPCSleep script) ever puts in the world: a local script whose
+  // every object is placed in no cell and spawned only by sleep scripts is the sleeper's own too.
+  let spawners = null;
+  const spawnedBy = () => {
+    if (spawners) return spawners;
+    spawners = new Map();
+    const re = /\bplace(?:atpc|atme|itemcell|item)\s*,?\s*(?:"([^"]+)"|([\w']+))/gi;
+    for (const [sid, text] of scripts) {
+      for (const x of String(text ?? '').replace(/;[^\n]*/g, '').matchAll(re)) {
+        const obj = (x[1] ?? x[2]).toLowerCase();
+        (spawners.get(obj) ?? spawners.set(obj, new Set()).get(obj)).add(String(sid).toLowerCase());
+      }
+    }
+    return spawners;
+  };
+  const inCells = new Set([...placed.values()].map((p) => String(p?.id ?? '').toLowerCase()));
+  const sleeps = (id) => {
+    if (asleep.has(id)) return asleep.get(id);
+    asleep.set(id, false); // a cycle reads as no
+    let v = reads(id);
+    const objs = attached.get(id) ?? [];
+    if (!v && objs.length > 0) {
+      v = objs.every((o) => {
+        const k = String(o).toLowerCase(), by = spawnedBy().get(k);
+        return !inCells.has(k) && !!by && by.size > 0 && [...by].every((s) => s !== id && sleeps(s));
+      });
+    }
+    asleep.set(id, v);
+    return v;
+  };
+  const out = {};
+  for (const [k, ws] of Object.entries(writers ?? {})) {
+    const at = k.lastIndexOf(':');
+    const quest = k.slice(0, at).toLowerCase(), index = Number(k.slice(at + 1));
+    if (!quest || !Number.isFinite(index) || !Array.isArray(ws) || ws.length === 0) continue;
+    const live = ws.filter((w) => !(typeof w === 'string' && w.startsWith('script:') && dead(w.slice(7).toLowerCase())));
+    if (live.length === 0) continue;
+    if (!live.every((w) => typeof w === 'string' && w.startsWith('script:') && sleeps(w.slice(7).toLowerCase()))) continue;
+    (out[quest] ??= []).push(index);
+  }
+  for (const list of Object.values(out)) list.sort((a, b) => a - b);
+  return out;
+}
+
+/** OT3-1063 (finding 110): is a script condition (or one comparison of it) a test that the PLAYER
+ *  (the writer) is a vampire or a werewolf, or has been cured of it? `pos` when the comparison holds only
+ *  in a body state (PCWerewolf == 1, PCVampire != 0, Player->IsWerewolf == 1, GetSpell "vampire
+ *  attributes" == 1, PCWerewolf == -1: the cured state), `neg` when it holds for an ordinary player
+ *  (PCVampire == 0, PCWerewolf != 1), else null. A race test (DA_Malacath writes 10 for Orcs and others
+ *  alike) is never body state. */
+const BODY_VAR = /^(?:player\s*->\s*)?(pcvampire|pcwerewolf|iswerewolf|getspell\s*,?\s*"?(?:vampire|werewolf|lycanthrop)[^"]*"?)$/i;
+function bodyPolarity(lhs, op, v) {
+  if (!BODY_VAR.test(lhs.trim())) return null;
+  const ok = (x) => ({ eq: x === v, ne: x !== v, gt: x > v, ge: x >= v, lt: x < v, le: x <= v })[op];
+  return ok(0) ? 'neg' : 'pos';
+}
+function condPolarity(cond) {
+  let pos = false, neg = false;
+  const re = /((?:player\s*->\s*)?[a-z_][\w]*(?:\s*,?\s*"[^"]*")?)\s*(==|>=|<=|!=|>|<|=)\s*(-?\d+)/gi;
+  for (const m of String(cond).matchAll(re)) {
+    const p = bodyPolarity(m[1], OPS[m[2]], Number(m[3]));
+    if (p === 'pos') pos = true; else if (p === 'neg') neg = true;
+  }
+  return pos ? 'pos' : neg ? 'neg' : null;
+}
+
+/** OT3-1063 (finding 110): for each `Journal <q> <i>` (or SetJournalIndex) a script writes, is that
+ *  write reached only while the player is in a body state? True when an enclosing if-arm tests it
+ *  (vampireMolag's `if ( PCVampire != 0 )` around MS_VampireCure 30/50), an earlier arm of the chain
+ *  tested the ordinary state (`if ( PCVampire == 0 ) ... else Journal`), or an earlier early return
+ *  in an enclosing block left only the body state (Lycanthropycure's `if ( PCWerewolf != 1 ) return
+ *  endif`, werechangescript, cattleScript, anoScript). Returns "quest:index" (lowercase quest) ->
+ *  [gated, ...] per write site. */
+export function bodyGatedWrites(text) {
+  const out = new Map();
+  const lines = String(text ?? '').split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean);
+  // frame: { arm: gated by this arm, prevNeg: an earlier arm tested the ordinary state, after: an
+  // early return in this arm left only the body state }
+  const stack = [{ arm: false, prevNeg: false, after: false }];
+  const gated = () => stack.some((f) => f.arm || f.after);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i], low = line.toLowerCase();
+    const head = low.match(/^(if|elseif|else|endif)\b/)?.[1];
+    if (head === 'if') {
+      const p = condPolarity(line.slice(2));
+      // `if ( <ordinary state> ) return endif`: the rest of the enclosing arm runs only in the body state.
+      if (p === 'neg' && /^return\b/i.test(lines[i + 1] ?? '') && /^endif\b/i.test(lines[i + 2] ?? '')) {
+        stack[stack.length - 1].after = true; i += 2; continue;
+      }
+      stack.push({ arm: p === 'pos', prevNeg: p === 'neg', after: false });
+    } else if (head === 'elseif' || head === 'else') {
+      const f = stack[stack.length - 1];
+      if (stack.length < 2) continue;
+      const p = head === 'else' ? null : condPolarity(line.slice(6));
+      Object.assign(f, { arm: p === 'pos' || f.prevNeg, prevNeg: f.prevNeg || p === 'neg', after: false });
+    } else if (head === 'endif') {
+      if (stack.length > 1) stack.pop();
+    } else if (/^(begin|end)\b/.test(low)) {
+      stack.length = 1; stack[0].after = false;
+    } else {
+      const m = line.match(/^(?:[^\s>]+\s*->\s*)?(journal|setjournalindex)\s*,?\s*"?([^"\s,]+)"?\s*,?\s*(-?\d+)/i);
+      if (!m) continue;
+      const k = `${m[2].toLowerCase()}:${Number(m[3])}`;
+      const list = out.get(k) ?? [];
+      list.push(gated());
+      out.set(k, list);
+    }
+  }
+  return out;
+}
+
+/** OT3-1063 (finding 110): is a dialogue condition (load()'s INFO `conds`) a test that the player is
+ *  in a body state: the PCVampire/PCWerewolf globals (type 2) or the PC Vampire function (type 1, 60)?
+ *  Function 72 (Werewolf) tests the speaker, not the player. */
+function infoCondBody(c) {
+  const CMP = ['eq', 'ne', 'gt', 'ge', 'lt', 'le'];
+  if (c?.value === null || c?.value === undefined) return null;
+  const op = CMP[Number(c.cmp)];
+  if (!op) return null;
+  if (c.type === '2' && (c.name === 'pcvampire' || c.name === 'pcwerewolf')) return bodyPolarity(c.name, op, c.value);
+  if (c.type === '1' && c.fn === '60') return bodyPolarity('pcvampire', op, c.value);
+  return null;
+}
+
+/** OT3-1063 (finding 110): stages written only while the WRITER is a vampire or a werewolf (or cured
+ *  of it). A stage whose every writer (OT3-717 `writers`) reaches every one of its writes of the stage
+ *  behind such a gate (bodyGatedWrites for scripts and INFO results; an INFO's own PCVampire /
+ *  PCWerewolf filter) is the writer's own transformation or cure: BM_Lycanthropycure 20, MS_VampireCure
+ *  30/50, the werewolf dreams (BM_Ceremony2, BM_BearHunt2, BM_FrostGiant2 10/100, BM_WildHunt 25), the
+ *  vampire clan feeding stages (VA_VampHunter 60/70/110, VA_VampCountess 70, VA_VampAmulet 50),
+ *  BM_SkaalAttack 95/105. Party credit must not hand it to a friend, whose own cure or transformation
+ *  then never happens (PCWerewolf / PCVampire are per character and never credited). `infoOf(key)`
+ *  returns { result, conds } for an `info:` writer. Returns quest (lowercase) -> sorted stage indices. */
+export function bodyStateStages(writers, scripts, infoOf = () => undefined) {
+  const cache = new Map();
+  const gatedIn = (w, k) => {
+    if (!cache.has(w)) {
+      if (w.startsWith('script:')) cache.set(w, { writes: bodyGatedWrites(scripts.get(w.slice(7).toLowerCase())), info: false });
+      else if (w.startsWith('info:')) {
+        const info = infoOf(w);
+        cache.set(w, { writes: bodyGatedWrites(info?.result), info: (info?.conds ?? []).some((c) => infoCondBody(c) === 'pos') });
+      } else cache.set(w, { writes: new Map(), info: false });
+    }
+    const c = cache.get(w);
+    if (c.info) return true;
+    const list = c.writes.get(k);
+    return Array.isArray(list) && list.length > 0 && list.every(Boolean);
+  };
+  const out = {};
+  for (const [k, ws] of Object.entries(writers ?? {})) {
+    const at = k.lastIndexOf(':');
+    const quest = k.slice(0, at).toLowerCase(), index = Number(k.slice(at + 1));
+    if (!quest || !Number.isFinite(index) || !Array.isArray(ws) || ws.length === 0) continue;
+    if (!ws.every((w) => typeof w === 'string' && gatedIn(w, `${quest}:${index}`))) continue;
+    (out[quest] ??= []).push(index);
+  }
+  for (const list of Object.values(out)) list.sort((a, b) => a - b);
+  return out;
+}
+
+/** OT3-1063 (finding 111): stages whose every writer also moves the WRITER to another place: a script
+ *  or INFO result that runs `Player->PositionCell` / `Player->Position`, or starts (StartScript) a
+ *  script that does. Almalexia's "must be stopped" (Journal TR_SothaSil 20 + StartScript
+ *  SothaSilTeleport) is the only way into the Clockwork City, and her offer is filtered on
+ *  TR_SothaSil == 10: credited 20, a friend standing beside the writer stayed in Mournhold and could
+ *  never ask again. A stage like that is the writer's own journey; party credit leaves it to the
+ *  friend's own conversation or gate (BM_WildHunt 100's Mortrag gate, the werewolf transformations).
+ *  Returns quest (lowercase) -> sorted stage indices. */
+const MOVES_PLAYER = /\bplayer\s*->\s*position(?:cell)?\b/i;
+const STARTS_SCRIPT = /\bstartscript\s*,?\s*"?([\w']+)"?/gi;
+export function teleportStages(writers, scripts, infoOf = () => undefined) {
+  const strip = (t) => String(t ?? '').replace(/;[^\n]*/g, '');
+  const scriptMoves = new Map();
+  const moves = (text, depth = 0) => {
+    const t = strip(text);
+    if (MOVES_PLAYER.test(t)) return true;
+    if (depth > 3) return false;
+    for (const m of t.matchAll(STARTS_SCRIPT)) {
+      const id = m[1].toLowerCase();
+      if (!scriptMoves.has(id)) { scriptMoves.set(id, false); scriptMoves.set(id, moves(scripts.get(id), depth + 1)); }
+      if (scriptMoves.get(id)) return true;
+    }
+    return false;
+  };
+  const writerMoves = (w) => {
+    if (typeof w !== 'string') return false;
+    if (w.startsWith('script:')) return moves(scripts.get(w.slice(7).toLowerCase()));
+    if (w.startsWith('info:')) return moves(infoOf(w)?.result);
+    return false;
+  };
+  const out = {};
+  for (const [k, ws] of Object.entries(writers ?? {})) {
+    const at = k.lastIndexOf(':');
+    const quest = k.slice(0, at).toLowerCase(), index = Number(k.slice(at + 1));
+    if (!quest || !Number.isFinite(index) || !Array.isArray(ws) || ws.length === 0) continue;
+    if (!ws.every(writerMoves)) continue;
+    (out[quest] ??= []).push(index);
+  }
+  for (const list of Object.values(out)) list.sort((a, b) => a - b);
+  return out;
 }
 
 /** OT3-945: blessing-refs.json -- cellKey -> refKey -> [spell ids] for every placed object a
@@ -628,6 +1458,170 @@ export function blessingRefs(placed, scripts, attached, kinds) {
   return out;
 }
 
+/** OT3-1063 (finding 192): the player stats a script RAISES by a fixed amount --
+ *  `Player->Mod<Attribute|Skill>, N` with N > 0 -> {"attributes:<id>" | "skills:<id>": max N}. The
+ *  Bittercup (bittercup: +20 to the best attribute, -20 to the worst) is the one retail object over
+ *  the 15-point stat_raise signal. Set<Stat> (an absolute value) is not a raise by an amount. */
+const STAT_ATTRS = ['strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck'];
+const STAT_SKILLS = ['block', 'armorer', 'mediumarmor', 'heavyarmor', 'bluntweapon', 'longblade', 'axe', 'spear', 'athletics',
+  'enchant', 'destruction', 'alteration', 'illusion', 'conjuration', 'mysticism', 'restoration', 'alchemy', 'unarmored',
+  'security', 'sneak', 'acrobatics', 'lightarmor', 'shortblade', 'marksman', 'mercantile', 'speechcraft', 'handtohand'];
+export function scriptStatRaises(text) {
+  const out = {};
+  if (!text) return out;
+  for (const line of text.split(/\r?\n/)) {
+    const code = line.replace(/;.*$/, '');
+    const m = /\bplayer\s*->\s*mod(\w+)\s*,?\s*(\d+)\b/i.exec(code);
+    if (!m) continue;
+    const stat = m[1].toLowerCase(), n = Number(m[2]);
+    const key = STAT_ATTRS.includes(stat) ? `attributes:${stat}` : STAT_SKILLS.includes(stat) ? `skills:${stat}` : undefined;
+    if (key && n > 0) out[key] = Math.max(out[key] ?? 0, n);
+  }
+  return out;
+}
+
+/** finding 192: stat-raise-refs.json -- cellKey -> refKey -> {stat: amount} for every placed object a
+ *  player can activate (an interactable kind) whose local script raises a player stat by a fixed
+ *  amount (scriptStatRaises). The server accepts one such raise after the player activated THIS ref
+ *  (core/statraises.ts), so a client cannot name the Bittercup it never touched. */
+export function statRaiseRefs(placed, scripts, attached, kinds) {
+  const byObj = new Map();
+  for (const [sid, objs] of attached) {
+    const r = scriptStatRaises(scripts.get(sid));
+    if (Object.keys(r).length === 0) continue;
+    for (const o of objs) if (kinds.has(o)) byObj.set(o, r);
+  }
+  const out = {};
+  for (const [refKey, p] of placed) {
+    const r = byObj.get(p.id);
+    if (r && p.cell) (out[p.cell] ??= {})[refKey] = r;
+  }
+  return out;
+}
+
+/** OT3-1063 (finding 171): a script's MENU-WAIT values -- localName -> the values it holds only
+ *  while its own MessageBox waits for an answer: set right after a MessageBox with buttons, and read
+ *  back by an `if ( local == value )` block that polls GetButtonPressed (shrineImperial QuestionState
+ *  10 and 20, shrineTemple's, an amulet's messageOn 1, WolfDoorScript controlvar 1). Such a value
+ *  means nothing without the open box: filed and replayed onto a fresh engine, the script polls an
+ *  answer that never comes and ignores every later activation (the shrine "won't interact"). */
+export function menuLocals(text) {
+  if (!text) return {};
+  const lines = text.split(/\r?\n/).map((l) => l.replace(/;.*$/, ''));
+  const locals = new Set();
+  for (const l of lines) { const m = /^\s*(short|long|float)\s+(\w+)/i.exec(l); if (m) locals.add(m[2].toLowerCase()); }
+  const out = visitLocals(lines, locals);
+  for (const [n, vs] of Object.entries(poseLocals(lines, locals))) for (const v of vs) if (!(out[n] ?? []).includes(v)) (out[n] ??= []).push(v);
+  if (!/getbuttonpressed/i.test(text)) return out;
+  const waits = (name, v) => {
+    const head = new RegExp(`^\\s*(?:else)?if\\s*\\(?\\s*${name}\\s*==\\s*${v}\\s*\\)?\\s*$`, 'i');
+    for (let i = 0; i < lines.length; i++) {
+      if (!head.test(lines[i])) continue;
+      for (let j = i + 1, d = 1; j < lines.length && d > 0; j++) {
+        if (/^\s*if\b/i.test(lines[j])) d++;
+        else if (/^\s*endif\b/i.test(lines[j])) d--;
+        else if (d === 1 && /^\s*(elseif|else)\b/i.test(lines[j])) break;
+        if (d > 0 && /getbuttonpressed/i.test(lines[j])) return true;
+      }
+    }
+    return false;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*messagebox\b(?:[^"]*"[^"]*"){2,}/i.test(lines[i])) continue;
+    // finding 173: the "asked" value may be set just BEFORE the box (cavein_script's state 1), so
+    // the lines before the MessageBox are read too, never across a block boundary.
+    const near = [];
+    for (let j = i - 1; j >= i - 3 && j >= 0 && !/^\s*(if|elseif|else|endif)\b/i.test(lines[j]); j--) near.push(j);
+    for (let j = i + 1; j <= i + 3 && j < lines.length; j++) near.push(j);
+    for (const j of near) {
+      const m = /^\s*set\s+(\w+)\s+to\s+(-?\d+)\s*$/i.exec(lines[j]);
+      if (!m) continue;
+      const n = m[1].toLowerCase(), v = Number(m[2]);
+      if (v !== 0 && locals.has(n) && waits(n, v) && !(out[n] ?? []).includes(v)) (out[n] ??= []).push(v);
+    }
+  }
+  return out;
+}
+
+/** OT3-1063 (finding 175): a script's PER-VISIT values -- localName -> every non-zero value of a
+ *  local that the script's own `if ( CellChanged == 1 )` block sets back to 0 (shrineGnisisSecret's
+ *  doOnce, DaedraAzura's talk, lugrubScript's doOnce/timer). The engine re-arms such a local on every
+ *  cell entry; filed and replayed AFTER that entry frame, the old value undid the re-arm
+ *  (the Gnisis shrine never sank again to show the Mask of Vivec). Same table and treatment as the
+ *  menu-wait values: never filed, never replayed. Only whole-number `Set x to N` writes count; a
+ *  computed write (a float timer) is listed by its literal resets only. */
+function visitLocals(lines, locals) {
+  const reset = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*if\s*\(\s*cellchanged\s*==\s*1\s*\)\s*$/i.test(lines[i])) continue;
+    for (let j = i + 1, d = 1; j < lines.length && d > 0; j++) {
+      if (/^\s*if\b/i.test(lines[j])) d++;
+      else if (/^\s*endif\b/i.test(lines[j])) d--;
+      else if (d === 1 && /^\s*(elseif|else)\b/i.test(lines[j])) break;
+      const m = d === 1 && /^\s*set\s+(\w+)\s+to\s+0\s*$/i.exec(lines[j]);
+      if (m && locals.has(m[1].toLowerCase())) reset.add(m[1].toLowerCase());
+    }
+  }
+  const out = {};
+  for (const l of lines) {
+    const m = /^\s*set\s+(\w+)\s+to\s+(-?\d+)\s*$/i.exec(l);
+    if (!m) continue;
+    const n = m[1].toLowerCase(), v = Number(m[2]);
+    if (v !== 0 && reset.has(n) && !(out[n] ?? []).includes(v)) (out[n] ??= []).push(v);
+  }
+  return out;
+}
+
+/** OT3-1063 (finding 187): a script's POSE values -- localName -> every non-zero literal value of a
+ *  local in a script whose only lasting effect is a RELATIVE move or turn (Move, MoveWorld, Rotate,
+ *  RotateWorld) of itself or a named ref: Shishi_door (doOnce 2 once the skull has lowered the
+ *  platform), MoveTriolith (On 2 once the triolith has sunk), HolamayanCover (open 1 while the
+ *  monastery cover stands open). The desktop game keeps the moved pose in its save beside the local;
+ *  the browser never loads a save, so after a relog the object stands at its content-file pose while
+ *  the filed local says "already moved": the platform is up and the skull is dead, the cover stays
+ *  shut through the dawn window and turns the wrong way at its close. Such a local only describes a
+ *  pose nobody keeps, so it is never filed or replayed (the menu-wait table): after a relog the
+ *  script starts from the pose it actually finds. Scripts with any other lasting effect (items,
+ *  journal, globals, enable/disable, an absolute SetPos/SetAngle/SetAtStart that re-derives the
+ *  pose, a CellChanged block) are left alone. */
+const POSE_MOVES = /^\s*(?:(?:"[^"]+"|\w+)\s*->\s*)?(?:move|moveworld|rotate|rotateworld)\b/i;
+const POSE_LASTING = /\b(?:additem|removeitem|journal|setjournalindex|addtopic|enable|disable|placeitem\w*|placeatpc|placeatme|startscript|stopscript|addspell|removespell|lock|unlock|cast|explodespell|setpos|setangle|position\w*|moddisposition|setdisposition|playgroup|loopgroup|setwaterlevel|modwaterlevel|cellchanged|getbuttonpressed|aiwander|aifollow\w*|aiescort\w*|aitravel|startcombat|sethealth|modhealth|setscale|drop|equip|activate)\b/i;
+function poseLocals(lines, locals) {
+  if (!lines.some((l) => POSE_MOVES.test(l))) return {};
+  const body = lines.filter((l) => !/^\s*(short|long|float|begin|end)\b/i.test(l));
+  if (body.some((l) => POSE_LASTING.test(l))) return {};
+  const out = {};
+  const wild = new Set(); // a local set from an expression (a timer): every value is pose-only
+  for (const l of body) {
+    const m = /^\s*set\s+(\w+)\s+to\s+(.+?)\s*$/i.exec(l);
+    if (!m) continue;
+    const n = m[1].toLowerCase();
+    if (!locals.has(n)) return {}; // a global or another object's member: a lasting write
+    const v = /^\(?\s*(-?\d+)\s*\)?$/.exec(m[2]);
+    if (v) { if (Number(v[1]) !== 0 && !(out[n] ?? []).includes(Number(v[1]))) (out[n] ??= []).push(Number(v[1])); }
+    else wild.add(n); // proof 13 (s1595): Shishi_door's timer, replayed past 5, ended the next lowering after one frame
+  }
+  for (const n of wild) out[n] = ['*'];
+  return out;
+}
+
+/** finding 171: menu-locals.json -- cellKey -> refKey -> {local: [menu-wait values]} for every
+ *  placed object whose script has them (menuLocals). The server never files or replays them. */
+export function menuLocalRefs(placed, scripts, attached) {
+  const byObj = new Map();
+  for (const [sid, objs] of attached) {
+    const m = menuLocals(scripts.get(sid));
+    if (Object.keys(m).length === 0) continue;
+    for (const o of objs) byObj.set(o, m);
+  }
+  const out = {};
+  for (const [refKey, p] of placed) {
+    const m = byObj.get(p.id);
+    if (m && p.cell) (out[p.cell] ??= {})[refKey] = m;
+  }
+  return out;
+}
+
 /** OT3-951: speaker-refs.json -- cellKey -> refKey -> NPC record id for every placed actor whose
  *  OWN dialogue results (an INFO whose speaker, ONAM, is that record) cast at the player or remove a
  *  spell from them: Divayth Fyr's and the temple healers' cures, as tools/gen-content-table.mjs reads
@@ -645,6 +1639,29 @@ export function speakerRefs(placed, dials) {
   const out = {};
   for (const [refKey, p] of placed) if (p.cell && speakers.has(p.id)) (out[p.cell] ??= {})[refKey] = p.id;
   return out;
+}
+
+/** OT3-1063 (finding 193): dialogue-sales.json -- item id -> the most gold one dialogue result pays
+ *  for it: a result that takes the item from the player (`player->RemoveItem <id>, 1`) and gives gold
+ *  (`player->AddItem gold_001, N`). Torasa Aram's Mournhold museum pays up to 30,000 per artifact,
+ *  past the 20,000 inventory_gold signal; the server explains that rise by the artifact leaving the
+ *  pack (core/dialoguesales.ts). */
+export function dialogueSales(dials) {
+  const out = {};
+  for (const d of dials.values()) {
+    for (const info of d.infos.values()) {
+      if (!info.result) continue;
+      const code = info.result.split(/\r?\n/).map((l) => l.replace(/;.*$/, '')).join('\n');
+      const g = /\bplayer\s*->\s*additem\s*,?\s*"?gold_001"?\s*,?\s*(\d+)/i.exec(code);
+      if (!g || Number(g[1]) <= 0) continue;
+      for (const m of code.matchAll(/\bplayer\s*->\s*removeitem\s*,?\s*(?:"([^"]+)"|([^\s,"]+))\s*,?\s*(\d+)/gi)) {
+        const id = (m[1] ?? m[2]).toLowerCase();
+        if (id === 'gold_001' || Number(m[3]) <= 0) continue;
+        out[id] = Math.max(out[id] ?? 0, Number(g[1]));
+      }
+    }
+  }
+  return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
 /** OT3-974: ref-souls.json -- cellKey -> refKey -> {id, soul} for every placed object the content
@@ -764,6 +1781,74 @@ export function phaseLocks(placed, refs) {
  * Each class entry gets `run`, `why` and `analysis` (analyzeScript's lists). Returns the counts
  * per class and per reason for the report.
  */
+/** Finding 116 (OT3-1579): a member-gated self-toggle whose every gate local is written only by
+ *  the character (a dialogue result, or a script that reads the player, reads or writes a story
+ *  global, or is started from dialogue) reads the player (`member-gate`): client class, and its
+ *  object a phase ref (refEffects). Writers: `Set <object>.<gate> to` anywhere, and a bare
+ *  `Set <gate> to` in a dialogue result the object itself speaks. */
+function memberGates(db, classes, analysis, names, fromDialogue) {
+  const results = [];
+  for (const dial of db.dials.values()) for (const info of dial.infos.values()) if (info.result) results.push({ text: info.result, actor: info.actor?.toLowerCase() });
+  const mine = (id) => { const a = analysis.get(id); return fromDialogue.has(id) || (a && (a.readsPlayer.length > 0 || [...a.globalsRead, ...a.globalsWritten].some(isStoryGlobal))); };
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const [id, text] of db.scripts) {
+    const objs = classes[id]?.attachedTo ?? [];
+    const a = analysis.get(id);
+    if (!objs.length || !a || a.readsPlayer.length) continue;
+    const gates = memberGatedSelfToggle(text);
+    if (!gates) continue;
+    let ok = true;
+    for (const gate of gates) {
+      // Finding 117: "<object>.<local>" is another object's local; its own scripts' bare Sets write it too.
+      const dot = gate.lastIndexOf('.');
+      const cross = dot > 0 && !objs.includes(gate.slice(0, dot));
+      const on = cross ? [gate.slice(0, dot)] : objs;
+      const g = dot > 0 ? gate.slice(dot + 1) : gate;
+      const re = new RegExp(`(^|\\n)\\s*set\\s+(${on.map((o) => `"${esc(o)}"|${/\s/.test(o) ? '(?!)' : esc(o)}`).join('|')})\\.${esc(g)}\\s+to\\b`, 'i');
+      const bare = new RegExp(`(^|\\n)\\s*set\\s+${esc(g)}\\s+to\\b`, 'i');
+      let writers = 0;
+      for (const [sid, st] of db.scripts) {
+        if (sid === id) continue;
+        const ownBare = cross && (classes[sid]?.attachedTo ?? []).some((o) => on.includes(o)) && bare.test(st);
+        if (!re.test(st) && !ownBare) continue;
+        writers++;
+        if (!mine(sid)) ok = false;
+      }
+      for (const r of results) if (re.test(r.text) || (r.actor && on.includes(r.actor) && bare.test(r.text))) writers++;
+      if (!writers) ok = false;
+    }
+    if (ok) a.readsPlayer = [...new Set([...a.readsPlayer, 'member-gate'])].sort();
+  }
+  // Finding 162 (OT3-1636): a self-toggle mirroring refs that a client-class script toggles.
+  const clientToggled = (obj) => Object.entries(classes).some(([sid, e]) => (e.attachedTo ?? []).includes(obj)
+    && mine(sid) && (analysis.get(sid)?.refWrites ?? []).some((w) => w === 'enable' || w === 'disable'));
+  for (const [id, text] of db.scripts) {
+    const a = analysis.get(id);
+    if (!(classes[id]?.attachedTo ?? []).length || !a || a.readsPlayer.length) continue;
+    const mirrored = mirrorGatedSelfToggle(text);
+    if (mirrored && mirrored.every(clientToggled)) a.readsPlayer = [...new Set([...a.readsPlayer, 'mirror-gate'])].sort();
+  }
+  // Finding 164 (OT3-1638): a kill tally of actors that a character's own script toggles or starts.
+  const handled = (obj) => clientToggled(obj) || [...db.scripts].some(([sid, st]) => mine(sid)
+    && new RegExp(`(^|\\n)\\s*(?:"${esc(obj)}"|${/\s/.test(obj) ? '(?!)' : esc(obj)})\\s*->\\s*(enable|disable|startcombat)\\b`, 'i').test(st));
+  for (const [id, text] of db.scripts) {
+    const a = analysis.get(id);
+    if (!(classes[id]?.attachedTo ?? []).length || !a || a.readsPlayer.length) continue;
+    const counted = deadCountTally(text);
+    if (counted && counted.every(handled)) a.readsPlayer = [...new Set([...a.readsPlayer, 'dead-tally'])].sort();
+  }
+  // Finding 165 (OT3-1639): a watch of a follower that dialogue or the character's own script orders to follow the player.
+  const followOrder = (obj) => new RegExp(`(^|\\n)\\s*(?:"${esc(obj)}"|${/\s/.test(obj) ? '(?!)' : esc(obj)})\\s*->\\s*ai(?:follow|escort)(?:cell)?\\b[^\\n]*\\bplayer\\b`, 'i');
+  const ordered = (obj) => results.some((r) => followOrder(obj).test(r.text))
+    || [...db.scripts].some(([sid, st]) => mine(sid) && followOrder(obj).test(st));
+  for (const [id, text] of db.scripts) {
+    const a = analysis.get(id);
+    if (!(classes[id]?.attachedTo ?? []).length || !a || a.readsPlayer.length) continue;
+    const watched = followWatch(text);
+    if (watched && watched.every(ordered)) a.readsPlayer = [...new Set([...a.readsPlayer, 'follow-watch'])].sort();
+  }
+}
+
 function classifyScripts(db, classes, overrides, analysis) {
   const names = new Set(db.globals.keys());
   // Dialogue closure: scripts an INFO result starts, and what those start, transitively.
@@ -778,6 +1863,7 @@ function classifyScripts(db, classes, overrides, analysis) {
   while (queue.length) {
     for (const s of analysis.get(queue.shift())?.starts ?? []) if (db.scripts.has(s) && !fromDialogue.has(s)) { fromDialogue.add(s); queue.push(s); }
   }
+  memberGates(db, classes, analysis, names, fromDialogue); // finding 116 (OT3-1579)
   const counts = { world: 0, client: 0, both: 0 }, reasons = {};
   for (const [id, e] of Object.entries(classes)) {
     const a = analysis.get(id) ?? analyzeScript('', names);
@@ -789,6 +1875,8 @@ function classifyScripts(db, classes, overrides, analysis) {
       if (a.readsPlayer.length) why.push('reads-player');
       if (story.length) why.push('story-global');
       if (fromDialogue.has(id)) why.push('dialogue-started');
+      // finding 129 (OT3-1593): a container's own contents are the character's own copy.
+      if (e.attachedTo.length && e.attachedTo.every((o) => db.kinds.get(o) === 'CONT') && readsOwnContents(db.scripts.get(id) ?? '')) why.push('container-view');
       if (why.length) run = 'client';
       else if (isAmbient(a, db.actorAttached.has(id))) { run = 'both'; why = ['ambient']; }
       else {
@@ -882,6 +1970,100 @@ export function bothReferenceSites(db, classes) {
 }
 
 /** Scan a load order; returns the five tables and a report. */
+// OT3-1063 (finding 094): the quest's dialogue choices and its finishing-stage chains, for party
+// credit. `choices` (phase-quests.json: [[a, b, ...], ...]): stages of one quest written by the
+// answers to a dialogue Choice in one topic with different answer values (CO_Choice 40 "Yes. I will
+// help you." to Falco vs 50 "I'll do as you wish." to Carnius; HH_WinCamonna's House picks). Each
+// is the player's own pick, so a friend's pick is never credited to a member. `chains`
+// ({ "<a>": [b, ...] }): a finishing stage whose own effects go on to a later finishing stage of
+// the same quest (BM_WolfGiver 110 -> 120, the ritual's script sets 120): not two endings, so a
+// member at 110 is still credited 120.
+// OT3-1063 (finding 097): a quest-driver script's every line (scan: `scripts`): declarations, its own
+// state, the journal, topics, a message, a return and a stop. Conditions may read anything.
+const DRIVER_LINE = /^(begin|end|short|long|float|set|if|elseif|else|endif|return|journal|stopscript|addtopic|messagebox)\b/i;
+export const CHOICE_FN = '50'; // SCVR function code of `Choice`
+export function choicesAndChains(db, quests, stages) {
+  for (const dial of db.dials.values()) {
+    if (dial.type === 4) continue;
+    // The questions: an INFO whose result offers `Choice "text" n "text" m ...`; its answers are the
+    // INFOs of the same topic filtered on one of those values.
+    const questions = [];
+    for (const info of dial.infos.values()) {
+      for (const line of (info.result ?? '').split(/\r?\n/)) {
+        const at = stripComment(line).search(/\bchoice\b/i);
+        if (at < 0) continue;
+        const vals = new Set([...stripComment(line).slice(at).matchAll(/"[^"]*"\s*,?\s*(-?\d+)/g)].map((x) => Number(x[1])));
+        if (vals.size >= 2) questions.push(vals);
+      }
+    }
+    if (!questions.length) continue;
+    const answers = []; // { value, stages: [{quest, index}] }
+    for (const info of dial.infos.values()) {
+      if (!info.result) continue;
+      const ch = info.conds.find((c) => c.type === '1' && c.fn === CHOICE_FN && c.cmp === '0' && typeof c.value === 'number');
+      if (!ch) continue;
+      const st = parseScript(info.result).stagesSet.filter((x) => quests[x.quest]);
+      if (st.length) answers.push({ value: ch.value, stages: st });
+    }
+    for (const vals of questions) {
+      const byQuest = new Map(); // quest -> stage -> Set(answer values)
+      for (const a of answers) {
+        if (!vals.has(a.value)) continue;
+        for (const st of a.stages) {
+          let m = byQuest.get(st.quest);
+          if (!m) byQuest.set(st.quest, (m = new Map()));
+          let v = m.get(st.index);
+          if (!v) m.set(st.index, (v = new Set()));
+          v.add(a.value);
+        }
+      }
+      for (const [quest, m] of byQuest) {
+        if (m.size < 2) continue;
+        // Stages only one and the same answer writes are one answer, not a pick.
+        if (new Set([...m.values()].flatMap((v) => [...v])).size < 2) continue;
+        const idx = [...m.keys()].sort((a, b) => a - b);
+        const list = (quests[quest].choices ??= []);
+        if (!list.some((g) => g.length === idx.length && g.every((x, k) => x === idx[k]))) list.push(idx);
+      }
+    }
+  }
+  for (const q of Object.values(quests)) q.choices?.sort((x, y) => x[0] - y[0] || x.length - y.length);
+  for (const [qid, q] of Object.entries(quests)) {
+    if (!q.branches || q.branches.length < 2) continue;
+    for (const a of q.branches) {
+      const next = new Set();
+      for (const e of stages[`${qid}:${a}`]?.effects ?? []) {
+        if ((e.op === 'journal' || e.op === 'setjournalindex') && e.args[0] === qid) {
+          const b = Number(e.args[1]);
+          if (b > a && q.branches.includes(b)) next.add(b);
+        }
+      }
+      if (next.size) (q.chains ??= {})[a] = [...next].sort((x, y) => x - y);
+    }
+  }
+  // A dialogue writer of finishing stage b whose journal filters on the quest all hold at finishing
+  // stage a (a promotion line said only at the earlier ending; retail A1_V_VivecInformants 55 has no writer at all, a dead
+  // stage: finding 095's audit): a character at a goes on to
+  // b in their own game, so it is a chain too. A writer with no journal filter is no evidence.
+  const holds = (cmp, have, v) => ({ 0: have === v, 1: have !== v, 2: have > v, 3: have >= v, 4: have < v, 5: have <= v })[cmp] === true;
+  for (const dial of db.dials.values()) {
+    for (const info of dial.infos.values()) {
+      if (!info.result) continue;
+      for (const st of parseScript(info.result).stagesSet) {
+        const q = quests[st.quest];
+        if (!q?.branches || q.branches.length < 2 || !q.branches.includes(st.index)) continue;
+        const jx = info.conds.filter((c) => c.type === '4' && c.name === st.quest && typeof c.value === 'number');
+        if (!jx.length) continue;
+        for (const a of q.branches) {
+          if (a >= st.index || !jx.every((c) => holds(Number(c.cmp), a, c.value))) continue; // credit only goes forward
+          const list = ((q.chains ??= {})[a] ??= []);
+          if (!list.includes(st.index)) { list.push(st.index); list.sort((x, y) => x - y); }
+        }
+      }
+    }
+  }
+}
+
 export function scan(files, opts = {}) {
   const db = load(files);
   const report = { files, startScriptCalls: 0, startScriptTargets: 0, resolved: 0, unresolved: [], cycles: [] };
@@ -902,7 +2084,7 @@ export function scan(files, opts = {}) {
   for (const id of db.scripts.keys()) sources.push({ from: `script:${id}`, parsed: parse(id) });
   for (const dial of db.dials.values()) {
     for (const info of dial.infos.values()) {
-      if (info.result) sources.push({ from: `info:${dial.id}:${info.id}`, parsed: parseScript(info.result), actor: info.actor, result: info.result });
+      if (info.result) sources.push({ from: `info:${dial.id}:${info.id}`, parsed: parseScript(info.result), actor: info.actor, faction: info.faction, result: info.result, conds: info.conds });
     }
   }
   const unresolvedSeen = new Set(), targets = new Set();
@@ -994,6 +2176,202 @@ export function scan(files, opts = {}) {
     }
   }
   for (const q of Object.values(quests)) q.unlisted?.sort((a, b) => a - b);
+  // OT3-1463: the quest's alternative stage pairs ([a, b], a < b): written in different arms of one
+  // if/else chain, so the 'adjacent' party-credit rule does not count one as skipped on the way to
+  // the other (MT_WritSaren 80 seen / 90 unseen).
+  for (const s of sources) {
+    for (const alt of s.parsed.alternatives ?? []) {
+      const q = quests[alt.quest];
+      if (!q) continue;
+      const v = (q.alternatives ??= []);
+      if (!v.some(([a, b]) => a === alt.a && b === alt.b)) v.push([alt.a, alt.b]);
+    }
+  }
+  for (const q of Object.values(quests)) q.alternatives?.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  // OT3-1063 (finding 085): stage -> the topics its writer's same-block AddTopic adds
+  // (phase-quests.json `topics`: { "<index>": [topic, ...] }).
+  for (const s of sources) {
+    for (const t of s.parsed.topics ?? []) {
+      const q = quests[t.quest];
+      if (!q) continue;
+      const v = ((q.topics ??= {})[t.index] ??= []);
+      if (!v.includes(t.topic)) v.push(t.topic);
+    }
+  }
+  for (const q of Object.values(quests)) if (q.topics) for (const v of Object.values(q.topics)) v.sort();
+  // OT3-1063 (finding 086): stage -> the faction standing its writer gives with it (phase-quests.json
+  // `standing`: { "<index>": { rep: { faction: n }, raise: [faction], join: [faction] } }). Every writer of the stage
+  // counts: the reputation is the least any writer gives (a writer giving none makes it 0), and a
+  // rank is raised only when every writer raises it, so party credit never hands on more than the
+  // stage itself always gave. No faction argument means the speaker's (ONAM's faction, else the
+  // INFO's speaker-faction filter); a script writer with none named is left out of the reward.
+  const standingRows = new Map();
+  for (const s of sources) {
+    const own = s.from.startsWith('info:') ? ((s.actor && db.npcFaction?.get(s.actor)) || s.faction || null) : null;
+    for (const st of s.parsed.standing ?? []) {
+      if (!quests[st.quest]) continue;
+      const rep = {};
+      let ok = true;
+      for (const [f, n] of st.rep) { const fac = f ?? own; if (!fac) { ok = false; break; } rep[fac] = (rep[fac] ?? 0) + n; }
+      const raise = [];
+      for (const f of st.raise) { const fac = f ?? own; if (!fac) { ok = false; break; } raise.push(fac); }
+      const join = [];
+      for (const f of st.join ?? []) { const fac = f ?? own; if (!fac) { ok = false; break; } join.push(fac); }
+      const key = `${st.quest}:${st.index}`;
+      if (!standingRows.has(key)) standingRows.set(key, []);
+      standingRows.get(key).push(ok ? { rep, raise, join } : { rep: {}, raise: [], join: [] });
+    }
+  }
+  for (const [key, rows] of standingRows) {
+    const at = key.lastIndexOf(':');
+    const quest = key.slice(0, at), index = key.slice(at + 1);
+    const rep = {};
+    for (const f of new Set(rows.flatMap((r) => Object.keys(r.rep)))) {
+      const n = Math.min(...rows.map((r) => r.rep[f] ?? 0));
+      if (n > 0) rep[f] = n;
+    }
+    const raise = [...new Set(rows[0].raise)].filter((f) => rows.every((r) => r.raise.includes(f))).sort();
+    // OT3-1063 (finding 088): a faction joined only when every writer of the stage joins it.
+    const join = [...new Set(rows[0].join)].filter((f) => rows.every((r) => r.join.includes(f))).sort();
+    if (Object.keys(rep).length === 0 && raise.length === 0 && join.length === 0) continue;
+    (quests[quest].standing ??= {})[index] = { ...(Object.keys(rep).length ? { rep } : {}), ...(raise.length ? { raise } : {}), ...(join.length ? { join } : {}) };
+  }
+  // OT3-1063 (finding 087): stage -> the story globals its writer sets with it (phase-quests.json
+  // `globals`: { "<index>": { set: { g: n }, add: { g: n } } }). BM_Smugglers 30's LuciusChosen,
+  // TR_Blade 60's BladeFix, TR_Assassins 50's HelAss: the dialogue that follows the stage filters
+  // on them, so a member credited the stage without them met an NPC with nothing to say. Only a
+  // GLOB (not a script local), never a time or world global, and only when EVERY writer of the
+  // stage sets it the same way (one constant, or one increment): two arms setting 1 and 2
+  // (TR_Champion 20's KarrodFightStart) are a choice party credit cannot make.
+  const globalRows = new Map();
+  for (const s of sources) {
+    for (const st of s.parsed.globalSets ?? []) {
+      if (!quests[st.quest]) continue;
+      const key = `${st.quest}:${st.index}`;
+      if (!globalRows.has(key)) globalRows.set(key, []);
+      globalRows.get(key).push(new Map(st.sets.filter(([g]) => db.globals.has(g) && !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g) && !NOT_CREDITED_GLOBALS.has(g))));
+    }
+  }
+  for (const [key, rows] of globalRows) {
+    const at = key.lastIndexOf(':');
+    const quest = key.slice(0, at), index = key.slice(at + 1);
+    const set = {}, add = {};
+    for (const [g, how] of rows[0]) {
+      if (!how) continue;
+      const same = rows.every((r) => { const h = r.get(g); return h && (h.v ?? null) === (how.v ?? null) && (h.add ?? null) === (how.add ?? null); });
+      if (!same) continue;
+      if (how.v !== undefined) set[g] = how.v; else add[g] = how.add;
+    }
+    if (Object.keys(set).length === 0 && Object.keys(add).length === 0) continue;
+    (quests[quest].globals ??= {})[index] = { ...(Object.keys(set).length ? { set } : {}), ...(Object.keys(add).length ? { add } : {}) };
+  }
+  // OT3-1063 (finding 095): stage -> the items its writer hands the player with it (phase-quests.json
+  // `items`: { "<index>": { item: n } }). B8_MeetVivec 50's Wraithguard, A1_4_MuzgobInformant 55's
+  // intervention scrolls: a member credited the stage was past the line that gives them, so a quest
+  // item was lost for good. Only an item EVERY writer of the stage gives (the least count), so party
+  // credit never hands on more than the stage itself always gave.
+  const itemRows = new Map();
+  for (const s of sources) {
+    for (const st of s.parsed.itemGives ?? []) {
+      if (!quests[st.quest]) continue;
+      const key = `${st.quest}:${st.index}`;
+      if (!itemRows.has(key)) itemRows.set(key, []);
+      const m = new Map();
+      for (const [id, n] of st.items) m.set(id, (m.get(id) ?? 0) + n);
+      itemRows.get(key).push(m);
+    }
+  }
+  for (const [key, rows] of itemRows) {
+    const at = key.lastIndexOf(':');
+    const quest = key.slice(0, at), index = key.slice(at + 1);
+    const items = {};
+    for (const id of [...rows[0].keys()].sort()) {
+      if (!rows.every((r) => r.has(id))) continue;
+      items[id] = Math.min(...rows.map((r) => r.get(id)));
+    }
+    if (Object.keys(items).length > 0) (quests[quest].items ??= {})[index] = items;
+  }
+  // OT3-1063 (finding 109): stage -> the spells its writer adds to and removes from the player with it
+  // (phase-quests.json `spells`: { "<index>": { add: [ids], remove: [ids] } }). Divayth Fyr's potion
+  // (A2_3_CorprusCure 50) removes Corprus and adds its immunities; a member credited the stage was
+  // past the only line that cures, and kept Corprus for good. Only a spell EVERY writer of the stage
+  // adds (or removes), as for items, and never a disease or blight added (CorprusOnPC's Corprus
+  // beside A2_2_6thHouse: a kill's disease is killeffects' business, OT3-616).
+  const spellRows = new Map();
+  for (const s of sources) {
+    for (const st of s.parsed.spellGives ?? []) {
+      if (!quests[st.quest]) continue;
+      const key = `${st.quest}:${st.index}`;
+      if (!spellRows.has(key)) spellRows.set(key, []);
+      spellRows.get(key).push(st);
+    }
+  }
+  const sick = (id) => { const t = db.spellTypes?.get(id); return t === 2 || t === 3; }; // SPEL type 2 disease, 3 blight
+  for (const [key, rows] of spellRows) {
+    const at = key.lastIndexOf(':');
+    const quest = key.slice(0, at), index = key.slice(at + 1);
+    const every = (k) => [...new Set(rows[0][k])].filter((id) => rows.every((r) => r[k].includes(id))).sort();
+    const add = every('add').filter((id) => !sick(id)), remove = every('remove');
+    if (add.length === 0 && remove.length === 0) continue;
+    (quests[quest].spells ??= {})[index] = { ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) };
+  }
+  // OT3-1063 (finding 096): the speaker's own locals that keep an item-giving writer from being
+  // said twice (Baladas Demnevanni's `givenReward`, Cunius Pelelius's `givenKey`): the writer's
+  // filter wants the local at its start value and its result sets it. A member credited the stage
+  // (and its items, 095) never ran that result, so their copy of the local still let the line
+  // play: a second reward set. phase-quests.json `creditLocals`: { "<index>": [local names] };
+  // party credit mirrors the writer's own write of them onto the credited member.
+  for (const s of sources) {
+    if (!s.conds || !s.result) continue;
+    const locals = s.conds.filter((c) => c.type === '3' && c.name).map((c) => c.name);
+    if (locals.length === 0) continue;
+    const setters = locals.filter((n) => new RegExp(`\\bset\\s+"?${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?\\s+to\\b`, 'i').test(s.result));
+    if (setters.length === 0) continue;
+    for (const st of s.parsed.itemGives ?? []) {
+      if (!quests[st.quest] || st.items.length === 0 || !quests[st.quest].items?.[st.index]) continue;
+      const row = ((quests[st.quest].creditLocals ??= {})[st.index] ??= []);
+      for (const n of setters) if (!row.includes(n)) row.push(n);
+      row.sort();
+    }
+  }
+  // OT3-1063 (finding 097): stage -> the quest-driver global scripts its writer starts with it
+  // (phase-quests.json `scripts`: { "<index>": [script ids] }). MoonAndStar's StartScript All_Hortator
+  // / All_Nerevarine at A2_6_Incarnate 50 (they write B8_All_Hortator 50 once the three Houses name
+  // the character), HR_Stronghold 50's Strong_Build_Start_R (the days until the stronghold stands):
+  // a member credited the stage never ran the writer, so nothing ever moved their quest on. Only a
+  // client-class script that does nothing but keep its own state, write the journal and stop
+  // (DRIVER_LINE): never one that moves, fights, teleports or hands out items. Only a script EVERY
+  // writer of the stage starts.
+  const driverScript = (id) => {
+    if (classes[id]?.run !== 'client' || !db.scripts.has(id)) return false;
+    return db.scripts.get(id).split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean).every((l) => DRIVER_LINE.test(l));
+  };
+  const scriptRows = new Map();
+  for (const src of sources) {
+    const parsed = src.parsed;
+    const byStage = new Map();
+    for (const e of parsed.effects) {
+      if (e.op !== 'startscript' || e.ref || !e.args[0]) continue;
+      for (const st of e.stages) {
+        if (!parsed.stagesSet.some((x) => x.quest === st.quest && x.index === st.index)) continue;
+        const k = `${st.quest}:${st.index}`;
+        if (!byStage.has(k)) byStage.set(k, new Set());
+        byStage.get(k).add(e.args[0]);
+      }
+    }
+    for (const st of parsed.stagesSet) {
+      if (!quests[st.quest]) continue;
+      const k = `${st.quest}:${st.index}`;
+      if (!scriptRows.has(k)) scriptRows.set(k, []);
+      scriptRows.get(k).push(byStage.get(k) ?? new Set());
+    }
+  }
+  for (const [key, rows] of scriptRows) {
+    const at = key.lastIndexOf(':');
+    const quest = key.slice(0, at), index = key.slice(at + 1);
+    const ids = [...rows[0]].filter((id) => rows.every((r) => r.has(id)) && driverScript(id)).sort();
+    if (ids.length > 0) (quests[quest].scripts ??= {})[index] = ids;
+  }
   const stageFor = (s) => {
     const key = `${s.quest}:${s.index}`;
     return (stages[key] ??= { quest: s.quest, index: s.index, text: '', finished: false, effects: [], undeclared: true });
@@ -1018,6 +2396,8 @@ export function scan(files, opts = {}) {
       }
     }
   }
+
+  choicesAndChains(db, quests, stages);
 
   // Eligibility and kind: from the INFOs (any DIAL) whose result sets the quest's first stage.
   const firstSetters = new Map();
@@ -1123,6 +2503,29 @@ export function scan(files, opts = {}) {
   for (const list of Object.values(storyKills)) list.sort((a, b) => a.quest.localeCompare(b.quest) || a.index - b.index);
 
   const refTables = refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames, storyKills, report);
+  // OT3-1063 (finding 108): the stages only a sleeper's dream writes (phase-quests.json `dreams`).
+  const dreams = sleepStages(refTables.effects?.writers, db.scripts, db.attached, db.placed, classes);
+  for (const [q, list] of Object.entries(dreams)) {
+    const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
+    if (row) row.dreams = list;
+  }
+  report.dreamStages = Object.values(dreams).reduce((n, l) => n + l.length, 0);
+  // OT3-1063 (finding 110): the stages only a vampire's or werewolf's own body state writes (`body`).
+  const infoByKey = new Map();
+  for (const dial of db.dials.values()) for (const info of dial.infos.values()) infoByKey.set(`info:${dial.id}:${info.id}`, info);
+  const body = bodyStateStages(refTables.effects?.writers, db.scripts, (k) => infoByKey.get(k));
+  for (const [q, list] of Object.entries(body)) {
+    const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
+    if (row) row.body = list;
+  }
+  report.bodyStages = Object.values(body).reduce((n, l) => n + l.length, 0);
+  // OT3-1063 (finding 111): the stages whose writer is moved elsewhere by the same write (`journey`).
+  const journey = teleportStages(refTables.effects?.writers, db.scripts, (k) => infoByKey.get(k));
+  for (const [q, list] of Object.entries(journey)) {
+    const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
+    if (row) row.journey = list;
+  }
+  report.journeyStages = Object.values(journey).reduce((n, l) => n + l.length, 0);
   // OT3-359: the blind spots, as counts (docs/KNOWN-LIMITS-V2.md lists what each one means in play).
   report.blindSpots = blindSpots(db, sources, report, quests);
   // OT3-272: the content lock of each phase-relevant ref (the server's default for "unlocked by a quest").
@@ -1131,13 +2534,32 @@ export function scan(files, opts = {}) {
     allLocked: [...db.placed.values()].filter(contentLocked).length };
   const positions = refPositions(db.placed, db.kinds, db.organic);
   report.refPositions = { cells: Object.keys(positions).length, refs: Object.values(positions).reduce((n, c) => n + Object.keys(c).length, 0) };
+  const loot = organicLoot(db.placed, db.organic, db.contItems, db.levItems, db.actorItems); // OT3-1607 (finding 137)
+  report.organicLoot = { conts: Object.keys(loot.conts).length, lists: Object.keys(loot.lists).length,
+    refs: Object.values(loot.refs).reduce((n, c) => n + Object.keys(c).length, 0),
+    restockActors: Object.keys(loot.restock).length, restockRefs: Object.values(loot.restockRefs).reduce((n, c) => n + Object.keys(c).length, 0) };
+  const actors = actorHomes(db.placed, db.actorIds); // OT3-1063 (finding 048)
+  report.actorHomes = Object.values(actors).reduce((n, c) => n + Object.keys(c).length, 0);
   const evidence = evidenceChests(db.placed); // OT3-574
   report.evidenceChests = Object.values(evidence).reduce((n, c) => n + Object.keys(c).length, 0);
-  const guards = guardRefs(db.placed, db.guardNpcs); // OT3-780
+  // OT3-780, and the other NPCs whose dialogue lowers a bounty (OT3-1063 finding 052).
+  const memberReadRefs = memberReads(db.placed, db.scripts, classes); // finding 117 (OT3-1580)
+  report.memberReads = Object.values(memberReadRefs).reduce((n, c) => n + Object.keys(c).length, 0);
+  const memberWriteRefs = memberWrites(db.placed, db.scripts, classes); // finding 130 (OT3-1594)
+  const clientLocals = clientLocalRefs(db.placed, classes); // finding 185
+  report.clientLocalRefs = Object.values(clientLocals).reduce((n, c) => n + Object.keys(c).length, 0);
+  report.memberWrites = Object.values(memberWriteRefs).reduce((n, w) => n + Object.values(w).reduce((m, c) => m + Object.keys(c).length, 0), 0);
+  const guards = guardRefs(db.placed, fineNpcs(db.dials, db.guardNpcs, db.npcClass, db.npcFaction));
   report.guardRefs = Object.values(guards).reduce((n, c) => n + Object.keys(c).length, 0);
   const blessings = blessingRefs(db.placed, db.scripts, db.attached, db.kinds); // OT3-945
   report.blessingRefs = Object.values(blessings).reduce((n, c) => n + Object.keys(c).length, 0);
+  const menuWaits = menuLocalRefs(db.placed, db.scripts, db.attached); // finding 171
+  const statRaises = statRaiseRefs(db.placed, db.scripts, db.attached, db.kinds); // finding 192
+  report.statRaiseRefs = Object.values(statRaises).reduce((n, c) => n + Object.keys(c).length, 0);
+  report.menuLocalRefs = Object.values(menuWaits).reduce((n, c) => n + Object.keys(c).length, 0);
   const speakers = speakerRefs(db.placed, db.dials); // OT3-951
+  const sales = dialogueSales(db.dials); // finding 193
+  report.dialogueSales = Object.keys(sales).length;
   report.speakerRefs = Object.values(speakers).reduce((n, c) => n + Object.keys(c).length, 0);
   const souls = refSouls(db.placed); // OT3-974
   report.refSouls = Object.values(souls).reduce((n, c) => n + Object.keys(c).length, 0);
@@ -1153,7 +2575,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, guards, blessings, speakers, souls, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, clientLocals, blessings, menuWaits, statRaises, sales, speakers, souls, stashes, globalDefaults, report };
 }
 
 /*
@@ -1236,7 +2658,16 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
   const reach = {};
   reach.dialogue = close(fromDialogue);
   reach.journal = close([...reach.dialogue, ...journalScripts]);
-  reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g))]);
+  // OT3-1429 (s1185): A SCRIPT THAT SHOWS OR HIDES A REF BY THE PLAYER'S FACTION STANDING. The
+  // rival Great House lords (bandenIndarysScript: "if GetPCRank Redoran == -1 Enable else Disable";
+  // Raynasa Rethan's, Reynel Uvirith's, the Telvanni menhir's) read the character's rank, which is
+  // per character like a quest global, but no global or journal reached them: the ref was no phase
+  // ref, and the first toggle (a Redoran's) became the shared row, so a Telvanni friend found
+  // Indarys Manor's lord gone. Faction reads count as quest state for the effects of that script.
+  const FACTION_READS = new Set(['pc-func:getpcrank', 'pc-func:pcexpelled', 'pc-func:getpcfacrep', 'pc-func:pcjoinfaction',
+    'dead-count', 'member-gate', 'mirror-gate']); // finding 162 (OT3-1636): a self-toggle mirroring a phase ref (Baro's ship) // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
+  const factionScripts = [...analysis].filter(([, a]) => a.readsPlayer.some((r) => FACTION_READS.has(r))).map(([id]) => id);
+  reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g)), ...factionScripts]);
   reach.storyGlobal = close([...reach.questGlobal, ...touches(isStoryGlobal)]);
   // OT3-514: A LOCK A SCRIPT KEEPS FOR ONE CHARACTER. A script that WRITES a per-character (story)
   // global and locks/unlocks a ref is keeping that lock in step with the character's state: the
@@ -1445,9 +2876,18 @@ export function writeTables(outDir, t) {
   if (t.locks) w('phase-locks.json', t.locks);
   // OT3-278 (wire F3): compact (one line), it is the largest table and only read by the server.
   if (t.positions) writeFileSync(join(outDir, 'ref-positions.json'), JSON.stringify(t.positions) + '\n');
+  // OT3-1063 (finding 048): compact too (one line per set; ~10k actors in the retail data).
+  if (t.actors) writeFileSync(join(outDir, 'actor-homes.json'), JSON.stringify(t.actors) + '\n');
+  if (t.organicLoot) writeFileSync(join(outDir, 'organic-loot.json'), JSON.stringify(t.organicLoot) + '\n'); // OT3-1607 (optional for the server)
   if (t.evidence) w('evidence-chests.json', t.evidence); // OT3-574
   if (t.guards) w('guard-refs.json', t.guards); // OT3-780 (optional for the server)
+  if (t.memberReads) w('member-reads.json', t.memberReads); // finding 117, OT3-1580 (optional for the server)
+  if (t.memberWrites) w('member-writes.json', t.memberWrites); // finding 130, OT3-1594 (optional for the server)
+  if (t.clientLocals) w('client-local-refs.json', t.clientLocals); // finding 185 (optional for the server)
   if (t.blessings) w('blessing-refs.json', t.blessings); // OT3-945 (optional for the server)
+  if (t.menuWaits) w('menu-locals.json', t.menuWaits); // finding 171 (optional for the server)
+  w('stat-raise-refs.json', t.statRaises ?? {}); // finding 192 (OT3-1682; always written, optional for the server)
+  w('dialogue-sales.json', t.sales ?? {}); // finding 193 (OT3-1686; always written, optional for the server)
   if (t.speakers) w('speaker-refs.json', t.speakers); // OT3-951 (optional for the server)
   if (t.souls) w('ref-souls.json', t.souls); // OT3-974 (optional for the server)
   if (t.stashes) w('stash-chests.json', t.stashes); // OT3-179

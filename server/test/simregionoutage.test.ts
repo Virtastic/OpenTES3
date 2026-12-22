@@ -1,11 +1,12 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-301: ONE REGION'S PEER DOWN. With [[simPeer.regions]], a region whose peer is gone while
 // players stand in it is an outage of that region only: its players go to the reconnect screen
 // after the grace, re-entering there is refused retryably until its peer is back, and players in
 // the other region are never touched.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join as pjoin } from 'node:path';
@@ -73,7 +74,7 @@ test('on the wire: one region down evicts only its players after the grace, refu
   const bye = await e.c.waitJson('SessionDisconnect', 15_000);
   assert.equal(bye['code'], 'SHUTDOWN');
   assert.equal(bye['recovering'], true, 'the reconnect screen, retryable');
-  assert.match(String(bye['detail']), /part of the world is recovering.*automatically/);
+  srcMatch(String(bye['detail']), /part of the world is recovering.*automatically/);
   const evict = events.find((x) => x.event === 'sim.outage_evict');
   assert.equal(evict?.['region'], 'east');
   assert.equal(evict?.['players'], 1);

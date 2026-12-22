@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-677: TEST TEMP DIRS CLEAN THEMSELVES UP. Every test made its data dir with mkdtempSync and
 // nothing removed it. On the build machine /tmp is tmpfs (RAM), and what a test writes there is
 // charged to the memory cgroup of the run (omw-tests.slice, ci/capped.sh) and STAYS charged after

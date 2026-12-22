@@ -8,6 +8,77 @@ uniform_float uGamma {
     description = "#{OMWShaders:GammaLevelDescription}";
 }
 
+// OT3-1104 (web): 1.0 adds half an 8-bit step of screen-fixed noise to the output, before it is
+// quantized to 8 bits. PostProcessor::update sets it each frame from [Shaders] web scene dither.
+uniform_float uDither {
+    default = 0.0;
+    static = false;
+    step = 1.0;
+    min = 0.0;
+    max = 1.0;
+    display_name = "Dither";
+    description = "Half an 8-bit step of noise on the output, so the gamma lift leaves no empty dark levels.";
+}
+
+// OT3-1110 (web): the shoulder curve's white point, the scene luminance drawn as full white. 1.0
+// is the identity (an 8-bit scene, and the default); PostProcessor::update sets [Post Processing]
+// web white point while the scene renders to RGBA16F ([Post Processing] web float scene).
+uniform_float uWhite {
+    default = 1.0;
+    static = false;
+    step = 0.1;
+    min = 1.0;
+    max = 16.0;
+    display_name = "White point";
+    description = "Scene luminance drawn as full white by the highlight shoulder (1 = off).";
+}
+
+// OT3-1110: where the shoulder starts (luminance); below it nothing changes.
+uniform_float uShoulder {
+    default = 0.6;
+    static = false;
+    step = 0.05;
+    min = 0.0;
+    max = 0.95;
+    display_name = "Shoulder start";
+    description = "Luminance above which highlights roll off towards the white point.";
+}
+
+// OT3-1110 step 2: 1.0 draws the scene through the filmic curve (adjFilmic) instead of the
+// shoulder. PostProcessor::update sets it from [Post Processing] web filmic while the scene renders
+// to RGBA16F; 0.0 (the default, and always on an 8-bit scene) keeps the shoulder path above.
+uniform_float uFilmic {
+    default = 0.0;
+    static = false;
+    step = 1.0;
+    min = 0.0;
+    max = 1.0;
+    display_name = "Filmic curve";
+    description = "Tone-map the float scene with PBR Neutral (toe off) and the light's exposure.";
+}
+
+// OT3-1110: how strongly a scene lit above 1 (sun + ambient luminance, a clear noon about 1.4) is
+// dimmed before the curve: exposure = key^-uKeyStrength, between uKeyMin and 1 (never brightened).
+uniform_float uKeyStrength {
+    default = 0.3;
+    static = false;
+    step = 0.05;
+    min = 0.0;
+    max = 1.0;
+    display_name = "Light exposure strength";
+    description = "How much a brightly lit scene is dimmed before the filmic curve.";
+}
+
+uniform_float uKeyMin {
+    default = 0.75;
+    static = false;
+    step = 0.05;
+    min = 0.25;
+    max = 1.0;
+    display_name = "Light exposure floor";
+    description = "The least exposure the light's key can give.";
+}
+
 uniform_float uContrast {
     default = 1.0;
     step = 0.01;
@@ -21,11 +92,68 @@ fragment main {
 
     omw_In vec2 omw_TexCoord;
 
+    // OT3-1104: interleaved gradient noise (Jimenez, SIGGRAPH 2014), the scene shaders' own
+    // (shaders/lib/util/dither.glsl), at another phase so the two layers are not the same pattern.
+    float adjDitherNoise(vec2 fragCoord)
+    {
+        return fract(52.9829189 * fract(dot(fragCoord + vec2(47.0, 17.0), vec2(0.06711056, 0.00583715))));
+    }
+
+    // OT3-1110: a shoulder on luminance. Below uShoulder (s) the value is untouched; above it the
+    // excess x = L - s is rolled off as x / (1 + k x), with k chosen so the white point W = uWhite
+    // lands on 1.0: k = 1 / (1 - s) - 1 / (W - s). Slope 1 at s (no kink), monotonic, and the
+    // identity when W = 1 (k = 0). The colour is scaled by the new luminance over the old, so hue
+    // and saturation stay.
+    vec3 adjShoulder(vec3 rgb)
+    {
+        float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+        if (uWhite <= 1.0 || lum <= uShoulder)
+            return rgb;
+        float x = lum - uShoulder;
+        float k = 1.0 / (1.0 - uShoulder) - 1.0 / (uWhite - uShoulder);
+        float mapped = uShoulder + x / (1.0 + k * x);
+        return rgb * (mapped / lum);
+    }
+
+    // OT3-1110 step 2: the exposure from the light. The key is the luminance of the sun's diffuse
+    // colour plus the ambient (a sun-facing white surface's lighting factor; 1.42 at a clear noon,
+    // well under 1 at night and in most interiors); above 1 the scene is dimmed by key^-uKeyStrength,
+    // never below uKeyMin. It applies to the whole frame, so fog, sky and land keep one exposure (E4).
+    float adjLightExposure()
+    {
+        float key = dot(omw.sunColor.rgb + omw.ambientColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        return clamp(pow(max(key, 0.001), -uKeyStrength), uKeyMin, 1.0);
+    }
+
+    // OT3-1110 step 2: Khronos PBR Neutral (Apache-2.0 reference) with its toe off (F0 = 0, E4 of
+    // the fog note), on linearised values: the identity up to 0.76 linear (0.88 display), above it
+    // the peak channel rolls off as 1 - d^2 / (peak + d - 0.76), d = 0.24, never reaching 1, and the
+    // colour desaturates towards white by 1 - 1 / (0.15 (peak - newPeak) + 1). Storm palettes, fog
+    // and lit land below 0.88 are untouched; only highlights the 8-bit scene used to clip change.
+    vec3 adjFilmic(vec3 rgb)
+    {
+        vec3 x = pow(max(rgb * adjLightExposure(), vec3(0.0)), vec3(2.2));
+        float peak = max(x.r, max(x.g, x.b));
+        if (peak > 0.76)
+        {
+            float newPeak = 1.0 - 0.0576 / (peak - 0.52);
+            x *= newPeak / peak;
+            float g = 1.0 - 1.0 / (0.15 * (peak - newPeak) + 1.0);
+            x = mix(x, vec3(newPeak), g);
+        }
+        return pow(x, vec3(1.0 / 2.2));
+    }
+
     void main()
     {
         vec4 color = omw_GetLastShader(omw_TexCoord);
+        color.rgb = uFilmic > 0.5 ? adjFilmic(color.rgb) : adjShoulder(color.rgb);
         color.rgb = (color.rgb - vec3(0.5)) * uContrast + 0.5;
         color.rgb = pow(color.rgb, vec3(1.0 / uGamma));
+        // The scene's dither (lib/util/dither.glsl) keeps the local average right, but this pass reads
+        // an 8-bit target: its outputs are pow(k / 255, 1 / gamma) for whole k, and at gamma 1.2 the
+        // dark ones lie 2-3 levels apart. Half a step of noise on the output fills the levels between.
+        color.rgb += vec3(uDither * (adjDitherNoise(gl_FragCoord.xy) - 0.5) / 255.0);
 
         omw_FragColor = color;
     }

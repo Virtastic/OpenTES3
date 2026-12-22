@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Account store: <dataDir>/accounts.db, argon2id (OWASP 2024 baseline: m=19456 KiB, t=2,
 // p=1). Mutations write through the dirty queue; flush() drains it (SIGUSR1 / shutdown /
 // 30 s timer).
@@ -193,6 +193,22 @@ export function setReservedNpcNames(names: Iterable<string>): number {
  *  are kept: "Ñandu" and "ñandu" are one name, "Nandu" another. */
 export function characterNameKey(name: string): string {
   return name.trim().normalize('NFC').toLowerCase();
+}
+
+/** OT3-1063 finding 102: a name typed in character creation by a character still in it. Creation
+ *  writes no slot until ChargenComplete (adoptCharacter), so characterNameTaken, which reads the
+ *  slots, cannot see it: two friends in the census office at once could both take "Nerevar" and
+ *  both keep it. The world asks this with its live characters in creation (server.ts); the
+ *  caller's own account never clashes, as with the slots. */
+export function nameHeldInCreation(name: string, exceptAccountKey: string,
+  inCreation: Iterable<{ accountKey: string; name: string | undefined }>): boolean {
+  const want = characterNameKey(name);
+  const me = exceptAccountKey.toLowerCase();
+  for (const c of inCreation) {
+    if (c.accountKey.toLowerCase() === me || typeof c.name !== 'string') continue;
+    if (characterNameKey(c.name) === want) return true;
+  }
+  return false;
 }
 
 export function characterNameProblem(name: string): string | null {

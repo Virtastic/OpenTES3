@@ -29,7 +29,10 @@
 //   3. a real in-range swing lowers the creature's health on the peer, and the client
 //      receives the new bars within 250 ms;
 //   4. no rejected 'combat claim' / 'travel claim' in the server log (a puppet's relayed fight
-//      echoed back as the player's own claim).
+//      echoed back as the player's own claim);
+//   5. OT3-1081: a swing released in reach on the client is not refused by the peer for reach,
+//      behind or angleXY (at most 1, or 10%): the lag slack (mwmp/meleelag.hpp) forgives the
+//      stream delay the player aimed through. Needs an engine and a peer with it.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -45,10 +48,16 @@ const STEP = 30_000;
 // stood in -2,-8; OMW_S171_SPOT overrides.
 const SPOT = process.env.OMW_S171_SPOT || '-12500,-53100,512';
 const WEAPON = 'iron longsword';
+// S171_MARK=<record> fights only that record (e.g. scrib: the wandering mark of last resort,
+// which the levelled roll hands the run only now and then).
+const MARK = process.env.S171_MARK || '';
 const REACH = Number(process.env.OMW_S171_REACH || 170); // centre to centre: the peer's rat bites the avatar from ~140 u
 // A held button must span client frames: the harness client runs at ~1-2 fps on a loaded box
 // (s171 measured 0.6-1.7), and a press and release inside one frame never reach the avatar.
 const HOLD_MS = Number(process.env.OMW_S171_HOLD_MS || 2500);
+// The shortest charge before an early release once the mark is in reach (the press and the
+// release must still reach the avatar as two events: at 60 fps 1 s is ~60 client frames).
+const MIN_HOLD_MS = Math.min(HOLD_MS, Number(process.env.OMW_S171_MIN_HOLD_MS || 1000));
 const FIGHT_MS = Number(process.env.OMW_S171_FIGHT_MS || 120_000);
 const SHOTS = join(ROOT, 'wasm-build', 'harness-out', 's171');
 
@@ -95,7 +104,23 @@ export default async function run(ctx) {
   // Kit (s164): the sword, the skill to land it, the stance. The avatar gets all three.
   await a.cmd(`equip:${WEAPON}:16`);
   await a.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(WEAPON)}) >= 0`, 15_000, 'the sword is in hand');
-  await a.cmd('setskill:longblade:100');
+  // OT3-1078 (s1312): REAL_STATS keeps the character's own chargen Long Blade, Agility and Luck --
+  // the live report (125 of 127 connecting blows missed) came from fresh characters, which every
+  // other fight scenario hides behind this seam. Read what THIS engine holds, for the verdict below.
+  const realStats = process.env.S171_REAL_STATS === '1';
+  const own = {};
+  if (realStats) {
+    await a.cmd('skillof:longblade');
+    own.skill = Number(await a.eval('String(window.omw.state.skillOf||"-1")'));
+    for (const at of ['agility', 'luck']) {
+      await a.cmd(`attrof:${at}`);
+      const [base, dmg, mod] = String(await a.eval('String(window.omw.state.attrOf||"")')).split('/').map(Number);
+      own[at] = base - dmg + mod;
+    }
+    ctx.log(`REAL STATS (no skill seam): long blade ${own.skill}, agility ${own.agility}, luck ${own.luck}; vanilla attack term at full fatigue = (skill + agi/5 + luck/10) x 1.25 = ${((own.skill + own.agility / 5 + own.luck / 10) * 1.25).toFixed(1)}, minus the victim's evasion`);
+  } else {
+    await a.cmd('setskill:longblade:100');
+  }
   await ctx.sleep(2_000);
   await a.cmd('stance:weapon');
   await a.waitFor('window.omw.state.stance === "weapon"', 10_000, 'the sword is drawn');
@@ -120,7 +145,7 @@ export default async function run(ctx) {
   function pick() { return Object.entries(nets).map(([id, r]) => ({ id, r, row: markRow(probe0[r], id) })).filter((c) => c.row && !c.row.dead && c.row.n === 1)
     .map(({ id, r, row }) => { const t = rx0['n' + id]; return { id, r, row, d: Math.hypot(row.x - me0.x, row.y - me0.y),
       m: t ? Math.hypot(t.x - row.x, t.y - row.y) : Infinity }; })
-    .filter((c) => c.m < 60).sort((x, y) => (x.r === 'scrib') - (y.r === 'scrib') || x.d - y.d || x.m - y.m); } // a scrib will not come at you; a rat or a forager does
+    .filter((c) => c.m < 60 && (!MARK || c.r === MARK)).sort((x, y) => (x.r === 'scrib') - (y.r === 'scrib') || x.d - y.d || x.m - y.m); } // a scrib will not come at you; a rat or a forager does
   assert.ok(cand.length, `no unique living named creature: nets=${JSON.stringify(nets)} probe=${JSON.stringify(Object.keys(probe0))}`);
   const { id: netId, r: victim } = cand[0];
   ctx.log(`  (net ${netId}'s received pose is ${f0(cand[0].m)} u from the probe's ${victim})`);
@@ -192,11 +217,31 @@ export default async function run(ctx) {
     if (d <= REACH && !swingP && s.t - lastSwing > 1400) {
       lastSwing = s.t;
       const face = `face:${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z + 30)}`;
-      swings.push({ t: s.t, d, pr: p });
+      const sw = { t: s.t, d, pr: p, dRel: NaN };
+      swings.push(sw);
       const n = swings.length;
+      // EYES ON THE MARK WHILE THE BLOW CHARGES (68b76f61 proof): the blow lands where the body
+      // stands at the RELEASE, and the swing faced the mark once, at the press, then held 2.5 s
+      // blind. A wandering scrib walked out of the arc or out of reach meanwhile, and the peer
+      // said so at every release ('"scrib"@84:angleXY', '@165:reach', '@129:reach', '@220:reach':
+      // 4 'in-range' swings, 0 connects). A player keeps it in front of them and lets go when it is
+      // there: re-face it every 200 ms (from the mark's own probe row), let go once the blow has
+      // charged MIN_HOLD_MS and the mark is in reach (HOLD_MS stays the cap), and note where it
+      // stood at the release: a release out of reach is no 'in-range swing' in the verdict.
+      const markNow = async () => {
+        const q = JSON.parse(await a.eval(`JSON.stringify({ pr: JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}]||null, me: JSON.parse(window.omw.state.pose||"null") })`));
+        const row = markRow(q.pr, netId);
+        return row && !row.dead && q.me ? { row, d: Math.hypot(row.x - q.me.x, row.y - q.me.y) } : null;
+      };
       swingP = (async () => {
         await a.eval(`window.omw.send(${JSON.stringify(face)}); 1`);
-        await a.mouseHold(HOLD_MS);
+        let at = null;
+        await a.mouseHold(HOLD_MS, 'left', {
+          every: 200, minMs: MIN_HOLD_MS,
+          tick: async () => { at = await markNow(); if (at) await a.eval(`window.omw.send('face:${Math.round(at.row.x)},${Math.round(at.row.y)},${Math.round(at.row.z + 30)}'); 1`); },
+          until: async () => !!at && at.d <= REACH,
+        });
+        sw.dRel = at ? at.d : NaN;
         // What the player sees just after the blow: the enemy bar, blood, a flinch -- or nothing.
         await ctx.sleep(300);
         if (shot < 60) await a.screenshot(join(SHOTS, `${String(shot++).padStart(2, '0')}-swing${n}.png`)).catch(() => {});
@@ -304,9 +349,12 @@ export default async function run(ctx) {
     const av = v.find((l) => l.fl & 8);
     const avD = av && pv ? Math.hypot(av.x - pv.x, av.y - pv.y) : NaN;
     const drop = hpDrops.find((h) => h.ts >= sw.t && h.ts <= sw.t + 3500);
-    return `@+${((sw.t - t0) / 1000).toFixed(1)}s clientRange=${f0(sw.d)} avatarUse=${!!av} avatarAtk=${v.some((l) => l.atk)} avatar-creature=${f0(avD)} hit=${drop ? drop.from.toFixed(0) + '->' + drop.to.toFixed(0) : 'no'}`;
+    return `@+${((sw.t - t0) / 1000).toFixed(1)}s clientRange=${f0(sw.d)} atRelease=${f0(sw.dRel)} avatarUse=${!!av} avatarAtk=${v.some((l) => l.atk)} avatar-creature=${f0(avD)} hit=${drop ? drop.from.toFixed(0) + '->' + drop.to.toFixed(0) : 'no'}`;
   });
-  ctx.log(`SWINGS: ${swings.length} real in-range swings; selfFlags use-bit samples=${selfSwing}; avatar swing windows on the peer=${avSwings.length} (engine attacking in ${avSwings.filter((w) => w.atk).length}); peer hp drops=${hpDrops.length} [${hpDrops.map((h) => h.from.toFixed(0) + '->' + h.to.toFixed(0)).join(' ')}]; bars reach the browser after ${lat.map(f0).join(',')} ms`);
+  // In range AT THE RELEASE, where the blow lands (a mark that walked off mid-charge was whiffed by
+  // geometry, not by the product), and the mark's own row read there.
+  const landed = (sw) => Number.isFinite(sw.dRel) && sw.dRel <= REACH;
+  ctx.log(`SWINGS: ${swings.length} real swings begun in range, ${swings.filter(landed).length} released in range; selfFlags use-bit samples=${selfSwing}; avatar swing windows on the peer=${avSwings.length} (engine attacking in ${avSwings.filter((w) => w.atk).length}); peer hp drops=${hpDrops.length} [${hpDrops.map((h) => h.from.toFixed(0) + '->' + h.to.toFixed(0)).join(' ')}]; bars reach the browser after ${lat.map(f0).join(',')} ms`);
   for (const l of perSwing) ctx.log('  swing ' + l);
   const fwd1 = String(await a.eval('String(window.omw.state.hitFwdCount||0)'));
   ctx.log(`hitFwdCount ${fwd0} -> ${fwd1} (real swings must not forward); client probe hp ${samples[0]?.pr?.hp} -> ${samples.at(-1)?.pr?.hp}`);
@@ -332,8 +380,36 @@ export default async function run(ctx) {
   // A scrib is the mark of last resort (the pick above prefers a rat or a forager): it does not come at
   // you and its 8 hp die to the first blow that connects, so 'it never attacked' is not a finding (#179).
   if ((havePeer ? runs.length : rises.length) === 0 && !bitten && victim !== 'scrib') fails.push(`the ${victim} never attacked in ${Math.round(FIGHT_MS / 1000)} s -- nothing for the client to show`);
-  const inRange = perSwing.length;
-  if (inRange >= 3 && hpDrops.length === 0) fails.push(`${inRange} real in-range swings, the peer's ${victim} never lost health`);
+  const inRange = swings.filter(landed).length;
+  // OT3-1078 (s1312): with real stats a miss is vanilla dice, not a fault. What must hold is that
+  // the peer rolled with THIS character's skill (the avatar's doc), and the rolls are logged
+  // (simpeer.ts samples them at info even without triage diagnostics, as on live).
+  if (realStats) {
+    const rolls = srv.map((l) => { try { return String(JSON.parse(l).text || ''); } catch { return ''; } })
+      .map((t) => /avatar hit roll: chance=(-?[\d.]+) skill=\\?"?LongBlade\\?"?=(-?[\d.]+) fatigue=([\d.]+)\/([\d.]+)/.exec(t)).filter(Boolean)
+      .map((m) => ({ chance: +m[1], skill: +m[2], ft: +m[3], fb: +m[4] }));
+    const docs = srv.filter((l) => l.includes('avatar doc stats:')).map((l) => { try { return JSON.parse(l).text; } catch { return l; } });
+    ctx.log(`REAL STATS: ${rolls.length} peer hit rolls ${JSON.stringify(rolls.slice(0, 12))}; doc stats lines: ${docs.slice(-3).join(' | ') || 'none'}; landed ${hpDrops.length} of ${inRange} in-range swings`);
+    if (rolls.length === 0 && inRange > 0) fails.push(`${inRange} in-range swings and no '[mp] avatar hit roll' line reached the server log (the sampled info line, OT3-1078)`);
+    const wrong = rolls.filter((r) => r.skill !== own.skill);
+    if (wrong.length) fails.push(`the peer rolled at Long Blade ${wrong[0].skill}, the character holds ${own.skill}: the avatar is not this character (${wrong.length} of ${rolls.length} rolls)`);
+  } else if (inRange >= 3 && hpDrops.length === 0) fails.push(`${inRange} real in-range swings, the peer's ${victim} never lost health`);
+  // Not a silent pass: swings begun in reach that never once let go with the mark there tested no blow.
+  if (!realStats && swings.length >= 3 && inRange === 0 && hpDrops.length === 0) fails.push(`${swings.length} swings begun in reach, none released with the ${victim} in reach (release distances ${swings.map((w) => f0(w.dRel)).join(',')}): no blow was tested`);
+  // OT3-1081: A SWING THE CLIENT LET GO IN REACH IS NOT REFUSED BY THE PEER FOR THE LAG. The peer
+  // judges the swing from the avatar's pose against where it has the mark; the client aimed at the
+  // copy a stream delay old. With the lag slack (mwmp/meleelag.hpp, up to 64 u past the reach and
+  // the arc) such a swing must not come back 'found nothing' with the mark ruled out for reach,
+  // behind or angleXY. Each refusal counted is one whose swing was released in reach on the client
+  // (dRel <= REACH), inside its 3 s window. The slack's own lines are counted, as evidence.
+  const peerTexts = srv.map((l) => { try { const j = JSON.parse(l); return { ts: Date.parse(j.ts), text: String(j.text || '') }; } catch { return null; } })
+    .filter((x) => x && x.ts >= t0 - 1000);
+  const rx = new RegExp(`avatar swing found nothing:.*"${victim.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"@(-?\\d+):(reach|behind|angleXY)`, 'i');
+  const lagRefused = swings.filter(landed).map((sw) => peerTexts.find((x) => x.ts >= sw.t && x.ts <= sw.t + 3000 && rx.test(x.text)))
+    .filter(Boolean);
+  const slackUsed = peerTexts.filter((x) => /avatar swing met .* within the lag slack/.test(x.text)).length;
+  ctx.log(`OT3-1081: in-reach releases refused by the peer for reach/behind/angleXY ${lagRefused.length} of ${inRange}; swings met within the lag slack ${slackUsed}${lagRefused.length ? '; e.g. ' + lagRefused[0].text.slice(0, 240) : ''}`);
+  if (lagRefused.length > Math.max(1, Math.floor(inRange * 0.1))) fails.push(`${lagRefused.length} of ${inRange} swings released in reach on the client were refused by the peer for reach/behind/angleXY (the lag slack, OT3-1081): ${lagRefused[0].text.slice(0, 200)}`);
   if (lat.some((x) => x > 250)) fails.push(`the bars reached the browser ${lat.filter((x) => x > 250).map(f0).join(',')} ms after the peer's hit (> 250)`);
   if (claims.length) fails.push(`${claims.length} rejected combat/travel claims in the server log`);
   if (fwd1 !== fwd0) fails.push(`a real swing went out on the relay (hitFwdCount ${fwd0} -> ${fwd1})`);

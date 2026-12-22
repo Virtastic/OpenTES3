@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-861 / OT3-863: scenarios that SIGKILL the server's own sim peer again and again while a human
 // stays in. The player is in flight at the first kill and at every kill that lands after a
 // restarted peer's hello, so with the OT3-278 peer crash quarantine on, two such kills KICK the

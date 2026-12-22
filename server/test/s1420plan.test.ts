@@ -1,0 +1,41 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1052: s1420 plays the Puzzle Canal's drowning puzzle for two players. Pins the scenario's
+// shape and, on the retail masters, the script it reads (the stairs' states and what they
+// Disable/Enable), the objects it asks GetDisabled about and the keys of the facts it logs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { retail, scriptOn, shape, skipRetail, skipUnless } from './tmaplan';
+
+const FILE = 's1420-puzzle-canal-drowning.mjs';
+
+test('s1420: one scenario of that id, class table on, per-character reads, documented in JOURNEY.md', { skip: skipUnless(FILE) }, () => {
+  const s = shape(FILE);
+  assert.match(s, /export const serverRules = SCRIPT_CLASSES_RULES/);
+  assert.match(s, /mwRead\(ctx, c, READER, `"\$\{rec\}"->GetDisabled`\)/);
+  assert.match(s, /sethp:5/);
+  assert.match(s, /f\.add\(`A drowned and B, who did not/);
+});
+
+test('s1420 on the retail masters: the stairs script, the four objects and the reader are what the scenario says', { skip: skipRetail(FILE) }, async () => {
+  const { db } = await retail();
+  const m = await import('../../wasm-build/mp-scenarios/s1420-puzzle-canal-drowning.mjs' as string) as {
+    CELL: string; READER: string; OBJECTS: Record<string, string>; REFKEYS: string[];
+  };
+  const script = scriptOn(db, 'puzzle canal stairs');
+  assert.ok(/Player->GetHealth <= 10/i.test(script), 'the drowning is health <= 10');
+  for (const rec of [m.OBJECTS.bridgeA, m.OBJECTS.bridgeB]) {
+    assert.ok(new RegExp(`"${rec}"->disable[\\s\\S]*"${rec}"->enable`, 'i').test(script), `${rec} is disabled at start and enabled by the puzzle`);
+  }
+  assert.ok(/"puzzle canal glow"->disable/i.test(script) && /"Puzzle Canal Force Field"->disable/i.test(script), 'the puzzle disables the glow and the force field');
+  // Every named object and the reader are placed in the room; the fact keys are theirs.
+  const places = (id: string) => db.refsById.get(id.toLowerCase()) ?? [];
+  const keys: string[] = [];
+  for (const rec of [...Object.values(m.OBJECTS), m.READER]) {
+    const p = places(rec);
+    assert.equal(p.length, 1, `${rec} is placed once`);
+    assert.equal(p[0]!.cell, m.CELL.toLowerCase(), `${rec} is in ${m.CELL}`);
+    if (rec !== m.READER) keys.push(p[0]!.refKey);
+  }
+  assert.deepEqual(keys, m.REFKEYS, 'the fact keys the scenario logs are the objects\' refKeys');
+});

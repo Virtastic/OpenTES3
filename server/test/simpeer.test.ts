@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Phase H4: the sim-peer supervisor. Driven with a FAKE spawner and an injected clock, so
 // the reaper — the part that decides whether per-session peers are affordable or an OOM —
 // is asserted directly instead of by waiting minutes for a real engine to idle out.
@@ -7,6 +7,7 @@ import test from 'node:test';
 // The peer's only credential; an empty [server].password refuses every system connection.
 const PEER_PASS = 'peer-secret-1';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
 import { SimPeerSupervisor, peerAccountName, type SimPeerSettings } from '../src/core/simpeer';
@@ -42,11 +43,12 @@ const SETTINGS: SimPeerSettings = {
 // timing the OS does not offer.
 const tick = () => new Promise((r) => setImmediate(r));
 
-function harness(over: Partial<SimPeerSettings> = {}) {
+function harness(over: Partial<SimPeerSettings> = {}, onLine?: (text: string) => void) {
   const spawned: { key: string; env: NodeJS.ProcessEnv; args: string[]; child: FakeChild }[] = [];
   let clock = 1_000_000;
   const sup = new SimPeerSupervisor({
     settings: { ...SETTINGS, ...over },
+    ...(onLine ? { onLine } : {}),
     wsUrl: () => 'ws://127.0.0.1:9/ws',
     password: 'pw',
     now: () => clock,
@@ -275,7 +277,7 @@ test('sim peer: a content refusal is not a crash to retry at the crash cadence',
   sup.disablePermanently('BAD_CONTENT: your game is missing Tribunal.esm');
   await tick();
   assert.equal(sup.running, 0, 'the running peer is stopped');
-  assert.match(String(sup.disabledReason), /Tribunal\.esm/,
+  srcMatch(String(sup.disabledReason), /Tribunal\.esm/,
     'the reason is kept so an operator can see WHY simulation is off');
 
   // OT3-278: not never -- but not on the crash backoff either (misconfigRetrySec, 900 s default).
@@ -465,7 +467,7 @@ test('sim peer: consecutive early crashes escalate the backoff and then disable 
   spawned[4]!.child.emit('exit', 1, null);
   sup.ensure('world');
   assert.equal(spawned.length, 5, 'the fifth early crash disables the peer');
-  assert.match(sup.disabledReason ?? '', /crash loop/);
+  srcMatch(sup.disabledReason ?? '', /crash loop/);
   assert.equal(sup.disabledState?.kind, 'crash_loop');
 });
 
@@ -514,7 +516,7 @@ test('sim peer: a hello refusal (misconfig) retries slowly, never hot-loops, and
     for (let s = 0; s < 899; s++) { advance(1_000); sup.ensure('world'); }
     assert.equal(spawned.length, 2, 'still slow after a second refusal');
     assert.equal(sup.disabledState?.kind, 'misconfig');
-    assert.match(String(events[0]?.['operator']), /protocol/, 'the log says what the operator must fix');
+    srcMatch(String(events[0]?.['operator']), /protocol/, 'the log says what the operator must fix');
     assert.equal(events[0]?.['event'], 'simpeer.disabled');
     assert.equal(events[1]?.['event'], 'simpeer.recovery_failed', 'one line per change, not a second "disabled"');
   } finally { off(); }
@@ -592,8 +594,11 @@ test('sim peer: [simPeer].scriptRangeGate reaches the spawner as OPENMW_MP_SCRIP
 
 // OT3-278: the harness's per-swing triage lines ride at debug on a real server (core/triage.ts),
 // so at the default info level they never reach the log; other "[mp]" lines still do.
+// OT3-1078: except a SAMPLE of the hit rolls (one per HIT_ROLL_SAMPLE_MS) and the doc-stats line:
+// live had 125 of 127 blows miss and not one roll in the log to say why.
 test('sim peer: triage-only [mp] lines are debug unless triage diagnostics are on', async () => {
-  const { setTriageDiagnostics } = await import('../src/core/triage');
+  const { setTriageDiagnostics, resetTriageSampling } = await import('../src/core/triage');
+  resetTriageSampling();
   const NL = String.fromCharCode(10);
   const lines = '[mp] avatar hit roll: chance=80 skill=longblade=5 fatigue=1/1 weapon=w victim=v' + NL
     + '[mp] avatar doc stats: skills=27 longblade=100 level=3' + NL
@@ -608,9 +613,38 @@ test('sim peer: triage-only [mp] lines are debug unless triage diagnostics are o
       sup.ensure('world');
       spawned[0]!.child.stdout.emit('data', Buffer.from(lines));
     } finally { off(); setTriageDiagnostics(false); }
-    assert.equal(seen.length, on ? 4 : 1, `diagnostics ${on ? 'on' : 'off'}: ${seen.join(' | ')}`);
+    assert.equal(seen.length, on ? 4 : 3, `diagnostics ${on ? 'on' : 'off'}: ${seen.join(' | ')}`);
     assert.ok(seen.some((t) => t.includes('party level')));
+    assert.ok(seen.some((t) => t.includes('avatar hit roll')), 'a hit roll reaches the log');
+    assert.ok(seen.some((t) => t.includes('avatar doc stats')), 'the doc stats reach the log');
+    assert.equal(seen.some((t) => t.includes('OnDeath watch')), on, 'OnDeath watch only with diagnostics');
   }
+});
+
+test('OT3-1078: the peer hit-roll lines are sampled at info, one per HIT_ROLL_SAMPLE_MS', async () => {
+  const { peerTriageLevel, resetTriageSampling, setTriageDiagnostics, HIT_ROLL_SAMPLE_MS } = await import('../src/core/triage');
+  setTriageDiagnostics(false);
+  resetTriageSampling();
+  const roll = '[mp] avatar hit roll: chance=6 skill="HandToHand"=5 fatigue=158/160 weapon=none victim="imperial guard"';
+  assert.equal(peerTriageLevel(roll, 10_000), 'info', 'the first roll is sampled');
+  assert.equal(peerTriageLevel(roll.replace('6', '7'), 10_500), 'debug', 'the next within the window is not');
+  assert.equal(peerTriageLevel(roll, 10_000 + HIT_ROLL_SAMPLE_MS), 'info', 'the next window samples again');
+  assert.equal(peerTriageLevel('[mp] avatar doc stats: skills=27 longblade=5 level=1', 10_001), 'info');
+  assert.equal(peerTriageLevel('[mp] OnDeath watch +1s fargoth: valid=true', 10_001), 'debug');
+  setTriageDiagnostics(true);
+  try { assert.equal(peerTriageLevel(roll, 10_002), 'info', 'diagnostics on: every roll'); } finally { setTriageDiagnostics(false); resetTriageSampling(); }
+});
+
+// OT3-1086: the combat counters see EVERY peer line, the ones the per-second dedupe folds and the
+// debug-level rolls included: a per-player count built from the log would undercount both.
+test('OT3-1086: onLine is handed every peer line, repeats and debug-level lines included', () => {
+  const NL = String.fromCharCode(10);
+  const got: string[] = [];
+  const { sup, spawned } = harness({}, (t) => got.push(t));
+  sup.ensure('world');
+  const blow = '[mp] avatar blow: strength=0.5 success=0 victim="rat" -> applied by=#4';
+  spawned[0]!.child.stdout.emit('data', Buffer.from(blow + NL + blow + NL + '  ' + NL + '[mp] avatar hit roll: chance=9 skill="LongBlade"=5 fatigue=1/1 weapon=w victim="rat" by=#4' + NL));
+  assert.deepEqual(got, [blow, blow, '[mp] avatar hit roll: chance=9 skill="LongBlade"=5 fatigue=1/1 weapon=w victim="rat" by=#4']);
 });
 
 // OT3-478: the threat-lite target rule is switchable without a rebuild, always set like the gate.

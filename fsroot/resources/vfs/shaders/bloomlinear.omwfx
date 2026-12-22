@@ -160,7 +160,7 @@ fragment horizontal(target=RT_Horizontal, rt1=RT_NoMipmap) {
             float strength = gauss(float(x)/radius*2.0);
             normalize += strength;
             vec2 coord = omw_TexCoord + vec2(float(x), 0.0) / omw.resolution.xy;
-            vec3 texel = omw_Texture2D(RT_NoMipmap, coord).rgb;
+            vec3 texel = textureLod(RT_NoMipmap, coord, 0.0).rgb; // OT3-1498: level 0, no derivative in a per-pixel loop (FXC)
             sum += strength * texel;
         }
         sum /= normalize;
@@ -184,7 +184,7 @@ fragment vertical(target=RT_Vertical, rt1=RT_Horizontal) {
             float strength = gauss(float(y)/radius*2.0);
             normalize += strength;
             vec2 coord = omw_TexCoord + vec2(0.0, float(y)) / omw.resolution.xy;
-            vec3 texel = omw_Texture2D(RT_Horizontal, coord).rgb;
+            vec3 texel = textureLod(RT_Horizontal, coord, 0.0).rgb; // OT3-1498: level 0, no derivative in a per-pixel loop (FXC)
             sum += strength * texel;
         }
         sum /= normalize;

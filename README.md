@@ -20,7 +20,7 @@ WebAssembly, with a server that owns the world. By [Virtastic](https://virtastic
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-buy%20us%20a%20coffee-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/virtastic)
 [![YouTube](https://img.shields.io/badge/YouTube-Virtastic-FF0000?logo=youtube&logoColor=white)](https://www.youtube.com/@Virtastic-Apps)
 [![Reddit](https://img.shields.io/badge/Reddit-r%2Fvirtastic-FF4500?logo=reddit&logoColor=white)](https://www.reddit.com/r/virtastic)
-![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPLv3-blue)
+![License: GPL-3.0-or-later, server AGPL-3.0-or-later](https://img.shields.io/badge/license-GPLv3%20%2B%20AGPLv3-blue)
 ![Platform: Chrome desktop](https://img.shields.io/badge/browser-Chrome%20%2F%20Chromium-brightgreen)
 
 > **openmw-web is now OpenTES3.** This repository was renamed from `openmw-web` on 2026-12-01
@@ -79,8 +79,9 @@ Single player has three data routes, picked on the chooser's Morrowind step:
 2. **your own `Data Files` folder** (`?src=local`): read by the browser from your disk, never
    uploaded;
 3. **the hosted copy**: the server's `/mwdata`, only for a signed-in account whose `.esm`
-   files passed the ownership check. Retail data is never served to an anonymous or
-   unverified visitor (see [`docs/LEGAL.md`](docs/LEGAL.md); `server/test/singleplayer.test.ts`
+   files passed the ownership check (during the invite-only closed test, also for invited
+   testers: `[content] serveToInvited`). Retail data is never served to an anonymous or
+   uninvited, unverified visitor (see [`docs/LEGAL.md`](docs/LEGAL.md); `server/test/singleplayer.test.ts`
    pins it, and the deploy gate `ci/jenkins/sp-gate.sh` checks it on every deploy).
 
 Without the engine container in front (the gateway or world server publishing its own port
@@ -180,20 +181,49 @@ Desktop Chrome or Chromium with MEMORY64 (Chrome/Edge 133+): the engine needs
 SharedArrayBuffer + threads, WebGL2 via ANGLE, `EXT_clip_control`, and the File System
 Access API (Firefox 134+ also runs it, without the folder picker: own-data folders go through a file input). Safari and mobile are not supported.
 
-## License
+## License and use
 
-OpenTES3 is licensed under the GNU General Public License, version 3. It is a derivative
-work of OpenMW, which is itself GPLv3, so the combined work is GPLv3. The full text is in
-[`LICENSE`](LICENSE); bundled dependencies keep their own licenses (see
-[`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md)).
+OpenTES3 is free software. The engine and most of this repository are under the
+[GNU GPL v3 or later](LICENSE), because they are built on OpenMW, which is GPLv3. Our own
+multiplayer server in `server/` is under the [GNU AGPL v3 or later](server/LICENSE), apart
+from a few files ported from OpenMW that stay GPL. [`NOTICE`](NOTICE) has the exact map,
+the additional terms and the trademark policy; bundled dependencies keep their own licenses
+(see [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md)). In short:
+
+- **You may** use, study, modify and share OpenTES3, and run your own copy, under the
+  GPLv3 and the AGPLv3.
+- **You must:**
+  - keep the copyright notices, the `NOTICE` file and the "OpenTES3 by Virtastic" credit,
+    in the source and in the app's credits;
+  - mark your changes, and ship the source of what you distribute under the same licenses;
+  - if you run a modified server for other people over a network, offer those players the
+    complete source of your modified server, your changes included (AGPL);
+  - give your fork or service its own name.
+- **You may not:**
+  - call a fork, a modified version or a hosted copy "OpenTES3", or use the OpenTES3 or
+    Virtastic names or logo for it, or suggest that we made or endorse it;
+  - present the project, or our authors' work, as your own;
+  - host, stream, share or sell Bethesda's game data with this software without
+    Bethesda's permission: these licenses give no rights to it.
+
+The GPL lets anyone sell copies, or charge for hosting their own modified version, as long
+as they follow these terms; because OpenMW is GPL, that cannot be forbidden, and these
+terms do not try to.
 
 ### Game data and trademarks
 
-*The Elder Scrolls* and *Morrowind* are trademarks of ZeniMax Media / Bethesda Softworks.
-This project is not affiliated with, endorsed by, or associated with Bethesda or ZeniMax. No
-Morrowind game data is included or distributed here; you must own and supply your own
-legally-obtained copy. The engine is an independent, clean-room reimplementation (OpenMW)
-and ships no Bethesda assets.
+*The Elder Scrolls*, *Morrowind*, *Tribunal* and *Bloodmoon* are trademarks of ZeniMax
+Media / Bethesda Softworks, and the games' data files are their property. They are not
+covered by this project's licenses and are not ours to license. This project is not
+affiliated with, endorsed by, or associated with Bethesda or ZeniMax. No Morrowind game
+data is included or distributed in this repository. During the current invite-only closed
+test, play.opentes3.com streams a hosted copy of the data to invited testers; the open
+service streams it only to players who prove they own the game by uploading their own
+`.esm` files. Nobody else may host, stream or redistribute Bethesda's data through this
+software without Bethesda's permission.
+The engine is OpenMW, an independent reimplementation that ships no Bethesda assets.
+"OpenTES3" and "Virtastic" are Virtastic's names; see the trademark policy in
+[`NOTICE`](NOTICE).
 
 ## Community
 

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-267: THE PER-VIEWER ACTOR STREAM. A viewer never receives a puppet for an actor absent
 // from their phase.
 //
@@ -24,6 +24,7 @@
 import { BASE_PHASE } from './peertags';
 import { metrics } from '../metrics';
 import { log } from '../log';
+import { cellsVisible } from '../core/movement';
 
 export const MAX_TAG_SET_ID = 255;
 
@@ -42,8 +43,18 @@ export interface ActorPhaseSetsBody { cellKey: string; sets: Record<string, numb
 
 export const tagSetString = (keys: readonly string[]): string => [...keys].sort().join('+');
 
+// OT3-1165: A TAGGED ACTOR IS JUDGED BY THE CELL THAT TAGGED IT, WHEREVER IT STANDS. A content ref
+// is tagged by its HOME cell's phase view (peertags.ts: the facts are filed under the cell the
+// content places it in), and the tags travel with the body on the peer (mwmp/phases.cpp keys them
+// by RefNum). An NPC wanders: duma gro-lag2, enabled for one character at Khartag Point (-9,4),
+// stands 37 u from the border with -9,5. Every event the peer reported about him from -9,5 was
+// judged by -9,5, which no phase view tagged him in, so it reached every viewer. `tagHome` names
+// the cell whose tags (and whose viewer keys: a phase key is per cell) decide such a ref; a
+// content refKey is unique in the world, so one map answers for every cell.
 export class PhaseStreamState {
   private cells = new Map<string, CellTags>();
+  /** OT3-1165: refKey -> the cell whose WorldCellState.phaseRefs tags it. */
+  private homes = new Map<string, string>();
   /** Tests/diagnostics: how many times the ids of a cell ran out and restarted. */
   idWraps = 0;
 
@@ -55,6 +66,8 @@ export class PhaseStreamState {
     const tagged = phaseRefs ? Object.entries(phaseRefs).filter(([, k]) => Array.isArray(k) && k.length > 0) : [];
     // OT3-268: a variant's set ([K]) is named even when no content ref carries exactly it.
     const extra = extraSets.filter((k) => k.length > 0);
+    const prev = this.cells.get(cellKey);
+    if (prev) for (const ref of prev.refTags.keys()) if (this.homes.get(ref) === cellKey) this.homes.delete(ref);
     if (tagged.length === 0 && extra.length === 0) {
       if (!this.cells.delete(cellKey)) return undefined;
       return { cellKey, sets: {} };
@@ -62,6 +75,7 @@ export class PhaseStreamState {
     let c = this.cells.get(cellKey);
     if (!c) this.cells.set(cellKey, (c = { refTags: new Map(), ids: new Map(), byId: new Map(), next: 1 }));
     c.refTags.clear();
+    for (const [ref] of tagged) this.homes.set(ref, cellKey);
     const used = new Map<string, readonly string[]>();
     for (const [ref, keys] of tagged) {
       const sorted = [...keys].sort();
@@ -94,6 +108,23 @@ export class PhaseStreamState {
 
   /** Has the peer been sent active phases for this cell? */
   phased(cellKey: string): boolean { return this.cells.has(cellKey); }
+
+  /** OT3-1165: the cell whose tags decide `refKey` (undefined: no cell tags it). */
+  tagHome(refKey: string): string | undefined { return this.homes.get(refKey); }
+
+  /** OT3-1165: the cell an event about `refKey` reported from `cellKey` is judged in: the ref's
+   *  tag home when one tags it and `cellKey` is an exterior next to it (the actor wandered over the
+   *  border), else `cellKey` (an untagged ref is in every phase of any cell).
+   *  OT3-1446: ONLY A NEIGHBOUR. The peer files a wanderer under its home only from an exterior
+   *  next to it (actors.lua actorsByCell) and never streams a tagged body anywhere else; a ref
+   *  reported from a far or interior cell stands there as a relocated copy (a script's
+   *  PositionCell, OT3-678: Brallion in Fara's), whose cell, not its home, says who sees it.
+   *  Judged at home, the killer's own `dead` fact there refused every open of the body lying in
+   *  Fara's (s810 on 2cdbf4ea: absent_in_phase, the looted ring taken back). */
+  judgeCell(cellKey: string, refKey: string): string {
+    const home = this.homes.size === 0 ? undefined : this.homes.get(refKey);
+    return home !== undefined && cellsVisible(home, cellKey) ? home : cellKey;
+  }
 
   /** Is `refKey` in the phase `viewerKey` (undefined = base) of this cell? An unphased cell, or
    *  an untagged ref, is in every phase. */

@@ -27,8 +27,10 @@
 #include <components/misc/osguservalues.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/resource/imagemanager.hpp>
+#include <components/resource/materials.hpp>
 #include <components/sceneutil/glextensions.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
+#include <components/sceneutil/pbrlite.hpp>
 #include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/riggeometryosgaextension.hpp>
 #include <components/sceneutil/texturetype.hpp>
@@ -286,8 +288,30 @@ namespace Shader
     // This list is used both for detecting known texture types (including added normal maps etc.) and setting the
     // shader defines. Normal maps and normal height maps both get sent to the shader as a normal map, so the latter
     // must be detected separately.
+    // OT3-1170: glowMap is the enchantment glow (SceneUtil::addEnchantedGlow), apart from envMap.
     const char* defaultTextures[] = { "diffuseMap", "normalMap", "emissiveMap", "darkMap", "detailMap", "envMap",
-        "specularMap", "decalMap", "bumpMap", "glossMap" };
+        "specularMap", "decalMap", "bumpMap", "glossMap", "glowMap" };
+    // OT3-1242 (WF0): a map the visitor adds (auto use object normal / specular maps) gets a new unit
+    // and UV set 0 but no TexMat: a NIF UVController was built at load for the units bound then, so
+    // under a scrolling diffuse (waterfalls, lava, force fields) the relief stood still while the
+    // colour flowed. A normal or specular map with no TexMat of its own on a drawable whose diffuse
+    // has one reads the diffuse's coordinates (objects.vert normalMapFollowsDiffuse): it is named
+    // after the diffuse, so it is authored for its UVs. Decided from the final requirements, so a
+    // second visit (recreateShaders), which finds the added map as an ordinary one, decides alike.
+    bool mapFollowsDiffuse(const std::map<int, std::string>& textures, unsigned int texMatUnits, std::string_view name)
+    {
+        int diffuseUnit = -1, mapUnit = -1;
+        for (const auto& [unit, texName] : textures)
+        {
+            if (texName == "diffuseMap")
+                diffuseUnit = unit;
+            else if (texName == name)
+                mapUnit = unit;
+        }
+        const auto hasTexMat = [&](int unit) { return unit >= 0 && unit < 32 && (texMatUnits & (1u << unit)) != 0; };
+        return mapUnit >= 0 && hasTexMat(diffuseUnit) && !hasTexMat(mapUnit);
+    }
+
     bool isTextureNameRecognized(std::string_view name)
     {
         if (std::find(std::begin(defaultTextures), std::end(defaultTextures), name) != std::end(defaultTextures))
@@ -394,6 +418,26 @@ namespace Shader
                 }
             }
 
+            // OT3-1181: the diffuse texture's material class (materials.yaml) as two uniforms; the
+            // root state set carries the default (SceneUtil::addPbrLiteDefaults), so a texture of the
+            // default class costs nothing. matF0 = (f0 rgb, glass), matParams = (roughness with the
+            // grit floor and M2's painted bump, metal, painted scale, wet).
+            if (mPbrLite && diffuseMap != nullptr && diffuseMap->getImage(0))
+            {
+                const Resource::Material m
+                    = Resource::sharedMaterials(mImageManager.getVFS()).lookup(diffuseMap->getImage(0)->getFileName());
+                const osg::Vec4f f0(m.mF0[0], m.mF0[1], m.mF0[2], m.mGlass ? 1.f : 0.f);
+                const osg::Vec4f params(Resource::effectiveRoughness(m, mPbrPainted), m.mMetal,
+                    Resource::effectivePainted(m, mPbrPainted), m.mWet ? 1.f : 0.f);
+                if (f0 != SceneUtil::kPbrDefaultF0 || params != SceneUtil::kPbrDefaultParams)
+                {
+                    if (!writableStateSet)
+                        writableStateSet = getWritableStateSet(node);
+                    writableStateSet->addUniform(new osg::Uniform("matF0", f0));
+                    writableStateSet->addUniform(new osg::Uniform("matParams", params));
+                }
+            }
+
             if (mAutoUseNormalMaps && diffuseMap != nullptr && normalMap == nullptr && diffuseMap->getImage(0))
             {
                 std::string normalMapFileName = diffuseMap->getImage(0)->getFileName();
@@ -412,7 +456,8 @@ namespace Shader
                 {
                     Misc::StringUtils::replaceLast(normalMapFileName, ".", mNormalMapPattern + ".");
                     const VFS::Path::Normalized normalMapPath(normalMapFileName);
-                    if (mImageManager.getVFS()->exists(normalMapPath))
+                    // OT3-1157: or a map generated from this diffuse (ImageManager::namesakeMapExists).
+                    if (mImageManager.namesakeMapExists(normalMapPath))
                     {
                         image = mImageManager.getImage(normalMapPath);
                     }
@@ -465,7 +510,8 @@ namespace Shader
                 std::string specularMapFileName = diffuseMap->getImage(0)->getFileName();
                 Misc::StringUtils::replaceLast(specularMapFileName, ".", mSpecularMapPattern + ".");
                 const VFS::Path::Normalized specularMapPath(specularMapFileName);
-                if (mImageManager.getVFS()->exists(specularMapPath))
+                // OT3-1157: or a gloss map generated from this diffuse (level 2).
+                if (mImageManager.namesakeMapExists(specularMapPath))
                 {
                     osg::ref_ptr<osg::Image> image(mImageManager.getImage(specularMapPath));
                     osg::ref_ptr<osg::Texture2D> specularMapTex(new osg::Texture2D(image));
@@ -658,6 +704,9 @@ namespace Shader
         defineMap["diffuseParallax"] = reqs.mDiffuseHeight ? "1" : "0";
         defineMap["parallax"] = reqs.mNormalHeight ? "1" : "0";
         defineMap["reconstructNormalZ"] = reqs.mReconstructNormalZ ? "1" : "0";
+        defineMap["normalMapFollowsDiffuse"] = mapFollowsDiffuse(reqs.mTextures, reqs.mTexMatUnits, "normalMap") ? "1" : "0";
+        defineMap["specularMapFollowsDiffuse"]
+            = mapFollowsDiffuse(reqs.mTextures, reqs.mTexMatUnits, "specularMap") ? "1" : "0";
 
         writableStateSet->addUniform(mShaderManager.getConstUniform("colorMode", reqs.mColorMode));
         addedState->addUniform("colorMode");

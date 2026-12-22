@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-319, end to end: a peer-held NPC's death names the peer (the holder), so the kill tally
 // goes to who FOUGHT it (ActorAI combat target, relayed hits) under [sharing] killEffectCheck.
 
@@ -52,11 +52,11 @@ test('enforce: the NPC\'s combat target gets the tally, a witness who never foug
   assert.equal(tallies(s.far), 0);
 });
 
-test('observe (default): the witness is still counted for, as before', async (t) => {
+test('observe (default): the witness is not counted either (OT3-1452: the tally is the server\'s own delivery)', async (t) => {
   const s = await scene(t, 'observe');
   await fight(s);
   assert.equal(tallies(s.killer), 1);
-  assert.equal(tallies(s.watcher), 1);
+  assert.equal(tallies(s.watcher), 0);
   assert.equal(tallies(s.far), 0);
 });
 

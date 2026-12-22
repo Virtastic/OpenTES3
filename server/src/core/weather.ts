@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M7 per-region weather authority (PROTOCOL.md §M7). Exactly the M4 cell-authority
 // problem with the key swapped from cellKey to region, so it REUSES core/authority.ts
 // unchanged rather than cloning the state machine: one holder per region simulates the

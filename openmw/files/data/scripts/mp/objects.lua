@@ -74,12 +74,20 @@ local ownNet = {}
 local prevNet = {}
 local prevKept, prevDropped = 0, 0 -- per cell state, for the one line that says it
 local pendingSpawns = {} -- tempId -> GameObject (local drop awaiting ObjectSpawnAck)
+-- Finding 059 (the gap): tempId -> true for a pendingSpawns entry that came OUT of the local player's
+-- pack (fromInventory). Only such a refusal goes back into the pack; a script's or the peer's
+-- refused placement never was the player's.
+local pendingDrops = {}
 local tempCounter = 0
 local opCounter = 0
 local pendingOps = {} -- opId -> {op=, itemId=, n=, key=, obj=}
 local pendingTakes = {} -- opId -> {obj=, at=}: pickups awaiting the server's answer
 local bookReads = {} -- obj.id -> {obj=, ck=, addr=, rec=, before=, at=}: a placed book open to read (OT3-600)
 local BOOK_READ_WATCH_S = 600 -- how long an open book is watched for its window's Take
+-- Finding 074: takes made natively of our own drop before the server named it (ObjectSpawnAck):
+-- obj.id -> {obj=, ck=, rec=, n=, at=}; asked for by its net id once the ack maps one.
+local unackedTakes = {}
+local UNACKED_TAKE_S = 10
 local recentPickups = {} -- obj.id -> time (belt+braces beside the byId echo skip)
 local doorPending = {} -- obj.id -> {obj=, at=}
 local containerOpenPending = {} -- obj.id -> {obj=, at=}: deferred first read, see above
@@ -153,11 +161,32 @@ local function takeEcho(obj, on)
     return hit ~= nil
 end
 -- Every network enable/disable goes through here: the mute first, then the (deferred) apply.
+-- OT3-1580: obj.id -> true once a network apply set the ref this session (undoPreRestoreToggle).
+local netApplied = {}
 local function applyEnabled(obj, want)
+    netApplied[obj.id] = true
     noteEcho(obj, want) -- OT3-1027: before the watch moves (it reads the last queued value)
     enableWatch[obj.id] = want
     enablePending[obj.id] = { want = want, polls = 0 }
     pcall(function() obj.enabled = want end)
+end
+-- OT3-1580 (s1555 on 4af9ae17, both tries): A PRE-RESTORE TOGGLE THAT IS NOT REPORTED MUST NOT
+-- STAY ON THIS ENGINE EITHER. A relogged browser boots into its arrival cell and runs that cell's
+-- scripts on default locals before the Welcome: Therdon2Script read therdon.change 0 and Disabled
+-- Therdon2. avatars.lua no longer reports it (8113dcc5d), but the engine still held him disabled,
+-- and nothing put him back: A's disable-then-enable had cancelled out on the server (no fact, the
+-- content default), so the cell state lists him neither disabled nor enabled, and the restored
+-- doonce 1 keeps the script from enabling him. The engine goes back to the value it had before
+-- the toggle (a fresh engine's content default), muted like a network apply; the cell state then
+-- sets the ref as the character's world has it. A ref a network apply already set is left alone.
+function objects.undoPreRestoreToggle(obj, want)
+    if not obj or type(want) ~= 'boolean' then return false end
+    local okV, valid = pcall(function() return obj:isValid() end)
+    if not (okV and valid) or netApplied[obj.id] then return false end
+    local ok, en = pcall(function() return obj.enabled end)
+    if not ok or en == want then return false end
+    applyEnabled(obj, want)
+    return true
 end
 -- OT3-855 (s492): A SCRIPT'S TOGGLE OVERTAKES A NETWORK APPLY STILL IN FLIGHT. A cell state
 -- resent on a re-entry (takeref:'s hop to the ring) queued "ghosts disabled" -- the server's
@@ -192,13 +221,16 @@ end
 local viewOff = {}
 local viewQueue = {} -- { cellKey=, refs={ refKey -> bool } }, applied a few cells per frame
 local viewMuting = {} -- obj.id -> true: our own apply's script note, not worth a log line
-local viewStats = { full = 0, deltas = 0, cells = 0, off = 0, on = 0 }
+local viewStats = { full = 0, deltas = 0, cells = 0, off = 0, on = 0, members = 0 }
 local VIEW_CELLS_PER_TICK = 4
 -- Same poll, for locks a SCRIPT sets (a quest unlocking a door, a trap re-locking a chest):
 -- lockWatch only watches for 4 s after an activation, and a Lock with nobody touching the
 -- object was never seen. obj.id -> lock level (false = unlocked); doubles as the echo mute.
 local scriptLockWatch = {}
 local lockCauser = {} -- obj.id -> by, from the last scripted Lock / Unlock note on it
+-- OT3-1063 finding 148: the lock as it stood just BEFORE an activation (an I.Activation handler,
+-- which runs ahead of the standard action that turns a key). obj.id -> level (false = unlocked).
+local preActivateLock = {}
 -- OT3-366: the same poll for TRAPS. A probe disarms one and an activation springs one (the engine
 -- clears the trap either way); each engine kept its own, so a disarmed trap was armed again after
 -- a relog and for everyone else. obj.id -> trap spell id (false = none); doubles as the echo mute.
@@ -358,6 +390,50 @@ local function relocate(refKey, from, cellKey, m)
 end
 objects.relocate = relocate
 
+-- OT3-1063 (finding 048): A SHARED ACTOR AWAY FROM ITS HOME CELL (actors.lua atContentHome). The
+-- cell state of the cell it stands in names it in `visitors` (refKey -> {from = home, x, y, z,
+-- rotZ}), its home's in `away` (refKey -> {cell, x, y, z, rotZ}). A copy this engine still has at
+-- home, unmoved, is carried there (its home store loaded first, as for a relocation); any other
+-- copy is the holder's (its live crossings). A quest relocation of this character's own
+-- (`relocated`, OT3-271) is theirs and wins. Peer and clients alike.
+local function carryIfHome(refKey, from, toCellKey, m, why)
+    if relocated[refKey] ~= nil or type(m) ~= 'table' or type(toCellKey) ~= 'string'
+        or type(m.x) ~= 'number' or type(m.y) ~= 'number' or type(m.z) ~= 'number' then return false end
+    local obj = resolveRelocated(refKey, from)
+    if not (obj and inWorld(obj) and types.Actor.objectIsInstance(obj)) then return false end
+    if not (deps.atContentHomeFn and deps.atContentHomeFn(obj)) then return false end
+    if shared.cellKeyOf(obj.cell) == string.lower(toCellKey) then return false end
+    return deps.carryAwayFn(obj, toCellKey, m, why) and true or false
+end
+function objects.applyVisitor(refKey, cellKey, m)
+    return carryIfHome(refKey, type(m) == 'table' and m.from or nil, cellKey, m, 'visitor')
+end
+function objects.applyAway(refKey, homeCellKey, m)
+    return carryIfHome(refKey, homeCellKey, type(m) == 'table' and m.cell or nil, m, 'away')
+end
+-- OT3-1063 (finding 049): a cell state names every shared actor away from home that touches this
+-- cell (`visitors`, `away`); a copy this engine has away that it does not name, nor relocated for this
+-- character, is home again (actors.homeUnlessFiled). Returns how many were sent home.
+function objects.homeUnlessFiled(data)
+    if type(data) ~= 'table' or type(data.cellKey) ~= 'string' or not deps.homeUnlessFiledFn then
+        if not objects.homeSkipSaid then -- OT3-1378: said once
+            objects.homeSkipSaid = true
+            print('[mp] home check: not run (state ' .. tostring(type(data) == 'table' and data.cellKey or data)
+                .. ', homeUnlessFiledFn ' .. tostring(deps.homeUnlessFiledFn ~= nil) .. ')')
+        end
+        return 0
+    end
+    local filed = {}
+    local function note(refKey)
+        local obj = type(refKey) == 'string' and resolveRefKey(refKey) or nil
+        if obj then pcall(function() filed[obj.id] = true end) end
+    end
+    for refKey in pairs(type(data.visitors) == 'table' and data.visitors or {}) do note(refKey) end
+    for refKey in pairs(type(data.away) == 'table' and data.away or {}) do note(refKey) end
+    for refKey in pairs(relocated) do note(refKey) end
+    return deps.homeUnlessFiledFn(data.cellKey, filed)
+end
+
 local function cellKeyOfObj(obj)
     local cell = obj.cell
     if not cell then return deps.ownCellKeyFn() end
@@ -378,6 +454,28 @@ local isChargenCell = shared.isChargenCell
 local CHARGEN_OK = { Confiscated = true }
 objects.CHARGEN_OK = CHARGEN_OK
 
+-- OT3-1063 (finding 019): AND GETTING THE GOODS BACK. Filed (OT3-779), the goods sat in the thief's
+-- own view of that chest on the server, but breaking in could never reach them: the hand unlock,
+-- the open and the take were all dropped as chargen play, so the server never served the view and
+-- never heard the take. Within the session the engine's own copy still held them (an unreported
+-- take, the view kept them too); from the next session on the chest opened empty, forever. Seyda
+-- Neen is where most first arrests happen. The evidence chest (record stolen_goods, the one the
+-- engine files into, World::confiscateStolenItems) takes its open, its takes and puts and its hand
+-- unlock; nothing else in a chargen cell is reported, and a script's lock change on it stays local.
+local function isEvidenceChest(obj)
+    local ok, rid = pcall(function() return obj.recordId end)
+    return ok and type(rid) == 'string' and rid:lower() == 'stolen_goods'
+end
+objects.isEvidenceChest = isEvidenceChest
+
+-- May this event about `obj` leave a chargen cell? (pure: event name, object, body)
+function objects.chargenMayLeave(eventName, obj, extra)
+    if CHARGEN_OK[eventName] then return true end
+    if not isEvidenceChest(obj) then return false end
+    if eventName == 'ContainerOpen' or eventName == 'ContainerOpRequest' then return true end
+    return eventName == 'ObjectLock' and type(extra) == 'table' and extra.hand == true and extra.lockLevel == nil
+end
+
 local function sendAddressed(eventName, obj, extra)
     local addr = addrOf(obj)
     if not addr then
@@ -387,7 +485,7 @@ local function sendAddressed(eventName, obj, extra)
     extra = extra or {}
     for k, v in pairs(addr) do extra[k] = v end
     extra.cellKey = extra.cellKey or cellKeyOfObj(obj)
-    if isChargenCell(extra.cellKey) and not CHARGEN_OK[eventName] then
+    if isChargenCell(extra.cellKey) and not objects.chargenMayLeave(eventName, obj, extra) then
         dropOut(eventName, 'chargen-cell', tostring(extra.cellKey))
         return false
     end
@@ -486,6 +584,18 @@ local function setContainerContents(obj, items)
     -- permanently out of step with the server that is arbitrating it.
     local content = lootStore(obj, true)
     if not content then return end
+    -- OT3-1063 (finding 159): RESOLVED BEFORE THE SERVER'S LIST IS WRITTEN. A container fresh from
+    -- a cell load holds its fixed items unresolved (fillNonRandom); the first resolve() -- the
+    -- Container window's, the Barter window's for a merchant's crate (objects.ownedSources), the
+    -- seed read's -- sets every count to 0 and fills the record's list again
+    -- (ContainerStore::resolve). The row a WorldCellState wrote on entry was wiped by it: Arrille's
+    -- crate offered the iron tanto bought from it again after a relog (s1553 on 4af9ae17), and a
+    -- chest looted in an earlier session showed its loot back until the open's own ContainerState
+    -- corrected it. Resolved first, the reconcile below is the last word. A no-op on a resolved
+    -- store; an actor's inventory is not touched.
+    if types.Container.objectIsInstance(obj) then
+        pcall(function() content:resolve() end)
+    end
     -- On a LIVE actor this store is the whole inventory, EQUIPPED ITEMS INCLUDED, and the
     -- rewrite below destroys and recreates every object in it. Without this, applying a
     -- merchant's canonical stock stripped that merchant naked on every other client: the
@@ -564,6 +674,14 @@ end
 local function applyContainerDelta(obj, itemId, dn, st)
     local content = lootStore(obj, true)
     if not content then return end
+    -- OT3-1063 (finding 160): RESOLVED BEFORE THE DELTA, like setContainerContents (finding 159).
+    -- A Lua remove or moveInto out of an UNRESOLVED store (a chest nobody here has opened, every
+    -- chest on the peer) zeroes the item, then its delayed removal runs ContainerStore::remove
+    -- with resolve = true: resolve() zeroes every ref and refills the record's list, so the item
+    -- is back. A friend's take never left this copy of the chest. Resolved first, the delta sticks.
+    if types.Container.objectIsInstance(obj) then
+        pcall(function() content:resolve() end)
+    end
     itemId = worldmp.toLocal(itemId)
     -- OT3-975: the delta's stateful stacks (st): a filled gem sold in by another player lands
     -- filled here, and a take removes the stack that was bought (reconcile.applyDelta).
@@ -810,6 +928,12 @@ local function onItemActivate(object, actor)
     local ck = cellKeyOfObj(object)
     if isChargenCell(ck) then return nil end -- tutorial cells are local-only, by design
     local addr = addrOf(object)
+    -- Finding 074: OUR OWN DROP, NOT NAMED YET. A drop is placed at once and named by the
+    -- server's ObjectSpawnAck a round trip later; picked up again in between, nothing could name
+    -- it, the take ran natively unreported, and the server's placement stood: the item was back
+    -- in the world for everyone (and for us on the next load) while we held it too. The take
+    -- waits for the name: held here, and a click a moment later asks for it by its net id.
+    if not addr and objects.isUnackedDrop(object) then return false end
     if not addr then
         -- Nothing on the wire can name this object, so there is nothing to ask about. Native,
         -- and unreported -- the same outcome the old announce path had for it.
@@ -842,7 +966,16 @@ end
 -- took it, or a script removed it, and there is nothing of ours to report.
 function objects.pollBookReads(now)
     for id, r in pairs(bookReads) do
-        local okC, c = pcall(function() return r.obj:isValid() and r.obj.count or 0 end)
+        -- Finding 140: a Take that does not stack (no copy of the book in the pack yet) is not a
+        -- deletion. ActionTake -> ContainerStore::add copies the LiveCellRef WITH its RefNum and
+        -- registerPtr points the Lua object at the copy in our pack: the watched object stays
+        -- valid at count 1, now with a parentContainer. Only a Take onto a held copy (stacked)
+        -- leaves the world ref behind at count 0. Either way the book has left the world.
+        local okC, c = pcall(function()
+            if not r.obj:isValid() then return 0 end
+            if r.obj.parentContainer ~= nil then return 0 end
+            return r.obj.count or 0
+        end)
         if not okC or c == 0 then
             bookReads[id] = nil
             local gained = (packSnapshot()[r.rec] or 0) - r.before
@@ -861,6 +994,88 @@ function objects.pollBookReads(now)
     end
 end
 
+-- Finding 060: A WORLD ITEM PICKED UP WITH A WINDOW OPEN. A click on a loose item in the world
+-- with the inventory or a container window open is the engine's own pickup
+-- (InventoryWindow::pickUpObject): no activation at all reaches onItemActivate, so nothing asked
+-- the server, and the take was never recorded -- the item came back for this
+-- character on the next load, a dropped one stayed for everybody, and the gain read unexplained
+-- (live: Tarhiel's journal, picked up beside his corpse with its loot window open). The engine
+-- notes each such take (mp.takeWindowPickups, puppets.hpp WindowPickup); it is asked for here,
+-- after the fact, exactly as a book window's Take is (pollBookReads): a refusal takes the copy
+-- back out of the pack (an item still on the cursor too: DragAndDrop::onFrame ends a drag whose
+-- item count fell to 0). Nil-guarded: an engine baked before the hook has no takeWindowPickups.
+function objects.pollWindowPickups(now)
+    if not mp.takeWindowPickups or not deps.ownIdFn() then return end
+    local okT, picks = pcall(mp.takeWindowPickups)
+    if not okT or type(picks) ~= 'table' then return end
+    for _, pk in ipairs(picks) do
+        local obj = pk.ref
+        if obj and type(pk.recordId) == 'string' and pk.recordId ~= '' and not isChargenCell(pk.cellKey) then
+            bookReads[obj.id] = nil -- a book read earlier and picked up now: asked for once, here
+            local netId = objIdToNet[obj.id]
+            local addr = netId and { net = netId } or (pk.content and { ref = obj }) or nil
+            if not addr and objects.isUnackedDrop(obj) then
+                -- Finding 074: our own drop, not named yet: asked for once the ack names it.
+                unackedTakes[obj.id] = { obj = obj, ck = pk.cellKey, rec = pk.recordId,
+                    n = math.max(1, math.floor(tonumber(pk.count) or 1)), at = now }
+            elseif addr then
+                local n = math.max(1, math.floor(tonumber(pk.count) or 1))
+                opCounter = opCounter + 1
+                pendingTakes[opCounter] = { obj = obj, at = now, taken = { rec = pk.recordId, n = n } }
+                local body = { opId = opCounter, cellKey = pk.cellKey }
+                for k, v in pairs(addr) do body[k] = v end
+                body.itemId = worldmp.toNet(pk.recordId)
+                body.n = n
+                mp.sendEvent('ObjectTakeRequest', body)
+            end
+        end
+    end
+end
+
+-- Finding 074: is this object a drop of ours the server has not named yet (ObjectSpawnAck)?
+function objects.isUnackedDrop(obj)
+    if not obj then return false end
+    for _, o in pairs(pendingSpawns) do
+        if o == obj or o.id == obj.id then return true end
+    end
+    return false
+end
+
+-- Finding 074: a native take of an unnamed drop of ours, asked for once the ack names it. One
+-- the server refused to place (ObjectSpawnRefused) or never answered is our pack's already: the
+-- placement never stood, so there is nothing to ask.
+local function askUnackedTake(u, netId)
+    opCounter = opCounter + 1
+    pendingTakes[opCounter] = { obj = u.obj, at = core.getRealTime(), taken = { rec = u.rec, n = u.n } }
+    mp.sendEvent('ObjectTakeRequest', { opId = opCounter, cellKey = u.ck, net = netId,
+        itemId = worldmp.toNet(u.rec), n = u.n })
+end
+
+function objects.pollUnackedTakes(now)
+    for id, u in pairs(unackedTakes) do
+        local netId = objIdToNet[id]
+        if netId then
+            unackedTakes[id] = nil
+            netToObj[netId] = nil
+            objIdToNet[id] = nil
+            recentTakes[netId] = now
+            askUnackedTake(u, netId)
+        elseif not objects.isUnackedDrop(u.obj) or now - u.at > UNACKED_TAKE_S then
+            unackedTakes[id] = nil
+        end
+    end
+end
+
+-- OT3-1063 finding 148: an I.Activation handler (it runs before the standard action, so before a
+-- key turns): the lock as it stands now, for the player's own activations. Never vetoes.
+function objects.notePreActivateLock(obj, actor)
+    local player = deps and deps.playerFn and deps.playerFn()
+    if not (player and actor and actor.id == player.id and obj and obj:isValid()) then return end
+    local ok, level = pcall(function()
+        return types.Lockable.isLocked(obj) and types.Lockable.getLockLevel(obj) or false
+    end)
+    if ok then preActivateLock[obj.id] = level end
+end
 
 -- GLOBAL onActivate: pickups, doors, locks, containers all start here.
 function objects.onActivate(object, actor)
@@ -879,7 +1094,16 @@ function objects.onActivate(object, actor)
     -- below starts from "unlocked" and reports nothing for seconds. The server judges the swing
     -- and the ContainerOpen that follow by the lock it knows, so tell it first. A scripted
     -- unlock (lockCauser) is the poll's to report, with its causer.
-    if types.Lockable.objectIsInstance(object) and scriptLockWatch[object.id]
+    -- OT3-1063 finding 148: and when the cell poll has not read this lock yet (it runs once a
+    -- second; a chest opened with its key within a second of the cell loading), the lock as it
+    -- stood before the activation says it. Before, that key unlock was never sent: lockWatch
+    -- started from "unlocked", the poll's first read took "unlocked" as its baseline, and the
+    -- server kept the chest locked for this character (its contents never served, every take
+    -- refused as 'locked' and undone).
+    local lockBefore = scriptLockWatch[object.id]
+    if lockBefore == nil then lockBefore = preActivateLock[object.id] end
+    preActivateLock[object.id] = nil
+    if types.Lockable.objectIsInstance(object) and lockBefore
         and not lockCauser[object.id] and not types.Lockable.isLocked(object) then
         scriptLockWatch[object.id] = false
         sendAddressed('ObjectLock', object, { lockLevel = nil, hand = true }) -- OT3-381: a key opened it: the character's own
@@ -1131,6 +1355,149 @@ function objects.onBarterOpen(merchant, mode)
         barterSession.barter = barterSession.barter or mode == 'Barter'
     else
         barterSession = { obj = merchant, barter = mode == 'Barter', pack = pack }
+    end
+    -- OT3-1063 finding 113: what the Barter window also sells, as it stands before any trade.
+    if mode == 'Barter' and not barterSession.owned then
+        barterSession.owned = objects.ownedSources(merchant)
+        barterSession.stock = okc and stockNow or nil
+    end
+end
+
+-- OT3-1063 finding 113: A MERCHANT SELLS FROM ITS CRATES AND ITS SHELVES TOO. The engine's Barter
+-- window offers the merchant's own pack AND every container and loose item the merchant owns in
+-- the loaded cells (tradewindow.cpp setPtr: getContainersOwnedBy, getItemsOwnedBy), the
+-- vanilla rule. Retail has 13,536 merchant-owned loose items in 222 cells and 2,599 merchant-owned
+-- containers with fixed stock (Arrille's shelves, Elegal's barrels). A purchase from them moves
+-- the item out of the crate's store or deletes the loose item (ContainerItemModel::removeItem):
+-- no activation, no window pickup, no watch on the crate. Nothing reached the server, so the
+-- bought item was back on the shelf or in the crate for the buyer at the next load of the cell:
+-- buyable (or stealable) again, a duplicate every time. The sources are listed at the open, by
+-- owner (the merchant's own cell, where the shop is), and what left them is reported at the close.
+function objects.ownedSources(merchant)
+    local out = { crates = {}, shelf = {} }
+    local okC, cell = pcall(function() return merchant.cell end)
+    if not okC or not cell then return out end
+    local owner = string.lower(tostring(merchant.recordId or ''))
+    if owner == '' then return out end
+    pcall(function()
+        for _, obj in ipairs(cell:getAll()) do
+            local okO, o = pcall(function() return obj ~= merchant and obj.owner and obj.owner.recordId end)
+            local okE, en = pcall(function() return obj.enabled end)
+            if okO and type(o) == 'string' and string.lower(o) == owner and not (okE and en == false) then
+                if types.Container.objectIsInstance(obj) then
+                    -- The window resolves the crate's levelled lists; resolved first (OT3-655), the
+                    -- reading here is the stock it shows.
+                    pcall(function() types.Container.content(obj):resolve() end)
+                    local counts = snapshotContainer(obj, false)
+                    if counts then out.crates[#out.crates + 1] = { obj = obj, before = counts } end
+                elseif types.Item.objectIsInstance(obj) and types.Item.isCarriable(obj)
+                    and guard.rid(obj):sub(1, 5) ~= 'gold_' then -- coins are never sold
+                    local okN, n = pcall(function() return obj.count end)
+                    if okN and type(n) == 'number' and n >= 1 then
+                        out.shelf[#out.shelf + 1] = { obj = obj, rec = obj.recordId, n = math.floor(n),
+                            ck = cellKeyOfObj(obj), addr = addrOf(obj) }
+                    end
+                end
+            end
+        end
+    end)
+    return out
+end
+
+-- (pure) What the trade took from the merchant's crates and shelves. `avail` per record is what
+-- the pack gained beyond what the merchant's own pack lost (the engine sells from the merchant's
+-- pack first): a crate's fall, then a loose item gone from the world, is a purchase up to that.
+-- crates: { {before=, now=} }, shelf: { {rec=, n=, left=} } (left: the count still in the world).
+-- Returns { crates = { {i=, id=, n=} }, shelf = { {i=, n=} } }. A loose stack only partly bought
+-- (left between 0 and n) cannot be asked for (a take is the whole ref) and is left out.
+function objects.ownedTakes(packBefore, packNow, stockBefore, stockNow, crates, shelf)
+    local avail = {}
+    for id, n in pairs(packNow or {}) do
+        local sold = math.max(0, ((stockBefore or {})[id] or 0) - ((stockNow or {})[id] or 0))
+        local r = n - ((packBefore or {})[id] or 0) - sold
+        if r > 0 then avail[id] = r end
+    end
+    local out = { crates = {}, shelf = {} }
+    for i, c in ipairs(crates or {}) do
+        local ids = {}
+        for id in pairs(c.before or {}) do ids[#ids + 1] = id end
+        table.sort(ids)
+        for _, id in ipairs(ids) do
+            local n = math.min((c.before[id] or 0) - ((c.now or {})[id] or 0), avail[id] or 0)
+            if n > 0 then
+                out.crates[#out.crates + 1] = { i = i, id = id, n = n }
+                avail[id] = avail[id] - n
+            end
+        end
+    end
+    for i, s in ipairs(shelf or {}) do
+        if (s.left or 0) <= 0 then
+            local n = math.min(s.n or 0, avail[s.rec] or 0)
+            if n > 0 then
+                out.shelf[#out.shelf + 1] = { i = i, n = n }
+                avail[s.rec] = avail[s.rec] - n
+            end
+        end
+    end
+    return out
+end
+
+-- OT3-1063 finding 139: HOW MANY OF A LOOSE STACK ARE STILL ON THE SHELF. A whole stack bought is
+-- not a copy: ItemModel::moveItem hands the world ref itself to the buyer's pack (addNewStack
+-- copies the LiveCellRef with its RefNum, and registerPtr points the Lua object at the pack copy).
+-- The object listed at the open is then still valid, with its count (1), inside the player's
+-- inventory; read as "still on the shelf", the purchase was never reported (proof f694ab05,
+-- s1553: '1 crate and 0 shelf'). Only a ref still in the world, outside any container, counts.
+function objects.shelfLeft(obj, n)
+    local ok, left = pcall(function()
+        if not (obj and obj:isValid()) then return 0 end
+        if obj.parentContainer ~= nil or obj.cell == nil then return 0 end -- moved into a pack
+        return obj.count or 0
+    end)
+    if ok and type(left) == 'number' then return left end
+    return n
+end
+
+-- OT3-1063 finding 113: said at the close, before the merchant's watch is let go, so a crate's
+-- take settles with this trade's purse (a refused one is refunded, settleBarter). A crate the
+-- server has no row for yet is opened first with the stock it held before the trade (the
+-- first-opener read, or the holder's seed: the take waits behind it). A loose item is asked for
+-- after the fact, as a book window's Take is (OT3-600): a refusal takes the copy back out.
+function objects.reportOwnedSources(session, packNow, linkWatch)
+    local owned = session and session.owned
+    if not owned or (#owned.crates == 0 and #owned.shelf == 0) then return end
+    for _, c in ipairs(owned.crates) do c.now = snapshotContainer(c.obj, false) or c.before end
+    for _, s in ipairs(owned.shelf) do s.left = objects.shelfLeft(s.obj, s.n) end
+    local stockNow = session.obj and session.obj:isValid() and snapshotContainer(session.obj, true) or nil
+    local t = objects.ownedTakes(session.pack, packNow, session.stock, stockNow or session.stock, owned.crates, owned.shelf)
+    local opened = {}
+    for _, tk in ipairs(t.crates) do
+        local c = owned.crates[tk.i]
+        if not opened[tk.i] then
+            opened[tk.i] = true
+            sendAddressed('ContainerOpen', c.obj, { contents = countsToItems(c.before) })
+        end
+        objects.sendContainerOp(c.obj, 'take', tk.id, tk.n, linkWatch)
+    end
+    for _, tk in ipairs(t.shelf) do
+        local s = owned.shelf[tk.i]
+        if s.addr and not isChargenCell(s.ck) then
+            opCounter = opCounter + 1
+            pendingTakes[opCounter] = { obj = s.obj, at = core.getRealTime(), taken = { rec = s.rec, n = tk.n } }
+            -- OT3-1063 finding 114: linked to the trade's purse like a crate's take, so a refused
+            -- shelf purchase is refunded (settleBarter) and not only taken back out of the pack.
+            if linkWatch and linkWatch.live and linkWatch.gold ~= nil then
+                pendingTakes[opCounter].barter = linkWatch
+                linkWatch.takes = linkWatch.takes or {}
+                linkWatch.takes[#linkWatch.takes + 1] = opCounter
+            end
+            local body = { opId = opCounter, cellKey = s.ck, itemId = worldmp.toNet(s.rec), n = tk.n }
+            for k, v in pairs(s.addr) do body[k] = v end
+            mp.sendEvent('ObjectTakeRequest', body)
+        end
+    end
+    if #t.crates + #t.shelf > 0 then
+        print('[mp] barter: ' .. #t.crates .. ' crate and ' .. #t.shelf .. ' shelf purchases from ' .. guard.rid(session.obj) .. ' reported')
     end
 end
 
@@ -1385,13 +1752,18 @@ function objects.barterSettle(delta, moved)
     elseif vb ~= vs then f = delta / (vb - vs) end
     if not (f > 0) then f = 1 end -- also NaN
     f = math.min(f, 10)
-    local player = 0
+    -- OT3-1063 finding 030: ROUNDED ONCE, for the refused value as a whole. Rounded per item, a
+    -- sale refused whole came back a coin short or over: live on release 3c (2026-12-01 11:45:18,
+    -- Ra'Virr) a new account's 14-item sale, every put refused (containment), left a purse op of
+    -- -1 that the server refused as exceeds_sold and noted against the honest player as a
+    -- merchant_gold_refused anomaly. Rounded once, a trade refused whole is undone exactly.
+    local refusedNet = 0
     for _, m in ipairs(moved) do
         if m.refused then
-            local p = math.floor(m.value * f + 0.5)
-            if m.op == 'take' then player = player + p else player = player - p end
+            if m.op == 'take' then refusedNet = refusedNet + m.value else refusedNet = refusedNet - m.value end
         end
     end
+    local player = math.floor(refusedNet * f + 0.5)
     -- Never refund more than the trade paid in, nor claw back more than it paid out.
     if delta >= 0 then player = math.min(player, delta) else player = math.max(player, delta) end
     return delta - player, player
@@ -1434,6 +1806,10 @@ function objects.barterSettleCheck(w)
         local p = pendingOps[id]
         if p and not p.resolved then barterOpen[w] = true return end
     end
+    -- OT3-1063 finding 114: a shelf purchase's take (ObjectTakeRequest) is waited for too.
+    for _, id in ipairs(w.takes or {}) do
+        if pendingTakes[id] then barterOpen[w] = true return end
+    end
     settleBarter(w)
 end
 local function noteBarterOp(op, refused)
@@ -1456,6 +1832,9 @@ function objects.onBarterClose()
             local body = objects.barterBody(session.pack or {}, packSnapshot())
             if body then sendAddressed('BarterDone', session.obj, body) end
         end)
+        -- OT3-1063 finding 113: the merchant's crates and shelves, while its watch still links the purse.
+        guard.entry('barterClose.ownedSources', objects.reportOwnedSources, session, packSnapshot(),
+            containerWatch[session.obj.id])
     end
     for id, watch in pairs(containerWatch) do
         if watch.live and watch.obj and watch.obj:isValid() then
@@ -1481,6 +1860,39 @@ function objects.onBarterClose()
     for id, pending in pairs(containerOpenPending) do
         if pending.live then containerOpenPending[id] = nil end
     end
+end
+
+-- OT3-1659 (finding 177 follow-up, proof 16cdd7c5 s1576): AN ITEM THE PEER'S ACTOR DROPPED ON A
+-- SCRIPT ORDER IS THE WORLD'S, WHEREVER THE AVATARS STAND. The peer reports a runtime item only
+-- within DROP_DETECT_RANGE of an avatar (below), and S'Vandra stands 648 u from the Hlormaren
+-- Dome's entrance: her bracer fell on the peer and nobody ever saw it. scriptorders.lua names the
+-- drop it is about to make (record, count, the actor's cell); the item that appears for it in that
+-- cell within ORDER_DROP_S is reported as a placement whatever the distance.
+local ORDER_DROP_S, ORDER_DROP_MAX = 10, 64
+local orderDrops = {} -- { rid = lower record id, n = count left, cellKey, at }
+function objects.expectOrderDrop(actor, recordId, n, now)
+    if type(recordId) ~= 'string' or recordId == '' then return end
+    local ok, ck = pcall(cellKeyOfObj, actor)
+    if #orderDrops >= ORDER_DROP_MAX then table.remove(orderDrops, 1) end
+    orderDrops[#orderDrops + 1] = { rid = string.lower(recordId), n = math.max(1, math.floor(tonumber(n) or 1)),
+        cellKey = ok and ck or nil, at = now or core.getRealTime() }
+end
+function objects.takeOrderDrop(item, now)
+    if #orderDrops == 0 then return false end
+    now = now or core.getRealTime()
+    local okr, rid = pcall(function() return string.lower(tostring(item.recordId)) end)
+    local okc, ck = pcall(cellKeyOfObj, item)
+    for i = #orderDrops, 1, -1 do
+        local e = orderDrops[i]
+        if now - e.at > ORDER_DROP_S then
+            table.remove(orderDrops, i)
+        elseif okr and e.rid == rid and (e.cellKey == nil or (okc and e.cellKey == ck)) then
+            e.n = e.n - (tonumber(item.count) or 1)
+            if e.n <= 0 then table.remove(orderDrops, i) end
+            return true
+        end
+    end
+    return false
 end
 
 -- GLOBAL onItemActive: an item object appeared in the world. Content items fire this on
@@ -1510,6 +1922,10 @@ function objects.onItemActive(item)
     -- stayed on the peer's engine alone -- you could not pick your arrows back up. Named as
     -- a placement (no owner, no conservation debit) when it appears near any avatar.
     if mp.isSystem() then
+        if objects.takeOrderDrop(item) then -- OT3-1659: a script order's drop, at any distance
+            objects.requestSpawn(item, nil, nil, false)
+            return
+        end
         if not (deps.allAvatarsFn and item.cell) then return end
         for _, av in ipairs(deps.allAvatarsFn()) do
             local okd, d = pcall(function() return (item.position - av.position):length() end)
@@ -1587,6 +2003,7 @@ function objects.requestSpawn(obj, posOverride, cellKeyOverride, fromInventory, 
     local forId = actor == true and objects.privateSpawnFor[obj.id] or nil
     if forId ~= nil then objects.privateSpawnFor[obj.id] = nil end
     pendingSpawns[tempCounter] = obj
+    pendingDrops[tempCounter] = fromInventory == true or nil
     local pos = posOverride or obj.position
     local okYaw, rotZ = pcall(function() return obj.rotation:getYaw() end)
     if not okYaw or rotZ ~= rotZ then rotZ = 0 end -- NaN pre-placement
@@ -1622,6 +2039,15 @@ handlers.MP_ObjectSpawnAck = function(data)
     if data.tempId == nil then return end -- no key, nothing to clear: t[nil] = nil throws, and a throwing handler goes silent
     local obj = pendingSpawns[data.tempId]
     pendingSpawns[data.tempId] = nil
+    pendingDrops[data.tempId] = nil
+    -- Finding 074: picked up again before this ack named it: the take is asked for now.
+    local u = obj and data.netId and unackedTakes[obj.id]
+    if u then
+        unackedTakes[obj.id] = nil
+        recentTakes[data.netId] = core.getRealTime()
+        askUnackedTake(u, data.netId)
+        return
+    end
     if not (obj and obj:isValid() and data.netId) then return end
     -- Own-Place-echo decision: keep OUR local object as the net object (no flicker);
     -- the Place broadcast that follows finds the netId mapped and skips.
@@ -1636,11 +2062,21 @@ end
 -- this the item sat in the world unnetted forever, invisible to everyone else.
 handlers.MP_ObjectSpawnRefused = function(data)
     local obj = data and pendingSpawns[data.tempId]
-    if data and data.tempId ~= nil then pendingSpawns[data.tempId] = nil end
+    local drop = data and data.tempId ~= nil and pendingDrops[data.tempId] == true
+    if data and data.tempId ~= nil then pendingSpawns[data.tempId] = nil; pendingDrops[data.tempId] = nil end
     if obj and obj:isValid() and types.Actor.objectIsInstance(obj) then
         -- The holder's naming of a runtime actor was refused (a full cell): it stays a local
         -- creature nobody else sees, which is the pre-2026-09-11 state, not an item to pocket.
         print('[mp] net actor naming refused: ' .. tostring(data and data.reason))
+        return
+    end
+    if obj and not drop then
+        -- Finding 059 (the gap): a script's PlaceItem (or the peer's placement) the server refused
+        -- (reach, rate, a full cell) never came out of anybody's pack. Putting it there was an item
+        -- from nowhere (and an unexplained increase); the server refused the placement, so it goes.
+        -- The player dropped nothing: nothing is said.
+        print(string.format('[mp] refused placement of %s removed (%s)', guard.rid(obj), tostring(data and data.reason)))
+        pcall(function() if obj:isValid() then obj:remove() end end)
         return
     end
     local player = deps.playerFn()
@@ -1761,6 +2197,8 @@ handlers.MP_ObjectPlace = function(data)
         netToObj[data.netId] = obj
         objIdToNet[obj.id] = data.netId
         netSpawned[obj.id] = true
+        -- OT3-1477: puppeted now, not by the next attach sweep: a blow in between landed here.
+        if deps.netActorPlacedFn then pcall(deps.netActorPlacedFn, obj, data.cellKey) end
         netActorCount = netActorCount + 1
         pcall(function() mp.set('netActors', tostring(netActorCount)) end) -- scenario mirror
         return
@@ -1830,6 +2268,13 @@ handlers.MP_ObjectTakeResult = function(data)
     local op = data and pendingTakes[data.opId]
     if not op then return end
     pendingTakes[data.opId] = nil
+    -- OT3-1063 finding 114: a shelf purchase settles with its trade's purse (refused: refunded).
+    if op.barter and op.taken then
+        op.barter.moved = op.barter.moved or {}
+        op.barter.moved[#op.barter.moved + 1] = { op = 'take', refused = not data.ok,
+            value = recordValue(op.taken.rec) * (op.taken.n or 1) }
+        objects.barterSettleCheck(op.barter)
+    end
     if not data.ok then
         -- SAY SO. A refused pickup is an item that did not move when the player clicked it, and
         -- silence there reads as a broken game. The reasons are read out of worldstate.ts by
@@ -1854,7 +2299,7 @@ handlers.MP_ObjectTakeResult = function(data)
                 local item = types.Actor.inventory(player):find(op.taken.rec)
                 if item then item:remove(math.min(op.taken.n, item.count)) end
             end)
-            print(string.format('[mp] book take refused (%s): %s x %s %s', tostring(data.reason), tostring(op.taken.rec),
+            print(string.format('[mp] native take refused (%s): %s x %s %s', tostring(data.reason), tostring(op.taken.rec),
                 guard.int(op.taken.n), okR and 'removed from the pack' or ('NOT removed: ' .. tostring(err))))
         end
         return -- the relayed ObjectDelete tidies the view if somebody else took it
@@ -2023,13 +2468,26 @@ end
 local function applyMerchantGold(obj, gold)
     if not (obj and obj:isValid()) or type(gold) ~= 'number' then return end
     if not types.Actor.objectIsInstance(obj) then return end
-    pcall(function() types.Actor.setBarterGold(obj, math.max(0, math.floor(gold))) end)
+    local canon = math.max(0, math.floor(gold))
     -- The purse delta we report on close is (now - baseline). The baseline was read from the
     -- LOCAL purse before the canonical figure arrived, so closing a shop without trading
     -- after somebody else had sent the server's delta of (canonical - local): every second
-    -- trader left the merchant broke.
-    local watch = containerWatch[obj.id]
-    if watch and watch.gold ~= nil then watch.gold = math.max(0, math.floor(gold)) end
+    -- trader left the merchant broke. So the baseline becomes the canonical figure.
+    -- OT3-1438: ...and what THIS window already paid in or out since that baseline stays on top
+    -- of it. An enchantment (or any fee, or a sale) made before the server's figure landed was
+    -- wiped by it: the purse was set back to the canonical 900 and rebased there, the close
+    -- measured 0 and sent no purse op, and the 2936 B paid Galbedir went nowhere (s1335 on
+    -- 2cdbf4ea: the ContainerState answering B's first open after a relog came after the fee).
+    local watch, pend = containerWatch[obj.id], containerOpenPending[obj.id]
+    local base = (watch and watch.gold) or (pend and pend.live and pend.gold) or nil
+    local made = 0
+    if base ~= nil then
+        local okg, cur = pcall(function() return types.Actor.getBarterGold(obj) end)
+        if okg and type(cur) == 'number' then made = math.floor(cur - base) end
+    end
+    pcall(function() types.Actor.setBarterGold(obj, math.max(0, canon + made)) end)
+    if watch and watch.gold ~= nil then watch.gold = canon end
+    if pend and pend.live and pend.gold ~= nil then pend.gold = canon end
 end
 
 handlers.MP_ContainerState = function(data)
@@ -2359,6 +2817,15 @@ end
 -- back to base (untagged). No phaseRefs -- every unphased cell, and every player client --
 -- leaves nothing tagged, exactly as before.
 local phaseTagged = {} -- cellKey -> { refKey -> { obj = GameObject, keys = { ... } } }
+-- OT3-1165: obj.id -> the cell whose phase view tagged it (its TAG HOME). The tags ride the body
+-- wherever it walks (mwmp/phases.cpp keys them by RefNum), but the server names a cell's tag sets
+-- (ActorPhaseSets) and judges a viewer's phase key per cell, from the cell that tagged the ref.
+-- So actors.lua streams a tagged actor under its tag home, never untagged from a cell that does
+-- not know its tags (duma gro-lag2, A's alone, wandered from -9,4 into -9,5 and every client
+-- puppeted him there). Peer only, like the tags.
+local phaseHome = {}
+function objects.phaseHomeOf(obj) return phaseHome[obj.id] end -- a valid object: no closure at 20 Hz
+function objects.anyPhaseHome() return next(phaseHome) ~= nil end
 local function applyPhaseRefs(cellKey, phaseRefs)
     if not (mp.isSystem() and mp.setRefPhases) or type(cellKey) ~= 'string' then return end
     local was = phaseTagged[cellKey] or {}
@@ -2369,11 +2836,15 @@ local function applyPhaseRefs(cellKey, phaseRefs)
             if obj and obj:isValid() and type(keys) == 'table' then
                 pcall(mp.setRefPhases, obj, keys)
                 now[refKey] = { obj = obj, keys = keys }
+                phaseHome[obj.id] = cellKey
             end
         end
     end
     for refKey, e in pairs(was) do
-        if not now[refKey] and e.obj:isValid() then pcall(mp.setRefPhases, e.obj, {}) end
+        if not now[refKey] then
+            if e.obj:isValid() then pcall(mp.setRefPhases, e.obj, {}) end
+            if phaseHome[e.obj.id] == cellKey then phaseHome[e.obj.id] = nil end
+        end
     end
     phaseTagged[cellKey] = next(now) and now or nil
     if next(now) then print('[mp] phase refs ' .. objects.phaseDump(cellKey)) end
@@ -2396,6 +2867,24 @@ end
 -- container and enabled ref after it in the cell -- on every resend. A section that is not a
 -- table at all is skipped (sectionOf), the others still apply.
 local function sectionOf(t) return type(t) == 'table' and t or {} end
+
+-- OT3-1676: crossState= on the page's [telemetry] line: real ms from this client's cell change
+-- (global.lua puppetTick, the moment it tells the server) to the server's WorldCellState for that
+-- cell being applied. Published as running totals 'n:ms' (state.crossState); the page takes the 5 s
+-- delta. Only the first state for the new cell counts; a later resend or a neighbour cell does not.
+local crossState = { key = nil, t0 = 0, n = 0, ms = 0 }
+function objects.noteCellChange(key)
+    crossState.key = key ~= nil and string.lower(tostring(key)) or nil
+    crossState.t0 = core.getRealTime()
+end
+local function noteCellStateApplied(cellKey)
+    if crossState.key == nil or type(cellKey) ~= 'string' or string.lower(cellKey) ~= crossState.key then return end
+    crossState.key = nil
+    crossState.n = crossState.n + 1
+    crossState.ms = crossState.ms + math.max(0, (core.getRealTime() - crossState.t0) * 1000)
+    pcall(function() mp.set('crossState', tostring(crossState.n) .. ':' .. tostring(math.floor(crossState.ms + 0.5))) end)
+end
+
 handlers.MP_WorldCellState = function(data)
     local named = {}
     for _, place in ipairs(sectionOf(data.placed)) do
@@ -2499,6 +2988,13 @@ handlers.MP_WorldCellState = function(data)
             guard.entry('WorldCellState.foreign', relocate, refKey, type(m) == 'table' and m.from or nil, data.cellKey, m)
         end
     end
+    for refKey, m in pairs(sectionOf(data.visitors)) do -- OT3-1063 (finding 048)
+        guard.entry('WorldCellState.visitors', objects.applyVisitor, refKey, data.cellKey, m)
+    end
+    for refKey, m in pairs(sectionOf(data.away)) do
+        guard.entry('WorldCellState.away', objects.applyAway, refKey, data.cellKey, m)
+    end
+    guard.entry('WorldCellState.home', objects.homeUnlessFiled, data) -- OT3-1063 (finding 049)
     for _, refKey in ipairs(sectionOf(data.disabled)) do
         guard.entry('WorldCellState.disabled', function()
             local obj = resolveRefKey(refKey)
@@ -2532,6 +3028,7 @@ handlers.MP_WorldCellState = function(data)
             end)
         end
     end
+    noteCellStateApplied(data.cellKey) -- OT3-1676
 end
 
 -- OT3-723: MIRROR THE CHARACTER'S VIEW INTO THIS ENGINE. World::enable records a script note
@@ -2571,6 +3068,34 @@ local function applyViewCell(cellKey, refs)
     viewStats.cells = viewStats.cells + 1
 end
 
+-- Finding 117 (OT3-1580): the character's own locals of refs a client script reads from another
+-- cell (Therdon2Script at the smithy reads Therdon's `change`, filed under the tavern). They come
+-- with the full PhaseView (`members`): the cell's store is loaded, the ref resolved, and each local
+-- set by the same path as a cell-state replay, so the script reads the character's value after a
+-- relog instead of 0. The cell state replays them again when the cell loads (same values).
+local function applyViewMembers(cellKey, refs)
+    if type(cellKey) ~= 'string' or isChargenCell(cellKey) or type(refs) ~= 'table' or not (deps and deps.memberVarFn) then return end
+    local loaded = false
+    for refKey, vars in pairs(refs) do
+        guard.entry('PhaseView.members', function()
+            if type(refKey) ~= 'string' or type(vars) ~= 'table' then return end
+            local obj = resolveRefKey(refKey)
+            if not (obj and obj:isValid()) and not loaded then
+                loaded = true
+                loadCellStore(cellKey)
+                obj = resolveRefKey(refKey)
+            end
+            if not (obj and obj:isValid()) then return end
+            for name, value in pairs(vars) do
+                if type(name) == 'string' and type(value) == 'number' then
+                    deps.memberVarFn({ ref = obj, name = name, value = value, replay = true })
+                    viewStats.members = viewStats.members + 1
+                end
+            end
+        end)
+    end
+end
+
 handlers.MP_PhaseView = function(data)
     if mp.isSystem() or type(data) ~= 'table' or type(data.cells) ~= 'table' then return end
     if data.full == true then
@@ -2594,6 +3119,15 @@ handlers.MP_PhaseView = function(data)
             end
         end
         for cellKey, refs in pairs(back) do viewQueue[#viewQueue + 1] = { cellKey = cellKey, refs = refs } end
+        if type(data.members) == 'table' then -- finding 117 (OT3-1580)
+            for cellKey, refs in pairs(data.members) do
+                if type(cellKey) == 'string' and type(refs) == 'table' then
+                    -- OT3-1580: first, ahead of the 150-odd far cells: the arrival cell's scripts
+                    -- read these as soon as the restore gate opens.
+                    table.insert(viewQueue, 1, { cellKey = cellKey, members = refs })
+                end
+            end
+        end
         viewStats.full = viewStats.full + 1
         print('[mp] phase view: ' .. tostring(#viewQueue) .. ' cells queued')
         return
@@ -2612,7 +3146,7 @@ function objects.viewTick()
     local n = 0
     while n < VIEW_CELLS_PER_TICK and #viewQueue > 0 do
         local e = table.remove(viewQueue, 1)
-        applyViewCell(e.cellKey, e.refs)
+        if e.members then applyViewMembers(e.cellKey, e.members) else applyViewCell(e.cellKey, e.refs) end
         n = n + 1
     end
     if #viewQueue == 0 then
@@ -2622,9 +3156,21 @@ function objects.viewTick()
 end
 
 -- For the tests and the scenario probe: what the mirror did, and whether refKey is held off by it.
+-- Finding 130 (OT3-1594): a content ref in a cell that may not be loaded (its store is loaded the
+-- way applyViewMembers does), for quests.lua's cross-cell member-write watches.
+function objects.resolveInCell(cellKey, refKey)
+    if type(refKey) ~= 'string' then return nil end
+    local obj = resolveRefKey(refKey)
+    if obj and obj:isValid() then return obj end
+    loadCellStore(cellKey)
+    obj = resolveRefKey(refKey)
+    if obj and obj:isValid() then return obj end
+    return nil
+end
+
 function objects.viewMirror(refKey)
     local s = { full = viewStats.full, deltas = viewStats.deltas, cells = viewStats.cells, off = viewStats.off,
-        on = viewStats.on, queued = #viewQueue }
+        on = viewStats.on, members = viewStats.members, queued = #viewQueue }
     if refKey ~= nil then s.held = viewOff[refKey] ~= nil end
     return s
 end
@@ -2704,6 +3250,16 @@ function objects.claimEnableNote(n)
         n._claimed = false
         return false
     end
+    -- OT3-1080: A FORK'S VARIANT IS THE PEER'S OWN COPY (variants.lua: world.createObject, placed
+    -- and enabled for one phase). Its enable is no world state anyone could address: reported, it
+    -- was refused here as 'OUTBOUND DROPPED: ObjectEnabled why=unaddressable <npc>' at every fork,
+    -- which read like the cause of a bystander's broken view. The server already knows the variant
+    -- (it asked for it); nothing goes out and nothing is logged.
+    if variants.isVariant(obj) then
+        enableWatch[obj.id] = on
+        n._claimed = false
+        return false
+    end
     -- OT3-278: the ref usually does NOT resolve here (unloaded cell): obj.recordId needs the
     -- live object and throws "Object is not available"; obj.id does not. Read it guarded.
     local okR, rid = pcall(function() return obj.recordId end)
@@ -2759,12 +3315,15 @@ local EFFECT_KINDS = {
     kill = true, move = true, ai = true, combat = true,
     -- OT3-291: order-only kinds (a client-class script on a puppet; never applied here).
     aisetting = true, cast = true, spell = true, stat = true, resurrect = true,
+    werewolf = true, -- OT3-1652: BecomeWerewolf / UndoWerewolf on a puppet NPC
+    drop = true, -- OT3-1659: Drop from a puppet's inventory (a freed slave's bracers)
+    arm = true, -- OT3-1665: AddItem of a weapon/ammo on a living puppet (Golena Sadri's arrows)
 }
 objects.EFFECT_KINDS = EFFECT_KINDS
 
 local function effectArgs(n)
     local k = n.kind
-    if k == 'additem' or k == 'removeitem' then
+    if k == 'additem' or k == 'removeitem' or k == 'drop' or k == 'arm' then -- drop: OT3-1659, arm: OT3-1665
         return { item = n.recordId, count = math.floor(tonumber(n.count) or 1) }
     elseif k == 'setdelete' then
         return { deleted = n.on == true }
@@ -2786,6 +3345,8 @@ local function effectArgs(n)
         return { spell = n.recordId, target = n.target }
     elseif k == 'spell' then
         return { spell = n.recordId, added = n.on == true }
+    elseif k == 'werewolf' then -- OT3-1652
+        return { on = n.on == true }
     elseif k == 'stat' then -- recordId "set:health" | "mod:magicka" | "modcurrent:fatigue"
         local op, name = tostring(n.recordId or ''):match('^(%a+):(%a+)$')
         return { op = op, stat = name, value = tonumber(n.value) or 0 }
@@ -2841,6 +3402,14 @@ function objects.applyInvDeltas(deltas)
         local store = obj and not invDeltaApplied[obj.id] and lootStore(obj, true)
         if store then
             invDeltaApplied[obj.id] = true
+            -- OT3-1063 (finding 161): RESOLVED BEFORE THE DELTA, like applyContainerDelta (160). The
+            -- refs named here are the ones nobody opened (no server row), so a chest is almost
+            -- always unresolved: a quest's removal (item:remove) was undone by the delayed
+            -- ContainerStore::remove's resolve() (the record's list refilled), and a gift added
+            -- before it in the same pass rolled that refill too. A no-op on an actor's inventory.
+            if types.Container.objectIsInstance(obj) then
+                pcall(function() store:resolve() end)
+            end
             pcall(function()
                 for id, n in pairs(delta) do
                     if type(id) == 'string' and type(n) == 'number' and n == math.floor(n) and n ~= 0 then
@@ -3151,12 +3720,14 @@ function objects.tick(now)
     for opId, op in pairs(pendingTakes) do
         if now - op.at > 10 then pendingTakes[opId] = nil end -- an unanswered take is a native no-op
     end
+    guard.step('objects.windowPickups', function() objects.pollWindowPickups(now) end) -- finding 060, before the book reads
     guard.step('objects.bookReads', function() objects.pollBookReads(now) end) -- OT3-600
+    guard.step('objects.unackedTakes', function() objects.pollUnackedTakes(now) end) -- finding 074
     -- OT3-278: a spawn whose answer never came and whose object is gone: the ack and the refusal
     -- both do nothing for an invalid object, and the row was kept for the life of the session.
     for tempId, obj in pairs(pendingSpawns) do
         local okV, v = pcall(function() return obj:isValid() end)
-        if not (okV and v) then pendingSpawns[tempId] = nil end
+        if not (okV and v) then pendingSpawns[tempId] = nil; pendingDrops[tempId] = nil end
     end
 
     guard.step('objects.mirror', function()
@@ -3192,9 +3763,9 @@ end
 function objects.sendContainerOp(obj, op, itemId, n, watch, script, stacks)
     -- SAID, so a lost loot can be followed on prod (clientlog ships '[mp] loot:' lines).
     print(string.format('[mp] loot: %s %s x %s %s %s', tostring(op), guard.int(n or 0), tostring(itemId), op == 'take' and 'from' or 'into', guard.rid(obj)))
-    if isChargenCell(cellKeyOfObj(obj)) then
+    if isChargenCell(cellKeyOfObj(obj)) and not objects.chargenMayLeave('ContainerOpRequest', obj) then
         dropOut('ContainerOpRequest', 'chargen-cell', guard.rid(obj))
-        return nil -- tutorial cells are local-only, by design
+        return nil -- tutorial cells are local-only, by design (the evidence chest aside: finding 019)
     end
     opCounter = opCounter + 1
     local addr = addrOf(obj)
@@ -3313,10 +3884,14 @@ function objects.reset()
         if heldSpawns[tempId] then keptSpawns[tempId] = obj end
     end
     pendingSpawns = keptSpawns
+    local keptDrops = {}
+    for tempId in pairs(keptSpawns) do keptDrops[tempId] = pendingDrops[tempId] end
+    pendingDrops = keptDrops
     pendingOps = {}
     recentPickups = {}
     pendingTakes = {}
     bookReads = {} -- OT3-600
+    unackedTakes = {} -- finding 074
     doorPending = {}
     containerOpenPending = {}
     scriptItemOps = {}
@@ -3335,6 +3910,7 @@ function objects.reset()
     enableWatch = {}
     enablePending = {} -- OT3-612
     enableEchoes = {} -- OT3-1027
+    netApplied = {} -- OT3-1580
     doorStateWatch = {}
     nextEnablePoll = 0
     containerWatch = {}
@@ -3360,6 +3936,15 @@ function objects.init(d)
             .. (#missing > 0 and (' (missing: ' .. table.concat(missing, ',') .. ')') or ''))
     else
         print('[mp] WARNING: I.Activation unavailable -- pickups are announced, not requested')
+    end
+    -- OT3-1063 finding 148: what a key is about to open (onActivate reads it after the action).
+    if I and I.Activation and I.Activation.addHandlerForType then
+        for _, t in ipairs({ types.Container, types.Door }) do
+            -- guard.hook: a throw here must not stop the builtin's handler loop (the chest stays shut).
+            I.Activation.addHandlerForType(t, guard.hook('objects.preActivateLock', function(obj, actor)
+                objects.notePreActivateLock(obj, actor)
+            end))
+        end
     end
     deps = d
     scriptfx.init({ -- OT3-307

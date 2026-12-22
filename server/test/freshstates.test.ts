@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-973: while the peer's avatar report was FRESH the declaration merge took the client's charge
 // in both directions and any condition rise, and a drop kept any higher claimed condition and any
 // claimed charge: a modified client that kept driving refilled and repaired for free, so the fresh

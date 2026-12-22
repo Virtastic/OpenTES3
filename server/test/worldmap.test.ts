@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderWorldMap } from '../src/core/worldmap';

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // CLI bootstrap: node dist/server.mjs [--data <dir>] [--port <n>]
 //                 node dist/server.mjs --data <dir> --delete-account <name>  (M8 erasure)
 //                 node dist/server.mjs --shared <dir> --admin-totp-reset <name>  (OT3-638)

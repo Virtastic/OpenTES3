@@ -18,6 +18,8 @@
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/summoning.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "../mwscript/interpretercontext.hpp"
 
 #include "containeritemmodel.hpp"
@@ -33,6 +35,13 @@
 
 namespace MWGui
 {
+#ifdef OMW_TEST_HOOKS
+    bool ContainerWindow::testCanDispose() const
+    {
+        return !mPtr.isEmpty() && mPtr.getClass().isActor();
+    }
+
+#endif
 
     ContainerWindow::ContainerWindow(DragAndDrop& dragAndDrop, ItemTransfer& itemTransfer)
         : WindowBase("openmw_container_window.layout")
@@ -333,7 +342,18 @@ namespace MWGui
                     }
                 }
 
-                MWBase::Environment::get().getWorld()->deleteObject(ptr);
+                // OT3-1063 (finding 158): on a multiplayer client a content actor is the shared
+                // world's: hidden here, never deleted, so it can stand again when the world
+                // respawns it (scripts/mp/actors.lua undisposes it from the cell's record).
+                if (MWMP::isClient() && ptr.getCellRef().getRefNum().hasContentFile())
+                {
+                    // A local hide, not a script's Disable: no "enable" note goes to the server.
+                    MWMP::PlacementScope muted;
+                    MWBase::Environment::get().getWorld()->disable(ptr);
+                    MWMP::markDisposed(ptr.getCellRef().getRefNum());
+                }
+                else
+                    MWBase::Environment::get().getWorld()->deleteObject(ptr);
             }
 
             mPtr = MWWorld::Ptr();

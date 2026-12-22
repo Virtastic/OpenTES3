@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-49: the per-world [worlds] table is gone. An old config.toml still carrying it loads,
 // and the server says once that the table is ignored.
 import test from 'node:test';

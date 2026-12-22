@@ -1,6 +1,7 @@
 // OT3-163: players hurt each other only in an accepted duel, both flagged, or in the Arena.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { PvpConsent, FLAG_COOLDOWN_MS } from '../src/core/pvp-consent';
 import { pvp } from '../src/plugins/builtin/pvp';
 import type { Player } from '../src/core/players';
@@ -40,13 +41,13 @@ test('a duel needs both to ask; it ends on a death, and that death is waived', (
 test('the flag toggles only in town interiors, both must carry it, and it has a cooldown', () => {
   const { c, ps: [a, b, carl], ev, tick, told } = world();
   ev(carl!, 'PvpFlag', 'state', 'on');
-  assert.match(told.pop()!, /temple or a town building/);
+  srcMatch(told.pop()!, /temple or a town building/);
   ev(a!, 'PvpFlag', 'state', 'on');
   assert.equal(c.consent(1, 2), undefined, 'one flag is not consent');
   ev(b!, 'PvpFlag', 'state', 'toggle');
   assert.equal(c.consent(1, 2), 'flag');
   ev(a!, 'PvpFlag', 'state', 'off');
-  assert.match(told.pop()!, /recently/);
+  srcMatch(told.pop()!, /recently/);
   tick(FLAG_COOLDOWN_MS);
   ev(a!, 'PvpFlag', 'state', 'off');
   assert.equal(c.consent(1, 2), undefined);
@@ -72,7 +73,7 @@ test('OT3-571: a repeat challenge while one is pending, or one across a block, r
   const w = world(true);
   w.ev(w.ps[0]!, 'DuelRequest', 'name', 'Bob');
   assert.equal(w.told.filter((t) => t.startsWith('Bob: ')).length, 0, 'a blocked pair delivers nothing');
-  assert.match(w.told.at(-1)!, /nobody by that name/, 'and the block is not announced');
+  srcMatch(w.told.at(-1)!, /nobody by that name/, 'and the block is not announced');
 });
 
 test('OT3-775: a refused challenge is logged with why (busy, too far, nobody, blocked, already asked)', () => {

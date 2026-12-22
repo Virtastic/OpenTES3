@@ -84,7 +84,37 @@ end
 -- Raw attack forwarded from a puppet's onHit handler (see puppet.lua). `data.victim` is the
 -- puppet object itself (a GameObject serializes as its RefNum through the event, so we get a
 -- resolvable object back here).
+-- OT3-1093: THE PEER'S VERDICT ON OUR OWN BLOW. Our engine's roll on a puppet is cosmetic (the
+-- peer's avatar rolls the blow that lands), so it shows nothing; the peer tells us how its roll
+-- went (AvatarBlow -> SelfBlow {ok}) and the body our swing met plays vanilla's miss cue on a miss
+-- (puppet.lua mpBlowMissed). The contact is the last puppet our own player's swing or arrow met;
+-- a verdict older than CONTACT_S after it answers nothing (that swing met nothing here).
+combat.CONTACT_S = 1.5
+local contact = { obj = nil, at = 0, misses = 0 }
+function combat.noteContact(data, now)
+    if type(data) ~= 'table' or data.byMe ~= true or data.mpTest or not data.victim then return end
+    contact.obj, contact.at = data.victim, now or core.getRealTime()
+end
+function combat.onSelfBlow(data, now)
+    if type(data) ~= 'table' then return end
+    now = now or core.getRealTime()
+    local obj = contact.obj
+    if not obj or now - contact.at > combat.CONTACT_S then contact.obj = nil; return end
+    contact.obj = nil -- one verdict answers one contact
+    local okV, isValid = pcall(function() return obj:isValid() end)
+    if not (okV and isValid) then return end
+    if data.ok ~= false then -- OT3-1167: the peer's hit is the one HitOnMe follows
+        pcall(function() obj:sendEvent('mpBlowLanded', {}) end)
+        contact.hits = (contact.hits or 0) + 1
+        return
+    end
+    pcall(function() obj:sendEvent('mpBlowMissed', {}) end)
+    contact.misses = contact.misses + 1
+    pcall(function() mp.set('selfMiss', tostring(contact.misses)) end)
+end
+
 function combat.onPuppetHit(data)
+    combat.noteContact(data) -- OT3-1093
     -- Phase 4C: WHEN THE PEER SIMULATES, THE AVATAR'S OWN SWING COMPUTES MELEE. The owner's
     -- use bit rides the input tier; the peer's engine swings the avatar and resolves the hit
     -- against the actors it holds -- armor, difficulty, hit chance and all, with no client
@@ -308,7 +338,8 @@ function combat.onCast(data)
     if not id or not data.spellId then return end
     -- NET id, like the hit's: the server pairs every spell hit with its cast (OT3-8), and a
     -- spellmaker spell has a different local id on every engine.
-    mp.sendEvent('CombatCast', { spellId = worldmp.toNet(data.spellId), casterId = id, kind = 'spell' })
+    local kind = data.kind == 'enchant' and 'enchant' or 'spell'
+    mp.sendEvent('CombatCast', { spellId = worldmp.toNet(data.spellId), casterId = id, kind = kind })
 end
 
 -- --------------------------------------------------------------- inbound
@@ -367,6 +398,15 @@ local function resolveVictim(data)
     if obj and mp.isSystem() then
         local okE, on = pcall(function() return obj.enabled end)
         if okE and on == false then return nil, 'disabled' end
+        -- OT3-1163 (s1310 on fb7ea79e): NEVER A CORPSE. B's screen still showed a spawn A had
+        -- killed, so B's relayed blows named it, and the peer resolved them on the body it knew
+        -- was dead ("resolved=mudcrab hp=0 dead=true") and re-emitted the Hit all the same: the
+        -- Lua Hit chain (I.Combat.onHit -> Creature::onHit) has no dead check (only the engine's
+        -- own swing, Creature::hit, has "Can't hit dead actors"), so the corpse took the damage
+        -- and the threat table a blow. A blow or a spell on a dead body is dropped here, before
+        -- any of that runs.
+        local okD, dead = pcall(types.Actor.isDead, obj)
+        if okD and dead then return nil, 'dead' end
     end
     if obj and obj:isValid() and deps.isHolderOf(deps.cellKeyOfObj(obj)) then
         return obj
@@ -380,8 +420,9 @@ combat.handlers.MP_CombatHit = function(data)
     local victim, why = resolveVictim(data)
     if why then
         local t = data.target or {}
-        print(string.format('[mp] CombatHit on peer: net=%s ref=%s cell=%s dropped: body %s (out of the scene)',
-            tostring(t.net), tostring(select(2, pcall(function() return t.ref and t.ref.recordId end))), tostring(t.cellKey), why))
+        print(string.format('[mp] CombatHit on peer: net=%s ref=%s cell=%s dropped: body %s (%s)',
+            tostring(t.net), tostring(select(2, pcall(function() return t.ref and t.ref.recordId end))), tostring(t.cellKey), why,
+            why == 'dead' and 'a corpse takes no blow' or 'out of the scene'))
         return
     end
     if mp.isSystem() then
@@ -430,7 +471,13 @@ end
 
 combat.recordEffectsOf = sourceEffects
 combat.handlers.MP_CombatSpellHit = function(data)
-    local victim = resolveVictim(data)
+    local victim, why = resolveVictim(data)
+    if why then -- OT3-607 / OT3-1163: a disabled body or a corpse takes no spell either
+        local t = data.target or {}
+        print(string.format('[mp] CombatSpellHit on peer: spell=%s net=%s cell=%s dropped: body %s',
+            tostring(data.spellId), tostring(t.net), tostring(t.cellKey), why))
+        return
+    end
     -- The peer's side of s59 (#432), like CombatHit's: whether the cast arrived, resolved,
     -- and what the victim's bar did. Nothing else says so, and 14 casts in #105 said nothing.
     if mp.isSystem() then
@@ -827,6 +874,41 @@ function combat.castHarms(data, effects)
     return false
 end
 
+-- OT3-1063 (finding 018): A SPELL ON A FOLLOWER OF THE CASTER OR OF A MEMBER OF THE CASTER'S
+-- PARTY is a friendly hit, as a blow is (companion.lua; the spell's native landing runs the engine's
+-- friendlyHit, spelleffects.cpp onHit). The fork verdict asked only about forks, so even the
+-- leader's own Fire Bite on its companion forked it. 'leader' / 'party' / nil (forkrule.friendlyBy):
+-- the leaders are the players the peer's follower registry (actors.followersOf) lists the victim
+-- under, among the caster and the caster's party.
+function combat.friendlyLeaders(victim, attackerId)
+    local a = tonumber(attackerId)
+    local okA, actorsMod = pcall(require, 'scripts.mp.actors')
+    if a == nil or not (okA and actorsMod and actorsMod.followersOf) then return nil end
+    local okV, vid = pcall(function() return victim.id end)
+    if not (okV and vid) then return nil end
+    -- getCopy, not get: a read-only storage table is userdata here, and pairs() below needs a table.
+    local okP, parties = pcall(function() return forkrule.partiesFrom(require('openmw.storage').globalSection('mpStory')) end)
+    parties = okP and type(parties) == 'table' and parties or {}
+    local candidates = { a }
+    local mine = parties[string.format('%.0f', a)]
+    if mine ~= nil then
+        for pid, party in pairs(parties) do
+            if party == mine and tonumber(pid) ~= a then candidates[#candidates + 1] = tonumber(pid) end
+        end
+    end
+    local leaders = {}
+    for _, pid in ipairs(candidates) do
+        local list = actorsMod.followersOf(pid)
+        if next(list) == nil then list = actorsMod.followersOf(tostring(pid)) end
+        for _, f in pairs(list) do
+            local okF, fid = pcall(function() return f.obj and f.obj.id end)
+            if okF and fid == vid then leaders[#leaders + 1] = pid end
+        end
+    end
+    return forkrule.friendlyBy(leaders, a, parties)
+end
+local spellFriendly, spellFriendlyN = {}, 0 -- "<victim id>|<player id>" -> friendly spells so far
+
 -- A player's spell on `victim`: true = withheld because the fight forks (the request is sent).
 function combat.forkGate(victim, attackerId)
     if attackerId == nil or variants.isVariant(victim) then return false end
@@ -837,6 +919,15 @@ function combat.forkGate(victim, attackerId)
     info.story = story.actors[rid] == true
     info.licensed = lic ~= nil and lic[rid] == true
     info.open = story.open == true -- OT3-644
+    if combat.friendlyLeaders(victim, attackerId) ~= nil then -- OT3-1063 (finding 018)
+        local key = tostring(victim.id) .. '|' .. string.format('%.0f', tonumber(attackerId) or 0)
+        if spellFriendly[key] == nil then
+            if spellFriendlyN >= 512 then spellFriendly, spellFriendlyN = {}, 0 end
+            spellFriendlyN = spellFriendlyN + 1
+        end
+        spellFriendly[key] = (spellFriendly[key] or 0) + 1
+        info.follower, info.friendlyHits = true, spellFriendly[key]
+    end
     local verdict = forkrule.decide(info)
     if verdict ~= 'fork' then return false end
     if combat.requestFork(victim, tonumber(attackerId), nil) then combat.askSiders(victim, tonumber(attackerId)) end -- OT3-553

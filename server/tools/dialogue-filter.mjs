@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: WHICH LINE AN NPC ANSWERS, FROM THE ESMs. A scenario that plays a quest by real
 // dialogue clicks names the INFO it expects at each click (converse()'s expectInfo). A harness run
 // costs a bake and minutes of two browsers; this answers the same question in a second, so a plan
@@ -60,7 +60,9 @@ export function judge(db, info, npc, cell, state) {
   }
   if ((ex.disposition ?? 0) > 0) {
     const disp = get(state.disposition ?? {}, npc.id) ?? npc.disposition ?? 50;
-    if (disp < ex.disposition) return false;
+    // OT3-1469: under "service refusal" the engine inverts the check (Filter::testDisposition):
+    // the line applies only BELOW its disposition (a refusal for a cold NPC), never at or above.
+    if (info.dial === 'service refusal' ? disp >= ex.disposition : disp < ex.disposition) return false;
   }
   const npcScript = db.scripts.get(db.scriptOf.get(npc.id) ?? '') ?? '';
   for (const raw of info.conds) {
@@ -105,7 +107,8 @@ export function judge(db, info, npc, cell, state) {
 
 /** The line `npc` answers on `topic` for `state` (see the header). */
 export function answer(db, { npc, topic, cell = '', state = {} }) {
-  const n = db.npcs.get(low(npc));
+  // OT3-1043: a CREA speaker (Bloodmoon's talking raven) has no NPC_ record: it answers by id, with no race, class or faction.
+  const n = db.npcs.get(low(npc)) ?? (db.creatures?.has(low(npc)) ? { id: low(npc), creature: true } : null);
   if (!n) throw new Error(`no NPC_ record "${npc}" in the load order`);
   const dials = low(topic) === 'greeting' ? Array.from({ length: 10 }, (_, i) => `greeting ${i}`) : [low(topic)];
   const unsure = [];
@@ -116,7 +119,7 @@ export function answer(db, { npc, topic, cell = '', state = {} }) {
     for (const info of d.infos.values()) {
       if (info.actor && info.actor !== n.id) continue;
       tried++;
-      const v = judge(db, info, n, cell, state);
+      const v = judge(db, { ...info, dial: dn }, n, cell, state);
       if (v === true) return { info: info.id, text: info.text, result: info.result, dial: dn, unsure, tried };
       if (typeof v === 'string') unsure.push({ id: info.id, why: v });
     }

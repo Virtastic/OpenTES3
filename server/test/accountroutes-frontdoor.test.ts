@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-624: GET /auth/account/export through the REAL front door (buildFrontDoor, the route the
 // gateway mounts). createAuthRoutes read every three-segment GET /auth/<x>/<y> as an SSO
 // /auth/<provider>/start|callback; "account" is not a provider, so it answered a 302 to the
@@ -7,6 +7,7 @@
 // unreachable for everyone, signed in or not (s449: fetch followed the redirect and saw 200).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { createServer, type Server } from 'node:http';
 import { buildFrontDoor } from '../src/gateway/frontdoor';
 import { resetAccountRouteLimit } from '../src/gateway/frontdoor';
@@ -51,7 +52,7 @@ test('with the token: the export is the account download, through the front door
   const { base, auth } = await boot(t);
   const r = await send(base + '/auth/account/export', 'GET', auth);
   assert.equal(r.status, 200, `export answered ${r.status} ${r.headers.get('location') ?? ''}`);
-  assert.match(String(r.headers.get('content-disposition')), /attachment/);
+  srcMatch(String(r.headers.get('content-disposition')), /attachment/);
   const j = await r.json() as { account?: { name?: string }; characters?: unknown[] };
   assert.equal(j.account?.name, 'Alice');
   assert.ok(Array.isArray(j.characters));
@@ -61,5 +62,5 @@ test('an unknown three-segment /auth path is still refused as unknown_provider',
   const { base } = await boot(t);
   const r = await send(base + '/auth/nosuch/start', 'GET');
   assert.ok(r.status === 302 || r.status === 400, `answered ${r.status}`);
-  if (r.status === 302) assert.match(String(r.headers.get('location')), /unknown_provider/);
+  if (r.status === 302) srcMatch(String(r.headers.get('location')), /unknown_provider/);
 });

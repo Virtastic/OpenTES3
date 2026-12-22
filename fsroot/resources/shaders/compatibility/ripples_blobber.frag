@@ -8,6 +8,9 @@ uniform int positionCount;
 
 uniform float osg_SimulationTime;
 uniform vec2 offset;
+// OT3-1174: 1 on the first step after the map slept: write zeros (the offset is off the map and
+// edge clamping would read the border texels back).
+uniform int rippleReset;
 
 #include "lib/water/ripples.glsl"
 
@@ -15,7 +18,7 @@ void main()
 {
     vec2 uv = (gl_FragCoord.xy + offset) / @rippleMapSize;
 
-    vec4 color = texture2D(imageIn, uv);
+    vec4 color = rippleReset != 0 ? vec4(0.0) : texture2D(imageIn, uv);
     float wavesizeMultiplier = getTemporalWaveSizeMultiplier(osg_SimulationTime);
     for (int i = 0; i < positionCount; ++i)
     {

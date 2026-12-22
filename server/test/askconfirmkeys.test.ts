@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-929: a confirmation (play/index.html askConfirm, #omw-ask) answers to Esc and Enter even
 // over Social. It listened on document; the page's key handler on window (capture) runs first, and
 // with Social open its Escape branch closed Social under the dialog and Enter opened chat. Every
@@ -7,6 +7,7 @@
 // X's story). Executes the ASKKEY block; the wiring is asserted on the source.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -44,9 +45,9 @@ test('the page key handler gives the confirmation every key before Escape routin
     assert.ok(h.indexOf(later) > ask, `${later} comes after the confirmation branch`);
   }
   const branch = h.slice(ask, h.indexOf('return;', ask));
-  assert.match(branch, /window\.__omwAsk\(e\)/);
-  assert.match(branch, /trapTab\(e, askDlg\)/, 'Tab stays inside the dialog');
-  assert.match(branch, /e\.stopImmediatePropagation\(\)/, 'no key reaches Social, chat or the engine (SDL listens on window)');
+  srcMatch(branch, /window\.__omwAsk\(e\)/);
+  srcMatch(branch, /trapTab\(e, askDlg\)/, 'Tab stays inside the dialog');
+  srcMatch(branch, /e\.stopImmediatePropagation\(\)/, 'no key reaches Social, chat or the engine (SDL listens on window)');
 });
 
 test('askConfirm hands its key handler to the page while it is up, answers once, and no longer listens on document', opts, () => {

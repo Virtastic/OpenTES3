@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Pass/fail for a run-playtest-soak.sh results directory (OT3-308 / OT3-306 / OT3-209 / OT3-139).
 //
 //   npx tsx bots/soak-verdict.ts <out-dir>        # table + one verdict per step; exit 1 on any FAIL

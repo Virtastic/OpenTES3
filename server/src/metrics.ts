@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // In-process metric registry + Prometheus text renderer. No dep, by design (the server
 // ships only ws/argon2/smol-toml). Process-global like log.ts: subsystems import the
 // counters directly instead of threading a registry through every constructor.
@@ -354,6 +354,7 @@ export const metrics = {
   outboxEvents: reg(new Counter('opentes3_outbox_events_total', 'OT3-278: stamped one-shot events, by verdict (apply, dup = replay of an applied one, gap = seqs skipped).', ['verdict'])),
   pvpPairsDrift: reg(new Counter('opentes3_pvp_pairs_drift_total', 'OT3-525: PvpPairs answers the slow reconcile found out of step with the kept table (an input the change keys missed); 0 is healthy.', [])),
   rateLimited: reg(new Counter('opentes3_rate_limited_total', 'Rate-limit trips, by which budget ran out.', ['budget'])),
+  avatarSoulKept: reg(new Counter('opentes3_avatar_soul_kept_total', 'OT3-1475: peer avatar reports that read a gem empty the record holds filled; the soul was kept and the body told again.', [])),
   avatarItemLayoutSkipped: reg(new Counter('opentes3_avatar_item_layout_skipped_total', 'Peer item-state buckets left out because the avatar held a different count than the doc (backlog 507).', [])),
 
   // Actor batches dropped on arrival. 'not_holder' is the anti-cheat surface: a client
@@ -438,6 +439,7 @@ export const metrics = {
   // an honest explanation could have been (client_credit, gold_hint, gold_fell, none).
   itemRedeclared: reg(new Counter('opentes3_item_redeclared_total', 'Declared gains of an item that recently left the pack by a server-executed transfer (the redeclare dupe), by mode and possible honest basis.', ['mode', 'basis'])),
   itemRedeclaredCount: reg(new Counter('opentes3_item_redeclared_items_total', 'Item count of those redeclared gains (gold in coins), by mode.', ['mode'])),
+  itemRedeclareWithdrawn: reg(new Counter('opentes3_item_redeclare_withdrawn_total', 'Observed redeclares of a dropped or put item withdrawn because its take or pickup landed after the declaration (OT3-1522).', [])),
   // OT3-314: what an `explained` rests on. exact = a credit naming the record id; wildcard = a
   // credit that names none (a content pickup from an older client, a journal entry); class = a
   // benign class (baseline, chargen, bound_*, an engine-minted id, a gold hint). The playtest
@@ -493,6 +495,7 @@ export const metrics = {
   // the script-class table on, story state is a character's, so it is dropped, not credited by
   // fallback. kind: global | journal | journal_fallback (OT3-319: scriptClasses off, no death behind it)
   // | reset (OT3-278: a story value the peer held for a character who left, set back to 0).
+  // | kill_echo (OT3-1480: the peer's copy of a kill's OnDeath counter, which the credited killer's own engine runs too).
   peerStoryDropped: reg(
     new Counter('opentes3_peer_story_dropped_total', 'Sim-peer story-global writes and journal entries dropped for naming no character.', ['kind'])),
   // OT3-278: private script spawns (a sleeper's assassin, a summon a client-run script placed).
@@ -585,6 +588,9 @@ export const metrics = {
     new Counter('opentes3_actor_batch_rejected_total', 'Inbound ActorMoveBatch frames dropped.', ['reason'])),
   // OT3-204: actors handed from one region peer to another at a border, and avatar reports
   // ignored because they came from a peer that is not the player's region peer.
+  // OT3-1163: named runtime actors whose cell record moved with them (a crossing, or a death away from it).
+  netRehomed: reg(
+    new Counter('opentes3_net_actor_rehomed_total', 'Named runtime actors whose placed row moved to the cell they walked into or died in.', [])),
   actorHandoffs: reg(
     new Counter('opentes3_actor_region_handoffs_total', 'Actors handed to another region peer on a border crossing.', [])),
   avatarHandovers: reg(
@@ -735,7 +741,14 @@ export const metrics = {
   // OT3-647: the player's own /stuck (core/stuck.ts). result: started | moved |
   // refused_<why> | cancelled_<why>.
   stuck: reg(new Counter('opentes3_stuck_total', 'Player /stuck requests, by how they ended (core/stuck.ts).', ['result'])),
+  // OT3-1611: a walker the cliff guard stopped at an edge stood there > 20 s (peer line, core/cliffstands.ts).
+  cliffStands: reg(new Counter('opentes3_cliff_stands_total', 'Peer walkers standing > 20 s at a leg the cliff guard cut (at most one per walker a minute), by AI package (core/cliffstands.ts).', ['package'])),
   ownWater: reg(new Counter('opentes3_own_water_total', 'A client\'s own interior water level (CellWater, OT3-943), by what became of it (core/ownwater.ts).', ['result'])),
+  // OT3-1102: the new-account sales watch (observe only; core/worldstate.ts noteNewAccountSale).
+  newAccountSales: reg(new Counter('opentes3_new_account_sales_total',
+    'Merchant sales by accounts in their first [economy] newAccountSalesHours, by whether the account\'s total is past newAccountSalesNoteGold.', ['result'])),
+  newAccountSalesGold: reg(new Counter('opentes3_new_account_sales_gold_total',
+    'Gold merchants paid accounts in their first [economy] newAccountSalesHours (observe only).', [])),
   containedActions: reg(
     new Counter('opentes3_contained_actions_total',
       'Actions refused in the shared world because the account is quarantined.', ['action']),
@@ -836,6 +849,17 @@ export const metrics = {
   // the quality tier; its [mem] lines say when a client passed its budget, came close to running
   // out, or failed to grow (play/index.html omwMemory).
   clientHeap: reg(new Histogram('opentes3_client_wasm_heap_mb', 'Per-client 5 s telemetry window: the wasm heap in MB, by quality tier.', ['tier'], [1536, 2048, 2560, 3072, 4096, 5120, 6144, 8192, 12288, 16384])),
+  // OT3-1547: what the allocator really holds (mimalloc committed bytes), since heapMb stays at the
+  // 1.5 GiB initial memory. Older engines send no usedMb and observe nothing here.
+  clientHeapUsed: reg(new Histogram('opentes3_client_wasm_used_mb', 'Per-client 5 s telemetry window: wasm heap memory in use (allocator committed) in MB, by quality tier.', ['tier'], [256, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 16384])),
+  // OT3-1074: the page's draw counter and GPU timer (play/index.html GLPERF): per-frame means over
+  // the 5 s telemetry window, so a graphics change is measured on players' machines.
+  clientDraws: reg(new Histogram('opentes3_client_draws_per_frame', 'Per-client 5 s telemetry window: draw calls per frame, by renderer and quality tier.', ['renderer', 'tier'], [250, 500, 750, 1000, 1250, 1500, 1750, 2000, 2500, 3000, 4000])),
+  // OT3-1108: the actors' share of those draws (telemetry actorDraws= / actorShadowDraws=, the engine's own count).
+  clientActorDraws: reg(new Histogram('opentes3_client_actor_draws_per_frame', 'Per-client 5 s telemetry window: the draws per frame of the actors (NPCs, creatures, players), by pass (main view or shadow maps) and quality tier.', ['pass', 'tier'], [0, 25, 50, 100, 200, 300, 400, 600, 800, 1000, 1500])),
+  // OT3-1340 (U6): the share of the window's frames spent under water (telemetry uw=), by quality tier.
+  clientUnderwater: reg(new Histogram('opentes3_client_underwater_share', 'Per-client 5 s telemetry window: the share of engine frames spent under water, by quality tier.', ['tier'], [0, 0.01, 0.05, 0.1, 0.25, 0.5, 0.9, 1])),
+  clientGpuMs: reg(new Histogram('opentes3_client_gpu_frame_ms', 'Per-client 5 s telemetry window: GPU ms per frame (WebGL2, where the browser has the timer query), by quality tier.', ['tier'], [1, 2, 4, 6, 8, 12, 16, 20, 25, 33, 50, 100])),
   clientMemoryEvents: reg(new Counter('opentes3_client_memory_events_total', 'Client memory events: warn (past the tier budget), critical (1.5x or a failed growth), oom (growth failed or the engine aborted out of memory).', ['kind'])),
   // ---- OT3-275: the phase budget (phase/budget.ts). Collectors wired in server.ts.
   phaseActive: reg(new LabeledGauge('opentes3_phase_active_peer_phases', 'Distinct peer phase keys the region\'s peer holds (engine mask: 64; cap [phases] maxActivePerRegion).', ['region'])),

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-602 (s198, sweep 4 on 34ad269c): "each looter must get their own ingred_scrib_jelly_01
 // (A 0->0, B 0->0)". The server half of s198's corpse loot, replayed message by message: the
 // peer names a levelled creature (n:<id>, actor), it dies, A opens the corpse (the holder is

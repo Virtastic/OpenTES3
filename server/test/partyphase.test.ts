@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-273 (P11): a party in one cell shares the anchor's world; leaving restores your own.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -467,4 +467,89 @@ test('wired (s208): following the anchor after a released key: hide, per-viewer 
   await settle();
   assert.equal(gotX(A.c), false, 'A (following B) never gets X\'s base poses');
   assert.equal(gotX(B.c), false, 'nor does B');
+});
+
+// OT3-1063 finding 066: Hircine's aspect stands only in the hunter's world (their `enabled` fact);
+// a party member who fights it beside them must not run its OnDeath (aspect1Script writes
+// BM_WildHunt 92 for whoever runs it, whatever their own hunt).
+test('finding 066: a follower helping kill an actor only the anchor\'s world has is not granted its OnDeath', async (t) => {
+  const { onLog } = await import('../src/log');
+  const notOwn: Record<string, unknown>[] = [];
+  t.after(onLog((e) => { if (e.event === 'quest.ondeath_not_own_world') notOwn.push(e as never); }));
+  const { server, join } = await world(t);
+  const A = await join('Avis');
+  const B = await join('Brannoc');
+  assert.equal(server.phaseFacts.set(A.charId, CELL, X, { t: 'enabled' }), true, "A's hunt enabled the aspect");
+  await settle();
+  assert.equal(server.world.ownWorldAgrees(B.me, CELL, X), true, 'alone, B sees its own world');
+  assert.equal(server.social.partyInvite(A.me, B.me.accountKey), 'ok');
+  assert.equal(server.social.partyAccept(B.me, A.me.accountKey), 'ok');
+  await B.c.waitEvent('PhaseShift');
+  assert.equal(server.world.ownWorldAgrees(A.me, CELL, X), true, 'the anchor');
+  assert.equal(server.world.ownWorldAgrees(B.me, CELL, X), false, "following A: the aspect is A's world's, not B's");
+  assert.equal(server.world.ownWorldAgrees(B.me, CELL, 'c:11:0'), true, 'an actor neither has a fact about');
+  const kill = { recordId: 'bm_hircine_straspect', cellKey: CELL, killerId: B.me.id, refKey: X, hitters: [A.me.id, B.me.id] };
+  server.world.onDeathCredit?.(CELL, { __refnum: { index: 10, contentFile: 0 } } as never, [A.me.id, B.me.id], kill);
+  assert.equal(notOwn.length, 1, JSON.stringify(notOwn));
+  assert.deepEqual(notOwn[0]?.['members'], ['Brannoc'], 'B, the killer, is the one left out; A keeps it');
+  notOwn.length = 0;
+  server.world.onDeathCredit?.(CELL, { __refnum: { index: 11, contentFile: 0 } } as never, [A.me.id, B.me.id], { ...kill, refKey: 'c:11:0' });
+  assert.equal(notOwn.length, 0, 'a shared actor: both keep it');
+});
+
+// OT3-1063 finding 197: a fight copy (the anchor's `forked` fact) is the same actor the follower's own
+// world holds alive. A writ holder who partied up mid-fight and helped kill it must run its OnDeath
+// (BILL_MT_WritGalasa: Journal MT_WritGalasa 80/90), or finding 196's dead fact strands the writ.
+test('finding 197: a follower helping kill the anchor\'s fork copy of an actor both worlds hold is granted its OnDeath', async (t) => {
+  const { onLog } = await import('../src/log');
+  const notOwn: Record<string, unknown>[] = [];
+  t.after(onLog((e) => { if (e.event === 'quest.ondeath_not_own_world') notOwn.push(e as never); }));
+  const { server, join } = await world(t);
+  const A = await join('Avis');
+  const B = await join('Brannoc');
+  assert.equal(server.phaseFacts.set(A.charId, CELL, X, { t: 'forked', id: 'f1' }), true, "A's first blow forked the actor");
+  await settle();
+  assert.equal(server.social.partyInvite(A.me, B.me.accountKey), 'ok');
+  assert.equal(server.social.partyAccept(B.me, A.me.accountKey), 'ok');
+  await B.c.waitEvent('PhaseShift');
+  assert.equal(server.world.ownWorldAgrees(B.me, CELL, X), true, "B's own world holds the original: the copy is the same actor");
+  const kill = { recordId: 'galasa uvayn', cellKey: CELL, killerId: A.me.id, refKey: X, hitters: [A.me.id, B.me.id] };
+  server.world.onDeathCredit?.(CELL, { __refnum: { index: 10, contentFile: 0 } } as never, [A.me.id, B.me.id], kill);
+  assert.equal(notOwn.length, 0, JSON.stringify(notOwn));
+  // Finding 066 stands: an actor only the anchor's world enabled is still not the follower's.
+  assert.equal(server.phaseFacts.set(A.charId, CELL, 'c:11:0', { t: 'enabled' }), true);
+  await settle();
+  assert.equal(server.world.ownWorldAgrees(B.me, CELL, 'c:11:0'), false);
+});
+
+// OT3-1063 finding 067: the Note to Amaya stands only in the anchor's world (A's dialogue enabled
+// it); a party member who reads it beside them runs AmayaJournal on their own engine, which writes
+// `Journal A2_4_MiloGone 10` with no other check. That stage is not the follower's.
+test('finding 067: a follower using an object only the anchor\'s world has does not take its journal stage', async (t) => {
+  const { server, join } = await world(t);
+  const A = await join('Avis');
+  const B = await join('Brannoc');
+  const R = (index: number) => ({ __refnum: { index, contentFile: 0 } });
+  const stage = (charId: string) => server.playerStore.getCached(charId)?.journal?.['A2_4_MiloGone'];
+  const regress = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'JournalEntry'
+    && (e.value as { regress?: boolean }).regress === true).map((e) => (e.value as { index: number }).index);
+  assert.equal(server.phaseFacts.set(A.charId, CELL, X, { t: 'enabled' }), true, "A's dialogue enabled the note");
+  await settle();
+  assert.equal(server.social.partyInvite(A.me, B.me.accountKey), 'ok');
+  assert.equal(server.social.partyAccept(B.me, A.me.accountKey), 'ok');
+  await B.c.waitEvent('PhaseShift');
+  // B reads the note in A's world: the stage its script writes is refused, B's engine put back.
+  B.c.sendEvent('ObjectActivated', { ref: R(10), cellKey: CELL, rid: 'bk_notetoamaya' });
+  B.c.sendEvent('JournalEntry', { questId: 'A2_4_MiloGone', index: 10 });
+  await B.c.waitUntil(() => regress(B.c).length > 0, 'B told to go back');
+  assert.deepEqual(regress(B.c), [0], 'B never had the quest');
+  assert.equal(stage(B.charId), undefined, "the note's stage is not in B's journal");
+  // A, whose world it is, reads it: theirs.
+  A.c.sendEvent('ObjectActivated', { ref: R(10), cellKey: CELL, rid: 'bk_notetoamaya' });
+  A.c.sendEvent('JournalEntry', { questId: 'A2_4_MiloGone', index: 10 });
+  await A.c.waitUntil(() => stage(A.charId) === 10, "A's stage");
+  // B uses an object both worlds share: B's script's stage is B's.
+  B.c.sendEvent('ObjectActivated', { ref: R(11), cellKey: CELL, rid: 'shared_book' });
+  B.c.sendEvent('JournalEntry', { questId: 'A2_4_MiloGone', index: 10 });
+  await B.c.waitUntil(() => stage(B.charId) === 10, "B's own use");
 });

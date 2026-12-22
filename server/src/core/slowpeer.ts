@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-301: A PEER THAT IS ALIVE BUT FAR TOO SLOW. The silent-peer restart catches a peer that
 // sends nothing; one that still streams, but at a fraction of real time, was never restarted:
 // its players fight NPCs in slow motion for as long as it lives. This is an OPT-IN policy

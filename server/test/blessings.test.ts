@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-945: A SHRINE'S BLESSING REACHES THE AVATAR. shrineTemple & co. `Cast "<blessing>" Player` on
 // the activating client; its PlayerActiveSpells add had no source the server knew (#359) and was
 // consumed as active_spell_unknown. It is relayed now when the player activated THAT content ref
@@ -84,8 +84,11 @@ const TABLE = {
   spells: {
     "lady's grace shrine": { mag: 10, dur: 60, t: 0 },
     'fireball': { mag: 30, dur: 1, t: 0 },
+    'feather': { mag: 30, dur: 60, t: 0 },
   },
-  effects: { "lady's grace shrine": [[79, 5]], 'fireball': [[14, -1]] },
+  // OT3-1063 (sp-with-friends 006): fireball on oneself can only hurt (a trap's add is let through
+  // on that ground, trapselfharm.test.ts); the "wrong spell" canary is a helpful one, Feather (8).
+  effects: { "lady's grace shrine": [[79, 5]], 'fireball': [[14, -1]], 'feather': [[8, -1]] },
   objectEffects: {},
   dialogueEffects: {},
 };
@@ -148,12 +151,12 @@ test('OT3-945 wire canaries: no activation, the wrong spell, or a forged rid on 
   bless(a, '81');
   await sleep(300);
   assert.ok(!relayed(peer, "lady's grace shrine"), 'a blessing with no shrine activated');
-  // The shrine activated, but an NPC-only spell it never casts.
+  // The shrine activated, but a helpful spell it never casts.
   a.sendEvent('ObjectActivated', { ref: SHRINE, cellKey: '0,0', rid: 'furn_shrine_tribunal_cure_01' });
   await sleep(150);
-  bless(a, '82', 'fireball');
+  bless(a, '82', 'feather');
   await sleep(300);
-  assert.ok(!relayed(peer, 'fireball'), 'a spell the shrine does not cast');
+  assert.ok(!relayed(peer, 'feather'), 'a spell the shrine does not cast');
   assert.equal(unknownCount(), before + 2);
 });
 

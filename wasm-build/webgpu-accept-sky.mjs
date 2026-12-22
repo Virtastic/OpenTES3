@@ -78,6 +78,29 @@ export function acceptPairVerdict(a, b) {
   return { comparable: reasons.length === 0, ok: reasons.length === 0, reasons };
 }
 
+// OT3-1029 (round 7): the maintainer's bar (2026-11-30) is WebGPU at most WebGL2's frame time, and
+// round 7's target 0.9x of it on the same views. Every comparable pair of a pass (same engine, same
+// pinned view distance, same sky: acceptPairVerdict) has a frame p50 on each renderer: the ratio
+// webgpu / webgl2 per pair, their median and the worst, and whether every pair is at or under the
+// target. A measurement, logged for the ticket: it does not fail a pass (s992 and s989 are the gate).
+export const SPEED_TARGET = 0.9;
+export function speedSummary(rows, target = SPEED_TARGET) {
+  const ratios = [];
+  for (const r of rows ?? []) {
+    const gl = Number(r?.gl?.p50), gpu = Number(r?.gpu?.p50);
+    if (!(gl > 0) || !(gpu > 0) || (r.reasons && r.reasons.length)) continue; // not comparable
+    ratios.push({ view: r.view, ratio: Math.round((gpu / gl) * 1000) / 1000, gl, gpu });
+  }
+  if (!ratios.length) return { pairs: 0, ratios, median: null, worst: null, met: false, line: 'speed: no comparable pair with a frame p50 on both renderers' };
+  const sorted = ratios.map((x) => x.ratio).sort((a, b) => a - b);
+  const median = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : Math.round(((sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2) * 1000) / 1000;
+  const worst = ratios.reduce((w, x) => (x.ratio > w.ratio ? x : w));
+  const met = ratios.every((x) => x.ratio <= target);
+  const line = `speed (OT3-1029): frame p50 webgpu/webgl2 over ${ratios.length} pair(s): median ${median}, worst ${worst.ratio} (${worst.view}); `
+    + `target <= ${target}: ${met ? 'met on every pair' : `missed on ${ratios.filter((x) => x.ratio > target).map((x) => `${x.view} ${x.ratio}`).join(', ')}`}`;
+  return { pairs: ratios.length, ratios, median, worst: worst.ratio, met, line };
+}
+
 /** The sky the engine draws, from the skyWeather mirror's text ({ current, next, transition }), or
  *  null (indoors, no mirror, unreadable). */
 export function skyOf(raw) {
@@ -199,7 +222,8 @@ export const SKY_VIEWS = {
  * hour: game hour; weather: a SKY_WEATHER name forced in SKY_REGIONS; views: SKY_VIEWS names;
  * particles: precipitation is on screen (the WebGPU pass judges the weather particle modules and
  * the vertex ring there); capture: the ?shaderlog=1 keys are read after the state (the inferred
- * weather keys, OT3-249); transition: a shot of that view TRANSITION_S after the weather was
+ * weather keys, OT3-249; weatherKey: the defines its weather particles' keys carry: the rain is
+ * built in code without a soft effect, the NIF effects have one); transition: a shot of that view TRANSITION_S after the weather was
  * forced (mid-transition, by eye only); flashes: a series of quick shots for lightning (reported).
  * dim (OT3-249): the shots are judged as dim views (webgpu-walk.mjs isScene's night rule: one
  * colour at 5 bits, not 4): dawn and the storms are dark and grey on both renderers by design
@@ -210,9 +234,9 @@ export const SKY_STATES = [
   { name: 'dawn', hour: 6, weather: 'clear', views: ['east-up', 'street'], dim: true },
   { name: 'noon', hour: 12, weather: 'clear', views: ['east-up', 'street'] },
   { name: 'night', hour: 23, weather: 'clear', views: ['east-up', 'street'], night: true },
-  { name: 'rain', hour: 12, weather: 'rain', views: ['street', 'east-up'], particles: true, capture: true, transition: 'street', dim: true },
+  { name: 'rain', hour: 12, weather: 'rain', views: ['street', 'east-up'], particles: true, capture: true, transition: 'street', dim: true, weatherKey: { softParticles: '0' } },
   { name: 'thunder', hour: 12, weather: 'thunder', views: ['street'], particles: true, flashes: 'east-up', dim: true },
-  { name: 'ash', hour: 12, weather: 'ash', views: ['street', 'east-up'], particles: true, capture: true, transition: 'street', dim: true },
+  { name: 'ash', hour: 12, weather: 'ash', views: ['street', 'east-up'], particles: true, capture: true, transition: 'street', dim: true, weatherKey: { softParticles: '1' } },
 ];
 
 /**
@@ -302,14 +326,26 @@ export function isWeatherKey(key) {
  * The inferred weather keys against a capture: `captured` the keys the engine recorded during a
  * weather state (new since it began), `known` every key the WG5 corpus expands
  * (permutations.mjs permutations() + wgsl/captured-keys.txt, at head). Returns { weather: the
- * captured weather keys, missing: those the corpus lacks, ok } — ok when at least one weather key
- * was captured and none is missing (no weather key at all: the particles never drew a material).
+ * captured weather keys, earlier, missing: those the corpus lacks, ok } — ok when at least one
+ * weather key was captured and none is missing (no weather key at all: the particles never drew a
+ * material).
+ * OT3-1029 (round 10): ShaderManager records a key once a page, when the permutation is first
+ * compiled. s1000's WebGL2 pass on 0b1ef2a7 booted under the Bitter Coast's own weather (Clear
+ * took 90 s to arrive for dawn) and compiled the rain's program then: the rain state recorded
+ * nothing new ("no weather particle permutation while it fell") with the rain's two keys in the
+ * page's list all along. So when the state recorded no weather key of its own, the weather keys
+ * the page recorded `earlier` count (earlier: how many). `want` ({ define: value }, the state's
+ * weatherKey) keeps only the keys of this state's particles (the rain's softParticles=0, the NIF
+ * effects' 1), so an earlier state's particles never stand in for this one's.
  */
-export function weatherKeyCheck(captured, known) {
+export function weatherKeyCheck(captured, known, { earlier = [], want = null } = {}) {
   const have = new Set(known ?? []);
-  const weather = [...new Set((captured ?? []).filter(isWeatherKey))];
+  const ours = (k) => isWeatherKey(k) && (!want || Object.entries(want).every(([n, v]) => keyParts(k).defines[n] === String(v)));
+  const fresh = [...new Set((captured ?? []).filter(ours))];
+  const before = fresh.length ? [] : [...new Set((earlier ?? []).filter(ours))];
+  const weather = fresh.length ? fresh : before;
   const missing = weather.filter((k) => !have.has(k));
-  return { weather, missing, ok: weather.length > 0 && missing.length === 0 };
+  return { weather, earlier: before.length, missing, ok: weather.length > 0 && missing.length === 0 };
 }
 
 // What the WebGPU console says about the sky's particles (wgpu_scene.cpp):
@@ -373,6 +409,19 @@ export const WATER_SHIP = { x: -8482, y: -73627 };
  */
 export const WATER_INTERIOR = { cell: 'Shunned Shipwreck, Cabin', at: { x: 4078, y: 4263, z: 56 }, waterLevel: 50, via: 'fargoth' };
 
+/**
+ * OT3-1029 (round 10): what the cabin views look at. The cabin's furniture, from Morrowind.esm's
+ * CELL refs: furn_de_ex_table_02 4055,4050,-5; furn_de_ex_stool_02 4099,4019,-22;
+ * com_chest_02_l_weap_01 4238,4101,-15; barrel_shoes 4141,4113,-7; misc_com_bottle_06 4015,4087,-24;
+ * the lantern (light_com_lantern_01) hangs at 4020,4181,125, between the door and them. Their
+ * middle, ~190 u SOUTH of the arrival (bearing ~170). The old views faced east (yaw 92, the
+ * door's own rotation) into the hull wall a few feet away: 137-138 colours, lum 19, on both
+ * renderers on 0b1ef2a7 (below the dim rule's 150: "not a rendered scene"); the body sinks to the
+ * cabin floor (z ~2.5 under the water at 50), the eye ~100 u above it.
+ */
+export const WATER_CABIN_LOOK = { x: 4110, y: 4074 };
+const toCabin = bearing(WATER_INTERIOR.at, WATER_CABIN_LOOK);
+
 const toShip = bearing(WATER_SPOTS.wade, WATER_SHIP);
 
 /**
@@ -387,8 +436,8 @@ export const WATER_VIEWS = [
   { name: 'shore', spot: 'spawn', yaw: 116.6, pitch: 2.1, what: 'Seyda Neen, east along the shoreline (s990): the docks and the shore across the water' },
   { name: 'dock', spot: 'wade', yaw: toShip, pitch: 10, what: 'knee-deep beside the docks, towards the prison ship: its reflection, the pilings through the water' },
   { name: 'ripples', spot: 'wade', yaw: toShip, pitch: 40, ripples: true, dim: true, what: 'down at the water round the feet right after a few steps in it: the ripples' },
-  { name: 'cabin', interior: true, yaw: 92, pitch: 10, dim: true, what: 'inside the flooded Shunned Shipwreck cabin: interior water, its reflection of the cabin' },
-  { name: 'cabin-down', interior: true, yaw: 92, pitch: 40, dim: true, what: 'down into the flooded cabin: the furniture under the water (refraction)' },
+  { name: 'cabin', interior: true, yaw: toCabin, pitch: 10, dim: true, what: 'inside the flooded Shunned Shipwreck cabin, towards its furniture under the lantern: interior water, its reflection of the cabin' },
+  { name: 'cabin-down', interior: true, yaw: toCabin, pitch: 25, dim: true, what: 'down into the flooded cabin: the table, stool, chest and barrel under the water (refraction)' },
 ];
 
 // What the WebGPU console says about the water (the engine's own printf lines):
@@ -464,7 +513,11 @@ export const SHADOW_VIEWS = [
   { name: 'ground', spot: 'spawn', hour: 12, yaw: 36.9, pitch: 20.1, turn: true, what: 'the ground among the Seyda Neen buildings at noon, where their shadows fall (s990/s993): the shimmer leg' },
   { name: 'street', spot: 'spawn', hour: 12, yaw: 78.7, pitch: 3.7, what: 'east down the street at noon: buildings, NPCs and their shadows at distance' },
   { name: 'hill-slope', spot: 'hill', hour: 12, yaw: -132.9, pitch: 22, what: 'from the hilltop down the lit slope at noon: acne on terrain close to the light\'s near plane' },
-  { name: 'hill-ground', spot: 'hill', hour: 12, yaw: -132.9, pitch: 55, what: 'the ground at the feet on the hilltop at noon: self-shadowing on the highest land' },
+  // OT3-1600: `dim` -- the frame is one terrain texture filling the screen, so it has few colours by
+  // design: hbada13b8 (and 91d737a5) drew it correctly on both renderers at 199 colours, 24 % in one
+  // 4-bit bucket, 10 % at 5 bits, lum 49, and the day rule's > 200 colours failed it every run. The
+  // dim rule (5-bit bucket, lum > 4) still fails a black, flat or white frame.
+  { name: 'hill-ground', spot: 'hill', hour: 12, yaw: -132.9, pitch: 55, dim: true, what: 'the ground at the feet on the hilltop at noon: self-shadowing on the highest land' },
   { name: 'ground-low', spot: 'spawn', hour: 17, yaw: 36.9, pitch: 20.1, what: 'the same ground in the late afternoon: long shadows, grazing light (acne, peter-panning)' },
   { name: 'street-low', spot: 'spawn', hour: 17, yaw: 78.7, pitch: 3.7, what: 'down the street in the late afternoon: long shadows across it' },
 ];

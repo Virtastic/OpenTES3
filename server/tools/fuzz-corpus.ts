@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-745: write the seed corpus of the engine's inbound-decode fuzzer (openmw/apps/mwmp_fuzz).
 // Usage, from server/:
 //   npx tsx tools/fuzz-corpus.ts <out dir> [--capture <dir>]... [--mutations N] [--seed N]

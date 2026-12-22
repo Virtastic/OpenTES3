@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-294: DOWNED, NOT DEAD. With [rules] downed = true a player whose health reaches zero lies
 // where they fell with a bleed-out timer; another player walks up and HOLDS revive for
 // reviveHoldSec and they stand up with a little health. Nobody comes, or they give up: they
@@ -603,6 +603,15 @@ export class Downed {
     }
     this.arrivedDead.set(p.id, mark);
     log('info', 'downed.arrived_dead', { id: p.id, charId: p.charId, owed });
+  }
+
+  /** OT3-1076: the respawn this character owed ran (core/deathwait.ts, at the end of its wait):
+   *  an arrived-dead mark or an owed respawn it took up is settled, and a resend of its death
+   *  is the resend (RESEND_GUARD_MS from now). */
+  respawnTaken(p: Player): void {
+    this.dropArrived(p.id);
+    this.owed.delete(p.charId);
+    this.ended.set(p.id, this.d.now());
   }
 
   private dropArrived(id: number): void {

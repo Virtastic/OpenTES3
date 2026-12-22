@@ -109,6 +109,22 @@ local function followsActor(actor)
     end
     return false
 end
+-- OT3-1063 (finding 018): the player ids of the avatars we follow or escort (`avatars`: the
+-- mpStory section's body id -> player id), for forkrule.friendlyBy.
+local function leaderPids(avatars)
+    local out = {}
+    for _, kind in ipairs({ 'Follow', 'Escort' }) do
+        local ok, targets = pcall(function() return I.AI.getTargets(kind) end)
+        if ok and targets then
+            for _, t in ipairs(targets) do
+                local okT, tid = pcall(function() return t.id end)
+                local pid = okT and tid and avatars and avatars[tid]
+                if type(pid) == 'number' then out[#out + 1] = pid end
+            end
+        end
+    end
+    return out
+end
 
 -- OT3-553: the actors this one follows or escorts that are not a player's avatar (an NPC leader):
 -- they side with it (vanilla getActorsSidingWith), so a fork of it brings them in.
@@ -136,8 +152,13 @@ local function followedPlayer()
     if t then return t, nil end
     t = playerAmong('Escort')
     if not t then return nil, nil end
-    local okp, pkg = pcall(function() return I.AI.getActivePackage() end)
-    if not (okp and pkg and pkg.type == 'Escort' and pkg.destPosition) then return nil, nil end
+    -- OT3-1613 (finding 142): the Escort package anywhere in the stack, not the ACTIVE one. A fight
+    -- stacks AiCombat on top and keeps the escort below it (AiCombat does not cancel others,
+    -- aisequence.cpp stack), so an escort attacked on the road read as "follows nobody": the holder
+    -- sent a dismissal, every viewer's puppet dropped its Escort (MP_ActorAI), and the escorting
+    -- player's own client then dismissed it on the server and on the holder for good.
+    local pkg = require('scripts.mp.shared').escortPackageFor(function(cb) I.AI.forEachPackage(cb) end, t.id)
+    if not pkg then return nil, nil end
     local d = pkg.destPosition
     return t, { x = d.x, y = d.y, z = d.z, duration = pkg.duration or 0 }
 end
@@ -329,6 +350,17 @@ return guard.script({
                     print(string.format('[mp] hit on peer: %s by %s ok=%s health=%s fatigue=%s type=%s',
                         tostring(self.object.recordId), okn and tostring(who) or '?', tostring(attack.successful),
                         tostring(d.health), tostring(d.fatigue), tostring(attack.sourceType)))
+                    -- OT3-1093: THE ROLL IS SAID TO WHOEVER SWUNG. A player's blow is rolled here,
+                    -- by their avatar, and only here; their own engine's roll on its puppet of us
+                    -- shows nothing. global.lua sends it to the owner when the attacker is an
+                    -- avatar (a miss plays vanilla's miss cue on their screen). Before any veto
+                    -- below: a withheld or spared blow was still rolled.
+                    -- (An avatar's body is a record this engine minted, 'Generated:...': the
+                    -- filter keeps every NPC-on-NPC blow from costing a global event.)
+                    if attack.attacker and okn and tostring(who):lower():sub(1, 10) == 'generated:'
+                        and (attack.sourceType == 'melee' or attack.sourceType == 'ranged') then
+                        core.sendGlobalEvent('mpAvatarBlow', { obj = attack.attacker, ok = attack.successful == true })
+                    end
                     -- OT3-164: a story actor takes no damage from a player's avatar without a
                     -- licence for it (the server's StoryLicense, mapped by combat.lua). Returning
                     -- false stops the remaining handlers, the engine's damage among them.
@@ -352,7 +384,10 @@ return guard.script({
                         info.open = section:get('open') == true -- OT3-644: an unlicensed blow forks too
                         -- OT3-551: our leader's blow is a friendly hit (the engine forgives the
                         -- first ones, Npc::onHit friendlyHit), not a fight to fork.
-                        if followsActor(attack.attacker) then
+                        -- OT3-1063 (finding 018): and a blow of a member of our leader's party is
+                        -- one too, counted per attacker (the engine's friendlyHit does the same).
+                        if followsActor(attack.attacker)
+                            or fr.friendlyBy(leaderPids(avatars), avatars[aid], fr.partiesFrom(section)) ~= nil then
                             friendlyHits[aid] = (friendlyHits[aid] or 0) + 1
                             info.follower, info.friendlyHits = true, friendlyHits[aid]
                         end
@@ -371,6 +406,11 @@ return guard.script({
                                 damage = d.health, successful = attack.successful == true, leaders = npcLeaders(avatars) })
                             return false
                         end
+                    end
+                    -- OT3-1220: WHERE IT LANDED, for the watchers' blood (the next bar report carries it).
+                    if attack.successful and attack.hitPos and (d.health or 0) > 0 then
+                        local p = attack.hitPos
+                        core.sendGlobalEvent('mpActorHitPos', { actor = self.object, x = p.x, y = p.y, z = p.z })
                     end
                     -- KILL CREDIT (assists): who landed a blow, at most once a second per attacker.
                     -- global.lua resolves the attacker to a player (avatar, summon, follower).
@@ -585,15 +625,29 @@ return guard.script({
             if data.kind == 'wander' then
                 pcall(function() I.AI.startPackage({ type = 'Wander', distance = data.range or 0, duration = data.duration or 0 }) end)
             elseif data.kind == 'stopcombat' then
-                local t = data.target
+                -- The reporter's fight ends; so does every fight with an NPC or a creature
+                -- (finding 064: a script's "Falco Galenus"->StopCombat after the Baslod fight it
+                -- started). A fight with ANOTHER player goes on: their story is not the reporter's.
+                local t, npcs = data.target, data.npcs == true
+                local keeps = require('scripts.mp.shared').stopCombatKeeps
                 pcall(function()
-                    I.AI.filterPackages(function(p) return not (p.type == 'Combat' and p.target == t) end)
+                    I.AI.filterPackages(function(p) return keeps(p, t, npcs, leaderIsPlayer) end)
                 end)
             elseif data.kind == 'aisetting' then
                 pcall(function()
                     local stat = types.Actor.stats.ai[a.setting](self)
                     local v = a.op == 'mod' and stat.base + (a.value or 0) or (a.value or 0)
                     stat.base = math.max(0, math.min(100, v))
+                end)
+            elseif data.kind == 'stat' and require('scripts.mp.shared').baseStatOrder(a.stat, a.op, a.value, 0) then
+                -- Finding 065: Set/Mod<Attribute> or <Skill> (karrodScript, ColonyAssassin, mastriusScript).
+                pcall(function()
+                    local baseStatOrder = require('scripts.mp.shared').baseStatOrder
+                    local isAttr = require('scripts.mp.shared').BASE_ATTRIBUTES[string.lower(a.stat)]
+                    local st = isAttr and types.Actor.stats.attributes[string.lower(a.stat)](self)
+                        or types.NPC.stats.skills[string.lower(a.stat)](self)
+                    local _, nb = baseStatOrder(a.stat, a.op, a.value, st.base)
+                    if nb then st.base = nb end
                 end)
             elseif data.kind == 'stat' then
                 -- SetHealth / ModMagicka / ModCurrentFatigue as the opcodes do, except that an

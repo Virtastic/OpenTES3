@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: shared reads for the side-quest scenarios' plan tests (s1260-s1279: the Daedric shrines,
 // Umbra, Ahnassi, the misc and town quests). A scenario names record ids, INFO ids, cells, door
 // arrivals and anchor statics read from Morrowind.esm; a wrong one makes a harness run fail after an

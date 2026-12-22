@@ -1,5 +1,6 @@
 #include "activespells.hpp"
 
+#include <cmath>
 #include <optional>
 
 #include <components/debug/debuglog.hpp>
@@ -682,6 +683,66 @@ namespace MWMechanics
             if (spell.mWorsenings >= 0)
                 spell.mNextWorsening += hours;
         }
+    }
+
+    namespace
+    {
+        bool isCorprusParams(const ActiveSpells::ActiveSpellParams& params)
+        {
+            for (const auto& effect : params.getEffects())
+                if (effect.mEffectId == ESM::MagicEffect::Corprus)
+                    return true;
+            return false;
+        }
+    }
+
+    bool ActiveSpells::getCorprusState(int& worsenings, double& nextHours) const
+    {
+        for (const auto& spell : mSpells)
+        {
+            if (spell.mWorsenings < 0 || !isCorprusParams(spell))
+                continue;
+            worsenings = spell.mWorsenings;
+            nextHours = spell.mNextWorsening.getDay() * 24.0 + spell.mNextWorsening.getHour();
+            return true;
+        }
+        return false;
+    }
+
+    bool ActiveSpells::setCorprusState(const MWWorld::Ptr& actor, int worsenings, double nextHours)
+    {
+        if (worsenings < 0 || worsenings > 10000 || !std::isfinite(nextHours) || nextHours < 0)
+            return false;
+        for (auto& spell : mSpells)
+        {
+            if (spell.mWorsenings < 0 || !isCorprusParams(spell))
+                continue;
+            const int extra = worsenings - spell.mWorsenings;
+            if (extra > 0)
+            {
+                auto& stats = actor.getClass().getCreatureStats(actor);
+                for (const auto& effect : spell.getEffects())
+                {
+                    if (effect.mEffectId != ESM::MagicEffect::FortifyAttribute
+                        || !(effect.mFlags & ESM::ActiveEffect::Flag_Applied))
+                        continue;
+                    auto attr = stats.getAttribute(effect.getSkillOrAttribute());
+                    attr.setModifier(attr.getModifier() + effect.mMagnitude * extra);
+                    stats.setAttribute(effect.getSkillOrAttribute(), attr);
+                }
+            }
+            spell.mWorsenings = worsenings;
+            int day = static_cast<int>(std::floor(nextHours / 24.0));
+            float hour = static_cast<float>(nextHours - day * 24.0);
+            if (!(hour >= 0.f) || hour >= 24.f)
+            {
+                hour = 0.f;
+                ++day;
+            }
+            spell.mNextWorsening = MWWorld::TimeStamp(hour, day);
+            return true;
+        }
+        return false;
     }
 
     void ActiveSpells::writeState(ESM::ActiveSpells& state) const

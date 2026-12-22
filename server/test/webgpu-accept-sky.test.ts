@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The WebGPU module acceptance scenarios (s1000 sky and weather OT3-249, s1001 water OT3-250,
 // s1002 shadows OT3-251) without a browser: the pure half (wasm-build/webgpu-accept-sky.mjs) -- the
 // bake test, the frame sampler run against a fake page, the pairing of the two renderer passes,
@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -41,7 +42,7 @@ test('OT3-249..251: a WebGPU bake is told from a default one by its loader, neve
   assert.equal(isWebgpuBake(''), null);
   assert.equal(isWebgpuBake(undefined), null);
   // The path link-openmw.sh preloads the WG5 modules at (only under OMW_WEBGPU=1).
-  assert.match(read(join(WB, 'link-openmw.sh')), /dst=\/resources\/shaders\/wgsl;/);
+  srcMatch(read(join(WB, 'link-openmw.sh')), /dst=\/resources\/shaders\/wgsl;/);
 });
 
 test('OT3-249..251: the frame sampler counts rAF ticks and the frames the engine presented over the same window', opts, async () => {
@@ -73,10 +74,10 @@ test('OT3-249..251: the two passes pair only on one engine, in the plan order, s
   assert.deepEqual(pairPasses(gl, gpu).pairs.map((p: Any) => p.view), ['a', 'b'], 'c has no webgl2 file: no pair');
   assert.deepEqual(pairPasses(gl, gpu, ['b', 'a']).pairs.map((p: Any) => p.view), ['b', 'a']);
   assert.deepEqual(pairPasses(gl, gpu, ['a']).pairs[0], { view: 'a', webgl2: 'webgl2-a.png', webgpu: 'webgpu-a.png' });
-  assert.match(pairPasses(gl, { ...gpu, engine: 'e2' }).reason, /different engines/);
-  assert.match(pairPasses(null, gpu).reason, /no webgl2 pass/);
-  assert.match(pairPasses(gl, { ...gpu, renderer: 'webgl2' }).reason, /manifests name/);
-  assert.match(pairPasses(gl, gpu, ['zz']).reason, /no view was shot on both/);
+  srcMatch(pairPasses(gl, { ...gpu, engine: 'e2' }).reason, /different engines/);
+  srcMatch(pairPasses(null, gpu).reason, /no webgl2 pass/);
+  srcMatch(pairPasses(gl, { ...gpu, renderer: 'webgl2' }).reason, /manifests name/);
+  srcMatch(pairPasses(gl, gpu, ['zz']).reason, /no view was shot on both/);
 });
 
 test('OT3-249..251: the log census lists distinct lines per spec and names what is missing', opts, async () => {
@@ -100,10 +101,10 @@ test('OT3-249..251: a cropped band is drawn unless black, white or one flat fill
   assert.throws(() => cropImage(sky, { x0: 0.5, x1: 0.5, y0: 0, y1: 1 }), /empty region/);
   const html = acceptSheet([{ view: 'noon-<x>', what: 'w', webgl2: 'a.png', webgpu: 'b.png', diff: 'd.png', ssim: 0.9, diffShare: 0.05, gl: { p50: 16 }, gpu: { p50: 20 }, notes: ['webgpu: n&1'] }],
     { title: 's1000', intro: 'i' });
-  assert.match(html, /noon-&lt;x&gt;/);
-  assert.match(html, /webgpu: n&amp;1/);
-  assert.doesNotMatch(html, /outside s989/);
-  assert.match(acceptSheet([{ view: 'v', webgl2: 'a', webgpu: 'b', ssim: 0.5, diffShare: 0.3 }], { title: 't' }), /outside s989's provisional thresholds/);
+  srcMatch(html, /noon-&lt;x&gt;/);
+  srcMatch(html, /webgpu: n&amp;1/);
+  srcNoMatch(html, /outside s989/);
+  srcMatch(acceptSheet([{ view: 'v', webgl2: 'a', webgpu: 'b', ssim: 0.5, diffShare: 0.3 }], { title: 't' }), /outside s989's provisional thresholds/);
 });
 
 // ---- OT3-249 (WG7) ----------------------------------------------------------------------------
@@ -155,23 +156,41 @@ test('OT3-249: the weather keys are exactly permutations.mjs\'s inferred weather
   const known = perms.map(keyOf);
   const rain = weather.find((k: string) => k.includes('softParticles=0') && k.startsWith('compatibility/objects.vert'));
   assert.ok(rain, 'the rain key (no soft effect)');
-  assert.deepEqual(weatherKeyCheck([rain, rain, 'compatibility/sky.vert|x=1'], known), { weather: [rain], missing: [], ok: true });
+  assert.deepEqual(weatherKeyCheck([rain, rain, 'compatibility/sky.vert|x=1'], known), { weather: [rain], earlier: 0, missing: [], ok: true });
   const odd = rain.replace('alphaFunc=519', 'alphaFunc=516');
   const miss = weatherKeyCheck([odd], known);
   assert.equal(miss.ok, false);
   assert.deepEqual(miss.missing, [odd]);
   assert.equal(weatherKeyCheck(['compatibility/sky.vert|x=1'], known).ok, false, 'no weather key at all: unconfirmed');
+  // OT3-1029 (round 10): the ash storm's NIF effect as the engine recorded it on 0b1ef2a7 (both
+  // renderers): soft and blended, but no disableNormals: the web never has the normals target
+  // (permutations.mjs webSupportsNormalsRT). 'weather particle' now expands to it. OT3-1170: every
+  // ShaderVisitor key carries glowMap=0|glowMapUV=0 since the enchantment glow got its own slot;
+  // OT3-1242: and normalMapFollowsDiffuse / specularMapFollowsDiffuse.
+  const ash = 'compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0'
+    + '|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0'
+    + '|forcePPL=0|glossMap=0|glossMapUV=0|glowMap=0|glowMapUV=0|normalMap=0|normalMapFollowsDiffuse=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0'
+    + '|simpleLighting=1|softParticles=1|specularMap=0|specularMapFollowsDiffuse=0|specularMapUV=0|useOVR_multiview=0';
+  assert.ok(known.includes(ash), 'the ash storm\'s fragment key');
+  assert.ok(known.includes(ash.replace('objects.frag', 'objects.vert')), 'the ash storm\'s vertex key');
+  assert.deepEqual(weatherKeyCheck([ash], known, { want: { softParticles: '1' } }), { weather: [ash], earlier: 0, missing: [], ok: true });
+  // A key compiled before the state (the page booted under that weather) is recorded once, then:
+  // with none of its own, the state's earlier keys count; only its own particles' keys (want).
+  const early = weatherKeyCheck(['compatibility/sky.vert|x=1'], known, { earlier: [rain, ash], want: { softParticles: '0' } });
+  assert.deepEqual(early, { weather: [rain], earlier: 1, missing: [], ok: true });
+  assert.equal(weatherKeyCheck([], known, { earlier: [rain], want: { softParticles: '1' } }).ok, false, 'the rain never stands in for the ash');
+  assert.deepEqual(weatherKeyCheck([rain], known, { earlier: [ash] }).earlier, 0, 'a state\'s own keys first');
   // The engine records keys in its define map's (sorted) order: permutationKey's order.
-  assert.match(read(join(ROOT, 'openmw', 'components', 'shader', 'shadermanager.cpp')), /globalThis\.__omwShaderKeys = list;/);
+  srcMatch(read(join(ROOT, 'openmw', 'components', 'shader', 'shadermanager.cpp')), /globalThis\.__omwShaderKeys = list;/);
 });
 
 test('OT3-249: the particle verdict reads the lines wgpu_scene.cpp prints', opts, async () => {
   const { WGSL_MISS_RE, RING_CHAIN_RE, RING_GROWN_RE, particleVerdict, flashSeries } = await lib();
   const scene = read(join(WB, 'webgpu', 'wgpu_scene.cpp'));
-  assert.match(scene, /"\[gpu\] wgsl miss: " \+ (?:s\.)?templateName \+ " " \+ (?:s\.)?hash16/); // OT3-983 logs from local copies
-  assert.match(scene, /"\[gpu\] %s ring full: chained buffer %llu/);
-  assert.match(scene, /"\[gpu\] %s ring grown to %llu bytes/);
-  assert.match(scene, /"vertex", "omw-vertex-ring"/, 'the vertex ring is named "vertex"');
+  srcMatch(scene, /"\[gpu\] wgsl miss: " \+ (?:s\.)?templateName \+ " " \+ (?:s\.)?hash16/); // OT3-983 logs from local copies
+  srcMatch(scene, /"\[gpu\] %s ring full: chained buffer %llu/);
+  srcMatch(scene, /"\[gpu\] %s ring grown to %llu bytes/);
+  srcMatch(scene, /"vertex", "omw-vertex-ring"/, 'the vertex ring is named "vertex"');
   const miss = '[gpu] wgsl miss: compatibility/objects.vert 0123456789abcdef';
   const chain = '[gpu] vertex ring full: chained buffer 1 (8388608 bytes, 12582912 in all) mid-frame after warm-up';
   assert.ok(WGSL_MISS_RE.test(miss) && RING_CHAIN_RE.test(chain) && RING_GROWN_RE.test('[gpu] vertex ring grown to 16777216 bytes (one buffer)'));
@@ -189,37 +208,37 @@ test('OT3-249: the particle verdict reads the lines wgpu_scene.cpp prints', opts
 test('OT3-249: s1000 wires the plan: the WebGPU-bake skip, ?shaderlog=1, the key and particle checks, chargen through the hatch and the race window', opts, async () => {
   const { text, file } = scenario('s1000');
   assert.equal(file, 's1000-webgpu-sky-weather.mjs');
-  assert.match(text, /webgpuBakeHere\(\) === false\) \{ ctx\.log\('SKIP/);
-  assert.match(text, /launchClient\('sky', '&shaderlog=1'/);
-  assert.match(text, /weatherKeyCheck\(fresh, known\)/);
-  assert.match(text, /readCapturedKeys\(\)\.map\(keyAtHead\)/, 'the corpus at head, as permutations.mjs expands it');
-  assert.match(text, /particleVerdict\(pass\.gpuSince\(a, gmark\)\)/);
-  assert.match(text, /if \(st\.particles && pass\.mode\)/, 'the particle verdict is the WebGPU pass\'s');
-  assert.match(text, /newGame: true/);
-  assert.match(text, /n\.cmd\('door:enter'\)/);
-  assert.match(text, /n\.cmd\(`ui:\$\{CHARGEN\.raceMode\}`\)/);
-  assert.match(text, /bandStats\(cropImage\(img, CHARGEN\.skyBand\)\)/);
-  assert.match(text, /pass\.finish\(skyShots\(PLAN/);
-  assert.match(text, /HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s1000"/);
+  srcMatch(text, /webgpuBakeHere\(\) === false\) \{ ctx\.log\('SKIP/);
+  srcMatch(text, /launchClient\('sky', '&shaderlog=1'/);
+  srcMatch(text, /weatherKeyCheck\(fresh, known, \{ earlier: all\.slice\(0, keys0\), want: st\.weatherKey \}\)/);
+  srcMatch(text, /readCapturedKeys\(\)\.map\(keyAtHead\)/, 'the corpus at head, as permutations.mjs expands it');
+  srcMatch(text, /particleVerdict\(pass\.gpuSince\(a, gmark\)\)/);
+  srcMatch(text, /if \(st\.particles && pass\.mode\)/, 'the particle verdict is the WebGPU pass\'s');
+  srcMatch(text, /newGame: true/);
+  srcMatch(text, /n\.cmd\('door:enter'\)/);
+  srcMatch(text, /n\.cmd\(`ui:\$\{CHARGEN\.raceMode\}`\)/);
+  srcMatch(text, /bandStats\(cropImage\(img, CHARGEN\.skyBand\)\)/);
+  srcMatch(text, /pass\.finish\(skyShots\(PLAN/);
+  srcMatch(text, /HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s1000"/);
   // The hooks it leans on exist: ui:<Mode> adds the mode, the race window's mirror name, and MP's
   // menus do not pause (what the scenario says about chargen).
   const player = read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'player.lua'));
-  assert.match(player, /cmd:match\('\^ui:\(%a\+\)\$'\)/);
-  assert.match(player, /I\.UI\.setPauseOnMode\(mode, false\)/);
-  assert.match(read(join(SC, '_dayone.mjs')), /ChargenRace/);
-  assert.match(read(join(SC, 'JOURNEY.md')), /\| s1000 \| s1000-webgpu-sky-weather\.mjs \|/);
+  srcMatch(player, /cmd:match\('\^ui:\(%a\+\)\$'\)/);
+  srcMatch(player, /I\.UI\.setPauseOnMode\(mode, false\)/);
+  srcMatch(read(join(SC, '_dayone.mjs')), /ChargenRace/);
+  srcMatch(read(join(SC, 'JOURNEY.md')), /\| s1000 \| s1000-webgpu-sky-weather\.mjs \|/);
 });
 
 test('OT3-249..251: the shared browser half judges every shot and each client the way s992 does', opts, async () => {
   const t = read(join(SC, '_webgpuab.mjs'));
-  assert.match(t, /const dimRule = night \|\| dim;/);
-  assert.match(t, /if \(!isScene\(stats, \{ night: dimRule \}\)\) failures\.push/);
-  assert.match(t, /dropVerdict\(\{ ticks, presented: s\.presented, state: s\.state \}, maxDrop\)/);
-  assert.match(t, /gpuFaults\(gpuLines\(c\)\)/);
-  assert.match(t, /rendererVerdict\(mode, d, \{ vendor: requiredVendor\(\) \}\)/);
-  assert.match(t, /if \(mode\) assert\.equal\(r\.chosen, 'webgpu'/);
-  assert.match(t, /pairPasses\(gl, gpu, names\)/);
-  assert.match(t, /f\.startsWith\(`\$\{renderer\}-`\)/, 'a pass clears only its own old files and the sheet');
+  srcMatch(t, /const dimRule = night \|\| dim;/);
+  srcMatch(t, /if \(!isScene\(stats, \{ night: dimRule(?:, sparse)? \}\)\) failures\.push/);
+  srcMatch(t, /dropVerdict\(\{ ticks, presented: s\.presented, state: s\.state \}, maxDrop\)/);
+  srcMatch(t, /gpuFaults\(gpuLines\(c\)\)/);
+  srcMatch(t, /rendererVerdict\(mode, d, \{ vendor: requiredVendor\(\) \}\)/);
+  srcMatch(t, /if \(mode\) assert\.equal\(r\.chosen, 'webgpu'/);
+  srcMatch(t, /pairPasses\(gl, gpu, names\)/);
+  srcMatch(t, /f\.startsWith\(`\$\{renderer\}-`\)/, 'a pass clears only its own old files and the sheet');
 });
 
 // The shots webgpu-b7c6786's s1000/s1001 failed as "not a rendered scene" (image-diff.mjs
@@ -274,17 +293,17 @@ test('OT3-249: a forced weather counts only once the engine draws it with no tra
   const { skyArrived, SKY_WEATHER, SKY_ARRIVE_S } = await lib();
   const ash = SKY_WEATHER.ash, J = JSON.stringify;
   assert.deepEqual(skyArrived(undefined, ash).mirror, false, 'an engine without the mirror says so');
-  assert.match(skyArrived(null, ash).reason, /rebake/);
+  srcMatch(skyArrived(null, ash).reason, /rebake/);
   assert.deepEqual([skyArrived('', ash).arrived, skyArrived('', ash).reason], [false, 'no sky here (indoors)']);
   assert.equal(skyArrived('{oops', ash).arrived, false);
   // webgpu-b7c6786: the thunderstorm held, the ash storm queued behind a transition that never
   // ended (OT3-1009: Transition_Delta 0) -- a fixed 75 s wait shot it as "ash".
   const stuck = skyArrived(J({ current: 5, next: 6, transition: 1 }), ash);
   assert.equal(stuck.arrived, false);
-  assert.match(stuck.reason, /draws thunder, turning to ash \(transition 1\), not ash/);
+  srcMatch(stuck.reason, /draws thunder, turning to ash \(transition 1\), not ash/);
   assert.equal(skyArrived(J({ current: 6, next: 6, transition: 0 }), ash).arrived, true, 'next == current is no transition');
   assert.equal(skyArrived(J({ current: 6 }), ash).arrived, true);
-  assert.match(skyArrived(J({ current: 4 }), SKY_WEATHER.clear).reason, /draws rain, not clear/);
+  srcMatch(skyArrived(J({ current: 4 }), SKY_WEATHER.clear).reason, /draws rain, not clear/);
   assert.ok(SKY_ARRIVE_S >= 2 * (1 / 0.015) + 30, 'a running 67 s transition and the queued one after it fit the wait');
 });
 
@@ -292,12 +311,12 @@ test('OT3-249: the chargen leg waits for the prison ship by the mirror\'s lower-
   const { CHARGEN } = await lib();
   assert.equal(CHARGEN.shipKey, CHARGEN.ship.toLowerCase());
   const shared = read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'shared.lua'));
-  assert.match(shared, /return string\.lower\(cell\.name\)/, 'shared.cellKeyOf lower-cases an interior');
-  assert.match(read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'global.lua')), /local key = shared\.cellKeyOf\(player\.cell\)[\s\S]{0,200}mp\.set\('cell', tostring\(key\)\)/,
+  srcMatch(shared, /return string\.lower\(cell\.name\)/, 'shared.cellKeyOf lower-cases an interior');
+  srcMatch(read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'global.lua')), /local key = shared\.cellKeyOf\(player\.cell\)[\s\S]{0,200}mp\.set\('cell', tostring\(key\)\)/,
     'the page cell mirror is cellKeyOf');
   const { text } = scenario('s1000');
-  assert.match(text, /toLowerCase\(\) === \$\{JSON\.stringify\(CHARGEN\.shipKey\)\}/);
-  assert.doesNotMatch(text, /=== \$\{JSON\.stringify\(CHARGEN\.ship\)\}/, 'never the record name: it is never the mirror');
+  srcMatch(text, /toLowerCase\(\) === \$\{JSON\.stringify\(CHARGEN\.shipKey\)\}/);
+  srcNoMatch(text, /=== \$\{JSON\.stringify\(CHARGEN\.ship\)\}/, 'never the record name: it is never the mirror');
 });
 
 test('OT3-249/250: s1000 and s1001 wait for the sky they forced and judge the dim views dim', opts, async () => {
@@ -305,20 +324,20 @@ test('OT3-249/250: s1000 and s1001 wait for the sky they forced and judge the di
   assert.equal(SKY_VIEWS['south-up'], undefined, 'no view into the porch beside the spawn');
   for (const s of SKY_STATES) for (const v of [...s.views, s.flashes].filter(Boolean)) assert.ok(SKY_VIEWS[v], `${s.name}: ${v}`);
   const ab = read(join(SC, '_webgpuab.mjs'));
-  assert.match(ab, /export async function awaitSky\(ctx, c, want/);
-  assert.match(ab, /window\.omw\.state\.skyWeather/);
+  srcMatch(ab, /export async function awaitSky\(ctx, c, want/);
+  srcMatch(ab, /window\.omw\.state\.skyWeather/);
   const s1000 = scenario('s1000').text;
-  assert.match(s1000, /const sky = await awaitSky\(ctx, a, want, \{ timeoutS: ARRIVE_S \}\)/);
-  assert.match(s1000, /before\.mirror && !before\.arrived/, 'a state forces its weather again when a rest re-rolled it');
-  assert.match(s1000, /failures\.push\(`\$\{st\.name\}: the sky never became/);
-  assert.match(s1000, /\{ night: st\.night, dim: st\.dim \}/);
-  assert.match(s1000, /awaitSky\(ctx, n, SKY_WEATHER\.clear/, 'the chargen deck waits for its Clear too');
+  srcMatch(s1000, /const sky = await awaitSky\(ctx, a, want, \{ timeoutS: ARRIVE_S \}\)/);
+  srcMatch(s1000, /before\.mirror && !before\.arrived/, 'a state forces its weather again when a rest re-rolled it');
+  srcMatch(s1000, /failures\.push\(`\$\{st\.name\}: the sky never became/);
+  srcMatch(s1000, /\{ night: st\.night, dim: st\.dim \}/);
+  srcMatch(s1000, /awaitSky\(ctx, n, SKY_WEATHER\.clear/, 'the chargen deck waits for its Clear too');
   const s1001 = scenario('s1001').text;
-  assert.match(s1001, /awaitSky\(ctx, a, SKY_WEATHER\.clear, \{ timeoutS: ARRIVE_S \}\)/);
-  assert.match(s1001, /dim: v\.dim, settle: false/);
-  assert.match(s1001, /\{ what: v\.what, dim: v\.dim \}/);
+  srcMatch(s1001, /awaitSky\(ctx, a, SKY_WEATHER\.clear, \{ timeoutS: ARRIVE_S \}\)/);
+  srcMatch(s1001, /dim: v\.dim, settle: false/);
+  srcMatch(s1001, /\{ what: v\.what, dim: v\.dim \}/);
   const world = read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'world.lua'));
-  assert.match(world, /mp\.set\('skyWeather', sky\)/, 'world.lua mirrors the drawn sky');
+  srcMatch(world, /mp\.set\('skyWeather', sky\)/, 'world.lua mirrors the drawn sky');
 });
 
 // ---- OT3-250 (WG8) ----------------------------------------------------------------------------
@@ -377,6 +396,17 @@ test('OT3-250: s1001 stands at the Seyda Neen docks knee-deep and in a flooded i
   assert.ok(Math.abs(dock.yaw - 106.65) < 0.01, `the dock view faces the ship (${dock.yaw})`);
   assert.ok(WATER_VIEWS.find((v: Any) => v.name === 'ripples').ripples);
   assert.ok(WATER_INTERIOR.at.z > WATER_INTERIOR.waterLevel && WATER_INTERIOR.at.z - WATER_INTERIOR.waterLevel < 16, 'the arrival is at the cabin\'s surface');
+  // OT3-1029 (round 10): the cabin views face the furniture (south of the arrival, under the
+  // lantern), not the hull wall east of it (yaw 92 on 0b1ef2a7: 137 colours on both renderers).
+  const { WATER_CABIN_LOOK } = await lib();
+  const cabinYaw = (Math.atan2(WATER_CABIN_LOOK.x - WATER_INTERIOR.at.x, WATER_CABIN_LOOK.y - WATER_INTERIOR.at.y) * 180) / Math.PI;
+  for (const v of WATER_VIEWS.filter((x: Any) => x.interior)) {
+    assert.ok(Math.abs(v.yaw - cabinYaw) < 0.01, `${v.name} faces the furniture (${v.yaw} vs ${cabinYaw})`);
+    assert.ok(v.yaw > 150 && v.yaw < 190, `${v.name}: south, not east (${v.yaw})`);
+    assert.ok(v.pitch > 0 && v.pitch < 40, `${v.name}: down at the water and the furniture under it`);
+  }
+  const d = Math.hypot(WATER_CABIN_LOOK.x - WATER_INTERIOR.at.x, WATER_CABIN_LOOK.y - WATER_INTERIOR.at.y);
+  assert.ok(d > 120 && d < 300, `the furniture across the cabin (${Math.round(d)} u)`);
   assert.ok(Math.hypot(WATER_SHIP.x - WATER_SPOTS.wade.x, WATER_SHIP.y - WATER_SPOTS.wade.y) < 2000);
   const esm = join(ROOT, 'play', 'mwdata', 'Morrowind.esm');
   if (!existsSync(esm)) return; // the records below are read from the retail data when it is here
@@ -393,11 +423,11 @@ test('OT3-250: s1001 stands at the Seyda Neen docks knee-deep and in a flooded i
 test('OT3-250: the clip-plane and ripple verdicts read the lines the engine prints, and follow the device\'s features', opts, async () => {
   const { FEATURES_RE, CLIP_RE, RIPPLES_RE, parseFeatures, clipVerdict, ripplesVerdict } = await lib();
   const gpu = read(join(WB, 'webgpu', 'omw_webgpu.cpp'));
-  assert.match(gpu, /"\[gpu\] features: have=%s missing=%s\\n"/);
-  assert.match(gpu, /\{ WGPUFeatureName_ClipDistances, "clip-distances", false \}/);
-  assert.match(read(join(WB, 'webgpu', 'wgpu_scene.cpp')), /std::string\("\[gpu\] water clip plane: "\) \+ clipModeName\(mode\)/);
-  assert.match(read(join(WB, 'webgpu', 'scene_logic.cpp')), /return m == ClipMode::ClipDistances \? "clip-distances" : m == ClipMode::Discard \? "discard" : "none";/);
-  assert.match(read(join(WB, 'webgpu', 'osg', 'osg_wgpu_bridge.cpp')), /logOnce\("ripples", "\[gpu\] ripples: compute"\)/);
+  srcMatch(gpu, /"\[gpu\] features: have=%s missing=%s\\n"/);
+  srcMatch(gpu, /\{ WGPUFeatureName_ClipDistances, "clip-distances", false \}/);
+  srcMatch(read(join(WB, 'webgpu', 'wgpu_scene.cpp')), /std::string\("\[gpu\] water clip plane: "\) \+ clipModeName\(mode\)/);
+  srcMatch(read(join(WB, 'webgpu', 'scene_logic.cpp')), /return m == ClipMode::ClipDistances \? "clip-distances" : m == ClipMode::Discard \? "discard" : "none";/);
+  srcMatch(read(join(WB, 'webgpu', 'osg', 'osg_wgpu_bridge.cpp')), /logOnce\("ripples", "\[gpu\] ripples: compute"\)/);
   const feat = (have: string, missing = 'none') => `[gpu] features: have=${have} missing=${missing}`;
   assert.ok(FEATURES_RE.test(feat('a')) && CLIP_RE.test('[gpu] water clip plane: discard') && RIPPLES_RE.test('[gpu] ripples: compute'));
   assert.deepEqual(parseFeatures([feat('texture-compression-bc,clip-distances', 'timestamp-query')]),
@@ -409,11 +439,11 @@ test('OT3-250: the clip-plane and ripple verdicts read the lines the engine prin
   assert.equal(clipVerdict([hw, '[gpu] water clip plane: clip-distances']).ok, true);
   const mixed = clipVerdict([hw, '[gpu] water clip plane: clip-distances', '[gpu] water clip plane: discard']);
   assert.equal(mixed.ok, true);
-  assert.match(mixed.note, /no \.clip variant/);
-  assert.match(clipVerdict([hw, '[gpu] water clip plane: discard']).reason, /has clip-distances but/);
+  srcMatch(mixed.note, /no \.clip variant/);
+  srcMatch(clipVerdict([hw, '[gpu] water clip plane: discard']).reason, /has clip-distances but/);
   assert.equal(clipVerdict([sw, '[gpu] water clip plane: discard']).ok, true, 'the fallback kept');
   assert.equal(clipVerdict([sw, '[gpu] water clip plane: clip-distances']).ok, false);
-  assert.match(clipVerdict([hw]).reason, /no water reflection\/refraction pass drew/);
+  srcMatch(clipVerdict([hw]).reason, /no water reflection\/refraction pass drew/);
   assert.equal(clipVerdict(['[gpu] water clip plane: discard']).clipDistances, null);
   assert.equal(ripplesVerdict(['[gpu] x', ' [gpu] ripples: compute']).line, '[gpu] ripples: compute');
   assert.equal(ripplesVerdict(['[gpu] x']).ok, false);
@@ -422,16 +452,16 @@ test('OT3-250: the clip-plane and ripple verdicts read the lines the engine prin
 test('OT3-250: s1001 wires the plan: the docks, the steps before the ripples, the jump into the cabin, the WebGPU log verdicts', opts, async () => {
   const { text, file } = scenario('s1001');
   assert.equal(file, 's1001-webgpu-water.mjs');
-  assert.match(text, /webgpuBakeHere\(\) === false\) \{ ctx\.log\('SKIP/);
-  assert.match(text, /jump\(ctx, a, WATER_INTERIOR\.via, WATER_INTERIOR\.cell, WATER_INTERIOR\.at/);
-  assert.match(text, /a\.cmd\(`walk:0,\$\{i % 2 \? -1 : 1\},500`\)/);
-  assert.match(text, /pass\.shot\(a, v\.name, \{ what: v\.what, dim: v\.dim, settle: false \}\)/, 'the ripples are shot at once');
-  assert.match(text, /if \(pass\.mode\) \{\s+const lines = pass\.gpuSince\(a, 0\);\s+const clip = clipVerdict\(lines\);\s+const rip = ripplesVerdict\(lines\);/);
-  assert.match(text, /if \(!clip\.ok\) failures\.push/);
-  assert.match(text, /if \(!rip\.ok\) failures\.push/);
-  assert.match(text, /HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s1001"/);
-  assert.match(read(join(SC, '_trib.mjs')), /export async function jump\(ctx, c, via, cell, at, why\)/);
-  assert.match(read(join(SC, 'JOURNEY.md')), /\| s1001 \| s1001-webgpu-water\.mjs \|/);
+  srcMatch(text, /webgpuBakeHere\(\) === false\) \{ ctx\.log\('SKIP/);
+  srcMatch(text, /jump\(ctx, a, WATER_INTERIOR\.via, WATER_INTERIOR\.cell, WATER_INTERIOR\.at/);
+  srcMatch(text, /a\.cmd\(`walk:0,\$\{i % 2 \? -1 : 1\},500`\)/);
+  srcMatch(text, /pass\.shot\(a, v\.name, \{ what: v\.what, dim: v\.dim, settle: false \}\)/, 'the ripples are shot at once');
+  srcMatch(text, /if \(pass\.mode\) \{\s+const lines = pass\.gpuSince\(a, 0\);\s+const clip = clipVerdict\(lines\);\s+const rip = ripplesVerdict\(lines\);/);
+  srcMatch(text, /if \(!clip\.ok\) failures\.push/);
+  srcMatch(text, /if \(!rip\.ok\) failures\.push/);
+  srcMatch(text, /HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s1001"/);
+  srcMatch(read(join(SC, '_trib.mjs')), /export async function jump\(ctx, c, via, cell, at, why\)/);
+  srcMatch(read(join(SC, 'JOURNEY.md')), /\| s1001 \| s1001-webgpu-water\.mjs \|/);
 });
 
 // ---- OT3-251 (WG9) ----------------------------------------------------------------------------
@@ -460,11 +490,21 @@ test('OT3-251: s1002 turns the camera over the shadows at noon, then looks at th
   for (const k of ['awayDeg', 'stepDeg', 'rateDegS']) assert.equal(SHIMMER_TURN[k], SW.SWIM_DEFAULTS[k], k);
   const t = SW.turnSchedule(SHIMMER_TURN);
   assert.equal(t.frames.length, 25);
+  // OT3-1600: the hill-ground close-up is judged by the dim rule; s1002 passes the flag through.
+  const hg = SHADOW_VIEWS.find((v: Any) => v.name === 'hill-ground');
+  assert.equal(hg.dim, true, 'hill-ground fills the frame with one terrain texture: judged dim');
+  const WW = await import(join(WB, 'webgpu-walk.mjs')) as Any;
+  const bada = { colours: 199, dominant: 0.24, fineDominant: 0.10, meanLum: 49 };
+  assert.equal(WW.isScene(bada, { night: !!hg.dim }), true, "hbada13b8's hill-ground frame is a scene");
+  assert.equal(WW.isScene({ colours: 199, dominant: 0.99, fineDominant: 0.99, meanLum: 2 }, { night: !!hg.dim }), false, 'a black frame still fails');
+  const s1002 = (await import('node:fs')).readFileSync(new URL('../../wasm-build/mp-scenarios/s1002-webgpu-shadows.mjs', import.meta.url), 'utf8');
+  srcMatch(s1002, /pass\.shot\(a, v\.name, \{[^}]*dim: !!v\.dim/);
   const shots = shadowShots();
   assert.equal(new Set(shots).size, shots.length);
   assert.deepEqual(shots.slice(0, 4), ['ground', 'ground-still', 'ground-turn', 'street']);
-  // The default tier's shadow map resolution, what the memory check holds the arrays to.
-  assert.match(read(join(ROOT, 'play', 'index.html')), /high: \{ vd: '16384', minSize: '0\.005', shadowRes: '8192'/);
+  // The default tier's shadow map resolution, what the memory check holds the arrays to: two
+  // 4096 cascades on high since OT3-1048 (one array of two layers, 128 MiB; was one 8192 map).
+  srcMatch(read(join(ROOT, 'play', 'index.html')), /high: \{ vd: '16384', minSize: '0\.005', shadowRes: '4096', shadowMaps: '2'/);
 });
 
 test('OT3-251: the shimmer verdict holds WebGPU to WebGL2 on every turn metric, the control beside it', opts, async () => {
@@ -479,7 +519,7 @@ test('OT3-251: the shimmer verdict holds WebGPU to WebGL2 on every turn metric, 
   const worse = shimmerVerdict(gl, gpu);
   assert.equal(worse.ok, false);
   assert.equal(worse.worse.length, 1);
-  assert.match(worse.worse[0], /^turnReturn /);
+  srcMatch(worse.worse[0], /^turnReturn /);
   assert.equal(worse.stillDelta, 0.005);
   assert.equal(shimmerVerdict(gl, { ...gpu, turnReturn: 0.02 + SHIMMER_TOL }).ok, true, 'within the tolerance');
   assert.equal(shimmerVerdict(gl, { ...gl, turnStepP95: null }).ok, null, 'a missing metric is no reading');
@@ -488,11 +528,11 @@ test('OT3-251: the shimmer verdict holds WebGPU to WebGL2 on every turn metric, 
 
 test('OT3-251: the shadow-memory verdict reads the lines wg_shadows.cpp, wgpu_scene.cpp and wg_glquiet.cpp print', opts, async () => {
   const { SHADOW_ARRAY_RE, SHADOW_SUM_RE, GL_QUIET_RE, parseShadowLines, shadowMemoryVerdict, speckle } = await lib();
-  assert.match(read(join(WB, 'webgpu', 'wg_shadows.cpp')), /"\[gpu\] shadow map %s: %dx%d x%d depth32float \(%llu bytes\)\\n"/);
+  srcMatch(read(join(WB, 'webgpu', 'wg_shadows.cpp')), /"\[gpu\] shadow map %s: %dx%d x%d depth32float \(%llu bytes\)\\n"/);
   const scene = read(join(WB, 'webgpu', 'wgpu_scene.cpp'));
-  assert.match(scene, /"\[gpu\] shadow maps: %d arrays, %d cascades, %llu bytes \(WebGL2, same cascades: %llu bytes\)\\n"/);
-  assert.match(scene, /"omw-shadow-array-" \+ std::to_string\(slot\.group\)/);
-  assert.match(read(join(WB, 'webgpu', 'wg_glquiet.cpp')), /"\[gpu\] hidden GL quiet: on \(frame %u\): /);
+  srcMatch(scene, /"\[gpu\] shadow maps: %d arrays, %d cascades, %llu bytes \(WebGL2, same cascades: %llu bytes\)\\n"/);
+  srcMatch(scene, /"omw-shadow-array-" \+ std::to_string\(slot\.group\)/);
+  srcMatch(read(join(WB, 'webgpu', 'wg_glquiet.cpp')), /"\[gpu\] hidden GL quiet: on \(frame %u\): /);
   const arr = (r: number, l: number, b = r * r * l * 4, g = 0) => `[gpu] shadow map omw-shadow-array-${g}: ${r}x${r} x${l} depth32float (${b} bytes)`;
   const sum = (a: number, c: number, w: number, g: number) => `[gpu] shadow maps: ${a} arrays, ${c} cascades, ${w} bytes (WebGL2, same cascades: ${g} bytes)`;
   const quiet = '[gpu] hidden GL quiet: on (frame 3): RTT and texture storage 1x1, uploads, draws and clears skipped while WebGPU owns the scene';
@@ -507,10 +547,10 @@ test('OT3-251: the shadow-memory verdict reads the lines wg_shadows.cpp, wgpu_sc
   assert.equal(shadowMemoryVerdict([arr(2048, 1), sum(1, 1, 2048 * 2048 * 4, 2048 * 2048 * 4), quiet], { resolution: 2048 }).mib.webgpu, 16);
   const bigger = shadowMemoryVerdict([arr(8192, 1), sum(2, 1, 2 * B, B), quiet], { resolution: 8192 });
   assert.equal(bigger.ok, false);
-  assert.match(bigger.problems.join(), /more than WebGL2's/);
-  assert.match(shadowMemoryVerdict([arr(8192, 1, 123), sum(1, 1, B, B), quiet]).problems.join(), /is not 8192x8192 x1 x 4/);
-  assert.match(shadowMemoryVerdict([arr(4096, 1), sum(1, 1, 1, 1), quiet], { resolution: 8192 }).problems.join(), /page set shadow map resolution 8192/);
-  assert.match(shadowMemoryVerdict([arr(8192, 1), sum(1, 1, B, B)]).problems.join(), /OT3-920/);
+  srcMatch(bigger.problems.join(), /more than WebGL2's/);
+  srcMatch(shadowMemoryVerdict([arr(8192, 1, 123), sum(1, 1, B, B), quiet]).problems.join(), /is not 8192x8192 x1 x 4/);
+  srcMatch(shadowMemoryVerdict([arr(4096, 1), sum(1, 1, 1, 1), quiet], { resolution: 8192 }).problems.join(), /page set shadow map resolution 8192/);
+  srcMatch(shadowMemoryVerdict([arr(8192, 1), sum(1, 1, B, B)]).problems.join(), /OT3-920/);
   const none = shadowMemoryVerdict(['[gpu] frame 1: draws=1 skipped=0'], {});
   assert.equal(none.problems.length, 3, 'no array, no summary, no quiet line');
   const SW: Any = await import(join(WB, 'shadow-swim.mjs'));
@@ -523,17 +563,17 @@ test('OT3-251: the shadow-memory verdict reads the lines wg_shadows.cpp, wgpu_sc
 test('OT3-251: s1002 wires the plan: s993\'s turn on the ground, the memory lines on WebGPU, the shimmer judged by the second pass', opts, async () => {
   const { text, file } = scenario('s1002');
   assert.equal(file, 's1002-webgpu-shadows.mjs');
-  assert.match(text, /webgpuBakeHere\(\) === false\) \{ ctx\.log\('SKIP/);
-  assert.match(text, /rotationWarp\(a\.img, b\.img, a\.cam, b\.cam, \{ fovY \}\)/);
-  assert.match(text, /viewSummary\(\{ legs, steps: turn\.steps, path: turn\.path \}\)/);
-  assert.match(text, /if \(pass\.mode\) \{\s+const mem = shadowMemoryVerdict\(pass\.gpuSince\(a, 0\), \{ resolution:/);
-  assert.match(text, /const \[gl, gpu\] = pass\.mode \? \[theirs, mine\] : \[mine, theirs\];/, 'WebGL2 is always the base, whichever pass ends second');
-  assert.match(text, /if \(sv\.ok === false\) failures\.push/);
-  assert.match(text, /otherPass\(pass\)/);
-  assert.match(text, /launchClient\('shadows', `&tier=\$\{TIER\}`/);
-  assert.match(text, /HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s1002"/);
-  assert.match(read(join(SC, '_webgpuab.mjs')), /return m && m\.engine && m\.engine === pass\.manifest\.engine \? m : null;/, 'the other pass only on the same engine');
-  assert.match(read(join(SC, 'JOURNEY.md')), /\| s1002 \| s1002-webgpu-shadows\.mjs \|/);
+  srcMatch(text, /webgpuBakeHere\(\) === false\) \{ ctx\.log\('SKIP/);
+  srcMatch(text, /rotationWarp\(a\.img, b\.img, a\.cam, b\.cam, \{ fovY \}\)/);
+  srcMatch(text, /viewSummary\(\{ legs, steps: turn\.steps, path: turn\.path \}\)/);
+  srcMatch(text, /if \(pass\.mode\) \{\s+const mem = shadowMemoryVerdict\(pass\.gpuSince\(a, 0\), \{ resolution:/);
+  srcMatch(text, /const \[gl, gpu\] = pass\.mode \? \[theirs, mine\] : \[mine, theirs\];/, 'WebGL2 is always the base, whichever pass ends second');
+  srcMatch(text, /if \(sv\.ok === false\) failures\.push/);
+  srcMatch(text, /otherPass\(pass\)/);
+  srcMatch(text, /launchClient\('shadows', `&tier=\$\{TIER\}`/);
+  srcMatch(text, /HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s1002"/);
+  srcMatch(read(join(SC, '_webgpuab.mjs')), /return m && m\.engine && m\.engine === pass\.manifest\.engine \? m : null;/, 'the other pass only on the same engine');
+  srcMatch(read(join(SC, 'JOURNEY.md')), /\| s1002 \| s1002-webgpu-shadows\.mjs \|/);
   // The ids are new and unique (the harness refuses a duplicate id).
   const ids = readdirSync(SC).filter((f) => f.endsWith('.mjs') && !f.startsWith('_')).map((f) => f.split('-')[0]);
   for (const id of ['s1000', 's1001', 's1002']) assert.equal(ids.filter((x) => x === id).length, 1, id);
@@ -550,12 +590,12 @@ test('OT3-1013: a pair is the same picture only at one view distance, both on re
   const two = acceptPairVerdict(shot(16384), shot(8192));
   assert.equal(two.ok, false);
   assert.equal(two.comparable, false);
-  assert.match(two.reasons.join('; '), /different view distances \(webgl2 16384, webgpu 8192\): not the same picture/);
+  srcMatch(two.reasons.join('; '), /different view distances \(webgl2 16384, webgpu 8192\): not the same picture/);
   const none = acceptPairVerdict(shot(16384), shot(null));
   assert.equal(none.ok, false, 'a shot with no distance on record (an unpinned pass) proves nothing');
-  assert.match(none.reasons.join('; '), /the webgpu shot has no view distance on record/);
+  srcMatch(none.reasons.join('; '), /the webgpu shot has no view distance on record/);
   const rain = { current: 4, next: null, transition: 0 };
-  assert.match(acceptPairVerdict(shot(16384), shot(16384, rain)).reasons.join('; '), /different skies \(webgl2 drew weather 0, webgpu 4\)/);
+  srcMatch(acceptPairVerdict(shot(16384), shot(16384, rain)).reasons.join('; '), /different skies \(webgl2 drew weather 0, webgpu 4\)/);
   assert.equal(acceptPairVerdict(shot(16384, { current: 0, next: 4, transition: 0.3 }, null), shot(16384, { current: 0, next: 4, transition: 0.6 }, null)).ok, true,
     "an unsettled shot ('-turning') is mid-transition on purpose: its sky is not compared");
   assert.equal(acceptPairVerdict(shot(16384, null), shot(16384, rain)).ok, true, 'indoors (no sky) is not compared');
@@ -565,8 +605,8 @@ test('OT3-1013: a pair is the same picture only at one view distance, both on re
   assert.equal(skyOf(undefined), null);
   // The sheet prints the reasons in bold and each side's distance.
   const html = acceptSheet([{ view: 'bay', webgl2: 'a.png', webgpu: 'b.png', ssim: 0.9, diffShare: 0.05, viewDist: { webgl2: 16384, webgpu: 8192 }, reasons: two.reasons }], { title: 't' });
-  assert.match(html, /<b>different view distances \(webgl2 16384, webgpu 8192\): not the same picture<\/b>/);
-  assert.match(html, /view distance WebGL2 16384 · WebGPU 8192/);
+  srcMatch(html, /<b>different view distances \(webgl2 16384, webgpu 8192\): not the same picture<\/b>/);
+  srcMatch(html, /view distance WebGL2 16384 · WebGPU 8192/);
 });
 
 // A page stand-in for _webgpuab.mjs: the view-distance mirror (viewdist.lua: free at `free`, the
@@ -632,14 +672,14 @@ test('OT3-1013: _webgpuab.mjs pins each client at the ceiling, records each shot
     assert.deepEqual(low.pass.failures, ['pair bay: different view distances (webgl2 16384, webgpu 8192): not the same picture']);
     const saved = JSON.parse(readFileSync(join(out, 'webgpu.json'), 'utf8'));
     assert.deepEqual(saved.failures, low.pass.failures, 'the pass manifest on disk carries the pair failure');
-    assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /<b>different view distances/);
+    srcMatch(readFileSync(join(out, 'index.html'), 'utf8'), /<b>different view distances/);
 
     // A WebGL2 pass on record from before the pin (no viewDist): not known to be the same picture.
     const old = JSON.parse(readFileSync(join(out, 'webgl2.json'), 'utf8'));
     for (const v of old.views) delete v.viewDist;
     writeFileSync(join(out, 'webgl2.json'), JSON.stringify(old));
     const after = await runPass('webgpu-gpu', 'webgpu', { ceiling: 16384, free: 8192 });
-    assert.match(after.pass.failures.join('; '), /pair bay: the webgl2 shot has no view distance on record/);
+    srcMatch(after.pass.failures.join('; '), /pair bay: the webgl2 shot has no view distance on record/);
   } finally {
     if (smoke === undefined) delete process.env.SMOKE_GL; else process.env.SMOKE_GL = smoke;
     rmSync(out, { recursive: true, force: true });
@@ -648,20 +688,20 @@ test('OT3-1013: _webgpuab.mjs pins each client at the ceiling, records each shot
 
 test('OT3-1013: s1000, s1001 and s1002 pin the view distance after their sky wait and keep waiting for the drawn sky', opts, async () => {
   const s1000 = scenario('s1000').text;
-  assert.match(s1000, /const sky = await awaitSky\(ctx, a, want, \{ timeoutS: ARRIVE_S \}\)[\s\S]*await pass\.pinViewDist\(a\);\n\s*\/\/ From here the weather holds/,
+  srcMatch(s1000, /const sky = await awaitSky\(ctx, a, want, \{ timeoutS: ARRIVE_S \}\)[\s\S]*await pass\.pinViewDist\(a\);\n\s*\/\/ From here the weather holds/,
     'the first state pins after its sky wait');
-  assert.match(s1000, /if \(st\.transition\) \{\n\s*await pass\.pinViewDist\(a\);/, 'pinned before an unsettled transition shot');
-  assert.match(s1000, /awaitSky\(ctx, n, SKY_WEATHER\.clear[\s\S]*setupCamera\(ctx, n\)[\s\S]*await pass\.pinViewDist\(n\);/, 'the chargen client too');
+  srcMatch(s1000, /if \(st\.transition\) \{\n\s*await pass\.pinViewDist\(a\);/, 'pinned before an unsettled transition shot');
+  srcMatch(s1000, /awaitSky\(ctx, n, SKY_WEATHER\.clear[\s\S]*setupCamera\(ctx, n\)[\s\S]*await pass\.pinViewDist\(n\);/, 'the chargen client too');
   const s1001 = scenario('s1001').text;
-  assert.match(s1001, /awaitSky\(ctx, a, SKY_WEATHER\.clear, \{ timeoutS: ARRIVE_S \}\)[\s\S]*setupCamera\(ctx, a\)[\s\S]*await pass\.pinViewDist\(a\);/);
+  srcMatch(s1001, /awaitSky\(ctx, a, SKY_WEATHER\.clear, \{ timeoutS: ARRIVE_S \}\)[\s\S]*setupCamera\(ctx, a\)[\s\S]*await pass\.pinViewDist\(a\);/);
   const s1002 = scenario('s1002').text;
-  assert.match(s1002, /awaitSky\(ctx, a, SKY_WEATHER\.clear, \{ timeoutS: ARRIVE_S \}\)/, 's1002 waits for the drawn Clear, not a fixed minute');
-  assert.match(s1002, /await clearSky\(`hour \$\{v\.hour\}`\);\n\s*await pass\.pinViewDist\(a\);/);
-  assert.doesNotMatch(s1002, /if \(!weatherWaited\) \{ ctx\.log\(`  \$\{WEATHER_S\} s for the sky to settle on Clear`\)/);
+  srcMatch(s1002, /awaitSky\(ctx, a, SKY_WEATHER\.clear, \{ timeoutS: ARRIVE_S \}\)/, 's1002 waits for the drawn Clear, not a fixed minute');
+  srcMatch(s1002, /await clearSky\(`hour \$\{v\.hour\}`\);\n\s*await pass\.pinViewDist\(a\);/);
+  srcNoMatch(s1002, /if \(!weatherWaited\) \{ ctx\.log\(`  \$\{WEATHER_S\} s for the sky to settle on Clear`\)/);
   const ab = read(join(SC, '_webgpuab.mjs'));
-  assert.match(ab, /pinViewDistance\(ctx, c, \{ to: 'max' \}\)/);
-  assert.match(ab, /if \(!pins\.has\(c\.name\)\) await pass\.pinViewDist\(c\);/, 'a shot never goes unpinned');
-  assert.match(ab, /const pv = acceptPairVerdict\(a, b\);/);
+  srcMatch(ab, /pinViewDistance\(ctx, c, \{ to: 'max' \}\)/);
+  srcMatch(ab, /if \(!pins\.has\(c\.name\)\) await pass\.pinViewDist\(c\);/, 'a shot never goes unpinned');
+  srcMatch(ab, /const pv = acceptPairVerdict\(a, b\);/);
 });
 
 test('OT3-1021: awaitSky forces the weather again while the engine heads for another one (88b3e8a1: Cloudy, settled, six minutes with Clear filed)', opts, async () => {
@@ -714,4 +754,36 @@ test('OT3-1021: awaitSky forces the weather again while the engine heads for ano
   } finally {
     Date.now = realNow;
   }
+});
+
+test('OT3-1029 (round 7): every comparable pair gets its frame p50 ratio, webgpu / webgl2, against the 0.9 target; the A/B passes log it', opts, async () => {
+  const L = await lib();
+  assert.equal(L.SPEED_TARGET, 0.9);
+  const rows = [
+    { view: 'noon', gl: { p50: 30 }, gpu: { p50: 26.4 }, reasons: [] },
+    { view: 'dawn', gl: { p50: 20 }, gpu: { p50: 19 }, reasons: [] },
+    { view: 'rain', gl: { p50: 25 }, gpu: { p50: 20 }, reasons: [] },
+    { view: 'far', gl: { p50: 25 }, gpu: { p50: 10 }, reasons: ['two view distances'] }, // not the same picture: left out
+    { view: 'dead', gl: { p50: null }, gpu: { p50: 12 }, reasons: [] }, // no frames on one side: left out
+  ];
+  const s = L.speedSummary(rows);
+  assert.equal(s.pairs, 3);
+  assert.deepEqual(s.ratios.map((x: Any) => `${x.view} ${x.ratio}`), ['noon 0.88', 'dawn 0.95', 'rain 0.8']);
+  assert.equal(s.median, 0.88);
+  assert.equal(s.worst, 0.95);
+  assert.equal(s.met, false);
+  srcMatch(s.line, /median 0\.88, worst 0\.95 \(dawn\); target <= 0\.9: missed on dawn 0\.95/);
+  const ok = L.speedSummary(rows.filter((r) => r.view !== 'dawn'));
+  assert.equal(ok.met, true);
+  assert.equal(ok.median, 0.84);
+  srcMatch(ok.line, /met on every pair/);
+  assert.equal(L.speedSummary([]).pairs, 0);
+  assert.equal(L.speedSummary([]).met, false);
+  // the shared A/B half logs it with the sheet, and each WebGPU shot carries the recording's split
+  const ab = read(join(SC, '_webgpuab.mjs'));
+  srcMatch(ab, /const speed = speedSummary\(rows\);\s*ctx\.log\(speed\.line\);/);
+  srcMatch(ab, /globalThis\.__omwWgpuPerf/);
+  srcMatch(ab, /perf: \$\{wgpuPerfLine\(perf\)\}/);
+  // s1000 and s1001 shoot through it, pinned (OT3-1013)
+  for (const id of ['s1000', 's1001']) srcMatch(scenario(id).text, /_webgpuab\.mjs/);
 });

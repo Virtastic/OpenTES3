@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <map>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -50,8 +51,22 @@ namespace MWMP
      *  of every runtime-spawned NPC puppet (levelled, PlaceAtPC) -- no crime to assault, never
      *  a witness. puppet.lua marks the player ones (it knows its playerId); setPuppet(ref,
      *  false) unmarks both. */
-    void setPlayerPuppet(ESM::RefNum ref, bool on);
+    void setPlayerPuppet(ESM::RefNum ref, bool on, int playerId = 0);
     bool isPlayerPuppet(ESM::RefNum ref);
+    /** OT3-1538: an effect on a puppet that is its OWNER's own active spell, mirrored so the body
+     *  shows it (global.lua MP_AvatarActiveSpells on a player puppet, actors.lua MP_ActorEffects on
+     *  an NPC puppet: added from Lua, the puppet itself as caster). spelleffects.cpp applies it like any local effect (its magnitude reaches the
+     *  puppet's MagicEffects, so Invisibility/Chameleon fade the body) instead of forwarding it as
+     *  a hit. Pure, so the predicate is testable on its own. */
+    bool isOwnerEffectMirror(bool puppet, bool casterIsTarget, bool luaAdded);
+    /** OT3-1063 (finding 022), CLIENT: the player id a player puppet stands in for (puppet.lua
+     *  passes it to setPlayerPuppet), 0 when it is none or was not said. The client's twin of
+     *  avatarPlayer: the party rules (mwmp/friendlyfire.hpp) need the friend behind the body. */
+    int playerOfPuppet(ESM::RefNum ref);
+    /** OT3-1063 (finding 022), CLIENT: this client's own player id (global.lua, from the session),
+     *  0 = unknown or the sim peer. getPlayer()'s id in the party table (setPlayerParties). */
+    void setLocalPlayer(int playerId);
+    int localPlayer();
 
     /** OT3-356: WHAT THE HOLDER'S COPY IS DOING. A puppet runs no AI, so GetCurrentAIPackage read
      *  its empty sequence and GetTarget its absent combat target: an escort script polling either
@@ -204,6 +219,9 @@ namespace MWMP
     int witnessCrimeDisposition(ESM::RefNum witness, ESM::RefNum avatar);
     /** True while that witness remembers an unpaid crime of any avatar. */
     bool hasWitnessCrimes(ESM::RefNum witness);
+    /** OT3-1063 (finding 015): the characters whose unpaid crimes that witness remembers. The
+     *  witness's one Alarmed flag (the guard's arrest greeting) is about these characters only. */
+    std::vector<std::string> witnessCrimeCharacters(ESM::RefNum witness);
     /** Settle every crime this witness remembers whose id is paid -- by its character's own mark
      *  or by `sharedPaidCrimeId` (the dummy's mark: a party-wide fine). Returns those characters;
      *  the caller ends the pursuit and fight with each one's body (avatarBodyOf), nobody else. */
@@ -262,6 +280,13 @@ namespace MWMP
      *  peer's scripts to forward. Rate-limited per avatar: the pursuit package re-stacks
      *  every frame while the bounty stands, and the owner needs one prompt, not sixty. */
     void recordArrest(ESM::RefNum avatar, ESM::RefNum guard);
+
+    /** OT3-1083: a blow by `avatar` on `guard` while that guard's arrest prompt is on its way to
+     *  the owner (he reached the wanted avatar under kArrestPromptSec ago, and it is still
+     *  wanted). Single player opens the arrest dialogue in the arrival's frame, so such a blow
+     *  cannot happen there: it is no new assault and the guard does not fight back
+     *  (MechanicsManager::actorAttacked). See arrestprompt.hpp. */
+    bool arrestPromptPending(ESM::RefNum avatar, ESM::RefNum guard);
 
     /** Drain the guards that reached ONE avatar since the last call. */
     std::vector<ESM::RefNum> takeArrestsFor(ESM::RefNum avatar);
@@ -354,6 +379,12 @@ namespace MWMP
      *  loss only). Magicka is not withheld: a script's drain is a local spend and rides `d`. */
     void recordSelfScriptLoss(int index, float loss);
     float takeSelfScriptLoss(int index);
+    /** OT3-1031: the part of a withheld loss this engine ALSO applied to the local bar (a
+     *  non-lethal health loss, so the script's next GetHealth reads it). identity.lua takes it
+     *  with the loss: it is not applied again when our own bars rule, and the peer's reports are
+     *  held from undoing it while the claim is in flight. */
+    void recordSelfScriptLossShown(int index, float shown);
+    float takeSelfScriptLossShown(int index);
 
     /** OT3-517, CLIENT ONLY: the local player's projectile launches (arrow, bolt, thrown weapon,
      *  spell bolt) since the last take, for the other players' screens. projectilemanager.cpp
@@ -446,7 +477,9 @@ namespace MWMP
         // aisetting (mRecordId = "set:fight" | "mod:hello" ..., mCount = value), cast (mRecordId =
         // spell, mTarget = target record, "" = the caster itself), spell (mRecordId = spell, mOn =
         // added), stat (mRecordId = "set:health" | "mod:magicka" | "modcurrent:fatigue" ...,
-        // mValue), resurrect.
+        // mValue), resurrect, werewolf (mOn = the state, OT3-1652), drop (mRecordId = item, mCount =
+        // amount, OT3-1659), arm (mRecordId = weapon/ammo, mCount = the
+        // count to top up to, OT3-1665).
         bool mOrder = false;
         float mValue = 0.f; // stat; OT3-307 sound*: the volume; OT3-451 disposition: the op's value
         // OT3-307: WHAT A WORLD SCRIPT SHOWED OR PLAYED ON THE SIM PEER, where nobody sees or hears
@@ -473,6 +506,30 @@ namespace MWMP
      *  records its note with mOrder set and skips applying it to the puppet where the holder's
      *  stream would fight it (AI packages, combat, casts, dynamic stats, resurrect). */
     bool ordersPuppet(const MWWorld::Ptr& target);
+    /** OT3-1063 finding 147 (deferredorders.hpp): would ordersPuppet hold for `target` but for the
+     *  holder's mark not having reached it yet? The caller then still applies the change here and
+     *  hands its note to deferOrder, which records it as an order when setPuppet marks the
+     *  actor (flushDeferredOrders). */
+    bool defersOrder(const MWWorld::Ptr& target);
+    void deferOrder(ScriptNote note);
+    void flushDeferredOrders(ESM::RefNum ref);
+    /** Finding 055: a DIALOGUE RESULT that sets one NPC on another ("Therana->StartCombat
+     *  \"Ra'Zahr\"", Hlormar's StartCombat "Sosia Caristiana", Sterdecan->StartCombat Tul, the
+     *  Sarethi assassins on Athyn Sarethi) runs on the talker's client, where `actor` is an AI-off
+     *  puppet: applied there it fought nowhere, and the client's combat claim speaks only of
+     *  "fights ME". True when this is a multiplayer client, a dialogue result is running, `actor`
+     *  is an NPC/creature puppet and `target` is neither this player nor another player's body:
+     *  the caller then records a combat ORDER (mOrder, mTarget) for the holder instead of the
+     *  local fight. Whatever the class table says (the server checks the line against the data). */
+    bool dialogueOrdersFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
+    /** Finding 056: with NO class table, a GLOBAL script a dialogue result started on this
+     *  client (PrisonSafe, CorprusBeastSafe, fightStopOrdinators, fightStopWitches ...) that calms a
+     *  puppet ("Ervas Aradil"->StopCombat, ->SetFight 10) stops itself on its first frame, so the
+     *  peer never runs it and the change landed on the AI-off puppet only. True when this is a
+     *  multiplayer client with no class table, `target` is an NPC/creature puppet and a global
+     *  script is running: the caller also records the change as an ORDER for the holder. The server
+     *  admits only a calming line the content has (content table dialogueCalms). */
+    bool globalScriptOrdersPuppet(const MWWorld::Ptr& target);
     /** OT3-307: this is the sim peer and the script executing now is a WORLD-class one (never a
      *  dialogue result or "@activate", never with an empty class table): what it shows or plays
      *  here reaches nobody unless it is noted. Both-class scripts run on every client too and
@@ -552,6 +609,13 @@ namespace MWMP
     /** The player id an avatar belongs to (mp.setAvatarPlayer), 0 when it is not an avatar. */
     void setAvatarPlayer(ESM::RefNum ref, int playerId);
     int avatarPlayer(ESM::RefNum ref);
+    /** OT3-1063 (finding 018), SIM PEER: the server's party id of each player in a party
+     *  (mp.setPlayerParties, from PvpPairs pt), the whole table each time. partyOfPlayer: 0 = none.
+     *  A blow of a member of a follower's leader's party is a friendly hit (mwmp/friendlyfire.hpp).
+     *  Finding 022, CLIENT: the client's own party (global.lua MP_PartyState, its members' player
+     *  ids), so a theft it judges is not witnessed by a party member's companion. */
+    void setPlayerParties(std::map<int, int> parties);
+    int partyOfPlayer(int playerId);
     /** A global script started for a player (ScriptStart `by`, or a StartScript run while a
      *  causer was current) keeps that causer for every run until it stops. */
     void setGlobalScriptCauser(std::string_view scriptId, int playerId);
@@ -563,7 +627,35 @@ namespace MWMP
      *  hook asks takeScriptPlaced, which answers once per object and forgets it. Bounded. */
     void markScriptPlaced(ESM::RefNum ref);
     bool takeScriptPlaced(ESM::RefNum ref);
+    /** OT3-1063 (finding 158): A CORPSE DISPOSED ON A CLIENT IS HIDDEN, NOT DELETED. The loot
+     *  window's "Dispose of Corpse" deleted the content ref on this engine alone, and a deleted
+     *  ref never comes back (Lua lists no deleted object): when the shared world stood the actor
+     *  up again (a respawn, a paced revive) the disposer never saw it. On a client it is disabled
+     *  and marked here; scripts/mp/actors.lua takes the marks and enables the body when the cell's
+     *  record no longer lists the death. Bounded. */
+    void markDisposed(ESM::RefNum ref);
+    std::vector<ESM::RefNum> takeDisposed();
     std::vector<ScriptNote> takeScriptNotes();
+
+    /** Finding 060: A WORLD ITEM PICKED UP WITH A WINDOW OPEN. With the inventory or a container
+     *  window open, a click on a loose item in the world (HUD::onWorldClicked) runs
+     *  InventoryWindow::pickUpObject directly: no activation at all, so objects.lua's pickup
+     *  request (an I.Activation handler) never ran. The
+     *  server never heard of the take: a content item stayed in the world for that character (it
+     *  came back on the next load), a dropped one stayed for everybody (both could take it), and
+     *  the gain read as an unexplained increase. HUD records each such take here (only when it
+     *  happened: the object left the world), objects.lua drains it (mp.takeWindowPickups) and asks
+     *  the server afterwards, as it does for a book window's Take (OT3-600). Singleplayer records
+     *  nothing. Bounded. */
+    struct WindowPickup
+    {
+        ESM::RefNum mRef;
+        std::string mRecordId; // the world object's record (Lua's object.recordId form)
+        int mCount = 1; // the world stack's count
+        std::string mCellKey; // the wire key of the cell it lay in
+    };
+    void recordWindowPickup(WindowPickup pickup);
+    std::vector<WindowPickup> takeWindowPickups();
     /** OT3-95: WHERE EACH MWSCRIPT RUNS (script classes). Every engine used to run every local and
      *  global script, so a world script (a door's lock, a lookout's state) ran once per client and
      *  once more on the peer. The table (scripts/mp/scriptclasses.lua, module 03) names a class
@@ -692,6 +784,13 @@ namespace MWMP
     };
     void noteSelfScriptMove(const MWWorld::Ptr& player);
     SelfScriptMove takeSelfScriptMove();
+    /** Finding 025 (CLIENT): the engine moved the LOCAL PLAYER with an ActionTeleport that leaves
+     *  the followers behind (teleportFollowers false: Recall, Almsivi / Divine Intervention, COC,
+     *  COE, the void reset). Where it put the player is kept until taken (mp.takeSelfLoneTeleport);
+     *  player.lua marks the jump's PlayerCellChange `alone`, and the peer then does not carry the
+     *  avatar's followers (global.lua), as vanilla leaves them where they stood. mScript unused. */
+    void noteSelfLoneTeleport(const MWWorld::Ptr& player);
+    SelfScriptMove takeSelfLoneTeleport();
 }
 
 #endif

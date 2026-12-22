@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // CAN A SIM PEER ACTUALLY START ON THIS BOX? Spawns one through the PRODUCTION supervisor and
 // reports whether it lives, then stops it.
 //

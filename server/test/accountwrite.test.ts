@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // EVERY ACCOUNT MUTATION MUST BE WRITTEN THROUGH, NOT QUEUED.
 //
 // flush() writes `this.cache.get(key)` while get() replaces the cached object on every clean

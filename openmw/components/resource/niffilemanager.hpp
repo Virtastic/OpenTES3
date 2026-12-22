@@ -52,9 +52,37 @@ namespace Resource
         static void setMeshFixAlpha(bool enabled) { sMeshFixAlpha = enabled; }
         static bool getMeshFixAlpha() { return sMeshFixAlpha; }
 
+        /// OT3-1131: whether the list's collision entries apply, from [Models] mesh fix collision.
+        /// Changes what collides, so it is the server's to decide (browsers and peer alike). Default
+        /// off; set once at startup like the cleanup switch.
+        static void setMeshFixCollision(bool enabled) { sMeshFixCollision = enabled; }
+        static bool getMeshFixCollision() { return sMeshFixCollision; }
+
+        /// OT3-1131: whether the cleanup pass collapses static nodes so shapes under separate
+        /// parents merge (Nif::collapseStaticNodes), from [Models] mesh merge nodes (the page's
+        /// ?meshmerge=). The collision it feeds is bit-identical either way, so the browsers and the
+        /// peer may differ. Default on; set once at startup like the cleanup switch.
+        static void setMeshMergeNodes(bool enabled) { sMeshMergeNodes = enabled; }
+        static bool getMeshMergeNodes() { return sMeshMergeNodes; }
+
+        /// OT3-1131: whether the cleanup pass repairs broken geometry (Nif::repairGeometry: inverted
+        /// normals; slivers and hairline seams on shapes the collision does not read), from [Models]
+        /// mesh repair (the page's ?meshrepair=). Collision is the same either way. Default on.
+        static void setMeshRepair(bool enabled) { sMeshRepair = enabled; }
+        static bool getMeshRepair() { return sMeshRepair; }
+
+        /// OT3-1131: foliage normals on the leaf clumps of flora models (Nif::foliageNormals), from
+        /// [Models] mesh foliage normals (the page's ?meshfoliage=). Visual only. Default off.
+        static void setMeshFoliageNormals(bool enabled) { sMeshFoliageNormals = enabled; }
+        static bool getMeshFoliageNormals() { return sMeshFoliageNormals; }
+
     private:
         static std::atomic_bool sMeshCleanup;
         static std::atomic_bool sMeshFixAlpha;
+        static std::atomic_bool sMeshFixCollision;
+        static std::atomic_bool sMeshMergeNodes;
+        static std::atomic_bool sMeshRepair;
+        static std::atomic_bool sMeshFoliageNormals;
         std::once_flag mMeshFixesOnce;
         Nif::MeshFixList mMeshFixes;
     };

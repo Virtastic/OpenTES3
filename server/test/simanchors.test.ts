@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // ONE PEER, EVERY OCCUPIED CELL — the thing that makes this scale.
 //
 // The engine takes a LIST of anchors (Scene::setSimAnchors + the shared nearest-anchor

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-525: what the 2 s pass's PvpPairs push costs with N players over a gate-08 grid (no sockets):
 // the full rebuild it was (PvpPairsTable.full, every in-view pair asked) against the kept table
 // (PvpPairsTable.sync: only players whose inputs changed, plus 1/30 of the victims reconciled).

@@ -2,6 +2,7 @@
 // or lost, disconnects mid-trade included.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { Trades, parseOffer, type Item, type LedgerEntry } from '../src/core/trade';
 import type { Player } from '../src/core/players';
 
@@ -66,7 +67,7 @@ test('an offer beyond what the doc holds is refused; bad payloads too', () => {
   w.ev(a!, 'TradeRequest', { name: 'P2' });
   w.ev(b!, 'TradeAccept', { name: 'P1' });
   w.ev(a!, 'TradeOffer', { payload: JSON.stringify([{ id: 'sword_2', n: 1 }]) });
-  assert.match(String(w.sent.filter((x) => x.event === 'TradeEnd').at(-1)!.body.why), /not_held/);
+  srcMatch(String(w.sent.filter((x) => x.event === 'TradeEnd').at(-1)!.body.why), /not_held/);
   assert.equal(parseOffer('[{"id":"x","n":-1}]'), undefined);
   assert.equal(parseOffer('nope'), undefined);
   assert.deepEqual(parseOffer('[{"id":"A","n":1},{"id":"a","n":2}]'), [{ id: 'a', n: 3 }]);

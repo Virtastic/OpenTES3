@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { metrics, TopMovers } from '../src/metrics';
 import { countInventory, countTrade, hintGold, GOLD_HINT_MS } from '../src/core/economy';
 import type { Player } from '../src/core/players';
@@ -32,7 +33,7 @@ test('a scripted dupe is a spike on gold_in and on the top movers', () => {
   }
   assert.equal(metrics.goldIn.get({ source: 'other' }), 18_000);
   const text = metrics.itemMovers.toText();
-  assert.match(text, /opentes3_item_top_movers\{item="ebony_longsword"\} 20/);
+  srcMatch(text, /opentes3_item_top_movers\{item="ebony_longsword"\} 20/);
   assert.ok(!text.includes('gold_001'), 'gold is counted by source, not as a mover');
 });
 

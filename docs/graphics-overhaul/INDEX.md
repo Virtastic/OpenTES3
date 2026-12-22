@@ -1,0 +1,475 @@
+# Graphics overhaul (OT3-1065): index
+
+Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
+notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
+
+## 1. Status (2026-12-04, pass 236; hotfix 13 / hotfix 14)
+
+| | what |
+|---|---|
+| **Applied for hotfix 13, awaiting bake/sweep** | Group C batch (passes 205/206), OT3-1110 HDR steps 2-4 (`1bd7910d8`, off by default), OT3-1185 first person (`d3330b62e`), OT3-1202/1220 blood (s1580), OT3-1538 fades/light (s1545, s1581), OT3-1649 WebGPU pipeline counters, OT3-1655 page memory watch, OT3-1676 crossing timers. How to read the proof: [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md). Interior HDR look waits for OT3-1194 (`rank6-parity.diff`). The 2-lane boot hang is GPU contention between lanes, not a code fault ([`hotfix13-boot-hang.md`](hotfix13-boot-hang.md)): its proof runs on **1 lane**. |
+| **Hotfix 14** | No graphics engine item. Its proof list is the gameplay scenarios s1598-s1601 (OT3-1063). Harness-only, from this ticket: OT3-1683 boot-set stamp (`4a34c17e9`), s1602 boot bisect (`ed5ee4a92`), waitFor hang bound (`dc9fd7522`), cross-lane boot stagger (`3915c325a`); none needs a rebake. |
+| **Waiting on the maintainer** | 8 ready patches plus K34 and K1, and 7 look diffs: [`APPROVE-PATCHES.md`](APPROVE-PATCHES.md); look calls: [`look-calls.md`](look-calls.md) and the tickets named "LOOK CALL:". |
+| **Plans only (no diff)** | OT3-1412 eyeshine ([`look-OT3-1412-plan.md`](look-OT3-1412-plan.md)), OT3-1649 part 2, loading-screen pipeline prewarm ([`webgpu-pipeline-prewarm-plan.md`](webgpu-pipeline-prewarm-plan.md)). |
+
+## 2. Decisions
+
+**[`DECISIONS-PENDING.md`](DECISIONS-PENDING.md): every open maintainer call on one page. Read this first.**
+Older summaries: [`SUMMARY-2026-12.md`](SUMMARY-2026-12.md) (passes 42-75), [`STANDING-INSTRUCTIONS.md`](STANDING-INSTRUCTIONS.md).
+
+## 3. By area (main notes; `archive/` = converted to Plane tickets)
+
+| area | start here | also |
+|---|---|---|
+| Lighting | [`archive/lighting-dark-to-light-s1280.md`](archive/lighting-dark-to-light-s1280.md), [`archive/lighting-light-limits.md`](archive/lighting-light-limits.md) | `archive/lighting-ambient-interiors-night.md`, `archive/lighting-interior-quality.md`, `archive/lights-exterior-lamps-day-night.md`, `archive/lights-mood-negative-darkness-daylight.md`, `archive/lights-sea-glow-blue-coast-refs.md`, `archive/interior-fog-distance-colour.md`, `archive/windows-daylight-night-glow.md`, [`effects-night-eye-light-spell-vision.md`](effects-night-eye-light-spell-vision.md), [`creatures-eyes-eyeshine-night.md`](creatures-eyes-eyeshine-night.md) |
+| Shadows | [`perf-integrated-gpu-shadow-cap.md`](perf-integrated-gpu-shadow-cap.md), [`perf-indoor-shadows.md`](perf-indoor-shadows.md) | [`perf-ot3-1187-shadowskip.md`](perf-ot3-1187-shadowskip.md), `archive/shadows-reach-softness.md`, `archive/shadows-night-light-and-band.md`, `archive/shadows-rock-band-mesh-read.md` |
+| Water | [`upstream-refraction-rtt-removal.md`](upstream-refraction-rtt-removal.md), [`water-interior-fake-sun-glint-lamps.md`](water-interior-fake-sun-glint-lamps.md), [`water-sky-only-reflection-rtt.md`](water-sky-only-reflection-rtt.md) | [`water-ashmire-mud-pools-bubbles.md`](water-ashmire-mud-pools-bubbles.md), `archive/water-reflection-shore.md`, `archive/water-absorption-caustics-regions.md`, `archive/water-ripples-wakes-splashes.md`, `archive/water-falls-fountains-mist.md`, `archive/underwater-view-diving.md` |
+| Sky / weather | [`sky-time-of-day-colour-curves.md`](sky-time-of-day-colour-curves.md), [`renderer-pair-sky-band-decision.md`](renderer-pair-sky-band-decision.md), [`sky-weather-tiers-and-shared-sky.md`](sky-weather-tiers-and-shared-sky.md) | [`solstheim-look.md`](solstheim-look.md), `archive/sky-weather-sunglare-particles.md`, `archive/sky-scattering-from-weather-colours.md`, `archive/night-sky-moons-stars.md`, `archive/fog-exterior-aerial-weather.md`, `archive/weather-overcast-light-cloud-shadows.md`, `archive/rain-storm-wet-world-lightning.md`, `archive/storms-ash-blight-particles-veils.md` |
+| Materials, meshes, terrain, effects | [`terrain-composite-map-lod-border.md`](terrain-composite-map-lod-border.md), [`terrain-texture-transitions-height-blend.md`](terrain-texture-transitions-height-blend.md) | [`paging-lamps-banners-beyond-active-grid.md`](paging-lamps-banners-beyond-active-grid.md), [`renderer-msaa-alpha-test-foliage.md`](renderer-msaa-alpha-test-foliage.md), [`renderer-atlas-shared-state-black-holes.md`](renderer-atlas-shared-state-black-holes.md), [`s992-black-land-4af9ae17.md`](s992-black-land-4af9ae17.md), actors (`actors-*.md`, [`animation-smooth-transitions-blending.md`](animation-smooth-transitions-blending.md)), effects (`effects-*.md`), `archive/materials-*.md`, `archive/meshes-*.md`, `archive/textures-*.md`, `archive/particles-lighting-classes-glow-census.md`, look plans `look-OT3-*-plan.md` |
+| Post-processing (AA, tone, HDR) | `archive/post-tonemap-bloom-grading.md`, `archive/post-antialiasing.md` | `archive/post-ssao-sharpen.md`, `archive/aa-release-5-measured.md`, UI sharpness: [`ui-hidpi-gui-scale-text-icons.md`](ui-hidpi-gui-scale-text-icons.md), [`ui-inventory-doll-hidpi-aliasing.md`](ui-inventory-doll-hidpi-aliasing.md), [`ui-world-map-blocky-coast.md`](ui-world-map-blocky-coast.md) |
+| Performance / telemetry | [`perf-s90-draw-attribution.md`](perf-s90-draw-attribution.md), [`live-telemetry-2026-12-04.md`](live-telemetry-2026-12-04.md), [`cell-crossing-hitches.md`](cell-crossing-hitches.md) | per-frame CPU bundle: [`perf-webgl2-uniform-apply-walk.md`](perf-webgl2-uniform-apply-walk.md), [`perf-osg-refcount-mutex-stale-builder.md`](perf-osg-refcount-mutex-stale-builder.md), [`perf-osg-stategraph-light-churn.md`](perf-osg-stategraph-light-churn.md), [`perf-webgpu-bindresources-same-graph.md`](perf-webgpu-bindresources-same-graph.md), [`perf-webgl2-glue-per-call-overhead.md`](perf-webgl2-glue-per-call-overhead.md), [`perf-webgpu-draw-timers-in-production.md`](perf-webgpu-draw-timers-in-production.md), [`perf-ico-flush-deleted-gl-objects.md`](perf-ico-flush-deleted-gl-objects.md), [`perf-osg-patch-bundle-fl1-sg2-ua1b.md`](perf-osg-patch-bundle-fl1-sg2-ua1b.md); [`perf-low-tier-budget-review.md`](perf-low-tier-budget-review.md), [`perf-local-map-rtt-cell-crossing.md`](perf-local-map-rtt-cell-crossing.md), [`perf-webgpu-s994-far-shore-frame.md`](perf-webgpu-s994-far-shore-frame.md), [`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md), `archive/perf-cpu-draw-calls.md`, `archive/perf-low-tier-laptops.md` |
+| Memory / loading | [`first-boot.md`](first-boot.md) (page load to the Seyda Neen dock, low-end), [`memory-budget.md`](memory-budget.md), [`perf-memory-loading-caches.md`](perf-memory-loading-caches.md), [`loading-cell-travel-transitions.md`](loading-cell-travel-transitions.md) | `archive/perf-memory-gpu-budget.md`, `archive/loading-first-look.md`, [`demo-path.md`](demo-path.md) |
+| Audio | [`audio-web.md`](audio-web.md) | [`perf-webaudio-listener-fanout.md`](perf-webaudio-listener-fanout.md) |
+| First person | [`first-person-view.md`](first-person-view.md) | `archive/first-person-viewmodel-walls-shadow.md` |
+| Compile / shaders / tooling | [`compile-gap.md`](compile-gap.md), [`webgl2-program-link-stalls.md`](webgl2-program-link-stalls.md) | [`webgpu-pipeline-prewarm-plan.md`](webgpu-pipeline-prewarm-plan.md), [`renderer-fxc-shader-compat.md`](renderer-fxc-shader-compat.md), [`renderer-fxc-prototype-shaders.md`](renderer-fxc-prototype-shaders.md), [`renderer-web-fixed-function-state-audit.md`](renderer-web-fixed-function-state-audit.md), [`renderer-webgpu-host-test-ubsan.md`](renderer-webgpu-host-test-ubsan.md), `tools/compile-stalls.py`, `tools/crossing-stalls.py`, `drafts/` (scenario and diff drafts) |
+| Process | [`first-boot.md`](first-boot.md) (first impression), [`SESSION-LOG.md`](SESSION-LOG.md) (newest passes, queue), [`SESSION-LOG-ARCHIVE.md`](SESSION-LOG-ARCHIVE.md) (passes 1-25) | [`stranded-work-audit.md`](stranded-work-audit.md), [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md), [`STANDING-INSTRUCTIONS.md`](STANDING-INSTRUCTIONS.md) |
+
+The old ranked top 10 (pass 61) stays below as history. Superseded parts: rank 6's OT3-1110 HDR steps are now
+applied (hotfix 13, off by default); rank 3's AA pass is live since release 5; rank 1, 4, 7, 8 and 10 patches
+moved into `APPROVE-PATCHES.md` / `DECISIONS-PENDING.md`, which are current. Each rank's notes are in its area above.
+
+**Rank 1 apply status (pass 245, head `c370389b5`):** `rank1-all.diff` (SG1+BR1+UA1+GG1/GG2+AU1+WT1 = OT3-1513, 1514, 1510, 1506, 1502, 1503; `fb4978c9dfe0`) applies clean,
+syntax ok on all 9 touched C++ files with and without test hooks; standalone pass-10x diffs are superseded (table in
+`perf-osg-patch-bundle-fl1-sg2-ua1b.md`). Ready for the next engine bake; not baked. FL1 (OT3-1505, ICO flush, OSG patch) is **not** in the diff; its own draft OSG hunk is `~/opentes3-work/gfx-diffs-combined/fl1-osg.diff` (pass 248, sha `8eabff04dcaa`, + static test draft), for the builder bundle (rebuild steps in the bundle note). Hotfix-14 proof plan (s989 + s1280, same-bake OFF/ON, 1 lane, rollback per part): [`hotfix14-rank1-proof-plan.md`](hotfix14-rank1-proof-plan.md), ids in `~/opentes3-work/hotfix14-graphics-proof.txt`.
+
+**Rank 2 refresh (pass 249):** `rank2-all.diff` (`6627337eabc9`, OT3-1499 IG1/IG4 + OT3-1500 FX1) applies clean on HEAD alone and on rank 1; gpu-class.test.ts 4/0 on a scratch apply; AMD APU gap already closed in it. Page/server only, still awaiting the maintainer; not applied. Details: [`perf-integrated-gpu-shadow-cap.md`](perf-integrated-gpu-shadow-cap.md).
+
+**Rank 3 refresh (pass 250, head `5670a9cc4`):** the post-process AA pass is live since release 5 and its s1068 checks AA1-AA4 (OT3-1283/1289/1295/1300) all landed (`aaacef533`, `686f6bdb5`, `5337d9aed`, `d120f037c`); no ready diff is left (the `rank3-aa-checks.pre*.diff` copies are superseded and no longer apply). edgeaa.test.ts 21 pass 0 fail 1 skip on head. No AA shader change since; the last s1068 run is `sweep-bada13b8`, so the OT3-1300 close-NPC and Mages-night views are still unrun: the next s1068 (1 lane) is the only open item. DECISIONS-PENDING.md now carries a per-row status (pass 250).
+
+---
+
+# Full history (chronological)
+
+## Status at a glance (2026-12-04, pass 207): original text
+
+- **Applied on OpenTES3 for hotfix 13 (graphics-related, all awaiting the engine rebake + bake/sweep):** the Group C
+  batch (stranded int-gfx work, pass 205/206), OT3-1110 HDR steps 2-4 (`1bd7910d8`, off by default), OT3-1185
+  first-person fix (`d3330b62e`), OT3-1202/1220 blood (s1580), OT3-1538 fades/light (s1545, s1581), OT3-1649 WebGPU
+  pipeline counters, OT3-1655 page memory watch. Proof list: `~/opentes3-work/hotfix13-graphics-proof.txt`
+  (s990 measured looks, s1280 interiors, a default-look sweep). The interior HDR look waits for OT3-1194
+  (`rank6-parity.diff`).
+- **Waiting on the maintainer:** 8 ready patches plus K34 (low-tier caches) and K1 (unref image), and 7 look
+  diffs (one page: `APPROVE-PATCHES.md`; look calls are the tickets named "LOOK CALL:").
+- **Plans only (no diff applied):** OT3-1412 eyeshine (`look-OT3-1412-plan.md`), OT3-1649 part 2, the
+  loading-screen pipeline prewarm (`webgpu-pipeline-prewarm-plan.md`).
+
+- **Approve the six ready patches (one page, pass 118): `APPROVE-PATCHES.md`**
+- **Maintainer summary (Dec 2026, passes 42-75): `SUMMARY-2026-12.md`**
+
+The research notes were converted into Plane tickets twice on 2026-12-01, both times on the maintainer's word
+(`STANDING-INSTRUCTIONS.md`): the first batch (OT3-1104 to OT3-1161, 28 notes) and the second batch (OT3-1169 to
+OT3-1359, 163 new tickets from 46 notes). Each ticket is a child of OT3-1065 in Backlog and carries its item's
+what, why, how-to, cost per tier, risks and rebake needs in full; the second batch is in module "22 Built-in
+performance" (OT3-1189 in "25 WebGPU renderer migration"). Look calls the maintainer must judge start with
+"LOOK CALL:" in the ticket name. All converted notes are in `archive/`. `SESSION-LOG.md` keeps the newest research
+passes and the queue, `SESSION-LOG-ARCHIVE.md` passes 1 to 25. New research goes into new notes in this directory,
+each with its own "📎 <file>" comment on OT3-1065, and is listed at the end of this file.
+
+Priorities: P0 = urgent, P1 = high, P2 = medium, P3 = low.
+
+## Ranked top 10 (pass 61; partly superseded, see the note at the top)
+
+Re-ranked by pass 61 (2026-12-04) to place pass 60's upstream ports; ranks 1-3 and the order of the rest from pass 52
+stand (perf first, then the look; every item fits `perf-budget.md`). Reasoning:
+- **OT3-1529 at 4:** its estimated saving (1.5-4 ms on water views) is as large as any single rank-1 item and helps
+  every tier, but it is effort L with a waterline look call, so it goes after the cheap no-look-change savings
+  (1), the integrated-GPU hang (2) and the AA pass already running (3), and ahead of the look-only work. Item 25
+  sizes it: under 0.8 ms it drops out of the top 10.
+- **OT3-1530 split:** !5509 rides rank 1 with UA1 (same uniform walk, do it first or together); the S bundle joins
+  rank 10 (mostly LOD/paging/sky/NIF look fixes, no measured cost, all S, one bake).
+- **Textures (old 8) leave the top 10:** OT3-1070/1069 are live; only their runs (pending items 6, 7) are left.
+
+| # | what | tickets |
+|---|---|---|
+| 1 | Per-frame CPU savings bundle (table below): atomic OSG ref counts, the WebGL2 uniform walk, stable light StateSets, WebGPU bindResources fast path, GL glue, WebGPU timers off, OpenAL listener, ICO flush. About 5.6-7.5 ms a frame on WebGL2, 4.5-6.9 ms on WebGPU, no look change (plus upstream !5509, samplers set once per program, ported with UA1: OT3-1530 part 2). Pass 244 refresh: still unapplied; AU1 shrank (OT3-1166 throttles a still listener), UA1 grew (material-class uniforms) | OT3-1530, OT3-1162, OT3-1507, OT3-1510, OT3-1513, OT3-1514, OT3-1506, OT3-1503, OT3-1502, OT3-1505 |
+| 2 | Integrated GPUs safe: cap them at 2048 shadows and vd 12288 (OT3-1499's device hang), adapter class on the telemetry line, a first-frames watchdog; GPU-aware tier and CPU/GPU telemetry; keep every shader FXC-clean | OT3-1499, OT3-1134, OT3-1074, OT3-1500, OT3-1239 |
+| 3 | Post-process AA pass: runs since release 5 (31-50% fewer hard steps, cost inside the noise); s1068's detector fixes (spec: pass 54, `archive/aa-release-5-measured.md`) | OT3-1068, OT3-1283, OT3-1289, OT3-1295, OT3-1300, OT3-1214 |
+| 4 | Water refraction without the RTT (upstream !5501 + !5678, !5691): one whole scene cull+draw less wherever water is in view, est. 1.5-4 ms on coasts and in Vivec; effort L, LOOK CALL at the waterline; sized by pending item 25 (`?norefr=1`). Spec and 5-step port plan (pass 126): `upstream-refraction-rtt-removal.md` | OT3-1529 |
+| 5 | Settle "dark to light": detectors and hooks are in hbada13b8; what is left is s1280 runs A-D and their read (spec: pass 54, `archive/lighting-dark-to-light-s1280.md`) | OT3-1106, OT3-1105 |
+| 6 | Night posterization and the tone base: dither (shipped, 2167297cd), then an RGBA16F scene and a filmic curve (in, off: 6ee20c692); dawn/dusk colour curves eased and mixed in linear light (zero frame cost; TD1+TD3 ready patch `rank5-tod.diff`, pass 115; TD2 look call) | OT3-1104, OT3-1110, OT3-1515 |
+| 7 | The original's clamps and distances back (free, no new look): interior fog, the exterior lamps' day cap, sea-glow lights, particle lighting, the underwater range, self-lit creature effects; interior water without the fake sun glint (spec pass 55, bundle table in `water-interior-fake-sun-glint-lamps.md`). The six clamps are a ready patch, `rank6-parity.diff` (pass 116, one engine commit, every piece switchable; OT3-1312 summon paths confirmed in the BSAs, pass 117); IW1 is its own ready patch, `rank6b-iw1.diff` (pass 117, `?iwglint=0`) | OT3-1194, OT3-1269, OT3-1171, OT3-1188, OT3-1326, OT3-1312, OT3-1517 |
+| 8 | HiDPI sharpness of the vanilla UI: native canvas with the budget moved to the scene render scale, fonts re-rasterised on a scale change, the inventory doll and race preview at device resolution with AA (zero per-frame cost); spec pass 56 in both UI notes, screenshots by the new s1285. HU1 is a ready patch, `rank7-hidpi-hu1.diff` (pass 128, `?nativeui=0`) | OT3-1521, OT3-1519 |
+| 9 | Actor draws and lights: the counter (OT3-1108) and the stable cut (OT3-1071/1049) are in, never measured; run look-ab 1108 and decide one draw per NPC body (OT3-1114) on it; cut classes so water and negative lights lose first (OT3-1191). Spec: pass 57 in `archive/actors-npc-draws-skinning.md` and `archive/lights-sea-glow-blue-coast-refs.md` | OT3-1108, OT3-1114, OT3-1071, OT3-1049, OT3-1191 |
+| 10 | Land and distance: composite map level 1 (CM1, a page default, A/B runnable now) with height-blended terrain transitions; distant lamps paged (PL1); the local-map crossing draw once (LM1+LM4; exact diff `rank10-localmap.diff`, pass 130, eighth approval patch). Spec: pass 57 in `terrain-composite-map-lod-border.md`, `paging-lamps-banners-beyond-active-grid.md`, `perf-local-map-rtt-cell-crossing.md`; plus upstream's small fixes (OT3-1530 S bundle: paging LOD !5470/#9252, NiLODNode overlap !5401, terrain preload !5532/!5554, sky !5636/!5608/!5689, NIF bundle, fog !5739, !5536), one bake, each S effort. Spec: `upstream-rendering-since-fork.md`. Low tier (pass 64, `perf-low-tier-budget-review.md`): HB1 and PL1 default on mid/high only, CM1 per item 17 | OT3-1530, OT3-1394, OT3-1406, OT3-1526, OT3-1391, OT3-917 |
+
+**Pending runs:** every harness run the top 10 asks for (s1280 A-D, s990 A/Bs, s1281, s1283, s1068 gate, s1285 HiDPI, s989 `?norefr=1` item 25)
+is one batch with commands, images, expected output and disk in `SESSION-LOG.md`, pass 56.
+
+Also open, not ranked: textures measure-only (OT3-1070 and OT3-1069 are Shipped; their measurements are pending items 6, 7), (the free demo is already out of openmw.data: OT3-1072 in link-openmw.sh, guarded at link; pass 75), the world map (OT3-1520), the
+bake order and realism track below.
+
+### Per-frame CPU savings from passes 42-48 (pick an order)
+
+Estimates from the Dec 1 frame profiles (A750 laptop; slower CPUs save more). Every item is cost-saving, so it is
+on for every tier (`perf-budget.md`). The savings overlap a little (all touch cull/draw), so do not add them blindly;
+measure each with s989 on both renderers. "Rebake" = engine rebake only; "OSG" = a patch in `deps/src/osg` plus
+`build-deps.sh osg`, a builder image rebuild, then the rebake.
+
+| order | ticket | change | WebGL2 ms | WebGPU ms | needs |
+|---|---|---|---|---|---|
+| 1 | OT3-1162 / OT3-1507 | atomic OSG ref counts (builder already rebuilt, `cf9663efbbce`); add the RC2 guard | 0.7-1.0 | 0.7-1.0 | rebake only (builder done) |
+| 2 | OT3-1510 | UA1: WebGL2 uniform walk down to the WebGPU slot path | 2.5-3.0 | 0 | rebake (option b: OSG) |
+| 3 | OT3-1513 | SG1: stable per-camera light StateSets (no StateGraph churn; exact diff, pass 100); SG2 +0.3-0.5 | 1.0-1.4 | 1.0-1.4 | rebake (SG2: OSG) |
+| 4 | OT3-1514 | BR1: bindResources same-StateGraph fast path (exact diff, pass 101) | 0 | 1.5-2.5 | rebake |
+| 5 | OT3-1506 | GG1/GG2: emscripten GL glue (`glBindVertexArray` getParameter, uniform arrays) | 0.6-0.8 | 0 | relink + rebake; exact diff ready (pass 103) |
+| 6 | OT3-1503 | WT1: WebGPU per-draw timers off in production (exact diff, pass 100) | 0 | 0.5-0.7 | rebake |
+| 7 | OT3-1502 | AU1: OpenAL listener walk over playing sources only | 0.4-0.9 | 0.4-0.9 | relink (`--js-library`) + rebake; exact diff ready (pass 104) |
+| 8 | OT3-1505 | FL1: ICO `flushDeletedGLObjects` only when something was deleted | 0.4 | 0.4 | OSG |
+
+**Pass 53: every item above except 1 (done in the builder) and 8 now has an implementation spec** (files and functions
+with line numbers, the change, rollback switch, parity check, ms target, risks) in its note's "Implementation spec"
+section and as a comment on its ticket. Rank 2's OT3-1499 (IG1+IG4, page only) and OT3-1500 (FX1+FX3, tooling) too.
+Suggested first engine bake: WT1 + SG1 + BR1 + IG1 + FX1 (smallest, no relink), then UA1, GG1/GG2 and AU1 (relink).
+
+Totals if all land: about 5.6-7.5 ms on WebGL2 and 4.5-6.9 ms on WebGPU. Items 1, 3, 4, 6 fit one engine bake;
+2, 5, 7 the same bake if no OSG option is taken; 8 (and UA1-b, SG2) rides the next builder rebuild, specified as one patch in `perf-osg-patch-bundle-fl1-sg2-ua1b.md`.
+
+## Apply order and combined check (pass 104: WT1, SG1, BR1, GG1/GG2, AU1)
+
+The five exact diffs live in their notes ("Ready-to-apply diff"); copies and the combined WT1+BR1 diff are in
+`~/opentes3-work/gfx-diffs-pass104/`. Checked at 963739935 on one `git archive` copy (wasm-build, openmw/apps,
+openmw/components, settings-default.cfg, play/index.html):
+
+| diff | ticket | files | conflicts with |
+|---|---|---|---|
+| WT1 | OT3-1503 | wg_perf.hpp, wgpu_scene.cpp, test/wg_perf_test.cpp | BR1 (same three files) |
+| SG1 | OT3-1513 | lightmanager.{hpp,cpp}, shaders.hpp, settings-default.cfg, renderingmanager.cpp, play/index.html | none |
+| BR1 | OT3-1514 | wg_perf.hpp, wgpu_scene.{hpp,cpp}, osg_wgpu_bridge.cpp, wg_glquiet.{hpp,cpp}, test/wg_perf_test.cpp | WT1 |
+| GG1/GG2 | OT3-1506 | js/omw_gl_glue.js, link-openmw.sh | none (AU1 touches link-openmw.sh in other places) |
+| AU1 | OT3-1502 | js/omw_al_glue.js, link-openmw.sh | none |
+
+- **Order:** WT1, then BR1 with `patch -p1 -F3` (not `git apply`: three hunks need fuzz, wg_perf.hpp hunk 1,
+  wgpu_scene.cpp hunk 10 and wg_perf_test.cpp hunk 4; the `?wgfastbind` read lands right after WT1's
+  `?wgperf` block, both test calls reach `main()`), or apply `wt1+br1.diff` with `git apply`. SG1, GG1/GG2 and AU1
+  then apply cleanly with `git apply` in any order (GG1 before or after AU1 both checked).
+- **Combined result:** 14 files, +623/-42; `bash -n link-openmw.sh`, `node --check` on both glue files; the
+  combined `wg_perf_test.cpp` compiles `-std=c++17 -O1 -Wall -Wextra -Werror` with ASan/UBSan and runs
+  **34883 checks, 0 failed**. Not compiled on the host: `wgpu_scene.cpp`, `osg_wgpu_bridge.cpp`, the SG1 OSG files
+  and the glue against emcc (the bake is the compile).
+- **One bake carries all five:** an engine rebake with the relink (`link-openmw.sh` runs in every engine bake, so
+  GG1/AU1 need nothing extra) and `OMW_WEBGPU=1` as today; no peer change, no OSG builder rebuild (SG2, UA1-b and
+  FL1 stay for the builder bundle). Every item defaults on and has its own off switch: `?wgperf=0|1`, `?wgfastbind=0`,
+  SG1's `?lightsets=0` / `[Shaders] web stable light sets = false`, `?glglue=0|check`, `?alglue=0`; build-time `OMW_GL_GLUE=0`,
+  `OMW_AL_GLUE=0`.
+- **Parity runs on that bake (before default-on is trusted):** s989/s990 with `?glglue=check` (zero `[gl] glue ibo
+  mismatch` lines; load/save, cell change, main menu); the WebGPU visual-parity pair with `?wgfastbind=0` vs default
+  and WT1's timers off (no pixel diff beyond the usual noise); SG1's light A/B stills (s1285 set) with the switch
+  off vs on; AU1 a Balmora walk plus the Ghostfence hum with `?alglue=0` vs default; then one `frame-profile.mjs`
+  2-minute walk per renderer for the ms column above. A failing item is switched off by its URL flag in the page
+  defaults, not reverted, so the other four still ship.
+
+### UA1 against the five (pass 108)
+
+UA1 (OT3-1510) steps 1-3 combined (`~/opentes3-work/gfx-diffs-pass108/ua1-step1-3.diff`, 10 files, +549/-135:
+`fast_uniforms.{hpp,cpp}`, `osg_gl_fastleaf.cpp`, `osg_wgpu_bridge.cpp`, `link-openmw.sh`, `wg_leaf_test.cpp`,
+`play/index.html`, `webgpu-perf`/`webgpu-wgsl` guards, new `glleaf-page.test.ts`), checked at `e3832514f`:
+
+| diff | shared files with UA1 | textual conflict |
+|---|---|---|
+| WT1+BR1 | `osg_wgpu_bridge.cpp` (BR1 arms its gate in `WgRenderLeaf::render`) | none: `git apply` clean in either order |
+| SG1 | `play/index.html` | none |
+| GG1/GG2 | `link-openmw.sh` | none |
+| AU1 | `link-openmw.sh` | none |
+
+- All six apply with `git apply` with UA1 first or last; `bash -n link-openmw.sh` passes on the result.
+- **Measurement overlap, not a conflict:** GG1/GG2 and UA1 both cut WebGL2 `glUniform*` cost (GG1 the glue per
+  call, UA1 the number of OSG walks/finds). In one bake, A/B each with its own switch (`?glglue=0`, `?glleaf=0`)
+  against both on, or the ms column double counts. UA1's parity uses `?glcount=1`, which GG1's glue does not change.
+- UA1 needs an engine rebake only (no builder rebuild), so it can ride the same bake as the five.
+
+### The combined patch (pass 109): the one artefact to approve
+
+`~/opentes3-work/gfx-diffs-combined/rank1-all.diff` (README beside it: off switches, parity runs) holds all six:
+WT1+BR1, SG1, GG1/GG2, AU1, UA1 steps 1-3, in that order, at `6d5dd4eb3`; 23 files, +1481/-196, `git apply --check`
+clean on a fresh `git archive` copy.
+- **Found on the combined tree:** BR1 left 9 static guards in `webgpu-perf.test.ts` stale (7 perf-line format
+  regexes without BR1's `fastBinds= fastBlocks= fastGroups=` tail; the OT3-1023/1025 block-loop slices, cut short by
+  BR1's `ringBuffer` move and fast-path `++perf.uniformBlocks`; the OT3-1029 leaf regex, broken by BR1's
+  `gLastDrawnLeaf = nullptr`). Pass 104 never ran webgpu-perf on the BR1 tree. The patch carries the guard fixes.
+- **Checks on the applied copy:** webgpu-logic + webgpu-perf + webgpu-wgsl + renderer-select + glleaf-page +
+  webgpu-opaque-depth 143 tests, 135 pass, 0 fail, 8 skip (naga/glslang/host expander not built); wg_perf_test
+  34883/0 and wg_leaf_test 1758562/0 (-O1 -Wall -Wextra -Werror, ASan/UBSan); `bash -n link-openmw.sh` rc 0;
+  `node --check` both glue files rc 0; host `-fsyntax-only` rc 0 on fast_uniforms.cpp, osg_gl_fastleaf.cpp,
+  osg_wgpu_bridge.cpp, wgpu_scene.cpp, wg_glquiet.cpp, lightmanager.cpp. renderingmanager.cpp (SG1's one line) needs
+  SDL headers the host lacks (HEAD fails the same); the bake compiles it.
+
+### Rank 2 combined patch (pass 110): integrated-GPU safety + FXC guard
+
+`~/opentes3-work/gfx-diffs-combined/rank2-all.diff` (README section beside rank 1's): IG1 + IG4 (OT3-1499) and FX1
+(OT3-1500) at `016075b9b`, 6 files +307/-4, `git apply --check` clean on HEAD and on top of `rank1-all.diff`.
+Page + server + bake tool only, no C++. Off: `?igpucap=0`, `OMW_WGSL_FXC_CHECK=warn`. New tests fail before;
+105 tests 0 fail on HEAD+rank2, 187 tests 0 fail on HEAD+rank1+rank2, tsc clean.
+- **Finding:** the Arc A750 reports `intel/gen-12hp`, not `xe-hpg`: the spec's classifier would have capped the
+  harness. Fixed in the patch (fixture pins it).
+- **Finding:** every local WGSL bake (main checkout and 13 worktrees) predates OT3-1498's bloomlinear fix and still
+  holds the 3 FXC-broken modules; the next bake must rebake the WGSL. Prototype bakes add ssao +3, volfog +1,
+  hdr +2, intgfx +6 hits: FX1 is the guard those tracks need before they land.
+
+### Rank 3 patch (pass 114): s1068's edge-AA checks AA1-AA4, harness only
+
+`~/opentes3-work/gfx-diffs-combined/rank3-aa-checks.diff` (README section): AA1 OT3-1283, AA2 OT3-1289, AA3 OT3-1295,
+AA4 OT3-1300 at `ae643d672`, 3 files (`wasm-build/edge-aa.mjs`, `s1068-edge-aa.mjs`, `server/test/edgeaa.test.ts`),
+`git apply --check` clean on a `git archive HEAD` copy; no file shared with ranks 1-2. **No bake**: runs on the current
+images. Off: `EDGEAA_STILL=0`, `EDGEAA_HUD2=0`, the `sparse` flag, `EDGEAA_VIEWS`. 5 new tests + the plan test fail
+before; applied edgeaa.test.ts 19 pass 0 fail 1 skip, tsc clean.
+- **AA1 look call (maintainer):** implemented the spec default (fail only over 3% AND over 12 levels); the 4% line is
+  `EDGE_ALT_4PCT`, a one-word swap in `doView`.
+- **AA4 partial:** coast zoom and `seyda-street-night` (23:00) are in; `seyda-fargoth-close` and `balmora-mages-night`
+  need a recorded close pose and an interior entry in s1068: follow-ups on OT3-1300.
+
+## Bake order (from `archive/order-of-work-top10-realism.md`)
+
+- **A (release 5):** `e0a2ba654` (AA actually runs), plus OT3-1069 A1 and A2 (atlas accepts 8 px mip chains; rejection counters). Judged by s1068 on/off per tier with no parse errors, s1283 with A3, and s1281.
+- **B (measure first):** budget step 1 (`gpu=`, `px=`, `ss=`, `bound=`), OT3-1134, OT3-1105, OT3-1108, quality preset Q1 and Q2, interior fog F1. Judged by unit tests, s1280 night runs, the preset scenario, and a week of live `bound=` data.
+- **C (CPU back):** OT3-1114, OT3-1125, OT3-1127 (after B's `bound=`); WebGPU round 11 runs on its own track. Judged by s989 on both renderers at Seyda Neen, Balmora and Vivec, s1280, and OT3-1108's counter.
+- **D (tone base):** OT3-1104, OT3-1110 (RGBA16F on mid/high plus the curve with the E4 rule), F2, NH1, SN1. Judged by s990 look A/B, s1280 night, and s989 cost.
+- **E (free realism, every tier):** E1 (OT3-1186; OT3-1119 was its duplicate, Cancelled), S1-S3 (OT3-1141), N1-N3 (OT3-1142), clouds C1, water A1/A2/A4 (OT3-1147), foliage V1/V3a, windows W1/W4, lava L1 and L2, effects S2/S3. Under 1 ms together on the reference integrated GPU, with one WG5 regeneration.
+- **F (mid):** OT3-1133 half-res SSAO, OT3-1145, OT3-1157 (look call on stills first), PBR-lite plus glass/metal classes, OT3-1152, skin K1, sway. 3-5 ms on the reference integrated GPU.
+- **G (high):** GTAO, OT3-1115, OT3-1107, OT3-1109, OT3-1153, hair K2/K3, clouds C2/C3, F4, OT3-1129 (licence first), OT3-1158 (legal call first). Discrete and M4-class GPUs only.
+- **Critical path:** A → B → D → E → F → G, with C beside D and E. Nothing GPU-heavy (F or G) before B: today's tier puts an Intel UHD 630 on high.
+- **Effort:** B 4-6 agent-days, C 2-3 weeks, D 1-1.5 weeks, E 1.5-2 weeks, F 3-4 weeks, G 4+ weeks plus the decisions.
+- **Waiting on a person:** OT3-1131 (maintainer decision), OT3-1129 (licence or procedural generator), OT3-1158 (legal call), OT3-1157 (look call).
+
+## Realism track (maintainer's direction)
+
+Morrowind's architecture, palette and mood stay; the rendering moves toward modern realism. Dependencies first:
+the AA pass (#1), the posterization fix (#4) and the mipmaps (#8).
+
+| item | tickets |
+|---|---|
+| R1 HDR + filmic tone map, eye adaptation | OT3-1110, OT3-1109, OT3-1234 (eyes-opening reveal) |
+| R2 AO, contact shadows, soft PCF, overcast light | OT3-1133, OT3-1145, OT3-1175, OT3-1187, OT3-1192, OT3-1205 |
+| R3 aerial perspective, height fog, god rays | OT3-1119, OT3-1115, OT3-1172, OT3-1186, OT3-1197, OT3-1225 |
+| R4 water: reflections, depth colour, foam, SSR, ripples, underwater | OT3-1156, OT3-1147, OT3-1153, OT3-1306, OT3-1315, OT3-1174, OT3-1335, OT3-1348 |
+| R5 browser-generated normal and gloss maps, material classes | OT3-1157, OT3-1181, OT3-1199, OT3-1208, OT3-1261, OT3-1290 |
+| R6 higher-resolution textures (licence-clean upscaling) | OT3-1158 |
+| R7 skin and hair shading | OT3-1150, OT3-1173, OT3-1182 |
+| R8 sky scattering, clouds, night sky | OT3-1141, OT3-1142, OT3-1209, OT3-1218, OT3-1292, OT3-1303, OT3-1338 |
+| R9 grass, groundcover, foliage, wind | OT3-1129, OT3-1219, OT3-1253 |
+
+## Converted 2026-12-01 (second batch): note -> tickets
+
+46 notes, 163 new tickets (OT3-1169 to OT3-1359, not contiguous: other tickets were filed in between), and items
+folded as comments into existing tickets where they were the same change. "folded" = a comment on that existing
+ticket carries the item; "comment" = measurement numbers added to that ticket.
+
+| note (archive/) | item -> ticket |
+|---|---|
+| `lights-sea-glow-blue-coast-refs.md` | SG1+SG2 (+MD4): OT3-1171 (P1); SG3: OT3-1183 (P1); SG4 (+MD2): OT3-1191 (P2); SG5: OT3-1200 (P3, LOOK CALL); SG6: OT3-1206 (P3) |
+| `lights-mood-negative-darkness-daylight.md` | MD1: OT3-1249 (P1); MD2: OT3-1191 (P2); MD3 (+LE1): OT3-1269 (P1); MD4: OT3-1171 (P1); MD5: OT3-1276 (P3, LOOK CALL); MD6: OT3-1282 (P3, LOOK CALL) |
+| `lights-exterior-lamps-day-night.md` | LE1: OT3-1269 (P1); LE2: OT3-1288 (P2, LOOK CALL); LE3: in OT3-1269; HDR part comment OT3-1110 |
+| `lighting-interior-quality.md` | I1: OT3-1169 (P2, LOOK CALL); I2: OT3-1176 (P2); I3: OT3-1178 (P2, LOOK CALL); I4: OT3-1179 (P3, LOOK CALL) |
+| `interior-fog-distance-colour.md` | F1+F2: OT3-1194 (P1); F3 (with W3): OT3-1236 (P3, LOOK CALL); F4: OT3-1201 (P2, LOOK CALL) |
+| `windows-daylight-night-glow.md` | W1: OT3-1217 (P2, LOOK CALL); W2: OT3-1223 (P2, LOOK CALL); W3 (+F3): OT3-1236 (P3, LOOK CALL); W4: OT3-1245 (P2, LOOK CALL); W5: OT3-1251 (P3) |
+| `fire-flames-candles-torches.md` | FL1: OT3-1188 (P1); FL2: OT3-1195 (P2); FL3: OT3-1204 (P2, LOOK CALL); FL4: OT3-1213 (P2); FL5: OT3-1230 (P3); FL6: OT3-1240 (P3) |
+| `particles-soft-fade-size-eye.md` | SP1+SP2: OT3-1254 (P2); SP3: OT3-1260 (P1); SP4: OT3-1266 (P3); SP5: OT3-1271 (P3) |
+| `particles-lighting-classes-glow-census.md` | GL1: OT3-1312 (P1); GL2: OT3-1320 (P2); GL3: OT3-1328 (P2); spell colour finding: in OT3-1188 (FL1) |
+| `smoke-steam-plumes-lit-wind-distance.md` | SM1+SM2: OT3-1296 (P1); SM3: OT3-1337 (P2); SM4: OT3-1342 (P2); SM5: OT3-1346 (P2); SM6: folded OT3-1149; SM7: OT3-1350 (P3, LOOK CALL) |
+| `effects-enchant-glow-lit-or-emissive.md` | G1: OT3-1170 (P1); G2: OT3-1177 (P2); G3: OT3-1184 (P3, LOOK CALL) |
+| `effects-blood-hit-splats.md` | BL1: OT3-1202 (P1); BL2: OT3-1210 (P2); BL3: OT3-1220 (P1); BL4: OT3-1226 (P2, LOOK CALL); BL5 (with S4): OT3-1262 (P3, LOOK CALL); BL6: OT3-1233 (P3, LOOK CALL) |
+| `effects-spells-in-depth.md` | S2: OT3-1246 (P2, LOOK CALL); S3: OT3-1255 (P2); S4 (+BL5): OT3-1262 (P3, LOOK CALL); S5 bolt contact: OT3-1270 (dup of OT3-1285, shipped rel. 6); S5 mirrored effects, shield loops: OT3-1286 (dup of OT3-1285, shipped rel. 6 via effectfx.lua); S6: folded OT3-1149; S7: OT3-1301 (P3, LOOK CALL); S8: folded OT3-1158; vfx_restore_glow02 no mips: comment OT3-1070 |
+| `lava-molten-glow-heat.md` | L1: OT3-1314 (P2, LOOK CALL); L2: OT3-1322 (P2, LOOK CALL); L3: OT3-1334 (P3, LOOK CALL); L4: OT3-1336 (P3, LOOK CALL) |
+| `water-ripples-wakes-splashes.md` | WR1: OT3-1174 (P1); WR2: OT3-1180 (P1); WR3: OT3-1196 (P2); WR4: OT3-1198 (P2); WR5: OT3-1207 (P2, LOOK CALL); WR6: OT3-1215 (P3); WR7: OT3-1222 (P3) |
+| `water-falls-fountains-mist.md` | WF0: OT3-1242 (P1); WF1: folded OT3-1149; WF2: OT3-1248 (P2); WF3: OT3-1257 (P2); WF4: OT3-1264 (P2); WF5+WF6: OT3-1274 (P3); WF7: OT3-1280 (P3) |
+| `water-absorption-caustics-regions.md` | A1: folded OT3-1147; A2+A4: OT3-1306 (P2, LOOK CALL); A3: OT3-1315 (P2, LOOK CALL); underwater fog by region: in OT3-1335 (U2) |
+| `look-OT3-1359-plan.md` | OT3-1359 underwater wobble implementation plan (files, shader, `?uwwobble=` flag off by default, cost, risks, static test); pass 150 |
+| `look-OT3-1412-plan.md` | OT3-1412 eyeshine implementation plan (CREA/NIF scan of eligible animals and their head/eye nodes, two additive sprites per creature from a per-model table instead of a texture mask, CPU night/facing/torch alpha, no new WGSL, `?eyeshine=` flag off by default, ~2-2.5 days, static test); pass 173 |
+| `look-OT3-1233-plan.md` | OT3-1233 blood on the ground implementation plan (24-quad pool in one draw, ray down 150 u, 20 s fade, `groundDecal` vfx option, `?blooddecals=` flag, off on every tier, cost, multiplayer, static test); pass 162 ; pass 167: dependencies re-checked (BL3 in code, BL1 OT3-1202 still open, keep BL1 first); pass 170: BL1 now in code (67a3b7e3a), diff written as `look-OT3-1233.diff` |
+| `look-OT3-1202-plan.md` | OT3-1202 (BL1) BUG FIX: blood contact point on the body ellipse (half extents turned by yaw, inset 0.85, 25-85% height) instead of the box plane; projectileHit pulls the physics point onto it; no ray; diff fix-OT3-1202.diff with host test 45/45 (old formula 37 fail); syn rc=0; pass 168 |
+| `look-OT3-1220-plan.md` | OT3-1220 blood from friends' hits: BUG FIX (not a look call); puppet.lua MP_Stats bleeds on others' health drops at the body, not on resync or relayed magic; diff fix-OT3-1220.diff +17/-1, static test 4 fail before / pass after; pass 163. Follow-up OT3-1220b: the peer's contact point rides ActorStatsDynamic as `hit` (server bounds it), fix-OT3-1220b.diff +94/-2 with server test (fails before); pass 165 ; pass 167: two-client proof scenario outline (WebGL2 + WebGPU) |
+| `demo-path.md` | The ?nomw free demo's graphics path: same tier defaults and Group C switches, retail-keyed data (materials, meshfixes, flora, attach) is a no-op on demo assets, artist `_n` maps beat generated ones; nothing errors, no ticket; never use ?nomw as look/cost evidence; pass 223 |
+| `look-OT3-1350-plan.md` | OT3-1350 Dwemer stack steam implementation plan (reuse `ex_volcano_steam.nif` via a meshfix `attach:` on the 41 exterior `ex_dwrv_steamstack00`, WindAffector shared with OT3-1337, `?dwsteam=` off by default, cost, WebGPU, static test); pass 153 |
+| `underwater-view-diving.md` | U1: OT3-1326 (P1); U2: OT3-1335 (P1); U3: OT3-1348 (P2, LOOK CALL); U4: OT3-1353 (P2, LOOK CALL); U5: OT3-1356 (P3); U6: OT3-1340 (P1); U7: OT3-1359 (P3, LOOK CALL) |
+| `fog-exterior-aerial-weather.md` | E0: OT3-1172 (P1, LOOK CALL); E1: OT3-1186 (P2); E2: OT3-1197 (P2); E3: OT3-1225 (P2, LOOK CALL); E4: folded OT3-1110 |
+| `fog-night-moonlit-haze-mournhold.md` | NH1: OT3-1267 (P2, LOOK CALL); NH2: not a ticket (an idea, not proposed); Q1: OT3-1277 (P2); Q2: OT3-1281 (P3) |
+| `sky-scattering-from-weather-colours.md` | S1: OT3-1209 (P2, LOOK CALL); S2, S4: folded OT3-1141; S3: OT3-1218 (P2, LOOK CALL) |
+| `clouds-filtering-repetition-detail.md` | C1: OT3-1292 (P2); C2: OT3-1303 (P2); C3: OT3-1321 (P3, LOOK CALL); sky-texture mip findings: comment OT3-1070 |
+| `night-sky-moons-stars.md` | N1: folded OT3-1142; N2: OT3-1331 (P2); N3: OT3-1338 (P2, LOOK CALL); N4: OT3-1343 (P3, LOOK CALL); N5: OT3-1347 (P3, LOOK CALL); N6: OT3-1351 (P3, LOOK CALL) |
+| `weather-overcast-light-cloud-shadows.md` | O1 (+O5): OT3-1175 (P1); O2: OT3-1187 (P1); O3: OT3-1192 (P1); O4: OT3-1205 (P1, LOOK CALL) |
+| `rain-storm-wet-world-lightning.md` | rain through roofs: comment OT3-1148; R1: OT3-1228 (P2); R2: OT3-1232 (P2); R3: OT3-1238 (P2); R4: OT3-1250 (P2, LOOK CALL); R5: OT3-1256 (P2); R6: OT3-1263 (P2); R7: not a ticket (do not add: clean HUD) |
+| `storms-ash-blight-particles-veils.md` | AS1: OT3-1272 (P2); AS2: OT3-1279 (P2); AS3: OT3-1291 (P2); AS4: OT3-1302 (P2, LOOK CALL); AS5: OT3-1305 (P2); AS6: OT3-1284 (P2); AS7: OT3-1307 (P2, LOOK CALL) |
+| `snow-ice-solstheim.md` | SN1: OT3-1317 (+ comment OT3-1110) (P2); SN2: OT3-1323 (P2); SN3: OT3-1330 (P3); SN4: not a ticket (covered by the foliage tickets) |
+| `materials-pbr-lite.md` | 1 material classes (materials.yaml): OT3-1181 (P2); 2 normalised highlights + Fresnel: OT3-1199 (P2, LOOK CALL); 3 ambient specular (+ glass G1 reflection): OT3-1208 (P2, LOOK CALL); 4 wet surfaces in rain: OT3-1216 (P2, LOOK CALL) |
+| `normals-generated-quality.md` | G1-G5, archive hook, idle-time generation: folded OT3-1157; persistent cache: OT3-1324 (P2); wasm SIMD128 generator: OT3-1333 (P2) |
+| `materials-glass-metal-classes.md` | G1 light size + specular AA: OT3-1227 (P2); G2: OT3-1243 (P2, LOOK CALL); G3: OT3-1252 (P2, LOOK CALL); M1: OT3-1261 (P2); M2 (+ painted P1, P2): OT3-1290 (P2); M3: OT3-1313 (P2, LOOK CALL); class table: in OT3-1181 |
+| `materials-painted-highlights-by-class.md` | P1+P2 (with M2): OT3-1290 (P2); P3 grit guard: OT3-1299 (P2) |
+| `skin-hair-eyes-heads.md` | K1: folded OT3-1150 (P2); K2: folded OT3-1150 (P2); K3: OT3-1173 (P3); K4: OT3-1182 (P3, LOOK CALL); K5: OT3-1190 (P3) |
+| `foliage-backlit-leaves-canopy-normals.md` | V1: OT3-1219 (P2); V2: OT3-1224 (P2, LOOK CALL); V3a: OT3-1235 (P3); V3b: OT3-1241 (P3) |
+| `vegetation-wind-sway.md` | V1-V4: OT3-1253 (P2, LOOK CALL) |
+| `terrain-vertex-colour-baked-shade.md` | V1: OT3-1259 (P2); V2: OT3-1275 (P2); V3: OT3-1278 (P2); exposure finding: comment OT3-1110 |
+| `first-person-viewmodel-walls-shadow.md` | FP1: OT3-1185 (P1; fix NOT on OpenTES3, see OT3-1662); FP2: OT3-1211 (P3); FP3: OT3-1212 (P3) |
+| `first-person-view.md` | FV1: OT3-1662 (P1, land fe7cd01d8); FV2: note (P3); FV3 = OT3-1212; FV4 = OT3-1211 |
+| `loading-first-look.md` | F1: OT3-1231 (P2); F2: OT3-1234 (P2); F3: OT3-1237 (P3, LOOK CALL); F4: OT3-1244 (P2) |
+| `options-quality-preset-vanilla.md` | Q1: OT3-1258 (P2); Q2: OT3-1268 (P3); Q3: OT3-1273 (P3, LOOK CALL) |
+| `aa-release-5-measured.md` | AA1: OT3-1283 (P1, LOOK CALL); AA2: OT3-1289 (P1); AA3: OT3-1295 (P1); AA4: OT3-1300 (P1); AA5: folded OT3-1138; AA6: OT3-1304 (P1, LOOK CALL); measurements: comment OT3-1068 |
+| `renderer-parity-measured-overhaul.md` | WP1, WP4: comment OT3-1029; WP2: OT3-1189 (P2); WP3: OT3-1193 (P2) |
+| `licences-realism-ports.md` | licence table and asks: comment OT3-1155 |
+| `budget-realism-per-tier-combined.md` | step 1, 3, 5: comment OT3-1074; R-1, R-2, R-4, step 2: comment OT3-1134, OT3-1127; step 4 (interior lamp cost): OT3-1229 (P1); vd=/vdWhy= on the telemetry line: OT3-1239 (P2) |
+| `frames-release-2c-read.md` | LV1: OT3-1203 (P2); s1068 boot check: OT3-1214 (P2); long-view and shelf poses: OT3-1221 (P2); frame evidence: comment OT3-1068, 1071, 1049, 1048, 1146, 1156 |
+| `atlas-retail-mip-chains.md` | A1-A3, A5, A6, live readings: comment OT3-1069; A4: OT3-1247 (P3) |
+| `shadows-rock-band-mesh-read.md` | runs A/B/C: comment OT3-1106 |
+| `order-of-work-top10-realism.md` | bake plan A-G: not a ticket (plan, in INDEX.md) |
+
+Not converted: R7 lens drops (the note says do not add: clean HUD), SN4 (covered by the foliage tickets), NH2 (an
+idea the note does not propose), WF Finding 7 (not proposed), terrain V4 (keep the paint), budget R-3 (a planning
+rule, quoted in OT3-1127 and OT3-1156), and `order-of-work-top10-realism.md` (a plan: the bake order above).
+
+## Converted 2026-12-01 (first batch): every ticket
+
+| ticket | pri | title | source note (archive/) |
+|---|---|---|---|
+| OT3-1106 | P0, Shipped | s1280: see night changes, attribution runs (DRAWUP_QUERY) and the Bitter Coast rock pose | lighting-dark-to-light-s1280.md |
+| OT3-1068 (existing) | P1, Shipped | Graphics: a post-process anti-aliasing pass (SMAA or FXAA-style) in the default chain -- the default game has no AA on either renderer | post-antialiasing.md |
+| OT3-1069 (existing) | P1, Shipped | Graphics/perf: measure the load-time texture atlas (OT3-211, built, off) on every tier and turn it on by default if it holds | meshes-alpha-atlas-drawcalls.md, perf-cpu-draw-calls.md |
+| OT3-1104 | P1 | Night posterization: dither the scene write so dark gradients stop banding | post-tonemap-bloom-grading.md |
+| OT3-1105 | P1, Shipped | Engine test hooks __omwLightStats and __omwShadowStats for the draw-up | lighting-dark-to-light-s1280.md |
+| OT3-1108 | P1, Shipped | Count the actors' draws (hook, A/B, actorDraws in telemetry) | actors-npc-draws-skinning.md |
+| OT3-1110 | P1 | HDR scene (RGBA16F) and a filmic tone curve | post-tonemap-bloom-grading.md, realism-track.md |
+| OT3-1114 | P1 | One draw per NPC body: merge rigid body parts per texture and atlas the race's body textures | actors-npc-draws-skinning.md |
+| OT3-1120 | P1, Shipped | s1280 anchor stills: black-land and missing-texture detectors | meshes-distant-land-objects.md |
+| OT3-1126 | P1 | Alpha test for the soft-alpha flora rows (Bitter Coast trees) | meshes-alpha-atlas-drawcalls.md |
+| OT3-1131 | P1 | Serve the Morrowind Optimization Patch through the operator-mod route (maintainer decision) | meshes-mop-served-mod.md |
+| OT3-1156 | P1 | Re-judge water reflections on a bake with OT3-1016 (re-run the OT3-957 A/B) | water-reflection-shore.md |
+| OT3-1048 (existing) | P2, Shipped | Shadows reach only 7-15 m on the web: a longer reach needs blended cascades (A/B against the single 1024-unit cascade) | perf-memory-gpu-budget.md, shadows-reach-softness.md |
+| OT3-1070 (existing) | P2, Shipped | Graphics: ~137 retail world textures (armour, clothes, weapons) ship without mipmaps [the ticket's commit `ddefbcb03` corrected this: 271 single-level DXT files, 31 world textures, 240 GUI] and shimmer at range on the web -- build their mip chains in the browser | textures-missing-mipmaps.md |
+| OT3-1071 (existing) | P2, Shipped | Graphics: a stable per-object light cut (distance to the bound, hysteresis) so lamp pools stop popping where more than max lights reach a chunk | lighting-light-limits.md |
+| OT3-1072 (existing) | P2, Shipped | Loading: openmw.data carries the free ?nomw demo (fsroot/gamedata, 139 MB) for every player -- move it to a package loaded only for the demo | loading-boot-and-streaming.md |
+| OT3-1073 (existing) | P2, Shipped | Graphics/perf: terrain draws each near chunk once per texture layer (2.4-5.6 passes, each fully lit and shadowed) -- single-pass splatting with a texture array | terrain-single-pass-triplanar.md |
+| OT3-1074 (existing) | P2, Shipped | Telemetry: draws, program switches and GPU time per frame on WebGL2, so graphics changes are measured on players' machines | perf-cpu-draw-calls.md, perf-low-tier-laptops.md |
+| OT3-1075 (existing) | P2, Shipped | Mesh fix list: a texture-remap entry kind, and entries for the 58 vanilla meshes whose texture is in no BSA (checker texture today) | meshes-fixes-smoothing.md |
+| OT3-1112 | P2 | GPU skinning (vertex-shader bone palette) | actors-npc-draws-skinning.md |
+| OT3-1113 | P2 | Night readability: a night-ambient multiplier instead of more gamma | lighting-ambient-interiors-night.md |
+| OT3-1115 | P2 | Height fog and screen-space god rays | realism-track.md |
+| OT3-1117 | P2 | Interiors: a lower brightness floor with the tone curve, for contrast | lighting-ambient-interiors-night.md |
+| OT3-1118 | P2 | Content-addressed packages that survive releases (ICU, fonts, demo) | loading-boot-and-streaming.md |
+| OT3-1119 | P2, Cancelled (dup of OT3-1186) | Aerial perspective: desaturate and tint the far vista toward the horizon | lighting-fog-view-distance.md, realism-track.md |
+| OT3-1121 | P2 | Clustered lighting on the WebGPU renderer | lighting-light-limits.md, renderer-webgpu-webgl2.md |
+| OT3-1124 | P2 | Loading hitches: pack voice lines, NIF parse off the main thread | loading-boot-and-streaming.md, perf-cpu-draw-calls.md |
+| OT3-1125 | P2 | Instanced statics for the most placed meshes (kelp, menhirs, cave plants) | meshes-alpha-atlas-drawcalls.md |
+| OT3-1127 | P2 | Dynamic resolution driven by GPU load | perf-low-tier-laptops.md |
+| OT3-1128 | P2 | LOD meshes for distant objects, generated at load (meshoptimizer) | meshes-distant-land-objects.md |
+| OT3-1130 | P2, Cancelled (dup of OT3-1131) | Next mesh hand-fix batches, guided by MOP's defect list | meshes-fixes-smoothing.md |
+| OT3-1132 | P2 | Small-feature culling per tier | perf-cpu-draw-calls.md |
+| OT3-1133 | P2 | Ambient occlusion (depth-only SSAO/GTAO) and contact shadows | post-ssao-sharpen.md, realism-track.md |
+| OT3-1134 | P2 | A GPU-aware quality tier (integrated GPUs capped at mid shadows) | perf-low-tier-laptops.md |
+| OT3-1136 | P2 | Keep the night light off the horizon (20:00 and 06:00) | shadows-night-light-and-band.md |
+| OT3-1137 | P2 | GPU memory estimate and context-loss count in telemetry | perf-memory-gpu-budget.md |
+| OT3-1138 | P2 | SSAA 1.5x by default on high where the GPU has room | post-antialiasing.md |
+| OT3-1139 | P2 | Contrast-adaptive sharpening (CAS) | post-ssao-sharpen.md |
+| OT3-1145 | P2 | Soft shadow edges (4-tap rotated PCF) | realism-track.md, shadows-night-light-and-band.md, shadows-reach-softness.md |
+| OT3-1146 | P2 | A night shadow floor so night shadows read as shade, not black | shadows-night-light-and-band.md, shadows-reach-softness.md |
+| OT3-1147 | P2 | Water: depth colour and shore foam | realism-track.md, water-reflection-shore.md |
+| OT3-1148 | P2 | Weather particle occlusion on (rain stays out from under roofs) | sky-weather-sunglare-particles.md |
+| OT3-1149 | P2 | Spell and hit effects: merge an effect's shapes and cut distant ones | effects-spell-vfx.md |
+| OT3-1150 | P2 | Skin wrap lighting and an anisotropic hair highlight | realism-track.md |
+| OT3-1152 | P2 | Triplanar terrain mapping on steep slopes | terrain-single-pass-triplanar.md |
+| OT3-1157 | P2 | Normal and gloss maps generated in the browser from the player's own textures | realism-track.md, upstream-openmw-community.md |
+| OT3-1158 | P2 | Higher-resolution textures by licence-clean upscaling (server for verified owners, or in the browser) | realism-track.md, upstream-openmw-community.md |
+| OT3-1049 (existing) | P3, Shipped | Light-list StateSet cache is keyed by light ids only: RTT cameras with another view (interior water reflection, local map) get the main view's light positions | lighting-light-limits.md |
+| OT3-1107 | P3 | Subtle bloom on the high tier | post-tonemap-bloom-grading.md |
+| OT3-1109 | P3 | Eye adaptation between interiors and exteriors | post-tonemap-bloom-grading.md, realism-track.md |
+| OT3-1111 | P3 | Faces: head and hair texture sharpening at load | actors-npc-draws-skinning.md |
+| OT3-1116 | P3 | A very-high tier with a 24576-unit vista | lighting-fog-view-distance.md |
+| OT3-1122 | P3 | Clustered lighting on WebGL2 through data textures | lighting-light-limits.md |
+| OT3-1123 | P3 | Load-time normal smoothing (crease angle) | meshes-fixes-smoothing.md |
+| OT3-1129 | P3 | Grass and groundcover (licensed mod or procedural) | meshes-distant-land-objects.md, realism-track.md |
+| OT3-1135 | P3 | A very-low tier for weak integrated GPUs | perf-low-tier-laptops.md |
+| OT3-1140 | P3 | Pass normals on WebGL2 | post-ssao-sharpen.md |
+| OT3-1141 | P3 | Sky: horizon scattering tint and cloud parallax | realism-track.md, sky-weather-sunglare-particles.md |
+| OT3-1142 | P3 | Moonlit nights: scale the night light by the moons' phase | shadows-night-light-and-band.md |
+| OT3-1143 | P3 | Terrain detail texture up close | terrain-single-pass-triplanar.md |
+| OT3-1144 | P3 | Torch and sconce particle cost | sky-weather-sunglare-particles.md |
+| OT3-1151 | P3 | Clients without S3TC: count them, then a software decode if needed | textures-compression-ktx2-basis.md |
+| OT3-1153 | P3 | Water: screen-space reflections | water-reflection-shore.md |
+| OT3-1154 | P3 | BC7 or KTX2 for textures we make ourselves | textures-compression-ktx2-basis.md |
+| OT3-1155 | P3 | Port permissively licensed community post shaders (wareya, Apache-2.0) and ask the others | upstream-openmw-community.md |
+| OT3-1159 | P3 | WebGPU render bundles for static paging chunks (after OT3-1029 parity) | perf-cpu-draw-calls.md, renderer-webgpu-webgl2.md |
+| OT3-1160 | P3 | WebGPU compute particle simulation (after OT3-1029 parity) | effects-spell-vfx.md, renderer-webgpu-webgl2.md |
+| OT3-260 (existing) | P3, Cancelled | MSAA under post-processing on WebGL2 (refiled from WG10) | post-antialiasing.md |
+
+Not converted (nothing to do, by the notes' own reading): torch flicker (leave the vanilla 15 fps), interior
+point-light shadows (not Morrowind's look), and the renderer note's procedures (they are how-to steps reused by
+every ticket, kept in `archive/renderer-webgpu-webgl2.md`). OT3-1093 (melee hit rolls) and OT3-1094 (ICU twice in
+openmw.data) are not graphics improvements from these notes and were left as they are; OT3-1094 is related to
+the demo split (OT3-1072).
+
+
+## New notes since the second conversion
+
+| note | pri | what | related tickets |
+|---|---|---|---|
+| `terrain-texture-transitions-height-blend.md` (pass 38) | P2 (HB1, HB2), P3 (HB3, HB4) | Land textures meet in a 7.3 m linear crossfade on a 512-unit grid: height-weighted blending in `terrain_layers.frag` (HB1), a world-space warp of the blendmap lookup to break the staircase (HB2), softness per texture pair (HB3), adjacent layers in one pass group (HB4). Ship with CM1 or CM2: on a slope facing the player the composite's crossfade is about 29 px wide, not 2-4 px (corrected in pass 40) | OT3-1073, OT3-1143, OT3-1152, OT3-1157 |
+| `drafts/s1545-friend-fade-ab.mjs` (pass 74, draft scenario) | proof | Hotfix 9 visual proof for OT3-1538: B sees friend A solid, at Chameleon 50 (`skillmephala_sp`) and invisible; opacity over the plate/solid mask must drop to <= 0.80 / <= 0.25 and come back to >= 0.85, with a steady control box. Not in a sweep until copied to mp-scenarios | OT3-1538 |
+| `effects-forcefields-ghostfence-akulakhan-crater.md` (pass 39) | P2 (FF1, FF2, AK1), P3 (AK2, RC1) | The Ghostfence and other force-field sheets: an emissive, edge-dense membrane material (FF1) and a shader-time scroll that survives paging (FF2); Akulakhan's Death1 bursts capped per tier (AK1, about 18 screens of fill down to 6 on low); occluding chamber smoke (AK2, look call); no frozen alpha-controlled shapes in paged copies, the crater cloud's still cylinders (RC1) | OT3-1110 |
+| `terrain-composite-map-lod-border.md` (pass 39) | P2 (CM1), P3 (CM2, CM3) | The first composite ring is 8 times coarser (16 units a texel) and keeps the linear crossfade: `composite map level = 1` on every tier takes it out of view on low and mid (CM1), composites rendered with the near land's shader where they stay (CM2), normal maps faded out before any LOD border (CM3) | OT3-917, OT3-955, OT3-1116, OT3-1157 |
+| `water-ashmire-mud-pools-bubbles.md` (pass 39) | P3 (MP1-MP4) | The ashmire mud flows one way, matte and with winking bubbles: a heave instead of a scroll (MP1), wet gloss (MP2), bubbles that swell and burst with a ring (MP3), half self-lit grotto bubbles and the marker box dropped (MP4) | OT3-1157 |
+| `effects-on-strike-enchantment-hits.md` (pass 41) | P2 (OS1, OS4), P3 (OS2, OS3) | Cast-on-strike enchantments: stacked hit bursts, no mark where the blade lands, unseen by friends (OT3-1270/1286 it cites are duplicates of OT3-1285, shipped in release 6). |
+| `paging-lamps-banners-beyond-active-grid.md` (pass 40) | P2 (PL1, PL2), P3 (PL3, PL4) | Distant drawing never shows lamps: all 731 outdoor lamp meshes vanish beyond the 3x3 cells, and 246 banners and 9 animated striders freeze. Page the lamp meshes (PL1), night glints for distant lamps (PL2), banners past the grid (PL3), the striders' swap (PL4) | OT3-1110 |
+| `effects-rockslide-sotha-sil-steam-jets.md` (pass 40) | P3 (RS1-RS3, SJ1-SJ3, MB1) | The rockslide trap's dust is self-lit (emission 0.94) and too small: lit dust, a cloud at the impacts, darkening behind (RS1-RS3); the Sotha Sil steam jets fly as a 14 m spear at 600 u/s: a cone, drag, a fade at the end (SJ1-SJ3); hide the visible marker boxes (MB1, check first) | |
+| `creatures-eyes-eyeshine-night.md` (pass 40) | P3 (EY1-EY3) | 80 of 89 creatures have painted eyes and only the durzogs glow: an eye mask (EY1), wet specular (EY2), eyeshine at night (EY3) | OT3-1110, OT3-1150 |
+| `perf-integrated-gpu-shadow-cap.md` (pass 42) | P1 (IG1, IG4), P2 (IG2, IG3, IG5) | OT3-1499's DXGI device hang: the tier never asks the GPU, so an 8 GB Intel UHD laptop gets 4096x2 shadows at 1080p and a 2 s first frame. Cap integrated adapters at 2048 shadows and vd 12288 (IG1), adapter class on the telemetry line (IG4), render scale 0.75 (IG2, look call), a first-frames watchdog (IG3), a separate shadow submit (IG5); measurement plan | OT3-1134 (comment), OT3-1499, OT3-1074, OT3-1127 |
+| `renderer-fxc-shader-compat.md` (pass 42) | P1 (FX1), P2 (FX2, FX3), P3 (FX4) | OT3-1498 follow-up: the baked WGSL corpus (165 fragment modules) has implicit samples in loops only in bloomlinear and edge-AA (both fixed); no shadow compare sits in a loop. Guard the baked corpus (FX1), compile it with real FXC before a release (FX2), count FXC clients (FX3), report what the derivative-uniformity switch hides (FX4) | OT3-1500 (new), OT3-1498, OT3-1145, OT3-1133, OT3-1157 |
+| `renderer-fxc-prototype-shaders.md` (pass 112) | P1 before each track merges | Pass 110's 12 prototype FX1 hits are 6 modules (intgfx = union): ssao ao/blurh/blurv, godrays rays, eyeadapt lumgrid/lumadapt; exact level-0 GLSL fix per shader (fxDepth0/fxLinearDepth0/fxLastShader0 helpers, textureLod on mipless targets, texelFetch option for lumadapt), same picture; proof steps | OT3-1500, OT3-1192, OT3-1115, OT3-1110 |
+| `perf-s90-draw-attribution.md` (pass 42, 122, 123) | P2 (DA1, DA2, DA3) | OT3-1450's +64 draws: pass 122 names b342a04af (OT3-1048: 2 shadow cascades, shadow distance 1024 -> 4096 on high) from the logs, intended cost; confirm with `?shadowmaps=1&shadowdist=1024` on s90 then rebaseline (DA3; pass 123: batch item 41 + reader, `drafts/s90-query-knob.diff`, rebaseline diff drafted; `OMW_PERF_REBASELINE` is not forwarded by run-harness.sh). `?pp=0` puts it in scene geometry; a one-cascade A/B tells new shadow casters from new visible meshes without a rebake (DA2), then a per-category draw counter (DA1) | OT3-1450 (comment), OT3-1105, OT3-1108 |
+| `loading-cell-travel-transitions.md` (pass 256) | P1 (T0-T2), P2 (T3, T4), P3 (T5, T6) | Doors, travel services and exterior crossings load synchronously on the main thread; live telemetry: 493 of 500 slow reads were never named by the prefetch (BSA members, icons, music); travel destinations are never prefetched; ICO compiles a whole cell in the first frame; 5 s cache expiry re-parses a cell on the way back. Top: T0 per-transition timing + T1 prefetch travel/spell destinations on window open + T2 name actor models (one rebake) |
+| `perf-local-map-rtt-cell-crossing.md` (pass 43; spec pass 57; exact diff pass 130: `rank10-localmap.diff`) | P2 (LM1, LM2), P3 (LM3, LM4) | The minimap renders each new cell top-down four times (a blind `mFramesLeft(3)` countdown), with small-feature culling off and an MSAA intermediate, and all of a crossing's 3 to 8 segments in the same frames as the cell load: 12 to 32 full-cell draws in 4 frames. Draw once after a confirmed draw (LM1), at most N segments a frame (LM2), cull small features in the map camera (LM3), no MSAA target for it (LM4). All cost-saving; measure the crossing frame first | OT3-1526, OT3-1049, OT3-982, OT3-1074, OT3-1132 |
+| `perf-webaudio-listener-fanout.md` (pass 44) | P2 (AU1, AU2), P3 (AU3, AU4) | Not graphics but main-thread frame time on both renderers: emscripten's OpenAL walks all 256 sources (idle panners too) on each of the 3 listener calls a frame, 0.4-0.9 ms. Walk only playing sources once a frame (AU1), skip idle Doppler (AU2), 64 sources on the web (AU3), drop idle panners (AU4). Cost-saving | OT3-1502 (new) |
+| `perf-webgpu-draw-timers-in-production.md` (pass 44) | P2 (WT1), P3 (WT2, WT3) | GC is not a frame cost (under 0.05 ms), but the WebGPU per-draw timers still cost 0.6-0.8 ms a frame after OT3-1023's sampling (~0.55 us a `performance.now()` read in Chrome), always on in production. Timers only behind a perf switch (WT1), sample by frame (WT2), fewer reads (WT3). Pass 99: ready-to-apply WT1 diff (`?wgperf=1`, TEST_HOOKS default on, release off) plus tests. Cost-saving | OT3-1503 (new), OT3-1023, OT3-983 |
+| `perf-webgpu-s994-far-shore-frame.md` (pass 141) | P1 (verdict) | OT3-986: the s994 far-shore WebGPU frame (25-26 ms high, 2 lanes) is fixed per-frame CPU, not distance (12288 -> 8192 bought < 1 ms, "futile"); rank1 (BR1+WT1+SG1+AU1) est. -2.7 to -4.4 ms, rank6/rank10 ~0; 1-lane idle high predicted ~20-22 ms: the 22 ms line is reachable, high marginal |
+| `perf-ico-flush-deleted-gl-objects.md` (pass 45) | P2 (FL1), P3 (FL2, FL3) | The incremental compile operation calls OSG's `flushDeletedGLObjects` every frame, which walks one buffer-object set per exact buffer size and locks each set's mutex to delete nothing: 0.37-0.46 ms a frame on both renderers. Return early when nothing is orphaned (FL1), a pool maximum (FL2), flush every Nth frame (FL3). Cost-saving | OT3-1505 (new) |
+| `perf-webgl2-glue-per-call-overhead.md` (pass 45) | P2 (GG1, GG2), P3 (GG3, GG4) | WebGL2 only: emscripten's FULL_ES3 `glBindVertexArray` does a `getParameter` after every bind (0.37-0.51 ms a frame) and `glUniformMatrix3fv` calls `growMemViews` nine times per matrix (~0.23 ms). Track the index buffer per VAO in JS (GG1), hoist the heap view (GG2), drop FULL_ES3 if unused (GG3), fewer BigInt conversions (GG4). Cost-saving | OT3-1506; exact diff pass 103 |
+| `perf-osg-refcount-mutex-stale-builder.md` (pass 46; superseded in part by pass 48: builder rebuilt, OT3-1162 rides the next bake) | P1 (RC1, RC2), P3 (RC3) | Pass 45's 0.8-1.1 ms/frame of mutex time: OT3-1162's atomic OSG ref counts never reached an engine image, because `openmw-builder64:1` (2026-11-15) still bakes `_OPENTHREADS_ATOMIC_USE_MUTEX` and production's `CullVisitor::reset` does a virtual lock/unlock for each unref. Rebuild the builder image and rebake (RC1), guard the Dockerfile and verify-images (RC2), then the global-mutex addParent/removeParent if a residue is measured (RC3). Cost-saving, every tier | OT3-1507 (new), OT3-1162 |
+| `perf-webgl2-uniform-apply-walk.md` (pass 47) | P1 (UA1), P2 (UA2), P3 (UA3) | WebGL2's largest CPU cost: for every leaf, OSG walks the whole uniform stack (keyed by string) and does two `std::map` searches per uniform. That is 3.6-4.4 ms of a ~30 ms frame, against 0.9-1.2 ms on WebGPU, where OT3-1029's `wg_leaf.hpp` slot path replaced the walk. Port the slot path to WebGL2 to save about 2.5-3 ms a frame. OT3-1510. |
+| `perf-osg-stategraph-light-churn.md` (pass 48) | P1 (SG1), P2 (SG2), P3 (SG3) | Both renderers: the cull's StateGraph costs 2.1-2.7 ms a frame, because `getLightListStateSet` makes new light StateSets every frame (cache cleared, view bits in the key), so every lit object's StateGraph subtree is rebuilt and pruned each frame. Stable per-camera light StateSets rewritten in place (SG1, ~1.0-1.4 ms), a flat child list (SG2, OSG patch), clean only used nodes (SG3). Cost-saving | OT3-1513 (new) |
+| `perf-webgpu-bindresources-same-graph.md` (pass 48) | P2 (BR1), P3 (BR2) | WebGPU: bindResources is 3.3-4.6 ms a frame (1.7-2.4 self), mostly checking memos that hit. 63% of leaves draw under the previous leaf's StateGraph; a same-state fast path redoes only the matrices block (~1.5-2.5 ms), with the osg-bench block sum as parity. Cost-saving. Pass 101: exact `git apply`-clean diff (7 files, per-block LastBind + SameStateGate on gUniformApplies/gTextureBinds, ?wgfastbind=0), wg_perf_test 31924 checks 0 failed | OT3-1514 (new) |
+| `sky-time-of-day-colour-curves.md` (pass 49) | P2 (TD1), P3 (TD2 LOOK CALL, TD3, TD4) | Dawn and dusk: every time-of-day colour is two straight segments per window in 8-bit sRGB, so the light's rate of change jumps at each edge and peak, and dusk fog goes brown (132,100,84 vs 188,138,115 in linear light); smoothstep easing (TD1), linear-light mixing (TD2), sun disc fade (TD3; already fades, pass 115 only eases it). TD1+TD3: ready patch `rank5-tod.diff` (pass 115, `?todease=0`). Zero frame cost, engine rebake only | OT3-1515 |
+| `water-interior-fake-sun-glint-lamps.md` (pass 50) | P2 (IW1), P3 (IW2, IW3) | Interior water: a hard glint from Morrowind's fixed interior "sun" (north-west, 32 degrees up) shows on cave pools facing one way only, lamps never glint on water (`doSpecularLighting` is clustered-only, impossible on the web), and interiors redraw every static into the reflection (clamp 2) unmeasured. No sun on interior water, 4 nearest lamps instead (IW1, under 0.1 ms GPU); measure the interior reflection pass and tier it (IW2) | OT3-1517 (new), OT3-1049 |
+| `ui-inventory-doll-hidpi-aliasing.md` | the inventory doll is a fixed 512x1024 RTT with a fixed aspect, magnified and stretched on HiDPI and never anti-aliased (web MSAA 0, post AA misses the RTT). Size it to widget x scale (ID1), 4x MSAA on this RTT only (ID2), same for the race preview (ID3); zero per-frame cost | OT3-1519 (new) |
+| `ui-world-map-blocky-coast.md` | the world map samples the nearest WNAM vertex (2x2 flat blocks), thresholds the coast hard and has no mips. Bilinear + smoothstep alpha (WM1), CPU mips (WM2), cell size 36 on high (WM3); map-creation CPU only | OT3-1520 (new) |
+| `ui-hidpi-gui-scale-text-icons.md` (pass 52) | P2 (HU1, HU2), P3 (HU3-HU5) | The 4 MP canvas cap makes the browser upscale the whole frame, GUI included, on common HiDPI laptops (MacBook Air: 0.88, GUI scale 1.75); TTF fonts are rasterised once at boot and go soft after an SSAA, monitor or zoom change; GUI textures have no mips below scale 1. Native canvas with the budget as internal render scale (HU1), fonts follow the scale (HU2), pixel-snapped GUI (HU3), GUI mips (HU4), 2x cursor (HU5). Look stays vanilla | OT3-1521 (new), OT3-1519 |
+- `perf-osg-patch-bundle-fl1-sg2-ua1b.md`: FL1 (OT3-1505), SG2 (OT3-1513) and UA1-b (OT3-1510) as one OSG patch and one builder rebuild, with the staging steps (pass 54). P2.
+- `animation-smooth-transitions-blending.md` (pass 58) | P2 (AB1), P3 (AB2) | Actors snap between poses: OpenMW's blend rules (`animation-config.yaml`) and code ship in `openmw.data` but `smooth animation transitions` is off; turn it on in the client only (`?animblend=0`), after checking the accum root and speed envelope; then hysteresis for puppet group changes.
+- `actors-low-tier-pop-in.md` (pass 58) | P2 (AP1), P3 (AP2) | Low tier draws NPCs only inside 3072 units (actors processing range also gates drawing), so crowds pop in 43 m away while land runs to 8192; a longer unanimated draw range on low (`?actordraw=0`), then a dithered fade on every tier.
+- `upstream-rendering-since-fork.md` (pass 60) | P1 (!5509), P2 (S bundle) | What upstream OpenMW merged into master since our 2026-07-02 fork, ranked for the web: sampler uniforms once per program (!5509, feeds UA1; OT3-1530), empty post uniform stacks (!5536), terrain preload lead time (!5532/!5554), LOD fixes (!5470, !5401), NIF alpha/UV/particle fixes, the vanilla sky bundle (!5636, !5608, !5689), the AMD fog div-by-zero (!5739). !5515 (shared light-list StateSets) we already have. Corrects the archive's "0.52, already have" list: those are 0.53 and not in our tree.
+- `water-sky-only-reflection-rtt.md` (pass 251) | P2 | Outdoors the reflection RTT holds only the sky (detail 0, every tier) yet renders at the full rtt size (1024 on mid/high, 8 MB) and every water pixel reads it 5 times for an edge-AA blur meant for geometry: one tap when detail 0 (WS1) and a 256 sky-only reflection target split from the refraction size (WS2), no look change; half-size refraction (WS3) is a look call behind OT3-1529. Ticket OT3-1692 (WS1+WS2), draft `~/opentes3-work/gfx-diffs-combined/ws12-water.diff` (pass 252), DECISIONS-PENDING row 22.
+- `upstream-refraction-rtt-removal.md` (pass 60) | P1 | Upstream !5501 drops the water refraction RTT (a whole second scene cull + draw, on for every web tier) for an opaque colour/depth copy and a sandwich-sorted transparent bin; fixes five water bugs. WebGL2 direct, WebGPU needs a copy in the pass sequence; effort L, LOOK CALL screenshots, `?norefr=1` rollback. OT3-1529.
+- `perf-low-tier-budget-review.md` (pass 64) | P1 | The ranked top 10 against `perf-budget.md` (low +0): HB1 (+0.05-0.10 ms on low) and PL1 (more paged draws on low) raise the low tier's cost as specced and go mid/high-only by default; CM1 is conditional on batch item 17 (needs a low s989 pair); AP1 beyond the top 10 raises low by design. Everything else is zero or saving. |
+- `effects-night-eye-light-spell-vision.md` (pass 66) | P2 (NE1), P3 (LS1, LS2) | Night Eye is a flat 0.7 grey ambient add (renderingmanager.cpp:1333), per viewer; on top of our gamma 1.2 it is flatter than desktop, and OT3-1113/1117 must apply before the add, never to the sum. The Light spell is an ambient-only point light (animation.cpp:1966), a shapeless bubble (LOOK CALL: a small diffuse share), relayed to friends' screens; party glows vs the light cut (OT3-1191 class).
+- `actors-translucency-invisibility-chameleon-ghosts.md` (pass 67) | P2 (TR1, TR2), P3 (TR3, LOOK CALL) | Every see-through actor (phase ghosts OT3-274/1080, invisible/chameleoned friends, the range-edge fade) goes through `Animation::setAlpha`: one blend pass with depth write on (self-overlap seams, hollow torsos), an override material that drops NIF/vertex colours while fading, a shadow that snaps off at 0.5. TR1 alpha-only uniform, TR2 depth pre-pass for faded actors (< 0.1 ms), TR3 dithered range-edge fade with shadow (look call). Batch item 28 (pass 92): ghost and range-edge stills with spread/tint baselines, draft s1550, no new hook; s1545 covers Chameleon/Invisibility.
+- `actors-invisible-after-cell-reload-ot3-1453.md` (pass 68) | P1 if confirmed, else P3 (correctness, OT3-1453) | Every way into `Animation::setAlpha` and the node mask, followed across a load screen. The cull-only TransparencyUpdater, the per-frame range fade and the ghost Chameleon (copies only) are ruled out. Relayed visible magic (`MP_ActorEffects`) is diff-only with no snapshot on arrival, and a remove sent while you are away is dropped after `MP_Detach`, so the solid copy keeps an Invisibility modifier and is drawn at alpha 0.05. Has a repro recipe and a fix direction. Pass 69 (Part 2): WebGPU kept draws cleared by code read (records live on the drawable's own callback, a miss always draws in full, geometry caches are delete-observed); new W3: on the web the runtime `osg::Material` alpha (TransparencyUpdater, AlphaController) may never reach the `osg_FrontMaterial_*` uniforms, which would make D draw solid (verify with one frame). Pass 70 (Part 3): W3 CONFIRMED by code read on both renderers. Only MaterialColorController pushes its uniform; TransparencyUpdater and AlphaController do not, so Invisibility, Chameleon, ghost and range fades and NiAlphaController fades draw solid on the web. P1 ticket OT3-1538 (fix spec, one-frame s990 proof).
+- `effects-s1546-shared-fade-root-cause.md` (pass 240) | P2 (proof blocked, OT3-1538) | Why s1546 fails every run: by code read the fade is per instance (controllers deep-cloned, per-instance uniform in both update buffers and per cull visitor, own EffectAnimationTime); the likely cause is A's burst spilling into C's half (180 u apart, additive). Plan: pairX discriminator with a different mesh, then spread casters + per-region solo masks; engine probe only if pairX says shared.
+- `effects-s1581-npc-light-root-cause.md` (pass 242) | P2 (proof blocked, OT3-1538) | Why s1581's light leg fails: retail `light` is a Target spell (area 30), so Fargoth's ordered cast fires a bolt away from himself and he never has Light even on the peer; the invisibility legs pass on both watchers, so NPC effect replication works. Plan: add Light on the peer via activeSpells:add, peer-side discriminator line, static pin on spell ranges.
+- `renderer-web-fixed-function-state-audit.md` (pass 71; pass 73: OT3-1538 merge reviewed, no regression) | P2 (F2), P3 (F1, F3, F4) | Every runtime fixed-function state checked against the web shader path (both renderers). Sky material, glow, TexMat (UV, clouds, terrain), scene and local-map fog and the GL raster state are OK. Breaks: MaterialColorController writes the template's shared uniform, so all instances of a NIF show one colour (F2, OT3-1540, and the same trap for OT3-1538's fix); the refraction RTT is fogged because its fog-off attribute is inert (F1, OT3-1541); material-less drawables get 0.8/0.2, not the scene root's 1/1, and shadow casters ignore the texture matrix (F3/F4, OT3-1542). Weather AlphaFader and NiFogProperty: no vanilla impact (BSA scan). Nothing new is P1. Pass 72: implementation specs MC1/RF1/DM1/SC1 with rollback switches and harness items 29-31. |
+- `look-calls.md` (2026-12-04) | decision sheet | Every open ticket whose title starts with "LOOK CALL", checked in Plane: **68** (not "about 40"), grouped by area (sky 13, water 11, lighting 18, actors 2, UI/post 4, terrain 5, effects 15), each with the one question the maintainer answers. Stills exist for 3 (OT3-1283, 1288, 1304); 65 wait on implementation and the s990/s1280 batch.
+- `perf-memory-loading-caches.md` (pass 83): memory per tier is unmeasurable (heapMb pinned at the 1.5 GiB initial), the 5 s resource cache expiry re-loads at crossings while preloading is off, cold boot dominated by fetch+compile. OT3-1547 (P1), OT3-1548, OT3-1549 (P2).
+- `renderer-webgpu-host-test-ubsan.md` (pass 102) | P3 (test only) | The scene_logic_test UBSan abort from pass 101 is in the test itself. A relative-path build loses the ripples .reflect sidecars (paths come from `__FILE__`), and line 1064 then indexes `r.blocks[0]` on an empty vector after a non-fatal CHECK_EQ. webgpu-logic.test.ts compiles with an absolute path and the same ASan/UBSan flags, so it passes (8018/0), and the shipped scene_logic.cpp shows no UB. Has an exact guard diff. | OT3-1570 (new) |
+- `renderer-msaa-alpha-test-foliage.md` (pass 120) | P2 (correctness, MSAA only) | Why MSAA breaks foliage (OT3-1601): the dual engine turns alpha test into alpha-to-coverage on both renderers. WebGL2 renders the scene single-sample on the web, so the coverage alpha never cuts and the leaf cards draw opaque (dark quads); WebGPU has no baked `alphaToCoverage=1` module for retail's GREATER alpha func, so the leaves are a `[gpu] wgsl miss` and not drawn (confirmed in the wg-b7c67860 MSAA client logs). MERGED as c15bc2b0f (no A2C on any web build), rides hotfix 10. | OT3-1601 |
+- `renderer-atlas-shared-state-black-holes.md` (pass 121) | P1 (regression, both renderers) | s992's black holes (OT3-1450): every texture atlas is named "atlas", and `osg::Image::compare` calls two images with one non-empty name and one layout equal without reading the data, so the shared state manager gives one mesh another mesh's atlas; its remapped UVs land on a zero-filled (black) area or a wrong tile. **Merged as 281a3556c** (pass 122; rides hotfix 10). The s90 +25% draws are a separate cause (b342a04af, see perf-s90-draw-attribution.md). | OT3-1450 |
+- `s992-black-land-4af9ae17.md` (pass 155) | P2 (harness false positive) | s992 region-watch/south "black land" 0.6%/0.5% on 4af9ae17 webgl2 at hour 23: isolated night-canopy speckle (0 black pixels with a black 3x3), not land; the renderer is fine. Fix: blackLand counts solid 3x3 patches only (`gfx-diffs-combined/harness-blackland-solid-patch.diff`). | OT3-811 |
+- `renderer-pair-sky-band-decision.md` (pass 134) | maintainer call (harness only) | WebGL2-vs-WebGPU pair verdicts include the sky, shot minutes apart (OT3-1450). Fixture on kept s1010 frames: sky band 9.5-12.8% differ vs ground 2.8-8.1%; masking moves a pair <= 1.4 points, so it would not have saved the 17.1% fail. Ready diff (report bands apart, optional ground-only judge); recommended: report apart.
+- `sky-weather-tiers-and-shared-sky.md` (pass 253, SW1 filed OT3-1693 + draft `sw1-lightning.diff` pass 254) | P2 | Nothing in sky/weather is tiered; lightning is rolled per client (friends see different strikes). SW1 lightning from a hash of region + server clock (all tiers, CPU nil), SW2 low-tier rain density 0.6x (measure first), SW3 dithered cloud crossfade (look call), SW4 sun disc in HDR (behind OT3-1110).
+- `live-telemetry-2026-12-04.md` (pass 174) | P1 (players stalling live) | How to read the live `[telemetry]` line (fps = rAF, worstFrameMs = longest rAF gap, pumps/frameMs = engine CPU, gpuMs absent on WebGPU, hidden=1 excluded, sent only while Joined) and how to tell streaming, cell load, compile/hang, CPU-bound and GPU-bound windows apart; which ready patch fits Intel Xe-LPG (rank 2), Apple (rank 1, not capped) and AMD RDNA3 (**gap: rank 2 classes every WebGPU `amd` as dgpu, so a 780M iGPU is not capped**); a read-only per-adapter bucketing query for the box. | OT3-1499, OT3-1074 |
+- `webgpu-pipeline-prewarm-plan.md` (pass 176) | P1 (counter), P1/P2 (prewarm, after data) | WebGPU creates every pipeline lazily with the sync `wgpuDeviceCreateRenderPipeline` on first draw (no async API in use); harness logs show 13-70 pipelines at warm-up, up to 87 total, up to 45 in one frame. Counter written as `webgpu-pipeline-telemetry.diff` (`pipelinesNew= pipelineMs=` on the WebGPU [telemetry] line, tests fail before); prewarm plan via `createRenderPipelineAsync` on the loading screen from a baked key set.
+- `webgl2-program-link-stalls.md (pass 184: counter diff ready, page-only, no OSG rebuild: webgl2-link-telemetry.diff)` (pass 183) | P2 (counter), P2/P3 (parallel link, prewarm) | WebGL2 links each OSG program synchronously (`glLinkProgram` + immediate `LINK_STATUS`). `KHR_parallel_shader_compile` is enabled by emscripten but never polled. The ICO pre-links programs on preloaded cells during the loading screen; the rest link on first draw. The shaderlog captures show about 30-35 programs from boot to the first cell (25 before any cell), and +2-6 for each new cell, against WebGPU's 14-70 pipelines. Proposes `programsNew=`/`linkMs=` on `[telemetry]`, parallel to OT3-1649, then a COMPLETION_STATUS parallel link if the data shows windows over 50 ms.
+- `solstheim-look.md` (pass 187) | P3 | Solstheim look check: snow 2,000 / blizzard 2,600 particles, data all present, cost estimated 0.3-0.8 ms CPU; blizzard lacks wrap-around (OT3-1651); snow through roofs is OT3-1148; sea-ice z-fight unchecked (no Solstheim frame exists)
+- `memory-budget.md` (pass 191): what fills usedMb/jsMb, browser per-tab limits on low-RAM devices, low-tier cuts K1-K8. Tickets OT3-1653 (K1 unref texture copies, P1), OT3-1654 (K3+K4 page caps), OT3-1655 (K5 memory watch on usedMb+jsMb), OT3-1656 (LOOK CALL K2 top-mip drop). Pass 193: K1 exact diff `K1-unref-image.diff` (the SceneManager unref flag was a dead store; GL2 only, low tier), OT3-1655 applied as ba3f4fead. Pass 194: K3+K4 exact page-only diff `K34-lowtier-caches.diff` (ninth candidate, low only; composite 256 is a look call).
+
+- `audio-web.md` (pass 196): web audio (OpenAL glue, stream pump on the main thread, music StreamFS misses, float32 cache cost, autoplay); AU5 OT3-1657, AU6 OT3-1658 (Backlog).
+- [stranded-work-audit.md](stranded-work-audit.md) -- pass 205: 50 tickets marked done whose code is only on ot3-int-gfx / topic branches (46 to land, 4 superseded).
+- [perf-ot3-1187-shadowskip.md](perf-ot3-1187-shadowskip.md) -- pass 208: the sunless-weather shadow skip saves ~0.3-0.6 ms (low) to ~2-3.6 ms (high) while on, in 34.8% of exterior weather (cell-weighted; Ascadian Isles 10%, Red Mountain 100%), interiors unaffected (indoor shadows stay on); ~0.06-0.45 ms on average. WebGPU honours it (no cascade pass recorded; arrays stay allocated). Risk: the per-cull dummy StateSet may defeat WebGPU kept draws -> OT3-1670 (P2).
+- [perf-indoor-shadows.md](perf-indoor-shadows.md) -- pass 212: indoors only actors cast shadows, from the fixed AMBI direction; vanilla and default OpenMW have none. Cost est. low 0.2-0.4 ms, mid/high 0.5-1.2 ms per interior frame (1.5-3 ms high iGPU). Recommend off on low now (page line, `?indoorshadow=`), mid/high decided with OT3-1178. OT3-1672 (LOOK CALL).
+- [compile-gap.md](compile-gap.md) -- pass 219: what passes the host checks (syn-hooks g++, emasm-args) but fails under em++ (__EMSCRIPTEN__ branches never compiled in 93 files, EM_ASM/EM_JS types, clang vs gcc, libc++ includes, wasm64, link exports); proposal ~/opentes3-work/bin/em-syn.sh (host clang++ from the emsdk image, --target=wasm64-unknown-emscripten -fsyntax-only, 2-8 s/file); OT3-1674 (P1, Backlog).
+- [`cell-crossing-hitches.md`](cell-crossing-hitches.md) (pass 221): what a cell crossing costs on the live site (11% of crossing windows hold a >= 1 s frame, about half StreamFS wait; s1549 never run) and five cheap fixes: X1 per-crossing timing OT3-1676, X2 texture prefetch in one pass OT3-1677, X3 early cell state OT3-1678, X4/X5 sliced pre-parse and speed reach OT3-1679. Pass 222: `tools/crossing-stalls.py` (per adapter/tier phase shares, crossMs p90) and the X2-X5 decision rule.
+- [hotfix13-verdict-guide.md](hotfix13-verdict-guide.md) -- pass 224: how to read the hotfix 13 graphics proof (s990, s1280, s989, s1545/s1580/s1581, s992/s1002/s1010/s1013): output dirs, what PASS/FAIL/SEAM mean with OT3-1175/1187 on by default, numbers to paste per ticket, and the default-look check against hotfix 12.
+- [hotfix13-boot-hang.md](hotfix13-boot-hang.md) -- the hotfix 13 boot hang: the verdict is GPU contention between harness lanes (1 lane joins in ~17 s, 2 lanes on the Arc hung a client 9+ min). Players with one tab are unaffected; two tabs are unmeasured. Use 1 lane for GPU proof runs, and the draft cross-lane boot stagger `harness-stagger.diff`. Ranked code suspects kept as the bisect order.
+- [boot-shader-variants.md](boot-shader-variants.md) -- hotfix 12 vs 13 boot programs from code: 0 new on default settings (0-3 with glowing enchanted gear; weatherLight/pbrLite are global, viewmodelDepth a uniform), only larger lit programs (+10-40 ms A750, +50-150 ms iGPU est.). Cheapest shrink: fold the 8 shadowcasting alphaFunc programs into one (OT3-1688), then KHR_parallel_shader_compile.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The base game's load order: which top-level files of Data Files load, and in what order.
 // A pure port of the ordering in core/gamedata.ts detectGameData (which keeps its own copy for
 // now; test/modlib.test.ts pins the two equal).

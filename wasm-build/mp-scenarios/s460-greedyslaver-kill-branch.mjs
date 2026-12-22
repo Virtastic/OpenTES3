@@ -24,7 +24,8 @@
 //   2. A kills him there (hitn: relay hook); the body is dead on A's screen.
 //   3. The ring is A's: Brallion is a story actor, the kill was A's private fork, and the server
 //      pays its quest loot at once (quest.corpse_loot; OT3-756): exactly one in the pack, still
-//      one 12 s later, never an unexplained item; the corpse then leaves A's screen (OT3-758).
+//      one 12 s later, never an unexplained item; the rest of the body is A's own copy to loot
+//      (finding 069, OT3-1447), or, with nothing else on it, it leaves A's screen (OT3-758).
 //   4. A is placed in Stacey's room (mwscript PositionCell), talks to her by the real dialogue
 //      handlers, asks "brallion's ring": INFO 139727119662819232 answers and the journal reads
 //      120; A still holds the ring.
@@ -106,11 +107,23 @@ export default async function run(ctx) {
   const paid = await waitSrv(ctx, 'quest.corpse_loot', (l) => l.find((e) => e.name === a.name && String(e.item).toLowerCase() === RING), STEP,
     `the server did not pay A ${RING} for the private kill (no quest.corpse_loot line)`);
   ctx.log(`quest loot paid: ${JSON.stringify(paid)}`);
-  // OT3-758: the body is not A's to loot (not in A's phase) and what it carried for the story is
-  // paid, so it leaves A's screen at once, instead of lying there for the next cell load and refusing a take with "That is not here in the story you are in".
-  await waitSrv(ctx, 'phase.private_corpse_hidden', (l) => l.find((e) => (e.viewers ?? []).includes(a.name)), STEP,
-    `the server never took the private corpse off A's screen (no phase.private_corpse_hidden)`);
-  await a.waitFor(goneExpr(BRALLION), 15_000, `${BRALLION}'s private corpse still lies on A's screen after the loot was paid`);
+  // OT3-758 + OT3-1063 finding 069 (OT3-1447): what the body carried for the story is paid; the
+  // rest of it is A's own copy of the body (phase.fork_corpse_seeded: the holder's read, the ring
+  // left out), which A loots as in vanilla, so it stays on A's screen. Only a body with nothing
+  // else on it, or no answer from the holder, leaves A's screen at once (phase.private_corpse_hidden).
+  let after;
+  for (const until = Date.now() + STEP; !after; await ctx.sleep(500)) {
+    const seeded = srv(ctx, 'phase.fork_corpse_seeded').find((e) => e.refKey === paid.refKey);
+    const hidden = srv(ctx, 'phase.private_corpse_hidden').find((e) => (e.viewers ?? []).includes(a.name));
+    after = seeded ? { event: 'phase.fork_corpse_seeded', ...seeded } : hidden ? { event: 'phase.private_corpse_hidden', ...hidden } : undefined;
+    if (!after && Date.now() > until) {
+      throw new Error('the server neither gave A the body of their copy (phase.fork_corpse_seeded) nor took it off A\'s screen (phase.private_corpse_hidden)');
+    }
+  }
+  ctx.log(`A's corpse of ${BRALLION}: ${after.event}`);
+  if (after.event === 'phase.private_corpse_hidden') {
+    await a.waitFor(goneExpr(BRALLION), 15_000, `${BRALLION}'s private corpse still lies on A's screen after the loot was paid`);
+  }
   assert.equal(await countUntil(ctx, a, RING, (c) => c === 1, 15_000), 1, 'the ring is not in A\'s pack');
 
   // --- 4. Stacey, AT ONCE: the Great Market's guards are after A for the murder (bounty:0 clears

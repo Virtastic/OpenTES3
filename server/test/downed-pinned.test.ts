@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-859: A DOWNED BODY STAYS WHERE IT WENT DOWN. core/downed.ts keeps the revive spot (the
 // marker; downed.lua pickPrompt and the server's range check both measure from it) at the pose
 // accepted at the down. In s221 (349d6da7) A's own client then slid the body ~95 u in 4 s (its
@@ -24,7 +24,7 @@ type Id = { id?: number };
 async function world(t: { after(fn: () => unknown): void }, withPeer = false) {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, ...(withPeer ? { clientAuthority: false } : {}) }, rules: { downed: true } as never },
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, ...(withPeer ? { clientAuthority: false } : {}) }, rules: { downed: true, respawnDelaySeconds: 0 } as never },
   });
   t.after(() => server.close());
   const peer = withPeer ? await TestClient.simPeer(server.port, PEER_PASS) : undefined;

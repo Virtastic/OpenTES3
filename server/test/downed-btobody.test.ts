@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-604: the downed scenarios' bToBody (wasm-build/mp-scenarios/_downed.mjs) on a slow client.
 // Sweep 4 (2 lanes, clients at 0.25-0.5 fps): s204 and s221 timed out on "B is prompted to revive
 // A". snapto is a global event whose teleport lands a frame AFTER the command is read, and face:

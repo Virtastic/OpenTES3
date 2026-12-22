@@ -85,6 +85,7 @@ file(GLOB UNITTEST_SRC_FILES
 
     resource/testobjectcache.cpp
     resource/testresourcesystem.cpp
+    resource/tests3tcdecode.cpp
 
     vfs/testpathutil.cpp
 

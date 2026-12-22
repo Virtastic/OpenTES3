@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-105 / OT3-278: PRESENT BUT NOT LOOKING. One rule for every state in which a connected
 // player cannot act: an engine window or an input-taking page overlay (UiBusy{busy, kind='ui'},
 // renewed by the client while it lasts), a hidden tab (ClientVisibility), and a cell load

@@ -1,6 +1,9 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #ifndef OPENMW_MWRENDER_FOGMANAGER_H
 #define OPENMW_MWRENDER_FOGMANAGER_H
 
+#include <osg/Vec3f>
 #include <osg/Vec4f>
 
 namespace MWWorld
@@ -23,6 +26,18 @@ namespace MWRender
         float getFogStart(bool isUnderwater) const;
         float getFogEnd(bool isUnderwater) const;
 
+        // OT3-1186: the aerial haze of the weather last configured (webaerial.hpp); sigma 0 in an
+        // interior, with the setting off, or without distant fog.
+        void configureAerialHaze(float fogDepthRatio, float height);
+        osg::Vec4f getAerialHaze(bool isUnderwater) const;
+        /// OT3-1335 (U2): the underwater fog colour follows the sun and the place: times `lightScale`
+        /// (WaterLook::underwaterLightScale) and the region's per-channel tint; (1, {1,1,1}) = the original's.
+        void setUnderwaterLook(float lightScale, const osg::Vec3f& tint)
+        {
+            mUnderwaterLight = lightScale;
+            mUnderwaterTint = tint;
+        }
+
     private:
         float mLandFogStart;
         float mLandFogEnd;
@@ -32,6 +47,12 @@ namespace MWRender
         osg::Vec4f mUnderwaterColor;
         float mUnderwaterWeight;
         float mUnderwaterIndoorFog;
+        float mDLFactor = 1.f;
+        float mDLOffset = 0.f;
+        bool mExterior = false;
+        osg::Vec4f mAerialHaze;
+        float mUnderwaterLight = 1.f;
+        osg::Vec3f mUnderwaterTint{ 1.f, 1.f, 1.f };
     };
 }
 

@@ -54,6 +54,9 @@ namespace MWDialogue
         void addEntryAt(const ESM::RefId& id, int index, const MWWorld::Ptr& actor, int day, int month,
             int dayOfMonth) override;
 
+        void addEntryNamed(const ESM::RefId& id, int index, std::string_view actorName, int day, int month,
+            int dayOfMonth) override;
+
         void setJournalIndex(const ESM::RefId& id, int index) override;
         ///< Set the journal index without adding an entry.
 

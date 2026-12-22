@@ -10,8 +10,9 @@
 #
 # Usage:
 #   ROOT=/path/to/CS-Web ./wasm-build/link-openmw.sh
-# Produces build-wasm64/openmw.{js,wasm,data}; deploy with:
-#   cp build-wasm64/openmw.js build-wasm64/openmw.wasm build-wasm64/openmw.data play/
+# Produces build-wasm64/openmw.{js,wasm,data} (the engine) and openmw-demo.{js,data} (the free
+# ?nomw demo, OT3-1072: package-demo.sh); deploy with:
+#   cp build-wasm64/openmw.{js,wasm,data} build-wasm64/openmw-demo.{js,data} play/
 #
 # GOTCHAS (learned the hard way):
 # - main.cpp.o is passed directly on the link line and is NOT rebuilt by
@@ -148,6 +149,9 @@ done
 # OT3-214: the mesh hand-fix list, read by the engine from the VFS at meshfixes/meshfixes.yaml.
 mkdir -p "$ROOT/fsroot/resources/vfs/meshfixes"
 cp "$ROOT/openmw/files/data/meshfixes/meshfixes.yaml" "$ROOT/fsroot/resources/vfs/meshfixes/meshfixes.yaml"
+# OT3-1181: the material classes (PBR-lite, wetness, the generated normal maps), at materials/materials.yaml.
+mkdir -p "$ROOT/fsroot/resources/vfs/materials"
+cp "$ROOT/openmw/files/data/materials/materials.yaml" "$ROOT/fsroot/resources/vfs/materials/materials.yaml"
 
 # fsroot/defaults.bin is the engine's built-in default settings: the base64 of
 # openmw/files/settings-default.cfg, exactly what CMake's pack_resource_file writes for a native
@@ -285,11 +289,10 @@ fi
   `# whole reason the wasm64 build exists: 4GB is the ENTIRE 32-bit address space, so there` \
   `# was no headroom left to give a Tamriel Rebuilt load order.` \
   `#` \
-  `# 8GB on wasm64 is a deliberate first step rather than the maximum possible. Chrome caps` \
-  `# wasm memory at 16GB, but play/index.html:1607-1629 already tiers the engine by` \
-  `# navigator.deviceMemory and most players do not have 8GB free -- the ceiling only has to` \
-  `# be above what TR actually needs, and raising it further costs a bigger commit on` \
-  `# machines that cannot pay it. Revisit with a measured TR peak, not on principle.` \
+  `# The wasm64 ceiling is MAX_MEMORY above: 16 GiB, V8's hard maximum (an earlier comment here` \
+  `# said 8GB; that was the first step and is no longer true). Growth is lazy, so the ceiling` \
+  `# costs nothing until used; play/index.html still tiers the engine by navigator.deviceMemory.` \
+  `# What a tier really uses is the telemetry usedMb/peakUsedMb (OT3-1547), not heapMb.` \
   "-sMAXIMUM_MEMORY=$MAX_MEMORY" \
   -sASSERTIONS=0 -sMALLOC=mimalloc \
   -sENVIRONMENT=web,worker \
@@ -336,9 +339,33 @@ fi
   `# device tiering in play/index.html sizes itself against the heap, and on wasm64 the` \
   `# ceiling is no longer a constant that can be assumed -- so it has to be observable.` \
   -sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','Browser','ccall','stringToNewUTF8','UTF8ToString','wasmMemory'] \
-  -sEXPORTED_FUNCTIONS=['_main','_malloc','_free'] \
+  -sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_mi_process_info'] \
   ${WEBGPU_LINK[@]+"${WEBGPU_LINK[@]}"} \
-  --preload-file "$ROOT/fsroot@/"
+  `# OT3-1072: openmw.data is the ENGINE's files only (resources, client Lua, shaders, fonts,` \
+  `# ICU, openmw.cfg). The free ?nomw demo (fsroot/gamedata, 144 MB) is its own package,` \
+  `# openmw-demo.{data,js} (package-demo.sh below), which only index.html?nomw loads: online` \
+  `# play and retail single player never read /gamedata. The glob also keeps any` \
+  `# fsroot/gamedata.<something> copy (gamedata.old-retail-DONOTSHIP) out of the public file.` \
+  `# OT3-1094: fsroot/icudt68l.dat is the STAGING copy of the ICU data (see above); the engine` \
+  `# reads fsroot/icu/icudt68l.dat only (main.cpp u_setDataDirectory("/icu")). Preloading both` \
+  `# shipped 28.5 MB twice, ~7 MB brotli each (too far apart for brotli to share).` \
+  --preload-file "$ROOT/fsroot@/" --exclude-file "$ROOT/fsroot/gamedata*" --exclude-file "$ROOT/fsroot/icudt68l.dat"
+
+# The split, checked on what was built: openmw.js carries the preload manifest, so a /gamedata
+# entry in it means the demo went back into openmw.data. And the demo package's loader calls
+# these four on Module; emscripten exports them because openmw.data is preloaded the same way.
+if grep -q '/gamedata' openmw.js; then
+  echo "FATAL: openmw.js names /gamedata: the ?nomw demo is inside openmw.data again (OT3-1072)" >&2; exit 1
+fi
+# OT3-1094: one ICU data file, where the engine reads it.
+grep -q '"/icu/icudt68l\.dat"' openmw.js || { echo "FATAL: openmw.data has no /icu/icudt68l.dat: the engine dies in SettingsWindow with 'null function'" >&2; exit 1; }
+if grep -q '"/icudt68l\.dat"' openmw.js; then
+  echo "FATAL: openmw.data carries the staging copy /icudt68l.dat too (28.5 MB the engine never reads, OT3-1094)" >&2; exit 1
+fi
+for fn in FS_createPath FS_createDataFile addRunDependency removeRunDependency; do
+  grep -qE "Module\[[\"']$fn[\"']\] ?=" openmw.js || { echo "FATAL: openmw.js does not export Module[\"$fn\"]; openmw-demo.js cannot load" >&2; exit 1; }
+done
+OUT="$BUILD" ROOT="$ROOT" EMSDK_BIN="$EMSDK_BIN" bash "$ROOT/wasm-build/package-demo.sh"
 
 echo "Linked: $(ls -la openmw.js openmw.wasm openmw.data | awk '{print $9, $5}')"
-echo "Deploy: cp $BUILD_DIR/openmw.{js,wasm,data} play/"
+echo "Deploy: cp $BUILD_DIR/openmw.{js,wasm,data} $BUILD_DIR/openmw-demo.{js,data} play/"

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278: core/itemsource.ts -- observe-only attribution of inventory increases.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -448,4 +448,39 @@ test('OT3-314 harvest / alchemy: an ItemGain credits exactly; a different id sta
   assert.equal(metrics.itemIncrease.get({ result: 'explained', source: 'alchemy' }), 1);
   assert.equal(itemSources.tally(w.charId)!.unexplainedItems, 1, '3 marshmerrow, 2 harvested');
   assert.equal(metrics.itemCreditReports.get({ kind: 'harvest', result: 'accepted' }), 1);
+});
+
+test('finding 058: loot taken in a chargen cell (reported nowhere) is likely, never unexplained -- inside, and in the declarations just past the door', () => {
+  const s = fresh();
+  // Live, release 6 (2026-12-01 16:24): SaintJiub took the census office's silverware and Firmament
+  // book after character creation; declared outside the door, both were unexplained.
+  s.observe(P('c3', { cellKey: 'Seyda Neen, Census and Excise Office' }), before(BASE), inv({ ...BASE, misc_imp_silverware_bowl: 2 }), 1000);
+  const out = P('c3', { cellKey: '-2,-9', chargenCellLeftAt: 5000 });
+  s.observe(out, before({ ...BASE, misc_imp_silverware_bowl: 2 }), inv({ ...BASE, misc_imp_silverware_bowl: 2, bk_firmament: 1 }), 5000 + 11_000);
+  s.sweep(5000 + 11_000 + PENDING_MS + 1);
+  assert.equal(got('unobservable-source-likely', 'chargen_cell'), 2);
+  assert.equal(got('unexplained', 'none'), 0);
+  // Long after the door, an uncredited gain is unexplained again.
+  s.observe(out, before(BASE), inv({ ...BASE, glass_dagger: 1 }), 5000 + CREDIT_BACK_MS + 1);
+  s.sweep(5000 + CREDIT_BACK_MS + 1 + PENDING_MS + 1);
+  assert.equal(got('unexplained', 'none'), 1);
+});
+
+// Finding 073: a gold pile's take adds count x value of gold_001 to the pack (Class::isGold); the
+// pickup credit names the ref's record (gold_025, one unit). Live 2026-12-03: two gold_025 piles,
+// 50 gold unexplained, both credits left unspent.
+test('finding 073: a gold_025 pickup credit explains 25 gold_001 in the pack', () => {
+  const s = fresh(); const p = P();
+  s.reportCredits(p, 'pickup', [{ id: 'gold_025', n: 1 }], '-2,-8', 1000);
+  s.reportCredits(p, 'pickup', [{ id: 'Gold_025', n: 1 }], '-2,-8', 1200);
+  s.observe(p, before({ ...BASE, gold_001: 10 }), inv({ ...BASE, gold_001: 60 }), 1500);
+  s.sweep(1500 + PENDING_MS + 1);
+  assert.equal(got('unexplained', 'none'), 0, 'the two piles explain the 50 gold');
+  assert.equal(got('explained', 'pickup'), 1);
+  // a credit that lands after the declaration settles it the same way
+  const s2 = fresh(); const p2 = P('c2');
+  s2.observe(p2, before({ ...BASE, gold_001: 0 }), inv({ ...BASE, gold_001: 100 }), 1000);
+  s2.credit(p2, 'pickup', 'gold_100', 1, '-2,-8', 1100);
+  s2.sweep(1000 + PENDING_MS + 1);
+  assert.equal(got('unexplained', 'none'), 0);
 });

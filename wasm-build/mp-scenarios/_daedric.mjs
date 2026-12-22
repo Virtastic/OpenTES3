@@ -25,17 +25,69 @@
 import assert from 'node:assert/strict';
 import { activateAnswer } from './_hookanswer.mjs';
 import { bot } from './_dialogue.mjs';
-import { countOf, countUntil } from './_journey.mjs';
+import { STEP, countOf, countUntil, hasExpr } from './_journey.mjs';
 import { localsOf } from './_mwread.mjs';
-import { killUntil, privateKillProof, srvEvents } from './_phase.mjs';
+import { BOOT, killUntil, privateKillProof, srvEvents } from './_phase.mjs';
 import { scriptMove } from './_contract.mjs';
-import { MARKS, findings, relogBoth, seam, stageNow, stageWithin, stored, storedHas, storedStage } from './_trib.mjs';
+import { MARK, MARKS, findings, relogBoth, seam, stageNow, stageWithin, stored, storedHas, storedStage } from './_trib.mjs';
 
 export { findings, seam, stageNow };
 /** The longest a statue may take to say its lines and write the stage (four Says on a slow box). */
 export const SAY_MS = 300_000;
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const cellNow = async (c) => String(await c.eval('window.omw.state.cell||""')).toLowerCase();
+
+// OT3-1030 (s1260/s1261/s1263/s1264 on 68b76f61, the first run): A SHRINE IS FULL OF ITS
+// WORSHIPPERS. Yansirramus (Ghamborz gro-Bagdub), Yasammidan (Mindeli Saren), Assurdirapal (Durz
+// gra-Rimph) and Ihinipalit (Ormax Geles and his summoned bonewalker) each hold a Fight-90 cultist who
+// attacks a level-1 character on sight. With _trib's pair() both were booted before either was
+// checked, the cultist killed A while B loaded, the respawn put A in Seyda Neen and the run timed out
+// waiting for "starts in the shrine" (cell -2,-9); where toughen bought time (s1261), the cultist
+// killed both at the statue on B's turn ("no enabled active_dae_mehrunes in -2,-9"). A player in the
+// game kills them; the run does too, with the kill seams' hitn: blows, logged as a CLEARED seam.
+/** The AI Fight at which an actor attacks on sight (_qmrun's HOSTILE_FIGHT). */
+const HOSTILE_FIGHT = 80;
+/** Kills every living hostile (Fight >= 80) `c`'s probe lists near it, nearest first, never one of
+ *  `keep` (the quest's own actors), `max` at most. Logged as one CLEARED seam; '' when none stood. */
+export async function clearFoes(ctx, c, { keep = [], max = 8, why = 'they kill a fresh character on sight' } = {}) {
+  const skip = new Set(keep.map((r) => String(r).toLowerCase()));
+  const killed = [], failed = [];
+  for (let n = 0; n < max; n++) {
+    const probe = JSON.parse(String(await c.eval('window.omw.state.actorProbe||"{}"')) || '{}');
+    const me = JSON.parse(String(await c.eval('window.omw.state.pose||"null"')) || 'null');
+    const d = (r) => (me && Number.isFinite(Number(r.x)) ? Math.hypot(r.x - me.x, r.y - me.y, (r.z ?? 0) - (me.z ?? 0)) : 0);
+    const [rec] = Object.entries(probe)
+      .filter(([k, r]) => r && !k.includes(':') && !skip.has(k.toLowerCase()) && r.dead !== true && !r.far
+        && Number.isFinite(Number(r.fight)) && Number(r.fight) >= HOSTILE_FIGHT)
+      .sort(([, x], [, y]) => d(x) - d(y)).map(([k]) => k);
+    if (!rec) break;
+    skip.add(rec.toLowerCase());
+    const k = await killUntil(ctx, c, rec, { dmg: 400, every: 1_000, budgetMs: 45_000 }).catch((e) => ({ n: -1, why: e.message }));
+    if (k.n >= 0) killed.push(`${rec} (Fight ${probe[rec].fight})`); else failed.push(`${rec} (${k.how ?? ''}${k.why ? `: ${k.why}` : ''})`);
+  }
+  if (!killed.length && !failed.length) return '';
+  const note = `CLEARED in "${await cellNow(c)}" (Fight >= ${HOSTILE_FIGHT}: ${why}): killed ${killed.join(', ') || 'none'} by hitn:${failed.length ? `; not killed: ${failed.join(' | ')}` : ''}`;
+  seam(ctx, c, note);
+  return note;
+}
+
+/** _trib's pair() for a cell with hostiles: A booted, checked in `startCell` and the cell cleared
+ *  (clearFoes) before B is booted, then B the same; journals synced, each marked for players.db. */
+export async function pairCleared(ctx, tag, startCell, { keep = [] } = {}) {
+  const boot = { ...BOOT, startCell };
+  const out = {};
+  for (const [s, m] of [['a', MARKS.a], ['b', MARKS.b]]) {
+    const c = out[s] = await ctx.launchClient(`${tag}-${s}`, '', boot);
+    await c.waitFor('window.omw.state.journalSynced === "true"', STEP, `${c.name}: journal synced`);
+    await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(startCell.toLowerCase())}`, 180_000,
+      `${c.name} starts in "${startCell}" (cell is "${await c.eval('window.omw.state.cell||""')}")`);
+    await ctx.sleep(2_000); // the probe's first rows
+    await clearFoes(ctx, c, { keep });
+    await c.cmd(`gvar:${MARK}:${m}`);
+    await c.waitFor(hasExpr('globalVars', MARK, m), STEP, `${c.name}: marker global set`);
+  }
+  return { a: out.a, b: out.b, boot };
+}
 
 /** The script message box on `c`'s screen: { msgbox, msgboxText, msgboxButtons } (bot:msgbox). */
 export const boxOf = (c) => bot(c, 'msgbox', { what: 'the message box on screen', allowFail: true });

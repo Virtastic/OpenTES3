@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Phase H4 — on-demand headless simulation peers.
 //
 // A sim peer is a real OpenMW with rendering disabled (OPENMW_HEADLESS=1) that connects to
@@ -19,8 +19,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { log } from '../log';
 import { metrics } from '../metrics';
-import { isPeerTriageLine, triageLevel } from './triage';
+import { isPeerTriageLine, peerTriageLevel } from './triage';
 import { RING_MARGIN_PEER_SLACK } from '../peers/regions';
+import { aggroSpec, type AggroSettings } from './aggro';
 
 export interface SimPeerSettings {
   enabled: boolean;
@@ -118,9 +119,14 @@ interface SimPeerDeps {
   // is not known when the supervisor is constructed, so this is resolved at spawn time.
   wsUrl: () => string;
   password: string; // server password, if one is set
+  /** OT3-1077: [aggro], the peer's threat table (OPENMW_MP_AGGRO); absent = the defaults. */
+  aggro?: AggroSettings;
   spawner?: Spawner; // tests
   /** OT3-278: an unexpected exit (core/peerquarantine.ts); OT3-862: with how it died. */
   onCrash?(key: string, exit: { code?: number; signal?: string; error?: string }): void;
+  /** OT3-1086: every line the peer prints (trimmed), before the log's level and dedupe: the
+   *  per-player combat counters (core/combatstats.ts) must count the lines the log folds or drops. */
+  onLine?(text: string): void;
   now?: () => number;
 }
 
@@ -426,6 +432,9 @@ export class SimPeerSupervisor {
       OPENMW_MP_SCRIPT_RANGE_GATE: s.scriptRangeGate === false ? '0' : '1',
       // OT3-478: '0' = an NPC fights the nearest player body, as vanilla; else the threat-lite rule.
       OPENMW_MP_THREAT: s.threatRule === false ? '0' : '1',
+      // OT3-1077: the MMO threat table's tunables ([aggro]), every key, always set: enabled=0 falls
+      // back to the threat-lite rule above.
+      OPENMW_MP_AGGRO: aggroSpec(this.deps.aggro),
       // OT3-656: the distance-tiered actor simulation (actorutil simFarActorTick): an idle actor
       // outside every player's processing range ticks every Nth frame; '0' = every frame, as
       // before. Always set, so the peer never guesses.
@@ -498,6 +507,9 @@ export class SimPeerSupervisor {
         for (const line of parts) {
           const t = line.trim();
           if (t === '') continue;
+          if (this.deps.onLine) {
+            try { this.deps.onLine(t); } catch (err) { log('error', 'simpeer.on_line_failed', { key, error: String(err) }); }
+          }
           const bad = /fatal|error|exception|terminate|assert/i.test(t);
           // Our own "[mp]" lines are the peer narrating multiplayer decisions (party level,
           // avatar equipment, spawns): info, so an operator's world log and the harness can
@@ -506,8 +518,9 @@ export class SimPeerSupervisor {
           const text = t.slice(0, 1000);
           const seen = repeats.get(text);
           if (seen) { seen.n++; continue; }
-          // OT3-278: the per-swing / per-grant triage lines ride at debug unless asked for (triage.ts).
-          const level = bad ? 'warn' : ours ? (isPeerTriageLine(t) ? triageLevel() : 'info') : 'debug';
+          // OT3-278: the per-swing / per-grant triage lines ride at debug unless asked for (triage.ts);
+          // OT3-1078: a sample of the hit rolls and every doc-stats line still reach the log.
+          const level = bad ? 'warn' : ours ? (isPeerTriageLine(t) ? peerTriageLevel(t) : 'info') : 'debug';
           if (repeats.size < 256) repeats.set(text, { level, n: 0 });
           log(level, 'simpeer.output', { key, text });
         }

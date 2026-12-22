@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1001: s171's mark is a net id, its probe row a record's nearest body
 // (wasm-build/mp-scenarios/_realfight.mjs markRow / selfDown). 0ed264dd's first try: the mudcrab
 // net 3 in -2,-8 bit the player 22 -> 1 hp from 207 u, the player died and respawned in -2,-9,
@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -58,8 +59,8 @@ test('OT3-1001: selfDown reads the 0 and the respawn\'s jump back to full, not a
 
 test('OT3-1001: s171 samples the mark by its net id, ends the fight at a death and steps in on a mark out of reach', { skip }, () => {
   const src = readFileSync(S171, 'utf8');
-  assert.match(src, /import \{[^}]*\bmarkRow\b[^}]*\} from '\.\/_realfight\.mjs'/);
-  assert.match(src, /import \{[^}]*\bselfDown\b[^}]*\} from '\.\/_realfight\.mjs'/);
+  srcMatch(src, /import \{[^}]*\bmarkRow\b[^}]*\} from '\.\/_realfight\.mjs'/);
+  srcMatch(src, /import \{[^}]*\bselfDown\b[^}]*\} from '\.\/_realfight\.mjs'/);
   // every fight sample: another body's row is dropped BEFORE the sample is kept
   const loop = src.slice(src.indexOf('while (Date.now() - t0 < FIGHT_MS)'));
   const drop = loop.search(/if \(s\.pr && !markRow\(s\.pr, netId\)\)[^\n]*s\.pr = null/);
@@ -69,9 +70,9 @@ test('OT3-1001: s171 samples the mark by its net id, ends the fight at a death a
   // a death ends the fight before the sample is kept
   const died = loop.search(/if \(selfDown\(prev\?\.ss, s\.ss\)[^\n]*deathsNow\(\) > deaths0/);
   assert.ok(died >= 0 && died < push, 'selfDown / the server\'s player.death end the fight before samples.push');
-  assert.match(loop.slice(died, push), /break;/);
+  srcMatch(loop.slice(died, push), /break;/);
   // the pick takes the mark's own row
-  assert.match(src, /function pick\(\) \{ return Object\.entries\(nets\)\.map\(\(\[id, r\]\) => \(\{ id, r, row: markRow\(probe0\[r\], id\) \}\)\)/);
+  srcMatch(src, /function pick\(\) \{ return Object\.entries\(nets\)\.map\(\(\[id, r\]\) => \(\{ id, r, row: markRow\(probe0\[r\], id\) \}\)\)/);
   // the step in: W held toward a mark standing still out of REACH
-  assert.match(loop, /s\.t - rest\.t > 3000 && d > REACH && d <= 500[^\n]*\n[^\n]*\n[^\n]*face:[^\n]*\n\s*await a\.keyHold\(W,/);
+  srcMatch(loop, /s\.t - rest\.t > 3000 && d > REACH && d <= 500[^\n]*\n[^\n]*\n[^\n]*face:[^\n]*\n\s*await a\.keyHold\(W,/);
 });

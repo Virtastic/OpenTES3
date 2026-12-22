@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+# SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 """OT3-214: read-only scan of the retail Morrowind-era meshes for what the hand-fix list needs.
 
 Reads <mwdata>/{Morrowind,Tribunal,Bloodmoon}.bsa (never writes or copies game data), walks every

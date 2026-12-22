@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #ifndef OPENMW_COMPONENTS_SCENEUTIL_UTIL_H
 #define OPENMW_COMPONENTS_SCENEUTIL_UTIL_H
 
@@ -5,6 +7,9 @@
 #include <osg/Matrixf>
 #include <osg/Texture2D>
 #include <osg/Vec4f>
+
+#include <string>
+#include <utility>
 
 #include <components/resource/resourcesystem.hpp>
 
@@ -45,7 +50,14 @@ namespace SceneUtil
         Resource::ResourceSystem* mResourceSystem;
         bool mColorChanged;
         bool mDone;
+        // OT3-1170: "glowMapColor" (the glow's own slot) or "envMapColor" ([Shaders] enchant glow
+        // emissive = false), fixed when the glow is made so removal takes off what was put on.
+        std::string mColorUniform;
     };
+
+    /// OT3-1170: the texture type and the colour uniform of an enchantment glow (glowMap/glowMapColor,
+    /// or the old envMap/envMapColor).
+    std::pair<const char*, const char*> enchantGlowNames(bool emissive);
 
     // Transform a bounding sphere by a matrix
     // based off private code in osg::Transform

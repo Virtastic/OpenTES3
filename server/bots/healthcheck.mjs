@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // Protocol health check: prove a WORLD answers the wire protocol, the way a player reaches
 // one. Exit 0 = healthy, 1 = not.

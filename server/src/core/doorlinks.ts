@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-388 (decision OT3-426): which cell a load door leads to, so an interior entry can be checked.
 //
 // door-links.json (tools/door-links.mjs, part of every table set: tools/build-tables.sh) lists,

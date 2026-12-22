@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Plain HTTP endpoints on the same server the WSS attaches to:
 // /healthz -> "ok", /status -> public JSON snapshot, /metrics -> token-gated scrape,
 // and (Phase B) an optional /auth/* group supplied by src/auth/routes.ts.
@@ -8,6 +8,7 @@
 // routes get a parsed URL and these three primitives, and nothing else.
 
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
+import { clientLogLevel } from '../core/clientquirks';
 import { timingSafeEqual } from 'node:crypto';
 import { BlockList, isIP } from 'node:net';
 import { renderMetrics, metrics } from '../metrics';
@@ -472,6 +473,7 @@ function clientLogAllowed(ip: string): boolean {
 const MEM_TIERS = new Set(['low', 'mid', 'high']);
 const MEM_EVENT_RE = /^\[mem\] (warn|critical|oom)\b/;
 const HEAP_RE = /\btier=(\S+) .*?\bheapMb=(\d+)\b/;
+const USED_RE = /\busedMb=(\d+)\b/;
 export function observeClientMemory(text: string): string | undefined {
   const ev = MEM_EVENT_RE.exec(text);
   if (ev) { metrics.clientMemoryEvents.inc({ kind: ev[1]! }); return ev[1]; }
@@ -480,8 +482,59 @@ export function observeClientMemory(text: string): string | undefined {
   if (!m) return undefined;
   const mb = Math.min(Number(m[2]), 65536);
   if (!(mb > 0)) return undefined;
-  metrics.clientHeap.observe({ tier: MEM_TIERS.has(m[1]!) ? m[1]! : 'unknown' }, mb);
+  const tier = MEM_TIERS.has(m[1]!) ? m[1]! : 'unknown';
+  metrics.clientHeap.observe({ tier }, mb);
+  // OT3-1547: ` usedMb=<n> peakUsedMb=<n>` (allocator in use), absent from older engines.
+  const used = USED_RE.exec(text);
+  if (used) { const u = Math.min(Number(used[1]), 65536); if (u > 0) metrics.clientHeapUsed.observe({ tier }, u); }
   return 'heap';
+}
+
+// OT3-1074: the page's telemetry line carries ` draws=<n>` (draw calls per frame, both renderers)
+// and on WebGL2 ` gpuMs=<ms>` where the browser has the timer query ('-' otherwise); filed by
+// renderer (` renderer=webgpu` on a WebGPU boot, WebGL2 otherwise) and tier. Clamped like the rest.
+const DRAWS_RE = /\bdraws=(\d+)\b/;
+const GPU_MS_RE = /\bgpuMs=(\d+(?:\.\d+)?)\b/;
+const TIER_RE = /\btier=(\S+)/;
+export function observeClientDraws(text: string): boolean {
+  if (!text.startsWith('[telemetry]')) return false;
+  const d = DRAWS_RE.exec(text);
+  if (!d) return false;
+  const t = TIER_RE.exec(text)?.[1] ?? '';
+  const tier = MEM_TIERS.has(t) ? t : 'unknown';
+  const renderer = /\brenderer=webgpu\b/.test(text) ? 'webgpu' : 'webgl2';
+  metrics.clientDraws.observe({ renderer, tier }, Math.min(Number(d[1]), 100_000));
+  const g = GPU_MS_RE.exec(text);
+  if (g) metrics.clientGpuMs.observe({ tier }, Math.min(Number(g[1]), 10_000));
+  return true;
+}
+
+// OT3-1340 (U6): the telemetry line carries ` uw=<0..1>` (the window's share of frames under water);
+// filed by tier, clamped to 0..1.
+const UW_RE = /\buw=(\d(?:\.\d+)?)\b/;
+export function observeClientUnderwater(text: string): boolean {
+  if (!text.startsWith('[telemetry]')) return false;
+  const m = UW_RE.exec(text);
+  if (!m) return false;
+  const t = TIER_RE.exec(text)?.[1] ?? '';
+  const tier = MEM_TIERS.has(t) ? t : 'unknown';
+  metrics.clientUnderwater.observe({ tier }, Math.min(Number(m[1]), 1));
+  return true;
+}
+
+// OT3-1108: the page's telemetry line carries ` actorDraws=<n> actorShadowDraws=<n>` (the render
+// leaves the actors' subgraphs added per frame to the main view and to the shadow maps,
+// mwrender/objects.cpp), filed by pass and tier: the count that decides OT3-1114.
+const ACTOR_DRAWS_RE = /\bactorDraws=(\d+) actorShadowDraws=(\d+)\b/;
+export function observeClientActorDraws(text: string): boolean {
+  if (!text.startsWith('[telemetry]')) return false;
+  const m = ACTOR_DRAWS_RE.exec(text);
+  if (!m) return false;
+  const t = TIER_RE.exec(text)?.[1] ?? '';
+  const tier = MEM_TIERS.has(t) ? t : 'unknown';
+  metrics.clientActorDraws.observe({ pass: 'main', tier }, Math.min(Number(m[1]), 100_000));
+  metrics.clientActorDraws.observe({ pass: 'shadow', tier }, Math.min(Number(m[2]), 100_000));
+  return true;
 }
 
 // OT3-278: the page's telemetry line carries ` puppetDrift p50=.. p95=.. max=.. n=.. delayMs=..
@@ -541,12 +594,15 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
         if (typeof raw !== 'string') continue;
         const text = raw.slice(0, MAX_CLIENT_LOG_LINE);
         // Level is INFERRED here rather than taken from the client: a caller could otherwise
-        // mark everything 'error' and drown the operator's real alerts.
-        const level = /\berror\b|\bABORT\b|\bfatal\b/i.test(text) ? 'error'
-          : /\bwarn/i.test(text) ? 'warn' : 'info';
+        // mark everything 'error' and drown the operator's real alerts. OT3-1091: the game data's
+        // own known quirks, said by every client on every boot, at debug (core/clientquirks.ts).
+        const level = clientLogLevel(text);
         if (level === 'error') metrics.clientErrors.inc();
         observePuppetDrift(text); // OT3-278
         observeClientMemory(text); // OT3-642
+        observeClientDraws(text); // OT3-1074
+        observeClientActorDraws(text); // OT3-1108
+        observeClientUnderwater(text); // OT3-1340
         if (!clientLogBytesAllowed(ip, text.length + session.length + 64)) { metrics.clientLogDropped.inc(); continue; } // OT3-586
         log(level, 'client.log', { ip, session, text });
       }

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278 (false-positives F4/F5/F8): a network stall is not a cheat. Synthetic stalled streams:
 // a sprint with speed gear that arrives as one burst after a 2 s stall is ONE long move and is
 // accepted; a warp is still refused; an Icarian-Flight-class vertical take-off passes; a backlog

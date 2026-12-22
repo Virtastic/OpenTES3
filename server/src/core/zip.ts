@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // A small, deliberately suspicious ZIP reader.
 //
 // WHY NOT SHELL OUT TO unzip. The image has it, and ops.ts already shells out to tar for the

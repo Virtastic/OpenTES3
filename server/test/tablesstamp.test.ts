@@ -3,6 +3,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -37,7 +38,7 @@ test('a stamp that fits the world has no problems (omwscripts and case ignored)'
 test('schema too old / too new', () => {
   assert.equal(checkStamp(stamp(VANILLA, { schema: TABLES_SCHEMA_MIN - 1 }), WORLD)[0]?.kind, 'schema_old');
   assert.equal(checkStamp(stamp(VANILLA, { schema: TABLES_SCHEMA_MAX + 1 }), WORLD)[0]?.kind, 'schema_new');
-  assert.match(describeProblem(checkStamp(stamp(VANILLA, { schema: 0 }), WORLD)[0]!), /regenerate ALL tables/);
+  srcMatch(describeProblem(checkStamp(stamp(VANILLA, { schema: 0 }), WORLD)[0]!), /regenerate ALL tables/);
 });
 test('a plugin on only one side', () => {
   const p = checkStamp(stamp(VANILLA), [...WORLD, 'QuestMod.esp']);
@@ -181,9 +182,9 @@ test('script-classes.json carries a textHash per script; an override for another
   const r = spawnSync(process.execPath, [join(TOOLS, 'scan-quests.mjs'), '--out-dir', out, '--overrides', ov, '--data-dir', d], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const sc = JSON.parse(readFileSync(join(out, 'script-classes.json'), 'utf8')) as Record<string, { textHash?: string; why: string[] }>;
-  assert.match(sc.myscript?.textHash ?? '', /^[0-9a-f]{16}$/);
+  srcMatch(sc.myscript?.textHash ?? '', /^[0-9a-f]{16}$/);
   assert.ok(sc.myscript?.why.includes('override-text-changed'));
-  assert.match(r.stderr, /WARNING script myscript: its text differs/);
+  srcMatch(r.stderr, /WARNING script myscript: its text differs/);
   const rep = JSON.parse(readFileSync(join(out, 'phase-scan-report.json'), 'utf8')) as { scriptRun: { overrideTextChanged?: string[] } };
   assert.deepEqual(rep.scriptRun.overrideTextChanged, ['myscript']);
 });
@@ -236,7 +237,7 @@ test('a real merged table set: every expected section, the current schema, a cle
   }
   t.after(() => server?.close());
   const out = lines.join('');
-  assert.match(out, /content_table\.stamp"/);
+  srcMatch(out, /content_table\.stamp"/);
   for (const bad of ['content_table.sections_missing', 'content_table.stamp_mismatch', 'content_table.missing"', 'content_table.unstamped', 'content_table.bad_'])
     assert.equal(out.includes(bad), false, bad);
 });

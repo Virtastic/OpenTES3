@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: the main-quest scenarios s1100-s1119 (wasm-build/mp-scenarios, _mq.mjs) click INFO
 // ids read from Morrowind.esm. A wrong id, a line of another speaker, or a line that writes
 // another stage makes a harness run fail after an hour of baking. This pins, without a browser
@@ -13,6 +13,7 @@
 //     meets that line and not an earlier one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -204,6 +205,132 @@ const SCENARIOS: Record<string, Scenario> = {
       }
     },
   },
+  // OT3-1053: the Ashlander tribes' Nerevarine chains, two players each (s1400-s1402).
+  s1400: {
+    file: 's1400-ahemmusa-safe-per-character.mjs',
+    planQuests: /^b2_ahemmusasafe$/,
+    lines: {
+      safePlace: { topic: 'safe place', actor: 'sinnammu mirpal', writes: ['B2_AhemmusaSafe', 1], cond: has('a2_6_incarnate', GE, 50), why: 'B2 1' },
+      makeItSafe: { topic: 'make it safe', actor: 'sinnammu mirpal', writes: ['B2_AhemmusaSafe', 5], why: 'B2 5' },
+      accompany: { topic: 'accompany you', actor: 'sinnammu mirpal', writes: ['B2_AhemmusaSafe', 10], why: 'B2 10' },
+      crossWater: { topic: 'cross the water', actor: 'sinnammu mirpal', writes: ['B2_AhemmusaSafe', 15], why: 'B2 15' },
+      gameMenu: { topic: 'player of the game', actor: 'hlireni indavel', result: [/Choice\s+"Plead the pitiful case of the Ahemmusa\."\s+1/i], cond: has('b2_ahemmusasafe', GE, 1), why: 'the plea menu' },
+      gamePlead: { topic: 'player of the game', actor: 'hlireni indavel', writes: ['B2_AhemmusaSafe', 20], result: [/startScript fightStopWitches/i], why: 'B2 20, the witches stop' },
+      whoAreYou: { topic: 'who are you', actor: 'bethes sarothril', result: [/Choice\s+"Yes, I'm here to worship\."\s+1/i], cond: has('a2_6_incarnate', GE, 50), why: "Bethes' menu" },
+      whoLoot: { topic: 'who are you', actor: 'bethes sarothril', writes: ['B2_AhemmusaSafe', 35], result: [/startScript fightStopOrdinators/i], why: 'B2 35' },
+      nameNerevarine: { topic: 'name you nerevarine', actor: 'sinnammu mirpal', writes: ['B2_AhemmusaSafe', 50], result: [/AddItem\s+"Madstone"\s+1/i], cond: has('b2_ahemmusasafe', GE, 40), why: 'B2 50 and the Madstone' },
+    },
+    plans: [['b2_ahemmusasafe', 1, 'safePlace'], ['b2_ahemmusasafe', 5, 'makeItSafe'], ['b2_ahemmusasafe', 10, 'accompany'], ['b2_ahemmusasafe', 15, 'crossWater'],
+      ['b2_ahemmusasafe', 20, 'gameMenu', 'gamePlead'], ['b2_ahemmusasafe', 35, 'whoAreYou', 'whoLoot'], ['b2_ahemmusasafe', 50, 'nameNerevarine']],
+  },
+  s1401: {
+    file: 's1401-zainab-bride-per-character.mjs',
+    planQuests: /^b3_zainabbride$/,
+    lines: {
+      nerevarine1: { topic: 'nerevarine', actor: 'kaushad', writes: ['B3_ZainabBride', 1], why: 'B3 1' },
+      counsel3: { topic: 'counsel', actor: 'sonummu zabamat', writes: ['B3_ZainabBride', 3], cond: has('b3_zainabbride', GE, 1), why: 'B3 3' },
+      shoes: { topic: 'exquisite shoes', actor: 'kaushad', writes: ['B3_ZainabBride', 4], cond: has('exquisite_shoes_01', GE, 1), why: 'B3 4, the shoes' },
+      nerevarineMenu: { topic: 'nerevarine', actor: 'kaushad', result: [/Choice\s+"Politely steer the conversation away from the topic"\s+1/i], why: "Kaushad's menu" },
+      nerevarineStory: { topic: 'nerevarine', actor: 'kaushad', result: [/Choice\s+"Ask Kaushad to set you a task\."\s+5/i], why: 'story, choice 5' },
+      nerevarineTask: { topic: 'nerevarine', actor: 'kaushad', writes: ['B3_ZainabBride', 5], why: 'B3 5' },
+      calvarioDead: { topic: 'nerevarine', actor: 'kaushad', result: [/Choice\s+"Continue"\s+3/i], cond: (c) => c.some((x) => x.name === 'calvario' && x.value === 1), why: "Calvario's Dead filter, Continue 3" },
+      calvarioDone: { topic: 'nerevarine', actor: 'kaushad', writes: ['B3_ZainabBride', 20], result: [/"falura llervu"->enable/i], why: 'B3 22 and 20, Falura enabled' },
+      counsel25: { topic: 'counsel', actor: 'sonummu zabamat', writes: ['B3_ZainabBride', 25], cond: has('b3_zainabbride', GE, 22), why: 'B3 25' },
+      special30: { topic: 'something special', actor: 'savile imayn', writes: ['B3_ZainabBride', 30], cond: has('b3_zainabbride', GE, 25), why: 'B3 30' },
+      special35: { topic: 'something special', actor: 'savile imayn', writes: ['B3_ZainabBride', 35], cond: has('exquisite_skirt_01', GE, 1), why: 'B3 35, the clothes' },
+      specialMenu: { topic: 'something special', actor: 'savile imayn', result: [/Choice\s+"I'll buy her for 1200 drakes\."\s+2/i], cond: has('gold_001', GE, 1200), why: 'the sale menu' },
+      specialBuy: { topic: 'something special', actor: 'savile imayn', writes: ['B3_ZainabBride', 40], result: [/AddItem\s+"Key_SavileCageKey"/i], why: 'B3 40, the cage key' },
+      presents: { topic: 'some presents', actor: 'falura llervu', writes: ['B3_ZainabBride', 45], result: [/removeitem\s+"exquisite_shirt_01"/i], cond: has('b3_zainabbride', GE, 40), why: 'B3 45' },
+      telvanniBride: { topic: 'telvanni bride', actor: 'kaushad', writes: ['B3_ZainabBride', 50], result: [/additem\s+"Thong"/i], cond: has('b3_zainabbride', GE, 47), why: 'B3 50, the Thong' },
+    },
+    plans: [['b3_zainabbride', 1, 'nerevarine1'], ['b3_zainabbride', 3, 'counsel3'], ['b3_zainabbride', 4, 'shoes'], ['b3_zainabbride', 5, 'nerevarineMenu', 'nerevarineTask'],
+      ['b3_zainabbride', 20, 'calvarioDead', 'calvarioDone'], ['b3_zainabbride', 25, 'counsel25'], ['b3_zainabbride', 30, 'special30'], ['b3_zainabbride', 35, 'special35'],
+      ['b3_zainabbride', 40, 'specialMenu', 'specialBuy'], ['b3_zainabbride', 45, 'presents'], ['b3_zainabbride', 50, 'telvanniBride']],
+  },
+  s1402: {
+    file: 's1402-erabenimsun-war-lovers-per-character.mjs',
+    planQuests: /^b4_killwarlovers$/,
+    lines: {
+      prophecies: { topic: 'nerevarine prophecies', actor: 'manirai', result: [/Choice\s+"Continue"\s+1/i], cond: has('a2_6_incarnate', GE, 50), why: "Manirai's menu" },
+      propheciesYes: { topic: 'nerevarine prophecies', actor: 'manirai', writes: ['B4_KillWarLovers', 5], why: 'B4 5' },
+      allDead: { topic: 'nerevarine prophecies', actor: 'manirai', writes: ['B4_KillWarLovers', 10], cond: all(has('ulath-pal', GE, 1), has('ashu-ahhe', GE, 1), has('ahaz', GE, 1), has('ranabi', GE, 1)), why: 'B4 10, the four dead' },
+      ashkhanMenu: { topic: 'want to be ashkhan', actor: 'han-ammu', result: [/Choice\s+"Give Robe of Erur-Dan the Wise and make a little speech\."\s+1/i], cond: has('robe_of_erur_dan', GE, 1), why: "Han-Ammu's menu" },
+      ashkhanRobe: { topic: 'want to be ashkhan', actor: 'han-ammu', writes: ['B4_KillWarLovers', 41], cond: all(has('b4_heartfire', GE, 1), has('b4_waraxe', GE, 1)), why: 'B4 41' },
+      nameNerevarine: { topic: 'name you nerevarine', actor: 'han-ammu', writes: ['B4_KillWarLovers', 50], cond: has('b4_killwarlovers', GE, 35), why: 'B4 50' },
+    },
+    plans: [['b4_killwarlovers', 5, 'prophecies', 'propheciesYes'], ['b4_killwarlovers', 10, 'allDead'], ['b4_killwarlovers', 41, 'ashkhanMenu', 'ashkhanRobe'], ['b4_killwarlovers', 50, 'nameNerevarine']],
+  },
+  // OT3-1054: the Hortator votes, two players each (s1403-s1405).
+  s1403: {
+    file: 's1403-redoran-hortator-per-character.mjs',
+    planQuests: /^b5_redoranhort$/,
+    lines: {
+      arobar: { topic: 'redoran hortator', actor: 'miner arobar', writes: ['B5_ArobarHort', 50], cond: has('b5_sarethihort', GE, 50), why: 'B5_ArobarHort 50' },
+      llethri: { topic: 'redoran hortator', actor: 'garisa llethri', writes: ['B5_LlethriHort', 50], cond: has('b5_sarethihort', GE, 50), why: 'B5_LlethriHort 50' },
+      ramoran: { topic: 'redoran hortator', actor: 'hlaren ramoran', writes: ['B5_RamoranHort', 50], cond: has('b5_sarethihort', GE, 50), why: 'B5_RamoranHort 50' },
+      morvayn: { topic: 'redoran hortator', actor: 'brara morvayn', writes: ['B5_MorvaynHort', 50], cond: has('b5_sarethihort', GE, 50), why: 'B5_MorvaynHort 50' },
+      venimDuel: { topic: 'redoran hortator', actor: 'bolvyn venim', writes: ['B5_VenimHort', 30], cond: all(has('b5_arobarhort', GE, 50), has('b5_llethrihort', GE, 50), has('b5_morvaynhort', GE, 50), has('b5_ramoranhort', GE, 50), has('b5_sarethihort', GE, 50)), why: 'B5_VenimHort 30, the duel' },
+      sarethiContinue: { topic: 'redoran hortator', actor: 'athyn sarethi', result: [/Choice\s+"Continue"\s+3/i], why: "Sarethi's Continue 3" },
+      sarethiNames: { topic: 'redoran hortator', actor: 'athyn sarethi', writes: ['B5_RedoranHort', 50], result: [/AddItem\s+"hortatorring"/i], why: 'B5_RedoranHort 50 and the ring' },
+    },
+    plans: [['b5_redoranhort', 50, 'sarethiContinue', 'sarethiNames']],
+    extra: (d, mod) => {
+      // The scenario clicks the councillors and Venim after the matrix's own plan: pin the ENGINE order, so no
+      // earlier line of the speaker passes for a character whose only stage is B5_SarethiHort 50 (plus the
+      // earlier councillors' 50). A line before the click needs a filter those stages do not meet.
+      const info = mod.INFO as Record<string, string | string[]>;
+      for (const [key, actor] of [['arobar', 'miner arobar'], ['llethri', 'garisa llethri'], ['ramoran', 'hlaren ramoran'], ['morvayn', 'brara morvayn']] as const) {
+        const target = String(info[key]);
+        for (const i of d.dials.get('redoran hortator')!.infos.values()) {
+          if (i.id === target) break;
+          if (i.actor !== actor) continue;
+          const needs = i.conds.some((c) => (c.type === '2' && c.name === 'redoranmurdered') || (c.type === '6') || (c.name === `b5_${key}hort` && c.cmp === GE) || (c.type === '1' && c.fn === '50') || (c.name === 'b5_venimhort' && c.cmp === GE) || (c.name === 'b5_arobarhort' && c.cmp === GE) || (c.name === 'b5_llethrihort' && c.cmp === GE) || (c.name === 'b5_morvaynhort' && c.cmp === GE) || (c.name === 'b5_ramoranhort' && c.cmp === GE) || (c.name === 'b5_redoranhort' && c.cmp === GE));
+          assert.ok(needs, `${key}: ${actor}'s INFO ${i.id} comes before ${target} and a character with B5_SarethiHort 50 may meet its filter: ${JSON.stringify(i.conds)}`);
+        }
+      }
+    },
+  },
+  s1404: {
+    file: 's1404-telvanni-hortator-votes-per-character.mjs',
+    planQuests: /^b7_telvannihort$/,
+    lines: {
+      greeting: { topic: 'greeting 1', actor: 'aryon', result: [/StartScript CountTelvanniHortator/i], cond: all(has('b7_aryonhort', GE, 50), has('b7_telvannihort', LT, 50)), why: 'the count starts' },
+      notYet: { topic: 'telvanni hortator', actor: 'aryon', result: [/^\s*$/], cond: has('b7_aryonhort', GE, 50), why: 'the empty line before the vote is won' },
+      confirmed: { topic: 'telvanni hortator', actor: 'aryon', writes: ['B7_TelvanniHort', 50], result: [/Journal\s+"B7_TelvanniHort"\s+70/i, /AddItem\s+hortatorrobe/i], cond: has('hortatorvotes', '2', 5), why: 'HortatorVotes > 5: B7 50, 70, the robe' },
+    },
+    plans: [],
+    extra: (d, mod) => {
+      // With four councillors' stages and no Aryon-dead line, the greeting (not the topic's menu) must be what
+      // starts the count: the empty line comes BEFORE the menu in the engine's order, so the menu never opens.
+      const t = [...d.dials.get('telvanni hortator')!.infos.values()].filter((i) => i.actor === 'aryon').map((i) => i.id);
+      const info = mod.INFO as Record<string, string>;
+      assert.ok(t.indexOf(info.notYet!) < t.indexOf('1912932156604710196'), "Aryon's empty line comes before the menu that starts the count");
+      assert.ok(t.indexOf(info.confirmed!) < t.indexOf(info.notYet!), "Aryon's confirmation comes before the empty line");
+      // CountTelvanniHortator: the deaths it counts and Gothren the only dead-only vote.
+      const text = d.scripts.get('counttelvannihortator') ?? '';
+      assert.match(text, /GetDeadCount\s+Gothren\s*>=\s*1/i, 'the script counts Gothren dead');
+      assert.doesNotMatch(text.split(/GetDeadCount\s+Gothren/i)[1]!.split(/GetDeadCount\s+Neloth/i)[0]!, /GetJournalIndex/i, "Gothren has no journal stage in the count");
+    },
+  },
+  s1405: {
+    file: 's1405-hlaalu-hortator-sum-per-character.mjs',
+    planQuests: /^b6_hlaaluhort$/,
+    lines: {
+      sum: { topic: 'hlaalu hortator', actor: 'crassius curio', writes: ['B6_HlaaluHort', 50], result: [/AddItem\s+hortatorbelt\s+1/i], cond: all(has('b6_berohort', GE, 50), has('b6_curiohort', GE, 50), has('b6_omanihort', GE, 50), has('b6_uleshort', GE, 50), has('b6_ynglinghort', GE, 50)), why: 'B6_HlaaluHort 50 and the belt' },
+      alreadyVoted: { topic: 'hlaalu hortator', actor: 'crassius curio', result: [/^\s*$/], cond: has('b6_curiohort', GE, 50), why: 'the empty line for a vote already won' },
+    },
+    plans: [['b6_hlaaluhort', 50, 'sum']],
+  },
+  // OT3-1096: the same first sleeper greeting, reached on A's own night by a Wait under the
+  // shipped rules (restSky shared, restClock character).
+  s1096: {
+    file: 's1096-rest-brings-own-night.mjs',
+    planQuests: /^a1_sleepersawake$/,
+    lines: {
+      awake: { topic: 'greeting 1', actor: 'dralas gilu', writes: ['A1_SleepersAwake', 1], cond: all(has('a1_2_antabolisinformant', GE, 10), local('sleeperon', EQ, 1), (c) => c.some((x) => x.type === '1' && x.fn === '63' && x.cmp === EQ && x.value === 0)), why: 'the first sleeper greeting at night, A1_SleepersAwake 1' },
+    },
+    plans: [['a1_sleepersawake', 1, 'awake']],
+  },
   s1107: {
     file: 's1107-sleepers-awake-own-night.mjs',
     planQuests: /^a1_sleepersawake$/,
@@ -234,7 +361,7 @@ const SCENARIOS: Record<string, Scenario> = {
       const az = mod.AZURA as { script: string; activator: string; cell: string; spirit: { x: number; y: number; z: number }; ring: string };
       const text = d.scripts.get(az.script) ?? '';
       for (const re of [/GetJournalIndex\s+C3_DestroyDagoth\s*==\s*20/i, /GetDistance,?\s*Player\s*<\s*250/i, /PlayBink\s+"mw_end\.bik"/i,
-        /"ring of azura"->Enable/i, /journal\s+C3_DestroyDagoth\s+50/i, /journal\s+A1_SleepersAwake\s+50/i]) assert.match(text, re, `AzuraEnd lacks ${re}`);
+        /"ring of azura"->Enable/i, /journal\s+C3_DestroyDagoth\s+50/i, /journal\s+A1_SleepersAwake\s+50/i]) srcMatch(text, re, `AzuraEnd lacks ${re}`);
       assert.ok([...(d.attached.get(az.script) ?? [])].includes(az.activator), `${az.script} is not on ${az.activator}`);
       const at = (id: string) => [...d.placed.values()].filter((r) => r.id === id);
       const spirit = at(az.activator), ring = at(az.ring);
@@ -275,8 +402,8 @@ for (const [id, sc] of Object.entries(SCENARIOS)) {
     const files = readdirSync(DIR).filter((f) => f.startsWith(`${id}-`));
     assert.deepEqual(files, [sc.file], `the id ${id} is used by exactly one scenario`);
     const src = readFileSync(join(DIR, sc.file), 'utf8');
-    assert.match(src, /export const managedPeer = true/, 'the quest NPCs are the sim peer\'s');
-    assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), new RegExp(`^\\| ${id} \\| ${sc.file.replace(/\./g, '\\.')} \\|`, 'm'), `JOURNEY.md has the ${id} row`);
+    srcMatch(src, /export const managedPeer = true/, 'the quest NPCs are the sim peer\'s');
+    srcMatch(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), new RegExp(`^\\| ${id} \\| ${sc.file.replace(/\./g, '\\.')} \\|`, 'm'), `JOURNEY.md has the ${id} row`);
     const info = await scenarioInfo(sc.file);
     assert.deepEqual(Object.keys(info).sort(), Object.keys(sc.lines).sort(), 'the scenario clicks exactly the pinned lines');
     // Every id the source names in an expectInfo is one of the table's (no stray literal).
@@ -290,8 +417,8 @@ for (const [id, sc] of Object.entries(SCENARIOS)) {
       const got = d.dials.get(want.topic)?.infos.get(iid);
       assert.ok(got, `${name}: INFO ${iid} (${want.why}) is not in the topic "${want.topic}"`);
       assert.equal(got.actor, want.actor, `${name}: INFO ${iid} is said by ${got.actor}, not ${want.actor}`);
-      if (want.writes) assert.match(got.result, journal(want.writes[0], want.writes[1]), `${name}: INFO ${iid} (${want.why}) does not write ${want.writes.join(' ')}: ${JSON.stringify(got.result)}`);
-      for (const re of want.result ?? []) assert.match(got.result, re, `${name}: INFO ${iid} (${want.why}): result ${JSON.stringify(got.result)}`);
+      if (want.writes) srcMatch(got.result, journal(want.writes[0], want.writes[1]), `${name}: INFO ${iid} (${want.why}) does not write ${want.writes.join(' ')}: ${JSON.stringify(got.result)}`);
+      for (const re of want.result ?? []) srcMatch(got.result, re, `${name}: INFO ${iid} (${want.why}): result ${JSON.stringify(got.result)}`);
       if (want.cond) assert.ok(want.cond(got.conds), `${name}: INFO ${iid} (${want.why}) lacks its filter: ${JSON.stringify(got.conds)}`);
     }
     if (sc.extra) sc.extra(d, await scenarioMod(sc.file));

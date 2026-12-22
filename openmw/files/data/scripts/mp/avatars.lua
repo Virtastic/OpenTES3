@@ -19,6 +19,7 @@ local quests = require('scripts.mp.quests')
 local reconcile = require('scripts.mp.reconcile')
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278
+local EffectFx = require('scripts.mp.effectfx') -- OT3-1063 finding 012
 
 local M = {}
 -- From global.lua: puppets / remoteIdentity (shared tables), applyItemStates,
@@ -209,9 +210,13 @@ local function applyAvatarDoc(id)
     -- what is new to the doc (reconcile.spellsToShed is the other half).
     local prevG = avatarDocGranted[id]
     local prevGrant = (prevG and prevG.obj == obj.id) and prevG.spells or nil
+    -- OT3-1063 finding 050: by the engine's id for the record (worldmp.toLocal). A spell the
+    -- player made at a spellmaker is a server record (`mp_spell_N`) this engine registered under
+    -- its own generated id; adding the wire id added nothing, five times, and the body never
+    -- carried a made spell ("did not take after 5 adds" for every crafted spell, every join).
     for _, sid in ipairs(doc.spells or {}) do
         if prevGrant == nil or not prevGrant[sid] then
-            pcall(function() types.Actor.spells(obj):add(sid) end)
+            pcall(function() types.Actor.spells(obj):add(worldmp.toLocal(sid)) end)
             M.noteSpellAdd(id, obj, sid)
         end
     end
@@ -256,8 +261,18 @@ local function applyAvatarDoc(id)
         -- as the effect runs, whatever the relayed equipment says; the engine takes it back at
         -- expiry, and with the effect gone the next pass sheds any copy left.
         for rid in pairs(shared.conjuredBoundRecords(core, types.Actor.activeSpells(obj))) do keep[rid] = true end
+        -- OT3-1475: the doc's states, so a surplus sheds the stack the owner gave up, not a filled gem.
+        local docStates = {}
+        for recId, bucket in pairs(doc.itemStates or {}) do
+            local lb = {}
+            for i, st in ipairs(bucket) do
+                lb[i] = { n = st.n, condition = st.condition, charge = st.charge, soul = st.soul }
+            end
+            docStates[worldmp.toLocal(recId)] = lb
+        end
         local r = reconcile.reconcileInventory({
             inventory = inventory, items = items, key = key, keep = keep, shed = doc.inventory ~= nil,
+            states = docStates, itemData = types.Item.itemData,
             createObject = function(rid, n) return world.createObject(rid, n) end,
             log = function(msg) print('[mp] avatar #' .. tostring(id) .. ' ' .. msg) end,
         })
@@ -288,8 +303,10 @@ local function applyAvatarDoc(id)
     end)
     if doc.spells ~= nil then
     pcall(function()
+        -- The doc names records by wire id, the body by this engine's (finding 050): a made
+        -- spell is kept under both, or the next doc took it off as one no doc listed.
         local keep = {}
-        for _, sid in ipairs(doc.spells) do keep[sid] = true end
+        for _, sid in ipairs(doc.spells) do keep[sid] = true; keep[worldmp.toLocal(sid)] = true end
         local spells = types.Actor.spells(obj)
         local present = {}
         for _, sp in pairs(spells) do
@@ -373,7 +390,7 @@ function M.applyRestore(id, data)
         for _, net in ipairs(data.cure) do
             local sid = worldmp.toLocal(net)
             pcall(function() types.Actor.spells(obj):remove(sid) end)
-            if granted and granted.obj == obj.id and granted.spells then granted.spells[net] = nil end
+            if granted and granted.obj == obj.id and granted.spells then granted.spells[net] = nil; granted.spells[sid] = nil end
             M.forgetSpellAdd(id, net)
             -- Reportable again if the world gives it back later (avatarEffectsTick).
             local rep = M.avatarSpellsReported and M.avatarSpellsReported[id]
@@ -455,7 +472,7 @@ local function spellAddRetryTick(now)
                         print(string.format('[mp] avatar #%s: spell %s did not take after %d adds; left off this body', tostring(id), tostring(sid), st.tries))
                         e.spells[sid] = nil
                     else
-                        pcall(function() types.Actor.spells(obj):add(sid) end)
+                        pcall(function() types.Actor.spells(obj):add(worldmp.toLocal(sid)) end)
                         st.tries, st.at = st.tries + 1, now + SPELL_ADD_CHECK_S * st.tries
                         left = true
                     end
@@ -961,6 +978,17 @@ local function visibleEffectIndexes(localId, indexes)
     end
     return out
 end
+-- OT3-1063 (finding 012): WHAT AN OWNER'S RECORD SHOWS on an observer's puppet (scripts/mp/
+-- effectfx.lua): `burst`, the VISIBLE effects the add applies (vanilla's playEffects, which the
+-- engine skips for a Lua-added spell); `glow`, the shields' and other ContinuousVfx effects that are
+-- never applied to a copy but sheathe the body on the owner's screen; `ttl`, how long that glow may
+-- last if its remove never comes. nil for a record this client does not know.
+local function effectFxOf(localId, indexes)
+    local rec = magicRecordOf(localId)
+    if not rec then return nil end
+    local applied, glow = EffectFx.split(rec, indexes, VISIBLE_EFFECT)
+    return { burst = applied, glow = glow, ttl = EffectFx.ttlOf(rec, EffectFx.glowIndexes(rec, indexes)) }
+end
 -- The effects whose RESULT already travels on the bar channel: the engine that cast them
 -- applied them to its body once, and the bars carry the outcome (a raise claim to the avatar,
 -- the peer's bar report to the owner; magicka in both directions -- playerstate.ts spend).
@@ -1191,9 +1219,87 @@ local function queueNote(n)
 end
 M.queueNote = queueNote
 M.pendingNotes = function() return pendingNotes end
+-- OT3-1430 (s1220): A SCRIPT THAT TOGGLES A REF BACK AND FORTH IN ONE FRAME CHANGED NOTHING.
+-- HroldarScript, with CO_2 at 90 and neither hroldarbeaten nor hroldardead set, Enables Hroldar
+-- (GetDisabled == 1, CO_2 >= 10) and then Disables him (CO_2 >= 90) on every frame. The engine
+-- notes both, and each went out as an ObjectEnabled: ~20 toggles a second per character, each a
+-- fact flip and a new phase key on the server (8000 captures in 4 minutes, peer ack timeouts),
+-- and the meter's queue held A's ColonyServSmith Enable behind them until the colony's layout
+-- facts were stale. One frame's enable notes from ONE script on one ref are its net change: the
+-- last value when it differs from the value before the first note, nothing when it does not. A
+-- group with a note of no script (a network apply's echo) or of another script is left alone.
+function M.coalesceEnableNotes(notes)
+    if type(notes) ~= 'table' or #notes < 2 then return notes end
+    local groups, n = {}, 0
+    for i, note in ipairs(notes) do
+        -- OT3-1451: only enable notes with a ref. `kind == 'enable' and ...` is FALSE (not nil)
+        -- for every other note, and `~= nil` grouped them all under the key false: one script's
+        -- ModRegion, ChangeWeather and kills (EndGame), or a dialogue result's AddItem and combat
+        -- order, were dropped as "toggles" of one ref.
+        local id = note.kind == 'enable' and note.ref and note.ref.id
+        if id then
+            local g = groups[id]
+            if not g then g = { idx = {}, script = note.script, same = note.script ~= nil }; groups[id] = g end
+            if note.script == nil or note.script ~= g.script then g.same = false end
+            g.idx[#g.idx + 1] = i
+        end
+    end
+    local drop = {}
+    for _, g in pairs(groups) do
+        if g.same and #g.idx > 1 then
+            local first, last = notes[g.idx[1]], notes[g.idx[#g.idx]]
+            local before = not (first.on == true)
+            for k = 1, #g.idx - 1 do drop[g.idx[k]] = true end
+            if (last.on == true) == before then drop[g.idx[#g.idx]] = true end
+            n = n + 1
+        end
+    end
+    if n == 0 then return notes end
+    local out = {}
+    for i, note in ipairs(notes) do if not drop[i] then out[#out + 1] = note end end
+    return out
+end
+-- OT3-1580 (finding 117; proof f694ab05, s1555 both tries): A RETURNING CHARACTER'S ENGINE RAN ITS
+-- ARRIVAL CELL'S LOCAL SCRIPTS BEFORE ITS STATE WAS BACK. A fresh browser boots straight into the
+-- logged-out cell and runs its scripts there with default locals and an empty journal until the
+-- Welcome; the restore gate (restoregate.lua) only shuts MWScript a frame after it. Therdon2Script
+-- (Craftsmen's Hall) read therdon.change 0 and doonceB 0 and Disabled Therdon2, the note went out
+-- on the first joined frame (drained only once joined), and the server filed it as A's own
+-- `disabled` fact 49 ms after the login view: the cell state then hid Therdon2, and the restored
+-- doonce 1 kept the script from ever enabling him again. Such a toggle was decided on state this
+-- character does not have. From a Welcome WITH a record until the server's RestoreDone (or the
+-- gate's own 20 s timeout), a script's Enable/Disable note is not reported; the cell state that
+-- follows sets the ref as the character's world has it. A new character (no record) and the sim
+-- peer are never held: their scripts ARE the state.
+local RESTORE_HOLD_S = 20
+local restoreHeldAt = nil
+function M.holdPreRestoreToggles(on, now)
+    if on and not mp.isSystem() then restoreHeldAt = now or core.getRealTime() else restoreHeldAt = nil end
+end
+function M.preRestoreHeld() return restoreHeldAt ~= nil end
+function M.dropPreRestoreToggles(notes, now)
+    if restoreHeldAt == nil or type(notes) ~= 'table' then return notes end
+    if (now or core.getRealTime()) - restoreHeldAt >= RESTORE_HOLD_S then restoreHeldAt = nil; return notes end
+    local out, dropped, undone, seen = {}, 0, 0, {}
+    for _, note in ipairs(notes) do
+        if type(note) == 'table' and note.kind == 'enable' and note.script ~= nil then
+            dropped = dropped + 1
+            -- OT3-1580 (s1555 on 4af9ae17): and undone on this engine, back to the value before
+            -- its first toggle (objects.undoPreRestoreToggle); the cell state decides from there.
+            local id = note.ref and note.ref.id
+            if id ~= nil and not seen[id] then
+                seen[id] = true
+                if objects.undoPreRestoreToggle(note.ref, not (note.on == true)) then undone = undone + 1 end
+            end
+        else out[#out + 1] = note end
+    end
+    if dropped > 0 then print('[mp] script toggles before the restore: ' .. tostring(dropped) .. ' not reported, ' .. tostring(undone) .. ' undone') end
+    return out
+end
 local function scriptNotesTick()
     quests.reportUnclassifiedScripts() -- OT3-95
     local ok, notes = pcall(mp.takeScriptNotes)
+    if ok and notes then notes = M.dropPreRestoreToggles(M.coalesceEnableNotes(notes)) end
     -- OT3-307: a world script's pose settles before the meter, and a loop sound already sent is
     -- dropped there (scriptfx.take); settled poses go out once (flushPoses).
     local fx, now = objects.scriptfx, core.getRealTime()
@@ -1391,6 +1497,18 @@ function M.applyPvpPairs(data)
     end
     M.pvpMay = may
     pushAvatarPolicy()
+    -- OT3-1063 (finding 018): the party of each player in a party (pt = {[player id] = party id};
+    -- absent from an older server: nobody is in a party). A blow of a member of a follower's
+    -- leader's party is a friendly hit (forkrule.friendlyBy, companion.lua; the engine's
+    -- MWMechanics::friendlyHit through mp.setPlayerParties).
+    local parties = {}
+    for pid, party in pairs(type(data) == 'table' and type(data.pt) == 'table' and data.pt or {}) do
+        local n, id = tonumber(party), tonumber(pid)
+        if id and n then parties[string.format('%.0f', id)] = n end -- a wire id: '%.0f' (Lua 5.4 says '5.0')
+    end
+    M.parties = parties
+    pcall(function() require('openmw.storage').globalSection('mpStory'):set('parties', parties) end)
+    if mp.setPlayerParties then pcall(mp.setPlayerParties, parties) end
 end
 
 -- OT3-294 part 4: DOWNED, ON THE PEER. The peer resolves most damage to an avatar itself (an
@@ -1685,6 +1803,11 @@ M.avatarItemStatesSentAt = avatarItemStatesSentAt
 M.avatarItemStatesTick = avatarItemStatesTick
 M.ownerActive = ownerActive
 M.visibleEffectIndexes = visibleEffectIndexes
+M.effectFxOf = effectFxOf
+-- OT3-1063 (finding 013): on an observer, what each player is under as the server last said
+-- (id -> { op key -> op }), and the puppets that must be given it again (a body spawned or rebuilt).
+M.observedActives = {}
+M.activesReplay = {}
 M.withoutBarCarried = withoutBarCarried
 M.rolledMagnitudes = rolledMagnitudes
 M.avatarSpellsReported = avatarSpellsReported

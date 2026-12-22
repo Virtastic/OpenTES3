@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-263: PER-CHARACTER WORLD FACTS AND THE PHASE KEY THEY DERIVE.
 //
 // A quest-caused change to a ref (the smuggler is dead, the bar is built, the door is locked)
@@ -53,7 +53,11 @@ export type Fact =
   // dropped when the escort ends, and the NPC then lives at `cell`/`pos` for the character.
   | { t: 'moved'; cell: string; pos: [number, number, number]; rot: [number, number, number]; id?: string }
   | { t: 'invDelta'; items: Record<string, number> } // recordId -> count added (+) / removed (-)
-  | { t: 'lock'; level: number } // 0 = unlocked
+  // OT3-1458: `items` = the invDelta the character's world also holds for that ref. A ref has one
+  // fact per character, and a lock and a quest gift are the same rank: a quest's AddItem into a
+  // chest then an Unlock of it (s1124: Aengoth's tanto, then the chest opened) replaced the gift
+  // with the lock, and the take of the tanto was refused 'gone'. Both now ride one fact.
+  | { t: 'lock'; level: number; items?: Record<string, number> } // 0 = unlocked
   // OT3-269: this character fights its own copy (a phase-only variant, variants.ts) of the actor.
   // `id` names the fork (phase/fork.ts): everyone forked together holds the same id and so the
   // same peer key; two forks of one actor never share a phase. Becomes `dead` when the copy
@@ -75,6 +79,12 @@ const MAX_KEY_LEN = 128;
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const vec3 = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every(finite);
 
+function validItems(items: unknown): boolean {
+  if (!items || typeof items !== 'object') return false;
+  const e = Object.entries(items as Record<string, unknown>);
+  return e.length <= MAX_INV_DELTA_ITEMS && e.every(([k, v]) => k.length <= MAX_KEY_LEN && Number.isInteger(v));
+}
+
 /** Shape check for a fact (callers and a loaded doc both go through it). */
 export function validFact(f: unknown): f is Fact {
   if (!f || typeof f !== 'object') return false;
@@ -83,13 +93,8 @@ export function validFact(f: unknown): f is Fact {
     case 'dead': case 'disabled': case 'enabled': return true;
     case 'moved': return typeof o['cell'] === 'string' && o['cell'].length <= MAX_KEY_LEN && vec3(o['pos']) && vec3(o['rot'])
       && (o['id'] === undefined || (typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64));
-    case 'invDelta': {
-      const items = o['items'];
-      if (!items || typeof items !== 'object') return false;
-      const e = Object.entries(items as Record<string, unknown>);
-      return e.length <= MAX_INV_DELTA_ITEMS && e.every(([k, v]) => k.length <= MAX_KEY_LEN && Number.isInteger(v));
-    }
-    case 'lock': return Number.isInteger(o['level']) && (o['level'] as number) >= 0;
+    case 'invDelta': return validItems(o['items']);
+    case 'lock': return Number.isInteger(o['level']) && (o['level'] as number) >= 0 && (o['items'] === undefined || validItems(o['items']));
     case 'forked': return typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64;
     default: return false;
   }
@@ -445,11 +450,20 @@ export class PhaseIndex {
 // ---------------------------------------------------------------------------------------
 
 export type Pose = { x: number; y: number; z: number; rotZ: number };
+
+/** OT3-272: an invDelta laid over the ref's `containers` row, or sent as `invDeltas[ref]`. */
+function layDelta(body: Record<string, unknown>, r: string, items: Record<string, number>): void {
+  const conts = body['containers'] as Record<string, { items: Item[]; stateSeq: number }> | undefined;
+  const row = conts?.[r];
+  if (row) conts![r] = { ...row, items: withInvDelta(row.items, items) };
+  else ((body['invDeltas'] ??= {}) as Record<string, Record<string, number>>)[r] = { ...items };
+}
 type Body = Record<string, unknown>;
 
 /** Lays `facts` over a cellStateBody-shaped body, in place. No facts: the body is untouched
  *  (byte-identical to the base frame). */
-export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts | undefined, arrivals?: readonly ArrivalRow[]): void {
+export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts | undefined, arrivals?: readonly ArrivalRow[],
+  corpse?: (refKey: string) => boolean): void {
   // OT3-271: the refs of other cells that stand HERE for this viewer (relocate.ts). None: no key.
   const foreign = foreignOf(arrivals);
   if (foreign) body['foreign'] = foreign;
@@ -462,10 +476,20 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
   const moved = body['moved'] as Record<string, unknown>;
   const locks = body['locks'] as Record<string, unknown>;
   const hide = (r: string) => { enabled.delete(r); disabled.add(r); };
+  let corpses = false;
   for (const r of refs.sort()) {
     const f = facts[r]!;
     switch (f.t) {
-      case 'dead': if (!deaths.has(r)) hide(r); break;
+      case 'dead':
+        if (deaths.has(r)) break;
+        // OT3-1481 (s1221 on 9e83068c, both tries): a ref some script of the cell Enables is shown
+        // as the corpse it is, not hidden. hunter3Script ("if GetDisabled == 1 and BM_Ceremony2 >=
+        // 10: Enable") turned the hide straight back on a relogged engine, where the content ref
+        // is alive: the hunter A killed stood again. A recorded death is killed on arrival with
+        // its OnDeath muted (actors.lua killRecorded1), and a corpse reads GetDisabled 0.
+        if (corpse?.(r) === true) { deaths.add(r); enabled.delete(r); disabled.delete(r); corpses = true; }
+        else hide(r);
+        break;
       case 'disabled': hide(r); break;
       case 'enabled': disabled.delete(r); enabled.add(r); break;
       case 'moved':
@@ -477,20 +501,16 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
         // OT3-272: a door their quest locked is not standing open in their world.
         const doors = body['doors'] as Record<string, boolean> | undefined;
         if (f.level > 0 && doors?.[r] === true) doors[r] = false;
+        if (f.items) layDelta(body, r, f.items); // OT3-1458
         break;
       }
-      case 'invDelta': { // OT3-272 (see the header)
-        const conts = body['containers'] as Record<string, { items: Item[]; stateSeq: number }> | undefined;
-        const row = conts?.[r];
-        if (row) conts![r] = { ...row, items: withInvDelta(row.items, f.items) };
-        else ((body['invDeltas'] ??= {}) as Record<string, Record<string, number>>)[r] = { ...f.items };
-        break;
-      }
+      case 'invDelta': layDelta(body, r, f.items); break; // OT3-272 (see the header)
       case 'forked': break; // OT3-269: the viewer sees their copy of the actor, puppeting the variant
     }
   }
   body['enabled'] = [...enabled];
   body['disabled'] = [...disabled];
+  if (corpses) body['deaths'] = [...deaths];
 }
 
 /** The shared state of one ref, as the cell doc has it (undefined = what the content files say,

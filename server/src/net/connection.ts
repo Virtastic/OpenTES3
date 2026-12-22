@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Per-socket session state machine per PROTOCOL.md:
 // CONNECTED -> (Hello <= timeout) -> HELLO_OK -> (auth) -> AUTHED -> (Ready) -> IN_WORLD.
 // Text frames = JSON session tier; binary frames = enveloped event tier.
@@ -30,7 +30,8 @@ import type { PvpConsent } from '../core/pvp-consent';
 import type { BusyFlags } from '../core/busy';
 import type { Moderation } from '../core/moderation';
 import { TokenBucket, SustainedBucket, IpRateLimiter } from './ratelimit';
-import { socketRttMs } from './ws';
+import { socketRttMs, pongTimeoutSilenceMs } from './ws';
+import { closeFields } from './closeinfo';
 import { netDelayFromEnv } from './netdelay';
 import { MSG_EVENT, MSG_PLAYER_MOVE, MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH, ProtoError, unpackEnvelope, unpackEvent, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
 import { MSG_PLAYER_INPUT, MSG_AVATAR_MOVE_BATCH, MSG_PLAYER_STATE_BATCH, INPUT_PAYLOAD_BYTES, POSE_OBSERVER_BIT, packInputForward, unpackAvatarMoveBatch, packPlayerStateBatch, type AvatarMoveEntry } from '../proto/input';
@@ -50,6 +51,22 @@ const MAX_UNKNOWN_CELLS_PER_ACCOUNT = 256;
 // #361: a same-cell PlayerCellChange further than this from the last pose, with nothing
 // seen that explains a teleport, is refused. A room is smaller; a Recall is explained.
 const SAME_CELL_JUMP = 1024;
+// OT3-1063 (finding 153): A JAIL RELEASE FROM AN ARREST. The guard's arrest window takes no
+// DialogueLock, so it stamps lastDialogueAt only when it opens (PlayerArrest) and nothing when it
+// closes. "Go to jail" then runs the jail screen (a fade and the days' progress bar) and releases
+// the prisoner at the closest PrisonMarker, which stands OUTDOORS in the town's own exterior cell
+// (Seyda Neen -2,-9, Balmora -1,-3, Pelagiad 0,-7, Ebonheart 1,-13, Sadrith Mora 18,3, Gnisis -2,5,
+// Fort Frostmoth -22,17): a same-cell jump that came long after the arrest's 5 s stamp, so every
+// prisoner who read the guard's line for a few seconds was refused (snapped back to the scene of
+// the crime) or, under observe, counted. The bounty drop the server accepted out of that arrest
+// or a guard's conversation (quests.ts crime) explains ONE such jump within this window.
+const SENTENCE_JUMP_MS = 30_000;
+function sentenceExplains(player: Player, now: number): boolean {
+  const at = player.sentenceAt;
+  if (at === undefined || now - at > SENTENCE_JUMP_MS) return false;
+  delete player.sentenceAt; // once: a fine buys no later teleports
+  return true;
+}
 // Units/second no honest client exceeds: vanilla sprint is ~600, Icarian Flight (Jump 1000)
 // measured ~8000 on prod 2026-10-20; beyond this is console speed. Shared by the move envelope.
 const MAX_PLAUSIBLE_SPEED = 12000;
@@ -159,7 +176,7 @@ export function mergeLossy(older: Buffer, newer: Buffer, tally?: { superseded: n
   if (edges) for (const [at, carry] of edges) out[at + MOVE_FLAGS_AT] = out[at + MOVE_FLAGS_AT]! | carry;
   return out;
 }
-import { handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory } from '../core/playerstate';
+import { handleAvatarBlow, handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory, settleHeldReputation, judgeHeldStatRaises } from '../core/playerstate';
 import type { WorldState } from '../core/worldstate';
 import type { Combat } from '../core/combat';
 import type { Downed } from '../core/downed';
@@ -198,7 +215,8 @@ import {
   type ManifestEntry,
 } from '../proto/session';
 import { log } from '../log';
-import { OSEQ_KEY, admitOseq, validOseq } from './outbox';
+import { OSEQ_KEY, admitOseq, markServerInv, validOseq } from './outbox';
+import { foldOwedGives } from '../core/owedgives';
 /** OT3-278: acks are batched this long (a replay of 100 events costs one Ack, not 100). */
 const ACK_DELAY_MS = 200;
 /** ...and wait at most this long for the doc's own flush before writing it for the Ack. */
@@ -211,6 +229,7 @@ import { refusals } from '../core/refusals';
 import type { CellWater } from '../core/cellwater';
 import type { DoorLinks } from '../core/doorlinks';
 import sameCellDoorTable from '../core/same-cell-doors.json';
+import interiorEntryTable from '../core/interior-entries.json';
 
 type SessionState = 'CONNECTED' | 'HELLO_OK' | 'AUTHED' | 'IN_WORLD' | 'CLOSED';
 
@@ -289,6 +308,9 @@ export interface ServerCtx {
   chatCtx: ChatContext;
   hooks: HookBus;
   players: PlayerStore;
+  /** OT3-1063 finding 063: judge (and per [persist] abilityRepair, repair) a stored character's
+   *  base attributes lowered by a corpse's lost abilities, before the Welcome carries them. */
+  abilityRepair?(charId: string, doc: PlayerDoc): void;
   stateCtx: StateCtx;
   world: WorldState;
   combat: Combat;
@@ -384,6 +406,30 @@ export function doorExplains(at: number | undefined, cellKey: string, x: number,
   return dests.some((d) => Math.hypot(x - d[0]!, y - d[1]!, z - d[2]!) <= DEST_SLOP);
 }
 
+// OT3-1063 (finding 154): A FALL INTO THE VOID IS NOT A TELEPORT CHEAT. An interior player who
+// drops 90 u below the cell's lowest reference (a seam in the floor's collision, a relog placed
+// under it) is reset by the engine (Scene::playerMoved, OpenMW #1415) with an ActionTeleport to
+// World::findInteriorPosition: the destination of a load door that leads INTO the cell
+// (tools/interior-entries.mjs). It is a lone teleport (PlayerCellChange.alone, finding 025) and no
+// cast, door, conversation or script stands behind it, so an honest player more than 1024 u from
+// the entrance was refused under enforce -- handed back the spot in the void, where the engine
+// reset them again. Explained when it is reported as lone, lands on an entry of this interior and
+// goes UP from where the player was (below the lowest reference, so below every entry), at most
+// VOID_RESETS_PER_MIN a minute per session. A cell the table does not list is not explained.
+const interiorEntries = new Map<string, number[][]>(
+  Object.entries(interiorEntryTable as Record<string, number[][]>).map(([k, v]) => [k.toLowerCase(), v]));
+export const VOID_RESETS_PER_MIN = 6;
+export function voidResetExplains(cellKey: string, x: number, y: number, z: number, alone: boolean, fromZ: number | undefined, recent: number[], now: number): boolean {
+  if (!alone || fromZ === undefined || !(fromZ < z) || parseExterior(cellKey) !== null) return false;
+  const entries = interiorEntries.get(cellKey.toLowerCase());
+  if (!entries || !entries.some((d) => Math.hypot(x - d[0]!, y - d[1]!, z - d[2]!) <= DEST_SLOP)) return false;
+  while (recent.length > 0 && now - recent[0]! > 60_000) recent.shift();
+  const ok = recent.length < VOID_RESETS_PER_MIN;
+  metrics.refused.inc({ check: ok ? 'same_cell_jump_void' : 'same_cell_jump_void_rate' });
+  if (ok) recent.push(now);
+  return ok;
+}
+
 /** OT3-349: a same-cell jump the client says a script made (PlayerCellChange.script, from the
  *  engine's note of a script moving the player: Position / PositionCell from a timer or trigger,
  *  telvosteleport, gnisiswarpdoor). Explained when the script is one the content tables list as
@@ -391,10 +437,15 @@ export function doorExplains(at: number | undefined, cellKey: string, x: number,
  *  SCRIPT_JUMPS_PER_MIN a minute per session (`recent` = this session's accepted ones, pruned
  *  here). A dialogue result is explained by the conversation already. Counted either way. */
 export const SCRIPT_JUMPS_PER_MIN = 6;
+/** A script name the content tables list as moving refs (any name with no table). */
+export function scriptMoveListed(script: LValue | undefined, listed: ReadonlySet<string> | undefined): boolean {
+  if (typeof script !== 'string' || script.length === 0 || script.length > 64) return false;
+  return listed === undefined || listed.has(script.toLowerCase());
+}
 export function scriptJumpExplains(script: LValue | undefined, listed: ReadonlySet<string> | undefined, recent: number[], now: number): boolean {
   if (typeof script !== 'string' || script.length === 0 || script.length > 64) return false;
   while (recent.length > 0 && now - recent[0]! > 60_000) recent.shift();
-  const known = listed === undefined || listed.has(script.toLowerCase());
+  const known = scriptMoveListed(script, listed);
   const ok = known && recent.length < SCRIPT_JUMPS_PER_MIN;
   metrics.refused.inc({ check: ok ? 'same_cell_jump_script' : known ? 'same_cell_jump_script_rate' : 'same_cell_jump_script_unlisted' });
   if (ok) recent.push(now);
@@ -497,6 +548,11 @@ export class Connection implements Peer {
   private chatWarned = false; // told once per flood, not once per dropped line
   private readonly openedAt = Date.now(); // join-latency origin (== the conn.open log line)
   private closeCounted = false; // exactly one omwmp_disconnects_total sample per session
+  // OT3-1063 (finding 032): what the conn.close line says. The code this server closed with
+  // (disconnect()), the state before the teardown, and when the far end last sent anything.
+  private serverCloseCode?: string;
+  private stateAtClose?: SessionState;
+  private lastInAt = Date.now();
   // Harness link shaping (netdelay.ts, OMWMP_NET_DELAY_MS / OMWMP_NET_STALL); undefined in
   // production, so the hot paths cost one branch.
   static netDelay = netDelayFromEnv();
@@ -541,6 +597,7 @@ export class Connection implements Peer {
       if (this.state === 'CONNECTED') this.disconnect('BAD_PROTO', 'SessionHello not received in time');
     }, ctx.config.limits.helloTimeoutMs);
     ws.on('message', (data: Buffer, isBinary: boolean) => {
+      this.lastInAt = Date.now();
       metrics.bytesIn.inc({}, data.length);
       if (this.inQ) this.inQ.push(() => this.onMessage(data, isBinary));
       else this.onMessage(data, isBinary);
@@ -554,7 +611,16 @@ export class Connection implements Peer {
       this.rttSamples.push(rtt);
       if (this.rttSamples.length >= 60) this.flushRtt();
     });
-    ws.on('close', () => this.cleanup());
+    ws.on('close', (code: number, reason: Buffer) => {
+      // OT3-1063 (finding 032): every close is logged with its code, not only ours.
+      const now = Date.now();
+      log('info', 'conn.close', closeFields({
+        code, reason, serverCode: this.serverCloseCode, pongSilentMs: pongTimeoutSilenceMs(ws),
+        state: this.stateAtClose ?? this.state, player: this.player?.name, ip: this.ip,
+        hidden: this.hidden, leaving: this.leftDeliberately, now, openedAt: this.openedAt, lastInAt: this.lastInAt,
+      }));
+      this.cleanup();
+    });
   }
 
   // ---------------------------------------------------------------- sending
@@ -792,6 +858,7 @@ export class Connection implements Peer {
   disconnect(code: DisconnectCode, detail: string, extra?: { recovering?: boolean }): void {
     if (this.state === 'CLOSED') return;
     log('info', 'conn.disconnect', { ip: this.ip, code, detail, player: this.player?.name });
+    this.serverCloseCode = code;
     this.closeCounted = true;
     metrics.disconnects.inc({ code });
     this.sendText(disconnectMsg(code, code === 'BANNED' ? banDetail(detail, this.ctx.config.moderation.appealContact) : detail, extra));
@@ -814,6 +881,7 @@ export class Connection implements Peer {
 
   private cleanup(): void {
     if (this.state === 'CLOSED') return;
+    this.stateAtClose = this.state;
     this.state = 'CLOSED';
     this.flushRtt();
     clearTimeout(this.heldTimer);
@@ -839,7 +907,9 @@ export class Connection implements Peer {
         // OT3-278: what the raise bucket has refilled since the last declaration is paid out
         // before the doc is written (a held-back honest burst; playerstate.ts).
         settlePendingStats(this.ctx.stateCtx, this.player);
+        judgeHeldStatRaises(this.ctx.stateCtx, this.player, true); // finding 191
         settleHeldInventory(this.ctx.stateCtx, this.player); // OT3-278: what the inventory budget refilled
+        settleHeldReputation(this.ctx.stateCtx, this.player); // OT3-1063 (finding 043)
         const credit = this.player.pendingAcquired;
         this.ctx.players.update(charId, (doc) => {
           if (cellKey && pose) doc.position = { cellKey, x: pose.x, y: pose.y, z: pose.z };
@@ -852,6 +922,15 @@ export class Connection implements Peer {
               const have = inv.find((i) => i.id === id);
               if (have) have.n += n; else inv.push({ id, n });
             }
+          }
+          // OT3-1063 (finding 098): a server give (party-credited stage item) no declaration showed.
+          // Only when something is owed: an unconditional `??= []` wrote inventory: [] onto every
+          // doc that had none at each logout (OT3-1587, caught by the upgrade rehearsal).
+          const owed = this.player!.owedGives?.length ? foldOwedGives(this.player!, (doc.inventory ??= [])) : [];
+          delete this.player!.owedGives;
+          if (owed.length > 0) {
+            markServerInv(doc, owed);
+            log('info', 'state.owed_give_folded', { player: this.player!.name, items: owed });
           }
         });
         this.ctx.track?.(this.ctx.players.flushKey(charId));
@@ -911,6 +990,9 @@ export class Connection implements Peer {
       if (resumable && this.player.system !== true) this.ctx.trades?.suspend(this.player, 'connection_lost');
       else this.ctx.trades?.end(this.player, 'left');
       this.ctx.pvpConsent?.end(this.player);
+      // OT3-1063 finding 040: a barter whose purse op the client had not sent yet (it waits for the
+      // trade's item ops to be answered) is settled by the server, on the merchant's cell lane.
+      if (this.player.system !== true) this.ctx.world.settleDroppedBarter(this.player);
       this.ctx.busy?.forget(this.player);
       this.ctx.stuck?.forget(this.player);
       this.ctx.ownWater?.forget(this.player); // OT3-943
@@ -1343,6 +1425,12 @@ export class Connection implements Peer {
       handleAvatarSkillUse(this.ctx.stateCtx, this.player, value);
       return;
     }
+    if (name === 'AvatarBlow') {
+      // OT3-1093: how the peer's roll went for an avatar's blow; the owner plays the miss cue.
+      // System-only and rate-limited inside.
+      handleAvatarBlow(this.ctx.stateCtx, this.player, value);
+      return;
+    }
     if (name === 'PlayerCrime') {
       // An avatar committed a crime on the peer (assault, murder). The bounty is the owner's:
       // the increment goes to their client, whose own CrimeUpdate then carries the total.
@@ -1426,7 +1514,10 @@ export class Connection implements Peer {
       // OT3-9: closed server-side -- the stats creation left must be ones creation can make.
       // Only on the edge out of creation: a finished character re-reports this every login
       // and has levelled past the ceiling legitimately.
-      if (this.player?.inChargen === true) clampToChargenCeiling(this.ctx.stateCtx, this.player);
+      if (this.player?.inChargen === true) {
+        this.player.chargenDoneAt = Date.now(); // OT3-1090: the health maximum settles around it
+        clampToChargenCeiling(this.ctx.stateCtx, this.player);
+      }
       // Creation finished, so the character exists from here on. Until this point no slot was
       // written at all — nothing to reap if the player had quit instead.
       if (this.provisionalCharId !== undefined && this.player) {
@@ -1871,6 +1962,7 @@ export class Connection implements Peer {
   // after a teleport) still appear in batches, then relay to ALL in-world players with
   // the sender's id added (everyone must know who entered/left their bubble).
   private readonly scriptJumps: number[] = []; // OT3-349: accepted script-explained jumps (scriptJumpExplains)
+  private readonly voidResets: number[] = []; // finding 154: accepted void resets (voidResetExplains)
   private cellFloodLogged = false;
 
   /** OT3-578: may this player name `cellKey`? (handleCellChange: refused keys are dropped.) */
@@ -1905,7 +1997,18 @@ export class Connection implements Peer {
   }
 
   /** OT3-278: true = refuse this load-type cell change (over the per-10 s cap); kicks a session
-   *  that keeps at it. Walking into an adjacent (visible) exterior is never a load. */
+   *  that keeps at it. Walking into an adjacent (visible) exterior is never a load.
+   *
+   *  OT3-1063 (finding 042): ONLY A CELL NOT SEEN IN THE WINDOW IS A LOAD. Every change counted
+   *  before, so a player bouncing through one door (a pursuer shaken off, a friend's door game:
+   *  turn, activate, a cached room in well under a second) reached 8 in 10 s, and the refused
+   *  change left the client in the new room while the server and the peer kept the old one: its
+   *  moves judged in the wrong room, its hits and takes refused there, until the next door. What
+   *  the cap protects is the shared peer, and a room the player has just left or entered is one
+   *  the peer has just had. So a change back into such a cell is a hop: it costs nothing against
+   *  `cellLoadsPer10s`, and hops of any kind are bounded at twice that cap (a modified client
+   *  bouncing two rooms as fast as it can send). New cells stay at the cap: an honest player
+   *  reaches a new room only by walking to its door. */
   private cellLoadRefused(player: Player, from: string, to: string): boolean {
     const cap = this.ctx.config.limits.cellLoadsPer10s;
     if (!(cap > 0)) return false;
@@ -1913,14 +2016,25 @@ export class Connection implements Peer {
     const now = Date.now();
     const loads = (player.cellLoads ?? []).filter((t) => now - t < 10_000);
     player.cellLoads = loads;
-    if (loads.length < cap) { loads.push(now); return false; }
+    const hops = (player.cellHops ?? []).filter((t) => now - t < 10_000);
+    player.cellHops = hops;
+    const seen = player.cellsSeen ??= new Map();
+    for (const [k, t] of seen) if (now - t >= 10_000) seen.delete(k);
+    const revisit = seen.has(to);
+    if (hops.length < cap * 2 && (revisit || loads.length < cap)) {
+      if (!revisit) loads.push(now);
+      hops.push(now);
+      seen.set(from, now);
+      seen.set(to, now);
+      return false;
+    }
     const refusals = (player.cellLoadRefusals ?? []).filter((t) => now - t < 60_000);
     refusals.push(now);
     player.cellLoadRefusals = refusals;
     metrics.cellLoadRefused.inc();
     this.ctx.moderation.noteAnomaly(player.accountKey, 'cell_load_flood');
     if (refusals.length === 1 || refusals.length % 10 === 0) {
-      log('warn', 'conn.cell_load_flood', { player: player.name, account: player.accountKey, from, to, inLast10s: loads.length, cap, refusedLastMin: refusals.length });
+      log('warn', 'conn.cell_load_flood', { player: player.name, account: player.accountKey, from, to, inLast10s: loads.length, hopsLast10s: hops.length, cap, refusedLastMin: refusals.length });
     }
     const kick = this.ctx.config.limits.cellLoadKickAfter;
     if (kick > 0 && refusals.length > kick) this.disconnect('RATE', 'cell change rate limit exceeded');
@@ -1931,7 +2045,7 @@ export class Connection implements Peer {
    *  door to (door-links.json), with nothing behind it that moves a player legitimately, is counted
    *  (omwmp_refused_total{check="door_link"}) and let through. Cells the table does not know (mods)
    *  and walking between visible exteriors are never judged. */
-  private observeDoorLink(player: Player, from: string, to: string): void {
+  private observeDoorLink(player: Player, from: string, to: string, script?: LValue): void {
     if (this.ctx.config.limits.doorLinkCheck !== 'observe' || this.ctx.config.limits.harness) return;
     if (parseExterior(from) !== null && parseExterior(to) !== null && cellsVisible(from, to)) return;
     const links = this.ctx.doorLinks?.();
@@ -1940,7 +2054,14 @@ export class Connection implements Peer {
     const recent = (t: number | undefined, ms = 10_000) => t !== undefined && now - t <= ms;
     const explained = recent(player.lastCastAt) || recent(player.lastDialogueAt, 60_000) || this.ctx.quests.holdsDialogue(player.id)
       || recent(player.resurrectedAt, 15_000) || recent(player.respawnAt, 15_000) || recent(player.joinedWorldAt, 15_000)
-      || (player.inChargen === true) || (player.serverMove !== undefined && now - player.serverMove.at <= 10_000);
+      || (player.inChargen === true) || (player.serverMove !== undefined && now - player.serverMove.at <= 10_000)
+      // OT3-1063 (finding 016): a script moved the player (PlayerCellChange.script, the engine's own
+      // note, OT3-349): a Propylon index's warp_* PositionCell, between chambers no door joins.
+      || scriptMoveListed(script, this.ctx.world.moveScripts?.())
+      // Finding 155: the jail screen's release at the closest PrisonMarker in ANOTHER cell (an
+      // arrest indoors or in Vivec, released in Ebonheart), after an arrest window read for over
+      // a minute: the accepted bounty drop explains it, once, as it does a same-cell one (153).
+      || sentenceExplains(player, now);
     if (explained) return;
     refusals.refuse(player, 'door_link', 'observed', { client: false, detail: { from, to } });
   }
@@ -1951,6 +2072,9 @@ export class Connection implements Peer {
     const x = body instanceof Map ? body.get('x') : undefined;
     const y = body instanceof Map ? body.get('y') : undefined;
     const z = body instanceof Map ? body.get('z') : undefined;
+    // Finding 025: a Recall or an Intervention of the player (the engine left the followers
+    // behind). Only ever makes the peer carry fewer followers, so it is taken as said.
+    const alone = !this.isSystem && body instanceof Map && body.get('alone') === true;
     if (
       typeof cellKey !== 'string' || cellKey.length === 0 || cellKey.length > 128 ||
       typeof x !== 'number' || typeof y !== 'number' || typeof z !== 'number' ||
@@ -2016,7 +2140,9 @@ export class Connection implements Peer {
           // open far longer than 5 s: an open one explains the jump too (prod 2026-10-20, 53 ku).
           || recent(player.lastDialogueAt) || this.ctx.quests.holdsDialogue(player.id) || recent(player.resurrectedAt, 15_000) || recent(player.respawnAt, 15_000) || recent(player.joinedWorldAt, 15_000)
           || serverMoveExplains(player.serverMove, cellKey, x, y, z, now) || doorExplains(player.lastTeleportDoorAt, cellKey, x, y, z, now)
-          || scriptJumpExplains(body instanceof Map ? body.get('script') : undefined, this.ctx.world.moveScripts?.(), this.scriptJumps, now); // OT3-349
+          || scriptJumpExplains(body instanceof Map ? body.get('script') : undefined, this.ctx.world.moveScripts?.(), this.scriptJumps, now) // OT3-349
+          || sentenceExplains(player, now) // finding 153
+          || voidResetExplains(cellKey, x, y, z, alone, last !== undefined && sinceLast <= 5_000 ? Math.min(last.z, player.pose.z) : player.pose.z, this.voidResets, now); // finding 154
         if (!explained && this.ctx.config.limits.sameCellJump === 'observe') {
           refusals.refuse(player, 'same_cell_jump', 'observed', { client: false, detail: { cellKey, dist: Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz)) } });
         } else if (!explained) {
@@ -2038,7 +2164,7 @@ export class Connection implements Peer {
     // cannot be checked against doors (the server ships no door data), so this is the bound.
     if (!this.isSystem && !this.ctx.config.limits.harness && oldCell !== undefined && oldCell !== cellKey
         && this.cellLoadRefused(player, oldCell, cellKey)) return;
-    if (oldCell !== undefined && oldCell !== cellKey && !this.isSystem) this.observeDoorLink(player, oldCell, cellKey);
+    if (oldCell !== undefined && oldCell !== cellKey && !this.isSystem) this.observeDoorLink(player, oldCell, cellKey, body instanceof Map ? body.get('script') : undefined);
     if (oldCell !== undefined && oldCell !== cellKey) { player.prevCellKey = oldCell; player.cellChangedAt = Date.now(); }
     // OT3-501: before the first question about who owns the new cell (simReady, just below).
     if (!this.isSystem && oldCell !== cellKey) this.ctx.noteCellEntry?.(player, oldCell, cellKey);
@@ -2104,6 +2230,7 @@ export class Connection implements Peer {
       }
     });
     player.lastDeclared = { x, y, z, at: Date.now() };
+    if (isChargenCell(oldCell) && !isChargenCell(cellKey)) player.chargenCellLeftAt = Date.now(); // finding 058
     player.teleportPose = { x, y, z, at: Date.now(), seq: player.inputSeq ?? 0, armedAt: Date.now(), // peer poses ignored until the avatar arrives (players.ts)
       rebase: oldCell !== undefined && oldCell !== cellKey };
     player.cellKey = cellKey;
@@ -2124,7 +2251,7 @@ export class Connection implements Peer {
     // OT3-647: the landings /stuck may put this character back on (core/stuck.ts).
     const door = this.isSystem || player.bot ? undefined : noteArrival(player, oldCell, cellKey, prev, x, y, z);
     if (door) this.ctx.players.update(player.charId, (doc) => { doc.lastDoor = door; });
-    if (oldCell !== cellKey && oldCell !== undefined) this.ctx.trades?.end(player, 'moved');
+    if (oldCell !== cellKey && oldCell !== undefined) this.ctx.trades?.cellChanged(player, { cellKey, x, y }); // finding 103
     player.pose = {
       x, y, z,
       yaw: prev?.yaw ?? 0,
@@ -2170,7 +2297,8 @@ export class Connection implements Peer {
       if (p.id !== player.id && p.system !== true && !cellsVisible(p.cellKey, cellKey) && !cellsVisible(p.cellKey, oldCell)) continue;
       // OT3-207: the peer tags the avatar with the mover's phase for the new cell.
       const phase = p.system === true && player.system !== true ? this.ctx.world.avatarPhaseKey(player, cellKey) : undefined; // OT3-273: the world they see there
-      p.peer.sendEvent('PlayerCellChange', phase === undefined ? { id: player.id, cellKey, x, y, z } : { id: player.id, cellKey, x, y, z, phase });
+      const lone = alone && p.system === true ? { alone: true } : {}; // finding 025: the peer's carry
+      p.peer.sendEvent('PlayerCellChange', phase === undefined ? { id: player.id, cellKey, x, y, z, ...lone } : { id: player.id, cellKey, x, y, z, phase, ...lone });
       // OT3-59: whoever the mover has just come into view of learns how they look now (looks
       // are not broadcast world-wide).
       if (p.id !== player.id && p.system !== true && player.system !== true
@@ -2915,6 +3043,7 @@ export class Connection implements Peer {
     const created = Date.parse(account.createdAt);
     if (!this.isSystem && account.rank === 0 && Number.isFinite(created)) {
       this.player.probationUntil = created + this.ctx.config.limits.probationHours * 3_600_000;
+      this.player.accountCreatedAt = created;
     }
     // Character slots: every persistence path keys on charId from here on. System peers
     // keep the accountKey default (no character; marked ephemeral below).
@@ -2972,6 +3101,8 @@ export class Connection implements Peer {
       // The client drops what it holds at or below the Welcome's number: it has to be on disk.
       if (this.ctx.players.unsaved(this.player.charId)) this.ctx.players.commitKeys([this.player.charId]);
     }
+    // OT3-1063 finding 063: before the record (the client restores its attributes from it).
+    if (doc?.appearance && !this.isSystem && !this.creationInProgress) this.ctx.abilityRepair?.(this.player.charId, doc);
     const record = doc && (doc.appearance || forceRecord)
       ? { ...doc, bounty: this.player.bounty ?? 0, ...(explored ? { explored } : {}),
           // OT3-278: what the server changed since the last declaration, [] = nothing; only
@@ -2991,7 +3122,7 @@ export class Connection implements Peer {
         lodMidRadius: this.ctx.config.limits.lodMidRadius,
         lodNearMaxAvatars: this.ctx.config.limits.lodNearMaxAvatars,
         clientAuthority: this.ctx.config.limits.clientAuthority,
-        hitPrediction: this.ctx.config.rules.hitPrediction !== false,
+        hitPrediction: this.ctx.config.rules.hitPrediction === true, // OT3-1093: off unless set
         playerCollision: this.ctx.config.rules.playerCollision === 'on', // OT3-278
         // OT3-450: which social buttons the page offers (the server decides each use anyway).
         inspect: this.ctx.config.social?.inspect ?? 'party',
@@ -3079,6 +3210,7 @@ export class Connection implements Peer {
     // OT3-282: the script-class table goes FIRST, ahead of every sync below that can start a
     // script (GlobalScriptsSync) or feed one (JournalSync, GlobalVarSync). See PROTOCOL.md.
     this.ctx.quests.sendScriptClasses(this.player);
+    this.ctx.quests.sendMemberWrites(this.player); // finding 130 (OT3-1594): the cross-cell writes to watch
     metrics.joinLatency.observe({}, (Date.now() - this.openedAt) / 1000);
     this.ctx.combatLinger?.onRejoin(this.player.charId); // OT3-278: the old body leaves first
     this.ctx.roster.joinWorld(this.player);

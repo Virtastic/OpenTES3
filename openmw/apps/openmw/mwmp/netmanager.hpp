@@ -150,6 +150,10 @@ namespace MWMP
         bool mSocketDead = false; // close event seen; handle reaped lazily on the next connect()
         uint16_t mCloseCode = 0;
         std::string mCloseReason;
+        // OT3-1063 finding 032: the close was reported from the error callback (code 0). Both
+        // transports fire the close right after it; that close's code and reason replace the
+        // placeholder, so a dropped socket says 1006 rather than nothing.
+        bool mCloseFromError = false;
         Stats mStats;
         struct PongArrival
         {

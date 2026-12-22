@@ -21,6 +21,19 @@ function shared.cellKeyOf(cell)
     return string.lower(cell.name)
 end
 
+-- OT3-1063 (finding 104): can a thing in cell key `a` be seen (and measured against) from `b`?
+-- The same cell, or two neighbouring exterior cells (Vvardenfell's exterior is one coordinate
+-- space; Seyda Neen, Balmora and Vivec straddle borders). The Lua twin of the server's
+-- cellsVisible (server/src/core/movement.ts). nil on either side: false.
+function shared.cellsVisible(a, b)
+    if a == nil or b == nil then return false end
+    if a == b then return true end
+    local ax, ay = string.match(tostring(a), '^(-?%d+),(-?%d+)$')
+    local bx, by = string.match(tostring(b), '^(-?%d+),(-?%d+)$')
+    if not ax or not bx then return false end
+    return math.abs(tonumber(ax) - tonumber(bx)) <= 1 and math.abs(tonumber(ay) - tonumber(by)) <= 1
+end
+
 -- OT3-566: IS THIS OBJECT IN THE CELL A FORWARDED CLAIM NAMES? The wire resolves a RefNum to
 -- the object wherever this engine has it loaded, and the server reach-checks only the cell the
 -- client named, so a client naming its own cell and a far object's ref reached that object
@@ -228,6 +241,27 @@ function shared.followersWalkTo(prevCell, cellKey, from, to)
     return dx * dx + dy * dy + dz * dz <= shared.FOLLOW_RANGE * shared.FOLLOW_RANGE
 end
 
+-- Finding 025: RECALL AND THE INTERVENTIONS LEAVE THE FOLLOWERS BEHIND, as vanilla does
+-- (ActionTeleport's teleportFollowers is false for them, true for a door and for travel). The
+-- client's engine notes such a move of the player (mp.takeSelfLoneTeleport, with `at` = when it
+-- was taken); it explains the jump it is declaring when it is recent (SCRIPT_MOVE_S), in the same
+-- cell and put the player within SNAP of where they now are. The jump's PlayerCellChange then
+-- says `alone`, and the peer does not carry the avatar's followers (shared.carriesFollowers).
+function shared.loneJump(lone, cellKey, x, y, z, now)
+    if type(lone) ~= 'table' or type(lone.at) ~= 'number' or now - lone.at > shared.SCRIPT_MOVE_S then return false end
+    if lone.cellKey ~= cellKey or type(lone.x) ~= 'number' or type(lone.y) ~= 'number' or type(lone.z) ~= 'number' then return false end
+    local dx, dy, dz = x - lone.x, y - lone.y, z - lone.z
+    return dx * dx + dy * dy + dz * dz <= 256 * 256
+end
+
+-- Does the peer carry a leader's followers along on this move? Not on a lone teleport (finding
+-- 025), not on a short open-world hop (OT3-1002); otherwise yes (a door, travel, a script's
+-- PositionCell of the leader).
+function shared.carriesFollowers(prevCell, cellKey, from, to)
+    if type(to) == 'table' and to.alone == true then return false end
+    return not shared.followersWalkTo(prevCell, cellKey, from, to)
+end
+
 -- OT3-1004: A CARRIED FOLLOWER LANDS A BODY'S WIDTH BEHIND ITS LEADER, NOT ON ITS SPOT. The
 -- follow-teleport (global.lua MP_PlayerCellChange) carries the followers through a door or on
 -- travel onto the leader's exact landing point, as vanilla's ActionTeleport does. Physics then
@@ -339,6 +373,161 @@ function shared.wolfRestoreBase(b, wolfRecord, alreadyWolf, mult)
     mult = tonumber(mult)
     if not mult or mult <= 0 then mult = 2 end
     return b / mult
+end
+
+-- OT3-1063 (sp-with-friends 004): WHAT A USE PRESS IN THE SPELL STANCE CASTS. The selected spell,
+-- else the selected enchanted item (a ring, a scroll: cast with the same press). Only spells were
+-- said, so an item's cast left the server no trace (connection.ts lastCastAt): a Recall ring or a
+-- scroll of Intervention landing in the same cell was refused as an unexplained teleport, the
+-- player put back and flagged (cell_jump). An item is named by its record id, as its hits are
+-- (combat.ts knowsSource 'item'). Nil: nothing selected. The getters may throw (an old engine).
+function shared.pressedCast(getSpell, getItem)
+    local okS, spell = pcall(getSpell)
+    if okS and spell and spell.id then return { spellId = spell.id, kind = 'spell' } end
+    local okI, item = pcall(getItem)
+    local okR, rid = pcall(function() return item and item.recordId end)
+    if okI and okR and type(rid) == 'string' and rid ~= '' then return { spellId = rid, kind = 'enchant' } end
+    return nil
+end
+
+-- OT3-1063 (finding 038): THE PARTY'S TRAVEL FARE IS PER HEAD. The engine's Travel window prices
+-- a trip for the traveller AND their followers (travelwindow.cpp: price *= 1 + followers), so the
+-- leader's gold drop is the fare of the leader's whole group. The server charges each party member
+-- who follows the fare it is sent (social.ts offerFollow / partyFollow): a leader with two
+-- companions charged every member three fares. `followers` is mp.travelFollowers() read as the
+-- window opened (when it priced the trip). Rounded to the nearest gold; never below 0.
+function shared.perHeadFare(drop, followers)
+    drop = tonumber(drop) or 0
+    if drop <= 0 then return 0 end
+    local n = tonumber(followers) or 0
+    if n ~= n or n < 0 then n = 0 end
+    n = math.min(math.floor(n), 50)
+    return math.floor(drop / (1 + n) + 0.5)
+end
+
+-- Finding 152: A CELL CHANGE IS A BOUGHT TRIP only when gold left the pack (the Travel window never
+-- sells one for less than 1 gold: travelwindow.cpp max(1, price), getBarterOffer max(1, offer)) and
+-- the jump is not a script's PositionCell (a Propylon index, a quest) or a lone teleport (Recall,
+-- Intervention). The watch outlives the window by 3 s, so a leader who closed the Travel window
+-- without buying and then cast Recall, used a door or a Propylon, offered the party a FREE follow
+-- (fare 0) to wherever they went, a Mark or a chamber the member holds no index for.
+function shared.tripBought(drop, scriptCause, alone)
+    drop = tonumber(drop) or 0
+    if drop ~= drop or drop < 1 then return false end
+    return not scriptCause and not alone
+end
+
+-- Finding 082: THE GAME HOURS A TRIP TAKES, as the Travel window spends them
+-- (mwgui/travelwindow.cpp): from an exterior NPC (a strider, a boat) floor(flat distance /
+-- fTravelTimeMult) hours rested and advanced; a guild guide (an interior NPC) none. The leader's
+-- client sends it with PartyTravel, so a member who follows the trip spends the same hours: their
+-- clock reaches the leader's and the journey's rest heals them, instead of arriving hours "early".
+-- `from`/`to`: positions (x, y); `exterior`: the NPC's cell was an exterior; `mult`: the GMST.
+function shared.travelHours(from, to, exterior, mult)
+    if not exterior or type(from) ~= 'table' and type(from) ~= 'userdata' then return 0 end
+    if type(to) ~= 'table' and type(to) ~= 'userdata' then return 0 end
+    local fx, fy, tx, ty = tonumber(from.x), tonumber(from.y), tonumber(to.x), tonumber(to.y)
+    mult = tonumber(mult)
+    if not (fx and fy and tx and ty and mult) or mult <= 0 then return 0 end
+    local h = math.floor(math.sqrt((tx - fx) ^ 2 + (ty - fy) ^ 2) / mult)
+    if h ~= h or h < 0 then return 0 end
+    return math.min(h, 24)
+end
+
+-- Finding 064: does an ordered StopCombat KEEP this AI package? It ends the Combat package aimed
+-- at the reporter's body (`target`) and, with `npcs`, every Combat package aimed at an NPC or a
+-- creature (isPlayerFn(target) false): "Falco Galenus"->StopCombat after the Baslod fight the
+-- same script started. A fight with another player's body goes on.
+function shared.stopCombatKeeps(pkg, target, npcs, isPlayerFn)
+    if type(pkg) ~= 'table' or pkg.type ~= 'Combat' then return true end
+    if target ~= nil and pkg.target == target then return false end
+    if npcs and pkg.target ~= nil and not isPlayerFn(pkg.target) then return false end
+    return true
+end
+
+-- Finding 065: A CLIENT-CLASS SCRIPT'S Set/Mod<Attribute> OR Set/Mod<Skill> ON A SHARED NPC, carried
+-- out by the holder (companion.lua MP_ScriptOrderSelf, kind 'stat'): karrodScript's Ra'tesh bribe
+-- (Strength -40, Speed -30, Short Blade, Block, Medium Armor -20), ColonyAssassin's Falco (Agility 5,
+-- Willpower 40), mastriusScript's curse. Returns the stats table ('attributes' | 'skills') and the
+-- new base, or nil for anything else (a dynamic stat, an unknown id, a bad value). A base never
+-- goes below 0, as the opcodes' modStat.
+shared.BASE_ATTRIBUTES = { strength = true, intelligence = true, willpower = true, agility = true, speed = true,
+    endurance = true, personality = true, luck = true }
+shared.BASE_SKILLS = { block = true, armorer = true, mediumarmor = true, heavyarmor = true, bluntweapon = true,
+    longblade = true, axe = true, spear = true, athletics = true, enchant = true, destruction = true, alteration = true,
+    illusion = true, conjuration = true, mysticism = true, restoration = true, alchemy = true, unarmored = true,
+    security = true, sneak = true, acrobatics = true, lightarmor = true, shortblade = true, marksman = true,
+    mercantile = true, speechcraft = true, handtohand = true }
+function shared.baseStatOrder(stat, op, value, base)
+    local s = string.lower(tostring(stat or ''))
+    local group = shared.BASE_ATTRIBUTES[s] and 'attributes' or (shared.BASE_SKILLS[s] and 'skills') or nil
+    if not group then return nil end
+    local v = tonumber(value)
+    if not v or v ~= v or math.abs(v) > 1000 then return nil end
+    local nb
+    if op == 'set' then nb = v
+    elseif op == 'mod' then nb = (tonumber(base) or 0) + v
+    else return nil end
+    return group, math.max(0, nb)
+end
+
+-- Finding 063 follow-up (s1342, release 8 proof): THE RESTORE COUNTED A LEARNED ABILITY TWICE.
+-- An ability's Fortify Attribute / Fortify Skill is applied to the BASE (Flag_AffectsBaseValues),
+-- and the stored base includes it. identity.lua applyPhase2 writes the stored base, then empties
+-- the spellbook and the active spells (mp.clearActiveSpells: each ACTIVE ability takes its points
+-- back off the base) and adds the record's spells (each ability puts its points on the base on the
+-- next update). That nets to the stored value only for an ability that was active when the base
+-- was written -- one buildPlayer granted (race, birthsign). An ability the character LEARNED (a
+-- vampire's attributes, skills and clan specials; mooncalf ability in s1342) was not active yet:
+-- its points were added on top of a base that already held them, on every relog (live: 55 -> 80
+-- -> 105 Agility over two relogs, s9901 probe on the release 8 images). And an active ability the
+-- record does not hold took its points off a base that never had them.
+-- Returns stat id -> the shift to add to the stored base before writing it: + the points of each
+-- active base-affecting spell the record does not keep, - the points of each record ability that
+-- is not active yet. `active` = { { id = spellId, effects = { { stat =, mag = } } } } (only spells
+-- that affect base values); `recordIds` = the record's spell ids; `abilityOf(id)` = the same
+-- effects list for an ABILITY record, nil for anything else. Ids are compared without case.
+function shared.abilityRestoreShift(active, recordIds, abilityOf)
+    local shift, activeIds, keep = {}, {}, {}
+    local function add(effects, sign)
+        for _, e in ipairs(effects or {}) do
+            local m = tonumber(e.mag)
+            if type(e.stat) == 'string' and m and m == m and m > 0 then
+                shift[e.stat] = (shift[e.stat] or 0) + sign * m
+            end
+        end
+    end
+    for _, id in ipairs(recordIds or {}) do keep[string.lower(tostring(id))] = true end
+    for _, sp in ipairs(active or {}) do
+        local id = string.lower(tostring(sp.id))
+        activeIds[id] = true
+        if not keep[id] then add(sp.effects, 1) end
+    end
+    local seen = {}
+    for _, id in ipairs(recordIds or {}) do
+        local k = string.lower(tostring(id))
+        if not activeIds[k] and not seen[k] then
+            seen[k] = true
+            local effects = abilityOf and abilityOf(id) or nil
+            if effects then add(effects, -1) end
+        end
+    end
+    return shift
+end
+
+-- OT3-1613 (finding 142): the first Escort package (with a destination) aimed at `targetId` in an
+-- actor's package stack, walked by `forEach(cb)` (I.AI.forEachPackage). Not the active package: a
+-- fight puts AiCombat on top and keeps the escort under it. Nil when there is none.
+function shared.escortPackageFor(forEach, targetId)
+    local found = nil
+    pcall(forEach, function(p)
+        if found then return end
+        local ok, hit = pcall(function()
+            return p.type == 'Escort' and p.destPosition ~= nil and p.target ~= nil and p.target.id == targetId
+        end)
+        if ok and hit then found = p end
+    end)
+    return found
 end
 
 return shared

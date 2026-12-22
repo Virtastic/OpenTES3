@@ -31,7 +31,9 @@
 // boot's [Camera] field of view), and the same yaw on the way out against the way back. Per tier
 // objshadow is read against base (compareSwim: "not worse" when every number is within 0.5 points).
 //
-// Out, in wasm-build/harness-out/shadow-swim/: <variant>-<view>-{before,still,turn-now,turn,
+// OT3-1415: both renderers (HARNESS_RENDERER=both, on an OMW_WEBGPU=1 engine) and a turning verdict:
+// MEASURE_SWIM_TURN_MAX=<share> fails a view whose turn-step p95 or same-yaw out/back max exceeds it.
+// Out, in wasm-build/harness-out/shadow-swim/<webgl2|webgpu>/: <variant>-<view>-{before,still,turn-now,turn,
 // walk-now,walk}.png, <variant>-<view>-<leg>[-now]-diff.png (the heat map, the mask outlined in
 // green), <variant>-<view>-turn-worststep.png (the turn step that changed most, the yaw removed:
 // magenta changed, blue not compared), strips/<variant>-<view>-{turn,walk}-NN.png (the strips;
@@ -49,6 +51,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { measuring, num } from './_measure.mjs';
+import { webgpuMode } from '../gpu-modes.mjs';
 import { runLine } from './_trib.mjs';
 import { poseNow, reachPose, setupCamera } from './_fixedpose.mjs';
 import { compareImages, decodePng, encodePng, sceneStats } from '../image-diff.mjs';
@@ -58,7 +61,13 @@ import { GROUND_MASK, buildSwimPlan, compareSwim, foldDeg, fovOf, legPairs, mask
   stripName, swimMinutes, swimSheet, viewSummary, walkDone, warpDiffImage } from '../shadow-swim.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-const OUT = join(ROOT, 'wasm-build', 'harness-out', 'shadow-swim');
+// OT3-1415: one output dir per renderer, so HARNESS_RENDERER=both keeps the WebGL2 and the WebGPU
+// pass side by side (shadow-swim/webgl2, shadow-swim/webgpu).
+const RENDERER = webgpuMode(process.env.SMOKE_GL) ? 'webgpu' : 'webgl2';
+const OUT = join(ROOT, 'wasm-build', 'harness-out', 'shadow-swim', RENDERER);
+// OT3-1415: turning in place is judged when MEASURE_SWIM_TURN_MAX is set (a share, e.g. 0.01): every
+// view's turn-step p95 and its same-yaw out/back maximum must stay at or under it. Unset: not judged.
+const TURN_MAX = process.env.MEASURE_SWIM_TURN_MAX ? num('MEASURE_SWIM_TURN_MAX', undefined) : null;
 const list = (name) => (process.env[name] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const numOr = (name) => (process.env[name] ? num(name, undefined) : undefined);
 const SETTLE_S = num('MEASURE_SETTLE_S', 15);
@@ -356,6 +365,12 @@ export default async function run(ctx) {
       const diffOf = (leg) => legs.find((l) => l.leg === leg && l.settled)?.diff ?? null;
       results[r.variant][view] = { summary, legs, shots: rec.shots, turn: { ...rec.turn, strip: undefined }, walked: rec.walked ? { ...rec.walked, strip: undefined } : null,
         diffs: { still: diffOf('still'), turn: diffOf('turn'), walk: diffOf('walk') }, strips: { turn: rec.turn?.strip ?? [], walk: rec.walked?.strip ?? [] } };
+      if (TURN_MAX !== null) {
+        for (const [what, v] of [['turn step p95', summary.turnStepP95], ['same yaw out/back max', summary.turnPathMax]]) {
+          if (!Number.isFinite(v)) r.problems.push(`${view}: ${what} not measured (${RENDERER})`);
+          else if (v > TURN_MAX) r.problems.push(`${view}: ${what} ${v} over MEASURE_SWIM_TURN_MAX ${TURN_MAX} (${RENDERER}: the shadows move while turning in place)`);
+        }
+      }
       ctx.log(`${r.variant} ${view}: still ${summary.still}, turn ${summary.turnNow}/${summary.turnReturn}, walk ${summary.walkNow}/${summary.walkReturn} (now/settled); `
         + `turn steps p50 ${summary.turnStepP50} p95 ${summary.turnStepP95} max ${summary.turnSteps.max}; same yaw out/back max ${summary.turnPathMax}`);
     }
@@ -365,7 +380,7 @@ export default async function run(ctx) {
     ctx.log(`READING ${x.tier} ${x.view}: ${x.variant} vs ${x.base}: ${JSON.stringify(x.delta)} -> ${x.notWorse === null ? `no reading (${x.missing.join(', ')})` : x.notWorse ? 'not worse' : `worse (${x.worse.join('; ')})`}`);
   }
   const failures = runs.flatMap((r) => r.problems.map((p) => `${r.name} ${r.query}: ${p}`));
-  const index = { measure: 'shadow-swim', ticket: 'OT3-985', window: windowSize, smokeGl: process.env.SMOKE_GL ?? null, hour: HOUR, stillS: STILL_S, mask: GROUND_MASK,
+  const index = { measure: 'shadow-swim', ticket: 'OT3-985', renderer: RENDERER, turnMax: TURN_MAX, window: windowSize, smokeGl: process.env.SMOKE_GL ?? null, hour: HOUR, stillS: STILL_S, mask: GROUND_MASK,
     opts: PLAN.opts, turn: PLAN.turn, walk: PLAN.walk, variants: PLAN.variants, views: PLAN.views, pairs: PLAN.pairs,
     boots: runs.map(({ views, ...r }) => r), results, readings, pass: failures.length === 0, failures };
   writeFileSync(join(OUT, 'index.json'), JSON.stringify(index, null, 2) + '\n');

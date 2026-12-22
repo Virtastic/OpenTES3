@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-776: SKILL INCREASES ADVANCE LEVEL PROGRESS IN MULTIPLAYER (reported on v1: "levelling Long
 // Blade by fighting doesn't advance the level bar in multiplayer, after inviting a friend").
 // The client counts each major/minor skill rise into NpcStats' level progress and declares it on

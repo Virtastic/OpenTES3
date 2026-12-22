@@ -11,7 +11,7 @@
 #                           chooser does (launcher.html singlePlayerOn).
 #   SP_GATEWAY=any|down     down: also assert the gateway is NOT answering (/worlds is not a
 #                           directory), proving the checks above passed without it.
-#   SP_REQUIRE_BR=1|0       1 (default): openmw.{js,wasm,data} must come back brotli-encoded to
+#   SP_REQUIRE_BR=1|0       1 (default): openmw.{js,wasm,data} and openmw-demo.{js,data} must come back brotli-encoded to
 #                           a browser that accepts br (the engine image ships the .br siblings).
 #
 # What it asserts, and why each one:
@@ -30,6 +30,8 @@
 #      brotli answer; CORP present (the isolated page may only load what allows it); the root
 #      page files streamfs.js, storagealias.js (OT3-713), l10n.js (OT3-721), waitoverlay.js (OT3-482), spsaves.js, spmods.js, modlib.mjs, mods.html: 200, right type,
 #      Cache-Control no-cache (never immutable), mods.html with COOP/COEP like the other pages.
+#      OT3-1072: the same for the free demo's own package (index.html `__DEMO_VER` -> demo/<hash>/,
+#      or the root when unstamped): openmw-demo.js and openmw-demo.data, now out of openmw.data.
 #   4. index.html?nomw (the free demo) answers 200 with NO redirect, and is the game, not a
 #      sign-in page.
 #   5. retail game data is never handed to an anonymous visitor: /mwdata-manifest.json and
@@ -111,7 +113,9 @@ VER=$(sed -n 's/.*var __ENGINE_VER = "\([^"]*\)".*/\1/p' <<<"$IDX" | head -1)
 DIR=""
 case "$VER" in ""|_*) DIR="" ;; *) DIR="e/$VER/" ;; esac
 [ -n "$VER" ] && pass "engine version ${VER} (${DIR:-site root})" || fail "engine version" "index.html names no __ENGINE_VER"
-for f in openmw.js openmw.wasm openmw.data; do
+# One served package file (<dir>/<name>): 200 with the right type, plain and brotli, CORP, .br sibling.
+package_file() {
+  local DIR="$1" f="$2" ctre u H s ct ce
   case "$f" in
     *.js) ctre='^(text|application)/javascript' ;;
     *.wasm) ctre='^application/wasm' ;;
@@ -136,7 +140,19 @@ for f in openmw.js openmw.wasm openmw.data; do
   if [ "$s" = 200 ]; then pass "$DIR$f.br 200"
   elif [ "$SP_REQUIRE_BR" = 1 ]; then fail "$DIR$f.br" "status $s"
   else pass "$DIR$f.br absent (not required here)"; fi
-done
+}
+for f in openmw.js openmw.wasm openmw.data; do package_file "$DIR" "$f"; done
+# OT3-1072: the free demo's own package, where the page names it (index.html `__DEMO_VER` ->
+# demo/<hash>/, or the root when unstamped). openmw.data no longer carries the demo, so ?nomw
+# boots only if these two are served.
+DVER=$(sed -n 's/.*var __DEMO_VER = "\([^"]*\)".*/\1/p' <<<"$IDX" | head -1)
+if [ -z "$DVER" ]; then
+  fail "demo version" "index.html names no __DEMO_VER: the ?nomw demo's package cannot be found"
+else
+  DDIR=""; case "$DVER" in _*) DDIR="" ;; *) DDIR="demo/$DVER/" ;; esac
+  pass "demo package version ${DVER} (${DDIR:-site root})"
+  for f in openmw-demo.js openmw-demo.data; do package_file "$DDIR" "$f"; done
+fi
 # Stable-named page files at the site root: 200, the right type, and NOT cached for a year
 # (they keep their names across releases; "immutable" ran old scripts against new HTML).
 # streamfs.js moved into the content-versioned engine directory (e/<hash>/, immutable by design);

@@ -467,6 +467,7 @@ namespace MWRender
         virtual void setVampire(bool vampire) {}
         /// A value < 1 makes the animation translucent, 1.f = fully opaque
         void setAlpha(float alpha);
+        float getAlpha() const { return mAlpha; } // OT3-1538: the test hook mp.testActorFade reads it
         virtual void setPitchFactor(float factor) {}
         virtual void attachArrow() {}
         virtual void detachArrow() {}

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // Exit is a DELIBERATE departure: the page sends PlayerLeaving and navigates away. The server
 // used to wait for the socket close to take the character out of the world, and behind a proxy

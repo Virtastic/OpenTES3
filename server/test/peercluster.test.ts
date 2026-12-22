@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-500 (peer cluster Stage 1): the ring a live anchor loads ([simPeer] ringMargin), one core
 // per peer ([simPeer] cpuCores), and the two border-correctness fixes later stages build on: a
 // non-owner peer puppets the border cells it loads (it gets the owner's actor stream), and a blow

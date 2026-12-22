@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // "This server hands out the files" — the half of the wizard's delivery step that was never
 // wired. These cover the two things that make it work (a manifest, and ranged reads) and the
 // two that keep it safe (the operator's answer gates it, and the path cannot escape).
@@ -7,6 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,9 +27,10 @@ function fixture(): string {
 /** Boot the route on a real server, the way the rest of the suite does. */
 async function serve(
   dir: string, model: string, modDoc?: () => import('../src/core/mods').ModDoc, meshCleanup?: () => boolean,
+  meshCollisionFixes?: () => boolean,
 ): Promise<{ base: string; stop(): Promise<void> }> {
   const route = mwDataRoutes({ gameDataDir: dir, mayServe: () => model === 'serve', ...(modDoc ? { modDoc } : {}),
-    ...(meshCleanup ? { meshCleanup } : {}) });
+    ...(meshCleanup ? { meshCleanup } : {}), ...(meshCollisionFixes ? { meshCollisionFixes } : {}) });
   const srv: Server = createServer((req, res) => {
     void (async () => {
       if (!(await route(req, res, new URL(req.url ?? '/', 'http://x')))) { res.writeHead(404); res.end(); }
@@ -227,6 +229,37 @@ test('OT3-210: mwdata-mods.json carries engine.meshCleanup from the server', asy
   finally { await bare.stop(); }
 });
 
+// OT3-1131: [engine] meshCollisionFixes changes what collides, so it rides beside meshCleanup and
+// every browser loads the collision the peer does. On is an answer on its own (served with no mods:
+// a page that got the 404 would keep the engine default, off, and disagree with the peer).
+test('OT3-1131: mwdata-mods.json carries engine.meshCollisionFixes from the server', async () => {
+  const dir = fixture();
+  const none = () => ({ version: 2 as const, entries: [{ file: 'Morrowind.esm', enabled: true }], mods: [] });
+  const on = await serve(dir, 'serve', none, () => true, () => true);
+  try {
+    const r = await fetch(`${on.base}/mwdata-mods.json`);
+    assert.equal(r.status, 200);
+    assert.deepEqual((await r.json() as { engine: unknown }).engine, { meshCleanup: true, meshCollisionFixes: true });
+  } finally { await on.stop(); }
+  // Off and cleanup on: the defaults, nothing to say, the 404 older pages expect.
+  const off = await serve(dir, 'serve', none, () => true, () => false);
+  try { assert.equal((await fetch(`${off.base}/mwdata-mods.json`)).status, 404); } finally { await off.stop(); }
+  // With a mod: read per request, and part of the cache key.
+  mkdirSync(join(dir, 'mods', 'a-mod'), { recursive: true });
+  writeFileSync(join(dir, 'mods', 'a-mod', 'A.esp'), 'plugin');
+  const withMod = () => ({ version: 2 as const, entries: [], mods: [{
+    slug: 'a-mod', name: 'A', archive: '', source: '', installedAt: '', enabled: true,
+    plugins: [{ file: 'A.esp', enabled: true }], archives: [], files: 1, bytes: 6 }] });
+  let flag = false;
+  const live = await serve(dir, 'serve', withMod, () => true, () => flag);
+  try {
+    const get = async () => (await (await fetch(`${live.base}/mwdata-mods.json`)).json() as { engine: unknown }).engine;
+    assert.deepEqual(await get(), { meshCleanup: true, meshCollisionFixes: false });
+    flag = true;
+    assert.deepEqual(await get(), { meshCleanup: true, meshCollisionFixes: true });
+  } finally { await live.stop(); }
+});
+
 // Backlog 178: re-installing a mod keeps the slug URL and changes the bytes. Under "immutable"
 // the browser served the old .esm out of its cache until somebody cleared it by hand.
 test('a mod file revalidates by ETag; retail stays immutable; ranges survive', async () => {
@@ -236,7 +269,7 @@ test('a mod file revalidates by ETag; retail stays immutable; ranges survive', a
   const s = await serve(dir, 'serve');
   try {
     const retail = await fetch(`${s.base}/mwdata/Morrowind.esm`);
-    assert.match(retail.headers.get('cache-control') ?? '', /immutable/);
+    srcMatch(retail.headers.get('cache-control') ?? '', /immutable/);
 
     const v1 = await fetch(`${s.base}/mwdata/mods/a-mod/A.esp`);
     assert.equal(v1.headers.get('cache-control'), 'private, no-cache');
@@ -313,7 +346,7 @@ test('OT3-523: a whole GET of a content file is compressed (br, else gzip); a Ra
     assert.equal(br.status, 200);
     assert.equal(br.h['content-encoding'], 'br');
     assert.equal(br.h.vary, 'accept-encoding');
-    assert.match(String(br.h['cache-control']), /^private/, 'never in a shared cache');
+    srcMatch(String(br.h['cache-control']), /^private/, 'never in a shared cache');
     assert.ok(br.body.length < esm.length / 10, 'smaller on the wire');
     assert.ok(brotliDecompressSync(br.body).equals(esm), 'decodes to the file');
     assert.equal((await get(s.base, { 'accept-encoding': 'br', 'if-none-match': String(br.h.etag) })).status, 304);

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-164 / OT3-525: the StoryLicense the peers get, kept between pushes. The full licence (every
 // human's row from their journal, content-table.ts storyLicence) is built on the 2 s peer pass and
 // a peer's hello. A human's cell change re-derives the MOVER's row only -- a journal does not move

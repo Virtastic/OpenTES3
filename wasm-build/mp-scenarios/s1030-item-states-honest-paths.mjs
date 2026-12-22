@@ -43,7 +43,7 @@
 //      kept_condition +1 (opentes3_item_state_raise_total fresh / _stale_total stale); A drops it
 //      and B picks it up worn to 100. A gets a Flameguard Robe at charge 40 (givecharge:) and
 //      raises it to 150 (setcharge:): the record stays within 40 + the allowed natural recharge
-//      (1/s), kept_charge +1. A gets an empty common gem, names a scamp in it on its engine
+//      (1/s), kept_charge +1 (or, OT3-1606, the claim put back on A's engine before it was declared). A gets an empty common gem, names a scamp in it on its engine
 //      (setsoul:): the record holds no soul; A drops it: forged_soul +1, one
 //      object.drop_soul_forged line, and B picks it up EMPTY (engine and record).
 //   5. A SHARED ROW (975). Both go into Arrille's Tradehouse. B opens his Barter window first and
@@ -193,10 +193,25 @@ export async function rowStacks(dataDir, cellKey, id) {
     return out;
   } finally { db.close(); }
 }
-async function rowUntil(ctx, cellKey, id, pred, what, ms = 75_000) {
+/** `rows` net of a baseline read before the leg (OT3-1605): a container's seeded stock (the census
+ *  barrel's random_pos list can roll a petty soul gem) and other containers of the cell are not the
+ *  leg's; each key/who row loses the baseline's count, and rows left at 0 drop out. */
+export function netRows(rows, base) {
+  const left = new Map();
+  for (const r of base ?? []) left.set(`${r.key}|${r.who}`, (left.get(`${r.key}|${r.who}`) ?? 0) + Number(r.n));
+  const out = [];
+  for (const r of rows) {
+    const k = `${r.key}|${r.who}`, take = Math.min(left.get(k) ?? 0, r.n);
+    left.set(k, (left.get(k) ?? 0) - take);
+    if (r.n - take > 0) out.push({ ...r, n: r.n - take });
+  }
+  return out;
+}
+async function rowUntil(ctx, cellKey, id, pred, what, ms = 75_000, base = null) {
   let last = null;
   for (const until = Date.now() + ms; Date.now() < until; await ctx.sleep(3_000)) {
     last = await rowStacks(ctx.serverDataDir, cellKey, id).catch((e) => ({ error: String(e?.message ?? e) }));
+    if (Array.isArray(last) && base) last = netRows(last, base);
     if (Array.isArray(last) && pred(last)) return last;
   }
   assert.fail(`${what}: world.db's rows of ${id} in "${cellKey}" never agreed within ${ms / 1000} s: ${JSON.stringify(last)}`);
@@ -205,6 +220,19 @@ const netObjs = async (c) => JSON.parse(await c.eval('window.omw.state.netObject
 const drained = (c) => c.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', 60_000, `the server acknowledged ${c.name}'s pack`);
 /** Expression: this client's containerItems view of `key` holds exactly `n` of `id`. */
 const viewHolds = (key, id, n) => `(function(){var v=JSON.parse(window.omw.state.containerItems||"{}")[${JSON.stringify(key)}]||{};var t=0;for(var k in v)if(k.toLowerCase()===${JSON.stringify(lc(id))})t+=Number(v[k]||0);return t===${Number(n)};})()`;
+
+// OT3-1606: LEG 4b'S VERDICT. The forged recharge is refused either way: counted kept_charge (the
+// client's declaration carried 150 and the server kept the record's charge), or the race in which
+// the peer's avatar report landed before that declaration: the server sent the record's charge
+// back (SelfItemStates) and reconcile wrote it onto A's engine, so 150 was never declared or
+// judged. That second shape is the cheat refused too, when A's record stayed within the natural
+// allowance AND A's engine was put back below the claim. Anything else fails.
+export function rechargeRefused({ keptDelta, recordCharge, engineCharge, allowed, claim }) {
+  if (keptDelta > 0) return 'kept_charge';
+  const rec = Number(recordCharge), eng = Number(engineCharge);
+  if (Number.isFinite(rec) && Number.isFinite(eng) && rec <= allowed && rec < claim - 1 && eng < claim - 1) return 'put_back';
+  return null;
+}
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -311,9 +339,6 @@ export default async function run(ctx) {
   ctx.log('ok 1 (OT3-965): the filled gem dropped and picked up keeps its soul; judged by the record, not forged');
 
   // ================================================================ 2. the barrel (969, 972)
-  await give(ctx, a, GEM, 1); // an EMPTY petty gem: the client's own new stack
-  await drained(a);
-  await gemsAre(a, MARKS[0], { filled: 1, empty: 1 }, 'leg 2: after the empty gem was given');
   await a.eval('window.omw.state.chestAdopted = ""; 1');
   await a.cmd(`chest:adopt:${BARREL.id}`);
   await a.waitFor('String(window.omw.state.chestAdopted||"") !== ""', STEP, 'A: chest:adopt ran');
@@ -342,6 +367,21 @@ export default async function run(ctx) {
     assert.equal(String(await a.eval('window.omw.state.chestTakeAll')), `${id}=${n}`, `${why}: the native take did not move the ${n} ${id} the barrel holds`);
     await a.waitFor(viewHolds(key, id, 0), STEP, `${why}: the server never committed the take from A's view of the barrel`);
   };
+  // OT3-1605: the barrel's random_pos list can roll a petty soul gem (empty), so the barrel may hold
+  // one before A puts anything. A takes the seeded gems first and keeps one as the leg's empty gem
+  // (the give is only for a barrel that rolled none); the rows are judged net of what is left.
+  await openBarrel(a, 'leg 2: the barrel as seeded');
+  const seeded = Number(await a.eval(`(function(){var v=JSON.parse(window.omw.state.containerItems||"{}")[${JSON.stringify(key)}]||{};var t=0;for(var k in v)if(k.toLowerCase()===${JSON.stringify(GEM)})t+=Number(v[k]||0);return t;})()`));
+  assert.ok(seeded <= 1, `leg 2: the barrel was seeded with ${seeded} ${GEM}; a random_pos roll gives one, the leg handles 0 or 1`);
+  if (seeded > 0) {
+    await takeAll(GEM, seeded, 'leg 2: the seeded gem out of the barrel');
+    ctx.log(`  leg 2: the barrel rolled ${seeded} empty ${GEM}; A took it as the leg's empty gem`);
+  } else {
+    await give(ctx, a, GEM, 1); // an EMPTY petty gem: the client's own new stack
+  }
+  await drained(a);
+  await gemsAre(a, MARKS[0], { filled: 1, empty: 1 }, 'leg 2: after the empty gem was given or taken from the barrel');
+  const rowBase = await rowStacks(ctx.serverDataDir, BARREL.cellKey, GEM);
   const named0 = { put: await m('opentes3_container_named_stacks_total', /op="put".*result="matched"|result="matched".*op="put"/),
     take: await m('opentes3_container_named_stacks_total', /op="take".*result="matched"|result="matched".*op="take"/) };
   const moved = new Set();
@@ -354,7 +394,7 @@ export default async function run(ctx) {
     await gemsAre(a, MARKS[0], kind === 'filled' ? { filled: 0, empty: 1 } : { filled: 1, empty: 0 }, `${why}: after A put the ${kind} gem into the barrel`);
     // The one that went in is in the barrel's row, with its soul if it had one (OT3-969).
     await rowUntil(ctx, BARREL.cellKey, GEM, (rows) => rows.length === 1 && rows[0].n === 1 && tally(rows[0].st, SOUL).filled === (kind === 'filled' ? 1 : 0) && tally(rows[0].st, SOUL).other === 0,
-      `${why}: the barrel's row should hold the ${kind} gem`);
+      `${why}: the barrel's row should hold the ${kind} gem`, undefined, rowBase);
     await takeAll(GEM, 1, why);
     await gemsAre(a, MARKS[0], { filled: 1, empty: 1 }, `${why}: after A took the ${kind} gem back`);
     moved.add(kind);
@@ -369,7 +409,7 @@ export default async function run(ctx) {
   await a.waitFor(viewHolds(key, GEM, 2), STEP, 'leg 2: the second of both gems never reached the barrel');
   await recordUntil(ctx, MARKS[0], GEM, (r) => r.n === 0 && r.states.length === 0, "leg 2: with both gems in the barrel, A's record still holds a petty gem or its state");
   await rowUntil(ctx, BARREL.cellKey, GEM, (rows) => rows.length === 1 && rows[0].n === 2 && tally(rows[0].st, SOUL).filled === 1,
-    "leg 2: the barrel's row should hold both gems, one with the soul");
+    "leg 2: the barrel's row should hold both gems, one with the soul", undefined, rowBase);
   await drained(a);
   await ctx.sleep(3_000);
   a = await relogFresh(ctx, a, 'is-a', BOOT);
@@ -451,15 +491,39 @@ export default async function run(ctx) {
   await recordUntil(ctx, MARKS[0], ROBE, (r) => r.n === 1 && Number(r.states[0]?.charge) >= CHARGE_SET - 1 && Number(r.states[0]?.charge) <= allowed(),
     `leg 4b: A's record should hold the ${ROBE} at charge ${CHARGE_SET} (the client's grant)`);
   const keptCh0 = await kept('charge');
+  // Which rule took the claim when it was not kept: each judged result of both paths, as deltas.
+  const RESULTS = ['natural', 'recharge', 'repair', 'picked', 'parked', 'kept_charge'];
+  const judgedNow = async () => {
+    const o = {};
+    for (const [path, name] of [['fresh', 'opentes3_item_state_raise_total'], ['stale', 'opentes3_item_state_stale_total']]) {
+      for (const r of RESULTS) o[`${path}:${r}`] = await m(name, new RegExp(`result="${r}"`));
+    }
+    return o;
+  };
+  const judged0 = await judgedNow();
   await a.eval('window.omw.state.itemStateSet = ""; 1');
   await a.cmd(`setcharge:${ROBE}:${CHARGE_FULL}`);
   await a.waitFor('String(window.omw.state.itemStateSet||"") !== ""', STEP, 'leg 4b: setcharge: answered');
   assert.equal(String(await a.eval('window.omw.state.itemStateSet')), `ok:${ROBE}`, 'leg 4b: setcharge: did not write the charge');
-  for (const until = Date.now() + 30_000; Date.now() < until && (await kept('charge')) <= keptCh0;) await ctx.sleep(1_000);
-  assert.ok(await kept('charge') > keptCh0, `leg 4b: a recharge to ${CHARGE_FULL} with no cause was not counted kept_charge`);
+  // OT3-1606: judged until kept_charge counts, or until the claim is seen put back (the race in
+  // which the avatar's report overtook A's declaration: see rechargeRefused).
+  let refusal = null;
+  for (const until = Date.now() + 30_000; Date.now() < until && !refusal;) {
+    await ctx.sleep(1_000);
+    const recNow = await recordUntil(ctx, MARKS[0], ROBE, () => true, 'leg 4b: the robe on the record', 5_000).catch(() => null);
+    refusal = rechargeRefused({ keptDelta: (await kept('charge')) - keptCh0, recordCharge: recNow?.states?.[0]?.charge,
+      engineCharge: (await stacksOf(a, ROBE))[0]?.charge, allowed: allowed(), claim: CHARGE_FULL });
+    // A put-back read once may be the instant before the 150 is declared: it must hold a while.
+    if (refusal === 'put_back' && Date.now() < until - 20_000) refusal = null;
+  }
+  if (!refusal) {
+    const j1 = await judgedNow(), d = Object.fromEntries(Object.entries(j1).map(([k, v]) => [k, v - judged0[k]]).filter(([, v]) => v));
+    const rec = await recordUntil(ctx, MARKS[0], ROBE, () => true, 'leg 4b: the robe on the record', 5_000).catch((e) => e.message);
+    assert.fail(`leg 4b: a recharge to ${CHARGE_FULL} with no cause was not counted kept_charge; judged since the claim ${JSON.stringify(d)}; A's record ${JSON.stringify(rec?.states ?? rec)}; A's engine ${JSON.stringify((await stacksOf(a, ROBE))[0] ?? null)}; ${JSON.stringify(srvMatching(ctx, /item_state_(raise|stale)_unbelieved|avatar_layout_mismatch/).slice(-3)).slice(0, 600)}`);
+  }
   const rob = await recordUntil(ctx, MARKS[0], ROBE, (r) => r.n === 1 && Number(r.states[0]?.charge) <= allowed() && Number(r.states[0]?.charge) < CHARGE_FULL - 1,
     `leg 4b: after a free recharge A's record should stay within ${CHARGE_SET} + the natural recharge`);
-  ctx.log(`  leg 4b: A's record keeps the robe at ${rob.states[0]?.charge} (allowed <= ${allowed().toFixed(1)}), the claim was ${CHARGE_FULL}`);
+  ctx.log(`  leg 4b: refused by ${refusal}; A's record keeps the robe at ${rob.states[0]?.charge} (allowed <= ${allowed().toFixed(1)}), the claim was ${CHARGE_FULL}`);
   // c) A forged soul, dropped for B.
   await give(ctx, a, FORGE.id, 1);
   await drained(a);

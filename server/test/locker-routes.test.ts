@@ -1,11 +1,12 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Phase 3.5: the locker HTTP surface. The auth boundary is the point — a request's account
 // comes from the SSO-minted cookie, never the body, so nobody can name their way into
 // another account's library.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { createServer, type Server } from 'node:http';
 import { Locker } from '../src/data/locker';
 import { LockerSessionStore } from '../src/auth/identities';
@@ -75,13 +76,13 @@ test('the authorized flow: attest -> authorize', async (t) => {
   r = await call(base, '/locker/attest', aliceAuth, 'POST', { files: [FILE] });
   const att = await r.json() as { ok: boolean; statement: string };
   assert.equal(att.ok, true);
-  assert.match(att.statement, /legally purchased/);
+  srcMatch(att.statement, /legally purchased/);
 
   r = await call(base, '/locker/authorize-upload', aliceAuth, 'POST', FILE);
   const auth = await r.json() as { ok: boolean; url: string; key: string };
   assert.equal(auth.ok, true);
   assert.equal(auth.key, 'gamedata/alice/Morrowind.esm', 'per-account prefix');
-  assert.match(auth.url, /\?put$/);
+  srcMatch(auth.url, /\?put$/);
 });
 
 test('a file we do not recognize is refused — not general file hosting', async (t) => {

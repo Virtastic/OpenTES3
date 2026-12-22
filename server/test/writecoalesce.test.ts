@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-525: write coalescing (connection.ts corkTurn/uncorkTurn). Everything sent to one client
 // in one event-loop iteration leaves in one socket write, and the client still gets the same
 // WebSocket messages, byte for byte, in the same order. [limits].coalesceWrites=false restores

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-721: the string tables as the client Lua and the page read them. One source (en.json,
 // fr.json, de.json here); `npx tsx tools/gen-l10n.ts` writes the copies, and test/l10n.test.ts
 // fails while one is stale. Generated, so never edit the copies by hand.

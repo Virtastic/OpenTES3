@@ -53,6 +53,63 @@ dashboard. Logs are under `~/opentes3-work/logs/`; `file:N` is a line number in 
 | 21 Open | full sweep, human playtest, capped beta | full 0ed264dd (below); the Claude-simulated playtest (maintainer's 2026-11-30 decision): s995 PASS (`playtest3-01d9ab99.out`, `playtest6-f04bb9d2.out`, `playtest-88b3e8a1.out:633`) and s996 PASS, 265 checks, 0 failed (`playtest-88b3e8a1.out:800`); OT3-159 Merged on it | sweep 88b3e8a1 not finished; the 2.0 playtest is **invite-only** (OT3-1058, 2026-12-01, superseding the 2026-11-30 open sign-up), `maxPlayers = 30` concurrent, and is **owner** to launch; opening sign-up (OT3-161) is a later decision |
 | 22-25 | built-in performance, cleanup, WebGPU | 25: the WebGPU acceptance table below (s1002, s1013, s1020, look918 PASS; s992 PASS on WebGPU on `b7c67860`); wg 88b3e8a1: s989 Balmora parity 4/4 (ssim 0.9597-0.9936) and **OT3-811 black land fixed** on WebGL2 (0 black composite maps); s992 WebGL2 PASS | 25: s992's WebGPU pass FAILED on 88b3e8a1 (OT3-1021, a product weather bug, fix held for chain17); s1000, s1001, s1010-s1012 still open; OT3-983: WebGPU frames about 1.5x WebGL2's; WebGL2 stays the default (OT3-258) until WebGPU matches or beats it; 22 unmeasured |
 
+## Evidence 2026-12-02 evening: the live head `2dd6c723` (hotfix 4), OT3-407 gate PASSED twice
+
+Live since 2026-12-02 17:22 UTC: engine `4af5724b28c7` (WebGPU default for Chrome desktop and Edge), built from `2dd6c723`;
+test images `morrowind:h2dd6c723` / `openmw-mp:h2dd6c723` (`OMW_WEBGPU=1 TEST_HOOKS=1`). Hotfixes 2-4 since `2cdbf4ea`:
+OT3-1417, 1444, 1445, 1446, 1429, 1430, 1440, 1451, 1452, 1438, 1378, 1167, 1103, 1454 (each proven by its own scenario,
+see the tickets).
+
+| Run | Head / images | Lanes / retry | Journey list | s170 | s241 | Window (UTC) |
+|---|---|---|---|---|---|---|
+| g40rc1-2dd6c723 | `2dd6c723` / h2dd6c723 | 1 / 0, phase tables on, idle machine (load 0.7) | 40/40 PASS | PASS | PASS | 17:25-18:36 |
+| g40rc2-2dd6c723 | same | same | 40/40 PASS | PASS | PASS | 18:36-19:47 |
+
+Logs: `~/opentes3-work/logs/gate-g40rc{1,2}-2dd6c723/`. Proof runs on the same images: s728, s1340, s1480, s102 PASS;
+s1481 (OT3-1453) PASS on webgl2 and webgpu. Soaks: OT3-308 closed by the maintainer 2026-11-17; OT3-306 and the OT3-305
+migration rehearsal passed earlier (sections below). `deploy/build-prod.sh` produced verified images for each of hotfixes 3 and 4.
+
+## Evidence 2026-12-02: the live head `2cdbf4ea` (release 8 + hotfix OT3-1416)
+
+`2cdbf4ea5` is what play.opentes3.com runs: release 8 (`169dd1e1`, deployed 2026-12-01 21:49 UTC) plus the
+OT3-1416 melee fix (`35d7538c`, deployed 23:24 UTC, engine `f95c157ac270`, WebGPU on for chrome-desktop and edge). The
+commits after `35d7538c` change tests and the harness image only, so the TEST images `morrowind:h35d7538c` and
+`openmw-mp:h35d7538c` carry exactly the live product code. Script: `~/opentes3-work/gate-pair-2cdbf4ea.sh`, which runs
+`gate40.sh` twice on a worktree pinned to `2cdbf4ea5`. Every run used the Arc A750 (`HARNESS_GPU=intel`), phase tables
+`auto`, one lane and `HARNESS_RETRY=0`, so no FLAKY was possible. Nothing else used the harness during the pair. Code
+agents were editing in other worktrees, and no bake ran.
+
+An earlier pair on `169dd1e1` (release 8 without the hotfix) was stopped in run 1. s109 and s118 failed there on a real
+bug: OT3-1081's lag slack let a friend's avatar win the swing. That bug is OT3-1416, fixed and deployed before this pair.
+
+### OT3-407 gate: PASSED twice in a row on `2cdbf4ea`
+
+| Run | 40-list | s170 | s241 | Window (UTC), load at start | Verdict |
+|---|---|---|---|---|---|
+| g40rc1-2cdbf4ea | 40 passed, 0 failed (`gate-g40rc1-2cdbf4ea/journey.out:1493`) | PASS 341.0 s (`s170.out:591`) | PASS 71.9 s (`s241.out:547`) | 2026-12-01 23:26:31 - 2026-12-02 00:38:20, 0.82 | `GATE g40rc1-2cdbf4ea END 2026-12-02T00:38:20+00:00 journey=0 s170=0 s241=0` (`gate.out:17`) |
+| g40rc2-2cdbf4ea | 40 passed, 0 failed (`gate-g40rc2-2cdbf4ea/journey.out:1447`) | PASS 315.5 s (`s170.out:585`) | PASS 71.7 s (`s241.out:547`) | 2026-12-02 00:38:20 - 01:49:10, 4.46 | `GATE g40rc2-2cdbf4ea END 2026-12-02T01:49:10+00:00 journey=0 s170=0 s241=0` (`gate.out:23`) |
+
+`GATE PAIR END run1=0 run2=0` (`gate.out`). Logs are in `~/opentes3-work/logs/gate-g40rc{1,2}-2cdbf4ea/`.
+
+### Other gate items, as of 2026-12-02
+- **OT3-305 (migration rehearsal on a copy of live data):** PASS, 2026-11-17/18, as recorded below.
+- **OT3-306 (isolation soak):** PASS, 2026-11-17.
+- **OT3-308 (capacity soak):** closed by the maintainer, 2026-11-17.
+- **deploy/build-prod.sh verified images:**
+  - every release on 2026-12-01 passed `verify-images.sh`: no `omw_debug_*`, no test hooks, non-empty phase tables and `tables-stamp.json`;
+  - the hotfix images, built with `OMW_WEBGPU=1`, too (`build-prod-hotfix.out`).
+- **Unit evidence on the release 8 head `169dd1e1`:** server suite on a pinned snapshot `5023 tests, 3610 pass, 0 fail` (`npmtest-head.out`). Lua runner `4121 passed, 0 failed`.
+- **Not part of this gate, still open:** the readiness module's OT3-158 and OT3-998 (full sweep / full feature pass on the release head). That sweep runs next, and it also re-proves audit Phase 1: s445, s446 (OT3-438) and s480-s488.
+
+### Full sweep of `2cdbf4ea` (OT3-158, OT3-998; audit Phase 1)
+Two lanes with retry on, all 456 scenarios, test images h35d7538c, from 2026-12-02 01:49:58 to 12:02:15 UTC:
+`==> 392 passed, 75 failed over 2 lane(s)` (`sweep-2cdbf4ea.status`). The 75 failures (retries included) come from 40 scenarios:
+- **29 new scenarios on their first run.** They were added 2026-11-30 to 12-01 and never ran before. Each one is ticketed.
+- **11 older scenarios:** s123, s431, s460, s660, s728, s782, s810, s90, s963, s992 and s994. They are under diagnosis. s992's failure is the known black-window detector false alarm on interiors, and one real fix, OT3-1417 (an outbox overflow dropped journal and faction messages), came out of the new ones.
+
+**Audit Phase 1 met on the live head:** the main-quest kill gates s445 and s446 (OT3-438), and the nine faction first
+contracts s480-s488, all PASS (`sweep-2cdbf4ea.out`).
+
 ## Evidence 2026-11-30: RC `88b3e8a1` (chain16)
 
 `~/opentes3-work/chain16.sh` with `H=88b3e8a1`; its progress lines are `chain16.out`. Images `morrowind:h88b3e8a` +

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // /clientlog — the client's half of the conversation, in the same stream as the server's.
 //
 // Every client-side fault this project has chased was invisible from the server: a Lua handler

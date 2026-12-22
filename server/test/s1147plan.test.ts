@@ -1,20 +1,21 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1147 plays the East Empire Company's courier errand (EB_Express: Llaalam Dredil's
 // letter to J'Zhirr and back) for two players. This pins, without a browser, its shape and, on
 // the retail masters, every INFO it expects; Llaalam's and J'Zhirr's first lines for each state
 // the scenario reaches (engine order); where they stand; the planner's steps.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { checkBeside, checkLines, checkShape, choiceCond, firstLine, journalCond, plannerSteps, skipRetail, skipShape, source, type Line } from './fullgameplan';
 
 const ID = 's1147', FILE = 's1147-east-empire-courier.mjs';
 
 test('s1147: one scenario, EB_Express, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
-  assert.match(s, /QUEST = 'eb_express', LLAALAM = 'llaalam dredil', JZHIRR = "j'zhirr"/);
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /g0 \+ 75/, "Llaalam's 75 gold");
+  srcMatch(s, /QUEST = 'eb_express', LLAALAM = 'llaalam dredil', JZHIRR = "j'zhirr"/);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /g0 \+ 75/, "Llaalam's 75 gold");
 });
 
 const holds = (item: string, cmp: string) => (c: { type: string; name: string; cmp: string }[]) => c.some((x) => x.type === '5' && x.name === item && x.cmp === cmp);

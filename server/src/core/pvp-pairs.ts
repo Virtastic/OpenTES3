@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // ONE RULE FOR EVERY PLAYER-VS-PLAYER BLOW. The pvp plugin (onPlayerHit) decides relayed
 // spells on the server; melee, arrows, thrown weapons, on-strike enchantments, summons and
 // followers are resolved NATIVELY on the sim peer, which used to check only the world-wide
@@ -14,8 +14,20 @@
 /** The `name` the pvp plugin sees for these questions: it must not log a refusal per pair. */
 export const PVP_POLICY_EVENT = 'policy';
 
-/** {victimId: [attackerIds that may hurt them]}; victims nobody may hurt are left out. */
-export type PvpPairsBody = { v: Record<string, number[]> };
+/** {victimId: [attackerIds that may hurt them]}; victims nobody may hurt are left out. `pt`
+ *  (OT3-1063 finding 018): {playerId: partyId} for the players in a party, so the peer can tell a
+ *  friend's stray blow on a party member's companion from an assault (mwmp/friendlyfire.hpp). */
+export type PvpPairsBody = { v: Record<string, number[]>; pt?: Record<string, number> };
+
+/** OT3-1063 (finding 018): the party id of each listed player who is in a party. */
+export function partyTable(ids: readonly number[], partyOf: (id: number) => number | undefined): Record<string, number> {
+  const pt: Record<string, number> = {};
+  for (const id of ids) {
+    const party = partyOf(id);
+    if (typeof party === 'number' && Number.isInteger(party) && party > 0) pt[String(id)] = party;
+  }
+  return pt;
+}
 
 /** `near` (OT3-509): the attackers worth asking about for a victim (those in view of them); absent =
  *  every id. Without it the table is every ordered pair in the world. */

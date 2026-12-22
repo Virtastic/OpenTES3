@@ -27,8 +27,9 @@
 # Without it every player is the edge container's address (net/http.ts clientIp). DANGEROUS when wrong.
 trustedProxies = ["<DOCKER_SUBNET_CIDR>"]
 # cdnClientIpHeader / cdnRanges: only with the "alternative" chain in deploy/edge/README.md; both or neither.
-# DECIDE (probation, OT3-535 B). 24 h (default) on an open server: a new account cannot drop items,
-# put them in shared containers or post global chat for a day. 0 only for invited testers.
+# Probation (OT3-535 B, narrowed by OT3-1102). 24 h (default) on an open server: a new account
+# cannot post global chat for a day and chats one line per 5 s. It CAN drop and sell (OT3-1102);
+# its sales are watched ([economy] newAccountSalesHours / newAccountSalesNoteGold, observe only).
 probationHours = 24
 # DECIDE (OT3-421 / OT3-535 B "observe until a playtest shows zero false refusals"). No human
 # playtest has run yet, so the two checks that ship "enforce" for movement observe for the release:
@@ -125,6 +126,10 @@ redeclareCheck = "observe"
 
 [sharing]
 killEffectCheck = "observe"      # ships "observe"; enforce = a co-fighter outside the party loses the stage
+# Finding 061 (DECISIONS-V2 2026-12-01, delegated): the script-class table is ON in production, set
+# on the live config only once the proof run in docs/sp-with-friends/061 passed on the images being
+# shipped (off is a WARN: client-class quest scripts run on the peer for everyone or on puppets).
+scriptClasses = true
 
 # [limits] coalesceWrites = true  [C1] one socket write per loop iteration (OT3-525); open, ships on.
 
@@ -139,13 +144,14 @@ killEffectCheck = "observe"      # ships "observe"; enforce = a co-fighter outsi
 # [limits] cureCheck, pickpocketCheck, factionCheck, castCheck, progressCheck, spellCheck,
 #          reachCheck, doorLinkCheck, peerRecordIdCheck, peerPoisonCheck, itemSourceCheck, chargenCeilingCheck = "observe"
 # [rules]  fineGuardCheck = "observe"
-# [sharing] questEffectCheck = "observe", scriptClasses = false, peerStoryIsolation = true
+# [sharing] questEffectCheck = "observe", peerStoryIsolation = true
 # Enforced because they refuse only what cannot be honest:
 # [economy] merchantGoldCheck = "enforce", refuseUnownedPuts = true, containTrade = true
 # Product (decided):
 # [rules]  pvp = false, duels = true      a duel both accepted is the only player damage
 # [rules]  thiefShout = true              a reported theft's witness shouts "Thief!" (OT3-510)
 # [rules]  restSky = "shared"             one sun for everyone
+# [rules]  restClock = "character"        a rest moves the rester's own script clock in full (OT3-1096)
 # [rules]  playerCollision = "off"        strangers do not block doorways
 # [rules]  partyCredit = "adjacent"       party quest credit only one stage behind (OT3-409)
 # [economy] merchantPurse = "character"   each character its own merchant purse

@@ -47,7 +47,7 @@ import { RETAIL, standingExpr } from './_phase.mjs';
 import { converse } from './_contract.mjs';
 import { goodbye, talkTo } from './_dialogue.mjs';
 import { TRIBUNAL, pair, runLine, sameAs, seam, snapshotOf, stageByHook, stageWithin } from './_trib.mjs';
-import { atStatue, closeOut, findings, go, stageNow, statueQuiet, oneEach } from './_daedric.mjs';
+import { atStatue, clearFoes, closeOut, findings, go, stageNow, statueQuiet, oneEach } from './_daedric.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -72,6 +72,9 @@ export const AT = {
   manor: { x: -275, y: -987, z: 218 }, town: { x: -8984, y: 19160, z: 1280 },
   sea: { x: -65653, y: -26700, z: 10 }, point: { x: -70302, y: 40750, z: 600 },
 };
+// OT3-1030 (s1265 on 68b76f61): B's arrival was AT.sea + 150, x -65503, which is cell -8,-4 (the
+// boundary is -9 * 8192 = -65536): B "never arrived in -9,-4". B swims in on the west side.
+export const SEA_DX = -150;
 export const ANCHOR = { 'caldera, ghorak manor': 'terrain_rock_wg_14', '-9,-4': 'ex_dae_ruin_platform_01', '-2,2': 'furn_anvil00', '-9,4': 'terrain_rock_bc_12' };
 const WATCH = { quests: [QUEST], globals: [], actors: [DUMA, DUMA2] };
 
@@ -151,7 +154,8 @@ export default async function run(ctx) {
 
   // --- 1. the ruin's charge, B beside A.
   await to(ctx, a, SEA, 'sea', "the swim out to Boethiah's ruined shrine");
-  await to(ctx, b, SEA, 'sea', 'the bystander follows', 150);
+  await to(ctx, b, SEA, 'sea', 'the bystander follows', SEA_DX);
+  for (const c of [a, b]) await clearFoes(ctx, c, { why: "the sea's slaughterfish eat a swimmer at the head" });
   const b0 = await snapshotOf(b, { quests: [QUEST], globals: [], actors: [] });
   await atStatue(ctx, a, RUIN, QUEST, 30, { what: "Boethiah's ruined shrine" });
   ctx.log("ok: A took Boethiah's charge (DA_Boethiah 30, the topic sculptor)");
@@ -175,14 +179,15 @@ export default async function run(ctx) {
   await rebuilt(ctx, f, a, 0);
   await oneEach(ctx, f, a, b, GOLDBRAND, "Boethiah's reward");
   await ctx.sleep(5_000);
-  if (await b.eval(standingExpr(DUMA2))) f.add(`B (no ${QUEST}) sees Duma at Khartag Point: A's rebuild moved him in everyone's world`);
+  if (await b.eval(standingExpr(DUMA2))) f.add(`B (no ${QUEST}) sees Duma at Khartag Point: A's rebuild moved him in everyone's world (OT3-1165)`);
   const fixedForB = await activateAnswer(ctx, b, FIXED);
   if (!fixedForB.missed) f.add(`B (no ${QUEST}) finds the rebuilt shrine enabled at Khartag Point: A's rebuild leaked (${fixedForB.ran})`);
   else ctx.log('ok: the rebuilt shrine and Duma stand for A and not for B');
   if ((await stageNow(b, QUEST)) !== null) f.add(`A's quest wrote B's ${QUEST}: ${await stageNow(b, QUEST)}`);
 
   // --- 4. B's own quest; Duma must still be in B's Ghorak Manor.
-  await to(ctx, b, SEA, 'sea', "the swim out to Boethiah's ruined shrine", 150);
+  await to(ctx, b, SEA, 'sea', "the swim out to Boethiah's ruined shrine", SEA_DX);
+  await clearFoes(ctx, b, { why: "the sea's slaughterfish eat a swimmer at the head" });
   await atStatue(ctx, b, RUIN, QUEST, 30, { what: "Boethiah's ruined shrine" });
   await to(ctx, b, MANOR, 'manor', 'the walk to Caldera', 120);
   const dumaForB = await b.waitFor(standingExpr(DUMA), 120_000, 'x').then(() => true, () => false);

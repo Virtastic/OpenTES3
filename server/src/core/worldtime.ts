@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M7 server-owned clock (PROTOCOL.md §M7). The server is the ONLY writer of game time:
 // clients slew towards WorldTime rather than snapping, and never send the time globals
 // (M6 drops GameHour/Day/Month/Year/DaysPassed from GlobalVarUpdate for exactly this
@@ -44,6 +44,31 @@ function absDays(t: { day: number; month: number; year: number }): number {
 const EPOCH_DAYS = absDays({ year: 427, month: 8, day: 16 });
 export function daysPassed(t: { day: number; month: number; year: number }): number {
   return Math.max(1, absDays(t) - EPOCH_DAYS + 1);
+}
+
+/** OT3-1063 finding 100: the part of a character's rest offset its CLOCK applies (m7.ts offsetBody's
+ *  `clock`): all of it under [rules] restClock = 'character' (default) with the shared sky, else
+ *  the sky's part (whole days under the shared sky, all of it under restSky = 'personal'). */
+export function clockOffsetHours(hours: number, restSky?: 'shared' | 'personal', restClock?: 'character' | 'sky'): number {
+  if (!Number.isFinite(hours) || hours <= 0) return 0;
+  if (restSky === 'personal') return hours;
+  return (restClock ?? 'character') === 'character' ? hours : Math.floor(hours / 24) * 24;
+}
+
+/** OT3-1063 finding 100: the calendar `hours` after `t` (never back), on the MW calendar. */
+export function calendarAfter(t: { gameHour: number; day: number; month: number; year: number }, hours: number): { day: number; month: number; year: number } {
+  let { day, month, year } = t;
+  let days = Math.floor((t.gameHour + Math.max(0, Number.isFinite(hours) ? hours : 0)) / 24);
+  if (days > MAX_ROLL_DAYS) days = MAX_ROLL_DAYS;
+  while (days-- > 0) {
+    day += 1;
+    if (day > (MONTH_DAYS[month - 1] ?? 30)) {
+      day = 1;
+      month += 1;
+      if (month > 12) { month = 1; year += 1; }
+    }
+  }
+  return { day, month, year };
 }
 
 interface ClockCtx {

@@ -22,6 +22,8 @@
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/settings/values.hpp>
+
+#include "webscene.hpp"
 #include <components/shader/shadermanager.hpp>
 #include <components/stereo/multiview.hpp>
 #include <components/stereo/stereomanager.hpp>
@@ -531,7 +533,24 @@ namespace MWRender
                 if (technique && technique->getName() == "adjustments")
                 {
                     setUniform(technique, "uGamma", gamma);
-                    break;
+                    // OT3-1104: the pass's own 8-bit output gets half a step of noise too, so the
+                    // gamma lift fills the dark levels it would otherwise skip ([Shaders] web scene dither).
+                    setUniform(technique, "uDither", Settings::shaders().mWebSceneDither.get() ? 1.0f : 0.0f);
+                    // OT3-1110: the shoulder's white point (1 = identity, always on an 8-bit scene).
+                    setUniform(technique, "uWhite",
+                        WebScene::whitePoint(
+                            Settings::postProcessing().mWebWhitePoint.get(), WebScene::floatSceneActive()));
+                    // OT3-1110 step 2: the filmic curve in place of the shoulder (float scene only).
+                    setUniform(technique, "uFilmic",
+                        WebScene::filmic(Settings::postProcessing().mWebFilmic.get(), WebScene::floatSceneActive())
+                            ? 1.0f
+                            : 0.0f);
+                }
+                else if (technique && technique->getName() == sEyeAdaptationTechnique)
+                {
+                    // OT3-1110 step 3: eye adaptation's clamps, in stops.
+                    setUniform(technique, "uBrighten", Settings::postProcessing().mWebAdaptationBrighten.get());
+                    setUniform(technique, "uDarken", Settings::postProcessing().mWebAdaptationDarken.get());
                 }
             }
         }
@@ -628,6 +647,15 @@ namespace MWRender
         // image-less RTT is initially allocated via glTexImage2D with the unsized format. Force
         // SIZED GL_RGBA8 (color-renderable) on every color target so frame 1's FBO is complete.
         textures[Tex_Scene]->setInternalFormat(GL_RGBA8);
+        // OT3-1110: RGBA16F where [Post Processing] web float scene asks for it and the context can
+        // render to it (webscene.hpp). WebGL2 rejects RGBA16F with UNSIGNED_BYTE: the source type
+        // must be a float type (ripples.cpp hit exactly that). The multisample buffer, when there is
+        // one, copies this format (createFrameBufferAttachmentFromTemplate).
+        if (WebScene::floatSceneActive())
+        {
+            textures[Tex_Scene]->setInternalFormat(GL_RGBA16F_ARB);
+            textures[Tex_Scene]->setSourceType(GL_HALF_FLOAT);
+        }
 
         textures[Tex_Normal]->setSourceFormat(GL_RGBA);
         textures[Tex_Normal]->setInternalFormat(GL_RGBA8);
@@ -919,6 +947,14 @@ namespace MWRender
 
         size_t pos = std::min(location.value_or(mTechniques.size()) + mInternalTechniques.size(), mTechniques.size());
 
+        // OT3-1068: the edge anti-aliasing pass stays last: a technique the HUD or Lua turns on
+        // goes before it (anti-aliasing works on the finished picture, and a pass after it would
+        // bring the jagged edges back).
+        if (!mTechniques.empty() && pos == mTechniques.size()
+            && mTechniques.back()->getName() == sEdgeAntialiasingTechnique
+            && technique->getName() != sEdgeAntialiasingTechnique)
+            --pos;
+
         mTechniques.insert(mTechniques.begin() + pos, technique);
         dirtyTechniques(Settings::ShaderManager::get().getMode() == Settings::ShaderManager::Mode::Debug);
 
@@ -1004,6 +1040,25 @@ namespace MWRender
             mTechniques.push_back(technique);
         }
 
+#ifdef __EMSCRIPTEN__
+        // OT3-1110 step 3: eye adaptation first, on the scene's own values (internal like edgeaa:
+        // not in 'chain', never saved), only while the scene renders to a float target.
+        {
+            const bool adapt = WebScene::eyeAdaptation(
+                Settings::postProcessing().mWebEyeAdaptation, WebScene::floatSceneActive());
+            if (adapt)
+            {
+                auto technique = loadTechnique(sEyeAdaptationTechnique);
+                technique->setInternal(true);
+                mTechniques.push_back(std::move(technique));
+            }
+            Log(Debug::Info) << "[pp] eye adaptation " << (adapt ? "on" : "off") << ", filmic "
+                             << (WebScene::filmic(Settings::postProcessing().mWebFilmic, WebScene::floatSceneActive())
+                                        ? "on"
+                                        : "off");
+        }
+#endif
+
         for (const std::string& techniqueName : Settings::postProcessing().mChain.get())
         {
             if (techniqueName.empty())
@@ -1012,7 +1067,43 @@ namespace MWRender
             mTechniques.push_back(loadTechnique(techniqueName));
         }
 
+        // OT3-1068: the edge anti-aliasing pass after the user chain (once, even when the chain
+        // names it too), so the web game has anti-aliasing under post-processing.
+        if (Settings::postProcessing().mEdgeAntialiasing)
+        {
+            auto edgeAA = edgeAntialiasingTechnique();
+            std::erase(mTechniques, edgeAA);
+            mTechniques.push_back(std::move(edgeAA));
+        }
+#ifdef __EMSCRIPTEN__
+        Log(Debug::Info) << "[pp] edge antialiasing "
+                         << (Settings::postProcessing().mEdgeAntialiasing ? "on" : "off") << " ("
+                         << mTechniques.size() << " techniques)";
+#endif
+
         dirtyTechniques();
+    }
+
+    std::shared_ptr<Fx::Technique> PostProcessor::edgeAntialiasingTechnique()
+    {
+        auto technique = loadTechnique(sEdgeAntialiasingTechnique);
+        technique->setInternal(true);
+        return technique;
+    }
+
+    void PostProcessor::setEdgeAntialiasing(bool enabled)
+    {
+        auto technique = edgeAntialiasingTechnique();
+        if (enabled)
+        {
+            if (!isTechniqueEnabled(technique))
+                enableTechnique(technique);
+        }
+        else
+            disableTechnique(technique);
+#ifdef __EMSCRIPTEN__
+        Log(Debug::Info) << "[pp] edge antialiasing " << (enabled ? "on" : "off") << " (live)";
+#endif
     }
 
     void PostProcessor::saveChain()

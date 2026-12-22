@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+# SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 #
 # OT3-278 (tables): THE one entry point that builds a complete table set from one content list:
 #   build-tables.sh <Data Files dir> <out dir> [--content-list <file>] [--encoding win1252]
@@ -37,6 +37,9 @@ while [ $# -gt 0 ]; do
     *) echo "build-tables: unknown option $1" >&2; exit 2 ;;
   esac
 done
+# The content list holds absolute paths (it is read again from <out dir>, so a relative data dir
+# would resolve against the wrong directory): make <Data Files dir> absolute when it exists.
+[ -d "$DATA" ] && DATA="$(cd "$DATA" && pwd)"
 T="$(cd "$(dirname "$0")" && pwd)" # absolute: the node -e import() below reads a relative path as a package name
 mkdir -p "$OUT"
 if [ -z "$LIST" ] && { [ ! -d "$DATA" ] || ! find "$DATA" -maxdepth 1 -type f -iname '*.esm' | grep -q .; }; then
@@ -61,7 +64,7 @@ node "$T/door-links.mjs" --out "$OUT/door-links.json" --content-list "$L" --enco
 node "$T/cell-water.mjs" --out "$OUT/cell-water.json" --content-list "$L" --encoding "$ENC"
 # OT3-582: weather regions, so a declared region is checked against the content (optional for the server).
 node "$T/weather-regions.mjs" --out "$OUT/weather-regions.json" --content-list "$L" --encoding "$ENC"
-for f in phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json door-links.json cell-water.json evidence-chests.json stash-chests.json weather-regions.json; do
+for f in phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json door-links.json cell-water.json evidence-chests.json stash-chests.json weather-regions.json actor-homes.json organic-loot.json menu-locals.json client-local-refs.json stat-raise-refs.json dialogue-sales.json; do
   [ -s "$OUT/$f" ] || { echo "tables: $f missing after the build" >&2; exit 1; }
 done
 node "$T/tables-stamp.mjs" --out "$OUT" --build-id "$BUILD_ID" --content-list "$L" --encoding "$ENC"

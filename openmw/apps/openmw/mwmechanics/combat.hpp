@@ -36,8 +36,19 @@ namespace MWMechanics
     void projectileHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, MWWorld::Ptr weapon,
         const MWWorld::Ptr& projectile, const osg::Vec3f& hitPosition, float attackStrength);
 
+    /// The two terms a hit chance is made of (OT3-1085): what the roll was made from, for the sim peer's
+    /// '[mp] avatar hit roll' line. `defended` is false when the victim's evasion was not counted
+    /// (knocked down, paralysed, unaware of the attacker, or its fatigue below 0).
+    struct HitChanceTerms
+    {
+        float mAttack = 0.f;
+        float mDefense = 0.f;
+        bool mDefended = false;
+    };
+
     /// Get the chance (in percent) for \a attacker to successfully hit \a victim with a given weapon skill value
-    float getHitChance(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, int skillValue);
+    float getHitChance(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, int skillValue,
+        HitChanceTerms* terms = nullptr);
 
     /// Applies damage to attacker based on the victim's elemental shields.
     void applyElementalShields(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim);
@@ -68,6 +79,10 @@ namespace MWMechanics
     float getDistanceToBounds(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
 
     float getMeleeWeaponReach(const MWWorld::Ptr& actor, const MWWorld::Ptr& weapon);
+
+    /// OT3-1081: how far past vanilla's reach and arc a player's AVATAR may meet `target` on the sim
+    /// peer (the lag the player aimed through, mwmp/meleelag.hpp); 0 for any other attacker.
+    float avatarMeleeSlack(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target);
 
     bool isInMeleeReach(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, const float reach);
 

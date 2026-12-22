@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1149 plays the Imperial Legion's promotions for two players (General Darius's real
 // "advancement", each step paid in armor). This pins, without a browser, its shape and, on the
 // retail masters, every INFO it expects; Darius's first "advancement" line for each rank and
@@ -7,15 +7,16 @@
 // that the seams meet the Legion's rank 1 and 2 requirements; Darius's cell.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { checkLines, checkShape, firstLine, placedAt, skipRetail, skipShape, source, MW, type Line } from './fullgameplan';
 
 const ID = 's1149', FILE = 's1149-imperial-legion-promotions.mjs';
 
 test('s1149: one scenario, the Legion promotions, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
-  assert.match(s, /FACTION = 'imperial legion', DARIUS = 'general darius', CELL = 'Gnisis, Madach Tradehouse'/);
-  for (const [k, v] of [['endurance', 40], ['personality', 40], ['longblade', 25]] as const) assert.match(s, new RegExp(`setStat\\(ctx, c, '(attr|skill)', '${k}', ${v}, why\\)`), `the ${k} seam`);
-  assert.match(s, /ModPCFacRep 10 "Imperial Legion"/);
+  srcMatch(s, /FACTION = 'imperial legion', DARIUS = 'general darius', CELL = 'Gnisis, Madach Tradehouse'/);
+  for (const [k, v] of [['endurance', 40], ['personality', 40], ['longblade', 25]] as const) srcMatch(s, new RegExp(`setStat\\(ctx, c, '(attr|skill)', '${k}', ${v}, why\\)`), `the ${k} seam`);
+  srcMatch(s, /ModPCFacRep 10 "Imperial Legion"/);
 });
 
 const fn = (n: number, v: number) => (c: { type: string; fn: string; value: number | null }[]) => c.some((x) => x.type === '1' && Number(x.fn) === n && x.value === v);

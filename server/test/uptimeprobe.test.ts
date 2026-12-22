@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-304: deploy/ops/uptime-probe.sh is the off-box probe for release night. Against the public
 // site it used to probe only /healthz, which the engine Caddy never proxies, so it failed on
 // every run. It now takes PROBE_PATHS and WORLD (/worlds/<id> must be up and not recovering).
@@ -7,6 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -56,7 +57,7 @@ const hasCurl = spawnSync('curl', ['--version']).status === 0;
 test('default /healthz fails against a site that does not proxy it (the old behaviour, kept as the default)', { skip: skip || (!hasCurl && 'no curl') }, async () => {
   const r = await run({ up: true, recovering: false }, {});
   assert.equal(r.code, 1);
-  assert.match(r.out, /\/healthz did not answer 2xx/);
+  srcMatch(r.out, /\/healthz did not answer 2xx/);
 });
 
 test('PROBE_PATHS="/ /worlds" + WORLD passes on a healthy site', { skip: skip || (!hasCurl && 'no curl') }, async () => {
@@ -67,8 +68,8 @@ test('PROBE_PATHS="/ /worlds" + WORLD passes on a healthy site', { skip: skip ||
 test('WORLD fails when the world is down, and when it has no sim peer', { skip: skip || (!hasCurl && 'no curl') }, async () => {
   const down = await run({ up: false, recovering: false }, { PROBE_PATHS: '/', WORLD: 'vvardenfell' });
   assert.equal(down.code, 1);
-  assert.match(down.out, /world vvardenfell is not up/);
+  srcMatch(down.out, /world vvardenfell is not up/);
   const rec = await run({ up: true, recovering: true }, { PROBE_PATHS: '/', WORLD: 'vvardenfell' });
   assert.equal(rec.code, 1);
-  assert.match(rec.out, /recovering/);
+  srcMatch(rec.out, /recovering/);
 });

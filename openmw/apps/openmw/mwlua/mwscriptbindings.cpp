@@ -9,6 +9,7 @@
 #include "../mwbase/scriptmanager.hpp"
 #include "../mwbase/world.hpp"
 #include "../mwscript/globalscripts.hpp"
+#include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/worldimp.hpp"
 
@@ -114,7 +115,25 @@ namespace MWLua
                 throw std::runtime_error("Second argument must either be a player or be missing");
             auto scriptId = obj.ptr().getRefData().getLocals().getScriptId();
             if (scriptId.empty())
-                return sol::nullopt;
+            {
+                // OpenTES3 finding 117 (OT3-1580): a ref whose cell has never been active has its
+                // locals unconfigured (they are set up when the cell's scripts are added, or when
+                // another script first reads one: InterpreterContext::getMemberLocals). Configure
+                // them the same way, so a member local restored for a cross-cell reader (Therdon's
+                // `change`, read by Therdon2Script) can be set before Therdon's cell loads.
+                MWWorld::Ptr ptr = obj.ptr();
+                const ESM::RefId& classScript = ptr.getClass().getScript(ptr);
+                if (classScript.empty())
+                    return sol::nullopt;
+                const ESM::Script* script
+                    = MWBase::Environment::get().getESMStore()->get<ESM::Script>().search(classScript);
+                if (!script)
+                    return sol::nullopt;
+                ptr.getRefData().setLocals(*script);
+                scriptId = ptr.getRefData().getLocals().getScriptId();
+                if (scriptId.empty())
+                    return sol::nullopt;
+            }
             return MWScriptRef{ scriptId, obj };
         };
 

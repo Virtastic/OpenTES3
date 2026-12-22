@@ -23,6 +23,13 @@
 --   bot:barter:sell:<item id>[:<n>]   click n of our item into the offer
 --   bot:barter:offer                  the Offer button at the price shown (bot:barter:accept too)
 --   bot:train:<skill id>              the training window's row for that skill
+--   bot:spellmake:<effect>:<magnitude>:<name>
+--                                     OT3-1063: in the SpellCreation window, one effect the window
+--                                     lists (self, or touch when it cannot be on self; 10 s), the
+--                                     name, then Buy. Reports price (what the window asked) and goldDelta
+--   bot:enchant:<item id>:<gem id>:<effect>:<magnitude>:<name>
+--                                     OT3-1063: in the Enchanting window, the item and a soul gem of
+--                                     ours holding a soul, one effect, the name, then Buy
 --   bot:travel:<n | cell name>        the travel window's nth row, or the row of that name
 --   bot:disp:<npc record id>          the NPC's disposition toward us
 --   bot:close                         drop every window (a scenario's cleanup)
@@ -78,6 +85,18 @@ function M.parse(text)
         if not item then item, count = rest, '1' end
         if tonumber(count) < 1 then return nil, 'bad-count' end
         return { kind = 'trade', sell = dir == 'sell', item = item:lower(), n = tonumber(count) }
+    end
+    -- OT3-1063: the name is the last field and may hold spaces; '|' is the engine's separator.
+    local eff, mag, sname = text:match('^spellmake:([%w_]+):(%d+):(.+)$')
+    if eff then
+        if sname:find('|', 1, true) then return nil, 'bad-name' end
+        return { kind = 'make', op = 'spellmake', mode = 'SpellCreation', arg = eff .. '|' .. sname, n = tonumber(mag) }
+    end
+    local item, gem, eeff, emag, ename = text:match('^enchant:([^:|]+):([^:|]+):([%w_]+):(%d+):(.+)$')
+    if item then
+        if ename:find('|', 1, true) then return nil, 'bad-name' end
+        return { kind = 'make', op = 'enchant', mode = 'Enchanting', n = tonumber(emag),
+            arg = item:lower() .. '|' .. gem:lower() .. '|' .. eeff .. '|' .. ename }
     end
     local skill = text:match('^train:([%w_]+)$')
     if skill then return { kind = 'train', skill = skill:lower() } end
@@ -379,6 +398,24 @@ function M.new(env)
         end
     end
 
+    -- OT3-1063: fill the Spellmaking or Enchanting window and press Buy (the engine's 'spellmake' /
+    -- 'enchant' step: the window's own handlers). Done when the window closed on the purchase; a
+    -- refusal is the window's own (gold, a name, the points), answered 'refused'.
+    function steps.make(p)
+        if p.phase == nil then
+            if uiMode() ~= p.mode then return finish(p, false, 'no-' .. p.mode:lower()) end
+            cppCall(p.op, p.arg, p.n)
+            p.phase = 'bought'
+        elseif p.phase == 'bought' then
+            if not cppOk(p) then return end
+            p.price = (bot.snap or {}).price or 0
+            p.phase = 'closing'
+            p.waiting = 'the ' .. p.mode .. ' window to close on the purchase'
+        elseif uiMode() ~= p.mode then
+            finish(p, true, 'ok', { price = p.price })
+        end
+    end
+
     function steps.travel(p, now)
         local function here()
             local ok, v = pcall(function() return (self.cell.name ~= '' and self.cell.name) or self.cell.id end)
@@ -440,7 +477,11 @@ function M.new(env)
         if not npc then return finish(p, false, 'no-npc') end
         local ok, v = pcall(function() return types.NPC.getDisposition(npc, self) end)
         if not ok then return finish(p, false, 'error:' .. tostring(v)) end
-        finish(p, true, 'ok', { npc = p.npc, disposition = v })
+        -- The purse of THIS NPC, window or not: finish() reports bot.target's, and bye/close
+        -- drop the target, so a disp: after the window closed had no purse (s1336, release 5:
+        -- "undefined !== 800"; purseOf() in _dialogue.mjs promises any window).
+        local okp, purse = pcall(function() return math.floor(types.Actor.getBarterGold(npc)) end)
+        finish(p, true, 'ok', { npc = p.npc, disposition = v, purse = okp and purse or nil })
     end
 
     function steps.close(p)

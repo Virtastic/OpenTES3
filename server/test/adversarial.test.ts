@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Adversarial / pressure suite: everything a hostile or broken client can throw at the
 // server. The trust model (see README) accepts that a modified client can LIE about
 // gameplay values. What must never happen is the server crashing, leaking sessions,

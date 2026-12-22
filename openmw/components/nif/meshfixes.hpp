@@ -22,8 +22,8 @@ namespace Nif
     /// The list is YAML (openmw/files/data/meshfixes/meshfixes.yaml, VFS path
     /// meshfixes/meshfixes.yaml); see that file for the format. Each fix names a mesh path, an
     /// optional content hash (so a mod's replacement with the same path is left alone), a shape
-    /// by name, and either one vertex to correct, one triangle to drop, or (OT3-964) an alpha
-    /// fix that turns sorted alpha blending into an alpha test.
+    /// by name, and either one vertex to correct, one triangle to drop, (OT3-964) an alpha fix
+    /// that turns sorted alpha blending into an alpha test, or (OT3-1075) a texture name to remap.
     struct MeshFix
     {
         /// NiTriShape name, case-insensitive; first match in record order. For an alpha fix:
@@ -40,6 +40,26 @@ namespace Nif
         /// which the optimizer never merges; on binary alpha (DXT1 leaves) a test draws the same
         /// pixels, unsorted, and lets the shapes merge.
         std::optional<std::uint8_t> mAlphaTest;
+        /// OT3-1075 (`texture: {from: <name>, to: <name>}`): every external NiSourceTexture of the
+        /// file whose name is `from` (case-insensitive, either slash) names `to` instead. The
+        /// loader then resolves `to` as it resolves any texture name (textures/ prefix, the .dds
+        /// sibling). For a texture the file names but no archive holds (the checker texture).
+        /// Render only: collision never reads a texture, so the sim peer is unaffected.
+        std::optional<std::string> mTextureFrom;
+        std::string mTextureTo;
+        /// OT3-1131 (`collision: none`, with `shape`): every NiGeometry of that name (case-insensitive)
+        /// is left out of the collision shape (NiGeometry::mNoCollision); it still draws. For the leaf
+        /// cards of a flora mesh with no RootCollisionNode, whose whole render geometry otherwise
+        /// collides: the fronds of a fern stop the player (and an NPC's path) a hand's width before
+        /// anything visible. Applied only when the caller passes collisionFixes (the server's
+        /// [engine] meshCollisionFixes, the same value on the browsers and the sim peer).
+        bool mNoCollision = false;
+        /// OT3-1400 (`hide: <shape name>`): every NiGeometry of that name gets the hidden flag
+        /// (NiAVObject::Flag_Hidden). The node stays in the tree (an emitter may hang from its
+        /// parent), it just draws nothing. For the untextured marker boxes the retail meshes
+        /// leave visible (the magenta Box01 of the grotto bubbles, the blue one of the Sotha Sil
+        /// steam jets). Render only, always applied: collision does not read the flag.
+        bool mHide = false;
     };
 
     struct MeshFixEntry
@@ -83,7 +103,11 @@ namespace Nif
     /// vertex and triangle indices are the file's own. `alphaFixes` false ([Models] mesh fix
     /// alpha off, the page's ?meshalpha=0) leaves every alpha fix out -- neither applied nor
     /// counted -- so the leaves draw as the file has them (the OT3-964 before/after).
-    MeshFixStats applyMeshFixes(NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes = true);
+    /// OT3-1131: `collisionFixes` false (the default, [Models] mesh fix collision off) leaves every
+    /// `collision: none` fix out, neither applied nor counted. It changes what collides, so it must
+    /// be the same on every process of one world: the server decides it.
+    MeshFixStats applyMeshFixes(
+        NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes = true, bool collisionFixes = false);
 }
 
 #endif

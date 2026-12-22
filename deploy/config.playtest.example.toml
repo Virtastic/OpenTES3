@@ -38,10 +38,9 @@ trustedProxies = ["<DOCKER_SUBNET_CIDR>"]
 # header without ranges). Default chain: leave both empty.
 # cdnClientIpHeader = "cf-connecting-ip"
 # cdnRanges = ["<CDN_RANGE_CIDR>", ...]
-# DECIDE (probation). 24 h (default) = for the whole playtest no tester can drop items, put them
-# in shared containers or post global chat, and chat is one line per 5 s (net/connection.ts).
-# 0 = testers hand items to each other freely; a stranger who signs up does too, so close
-# sign-up (below) once the invitees are in. Recommended for invited testers: 0.
+# Probation. 24 h (default) = for the whole playtest no tester can post global chat, and chat is
+# one line per 5 s (net/connection.ts). Drops and sales are allowed either way (OT3-1102).
+# Recommended for invited testers: 0.
 probationHours = 0
 # OT3-278 (movement/false-positives audit, observe/enforce table). An honest tester refused,
 # snapped back or kicked costs more this weekend than a cheat getting through.
@@ -224,6 +223,10 @@ serveToAll = true
 # for later); "enforce" = a co-fighter outside the killer's party loses the stage until relog.
 killEffectCheck = "observe"
 # [limits] cureCheck and positionClaimCheck are set above, in [limits].
+# Finding 061 (DECISIONS-V2 2026-12-01, delegated): the script-class table is ON in production, set
+# on the live config only once the proof run in docs/sp-with-friends/061 passed on the images being
+# shipped (off is a WARN: client-class quest scripts run on the peer for everyone or on puppets).
+scriptClasses = true
 
 [social]
 # OT3-450 / OT3-535 B5. Inspect: off | party | friends | all (ships "party"; "all" is a WARN).
@@ -246,7 +249,6 @@ maxBusyMin = 10
 # [login]  allowHarnessAuth = false      fixed public password: never on a reachable server
 # [limits] harness = false               relaxes combat/skill checks, admits test builds
 # [engine] refuseTestBuilds = true       refuses TEST_HOOKS=1 clients (net/connection.ts:1733)
-# [sharing] scriptClasses = false        not validated for a public playtest
 # Checks (OT3-389; the full observe/enforce table is docs/PLAYTEST-OPS.md "Checks"):
 # [sharing] questEffectCheck = "observe" "enforce" has known false positives
 # [sharing] peerStoryIsolation = true    peer writes never outrank a character's own
@@ -265,6 +267,7 @@ maxBusyMin = 10
 # [rules]  pvp = false, duels = true     no open PvP; a duel both accepted is the only player
 #                                        damage, party members included (plugins/builtin/pvp.ts)
 # [rules]  restSky = "shared"            one sun for everyone
+# [rules]  restClock = "character"       a rest moves the rester's own script clock in full (OT3-1096)
 # [rules]  playerCollision = "off"       strangers do not block doorways
 # [rules]  partyCredit = "adjacent"      party quest credit only for a member one stage behind
 # [economy] merchantPurse = "character"  each character sees its own merchant gold

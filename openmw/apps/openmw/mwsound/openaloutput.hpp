@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#include "listenerthrottle.hpp"
 
 #include <components/vfs/pathutil.hpp>
 
@@ -48,6 +49,8 @@ namespace MWSound
         osg::Vec3f mListenerPos;
         osg::Vec3f mListenerVel;
         Environment mListenerEnv;
+        ListenerParam<3> mSentPos, mSentVel;
+        ListenerParam<6> mSentDir;
 
         ALuint mWaterFilter;
         ALuint mWaterEffect;

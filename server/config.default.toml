@@ -115,6 +115,15 @@ pin = ""
 # changes what collides (it only drops geometry nothing can touch), so a client that could not
 # read the value still agrees with the peer on collision.
 meshCleanup = true
+# OT3-1131 (our rebuild of the Morrowind Optimization Patch, docs/mop-rebuild.md): the mesh fix
+# list's collision entries ([Models] mesh fix collision). The leaf cards of flora meshes with no
+# collision mesh of their own (ferns, wickwheat, saltrice, kanet, ...) stop colliding: the player
+# and the peer's NPCs no longer stop a hand's width short of a fern in mid-air. It CHANGES what
+# collides, so the peer is started with this value and every browser is told it in
+# mwdata-mods.json (the server's value wins). Needs mesh cleanup on. Off until a sweep proves it;
+# after turning it on, rebuild the navmesh template (wasm-build/make-navmesh-template.sh) or accept
+# the tiles near changed flora being rebuilt on first use.
+meshCollisionFixes = false
 # OT3-302: refuse (TEST_BUILD) a client whose SessionHello says testHooks: a TEST_HOOKS=1 bake that
 # can give items, set levels/skills/quest stages and run MWScript lines from the page. Ignored in
 # a harness world ([login] allowHarnessAuth or [limits] harness), which is where those builds
@@ -194,12 +203,23 @@ timeSkip = "owner"
 # of it (the sky can differ from the shared one by up to 23 hours; a vampire can burn under a
 # night sky).
 restSky = "shared"
+# OT3-1096: what a rest moves on the resting character's own engine. "character" (default): their
+# clock, by the whole rest -- GameHour, Day, Month, Year and DaysPassed as their quest scripts and
+# dialogue read them -- so "come back tomorrow", "meet me at night" and the other time-of-day steps
+# work by resting, as in single player. The drawn sky (sun, moons, torches) keeps restSky's part,
+# the shared sky, and other players never see the rest. "sky": the clock follows the sky (under
+# restSky = "shared", whole days only: a night-only step needs a real-time wait).
+restClock = "character"
 # Difficulty is surfaced in SessionWelcome.flags and applied CLIENT-side, in the victim's
 # own combat pipeline (the server never computes damage). Morrowind scale: -100..100.
 difficulty = 0
 # OT3-289: the attacker's client plays the hit sound/blood/flinch on an NPC at swing time instead
 # of a round trip later (SessionWelcome.flags.hitPrediction). Health and death stay the peer's.
-hitPrediction = true
+# OT3-1093: OFF by default. The prediction follows the client's own hit roll, and the peer's avatar
+# rolls the blow again (two independent rolls): at a fresh character's 5-30% chance most predicted
+# connects never landed. Off, the peer's roll is the only one the player sees: a landed blow plays
+# its feel on the bar drop (one round trip), a miss plays vanilla's miss cue (SelfBlow).
+hitPrediction = false
 # OT3-278: do players block players? "off" = on your screen a stranger's body does not block
 # your movement and is not hit by your arrows/bolts while world pvp is off (party members stay
 # solid, so a heal bolt still lands on them; ghosts are always intangible). "on" = every body
@@ -250,6 +270,12 @@ reviveFacingDeg = 75
 stuck = true
 stuckChannelSec = 10
 stuckCooldownMin = 15
+# OT3-1076: seconds a dead player lies where they fell before the respawn (server/src/core/
+# deathwait.ts). The client shows "You have died." with the time left; the body stays down for
+# everyone. The server keeps the clock in the character's record, so a relog or a reload resumes
+# the time left (never skips it, never adds to it). With downed = true it starts after the final
+# death (the bleed-out, the give-up). 0 = back at once (before OT3-1076). 0-600.
+respawnDelaySeconds = 60
 
 [presence]
 # OT3-278: PRESENT BUT NOT LOOKING (server/src/core/busy.ts). A player in any engine window or
@@ -337,19 +363,17 @@ regressAllowlist = []
 # the sim peer (it runs the scripts that write it); a client's write is counted and refused
 # (OT3-575, OT3-535 decision 3).
 #
-# partyCredit IS GONE, not merely defaulted off. It advanced co-present party members' OWN
-# journals, which the per-character model forbids outright: every character keeps its own
-# journal (core/quests.ts). The implementation was deleted; the knob outlived it
-# and was still parsed and documented here while nothing read it, and CHANGELOG 1.1.0 went on
-# advertising the feature. A setting that does nothing is worse than a missing one — it reads
-# as a promise. Setting it now is simply ignored, as any unknown key is.
+# partyCredit is NOT gone: [rules] partyCredit below is read (server.ts partyCreditRule) and decides
+# what core/quests.ts creditParty does for a co-present member (one stage behind is moved up, further
+# behind is only told and paid as a helper). Each write is to the member's OWN journal.
 worldGlobals = []
 # OT3-282: send the script-class table (phase-tables/script-classes.json, written from the game
 # data at image build) to every engine at join, so a world-class MWScript runs only on the sim
-# peer and a client-class one only on the player's client. OFF for now: switching it on moves
-# ~886 scripts off the peer and ~199 off the clients, and the follow-up tickets that make that
-# safe are not done. With it off, or with no table in the image, every engine runs every script
-# as before.
+# peer and a client-class one only on the player's client. Switching it on moves
+# ~886 scripts off the peer and ~199 off the clients. With it off, or with no table in the image,
+# every engine runs every script as before. Off in the code; PRODUCTION TURNS IT ON (DECISIONS-V2
+# 2026-12-01, delegated, finding 061) once a proof run with it on passed on the images being
+# shipped (docs/sp-with-friends/061); the config check WARNs while it is off.
 scriptClasses = false
 # OT3-287: a client's quest effect on a ref some quest can change (it becomes that character's
 # fact, OT3-265) is checked against the stage tables the image build writes
@@ -420,7 +444,11 @@ peerWorldSeedOnly = false
 # Willpower, Speed, -50 Health ...): on the peer every vampire death, anyone's and again after each
 # reset, weakened the ONE shared Dagoth Ur for everyone. The server now weakens him from each
 # fighter's own `dead` facts on the vampires (core/deathweakens.ts).
-peerClientScripts = ["strong*", "dagothdoordetector", "endgame", "ashvampire"]
+# OT3-1063 (finding 037): dreamerworkerscript (the three dreamer workers in Akulakhan's Chamber).
+# It kills them when HeartDestroyed is 1 or GetDeadCount "dagoth_ur_2" > 0: on the peer that is
+# the destroying character's HeartDestroyed and the whole world's tally, so one character's Heart
+# or kill killed them for every friend still on the way in, and for every later player for good.
+peerClientScripts = ["strong*", "dagothdoordetector", "endgame", "ashvampire", "dreamerworkerscript"]
 # OT3-153: with scriptClasses off, client-class script ids (a trailing * matches a prefix) whose
 # NPC locals a client files on its character whenever it stands in the object's cell, not only
 # inside a conversation. An inn's publican script (Pub_*) ends a rental by itself on the first
@@ -434,9 +462,11 @@ ownLocalScripts = ["pub_*"]
 # rest moves only that character's calendar, so on the peer's shared clock a personal rest never
 # advances them. true: they are taken as client class, so each character's client runs them on its
 # own calendar and their locals are filed on the character (with scriptClasses off they join
-# ownLocalScripts, and the peer's copy's writes are dropped by peerClientLocals). false (default):
-# the peer runs them on the shared clock, as before. Needs the tables (script-classes.json).
-personalDayCounters = false
+# ownLocalScripts, and the peer's copy's writes are dropped by peerClientLocals). true is the default
+# (OT3-1063): in single player a smith's "come back tomorrow" is answered by sleeping a day, and with
+# friends it must be too. false: the peer runs them on the shared clock, and no rest brings the order
+# closer. Needs the tables (script-classes.json).
+personalDayCounters = true
 # OT3-278: whose sky a quest script's ModRegion / ChangeWeather changes (endgame blight cleared,
 # the Mournhold weather machine). "character" (default): the running character's own, kept on
 # their doc, applied on their engine and their party followers' over the shared weather; the
@@ -576,8 +606,8 @@ acceptKnownEditions = true
 [economy]
 # Public-realm rule: unique/named NPCs respawn there (the world is stateless), so their
 # corpses must drop nothing or every reset mints artifacts. ON by default (E2, OT3-38): v2 is
-# one shared world. It also turns on account containment (quarantined and probation accounts
-# cannot drop). Set false only for a private campaign that keeps vanilla loot.
+# one shared world. It also turns on account containment (quarantined accounts cannot drop;
+# new accounts on probation can, OT3-1102). Set false only for a private campaign that keeps vanilla loot.
 # Classification comes from content-table.json.
 noDrop = true
 # Refuse a drop of an item the sender does not hold, rather than only counting it as an
@@ -628,9 +658,18 @@ fixedStockRestockHours = 72
 # record defines. Private chests only count it, except right after a trade (a put of a traded-
 # away item is the trade dupe). false = count and log only.
 refuseUnownedPuts = true
-# A contained account (quarantined for impossible declarations, or on probation) cannot trade,
-# for the same reason it cannot drop or put: trade is how an item reaches someone else.
+# A contained account (quarantined for impossible declarations) cannot trade, for the same reason
+# it cannot drop or put: trade is how an item reaches someone else. A new account on probation is
+# not contained (OT3-1102).
 containTrade = true
+# OT3-1102 (DECISIONS-V2): a new account may sell and drop from its first minute; its sales are
+# WATCHED instead. For its first newAccountSalesHours of account age every merchant sale logs
+# world.new_account_sale with the running total (opentes3_new_account_sales_total), and a total
+# past newAccountSalesNoteGold is noted once as an anomaly (moderation ledger
+# 'new_account_sales', world.new_account_sales_high). Observe only: nothing is refused. Merchants'
+# real purses (merchantGoldCheck) already bound what selling can mint. 0 = no watch / never noted.
+newAccountSalesHours = 24
+newAccountSalesNoteGold = 50000
 # OT3-513: THE REDECLARE DUPE. A trade give, a drop and a put take the item off the server's copy
 # of the pack; a modified client could then declare its old pack and keep both. The server
 # remembers what left each pack that way for an hour, net of what came back a server-seen way
@@ -680,6 +719,15 @@ progressFlushMs = 1500
 # when the cell next loads. Personal stashes and player-placed containers are never touched.
 # 0 = keep them forever.
 viewIdleDays = 60
+# OT3-1063 finding 063: a character stored with a birthsign ability's points off its base
+# attributes (a tab closed during a death wait before the 063 client fix; The Lover's Agility -25).
+# At login the stored attributes are judged against what creation gives (race, class, birthsign)
+# and the one retail script that lowers a player's base (the Bittercup, -20 once):
+#   "report" logs players.ability_repair (verdict repair or unclear) and changes nothing;
+#   "apply" also writes the repaired attributes, for the provable cases only (never past the true
+#   value; core/abilityrepair.ts); "off" does neither. "apply" changes stored characters: a data
+#   operation for the maintainer (back up players.db first).
+abilityRepair = "report"
 
 [limits]
 msgsPerSec = 60                   # per-session message token bucket
@@ -748,7 +796,10 @@ farTravelPerMin = 6
 # and the server has no door data to check interior-to-interior moves against. So they are
 # rate-limited: past cellLoadsPer10s in any 10 s the change is REFUSED (the server and the peer
 # keep the old cell; omwmp_cell_load_refused_total, a moderation anomaly, conn.cell_load_flood).
-# A door has a load screen, so honest play stays at two or three per 10 s. More than
+# A door has a load screen, so honest play stays at two or three per 10 s. Only a cell the
+# player has not left or entered in the last 10 s counts: going back through a door just used is
+# a hop the peer has just loaded (OT3-1063 finding 042: bouncing through one door reached 8).
+# Hops of any kind are capped at twice cellLoadsPer10s. More than
 # cellLoadKickAfter refusals in 60 s disconnects the session (RATE). Walking between adjacent
 # exteriors is not a load and is never counted. Harness configs and the sim peer are exempt.
 # 0 = off.
@@ -762,8 +813,9 @@ maxMsgBytes = 262144              # ws maxPayload; larger frames drop the socket
 # just doesn't punish players with big load orders or slow connections.
 helloTimeoutMs = 45000
 loginPerMinPerIp = 5              # auth attempts (Register+Login) per IP per minute
-# H2: a new account's first hours. It cannot hand items to anyone (no drops, no container
-# puts into a shared row such as a merchant; its own per-character chest copy is allowed, OT3-460) and chats at most one line per 5 s. 0 = no probation.
+# H2: a new account's first hours: no global chat and at most one chat line per 5 s. 0 = no
+# probation. It no longer stops drops, sales or container puts (OT3-1102: honest new players hit
+# it; [economy] newAccountSalesHours watches a new account's sales instead).
 probationHours = 24
 # Where did that item come from? (OT3-278, src/core/itemsource.ts.) Every count increase a
 # client's inventory declaration shows is matched against what the server saw shortly before or
@@ -1283,6 +1335,39 @@ clientSecret = ""
 redirectUri = ""
 issuer = ""
 scope = ""
+
+# OT3-1077: MMO-STYLE AGGRO. Every NPC the sim peer runs keeps a THREAT TABLE of the players
+# fighting it (one per copy: a fork's private copy has its own), and fights whoever has earned the
+# most threat. Damage earns threat (spells and damage over time too); healing or buffing a player
+# the NPC fights earns a share of it, split over every NPC engaged with that player; any hit, even
+# a miss, puts the attacker in the table at once (the pull). A companion's or summon's threat is its
+# player's. The NPC changes target only when a challenger beats the current target's threat by
+# `melee` (challenger in melee range) or `ranged` (at range). A player out of the leash or invisible
+# decays and is dropped after `forget` s; death, being downed, leaving the room or phase and
+# disconnecting drop at once. When everyone is gone the NPC forgives and (resetHeal) heals.
+# Guards, pursuit and crime fights keep the vanilla rules. Passed to the peer as OPENMW_MP_AGGRO,
+# read once at start. enabled = false falls back to [simPeer] threatRule.
+[aggro]
+enabled = true
+# threat per health point: weapons, hand-to-hand and projectiles / spells and effects over time
+damage = 1.0
+magic = 1.0
+# threat per health point healed on a player the NPC fights / per buff cast on them (both split)
+heal = 0.5
+buff = 4.0
+# first engagement / extra when it starts in melee range / every hit attempt (the pull)
+first = 5.0
+near = 5.0
+pull = 1.0
+# a challenger must beat the current target's threat by this factor: in melee range / at range
+melee = 1.1
+ranged = 1.3
+meleeRange = 320
+# world units; fraction lost per second outside it (or invisible); seconds before the drop
+leash = 4096
+decay = 0.25
+forget = 10
+resetHeal = true
 
 # Phase H — the headless simulation peer.
 # A real (rendering-disabled) OpenMW that connects like a client and holds cell authority,

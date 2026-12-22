@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Pure planning pieces of bots/soak.ts (OT3-281), kept apart so they are unit-testable
 // without a server: which group/cell a bot lands in under --mixed, which quest stage a bot
 // owns under --quests, and the cross-character leak detector that reads back what the

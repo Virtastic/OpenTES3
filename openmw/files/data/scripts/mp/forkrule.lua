@@ -44,6 +44,63 @@ function forkrule.decide(i)
     return 'fork'
 end
 
+-- OT3-1063 (finding 018): WHOSE FRIENDLY HIT. Vanilla forgives a follower its leader's first three
+-- blows (MWMechanics::friendlyHit); nobody else is a leader in single player. With friends, the
+-- other members of the leader's PARTY fight beside the same companion, and one stray swing of theirs
+-- forked it (a copy fighting them, its death permanent for the whole party: a quest companion lost)
+-- or, where nothing forks, made it an assault and a fight. A party member's blow is a friendly hit as
+-- the leader's own is, counted per attacker (a friend's blows never use up the leader's grace, so a
+-- friend can never make it turn on its leader); the 4th of that member's blows turns it on them.
+-- `leaders`: the player ids of the avatars the actor follows or escorts; `attacker`: the striking
+-- player; `parties`: {[player id string] = party id} (PvpPairs pt). Returns 'leader', 'party' or nil.
+function forkrule.friendlyBy(leaders, attacker, parties)
+    local a = tonumber(attacker)
+    if a == nil or type(leaders) ~= 'table' then return nil end
+    for _, l in pairs(leaders) do
+        if tonumber(l) == a then return 'leader' end
+    end
+    -- Keyed as avatars.lua keys them: a wire id with '%.0f'. A storage read (section:get) is a
+    -- read-only USERDATA in this engine, not a table (s1334 on 68b76f61): indexable all the same.
+    local indexable = type(parties) == 'table' or type(parties) == 'userdata'
+    local party = indexable and parties[string.format('%.0f', a)] or nil
+    if party == nil then return nil end
+    for _, l in pairs(leaders) do
+        if tonumber(l) ~= nil and parties[string.format('%.0f', tonumber(l))] == party then return 'party' end
+    end
+    return nil
+end
+
+-- OT3-1063 (finding 018's run, s1334): THE PARTY TABLE AS A PLAIN TABLE. avatars.lua keeps
+-- PvpPairs pt in the mpStory section; section:get hands a table back as a read-only USERDATA here
+-- (type() is 'userdata', pairs() is not promised), so friendlyBy's type check took the parties for
+-- absent and a friend's first blow on a party member's companion forked it. getCopy is a table.
+function forkrule.partiesFrom(section)
+    if section == nil then return {} end
+    local ok, t = pcall(function() return section:getCopy('parties') end)
+    if ok and type(t) == 'table' then return t end
+    ok, t = pcall(function() return section:get('parties') end)
+    return (ok and type(t) == 'table') and t or {}
+end
+
+-- OT3-1063 (finding 022): THE CLIENT'S OWN PARTY TABLE. A theft or a pickpocket is judged on the
+-- thief's own client (the engine's commitCrime with getPlayer()), where a party member's companion is
+-- a copy following that friend's puppet: in single player your companion never reports you, but here
+-- the friend's companion was a witness like any townsperson. The engine's party rule needs the
+-- party of each member there too; PvpPairs pt goes to the sim peers only, but the client's own
+-- PartyState lists its members (with playerId when online), and that is all a client's crime needs.
+-- {[player id string] = party id}, keyed as avatars.lua keys pt; empty when not in a party.
+function forkrule.partyTableOf(state)
+    local out = {}
+    if type(state) ~= 'table' then return out end
+    local party = tonumber(state.id)
+    if party == nil or party <= 0 or type(state.members) ~= 'table' then return out end
+    for _, m in ipairs(state.members) do
+        local pid = type(m) == 'table' and tonumber(m.playerId) or nil
+        if pid ~= nil and pid > 0 then out[string.format('%.0f', pid)] = party end
+    end
+    return out
+end
+
 -- OT3-553: does an actor siding with a forked victim (its follower or escort, or the NPC it
 -- follows) join the fork to come to its aid? Exactly when a blow of the same player on it would
 -- fork: a content actor, alive, not Respawn-flagged, peaceful by default, or a story actor the

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-503 (peer cluster Stage 4, OFF by default): LAYERS. N copies of the one world, each its
 // own world process (and its own sim peer), sharing the store in the shared dir. The gateway
 // decides which layer an account plays in; docs/PEER-CLUSTER-STAGE4.md is the design.

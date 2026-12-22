@@ -2,6 +2,7 @@
 #include "combat.hpp"
 
 #include <array>
+#include <vector>
 #include <cstdlib>
 
 #include <components/debug/debuglog.hpp>
@@ -28,6 +29,10 @@
 #include "../mwworld/inventorystore.hpp"
 
 #include "../mwmp/phases.hpp"
+#include "../mwmp/clanlair.hpp"
+#include "../mwmp/friendlyfire.hpp"
+#include "../mwmp/hitcontact.hpp"
+#include "../mwmp/meleelag.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include "actorutil.hpp"
@@ -237,12 +242,24 @@ namespace MWMechanics
     }
 
     void projectileHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, MWWorld::Ptr weapon,
-        const MWWorld::Ptr& projectile, const osg::Vec3f& hitPosition, float attackStrength)
+        const MWWorld::Ptr& projectile, const osg::Vec3f& physicsHitPosition, float attackStrength)
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
         const MWWorld::Store<ESM::GameSetting>& gmst = world->getStore().get<ESM::GameSetting>();
 
         bool validVictim = !victim.isEmpty() && victim.getClass().isActor();
+
+        // OT3-1202: the physics point is on the collision box (its corners, its top over a low
+        // back); pull it onto the body so the arrow's blood is not sprayed in the air.
+        osg::Vec3f hitPosition = physicsHitPosition;
+        if (validVictim)
+        {
+            const osg::Vec3f feet = victim.getRefData().getPosition().asVec3();
+            const osg::Vec3f h = world->getHalfExtents(victim);
+            const auto p = MWMP::HitContact::pullOntoBody({ hitPosition.x(), hitPosition.y(), hitPosition.z() },
+                { feet.x(), feet.y(), feet.z() }, victim.getRefData().getPosition().rot[2], { h.x(), h.y(), h.z() });
+            hitPosition = osg::Vec3f(p.x, p.y, p.z);
+        }
 
         // WHERE AN AVATAR'S ARROW ENDS, on the sim peer (s138 #186: 24 real shots, the mark never died,
         // and nothing said whether an arrow ever hit anything). One line per arrow that reaches here.
@@ -338,8 +355,11 @@ namespace MWMechanics
         }
     }
 
-    float getHitChance(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, int skillValue)
+    float getHitChance(
+        const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, int skillValue, HitChanceTerms* terms)
     {
+        if (terms)
+            *terms = HitChanceTerms();
         MWMechanics::CreatureStats& stats = attacker.getClass().getCreatureStats(attacker);
         const MWMechanics::MagicEffects& mageffects = stats.getMagicEffects();
 
@@ -356,6 +376,8 @@ namespace MWMechanics
             if (!(victimStats.getKnockedDown() || victimStats.isParalyzed() || unaware))
             {
                 defenseTerm = victimStats.getEvasion();
+                if (terms)
+                    terms->mDefended = true;
             }
             static const float fCombatInvisoMult = gmst.find("fCombatInvisoMult")->mValue.getFloat();
             defenseTerm += std::min(100.f,
@@ -371,6 +393,11 @@ namespace MWMechanics
         attackTerm += mageffects.getOrDefault(ESM::MagicEffect::FortifyAttack).getMagnitude()
             - mageffects.getOrDefault(ESM::MagicEffect::Blind).getMagnitude();
 
+        if (terms)
+        {
+            terms->mAttack = attackTerm;
+            terms->mDefense = defenseTerm;
+        }
         return round(attackTerm - defenseTerm);
     }
 
@@ -545,6 +572,13 @@ namespace MWMechanics
             damage *= fHandtoHandHealthPer;
         }
 
+        // OT3-1093: NOT FROM THIS ENGINE'S OWN ROLL ON A PUPPET. A puppet is held by the sim peer, where
+        // the player's avatar rolls the same blow again and only that roll lands; a punch sound from
+        // this roll played a connect the peer then missed. The landed punch's fatigue drop plays it on
+        // the puppet (puppet.lua MP_Stats); a miss plays vanilla's miss cue (SelfBlow).
+        if (attacker == getPlayer() && MWMP::isPuppet(victim.getCellRef().getRefNum()))
+            return;
+
         MWBase::SoundManager* sndMgr = MWBase::Environment::get().getSoundManager();
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
         if (isWerewolf)
@@ -669,6 +703,19 @@ namespace MWMechanics
         if (!isAggressionCapable(actor))
             return false;
 
+        // OT3-1454: a clan vampire spares an avatar of its clan (mwmp/clanlair.hpp). Vanilla's
+        // Vampire_<Clan> reads the peer's own player, so the shared Fight says 90 for everyone.
+        if (target != getPlayer() && MWMP::isAvatar(target.getCellRef().getRefNum()))
+        {
+            const ESM::RefId script = actor.getClass().getScript(actor);
+            const std::string_view specials
+                = script.is<ESM::StringRefId>() ? MWMP::clanSpecialsFor(script.getRefIdString()) : std::string_view{};
+            if (!specials.empty()
+                && target.getClass().getCreatureStats(target).getSpells().hasSpell(
+                    ESM::RefId::stringRefId(specials)))
+                return false;
+        }
+
         // Aggression is easier if the target is a werewolf
         int fight = getFightTerm(actor, target);
         if (actor.getClass().isNpc() && target.getClass().isNpc())
@@ -711,6 +758,15 @@ namespace MWMechanics
         if (actor.getClass().isNpc())
             return fCombatDistance * store.find("fHandToHandReach")->mValue.getFloat();
         return fCombatDistance;
+    }
+
+    float avatarMeleeSlack(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target)
+    {
+        // OT3-1081 (mwmp/meleelag.hpp): a player's avatar on the sim peer, never an NPC or the dummy.
+        if (attacker.isEmpty() || target.isEmpty() || attacker == getPlayer()
+            || !MWMP::isAvatar(attacker.getCellRef().getRefNum()))
+            return 0.f;
+        return MWMP::meleeLagSlack(target.getClass().getCurrentSpeed(target));
     }
 
     bool isInMeleeReach(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, const float reach)
@@ -772,6 +828,8 @@ namespace MWMechanics
         // there (#159 s66: '"player"@-55' beside the victim's avatar; 20 swings, no damage).
         static const bool sHeadlessPeer = std::getenv("OPENMW_HEADLESS") != nullptr;
         const MWWorld::Ptr peerDummy = sHeadlessPeer ? getPlayer() : MWWorld::Ptr();
+        bool lagged = false; // OT3-1081: the chosen body was in only within the lag slack
+        float laggedSlack = 0.f;
         for (MWWorld::Ptr& target : targets)
         {
             if (actor == target || target.getClass().getCreatureStats(target).isDead())
@@ -794,10 +852,13 @@ namespace MWMechanics
                 continue;
             }
 
+            // OT3-1081: an avatar's swing forgives the lag the player aimed through (bounded, 0 for
+            // anyone else: vanilla).
+            const float slack = whyNot ? avatarMeleeSlack(actor, target) : 0.f;
             const float dist = getDistanceToBounds(actor, target);
-            if (dist >= minDist || !isInMeleeReach(actor, target, reach))
+            if (!isInMeleeReach(actor, target, reach + slack))
             {
-                reject(target, dist >= minDist ? "farther" : "reach", dist);
+                reject(target, "reach", dist);
                 continue;
             }
 
@@ -805,20 +866,31 @@ namespace MWMechanics
 
             // Horizontal angle checks.
             osg::Vec2f actorToTargetXY{ targetPos.x() - actorPos.x(), targetPos.y() - actorPos.y() };
+            const osg::Vec2f actorToTargetRaw = actorToTargetXY;
             actorToTargetXY.normalize();
 
             // Use dot product to check if the target is behind first...
-            if (actorToTargetXY.x() * actorDirXY.x() + actorToTargetXY.y() * actorDirXY.y() <= 0.f)
+            const bool behind = actorToTargetXY.x() * actorDirXY.x() + actorToTargetXY.y() * actorDirXY.y() <= 0.f;
+            // And then perp dot product to calculate the hit angle sine.
+            // This gives us a horizontal hit range of [-asin(fCombatAngleXY / 90); asin(fCombatAngleXY / 90)]
+            const bool wide = !behind
+                && std::abs(actorToTargetXY.x() * actorDirXY.y() - actorToTargetXY.y() * actorDirXY.x()) > fCombatAngleXY;
+            // OT3-1081: within `slack` of the arc counts for an avatar (mwmp/meleelag.hpp inMeleeArc).
+            if ((behind || wide)
+                && !(slack > 0.f
+                    && MWMP::inMeleeArc(actorToTargetRaw.x(), actorToTargetRaw.y(), actorDirXY.x(), actorDirXY.y(),
+                        fCombatAngleXY, slack)))
             {
-                reject(target, "behind", dist);
+                reject(target, behind ? "behind" : "angleXY", dist);
                 continue;
             }
 
-            // And then perp dot product to calculate the hit angle sine.
-            // This gives us a horizontal hit range of [-asin(fCombatAngleXY / 90); asin(fCombatAngleXY / 90)]
-            if (std::abs(actorToTargetXY.x() * actorDirXY.y() - actorToTargetXY.y() * actorDirXY.x()) > fCombatAngleXY)
+            // OT3-1416: a body inside vanilla's reach and arc outranks one only the lag slack let in
+            // (a friend's avatar overlapping the swinger), nearer first among equals.
+            const bool inVanilla = !behind && !wide && isInMeleeReach(actor, target, reach);
+            if (!MWMP::meleeContactBetter(inVanilla, dist, !result.isEmpty(), !lagged, minDist))
             {
-                reject(target, "angleXY", dist);
+                reject(target, "farther", dist);
                 continue;
             }
 
@@ -850,31 +922,40 @@ namespace MWMechanics
 
             minDist = dist;
             result = target;
+            // OT3-1081: say when only the lag slack let it in (a live read of how much it is used).
+            lagged = !inVanilla;
+            laggedSlack = slack;
         }
+        if (whyNot && lagged && !result.isEmpty())
+            Log(Debug::Info) << "[mp] avatar swing met " << result.getCellRef().getRefId().toDebugString()
+                             << " within the lag slack: dist=" << static_cast<int>(minDist) << " reach="
+                             << static_cast<int>(reach) << " slack=" << static_cast<int>(laggedSlack)
+                             << " by=#" << MWMP::avatarPlayer(actor.getCellRef().getRefNum());
 
         if (whyNot && result.isEmpty())
             Log(Debug::Info) << "[mp] avatar swing found nothing: " << targets.size() << " in range,"
-                             << (rejected.empty() ? " none within 400" : rejected);
+                             << (rejected.empty() ? " none within 400" : rejected)
+                             << " by=#" << MWMP::avatarPlayer(actor.getCellRef().getRefNum());
 
         // This hit position is currently used for spawning the blood effect.
         // Morrowind does this elsewhere, but roughly at the same time
         // and it would be hard to track the original hit results outside of this function
         // without code duplication
-        // The idea is to use a random point on a plane in front of the target
-        // that is defined by its width and height
+        // OT3-1202: the point goes on the victim's body (an ellipse of its half extents turned by its
+        // yaw, mwmp/hitcontact.hpp), not on a plane halfExtents.y() out whatever the angle, which on a
+        // long creature struck from the flank hung the blood 1-2 m in the air. Same random spread:
+        // across the line of the blow and 25%-85% of the height (the box top floats over a low back).
         if (!result.isEmpty())
         {
-            osg::Vec3f resultPos(result.getRefData().getPosition().asVec3());
-            osg::Vec3f dirToActor = actorPos - resultPos;
-            dirToActor.normalize();
-
-            hitPos = resultPos + dirToActor * world->getHalfExtents(result).y();
-            // -25% to 25% of width
-            float xOffset = Misc::Rng::deviate(0.f, 0.25f, world->getPrng());
-            // 20% to 100% of height
-            float zOffset = Misc::Rng::deviate(0.6f, 0.4f, world->getPrng());
-            hitPos.x() += world->getHalfExtents(result).x() * 2.f * xOffset;
-            hitPos.z() += world->getHalfExtents(result).z() * 2.f * zOffset;
+            const osg::Vec3f resultPos(result.getRefData().getPosition().asVec3());
+            const osg::Vec3f h = world->getHalfExtents(result);
+            const osg::Vec3f toActor = actorPos - resultPos;
+            const float side = Misc::Rng::deviate(0.f, 0.25f, world->getPrng()) * 2.f;
+            const float height = Misc::Rng::deviate(0.55f, 0.3f, world->getPrng());
+            const auto p = MWMP::HitContact::bodyContact({ resultPos.x(), resultPos.y(), resultPos.z() },
+                result.getRefData().getPosition().rot[2], { h.x(), h.y(), h.z() },
+                { toActor.x(), toActor.y(), 0.f }, side, height);
+            hitPos = osg::Vec3f(p.x, p.y, p.z);
         }
 
         return std::make_pair(result, hitPos);
@@ -889,14 +970,42 @@ namespace MWMechanics
 
         std::set<MWWorld::Ptr> followersAttacker;
         MWBase::Environment::get().getMechanicsManager()->getActorsSidingWith(attacker, followersAttacker);
-        if (followersAttacker.find(target) == followersAttacker.end())
+        const bool leads = followersAttacker.find(target) != followersAttacker.end();
+        // OT3-1063 (finding 018): a member of the leader's party strikes it (mwmp/friendlyfire.hpp).
+        int attackerParty = 0;
+        std::vector<int> leaderParties;
+        if (!leads)
+        {
+            const int attackerPlayer = MWMP::avatarPlayer(attacker.getCellRef().getRefNum());
+            attackerParty = attackerPlayer > 0 ? MWMP::partyOfPlayer(attackerPlayer) : 0;
+            if (attackerParty > 0)
+            {
+                std::set<MWWorld::Ptr> sidesWith;
+                MWBase::Environment::get().getMechanicsManager()->getActorsSidingWith(target, sidesWith);
+                for (const MWWorld::Ptr& ally : sidesWith)
+                {
+                    const int player = ally == attacker ? 0 : MWMP::avatarPlayer(ally.getCellRef().getRefNum());
+                    if (player > 0)
+                        leaderParties.push_back(MWMP::partyOfPlayer(player));
+                }
+            }
+        }
+        const MWMP::FriendlyBy by = MWMP::friendlyBy(leads, attackerParty, leaderParties);
+        if (by == MWMP::FriendlyBy::None)
             return false;
 
         MWMechanics::CreatureStats& statsTarget = target.getClass().getCreatureStats(target);
         if (statsTarget.getAiSequence().isInCombat())
             return true;
-        statsTarget.friendlyHit();
-        if (statsTarget.getFriendlyHits() >= 4)
+        int hits = 0;
+        if (by == MWMP::FriendlyBy::Leader)
+        {
+            statsTarget.friendlyHit();
+            hits = statsTarget.getFriendlyHits();
+        }
+        else
+            hits = statsTarget.friendlyHitBy(attacker.getCellRef().getRefNum());
+        if (hits >= 4)
             return false;
 
         if (complain)

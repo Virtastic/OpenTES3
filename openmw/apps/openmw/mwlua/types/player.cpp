@@ -264,6 +264,12 @@ namespace MWLua
             [](const MWDialogue::StampedJournalEntry& journalEntry) { return journalEntry.mMonth + 1; });
         journalEntryBindingsClass["dayOfMonth"] = sol::readonly_property(
             [](const MWDialogue::StampedJournalEntry& journalEntry) { return journalEntry.mDayOfMonth; });
+        // OT3-1063 (finding 011): the speaker whose dialogue wrote it ('' for a script's entry), so a
+        // multiplayer session can keep it with the stage (scripts/mp/quests.lua).
+        journalEntryBindingsClass["actorName"] = sol::readonly_property(
+            [](const MWDialogue::StampedJournalEntry& journalEntry) -> std::string_view {
+                return journalEntry.mActorName;
+            });
     }
 
     void addJournalEntryBindings(sol::table& playerBindings, sol::state_view lua, const MWBase::Journal* journal)

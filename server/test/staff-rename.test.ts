@@ -2,6 +2,7 @@
 // and keeps the old name in the audit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { AccountStore } from '../src/core/accounts';
 import { AdminAudit } from '../src/core/admin-audit';
 import { Admin } from '../src/core/admin';
@@ -29,14 +30,14 @@ test('/rename works offline, enforces name rules, and audits the old name', asyn
   } as never);
   const staff = { id: 1, name: 'Admin', accountKey: 'staff', rank: 1 } as Player;
 
-  assert.match(String(await admin.exec(staff, 'rename', ['victim', 'Taken', 'Name', '--', 'x'])), /already has that name/);
-  assert.match(String(await admin.exec(staff, 'rename', ['victim', 'B4d', '--', 'x'])), /letters only/);
-  assert.match(String(await admin.exec(staff, 'rename', ['victim', 'Nice', 'Name'])), /usage/);
-  assert.match(String(await admin.exec(staff, 'rename', ['victim', 'Nice', 'Name', '--', 'offensive'])), /Renamed Rude Name to Nice Name/);
+  srcMatch(String(await admin.exec(staff, 'rename', ['victim', 'Taken', 'Name', '--', 'x'])), /already has that name/);
+  srcMatch(String(await admin.exec(staff, 'rename', ['victim', 'B4d', '--', 'x'])), /letters only/);
+  srcMatch(String(await admin.exec(staff, 'rename', ['victim', 'Nice', 'Name'])), /usage/);
+  srcMatch(String(await admin.exec(staff, 'rename', ['victim', 'Nice', 'Name', '--', 'offensive'])), /Renamed Rude Name to Nice Name/);
   const fresh = await new AccountStore(dir).get('victim');
   assert.equal(fresh?.characters?.find((c) => c.id === ca.id)?.name, 'Nice Name');
   assert.ok(audit.recent().some((r) => r.cmd === 'rename' && /Rude Name/.test(r.result)));
-  assert.match(String(await store.renameCharacter('nope', 'Fine Name')), /No character/);
+  srcMatch(String(await store.renameCharacter('nope', 'Fine Name')), /No character/);
 });
 
 // The rename must survive the target's next login. The character's stored look carries the name
@@ -69,7 +70,7 @@ test('/rename of an online character holds through their rejoin: restored, relay
   assert.equal(server.playerStore.getCached(charKey)?.appearance?.name, 'Rude Name');
 
   const staff = server.roster.activeForAccount('owner')!;
-  assert.match(String(await server.admin.exec(staff, 'rename', ['Rudy', 'Nice', 'Name', '--', 'offensive'])), /Renamed Rude Name to Nice Name/);
+  srcMatch(String(await server.admin.exec(staff, 'rename', ['Rudy', 'Nice', 'Name', '--', 'offensive'])), /Renamed Rude Name to Nice Name/);
   await victim.closed;
 
   const back = await TestClient.connect(server.port); t.after(() => back.close());

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // F3: the world supervisor. Fake spawner + injected clock + injected status fetcher, so the
 // lifecycle (cap, idle reap, public-never-reaped, crash backoff) is asserted directly rather
 // than by booting real world processes and waiting minutes.

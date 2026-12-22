@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-762: the loading screen leaving the Imperial Prison Ship for Seyda Neen (every new player's
 // first exterior, streamed from /mwdata) waited on reads nothing had named in time. The engine now
 // names the whole area of a nearby door's exterior landing while the player is still inside (mode
@@ -14,6 +14,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -144,5 +145,5 @@ test('OT3-762: the engine names a grid load\'s area before its synchronous terra
   assert.ok(named < grid.indexOf('preloadTerrain(pos'), 'before preloadTerrain reads it (sync)');
   assert.ok(named < grid.indexOf('loadCell(cell, loadingListener'), 'before the cells are loaded');
   const near = body('prefetchNearbyFiles');
-  assert.match(near, /isExterior\(\)\)\s*\{[\s\S]*?prefetchGridArea\([\s\S]*?getDoorDest\(\)[\s\S]*?, 2\);/, 'a door out to an exterior names its landing\'s area (mode 2)');
+  srcMatch(near, /isExterior\(\)\)\s*\{[\s\S]*?prefetchGridArea\([\s\S]*?getDoorDest\(\)[\s\S]*?, 2\);/, 'a door out to an exterior names its landing\'s area (mode 2)');
 });

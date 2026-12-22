@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-773: after a FAIL the harness prints, from the WHOLE server log, the lines that say where a
 // player went (a death and its respawn, a down, a refused move, a private corpse hidden).
 import test from 'node:test';

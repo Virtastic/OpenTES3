@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The engine one-click update, minus the network.
 //
 // installEngineZip swaps the files a live bind mount is serving, so what matters most is
@@ -9,6 +9,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import {
   existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync,
 } from 'node:fs';
@@ -198,7 +199,7 @@ test('startEngineUpdate hands back a pollable token and a terminal error frame',
   globalThis.fetch = () => Promise.reject(new Error('offline test'));
   try {
     const token = startEngineUpdate({ clientDir, dataDir });
-    assert.match(token, /^[0-9a-f]{32}$/, 'must satisfy the progress route token shape');
+    srcMatch(token, /^[0-9a-f]{32}$/, 'must satisfy the progress route token shape');
     for (let i = 0; i < 200; i++) {
       const p = getInstallProgress(token);
       if (p && (p.note.startsWith('error:') || p.note.startsWith('done:'))) {

@@ -33,10 +33,10 @@
 // RETAIL DATA + managed peer + TEST_HOOKS (activate:, bot:, mwscript:, snapto:, loot:, lscript:).
 // Unrun at commit time.
 import assert from 'node:assert/strict';
-import { countOf, dist, give, poseOf, toughen } from './_journey.mjs';
+import { countOf, countUntil, dist, give, poseOf, toughen } from './_journey.mjs';
 import { RETAIL } from './_phase.mjs';
-import { pair, sameAs, seam, snapshotOf, stageWithin } from './_trib.mjs';
-import { atStatue, boxOf, closeOut, findings, go, oneEach, stageNow, statueQuiet } from './_daedric.mjs';
+import { sameAs, seam, snapshotOf, stageWithin } from './_trib.mjs';
+import { atStatue, pairCleared, boxOf, closeOut, findings, go, oneEach, stageNow, statueQuiet } from './_daedric.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -91,7 +91,9 @@ async function playQuest(ctx, f, c, o, dx) {
     seam(ctx, c, `${DAGGER} given with give: (the remains held none: FINDING above)`);
     await give(ctx, c, DAGGER, 1);
   }
-  assert.equal(await countOf(c, DAGGER), 1, `${c.name}: the dagger is not in the pack`);
+  // OT3-1030 (s1261 run 2): loot: answers "moved:1" before the pack mirror shows the dagger (B's
+  // add reached the peer 3 s after one immediate read said 0): the count is waited for.
+  assert.equal(await countUntil(ctx, c, DAGGER, (n) => n >= 1, 20_000), 1, `${c.name}: the dagger is not in the pack`);
   if (o) { await ctx.sleep(4_000); if ((await countOf(o, DAGGER)) !== otherDaggers) f.add(`${o.name}'s pack moved with ${c.name}'s take of the dagger (${otherDaggers} -> ${await countOf(o, DAGGER)})`); }
   await go(ctx, c, ANCHOR, SHRINE, { ...AT.shrine, x: AT.shrine.x + dx }, 'the walk back to Yasammidan');
   if (o) await go(ctx, o, ANCHOR, SHRINE, { ...AT.shrine, x: AT.shrine.x + dx + 80 }, 'the bystander follows');
@@ -107,7 +109,7 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('-15,14')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const f = findings(ctx);
-  let { a, b, boot } = await pair(ctx, 'dmd', SHRINE);
+  let { a, b, boot } = await pairCleared(ctx, 'dmd', SHRINE);
   for (const c of [a, b]) {
     assert.equal(await stageNow(c, QUEST), null, `${c.name} already has ${QUEST}`);
     for (const it of [DAGGER, RAZOR]) assert.equal(await countOf(c, it), 0, `${c.name} already holds ${it}`);

@@ -50,7 +50,9 @@ return guard.script({
             end
             local vd = ctl.update(state, dt, ceiling)
             if vd then
-                camera.setViewDistance(vd)
+                -- OT3-1047: the culling distance steps; the land fog glides to it over ~1.5 s (webfog.hpp
+                -- ViewGlide). A pin (the A/B shots) and a moved ceiling (the settings menu) snap.
+                camera.setViewDistance(vd, state.pinned ~= nil or state.why == 'ceiling')
                 mp.set('viewDistance', tostring(math.floor(vd))) -- the page mirror (window.omw.state)
                 mirror(ceiling)
                 mirrorT = 0

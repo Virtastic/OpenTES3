@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-322 (M1): a condition/charge rise needs a repair/recharge cause in the same report (observed).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -81,4 +81,15 @@ test('ServiceOpen is accepted and classifies only: nothing is granted', async (t
   const refused = a.inbox.events.filter((e) => e.name === 'StateRefused').map((e) => (e.value as { kind?: string }).kind);
   assert.deepEqual(refused, ['ServiceOpen'], 'only the malformed one');
   assert.ok(!a.inbox.events.some((e) => ['ItemGrant', 'SelfItemStates', 'SelfInventory'].includes(e.name)), 'nothing granted');
+});
+
+test('OT3-1511: hours rested or travelled since the last report explain a charge rise, as the stale judge counts them', async () => {
+  const { noteTimeSkip } = await import('../src/core/stalestates');
+  const p = P();
+  const stored = { ring_x: [{ charge: 10 }] };
+  observeItemRestore(p, stored, stored, new Map(), [], 0);
+  noteTimeSkip(p, 8); // a night's rest: 8 x 120 s of recharge
+  assert.deepEqual(observeItemRestore(p, stored, { ring_x: [{ charge: 300 }] }, new Map(), [], 1_000), []);
+  // The rest is spent: the next bare rise is unexplained again.
+  assert.deepEqual(observeItemRestore(p, { ring_x: [{ charge: 300 }] }, { ring_x: [{ charge: 900 }] }, new Map(), [], 2_000), ['charge:ring_x']);
 });

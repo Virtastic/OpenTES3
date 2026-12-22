@@ -273,6 +273,10 @@ namespace NifBullet
         if (args.mHasTriMarkers && Misc::StringUtils::ciStartsWith(niGeometry.mName, "Tri EditorMarker"))
             return;
 
+        // OT3-1131: a shape the mesh fix list took out of the collision (leaf cards); it still draws.
+        if (niGeometry.mNoCollision)
+            return;
+
         if (!niGeometry.mSkin.empty())
             args.mAnimated = false;
 

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-505: stolen status survives a relog (doc.stolen, reported by the client) and a trade
 // (the giver's marks for the given records become the receiver's; TradeApply.stolen).
 import { test } from 'node:test';
@@ -30,10 +30,22 @@ test('moveStolen: the given copies carry their marks, per owner, never more than
   const to: StolenEntry[] = [{ item: 'iron dagger', owner: 'Arrille', count: 1 }];
   const r = moveStolen(from, to, [{ id: 'iron dagger', n: 2 }]);
   assert.equal(r.changed, true);
-  assert.deepEqual(r.from, [{ item: 'Iron Dagger', owner: 'arrille', count: 1 }, { item: 'limeware bowl', owner: 'arrille', count: 1 }]);
-  assert.deepEqual(r.to, [{ item: 'iron dagger', owner: 'Arrille', count: 3 }, { item: 'iron dagger', owner: 'hlaalu', faction: true, count: 1 }]);
+  // OT3-1687 (finding 194): two daggers carry two marks, never three (arrille's first, list order).
+  assert.deepEqual(r.from, [{ item: 'Iron Dagger', owner: 'arrille', count: 1 }, { item: 'iron dagger', owner: 'hlaalu', faction: true, count: 1 },
+    { item: 'limeware bowl', owner: 'arrille', count: 1 }]);
+  assert.deepEqual(r.to, [{ item: 'iron dagger', owner: 'Arrille', count: 3 }]);
   assert.equal(from[0]!.count, 3, 'inputs are not mutated');
   assert.equal(moveStolen(from, to, [{ id: 'gold_001', n: 50 }]).changed, false);
+});
+
+test('moveStolen (OT3-1687, finding 194): one copy stolen from two owners carries one mark; the kept copy stays marked', () => {
+  const from: StolenEntry[] = [{ item: 'misc_com_silverware_spoon', owner: 'arrille', count: 1 }, { item: 'misc_com_silverware_spoon', owner: 'fargoth', count: 1 }];
+  const r = moveStolen(from, [], [{ id: 'misc_com_silverware_spoon', n: 1 }]);
+  assert.equal(r.changed, true);
+  assert.deepEqual(r.to, [{ item: 'misc_com_silverware_spoon', owner: 'arrille', count: 1 }], 'one item, one mark for the receiver');
+  assert.deepEqual(r.from, [{ item: 'misc_com_silverware_spoon', owner: 'fargoth', count: 1 }], 'the giver\'s kept spoon is still stolen');
+  const total = (l: StolenEntry[]) => l.reduce((a, e) => a + e.count, 0);
+  assert.equal(total(r.from) + total(r.to), 2, 'marks are conserved');
 });
 
 function pair(invs: Record<string, Item[]>, stolen: Record<string, StolenEntry[]>) {

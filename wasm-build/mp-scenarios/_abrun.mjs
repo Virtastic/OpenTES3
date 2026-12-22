@@ -6,8 +6,8 @@
 // s990's way), the pairs diffed with image-diff.mjs and a contact sheet written beside them.
 // Library, not a scenario (leading underscore).
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { RETAIL } from './_phase.mjs';
 import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
 import { poseCheck } from '../look-ab.mjs';
@@ -144,8 +144,33 @@ export function pairRow(dir, name, what, glFile, gpuFile, opts = {}) {
   const diff = `diff-${name}.png`;
   const cmp = comparePngs(glFile && join(dir, glFile), gpuFile && join(dir, gpuFile), join(dir, diff));
   const v = pairVerdict(cmp, { t: opts.t, poseApart: opts.poseApart ?? null });
-  return { name, what, webgl2: glFile, webgpu: gpuFile, diff: cmp.error ? null : diff, ssim: cmp.ssim ?? null, diffShare: cmp.diffShare ?? null,
+  const row = { name, what, webgl2: glFile, webgpu: gpuFile, diff: cmp.error ? null : diff, ssim: cmp.ssim ?? null, diffShare: cmp.diffShare ?? null,
     poseApart: opts.poseApart ?? null, pass: v.pass, reasons: v.reasons, notes: opts.notes ?? [] };
+  if (!v.pass && opts.keep !== false) row.kept = keepPairFrames(dir, row, opts.keepRoot);
+  return row;
+}
+
+/** One stamp per process: the retry and the next run write the same names into `dir`, so a
+ *  failing pair's frames go under their own stamped folder (OT3-1450: s1010's 17.1% fail on
+ *  bada13b8 lost its frames to the retry). */
+export const KEEP_STAMP = new Date().toISOString().replace(/[:.]/g, '-');
+
+/**
+ * OT3-1450: copies a failing pair's WebGL2 frame, WebGPU frame, heat map and row (row.json) into
+ * <keepRoot>/<scenario dir>-<stamp>/<name>/ (keepRoot: wasm-build/harness-out/kept-pairs beside
+ * `dir`), where neither the retry nor the next run overwrites them. Returns that folder, or null.
+ * Never throws: keeping evidence must not change a verdict.
+ */
+export function keepPairFrames(dir, row, keepRoot = join(dirname(dir), 'kept-pairs')) {
+  try {
+    const to = join(keepRoot, `${basename(dir)}-${KEEP_STAMP}`, row.name);
+    mkdirSync(to, { recursive: true });
+    for (const f of [row.webgl2, row.webgpu, row.diff]) if (f && existsSync(join(dir, f))) copyFileSync(join(dir, f), join(to, f));
+    writeFileSync(join(to, 'row.json'), JSON.stringify(row, null, 2) + '\n');
+    return to;
+  } catch {
+    return null;
+  }
 }
 
 /** Distance (u) between two read-back poses, or null. */

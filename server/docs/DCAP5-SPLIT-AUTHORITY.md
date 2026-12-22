@@ -1,5 +1,5 @@
 <!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app -->
-<!-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3 -->
 # D-cap-5 — splitting actor authority within a cell
 
 > **CLOSED 2026-08-24 — do not build this without a NEW reason.**

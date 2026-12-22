@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-271 (P9): escorts and follows of a phase-relevant NPC fork per character (phase/escort.ts)
 // over the real fact index, destination index and variant registry. The ticket's acceptance at
 // the routing level: two characters escort the same NPC concurrently, each with their own copy
@@ -228,6 +228,22 @@ test('party: the sharers escort one copy together; a member who holds a differen
   assert.equal(r.variants.size, 1);
   assert.equal(r.escorts.start(2, HOME, HOME, NPC), 'already', "b's script re-ordering is the same escort");
   assert.deepEqual(r.fact('c'), { t: 'dead' });
+});
+
+test('finding 210: the copy follows the leader again after a relog, or a member when the leader logs out', () => {
+  const r = rig({ party: { a: ['b'] } });
+  r.add(1, 'a'); r.add(2, 'b');
+  assert.equal(r.escorts.start(1, HOME, HOME, NPC), 'forked');
+  const k = r.index.keyOf('a', HOME)!;
+  // a relogs: session 1 gone, session 11 is the same character
+  r.players.delete(1); r.add(11, 'a');
+  r.escorts.sweep();
+  assert.equal(r.variants.get(HOME, NPC, k)!.follow, 11, 'the copy follows the relogged leader');
+  // a logs out; b walks on beside the copy
+  r.players.delete(11);
+  r.escorts.sweep();
+  assert.equal(r.variants.get(HOME, NPC, k)!.follow, 2, 'the party member takes the escort on');
+  assert.equal(r.escorts.of('b', NPC)!.playerId, 2);
 });
 
 test('not phase-relevant: no fork (the shared one-owner follower claim decides)', () => {

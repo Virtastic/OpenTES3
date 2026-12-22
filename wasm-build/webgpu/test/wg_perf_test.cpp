@@ -173,6 +173,19 @@ static void window()
     f.uniformsSame = 30000; // OT3-1025: members answered with their last write's token
     f.uniformsKept = 24000; // and of those, answers the bridge kept without asking
     f.fastLeaves = 2700; // OT3-1029: leaves the WebGPU leaf drew
+    f.textureGroupMemo = 2650; // OT3-1029 (round 7): texture groups bound from TextureBindMemo
+    f.uniformBatchesSparse = 2900; // and blocks gone through at their kept batch's answered asks only
+    f.appliedAnswers = 9000; // OT3-1029 (round 8): answers from the leaf's apply records
+    f.drawBlocksDirect = 2700; // per-draw matrix blocks without a batch
+    f.drawRecords = 2600; // draws bound from their geometry's kept draw record
+    f.uniformSlices = 2850; // OT3-1029 (round 9): blocks bound at a slice of the frame with their idents
+    f.sameGraphLeaves = 160; // leaves under the previous leaf's StateGraph
+    f.sameMeshLeaves = 30; // and with its drawable
+    f.keptDraws = 2300; // OT3-1029 (round 11): draws kept from an earlier frame
+    f.keptRefused = 10; // kept draws the scene refused (drawn in full)
+    f.keepRecords = 40; // records made by full draws
+    f.keepMisses[1] = 100; // leaves without a record (not a miss: not in keepMiss=)
+    f.keepMisses[3] = 20; // records whose geometry moved (animated)
     w.add(f);
     f.frameMs = 80.0;
     f.pipelinesCreated = 0;
@@ -195,8 +208,15 @@ static void window()
     CHECK(line.size() == std::strlen(line.c_str())); // fits the buffer: nothing cut
     CHECK(line.find("keyMemo=1900.0 replays=12.0 batched=13500.0 ") != std::string::npos);
     const char* tail = "batched=13500.0 arena=1400.0 gatherMs=9.00 bindMs=6.50 replayMs=1.25 timed=350.0 bgMemo=2600.0 "
-                       "same=30000.0 kept=24000.0 leaves=2700.0";
+                       "same=30000.0 kept=24000.0 leaves=2700.0 texMemo=2650.0 sparse=2900.0 applied=9000.0 direct=2700.0 "
+                       "records=2600.0 slices=2850.0 sameGraph=160.0 sameMesh=30.0 keptDraws=2300.0 keepMiss=30.0 "
+                       "keepRecords=40.0";
     CHECK(line.rfind(tail) == line.size() - std::strlen(tail));
+    // OT3-1029 (round 11): the misses by verdict (wg_keep.hpp: 1 none, 3 geometry; 8 the scene's refusals)
+    CHECK_NEAR(w.keepMissesAvg(), 30.0, 1e-9);
+    CHECK_NEAR(w.keepMissesAvg(1), 100.0, 1e-9);
+    CHECK_NEAR(w.keepMissesAvg(3), 20.0, 1e-9);
+    CHECK_NEAR(w.keepMissesAvg(8), 10.0, 1e-9);
     w.restart(6000.0);
     CHECK(w.frames() == 0);
     CHECK(!w.due(10999.0));
@@ -243,6 +263,100 @@ static void drawTimes()
     none.drawMs = 1.0; // nothing was timed: the sums say nothing
     DrawTimeSampler::scale(none);
     CHECK(none.drawMs == 0.0);
+}
+
+// OT3-1029 (round 9): the frame's block slices by their members' idents. A block's bytes are a function
+// of its layout and what each member was last written from (packUniform* from the values alone; a member
+// never written is zero), so a hit must give a slice whose bytes are the block's: modelled here with
+// three "programs" sharing a layout, random writes from a few sources and versions, and the bytes of each
+// member a function of its ident.
+static void blockSlices()
+{
+    // identShare: 0 for a member never written; the XOR over members moves by a member's change alone.
+    CHECK(identShare(3, ValueIdent()) == 0);
+    int a = 0, b = 0;
+    CHECK(identShare(0, ValueIdent{ &a, 1 }) != identShare(1, ValueIdent{ &a, 1 })); // by position
+    CHECK(identShare(0, ValueIdent{ &a, 1 }) != identShare(0, ValueIdent{ &a, 2 })); // by version
+    CHECK(identShare(0, ValueIdent{ &a, 1 }) != identShare(0, ValueIdent{ &b, 1 })); // by source
+    CHECK(identShare(0, ValueIdent{ nullptr, 7 }) != 0); // a token alone names values too
+
+    BlockSliceCache c;
+    ValueIdent ids[3] = { { &a, 1 }, { nullptr, 9 }, {} };
+    std::uint64_t h = 0;
+    for (std::size_t i = 0; i < 3; ++i)
+        h ^= identShare(i, ids[i]);
+    CHECK(!c.find(1, h, ids, 3, 5)); // nothing kept
+    c.keep(1, h, ids, 3, 5, 2, 768);
+    const BlockSliceCache::Slice* s = c.find(1, h, ids, 3, 5);
+    CHECK(s && s->chunk == 2 && s->offset == 768);
+    CHECK(!c.find(2, h, ids, 3, 5)); // another layout
+    CHECK(!c.find(1, h, ids, 3, 6)); // the ring rewound: another frame
+    CHECK(!c.find(1, h, ids, 2, 5)); // another member count
+    ValueIdent other[3] = { { &a, 2 }, { nullptr, 9 }, {} };
+    CHECK(!c.find(1, h, other, 3, 5)); // the same hash, other idents: checked member by member
+    c.keep(0, h, ids, 3, 5, 0, 0); // layout 0 is never kept
+    CHECK(!c.find(0, h, ids, 3, 5));
+    c.keep(1, h, ids, 3, 6, 0, 256); // a new frame: the old frame's entries are gone
+    CHECK(!c.find(1, h, ids, 3, 5));
+    CHECK(c.find(1, h, ids, 3, 6) && c.find(1, h, ids, 3, 6)->offset == 256);
+
+    // The model: 3 blocks of one 4-member layout, a frame of 400 draws, 6 frames.
+    std::uint64_t rng = 1029;
+    auto next = [&] {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        return rng;
+    };
+    int sources[5] = {};
+    auto bytesOf = [](const ValueIdent& v) { return v.source || v.version ? identShare(0, v) | 1 : 0ull; };
+    struct Plan
+    {
+        ValueIdent idents[4];
+        std::uint64_t mirror[4] = {}, hash = 0;
+    } plans[3];
+    std::size_t hits = 0, misses = 0, wrong = 0;
+    for (std::uint64_t frame = 1; frame <= 6; ++frame)
+    {
+        std::vector<std::vector<std::uint64_t>> ring;
+        for (int draw = 0; draw < 400; ++draw)
+        {
+            Plan& p = plans[next() % 3];
+            const std::size_t writes = next() % 3;
+            for (std::size_t w = 0; w < writes; ++w)
+            {
+                const std::size_t m = next() % 4;
+                const ValueIdent now = next() % 4 == 0 ? ValueIdent{ nullptr, 100 + next() % 3 }
+                                                       : ValueIdent{ &sources[next() % 5], next() % 2 };
+                p.hash ^= identShare(m, p.idents[m]) ^ identShare(m, now);
+                p.idents[m] = now;
+            }
+            std::uint64_t h2 = 0;
+            for (std::size_t m = 0; m < 4; ++m)
+                h2 ^= identShare(m, p.idents[m]);
+            CHECK(h2 == p.hash); // the incremental hash is the hash of the idents
+            if (const BlockSliceCache::Slice* hit = c.find(7, p.hash, p.idents, 4, frame))
+            {
+                ++hits;
+                for (std::size_t m = 0; m < 4; ++m)
+                {
+                    p.mirror[m] = ring[hit->offset][m]; // the slice's bytes into the mirror
+                    if (p.mirror[m] != bytesOf(p.idents[m]))
+                        ++wrong;
+                }
+            }
+            else
+            {
+                ++misses;
+                for (std::size_t m = 0; m < 4; ++m)
+                    p.mirror[m] = bytesOf(p.idents[m]); // written
+                ring.push_back(std::vector<std::uint64_t>(p.mirror, p.mirror + 4));
+                c.keep(7, p.hash, p.idents, 4, frame, 0, ring.size() - 1);
+            }
+        }
+    }
+    CHECK(wrong == 0);
+    CHECK(hits > 500 && misses > 500); // (937 and 1463 with this seed: both paths taken often)
 }
 
 static void blockReuse()
@@ -671,8 +785,87 @@ static void passCommands()
     CHECK(passBatchingWanted(-1, 1));
 }
 
+// OT3-1029 (round 7): a texture group's bind group, kept by the sources on its units, is found only
+// for exactly those sources (pointer, version, size) and only while neither the scene's texture
+// generation nor its bind group epoch moved; the misses counted resolving it come back with it.
+static void textureBindMemo()
+{
+    using Source = TextureBindMemo::Source;
+    TextureBindMemo m;
+    int a = 0, b = 0, c = 0;
+    const Source two[2] = { { &a, 7, 256, 256 }, { nullptr, 0, 0, 0 } };
+    CHECK(m.find(two, 2, 1, 1) == nullptr); // nothing kept yet
+    void* bg = &c;
+    const std::vector<std::uint64_t> notes = { (std::uint64_t(2) << 32) | 41, (std::uint64_t(2) << 32) | 42 };
+    m.keep(two, 2, 5, 9, bg, notes);
+    const TextureBindMemo::Entry* e = m.find(two, 2, 5, 9);
+    CHECK(e != nullptr && e->bindGroup == bg);
+    CHECK(e != nullptr && e->notes == notes);
+    // any generation moved: stale (a texture created or released, a cascade moved, a group released)
+    CHECK(m.find(two, 2, 6, 9) == nullptr);
+    CHECK(m.find(two, 2, 5, 10) == nullptr);
+    // another source, version or size on a unit: not this bind group
+    Source other[2] = { { &b, 7, 256, 256 }, { nullptr, 0, 0, 0 } };
+    CHECK(m.find(other, 2, 5, 9) == nullptr);
+    other[0] = { &a, 8, 256, 256 }; // the image modified
+    CHECK(m.find(other, 2, 5, 9) == nullptr);
+    other[0] = { &a, 7, 512, 256 }; // resized
+    CHECK(m.find(other, 2, 5, 9) == nullptr);
+    other[0] = { &a, 7, 256, 256 };
+    other[1] = { &b, 1, 4, 4 }; // something bound where nothing was
+    CHECK(m.find(other, 2, 5, 9) == nullptr);
+    CHECK(m.find(two, 1, 5, 9) == nullptr); // fewer bindings asked
+    // per set of sources: a second material keeps its own entry beside the first
+    m.keep(other, 2, 5, 9, &a, {});
+    CHECK(m.find(two, 2, 5, 9) != nullptr && m.find(two, 2, 5, 9)->bindGroup == bg);
+    CHECK(m.find(other, 2, 5, 9) != nullptr && m.find(other, 2, 5, 9)->bindGroup == &a);
+    CHECK(m.find(other, 2, 5, 9)->notes.empty());
+    // kept again at new generations: found at those only
+    m.keep(two, 2, 6, 9, &b, notes);
+    CHECK(m.find(two, 2, 5, 9) == nullptr);
+    CHECK(m.find(two, 2, 6, 9) != nullptr && m.find(two, 2, 6, 9)->bindGroup == &b);
+    // a group asking nothing (every sampler inactive) is kept by the generations alone
+    m.keep(nullptr, 0, 6, 9, &c, notes);
+    CHECK(m.find(nullptr, 0, 6, 9) != nullptr && m.find(nullptr, 0, 6, 9)->bindGroup == &c);
+    // a hash collision between two sets never answers the other's bind group: the sources are compared
+    std::vector<int> objects(5000);
+    TextureBindMemo big;
+    for (std::size_t i = 0; i < objects.size(); ++i)
+    {
+        const Source s[1] = { { &objects[i], std::uint32_t(i), 64, 64 } };
+        big.keep(s, 1, 1, 1, &objects[i], {});
+        CHECK(big.size() <= TextureBindMemo::kMaxEntries); // bounded: emptied when full
+        const TextureBindMemo::Entry* f = big.find(s, 1, 1, 1);
+        CHECK(f != nullptr && f->bindGroup == &objects[i]);
+    }
+    for (std::size_t i = 0; i < objects.size(); ++i)
+    {
+        const Source s[1] = { { &objects[i], std::uint32_t(i), 64, 64 } };
+        const TextureBindMemo::Entry* f = big.find(s, 1, 1, 1);
+        CHECK(f == nullptr || f->bindGroup == &objects[i]);
+    }
+}
+
+// OT3-1074 follow-up: the window sums pipelines and their create time, not only per-frame means.
+static void pipelineTotals()
+{
+    PerfWindow w(5000.0);
+    FramePerf a, b;
+    a.pipelinesCreated = 40;
+    a.pipelineMs = 2000.0;
+    b.pipelinesCreated = 1;
+    b.pipelineMs = 12.5;
+    w.add(a);
+    w.add(b);
+    w.add(FramePerf{});
+    CHECK(w.sum(&FramePerf::pipelinesCreated) == 41.0);
+    CHECK(std::fabs(w.sumMs(&FramePerf::pipelineMs) - 2012.5) < 1e-9);
+}
+
 int main()
 {
+    pipelineTotals();
+    textureBindMemo();
     passCommands();
     findMemo();
     ownerSlots();
@@ -686,6 +879,7 @@ int main()
     seen();
     window();
     blockReuse();
+    blockSlices();
     drawTimes();
     return CHECK_DONE();
 }

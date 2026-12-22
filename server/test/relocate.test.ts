@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-271 (P9): an NPC a quest moved to another cell, at rest. The destination index, the
 // viewer body's `foreign` section (the NPC stands in the destination for the character, is
 // hidden at home; everyone else the reverse), the destination peer key and its at-rest variant

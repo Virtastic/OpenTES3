@@ -1246,6 +1246,9 @@ namespace MWSound
         }
         mContextAttributes.push_back(0);
 
+        mSentPos.invalidate();
+        mSentVel.invalidate();
+        mSentDir.invalidate();
         mContext = alcCreateContext(mDevice, mContextAttributes.data());
         if (!mContext || alcMakeContextCurrent(mContext) == ALC_FALSE)
         {
@@ -1966,9 +1969,14 @@ namespace MWSound
             const osg::Vec3f lpos = finiteOr(pos, mListenerPos), lvel = saneVelocity(vel);
             const osg::Vec3f lat = finiteOr(atdir, osg::Vec3f(0.f, 1.f, 0.f)), lup = finiteOr(updir, osg::Vec3f(0.f, 0.f, 1.f));
             ALfloat orient[6] = { lat.x(), lat.y(), lat.z(), lup.x(), lup.y(), lup.z() };
-            alListenerfv(AL_POSITION, lpos.ptr());
-            alListenerfv(AL_VELOCITY, lvel.ptr());
-            alListenerfv(AL_ORIENTATION, orient);
+            // OT3-1166: each alListenerfv walks every source in emscripten's glue, so only the
+            // values that moved past an epsilon are sent (listenerthrottle.hpp).
+            if (mSentPos.changed(lpos.ptr(), ListenerPosEpsilon))
+                alListenerfv(AL_POSITION, lpos.ptr());
+            if (mSentVel.changed(lvel.ptr(), ListenerVelEpsilon))
+                alListenerfv(AL_VELOCITY, lvel.ptr());
+            if (mSentDir.changed(orient, ListenerDirEpsilon))
+                alListenerfv(AL_ORIENTATION, orient);
 
             if (env != mListenerEnv)
             {

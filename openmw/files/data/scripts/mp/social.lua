@@ -293,6 +293,30 @@ end
 -- press to onInputAction below; input.ACTION.Social is that action's id.
 local SOCIAL_ACTION = input.ACTION and input.ACTION.Social
 
+-- OT3-1063 (finding 035): the page takes the Social key before SDL does (OT3-860), so it must take
+-- the key the player bound, not a hard O. Rebinding O to another action in Options > Controls
+-- unbinds Social (the binder moves a key to its new action), and the page went on swallowing O:
+-- that action never fired. The binding's SDL scancode is mirrored as 'socialKey' (0 = unbound or a
+-- mouse button: the page takes no key and the engine's own action raises openSocial), checked once
+-- a second and sent only when it changes. Nothing is sent on an engine without mp.actionKey: the
+-- page then keeps O.
+local function mirrorSocialKey(state, now, readKey, set)
+    if now < (state.nextCheck or 0) then return end
+    state.nextCheck = now + 1
+    local ok, code = pcall(readKey)
+    if not ok or type(code) ~= 'number' or code < 0 then return end
+    local v = tostring(math.floor(code))
+    if v ~= state.sent then
+        state.sent = v
+        set('socialKey', v)
+    end
+end
+local socialKeyState = {}
+local function readSocialKey()
+    if mp.actionKey == nil then return nil end
+    return mp.actionKey('social')
+end
+
 -- OT3-91: skill gain while partied (Morrowind has no kill XP, so skill use IS the progression).
 -- Keep PARTY_SKILL_GAIN equal to server/src/core/helperrewards.ts. pcall: the interface is
 -- absent on a body without the skill scripts, and a throw here must not stop the Social window.
@@ -313,6 +337,9 @@ end)
 -- as "[mp] handler <name> failed" (rate-limited) and the call returns nil, never a throw.
 return guard.script({
     engineHandlers = {
+        onFrame = function()
+            mirrorSocialKey(socialKeyState, core.getRealTime(), readSocialKey, mp.set)
+        end,
         onInputAction = function(id)
             if SOCIAL_ACTION == nil or id ~= SOCIAL_ACTION then return end
             -- Raise the openSocial signal; the HTML overlay toggles itself open/closed.

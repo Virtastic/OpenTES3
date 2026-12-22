@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Phase 3/4 content classification: the one table that answers "what is this record to
 // the rules engine". Three questions, one artifact, because they are all derived from the
 // same content files and share a lifecycle:
@@ -34,6 +34,7 @@ import type { MagicCosts } from './recordschema';
 import { DoorLinks } from './doorlinks';
 import { isWorldSetupScript } from './worldsetup';
 import { checkSchema, checkStamp, describeProblem, readStamp, type StampProblem, type TablesStamp } from './tables';
+import { parseOrganicLoot, type OrganicLoot } from './organic-loot';
 
 /** OT3-278 (tables): the content-table.json sections this server reads, and what silently
  *  degrades without each one. tools/build-tables.sh generates them; a missing one is logged at
@@ -63,7 +64,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // integration (OT3-278): questCarriers/questContainers are derived from the data too (quest-items.mjs).
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
-const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions',
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions',
   'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'magic']);
 
 interface ContentTableDoc {
@@ -86,7 +87,9 @@ interface ContentTableDoc {
   // attributes per sex and skill bonuses; class favoured attributes, specialization (0 combat,
   // 1 magic, 2 stealth) and skills. Keys are OpenMW Lua ids. Absent = unchecked, as items.
   spells?: Record<string, { mag: number; dur: number; t?: number }>; // t: SPDT type (OT3-322; absent in older tables)
-  races?: Record<string, { male: Record<string, number>; female: Record<string, number>; skills: Record<string, number> }>;
+  races?: Record<string, { male: Record<string, number>; female: Record<string, number>; skills: Record<string, number>; spells?: string[] }>;
+  /** OT3-1090: birthsign id -> its spell ids (BSGN NPCS). */
+  birthsigns?: Record<string, string[]>;
   classes?: Record<string, { attributes: string[]; specialization: number; major: string[]; minor: string[] }>;
   // OT3-322 (same tool; absent in older tables): magic effects as [effect index, attribute index
   // or -1] pairs. `effects`: spell, potion, ingredient, enchantment or enchanted-item id, in record
@@ -98,6 +101,16 @@ interface ContentTableDoc {
   effects?: Record<string, [number, number][]>;
   objectEffects?: Record<string, [number, number][]>;
   dialogueEffects?: Record<string, [number, number][]>;
+  // Finding 055 (same tool): the NPC-on-NPC fights the content's dialogue results start, as
+  // [speaker ('*' = any speaker), the actor ordered, its target] record ids, lower case
+  // ("Therana->StartCombat \"Ra'Zahr\"" in Ra'Zahr's "new clothes": ["ra'zahr", "therana",
+  // "ra'zahr"]). Only these may come as a dialogue result's combat order (worldstate.ts).
+  dialogueFights?: [string, string, string][];
+  // Finding 056 (same tool): the CALMING lines of the global scripts dialogue results start, as
+  // [script, actor, 'fight' | 'stopcombat', value] lower case (PrisonSafe's "ervas aradil"->SetFight
+  // 10: ["prisonsafe", "ervas aradil", "fight", 10]). With no class table these come as orders from
+  // the talker's client and only these are admitted (worldstate.ts dialogueCalmOf).
+  dialogueCalms?: [string, string, string, number][];
   // OT3-946 (same tool; absent in older tables): item ids whose CONSTANT-effect enchantment cures
   // (Restore Attribute, Cure Disease, Remove Curse): a cause while worn. Vanilla has none.
   constantCures?: string[];
@@ -112,7 +125,8 @@ interface ContentTableDoc {
   // OT3-278: FACT record id (lowercased) -> how many ranks it has (RNAM count). Absent = unchecked.
   factions?: Record<string, number>;
   // OT3-581: magic effect id (Lua's) -> MGEF base cost, and the enchanting GMSTs.
-  magic?: { costs?: Record<string, number>; fEffectCostMult?: number; fEnchantmentConstantDurationMult?: number; fEnchantmentMult?: number };
+  magic?: { costs?: Record<string, number>; fEffectCostMult?: number; fEnchantmentConstantDurationMult?: number; fEnchantmentMult?: number;
+    enchantCaps?: Record<string, number>; enchantCapMax?: Record<string, number> }; // OT3-1063: by look, recordschema baseEnchantCapacity
   // OT3-164: actor record id -> extra quest ids whose journal entry licenses killing it (an
   // operator override; the game data's own kill stages come from story-kills.json, see
   // StoryKills). A story actor takes no damage from a player unless THAT character's quest
@@ -142,7 +156,22 @@ export interface ChargenPick {
   isMale: boolean;
   class: string;
   classSpec?: { specialization: string; attributes: string[]; majorSkills: string[]; minorSkills: string[] };
+  /** OT3-1090: the birthsign record id (The Steed is `charioteer`). */
+  birthsign?: string;
 }
+
+// OT3-1090: THE BIRTHSIGN'S ABILITIES RAISE BASE ATTRIBUTES. OpenMW applies an ability's effects
+// to base values (mwmechanics/activespells.cpp Flag_AffectsBaseValues), so The Steed's Fortify
+// Speed 25 is +25 BASE Speed when creation ends. The ceiling left it out ("birthsigns change no
+// base stat") and every honest Steed, Lady or Lover was flagged chargen_over (live 2026-12-01:
+// speed 85 > 60, 75 > 50). Read from the tables' `birthsigns` (spell lists) and the abilities'
+// Fortify Attribute (79) effects; for a table built before those, the retail masters' values.
+const ATTR_NAMES = ['strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck'];
+const FORTIFY_ATTRIBUTE = 79;
+const SPELL_ABILITY = 1;
+export const DEFAULT_BIRTHSIGN_ATTRS: Record<string, Record<string, number>> = {
+  charioteer: { speed: 25 }, "lady's favor": { personality: 25, endurance: 25 }, mooncalf: { agility: 25 },
+};
 
 // Vanilla defaults. Deliberately small and high-confidence: these are the records the
 // community's own TES3MP fix scripts had to special-case, plus the artifact set whose
@@ -322,6 +351,10 @@ export class ContentTable {
   /** OT3-902: client-run script id -> the story globals it reads or writes (as actorStoryGlobals,
    *  by script), lowercased; empty with no table. */
   scriptStoryGlobals = new Map<string, Set<string>>();
+  /** Finding 189: client-run scripts whose analysis.refWrites include startcombat, lowercased
+   *  (vivecArenaScript, artoriaScript). Their Fight raise on a shared actor is carried by the
+   *  StartCombat's per-player fork instead. Empty with no table. */
+  combatScripts: ReadonlySet<string> = new Set();
   /** OT3-292: actor record id -> the globals an OnDeath-reading local script attached to it
    *  writes (script-classes.json analysis.onDeath / globalsWritten / attachedTo). */
   onDeathGlobals = new Map<string, Set<string>>();
@@ -390,6 +423,7 @@ export class ContentTable {
     const census = new Map<string, CensusClass>();
     const actorGlobals = new Map<string, Set<string>>();
     const scriptGlobals = new Map<string, Set<string>>();
+    const combats = new Set<string>(); // finding 189
     const local = new Set<string>();
     const carriers = new Map<string, Set<string>>();
     const storyScripts = new Set<string>();
@@ -411,6 +445,7 @@ export class ContentTable {
       const rw = row?.analysis?.refWrites;
       if (Array.isArray(rw) && rw.some((w) => typeof w === 'string' && MOVE_OPS.has(w.toLowerCase()))) moves.add(id.toLowerCase());
       if (run === 'world' || run === 'client' || run === 'both') out[run].push(id.toLowerCase());
+      if (run === 'client' && Array.isArray(rw) && rw.some((w) => typeof w === 'string' && w.toLowerCase() === 'startcombat')) combats.add(id.toLowerCase());
       if (run === 'client') {
         const mine: string[] = [];
         for (const list of [row?.analysis?.globalsRead, row?.analysis?.globalsWritten]) {
@@ -467,6 +502,7 @@ export class ContentTable {
     this.storyGlobalScripts = storyScripts;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
     this.moveScripts = this.scriptClasses ? moves : undefined;
+    this.combatScripts = this.scriptClasses ? combats : new Set();
     this.localScripts = local;
     this.scriptCarriers = carriers;
     for (const g of worldWritten) story.delete(g);
@@ -600,6 +636,34 @@ export class ContentTable {
     const p = this.refPositions[cellKey.toLowerCase()]?.[refKey];
     return Array.isArray(p) && p[3] === 1;
   }
+  /** OT3-1607 (finding 137): organic-loot.json -- the levelled entries of each plant record and its
+   *  placed refs, in the world's key space. undefined = no table (the shared roll stands). */
+  organicLoot?: OrganicLoot;
+  private organicRefs: Record<string, Record<string, string>> = {};
+  private rawOrganicLoot: unknown = undefined;
+  setOrganicLoot(raw: unknown): void {
+    this.rawOrganicLoot = raw;
+    const t = parseOrganicLoot(raw);
+    this.organicLoot = t;
+    this.organicRefs = {};
+    this.restockRefs = {};
+    if (!t) return;
+    for (const [cell, refs] of Object.entries(remapTableKeys(t.refs, this.scanIdxMap) ?? {})) this.organicRefs[cell.toLowerCase()] = refs;
+    this.restockRefs = {};
+    for (const [cell, refs] of Object.entries(remapTableKeys(t.restockRefs ?? {}, this.scanIdxMap) ?? {})) this.restockRefs[cell.toLowerCase()] = refs;
+  }
+  /** The levelled entries a character's copy of this plant is rolled from; undefined = not one. */
+  organicEntries(cellKey: string, refKey: string): [number, string][] | undefined {
+    const id = this.organicRefs[cellKey.toLowerCase()]?.[refKey];
+    return id === undefined ? undefined : this.organicLoot?.conts[id];
+  }
+  /** OT3-1608 (finding 138): a merchant ref's restocking levelled entries; undefined = none known. */
+  merchantLevEntries(cellKey: string, refKey: string): [number, string][] | undefined {
+    const id = this.restockRefs[cellKey.toLowerCase()]?.[refKey];
+    return id === undefined ? undefined : this.organicLoot?.restock?.[id];
+  }
+  private restockRefs: Record<string, Record<string, string>> = {};
+  get organicRefCount(): number { return Object.values(this.organicRefs).reduce((n, c) => n + Object.keys(c).length, 0); }
   refPosition(cellKey: string, refKey: string): { x: number; y: number; z: number } | undefined {
     const p = this.refPositions[cellKey.toLowerCase()]?.[refKey];
     if (!Array.isArray(p) || p.length < 3 || !p.every((n) => typeof n === 'number' && Number.isFinite(n))) return undefined;
@@ -639,6 +703,25 @@ export class ContentTable {
   }
   get evidenceChestCount(): number { return this.evidenceChests?.size ?? 0; }
 
+  /** OT3-1063 (finding 048): actor-homes.json -- cellKey -> refKey -> 1 for every placed NPC or
+   *  creature (tools/scan-quests.mjs actorHomes), in the world's key space. ref-positions.json
+   *  (refCell) leaves actors out on purpose, so it never knew an actor's home: the away rows and a
+   *  grant's `home` read this. Unset = no table: no actor is filed away from home. */
+  private rawActorHomes: Record<string, Record<string, unknown>> | undefined = undefined;
+  private actorHomes = new Map<string, string>();
+  setActorHomes(table: Record<string, Record<string, unknown>>): void {
+    this.rawActorHomes = table;
+    const out = new Map<string, string>();
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const r of Object.keys(refs)) out.set(r, cell.toLowerCase());
+    }
+    this.actorHomes = out;
+  }
+  /** The cell (lower-cased key) the content files load a placed actor in; undefined = not one. */
+  actorHome(refKey: string): string | undefined { return this.actorHomes.get(refKey); }
+  get actorHomeCount(): number { return this.actorHomes.size; }
+
   /** OT3-780: guard-refs.json -- cellKey -> refKey -> 1 for every placed NPC of class Guard
    *  (tools/scan-quests.mjs guardRefs), in the world's key space. Unset = no table. */
   private rawGuardRefs: Record<string, Record<string, unknown>> | undefined = undefined;
@@ -653,7 +736,116 @@ export class ContentTable {
     this.guardRefKeys = out;
   }
   isGuardRef(refKey: string): boolean { return this.guardRefKeys?.has(refKey) ?? false; }
+
+  /** Finding 117 (OT3-1580): member-reads.json -- cellKey -> refKey -> [locals] a client-class
+   *  script reads from that ref across objects (tools/scan-quests.mjs memberReads), in the world's
+   *  key space. Unset = no table: nothing is replayed at login, as before. */
+  private rawMemberReads: Record<string, Record<string, unknown>> | undefined = undefined;
+  private memberReadVars = new Map<string, Set<string>>();
+  setMemberReads(table: Record<string, Record<string, unknown>>): void {
+    this.rawMemberReads = table;
+    const out = new Map<string, Set<string>>();
+    for (const refs of Object.values(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const [r, v] of Object.entries(refs)) {
+        if (!Array.isArray(v)) continue;
+        const names = v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 64).map((x) => x.toLowerCase());
+        if (names.length > 0) out.set(r, new Set([...(out.get(r) ?? []), ...names]));
+      }
+    }
+    this.memberReadVars = out;
+  }
+  memberReadsOf(refKey: string): ReadonlySet<string> | undefined { return this.memberReadVars.get(refKey); }
+  get memberReadCount(): number { return this.memberReadVars.size; }
+  /** OT3-1063 (finding 185): client-local-refs.json -- cellKey -> refKey -> script id: the refs whose
+   *  attached script is client class (tools/scan-quests.mjs clientLocalRefs). Unset = no table. */
+  private rawClientLocalRefs: Record<string, Record<string, unknown>> | undefined = undefined;
+  private clientLocalScripts = new Map<string, string>();
+  setClientLocalRefs(table: Record<string, Record<string, unknown>>): void {
+    this.rawClientLocalRefs = table;
+    const out = new Map<string, string>();
+    for (const refs of Object.values(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const [r, v] of Object.entries(refs)) if (typeof v === 'string' && v.length > 0 && v.length <= 64) out.set(r, v.toLowerCase());
+    }
+    this.clientLocalScripts = out;
+  }
+  /** The attached script of `refKey` when the table lists it (a client-class or day-counter script). */
+  clientLocalScriptOf(refKey: string): string | undefined { return this.clientLocalScripts.get(refKey); }
+  get clientLocalRefCount(): number { return this.clientLocalScripts.size; }
+  /** Finding 130 (OT3-1594): member-writes.json -- writer cellKey -> target cellKey -> refKey ->
+   *  [locals]: the cross-cell object locals an attached client-class script writes (tools/scan-
+   *  quests.mjs memberWrites). Unset = no table: every out-of-reach write is refused, as before. */
+  private rawMemberWrites: Record<string, Record<string, Record<string, unknown>>> | undefined = undefined;
+  private memberWriteRows: MemberWriteRow[] = [];
+  private memberWriteIdx = new Map<string, Set<string>>(); // "from|cellKey|refKey" -> locals
+  private memberWriteVars = new Map<string, Set<string>>(); // refKey -> locals (the login restore)
+  setMemberWrites(table: Record<string, Record<string, Record<string, unknown>>>): void {
+    this.rawMemberWrites = table;
+    const rows: MemberWriteRow[] = [];
+    const idx = new Map<string, Set<string>>(), vars = new Map<string, Set<string>>();
+    for (const [from, targets] of Object.entries(table ?? {})) {
+      if (!targets || typeof targets !== 'object') continue;
+      for (const [cellKey, refs] of Object.entries(remapTableKeys(targets as Record<string, Record<string, unknown>>, this.scanIdxMap) ?? {})) {
+        if (!refs || typeof refs !== 'object' || cellKey === from) continue;
+        for (const [refKey, v] of Object.entries(refs)) {
+          if (!Array.isArray(v)) continue;
+          const names = [...new Set(v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 64).map((x) => x.toLowerCase()))];
+          if (names.length === 0) continue;
+          rows.push({ from: from.toLowerCase(), cellKey, refKey, vars: names });
+          idx.set(`${from.toLowerCase()}|${cellKey}|${refKey}`, new Set(names));
+          vars.set(refKey, new Set([...(vars.get(refKey) ?? []), ...names]));
+        }
+      }
+    }
+    this.memberWriteRows = rows;
+    this.memberWriteIdx = idx;
+    this.memberWriteVars = vars;
+  }
+  /** True when a client-class script on a ref in `from` writes `name` of `refKey` in `cellKey`. */
+  memberWriteAllowed(from: string, cellKey: string, refKey: string, name: string): boolean {
+    return this.memberWriteIdx.get(`${from.toLowerCase()}|${cellKey}|${refKey}`)?.has(name.toLowerCase()) === true;
+  }
+  get memberWriteList(): readonly MemberWriteRow[] { return this.memberWriteRows; }
+  /** Finding 130: the locals restored at login for `refKey`: member-reads plus member-writes. */
+  memberRestoreOf(refKey: string): ReadonlySet<string> | undefined {
+    const r = this.memberReadVars.get(refKey), w = this.memberWriteVars.get(refKey);
+    if (!r || !w) return r ?? w;
+    return new Set([...r, ...w]);
+  }
   get guardRefCount(): number { return this.guardRefKeys?.size ?? 0; }
+
+  /** OT3-1063 (finding 171): menu-locals.json -- cellKey -> refKey -> {local: [values]}: the values a
+   *  placed object's script holds only while its own MessageBox waits for an answer (tools/
+   *  scan-quests.mjs menuLocals: a shrine's QuestionState 10/20). Never filed, never replayed. */
+  private rawMenuLocals: Record<string, Record<string, unknown>> | undefined = undefined;
+  private menuLocalWaits = new Map<string, Map<string, Set<number> | 'all'>>();
+  setMenuLocals(table: Record<string, Record<string, unknown>>): void {
+    this.rawMenuLocals = table;
+    const out = new Map<string, Map<string, Set<number> | 'all'>>();
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const [r, v] of Object.entries(refs)) {
+        if (!v || typeof v !== 'object') continue;
+        const names = new Map<string, Set<number> | 'all'>();
+        for (const [name, vals] of Object.entries(v as Record<string, unknown>)) {
+          if (!Array.isArray(vals) || name.length > 64) continue;
+          // finding 187 (proof 13): '*' = every value (a relative move's timer: never filed).
+          if (vals.includes('*')) { names.set(name.toLowerCase(), 'all'); continue; }
+          const set = new Set(vals.filter((x): x is number => typeof x === 'number' && Number.isFinite(x) && x !== 0).slice(0, 16));
+          if (set.size > 0) names.set(name.toLowerCase(), set);
+        }
+        if (names.size > 0) out.set(`${cell.toLowerCase()}|${r}`, names);
+      }
+    }
+    this.menuLocalWaits = out;
+  }
+  /** finding 171: this value of this content ref's local only means "a MessageBox is waiting". */
+  isMenuWait(cellKey: string, refKey: string, name: string, value: number): boolean {
+    const w = this.menuLocalWaits.get(`${cellKey.toLowerCase()}|${refKey}`)?.get(name.toLowerCase());
+    return w === 'all' || w?.has(value) === true;
+  }
+  get menuLocalRefCount(): number { return this.menuLocalWaits.size; }
 
   /** OT3-945: blessing-refs.json -- cellKey -> refKey -> the spells the placed object's script casts
    *  at the player (tools/scan-quests.mjs blessingRefs: shrines, altars, standing stones), in the
@@ -678,6 +870,46 @@ export class ContentTable {
     return this.blessingRefs.get(`${cellKey.toLowerCase()}|${refKey}`);
   }
   get blessingRefCount(): number { return this.blessingRefs.size; }
+
+  /** finding 192 (OT3-1682): stat-raise-refs.json -- cellKey -> refKey -> {"attributes:<id>" |
+   *  "skills:<id>": amount} a placed object's script raises (tools/scan-quests.mjs statRaiseRefs: the
+   *  Bittercup), in the world's key space. Unset = no table: such a raise is noted as before. */
+  private rawStatRaiseRefs: Record<string, Record<string, unknown>> | undefined = undefined;
+  private statRaiseRefMap = new Map<string, Record<string, number>>();
+  setStatRaiseRefs(table: Record<string, Record<string, unknown>>): void {
+    this.rawStatRaiseRefs = table;
+    const out = new Map<string, Record<string, number>>();
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const [r, v] of Object.entries(refs)) {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+        const raises: Record<string, number> = Object.create(null);
+        for (const [k, n] of Object.entries(v as Record<string, unknown>).slice(0, 64)) {
+          if (/^(attributes|skills):[a-z]{1,32}$/.test(k) && typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 100) raises[k] = n;
+        }
+        if (Object.keys(raises).length > 0) out.set(`${cell.toLowerCase()}|${r}`, raises);
+      }
+    }
+    this.statRaiseRefMap = out;
+  }
+  /** finding 192: the stats this content ref's script raises and by how much; undefined = none. */
+  statRaisesOf(cellKey: string, refKey: string): Readonly<Record<string, number>> | undefined {
+    return this.statRaiseRefMap.get(`${cellKey.toLowerCase()}|${refKey}`);
+  }
+  get statRaiseRefCount(): number { return this.statRaiseRefMap.size; }
+
+  /** finding 193: dialogue-sales.json -- item id -> the most gold one dialogue result pays for it
+   *  (tools/scan-quests.mjs dialogueSales: Torasa Aram's museum). Record ids, not refs: no remap. */
+  private dialogueSaleMap = new Map<string, number>();
+  setDialogueSales(table: Record<string, unknown>): void {
+    const out = new Map<string, number>();
+    for (const [id, n] of Object.entries(table ?? {}).slice(0, 4096)) {
+      if (typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 1_000_000 && id.length <= 64) out.set(id.toLowerCase(), n);
+    }
+    this.dialogueSaleMap = out;
+  }
+  dialogueSaleOf(id: string): number | undefined { return this.dialogueSaleMap.get(id.toLowerCase()); }
+  get dialogueSaleCount(): number { return this.dialogueSaleMap.size; }
 
   /** OT3-951: speaker-refs.json -- cellKey -> refKey -> record id of every placed NPC whose own
    *  dialogue results cast at or remove a spell from the player (tools/scan-quests.mjs speakerRefs:
@@ -796,9 +1028,16 @@ export class ContentTable {
     this.setPhaseRefs(this.rawPhaseRefs);
     this.setPhaseLocks(this.rawPhaseLocks);
     this.setRefPositions(this.rawRefPositions);
+    if (this.rawOrganicLoot !== undefined) this.setOrganicLoot(this.rawOrganicLoot); // OT3-1607
     if (this.rawEvidenceChests) this.setEvidenceChests(this.rawEvidenceChests); // OT3-574
     if (this.rawGuardRefs) this.setGuardRefs(this.rawGuardRefs); // OT3-780
+    if (this.rawMemberReads) this.setMemberReads(this.rawMemberReads); // finding 117 (OT3-1580)
+    if (this.rawMemberWrites) this.setMemberWrites(this.rawMemberWrites); // finding 130 (OT3-1594)
+    if (this.rawClientLocalRefs) this.setClientLocalRefs(this.rawClientLocalRefs); // finding 185
+    if (this.rawActorHomes) this.setActorHomes(this.rawActorHomes); // OT3-1063 (finding 048)
     if (this.rawBlessingRefs) this.setBlessingRefs(this.rawBlessingRefs); // OT3-945
+    if (this.rawMenuLocals) this.setMenuLocals(this.rawMenuLocals); // finding 171
+    if (this.rawStatRaiseRefs) this.setStatRaiseRefs(this.rawStatRaiseRefs); // finding 192
     if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
     if (this.rawRefSouls) this.setRefSouls(this.rawRefSouls); // OT3-974
     if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
@@ -914,6 +1153,31 @@ export class ContentTable {
   isConstantCure(id: string): boolean {
     return this.doc.constantCures?.some((x) => x === id.toLowerCase()) === true;
   }
+  /** Finding 055: the actors a dialogue result of `speaker` may set on `target` (dialogueFights);
+   *  empty when the data has no such line (or the table predates it). */
+  dialogueFightActors(speaker: string, target: string): string[] {
+    const sp = speaker.toLowerCase(), tg = target.toLowerCase();
+    const rows = Array.isArray(this.doc.dialogueFights) ? this.doc.dialogueFights : [];
+    const out: string[] = [];
+    for (const r of rows) {
+      if (!Array.isArray(r) || r.length !== 3 || !r.every((x) => typeof x === 'string')) continue;
+      if ((r[0] === sp || r[0] === '*') && r[2] === tg && !out.includes(r[1])) out.push(r[1]);
+    }
+    return out;
+  }
+  /** Finding 056: the actors whose calm `script` may order: a 'stopcombat' line, or a 'fight' line
+   *  setting exactly `fight`. Empty when the data has none (or the table predates it). */
+  dialogueCalmActors(script: string, what: 'stopcombat' | 'fight', fight = 0): string[] {
+    const sc = script.toLowerCase();
+    const rows = Array.isArray(this.doc.dialogueCalms) ? this.doc.dialogueCalms : [];
+    const out: string[] = [];
+    for (const r of rows) {
+      if (!Array.isArray(r) || r.length !== 4 || typeof r[0] !== 'string' || typeof r[1] !== 'string' || typeof r[3] !== 'number') continue;
+      if (r[0] !== sc || r[2] !== what || (what === 'fight' && r[3] !== fight) || out.includes(r[1])) continue;
+      out.push(r[1]);
+    }
+    return out;
+  }
   dialogueEffects(speaker: string): [number, number][] | undefined {
     const d = this.doc.dialogueEffects;
     if (!d) return undefined;
@@ -925,7 +1189,8 @@ export class ContentTable {
     if (!m?.costs || Object.keys(m.costs).length === 0) return undefined;
     const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
     return { costs: m.costs, fEffectCostMult: num(m.fEffectCostMult, 0.5),
-      fEnchantmentConstantDurationMult: num(m.fEnchantmentConstantDurationMult, 100), fEnchantmentMult: num(m.fEnchantmentMult, 0.1) };
+      fEnchantmentConstantDurationMult: num(m.fEnchantmentConstantDurationMult, 100), fEnchantmentMult: num(m.fEnchantmentMult, 0.1),
+      ...(m.enchantCaps && Object.keys(m.enchantCaps).length > 0 ? { enchantCaps: m.enchantCaps, enchantCapMax: m.enchantCapMax ?? {} } : {}) };
   }
   itemMax(id: string): { h?: number; ch?: number } | undefined {
     return ownOf(this.doc.itemMax, id);
@@ -963,7 +1228,7 @@ export class ContentTable {
   // The highest base attributes and skills chargen can produce for this race/sex/class:
   // race base +10 per favoured attribute; skill 5 misc, 15 minor, 30 major, +5 in the class's
   // specialization, plus the race bonus. undefined = race or class unknown (no check).
-  // ponytail: birthsigns change no BASE stat in vanilla (theirs are abilities), so none counted.
+  // OT3-1090: plus the race's and birthsign's abilities' Fortify Attribute (OpenMW makes them base).
   chargenCeiling(pick: ChargenPick): { attributes: Record<string, number>; skills: Record<string, number> } | undefined {
     const race = this.doc.races?.[pick.race.toLowerCase()];
     const cls = pick.classSpec
@@ -973,12 +1238,53 @@ export class ContentTable {
     if (!race || !cls) return undefined;
     const attributes = { ...(pick.isMale ? race.male : race.female) };
     for (const a of cls.attributes) if (attributes[a] !== undefined) attributes[a] = attributes[a]! + 10;
+    for (const [a, n] of Object.entries(this.abilityAttributes(race.spells, pick.birthsign))) {
+      if (attributes[a] !== undefined) attributes[a] = attributes[a]! + n;
+    }
     const skills: Record<string, number> = {};
     SKILLS.forEach((s, i) => {
       const base = cls.major.includes(s) ? 30 : cls.minor.includes(s) ? 15 : 5;
       skills[s] = base + (Math.floor(i / 9) === cls.specialization ? 5 : 0) + (race.skills[s] ?? 0);
     });
     return { attributes, skills };
+  }
+
+  /** OT3-1063 finding 063: what creation's abilities (the race's and the birthsign's) add to base
+   *  attributes for this pick; undefined = race unknown (no table to judge by). */
+  creationFortify(pick: ChargenPick): Record<string, number> | undefined {
+    const race = this.doc.races?.[pick.race.toLowerCase()];
+    return race ? this.abilityAttributes(race.spells, pick.birthsign) : undefined;
+  }
+
+  /** OT3-1414: the ids (lowercase) of the abilities creation itself grants this pick: the race's
+   *  spells and the birthsign's. undefined = race unknown. The relog scan treats every other ability
+   *  in a spellbook as learned. */
+  creationAbilityIds(pick: ChargenPick): string[] | undefined {
+    const race = this.doc.races?.[pick.race.toLowerCase()];
+    if (!race) return undefined;
+    const sign = pick.birthsign?.toLowerCase();
+    return [...(race.spells ?? []), ...(sign ? (this.doc.birthsigns?.[sign] ?? []) : [])].map((s) => s.toLowerCase());
+  }
+
+  /** OT3-1090: what the race's and the birthsign's abilities add to base attributes. */
+  abilityAttributes(raceSpells: string[] | undefined, birthsign: string | undefined): Record<string, number> {
+    const out: Record<string, number> = {};
+    const sign = birthsign?.toLowerCase();
+    const add = (ids: readonly string[]) => {
+      for (const raw of ids) {
+        const id = raw.toLowerCase();
+        const sp = this.doc.spells?.[id] as { mag?: number; t?: number } | undefined;
+        if (!sp || sp.t !== SPELL_ABILITY) continue;
+        for (const [eff, attr] of (this.doc.effects?.[id] ?? []) as [number, number][]) {
+          const name = ATTR_NAMES[attr];
+          if (eff === FORTIFY_ATTRIBUTE && name) out[name] = (out[name] ?? 0) + (sp.mag ?? 0);
+        }
+      }
+    };
+    if (raceSpells) add(raceSpells);
+    if (sign && this.doc.birthsigns) add(this.doc.birthsigns[sign] ?? []);
+    else if (sign) for (const [a, n] of Object.entries(DEFAULT_BIRTHSIGN_ATTRS[sign] ?? {})) out[a] = (out[a] ?? 0) + n;
+    return out;
   }
 
   /** OT3-278: the quest items an actor record carries (questCarriers), lowercased; [] = none. */
@@ -1075,6 +1381,13 @@ export class ContentTable {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_ref_positions', { error: String(err) });
       }
+      // OT3-1607 (finding 137): the plants' levelled entries. Missing = none: the shared roll stands.
+      try {
+        table.setOrganicLoot(JSON.parse(await readFile(join(phaseDir, 'organic-loot.json'), 'utf8')) as unknown);
+        log('info', 'content_table.organic_loot', { refs: table.organicRefCount, lists: Object.keys(table.organicLoot?.lists ?? {}).length });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_organic_loot', { error: String(err) });
+      }
       // OT3-179: the rented rooms' stash chests. Missing = none (the operator's list still counts).
       try {
         table.setStashChests(JSON.parse(await readFile(join(phaseDir, 'stash-chests.json'), 'utf8')) as Record<string, Record<string, unknown>>);
@@ -1089,12 +1402,40 @@ export class ContentTable {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_evidence_chests', { error: String(err) });
       }
+      // OT3-1063 (finding 048): every placed actor's home cell. Missing = none: no actor is filed away.
+      try {
+        table.setActorHomes(JSON.parse(await readFile(join(phaseDir, 'actor-homes.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.actor_homes', { refs: table.actorHomeCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_actor_homes', { error: String(err) });
+      }
       // OT3-780: every placed guard. Missing = none: only arresting guards count, as before.
       try {
         table.setGuardRefs(JSON.parse(await readFile(join(phaseDir, 'guard-refs.json'), 'utf8')) as Record<string, Record<string, unknown>>);
         log('info', 'content_table.guard_refs', { refs: table.guardRefCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_guard_refs', { error: String(err) });
+      }
+      // Finding 117 (OT3-1580): the refs whose locals a client script reads across cells. Missing = none.
+      try {
+        table.setMemberReads(JSON.parse(await readFile(join(phaseDir, 'member-reads.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.member_reads', { refs: table.memberReadCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_member_reads', { error: String(err) });
+      }
+      // Finding 185: the refs whose attached script is client class. Missing = none.
+      try {
+        table.setClientLocalRefs(JSON.parse(await readFile(join(phaseDir, 'client-local-refs.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.client_local_refs', { refs: table.clientLocalRefCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_client_local_refs', { error: String(err) });
+      }
+      // Finding 130 (OT3-1594): the cross-cell object locals a client script writes. Missing = none.
+      try {
+        table.setMemberWrites(JSON.parse(await readFile(join(phaseDir, 'member-writes.json'), 'utf8')) as Record<string, Record<string, Record<string, unknown>>>);
+        log('info', 'content_table.member_writes', { rows: table.memberWriteList.length });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_member_writes', { error: String(err) });
       }
       // OT3-945: the objects whose scripts cast at the player. Missing = none: a blessing a shrine's
       // script casts on the client is refused as an unknown active spell, as before.
@@ -1103,6 +1444,27 @@ export class ContentTable {
         log('info', 'content_table.blessing_refs', { refs: table.blessingRefCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_blessing_refs', { error: String(err) });
+      }
+      // finding 171: the menu-wait values of placed objects' locals. Missing = none filtered, as before.
+      try {
+        table.setMenuLocals(JSON.parse(await readFile(join(phaseDir, 'menu-locals.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.menu_locals', { refs: table.menuLocalRefCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_menu_locals', { error: String(err) });
+      }
+      // finding 193: the items a dialogue result buys for gold. Missing = none.
+      try {
+        table.setDialogueSales(JSON.parse(await readFile(join(phaseDir, 'dialogue-sales.json'), 'utf8')) as Record<string, unknown>);
+        log('info', 'content_table.dialogue_sales', { items: table.dialogueSaleCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_dialogue_sales', { error: String(err) });
+      }
+      // finding 192: the objects whose scripts raise a player stat by an amount. Missing = none.
+      try {
+        table.setStatRaiseRefs(JSON.parse(await readFile(join(phaseDir, 'stat-raise-refs.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.stat_raise_refs', { refs: table.statRaiseRefCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_stat_raise_refs', { error: String(err) });
       }
       // OT3-951: the placed NPCs whose own dialogue results cure. Missing = none: a healer's cure
       // bought in dialogue has no speaker cause (counted under observe, refused under enforce).
@@ -1271,6 +1633,9 @@ export function rekeyPhaseTable<T>(table: Record<string, Record<string, T>>, sca
 
 /** A {cellKey: {refKey: row}} table with every "c:" key re-indexed through `map` (undefined =
  *  as is). A key whose file is not in the world's list is dropped: no ref there can be named. */
+/** Finding 130 (OT3-1594): one cross-cell write a client script makes. */
+export interface MemberWriteRow { from: string; cellKey: string; refKey: string; vars: string[] }
+
 function remapTableKeys<T>(table: Record<string, Record<string, T>>, map: Map<number, number> | undefined): Record<string, Record<string, T>> {
   if (!map) return table;
   const out: Record<string, Record<string, T>> = {};

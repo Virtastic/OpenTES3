@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Economy fix 3: a traded item keeps its condition, charge and soul (doc.itemStates moves with
 // it, and the receiver's TradeApply carries the bucket to write back onto the fresh copies).
 import { test } from 'node:test';

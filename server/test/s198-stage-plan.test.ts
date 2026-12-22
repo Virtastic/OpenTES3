@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-659: the quest stages s198-party-kill-credit writes, replayed against the server.
 // Release sweep 5 (phase tables on, as in production) failed the gate scenario with "stage 50: B
 // should be paid 60, got 0". The server was right: helper gold is paid only for a stage the quest
@@ -11,6 +11,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -158,6 +159,6 @@ test('s198: C joins the party beside the mark, never on the bodies already stand
   const [sx = NaN, sy = NaN] = spot, [cx = NaN, cy = NaN] = c;
   assert.ok(Math.hypot(cx - sx, cy - sy) >= 128, `C_SPOT ${s.C_SPOT} is within 128 u of the mark`);
   assert.equal(Math.floor(cx / 8192) + ',' + Math.floor(cy / 8192), '-2,-7', 'C_SPOT left cell -2,-7');
-  assert.match(src, /c\.cmd\('snapto:' \+ C_SPOT\)/, "C's step-3 snap is not C_SPOT");
-  assert.doesNotMatch(src, /c\.cmd\('snapto:' \+ SPOT\)/, 'C still snaps onto the mark');
+  srcMatch(src, /c\.cmd\('snapto:' \+ C_SPOT\)/, "C's step-3 snap is not C_SPOT");
+  srcNoMatch(src, /c\.cmd\('snapto:' \+ SPOT\)/, 'C still snaps onto the mark');
 });

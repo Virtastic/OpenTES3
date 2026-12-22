@@ -2,6 +2,7 @@
 // kind. No script, no retail enchantment, no NaN; stored bodies from before are cleaned at load.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { RecordStore } from '../src/persist/recordstore';
 import { validateRecord, sanitiseStoredRecord } from '../src/core/recordschema';
@@ -25,13 +26,13 @@ test('schema: honest shapes pass, scripts / retail enchantments / NaN / bad path
   assert.equal(validateRecord('clothing', ring('mp_enchantment_1')), undefined);
   assert.equal(validateRecord('misc', {}), undefined);
   assert.equal(validateRecord('misc', []), undefined, 'an empty LSER table decodes as []');
-  assert.match(validateRecord('misc', { name: 'x', mwscript: 'MainQuestScript' })!.why, /mwscript/);
-  assert.match(validateRecord('clothing', ring('ring_artifact_enchant'))!.why, /enchant/);
-  assert.match(validateRecord('weapon', { chopMaxDamage: NaN })!.why, /finite/);
-  assert.match(validateRecord('armor', { model: '../../etc/passwd.nif' })!.why, /model/);
-  assert.match(validateRecord('spell', { name: 's', alwaysSucceedFlag: true })!.why, /flag/);
-  assert.match(validateRecord('spell', { name: 's', type: 1 })!.why, /type/, 'an ability is not spellmaker output');
-  assert.match(validateRecord('potion', { effects: [{ id: 'x', script: 'y' }] })!.why, /unknown effect field/);
+  srcMatch(validateRecord('misc', { name: 'x', mwscript: 'MainQuestScript' })!.why, /mwscript/);
+  srcMatch(validateRecord('clothing', ring('ring_artifact_enchant'))!.why, /enchant/);
+  srcMatch(validateRecord('weapon', { chopMaxDamage: NaN })!.why, /finite/);
+  srcMatch(validateRecord('armor', { model: '../../etc/passwd.nif' })!.why, /model/);
+  srcMatch(validateRecord('spell', { name: 's', alwaysSucceedFlag: true })!.why, /flag/);
+  srcMatch(validateRecord('spell', { name: 's', type: 1 })!.why, /type/, 'an ability is not spellmaker output');
+  srcMatch(validateRecord('potion', { effects: [{ id: 'x', script: 'y' }] })!.why, /unknown effect field/);
   assert.equal(validateRecord('weapon', { chopMaxDamage: 9999 })!.beyondCaps, true);
   const s = sanitiseStoredRecord('misc', { name: 'x', mwscript: 'evil', value: 3 });
   assert.deepEqual(s, { data: { name: 'x', value: 3 }, dropped: ['mwscript'], quarantine: false });
@@ -124,12 +125,34 @@ test('OT3-581: a forged enchantment is refused: cost under the floor, or more po
   assert.equal(ench(75), undefined);
   assert.equal(ench(0)?.why, 'cost below the enchanting floor', 'a cast that costs nothing');
   // An 8-effect magnitude-100 constant effect (the god item) needs 8 x ~500 points; a capacity-50 ring holds 50.
+  // OT3-1063: the capacity is the content item's, by its mesh (CAPS); the record's own is the gem's charge.
   const godPts = enchantPoints(Array.from({ length: 8 }, () => fx('fortifyattribute', 100, 0)), 3, MAGIC)!;
-  const item = (cap: number) => validateRecord('clothing', { name: 'ring', enchantCapacity: cap, enchant: 'mp_enchantment_1' }, () => true,
-    { magic: MAGIC, enchantPoints: () => godPts });
-  assert.equal(item(50)?.why, "enchantment beyond the item's capacity");
-  assert.equal(validateRecord('clothing', { name: 'ring', enchantCapacity: 120, enchant: 'mp_enchantment_1' }, () => true,
-    { magic: MAGIC, enchantPoints: () => 75 }), undefined, 'an honest fit');
+  const item = (cap: number) => validateRecord('clothing', { name: 'ring', model: 'meshes/c/c_ring_exquisite_1.nif', enchantCapacity: cap, enchant: 'mp_enchantment_1' }, () => true,
+    { magic: CAPS, enchantPoints: () => godPts });
+  assert.equal(item(50)?.why, "enchantment beyond the item's capacity", 'an exquisite ring holds 120 points, not 4,000');
+  assert.equal(item(2000)?.why, "enchantment beyond the item's capacity", 'the record\'s own capacity is not believed');
+  assert.equal(validateRecord('clothing', { name: 'ring', model: 'meshes/c/c_ring_exquisite_1.nif', enchantCapacity: 120, enchant: 'mp_enchantment_1' }, () => true,
+    { magic: CAPS, enchantPoints: () => 75 }), undefined, 'an honest fit');
+});
+
+// OT3-1063 (release 7, s1335): the engine writes the GEM's charge into an enchanted item's capacity
+// (applyEnchantment: mData.mEnchant = enchCharge). B's expensive ring (mEnchant 150, 15 points) with
+// one point of Fire Damage for 10 s (2 points) and a mudcrab's soul (5) came back as capacity 0.5
+// and was refused as "beyond the item's capacity" on every try: the ring never registered.
+const CAPS: MagicCosts = { ...MAGIC, enchantCaps: { 'clothing|c/c_ring_expensive_1.nif': 150, 'clothing|c/c_ring_exquisite_1.nif': 1200 },
+  enchantCapMax: { clothing: 1300 } };
+test('OT3-1063: an honest enchanted item is judged by the capacity of the item it was made from, not the gem charge the engine stamps on it', () => {
+  const pts = enchantPoints([fx('firedamage', 1, 10)], 2, MAGIC)!;
+  assert.equal(pts, 2);
+  const ring = (model: string, extra: MagicCosts = CAPS) => validateRecord('clothing', { name: 'Ring of B', model, icon: 'icons/c/tx_ring_expensive01.dds',
+    weight: 0.1, value: 30, type: 8, enchantCapacity: 0.5, enchant: 'mp_enchantment_3' }, () => true, { magic: extra, enchantPoints: () => pts });
+  assert.equal(ring('meshes/c/C_Ring_expensive_1.NIF'), undefined, 'the mudcrab-soul ring fits its 15 points');
+  assert.equal(ring('meshes\\c\\c_ring_expensive_1.nif'), undefined, 'any spelling of the mesh path');
+  assert.equal(ring('meshes/x/unknown.nif'), undefined, 'a mesh the content does not know: the largest of the kind');
+  assert.equal(ring('meshes/c/c_ring_expensive_1.nif', MAGIC), undefined, 'no capacity table: not judged (never the gem charge)');
+  const big = (model: string) => validateRecord('clothing', { name: 'x', model, enchantCapacity: 0.5, enchant: 'mp_enchantment_3' }, () => true,
+    { magic: CAPS, enchantPoints: () => 16 });
+  assert.equal(big('meshes/c/c_ring_expensive_1.nif')?.why, "enchantment beyond the item's capacity", '16 points on a 15-point ring');
 });
 
 test('OT3-581: book text is bounded per account over the wire; the store keys bodies by a digest', async (t) => {
@@ -166,5 +189,5 @@ test('schema: the engine\'s no-icon spelling ("icons/") passes, a directory-ish 
   const helmet = (icon: string) => ({ name: 'MP Test Helmet', model: 'meshes/marker_error.osgt', icon, type: 0,
     weight: 1, value: 1, health: 100, baseArmor: 5, enchantCapacity: 0 });
   for (const icon of ['', 'icons/', 'icons\\', 'icons', 'Icons/']) assert.equal(validateRecord('armor', helmet(icon)), undefined, icon);
-  for (const icon of ['icons/x', 'icons//', '../icons/', 'icons/../']) assert.match(validateRecord('armor', helmet(icon))!.why, /icon/, icon);
+  for (const icon of ['icons/x', 'icons//', '../icons/', 'icons/../']) srcMatch(validateRecord('armor', helmet(icon))!.why, /icon/, icon);
 });

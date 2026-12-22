@@ -1,10 +1,11 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-450: "/r <text>" answers the last player who whispered you. The server has no slash
 // commands, so before this a typed "/r ..." went out to World chat. Executes the page's parser.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -43,7 +44,7 @@ test('sendChat routes a reply as a whisper and never as the literal line', opts,
   const i = html.indexOf('function sendChat(){');
   assert.ok(i > 0);
   const body = html.slice(i, html.indexOf('\n  }\n', i));
-  assert.match(body, /var rp = omwReply\(t, chatLines\(\)\);/);
-  assert.match(body, /chChan = 'whisper'; if \(rp\.to\) chWhisper = rp\.to;/);
-  assert.match(body, /t = rp\.text;\n\s*\}\n\s*var to = \(chChan === 'whisper'\)/, 'the stripped text is what is sent');
+  srcMatch(body, /var rp = omwReply\(t, chatLines\(\)\);/);
+  srcMatch(body, /chChan = 'whisper'; if \(rp\.to\) chWhisper = rp\.to;/);
+  srcMatch(body, /t = rp\.text;\n\s*\}\n\s*var to = \(chChan === 'whisper'\)/, 'the stripped text is what is sent');
 });

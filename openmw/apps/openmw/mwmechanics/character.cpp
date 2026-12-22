@@ -34,6 +34,7 @@
 #include <components/sceneutil/positionattitudetransform.hpp>
 
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/puppetgait.hpp" // OT3-1082
 #include "../mwrender/animation.hpp"
 
 #include "../mwbase/environment.hpp"
@@ -1982,6 +1983,7 @@ namespace MWMechanics
         bool godmode = isPlayer && MWBase::Environment::get().getWorld()->getGodModeState();
 
         float scale = mPtr.getCellRef().getScale();
+        float animScaleComp = 1.f; // OT3-1082: the part of `scale` that stands in for a capped animation speed
 
         if (!Settings::game().mNormaliseRaceSpeed && cls.isNpc())
         {
@@ -2440,7 +2442,10 @@ namespace MWMechanics
                 mAnimation->adjustSpeedMult(mCurrentMovement, std::min(maxSpeedMult, speedMult));
                 // Make sure the actual speed is the "expected" speed even though the animation is slower
                 if (isMovementAnimationControlled())
-                    scale *= std::max(1.f, speedMult / maxSpeedMult);
+                {
+                    animScaleComp = std::max(1.f, speedMult / maxSpeedMult);
+                    scale *= animScaleComp;
+                }
             }
 
             if (!mSkipAnim)
@@ -2486,7 +2491,25 @@ namespace MWMechanics
         osg::Vec3f movementFromAnimation
             = mAnimation->runAnimation(mSkipAnim && !isScriptedAnimPlaying() ? 0.f : duration);
 
-        if (mPtr.getClass().isActor() && !isScriptedAnimPlaying())
+        // OT3-1082: a creature PUPPET moves at its gait's average, along the steered direction
+        // (mwmp/puppetgait.hpp): its root motion is the gait at this client's phase, not the peer's,
+        // and a leaping kwama forager's copy stood still while the peer's leapt. `movement` is still
+        // the commanded vector here (direction x formula speed); the animation plays as before.
+        const bool creaturePuppet = mPtr.getType() == ESM::Creature::sRecordId
+            && MWMP::isPuppet(mPtr.getCellRef().getRefNum()) && !cls.getCreatureStats(mPtr).isDead();
+        const float gaitScale = creaturePuppet
+            ? MWMP::puppetGaitScale(true, mMovementState != CharState_None, mAdjustMovementAnimSpeed,
+                mMovementAnimationHasMovement,
+                mHitState != CharState_None || mDeathState != CharState_None || isKnockedDown() || isKnockedOut()
+                    || isRecovery(),
+                mInJump, mAnimation->getVelocity(mCurrentMovement), mMovementAnimSpeed, animScaleComp)
+            : 0.f;
+        if (gaitScale > 0.f && !isScriptedAnimPlaying())
+        {
+            movement.x() *= gaitScale;
+            movement.y() *= gaitScale;
+        }
+        else if (mPtr.getClass().isActor() && !isScriptedAnimPlaying())
         {
             if (isMovementAnimationControlled())
             {

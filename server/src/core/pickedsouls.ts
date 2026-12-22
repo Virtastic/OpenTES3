@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // OT3-961: A PICKED-UP GEM KEEPS ITS SOUL ON THE SERVER'S RECORD.
 // While the peer reports a player's avatar, the client's own item states are merged per field

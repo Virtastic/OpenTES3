@@ -1,0 +1,100 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1683: the new-game boot set in play/index.html (the archive chunks preloaded for a new
+// character inside the blocking start) was recorded once (s183, Jenkins #245) and never checked;
+// live new characters still blocked on chunks missing from it in the prison ship. This flags it:
+//   - its stamp must name the directory hashes of the archives play/ ships (a new asset pack moves
+//     files between chunks); the Jenkins #245 list has no stamp and shows as a TODO until s1683
+//     re-records it, after which a mismatch FAILS;
+//   - it must cover every chunk of every model a ref in "Imperial Prison Ship" names (Morrowind.esm,
+//     resolved through the archives in load order) -- same TODO/FAIL rule.
+// The wiring (stamp line, list parse, s1683 recorder) is checked always; the data checks skip
+// without play/mwdata (the server image has no play/).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const INDEX = join(ROOT, 'play', 'index.html');
+const LIB = join(ROOT, 'wasm-build', 'mp-scenarios', '_bootset.mjs');
+const S1683 = join(ROOT, 'wasm-build', 'mp-scenarios', 's1683-record-bootset.mjs');
+const skip = existsSync(INDEX) && existsSync(LIB) ? false : 'play/ or wasm-build/ is not part of the server image';
+const ESM = join(ROOT, 'play', 'mwdata', 'Morrowind.esm');
+const SHIP = 'imperial prison ship';
+
+const lib = async () => import(pathToFileURL(LIB).href);
+const html = () => readFileSync(INDEX, 'utf8');
+
+test('OT3-1683: the boot list carries a stamp and parses', { skip }, async () => {
+  const { parseBootList } = await lib();
+  const src = html();
+  srcMatch(src, /\/\/ OT3-1683 bootset-stamp: recorded=\S+ dirs=\S+/);
+  const l = parseBootList(src);
+  assert.ok(l, 'the stamp and the __omwNewGame list are found');
+  assert.ok(l.entries.some(([p]: [string]) => p === '/mwdata/Morrowind.bsa'), 'the list names Morrowind.bsa');
+  for (const [p, c] of l.entries) assert.ok(c.length > 0 && c.every((i: number) => Number.isInteger(i) && i >= 0), `${p}: chunk indices`);
+});
+
+test('OT3-1683: s1683 records boot + ship and prints a stamped block that parses back', { skip: skip || (!existsSync(S1683) && 'no s1683') }, async () => {
+  const src = readFileSync(S1683, 'utf8');
+  srcMatch(src, /StreamFS\.record\(true\)/);
+  srcMatch(src, /mergeSets\(boot, ship\)/);
+  srcMatch(src, /\[bootset:paste\]/);
+  srcMatch(html(), /window\.StreamFS\.record\(false\)/);
+  srcMatch(readFileSync(join(ROOT, 'play', 'streamfs.js'), 'utf8'), /record\(on\) \{ if \(on\) S\.rec = S\.rec \|\| new Set\(\); else if \(S\.rec\) \{ S\.recDone = S\.rec; S\.rec = null; \} \}/);
+  const { mergeSets, formatList, parseBootList, CHUNK } = await lib();
+  const list = mergeSets([{ path: '/mwdata/Morrowind.bsa', offs: [0, 5 * CHUNK] }], [{ path: '/mwdata/Morrowind.bsa', offs: [5 * CHUNK + 7, 2 * CHUNK] }]);
+  assert.deepEqual(list, [['/mwdata/Morrowind.bsa', [0, 2, 5]]]);
+  const back = parseBootList(formatList(list, 'r', 'd') + '.forEach(');
+  assert.deepEqual(back, { recorded: 'r', dirs: 'd', entries: list });
+});
+
+test('OT3-1683: the boot list is stamped with the archives play/ ships', { skip: skip || (!existsSync(ESM) && 'no play/mwdata') }, async (t) => {
+  const { parseBootList, currentStamp } = await lib();
+  const l = parseBootList(html());
+  const now = currentStamp(ROOT);
+  if (!now) return t.skip('play/moddata/openmw-web-assets.bsa absent');
+  if (l.dirs === 'unknown') return t.todo(`OT3-1683: recorded=${l.recorded} has no stamp; re-record with s1683 (archives now ${now})`);
+  assert.equal(l.dirs, now, `the boot list was recorded against other archives (${l.recorded}); re-record it with s1683`);
+});
+
+test('OT3-1683: the boot list covers every chunk of the prison ship models', { skip: skip || (!existsSync(ESM) && 'no play/mwdata') }, async (t) => {
+  const { parseBootList, ARCHIVES, bsaHead, bsaFiles, CHUNK } = await lib();
+  const { readRecords, zstr, sub } = await import(pathToFileURL(join(ROOT, 'server', 'tools', 'esm-reader.mjs')).href);
+  const l = parseBootList(html());
+  // The ship's refs, and every record's model.
+  const refs = new Set<string>(), models = new Map<string, string>();
+  for (const r of readRecords(ESM)) {
+    if (r.type === 'CELL') {
+      if (zstr(sub(r, 'NAME')).toLowerCase() !== SHIP) continue;
+      let first = true;
+      for (const [k, v] of r.subs) if (k === 'NAME') { if (first) first = false; else refs.add(zstr(v).toLowerCase()); }
+    } else {
+      const m = sub(r, 'MODL'), id = sub(r, 'NAME');
+      if (m && id) models.set(zstr(id).toLowerCase(), zstr(m).toLowerCase().replace(/\//g, '\\'));
+    }
+  }
+  assert.ok(refs.size > 20, `the ship has its refs (${refs.size})`);
+  // Resolve each model through the archives, later wins.
+  const where = new Map<string, { arch: string; off: number; size: number }>();
+  for (const [arch, rel] of ARCHIVES) {
+    const p = join(ROOT, rel);
+    if (!existsSync(p)) continue;
+    for (const [n, f] of bsaFiles(bsaHead(p))) where.set(n, { arch, ...f });
+  }
+  const have = new Map<string, Set<number>>(l.entries.map(([p, c]: [string, number[]]) => [p, new Set(c)]));
+  const missing: string[] = [];
+  for (const id of refs) {
+    const m = models.get(id);
+    const f = m && where.get('meshes\\' + m);
+    if (!f) continue;
+    for (let c = Math.floor(f.off / CHUNK); c <= Math.floor((f.off + Math.max(f.size, 1) - 1) / CHUNK); c++)
+      if (!have.get(f.arch)?.has(c)) missing.push(`${m} (${f.arch} chunk ${c})`);
+  }
+  const uniq = [...new Set(missing)];
+  if (l.dirs === 'unknown' && uniq.length) return t.todo(`OT3-1683: the Jenkins #245 list misses ${uniq.length} ship model chunk(s), e.g. ${uniq.slice(0, 5).join('; ')}`);
+  assert.equal(uniq.length, 0, `the boot list misses ship model chunks: ${uniq.slice(0, 10).join('; ')}`);
+});

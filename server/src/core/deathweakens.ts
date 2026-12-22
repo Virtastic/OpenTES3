@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-900: AN ASH VAMPIRE'S DEATH WEAKENS DAGOTH UR FOR THE CHARACTERS WHO OWN THAT DEATH.
 //
 // Morrowind.esm's `ashvampire` (on the seven ash vampires: Dagoth Uthol, Odros, Vemyn, Endus,

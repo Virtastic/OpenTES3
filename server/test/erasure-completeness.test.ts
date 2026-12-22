@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Erasure must reach EVERY store. During the JSON->SQLite consolidation this broke four
 // separate times — bans, moderation, identities and player docs each kept their rows after an
 // "erasure" because erase.ts still knew only the old file layout. Each was a real privacy

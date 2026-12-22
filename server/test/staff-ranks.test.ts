@@ -2,6 +2,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,9 +39,9 @@ test('a moderator cannot kick a moderator; the platform kicks an owner', async (
     audit: new AdminAudit(tmpDir('ranks-')), allow: () => true,
     roster: { findByName: (n: string) => players.find((p) => p.name.toLowerCase() === n.toLowerCase()) },
   } as never);
-  assert.match(await admin.exec(mk('Mod1', 1), 'kick', ['Mod2']), /not below your rank/);
-  assert.match(await admin.exec(mk('Mod1', 1), 'ban', ['Mod2']), /requires rank 2/);
-  assert.match(await admin.exec(mk('Mod1', 1), 'give', ['Mod2', 'gold_001', '5', 'x']), /requires rank 2/);
-  assert.match(await admin.exec(mk(PLATFORM_ACTOR, 4), 'kick', ['Owner', 'account erased']), /^Kicked Owner/);
+  srcMatch(await admin.exec(mk('Mod1', 1), 'kick', ['Mod2']), /not below your rank/);
+  srcMatch(await admin.exec(mk('Mod1', 1), 'ban', ['Mod2']), /requires rank 2/);
+  srcMatch(await admin.exec(mk('Mod1', 1), 'give', ['Mod2', 'gold_001', '5', 'x']), /requires rank 2/);
+  srcMatch(await admin.exec(mk(PLATFORM_ACTOR, 4), 'kick', ['Owner', 'account erased']), /^Kicked Owner/);
   assert.deepEqual(kicked, ['Owner']);
 });

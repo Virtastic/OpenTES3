@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-503 slice 7 (layers, OFF by default): hub overflow copies with cell leases. A hub cell is
 // one doc shared by every layer: the holder of its 'cell' lease writes it (fenced, published to
 // <shared>/leases.db), any other layer serves a read-mostly copy that writes nothing and refuses
@@ -8,6 +8,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -358,7 +359,7 @@ test('two layers: the copy layer refuses value moves in the hub cell, not elsewh
   const leases = new LeaseStore(sharedDir);
   t.after(() => leases.close());
   assert.equal(leases.holder('cell', CELL.toLowerCase())?.owner, L0);
-  assert.match(leases.sharedCell(CELL.toLowerCase())!.doc, /iron_dagger/, 'the origin\'s put is in the shared doc');
+  srcMatch(leases.sharedCell(CELL.toLowerCase())!.doc, /iron_dagger/, 'the origin\'s put is in the shared doc');
 });
 
 test('default path (layers on, no hubCells): no hub guard, no cell gate', async (t) => {

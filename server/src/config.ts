@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Config = config.default.toml (shipped next to the package) deep-merged with
 // <dataDir>/config.toml, then a programmatic override (tests). Scalars/arrays replace,
 // tables merge key-by-key. Validated into a strict shape; bad values fail boot loudly.
@@ -17,7 +17,9 @@ export const FAR_AI_MIN_DISTANCE = 1024;
 import { parseClusterSettings, slotKey, type ClusterSettings } from './peers/cluster';
 import { parseRemotePeers, type RemotePeerDef } from './peers/remotepeer';
 import { parseLayerSettings, type LayerSettings } from './gateway/layers';
+import { RESPAWN_DELAY_DEFAULT_SEC, RESPAWN_DELAY_MAX_SEC } from './core/deathwait';
 import { envValue } from './envnames';
+import { AGGRO_BOUNDS, AGGRO_DEFAULTS, type AggroSettings } from './core/aggro';
 
 export interface Config {
   /** maxPlayers is the EFFECTIVE cap: measuredCapacityPerRegion x region count when that is set
@@ -265,7 +267,7 @@ export interface Config {
     /** OT3-777: the world-only day counters (script-classes.json why `day-counter`: WaitOneDay,
      *  NarisaAdus, BolsIndalen, BrynjolfrScript) run on each character's client against that
      *  character's calendar, their locals filed on the character, so a personal rest advances
-     *  "come back tomorrow" (default off: the peer runs them on the shared clock, as before). */
+     *  "come back tomorrow" (default ON since OT3-1063: off = the peer runs them on the shared clock). */
     personalDayCounters: boolean;
     /** OT3-319: a sim-peer journal entry with no causer and no recent death behind it
      *  (default drop: counted; holders = every online holder of the quest, the old fallback). */
@@ -327,8 +329,15 @@ export interface Config {
     fixedStockRestockHours: number;
     /** Refuse a put into a shared row (merchant stock) of an item the sender does not hold. */
     refuseUnownedPuts: boolean;
-    /** A contained (quarantined or probation) account may not trade (as for drops and puts). */
+    /** A contained (quarantined) account may not trade (as for drops and puts). Probation no
+     *  longer contains (OT3-1102). */
     containTrade: boolean;
+    /** OT3-1102: a new account's merchant sales are logged (observe only) for its first this many
+     *  hours of account age. 0 = no watch. */
+    newAccountSalesHours: number;
+    /** OT3-1102: a new account whose sales in that window pass this much gold is noted as an
+     *  anomaly (moderation ledger, metric, warn line); nothing is refused. 0 = never noted. */
+    newAccountSalesNoteGold: number;
     /** OT3-513 (core/departures.ts): a declared gain of an item that left the pack by a trade
      *  give, drop or put. observe (default) = lands and is counted; enforce = refused and flagged
      *  (a maintainer decision, DECISIONS OT3-421); off = not recorded. */
@@ -336,7 +345,9 @@ export interface Config {
   };
   // OT3-278: how soon a character's one-shot progress (journal, globals, facts, kills, skills,
   // inventory) reaches disk. 0 = the 45 s sweep, as before.
-  persist: { progressFlushMs: number; viewIdleDays: number };
+  persist: { progressFlushMs: number; viewIdleDays: number;
+    /** OT3-1063 finding 063: characters stored with an ability's points off (core/abilityrepair.ts). 'apply' is a data operation. */
+    abilityRepair: 'off' | 'report' | 'apply' };
   /** OT3-641 (core/respawnpace.ts): how soon a shared death of an ordinary content actor is
    *  forgotten in a cell many characters use. All game hours on the world clock. */
   respawn: { busyHours: number; busyVisitors: number; windowHours: number; killerHoldHours: number };
@@ -425,10 +436,15 @@ export interface Config {
     /** OT3-278: how much of a personal rest offset the resting client's clock (its sky) shows:
      *  'shared' (default) whole days only, so everyone sees one sun; 'personal' all of it. */
     restSky: 'shared' | 'personal';
+    /** OT3-1096: what a personal rest moves on the resting client. 'character' (default): the
+     *  character's own clock, all of the rest (GameHour, Day, Month, Year, DaysPassed as scripts and
+     *  dialogue read them), while the drawn sky keeps restSky's part; 'sky': the clock is the sky
+     *  (the OT3-278 behaviour: under restSky = shared only whole days reach the clock). */
+    restClock?: 'character' | 'sky';
     // affected because the rule keys on co-present members beyond the first.
     difficulty: number;
     // OT3-289: the attacker's client plays an NPC hit's sound/blood/flinch at swing time
-    // (puppet.lua predictHit); health and death still come from the peer. Default on.
+    // (puppet.lua predictHit); health and death still come from the peer. Default off (OT3-1093).
     hitPrediction?: boolean;
     // OT3-278: do players' bodies block each other on a viewer's screen? 'off' (default) = a
     // stranger's body is intangible to you while world PvP is off (party members stay solid);
@@ -453,6 +469,8 @@ export interface Config {
     stuck?: boolean;
     stuckChannelSec?: number;
     stuckCooldownMin?: number;
+    /** OT3-1076: seconds a dead player lies before the respawn (core/deathwait.ts); 0 = at once. */
+    respawnDelaySeconds?: number;
   };
   engine: {
     enforce: 'warn' | 'refuse' | 'off';
@@ -460,6 +478,9 @@ export interface Config {
     pin: string;
     /** OT3-210: [Models] mesh cleanup for the peer AND every browser (mwdata-mods.json). */
     meshCleanup: boolean;
+    /** OT3-1131: [Models] mesh fix collision (our MOP rebuild's flora collision) for the peer AND
+     *  every browser (mwdata-mods.json). It changes what collides, so one value per world. */
+    meshCollisionFixes: boolean;
     /** OT3-302: refuse a client whose hello says testHooks, unless this is a harness world
      *  ([login] allowHarnessAuth or [limits] harness). Default true. */
     refuseTestBuilds: boolean;
@@ -476,6 +497,8 @@ export interface Config {
     /** Browser families that default to WebGPU when webgpu = "default" (RENDERER_FAMILIES). */
     webgpuFor: string[];
   };
+  /** OT3-1077: the sim peer's MMO-style threat table (core/aggro.ts), passed as OPENMW_MP_AGGRO. */
+  aggro: AggroSettings;
   // M7 world state.
   time: { scale: number };
 
@@ -718,8 +741,10 @@ export const DASHBOARD_SNAPSHOTS = 5;
 
 /** The shipped [sharing] peerClientScripts. OT3-901: dagothdoordetector + endgame (the Heart
  *  chamber's ending); OT3-900: ashvampire (the server weakens Dagoth Ur from each fighter's own
- *  facts). A config that sets the key keeps only its own list (configcheck.ts warns). */
-export const DEFAULT_PEER_CLIENT_SCRIPTS: readonly string[] = ['strong*', 'dagothdoordetector', 'endgame', 'ashvampire'];
+ *  facts); OT3-1063 finding 037: dreamerworkerscript (Akulakhan's Chamber's workers die on the
+ *  destroyer's HeartDestroyed or the world's Dagoth Ur tally). A config that sets the key keeps only
+ *  its own list (configcheck.ts warns). */
+export const DEFAULT_PEER_CLIENT_SCRIPTS: readonly string[] = ['strong*', 'dagothdoordetector', 'endgame', 'ashvampire', 'dreamerworkerscript'];
 
 /** OT3-906: the longest revive protection window [rules].reviveProtectSec may set. The sim peer
  *  (avatars.lua / avatar.lua PROTECT_MAX_S) caps a revive's protectMs at this same value, only to
@@ -876,6 +901,14 @@ function parseDowned(t: Tree) {
   };
 }
 
+/** OT3-1076: [rules] respawnDelaySeconds, the wait between a death and its respawn. */
+function parseRespawnDelay(t: Tree): number {
+  const v = (t['rules'] as Tree | undefined)?.['respawnDelaySeconds'];
+  if (v === undefined) return RESPAWN_DELAY_DEFAULT_SEC;
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= RESPAWN_DELAY_MAX_SEC
+    ? v : fail('[rules].respawnDelaySeconds', `a number of seconds >= 0 and <= ${RESPAWN_DELAY_MAX_SEC}`);
+}
+
 /** OT3-647: the player's /stuck in [rules]. */
 function parseStuck(t: Tree) {
   const ranged = (key: string, dflt: number, hi: number): number => {
@@ -959,6 +992,19 @@ function optRange(t: Tree, sec: string, key: string, dflt: number, min: number, 
 function optNum(t: Tree, sec: string, key: string, dflt: number): number {
   const v = (t[sec] as Tree | undefined)?.[key];
   return typeof v === 'number' && Number.isFinite(v) ? v : dflt;
+}
+
+/** OT3-1077: [aggro]. A number outside the engine's clamp is refused at boot. */
+function aggroConfig(t: Tree): AggroSettings {
+  const out: AggroSettings = { ...AGGRO_DEFAULTS };
+  out.enabled = optBool(t, 'aggro', 'enabled', AGGRO_DEFAULTS.enabled);
+  out.resetHeal = optBool(t, 'aggro', 'resetHeal', AGGRO_DEFAULTS.resetHeal);
+  for (const [k, [lo, hi]] of Object.entries(AGGRO_BOUNDS) as [keyof typeof AGGRO_BOUNDS, readonly [number, number]][]) {
+    const v = optNum(t, 'aggro', k, AGGRO_DEFAULTS[k]);
+    out[k] = v >= lo && v <= hi ? v : fail(`[aggro] ${k}`, `a number from ${lo} to ${hi}`);
+  }
+  if (out.ranged < out.melee) fail('[aggro] ranged', `>= [aggro] melee (${out.melee}): a ranged challenger needs the larger lead`);
+  return out;
 }
 
 /**
@@ -1228,7 +1274,7 @@ function validate(t: Tree): Config {
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
       peerClientScripts: optStrArray(t, 'sharing', 'peerClientScripts', [...DEFAULT_PEER_CLIENT_SCRIPTS]), // OT3-901: the Heart chamber's ending; OT3-900: the ash vampires' weakening of Dagoth Ur is the server's
       ownLocalScripts: optStrArray(t, 'sharing', 'ownLocalScripts', ['pub_*']),
-      personalDayCounters: optBool(t, 'sharing', 'personalDayCounters', false), // OT3-777
+      personalDayCounters: optBool(t, 'sharing', 'personalDayCounters', true), // OT3-777; OT3-1063: on by default (a personal rest advances "come back tomorrow", as in single player)
       weatherOverrides: optEnum(t, 'sharing', 'weatherOverrides', ['character', 'shared'] as const, 'character'),
       peerUnattributedPhase: optEnum(t, 'sharing', 'peerUnattributedPhase', ['drop', 'hold'] as const, 'drop'),
       stageEnables: optBool(t, 'sharing', 'stageEnables', true),
@@ -1253,9 +1299,12 @@ function validate(t: Tree): Config {
       fixedStockRestockHours: optNonNeg(t, 'economy', 'fixedStockRestockHours', 72),
       refuseUnownedPuts: optBool(t, 'economy', 'refuseUnownedPuts', true),
       containTrade: optBool(t, 'economy', 'containTrade', true),
+      newAccountSalesHours: optNonNeg(t, 'economy', 'newAccountSalesHours', 24),
+      newAccountSalesNoteGold: optNonNeg(t, 'economy', 'newAccountSalesNoteGold', 50000),
       redeclareCheck: optEnum(t, 'economy', 'redeclareCheck', ['enforce', 'observe', 'off'] as const, 'observe'),
     },
-    persist: { progressFlushMs: optNonNeg(t, 'persist', 'progressFlushMs', 1500), viewIdleDays: optNonNeg(t, 'persist', 'viewIdleDays', 60) },
+    persist: { progressFlushMs: optNonNeg(t, 'persist', 'progressFlushMs', 1500), viewIdleDays: optNonNeg(t, 'persist', 'viewIdleDays', 60),
+      abilityRepair: optEnum(t, 'persist', 'abilityRepair', ['off', 'report', 'apply'] as const, 'report') },
     respawn: {
       busyHours: optRange(t, 'respawn', 'busyHours', 12, 1, 72),
       busyVisitors: optRange(t, 'respawn', 'busyVisitors', 6, 2, 64),
@@ -1297,12 +1346,14 @@ function validate(t: Tree): Config {
       sayScope: reqEnum(t, 'rules', 'sayScope', ENUM_OPTIONS['rules.sayScope']),
       timeSkip: reqEnum(t, 'rules', 'timeSkip', ENUM_OPTIONS['rules.timeSkip']),
       restSky: optEnum(t, 'rules', 'restSky', ['shared', 'personal'] as const, 'shared'),
+      restClock: optEnum(t, 'rules', 'restClock', ['character', 'sky'] as const, 'character'), // OT3-1096
       difficulty: reqSignedNum(t, 'rules', 'difficulty'),
-      hitPrediction: optBool(t, 'rules', 'hitPrediction', true),
+      hitPrediction: optBool(t, 'rules', 'hitPrediction', false), // OT3-1093: off by default
       playerCollision: optEnum(t, 'rules', 'playerCollision', ['on', 'off'] as const, 'off'),
       partyCredit: optEnum(t, 'rules', 'partyCredit', ['adjacent', 'any'] as const, 'adjacent'),
       ...parseDowned(t),
       ...parseStuck(t),
+      respawnDelaySeconds: parseRespawnDelay(t),
     },
     presence: parsePresence(t),
     social: parseSocial(t),
@@ -1327,8 +1378,10 @@ function validate(t: Tree): Config {
       // OMW_ENGINE_PIN (the live compose sets that one), blank falling through both.
       pin: (envValue('ENGINE_PIN') ?? '').trim() || optStr(t, 'engine', 'pin', ''),
       meshCleanup: optBool(t, 'engine', 'meshCleanup', true),
+      meshCollisionFixes: optBool(t, 'engine', 'meshCollisionFixes', false),
       refuseTestBuilds: optBool(t, 'engine', 'refuseTestBuilds', true),
     },
+    aggro: aggroConfig(t),
     time: { scale: reqNum(t, 'time', 'scale') },
 
     cellReset: {

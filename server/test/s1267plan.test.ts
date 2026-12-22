@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1267 plays Umbra (MS_Umbra) for two players: two warrior's deaths for one orc whose
 // death no script turns into a stage. This pins, without a browser: the scenario's shape and its
 // JOURNEY.md row, and on the retail masters (skipped without them) the five INFOs' speakers,
@@ -8,6 +8,7 @@
 // with the same lines in its misc slice (the `fullgame` preset).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { dist, holdersOf, infoOf, journeyRow, journeyText, placesOf, retail, retailSkip, scenarioExports, scenarioFile, skipWithout } from './sideplan';
 
@@ -17,17 +18,18 @@ type Pt = { x: number; y: number; z: number };
 
 test('s1267: one scenario of that id, two duels, the question of B\'s Umbra, documented in JOURNEY.md', { skip }, () => {
   const s = readFileSync(FILE!, 'utf8');
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /QUEST = 'ms_umbra'/);
-  assert.match(s, /\{ topic: 'die like a warrior', expectInfo: INFO\.warrior \},\s+\{ choice: 1, expectInfo: INFO\.fight \}/);
-  assert.match(s, /await challenge\(ctx, f, a, 0\);[\s\S]*slay\(ctx, a, UMBRA,[\s\S]*await challenge\(ctx, f, b, Math\.PI\);[\s\S]*slay\(ctx, b, UMBRA,/);
-  assert.match(s, /f\.add\(`Umbra is dead or gone on B's screen after A's duel/, 'a shared death is a finding');
-  assert.match(journeyText(), journeyRow('s1267'), 'JOURNEY.md has the s1267 row');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /QUEST = 'ms_umbra'/);
+  srcMatch(s, /stageByHook\(ctx, c, 'bm_rumors', BM_HEARD,[\s\S]*converse\(ctx, a, HELVIANE, \[\{ topic: 'latest rumors'/, 'Bloodmoon\'s rumour is past before Helviane is asked');
+  srcMatch(s, /\{ topic: 'die like a warrior', expectInfo: INFO\.warrior \},\s+\{ choice: 1, expectInfo: INFO\.fight \}/);
+  srcMatch(s, /await challenge\(ctx, f, a, 0\);[\s\S]*slay\(ctx, a, UMBRA,[\s\S]*await challenge\(ctx, f, b, Math\.PI\);[\s\S]*slay\(ctx, b, UMBRA,/);
+  srcMatch(s, /f\.add\(`Umbra is dead or gone on B's screen after A's duel/, 'a shared death is a finding');
+  srcMatch(journeyText(), journeyRow('s1267'), 'JOURNEY.md has the s1267 row');
 });
 
 test('s1267 on the retail masters: the INFOs, Umbra and the planner agree with the scenario', { skip: retailSkip(FILE) }, async () => {
   const { db, items, plan, presetsOf } = await retail();
-  const m = await scenarioExports(FILE!) as { UMBRA: string; HELVIANE: string; SWORD: string; HOUSE: string; HILL: string; INFO: Record<string, string>; AT: Record<string, Pt>; ANCHOR: Record<string, string> };
+  const m = await scenarioExports(FILE!) as { UMBRA: string; HELVIANE: string; SWORD: string; HOUSE: string; HILL: string; BM_HEARD: number; INFO: Record<string, string>; AT: Record<string, Pt>; ANCHOR: Record<string, string> };
   const want: Record<string, { topic: string; actor: string; result: RegExp }> = {
     rumour: { topic: 'latest rumors', actor: m.HELVIANE, result: /Journal "MS_Umbra" 10/i },
     name: { topic: 'name is unimportant', actor: m.UMBRA, result: /Journal "MS_Umbra" 20/i },
@@ -39,9 +41,14 @@ test('s1267 on the retail masters: the INFOs, Umbra and the planner agree with t
     const info = infoOf(db, w.topic, m.INFO[k]!);
     assert.ok(info, `INFO ${m.INFO[k]} (${k}) is in "${w.topic}"`);
     assert.equal(info.actor, w.actor, `${k}: the speaker`);
-    assert.match(info.result, w.result, `${k}: ${JSON.stringify(info.result)}`);
+    srcMatch(info.result, w.result, `${k}: ${JSON.stringify(info.result)}`);
   }
   assert.ok(infoOf(db, 'latest rumors', m.INFO.rumour!)!.conds.some((c) => c.name === 'ms_umbra' && c.cmp === '0' && c.value === 0), 'the rumour is for a character at 0');
+  // OT3-1030: Bloodmoon's Frostmoth rumour (no speaker) shadows Helviane's while BM_Rumors < BM_HEARD.
+  const bm = [...(db.dials.get('latest rumors')?.infos.values() ?? [])].filter((i) => !i.actor && i.conds.some((c) => c.name === 'bm_rumors'));
+  const holds = (cmp: string, a: number, b: number) => [a === b, a !== b, a > b, a >= b, a < b, a <= b][Number(cmp)];
+  for (const i of bm) assert.ok(i.conds.some((c) => c.name === 'bm_rumors' && !holds(c.cmp, m.BM_HEARD, c.value ?? 0)), `Bloodmoon's rumour ${i.id} stands down at BM_Rumors ${m.BM_HEARD}: ${JSON.stringify(i.conds)}`);
+  assert.ok(bm.length === 0 || bm.some((i) => i.conds.some((c) => c.name === 'bm_rumors' && holds(c.cmp, 0, c.value ?? 0))), 'and one of them is what a fresh character hears');
   assert.ok(infoOf(db, 'die like a warrior', m.INFO.fight!)!.conds.some((c) => c.fn === '50' && c.value === 1), 'the fight answers choice 1');
   const umbra = placesOf(db, m.UMBRA);
   assert.deepEqual(umbra.map((p) => p.cell), [m.HILL]);

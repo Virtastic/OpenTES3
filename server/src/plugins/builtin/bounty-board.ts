@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-199: daily bounty boards. Each guild posts ONE contract a day (UTC day, the same for
 // everyone), picked from a fixed pool by the day number, so a restart or a second world posts
 // the same board:

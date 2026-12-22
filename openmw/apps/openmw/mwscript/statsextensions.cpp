@@ -94,6 +94,30 @@ namespace
         return true;
     }
 
+    // OT3-1063 finding 065: a client-class script's Set/Mod<Attribute> and Set/Mod<Skill> on a
+    // puppet NPC (karrodScript's Ra'tesh bribe: Strength -40, Speed -30, Short Blade -20 ...;
+    // ColonyAssassin's Falco Agility 5; mastriusScript's curse) changed only this engine's puppet:
+    // the sim peer's actor, the one that fights, kept its full stats. Still applied here (the
+    // script's own Get<Stat> reads it back) and ORDERED to the holder as a `stat` order whose
+    // recordId is "set:<id>" | "mod:<id>" with the Lua stat id (strength, shortblade ...).
+    void orderBaseStat(const MWWorld::Ptr& ptr, const char* op, const ESM::RefId& id, float value)
+    {
+        if (!MWMP::notesEffectOn(ptr))
+            return;
+        // Finding 147: an actor the holder has not marked yet gets the order at the mark.
+        const bool now = MWMP::ordersPuppet(ptr);
+        if (!now && !MWMP::defersOrder(ptr))
+            return;
+        MWMP::ScriptNote note = MWMP::effectNote("stat", ptr);
+        note.mOrder = true;
+        note.mRecordId = std::string(op) + ":" + id.serializeText();
+        note.mValue = value;
+        if (now)
+            MWMP::recordScriptNote(std::move(note));
+        else
+            MWMP::deferOrder(std::move(note));
+    }
+
     // OT3-622: A CLIENT SCRIPT HURTING ITS OWN PLAYER (Player->ModCurrentHealth -X: Keening /
     // Sunder wielded without Wraithguard, a scripted trap, a curse). While the peer rules the body
     // (mwmp/puppets.hpp peerRulesBody, the fall's and drowning's gate) a local drop was erased by
@@ -114,6 +138,22 @@ namespace
         // off the avatar's bar, which the server clamps at 0 too.
         const float loss = index == 0 ? current - std::max(after, 0.f) : current - after;
         MWMP::recordSelfScriptLoss(index, loss);
+        // OT3-1031: A NON-LETHAL HEALTH LOSS IS ALSO SHOWN HERE, at once, as vanilla applies it.
+        // Withheld only, the script's next GetHealth read the bar from before it until the peer's
+        // report came back (a claim's round trip, 4 Hz). werehungerScript takes 23% of
+        // Player->GetHealth once per game hour, and the Wait dialog runs an hour a frame: ten
+        // hours were ten drains of the SAME stale bar, 230% of it, and the waiting wolf died where
+        // vanilla leaves it 7%. The claim still goes to the avatar (the body that fights), and
+        // identity.lua holds the peer's reports from undoing the shown part while it is in flight
+        // (heldBar). A lethal loss stays withheld: the avatar kills, never this engine.
+        if (index == 0 && after > 0.f)
+        {
+            MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
+            MWMechanics::DynamicStat<float> stat = stats.getDynamic(0);
+            stat.setCurrent(after);
+            stats.setDynamic(0, stat);
+            MWMP::recordSelfScriptLossShown(index, loss);
+        }
         return true;
     }
 
@@ -121,13 +161,38 @@ namespace
     // script reads it), and ordered to the holder, whose actor casts with it.
     void noteSpellOrder(const MWWorld::Ptr& ptr, const ESM::RefId& spell, bool added)
     {
-        if (!MWMP::notesEffectOn(ptr) || !MWMP::ordersPuppet(ptr))
+        if (!MWMP::notesEffectOn(ptr))
+            return;
+        // Finding 147: an actor the holder has not marked yet gets the order at the mark.
+        const bool now = MWMP::ordersPuppet(ptr);
+        if (!now && !MWMP::defersOrder(ptr))
             return;
         MWMP::ScriptNote note = MWMP::effectNote("spell", ptr);
         note.mOrder = true;
         note.mOn = added;
         note.mRecordId = spell.getRefIdString();
-        MWMP::recordScriptNote(std::move(note));
+        if (now)
+            MWMP::recordScriptNote(std::move(note));
+        else
+            MWMP::deferOrder(std::move(note));
+    }
+
+    // OT3-1652 (finding 176): BecomeWerewolf / UndoWerewolf on a puppet NPC, ordered to the holder
+    // as a `werewolf` order (mOn = the state). Same deferral as a spell order (finding 147).
+    void noteWerewolfOrder(const MWWorld::Ptr& ptr, bool on)
+    {
+        if (!MWMP::notesEffectOn(ptr))
+            return;
+        const bool now = MWMP::ordersPuppet(ptr);
+        if (!now && !MWMP::defersOrder(ptr))
+            return;
+        MWMP::ScriptNote note = MWMP::effectNote("werewolf", ptr);
+        note.mOrder = true;
+        note.mOn = on;
+        if (now)
+            MWMP::recordScriptNote(std::move(note));
+        else
+            MWMP::deferOrder(std::move(note));
     }
 
     // OT3-451: a CLIENT-class script changed a puppet NPC's disposition outside dialogue
@@ -240,6 +305,7 @@ namespace MWScript
                 MWMechanics::AttributeValue attribute = ptr.getClass().getCreatureStats(ptr).getAttribute(mIndex);
                 attribute.setBase(value, true);
                 ptr.getClass().getCreatureStats(ptr).setAttribute(mIndex, attribute);
+                orderBaseStat(ptr, "set", mIndex, value);
             }
         };
 
@@ -267,6 +333,7 @@ namespace MWScript
                 MWMechanics::AttributeValue attribute = ptr.getClass().getCreatureStats(ptr).getAttribute(mIndex);
                 modStat(attribute, value);
                 ptr.getClass().getCreatureStats(ptr).setAttribute(mIndex, attribute);
+                orderBaseStat(ptr, "mod", mIndex, value);
             }
         };
 
@@ -523,6 +590,7 @@ namespace MWScript
                 MWMechanics::NpcStats& stats = ptr.getClass().getNpcStats(ptr);
 
                 stats.getSkill(mId).setBase(value, true);
+                orderBaseStat(ptr, "set", mId, value);
             }
         };
 
@@ -549,6 +617,7 @@ namespace MWScript
 
                 MWMechanics::SkillValue& skill = ptr.getClass().getNpcStats(ptr).getSkill(mId);
                 modStat(skill, value);
+                orderBaseStat(ptr, "mod", mId, value);
             }
         };
 
@@ -1374,8 +1443,16 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
-                if (ptr.getClass().isNpc())
-                    MWBase::Environment::get().getMechanicsManager()->setWerewolf(ptr, set);
+                if (!ptr.getClass().isNpc())
+                    return;
+                // OT3-1652 (finding 176): still applied here (the puppet's look, the script's own
+                // IsWerewolf), and ORDERED to the holder when this is a client-class script on a
+                // puppet (wildwereScript, skaalwere1-6Script, werebearhuntScript,
+                // heartfanghuntScript): the sim peer's actor is the one that fights, and as a man
+                // its unarmed blows drained fatigue only. Every frame's call coalesces into one
+                // pending note; objects.lua and the server drop the repeats.
+                noteWerewolfOrder(ptr, set);
+                MWBase::Environment::get().getMechanicsManager()->setWerewolf(ptr, set);
             }
         };
 

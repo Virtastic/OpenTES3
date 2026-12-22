@@ -1,11 +1,12 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Roster of authed/in-world players, u16 playerId allocation, join/leave broadcasts.
 // Peer abstracts the connection so this module stays import-cycle free.
 
 import type { DisconnectCode } from '../proto/session';
 import type { JsLike } from '../proto/lser';
 import type { PlayerPose } from '../proto/movement';
+import type { ObjRef } from '../proto/ref';
 import { log } from '../log';
 import { fanOut } from '../proto/fanout';
 import { Interest } from '../world/interest';
@@ -52,6 +53,8 @@ export interface Player {
   ip: string; // M8: needed by /ipban; never leaves the server except into ban/log lines
   // H2: ms epoch; until then the account is new: no handing items to others, slower chat.
   probationUntil?: number;
+  /** OT3-1102: when a rank-0 account was made (ms), for the new-account sales watch. */
+  accountCreatedAt?: number;
   probationTold?: boolean; // the drop/put refusal was explained once this session
   inWorld: boolean;
   // When this session entered the world (ms): a presence row another world wrote LATER means
@@ -66,9 +69,13 @@ export interface Player {
   prevCellKey?: string;
   // OT3-579: when that last cell change was accepted (party travel must follow a real one).
   cellChangedAt?: number;
+  // Finding 131 (OT3-1595): global scripts this session reported stopped -> when (ms). A
+  // dialogue-started CellChanged script writes and stops itself on the same frame, and its
+  // GlobalScriptsUpdate may arrive before the write (core/quests.ts crossMemberWrite).
+  scriptsStoppedAt?: Map<string, number>;
   // OT3-667: a PartyTravel that arrived BEFORE the cell change it reports (the engine's travel
   // announces a same-cell jump first), waiting for that change (social.ts partyTravel).
-  travelClaim?: { from: string; fare: number; at: number };
+  travelClaim?: { from: string; fare: number; at: number; hours?: number };
   // Declared at Hello. Only a client that can actually simulate a cell's actors is eligible
   // to hold authority for one; see Authority.bestCandidate.
   simulatesActors?: boolean;
@@ -129,6 +136,10 @@ export interface Player {
   /** OT3-707: the client's number for the death its last PlayerDeath reports (identity.lua
    *  deathN; a resend repeats it). Undefined from a client that does not number them. */
   deathSeq?: number;
+  /** OT3-1512 (finding 077): the number of the last death this server took (the PlayerDeath it
+   *  passed to onPlayerDeath). Its 5 s resend landing after the respawn healed the body is the
+   *  same death, not a claim the peer contradicts. */
+  deathTakenSeq?: number;
   // Wall-clock of the peer's newest avatar item-state (wear/charge/soul) report; while fresh
   // the client's own itemStates (inside PlayerInventory) are ignored -- counts still land.
   peerItemStatesAt?: number;
@@ -228,7 +239,11 @@ export interface Player {
   // Merchant purse check (worldstate.ts merchantGold): this player's last BarterDone (merchant
   // ref key, the player's own gold delta, when), consumed by the purse op that follows it; and
   // the purse-op rate window.
-  lastBarter?: { key: string; gold: number; at: number };
+  lastBarter?: { key: string; gold: number; at: number; cellKey?: string; ref?: ObjRef };
+  // OT3-1063 finding 040: the last of this human's take/put ops that did not land (refused, or
+  // parked behind a seed), by container ref key: a dropped session's barter is settled by the
+  // server only when none of the trade's item ops failed (worldstate.ts settleDroppedBarter).
+  containerOpFailed?: { key: string; at: number };
   // OT3-585: what the SERVER saw this player put into one merchant's stock since that merchant's
   // last purse op (worldstate.ts noteSold): item id -> count and unit value (undefined = the
   // tables cannot price it). A purse fall is bounded by its worth, whatever BarterDone claims.
@@ -245,6 +260,12 @@ export interface Player {
   levelStepAt?: number;
   // When each bar's MAXIMUM last stepped (a level-up); one step per window per stat.
   baseStepAt?: Partial<Record<'hp' | 'mp' | 'ft', number>>;
+  // OT3-1090: when this session's character creation ended (ChargenComplete's edge): the health
+  // maximum settles in the seconds around it (playerstate.ts creationHealth).
+  chargenDoneAt?: number;
+  // Finding 058: when this character last walked out of a chargen cell (the census office, the
+  // prison ship), where nothing it takes is reported (itemsource.ts).
+  chargenCellLeftAt?: number;
   // OT3-835: when the Wraithguard's first-equip health shock was accepted as a base drop (once per session).
   wraithShockAt?: number;
   // #369: per-key raise budget for attributes/skills/reputation (playerstate.ts raiseWithin).
@@ -253,7 +274,14 @@ export interface Player {
   // still owes (settled as it refills), and the last map the client declared (playerstate.ts).
   statBucket?: Record<string, { tokens: number; at: number }>;
   statPending?: { attributes?: Record<string, number>; skills?: Record<string, number> };
+  /** OT3-1063 (finding 043): a declared reputation above what the window allowed, paid out as it
+   *  refills (playerstate.ts settleHeldReputation). */
+  repHeld?: number;
   statDeclared?: { attributes?: Record<string, number>; skills?: Record<string, number> };
+  /** Finding 191: big one-step raises waiting a moment for the learned ability that explains them,
+   *  and when an ability fortifying a stat ("attributes:strength", "skills:*") was learned. */
+  statRaiseHeld?: { field: 'attributes' | 'skills'; key: string; from: number; to: number; at: number }[];
+  abilityFortAt?: Record<string, number>;
   // #359: Σ(magnitude) of PlayerActiveSpells adds in the current window (playerstate.ts).
   activeMagWindowAt?: number;
   activeMagInWindow?: number;
@@ -265,7 +293,7 @@ export interface Player {
    *  slots whose items the server did not yet see it hold. */
   /** OT3-278 (wire F5): a vampireSpell an appearance named before the spellbook held it. */
   vampireClaim?: string;
-  equipClaim?: { slots: Record<number, string>; stripped: number; timer?: NodeJS.Timeout; logged?: boolean };
+  equipClaim?: { slots: Record<number, string>; stripped: number; timer?: NodeJS.Timeout; logged?: boolean; deferred?: boolean };
   /** OT3-629: the set last relayed, conjured bound slots included (the stored doc.equipment
    *  leaves those out): what a viewer coming into view is handed while the player is live. */
   equipRelayed?: Record<number, string>;
@@ -283,6 +311,11 @@ export interface Player {
   lastDialogueAt?: number;
   // Economy fix 8: an open arrest (the guard's ref key, when), and the NPC last talked to.
   arrestBy?: { key: string; at: number };
+  // OT3-1063 (finding 153): a bounty lowered out of a guard's arrest or conversation (a fine paid
+  // or a sentence taken): the jail screen's release at the closest PrisonMarker, which lands in the
+  // marker's own exterior cell a few seconds AFTER the window closes, may follow. One same-cell
+  // jump within SENTENCE_JUMP_MS of it is explained, once (connection.ts #361).
+  sentenceAt?: number;
   lastTalkKey?: string;
   // When this player last did something a quest script legitimately reacts to OUTSIDE a
   // conversation: a server-validated pickup (OnPCAdd), a container take, a door, a scripted
@@ -333,8 +366,13 @@ export interface Player {
    *  adjacent cell, and a door goes through an interior, so this list only ever holds real
    *  jumps. Bounded by the rate check that reads it. */
   farJumps?: number[];
-  /** OT3-278: accepted load-type cell changes (last 10 s) and refusals (last 60 s), connection.ts. */
+  /** OT3-278: accepted load-type cell changes into a cell not seen in the last 10 s, and
+   *  refusals (last 60 s), connection.ts. OT3-1063 (finding 042): `cellHops` holds every accepted
+   *  load-type change (last 10 s, capped at twice the load cap), `cellsSeen` the cells this player
+   *  left or entered through one in the last 10 s: going back into one of those is a hop, not a load. */
   cellLoads?: number[];
+  cellHops?: number[];
+  cellsSeen?: Map<string, number>;
   cellLoadRefusals?: number[];
   /** Items this character has acquired SINCE its last full PlayerInventory snapshot.
    *
@@ -353,6 +391,8 @@ export interface Player {
    *  id: the client's own report of the same acquisition (PlayerItemAcquired) is absorbed here
    *  instead of crediting pendingAcquired twice. Cleared with it by each inventory snapshot. */
   serverCredited?: Map<string, number>;
+  /** OT3-1063 (finding 098): AdminGives not yet seen in a declaration (owedgives.ts); folded into the doc at logout. */
+  owedGives?: { id: string; n: number; base: number; at: number }[];
   /** OT3-736: container takes received and not yet decided, by lowercase record id (takesinflight.ts). */
   takesInFlight?: Map<string, { n: number; at: number }>;
   /** OT3-886: gains a declaration stored with no server-seen source yet, by lowercase record id
@@ -372,6 +412,12 @@ export interface Player {
   invHeld?: Map<string, number>;
   // OT3-189: the last server-seen event that explains a gold change (economy.ts).
   goldHint?: { source: import('./economy').GoldSource; at: number };
+  // OT3-1063 (finding 156): gold this player paid into merchant purses lately (economy.ts
+  // notePursePaid): what an item bought back after a give, drop or put may be explained by.
+  pursePaid?: { gold: number; at: number };
+  // OT3-1063 (finding 157): ingredients that left the pack lately (economy.ts noteBrewFell): what a
+  // brewed potion of a departed id may be explained by.
+  brewFell?: { fell: Map<string, number>; at: number };
   // OT3-314: this client reports its item sources itself (PlayerInventory `isrc`): the record id
   // of a pickup, BarterDone, ItemGain for script grants. Set, a journal entry no longer opens
   // the "any 4 items" quest wildcard (the reward comes as an ItemGain instead).

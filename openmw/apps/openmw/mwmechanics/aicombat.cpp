@@ -48,6 +48,8 @@ namespace
 
 namespace MWMechanics
 {
+    static bool isCliffToSide(const MWWorld::Ptr& actor, float side); // OT3-1611 review (finding 145)
+
     AiCombat::AiCombat(const MWWorld::Ptr& actor)
     {
         mTargetActor = actor.getCellRef().getRefNum();
@@ -583,9 +585,19 @@ namespace MWMechanics
                 moveDuration = 0.1f + 0.1f * Misc::Rng::rollClosedProbability(prng);
             if (moveDuration > 0)
             {
-                mMovement.mPosition[0] = Misc::Rng::rollProbability(prng) < 0.5 ? 1.0f : -1.0f; // to the left/right
-                mTimerCombatMove = moveDuration;
-                mCombatMove = true;
+                float side = Misc::Rng::rollProbability(prng) < 0.5 ? 1.0f : -1.0f; // to the left/right
+                // OT3-1611 review (finding 145): a side step never goes over a cliff. pathTo's legs are
+                // guarded (mwmp/ledgeguard.hpp) and backing up checks for a cliff (below), but the
+                // dodge did not: Dagoth Ur on Akulakhan's walkway could step off it sideways. The
+                // same probe as backing up, to each side; no dodge when both sides are a drop.
+                if (isCliffToSide(actor, side))
+                    side = isCliffToSide(actor, -side) ? 0.f : -side;
+                if (side != 0.f)
+                {
+                    mMovement.mPosition[0] = side;
+                    mTimerCombatMove = moveDuration;
+                    mCombatMove = true;
+                }
             }
         }
 
@@ -634,6 +646,25 @@ namespace MWMechanics
 
             mMovement.mPosition[1] = -1;
         }
+    }
+
+    // OT3-1611 review (finding 145): the back-up cliff probe, cast to one side (+1 right, -1 left):
+    // a ray down from 75% of the actor's height, beside it, that hits nothing within 96 u below its
+    // feet means a drop there. Walkers only: a flyer or swimmer side-steps freely.
+    static bool isCliffToSide(const MWWorld::Ptr& actor, float side)
+    {
+        MWBase::World* world = MWBase::Environment::get().getWorld();
+        if (world->isFlying(actor) || world->isSwimming(MWWorld::ConstPtr(actor)))
+            return false;
+        const int mask
+            = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
+        const osg::Vec3f halfExtents = world->getHalfExtents(actor);
+        const osg::Vec3f pos = actor.getRefData().getPosition().asVec3();
+        const osg::Vec3f sideways = actor.getRefData().getBaseNode()->getAttitude() * osg::Vec3f(side, 0, 0);
+        const osg::Vec3f source
+            = pos + osg::Vec3f(0, 0, 0.75f * halfExtents.z()) + sideways * (halfExtents.x() + 96);
+        const osg::Vec3f destination = source - osg::Vec3f(0, 0, 0.75f * halfExtents.z() + 96);
+        return !world->getRayCasting()->castRay(source, destination, { actor }, {}, mask).mHit;
     }
 
     void AiCombatStorage::updateCombatMove(float duration)

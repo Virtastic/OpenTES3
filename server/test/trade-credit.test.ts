@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // s426 (bake-9 sweep): "the dagger was doubled across the crash (A 1, B 1)". Not the crash: the
 // DEPLOY before it. A real client reports every count increase 0.25 s after it happens
 // (PlayerItemAcquired, identity.lua), the trade's own TradeApply adds included. The trade had

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-381 (decision OT3-420): a lock opened by hand (lockpick, key) stays open for that
 // character only. The shared row and every other client are left alone. OT3-576 (OT3-535
 // decision 2): a human's unlock WITHOUT `hand` (its poll's report of a script Unlock, or a
@@ -93,4 +93,24 @@ test('OT3-576: a human unlock without `hand` is the sender\'s own, never the sha
     assert.equal((await locksOf(b))['c:310:0'], undefined, `still locked for everyone else (shared=${shared})`);
     assert.equal((metrics.unflaggedUnlocks.get({ result: 'own' }) ?? 0) - before, 1, 'counted');
   }
+});
+
+test('OT3-1618 (finding 149): a Lock spell never relocks a friend\'s own unlock; it ends only the caster\'s own', async (t) => {
+  const { a, b } = await boot(t);
+  const fence = async (tag: string) => {
+    a.sendEvent('ChatSend', { text: tag });
+    await b.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === tag);
+  };
+  b.sendEvent('ObjectLock', { ref: ref(320), cellKey: '0,0', hand: true }); // B picks the chest
+  b.sendEvent('ChatSend', { text: 'fence-320b' });
+  await a.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'fence-320b');
+  a.sendEvent('ObjectLock', { ref: ref(320), cellKey: '0,0', hand: true }); // so does A
+  await fence('fence-320a');
+  assert.ok(open((await locksOf(a))['c:320:0']), 'open for A after the pick');
+  b.inbox.events.length = 0;
+  a.sendEvent('ObjectLock', { ref: ref(320), cellKey: '0,0', lockLevel: 50 }); // A casts Lock on it
+  await fence('fence-320c');
+  assert.equal(b.inbox.events.filter((e) => e.name === 'ObjectLock').length, 0, 'B is not sent A\'s lock');
+  assert.ok(open((await locksOf(b))['c:320:0']), 'still open for B, who opened it');
+  assert.equal((await locksOf(a))['c:320:0'], undefined, 'locked again for the caster, as their engine shows (content default)');
 });

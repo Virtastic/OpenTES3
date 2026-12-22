@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278 (tables): WHICH table set the server runs on, and whether it fits the world.
 //
 // A table set (tools/build-tables.sh) is the phase tables + content-table.json + tables-stamp.json,

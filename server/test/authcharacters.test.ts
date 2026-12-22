@@ -1,11 +1,12 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // /auth/characters: the pre-boot HTTP surface for the launcher's character tile screen.
 // Account comes from the Bearer locker token (never the body); slots + level list, alias
 // create, MAX_CHARACTERS cap, alias validation.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { createServer, type Server } from 'node:http';
 import { AccountStore, MAX_CHARACTERS } from '../src/core/accounts';
 import { LockerSessionStore } from '../src/auth/identities';
@@ -65,7 +66,7 @@ test('list starts empty; a created character appears only once creation finishes
   assert.equal(created.ok, true);
   assert.equal(created.character.name, 'Nerevarine');
   assert.equal(created.character.level, 1);
-  assert.match(created.character.id, /^c[0-9a-f]{24}$/);
+  srcMatch(created.character.id, /^c[0-9a-f]{24}$/);
 
   // The slot is NOT written yet: a character that never finishes creation must leave no trace,
   // so nothing exists until the world reports ChargenComplete and adopts it.
@@ -83,7 +84,7 @@ test('a bad alias is rejected', async (t) => {
   const { base, auth } = await boot(t);
   const r = await j(call(base, auth, 'POST', { alias: 'x' })); // too short
   assert.equal(r.ok, false);
-  assert.match(String(r.error), /characters/i);
+  srcMatch(String(r.error), /characters/i);
 });
 
 test('delete removes the slot; an unknown id is refused', async (t) => {
@@ -132,7 +133,7 @@ test('DELETE refuses a character whose own world is up with players, through the
     { method: 'DELETE', headers: { authorization: auth } }).then((r) => r.json() as Promise<Json>);
   const busy = await del();
   assert.equal(busy.ok, false);
-  assert.match(String(busy.error), /being played/);
+  srcMatch(String(busy.error), /being played/);
   assert.equal((await j(call(base, auth))).characters.length, 1, 'still there');
 
   playerCount = 0; // the other device signed out
@@ -177,7 +178,7 @@ test('cannot exceed MAX_CHARACTERS', async (t) => {
   for (let i = 0; i < MAX_CHARACTERS; i++) await adopt(accounts, `Hero${i}`);
   const over = await j(call(base, auth, 'POST', { alias: 'OneTooMany' }));
   assert.equal(over.ok, false);
-  assert.match(String(over.error), new RegExp(String(MAX_CHARACTERS)));
+  srcMatch(String(over.error), new RegExp(String(MAX_CHARACTERS)));
 });
 
 // The point of the provisional-id design: quitting during Morrowind's opening must leave

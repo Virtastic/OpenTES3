@@ -1044,9 +1044,22 @@
     // for the baseline settings.cfg; an absent or unrecognised parameter adds nothing, so the
     // engine default stands.
     //   ?meshcleanup=0|1  [Models] mesh cleanup (solo only: in MP the server's value replaces it)
-    //   ?atlas=0|1        [Models] texture atlas (OT3-211; visual only, needs mesh cleanup on)
+    //   ?atlas=0|1        [Models] texture atlas (OT3-211; visual only, needs mesh cleanup on; on by
+    //                     default since OT3-1069, so ?atlas=0 is the before of s1283's A/B)
     //   ?meshalpha=0|1    [Models] mesh fix alpha (OT3-964: the fix list's alpha entries, blend ->
     //                     alpha test; visual only, so the URL decides it even in MP; the before/after)
+    //   ?meshcollision=0|1  [Models] mesh fix collision (OT3-1131: the fix list's collision entries,
+    //                     leaf cards of flora stop colliding; solo only: in MP the server's value
+    //                     replaces it, because it changes what collides)
+    //   ?meshmerge=0|1    [Models] mesh merge nodes (OT3-1131: the cleanup pass collapses the static
+    //                     nodes of shapes so shapes under separate parents merge; collision is
+    //                     bit-identical either way, so the URL decides it even in MP; the before/after)
+    //   ?meshrepair=0|1   [Models] mesh repair (OT3-1131: inverted normals, slivers and hairline seams
+    //                     of broken vanilla meshes; collision the same either way; the before/after)
+    //   ?meshfoliage=0|1  [Models] mesh foliage normals (OT3-1131: the leaf clumps of flora shade as a
+    //                     rounded canopy; visual only; off by default, ?meshfoliage=1 shows it)
+    //   ?mipgen=0|1       [General] build missing mipmaps (OT3-1070: mip chains for the compressed
+    //                     world textures stored without them; visual only; the before/after)
     //   ?physthreads=0|1|2  [Physics] async num threads (OT3-213 experiment; absent = the engine
     //                     default, 1. 2 only takes effect on a Bullet built with OMW_BULLET_MT=1)
     engineOpts(search) {
@@ -1058,6 +1071,16 @@
       if (a) out.push(['Models', 'texture atlas', a[1] === '1' ? 'true' : 'false']);
       const ma = /[?&]meshalpha=([01])\b/.exec(q);
       if (ma) out.push(['Models', 'mesh fix alpha', ma[1] === '1' ? 'true' : 'false']);
+      const mc = /[?&]meshcollision=([01])\b/.exec(q);
+      if (mc) out.push(['Models', 'mesh fix collision', mc[1] === '1' ? 'true' : 'false']);
+      const mm = /[?&]meshmerge=([01])\b/.exec(q);
+      if (mm) out.push(['Models', 'mesh merge nodes', mm[1] === '1' ? 'true' : 'false']);
+      const mr = /[?&]meshrepair=([01])\b/.exec(q);
+      if (mr) out.push(['Models', 'mesh repair', mr[1] === '1' ? 'true' : 'false']);
+      const mf = /[?&]meshfoliage=([01])\b/.exec(q);
+      if (mf) out.push(['Models', 'mesh foliage normals', mf[1] === '1' ? 'true' : 'false']);
+      const mg = /[?&]mipgen=([01])\b/.exec(q);
+      if (mg) out.push(['General', 'build missing mipmaps', mg[1] === '1' ? 'true' : 'false']);
       const p = /[?&]physthreads=([012])\b/.exec(q);
       if (p) out.push(['Physics', 'async num threads', p[1]]);
       return out;

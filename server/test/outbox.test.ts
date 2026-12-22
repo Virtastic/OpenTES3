@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278: the one-shot outbox (net/outbox.ts, PROTOCOL.md "One-shot outbox"). A client that
 // says `outbox: 1` stamps its one-shot events with `oseq`; the server applies each seq once and
 // in order, keeps the highest in the character's doc, acks it, and names it in the Welcome and

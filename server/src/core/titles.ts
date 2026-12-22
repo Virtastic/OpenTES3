@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-99: the faction title behind a nameplate. Every player's highest faction rank (not
 // expelled) is pushed to every client as PlayerTitles [{id, faction, rank}]; the client turns
 // (faction, rank) into the rank NAME from its own game data (core.factions), so the server needs

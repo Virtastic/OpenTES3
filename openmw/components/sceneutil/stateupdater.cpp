@@ -1,6 +1,7 @@
 // Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "stateupdater.hpp"
+#include "pbrlite.hpp"
 
 #include <osg/Fog>
 #include <osg/PolygonMode>
@@ -109,6 +110,14 @@ namespace SceneUtil
         stateset->addUniform(new osg::Uniform("windSpeed", 0.0f));
         stateset->addUniform(new osg::Uniform("playerPos", osg::Vec3f(0.f, 0.f, 0.f)));
         stateset->addUniform(new osg::Uniform("useTreeAnim", false));
+        stateset->addUniform(new osg::Uniform("sunDirectness", 1.f));
+        // OT3-1181/1199: the default material and PBR-lite's frame state (lib/light/pbrlite.glsl).
+        stateset->addUniform(new osg::Uniform("matF0", kPbrDefaultF0));
+        stateset->addUniform(new osg::Uniform("matParams", kPbrDefaultParams));
+        stateset->addUniform(new osg::Uniform("pbrState", osg::Vec4f()));
+        stateset->addUniform(new osg::Uniform("pbrEnvSky", osg::Vec3f()));
+        stateset->addUniform(new osg::Uniform("pbrEnvHorizon", osg::Vec3f()));
+        stateset->addUniform(new osg::Uniform("pbrEnvGround", osg::Vec3f()));
     }
 
     void SharedUniformStateUpdater::apply(osg::StateSet* stateset, osg::NodeVisitor* nv)
@@ -119,6 +128,20 @@ namespace SceneUtil
         setIfChanged(stateset->getUniform("screenRes"), mScreenRes);
         setIfChanged(stateset->getUniform("windSpeed"), mWindSpeed);
         setIfChanged(stateset->getUniform("playerPos"), mPlayerPos);
+        setIfChanged(stateset->getUniform("sunDirectness"), mSunDirectness);
+        setIfChanged(stateset->getUniform("pbrState"), mPbrState);
+        setIfChanged(stateset->getUniform("pbrEnvSky"), mPbrSky);
+        setIfChanged(stateset->getUniform("pbrEnvHorizon"), mPbrHorizon);
+        setIfChanged(stateset->getUniform("pbrEnvGround"), mPbrGround);
+    }
+
+    void SharedUniformStateUpdater::setPbr(
+        const osg::Vec4f& state, const osg::Vec3f& sky, const osg::Vec3f& horizon, const osg::Vec3f& ground)
+    {
+        mPbrState = state;
+        mPbrSky = sky;
+        mPbrHorizon = horizon;
+        mPbrGround = ground;
     }
 
     void SharedUniformStateUpdater::setNear(float near)
@@ -144,6 +167,11 @@ namespace SceneUtil
     void SharedUniformStateUpdater::setPlayerPos(osg::Vec3f playerPos)
     {
         mPlayerPos = playerPos;
+    }
+
+    void SharedUniformStateUpdater::setSunDirectness(float directness)
+    {
+        mSunDirectness = directness;
     }
 
     void StateUpdater::setDefaults(osg::StateSet* stateset)

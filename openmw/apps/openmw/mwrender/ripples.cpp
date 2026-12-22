@@ -13,6 +13,7 @@
 #include <components/sceneutil/color.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/glextensions.hpp>
+#include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
 
 #include "../mwworld/ptr.hpp"
@@ -26,6 +27,9 @@ namespace MWRender
     RipplesSurface::RipplesSurface(Resource::ResourceSystem* resourceSystem)
         : osg::Geometry()
         , mResourceSystem(resourceSystem)
+        , mLayout(RippleStep::layoutFor(Settings::water().mRippleMapSize))
+        , mSleepEnabled(Settings::water().mWebRippleSleep)
+        , mFixedStep(Settings::water().mWebRippleFixedStep)
     {
         setUseDisplayList(false);
         setUseVertexBufferObjects(true);
@@ -61,9 +65,17 @@ namespace MWRender
             stateset->addUniform(new osg::Uniform("offset", osg::Vec2f()));
             stateset->addUniform(new osg::Uniform("positionCount", 0));
             stateset->addUniform(new osg::Uniform(osg::Uniform::Type::FLOAT_VEC3, "positions", 100));
-            stateset->setAttributeAndModes(new osg::Viewport(0, 0, RipplesSurface::sRTTSize, RipplesSurface::sRTTSize));
+            stateset->addUniform(new osg::Uniform("rippleReset", 0)); // OT3-1174
+            stateset->setAttributeAndModes(new osg::Viewport(0, 0, static_cast<int>(mLayout.mSize), static_cast<int>(mLayout.mSize)));
             mState[i].mStateset = stateset;
         }
+        // OT3-1180: the extra steps' blobber: no stamps, no shift, no reset (a copy of the field).
+        osg::ref_ptr<osg::StateSet> copyStateset = new osg::StateSet;
+        copyStateset->addUniform(new osg::Uniform("offset", osg::Vec2f()));
+        copyStateset->addUniform(new osg::Uniform("positionCount", 0));
+        copyStateset->addUniform(new osg::Uniform("rippleReset", 0));
+        for (State& state : mState)
+            state.mCopyStateset = copyStateset;
 
         for (size_t i = 0; i < mTextures.size(); ++i)
         {
@@ -88,7 +100,7 @@ namespace MWRender
             texture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_BORDER);
             texture->setBorderColor(osg::Vec4(0, 0, 0, 0));
 #endif
-            texture->setTextureSize(sRTTSize, sRTTSize);
+            texture->setTextureSize(static_cast<int>(mLayout.mSize), static_cast<int>(mLayout.mSize));
 
             mTextures[i] = texture;
 
@@ -120,7 +132,7 @@ namespace MWRender
     {
         auto& shaderManager = mResourceSystem->getSceneManager()->getShaderManager();
 
-        Shader::ShaderManager::DefineMap defineMap = { { "rippleMapSize", std::to_string(sRTTSize) + ".0" } };
+        Shader::ShaderManager::DefineMap defineMap = { { "rippleMapSize", std::to_string(mLayout.mSize) + ".0" } };
 
         osg::ref_ptr<osg::Shader> vertex = shaderManager.getShader("fullscreen_tri.vert", {}, osg::Shader::VERTEX);
         osg::ref_ptr<osg::Shader> blobber
@@ -158,22 +170,37 @@ namespace MWRender
     void RipplesSurface::updateState(const osg::FrameStamp& frameStamp, State& state)
     {
         state.mPaused = mPaused;
+        state.mReset = false;
 
         if (mPaused)
             return;
 
-        constexpr double updateFrequency = 60.0;
-        constexpr double updatePeriod = 1.0 / updateFrequency;
+        const double updateFrequency = mLayout.mFrequency; // OT3-1174: 30 Hz with the 512 map
+        const float worldScale = mLayout.mWorldScale;
+        const float size = static_cast<float>(mLayout.mSize);
 
         const double simulationTime = frameStamp.getSimulationTime();
         const double frameDuration = simulationTime - mLastSimulationTime;
         mLastSimulationTime = simulationTime;
 
-        mRemainingWaveTime += frameDuration;
-        const double ticks = std::floor(mRemainingWaveTime * updateFrequency);
-        mRemainingWaveTime -= ticks * updatePeriod;
+        // OT3-1174 (WR1): every exterior has water, so the two full-map passes ran on every
+        // exterior frame, away from any water too. With no stamp for kSleepAfter seconds the
+        // field has decayed below 1%: skip both passes until the next stamp.
+        if (mPositionCount > 0)
+            mLastStampTime = simulationTime;
+        if (mSleepEnabled && RippleStep::asleep(simulationTime, mLastStampTime))
+        {
+            mAsleep = true;
+            mRemainingWaveTime = 0;
+            state.mPaused = true;
+            return;
+        }
 
-        if (ticks == 0)
+        // OT3-1180 (WR2): as many steps as the map's clock owes (at most two), not one a frame
+        // whenever a tick is due: below the map's rate the rings spread at the frame rate's share
+        // of their speed (38 units/s instead of 79 at 29 fps) and lingered as long again.
+        state.mSteps = RippleStep::stepsFor(mRemainingWaveTime, frameDuration, updateFrequency, mFixedStep);
+        if (state.mSteps == 0)
         {
             state.mPaused = true;
             return;
@@ -182,10 +209,23 @@ namespace MWRender
         const MWWorld::Ptr player = MWMechanics::getPlayer();
         const ESM::Position& playerPos = player.getRefData().getPosition();
 
-        mCurrentPlayerPos = osg::Vec2f(
-            std::floor(playerPos.pos[0] / sWorldScaleFactor), std::floor(playerPos.pos[1] / sWorldScaleFactor));
-        const osg::Vec2f offset = mCurrentPlayerPos - mLastPlayerPos;
+        mCurrentPlayerPos
+            = osg::Vec2f(std::floor(playerPos.pos[0] / worldScale), std::floor(playerPos.pos[1] / worldScale));
+        osg::Vec2f offset = mCurrentPlayerPos - mLastPlayerPos;
         mLastPlayerPos = mCurrentPlayerPos;
+
+        if (mAsleep)
+        {
+            // Waking: the field is a sleep old and shifted by everything the player travelled
+            // since. The blobber writes zeros (rippleReset on WebGL2; its reads off the map on the
+            // compute paths, which load 0 there) and stamps nothing, the simulation copies them:
+            // both textures clear. The stamps come again next frame (an emitter emits every frame).
+            mAsleep = false;
+            state.mReset = true;
+            offset = osg::Vec2f(4.f * size, 4.f * size);
+            mPositionCount = 0;
+        }
+        state.mStateset->getUniform("rippleReset")->set(state.mReset ? 1 : 0);
 
         state.mStateset->getUniform("positionCount")->set(static_cast<int>(mPositionCount));
         state.mStateset->getUniform("offset")->set(offset);
@@ -195,9 +235,9 @@ namespace MWRender
         for (std::size_t i = 0; i < mPositionCount; ++i)
         {
             osg::Vec3f pos = mPositions[i]
-                - osg::Vec3f(mCurrentPlayerPos.x() * sWorldScaleFactor, mCurrentPlayerPos.y() * sWorldScaleFactor, 0.0)
-                + osg::Vec3f(sRTTSize * sWorldScaleFactor / 2, sRTTSize * sWorldScaleFactor / 2, 0.0);
-            pos /= sWorldScaleFactor;
+                - osg::Vec3f(mCurrentPlayerPos.x() * worldScale, mCurrentPlayerPos.y() * worldScale, 0.0)
+                + osg::Vec3f(size * worldScale / 2, size * worldScale / 2, 0.0);
+            pos /= worldScale;
             positions->setElement(static_cast<unsigned>(i), pos);
         }
         positions->dirty();
@@ -244,53 +284,69 @@ namespace MWRender
             ext.glBindImageTexture(index, to->id(), 0, GL_FALSE, 0, access, GL_RGBA16F);
         };
 
-        // PASS: Blot in all ripple spawners
+        const auto applyUniforms = [&] {
+            for (const auto& [name, stack] : state.getUniformMap())
+            {
+                if (!stack.uniformVec.empty())
+                    state.getLastAppliedProgramObject()->apply(*(stack.uniformVec.back().first));
+            }
+        };
+        const GLuint groups = static_cast<GLuint>(mLayout.mSize / 16);
+
         state.pushStateSet(frameState.mStateset);
-        state.apply();
-        state.applyAttribute(mProgramBlobber);
-        for (const auto& [name, stack] : state.getUniformMap())
+        // OT3-1180: one step = the blobber (texture 0 -> 1) and the simulation (1 -> 0), so the
+        // field always ends in texture 0, which the water samples. The first step's blobber blots in
+        // the frame's spawners; a further step's (mCopyStateset on top) only copies the field.
+        for (int step = 0; step < frameState.mSteps; ++step)
         {
-            if (!stack.uniformVec.empty())
-                state.getLastAppliedProgramObject()->apply(*(stack.uniformVec.back().first));
-        }
+            if (step == 1)
+            {
+                state.pushStateSet(frameState.mCopyStateset);
+                state.apply();
+            }
+            else if (step == 0)
+                state.apply();
 
-        if (mUseCompute)
-        {
-            bindImage(mTextures[1], 0, GL_WRITE_ONLY_ARB);
-            bindImage(mTextures[0], 1, GL_READ_ONLY_ARB);
+            // PASS: Blot in all ripple spawners
+            state.applyAttribute(mProgramBlobber);
+            applyUniforms();
 
-            ext.glDispatchCompute(sRTTSize / 16, sRTTSize / 16, 1);
-            ext.glMemoryBarrier(GL_ALL_BARRIER_BITS);
-        }
-        else
-        {
-            mFBOs[1]->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
-            state.applyTextureAttribute(0, mTextures[0]);
-            osg::Geometry::drawImplementation(renderInfo);
-        }
+            if (mUseCompute)
+            {
+                bindImage(mTextures[1], 0, GL_WRITE_ONLY_ARB);
+                bindImage(mTextures[0], 1, GL_READ_ONLY_ARB);
 
-        // PASS: Wave simulation
-        state.applyAttribute(mProgramSimulation);
-        for (const auto& [name, stack] : state.getUniformMap())
-        {
-            if (!stack.uniformVec.empty())
-                state.getLastAppliedProgramObject()->apply(*(stack.uniformVec.back().first));
-        }
+                ext.glDispatchCompute(groups, groups, 1);
+                ext.glMemoryBarrier(GL_ALL_BARRIER_BITS);
+            }
+            else
+            {
+                mFBOs[1]->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
+                state.applyTextureAttribute(0, mTextures[0]);
+                osg::Geometry::drawImplementation(renderInfo);
+            }
 
-        if (mUseCompute)
-        {
-            bindImage(mTextures[0], 0, GL_WRITE_ONLY_ARB);
-            bindImage(mTextures[1], 1, GL_READ_ONLY_ARB);
+            // PASS: Wave simulation
+            state.applyAttribute(mProgramSimulation);
+            applyUniforms();
 
-            ext.glDispatchCompute(sRTTSize / 16, sRTTSize / 16, 1);
-            ext.glMemoryBarrier(GL_ALL_BARRIER_BITS);
+            if (mUseCompute)
+            {
+                bindImage(mTextures[0], 0, GL_WRITE_ONLY_ARB);
+                bindImage(mTextures[1], 1, GL_READ_ONLY_ARB);
+
+                ext.glDispatchCompute(groups, groups, 1);
+                ext.glMemoryBarrier(GL_ALL_BARRIER_BITS);
+            }
+            else
+            {
+                mFBOs[0]->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
+                state.applyTextureAttribute(0, mTextures[1]);
+                osg::Geometry::drawImplementation(renderInfo);
+            }
         }
-        else
-        {
-            mFBOs[0]->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
-            state.applyTextureAttribute(0, mTextures[1]);
-            osg::Geometry::drawImplementation(renderInfo);
-        }
+        if (frameState.mSteps > 1)
+            state.popStateSet();
 
         state.popStateSet();
     }
@@ -335,7 +391,7 @@ namespace MWRender
         setReferenceFrame(osg::Camera::ABSOLUTE_RF);
         setNodeMask(Mask_RenderToTexture);
         setClearMask(GL_NONE);
-        setViewport(0, 0, RipplesSurface::sRTTSize, RipplesSurface::sRTTSize);
+        setViewport(0, 0, static_cast<int>(mRipples->getRTTSize()), static_cast<int>(mRipples->getRTTSize()));
         addChild(mRipples);
         setCullingActive(false);
         setImplicitBufferAttachmentMask(0, 0);

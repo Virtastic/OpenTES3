@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-650 (OT3-424): faction chat channels. Membership is the character's own faction
 // standing (PlayerDoc.factions), read at every send and every delivery: a member hears the
 // channel, a non-member does not, and a character EXPELLED from the faction loses the channel
@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
@@ -149,5 +150,5 @@ test('page: a faction tab per channel, named from the mirror; a line shows the f
   assert.equal(h.rankNameOf('fighters guild', 0), '');
   assert.equal(h.chanLabel('f:mages guild'), '[mages guild]', 'an unknown faction keeps its id');
   assert.equal(h.chanLabel('world'), '[World]');
-  assert.match(html, /cmd\('chatx:faction:'\+chChan\.slice\(2\)\+':'\+t\)/, 'a faction tab sends on the faction channel with its id');
+  srcMatch(html, /cmd\('chatx:faction:'\+chChan\.slice\(2\)\+':'\+t\)/, 'a faction tab sends on the faction channel with its id');
 });

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-943: a scripted water level is the character's (core/ownwater.ts, DECISIONS-V2 OT3-943).
 // The client's own interior water (CellWater) reaches the sim peer holding the cell for that
 // player's avatar alone (AvatarWater); nothing else does. And the two Tribunal water levers run

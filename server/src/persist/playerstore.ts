@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Per-player persistence (M2): in-memory canonical doc + dirty flag, write-behind to
 // <dataDir>/players/<nameLower>.json via atomic tmp+fsync+rename. Flush points per
 // PROTOCOL.md: cell change, level-up, equipment (10 s debounce), logout, SIGTERM/SIGUSR1,
@@ -280,7 +280,7 @@ export interface PlayerDoc {
   // The Mark spell's spot: the engine's serialized cell id and a position. Lives in NpcStats
   // only, so without this Recall did nothing after a relog. One per character, not per world:
   // a cell the current world lacks never resolves, which is vanilla's "no mark" answer.
-  mark?: { cell: string; x: number; y: number; z: number };
+  mark?: { cell: string; x: number; y: number; z: number; rz?: number };
   position?: { cellKey: string; x: number; y: number; z: number };
   // Keyed by world id for the wire/launcher, but ONE WORLD (OT3-41): a flush keeps only this
   // world's entry, and a load takes the most recent one. `position` is the materialized view.
@@ -291,7 +291,9 @@ export interface PlayerDoc {
   // Backlog 257: the entries in the order they were earned, stamped with the world clock
   // (d = dayspassed, m = month, dm = day of month), so a relog rebuilds a dated journal
   // instead of one entry per quest all dated today. Capped; the map above stays the truth.
-  journalLog?: { q: string; i: number; d: number; m: number; dm: number }[];
+  // n (OT3-1063 finding 011): the speaker whose dialogue wrote the entry, when one did: a relog's
+  // rebuild names them in the text (%Name), not the player.
+  journalLog?: { q: string; i: number; d: number; m: number; dm: number; n?: string }[];
   // OT3-454: the journal's revision. Changed only when the journal is replaced from outside the
   // game (a moderator's /quest set or clear, a point-in-time restore). A client rejoining the
   // SAME revision keeps the stages its engine reached and sends back what the server lacks; a
@@ -340,6 +342,17 @@ export interface PlayerDoc {
   talkedTo?: string[];
   // OT3-16: skill books read (NpcStats used ids), flagged again at join so none teaches twice.
   usedBooks?: string[];
+  // OT3-1596 (finding 132): the greater powers this character has used, record id -> when (absolute
+  // game hours on its own clock, day * 24 + hour). A save game kept them; without this every relog
+  // recharged every once-a-day power. Restored at join with mp.setUsedPowers. Capped (MAX_USED_POWERS).
+  powers?: Record<string, number>;
+  // OT3-1598 (finding 134): the Corprus disease's worsenings and when the next comes (absolute game
+  // hours). A save game kept them; without this a relog reset them. Restored with mp.setCorprusState.
+  corprus?: { w: number; next: number };
+  // OT3-1063 (finding 096): the stage items party credit already gave this character, as
+  // "<writer>|<item>" (writer: the stage's `info:`/`script:` source): one line's item is credited once,
+  // whichever of the stages it writes credits it, and never again after a journal moved back. Capped.
+  creditedItems?: string[];
   // OT3-505: the engine's stolen-items registry (item id -> owner -> count), reported by the
   // client (PlayerStolen), handed back in the join record, moved by a trade. Capped (stolen.ts).
   stolen?: { item: string; owner: string; faction?: boolean; count: number }[];
@@ -390,6 +403,10 @@ export interface PlayerDoc {
   // take/put, a drop) since this character's last accepted inventory declaration. On a warm
   // resume the server's count wins for these, both ways; every other id is the client's.
   invSrv?: string[];
+  // OT3-1076: a death this character is waiting out (core/deathwait.ts): when it died and when
+  // the respawn is due, epoch ms. Written 'now' at the death, cleared at the respawn; a relog or a
+  // restart resumes the time left from it.
+  deathWait?: { at: number; until: number };
 }
 
 /** OT3-265: rewrites every content-ref key in the doc's per-character maps through `idxMap`, IN

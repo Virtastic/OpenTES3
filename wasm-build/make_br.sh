@@ -13,7 +13,10 @@ ROOT="${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 ENGINE_Q="${ENGINE_Q:-11}"
 Q="${Q:-5}"
 
+# OT3-1072: openmw-demo.{js,data} is the free ?nomw demo's own package (wasm-build/package-demo.sh),
+# compressed like the engine: built once per release, served from demo/<hash>/.
 for f in "$ROOT"/play/openmw.js "$ROOT"/play/openmw.wasm "$ROOT"/play/openmw.data \
+         "$ROOT"/play/openmw-demo.js "$ROOT"/play/openmw-demo.data \
          "$ROOT"/play/mwdata/Morrowind.esm "$ROOT"/play/mwdata/Tribunal.esm \
          "$ROOT"/play/mwdata/Bloodmoon.esm "$ROOT"/play/mwdata/mwextra.tar; do
   [ -f "$f" ] || continue
@@ -22,7 +25,7 @@ for f in "$ROOT"/play/openmw.js "$ROOT"/play/openmw.wasm "$ROOT"/play/openmw.dat
     continue
   fi
   case "${f##*/}" in
-    openmw.js|openmw.wasm|openmw.data) q="$ENGINE_Q" ;;
+    openmw.js|openmw.wasm|openmw.data|openmw-demo.js|openmw-demo.data) q="$ENGINE_Q" ;;
     *)                                 q="$Q" ;;
   esac
   echo "brotli -q $q: $f"

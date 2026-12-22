@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-972: a container op names the stack it moved, and a chest's contents carry each entry's
 // stateful stacks. Before, with a filled and an empty gem of one record in the pack, a put took
 // the record's tail stack (put the empty gem away and the record moved the filled one), a take
@@ -141,6 +141,24 @@ test('an empty gem put away beside a filled one: the named empty gem goes in, th
   await openChest(a);
   await op(a, 'put', GEM, 1, [{ n: 1 }]);
   assert.deepEqual(record(server, charId, GEM), [{ n: 1, soul: 'rat' }], 'the filled gem is still on the record (the old rule moved it)');
+  assert.deepEqual(row(server, charId), [{ id: GEM, n: 1 }], 'and the chest holds the empty one');
+});
+
+test('OT3-1456: the empty gem the bucket does not list is put away; the filled one keeps its soul on the record (s1030 leg 2 round 2)', async (t) => {
+  // pickNamed: a fresh unit past the bucket is a candidate, so the tail walk takes it, not the soul.
+  assert.deepEqual(pickNamed([{ n: 1, soul: 'rat' }], [{ n: 1 }], undefined, 2), { bucket: [{ n: 1, soul: 'rat' }, { n: 1 }], matched: 1 });
+  assert.deepEqual(pickNamed([{ n: 1, soul: 'rat' }], [{ n: 1 }], undefined, 3).bucket, [{ n: 1, soul: 'rat' }, { n: 1 }, { n: 1 }]);
+  assert.equal(pickNamed([{ n: 1, soul: 'rat' }], [{ n: 1 }], undefined, 1).matched, 0, 'no fresh unit: nothing to match');
+  const server = await boot(t);
+  const { peer, a, charId } = await enter(server, t, 'Gemunlisted');
+  // Two gems, the record listing only the filled one (the empty one is plain past the bucket).
+  await holding(server, peer, a, [{ id: GEM, n: 2 }], { [GEM]: [{ n: 1 }, { n: 1, soul: 'rat' }] });
+  server.playerStore.update(charId, (doc) => { doc.itemStates![GEM] = [{ n: 1, soul: 'rat' }]; });
+  assert.deepEqual(record(server, charId, GEM), [{ n: 1, soul: 'rat' }]);
+  await openChest(a);
+  await op(a, 'put', GEM, 1, [{ n: 1 }]);
+  assert.deepEqual(record(server, charId, GEM)?.filter((s) => s.soul !== undefined), [{ n: 1, soul: 'rat' }],
+    'the filled gem keeps its soul on the record (the old rule debited the bucket\'s tail: the filled gem)');
   assert.deepEqual(row(server, charId), [{ id: GEM, n: 1 }], 'and the chest holds the empty one');
 });
 

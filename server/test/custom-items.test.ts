@@ -1,10 +1,11 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Economy fix 4: player-made items (mp_<kind>_<n>) are first-class items even when the content
 // table carries an `items` whitelist: they persist across a relog, they can be traded (and the
 // receiver is sent the record), and their `value` is clamped.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
@@ -23,7 +24,7 @@ test('a brewed potion survives a relog under an items whitelist and travels by t
   await a.waitEvent('PlayerList');
   a.sendEvent('RecordCreate', { tempId: 1, kind: 'potion', data: { name: 'Elixir', value: 1_000_000 } });
   const id = String(((await a.waitEvent('RecordCreateAck')).value as { recordNetId: string }).recordNetId);
-  assert.match(id, /^mp_potion_\d+$/);
+  srcMatch(id, /^mp_potion_\d+$/);
   a.sendEvent('PlayerInventory', { items: [{ id, n: 2 }, { id: 'made_up', n: 1 }] });
   await new Promise((r) => setTimeout(r, 150));
   await server.flush();

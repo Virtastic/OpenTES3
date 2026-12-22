@@ -36,10 +36,21 @@ uniform sampler2D normalMap;
 varying vec2 normalMapUV;
 #endif
 
+#if @envMap || @glowMap
+varying vec2 envMapUV;
+#endif
+
 #if @envMap
 uniform sampler2D envMap;
-varying vec2 envMapUV;
 uniform vec4 envMapColor;
+#endif
+
+#if @glowMap
+// OT3-1170 (G1): the enchantment glow (SceneUtil::addEnchantedGlow), its own slot: added after
+// lighting, an emission, so enchanted loot shimmers in a dark tomb and a NIF's own env-map shine
+// (envMap) keeps its texture and colour.
+uniform sampler2D glowMap;
+uniform vec4 glowMapColor;
 #endif
 
 #if @specularMap
@@ -91,9 +102,17 @@ varying float passClipDist; // water reflection/refraction clip (see objects.ver
 #endif
 
 #include "lib/core/fragment.h.glsl"
+
+// OT3-1199: PBR-lite is per-pixel only (the web forces per-pixel lighting).
+#define PBR_LITE (@pbrLite && PER_PIXEL_LIGHTING)
+#if PBR_LITE
+#include "lib/light/pbrlite.glsl"
+varying vec3 passPbrUp; // world up in view space (objects.vert)
+#endif
 #include "lib/material/parallax.glsl"
 #include "lib/material/alpha.glsl"
 #include "lib/util/distortion.glsl"
+#include "lib/util/dither.glsl"
 
 #include "fog.glsl"
 #include "vertexcolors.glsl"
@@ -226,6 +245,33 @@ vec2 screenCoords = gl_FragCoord.xy / screenRes;
 #if !PER_PIXEL_LIGHTING
     lighting = mix(shadedLighting, passLighting, shadowing);
     specular = mix(shadedSpecular, passSpecular, shadowing);
+#elif PBR_LITE
+    // ---- OT3-1199 PBR-lite (begin): lib/light/pbrlite.glsl, doLightingPbr ------------------------
+    float pbrRough = matParams.x;
+#if @specularMap
+    // A _spec map (real, or OT3-1157's generated gloss map) gives the roughness: alpha is shininess / 255.
+    pbrRough = pow(2.0 / (texture2D(specularMap, specularMapUV).a * 255.0 + 2.0), 0.25);
+#endif
+    // OT3-1216: wet, up-facing surfaces darken and smooth.
+    float pbrWet = pbrWetness(viewNormal, passPbrUp);
+    gl_FragData[0].xyz *= 1.0 - PBR_WET_DARKEN * pbrWet;
+    pbrRough = mix(pbrRough, PBR_WET_ROUGHNESS, pbrWet);
+    float pbrA = pbrAlpha(pbrRough, viewNormal);
+    vec3 pbrF0v = pbrF0(gl_FragData[0].xyz);
+    vec3 diffuseLight, ambientLight, specularLight, glassLight;
+    doLightingPbr(gl_FragCoord.xy, passViewPos, viewNormal, pbrF0v, pbrA, matParams.z, matF0.w * pbrState.z, shadowing,
+        diffuseLight, ambientLight, specularLight, glassLight);
+    // OT3-1261 M1: a metal keeps 1 - 0.5 * metal of its direct diffuse. OT3-1243 G2: light through glass.
+    lighting = diffuseColor.xyz * (diffuseLight * (1.0 - 0.5 * matParams.y) + glassLight * PBR_GLASS_TRANSMIT)
+        + getAmbientColor().xyz * ambientLight + getEmissionColor().xyz * emissiveMult;
+    specular = specularLight * specStrength;
+#if !@envMap
+    // OT3-1208: the sky/horizon/ground reflection (high tier). A NIF sphere map keeps its own (M3).
+    if (pbrState.x > 0.0)
+        specular += pbrAmbientSpecular(viewVec, viewNormal, passPbrUp, pbrF0v, pbrRough) * matParams.z;
+#endif
+    clampLighting(lighting);
+    // ---- OT3-1199 PBR-lite (end) ----------------------------------------------------------------
 #else
 #if @specularMap
     vec4 specTex = texture2D(specularMap, specularMapUV);
@@ -254,7 +300,23 @@ vec2 screenCoords = gl_FragCoord.xy / screenRes;
     gl_FragData[0].xyz += texture2D(emissiveMap, emissiveMapUV).xyz;
 #endif
 
+#if @glowMap
+    vec2 glowTexCoordGen = envMapUV;
+#if @normalMap
+    // per-pixel normals, as the env map takes them
+    vec3 gr = reflect(viewVec, viewNormal);
+    float gm = 2.0 * sqrt(gr.x * gr.x + gr.y * gr.y + (gr.z + 1.0) * (gr.z + 1.0));
+    glowTexCoordGen = vec2(gr.x / gm + 0.5, gr.y / gm + 0.5);
+#endif
+    gl_FragData[0].xyz += texture2D(glowMap, glowTexCoordGen).xyz * glowMapColor.xyz;
+#endif
+
     gl_FragData[0] = applyFogAtPos(gl_FragData[0], passViewPos, far);
+
+#if @sceneDither
+    // OT3-1104: half an 8-bit step of screen-fixed noise before the 8-bit scene write (lib/util/dither.glsl).
+    gl_FragData[0].rgb += omw_dither(gl_FragCoord.xy);
+#endif
 
 #if !defined(FORCE_OPAQUE) && @softParticles
     gl_FragData[0].a *= calcSoftParticleFade(

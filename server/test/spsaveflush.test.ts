@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-999: s304 was FLAKY on 01d9ab99, "timeout (60000ms) waiting for: the save survived the
 // reboot": F5, one __omwSync and a fixed 2 s, then a navigation, and the rebooted demo had no
 // save. FS.syncfs is asynchronous and a navigation aborts the IndexedDB transaction it has open
@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -73,7 +74,7 @@ test('single-player quit leaves for the front page only after the flush is idle'
   const wait = sp.indexOf('__omwSyncIdle(');
   assert.ok(wait >= 0, 'the single-player quit waits for __omwSyncIdle');
   assert.ok(wait < sp.indexOf("location.href = '/'"), 'and navigates after it');
-  assert.match(sp, /\.then\(function\(idle\)\{[\s\S]*location\.href = '\/';/, 'the navigation is in the idle callback');
+  srcMatch(sp, /\.then\(function\(idle\)\{[\s\S]*location\.href = '\/';/, 'the navigation is in the idle callback');
 });
 
 test('s304 leaves the game page only once IndexedDB holds the quicksave', opts, () => {
@@ -82,15 +83,48 @@ test('s304 leaves the game page only once IndexedDB holds the quicksave', opts, 
   const leave = run.indexOf("goTo(c, ctx, '/')");
   assert.ok(f5 > 0 && leave > f5, 'F5, then back to the front page');
   const between = run.slice(f5, leave);
-  assert.match(between, /await savesInStore\(c, ctx\)/, 'the store is checked between the quicksave and the navigation');
-  assert.doesNotMatch(between, /setTimeout\(function\(\)\{ r\('synced'\); \}, 2000\)/, 'no fixed 2 s after one sync');
+  srcMatch(between, /await savesInStore\(c, ctx\)/, 'the store is checked between the quicksave and the navigation');
+  srcNoMatch(between, /setTimeout\(function\(\)\{ r\('synced'\); \}, 2000\)/, 'no fixed 2 s after one sync');
   const fn = /async function savesInStore\([\s\S]*?\n\}/.exec(s304);
   assert.ok(fn, 'savesInStore defined');
-  assert.match(fn[0], /fsSaves/, 'it takes every save in the running FS');
-  assert.match(fn[0], /dbSaves/, 'and reads the store back');
-  assert.match(fn[0], /have\[k\] === want\[k\]/, 'each at the same size');
-  assert.match(fn[0], /__omwSync\(\)/, 'syncing again until it lands');
-  assert.match(fn[0], /throw new Error\(`the quicksave never reached IndexedDB/, 'and fails there, not after the reboot');
-  assert.match(s304, /listSaves\('demo'\)/, 'the store read is spsaves.js listSaves');
-  assert.match(s304, /the save survived the reboot[\s\S]{0,200}catch \(e\)[\s\S]{0,300}IndexedDB \/omwsp\/demo holds/, 'a reboot that finds no save says what the store holds');
+  srcMatch(fn[0], /fsSaves/, 'it takes every save in the running FS');
+  srcMatch(fn[0], /dbSaves/, 'and reads the store back');
+  srcMatch(fn[0], /have\[k\] === want\[k\]/, 'each at the same size');
+  srcMatch(fn[0], /__omwSync\(\)/, 'syncing again until it lands');
+  srcMatch(fn[0], /throw new Error\(`the quicksave never reached IndexedDB/, 'and fails there, not after the reboot');
+  srcMatch(s304, /listSaves\('demo'\)/, 'the store read is spsaves.js listSaves');
+  srcMatch(s304, /the save survived the reboot[\s\S]{0,200}catch \(e\)[\s\S]{0,300}IndexedDB \/omwsp\/demo holds/, 'a reboot that finds no save says what the store holds');
+});
+
+// OT3-1063 finding 089: a flush that failed (a full store) was said only in the page log, so a
+// single-player game kept "saving" into memory and the next reload had none of the saves.
+test('a failed flush is handed to the page (__omwSyncFailed), a good one too', opts, () => {
+  const { win, pending } = page();
+  const seen: unknown[] = [];
+  (win as unknown as { __omwSyncFailed: (e: unknown) => void }).__omwSyncFailed = (e) => seen.push(e);
+  win.__omwSyncfs();
+  pending.shift()!(new Error('QuotaExceededError'));
+  win.__omwSyncfs();
+  pending.shift()!();
+  assert.equal(seen.length, 2);
+  srcMatch(String(seen[0]), /QuotaExceeded/);
+  assert.equal(seen[1], null, 'a flush that landed says so (ends the failing run)');
+});
+
+test('single player tells the player once per failing run of flushes, naming a full store', opts, () => {
+  const m = /\/\*SPSYNCFAIL\*\/([\s\S]*?)\/\*END SPSYNCFAIL\*\//.exec(html);
+  assert.ok(m, 'SPSYNCFAIL block present in play/index.html');
+  const make = new Function(m[1]! + '\nreturn __spSyncFailedHandler;')() as (t: (s: string) => void) => (e: unknown) => void;
+  const toasts: string[] = [];
+  const h = make((s) => toasts.push(s));
+  const quota = Object.assign(new Error('The quota has been exceeded.'), { name: 'QuotaExceededError' });
+  h(quota); h(quota); h(quota);
+  assert.equal(toasts.length, 1, 'said once, not on every flush');
+  srcMatch(toasts[0]!, /no space left/);
+  srcMatch(toasts[0]!, /not stored/);
+  h(null);
+  h(new Error('UnknownError'));
+  assert.equal(toasts.length, 2, 'a new failing run after a good flush is said again');
+  srcMatch(toasts[1]!, /could not be stored/);
+  assert.ok(/window\.__omwSyncFailed = __spSyncFailedHandler\(__spToast\)/.test(html), 'wired in the single-player boot');
 });

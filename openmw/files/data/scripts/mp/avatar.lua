@@ -881,8 +881,14 @@ return guard.script({
             pendingEquip = slots
             local said = {}
             for s, id in pairs(slots) do said[#said + 1] = tostring(s) .. '=' .. tostring(id) end
-            lastPushSaid = table.concat(said, ';')
-            print('[mp] avatar equip push: ' .. lastPushSaid)
+            -- OT3-1063 (live log read, pass 11): SAID ON CHANGE ONLY. Every MP_AvatarState re-applies
+            -- the doc and re-pushes the same slots (setEquipment keeps what is already on), once a
+            -- second while the owner runs: 471 of the peer's 2798 output lines on release 3c
+            -- (2026-12-01 10:09-12:10 UTC, two players), nearly all identical to the one before.
+            table.sort(said)
+            local pushed = table.concat(said, ';')
+            if pushed ~= lastPushSaid then print('[mp] avatar equip push: ' .. pushed) end
+            lastPushSaid = pushed
             -- What the owner holds in the slots this body can spend empty (rebindAmmo).
             ownerSlots = {}
             for _, s in ipairs({ types.Actor.EQUIPMENT_SLOT.Ammunition, types.Actor.EQUIPMENT_SLOT.CarriedRight }) do

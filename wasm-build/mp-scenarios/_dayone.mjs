@@ -64,16 +64,29 @@ export const settledTallyOf = async (c, rec, timeoutMs = 10_000) => {
 export const tallyAtLeastExpr = (rec, n) => `(function(){var m=String(window.omw.state.killCountOf||"").match(/^(.*)=(\\d+)$/);`
   + `return !!m&&m[1].toLowerCase()===${JSON.stringify(rec.toLowerCase())}&&Number(m[2])>=${Number(n)};})()`;
 
-/** A bigger health pool by one legal base step (+60), filled (s118, s149): a level-1 character
- *  does not outlast a cave. */
-export async function raisePool(c, by = 60) {
+/** A bigger health pool, filled (s118, s149): a level-1 character does not outlast a cave. Raised by
+ *  LEGAL base steps: the server takes a health maximum that moves at most MAX_BASE_STEP (60) once per
+ *  BASE_STEP_WINDOW_MS (10 s; playerstate.ts) and refuses anything else as `state.implausible_gain
+ *  base_step` (the anti-cheat, by design). s1313 asked for +200 at once on d302fd67 ("base_step hp
+ *  35 -> 235", refused on every re-say) and never got past its setup; a bigger `by` is now climbed
+ *  60 at a time, 11 s apart, each step seen on the peer before the next. */
+export const POOL_STEP = 60;
+const POOL_STEP_GAP_MS = 11_000;
+export async function raisePool(c, by = POOL_STEP) {
   await c.waitFor('String(window.omw.state.selfStats||"").indexOf("/") > 0', 300_000, `${c.name}: the peer reports the bars (driving)`);
   const b0 = await barsOf(c);
   if (!b0) throw new Error(`${c.name}: no peer-reported bars (selfStats) to raise: is the cell held by the peer?`);
-  await c.cmd(`sethpbase:${b0.b + by}`);
-  await c.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[1]) >= ${b0.b + by - 2}`, STEP, `${c.name}: the peer reports the raised health maximum (${b0.b} + ${by})`);
-  await c.cmd(`sethp:${b0.b + by}`);
-  await c.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[0]) >= ${b0.b + by - 10}`, STEP, `${c.name}: the peer reports the filled pool`);
+  let base = b0.b;
+  for (let left = by; left > 0;) {
+    const step = Math.min(POOL_STEP, left);
+    if (base !== b0.b) await new Promise((r) => setTimeout(r, POOL_STEP_GAP_MS)); // the server's step window
+    await c.cmd(`sethpbase:${base + step}`);
+    await c.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[1]) >= ${base + step - 2}`, STEP,
+      `${c.name}: the peer reports the raised health maximum (${b0.b} + ${base + step - b0.b}${by > POOL_STEP ? ` of ${by}, in ${POOL_STEP}-point steps` : ''})`);
+    base += step; left -= step;
+  }
+  await c.cmd(`sethp:${base}`);
+  await c.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[0]) >= ${base - 10}`, STEP, `${c.name}: the peer reports the filled pool`);
 }
 
 /** snapto: a spot {x,y,z}, then wait until the pose mirror is within `within` u of it (flat) and,

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-305: runs INSIDE AN OLD BUILD'S TREE (test/upgradefixture.ts extracts `git archive <commit>
 // server/src server/test/helpers.ts` into a temp dir, links the current node_modules and copies this
 // file to <old>/server/test/__oldbuild.mjs). Everything it writes or reads goes through THAT build's

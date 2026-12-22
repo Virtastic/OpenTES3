@@ -1,4 +1,6 @@
 #include "puppets.hpp"
+#include "arrestprompt.hpp"
+#include "deferredorders.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -11,13 +13,17 @@
 #include <components/misc/strings/lower.hpp>
 
 #include "../mwbase/environment.hpp"
+#include "../mwbase/scriptmanager.hpp"
 #include "../mwbase/world.hpp"
 
 #include "../mwworld/cell.hpp"
 #include "../mwworld/cellref.hpp"
 #include "../mwworld/cellstore.hpp"
+#include "../mwworld/class.hpp"
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/refdata.hpp"
+
+#include "../mwscript/globalscripts.hpp"
 
 #include <unordered_map>
 #include <unordered_set>
@@ -45,9 +51,10 @@ namespace
         return sPuppets;
     }
 
-    std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq>& playerPuppets()
+    // ref -> the player id the body stands in for (0 when puppet.lua did not say).
+    std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq>& playerPuppets()
     {
-        static std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq> sPlayerPuppets;
+        static std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq> sPlayerPuppets;
         return sPlayerPuppets;
     }
 
@@ -90,7 +97,10 @@ namespace MWMP
     void setPuppet(ESM::RefNum ref, bool on)
     {
         if (on)
+        {
             puppets().insert(ref);
+            flushDeferredOrders(ref); // finding 147: what a client script did before the mark
+        }
         else
         {
             puppets().erase(ref);
@@ -125,20 +135,50 @@ namespace MWMP
         return !puppets().empty() && puppets().find(ref) != puppets().end();
     }
 
-    void setPlayerPuppet(ESM::RefNum ref, bool on)
+    void setPlayerPuppet(ESM::RefNum ref, bool on, int playerId)
     {
         if (on)
         {
             puppets().insert(ref);
-            playerPuppets().insert(ref);
+            playerPuppets()[ref] = playerId > 0 ? playerId : 0;
         }
         else
             playerPuppets().erase(ref);
     }
 
+    int playerOfPuppet(ESM::RefNum ref)
+    {
+        const auto it = playerPuppets().find(ref);
+        return it == playerPuppets().end() ? 0 : it->second;
+    }
+
+    namespace
+    {
+        int& localPlayerId()
+        {
+            static int id = 0;
+            return id;
+        }
+    }
+
+    void setLocalPlayer(int playerId)
+    {
+        localPlayerId() = playerId > 0 ? playerId : 0;
+    }
+
+    int localPlayer()
+    {
+        return localPlayerId();
+    }
+
     bool isPlayerPuppet(ESM::RefNum ref)
     {
         return !playerPuppets().empty() && playerPuppets().find(ref) != playerPuppets().end();
+    }
+
+    bool isOwnerEffectMirror(bool puppet, bool casterIsTarget, bool luaAdded)
+    {
+        return puppet && casterIsTarget && luaAdded;
     }
 
     void clearPuppets()
@@ -651,6 +691,20 @@ namespace MWMP
         return false;
     }
 
+    std::vector<std::string> witnessCrimeCharacters(ESM::RefNum witness)
+    {
+        std::vector<std::string> out;
+        if (witnessCrimes().empty())
+            return out;
+        const auto w = witnessCrimes().find(witness);
+        if (w == witnessCrimes().end())
+            return out;
+        for (const auto& entry : w->second)
+            if (entry.second.mCrimeId != -1)
+                out.push_back(entry.first);
+        return out;
+    }
+
     std::vector<std::string> takePaidWitnessCrimes(ESM::RefNum witness, int sharedPaidCrimeId)
     {
         std::vector<std::string> out;
@@ -719,8 +773,29 @@ namespace MWMP
         constexpr auto sArrestCooldown = std::chrono::seconds(8);
     }
 
+    namespace
+    {
+        ArrestPrompts<ESM::RefNum>& arrestPrompts()
+        {
+            static ArrestPrompts<ESM::RefNum> p;
+            return p;
+        }
+        double promptClock()
+        {
+            return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+    }
+
+    bool arrestPromptPending(ESM::RefNum avatar, ESM::RefNum guard)
+    {
+        return arrestPrompts().pending(avatar, guard, promptClock(), avatarBounty(avatar));
+    }
+
     void recordArrest(ESM::RefNum avatar, ESM::RefNum guard)
     {
+        // OT3-1083: every arrival opens the guard's prompt window, the rate-limited forward or
+        // not -- in single player the arrival IS the dialogue, so no blow lands before it.
+        arrestPrompts().reached(avatar, guard, promptClock());
         const auto now = std::chrono::steady_clock::now();
         auto& at = lastArrestAt();
         const auto it = at.find(avatar);
@@ -1011,6 +1086,26 @@ namespace MWMP
 
     namespace
     {
+        float sSelfScriptLossShown[3] = { 0.f, 0.f, 0.f }; // OT3-1031: applied locally as well
+    }
+
+    void recordSelfScriptLossShown(int index, float shown)
+    {
+        if (index >= 0 && index < 3 && shown > 0.f && std::isfinite(shown))
+            sSelfScriptLossShown[index] += shown;
+    }
+
+    float takeSelfScriptLossShown(int index)
+    {
+        if (index < 0 || index >= 3)
+            return 0.f;
+        const float shown = sSelfScriptLossShown[index];
+        sSelfScriptLossShown[index] = 0.f;
+        return shown;
+    }
+
+    namespace
+    {
         std::vector<ProjectileLaunch> sProjectileLaunches;
     }
 
@@ -1120,6 +1215,30 @@ namespace MWMP
         v.push_back(ref);
     }
 
+    namespace
+    {
+        std::vector<ESM::RefNum>& disposedRefs()
+        {
+            static std::vector<ESM::RefNum> v;
+            return v;
+        }
+    }
+
+    void markDisposed(ESM::RefNum ref)
+    {
+        auto& v = disposedRefs();
+        if (v.size() >= 64)
+            v.erase(v.begin());
+        v.push_back(ref);
+    }
+
+    std::vector<ESM::RefNum> takeDisposed()
+    {
+        std::vector<ESM::RefNum> out;
+        out.swap(disposedRefs());
+        return out;
+    }
+
     bool takeScriptPlaced(ESM::RefNum ref)
     {
         auto& v = scriptPlaced();
@@ -1215,7 +1334,10 @@ namespace MWMP
         return kind == "additem" || kind == "removeitem" || kind == "setdelete" || kind == "lock" || kind == "unlock"
             || kind == "kill" || kind == "move" || kind == "ai" || kind == "combat"
             // OT3-291: order-only kinds (ordersPuppet)
-            || kind == "aisetting" || kind == "cast" || kind == "spell" || kind == "stat" || kind == "resurrect";
+            || kind == "aisetting" || kind == "cast" || kind == "spell" || kind == "stat" || kind == "resurrect"
+            || kind == "werewolf" // OT3-1652
+            || kind == "drop" // OT3-1659
+            || kind == "arm"; // OT3-1665
     }
 
     bool ordersPuppet(const MWWorld::Ptr& target)
@@ -1229,6 +1351,71 @@ namespace MWMP
         if (script.empty() || script[0] == '@') // outside a script, a dialogue result, "@activate"
             return false;
         return scriptClassOf(script) == ScriptClass::Client;
+    }
+
+    // OT3-1063 finding 147 (deferredorders.hpp): the orders a client-class script made on an
+    // actor before the holder's stream marked it a puppet, kept for that mark.
+    namespace
+    {
+        DeferredOrders<ESM::RefNum, ScriptNote, RefNumHash, RefNumEq>& deferredOrders()
+        {
+            static DeferredOrders<ESM::RefNum, ScriptNote, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    bool defersOrder(const MWWorld::Ptr& target)
+    {
+        if (target.isEmpty() || !target.isInCell())
+            return false;
+        const ESM::RefNum ref = target.getCellRef().getRefNum();
+        const std::string& script = runningScript();
+        // Outside a script or in a dialogue result ("@..."): never an order (ordersPuppet's rule).
+        const ScriptClass cls
+            = (script.empty() || script[0] == '@') ? ScriptClass::Unclassified : scriptClassOf(script);
+        // An empty table classifies nothing (Unclassified): the class table is off or not here yet.
+        // A content ref only: a runtime actor's RefNum is this engine's own number (a holder's
+        // spawn is marked as it is made), and a later object could reuse it.
+        return defersOrderWhen(isClient(), cls != ScriptClass::Unclassified, cls == ScriptClass::Client, true,
+            ref.hasContentFile() && target.getClass().isActor(), isPuppet(ref), isPlayerPuppet(ref) || isAvatar(ref));
+    }
+
+    void deferOrder(ScriptNote note)
+    {
+        note.mOrder = true;
+        // Stamped now: the flush runs inside whatever Lua call marks the puppet.
+        if (note.mScript.empty())
+            note.mScript = runningScript();
+        if (note.mBy == 0)
+            note.mBy = currentCauser();
+        const ESM::RefNum ref = note.mRef;
+        deferredOrders().add(ref, std::move(note));
+    }
+
+    void flushDeferredOrders(ESM::RefNum ref)
+    {
+        if (deferredOrders().size() == 0)
+            return;
+        for (ScriptNote& note : deferredOrders().take(ref))
+            recordScriptNote(std::move(note));
+    }
+
+    bool dialogueOrdersFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
+    {
+        if (!isClient() || actor.isEmpty() || !actor.isInCell() || target.isEmpty())
+            return false;
+        const ESM::RefNum ref = actor.getCellRef().getRefNum();
+        if (!isPuppet(ref) || isPlayerPuppet(ref))
+            return false;
+        if (target == MWBase::Environment::get().getWorld()->getPlayerPtr())
+            return false;
+        if (target.isInCell())
+        {
+            const ESM::RefNum t = target.getCellRef().getRefNum();
+            if (isPlayerPuppet(t) || isAvatar(t))
+                return false;
+        }
+        return runningScript().rfind("@dialogue:", 0) == 0;
     }
 
     bool worldScriptRunning()
@@ -1419,6 +1606,26 @@ namespace MWMP
         return it == avatarPlayers().end() ? 0 : it->second;
     }
 
+    namespace
+    {
+        std::map<int, int>& playerParties()
+        {
+            static std::map<int, int> parties;
+            return parties;
+        }
+    }
+
+    void setPlayerParties(std::map<int, int> parties)
+    {
+        playerParties() = std::move(parties);
+    }
+
+    int partyOfPlayer(int playerId)
+    {
+        const auto it = playerParties().find(playerId);
+        return it == playerParties().end() ? 0 : it->second;
+    }
+
     void setGlobalScriptCauser(std::string_view scriptId, int playerId)
     {
         std::string key = Misc::StringUtils::lowerCase(scriptId);
@@ -1447,6 +1654,35 @@ namespace MWMP
     {
         std::vector<ScriptNote> out;
         out.swap(scriptNotes());
+        return out;
+    }
+
+    namespace
+    {
+        std::vector<WindowPickup>& windowPickups()
+        {
+            static std::vector<WindowPickup> v;
+            return v;
+        }
+    }
+
+    void recordWindowPickup(WindowPickup pickup)
+    {
+        // Finding 060. A player picks up a few items per window at most; 64 undrained is a
+        // session that never joined, and the oldest is the one that no longer matters.
+        static const bool mp = std::getenv("OPENMW_MP_URL") != nullptr;
+        if (!mp)
+            return;
+        auto& v = windowPickups();
+        if (v.size() >= 64)
+            v.erase(v.begin());
+        v.push_back(std::move(pickup));
+    }
+
+    std::vector<WindowPickup> takeWindowPickups()
+    {
+        std::vector<WindowPickup> out;
+        out.swap(windowPickups());
         return out;
     }
 
@@ -1814,6 +2050,22 @@ namespace MWMP
         }
     }
 
+    bool globalScriptOrdersPuppet(const MWWorld::Ptr& target)
+    {
+        // With a class table ordersPuppet decides (a client-class script orders; a world-class one
+        // runs on the peer itself, OT3-95's startscript note).
+        if (!isClient() || target.isEmpty() || !target.isInCell() || !scriptClasses().empty())
+            return false;
+        const ESM::RefNum ref = target.getCellRef().getRefNum();
+        if (!isPuppet(ref) || isPlayerPuppet(ref))
+            return false;
+        const std::string& script = runningScript();
+        if (script.empty() || script[0] == '@') // outside a script, a dialogue result, "@activate"
+            return false;
+        return MWBase::Environment::get().getScriptManager()->getGlobalScripts().isRunning(
+            ESM::RefId::stringRefId(script));
+    }
+
     std::vector<std::string> takeUnclassifiedScripts()
     {
         std::vector<std::string> out;
@@ -1911,6 +2163,7 @@ namespace MWMP
     namespace
     {
         SelfScriptMove sSelfScriptMove;
+        SelfScriptMove sSelfLoneTeleport; // finding 025
     }
 
     void noteSelfScriptMove(const MWWorld::Ptr& player)
@@ -1930,6 +2183,25 @@ namespace MWMP
     {
         SelfScriptMove out = sSelfScriptMove;
         sSelfScriptMove = SelfScriptMove();
+        return out;
+    }
+
+    void noteSelfLoneTeleport(const MWWorld::Ptr& player)
+    {
+        if (!isClient() || player.isEmpty() || !player.isInCell())
+            return;
+        const ESM::Position& pos = player.getRefData().getPosition();
+        sSelfLoneTeleport.mSet = true;
+        sSelfLoneTeleport.mCellKey = cellKeyOf(*player.getCell());
+        sSelfLoneTeleport.mPos[0] = pos.pos[0];
+        sSelfLoneTeleport.mPos[1] = pos.pos[1];
+        sSelfLoneTeleport.mPos[2] = pos.pos[2];
+    }
+
+    SelfScriptMove takeSelfLoneTeleport()
+    {
+        SelfScriptMove out = sSelfLoneTeleport;
+        sSelfLoneTeleport = SelfScriptMove();
         return out;
     }
 }

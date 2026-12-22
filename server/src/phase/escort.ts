@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-271 (P9): AN ESCORT OR FOLLOW QUEST FORKS THE NPC FOR THE CHARACTER WHO STARTED IT.
 //
 // THE TRIGGER. A client-class quest script orders a PHASE-RELEVANT NPC (phase-refs.json lists it
@@ -264,6 +264,24 @@ export class EscortForks {
     log('info', 'phase.escort_end', { id: e.id, refKey: e.refKey, why, at: fact ? e.cellKey : 'home', members: holding.length });
   }
 
+  /** OT3-1063 finding 210: the copy follows a SESSION id. When that session is gone (the leader
+   *  relogged with a new id, or logged out while a party member walks on with the copy), the copy
+   *  stood frozen and, with a member beside it, never counted as abandoned. Vanilla's follower
+   *  follows "the player" again after a load. The copy is handed to the leader's live session in
+   *  or beside its cell, else to another member's there (the party walks it on). */
+  private rebindFollow(e: Escort): void {
+    const cur = this.deps.player(e.playerId);
+    if (cur && cur.system !== true && e.members.includes(cur.charId)) return;
+    const live = [...this.deps.online()].filter((p) => p.system !== true && p.bot !== true
+      && e.members.includes(p.charId) && this.deps.near(p.charId, e.cellKey));
+    const lead = live.find((p) => p.charId === e.members[0]) ?? live[0];
+    if (!lead || lead.id === e.playerId) return;
+    e.playerId = lead.id;
+    this.deps.requestVariant(e.cellKey, e.refKey, e.phase, { follow: lead.id });
+    this.count('rebound');
+    log('info', 'phase.escort_rebound', { id: e.id, refKey: e.refKey, player: lead.id, charId: lead.charId });
+  }
+
   /** The 2 s pass (after world.sweepVariants, before fork.ts sweep). */
   sweep(): number {
     const now = this.now();
@@ -281,6 +299,7 @@ export class EscortForks {
       }
       const st = this.deps.variantState(e.cellKey, e.refKey, e.phase);
       if (st === undefined) { this.end(e, 'variant_gone', true); n++; continue; }
+      this.rebindFollow(e);
       if (e.members.some((c) => this.deps.near(c, e.cellKey))) { e.awaySince = undefined; continue; }
       e.awaySince ??= now;
       if (now - e.awaySince >= ESCORT_GRACE_MS) {

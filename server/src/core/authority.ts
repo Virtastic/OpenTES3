@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Actor authority (PROTOCOL.md §M4). One holder per cell simulates its NPCs/creatures;
 // everyone else renders puppets off the wire. State per cell: {holderId, epoch,
 // lastSnapshot, order}, where `order` is the arrival sequence of current occupants. Every
@@ -34,6 +34,65 @@ export interface AuthoritySenders {
   // Dormant cell state: persisted in the cell doc, handed to the next claimant.
   loadOverrides(cellKey: string): Promise<ActorSnapshot>;
   foldOverrides(cellKey: string, snapshot: ActorSnapshot): Promise<void>;
+}
+
+/** The ref key ("c:<index>:<file>" / "n:<netId>") a snapshot entry names, or undefined. */
+export function snapshotEntryKey(a: JsLike): string | undefined {
+  if (a === null || typeof a !== 'object' || Array.isArray(a)) return undefined;
+  const e = a as Record<string, JsLike>;
+  const ref = e['ref'] as { __refnum?: { index?: unknown; contentFile?: unknown } } | undefined;
+  const rn = ref !== null && typeof ref === 'object' ? ref.__refnum : undefined;
+  if (rn && typeof rn.index === 'number' && typeof rn.contentFile === 'number') return `c:${rn.index}:${rn.contentFile}`;
+  const net = e['net'];
+  return typeof net === 'number' ? `n:${net}` : undefined;
+}
+
+/**
+ * OT3-1063 (finding 045): A SNAPSHOT NAMES ONLY THE ACTORS STILL IN ITS CELL. The holder's 5 s
+ * ActorSnapshot of a cell is folded into the cell doc when the cell goes dormant and handed to
+ * the next grant, which teleports each entry's actor to its pose WHEREVER it stands now
+ * (actors.lua MP_ActorAuthorityGrant resolves the ref, not the cell). A follower that went
+ * through a door with its player stayed in the street's last snapshot (taken up to 5 s before it
+ * crossed, folded when the street emptied), so the next grant of the street pulled it out of the
+ * house and onto the doorstep, into the house's own coordinates (the teleport keeps the actor's
+ * current cell). The same snapshot without that actor; the same object when it held none.
+ */
+export function withoutSnapshotActor(snapshot: ActorSnapshot, refKey: string): ActorSnapshot {
+  if (snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) return snapshot;
+  const s = snapshot as Record<string, JsLike>;
+  const actors = s['actors'];
+  if (!Array.isArray(actors)) return snapshot;
+  const kept = actors.filter((a) => snapshotEntryKey(a) !== refKey);
+  return kept.length === actors.length ? snapshot : { ...s, actors: kept };
+}
+
+/**
+ * OT3-1063 (finding 048): EACH ENTRY OF AN ACTOR AWAY FROM ITS HOME SAYS SO. A snapshot names the
+ * actors standing in its cell (finding 045), but the peer resolves a content ref only while the
+ * cell the content files load it in is loaded there, and teleported it within the cell the engine
+ * had it in. A restarted peer has every actor at its placement: a companion left in a dungeon was
+ * skipped by the dungeon's grant (its home street not loaded) or moved within the street, and
+ * stood on its spot at home, alive if it had died away, until both cells loaded. `home` (the
+ * content cell, lower case) on each content entry whose home is another cell: the peer loads that
+ * store and carries the actor in (actors.lua awayEntry). The same snapshot when none is away.
+ */
+export function snapshotWithHomes(snapshot: ActorSnapshot, cellKey: string,
+  homeOf: ((refKey: string) => string | undefined) | undefined): ActorSnapshot {
+  if (!homeOf || snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) return snapshot;
+  const s = snapshot as Record<string, JsLike>;
+  const actors = s['actors'];
+  if (!Array.isArray(actors)) return snapshot;
+  const here = cellKey.toLowerCase();
+  let changed = false;
+  const out = actors.map((a) => {
+    const key = snapshotEntryKey(a);
+    if (key === undefined || !key.startsWith('c:')) return a;
+    const home = homeOf(key)?.toLowerCase();
+    if (home === undefined || home === here) return a;
+    changed = true;
+    return { ...(a as Record<string, JsLike>), home };
+  });
+  return changed ? { ...s, actors: out } : snapshot;
 }
 
 // ------------------------------------------------------------------- tuning
@@ -108,6 +167,8 @@ interface Cell {
   lastActorFrame: number;
   grantedAt: number; // when the current holder took the cell (liveness grace starts here)
   silentReported: boolean; // reported once per silence, not once per sweep
+  // OT3-1063 (finding 068): the holder that last walked out of the cell and the epoch it held.
+  revoked?: { id: number; epoch: number; at: number };
 }
 
 interface AuthorityOptions {
@@ -201,6 +262,17 @@ export class Authority {
     return c && c.holderId !== null && c.epoch === epoch ? key : undefined;
   }
 
+  /** OT3-1063 (finding 068): `playerId` held `cellKey` under `epoch` until at most `withinMs` ago
+   *  and nobody holds it since (dormant, epoch retained). The sim peer walks its avatar out of an
+   *  interior and is revoked at once, but the companion it carries through the door lands a frame
+   *  later: its ActorCellChange for the cell it left is said under that last epoch. */
+  recentlyHeld(cellKey: string, playerId: number, epoch: number, withinMs: number): boolean {
+    const c = this.cells.get(cellKey);
+    const r = c?.revoked;
+    return c !== undefined && c.holderId === null && r !== undefined && r.id === playerId && r.epoch === epoch
+      && c.epoch === epoch && this.now() - r.at <= withinMs;
+  }
+
   occupants(cellKey: string): number[] {
     return [...(this.cells.get(cellKey)?.order ?? [])];
   }
@@ -209,6 +281,18 @@ export class Authority {
   setSnapshot(cellKey: string, snapshot: ActorSnapshot): void {
     const c = this.cells.get(cellKey);
     if (c) c.lastSnapshot = snapshot;
+  }
+
+  /** OT3-1063 (finding 045): the actor left this cell (its holder's ActorCellChange): its entry in
+   *  the cell's last snapshot is gone, so a later grant of the cell does not put it back here.
+   *  True when an entry was dropped. */
+  dropSnapshotActor(cellKey: string, refKey: string): boolean {
+    const c = this.cells.get(cellKey);
+    if (!c || c.lastSnapshot === null) return false;
+    const next = withoutSnapshotActor(c.lastSnapshot, refKey);
+    if (next === c.lastSnapshot) return false;
+    c.lastSnapshot = next;
+    return true;
   }
 
   private cell(cellKey: string): Cell {
@@ -325,6 +409,7 @@ export class Authority {
     c.enteredAt.delete(playerId);
     if (c.holderId !== playerId) return; // a non-holder left; occupancy shrank, holder stands
     if (connected) this.send.revoke(playerId, cellKey, c.epoch);
+    c.revoked = connected ? { id: playerId, epoch: c.epoch, at: this.now() } : undefined; // finding 068
     const next = this.bestCandidate(c, playerId);
     if (next !== null) {
       // Forced handoff: the seat is empty, so no margin test — take the fittest candidate.

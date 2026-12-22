@@ -1,12 +1,14 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // ONE PvP RULE: the table the peers get (PvpPairs) is the pvp plugin's own answer per ordered
 // pair, so melee/arrows/summons on the peer obey duels, flags, the Arena, zones, sprouts and
 // parties exactly as relayed spells do; and it is re-sent the moment a duel or flag changes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { PvpConsent } from '../src/core/pvp-consent';
-import { pvpPairs, PVP_POLICY_EVENT } from '../src/core/pvp-pairs';
+import { partyTable, pvpPairs, PVP_POLICY_EVENT } from '../src/core/pvp-pairs';
+import { join } from 'node:path';
 import { pvp } from '../src/plugins/builtin/pvp';
 import type { Player } from '../src/core/players';
 import type { PluginApi } from '../src/plugins/api';
@@ -126,8 +128,8 @@ test('a busy or arriving victim is left out of the table; an edge pushes it', ()
   now += 60_000;
   assert.deepEqual(table(), { 1: [2, 3], 2: [1, 3], 3: [1, 2] });
   const srv = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
-  assert.match(srv, /shielded: \(id\) => busy\.pvpShielded\(id\),/);
-  assert.match(srv, /pushPvpPairsSoon\(\); \/\/ integration: the peers' PvP table follows the shield/);
+  srcMatch(srv, /shielded: \(id\) => busy\.pvpShielded\(id\),/);
+  srcMatch(srv, /pushPvpPairsSoon\(\); \/\/ integration: the peers' PvP table follows the shield/);
 });
 
 // OT3-525: a cell change re-asks only the mover's pairs; the table must equal a full rebuild.
@@ -325,4 +327,22 @@ test('PvpPairsTable.sync: a pair the input key missed is found by the slow recon
   assert.deepEqual(drift.length, 2, 'both stale pairs found within one round of slices');
   assert.deepEqual(t.sync(ids, allow, near, () => 'same', 'r').v, { 2: [1], 6: [5] });
   assert.deepEqual(t.sync(ids, allow, near, () => 'same', 'r2').v, { 2: [1], 6: [5] }, 'a rules change rebuilds');
+});
+
+// OT3-1063 (finding 018): the peer is told who is in which party, so a friend's stray blow on a
+// party member's companion is a friendly hit there (mwmp/friendlyfire.hpp), not an assault.
+test('OT3-1063: partyTable lists each player in a party, nobody else', () => {
+  const parties: Record<number, number | undefined> = { 1: 7, 2: 7, 3: undefined, 4: 9 };
+  assert.deepEqual(partyTable([1, 2, 3, 4, 5], (id) => parties[id]), { 1: 7, 2: 7, 4: 9 });
+  assert.deepEqual(partyTable([1], () => 0), {}, 'no party id 0');
+  assert.deepEqual(partyTable([1], () => 1.5), {}, 'an integer party id only');
+});
+
+test('OT3-1063: every PvpPairs push carries the party table (server.ts)', () => {
+  const src = readFileSync(join(import.meta.dirname, '..', 'src', 'server.ts'), 'utf8');
+  const push = src.indexOf("pushPvpPairsImpl = (mover?: Player, pass?: boolean): void => {");
+  const send = src.indexOf("peer.peer.sendEvent('PvpPairs', body)", push);
+  assert.ok(push > 0 && send > push, 'the push and its send');
+  assert.ok(/body = \{ \.\.\.body, pt: partyTable\(ids\(\), \(id\) => api\.partyIdOf!\(id\)\) \};/.test(src.slice(push, send)),
+    'the body sent to the peers names the parties');
 });

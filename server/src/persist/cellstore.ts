@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M3 world persistence: per-cell delta docs at <dataDir>/world/cells/<enc(cellKey)>.json
 // (in-memory canonical, write-behind: 45 s sweep + cell-empty flush + signals/close),
 // plus the global netId counter in <dataDir>/world/global.json. netIds are never reused:
@@ -15,6 +15,7 @@ import type { CellGate } from '../core/hubcells';
 import type { ItemStateDoc } from './playerstore';
 import { addStates, entryKey } from '../core/containerstates';
 
+import type { StolenEntry } from '../core/stolen';
 const CELL_MIGRATIONS = [
   {
     name: '001-world',
@@ -187,6 +188,10 @@ interface PlacedObject {
   /** OT3-805: a sim peer's summon of a phase-tagged actor: the summoner's phase keys. Listed and
    *  relayed only to viewers in one of them; never on the wire. Absent = every phase. */
   phases?: string[];
+  /** OT3-1689 (finding 195): a human's drop of stolen goods: the dropper's character and the
+   *  stolen marks the dropped stack carries (stolen.ts moveStolen, bounded by the count). Moved
+   *  to whoever else's take the server accepts. Never on the wire. */
+  stolen?: { from: string; marks: StolenEntry[] };
 }
 
 // OT3-969: `st` is the entry's stateful stacks (wear, charge, soul), the shape of a character's
@@ -272,9 +277,12 @@ export interface CellDoc {
     // short. The shortfall comes back [economy] fixedStockRestockHours later (worldstate.ts
     // restockFixedStock); a sale back that covers it clears the stamp.
     fixedOutAt?: Record<string, number>;
+    // OT3-1608 (finding 138): a merchant's restocking LEVELLED entries (list, |count|, what each
+    // spawned); the 24h restock re-rolls the sold units (core/organic-loot.ts restockLevelled).
+    levStock?: { l: string; n: number; got: { id: string; n: number }[] }[];
     // OT3-82: each character's own copy, made on its first take/put (charId -> view).
     // `items` above stays the shared roll a character without a view sees.
-    views?: Record<string, { items: ContainerItems; stateSeq: number; atH?: number }>;
+    views?: Record<string, { items: ContainerItems; stateSeq: number; atH?: number; roll?: ContainerItems }>; // roll: OT3-1607
     // OT3-380: a plant (organic container) or a Respawn-flagged one the client reported: its views refill after 30 game days.
     organic?: true;
     // OT3-179: a personal stash -- shared `items` stay empty, a reset never touches it.
@@ -308,6 +316,23 @@ export interface CellDoc {
   // OT3-381: content refs a CHARACTER opened by hand (lockpick, key), refKey -> charIds. Open for
   // them only; `locks` stays the shared state (the content default, or a script's / the peer's).
   unlocked?: Record<string, string[]>;
+  // OT3-1063 (finding 021): content traps a CHARACTER disarmed or sprung, refKey -> charIds. Gone
+  // for them only, as a hand unlock is open for them only; `traps` stays the shared removal.
+  disarmed?: Record<string, string[]>;
+  // OT3-1063 (finding 048): a content ACTOR standing away from the cell the content files load it
+  // in (a companion taken into a dungeon, a trader that wandered over a border). Under its HOME
+  // cell, where it is (`awayActors`: refKey -> the cell and the pose it crossed in at); under the
+  // cell it stands in, where it comes from (`visitors`: refKey -> its home and that pose). Both
+  // move with each crossing (worldstate.ts noteActorAway) and go into the cell states, so an
+  // engine that loads the actor fresh (a restarted peer, a friend's client) carries it there.
+  awayActors?: Record<string, { cell: string; x: number; y: number; z: number; rotZ: number }>;
+  visitors?: Record<string, { from: string; x: number; y: number; z: number; rotZ: number }>;
+  // OT3-1063 (finding 069): A PRIVATE FIGHT'S CORPSE, LOOTED BY ITS KILLERS. refKey -> what the
+  // holder's copy carried at its death (minus the quest items questloot.ts already paid), the
+  // fork's members (`chars`) and the wall clock it was seeded at (`at`). The original's own row
+  // stays in `containers` (it still stands, alive, for everyone else); each member loots their
+  // own copy (`views`, made on their first take/put, as OT3-82's) and nobody else sees it.
+  forkCorpses?: Record<string, CellDoc['containers'][string] & { chars: string[]; at: number }>;
   // OT3-503 slice 7 (hub overflow, off by default): the cell lease epoch this world's own row of
   // a HUB cell was written under (core/hubcells.ts load: an own row stamped at or after the shared
   // doc's epoch is newer than it -- its publish failed).
@@ -427,7 +452,9 @@ function remapCellDoc(doc: CellDoc, idxMap: Map<number, number>): { changed: num
   };
   rekey(doc.moved); rekey(doc.locks); rekey(doc.traps); rekey(doc.doors); rekey(doc.containers);
   rekey(doc.actorDeaths); rekey(doc.memberVars); rekey(doc.enabled); rekey(doc.follows);
-  rekey(doc.taken); rekey(doc.unlocked);
+  rekey(doc.taken); rekey(doc.unlocked); rekey(doc.disarmed);
+  rekey(doc.awayActors); rekey(doc.visitors); // OT3-1063 (finding 048)
+  rekey(doc.forkCorpses); // OT3-1063 (finding 069)
   const deleted: string[] = [];
   for (const k of doc.deleted) {
     const nk = rk(k);
@@ -696,6 +723,9 @@ export class CellStore {
     if (before.memberVars) doc.memberVars = Object.fromEntries(Object.entries(before.memberVars).map(([k, v]) => [k, { ...v }]));
     if (before.follows) doc.follows = Object.fromEntries(Object.entries(before.follows).map(([k, f]) =>
       [k, { charId: f.charId, ...(f.escort ? { escort: { ...f.escort } } : {}) }]));
+    // OT3-1063 (finding 048): where an actor stands is not a delta of this cell's content either.
+    if (before.awayActors) doc.awayActors = Object.fromEntries(Object.entries(before.awayActors).map(([k, a]) => [k, { ...a }]));
+    if (before.visitors) doc.visitors = Object.fromEntries(Object.entries(before.visitors).map(([k, v]) => [k, { ...v }]));
     this.cache.set(cellKey, doc);
     this.dirty.add(cellKey);
     await this.flushKey(cellKey);
@@ -1057,6 +1087,12 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
     if (keep.length === 0) delete doc.unlocked![key];
     else if (keep.length !== ids.length) doc.unlocked![key] = keep;
   }
+  for (const [key, ids] of Object.entries(doc.disarmed ?? {})) {
+    const keep = ids.filter((id) => !gone(id));
+    n += ids.length - keep.length;
+    if (keep.length === 0) delete doc.disarmed![key];
+    else if (keep.length !== ids.length) doc.disarmed![key] = keep;
+  }
   for (const c of Object.values(doc.containers)) {
     if (!c.views) continue;
     for (const id of Object.keys(c.views)) if (gone(id)) { delete c.views[id]; n++; }
@@ -1064,6 +1100,13 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
   }
   if (doc.follows) {
     for (const [ref, f] of Object.entries(doc.follows)) if (gone(f.charId)) { delete doc.follows[ref]; n++; }
+  }
+  for (const [key, fc] of Object.entries(doc.forkCorpses ?? {})) { // OT3-1063 (finding 069)
+    const keep = fc.chars.filter((id) => !gone(id));
+    for (const id of Object.keys(fc.views ?? {})) if (gone(id)) delete fc.views![id];
+    n += fc.chars.length - keep.length;
+    if (keep.length === 0) delete doc.forkCorpses![key];
+    else fc.chars = keep;
   }
   return n;
 }

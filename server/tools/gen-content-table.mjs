@@ -1,5 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// Stays GPL-3.0-or-later, unlike the AGPL rest of server/: it carries code or tables ported from OpenMW (see NOTICE).
 // Write the `items` list of <sharedDir>/content-table.json: every carryable item record id in
 // the content files you give it. With it present the server drops inventory entries naming an
 // id no content defines (core/content-table.ts isKnownItem). Other keys in an existing table
@@ -21,6 +22,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { readRecords, zstr, sub } from './esm-reader.mjs';
 import { newState, collect, finish } from './quest-items.mjs';
+import { dialogueFightsOf, scriptsStartedBy, calmLinesOf } from './dialogue-fights.mjs';
 // OT3-278: also `questItems` (derived from the data: quest-items.mjs), `questCarriers` and
 // `questContainers` (who holds them); OT3-445: `rewardArtifacts` (bound at once, binding.ts).
 const questState = newState();
@@ -86,6 +88,11 @@ const npcName = {};
 const objScript = {};
 const scriptMagic = {};
 const dialogueMagic = {};
+// Finding 055: the NPC-on-NPC fights dialogue results start (dialogue-fights.mjs).
+const dialogueFights = new Set();
+// Finding 056: the scripts dialogue results start, and every script's text (dialogueCalms).
+const dialogueStarted = new Set();
+const scriptText = {};
 const SCRIPTED = new Set([...ITEM_TYPES, 'ACTI', 'CONT', 'DOOR', 'NPC_', 'CREA']);
 // MWScript: `Cast "<spell>" player` / `ExplodeSpell "<spell>"` (on the caller, who is next to the
 // player) and `player->RemoveSpell "<spell>"`. Ids may be quoted (spaces) or bare.
@@ -103,6 +110,7 @@ const mergeMagic = (into, m) => { for (const k of ['cast', 'remove']) for (const
 // ENAM (SPEL/ALCH/ENCH): effect i16, skill i8, attr i8, range i32, area i32, duration i32, magMin i32, magMax i32.
 const enamEffects = (rec) => rec.subs.filter(([s, d]) => s === 'ENAM' && d.length >= 24).map(([, d]) => [d.readInt16LE(0), d.readInt8(3)]);
 const races = {};
+const birthsigns = {}; // OT3-1090
 const classes = {};
 const factions = {};
 
@@ -117,10 +125,27 @@ const itemValues = {};
 // OWN_WEAR_TYPES `t`). The server takes a client's `own` tag only for these, as their kind.
 const OWN_KIND = { LOCK: 'Lockpick', PROB: 'Probe', REPA: 'Repair', LIGH: 'Light' };
 const ownKinds = {};
+// OT3-1063 (release 7, s1335): the enchant capacity (ESM mEnchant) of each enchantable item record,
+// by its look. The engine writes the GEM's charge into an enchanted item's own capacity
+// (mwclass applyEnchantment: newItem.mData.mEnchant = enchCharge), so the record a player's
+// enchanting makes no longer says what the item it was made from held; its mesh does. id -> [kind,
+// model, mEnchant], a later record replacing an earlier one; folded into magic.enchantCaps below.
+// [subrecord, byte offset, u16?]: CTDT type i32, weight f32, value u16, enchant u16; AODT type i32,
+// weight f32, value i32, health i32, enchant i32; WPDT weight f32, value i32, type i16, health u16,
+// speed f32, reach f32, enchant u16; BKDT weight f32, value i32, scroll i32, skill i32, enchant i32.
+const ENCHANT_AT = { CLOT: ['clothing', 'CTDT', 10, true], ARMO: ['armor', 'AODT', 16], WEAP: ['weapon', 'WPDT', 20, true], BOOK: ['book', 'BKDT', 16] };
+const enchantable = {};
+// The recordschema.ts normModel twin: lower case, forward slashes, no leading meshes/.
+const normModel = (m) => String(m ?? '').toLowerCase().replace(/\\/g, '/').replace(/^\/+/, '').replace(/^meshes\//, '');
 
 // OT3-322: an item record's magic and maxima. A later record replaces an earlier one's facts.
 function itemFacts(type, id, rec) {
-  delete itemEnch[id]; delete itemMax[id]; delete itemValues[id]; delete ownKinds[id];
+  delete itemEnch[id]; delete itemMax[id]; delete itemValues[id]; delete ownKinds[id]; delete enchantable[id];
+  if (ENCHANT_AT[type]) { // OT3-1063 (release 7, s1335)
+    const [kind, es, eo, e16] = ENCHANT_AT[type];
+    const ed = sub(rec, es), model = normModel(zstr(sub(rec, 'MODL') ?? Buffer.alloc(0)));
+    if (ed && ed.length >= eo + (e16 ? 2 : 4) && model) enchantable[id] = [kind, model, Math.max(0, e16 ? ed.readUInt16LE(eo) : ed.readInt32LE(eo))];
+  }
   if (OWN_KIND[type]) ownKinds[id] = OWN_KIND[type];
   const [vs, vo, v16] = VALUE_AT[type] ?? [];
   const vd = vs ? sub(rec, vs) : undefined;
@@ -157,13 +182,15 @@ function scan(path) {
     if (type === 'SCPT') {
       // SCHD: name char[32], then counts. SCTX: the source text.
       const name = zstr(sub(rec, 'SCHD')?.subarray(0, 32)).toLowerCase();
-      if (name) scriptMagic[name] = scriptMagicOf(zstr(sub(rec, 'SCTX')));
+      if (name) scriptMagic[name] = scriptMagicOf(scriptText[name] = zstr(sub(rec, 'SCTX')));
       n++;
       continue;
     }
     if (type === 'INFO') {
       const result = zstr(sub(rec, 'BNAM'));
       if (!result) continue;
+      for (const f of dialogueFightsOf(result, zstr(sub(rec, 'ONAM')).toLowerCase())) dialogueFights.add(f.join('\0'));
+      for (const id of scriptsStartedBy(result)) dialogueStarted.add(id);
       const m = scriptMagicOf(result);
       if (m.cast.size === 0 && m.remove.size === 0) continue;
       const speaker = zstr(sub(rec, 'ONAM')).toLowerCase() || '*';
@@ -198,7 +225,7 @@ function scan(path) {
       n++;
       continue;
     }
-    if (!(ITEM_TYPES.has(type) || SCRIPTED.has(type) || type === 'SPEL' || type === 'RACE' || type === 'CLAS' || type === 'FACT')) continue;
+    if (!(ITEM_TYPES.has(type) || SCRIPTED.has(type) || type === 'SPEL' || type === 'RACE' || type === 'CLAS' || type === 'FACT' || type === 'BSGN')) continue;
     const id = zstr(sub(rec, 'NAME')).toLowerCase();
     if (!id) continue;
     n++;
@@ -235,8 +262,13 @@ function scan(path) {
         const skills = {}, male = {}, female = {};
         for (let i = 0; i < 7; i++) { const s = SKILLS[d.readInt32LE(i * 8)]; if (s) skills[s] = d.readInt32LE(i * 8 + 4); }
         ATTRS.forEach((a, i) => { male[a] = d.readInt32LE(56 + i * 8); female[a] = d.readInt32LE(60 + i * 8); });
-        races[id] = { male, female, skills };
+        // OT3-1090: the race's spells (NPCS): its abilities' Fortify Attribute is base at creation.
+        const spellIds = rec.subs.filter(([s]) => s === 'NPCS').map(([, b]) => zstr(b).toLowerCase()).filter(Boolean);
+        races[id] = spellIds.length ? { male, female, skills, spells: spellIds } : { male, female, skills };
       }
+    } else if (type === 'BSGN') {
+      // OT3-1090: a birthsign's spells (NPCS); The Steed's ability is Fortify Speed 25, base in OpenMW.
+      birthsigns[id] = rec.subs.filter(([s]) => s === 'NPCS').map(([, b]) => zstr(b).toLowerCase()).filter(Boolean);
     } else {
       // CLDT: 2 attrs i32, specialization i32, 5 x (minor i32, major i32), playable, services.
       const d = sub(rec, 'CLDT');
@@ -295,12 +327,32 @@ for (const [speaker, m] of Object.entries(dialogueMagic)) {
 const nameCount = new Map();
 for (const n of Object.values(npcName)) { const k = n.toLowerCase(); nameCount.set(k, (nameCount.get(k) ?? 0) + 1); }
 const npcNames = [...nameCount].filter(([, c]) => c === 1).map(([k]) => k).sort();
+// OT3-1063 (release 7, s1335): magic.enchantCaps "<kind>|<model>" -> the largest mEnchant of the
+// content items of that kind with that mesh; magic.enchantCapMax kind -> the largest of the kind.
+magic.enchantCaps = {};
+magic.enchantCapMax = {};
+for (const [kind, model, cap] of Object.values(enchantable)) {
+  const k = `${kind}|${model}`;
+  magic.enchantCaps[k] = Math.max(magic.enchantCaps[k] ?? 0, cap);
+  magic.enchantCapMax[kind] = Math.max(magic.enchantCapMax[kind] ?? 0, cap);
+}
+// Finding 056: [script, actor, 'fight' | 'stopcombat', value] for each calming line of a script a
+// dialogue result starts (the last plugin's text of the script wins, as the engine's store).
+const dialogueCalms = [];
+for (const id of [...dialogueStarted].sort()) {
+  const seen = new Set();
+  for (const [actor, what, value] of calmLinesOf(scriptText[id] ?? '')) {
+    const k = `${actor}\0${what}\0${value}`;
+    if (!seen.has(k)) { seen.add(k); dialogueCalms.push([id, actor, what, value]); }
+  }
+}
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
-Object.assign(doc, { items: [...items].sort(), spells, races, classes, factions, effects, objectEffects, dialogueEffects, constantCures, itemMax, itemValues, ownKinds,
+Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, effects, objectEffects, dialogueEffects,
+  dialogueFights: [...dialogueFights].sort().map((k) => k.split('\0')), dialogueCalms, constantCures, itemMax, itemValues, ownKinds,
   questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames,
   rewardArtifacts: quest.rewardArtifacts, magic });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
 console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers, ${quest.rewardArtifacts.length} reward artifacts`);
 console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(factions).length} factions, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +
-  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${constantCures.length} constant cures, ${Object.keys(itemMax).length} item maxima, ${Object.keys(itemValues).length} item values, ${npcNames.length} unique NPC names`);
+  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${dialogueFights.size} dialogue fights, ${dialogueCalms.length} dialogue calms, ${constantCures.length} constant cures, ${Object.keys(itemMax).length} item maxima, ${Object.keys(itemValues).length} item values, ${npcNames.length} unique NPC names`);

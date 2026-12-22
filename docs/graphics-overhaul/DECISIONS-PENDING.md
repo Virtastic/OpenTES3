@@ -1,0 +1,72 @@
+# Pending maintainer decisions, OT3-1065 (one page, pass 215, 2026-12-04, head f2f47b525)
+
+Replaces the scattered briefs (APPROVE-PATCHES.md, look-calls.md, SUMMARY-2026-12.md keep the detail). Diffs live in
+`~/opentes3-work/gfx-diffs-combined/`; the 17-diff stack applies rc 0 on f2f47b525 (177/0/10, tsc 0, Lua 4389/0).
+Every engine item has a page flag that turns it off with no rebuild. ms = est. per frame on the A750 (16.7 ms = 60 fps).
+One engine bake (fresh WGSL) plus one peer build carries every "yes" below.
+
+## Status per row (pass 250, 2026-12-09, head `5670a9cc4`; passes 244-250)
+
+`git apply --check` on `5670a9cc4` (diffs in `~/opentes3-work/gfx-diffs-combined/`, sha256 prefix in brackets). The whole
+17-diff stack (rows 1-9, then looks 1237, 1273, 1288, 1359, 1350, 1233, 1651, 1672) applies rc 0 in that order on a
+`git archive` copy. Nothing below is applied or baked.
+
+| row | status |
+|---|---|
+| 1 rank1-all | **ready, diff applies on head `5670a9cc4`** (`fb4978c9dfe0`; syn-hooks 18/18 at pass 245; labels audited pass 247; proof plan `hotfix14-rank1-proof-plan.md`, pass 246). Needs an engine rebake. FL1 (OT3-1505) is NOT in it. |
+| 1b FL1 (OT3-1505, ICO flush) | **needs a builder rebuild**: OSG hunk `fl1-osg.diff` (`8eabff04dcaa`, pass 248) applies to `deps/src/osg`, not the repo; build-deps.sh osg, `openmw-builder64:1` rebuild, then engine rebake. Measure-first after that (s989 OFF/ON). |
+| 2 rank2-all | **ready, applies on head** (`6627337eabc9`, alone and on rank 1; gpu-class.test.ts 4/0, pass 249). Page/server only, no C++ rebake for IG1/IG4. |
+| 3 rank5-tod | ready, applies on head (`5b0bc87e9645`); engine rebake. |
+| 4 rank6-parity | ready, applies on head (`31d558cb5302`); engine rebake (fresh WGSL). |
+| 5 rank6b-iw1 | ready, applies on head (`970d9d86fdb8`); engine rebake. |
+| 6 rank7-hidpi-hu1 | ready, applies on head (`a21e54bb9b53`). |
+| 7 rank10-localmap | ready, applies on head (`619d76301618`); engine rebake. |
+| 8 K34 | ready, applies on head (`ebd062822b6c`); **measure-first** (`[mem]` A/B after 10 min on `?tier=low`). |
+| 9 K1 | ready, applies on head (`06294f3863cd`); **measure-first** (low-tier `[mem]` A/B). |
+| 10, 11, 12, 14, 17 looks 1237/1273/1288/1350/1672 | ready, each applies on head alone. |
+| 13 look 1359 | ready, **stacked on 1273** (applies after it, not alone). |
+| 15, 16 looks 1233/1651 | ready, **stacked**: apply only after rows 1-9 and the looks before them in the order above (fail alone on water.hpp / game.hpp). |
+| 18 OT3-1283 | **landed, no decision left to act on**: AA1-AA4 are on OpenTES3 (`aaacef533` OT3-1283 at 4%, `686f6bdb5` OT3-1289, `5337d9aed` OT3-1295, `d120f037c` OT3-1300); edgeaa.test.ts 21/0/1 skip on head (pass 250). The old `rank3-aa-checks.pre*.diff` are superseded. Unproven until the next s1068 run (1 lane). |
+| 19 TD2 | no diff (recommend no). |
+| 20 OT3-1450 | harness diff, no bake; choice (b). |
+| 21 OT3-1178 | no diff; measure-first via s1280 `?noshadow=1`. |
+
+| # | decision | what the player sees | cost / benefit | risk | recommend | proof after a yes |
+|---|---|---|---|---|---|---|
+| 1 | `rank1-all` (OT3-1503/1514/1513/1506/1502/1510) | smoother frames, same picture | -5.6..-7.5 ms GL2, -4.5..-6.9 ms WebGPU | glue bugs; 6 off flags | **yes** | s989/s990 `?glglue=check`, WebGPU parity `?wgfastbind=0` vs on, s1285 `?lightsets=0` |
+| 2 | `rank2-all` (OT3-1499/1500) | iGPU laptops stop hanging on boot | 0 on dGPU; iGPU: shadows 2048, vd 12288 | adapter misdetect; `?igpucap=0` | **yes** | `[tier]` line `gpu=dgpu`, no `cap=`; real proof on an iGPU laptop |
+| 3 | `rank5-tod` (OT3-1515 TD1+TD3) | dawn/dusk ease, sun disc fades on a curve | 0 ms | `?todease=0` | **yes** | s990 time-lapse: equal at key hours, differ only between |
+| 4 | `rank6-parity` (OT3-1194/1326/1269/1171/1188/1312) | vanilla interior fog, underwater range, lamps, self-lit FX | ~0 ms | look shift; 7 flags | **yes** (also unblocks OT3-1110 interiors) | stills `?x=0` vs default per item; exteriors all-off = base bake |
+| 5 | `rank6b-iw1` (OT3-1517) | indoor pools: no fake sun glint, 4 lamps reflected | <0.1 ms in pool views | `?iwglint=0` | **yes** | s990 exteriors = base; pool pair, torch over pool |
+| 6 | `rank7-hidpi-hu1` (OT3-1521) | sharp HUD/text on HiDPI | <0.1 ms A750, ~0.2 ms iGPU, +5 MB | `?nativeui=0` | **yes** | s1285 1440x900 DPR 2 on/off; s989 p50 within +0.1 ms |
+| 7 | `rank10-localmap` (OT3-1526) | same minimap, no crossing hitch | -1..-3 ms on crossing frames | black segment; `?mapdraw=4` | **yes** | s992 draws/segments 1.0 vs 4.0, crop within 2/255 |
+| 8 | K34 `K34-lowtier-caches` (OT3-1654), low only | less memory late in a session | up to ~80 MB JS + 25-60 MB GPU | composite 256 = softer far land on low | **yes, keep 256** | `?tier=low` vs `&lowcache=0` `[mem]` after 10 min + far-land still |
+| 9 | K1 `K1-unref-image` (OT3-1653), GL2 low only | nothing visible | frees decoded image copies after upload: 80-200 MB wasm with S3TC (memory-budget.md) | re-upload/context-loss paths need no CPU copy; only file-backed non-DYNAMIC textures; WebGPU build always keeps copies; `?unrefimg=0` | **yes** | low-tier `[mem]` A/B, s989 no black textures |
+| 10 | look 1237 splash | water splashes | ~0 ms, page only | `?splash=1` opt-in | yes | s1011 on/off |
+| 11 | look 1273 shadow choice | shadow quality in options | 0 while hidden, bake | opt-in | yes | s1280 per choice |
+| 12 | look 1288 lamp reach | lamp radius slider | page only, 1.75x default kept | opt-in | yes | s1280 Balmora night |
+| 13 | look 1359 underwater wobble | wavy view under water | ~0.05 ms submerged, needs 1273 | opt-in | yes | U-series dives |
+| 14 | look 1350 Dwemer steam | steam in ruins | <0.1 ms, bake | opt-in | yes | s1280 ruin stills |
+| 15 | look 1233 ground blood | blood decals | 24 quads, 1 draw | opt-in | yes | s1280 combat on/off |
+| 16 | look 1651 blizzard wrap | snow follows you | 0 ms | opt-in | yes | s1280 Moesring blizzard walk |
+| 17 | look 1672 interior shadows off on low | low tier interiors shadowless (vanilla) | -0.2..-0.4 ms per interior frame | **changes low's default**; `?indoorshadow=1` | **yes** | batch item 33 `&tier=low` |
+| 18 | OT3-1283 AA judge threshold | nothing (harness) | landed as 4%-alone (aaacef533) | stricter bar may flake | **keep 4% alone** | `EDGEAA_GATE=1 SCENARIOS=s1068`, 1 lane, no retry |
+| 19 | TD2 linear-light sky mix (OT3-1515) | slightly different dawn/dusk hues | 0 ms, no diff written | moves the look away from OpenMW's (and very likely vanilla's) blend | **no** (OpenMW lerps the 8-bit sRGB keys, `weather.cpp:38-46`. Vanilla's own blend cannot be proven offline: no disassembly, no upstream history, no vanilla screenshot in the repo. Strong inference it was gamma-space too: Morrowind is a DirectX 8 fixed-function engine and DX8 has no sRGB texture or framebuffer support, so the ini's byte colours went to D3D lights and fog as-is. Pass 217) | if ever wanted: s990 stills at 5:30/6:30/19:30 with `?todlinear=0/1` beside a retail-PC screenshot taken at the same hour and weather (none exists yet; the knob is spec only) |
+| 20 | OT3-1450 pair sky band | nothing (WebGL2/WebGPU pair bar) | removes wall-clock sky drift false fails | (a) hides sky bugs | **(b) report sky and ground apart** | s1010-s1013 pairs; `renderer-pair-sky-band-decision.md` |
+| 21 | OT3-1178 mid/high interior actor shadows | off (vanilla) or aimed from the dominant lamp | off: mid -0.5..-1.1, high -0.5..-1.2 ms A750 (-1.5..-3 iGPU) per interior frame; aim needs code | aim = new code + look | **off** (my call: vanilla look, aim = new code; the note leaves mid/high open) | s1280 balmora-mages, vivec-waistworks `?noshadow=1` vs default |
+| 22 | OT3-1692 water sky-only reflection (WS1+WS2) | nothing (exterior reflection at detail 0 is sky only) | est. 0.2-1 ms GPU on coasts, reflection 8 MB -> 0.5 MB mid/high; draft `ws12-water.diff` (6d77af053f52, water.cpp/.hpp + permutations.mjs, web-only), applies on 9e16769cc, syn.sh rc 0 both ways | WebGPU must regen WGSL with the new sky-only water permutations or the renderers diverge | **yes** (no look change, every tier; engine rebake, no peer rebuild) | s989 same-bake A/B on coast views (Seyda Neen dock, Vivec canal) at noon/dusk/cloud, `HARNESS_LANES=1`: sea stills diff, frame ms p50/p95 not worse |
+| 23 | OT3-1693 SW1 shared lightning | friends in one storm see the same strikes (flash, thunder, distance) at the same moment | nil (one hash per 0.25 s); vanilla strike rate and flash curve kept | clock-sync error may split a strike across a bucket edge; engine rebake + peer rebuild | **yes** | draft `sw1-lightning.diff` (30aca1dda1ab: 8023e3058637 plus the `[sky] sw1 strike bucket= dist= region=` Info line s1611 reads; weather.cpp/.hpp, `git apply --check` clean on 476509f45); proof: **s1611-shared-lightning.mjs** (written, unrun; s1605 was taken): two clients in Seyda Neen, `weather:5` Thunderstorm on both, 45 s settle, 60 s of strike lines, every strike matched +/-1 bucket with the same distance, 1..12/min each, no strike line at all = FAIL 'SW1 not in this build'; plan test server/test/s1611plan.test.ts; 1 lane |
+
+**How every proof below runs (pass 236, from `3915c325a`/CLAUDE.md Sweeps):** proofs on GPU images use
+`HARNESS_LANES=1` (two lanes on the Arc hung a hotfix 13 boot 9+ min, `hotfix13-boot-hang.md`); 2 lanes only with
+`HARNESS_BOOT_STAGGER` on, and that is unmeasured, so not proof evidence. A boot that blocks the main thread now fails
+in deadline + 15 s with "main thread is blocked" (`dc9fd7522`); bisect a one-lane boot hang with s1602 and the item's
+off flag as `BISECT_QUERY`. The A/B pairs below (flag off vs on) run in that one lane, one after the other.
+
+Order for one sitting: 1-9 (one yes/no), 17, 21, 18-20, then the opt-in looks 10-16. Sources: `APPROVE-PATCHES.md`,
+`look-calls.md`, `perf-indoor-shadows.md`, `renderer-pair-sky-band-decision.md`, `memory-budget.md`.
+
+Verified pass 216: #20 (b) = the written diff (default `whole`, bands reported, no verdict change; renderer-pair-sky-band-decision.md
+"The options"); #9 vs memory-budget.md K1 row + `K1-unref-image.diff` (`#ifdef OMW_WEBGPU` keeps copies, fileBacked filter);
+#19 vs sky-time-of-day-colour-curves.md + weather.cpp lerp (claim was "vanilla", it is OpenMW's lerp; original engine not checked);
+#21 ms vs perf-indoor-shadows.md table (was one merged range); #21 reasoning: the note recommends off on low only.

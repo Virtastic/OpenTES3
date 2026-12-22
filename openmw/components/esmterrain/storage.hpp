@@ -23,6 +23,11 @@ namespace ESM
     class LandData;
 }
 
+namespace Resource
+{
+    class GeneratedMaps;
+}
+
 namespace VFS
 {
     class Manager;
@@ -79,6 +84,9 @@ namespace ESMTerrain
     class Storage : public Terrain::Storage
     {
     public:
+        /// OT3-1157: a terrain layer with no _n file gets its generated normal map once it is made.
+        void setGeneratedMaps(Resource::GeneratedMaps* maps) { mGeneratedMaps = maps; }
+
         Storage(const VFS::Manager* vfs, std::string_view normalMapPattern = {},
             std::string_view normalHeightMapPattern = {}, bool autoUseNormalMaps = false,
             std::string_view specularMapPattern = {}, bool autoUseSpecularMaps = false);
@@ -149,6 +157,8 @@ namespace ESMTerrain
 
     private:
         const VFS::Manager* mVFS;
+        /// OT3-1157: generated normal maps (web build, renderer only), or null.
+        Resource::GeneratedMaps* mGeneratedMaps = nullptr;
 
         inline void fixNormal(
             osg::Vec3f& normal, ESM::ExteriorCellLocation cellLocation, int col, int row, LandCache& cache);

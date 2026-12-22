@@ -23,8 +23,9 @@
 export const WEATHER = { clear: 0, cloudy: 1, foggy: 2, overcast: 3, rain: 4, thunder: 5, ash: 6, blight: 7, snow: 8, blizzard: 9 };
 
 /** The regions a run's weather is forced in (the spawn is Bitter Coast; the hill may be either;
- *  OT3-964's chokeweed field is in the West Gash). REGIONS[0] is the spawn's. */
-export const REGIONS = ['Bitter Coast Region', 'Ascadian Isles Region', 'West Gash Region'];
+ *  OT3-964's chokeweed field is in the West Gash; OT3-1186's ash vista in the Ashlands). REGIONS[0]
+ *  is the spawn's. */
+export const REGIONS = ['Bitter Coast Region', 'Ascadian Isles Region', 'West Gash Region', 'Ashlands Region'];
 
 /**
  * Where the views stand: absolute world positions, the same on every boot. snapto: runs with
@@ -46,6 +47,44 @@ export const SPOTS = {
   isles: { x: 12950, y: -57450, z: 1200 },
   bc: { x: -52650, y: -43050, z: 1200 },
   gash: { x: -32300, y: 32100, z: 3000 },
+  // OT3-1108: Balmora outside Caius Cosades' door (drawup.mjs PLACES balmora-street, s992), the
+  // town frame with the most NPCs on the draw-up's route (West Gash Region, in REGIONS).
+  balmora: { x: -15263, y: -12790, z: 541 },
+  // OT3-1126: under a Bitter Coast tree (flora_bc_tree_01 at -54494,-43853, z 808, cell -7,-6: the
+  // nearest copy to the bc spot, from the retail CELL refs), 350 u south-east of its trunk.
+  bctree: { x: -54244, y: -44103, z: 1200 },
+  // OT3-1131 (part 2, node collapse): Raven Rock, where the collapse cuts the most draws (the
+  // colony houses, 20-97 draws a copy with the atlas, 4-7 after; cells -25,19 and -24,19 about
+  // 40% fewer). The densest cluster of their retail CELL refs is centred at -193943,159169 (59
+  // refs within 1500 u); this stands 1270 u south of it, on the road, looking north up the colony.
+  ravenrock: { x: -193943, y: 157900, z: 2500 },
+  // OT3-1131 (part 2, geometry repair): the densest cluster of the ash trees whose inverted vertex
+  // normals the repair recomputes (flora_ashtree_05/06/07: 39-67 a copy; 12 refs within 1500 u
+  // of 123835,134 in cell 15,0, the Molag Amur edge); this stands 1200 u south, looking north.
+  ashtrees: { x: 123835, y: -1066, z: 3000 },
+  // OT3-1185: in front of Caius Cosades' door (the Morrowind.esm ref hlaalu_loaddoor_ 02 at
+  // -15259,-12649, rotation 0: the house wall runs east-west through it), 41 units south of it,
+  // about where the player's 29-unit collision box stops a walk into the wall; and 200 units
+  // further back (the control: nothing in reach).
+  wallfp: { x: -15259, y: -12690, z: 541 },
+  wallback: { x: -15259, y: -12890, z: 541 },
+  // OT3-1157: Vivec from the north shore (drawup.mjs PLACES vivec-canton, cell 5,-10, s989): the
+  // canton walls across the water.
+  vivec: { x: 45070, y: -77827, z: 400 },
+  // OT3-1199: a glass-armour close-up. Seyda Neen, 300 u east of the spawn on the street (the
+  // spawn's ref fargoth is near, for the mwscript: hook); s990 lays the pieces of VIEWS
+  // glass-closeup's `place` on the ground in front of the body (PlaceItem) once the pose is read back.
+  glassyard: { x: -11988, y: -69632, z: 120 },
+  // OT3-1186: the centre of cell -1,7 (Ashlands Region; LAND mean height 5612, on the western slope
+  // of Red Mountain north-east of Ald'ruhn), the highest Ashlands cell with the lowlands west of it
+  // (-2..-5,7: means 3391, 2731, 1720) to fill with haze and ash.
+  ashlands: { x: -4096, y: 61440, z: 7000 },
+  // OT3-1306 / OT3-1335: a dive in Seyda Neen's harbour, the open sea of cell -2,-10 south of the
+  // spawn (clear coast water, enclosure near 0); the snap lands the body on the sea floor, so the
+  // eye is under water. If the floor there is shallower than about 2 m, move the spot south.
+  harbourdive: { x: -12288, y: -77824, z: 0 },
+  // OT3-1170: the same place, its own spot so the glow boots pose only at their own views.
+  glowfp: { x: -15259, y: -12890, z: 541 },
 };
 
 // OT3-925: where the sun stands at a game hour, as the engine puts it. WeatherManager::update
@@ -78,6 +117,12 @@ export function sunGlareFade(hour, t = SUN_TIMES) {
 // (Weather_Sun_Glare_Fader_Max 0.5 x that x the cone factor: an orange wash of about 25 levels
 // in red over the whole frame). At noon the sun is 75 deg up, nearly overhead.
 export const SUN_HOUR = 8;
+// OT3-1104: the night hour of the dither A/B (the s992 night stills' 23:00).
+export const NIGHT_HOUR = 23;
+// OT3-1186 / OT3-1115: dusk in Balmora (the sun low in the west, an hour before it sets at 20) and
+// dawn on the Bitter Coast (an hour after sunrise).
+export const DUSK_HOUR = 19;
+export const DAWN_HOUR = 7;
 // The sun sits this far above the frame centre (the glare's cone is 30 deg,
 // Weather_Sun_Glare_Fader_Angle_Max; the first person vertical field of view is 60, so 30 each way).
 export const SUN_ABOVE_DEG = 7;
@@ -106,9 +151,45 @@ export const VIEWS = {
   'isles-trees': { spot: 'isles', yaw: 15.0, pitch: -12.0, what: 'up the hillside north of the paddy: flora_tree_01/03/ai_06, emperor parasols' },
   'bc-pond': { spot: 'bc', yaw: 117.9, pitch: 15.0, what: 'a Bitter Coast swamp pond: lilypads (flora_bc_lilypad_01)' },
   'bc-ferns': { spot: 'bc', yaw: 43.0, pitch: 10.0, what: 'the Bitter Coast ferns on the bank (flora_bc_fern_02/03)' },
+  // OT3-1126: the same tree (flora_bc_tree_01 at -54494,-43853) from the bc spot (~2000 u, 28 m), and
+  // from under its canopy (spot bctree, ~350 u, looking up into the leaves).
+  'bc-tree': { spot: 'bc', yaw: -113.5, pitch: -6.0, what: 'a Bitter Coast tree at ~28 m (flora_bc_tree_01, OT3-1126 alpha entries)' },
+  'bctree-near': { spot: 'bctree', yaw: -45.0, pitch: -30.0, what: 'up into a Bitter Coast tree\'s leaves from ~5 m (flora_bc_tree_01, OT3-1126)' },
   'gash-chokeweed': { spot: 'gash', yaw: 53.0, pitch: 8.0, what: 'a West Gash chokeweed field (flora_chokeweed_01: 23 draws a copy, 2 alpha-tested)' },
+  // OT3-1131: the Raven Rock colony houses, whose shapes sit under separate textured nodes.
+  'rr-colony': { spot: 'ravenrock', yaw: 0.0, pitch: 3.0, what: 'north up the Raven Rock colony: ex_colony_* houses (OT3-1131 node collapse)' },
+  'ash-trees': { spot: 'ashtrees', yaw: 0.0, pitch: 4.0, what: 'north over an Ashlands ash-tree stand: flora_ashtree_05/06/07 (OT3-1131 normal repair)' },
   'hill-sun': { spot: 'hill', yaw: Math.round(SUN_AT.yaw * 10) / 10, pitch: Math.round(-(SUN_AT.elev - SUN_ABOVE_DEG) * 10) / 10, sky: true,
     what: `from the hill into the morning sun (hour ${SUN_HOUR}): the sun flash and the full-screen glare` },
+  // OT3-1108: down Balmora's street, the NPCs of a town frame (drawup.mjs balmora-street's pose).
+  'balmora-street': { spot: 'balmora', yaw: -116.57, pitch: 2.56, what: "Balmora down the street from Caius Cosades' door: a town frame's NPCs (OT3-1108)" },
+  // OT3-1185: first person facing the wall (north, at Caius Cosades' door) with something in the
+  // hands (`hold`: s990 equips the item in the right hand, equip:<id>:16, and takes the stance
+  // before posing; a view without `hold` is posed with nothing drawn). The claymore reaches 87
+  // units from the grip, the longsword 60: both past the wall 41 units ahead.
+  'fp-wall-claymore': { spot: 'wallfp', yaw: 0, pitch: 5, hold: { item: 'iron claymore', stance: 'weapon' }, what: 'first person at a house wall, an iron claymore drawn: the blade reaches past the wall (OT3-1185)' },
+  'fp-wall-longsword': { spot: 'wallfp', yaw: 0, pitch: 5, hold: { item: 'iron longsword', stance: 'weapon' }, what: 'first person at a house wall, an iron longsword drawn (OT3-1185)' },
+  'fp-wall-hands': { spot: 'wallfp', yaw: 0, pitch: 5, hold: { stance: 'spell' }, what: 'first person at a house wall, bare hands raised to cast (OT3-1185)' },
+  'fp-back-claymore': { spot: 'wallback', yaw: 0, pitch: 5, hold: { item: 'iron claymore', stance: 'weapon' }, what: 'the claymore pose 200 units back from the wall: the control, alike before and after (OT3-1185)' },
+  // OT3-1199: glass armour up close at noon (the class glass-armour, the NIF sphere map x2.5 of
+  // OT3-1313), laid on the street 90-110 u ahead and looked down onto. `place`: [record, ahead (u),
+  // side (u, + = right), z rotation (deg)] relative to the read-back pose.
+  'glass-closeup': { spot: 'glassyard', yaw: 90.0, pitch: 38.0, place: [['glass_cuirass', 95, 0, 0], ['glass_helm', 110, -40, 30], ['glass_boots', 90, 45, 60]],
+    what: 'glass armour on the Seyda Neen street at noon, looked down onto from 1 m (OT3-1199/1313)' },
+  // OT3-1157: the generated normal maps' surfaces. Vivec's canton walls (drawup.mjs vivec-canton's
+  // pose); its lamp-lit interiors are s1280's (DRAWUP_PLACES=balmora-mages,arkngthand).
+  'vivec-walls': { spot: 'vivec', yaw: -95.0, pitch: 3.0, what: 'Vivec from the north shore: the canton walls across the water (OT3-1157)' },
+  // OT3-1186: from the Red Mountain slope west over the Ashlands lowlands toward Ald'ruhn.
+  'ash-vista': { spot: 'ashlands', yaw: -100.0, pitch: 4.0, what: "from Red Mountain's western slope over the Ashlands lowlands (OT3-1186 haze and ash depth)" },
+  // OT3-1306 / OT3-1335: under water in the harbour, down at the floor ahead and up at the surface
+  // (Snell's window and the ring beyond it).
+  'dive-floor': { spot: 'harbourdive', yaw: 180.0, pitch: 25.0, what: "diving in Seyda Neen's harbour: the floor ahead and the underwater fog" },
+  'dive-up': { spot: 'harbourdive', yaw: 180.0, pitch: -35.0, what: "diving in Seyda Neen's harbour: the surface from below (Snell's window)" },
+  // OT3-1170: the same street at night, an enchanted blade drawn: Fireblade (w_shortsword00, the NIF's
+  // own enviro 01 shine plus the fire glow, which used to replace the shine and turn white) and the
+  // Iron Flamesword (a plain mesh: the glow alone, lit like a reflection before).
+  'fp-glow-fireblade': { spot: 'glowfp', yaw: 0, pitch: 5, hold: { item: 'fireblade', stance: 'weapon' }, what: 'first person at night, Fireblade drawn: the fire glow and the steel shine (OT3-1170)' },
+  'fp-glow-flamesword': { spot: 'glowfp', yaw: 0, pitch: 5, hold: { item: 'iron flamesword', stance: 'weapon' }, what: 'first person at night, an Iron Flamesword drawn: the enchantment glow in the dark (OT3-1170)' },
 };
 const VIEW_ORDER = Object.keys(VIEWS);
 
@@ -205,10 +286,337 @@ export const TICKETS = [
       { name: 'high-meshalpha1', tier: 'high', params: { glcount: 1 } },
     ],
   },
+  {
+    // OT3-1108 (the count that decides OT3-1114): the actors' share of a frame's draws. The same
+    // views with every actor and the player hidden in the main view (?noactors=1, the TEST_HOOKS
+    // export omw_debug_hide_actors); the GL draws/frame difference is the actors' main-view share,
+    // and the noshadow variant against the noactors one takes the shadow maps out as well. Every
+    // shot also records the engine's own count (window.__omwActorDraws: main and shadow draws per
+    // frame of the actors' subgraphs, actorDraws in look-ab's index). Decision (the note): >= 25% of
+    // glDraws at balmora-street -> OT3-1114 (one draw per NPC body); under 10% -> drop it.
+    id: 'OT3-1108', what: "the actors' draws: the same views with the actors hidden (?noactors=1), with and without shadows",
+    weather: 'clear', views: ['ground', 'street', 'balmora-street'],
+    variants: [
+      { name: 'high-glcount', tier: 'high', params: { glcount: 1 } },
+      { name: 'high-noactors', tier: 'high', params: { glcount: 1, noactors: 1 } },
+      { name: 'high-noactors-noshadow', tier: 'high', params: { glcount: 1, noactors: 1, noshadow: 1 } },
+    ],
+  },
+  {
+    // OT3-1104: night posterization. The scene is written to 8 bits and the gamma pass (1.2) lifts
+    // the dark end, so the screen's dark levels are only the images of whole scene levels (88b3e8a1's
+    // s992 night stills: no pixel at green 1, 2, 5, 7, 9, 12, 15, 18, 22) and night gradients band.
+    // The dither ([Shaders] web scene dither, on by default) adds half an 8-bit step of noise to the
+    // scene write and to the gamma pass's output. Before = ?dither=0, after = the default page, at
+    // 23:00 Clear. The 'levels' assert fails the default page on any empty green level from 3 to 30
+    // in a night shot (image-diff.mjs levelGaps); the baseline's gaps are recorded beside it.
+    id: 'OT3-1104', what: 'night posterization: the dithered scene write against ?dither=0, at 23:00',
+    weather: 'clear', hour: NIGHT_HOUR, views: ['ground', 'street', 'hill-coast'],
+    variants: [
+      { name: 'high-nodither', tier: 'high', params: { dither: 0 } },
+      { name: 'high-base', tier: 'high', params: {}, asserts: ['levels'] },
+    ],
+  },
+  {
+    // OT3-1126: the Bitter Coast trees (flora_bc_tree_01/02: 58 sorted blended leaf and moss cards each,
+    // texture alpha 26% soft, 60 draws a copy) get alpha-test entries at threshold 64 in the mesh fix
+    // list, so the cards merge. Before = ?meshalpha=0 (every alpha entry off: for these views the
+    // bc trees are the ones that change), after = the default page; both count GL calls (glDrawsDelta
+    // must be negative) and the look is judged at range (bc-tree, ~28 m) and near (bctree-near, ~5 m
+    // under the canopy): no holes, no dark halos at the cut edges. Shares its boots with OT3-964.
+    id: 'OT3-1126', what: 'Bitter Coast trees: soft-alpha leaves alpha-tested at threshold 64 (before ?meshalpha=0 / after)',
+    weather: 'clear', views: ['bc-tree', 'bctree-near'],
+    variants: [
+      { name: 'high-meshalpha0', tier: 'high', params: { meshalpha: 0, glcount: 1 } },
+      { name: 'high-meshalpha1', tier: 'high', params: { glcount: 1 } },
+    ],
+  },
+  {
+    // OT3-1175 (O1): the sun's light split by the weather's Glare_View into a shadowed beam and unshadowed
+    // sky light (lib/light/skylight.glsl, [Shaders] weather light), against ?wxlight=0 (the old look: every
+    // weather's sun shadows as deep as Clear's; it also keeps OT3-1187's shadow pass in sunless weather).
+    // At noon in Overcast (Glare_View 0: no shadow-map edges, a wall facing away from the sun near one
+    // facing it, open ground within 15% of the old) and in Clear (d = 1: the pixels must not change).
+    // Each variant names its own weather (the ticket asks about both); the Clear default page is the
+    // noon base boot the other tickets share. Which look is better is the maintainer's call.
+    id: 'OT3-1175', what: 'sunless sky light: no hard sun shadows in Overcast (?wxlight=0 against the default), Clear unchanged',
+    weather: 'overcast', views: ['ground', 'street', 'hill-isles'],
+    variants: [
+      { name: 'high-overcast-wxlight0', tier: 'high', params: { wxlight: 0 }, weather: 'overcast' },
+      { name: 'high-overcast', tier: 'high', params: {}, weather: 'overcast' },
+      { name: 'high-clear-wxlight0', tier: 'high', params: { wxlight: 0 }, weather: 'clear' },
+      { name: 'high-clear', tier: 'high', params: {}, weather: 'clear', against: 'high-clear-wxlight0' },
+    ],
+  },
+  {
+    // OT3-1110: the scene rendered to RGBA16F ([Post Processing] web float scene, OFF by default)
+    // with the adjustments pass's highlight shoulder (white point 2.0: luminance 0.6..2 rolled into
+    // 0.6..1; below 0.6 unchanged) against the default 8-bit scene, at noon in the sun. The variant
+    // must boot without a shader or technique error ('shaders'); the boot's "[pp] scene target"
+    // line says whether the float target was really used (WebGL2 with EXT_color_buffer_float).
+    // Which picture is better is the maintainer's call.
+    id: 'OT3-1110', what: 'HDR scene: RGBA16F target and the highlight shoulder (?floatscene=1) against the 8-bit scene',
+    weather: 'clear', views: ['inland', 'street', 'hill-coast'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-floatscene', tier: 'high', params: { floatscene: 1 }, asserts: ['shaders'] },
+      // Steps 2 and 3: the filmic curve with the light's exposure, and eye adaptation (eyeadapt.omwfx).
+      { name: 'high-hdr', tier: 'high', params: { floatscene: 1, filmic: 1, adapt: 1 }, asserts: ['shaders'] },
+    ],
+  },
+  {
+    // OT3-1110 at dusk (19:00, the sun low and orange, the lamps lit): the filmic curve must keep the
+    // sunset palette (E4: identity up to 0.88 display) and adaptation must not lift the dusk.
+    id: 'OT3-1110-dusk', what: 'HDR scene at dusk (19:00): ?floatscene=1&filmic=1&adapt=1 against the 8-bit scene',
+    weather: 'clear', hour: DUSK_HOUR, views: ['inland', 'street', 'hill-coast'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-hdr', tier: 'high', params: { floatscene: 1, filmic: 1, adapt: 1 }, asserts: ['shaders'] },
+    ],
+  },
+  {
+    // OT3-1110 at night (23:00, OT3-1104's hour, so the base boot is shared): the night must stay
+    // dark (adaptation brightens at most 'web adaptation brighten', 0.5 stop) and the float scene
+    // keeps the dark levels without the dither ('levels' on the hdr boot: no empty green level 3-30).
+    id: 'OT3-1110-night', what: 'HDR scene at night (23:00): ?floatscene=1&filmic=1&adapt=1 against the 8-bit scene',
+    weather: 'clear', hour: NIGHT_HOUR, views: ['ground', 'street', 'hill-coast'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-hdr', tier: 'high', params: { floatscene: 1, filmic: 1, adapt: 1 }, asserts: ['shaders', 'levels'] },
+    ],
+  },
+  {
+    // OT3-1131 (our rebuild of the Morrowind Optimization Patch, docs/mop-rebuild.md): the flora pass
+    // now covers every placed world mesh on binary blending (OT3-964's 40 plus 135: the Bitter Coast
+    // ferns, lichens, bittergreen, kanet, tree_wg_06, tapestries, banners, awnings). Before =
+    // ?meshalpha=0 (no alpha entry), after = the default page, both counting GL calls (?glcount=1).
+    // The after boot also FAILS on any NIF load error or mesh-fix mismatch in its console ('nif':
+    // the fix list's entries are keyed by retail hash, so a warning means an entry did not apply).
+    // Run as s1350 (MEASURE_LOOK_TICKETS=1131 by default there).
+    // Part 2 (node collapse, [Models] mesh merge nodes): a third boot with ?meshmerge=0 (every
+    // static node of shapes kept, as before), diffed against the default page: its glDrawsDelta is
+    // what the collapse saves (> 0: the page without it draws more), at the flora views (the
+    // Ascadian trees, marshmerrow) and at rr-colony (Raven Rock, the largest saving).
+    id: 'OT3-1131', what: 'our MOP rebuild: the alpha test on every placed world mesh on binary blending (before ?meshalpha=0 / after), no NIF errors; the node collapse (?meshmerge=0 against the default)',
+    weather: 'clear', views: ['hill-isles', 'isles-trees', 'bc-ferns', 'bc-pond', 'gash-chokeweed', 'rr-colony', 'ash-trees'],
+    variants: [
+      { name: 'high-meshalpha0', tier: 'high', params: { meshalpha: 0, glcount: 1 } },
+      { name: 'high-meshalpha1', tier: 'high', params: { glcount: 1 }, asserts: ['nif'] },
+      { name: 'high-meshmerge0', tier: 'high', params: { meshmerge: 0, glcount: 1 }, against: 'high-meshalpha1' },
+      // Part 2 step 2: the geometry repair off (?meshrepair=0) against the default page: draws the
+      // same, the picture differs where an inverted normal shaded a corner black (the ash trees).
+      { name: 'high-meshrepair0', tier: 'high', params: { meshrepair: 0, glcount: 1 }, against: 'high-meshalpha1' },
+      // Part 2 step 3: foliage normals ON (?meshfoliage=1; off by default) against the default
+      // page: the same draws, the trees' leaf clumps shade as rounded canopies. The look is for the
+      // maintainer to judge before the default changes.
+      { name: 'high-meshfoliage1', tier: 'high', params: { meshfoliage: 1, glcount: 1 }, against: 'high-meshalpha1' },
+    ],
+  },
+  {
+    // OT3-1185 (FP1): the first-person arms and weapon in the front 1% of the depth range
+    // (objects.vert viewmodelDepth), so the wall the player stands against no longer cuts the
+    // blade. Before = ?vmdepth=0 (the world's depth, the old look), after = ?vmdepth=1 (the default
+    // written explicitly: a boot of its own, so the shared high baseline keeps its views). Pass for
+    // the person: the blade whole at the wall, the control 200 units back alike (ssim >= 0.98), no
+    // z-fighting within the arms.
+    id: 'OT3-1185', what: 'first-person arms and weapon drawn in front of the world (before ?vmdepth=0 / after ?vmdepth=1)',
+    weather: 'clear', views: ['fp-wall-claymore', 'fp-wall-longsword', 'fp-wall-hands', 'fp-back-claymore'],
+    variants: [
+      { name: 'high-vmdepth0', tier: 'high', params: { vmdepth: 0 } },
+      { name: 'high-vmdepth1', tier: 'high', params: { vmdepth: 1 } },
+    ],
+  },
+  {
+    // OT3-1192 (O3) / OT3-1133: screen-space ambient occlusion (shaders/ssao.omwfx), off by default
+    // until this look check. Under a hidden sun (O1: no shadow-map term) the contact shade comes from
+    // occlusion of the sky light, so the pass is judged under Overcast: the street and ground (wall
+    // bases, the shade the shadow map used to give), the Ascadian Isles from the hill (trees and
+    // fields at distance: the fade) and Balmora's street (many walls). Before = the default page,
+    // after = ?ssao=1 (the chain 'ssao,adjustments'); the after boot FAILS on a shader or technique
+    // error. Interiors (the corners the pass helps most) are s1280's: DRAWUP_PLACES=balmora-mages,
+    // arkngthand,vivec-waistworks DRAWUP_QUERY=&ssao=1 against the same without it (s990 poses
+    // exterior spots only).
+    id: 'OT3-1192', what: 'screen-space ambient occlusion under Overcast: the default page against ?ssao=1 (ssao,adjustments), no shader or technique error',
+    weather: 'overcast', views: ['ground', 'street', 'hill-isles', 'balmora-street'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-ssao', tier: 'high', params: { ssao: 1 }, asserts: ['shaders'] },
+    ],
+  },
+  {
+    // OT3-1157: normal maps (and on high a gloss map) generated in the browser from the player's own
+    // diffuse textures ([Shaders] web generated normal maps, OFF by default until this look call).
+    // Base = the default page; on = ?gennormals=2 (high: full size up to 256 px, plus gloss) and
+    // ?gennormals=1 (mid's level: half size). Maps are made in idle time and used on the NEXT load
+    // of a cell, so the 'on' boots must stand a while first: s990's spot minimum and the walk from
+    // the spawn give the queue its time; the boot's window.__omwGenMaps says how many were made.
+    // Views: Balmora's stone street and Vivec's walls (noon, the scenario's hour). s990 poses
+    // exterior spots only on this line, so the lamp-lit interiors (the Mages Guild's plaster and
+    // wood, Arkngthand's Dwemer metal) are s1280's: DRAWUP_PLACES=balmora-mages,arkngthand
+    // DRAWUP_QUERY=&gennormals=2 against the same without it. The 'on' variants
+    // fail on a shader error. Which picture is better (subtle relief, no plastic shine) is the
+    // maintainer's call.
+    id: 'OT3-1157', what: 'generated normal and gloss maps (?gennormals=1|2) against the default page: stone and wood at noon',
+    weather: 'clear', views: ['balmora-street', 'vivec-walls'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-gennormals2', tier: 'high', params: { gennormals: 2 }, asserts: ['shaders'] },
+      { name: 'high-gennormals1', tier: 'high', params: { gennormals: 1 }, asserts: ['shaders'] },
+    ],
+  },
+  {
+    // OT3-1199 and siblings (OT3-1227, 1243, 1261, 1290, 1299, 1313): PBR-lite materials, the
+    // performance record the per-tier budget asks for (opentes3-work/perf-budget.md: frame p50/p95
+    // per view, off against on, same bake). Base = the default page (PBR-lite off by default);
+    // on = ?pbr=1 at the tier's defaults (high: everything incl. the ambient specular of OT3-1208;
+    // mid: the cheap subset), and high without the hemisphere (?pbrambient=0) for its own cost.
+    // Views at noon, clear: Balmora's street and glass armour up close (a Dwemer ruin, Arkngthand:
+    // half metal, grit floor, is s1280's: DRAWUP_PLACES=arkngthand DRAWUP_QUERY=&pbr=1, since s990
+    // poses exterior spots only on this line). The 'on' boots fail on a shader error; the look is the maintainer's call.
+    id: 'OT3-1199', what: 'PBR-lite materials (?pbr=1) against the default page: frame time and the look at noon',
+    weather: 'clear', views: ['balmora-street', 'glass-closeup'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-pbr1', tier: 'high', params: { pbr: 1 }, asserts: ['shaders'] },
+      { name: 'high-pbr1-noambient', tier: 'high', params: { pbr: 1, pbrambient: 0 }, asserts: ['shaders'] },
+      { name: 'mid-base', tier: 'mid', params: {} },
+      { name: 'mid-pbr1', tier: 'mid', params: { pbr: 1 }, asserts: ['shaders'] },
+    ],
+  },
+  {
+    // OT3-1216: wetness. Balmora's street in rain, against PBR-lite on and wetness off (?wet=0), and
+    // the default page in rain for the total cost. The rain is forced in the spawn's region and the
+    // West Gash (REGIONS); s990's weather wait (MEASURE_LOOK_WEATHER_S, 90 s) is past the 30 s soak.
+    id: 'OT3-1216', what: 'wet surfaces in rain (?pbr=1, ?wet=0|1) against the default page: frame time and the look',
+    weather: 'rain', views: ['balmora-street'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-pbr1-wet1', tier: 'high', params: { pbr: 1, wet: 1 }, asserts: ['shaders'] },
+      { name: 'high-pbr1-wet0', tier: 'high', params: { pbr: 1, wet: 0 }, asserts: ['shaders'] },
+      { name: 'mid-base', tier: 'mid', params: {} },
+      { name: 'mid-pbr1-wet1', tier: 'mid', params: { pbr: 1, wet: 1 }, asserts: ['shaders'] },
+    ],
+  },
+  // OT3-1186 / OT3-1115 (the volumetric look: the height-aware aerial haze in fog.glsl and the
+  // half-resolution god rays, maintainer 2026-12-01: "they have to pass the performance tests, don't
+  // bog people down"). Each pair is ALL the new features off (?volfog=0&godrays=0) against them on
+  // (?volfog=1&godrays=1: off by default since the OT3-1065 integration), so the frame p50/p95 difference per view is the cost the budget (perf-budget: high +2.0 ms
+  // p50 / +3.0 p95, mid +1.0 / +1.5, low +0) is judged on. Every 'on' boot FAILS on a shader or
+  // technique error. The Mages Guild window (an interior: s990 poses exterior spots only) is s1280's:
+  // DRAWUP_PLACES=balmora-mages with DRAWUP_QUERY=&volfog=0&godrays=0 against the same without it.
+  {
+    id: 'OT3-1186', what: 'aerial haze + god rays in an Ashlands ash storm, high and mid: all off (?volfog=0&godrays=0) against ?volfog=1&godrays=1 (off by default)',
+    weather: 'ash', views: ['ash-vista'],
+    variants: [
+      { name: 'high-off', tier: 'high', params: { volfog: 0, godrays: 0 } },
+      { name: 'high-on', tier: 'high', params: { volfog: 1, godrays: 1 }, asserts: ['shaders'] },
+      { name: 'mid-off', tier: 'mid', params: { volfog: 0 }, baseline: true },
+      { name: 'mid-on', tier: 'mid', params: { volfog: 1 }, against: 'mid-off', asserts: ['shaders'] },
+    ],
+  },
+  {
+    id: 'OT3-1186-dusk', what: 'aerial haze + god rays in Balmora at dusk (19:00, Clear): all off against ?volfog=1&godrays=1 (off by default)',
+    weather: 'clear', hour: DUSK_HOUR, views: ['balmora-street'],
+    variants: [
+      { name: 'high-off', tier: 'high', params: { volfog: 0, godrays: 0 } },
+      { name: 'high-on', tier: 'high', params: { volfog: 1, godrays: 1 }, asserts: ['shaders'] },
+    ],
+  },
+  {
+    id: 'OT3-1186-dawn', what: 'aerial haze + god rays over the Bitter Coast at dawn (07:00, Foggy: the swamp mist): all off against ?volfog=1&godrays=1 (off by default)',
+    weather: 'foggy', hour: DAWN_HOUR, views: ['coast', 'hill-coast'],
+    variants: [
+      { name: 'high-off', tier: 'high', params: { volfog: 0, godrays: 0 } },
+      { name: 'high-on', tier: 'high', params: { volfog: 1, godrays: 1 }, asserts: ['shaders'] },
+    ],
+  },
+  {
+    // Into the morning sun from the hill (OT3-925's pose and boot: its default page is this one's).
+    // Rays through a canopy are s1280's (DRAWUP_PLACES with a Bitter Coast or Ascadian tree line).
+    id: 'OT3-1115', what: 'god rays alone: into the morning sun from the hill (08:00, Clear), ?godrays=0 against ?godrays=1 (off by default)',
+    weather: 'clear', hour: SUN_HOUR, views: ['hill-sun'],
+    variants: [
+      { name: 'high-godrays0', tier: 'high', params: { godrays: 0 } },
+      { name: 'high-godrays1', tier: 'high', params: { godrays: 1 }, asserts: ['shaders'] },
+    ],
+  },
+  {
+    // OT3-1306 / OT3-1315 / OT3-1147 / OT3-1356 (with OT3-1335's colour): the realistic water at noon.
+    // The perf budget (opentes3-work/perf-budget.md) judges all new features together: per tier the
+    // (OT3-1065 integration: off by default, so the 'on' boots name every switch) water on against every water switch off (?caustics=0&uwcolor=0&foam=0; low: ?uwcolor=0, its
+    // only default), frame p50/p95 per view; each switch alone off against the default says which one
+    // costs. Views: the harbour from above (bay), the Bitter Coast channel (bc-pond: enclosed, so
+    // swamp-coloured), diving (dive-floor, dive-up). The look is the maintainer's call on the sheet.
+    id: 'OT3-1306', what: 'realistic water at noon: caustics, colour by depth and place, shore foam (all off against all on: off by default until REALWATER_TIER_DEFAULTS)',
+    weather: 'clear', hour: 12, views: ['bay', 'bc-pond', 'dive-floor', 'dive-up'],
+    variants: [
+      { name: 'high-wateroff', tier: 'high', params: { caustics: 0, uwcolor: 0, foam: 0 } },
+      { name: 'high-water', tier: 'high', params: { caustics: 1, uwcolor: 1, foam: 1 }, asserts: ['shaders'] },
+      { name: 'high-caustics0', tier: 'high', params: { caustics: 0, uwcolor: 1, foam: 1 }, against: 'high-water' },
+      { name: 'high-uwcolor0', tier: 'high', params: { caustics: 1, uwcolor: 0, foam: 1 }, against: 'high-water' },
+      { name: 'high-foam0', tier: 'high', params: { caustics: 1, uwcolor: 1, foam: 0 }, against: 'high-water' },
+      { name: 'mid-wateroff', tier: 'mid', params: { caustics: 0, uwcolor: 0, foam: 0 }, baseline: true },
+      { name: 'mid-water', tier: 'mid', params: { caustics: 1, uwcolor: 1, foam: 1 }, against: 'mid-wateroff', asserts: ['shaders'] },
+      { name: 'low-wateroff', tier: 'low', params: { uwcolor: 0 }, baseline: true },
+      { name: 'low-base', tier: 'low', params: {}, against: 'low-wateroff' },
+    ],
+  },
+  {
+    // OT3-1335 (U2) / OT3-1356 (U5): the night dive. At midnight the underwater fog must be at least
+    // 2x darker in luma than at noon (OT3-1306's dive shots) with the default, and the ring beyond
+    // Snell's window dark, not mirrored sky. Same switches as OT3-1306; the cost under water at night.
+    id: 'OT3-1335', what: 'the night dive: underwater colour by sun and place, the surface from below (all off against the default) at 0:00',
+    weather: 'clear', hour: 0, views: ['bay', 'dive-floor', 'dive-up'],
+    variants: [
+      { name: 'high-wateroff', tier: 'high', params: { caustics: 0, uwcolor: 0, foam: 0 } },
+      { name: 'high-water', tier: 'high', params: { caustics: 1, uwcolor: 1, foam: 1 }, asserts: ['shaders'] },
+      { name: 'mid-wateroff', tier: 'mid', params: { caustics: 0, uwcolor: 0, foam: 0 }, baseline: true },
+      { name: 'mid-water', tier: 'mid', params: { caustics: 1, uwcolor: 1, foam: 1 }, against: 'mid-wateroff' },
+    ],
+  },
+  {
+    // OT3-1170 (G1): the enchantment glow in its own slot (glowMap), added after lighting like an
+    // emission. Before = ?glowlit=1 (the env-map slot, lit like a reflection: dark at night, white
+    // and shine-less on Fireblade), after = ?glowlit=0 (the default written explicitly: a boot of
+    // its own). At night (hour 1) on the Balmora street, the blades drawn in first person. For the
+    // person: the glow visible in the dark and coloured, Fireblade's shine between the crests.
+    id: 'OT3-1170', what: 'the enchantment glow as an emission at night (before ?glowlit=1 / after ?glowlit=0)',
+    weather: 'clear', hour: 1, views: ['fp-glow-fireblade', 'fp-glow-flamesword'],
+    variants: [
+      { name: 'high-glowlit1', tier: 'high', params: { glowlit: 1 } },
+      { name: 'high-glowlit0', tier: 'high', params: { glowlit: 0 } },
+    ],
+  },
+  {
+    // OT3-1174 (WR1): the wake ripple map sleeps 4 s after the last wake and is 512 texels on low.
+    // Before = ?ripplemap=1024&ripplesleep=0 (the old map, both passes every exterior frame), after =
+    // ?ripplemap=512&ripplesleep=1 (the low tier's default, written explicitly: boots of their own).
+    // The pictures should agree (nobody wades at these views); the call is the frame time s990
+    // records per shot: on the shore and in Balmora, away from the water.
+    id: 'OT3-1174', what: 'the ripple map sleeping without wakes, 512 on low (before ?ripplemap=1024&ripplesleep=0 / after ?ripplemap=512&ripplesleep=1)',
+    weather: 'clear', views: ['shore', 'balmora-street'],
+    variants: [
+      { name: 'low-ripple-always', tier: 'low', params: { ripplemap: 1024, ripplesleep: 0 } },
+      { name: 'low-ripple-sleep512', tier: 'low', params: { ripplemap: 512, ripplesleep: 1 } },
+    ],
+  },
+  {
+    // OT3-1260 (SP3): storm puffs fade out near the eye (particleFade, 450 units) instead of filling
+    // the screen and vanishing at the near plane. Before = ?eyefade=0, after = ?eyefade=1 (the
+    // default written explicitly). An ash storm forced in the Bitter Coast and the West Gash, at the
+    // Seyda Neen street and down Balmora's: s990's frame sample shows the flicker as frame-to-frame
+    // jumps only in the pictures (the ticket's luma-jump count is s1280's), the stills the veil.
+    id: 'OT3-1260', what: 'storm puffs fading near the eye in an ash storm (before ?eyefade=0 / after ?eyefade=1)',
+    weather: 'ash', views: ['street', 'balmora-street'],
+    variants: [
+      { name: 'high-eyefade0', tier: 'high', params: { eyefade: 0 } },
+      { name: 'high-eyefade1', tier: 'high', params: { eyefade: 1 } },
+    ],
+  },
 ];
 
 /** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
-export const ASSERTS = ['glare', 'shaders'];
+export const ASSERTS = ['glare', 'shaders', 'levels', 'nif'];
 
 /**
  * The engine setting each switch writes (play/index.html's settings block), as
@@ -228,13 +636,57 @@ export const SETTING_OF = {
   sunglare: ['Video', 'web sun glare', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
   // OT3-918: the post-processing chain, a comma list of technique names (?ppchain=; the page's default is adjustments).
   ppchain: ['Post Processing', 'chain', (v) => String(v)],
+  // OT3-1192: ?ssao=1 puts the ssao technique first in the page's default chain (mid and high; low none).
+  ssao: ['Post Processing', 'chain', (v) => (String(v) === '1' ? 'ssao,adjustments' : 'adjustments')],
+  // OT3-1104: the dither on the 8-bit scene write and the gamma pass's output; ?dither=0 writes false
+  // (the A/B's baseline), ?dither=1 true; anything else leaves the engine default (on).
+  // OT3-1110: the RGBA16F scene target with the adjustments shoulder (off by default); ?floatscene=1 on.
+  floatscene: ['Post Processing', 'web float scene', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
+  // OT3-1175: the sun split by Glare_View; ?wxlight=0 writes false (the A/B's baseline), ?wxlight=1 true; anything else leaves the default (on).
+  wxlight: ['Shaders', 'weather light', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
+  // OT3-1110 steps 2 and 3: the filmic curve and eye adaptation (both off by default, float scene only).
+  filmic: ['Post Processing', 'web filmic', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
+  adapt: ['Post Processing', 'web eye adaptation', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
+  dither: ['Shaders', 'web scene dither', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
   // OT3-964: the mesh fix list's alpha entries (play/streamfs.js engineOpts; the engine default is on).
   meshalpha: ['Models', 'mesh fix alpha', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1108: ?noshadow=1 turns shadows off (the page's QA switch); anything else leaves them on.
+  noshadow: ['Shadows', 'enable shadows', (v) => (Number(v) === 1 ? 'false' : 'true')],
+  // OT3-1131: the cleanup pass's node collapse (play/streamfs.js engineOpts; the engine default is on).
+  meshmerge: ['Models', 'mesh merge nodes', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1131: the cleanup pass's geometry repair (inverted normals, slivers, hairline seams).
+  meshrepair: ['Models', 'mesh repair', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1131: foliage normals on flora leaf clumps (off by default; ?meshfoliage=1 is the after).
+  meshfoliage: ['Models', 'mesh foliage normals', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1185: ?vmdepth=0 draws the first-person arms in the world's depth (the old look), 1 writes the default.
+  vmdepth: ['Camera', 'web viewmodel depth', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1157: generated normal maps (off by default, nothing written); ?gennormals=1|2 writes the level.
+  gennormals: ['Shaders', 'web generated normal maps', (v) => (['1', '2'].includes(String(v)) ? String(v) : '(absent)')],
+  // OT3-1199: PBR-lite (off by default, nothing written); ?pbr=1 writes it and its parts.
+  pbr: ['Shaders', 'pbr lite', (v) => (Number(v) === 1 ? 'true' : '(absent)')],
+  pbrambient: ['Shaders', 'pbr ambient specular', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  wet: ['Shaders', 'pbr wetness', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1186: the aerial haze (off by default until the tier defaults are on; ?volfog=0|1 for the A/B).
+  volfog: ['Fog', 'web aerial haze', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1115: the god rays in the default chain (off by default until the tier defaults are on; ?godrays=0|1).
+  godrays: ['Post Processing', 'chain', (v) => (Number(v) === 1 ? 'godrays,adjustments' : 'adjustments')],
+  // OT3-1315 / OT3-1306 / OT3-1147: the realistic water (play/index.html; off by default until REALWATER_TIER_DEFAULTS).
+  caustics: ['Water', 'web caustics', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  uwcolor: ['Water', 'web water colour', (v) => (Number(v) === 1 ? '2' : '0')],
+  foam: ['Water', 'web shore foam', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1170: ?glowlit=1 puts the enchantment glow back in the lit env-map slot (the old look), 0 writes the default.
+  glowlit: ['Shaders', 'enchant glow emissive', (v) => (Number(v) === 1 ? 'false' : 'true')],
+  // OT3-1174: the ripple map's size (512 | 1024) and its sleep (?ripplesleep=0 = the old every-frame passes).
+  ripplemap: ['Water', 'ripple map size', (v) => String(v)],
+  ripplesleep: ['Water', 'web ripple sleep', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1260: ?eyefade=0 keeps storm puffs at full alpha up to the near plane (the old look), 1 writes the default.
+  eyefade: ['Shaders', 'weather particle eye fade', (v) => (Number(v) === 1 ? 'true' : 'false')],
 };
 
 /** Page switches that write no engine setting, with the values a plan may give them:
- *  ?glcount=1 wraps the GL context's draw and state calls with counters (window.__glPerFrame). */
-export const PAGE_ONLY = { glcount: [1] };
+ *  ?glcount=1 wraps the GL context's draw and state calls with counters (window.__glPerFrame);
+ *  ?noactors=1 (OT3-1108) hides the actors in the main view every frame (a TEST_HOOKS engine). */
+export const PAGE_ONLY = { glcount: [1], noactors: [1] };
 
 /** The switches whose value is not an integer, and the shape it must have (it goes on a URL unescaped). */
 const SWITCH_FORM = { ppchain: [/^[a-z0-9_]+(,[a-z0-9_]+)*$/, 'a technique list'] };
@@ -265,8 +717,11 @@ export function queryOf(tier, params) {
 }
 
 const lc = (s) => String(s).toLowerCase();
-/** "955", "ot3-955" and "OT3-955" all name OT3-955. */
-export const ticketMatches = (t, sel) => lc(sel).replace(/^ot3-/, '') === lc(t.id).replace(/^ot3-/, '');
+/** "955", "ot3-955" and "OT3-955" all name OT3-955; "1110" also names its parts (OT3-1110-dusk ...). */
+export const ticketMatches = (t, sel) => {
+  const a = lc(sel).replace(/^ot3-/, ''), b = lc(t.id).replace(/^ot3-/, '');
+  return a === b || (/^\d+$/.test(a) && b.startsWith(`${a}-`));
+};
 export const slugOf = (t) => lc(t.id);
 export const shotFile = (t, variant, view, suffix = '') => `${slugOf(t)}-${variant}-${view}${suffix}.png`;
 export const STILL_SUFFIX = '-still1s';
@@ -311,7 +766,8 @@ export function buildPlan({ tickets, variants, weatherOn = true, fogWeather = nu
     for (const v of keep) { const b = baselineOf(t, v); if (b) names.add(b); }
     const vs = t.variants.filter((v) => names.has(v.name));
     for (const v of vs) {
-      const weather = t.weather === 'clear' ? (weatherOn ? 'clear' : null) : (fogWeather ?? t.weather);
+      // A variant that names its weather (OT3-1175: Overcast and Clear in one ticket) always gets it.
+      const weather = v.weather ?? (t.weather === 'clear' ? (weatherOn ? 'clear' : null) : (fogWeather ?? t.weather));
       if (weather !== null && !(weather in WEATHER)) throw new Error(`${t.id}: unknown weather ${weather}`);
       const query = queryOf(v.tier, v.params);
       const hour = Number.isFinite(t.hour) ? t.hour : null;
@@ -412,6 +868,20 @@ export function channelMeans(img) {
  * WebGL2 queries never answered, as before b14215c9, leave the two frames alike but for clouds.
  * base / variant: channelMeans of the two shots. Returns { ok, dLum, dWarm, reason }.
  */
+/**
+ * OT3-1104: the 'levels' verdict on a night shot: the green levels from LEVELS_FROM to LEVELS_TO
+ * no pixel above the HUD has (image-diff.mjs levelGaps on the decoded shot). ok when there are none,
+ * or when the shot has no pixel in that range at all (nothing to judge: said in the reason).
+ */
+export const LEVELS_FROM = 3;
+export const LEVELS_TO = 30;
+export function levelsVerdict(gaps) {
+  if (!gaps) return { ok: false, reason: 'no level count (the shot is missing)' };
+  if (gaps.empty) return { ok: true, reason: `no pixel at green ${LEVELS_FROM}-${LEVELS_TO}: nothing to judge` };
+  if (gaps.gaps.length) return { ok: false, reason: `empty green levels ${gaps.gaps.join(', ')} (posterized: the dither did not reach the frame)` };
+  return { ok: true, reason: `every green level ${LEVELS_FROM}-${LEVELS_TO} present (${gaps.pixels} px)` };
+}
+
 export const GLARE_MIN = { lum: 6, warm: 4 };
 export function glareVerdict(base, variant, min = GLARE_MIN) {
   if (!base || !variant) return { ok: false, dLum: null, dWarm: null, reason: 'a shot is missing' };
@@ -432,6 +902,19 @@ export function glareVerdict(base, variant, min = GLARE_MIN) {
  * "Technique ... requires GLSL version"). Distinct lines, trimmed, in order.
  */
 export const SHADER_ERROR_RE = /glCompileShader\b.*FAILED|glLinkProgram\b.*FAILED|reserved word|program not valid|Failed parsing technique|Could not load technique|Technique \S+ requires GLSL version/i;
+/** OT3-1131: a NIF that failed to load (the engine draws marker_error instead), a mesh fix list
+ *  that did not parse, or fix-list entries that did not match their file (scenemanager.cpp,
+ *  niffilemanager.cpp, nif/exception.hpp). */
+export const NIF_ERROR_RE = /NIFFile Error|Failed to load '[^']*\.nif'|Mesh fix list \S+ ignored|Mesh fixes \S+: \d+ applied, \d+ did not match|hash differs \(file is/i;
+export function nifErrors(lines) {
+  const out = [];
+  for (const raw of lines ?? []) {
+    const l = String(raw).trim();
+    if (NIF_ERROR_RE.test(l) && !out.includes(l)) out.push(l);
+  }
+  return out;
+}
+
 export function shaderErrors(lines) {
   const out = [];
   for (const raw of lines ?? []) {
@@ -475,6 +958,42 @@ export function poseOf(view) {
   const at = SPOTS[v.spot];
   if (!at) throw new Error(`view on an unknown spot ${v.spot}`);
   return { spot: v.spot, x: at.x, y: at.y, z: at.z, yaw: v.yaw, pitch: v.pitch };
+}
+
+/** The stance mirror's word (player.lua mp.set('stance')) for a stance: command's. */
+export const STANCE_MIRROR = { none: 'nothing', weapon: 'weapon', spell: 'spell' };
+
+/**
+ * OT3-1185: what a view wants in the hands (VIEWS `hold`; none = nothing drawn) as harness
+ * commands from what is held now. `held`/the result's `next`: { item (the right hand's record id
+ * s990 equipped, or null), stance ('none' | 'weapon' | 'spell') }. A new item is equipped with
+ * nothing drawn (equip:<id>:16 grants it first), then the stance is taken. Every boot that poses
+ * at a view runs the same commands before it, so the hands are the same on each.
+ */
+export function holdCommands(held, hold) {
+  const want = { item: hold?.item ?? held.item ?? null, stance: hold?.stance ?? 'none' };
+  if (!(want.stance in STANCE_MIRROR)) throw new Error(`unknown stance ${want.stance}`);
+  const cmds = [];
+  const newItem = Boolean(hold?.item) && hold.item !== held.item;
+  if (newItem) {
+    if (held.stance !== 'none') cmds.push('stance:none');
+    cmds.push(`equip:${hold.item}:16`);
+  }
+  if (want.stance !== (newItem ? 'none' : held.stance)) cmds.push(`stance:${want.stance}`);
+  return { cmds, next: want };
+}
+
+
+/** OT3-1199: where a view's `place` pieces go: [record, x, y, z, zrot] from the read-back pose
+ *  (ahead along the yaw, side to the right of it, on the body's z). */
+export function placements(view, at) {
+  const v = VIEWS[view];
+  if (!v?.place || !at) return [];
+  const ry = v.yaw * RAD;
+  return v.place.map(([rec, ahead, side, rot]) => [rec,
+    Math.round(at.x + ahead * Math.sin(ry) + side * Math.cos(ry)),
+    Math.round(at.y + ahead * Math.cos(ry) - side * Math.sin(ry)),
+    Math.round(at.z), rot]);
 }
 
 /** The snapto: command that puts the body at a pose's spot. */
@@ -612,6 +1131,31 @@ export function glSummary(readings) {
   if (!xs.length) return null;
   const med = (a) => { const v = [...a].sort((x, y) => x - y); return v[Math.floor(v.length / 2)]; };
   return { draw: med(xs.map((r) => r.draw)), total: med(xs.map((r) => r.total)), frames: xs.length };
+}
+
+/** OT3-1108: one reading of the engine's actor draw counter (mwrender/objects.cpp). */
+export const ACTOR_SAMPLE = 'JSON.stringify(globalThis.__omwActorDraws||null)';
+/**
+ * The actors' draws per frame between two ACTOR_SAMPLE readings: { main, shadow, other, actors,
+ * frames } (means over the frames between them), or null when the engine has no counter or no
+ * frame passed. main: the render leaves (one draw each) the actors added to the main view;
+ * shadow: to the shadow maps; actors: the actors that drew in the main view.
+ */
+export function actorDrawsOf(a, b) {
+  if (!a || !b || !Number.isFinite(a.frame) || !Number.isFinite(b.frame) || !(b.frame > a.frame)) return null;
+  const n = b.frame - a.frame;
+  const per = (k) => (Number.isFinite(a[k]) && Number.isFinite(b[k]) && b[k] >= a[k] ? Math.round(((b[k] - a[k]) / n) * 10) / 10 : null);
+  return { main: per('main'), shadow: per('shadow'), other: per('other'), actors: per('actors'), frames: n };
+}
+
+/**
+ * The actors' share of a view's draws: the main-view draws with the actors (glDraws of the
+ * variant that shows them) less the draws with them hidden, over the first. null without both.
+ */
+export function actorShare(withActors, without) {
+  const a = withActors?.draw, b = without?.draw;
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0) return null;
+  return Math.round(((a - b) / a) * 1000) / 1000;
 }
 
 /** b - a for the counters of two SETTLE_SAMPLE readings (null where either lacks it). */

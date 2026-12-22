@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // WHAT THE SERVER CAN ACTUALLY ENFORCE ABOUT COMBAT.
 //
 // It cannot compute damage: armour, resistances and difficulty all live in game data the

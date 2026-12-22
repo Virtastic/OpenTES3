@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278 (P16/C4): the isolation soak (bots/isolation.ts) against an in-process server with the
 // synthetic quest table. A clean run passes; a crossover injected through a test-only path (a
 // fact written onto the wrong character, a journal entry pushed to the wrong session) is caught

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-508: per-character pickups (`doc.taken`, OT3-165) live in their own world.db rows (migration
 // 004-taken). In memory the doc still carries `taken`; a flush writes the doc without it and only
 // the rows that changed, so a popular cell's doc stops growing with every character that loots it.

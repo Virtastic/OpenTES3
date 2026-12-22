@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-284: with script classes in force the sim peer holds no character quest state. It is
 // seeded with world globals only, a human's story-global write stays that character's (never
 // relayed to a peer or another human), and a peer story write naming no character is dropped,

@@ -15,7 +15,8 @@
 -- with a player), so a scripted escort is the same thing on the peer as a recruited one. What
 -- only the actor's own script can write (AI settings, dynamic stats, spells, stopping one fight)
 -- goes to companion.lua as MP_ScriptOrderSelf. A cast uses mp.castSpell, a resurrect
--- mp.resurrect.
+-- mp.resurrect, a werewolf mp.setWerewolf (OT3-1652), a drop mp.dropItem (OT3-1659),
+-- an arm mp.armItem (OT3-1665).
 local world = require('openmw.world')
 local mp = require('openmw.mp')
 
@@ -43,6 +44,14 @@ end
 scriptorders.nearestByRecord = nearestByRecord
 
 local function isPlayer(target) return string.lower(tostring(target or '')) == 'player' end
+-- Finding 055: is record `rid` in the list of actor record ids an order carries (lower case)?
+function scriptorders.actorListed(list, rid)
+    local want = string.lower(tostring(rid or ''))
+    for _, v in pairs(list) do
+        if string.lower(tostring(v)) == want then return true end
+    end
+    return false
+end
 
 local function toSelf(obj, data)
     pcall(function() obj:sendEvent('MP_ScriptOrderSelf', data) end)
@@ -61,6 +70,13 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
     local function with(t) for k, v in pairs(addr) do t[k] = v end; return t end
     local rid = tostring(obj.recordId)
     print(string.format('[mp] script order %s on %s by player %s (%s)', tostring(kind), rid, tostring(by), tostring(data.script)))
+    -- Findings 055 and 056: an order the server admitted as a content line (a dialogue result's
+    -- NPC-on-NPC fight, dialogueFights; a dialogue-started script's calm, dialogueCalms) names the
+    -- actors that line moves. The address the client sent must be one of them, or a modified
+    -- client could set any NPC in sight fighting, or calm it.
+    if type(a.actors) == 'table' and not scriptorders.actorListed(a.actors, rid) then
+        mirror(tostring(kind) .. ':not-the-line'); return
+    end
 
     if kind == 'ai' then
         local pkg = a.package
@@ -100,10 +116,19 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
                 if not combat.storyMayHurt(t, by) then mirror('combat:story'); return end
                 pcall(function() obj:sendEvent('StartAIPackage', { type = 'Combat', target = t }) end)
             end
+        elseif type(a.standDown) == 'string' then
+            -- Finding 136: the SERVER's order (worldstate standDownOrderedFight) when the character
+            -- whose script set this original on another NPC forked it: their fight goes on with
+            -- their copy, so the original leaves the ordered fight and its target leaves the
+            -- original. Nothing else of either actor's fights is touched.
+            local t = nearestByRecord(a.standDown, obj)
+            toSelf(obj, { kind = 'stopcombat', target = t })
+            if t then toSelf(t, { kind = 'stopcombat', target = obj }) end
         else
-            -- StopCombat from ONE character's script ends the fight with THAT character only;
+            -- StopCombat from ONE character's script ends the fight with THAT character and the
+            -- actor's fights with NPCs and creatures (finding 064: Falco went on fighting Baslod);
             -- a fight another player is in goes on.
-            if avatar then toSelf(obj, { kind = 'stopcombat', target = avatar }) end
+            toSelf(obj, { kind = 'stopcombat', target = avatar, npcs = true })
         end
     elseif kind == 'aisetting' or kind == 'spell' then
         toSelf(obj, { kind = kind, args = a })
@@ -126,6 +151,28 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
         pcall(mp.castSpell, obj, a.spell, target)
     elseif kind == 'resurrect' then
         pcall(mp.resurrect, obj)
+    elseif kind == 'werewolf' then
+        -- OT3-1652 (finding 176): BecomeWerewolf / UndoWerewolf from a client-class script
+        -- (Hircine's hounds, the Skaal siege, Heart-Fang): the peer's actor takes the form, so
+        -- its claws take health. mp.setWerewolf applies only a change (a repeat is a no-op).
+        if type(a.on) ~= 'boolean' or not mp.setWerewolf then mirror('werewolf:bad'); return end
+        pcall(mp.setWerewolf, obj, a.on)
+    elseif kind == 'drop' then
+        -- OT3-1659 (finding 177): a client-class script's Drop on the peer's actor (slaveScript,
+        -- eleedalScript: a freed slave's bracers). mp.dropItem drops up to what the actor carries;
+        -- the item lands beside the avatars and onItemActive reports it to everyone.
+        local n = tonumber(a.count)
+        if type(a.item) ~= 'string' or not n or n < 1 or not mp.dropItem then mirror('drop:bad'); return end
+        -- Named first: the item appears for it out of every avatar's report range (S'Vandra stands
+        -- 648 u from the dome's entrance), and objects.onItemActive reports it as the world's.
+        pcall(function() require('scripts.mp.objects').expectOrderDrop(obj, a.item, math.floor(n)) end)
+        pcall(mp.dropItem, obj, a.item, math.floor(n))
+    elseif kind == 'arm' then
+        -- OT3-1665 (finding 183): a client-class script armed the peer's actor (SadriFight: Golena
+        -- Sadri's paralysis arrows). mp.armItem tops it up to the count, never above.
+        local n = tonumber(a.count)
+        if type(a.item) ~= 'string' or not n or n < 1 or n > 100 or not mp.armItem then mirror('arm:bad'); return end
+        pcall(mp.armItem, obj, a.item, math.floor(n))
     else
         mirror(tostring(kind) .. ':unknown')
         return

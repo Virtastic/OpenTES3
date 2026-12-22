@@ -15,6 +15,7 @@ local json = require('scripts.mp.json')
 local net = require('scripts.mp.net')
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278: isolated steps, handlers, batch entries
+local stageanims = require('scripts.mp.stageanims') -- OT3-1063 finding 186
 local l10n = require('scripts.mp.l10n') -- OT3-721: notices are message codes (rendered by player.lua)
 
 -- Helpers that would each cost one of the main chunk's 200 locals (Lua's hard limit; global.lua
@@ -319,6 +320,9 @@ local isChargenCell = shared.isChargenCell -- the sanctuary objects.lua and the 
 local PUPPET_TEMPLATE_ID = 'villager_00' -- demo NPC record (race "Imperial"), neutral kit
 
 local puppets = {} -- id -> {obj=GameObject, name=string}
+-- OT3-99 nameplates (pushNameplates below). OT3-1066: `dirty` = a body was spawned or removed:
+-- the list goes out on the next tick, not up to 0.5 s later (a removed body kept its plate).
+local plateState = { titles = {}, sig = nil, dirty = false }
 -- body object id -> player id: "is this actor a puppet?" is asked for every active actor
 -- several times a second (actors.lua actorsByCell), and a scan of every puppet per actor was
 -- ~1000 binding calls a pass with a crowd of 20 (#159 s177).
@@ -399,9 +403,32 @@ end
 -- or a jump. It still swings, blocks and readies from the owner's inputs (avatar.lua), and
 -- NPCs fight and see it where the player really is. Only on a real move: a still player costs
 -- nothing, and a body mid-swing is not nudged for a rounding error.
+-- OT3-1084: A RESPAWN IS ONE MOVE. The server stands the body up at the respawn point
+-- (MP_AvatarResurrect) a few hundred ms before the owner's own game gets there: until then every
+-- pose the owner sends is still the death spot. Placed on those, the body went straight back to
+-- its killer (and, placed in the same frame, it made the respawn's own teleport refused and
+-- retried: live 2026-12-01 04:00:46 and 04:02:13, Control's two deaths). So a respawn holds the
+-- placement until the owner's pose comes within RESPAWN_HOLD_NEAR of the respawn point (they
+-- arrived) or RESPAWN_HOLD_S passes (they never did: the poses rule again).
+local RESPAWN_HOLD_S = 10
+local RESPAWN_HOLD_NEAR = 256 -- player.lua SNAP_DIST: nearer is the owner walking there
+local respawnHolds = {} -- id -> { x, y, z, until_ }
+kit.respawnHolds = respawnHolds
+function kit.holdForRespawn(id, pose, now)
+    respawnHolds[id] = { x = pose.x, y = pose.y, z = pose.z, until_ = now + RESPAWN_HOLD_S }
+end
 function kit.placeAvatar(obj, id, e)
     local key = remoteCell[id]
     if not key or isChargenCell(key) or not obj:isValid() then return end -- the chargen sanctuary
+    local hold = respawnHolds[id]
+    if hold then
+        local dx, dy, dz = e.x - hold.x, e.y - hold.y, e.z - hold.z
+        if dx * dx + dy * dy + dz * dz <= RESPAWN_HOLD_NEAR * RESPAWN_HOLD_NEAR or core.getRealTime() > hold.until_ then
+            respawnHolds[id] = nil
+        else
+            return -- the owner's game has not reached the respawn point yet: a stale pose
+        end
+    end
     local tgt = util.vector3(e.x, e.y, e.z)
     local okp, cur = pcall(function() return obj.position end)
     if okp and cur and (cur - tgt):length2() <= 4 then return end -- within 2 units
@@ -679,12 +706,21 @@ end
 -- then lets the body touch only base refs and that phase's (mwphysics/phasefilter.hpp). No key
 -- -- every unphased cell -- leaves the avatar untagged, colliding with everything as before.
 local avatarPhase = {} -- playerId -> phase key for the cell they are in
+-- Finding 120 (OT3-1584): A PRIVATE SPAWN IS MET BY ITS OWN WORLD ONLY. A character's script actor
+-- (the Dome of Serlyn fabricant, a sleeper's assassin) is shown only to the players who see that
+-- character's world, but it stood on this engine untagged (or in a phase friends share), so a
+-- friend's avatar fought a body their client was never shown. The server tags the spawn
+-- `own:<world>` (mpQuestSpawn) and, while that world has one, names the same key for every avatar
+-- that sees it (AvatarOwn); the engine lets only those two meet (mwmp/phases.hpp).
+local avatarOwn = {} -- playerId -> 'own:<charId>' while their world has a private spawn
 local function applyAvatarPhase(id)
     if not (mp.isSystem() and mp.setRefPhases) then return end
     local p = puppets[id]
     if not (p and p.obj:isValid()) then return end
     local key = avatarPhase[id]
-    pcall(mp.setRefPhases, p.obj, key and { key } or {})
+    local keys = key and { key } or {}
+    if avatarOwn[id] then keys[#keys + 1] = avatarOwn[id] end
+    pcall(mp.setRefPhases, p.obj, keys)
 end
 local function noteAvatarPhase(id, key)
     if not mp.isSystem() then return end
@@ -696,6 +732,7 @@ local function despawnPuppet(id)
     local p = puppets[id]
     if not p then return end
     puppets[id] = nil
+    plateState.dirty = true -- OT3-1066: its plate goes now, not at the next 0.5 s push
     pcall(combat.noteAvatarBody, p.obj, false) -- OT3-164
     if mp.isSystem() and mp.setAvatarPlayer then pcall(mp.setAvatarPlayer, p.obj, 0) end -- OT3-283
     if mp.isSystem() and mp.setRefPhases then pcall(mp.setRefPhases, p.obj, {}) end -- OT3-207: drop the body's tag
@@ -752,6 +789,14 @@ local function spawnPuppet(id, pose)
     end
     if type(pose) ~= 'table' then return end
     if not poseInView(pose) then return end -- the next pose in range spawns it (480)
+    -- OT3-1066: ON A CLIENT, NO BODY FOR A PLAYER WHOSE KNOWN CELL WE CANNOT SEE. A client puts
+    -- every puppet in ITS OWN cell (destCellArg) at the pose's coordinates, and MP_MoveBatch
+    -- spawns with no cell test of its own: after we take a door, the server -- which has not
+    -- heard our cell change yet -- still batches the poses of the room we left, and each one
+    -- built a body (and a nameplate) at the old room's coordinates inside the new one until the
+    -- server's leave-view caught up; poseInView passes anything while we stand indoors. A
+    -- player with no known cell (a first sighting outdoors) still spawns, as before.
+    if not mp.isSystem() and remoteCell[id] ~= nil and not visibleFrom(ownCellKeyCache, remoteCell[id]) then return end
     -- ON THE PEER, NO CELL MEANS NO SPAWN. Falling back to destCellArg() puts the avatar in
     -- the PEER's own cell at the player's coordinates -- interior coords in an exterior, say
     -- -- and its pose stream then hard-snaps the owner into the void. The PlayerCellChange
@@ -809,6 +854,7 @@ local function spawnPuppet(id, pose)
     end
     puppets[id] = { obj = obj, name = name }
     puppetBodies[obj.id] = id
+    plateState.dirty = true -- OT3-1066: the plate follows the NEW body (pushNameplates signs it)
     -- OT3-283: the engine maps this body to its player, so a kill or hit it lands hands that
     -- player to the victim's OnDeath / OnPCHitMe run (mwmp/puppets.hpp CauseTrigger).
     if mp.isSystem() and mp.setAvatarPlayer then pcall(mp.setAvatarPlayer, obj, id) end
@@ -829,6 +875,8 @@ local function spawnPuppet(id, pose)
     if mp.isSystem() then actors.refollow(id, obj) end -- companions aim at the new body
     av.pushAvatarPolicy()
     av.applyAvatarDoc(id) -- Phase 2b: a doc that arrived before the body existed lands now
+    -- OT3-1063 (finding 013): what this player is under goes on the new body (once it is placed).
+    if not mp.isSystem() and av.observedActives[id] and next(av.observedActives[id]) then av.activesReplay[id] = true end
     print('[mp] puppet spawned for ' .. name .. ' (#' .. tostring(id) .. ')')
     -- Identity that arrived before the spawn applies now, so the first visible frame
     -- already has the right look/equipment/health.
@@ -883,7 +931,15 @@ local function revivePuppet(id, cellArg, pose)
     local okD, wasDead = pcall(types.Actor.isDead, p.obj)
     if okD and wasDead then p.falls = (p.falls or 0) + 1 end
     pcall(mp.resurrect, p.obj)
-    if pose then tryTeleport(p.obj, cellArg, util.vector3(pose.x, pose.y, pose.z)) end
+    if pose then
+        -- OT3-1084: a body the peer placed on its owner's pose earlier in this frame is already
+        -- mid-teleport (count 0 until the frame ends): queue the respawn for the next tick rather
+        -- than have it refused. The placement then holds off until the owner arrives (placeAvatar).
+        local okc, n = pcall(function() return p.obj.count end)
+        local to = util.vector3(pose.x, pose.y, pose.z)
+        if okc and n == 0 then retry.queue(p.obj, cellArg, to) else tryTeleport(p.obj, cellArg, to) end
+        if mp.isSystem() then kit.holdForRespawn(id, pose, core.getRealTime()) end
+    end
     pcall(function() p.obj:sendEvent('MP_Revive', {}) end)
     pushStatsToPuppet(id)
 end
@@ -950,6 +1006,18 @@ local function mirrorPuppets()
                 name = rec and rec.name or p.name, eq = eq, actives = actives, dead = okD and dead or false, were = okW and were == true or false,
                 vamp = okV and vamp == true or false, falls = p.falls or 0,
                 flags = lastFlags[id] or 0, jumps = jumpEdges[id] or 0, stance = okS and st or -1 }
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            -- OT3-1538: what DRAWS this friend see-through, as the engine holds it (mp.testActorFade:
+            -- the Invisibility modifier and Chameleon magnitude in its MagicEffects, the Animation's
+            -- alpha). `actives` says the relay landed; this says the effect reached the renderer.
+            if mp.testActorFade then
+                local okF, f = pcall(mp.testActorFade, p.obj)
+                local inv, cham, alpha = tostring(okF and f or ''):match('^([^,]+),([^,]+),([^,]+)$')
+                if inv then
+                    m[kit.idKey(id)].fade = { inv = tonumber(inv), cham = tonumber(cham), alpha = tonumber(alpha) }
+                end
+            end
+            -- @testhook end
         end
     end
     mp.set('puppets', json.encode(m))
@@ -1415,7 +1483,6 @@ end
 -- here; the rank NAME comes from our own game data, never from the wire. The player script
 -- (nameplates.lua) projects the bodies we hand it. Re-sent only when the set of bodies or a
 -- title changed (a GameObject cannot be hashed, so the signature is ids + titles).
-local plateState = { titles = {}, sig = nil }
 local function rankTitle(t)
     if not t or t.faction == nil then return nil end
     local ok, name = pcall(function() return core.factions.records[t.faction].ranks[t.rank].name end)
@@ -1428,15 +1495,30 @@ local function pushNameplates()
     if mp.isSystem() then return end
     local player = playerScript()
     if not player then return end
+    plateState.dirty = false
     local list, parts = {}, {}
     for id, p in pairs(puppets) do
-        local title = rankTitle(plateState.titles[id])
-        -- OT3-278: sneaking (the pose's posture bit 1) hides a non-party plate beyond a few steps.
-        local sneak = math.floor((lastFlags[id] or 0) / 2) % 2 == 1
-        local tr = plateState.titles[id] or {}
-        list[#list + 1] = { id = id, name = p.name, title = title, obj = p.obj, sneak = sneak or nil, level = tr.level, friend = tr.friend }
-        parts[#parts + 1] = tostring(id) .. '=' .. tostring(title) .. ':' .. tostring(p.name) .. (sneak and ':s' or '')
-            .. ':' .. tostring(tr.level) .. (tr.friend and ':f' or '')
+        -- OT3-1066: ONLY A LIVE BODY OF A PLAYER WE CAN SEE. The signature used to be ids and
+        -- titles alone, so a body replaced inside one push period (a look-change rebuild, a
+        -- leave-view and re-entry, the stale-handle drop in MP_MoveBatch) left the plate on the
+        -- OLD object: removed (count 0, still valid, still at its last spot) or disabled by a
+        -- refused remove -- a name standing where the player no longer was, until a title or a
+        -- sneak changed. The body's object id is now part of the signature. And no plate for a
+        -- player whose cell is not visible from ours or is the chargen sanctuary.
+        local key = remoteCell[id]
+        local okB, oid = pcall(function()
+            if not p.obj:isValid() or p.obj.enabled == false then return nil end
+            return tostring(p.obj.id)
+        end)
+        if okB and oid and not isChargenCell(key) and (key == nil or visibleFrom(ownCellKeyCache, key)) then
+            local title = rankTitle(plateState.titles[id])
+            -- OT3-278: sneaking (the pose's posture bit 1) hides a non-party plate beyond a few steps.
+            local sneak = math.floor((lastFlags[id] or 0) / 2) % 2 == 1
+            local tr = plateState.titles[id] or {}
+            list[#list + 1] = { id = id, name = p.name, title = title, obj = p.obj, sneak = sneak or nil, level = tr.level, friend = tr.friend }
+            parts[#parts + 1] = tostring(id) .. '=' .. tostring(title) .. ':' .. tostring(p.name) .. (sneak and ':s' or '')
+                .. ':' .. tostring(tr.level) .. (tr.friend and ':f' or '') .. '@' .. oid
+        end
     end
     table.sort(parts)
     local sig = table.concat(parts, ',')
@@ -1452,11 +1534,13 @@ local function puppetTick()
         local key = shared.cellKeyOf(player.cell)
         if key ~= ownCellKeyCache then
             ownCellKeyCache = key
+            plateState.dirty = true -- OT3-1066: who may have a plate is judged from our cell
             pcall(function() mp.set('cell', tostring(key)) end) -- scenario mirror
             -- OT3-278: each isolated: the new cell is already remembered above, so one that
             -- threw lost the cell change for the ones after it (no retry).
             guard.step('puppetTick.refreshVisibility', refreshVisibility)
             if net.state == 'Joined' then
+                objects.noteCellChange(key) -- OT3-1676: crossState= starts here
                 guard.step('puppetTick.quests.onCellChanged', quests.onCellChanged)
                 guard.step('puppetTick.worldmp.onCellEntered', worldmp.onCellEntered, key)
             end
@@ -1468,6 +1552,8 @@ local function puppetTick()
         guard.step('puppetTick.pushNameplates', pushNameplates)
         -- OT3-278: ghosts and (flags.playerCollision off) strangers do not block us.
         pcall(require('scripts.mp.ghosts').syncBodies, puppets)
+    elseif plateState.dirty then -- OT3-1066: a body came or went: its plate follows on this tick
+        guard.step('puppetTick.pushNameplates', pushNameplates)
     end
 end
 
@@ -1482,6 +1568,7 @@ local function start()
     objects.init({
         playerFn = playerScript,
         cellDeathsFn = function(cellKey, keys) actors.noteCellDeaths(cellKey, keys) end,
+        netActorPlacedFn = function(obj, cellKey) actors.puppetNetActor(obj, cellKey) end, -- OT3-1477
         heldCellsFn = function() return actors.heldCells() end,
         memberVarFn = function(data) quests.handlers.MP_MemberVarUpdate(data) end,
         allAvatarsFn = function()
@@ -1500,6 +1587,9 @@ local function start()
         -- headless sim peer rather than something that needs guarding at the call site.
         noticeFn = notice,
         phaseRefusedFn = function(target) toPlayer('MP_PhaseRefused', { target = target }) end, -- OT3-273
+        atContentHomeFn = function(obj) return actors.atContentHome(obj) end, -- OT3-1063 (finding 048)
+        carryAwayFn = function(obj, cellKey, m, why) return actors.carryAway(obj, cellKey, m, why) end,
+        homeUnlessFiledFn = function(cellKey, filed) return actors.homeUnlessFiled(cellKey, filed) end, -- OT3-1063 (finding 049)
     })
     -- M4 shared-NPC authority hub (see scripts/mp/actors.lua). isMpPuppetFn tells the actor
     -- sampler which active actors are remote-PLAYER puppets (driven by player move frames) so
@@ -1510,7 +1600,10 @@ local function start()
         -- by net id on the actor stream (actors.lua actorAddr / actorOf).
         netIdOf = objects.netIdOf,
         objOfNet = objects.objOfNet,
+        resolveInCellFn = objects.resolveInCell, -- finding 130 (OT3-1594): cross-cell member-write targets
         requestNetActor = function(obj, cellKey, phases) objects.requestSpawn(obj, nil, cellKey, false, true, phases) end, -- OT3-805
+        phaseHomeFn = objects.phaseHomeOf, -- OT3-1165: the cell whose phase view tagged an actor
+        anyPhaseHomeFn = objects.anyPhaseHome,
         avatarPhaseFn = function(id) return avatarPhase[id] end, -- OT3-819: the phase of an avatar a summoner fights
         ownCellKeyFn = function() return ownCellKeyCache end,
         ownIdFn = function() return net.state == 'Joined' and net.playerId or nil end,
@@ -1658,6 +1751,8 @@ local function start()
             -- before the drop), so the restore must not grant the doc's "shortfall" back.
             local liveEngine = wasJoined and net.authPath == 'resume'
             wasJoined = true
+            -- OT3-1063 (finding 022): our id in the engine's party table (PartyState may come first).
+            if not mp.isSystem() then pcall(mp.setLocalPlayer, net.playerId or 0) end
             -- OT3-987: whether this welcome carried a record, for identity.lua (player context):
             -- its appearance waits for that record to be applied instead of sending the boot
             -- template's look. Written here, in the call that makes the session Joined, so the
@@ -1674,6 +1769,7 @@ local function start()
                 net.playerRecord = nil
                 -- OT3-278 (state F9): a returning character's MWScript waits for its restore.
                 if not mp.isSystem() then toPlayer('MP_ScriptGate', { on = true }) end
+                av.holdPreRestoreToggles(true) -- OT3-1580: and its pre-restore toggles are not its facts
             end
         elseif state == 'Failed' then
             local whyMsg = FAIL_TEXT[net.lastError] and l10n.msg(FAIL_TEXT[net.lastError])
@@ -1698,6 +1794,7 @@ local function start()
             -- unsimulated world to rubber-band exactly as they did on a first join. The new
             -- world's own SimReady answers this on arrival.
             mp.set('simReady', '0')
+            av.holdPreRestoreToggles(false) -- OT3-1580: the next Welcome decides again
             av.lastSimReady = nil
             roster = {}
             mirrorRoster()
@@ -1711,6 +1808,12 @@ local function start()
             -- viewer (no GhostActorEnd comes), and a restarted server hands the same gids to
             -- other targets. The next session's subscriptions draw them again.
             pcall(require('scripts.mp.ghosts').reset)
+            -- OT3-1063 (finding 022): the old session's party and player id (the next PartyState
+            -- names them again).
+            if not mp.isSystem() then
+                pcall(mp.setPlayerParties, {})
+                pcall(mp.setLocalPlayer, 0)
+            end
             -- OT3-278: the server ended our trade, released our locks and closed our barter
             -- session; the player script closes every window and overlay that belonged to them.
             toPlayer('MP_SessionReset', {})
@@ -1785,6 +1888,12 @@ local eventHandlers = {
     MP_InviteReceived = function(data) toPlayer('MP_InviteReceived', data) end,
     MP_PartyState = function(data)
         pcall(require('scripts.mp.ghosts').setParty, data) -- OT3-278: party members stay solid
+        -- OT3-1063 (finding 022): the engine's party rule on this client (the peer has PvpPairs pt):
+        -- a party member's companion is no witness to our theft or pickpocket (commitCrime).
+        if not mp.isSystem() then
+            pcall(mp.setLocalPlayer, net.playerId or 0)
+            pcall(mp.setPlayerParties, require('scripts.mp.forkrule').partyTableOf(data))
+        end
         toPlayer('MP_PartyState', data)
     end,
     -- OT3-273: the world this player sees moved (party anchor). player.lua folds it into the
@@ -1910,6 +2019,10 @@ local eventHandlers = {
     MP_SelfSkillUse = function(data)
         toPlayer('MP_SelfSkillUse', data)
     end,
+    -- OT3-1093: how the peer's roll went for our own blow (combat.lua: a miss cue on the body we hit).
+    MP_SelfBlow = function(data)
+        combat.onSelfBlow(data)
+    end,
     -- OT3-322: a cure the server refused (no cause it saw): our sheet goes back to the record.
     MP_SelfAttrDamage = function(data)
         toPlayer('MP_SelfAttrDamage', data)
@@ -1929,9 +2042,19 @@ local eventHandlers = {
         local player = playerScript()
         if not player or not data or type(data.itemStates) ~= 'table' then return end
         local inventory = types.Actor.inventory(player)
+        local captured = false
         for rid, bucket in pairs(data.itemStates) do
-            pcall(applyItemStates, inventory, worldmp.toLocal(rid), bucket)
+            local localId = worldmp.toLocal(rid)
+            local okB, before = pcall(reconcile.soulUnits, inventory, localId, types.Item.itemData)
+            pcall(applyItemStates, inventory, localId, bucket)
+            local okA, after = pcall(reconcile.soulUnits, inventory, localId, types.Item.itemData)
+            if okB and okA and after > before then captured = true end
         end
+        -- OT3-1063 finding 051: a creature that died under our Soul Trap died on the peer, whose
+        -- body of us (the caster) holds the gem it filled; the engine says "sSoultrapSuccess" only
+        -- when the caster is ITS player, so we never heard it. A soul this report put in one of
+        -- our gems is that capture: vanilla's line, once per report.
+        if captured then pcall(function() notice(core.getGMST('sSoultrapSuccess')) end) end
         -- seq (OT3-278): handed to the player script, whose next inventory snapshot -- taken after
         -- this write -- echoes it as statesSeen (identity.lua), so the server can tell a claim
         -- about a stack from one that predates the peer's latest wear on it.
@@ -1944,6 +2067,12 @@ local eventHandlers = {
     -- OT3-207: a stage moved this player to another phase of the cell they stand in.
     MP_AvatarPhase = function(data)
         if data and data.id then noteAvatarPhase(data.id, data.phase) end
+    end,
+    -- Finding 120: the private-spawn key of the world this avatar sees ('' = none).
+    MP_AvatarOwn = function(data)
+        if not (mp.isSystem() and data and data.id) then return end
+        avatarOwn[data.id] = (type(data.own) == 'string' and data.own ~= '') and data.own or nil
+        applyAvatarPhase(data.id)
     end,
 
     MP_AvatarResurrect = function(data)
@@ -1968,6 +2097,7 @@ local eventHandlers = {
     -- OT3-278 (state F9): the server has sent the whole restore set (after GlobalScriptsSync).
     MP_RestoreDone = function()
         toPlayer('MP_ScriptGate', { done = true })
+        av.holdPreRestoreToggles(false) -- OT3-1580: scripts run on the restored state from here
     end,
     MP_SelfTalkedTo = function(data)
         local player = playerScript()
@@ -2089,6 +2219,7 @@ local eventHandlers = {
         if not (okv and valid) then return end
         local player = playerScript()
         if not player then return end
+        actors.alarmOnArrest(guard) -- OT3-1063 (015): the arrest greeting, not "turned yourself in"
         toPlayer('MP_OpenDialogue', { target = guard })
     end,
 
@@ -2103,11 +2234,56 @@ local eventHandlers = {
     -- are mirrored, and a local Damage Health on it would fight that mirror.
     MP_AvatarActiveSpells = function(data)
         if not data or not data.id then return end
+        local observer = not (mp.isSystem())
+        -- OT3-1063 (finding 013): AN OBSERVER REMEMBERS WHAT EACH PLAYER IS UNDER, body or no
+        -- body. The catch-up (a resync: the server hands it over whenever that player comes into
+        -- view) often lands before the body exists or just before a look rebuilds it, and a
+        -- rebuilt body starts bare; spawnPuppet then queues the replay (activesReplayTick).
+        if observer and not data.replay then
+            local seen = av.observedActives[data.id]
+            if data.resync or not seen then seen = {}; av.observedActives[data.id] = seen end
+            -- The owner's instance key (a string on the wire; a number keyed as '%.0f').
+            local function opKey(sp, i)
+                local k = sp.key
+                if k == nil then k = sp.id or i end
+                return type(k) == 'number' and string.format('%.0f', k) or tostring(k)
+            end
+            for i, sp in ipairs(data.add or {}) do
+                if type(sp) == 'table' then local k = opKey(sp, i); seen[k] = sp end
+            end
+            for _, sp in ipairs(data.remove or {}) do
+                if type(sp) == 'table' then
+                    local k = sp.key ~= nil and opKey(sp, 0) or nil
+                    if k and seen[k] then
+                        seen[k] = nil
+                    else
+                        for k, v in pairs(seen) do if v.id == sp.id then seen[k] = nil; break end end
+                    end
+                end
+            end
+        end
         local p = puppets[data.id]
         if not (p and p.obj and p.obj:isValid()) then return end
+        -- A body not placed yet takes the whole set next frame instead (activesReplayTick).
+        if observer and data.resync and not data.replay and not p.obj.cell then
+            av.activesReplay[data.id] = true
+            return
+        end
         local spells = types.Actor.activeSpells(p.obj)
-        local observer = not (mp.isSystem())
         av.ownerActive[data.id] = av.ownerActive[data.id] or {}
+        -- A RESYNC IS THE WHOLE SET: what the body carries from before goes first (its glows too),
+        -- so a set handed over twice is applied once.
+        if observer and data.resync then
+            av.ownerActive[data.id] = {}
+            pcall(function()
+                local old = {}
+                for _, active in pairs(spells) do
+                    if active.temporary and active.activeSpellId then old[#old + 1] = active.activeSpellId end
+                end
+                for _, aid in ipairs(old) do spells:remove(aid) end
+            end)
+            pcall(function() p.obj:sendEvent('MP_EffectFx', { reset = true }) end)
+        end
         for _, sp in ipairs(data.add or {}) do
             local localId = sp.id and worldmp.toLocal(sp.id)
             local effects = sp.effects or {}
@@ -2127,12 +2303,28 @@ local eventHandlers = {
                 end)
                 if not ok then print('[mp] avatar active effect add failed: ' .. tostring(err)) end
             end
+            -- OT3-1063 (finding 012): and what it SHOWS on this observer's puppet: the burst of
+            -- what was applied (not on a join's resync: those were cast before we looked), and
+            -- the glow of a shield or a burning body, which is never applied to a copy.
+            if observer and localId then
+                local fx = av.effectFxOf(localId, sp.effects or {})
+                if fx and (#fx.glow > 0 or (#fx.burst > 0 and #effects > 0 and not data.resync)) then
+                    pcall(function()
+                        p.obj:sendEvent('MP_EffectFx', {
+                            burst = (not data.resync and #effects > 0) and fx.burst or nil,
+                            glow = #fx.glow > 0 and { key = localId, ids = fx.glow, ttl = fx.ttl, sound = not data.resync } or nil,
+                        })
+                    end)
+                end
+            end
         end
         -- remove() takes the INSTANCE id (activeSpellId), not the record id, and the peer's
         -- instance is its own: find it by record. Every instance of that record goes, which
         -- is the same caveat as stacking above and costs nothing real.
         for _, sp in ipairs(data.remove or {}) do
             local localId = sp.id and worldmp.toLocal(sp.id)
+            -- OT3-1063 (finding 012): one instance's glow off (the puppet ignores a key it has no glow for).
+            if observer and localId then pcall(function() p.obj:sendEvent('MP_EffectFx', { unglow = localId }) end) end
             if localId and av.ownerActive[data.id][localId] then
                 av.ownerActive[data.id][localId] = av.ownerActive[data.id][localId] - 1
                 if av.ownerActive[data.id][localId] <= 0 then av.ownerActive[data.id][localId] = nil end
@@ -2346,7 +2538,12 @@ local eventHandlers = {
         if not ok then
             print('[mp] party follow teleport failed: ' .. tostring(err))
             notice(l10n.msg('cl.travel.follow_failed'))
+            return
         end
+        -- Finding 082: the trip's hours, rested and advanced as the Travel window does for the
+        -- leader (the player script banks what they heal, as the sleep: hook does).
+        local hours = math.max(0, math.min(math.floor(tonumber(data.hours) or 0), 24))
+        if hours > 0 then toPlayer('MP_TravelRest', { hours = hours }) end
     end,
 
     MP_ChatMessage = function(data)
@@ -2415,6 +2612,8 @@ local eventHandlers = {
             end
         end
         despawnPuppet(data.id)
+        av.observedActives[data.id] = nil -- OT3-1063: gone for good, and a rejoin is caught up afresh
+        av.activesReplay[data.id] = nil
         actors.forgetFollowers(data.id) -- gone for good: their companions stop being theirs
         remoteCell[data.id] = nil
         lastPose[data.id] = nil
@@ -2433,6 +2632,7 @@ local eventHandlers = {
         av.lastInputSeq[data.id] = nil
         -- OT3-278: and the rest keyed by player id.
         avatarPhase[data.id] = nil
+        avatarOwn[data.id] = nil
         av.forgetPlayer(data.id)
         mirrorRoster()
     end,
@@ -2567,6 +2767,7 @@ local eventHandlers = {
                     if not pcall(function() p.obj:sendEvent('MP_Pose', e) end) then
                         pcall(function() puppetBodies[p.obj.id] = nil end)
                         puppets[e.id] = nil
+                        plateState.dirty = true -- OT3-1066: no plate left on the stale handle
                     end
                 end
             end
@@ -2648,8 +2849,13 @@ local eventHandlers = {
                 -- leaves the followers to walk, as vanilla does: carried, an escort guide ahead
                 -- of its charge was put back on the charge's spot and stood there (s340).
                 local isSystem = mp.isSystem()
-                local carry = isSystem and not shared.followersWalkTo(prevCell, data.cellKey, from, data)
+                -- Finding 025: a Recall or an Intervention (`alone`) leaves them where they stood.
+                local carry = isSystem and shared.carriesFollowers(prevCell, data.cellKey, from, data)
                 -- OT3-1004: then each steps aside, a body's width behind the leader (askCarrySpots).
+                -- Finding 084: and its summons, gathered before the body moves (actors.summonsOf).
+                -- Vanilla's rule for them: within FOLLOW_RANGE, fighting or not (getFollowers'
+                -- includeHostiles for the player).
+                local summons = carry and actors.summonsOf(p.obj) or nil
                 local carryFollowers = carry and function()
                     local carried = {}
                     for _, follower in pairs(actors.followersOf(data.id)) do
@@ -2657,6 +2863,12 @@ local eventHandlers = {
                             if tryTeleport(follower.obj, dest, util.vector3(data.x, data.y, data.z)) then
                                 carried[#carried + 1] = follower.obj
                             end
+                        end
+                    end
+                    for _, s in ipairs(summons or {}) do
+                        local okN, near = pcall(function() return s:isValid() and (s.position - from):length() <= FOLLOW_RANGE end)
+                        if okN and near and tryTeleport(s, dest, util.vector3(data.x, data.y, data.z)) then
+                            carried[#carried + 1] = s
                         end
                     end
                     askCarrySpots(data.id, p.obj, dest, data.cellKey, data, carried)
@@ -2768,6 +2980,12 @@ local eventHandlers = {
         if not data.standUp then teleportPlayerTo(data) end
         toPlayer('MP_DoResurrect', { restoreHp = data.restoreHp == true, standUp = data.standUp == true, hp = data.hp, weakened = data.weakened == true,
             fatigueFraction = data.fatigueFraction, protectMs = data.protectMs }) -- OT3-294: a hold revive's stand-up
+    end,
+
+    -- OT3-1076: the wait before a respawn {leftMs, totalMs} (server core/deathwait.ts): the
+    -- player script shows it (scripts/mp/deathwait.lua). Never on the sim peer.
+    MP_PlayerDeathWait = function(data)
+        if not mp.isSystem() then toPlayer('MP_PlayerDeathWait', data) end
     end,
 
     -- OT3-294: downed and hold-to-revive (PROTOCOL.md). player.lua (scripts/mp/downed.lua) owns
@@ -3043,6 +3261,23 @@ local eventHandlers = {
         mp.set('chestAdopted', 'o:' .. tostring(best.id))
     end,
 
+    -- OT3-1619: chest:pick -- the adopted chest unlocked silently, as a lockpick does: no script
+    -- runs and nothing is sent here; the lock watch chest:open armed reports the hand unlock.
+    mpTestChestPick = function()
+        if not (chestObj and chestObj:isValid()) then print('[mp] mpTestChestPick: no adopted chest'); mp.set('chestPicked', 'none'); return end
+        local ok, err = pcall(function() types.Lockable.unlock(chestObj) end)
+        print(string.format('[mp] mpTestChestPick: %s id=%s %s', tostring(chestObj.recordId), tostring(chestObj.id), ok and 'unlocked' or tostring(err)))
+        mp.set('chestPicked', ok and ('o:' .. tostring(chestObj.id)) or 'failed')
+    end,
+
+    -- OT3-1619: chest:locked -- is the adopted chest locked on this engine? chestLocked = true |
+    -- false | none.
+    mpTestChestLocked = function()
+        if not (chestObj and chestObj:isValid()) then mp.set('chestLocked', 'none'); return end
+        local ok, locked = pcall(function() return types.Lockable.isLocked(chestObj) end)
+        mp.set('chestLocked', ok and tostring(locked == true) or 'none')
+    end,
+
     -- Open the chest formally (ContainerOpen with a contents snapshot; the first opener's
     -- snapshot becomes canonical server-side).
     mpChestOpen = function(data)
@@ -3130,6 +3365,11 @@ local eventHandlers = {
             if not (player and chestObj and chestObj:isValid()) then mp.set('chestTakeAll', 'no-chest'); return end
             local store = types.Actor.objectIsInstance(chestObj) and types.Actor.inventory(chestObj)
                 or types.Container.content(chestObj)
+            -- OT3-1063 (finding 160): the Container window resolves the store before a hand moves
+            -- anything; this seam has no window. A moveInto out of an UNRESOLVED chest is undone
+            -- by the delayed removal's resolve() (the record's list refilled): the item lands in
+            -- the pack AND stays in the chest, and the watch sees no change (s1564, s1559).
+            if types.Container.objectIsInstance(chestObj) then pcall(function() store:resolve() end) end
             local moved, stacks = 0, 0
             for _, item in ipairs(store:getAll()) do
                 if wholeId == '*' or item.recordId == wholeId then
@@ -3159,6 +3399,10 @@ local eventHandlers = {
         if data.playerId then
             local p = puppets[data.playerId]
             victim = p and p.obj:isValid() and p.obj or nil
+        elseif data.net then
+            -- OT3-1163 (s1320): that one body, even dead here.
+            local o = objects.objOfNet(data.net)
+            victim = o and o:isValid() and o or nil
         elseif data.record then
             -- Several bodies can share a record (two scribs in one cell): prefer the one we
             -- puppet -- the body everyone sees -- over a local-only twin, like a real swing at
@@ -3247,6 +3491,16 @@ local eventHandlers = {
             { damagehealth = true, firedamage = true, shockdamage = true, frostdamage = true, poison = true }
         local cachedRef = data.beneficial and 'heal' or 'harm'
         local spellId = data.beneficial and testHealSpellId or testCastSpellId
+        -- OT3-1538: castspellat: names the shared spell itself (it must exist in the content).
+        if type(data.spell) == 'string' then
+            spellId = nil
+            pcall(function() local r = core.magic.spells.records[data.spell]; spellId = r and r.id end)
+            if not spellId then
+                print('[mp] mpTestCastAt: no spell ' .. tostring(data.spell))
+                mp.set('castAt', 'no-spell:' .. tostring(data.spell))
+                return
+            end
+        end
         if not spellId then
             local okFind = pcall(function()
                 for _, spell in pairs(core.magic.spells.records) do
@@ -3325,6 +3579,12 @@ local eventHandlers = {
     -- script then takes the ScriptActivate route exactly as a click does (s211).
     -- OT3-878: a ref mid-teleport (count 0) is invisible to the search for that frame: looked for
     -- again each frame for HOOK_REF_WAIT seconds before the miss is said (retry.again).
+    -- OT3-1629 (s1567): the loot window's Dispose of Corpse, through its own handler (TEST_HOOKS).
+    mpTestDisposeCorpse = function()
+        if not mp.testDisposeCorpse then print('[mp] mpTestDisposeCorpse: engine built without OMW_TEST_HOOKS'); return end
+        mp.testDisposeCorpse()
+        print('[mp] mpTestDisposeCorpse: pressed')
+    end,
     mpTestActivate = function(data)
         retry.again(function(last)
             local player = playerScript()
@@ -3366,8 +3626,13 @@ local eventHandlers = {
                 if last then print('[mp] mpTestRunScript: no ref of ' .. tostring(data.id)) end
                 return false
             end
-            print(string.format('[mp] mpTestRunScript: %s id=%s line=%s', tostring(best.recordId), tostring(best.id), tostring(data.line)))
-            local ok, err = pcall(mp.testRunResult, best, tostring(data.line))
+            print(string.format('[mp] mpTestRunScript: %s id=%s line=%s%s', tostring(best.recordId), tostring(best.id), tostring(data.line),
+                data.scope and (' as=' .. tostring(data.scope)) or ''))
+            -- OT3-1578: data.scope runs the line as that script (mwscriptas:), so a client-class
+            -- script's Cast / AddSpell on a puppet is ordered to the holder.
+            local ok, err
+            if data.scope then ok, err = pcall(mp.testRunResult, best, tostring(data.line), tostring(data.scope))
+            else ok, err = pcall(mp.testRunResult, best, tostring(data.line)) end
             if not ok then print('[mp] mpTestRunScript failed: ' .. tostring(err)) end
             return true
         end, 3)
@@ -3565,7 +3830,7 @@ local eventHandlers = {
             name = data.name, acct = data.acct, mode = data.mode, id = data.id,
             target = data.target, kind = data.kind, payload = data.payload,
             reason = data.reason, value = data.value,
-            state = data.state,
+            state = data.state, hours = data.hours, -- finding 082: PartyTravel's trip hours
         })
     end,
 
@@ -3683,6 +3948,9 @@ local eventHandlers = {
     mpActorHitBy = function(data) -- kill credit: who hurt this actor (companion.lua, peer only)
         if mp.isSystem() then actors.noteHitBy(data and data.actor, data and data.attacker) end
     end,
+    mpActorHitPos = function(data) -- OT3-1220 (companion.lua, peer only)
+        if mp.isSystem() and data then actors.noteHitPos(data.actor, data.x, data.y, data.z) end
+    end,
     mpActorTravel = function(data)
         actors.noteTravel(data and data.actor, data and data.dest, data and data.initial)
     end,
@@ -3772,6 +4040,18 @@ local eventHandlers = {
         for id, p in pairs(puppets) do
             if p.obj and p.obj:isValid() and p.obj.id == data.obj.id then
                 mp.sendEvent('AvatarSkillUse', { id = id, skill = data.skill, useType = data.useType or 0 })
+                return
+            end
+        end
+    end,
+    -- OT3-1093: an avatar's melee or ranged blow met a body here and was rolled (companion.lua's
+    -- hit handler on the victim): the owner hears how (AvatarBlow -> SelfBlow), so a miss has
+    -- vanilla's cue on their screen. Any other attacker is nobody's avatar: nothing goes out.
+    mpAvatarBlow = function(data)
+        if not (data and data.obj) then return end
+        for id, p in pairs(puppets) do
+            if p.obj and p.obj:isValid() and p.obj.id == data.obj.id then
+                mp.sendEvent('AvatarBlow', { id = id, ok = data.ok == true })
                 return
             end
         end
@@ -3901,7 +4181,10 @@ local eventHandlers = {
             end
             return out
         end
-        net.outbox.send('PlayerSpellbook', { add = mapped(data.add), remove = mapped(data.remove) }) -- OT3-278
+        local add = mapped(data.add)
+        -- Finding 092: a just-made spell's add goes out at its record's ack (world.lua).
+        if worldmp.spellOnRegister then for _, id in ipairs(pending) do worldmp.spellOnRegister(id) end end
+        net.outbox.send('PlayerSpellbook', { add = add, remove = mapped(data.remove) }) -- OT3-278
         if #pending > 0 then toPlayer('MP_ForgetSpells', { ids = pending }) end
     end,
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
@@ -3990,6 +4273,7 @@ local eventHandlers = {
             end
         end
         pcall(function() (item.count > 1 and item:split(1) or item):moveInto(to) end)
+        if data.share then return end -- OT3-1063: the companion share moves no purse
         pcall(function()
             local gold = types.Actor.getBarterGold(m)
             types.Actor.setBarterGold(m, math.max(0, gold + (data.sell and -value or value)))
@@ -4253,6 +4537,25 @@ guard.handlers(eventHandlers, { mpBody = true })
 -- OT3-278: one sub-tick of onUpdate that throws (a stale object: "Object is not available")
 -- must not abort every tick after it in the frame, frame after frame. Each runs guarded; a
 -- failure is logged with WHICH tick and a traceback, at most once per tick per 5 s.
+-- OT3-1063 (finding 013): a body that was spawned or rebuilt, or one the catch-up reached before
+-- it was placed, is given what its player is under as soon as it stands in a cell: the whole set,
+-- as a resync (no landing burst; what it carried goes first, so a second replay changes nothing).
+local function activesReplayTick()
+    for id in pairs(av.activesReplay) do
+        local p = puppets[id]
+        local okV, valid = pcall(function() return p and p.obj:isValid() end)
+        if not (okV and valid) then
+            av.activesReplay[id] = nil
+        elseif p.obj.cell then
+            av.activesReplay[id] = nil
+            local add = {}
+            for _, sp in pairs(av.observedActives[id] or {}) do add[#add + 1] = sp end
+            if #add > 0 then
+                eventHandlers.MP_AvatarActiveSpells({ id = id, add = add, remove = {}, resync = true, replay = true })
+            end
+        end
+    end
+end
 local tickStep = guard.step -- logs '[mp] onUpdate tick <name> failed: <msg>', rate-limited
 
 return guard.script({
@@ -4267,6 +4570,12 @@ return guard.script({
                 local okq, errq = pcall(quests.onActivate, object, actor)
                 if not okq then print('[mp] quests.onActivate hook error: ' .. tostring(errq)) end
             end
+        end,
+        -- OT3-1063 finding 186: a quest stage's one-shot animation (Akulakhan's collapse) put back
+        -- at its end on every load of its object, from this character's own journal.
+        onObjectActive = function(object)
+            local ok, err = pcall(stageanims.onObjectActive, object)
+            if not ok then print('[mp] stageanims.onObjectActive hook error: ' .. tostring(err)) end
         end,
         onItemActive = function(item)
             if net.state == 'Joined' then
@@ -4300,6 +4609,7 @@ return guard.script({
             tickStep('restoreTick', restoreTick)
             tickStep('restorePositionTick', function() restorePositionTick(core.getRealTime()) end)
             tickStep('puppetTick', puppetTick)
+            tickStep('activesReplayTick', activesReplayTick) -- OT3-1063 finding 013
             tickStep('chargenTick', chargenTick)
             tickStep('chargenSealTick', kit.chargenSealTick) -- OT3-724: no opening replay for a finished character
             if net.state == 'Joined' then

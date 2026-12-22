@@ -83,7 +83,9 @@ path.
   `HARNESS_CPUS`). On 2026-11-16, 5 lanes plus agents gave a load of 118 on 32 cores and clients
   at 1-2 fps, so the game ran slower than real time and timing scenarios failed for load, not code. The OT3-407 *gate* run is the
   exception: it stays at `HARNESS_LANES=1 HARNESS_RETRY=0` on an otherwise idle machine, because
-  timing assertions are load-sensitive.
+  timing assertions are load-sensitive. GPU proof and gate runs use `HARNESS_LANES=1` (hotfix 13
+  finding, 2026-12-04: two lanes on the Arc hung a client at boot for 9+ min), or 2 lanes only with
+  `HARNESS_BOOT_STAGGER` on (one client boot at a time across lanes; unmeasured until the first such run).
 - **The harness renders on the laptop's Intel Arc A750** (OT3-639). `HARNESS_GPU` defaults to
   `auto`: with no NVIDIA runtime and a `/dev/dri/renderD128`, each lane container gets
   `--device /dev/dri`, the host's `render` and `video` groups, and `SMOKE_GL=angle-gpu` (ANGLE
@@ -153,6 +155,25 @@ An agent always researches the graphics overhaul (lighting, textures, meshes, sh
 effects, performance) and keeps `docs/graphics-overhaul/` current (one file per note plus `INDEX.md`). It writes notes only,
 never code (AGENTS.md "Standing research"). If no agent is working Plane OT3-1065, start one. When
 it finishes, merge its notes and start the next.
+
+## Standing agents: respawn FIRST, before anything else
+
+When a standing agent (OT3-1063 or OT3-1065) reports finished, the **very first tool calls of
+the coordinator's next response** create its successor's worktree and spawn the successor, before
+reading its result in detail, before merging, and before any bake, sweep, deploy or triage. No
+other work comes first, however urgent. At every check-in, also confirm that exactly one agent
+is running per standing ticket. (2026-12-01: a graphics agent finished while the coordinator
+was triaging a proof run, and the ticket sat unstaffed for about 20 minutes. The maintainer
+noticed.)
+
+## Ship what is ready: never hold work back (maintainer, 2026-12-01)
+
+Ready, proven work ships on its own, on top of what is live. It never waits for unrelated work
+or for the next bundle. A release is held ONLY for a real regression against what is live, or a
+bug that would hurt players or their data. A new scenario that fails on its first run is a
+ticket, not a reason to hold. When the maintainer changes a gate (for example WebGPU's speed bar,
+replaced by visual parity at 19:20 on 2026-12-01), act on the new gate at once. On 2026-12-01
+WebGPU sat about 12 hours behind a bundling habit; that must not happen again.
 
 ## Process
 

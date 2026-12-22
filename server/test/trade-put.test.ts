@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Economy fixes 2 and 6: a container put takes its item off the server's copy of the pack at
 // the request (wire order), an offered stack cannot leave the pack while its trade is open,
 // a put arriving after the trade swapped it away is refused, and a put into a merchant's
@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -76,7 +77,7 @@ test('put first, then offer: the pack no longer lists it, so the offer is refuse
   await open(a, b);
   offer(a, [{ id: 'silver_sword', n: 1 }]);
   const e = await ended(a);
-  assert.match(String(e.why), /not_held:silver_sword/);
+  srcMatch(String(e.why), /not_held:silver_sword/);
 });
 
 test('put sent right before the offer, on the same wire: refused offer, never a copy for both', async (t) => {
@@ -84,7 +85,7 @@ test('put sent right before the offer, on the same wire: refused offer, never a 
   await open(a, b);
   const id = put(a, CHEST, 'silver_sword'); // not awaited: the trade lane runs before the cell lane
   offer(a, [{ id: 'silver_sword', n: 1 }]);
-  assert.match(String((await ended(a)).why), /not_held/);
+  srcMatch(String((await ended(a)).why), /not_held/);
   assert.equal((await result(a, id)).ok, true, 'the put itself lands');
 });
 
@@ -149,7 +150,7 @@ test('refuseUnownedPuts = false only counts the merchant mint', async (t) => {
   assert.equal((await result(a, put(a, SHOP, 'daedric_cuirass'))).ok, true);
 });
 
-test('economy fix 5: an account on probation cannot hand items over in a trade (containTrade)', async (t) => {
+test('OT3-1102: an account on probation is not contained: it can hand items over in a trade', async (t) => {
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
     configOverride: { limits: { maxConnsPerIp: 16, probationHours: 24 } } });
   t.after(() => server.close());
@@ -167,7 +168,8 @@ test('economy fix 5: an account on probation cannot hand items over in a trade (
   await new Promise((r) => setTimeout(r, 150));
   await open(a, b);
   offer(a, [{ id: 'silver_sword', n: 1 }]);
-  assert.equal((await ended(a)).why, 'contained');
+  // Economy fix 5 used to end this trade as 'contained' (probation contained the account).
+  await a.waitEvent('TradeState', (v) => (v as { mine: unknown[] }).mine.length === 1);
 });
 
 test('containTrade = false lets a contained account trade', async (t) => {

@@ -107,6 +107,11 @@ sized/explicit:
   `components/resource/imagemanager.cpp` (otherwise menus render black).
 - **`glGenerateMipmap` on compressed (DXT/S3TC) textures raises `GL_INVALID_OPERATION`** → guarded on
   every path, including FBO attachments (`deps/src/osg/.../Texture.cpp`, `FrameBufferObject.cpp`).
+  A compressed world texture that ships without stored mips (31 retail files, the Bloodmoon bear
+  armour among them) is decoded to RGB(A)8 at load instead, so it gets a chain like any
+  uncompressed image (OT3-1070: `components/resource/s3tcdecode.cpp`, called from
+  `imagemanager.cpp`; `[General] build missing mipmaps`, the page's `?mipgen=`). GUI textures are
+  left compressed.
 - **No `GL_QUADS`** → water is emitted as triangles (`components/sceneutil/waterutil.cpp`).
 
 ### MyGUI without client-side arrays
@@ -117,7 +122,92 @@ runtime and feeds all GUI geometry through VBOs + `glVertexAttribPointer`.
 ### Stable shadows
 The desktop shadow basis is derived from the view frustum and shimmers as the camera yaws. The web
 build uses a fixed world-up basis with texel snapping (`components/sceneutil/mwshadowtechnique.cpp`)
-— a small quality win that also sidesteps per-frame shadow instability.
+— a small quality win that also sidesteps per-frame shadow instability. Since OT3-1048 mid and high
+draw two cascades: the split is a fixed distance (the PSSM formula over `[0, maximum shadow map
+distance]`, `webCascadeSplit`, not over the near/far of what is on screen), and
+`shadows_fragment.glsl` blends the cascades over a band instead of switching in one pixel.
+
+### A stable per-object light cut (OT3-1071, OT3-1049)
+Upstream cut an object's point lights to `max lights` by radius over the squared distance to its
+bound's centre; a terrain or object-paging chunk is one object and changes size as the player
+walks, so the winners flipped (a lamp pool that comes and goes). The web cuts by the gap between
+the light and the nearest point of the bound, ties by reach then id, holds last frame's lamps
+against near-equal newcomers (`components/sceneutil/lightcut.hpp`, host-tested in
+`wasm-build/lightcut-hosttest`), and keys the light-list StateSet cache by the culling camera's
+view matrix as well as the ids, re-picking a node's list for a second view in the same frame
+(`components/sceneutil/lightmanager.cpp`).
+
+### The draw-up's light and shadow counters (OT3-1105, TEST builds only)
+`window.__omwLightStats` (`lightmanager.cpp`: light lists picked, lit, cut at `max lights`, cut
+lists whose lamps changed, the most candidates, the distinct light-list StateSets) and
+`window.__omwShadowStats` (`mwshadowtechnique.cpp`: cascades and split, the shadow light's
+direction and elevation, the base and cascade-0 map width and texel size, the fade, whether the
+night light casts, set from `RenderingManager::setNight`) explain what the draw-up scenarios
+(`wasm-build/drawup.mjs` FRAME_STATE) see. They compile only with `OMW_TEST_HOOKS`; the release
+check (`deploy/lib/verify-images.sh`) refuses an `openmw.js` that names them.
+
+### The actors' draws (OT3-1108)
+Every actor's base node (NPCs and creatures in `mwrender/objects.cpp`, the player's in
+`RenderingManager::setupPlayer`) carries a cull callback that reads the CullVisitor's render-leaf
+number before and after the actor's subgraph: the difference is that actor's draws in the main
+view, the shadow maps or another pass. `window.__omwActorDraws` (running totals, every 4th frame)
+feeds the page's `[telemetry] actorDraws= actorShadowDraws= actorsDrawn=` and s990's OT3-1108 A/B.
+Web builds; two integer reads per actor and pass. The TEST_HOOKS export `omw_debug_hide_actors`
+(`engine.cpp`, page `?noactors=1`) clears `Mask_Actor | Mask_Player` from the main cull mask.
+
+### Terrain layers four to a pass (OT3-1073)
+Upstream draws a terrain chunk once per texture layer, each pass lit, fogged and blended by its
+blendmap. The web binds up to four layers and their blendmaps in one pass
+(`components/terrain/material.cpp` `createGroupedPasses`, `compatibility/terrain_layers.frag`),
+sums them before lighting and writes the group's weight as alpha, so the same blend functions give
+the same picture in ceil(layers / 4) passes. Layers with normal, specular or parallax maps (mods)
+and composite maps keep the per-layer path; `?terrainpasses=multi` (`OMW_TERRAIN_MULTIPASS=1`)
+forces it for an A/B.
+
+### First-person arms in front of the world (OT3-1185)
+Desktop draws the first-person bin after clearing a proxy depth buffer (`DepthClearCallback`); the
+web skips that FBO dance (GL errors under WebGL2), so the arms and weapon shared the world's depth
+and a blade sank into any wall within its reach. `objects.vert` now moves `gl_Position.z` by the
+`viewmodelDepth` uniform last in `main()`: the scene root (and the character preview) carry
+(0, 0), no change; `NpcAnimation::setRenderBin` / `updateNpcBase` put (0.99, -0.99) (window depth
+[0, 0.01]) or, under reverse-Z, (0.99, 0.99) ([0.99, 1]) on the first-person root, the front 1% of
+the depth range that the world reaches only inside 1.01 x the near clip. Both renderers (the WGSL
+is generated from the same source). `[Camera] web viewmodel depth` (page `?vmdepth=0`) turns it off.
+
+### The enchantment glow as an emission (OT3-1170)
+`SceneUtil::addEnchantedGlow` put the glow on as `envMap`/`envMapColor`, the names the NIF loader
+gives Bethesda's sphere-map shine. The web lights env maps (`apply lighting to environment maps`),
+so the glow was multiplied by the room's light (invisible in a dark tomb), and on a shiny mesh
+(Fireblade, the staves) it replaced the shine and took the NIF's white colour. The glow now has its
+own slot, `glowMap`/`glowMapColor` (`shadervisitor.cpp` defaultTextures, `getDefaultDefines`),
+sphere-mapped like the env map and added after lighting in `objects.frag`. `[Shaders] enchant glow
+emissive` (page `?glowlit=1`) restores the old slot. WebGPU: `permutations.mjs` carries the glow
+materials.
+
+### The wake ripple map: sleep, and 512 on low (OT3-1174)
+The ripple map (`mwrender/ripples.cpp`) ran its two full-map passes on every exterior frame, water in
+view or not. After 4 s without a wake (`ripplestep.hpp`, new: the field is below 1% by then) both
+passes stop; the next wake clears the map (`rippleReset` in `ripples_blobber.frag`; the compute
+paths read off the map, which loads 0) and starts them again. `[Water] ripple map size` sizes the
+map: 512 texels at 5 units a texel stepped at 30 Hz on the page's low tier (the same 2,560-unit area
+and wave speed as 1024 at 2.5 and 60 Hz, an eighth of the work), read by the water shader's defines
+and the WebGPU dispatch. `[Water] web ripple sleep` (page `?ripplesleep=0`) and `?ripplemap=` for an A/B.
+OT3-1180: the simulation keeps the map's rate below it (`RippleStep::stepsFor`, up to two steps a
+frame, each a blobber and a simulation; a step past the first blobs with a stampless, unshifted copy
+state), on WebGL2 and WebGPU alike, so rings spread at 79 units/s at 29 fps instead of 38.
+`[Water] web ripple fixed step` (page `?ripplestep=0`) restores one step a frame.
+
+### Added normal and specular maps follow a scrolling diffuse (OT3-1242)
+A normal or specular map the ShaderVisitor adds (`auto use object normal/specular maps`) gets a new
+unit with no TexMat, so under a NIF UVController (waterfalls, lava, force fields) its relief stood
+still. `createProgram` sets `normalMapFollowsDiffuse` / `specularMapFollowsDiffuse` when the
+diffuse's unit has a TexMat and the map's has none (`mapFollowsDiffuse`), and `objects.vert` /
+`groundcover.vert` then read the diffuse's coordinates. Desktop and web alike.
+### Storm puffs fade near the eye (OT3-1260)
+`sky.cpp` gives each weather particle system the loader made soft the near-eye fade
+(`particleFade`, `softFalloffDepth` 450), so a 400-500-unit ash, blight or blizzard puff fades out
+before the near plane instead of filling the screen for a frame. `[Shaders] weather particle eye
+fade` (page `?eyefade=0`) turns it off. No shader change.
 
 ### Distant land fog clipped to the view distance
 The page writes one `[Fog] distant land fog start/end` reference for every quality tier
@@ -126,6 +216,16 @@ visibility does not depend on the tier. `apps/openmw/mwrender/fogmanager.cpp` (O
 `webfog.hpp`) then clips the result to the live view distance: when the fog would end beyond it,
 both ends shrink so it ends at it. No tier, and no Options-slider distance, draws land unfogged to
 the far plane.
+
+### Height-aware aerial haze under the land fog (OT3-1186)
+`[Fog] web aerial haze` (default false; the page writes true on mid and high, `?volfog=0|1`) multiplies an
+exponential haze into the linear land fog in `files/shaders/compatibility/fog.glsl` (both trees):
+`1 - (1 - fog) * exp(-sigma * max(0, d - d0) * rho)`, with sigma and d0 scaled from the weather's visibility,
+rho the mean density of an exponential atmosphere (scale height per weather) between the eye and the
+surface, and the Morrowind.ini night land fog depth scaling sigma. The maths is `apps/openmw/mwrender/webaerial.hpp`
+(new, pure); `fogmanager.cpp` computes the `aerialHaze` uniform (0 in interiors, underwater, with the setting off),
+`weather.cpp` passes the night ratio and the scale height (`skyutil.hpp` WeatherResult), `renderingmanager.cpp`
+sets it at the root. The lit surfaces pass their view position (`applyFogAtDistView`) for the height.
 
 ### Terrain composite maps: their matrix uniforms set, drawn with their own VAO, and checked on WebGL2 (OT3-811)
 **Root cause of the black land, part 2 (the VAO fix below alone did not cure it: s992 on 73ca34a1
@@ -210,6 +310,53 @@ state PROTECTED against the sky root's OVERRIDE Depth. It calls WebGL2's own que
 (`GLES3/gl3.h`) directly: `osg::GLExtensions` gets its query pointers from emscripten's
 GetProcAddress, which maps `glGenQueries` to WebGL1's `EXT_disjoint_timer_query`
 (`emscripten_glGenQueriesEXT`), absent on WebGL2 (the frame threw on `createQueryEXT`).
+Under post-processing the web scene is single-sample (above), so the default game had no
+anti-aliasing at all. `[Post Processing] edge antialiasing = true` (OT3-1068) has
+`PostProcessor::loadChain` append `shaders/edgeaa.omwfx`, an FXAA-style edge pass written from
+the published algorithm, after the user chain: internal (not in `chain`, Lua's `getChain` or the
+HUD), kept last by `enableTechnique`, toggled live by the Options > Video > Detail checkbox
+(`setEdgeAntialiasing`). It runs before the GUI, so menus and text stay sharp; WebGPU runs the
+same pass from the WG5 WGSL bake. The page's `?postaa=0` turns it off for one boot.
+OT3-1192 (O3, with OT3-1133): `shaders/ssao.omwfx`, a depth-only half-resolution ambient occlusion
+technique (8 taps, two depth-aware 5-tap blurs, two r16f targets), OFF by default. The page's
+`?ssao=1` puts it first in the default chain (`ssao,adjustments`) on mid and high, `?ssao=force`
+on low (QA). Its strength is the base value in interiors and under a sun and rises to
+`uOvercast` times that when the sun is hidden by day (`omw.sunVis`, the weather's Glare_View), the
+contact shade the shadow map stops giving once O1 skips it. No C++ changes: the pass is a plain
+technique, baked into `openmw.data` and through the WG5 WGSL bake.
+OT3-1115 (R3c): `shaders/godrays.omwfx`, half-resolution screen-space god rays (a radial blur of the
+bright sky near the sun's screen position outdoors, of the window panes along the interior light's
+direction indoors; by day, not underwater; two rgba16f half-resolution targets, 24 taps). The page puts it
+in the default chain before `adjustments` on the high tier only (`godrays,adjustments`); `?godrays=0|1`
+for one boot. No C++ changes: a plain technique, baked into `openmw.data` and through the WG5 WGSL bake.
+The web scene is written to an 8-bit target and the `adjustments` pass then lifts it with the web's
+gamma (1.2), so each dark 8-bit step lands 2-3 levels apart on screen and night gradients band
+(88b3e8a1's s992 night stills had no pixel at green 1, 2, 5, 7, 9, 12, 15, 18, 22). `[Shaders] web
+scene dither = true` (OT3-1104) defines `sceneDither` (`renderingmanager.cpp`; `getDefaultDefines`
+keeps "0" for desktop): the scene shaders (objects, terrain, groundcover, water, sky, bs/default) add
+half an 8-bit step of screen-fixed interleaved gradient noise (`lib/util/dither.glsl`, new) to the
+final colour after the fog, and `adjustments.omwfx` adds the same to its own output through
+`uDither`, which `PostProcessor::update` sets beside `uGamma`. The WebGPU corpus is baked with the
+define on (`permutations.mjs`); the page's `?dither=0` turns both off for one WebGL2 boot.
+`[Post Processing] web float scene` (OT3-1110, OFF by default; the page's `?floatscene=1`) renders
+`Tex_Scene` as `RGBA16F` with a `GL_HALF_FLOAT` source type (WebGL2 rejects RGBA16F with
+UNSIGNED_BYTE) when the WebGL2 context renders to float targets (`EXT_color_buffer_float`) or the
+renderer is WebGPU, where `rgba16float` is core and the bridge takes Tex_Scene's format for its post
+targets (`mwrender/webscene.hpp`, new; it logs `[pp] scene target rgba16f|rgba8`).
+Under it the scene dither's define is "0", and `adjustments.omwfx` rolls the highlights off with a
+shoulder on luminance (`uWhite` = `[Post Processing] web white point`, 2.0; `uShoulder` 0.6), which
+is the identity at its default white point of 1 (every 8-bit scene). Steps 2-4 (all OFF by
+default, float scene only): `[Post Processing] web filmic` sets `adjustments`' `uFilmic`, which draws
+the scene through Khronos PBR Neutral with its toe off (the identity up to 0.88 display) after an
+exposure from the sun and ambient key (`omw.sunColor + omw.ambientColor`, dimming only above 1, at
+most to 0.75); `web eye adaptation` makes `PostProcessor::loadChain` put `shaders/eyeadapt.omwfx`
+(new, internal like edgeaa) before the chain: a 16x16 log-luminance grid, a 1x1 log-average and a
+1x1 exposure kept across frames in its own render targets (plain omwfx, so the WebGPU bridge records
+it too; upstream's `hdr = true` path is not used), the exposure 0 inside a band of ordinary scene
+brightness and clamped to `web adaptation brighten` / `web adaptation darken` stops outside it. The
+page's `?hdr=1|0|tier`, `?filmic=0|1`, `?adapt=0|1`; its `omwHdrTierDefault` table (discrete GPUs,
+Intel Arc, Apple M on; integrated, mobile, software off) applies only with `?hdr=tier` until
+`OMW_HDR_TIER_DEFAULTS` is set.
 
 ---
 
@@ -398,17 +545,24 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/camera.cpp`
 - `openmw/apps/openmw/mwrender/characterpreview.cpp`
 - `openmw/apps/openmw/mwrender/distortion.cpp` — OT3-963: under `OMW_WEBGPU` only, the distortion bin is handed to the WebGPU bridge (`MWRender::WebGpu::drawDistortionBin`), which records it into Tex_Distortion
-- `openmw/apps/openmw/mwrender/fogmanager.cpp` — OT3-917: the weather's land fog is clipped to the view distance (`webfog.hpp`, new)
+- `openmw/apps/openmw/mwrender/fogmanager.cpp` — OT3-917: the weather's land fog is clipped to the view distance (`webfog.hpp`, new); OT3-1186: the aerial haze parameters (`webaerial.hpp`, new)
 - `openmw/apps/openmw/mwrender/globalmap.cpp`
 - `openmw/apps/openmw/mwrender/localmap.cpp` — OT3-982: under `OMW_WEBGPU` only, a local map camera keeps its frames while the WebGPU device is starting (`MWRender::WebGpu::holdOneShotRtt`)
-- `openmw/apps/openmw/mwrender/npcanimation.cpp`
-- `openmw/apps/openmw/mwrender/objects.cpp`
+- `openmw/apps/openmw/mwrender/npcanimation.cpp` — OT3-1185: the first-person root's `viewmodelDepth` (the arms' depth slice)
+- `openmw/apps/openmw/mwrender/npcanimation.hpp` — OT3-1185: `viewmodelDepthOf`
+- `openmw/apps/openmw/mwrender/objects.cpp` — OT3-1108: the actors' draw counter (`window.__omwActorDraws`)
+- `openmw/apps/openmw/mwrender/objects.hpp` — OT3-1108: `publishWebActorDraws`, `countWebActorDraws`
 - `openmw/apps/openmw/mwrender/pingpongcanvas.cpp`
-- `openmw/apps/openmw/mwrender/postprocessor.cpp`
+- `openmw/apps/openmw/mwrender/postprocessor.cpp` — OT3-1068: the edge anti-aliasing pass (`shaders/edgeaa.omwfx`, new) appended after the chain; OT3-1104: `adjustments`' `uDither` from `[Shaders] web scene dither`; OT3-1110: `Tex_Scene` RGBA16F under `[Post Processing] web float scene`, `adjustments`' `uWhite` and `uFilmic`, `shaders/eyeadapt.omwfx` (new) before the chain under `web eye adaptation` with its `uBrighten`/`uDarken`
 - `openmw/apps/openmw/mwrender/precipitationocclusion.cpp` — OT3-1014: `orthoDepthMap` samples NEAREST on the web (a LINEAR depth texture is incomplete on WebGL2)
 - `openmw/apps/openmw/mwrender/postprocessor.hpp`
-- `openmw/apps/openmw/mwrender/renderingmanager.cpp`
+- `openmw/apps/openmw/mwrender/renderingmanager.cpp` — OT3-1175: the `weatherLight` define from `[Shaders] weather light` and the `sunDirectness` uniform (the weather's Glare_View; 1 indoors; `openmw/files/shaders/lib/light/skylight.glsl` splits the sun into a shadowed beam and unshadowed sky light); OT3-1104: the `sceneDither` define from `[Shaders] web scene dither` (OT3-1110: off under the float scene)
+- `openmw/apps/openmw/mwrender/renderingmanager.hpp` — OT3-1105: `setNight` defined in the .cpp (it tells the shadow counters)
+- `openmw/apps/openmw/mwrender/webscene.hpp` — OT3-1110: new, the scene target's format, the dither under it and the shoulder's white point
 - `openmw/apps/openmw/mwrender/ripples.cpp`
+- `openmw/apps/openmw/mwrender/ripples.cpp` — OT3-1174: the map's layout from `[Water] ripple map size`, the sleep and the waking clear
+- `openmw/apps/openmw/mwrender/ripples.hpp` — OT3-1174: `getRTTSize`, `getWorldScaleFactor`, the sleep state
+- `openmw/apps/openmw/mwrender/ripplestep.hpp` — OT3-1174: new, the map's layouts and sleep rule (host-tested)
 - `openmw/apps/openmw/mwrender/screenshotmanager.cpp`
 - `openmw/apps/openmw/mwrender/sky.cpp`
 - `openmw/apps/openmw/mwrender/skyutil.cpp` — OT3-925: behind `[Video] web sun glare` (on by default since 2026-11-30; WebGL2's own query calls, not OSG's EXT-mapped pointers), the sun's occlusion queries run as boolean `ANY_SAMPLES_PASSED` queries on a 4x4 grid of the sun quad (`sunquerygrid.hpp`, new), so WebGL2 can draw the sun flash and glare
@@ -435,6 +589,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/files/fixedpath.hpp`
 - `openmw/components/files/linuxpath.cpp`
 - `openmw/components/files/linuxpath.hpp`
+- `openmw/components/fx/lexer.cpp` — OT3-1063 (finding 026): `//` and `/* */` comments are skipped between and inside the blocks, not only in a shader's body (edgeaa.omwfx opens with the licence header and failed to parse at line 1)
 - `openmw/components/fx/pass.cpp`
 - `openmw/components/fx/stateupdater.cpp`
 - `openmw/components/fx/stateupdater.hpp`
@@ -453,10 +608,12 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/resource/imagemanager.cpp`
 - `openmw/components/sceneutil/color.cpp`
 - `openmw/components/sceneutil/depth.cpp`
+- `openmw/components/sceneutil/lightcut.hpp` — OT3-1071: new, the stable light cut
 - `openmw/components/sceneutil/lightmanager.cpp`
+- `openmw/components/sceneutil/lightmanager.hpp` — OT3-1071/1049: the held light ids and the view a list was picked for
 - `openmw/components/sceneutil/morphgeometry.cpp`
-- `openmw/components/sceneutil/mwshadowtechnique.cpp`
-- `openmw/components/sceneutil/mwshadowtechnique.hpp`
+- `openmw/components/sceneutil/mwshadowtechnique.cpp` — OT3-1105: `__omwShadowStats` (TEST builds)
+- `openmw/components/sceneutil/mwshadowtechnique.hpp` — OT3-1105: `setWebShadowNight`, the recorded map extents
 - `openmw/components/sceneutil/rtt.cpp` — OT3-1014: RTT depth attachments sample NEAREST on the web (the water's refraction depth)
 - `openmw/components/sceneutil/screencapture.cpp`
 - `openmw/components/sceneutil/shadow.cpp`
@@ -466,7 +623,10 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/sdlutil/sdlinputwrapper.cpp`
 - `openmw/components/sdlutil/sdlvideowrapper.cpp`
 - `openmw/components/settings/settings.cpp`
-- `openmw/components/shader/shadermanager.cpp`
+- `openmw/components/settings/categories/water.hpp`
+- `openmw/apps/openmw/mwrender/water.hpp`
+- `openmw/apps/openmw/mwrender/fogmanager.hpp`
+- `openmw/components/shader/shadermanager.cpp` — OT3-1104: `sceneDither` "0" in `getDefaultDefines`
 - `openmw/components/shader/shadermanager.hpp`
 - `openmw/components/shader/shadervisitor.cpp`
 - `openmw/components/shader/shadervisitor.hpp`
@@ -476,13 +636,20 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/terrain/compositemaprenderer.hpp` — OT3-811: a composite map's chunk and render state
 - `openmw/components/terrain/terraindrawable.cpp` — OT3-248: the OMW_WEBGPU engine hands self-culling terrain drawables to the WebGPU recorder; OT3-811: a main-camera cull checks the chunk's composite map was rendered into the texture it samples
 - `openmw/components/settings/categories/terrain.hpp` — OT3-811: `[Terrain] web composite check`
+- `openmw/components/settings/categories/shaders.hpp` — OT3-1104: `[Shaders] web scene dither`
+- `openmw/components/settings/categories/camera.hpp` — OT3-1185: `[Camera] web viewmodel depth`
+- `openmw/components/settings/categories/postprocessing.hpp` — OT3-1110: `[Post Processing] web float scene`, `web white point`, `web filmic`, `web eye adaptation`, `web adaptation brighten`, `web adaptation darken`
+- `openmw/components/settings/categories/shaders.hpp` — OT3-1170: `[Shaders] enchant glow emissive`
+- `openmw/components/settings/categories/water.hpp` — OT3-1174: `[Water] ripple map size`, `web ripple sleep`; OT3-1180: `web ripple fixed step`
+- `openmw/components/sceneutil/util.cpp` — OT3-1170: the enchantment glow's own slot (`glowMap`/`glowMapColor`, `enchantGlowNames`)
+- `openmw/components/sceneutil/util.hpp` — OT3-1170: `GlowUpdater::mColorUniform`, `enchantGlowNames`
 - `openmw/extern/osg-ffmpeg-videoplayer/audiodecoder.cpp`
 - `openmw/extern/osg-ffmpeg-videoplayer/include/osg-ffmpeg-videoplayer/videostate.hpp`
 - `openmw/extern/osg-ffmpeg-videoplayer/videoplayer.cpp`
 - `openmw/extern/osg-ffmpeg-videoplayer/videostate.cpp`
 - `openmw/files/data/CMakeLists.txt` — list the mp.omwscripts scripts
 - `openmw/files/data/mygui/openmw_settings_window.layout`
-- `openmw/files/data/shaders/adjustments.omwfx`
+- `openmw/files/data/shaders/adjustments.omwfx` — OT3-1104: `uDither`, half an 8-bit step of noise on the output; OT3-1110: the highlight shoulder (`uWhite`, `uShoulder`; the identity at `uWhite` 1) and the filmic curve (`uFilmic`, `uKeyStrength`, `uKeyMin`; off at `uFilmic` 0); `shaders/eyeadapt.omwfx` (new, both copies)
 - `openmw/files/data/shaders/bloomlinear.omwfx`
 - `openmw/files/shaders/compatibility/bs/default.frag`
 - `openmw/files/shaders/compatibility/bs/default.vert`
@@ -495,8 +662,10 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/files/shaders/compatibility/shadows_fragment.glsl`
 - `openmw/files/shaders/compatibility/sky.frag`
 - `openmw/files/shaders/compatibility/terrain.frag`
+- `openmw/files/shaders/compatibility/terrain_layers.frag` — OT3-1073: new, a chunk's layers four to a pass
 - `openmw/files/shaders/compatibility/terrain.vert`
 - `openmw/files/shaders/compatibility/water.frag`
+- `openmw/files/shaders/lib/util/dither.glsl` — OT3-1104: new, the scene write's dither (objects, terrain, groundcover, water, sky, bs/default call it)
 - `openmw/files/shaders/lib/core/fragment.glsl`
 - `openmw/files/shaders/lib/core/fragment_multiview.glsl`
 - `openmw/files/shaders/lib/core/lighting_fragment.glsl`

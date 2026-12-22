@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M5 combat relay: target routing matrix, holder/epoch guarding for actor targets, the
 // PvP plugin gate, damage cap rejection, and cosmetic cell-scoped fan-out.
 
@@ -53,7 +53,7 @@ async function scenario(t: { after(fn: () => unknown): void }, pvp: boolean, wit
     port: 0,
     host: '127.0.0.1',
     // Every client shares 127.0.0.1, so the per-IP cap must not gate the scenario.
-    configOverride: { rules: { pvp }, limits: { maxConnsPerIp: 16 }, server: { password: PEER_PASS } },
+    configOverride: { rules: { pvp, respawnDelaySeconds: 0 } as never, limits: { maxConnsPerIp: 16 }, server: { password: PEER_PASS } },
   });
   t.after(() => server.close());
 

@@ -330,7 +330,7 @@ end
 local function isExt(k) return type(k) == 'string' and k:match('^%-?%d+,%-?%d+$') ~= nil end -- '%-': a bare '-' is a quantifier
 
 -- members: PartyUpdate rows; downed: id -> {x, y, cellKey, helpAt, ...}; me = {x, y, yaw}.
--- A standing member is marked only in our cell (the frame names other cells); a downed one from
+-- A standing member is marked in our cell or a neighbouring exterior (M.near; finding 106: the frame names other cells); a downed one from
 -- where they FELL, also across exteriors (one coordinate space). -> { {frac, text, down, help} }
 function M.marks(members, downed, me, myCell, now)
     local out = {}
@@ -348,7 +348,10 @@ function M.marks(members, downed, me, myCell, now)
                     out[#out + 1] = { frac = frac, text = edge .. '+ ' .. short .. ' ' .. dist .. 'm', down = true,
                         help = o.helpAt ~= nil and (now or 0) - o.helpAt < M.HELP_S, dist = dist }
                 end
-            elseif type(r.x) == 'number' and type(r.y) == 'number' and (myCell == nil or myCell == '' or r.cell == myCell) then
+            -- Finding 106: a standing friend is marked in our cell OR a neighbouring exterior one
+            -- (M.near, the server's partyNear): a friend a metre away across a border (Seyda Neen,
+            -- Balmora, Vivec) had no mark. Exterior x/y are world-wide, so the bearing holds.
+            elseif type(r.x) == 'number' and type(r.y) == 'number' and (myCell == nil or myCell == '' or M.near(r.cell, myCell)) then
                 local rel, dist = M.bearing(me, r, me.yaw)
                 local frac, edge = M.slot(rel)
                 out[#out + 1] = { frac = frac, text = edge .. short .. ' ' .. dist .. 'm', down = false, help = false, dist = dist }

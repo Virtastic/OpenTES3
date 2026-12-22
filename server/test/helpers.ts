@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { join as pathJoin } from 'node:path';
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Test-side omw-mp/2 client: JSON session tier + binary event tier over a real ws socket.
 
 import { WebSocket } from 'ws';

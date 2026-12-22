@@ -22,8 +22,10 @@
 
 #include "scene_logic.hpp"
 #include "wg_device.hpp"
+#include "wg_perf.hpp"
 #include "wg_post.hpp"
 #include "wg_shadows.hpp"
+#include "wg_uniforms.hpp"
 
 #include <webgpu/webgpu.h>
 
@@ -124,6 +126,12 @@ namespace OmwWgpu
         // newValueToken: one counter, never reused for other values); 0: no promise. A block member
         // whose last write came with this token keeps its bytes without a comparison.
         std::uint64_t token = 0;
+        // OT3-1029 (round 9): the object the values are read from and its version (the bridge: the
+        // osg::Uniform and its modified count). While the source lives, the same (source, version) is
+        // the same values, whichever program or location it is answered for (a token only says "the
+        // same as the last answer with this token"). Null: no source (the token, if any, names them).
+        const void* source = nullptr;
+        std::uint32_t version = 0;
     };
     // OT3-1025: one ask of a batch (DrawInputs::uniformsId): the scene's name id and the name.
     // (OMW_WGPU_UNIFORM_TOKENS: tools/scene-bench builds against scenes before and after this.)
@@ -152,7 +160,21 @@ namespace OmwWgpu
         static constexpr std::size_t kAsks = 64;
         std::uint64_t leafApplies = 0;
         bool located = false; // `location` holds this batch's
+        // OT3-1029 (round 9): the clip convention the batch was answered in (the bridge: a remapped
+        // projectionMatrix is kept only in the same one).
+        std::uint8_t convention = 0;
         std::int16_t location[kAsks] = {};
+        // OT3-1029 (round 7): `location` by location (wg_leaf.hpp LocationIndex; `indexed`: it holds),
+        // so a refresh visits only the locations applied since, not every ask.
+        bool indexed = false;
+        std::int16_t indexKey[128] = {};
+        std::uint8_t indexAsk[128] = {};
+        // OT3-1029 (round 7), read by the scene: true when this call kept the batch, answering again
+        // only the `answeredCount` asks in `answered`; every other entry of `out` and `found` is as
+        // the previous call of this block left it. false: every ask was answered.
+        bool sparse = false;
+        std::uint8_t answeredCount = 0;
+        std::uint8_t answered[kAsks] = {};
     };
     class DrawInputs
     {
@@ -185,6 +207,23 @@ namespace OmwWgpu
                 found[i] = uniformId(asks[i].id, asks[i].name, out[i]);
             }
         }
+        // OT3-1029 (round 8): the per-draw matrices straight from the draw's state, for a block that
+        // holds only them (wgsl-prep SHARED_BLOCKS OmwDrawUniforms): what uniformsId would answer for
+        // osg_ModelViewMatrix (16 floats), osg_ModelViewProjectionMatrix (16) and osg_NormalMatrix (9,
+        // with its token), without a batch. False: ask them (the default; an implementation with values
+        // of its own for them, such as the composite pass's flipped model-view, says false too).
+        struct DrawMatrices
+        {
+            const float* modelView = nullptr;
+            const float* modelViewProjection = nullptr;
+            const float* normal = nullptr;
+            std::uint64_t normalToken = 0;
+        };
+        virtual bool drawMatrices(DrawMatrices& out) const
+        {
+            (void)out;
+            return false;
+        }
         virtual const TextureSource* texture(std::uint32_t unit) const = 0;
         // OT3-982: what the GL program of this draw says about a name uniform() had no value for
         // (scene_logic GlBinding): unused there, read at its default there, or a real miss.
@@ -194,6 +233,155 @@ namespace OmwWgpu
             return GlBinding::Unknown;
         }
     };
+
+    // OT3-1029 (round 13): the frame uniform block (wgsl-prep.mjs FRAME_BLOCK: group 0, binding 4), or the light
+    // list's (SHARED_BLOCKS OmwLightUniforms: binding 3), of every kept draw that reads it from the same
+    // uniforms (wg_keep.hpp Shared), once for all of them: its values
+    // are handed in once when they move (moved()), not once a draw, and its slice of the frame is found or
+    // written once per frame and value change (sliceSerial/sliceGen), then bound by every kept draw sharing
+    // it. The bridge makes one from a record's block (Scene::shareKept) and joins a record to one whose
+    // members hold the same idents (sameAs).
+    constexpr std::uint32_t kFrameBlockGroup = 0;
+    constexpr std::uint32_t kFrameBlockBinding = 4;
+    constexpr std::uint32_t kLightBlockBinding = 3;
+    struct KeptShared
+    {
+        struct Source
+        {
+            UniformValue value;
+            std::uint32_t member = 0; // the member (index into `idents`; the same in every block of the layout)
+            ReflectedUniform uniform; // and how it is packed (copies: no program needs to outlive it)
+            omw::wg::uniforms::MemberLayout layout;
+            bool unpacked = false;
+        };
+        bool valid = false;
+        std::uint32_t layoutId = 0, size = 0;
+        std::uint64_t identHash = 0;
+        std::vector<omw::wg::perf::ValueIdent> idents;
+        std::vector<std::uint8_t> bytes; // but for `unpacked` (written when the block is uploaded next)
+        std::vector<Source> sources;
+        std::vector<std::uint32_t> unpacked;
+        std::uint64_t gen = 1; // moves with every moved()
+        std::uint64_t sliceSerial = ~0ull, sliceGen = 0; // the frame and gen the slice below holds
+        std::uint32_t chunk = 0;
+        std::uint64_t offset = 0;
+
+        // Source `i` now holds `v` (the bridge read it from its uniform: source and version set).
+        void moved(std::uint32_t i, const UniformValue& v)
+        {
+            Source& s = sources[i];
+            s.value = v;
+            omw::wg::perf::ValueIdent now{ v.source, v.version };
+            if (!v.source)
+                now = omw::wg::perf::ValueIdent{ nullptr, v.token };
+            identHash ^= omw::wg::perf::identShare(s.member, idents[s.member]) ^ omw::wg::perf::identShare(s.member, now);
+            idents[s.member] = now;
+            if (!s.unpacked)
+            {
+                s.unpacked = true;
+                unpacked.push_back(i);
+            }
+            ++gen;
+        }
+    };
+
+    // OT3-1029 (round 11): a draw kept from an earlier frame (wg_keep.hpp). Scene::draw fills it for a draw
+    // whose every input can be checked without gathering (DrawSource::record): what its blocks hold and
+    // were written from, its bind groups, buffers, pipelines and index lists. The bridge checks the
+    // `sources` and `textures` against this frame's state (wg_keep.hpp check) and hands the record to
+    // Scene::drawKept with the draw's matrices; a source whose uniform or version moved is handed in
+    // `value` with `dirty` set, and the scene writes it into the record's copy of its block. Everything
+    // below `textures` is the scene's alone.
+    struct KeptDraw
+    {
+        struct Source
+        {
+            std::uint32_t id = 0; // the scene's name id (NameTable)
+            std::string_view name; // the reflected name (the scene's NameTable keeps it)
+            UniformValue value; // as last written (values read from the source only when dirty or unpacked)
+            bool dirty = false; // set by the bridge (and listed in dirtyList): `value` holds new values
+            bool unpacked = false; // the block's bytes do not hold `value` yet (Block::unpacked lists it)
+            bool texture = false; // a texture group's sampler unit ask (a change refuses)
+            std::uint32_t block = 0; // index into blocks (a block member)
+            std::uint32_t member = 0; // index into the block plan's members
+        };
+        struct Texture
+        {
+            std::uint32_t unit = 0;
+            const TextureSource* src = nullptr;
+            std::uint32_t version = 0, width = 0, height = 0;
+        };
+        bool valid = false;
+        std::vector<Source> sources;
+        std::vector<Texture> textures;
+        std::vector<std::uint32_t> dirtyList; // the sources the bridge set dirty (drawKept clears them)
+
+        struct Block
+        {
+            std::uint32_t group = 0, index = 0; // the program's group and block (binding order)
+            const void* plan = nullptr; // the program's BlockPlan
+            bool matrices = false; // the per-draw matrix block: computed every draw
+            std::uint32_t layoutId = 0;
+            std::uint64_t identHash = 0;
+            std::vector<omw::wg::perf::ValueIdent> idents;
+            std::vector<std::uint8_t> bytes; // what the block holds (not for `matrices`), but for `unpacked`
+            // Sources whose values `bytes` does not hold yet: a block bound at a slice of the frame that holds
+            // them is not rewritten; they are written into `bytes` when it is uploaded next (their values stay
+            // readable: the bridge holds their uniforms, and a uniform set since is dirty again).
+            std::vector<std::uint32_t> unpacked;
+            // OT3-1029 (round 13): the frame or the light-list block (kFrameBlockGroup, kFrameBlockBinding /
+            // kLightBlockBinding) with every member answered (no unset name): it may be shared. `shared`: the one
+            // it is bound from instead of the fields above (the bridge's, held for as long as the record names it).
+            bool shareable = false;
+            KeptShared* shared = nullptr;
+        };
+        struct Group
+        {
+            bool textures = false; // a texture group (its kept bind group), else blocks only
+            const void* bindGroup = nullptr;
+            std::vector<std::uint64_t> notes; // a texture group's misses, counted per draw as its memo's
+        };
+        struct Prim
+        {
+            bool skip = true;
+            const void* pipeline = nullptr;
+            const void* indices = nullptr; // the scene's index list (null: a DrawArrays)
+            std::uint32_t count = 0, first = 0, instances = 0;
+        };
+        std::vector<Block> blocks;
+        std::vector<Group> groups;
+        std::vector<std::pair<std::uint32_t, std::uint8_t>> unset; // unfound, never set: (id, miss kind)
+        const void* program = nullptr;
+        const void* geometry = nullptr; // the scene's VertexBuf
+        std::uint64_t geometryVersion = 0;
+        std::uint64_t epoch = 0, bindGroupEpoch = 0, texGen = 0, setGen = 0;
+        // the pass it was drawn in (formats and conventions)
+        std::array<TexFormat, 4> colors{};
+        std::uint8_t colorCount = 0, opaqueAlpha = 0, samples = 1;
+        TexFormat depth = TexFormat::Undefined;
+        bool reversedZ = false, flipY = false, clip = false;
+        float depthNear = 0.f, depthFar = 1.f;
+        const void* vbuf = nullptr;
+        const void* dbuf = nullptr;
+        const void* ibuf = nullptr;
+        std::uint64_t voff = 0, doff = 0, ioff = 0;
+        std::int32_t baseVertex = 0;
+        std::uint32_t reads = 0;
+        bool usesConstant = false, usesInstance = false;
+        std::uint8_t primCount = 0;
+        std::array<Prim, 4> prims;
+    };
+
+    // OT3-1029 (round 13): whether `sh` holds what record `k`'s block `bi` holds (the same layout and, member by
+    // member, values written from the same sources: the same bytes, as BlockSliceCache relies on).
+    inline bool keptSharedSameAs(const KeptShared& sh, const KeptDraw& k, std::uint32_t bi)
+    {
+        if (!sh.valid || bi >= k.blocks.size())
+            return false;
+        const KeptDraw::Block& kb = k.blocks[bi];
+        return kb.layoutId && sh.layoutId == kb.layoutId && sh.size == kb.bytes.size() && sh.identHash == kb.identHash
+            && sh.idents == kb.idents;
+    }
 
     struct DrawSource
     {
@@ -216,6 +404,8 @@ namespace OmwWgpu
         // cell of the query grid (scene_logic occlusionGrid) and draws inside its own WebGPU
         // occlusion query; the results come back through takeOcclusionResults(). Null otherwise.
         OcclusionKey occlusion;
+        // OT3-1029 (round 11): filled (valid) when the draw can be kept for a later frame (KeptDraw).
+        KeptDraw* record = nullptr;
     };
 
     struct PassTarget
@@ -298,6 +488,14 @@ namespace OmwWgpu
         void beginPass(const PassTarget& target);
         void endPass();
         bool draw(const DrawSource& draw);
+        // OT3-1029 (round 11): `kept` drawn again with this draw's matrices (`matrices`: drawMatrices).
+        // False, with nothing drawn or bound, when the scene's side of it no longer holds (another pass
+        // format, a cache dropped, the geometry uploaded again, a texture rebound): the caller then draws
+        // in full (and `kept` is no longer valid).
+        bool drawKept(KeptDraw& kept, const DrawInputs& matrices);
+        // OT3-1029 (round 13): `out` made from record `kept`'s block `block` (shareable, as recorded: no
+        // member moved since), its sources in the order of kept.sources. False when that block cannot be shared.
+        bool shareKept(const KeptDraw& kept, std::uint32_t block, KeptShared& out) const;
         // OT3-1023: whether the next draw() is one the perf line times (one in
         // perf::DrawTimeSampler::kEvery): the bridge stamps DrawSource::gatherStartMs only then.
         bool drawTimedNext() const;

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-668: A SERVICE FEE IS PAID FROM THE PACK. A travel fare, a training session, a spell or a
 // repair raises the NPC's purse with no BarterDone behind it, and every travel NPC in
 // Morrowind.esm starts with 0 barter gold, so worldstate.ts merchantGold noted every honest trip

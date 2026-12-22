@@ -203,6 +203,9 @@ namespace MWGui
         /// OT3-619 (test builds only, mp.testDialogue "take"): the windows a scroll and a book open in.
         ScrollWindow* testScrollWindow() { return mScrollWindow; }
         BookWindow* testBookWindow() { return mBookWindow; }
+        /// OT3-1063 finding 033 (test builds only, mp.testDialogue "spellmake" / "enchant").
+        SpellCreationDialog* testSpellCreationDialog() { return mSpellCreationDialog; }
+        EnchantingDialog* testEnchantingDialog() { return mEnchantingDialog; }
 #endif
         MWGui::ConfirmationDialog* getConfirmationDialog() override;
         MWGui::TradeWindow* getTradeWindow() override;
@@ -482,6 +485,8 @@ namespace MWGui
         InventoryWindow* mInventoryWindow;
         ScrollWindow* mScrollWindow;
         BookWindow* mBookWindow;
+        SpellCreationDialog* mSpellCreationDialog = nullptr; // OT3-1063: test hooks only read it
+        EnchantingDialog* mEnchantingDialog = nullptr;
         CountDialog* mCountDialog;
         TradeWindow* mTradeWindow;
         SettingsWindow* mSettingsWindow;

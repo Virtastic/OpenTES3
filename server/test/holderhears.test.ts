@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // THE HOLDER HEARS ITS CELLS. The one peer anchors every occupied cell while its own avatar
 // stands in one of them, and object relays were gated on the AVATAR's neighbourhood -- so a
 // door opened in a far anchored interior stayed shut for the simulator's pathing, a lock

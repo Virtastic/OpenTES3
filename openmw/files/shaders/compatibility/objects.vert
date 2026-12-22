@@ -30,7 +30,7 @@ varying vec2 emissiveMapUV;
 varying vec2 normalMapUV;
 #endif
 
-#if @envMap
+#if @envMap || @glowMap
 varying vec2 envMapUV;
 #endif
 
@@ -88,6 +88,20 @@ uniform mat4 osg_ViewMatrixInverse;
 
 uniform vec2 screenRes;
 
+// OT3-1185 (FP1): the first-person arms and weapon draw in the front 1% of the depth range, so the
+// world can never hide them (a claymore no longer sinks into the wall the player stands against).
+// (0, 0), the scene root's default, changes nothing; NpcAnimation::setRenderBin sets (0.99, -0.99)
+// on the first-person root with a standard depth buffer (window depth [0, 0.01]) or (0.99, 0.99)
+// with reverse-Z (window depth [0.99, 1]): z' = z + y * w - x * z.
+uniform vec2 viewmodelDepth;
+// OT3-1199: PBR-lite needs world up in view space (wetness, the hemisphere reflection).
+#if @pbrLite && PER_PIXEL_LIGHTING
+varying vec3 passPbrUp;
+#if !@useGLES && !@particleOcclusion
+uniform mat4 osg_ViewMatrixInverse;
+#endif
+#endif
+
 void main(void)
 {
 #if @particleOcclusion
@@ -103,6 +117,9 @@ void main(void)
 #else
     gl_ClipVertex = viewPos;
 #endif
+#if @pbrLite && PER_PIXEL_LIGHTING
+    passPbrUp = vec3(osg_ViewMatrixInverse[0][2], osg_ViewMatrixInverse[1][2], osg_ViewMatrixInverse[2][2]);
+#endif
     passColor = gl_Color;
     passViewPos = viewPos.xyz;
     passNormal = gl_Normal.xyz;
@@ -113,11 +130,12 @@ void main(void)
     normalToViewMatrix *= generateTangentSpace(passTangent, passNormal);
 #endif
 
-#if @envMap || !PER_PIXEL_LIGHTING || @shadows_enabled
+#if @envMap || @glowMap || !PER_PIXEL_LIGHTING || @shadows_enabled
     vec3 viewNormal = normalize(gl_NormalMatrix * passNormal);
 #endif
 
-#if @envMap
+#if @envMap || @glowMap
+    // OT3-1170: the enchantment glow (glowMap) takes the same sphere map coordinates.
     vec3 viewVec = normalize(viewPos.xyz);
     vec3 r = reflect( viewVec, viewNormal );
     float m = 2.0 * sqrt( r.x*r.x + r.y*r.y + (r.z+1.0)*(r.z+1.0) );
@@ -145,7 +163,14 @@ void main(void)
 #endif
 
 #if @normalMap
+#if @normalMapFollowsDiffuse
+    // OT3-1242 (WF0): a normal map the ShaderVisitor added for a diffuse that scrolls (a NIF
+    // UVController: waterfalls, lava, force fields) has no TexMat of its own: it reads the
+    // diffuse's animated coordinates, so the relief flows with the colour.
+    normalMapUV = diffuseMapUV;
+#else
     normalMapUV = (gl_TextureMatrix[@normalMapUV] * gl_MultiTexCoord@normalMapUV).xy;
+#endif
 #endif
 
 #if @bumpMap
@@ -153,7 +178,11 @@ void main(void)
 #endif
 
 #if @specularMap
+#if @specularMapFollowsDiffuse
+    specularMapUV = diffuseMapUV; // OT3-1242: an added specular map scrolls with its diffuse
+#else
     specularMapUV = (gl_TextureMatrix[@specularMapUV] * gl_MultiTexCoord@specularMapUV).xy;
+#endif
 #endif
 
 #if @glossMap
@@ -192,4 +221,7 @@ void main(void)
 #if (@shadows_enabled)
     setupShadowCoords(viewPos, viewNormal);
 #endif
+
+    // OT3-1185: last, after every use of gl_Position (clipToScreen above reads the unmoved one).
+    gl_Position.z += viewmodelDepth.y * gl_Position.w - viewmodelDepth.x * gl_Position.z;
 }

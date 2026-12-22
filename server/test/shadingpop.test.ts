@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1032: "strange dark to light shadowing" (the maintainer, 2026-12-01). Shading that changes
 // while the camera turns or the player walks, with nothing in the world changing. These pin the
 // root causes fixed in the engine's shaders and the page's defaults, on both renderers (the WebGPU
@@ -7,10 +7,12 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { withPageFns } from './pagecut';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const indexPath = join(root, 'play', 'index.html');
@@ -50,7 +52,7 @@ function pageSettings(search: string, deviceMemory = 8): Cfg {
     append: () => {},
     StreamFS: { engineOpts: () => [], applySetting: (s: string) => s },
   };
-  vm.runInNewContext(`${html.slice(at, end)}\nthis.__out = settingsCfg;`, ctx);
+  vm.runInNewContext(`${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx);
   return parseCfg(String(ctx.__out));
 }
 
@@ -76,6 +78,7 @@ const TIERS = ['low', 'mid', 'high'] as const;
 const FADE_CALLERS: { file: string; arg: RegExp }[] = [
   { file: 'compatibility/objects.frag', arg: /unshadowedLightRatio\(length\(passViewPos\)\)/ },
   { file: 'compatibility/terrain.frag', arg: /unshadowedLightRatio\(euclideanDepth\)/ },
+  { file: 'compatibility/terrain_layers.frag', arg: /unshadowedLightRatio\(euclideanDepth\)/ }, // OT3-1073: four layers a pass
   { file: 'compatibility/groundcover.frag', arg: /unshadowedLightRatio\(euclideanDepth\)/ },
   { file: 'compatibility/bs/default.frag', arg: /unshadowedLightRatio\(euclideanDepth\)/ },
   { file: 'compatibility/water.frag', arg: /unshadowedLightRatio\(distance\(position\.xyz, \(gl_ModelViewMatrixInverse \* vec4\(0\.0, 0\.0, 0\.0, 1\.0\)\)\.xyz\)\)/ },
@@ -87,8 +90,8 @@ test('OT3-1032: every shadow-fade caller passes the radial distance, in the engi
       const src = read(join(dir, file));
       const calls = src.match(/unshadowedLightRatio\([^;]*\);/g) ?? [];
       assert.equal(calls.length, 1, `${dir}/${file}: one shadow fade call`);
-      assert.match(src, arg, `${dir}/${file}: the fade takes the distance from the eye, not the view depth`);
-      assert.doesNotMatch(calls[0]!, /linearDepth|-passViewPos\.z/, `${dir}/${file}: no depth-based fade`);
+      srcMatch(src, arg, `${dir}/${file}: the fade takes the distance from the eye, not the view depth`);
+      srcNoMatch(calls[0]!, /linearDepth|-passViewPos\.z/, `${dir}/${file}: no depth-based fade`);
     }
   }
 });
@@ -105,8 +108,8 @@ test('OT3-1032: no other shader feeds the shadow fade (a new caller must take th
 test('OT3-1032: the fade function is the one the callers feed (distance against maximumShadowMapDistance)', shaders, () => {
   for (const dir of shaderRoots) {
     const src = read(join(dir, 'compatibility', 'shadows_fragment.glsl'));
-    assert.match(src, /float unshadowedLightRatio\(float distance\)/);
-    assert.match(src, /float fade = clamp\(\(distance - shadowFadeStart\) \/ \(maximumShadowMapDistance - shadowFadeStart\), 0\.0, 1\.0\);/);
+    srcMatch(src, /float unshadowedLightRatio\(float distance\)/);
+    srcMatch(src, /float fade = clamp\(\(distance - shadowFadeStart\) \/ \(maximumShadowMapDistance - shadowFadeStart\), 0\.0, 1\.0\);/);
   }
 });
 
@@ -130,13 +133,15 @@ test('OT3-1032: turning in place no longer moves a shadow: a spot keeps its fade
 // The band the shadows fade over. At 0.9 (the engine default the page left) it was the last tenth of
 // the range: on high 922 -> 1024 units, ground seen from eye height (~120 units) between 7.4 and
 // 6.7 deg below the horizon, ~5 pixels of a 633-pixel 60-degree view: a line, which moved with the
-// player. The page now writes 0.6 for every tier.
+// player. The page wrote 0.6 for every tier; since OT3-1048 (two cascades, the range 3072/4096 on
+// mid/high) 40% of the far range is a band near the horizon, so mid and high fade from 0.45.
+const FADE_START = { low: 0.6, mid: 0.45, high: 0.45 } as const;
 test('OT3-1032: every tier fades its shadows over at least a third of their range (a gradient, not a line on the ground)', page, () => {
   for (const tier of TIERS) {
     const cfg = pageSettings(`?tier=${tier}`);
     const max = Number(get(cfg, 'Shadows', 'maximum shadow map distance'));
     const f = Number(get(cfg, 'Shadows', 'shadow fade start'));
-    assert.equal(f, 0.6, `${tier}: shadow fade start`);
+    assert.equal(f, FADE_START[tier], `${tier}: shadow fade start`);
     const band = max * (1 - f);
     assert.ok(band >= max / 3, `${tier}: the fade band ${band} of ${max}`);
     // On screen: the band's height in pixels for ground seen from eye height, view 633 px / 60 deg.
@@ -153,7 +158,7 @@ test('OT3-1032: ?shadowfade=F still overrides it for an A/B, and nothing else mo
   for (const [sec, keys] of base) {
     for (const [k, v] of keys) if (!(sec === 'Shadows' && k === 'shadow fade start')) assert.equal(ab.get(sec)?.get(k), v, `[${sec}] ${k}`);
   }
-  assert.equal(get(pageSettings('?tier=high&shadowfade=abc'), 'Shadows', 'shadow fade start'), '0.6', 'a malformed value falls back');
+  assert.equal(get(pageSettings('?tier=high&shadowfade=abc'), 'Shadows', 'shadow fade start'), String(FADE_START.high), 'a malformed value falls back');
 });
 
 // ---------------------------------------------------------------------------------------------

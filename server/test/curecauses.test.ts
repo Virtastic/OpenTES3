@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-328: EVERY HONEST CURE AND REPAIR HAS A CAUSE THE SERVER SEES. Each test replays one way the
 // retail game cures attribute damage, takes a disease or a transformation's spell away, or raises
 // an item's condition or charge, and asserts that cureCheck / the repair observer neither counts

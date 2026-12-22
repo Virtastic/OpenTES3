@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M2: playerstore round-trip/atomicity, restore-on-login, appearance/equipment fan-out,
 // late-joiner state sync, stats visible-only relay, death -> resurrect flow.
 
@@ -196,7 +196,8 @@ test('playerstore flushAll leaves the checkpoint to the disk worker', async () =
 
 test('m2 state sync end to end', async (t) => {
   const dataDir = tmpDataDir();
-  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
+  // OT3-1076: the respawn at once (the death wait is deathwait.test.ts's).
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1', configOverride: { rules: { respawnDelaySeconds: 0 } as never } });
   t.after(() => server.close());
 
   let a = await TestClient.connect(server.port);

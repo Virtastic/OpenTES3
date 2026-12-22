@@ -39,6 +39,21 @@ friendly in dialogue but is not friendly in the peer's AI. Peer-side per-avatar 
 **Implies.** No new code for the gap; document it in player docs (PLAYTEST.md known limits). Later
 ticket candidate: peer reads personal disposition per avatar (under OT3-331/353/360).
 
+## OT3-1454 A clan lair spares its own clan's vampire (narrow exception to OT3-412)
+
+**Decision** (delegated by the maintainer to the coordinator, by it to the fixing agent, 2026-12-02).
+Option (a) of the ticket, at its narrowest: the peer's `isAggressive` (combat.cpp) treats an actor
+that runs `Vampire_Aundae`, `Vampire_Berne` or `Vampire_Quarra` as not aggressive toward an avatar
+whose body carries that clan's `Vampire <Clan> Specials` (mwmp/clanlair.hpp). Everyone else keeps the
+shared Fight 90; a fight the vampire is already in stands (a clan player who strikes first is fought).
+Option (b), resolving `player->GetSpell` in peer local scripts against "the avatar being judged",
+was not taken: the script runs once per frame for all avatars and sets one shared Fight and
+Disposition, so there is no single right avatar to resolve against.
+
+**Why.** It is the vanilla rule, applied per avatar, for exactly the three scripts that encode it;
+it can only make lair vampires less hostile, and only toward their own clan. OT3-412's general
+per-avatar aggression stays later work; disposition 20 in dialogue is unchanged.
+
 ## OT3-413 Escorts, followers and hirelings wanted by two characters
 
 **Decision.** The first owner keeps the shared NPC. A second character whose quest needs it gets a
@@ -1129,3 +1144,311 @@ without them the town floats. s990 (OT3-956) found no measurable frame cost on e
 budget do not change). `?objshadow=0|1` overrides it (QA). This reverses the "swim-free wins" call:
 the texel-snapped single cascade holds steady with every object casting. s993's bases now pass
 `objshadow=0` explicitly so it keeps measuring off against on.
+
+## OT3-1102 A new account sells and drops from its first minute; its sales are watched (2026-12-01, delegated)
+
+**Decided.** The blanket H2 probation block (OT3-535 B) on a new account's drops, container puts
+into shared rows (every sale to a merchant) and player trades is lifted. Probation keeps only its
+chat limits (no global chat, one line per 5 s, `[limits] probationHours`). In place of the block,
+a new account's merchant sales are **watched, observe only**: for the first
+`[economy] newAccountSalesHours` (default 24) of account age, every sale logs
+`world.new_account_sale` with the account's running total and counts on
+`opentes3_new_account_sales_total{result}` (and `_gold_total`); a total past
+`[economy] newAccountSalesNoteGold` (default 50,000 gold, generous on purpose) is noted once on the
+moderation ledger (`new_account_sales`) with a `world.new_account_sales_high` warn line. Nothing is
+refused. 0 turns either off.
+
+**Why.** Honest new players hit the block on day one: selling loot to buy gear is how Morrowind
+starts, and dropping a heavy item is vanilla's answer to being overencumbered (OT3-1063 finding
+009; findings 030/033 and s1336 on the live log of release 3c: 26 puts refused for one new
+player). The mule path the block guarded is already bounded where it matters: merchants' real
+purses are enforced (`merchantGoldCheck = enforce`), so selling cannot mint more gold than the
+merchants hold, and `refuseUnownedPuts` still refuses a put of an item the server never saw arrive.
+Quarantine (impossible declarations) still contains an account exactly as before. The watch keeps
+first-day farming visible to the operator without refusing anyone.
+
+**What changed.** `server/src/core/worldstate.ts` (`contained()` is quarantine only;
+`noteNewAccountSale` in `merchantGold`), `Player.accountCreatedAt` (set at login with
+`probationUntil`), `[economy] newAccountSalesHours`/`newAccountSalesNoteGold` (config.ts,
+config.default.toml), the metrics, the configcheck and dashboard wording, the deploy examples'
+comments, and the `srv.contain.probation*` strings (now unused, removed from the l10n tables).
+Tests: `server/test/probation.test.ts` (a probation account drops, sells into a merchant, its
+sales are observed then noted past the threshold, never refused; hours = 0 turns the watch off),
+`trade-put.test.ts` (a probation account trades), `configcheck.test.ts`. s1336 (renamed
+`s1336-new-account-guide-and-sale.mjs`) now asserts the sale lands and is watched. The totals are
+kept in memory: a restart starts them again, which can only make a note later.
+
+## OT3-1067, OT3-1092 Our server code is AGPL-3.0-or-later; the game-data notice says what the service does (2026-12-01, delegated)
+
+**Decided.** The licence change held on `ot3-fan-license` (e2fbc8b5) is merged: our own server
+code in `server/` is AGPL-3.0-or-later (`server/LICENSE`, `server/package.json`, every SPDX header
+in `server/`), except the five files that port OpenMW code or tables, which stay
+GPL-3.0-or-later and say so in their headers; the engine, the client Lua and the rest of the
+repository stay GPL-3.0-or-later. `NOTICE` carries the licensing map, the GPLv3/AGPLv3 section 7
+terms on Virtastic's material (7b keep the notices and the "OpenTES3 by Virtastic" credit; 7c mark
+modified versions, use another name, never present the work as one's own; 7e no trademark rights),
+a trademark policy and the AGPL network-use statement; the README has "License and use".
+
+OT3-1092 (the game-data wording): Bethesda's game data is not covered by our licences and belongs
+to Bethesda. The notice now states what the official service does: during the current
+invite-only closed test, play.opentes3.com streams a hosted copy to invited testers
+(`[content] serveToInvited`); the open service streams it only to players who prove they own the
+game by uploading their own `.esm` files. Nobody else may host, stream or redistribute Bethesda's
+data through this software without Bethesda's permission.
+
+**Why.** The maintainer's intent: no one may sell this, host the files or claim it as their own
+work. The licences let us enforce what can be enforced: the game data (never ours to license, so
+never licensed to anyone), the names (trademarks, 7e), attribution and origin (7b, 7c), and the
+source of any modified server offered over a network (AGPL). Selling copies of GPL software, or
+charging for a self-hosted modified version under these terms, cannot be forbidden (GPLv3 section
+7 calls such a term a "further restriction" anyone may remove), and the README says so plainly
+rather than promise a ban it cannot hold. The earlier wording ("hosting the data needs Bethesda's
+permission") read as if our own closed test broke it; the notice now describes the service as it
+runs. Not legal advice: a lawyer's review of the trademark policy and the hosted-test position is
+still recommended.
+
+**What changed.** e2fbc8b5 cherry-picked (conflicts in two test headers resolved to AGPL), the 48
+server files added since that branch was cut moved to AGPL as well (none ports OpenMW code),
+`NOTICE` section 4 and the README's "Game data and trademarks", "License and use" and hosted-copy
+bullet reworded. Licence text and comments only: no behaviour change.
+## OT3-1096 Resting moves the character's own clock (2026-12-01, delegated)
+
+**Problem.** In the shared world a Wait or a Rest could not bring the night or the next hour
+(OT3-1063 finding 003). OT3-108 made a rest personal (the character's `timeOffsetHours`, never
+the world's clock), and OT3-278 (`[rules] restSky = "shared"`) let only whole days of it reach
+the rester's engine clock, so the clock slewed back to the shared hour. Every quest step gated on
+the hour therefore needed a real-time wait of up to 40 minutes: Fargoth's lookout
+(`lookoutScript`, 22:00 to 4:00), the Sleepers (`sleeperScript`, 18:00 to 6:00), Taren Andoren,
+the Raven Rock conspirators (20:00 to 22:00), the lycanthrope's change, Barenziah's assassin and
+any dialogue filter on the `GameHour` global.
+
+**Decision.** A rest or a wait moves the resting character's **own clock** in full, for
+everything that character's scripts and dialogue see: `GameHour`, `Day`, `Month`, `Year` and
+`DaysPassed` on their engine, and the engine's own TimeStamp (powers, disease, restocks on that
+client). The clock keeps running from there. The **drawn sky** (sun, moons, sky colours, the
+night/day lighting, torches outdoors, the sun percentage) stays on the world's hour, which is what
+the friend beside you sees and what the sim peer burns a vampire by. Other players' clocks never
+move.
+
+**How.**
+- Server (`m7.ts offsetBody`): `TimeOffset` is `{hours, sky, clock, split}`. `sky` is as before
+  (whole days under `restSky = "shared"`). `clock` = all of `hours` under the new
+  `[rules] restClock = "character"` (default; configcheck ships `character`), `sky` under
+  `"sky"` (the OT3-278 behaviour, kept as an operator fallback without a rebake). `split: true`
+  when the two differ.
+- Client (`world.lua MP_TimeOffset`): the engine clock is kept at the world's clock plus `clock`
+  (the slew no longer pulls it back), and the engine is told to draw its sky `clock - sky` hours
+  behind it (`mp.setSkyLagHours`). After the first split answer, a later rest holds the sky back
+  at once (before the round trip); a refused rest drops the hold. Leaving the world resets it.
+- Engine (`DateTimeManager::getSkyTimeStamp`, the lag): `World::updateWeather`, `useTorches`,
+  `getSunPercentage` and the post-processing game hour read the sky stamp; scripts, dialogue and
+  everything else read the clock. Lag 0 (single player, the sim peer, `restSky = "personal"`) is
+  the old behaviour exactly.
+
+**Persistence and drift.** The offset is the character's `timeOffsetHours` in players.db: it only
+grows (OT3-278 made it unbounded and monotonic), so the character's clock is never behind the
+world's and never goes back. On relog the join's `TimeOffset` hands the whole clock back before
+the world's clock is adopted: the character comes back at their own hour under the shared sky.
+
+**Party.** A member's rest moves **only that member's clock** (the offset is per character, not
+per party; the party anchor's view of weather overrides, OT3-273, does not touch the clock). No
+surprises for friends: nobody is fast-forwarded by someone else's nap. Two friends who want the
+same night each wait for it.
+
+**Limits (accepted).**
+- The sky does not show the rester's hour: a character can be at 22:00 for their quests under a
+  noon sky. That is the point of the split (one sun for everyone).
+- A character who has never rested learns that the sky is split only from the first answer, so
+  their first rest's sky may show the rested hour for one round trip before it settles back.
+- What a time-gated script does to the **shared** world still happens for everyone, as with
+  `restSky = "personal"`: Fargoth's lookout walk (a client-class script; the holder walks him) is
+  seen by all, at the hour of the character who triggered it.
+- World-class scripts on the sim peer read the world's clock: `HolamayanCover` (the shrine's
+  dawn/dusk doors) and the werewolf on-death scripts. They make shared, visible world effects, so
+  they stay on the shared clock. The scanner shows every other `GameHour` reader in Morrowind,
+  Tribunal and Bloodmoon is client class (runs on the character's own engine).
+- The lycanthrope's change (`werechangeScript`, client class) follows the character's own night;
+  the vampire's sun damage follows the shared sky (the peer's), as the sky the vampire sees.
+
+**Proof.** Lua runner (OT3-1096 block, 10 checks that fail on the old code), server tests
+(`worldtime.test.ts`: the split, the relog, `restClock = "sky"`), and s1096 (written, not run):
+A waits 13 h to 22:00 and Dralas Gilu's sleeper greeting writes A's A1_SleepersAwake 1 while B,
+beside her at the world's 09:00, is not greeted; both skies read 09:00; A's relog keeps 22:00.
+Needs an engine bake (C++ and client Lua) and a peer build (server TS).
+## OT3-1093 The player sees the peer's hit roll, not its own (2026-12-01, delegated)
+
+**Evidence.** Live 2026-12-01: 125 of 127 connecting avatar blows missed, and players reported "my
+hits do nothing". s1313 (OT3-1085) proved the peer rolls at the character's own numbers by
+vanilla's formula (21-35% for a fresh acrobat against Seyda Neen's marks; about 2% for Hand-to-hand
+5 against a guard), so the misses are Morrowind's dice. Every swing was rolled twice, though: by the
+owner's engine against its puppet (hit prediction, OT3-289, on by default, played a connect from
+that roll) and by the avatar on the peer, whose roll is the only one that lands. A miss had no cue
+at all, because the puppet intercept cancelled vanilla's `miss` sound with the local chain.
+
+**Decision.** The ticket's options 2 and 3 together. Hit prediction is off by default
+(`[rules] hitPrediction`, which can still be turned on). The peer reports every avatar blow it
+rolls (`AvatarBlow` -> `SelfBlow {ok}`, owner only). A miss plays vanilla's `miss` cue on the body
+the player's own swing met. A hit keeps its feel from the bar drop, about one round trip later. The
+engine no longer voices a punch from its own roll on a puppet. Option 1, one shared roll per swing
+through a seed, would be instant, but it needs a swing index on PlayerInput, whose 12 bytes are all
+in use. It stays a follow-up if one round trip proves too slow in play.
+## Finding 056 A dialogue-started calm is the shared NPCs' (2026-12-01, delegated)
+
+**Context.** PrisonSafe (the Temple's pass into the Ministry of Truth prison), CorprusBeastSafe, fightStopOrdinators,
+fightStopWitches and ColonyAssassin calm named NPCs (StopCombat, SetFight 10) for the one player of vanilla. Here the
+NPCs are the shared world's (docs/sp-with-friends/056-ministry-guards-stay-hostile.md).
+
+**Decision.** A CALMING line (StopCombat; SetFight below 80) of a script a dialogue result starts reaches the shared
+NPCs, with or without the class table: once one character earns the pass, the guards are calm for everyone, the
+friends with them included. A HOSTILE line from such a script (SetFight 80 or more) is never shared; it stays the
+talker's (a per-character hostility is OT3-358's fork).
+
+**Why.** It is what the class-table path already did; friends who go in together are not split; a stranger loses a
+fight, never a quest; a per-character calm would fork whole prisons into copies for a setting.
+
+## Finding 025 Recall and the Interventions leave the followers behind (2026-12-01, delegated)
+
+**Decision.** The vanilla rule. A teleport the engine makes without followers (Recall, Almsivi and Divine
+Intervention, COC/COE, the void reset) leaves every follower and escort where it stood; doors and travel services
+carry them. **Why.** It is the single-player game's rule; an escort quest is walked, never teleported to its goal;
+the companion keeps its Follow package and is fetched as in vanilla
+(docs/sp-with-friends/025-followers-carried-by-recall.md).
+
+
+## Finding 060 A world item picked up with a window open is taken at once and asked for afterwards (2026-12-01, delegated)
+
+**Decision.** A click on a loose item in the world with the inventory or a container window open stays the engine's
+native pickup: the item lands on the cursor at once, as in vanilla. The client asks the server for the take right
+after (as it asks for a book window's Take, OT3-600), and a refused take (someone else's won the race; a phase) takes
+the copy back out of the pack. **Why.** Turning the click into an activation that waits for the server would delay
+every loot-gathering click by a round trip and change books (an activation reads a book; the click picks it up); a
+lost race is rare, and it is settled the way the book's Take already settles it
+(docs/sp-with-friends/060-window-pickup-never-asked.md).
+
+## Finding 061 The script-class table goes on in production, after a proof run (2026-12-01, delegated)
+
+**Decision.** `[sharing] scriptClasses` is turned ON on play.opentes3.com once a proof run with it on (the list and
+the command in docs/sp-with-friends/061-raven-rock-falco-attack-never-runs.md) passes on the images being shipped.
+The code's default stays off (every server test and the off-mode scenarios are written against it); the deploy
+templates carry `scriptClasses = true` and the config check WARNs while it is off. The table-off fallback of finding
+061 (ordering ColonyAssassin's lines as 055/056 do) is not built. **Why.** The table is the root fix for findings
+053, 055, 056 and 061 alike: a client-class quest script runs only on its character's client and its NPC lines reach
+the sim peer as checked orders, instead of running on the peer for everyone or on one client's AI-off puppets; a
+per-script patch for each quest that sets NPCs on each other would never be finished. It has never been run as a
+whole suite, so it ships only on a passing proof run (coordinator's choice of option 1, delegated).
+
+## Finding 063 A dead body declares no attributes or skills (2026-12-01, delegated)
+
+**Decision.** The client does not declare its attributes and skills while dead, nor for a few frames after the
+respawn; the last declaration made alive stands. The declared base keeps the abilities' fortify in it, as every
+stored character already does. Characters stored lowered by a tab closed during a death wait are not repaired.
+**Why.** A death takes a birthsign ability's points off the base until the respawn (the engine clears the active
+spells of a corpse), so the corpse's base was stored as a loss and the respawn logged as an implausible raise;
+subtracting the abilities instead would change what every stored record means. A repair would need to know which
+characters were hit, which nothing records (docs/sp-with-friends/063-death-lowers-ability-attributes.md).
+
+## Finding 063 follow-up: lowered characters are judged at login, repaired only when provable, off until the maintainer says (2026-12-01, delegated)
+
+**Decision.** This supersedes "not repaired" above. At login the stored base attributes are judged against what
+creation gives (race, class and birthsign from the content table) and the one retail script that lowers a player's
+base (the Bittercup, -20 once): `[persist] abilityRepair` is `"report"` by default (logs `players.ability_repair`,
+changes nothing), `"apply"` writes the repair, `"off"` does neither. Applied only in two shapes: a level-1
+character whose unfortified attributes are exactly creation's and whose fortified ones are short by a whole number
+of the ability's points (repaired to creation), or a character at any level with a fortified attribute more than
+20 below creation (repaired by the smallest whole number of lost abilities that explains it, which can never exceed
+the true value). Everything else (a vampire's extra ability, an unfortified attribute far below creation, more than
+four losses, a race the table lacks) is reported only. Skills are not touched. **Why.** Creation is deterministic
+and a player's base only rises afterwards in the retail data (every other `Mod<Attribute> -n` in the three masters
+is an NPC's), so the stored values themselves say which characters were hit, which the earlier entry thought nothing
+recorded. Switching `"apply"` on changes stored characters: a data operation for the maintainer, after a backup and
+a `"report"` run's log (docs/sp-with-friends/063-death-lowers-ability-attributes.md, core/abilityrepair.ts).
+
+## Finding 064 An ordered StopCombat ends the NPC fights too (2026-12-01, delegated)
+
+**Decision.** A client-class script's StopCombat, carried out on the sim peer, ends the actor's fight with the
+reporting player and every fight it has with an NPC or a creature; a fight with another player goes on (OT3-291's
+rule, kept for players). **Why.** Raven Rock's ColonyAssassin stops Falco, the guards and Baslod after the fight it
+started; ending only the reporter's fight left them fighting each other and Baslod never fled. A fight between NPCs
+is no other player's story (docs/sp-with-friends/064-ordered-stopcombat-left-npc-fights.md).
+
+## Finding 065 A quest script's attribute and skill writes reach the shared actor (2026-12-01, delegated)
+
+**Decision.** A client-class script's Set/Mod<Attribute> or Set/Mod<Skill> on a shared NPC is ordered to the sim peer
+like its health, spells and AI settings (OT3-291), within OT3-902's story-conflict rule. **Why.** karrodScript's
+bribe, ColonyAssassin's Falco and mastriusScript's curse changed only the player's puppet once the class table is on;
+the actor that fights kept its stats (docs/sp-with-friends/065-script-attribute-changes-stay-on-puppet.md).
+
+## Finding 066 A dead actor's OnDeath runs only for characters whose own world had it (2026-12-01, delegated)
+
+**Decision.** A party follower credited with a death (a fighter, or the party sharing it) is granted the actor's
+client-class OnDeath only when their own character's fact about the actor matches the anchor's; the kill's credit,
+tally and party sharing are unchanged. **Why.** Hircine's aspect exists only in the hunter's world; a friend who
+helped kill it ran aspect1Script and got BM_WildHunt 92 in their own journal
+(docs/sp-with-friends/066-friend-kills-hunters-aspect-gets-the-stage.md).
+
+
+## Finding 067 An object only the anchor's world has writes no journal stage for a follower (2026-12-01, delegated)
+
+**Decision.** A party follower (or stronghold guest) may use, read and open everything in the anchor's world, but a
+journal stage their engine reports within 3 s of using an object their own world does not have (the anchor's facts
+enabled it, or took it away) is refused and their engine put back to their character's stage; a stage written in a
+conversation is never refused this way. **Why.** The Note to Amaya exists only after the anchor's Caius dialogue;
+a friend reading it beside them ran AmayaJournal and got A2_4_MiloGone 10 in their own journal
+(docs/sp-with-friends/067-friend-reads-anchors-note-gets-the-stage.md). Same rule as finding 066's OnDeath, for a use.
+
+## Finding 068 A cell's last holder may report an actor leaving it for 5 s after the revoke (2026-12-01, delegated)
+
+**Decision.** For 5 s after the sim peer is revoked from a cell, and only while nobody holds that cell, the server accepts
+the peer's ActorCellChange for it under the epoch it last held. It accepts no other actor event that way. **Why.** The
+server revokes an interior as soon as the peer's avatar walks out, and the companion crosses on the avatar's landing a
+frame later. Its crossing was never reported, so the world kept the companion filed in the house: it did not follow its
+player back out (s1337), and a friend's copy stayed frozen indoors (s1338)
+(docs/sp-with-friends/068-companion-left-behind-by-revoked-house.md). Keeping the interior held for a grace would also
+have worked, but that changes authority for every cell, and this fix touches only the one event.
+
+## Finding 069 Each killer of a private fight loots their own copy of the body (2026-12-01, delegated)
+
+**Decision.** When a fork's copy dies, the sim peer is asked for its body before the killers' `dead` fact takes the copy
+away. Its contents, minus the quest items already paid to the killers (OT3-337/758), become a corpse row that only the
+fork's members open, each from their own copy (OT3-82). Nobody else ever sees it; the original's own row is untouched.
+If the peer does not answer within 8 s, or nothing is left after the quest items, the body leaves the killers' screens as
+OT3-758 already did. The row lasts 6 h, at most 32 per cell (the body goes at their next load of the cell anyway).
+**Why.** Three party members killed Thavere Vedrano in a private fight on release 7, and all 19 of their opens and
+takes of her body were refused "not here in the story you are in"
+(docs/sp-with-friends/069-forked-kill-corpse-unlootable.md). DECISIONS OT3-644 says the corpse of a private fight belongs
+to its killers, and in vanilla you loot whoever you kill. The coordinator chose this option over just hiding the body.
+
+## OT3-1413 The server's copy of the game goes only to signed-in players (2026-12-01, maintainer)
+
+**Decision.** "Do not serve single player WHO do not sign in the files; if you do sign in with invite code its fine."
+The retail game data (`/mwdata/*`, `/mwdata-manifest.json`, `/mwdata-mods.json`) is served only to a request carrying
+a live sign-in session (the locker token, as a Bearer header or the `omw_mw` cookie) whose account has proven it owns
+the game or holds the hosted-files grant (an invited account under `[content] serveToInvited`, every account under
+`[content] serveToAll`). Anyone else gets a `404` with `no-store`. A signed-in invited player may still play the
+server's copy in single player; a player who is not signed in plays the free demo or their own Data Files.
+**Proof.** `server/test/mwdata-signin.test.ts` drives every route (GET, HEAD, Range) through the real gate with no
+credential, unknown or empty tokens, a Basic header and stray cookies (all `404 no-store`, even with both switches on),
+and shows an invited session gets the data. The audit found no other route that streams retail data: the static site
+(`client-routes.ts`) refuses `mwdata/`, the engine image carries only the free demo, locker blobs need a signed
+capability, and the dashboard is owner-only. Two things stay outside the gate and are the operator's to keep closed:
+`[content] dataOrigin` (a bucket or CDN serving the bulk bytes must not be public), and `serveToAll` (it makes any
+signed-in account, invited or not, a reader).
+**Wording.** The chooser and the game page say the server's copy needs a sign-in with an invite.
+
+## OT3-1103 A named NPC's corpse keeps its unique items, one copy per killer (2026-12-02, delegated)
+
+**Context.** Finding 010 (docs/sp-with-friends/archive/010-unique-corpses-stripped.md): under `[economy] noDrop` the
+body of a `uniqueActors` record (the gods, Dagoth Ur, Caius, ...) kept only quest items. The rule was written for a
+world that resets ("a named NPC is an infinite loot faucet"), but in v2 a story kill is per character: a licensed fight,
+or OT3-644's unlicensed one, forks into the killer's world and each character can kill the actor once. The killers'
+own copy of the body (finding 069, `forkCorpses`) was still emptied for such a record (`unique ? []` in
+`forkCorpseAnswered`), so Vivec's Muatra (and Almalexia's Hopesfire, and every other named actor's gear) never
+reached the character whose kill it was.
+**Decision.** The maintainer: "do what's recommended" (option 2, the story-kill exemption). Played as single player
+does: a fork kill's body holds the actor's real inventory, minus the quest items questloot.ts already paid, and each
+member of the fork (the characters who earned the kill) loots their own copy of it once (`containerView`, OT3-82).
+A bystander is no member and gets nothing; the original's shared row is untouched; the row is persisted with the
+cell, so a relog or a restart serves the same, already-looted copy.
+**Unchanged.** A unique actor's death in the shared world (no fork: a guard, a fall, a creature) is still stripped for
+everyone (`ActorStripLoot`), and so is a relocated copy's corpse (OT3-678): neither is a character's story kill.
+**Proof.** `server/test/phasefork.test.ts` 'OT3-1103 wired' x2 (fail on the old code); scenario s1480 (Trebonius Artorius; OT3-1455: Vivec carries only the Wraithguard quest item, and no Muatra record exists).

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-391: THE RECORD-ID ALLOWLIST ON THE SERVER-TO-PEER PATH. The sim peer looks up every record
 // id the server hands it (an avatar's equipment and pack, its race and class, the spells on it,
 // the weapon of a relayed hit, a quest spawn) in the engine's ESM store. A missing or malformed

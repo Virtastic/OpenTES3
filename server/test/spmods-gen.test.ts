@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-293 s303: the harness's from-scratch test mods (wasm-build/mp-scenarios/_spmods.mjs)
 // read back by the readers the product uses: the TES3 header reader (core/esm.ts + modlib),
 // the BSA writer/reader (core/bsa-pack.ts, byte for byte), the server's zip reader
@@ -8,6 +8,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -136,7 +137,7 @@ test('luaMod + parseProbe: the script names every global and file, the probe lin
   const lua = set.lua.files[1].bytes.toString('latin1');
   for (const id of set.globals) assert.ok(lua.includes(JSON.stringify(id)), id);
   for (const f of set.files) assert.ok(lua.includes(JSON.stringify(f)), f);
-  assert.match(set.lua.files[0].bytes.toString('latin1'), /^GLOBAL: scripts\/s303\/probe\.lua$/m);
+  srcMatch(set.lua.files[0].bytes.toString('latin1'), /^GLOBAL: scripts\/s303\/probe\.lua$/m);
   const line = `[log] [scripts/s303/probe.lua]:\t${G.PROBE_TAG} g.s303_a=11 g.s303_b=nil g.s303_order=2 f.s303/loose.txt=${set.expect['s303/loose.txt']} f.s303/inbsa.txt=missing`;
   assert.deepEqual(G.parseProbe(line), { g: { s303_a: '11', s303_b: 'nil', s303_order: '2' },
     f: { 's303/loose.txt': set.expect['s303/loose.txt'], 's303/inbsa.txt': 'missing' } });

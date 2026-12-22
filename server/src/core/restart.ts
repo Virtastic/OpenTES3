@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-323: a staff restart WITH a warning (/restart <minutes> -- <reason>). One countdown at a
 // time: it broadcasts at the start and at fixed marks (10, 5, 3, 2, 1 min, 30 s, 10 s), refuses
 // new joins in the last 30 s with the retryable SHUTDOWN the sim-outage path uses, then runs the

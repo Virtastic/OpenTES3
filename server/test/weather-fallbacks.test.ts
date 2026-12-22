@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1009: every weather the engine builds has its Morrowind.ini fallbacks in every openmw.cfg
 // the project ships: fsroot/openmw.cfg (baked into openmw.data: the browser), and
 // openmw/files/openmw.cfg and openmw.cfg.local (the build tree's cfg: the sim peer's global config,

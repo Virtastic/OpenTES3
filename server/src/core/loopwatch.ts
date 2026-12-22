@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // OT3-953: A STALLED EVENT LOOP IS SAID. The world serves every socket from one Node event loop,
 // and some writes are synchronous by design (persist/atomic.ts commitTogether fsynced until

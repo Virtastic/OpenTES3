@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The filesystem storage backend, and the save index left behind by the /saves routes (CL6).
 //
 // The interesting cases are all boundary cases: with S3 a key is an opaque string, but the

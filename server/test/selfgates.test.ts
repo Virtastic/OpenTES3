@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-607: THE SIM PEER DOES NOT TOGGLE A QUEST REF FROM ITS OWN COPY OF A SELF-GATING SCRIPT.
 //
 // s223 (sweeps 4 and 5): A and B stand in Vivec, Telvanni Underworks on EB_Pest 20, their own

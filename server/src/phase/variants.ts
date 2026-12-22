@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-268: A PHASE-ONLY VARIANT OF A CONTENT ACTOR.
 //
 // A phase tag (peertags.ts) can say "this content ref exists in phases {A,B}". It cannot make the
@@ -92,6 +92,8 @@ export interface Variant {
    *  on their copy of the original, which only an explicit `combat = false` removes: a retire
    *  sends that (worldstate.ts calmVariantFight). */
   fighting?: boolean;
+  /** OT3-1614: the player id the copy fights, when its foe is a player (ActorAI `combat`). */
+  foe?: number;
   fightSeenBy?: number[];
   /** OT3-900: the ash vampire weakening the copy is stood up with (its row's `weaken`). */
   weaken?: VariantWeaken;

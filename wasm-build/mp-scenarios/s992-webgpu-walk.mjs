@@ -120,6 +120,12 @@ const PARITY_GATE = process.env.S992_PARITY_GATE === '1';
 const MAX_DROP = num('S992_MAX_DROP', 0.1);
 const UNCAPPED = process.env.S992_UNCAPPED !== '0';
 const WEATHER_ON = process.env.S992_WEATHER !== '0';
+// S992_QUERY (OT3-1450, OT3-1526): page switches appended to both clients' URLs for an A/B, e.g.
+// 'atlas=0' (batch item 42, proves 281a3556c) or 'mapdraw=4&mapmsaa=1' (item 20). A leading '?' or
+// '&' is optional. Logged in the pass line and recorded as `query` in webgpu-walk/<renderer>.json.
+// Empty: the page as shipped.
+const RAW_Q = (process.env.S992_QUERY ?? '').trim().replace(/^[?&]+/, '');
+export const QUERY = RAW_Q ? `&${RAW_Q}` : '';
 const PURSE = 200;
 const CONVERGE_EPS = 64; // units: puppet steering + render delay + 2 Hz mirrors (s10 uses 48 on the flat)
 
@@ -329,16 +335,16 @@ export default async function run(ctx) {
   for (const f of readdirSync(OUT)) {
     if (f.startsWith(`${renderer}-`) || f === `${renderer}.json` || f.startsWith('diff-') || f === 'index.html' || f === 'index.json') rmSync(join(OUT, f), { force: true });
   }
-  ctx.log(`pass ${renderer} (SMOKE_GL=${process.env.SMOKE_GL ?? '(unset)'}); hour ${HOUR}, weather ${WEATHER_ON ? 'Clear' : 'as is'}; window ${windowSize}, frame cap ${UNCAPPED ? 'off' : 'on'}; `
+  ctx.log(`pass ${renderer} (SMOKE_GL=${process.env.SMOKE_GL ?? '(unset)'}); hour ${HOUR}, weather ${WEATHER_ON ? 'Clear' : 'as is'}; window ${windowSize}, frame cap ${UNCAPPED ? 'off' : 'on'}; page switches ${QUERY || 'none'}; `
     + `${SPOT_SETTLE_S} s settle + ${SAMPLE_S} s sample a view${mode ? `; frames dropped > ${MAX_DROP * 100}% fail` : ''}`);
 
   const chromeArgs = UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [];
-  const a = await ctx.launchClient('walk-a', '', { ...BOOT, chromeArgs });
-  const b = await ctx.launchClient('walk-b', '', { ...BOOT, chromeArgs });
+  const a = await ctx.launchClient('walk-a', QUERY, { ...BOOT, chromeArgs });
+  const b = await ctx.launchClient('walk-b', QUERY, { ...BOOT, chromeArgs });
   const both = [a, b];
   const failures = [];
   const shots = [];
-  const manifest = { renderer, engine: engineStamp(), smokeGl: process.env.SMOKE_GL ?? null, at: new Date().toISOString(), hour: HOUR,
+  const manifest = { renderer, query: QUERY, engine: engineStamp(), smokeGl: process.env.SMOKE_GL ?? null, at: new Date().toISOString(), hour: HOUR,
     window: windowSize, uncapped: UNCAPPED, clients: {}, viewDist: {}, views: shots, failures };
   const faultMarks = new Map(both.map((c) => [c.name, 0]));
 

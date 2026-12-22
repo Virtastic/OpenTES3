@@ -78,7 +78,9 @@ namespace MWScript
         // is off), and ordered to the holder, whose actor is the one that decides to attack.
         static void noteAiSettingOrder(const MWWorld::Ptr& ptr, MWMechanics::AiSetting index, const char* op, int value)
         {
-            if (!MWMP::ordersPuppet(ptr))
+            // Finding 056: with no class table, a dialogue-started global script's calm (PrisonSafe's
+            // SetFight 10) is ordered too; the server admits only the content's calming lines.
+            if (!MWMP::ordersPuppet(ptr) && !MWMP::globalScriptOrdersPuppet(ptr))
                 return;
             const char* name = nullptr;
             switch (index)
@@ -660,6 +662,17 @@ namespace MWScript
                         MWMP::recordScriptNote(std::move(note));
                         return;
                     }
+                    // Finding 055: a dialogue result's NPC-on-NPC fight is the holder's too (the
+                    // server admits it when the data has that line, scriptorders.ts).
+                    if (MWMP::notesEffectOn(actor) && MWMP::dialogueOrdersFight(actor, target))
+                    {
+                        MWMP::ScriptNote note = MWMP::effectNote("combat", actor);
+                        note.mOn = true;
+                        note.mOrder = true;
+                        note.mTarget = targetID.getRefIdString();
+                        MWMP::recordScriptNote(std::move(note));
+                        return;
+                    }
                     // Multiplayer client: "StartCombat Player" from a world script (not a
                     // dialogue result) lands on an AI-off puppet, so the fight never ran on
                     // the holder. Noted like a witness's crime fight; scripts/mp claims it.
@@ -698,7 +711,8 @@ namespace MWScript
                 {
                     MWMP::ScriptNote note = MWMP::effectNote("combat", actor);
                     note.mOn = false;
-                    note.mOrder = order;
+                    // Finding 056: still stopped here (no class table), and ordered to the holder.
+                    note.mOrder = order || MWMP::globalScriptOrdersPuppet(actor);
                     MWMP::recordScriptNote(std::move(note));
                 }
             }

@@ -61,8 +61,20 @@ if [ "${HARNESS_PREPARED:-0}" != 1 ]; then
   for f in openmw.wasm openmw.data openmw.js openmw.wasm.br openmw.data.br openmw.js.br; do
     docker cp "$cid:/srv/e/$hash/$f" "play/$f.new" && mv "play/$f.new" "play/$f"
   done
+  # OT3-1029 (round 10): the wasm symbol map (--emit-symbol-map), when the image has one: names the
+  # wasm functions of a HARNESS_WG_PROFILE capture (wasm-build/frame-profile.mjs). Optional.
+  { docker cp "$cid:/srv/e/$hash/openmw.js.symbols" play/openmw.js.symbols.new 2>/dev/null \
+      && mv play/openmw.js.symbols.new play/openmw.js.symbols; } || rm -f play/openmw.js.symbols
+  # OT3-1072: the free ?nomw demo is its own package (/srv/demo/<its hash>/), no longer inside
+  # openmw.data. play/index.html is unstamped here, so it loads both from play/ (flat), like the
+  # engine. Every ?nomw scenario (s300-s304, s781, ...) needs it.
+  dhash=$(docker run --rm --entrypoint sh "$ENGINE" -c 'ls /srv/demo 2>/dev/null | head -1')
+  [ -n "$dhash" ] || { docker rm "$cid" >/dev/null; echo "FATAL: no /srv/demo/<hash> (the demo package) in $ENGINE"; exit 1; }
+  for f in openmw-demo.js openmw-demo.data openmw-demo.js.br openmw-demo.data.br; do
+    docker cp "$cid:/srv/demo/$dhash/$f" "play/$f.new" && mv "play/$f.new" "play/$f"
+  done
   docker rm "$cid" >/dev/null
-  ls -la play/openmw.wasm play/openmw.data
+  ls -la play/openmw.wasm play/openmw.data play/openmw-demo.data
 
   if [ "${HARNESS_BUILD_IMAGE:-1}" = 0 ]; then
     echo "==> harness image $HARNESS_IMAGE as it is (HARNESS_BUILD_IMAGE=0)"
@@ -144,11 +156,12 @@ PASS_ENV=""
 # HARNESS_WGBATCH=0|1 (OT3-1017): ?wgbatch= on every game page (WebGPU pass calls direct / replayed).
 # HARNESS_WGARENA=0|1 (OT3-1020): ?wgarena= on every game page (WebGPU geometry in buffers of its own / arenas).
 # HARNESS_WGLEAF=0|1 (OT3-1029): ?wgleaf= on every game page (OSG's leaves / the bridge's WebGPU leaf).
+# HARNESS_WGKEEP=0|1 (OT3-1029 round 11): ?wgkeep= on every game page (every draw in full / kept draws).
 # MEASURE_* (docs/MEASUREMENTS.md): the measurement scenarios s470 / s471 skip unless MEASURE_ON=1.
 # QUEST_* (OT3-645): the quest matrix s710 skips unless QUEST_MATRIX=1 (QUESTBOT.md "The matrix");
 # QUEST_PRESET names a slice of it (ci/jenkins/run-quest-matrix.sh runs them all), QUEST_KEEPALIVE=0
 # lets its character and the escorts die (OT3-892, OT3-936).
-for v in HARNESS_SHADERLOG HARNESS_WGBATCH HARNESS_WGARENA HARNESS_WGLEAF HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG HARNESS_RETRY MEASURE_ON MEASURE_THROTTLE MEASURE_RTT_MS MEASURE_LOSS_PCT MEASURE_STEPS MEASURE_STEP_MIN MEASURE_MIN_FPS \
+for v in HARNESS_SHADERLOG HARNESS_WG_PROFILE HARNESS_WG_PROFILE_S HARNESS_WGBATCH HARNESS_WGARENA HARNESS_WGLEAF HARNESS_WGKEEP HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG HARNESS_RETRY MEASURE_ON MEASURE_THROTTLE MEASURE_RTT_MS MEASURE_LOSS_PCT MEASURE_STEPS MEASURE_STEP_MIN MEASURE_MIN_FPS \
     QUEST_MATRIX QUEST_MODE QUEST_FILTER QUEST_KINDS QUEST_LIMIT QUEST_BUDGET_MIN QUEST_PLANS QUEST_OUT QUEST_FRESH QUEST_KEEPALIVE QUEST_PRESET; do
   eval "[ -n \"\${$v:-}\" ]" && PASS_ENV="$PASS_ENV -e $v"
 done
@@ -159,7 +172,13 @@ done
 # _SEQUENTIAL, _DOWNED, _TIMEOUT_MIN, _OUT; docs/MEASUREMENTS.md).
 # OT3-978: and a scenario's own knobs (S<id>_*: S994_CAPACITY_OK, S994_TIERS, S177_BOTS, ...), which
 # reached no container before: s994's documented S994_CAPACITY_OK=1 was never seen by it.
-for v in $(compgen -e | grep -E '^(MEASURE_[A-Z0-9_]+|PLAYTEST_[A-Z0-9_]+|PERF_MACHINE|S[0-9]+_[A-Z0-9_]+)$' || true); do
+# DRAWUP_* (s1280's draw-up knobs: _PLACES, _HOURS, _KEEP, _QUERY, _VD, _TIER, ...) likewise: they
+# were dropped, so every s1280 A/B silently ran its defaults (found by OT3-1065 pass 62).
+# OMW_* knobs the harness and scenarios read (OT3-1065 pass 123): OMW_PERF_REBASELINE (s90 rewrites
+# its baseline), OMW_ALLOW_SKIP, OMW_HARNESS_WINDOW, OMW_CHAT_BUDGET_MS, OMW_STEP_TIMEOUT_MS and the
+# per-scenario OMW_S<id>_* never reached the container. Named one by one on purpose: OMW_SIM_PEER_BIN
+# and OMW_FRESH_DATA carry container paths set above / by run-fresh-install.sh, never the host's.
+for v in $(compgen -e | grep -E '^(MEASURE_[A-Z0-9_]+|PLAYTEST_[A-Z0-9_]+|DRAWUP_[A-Z0-9_]+|PERF_MACHINE|S[0-9]+_[A-Z0-9_]+|OMW_PERF_REBASELINE|OMW_ALLOW_SKIP|OMW_HARNESS_WINDOW|OMW_CHAT_BUDGET_MS|OMW_STEP_TIMEOUT_MS|OMW_S[0-9]+_[A-Z0-9_]+)$' || true); do
   case " $PASS_ENV " in *" -e $v "*) ;; *) PASS_ENV="$PASS_ENV -e $v" ;; esac
 done
 PEER_RES=/usr/local/share/openmw/resources/vfs
@@ -249,6 +268,19 @@ fi
 HARNESS_LANES="${HARNESS_LANES:-1}"
 # Each lane container gets an even share of the cores (HARNESS_CPUS overrides it), so lanes and
 # whatever else runs on the box cannot oversubscribe the CPU into timing failures.
+# HARNESS_BOOT_STAGGER (OT3-1065, default auto = on when lanes > 1 render on a GPU): one boot at
+# a time ACROSS lanes. Two lanes on the Arc (hotfix 13, its larger boot shader set) hung a client
+# at boot for 9+ min at 100% CPU; one lane joined in ~17 s. Each lane mounts the same host dir and
+# a boot holds HARNESS_BOOT_LOCK in it until Joined (mp-harness.mjs withBootLock). Scenarios still
+# run in parallel once their clients are up. 0 turns it off; 1 forces it (SwiftShader too).
+HARNESS_BOOT_STAGGER="${HARNESS_BOOT_STAGGER:-auto}"
+BOOT_LOCK_MOUNT=""
+if [ "$HARNESS_LANES" -gt 1 ] && { [ "$HARNESS_BOOT_STAGGER" = 1 ] || { [ "$HARNESS_BOOT_STAGGER" = auto ] && [ -n "$GPU_KIND" ]; }; }; then
+  BOOT_LOCK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/omw-bootlock.XXXXXX")
+  trap 'rm -rf "$BOOT_LOCK_DIR"' EXIT
+  BOOT_LOCK_MOUNT="-v $BOOT_LOCK_DIR:/bootlock -e HARNESS_BOOT_LOCK=/bootlock/held"
+  echo "==> boot stagger: one client boot at a time across $HARNESS_LANES lanes (HARNESS_BOOT_STAGGER=0 to turn off)"
+fi
 HARNESS_CPUS="${HARNESS_CPUS:-$(( $(nproc) / (HARNESS_LANES > 0 ? HARNESS_LANES : 1) ))}"
 # The list, expanded here so it can be dealt out: the named prefixes, or the whole suite minus
 # the standalone scenarios (s170 runs through run-fresh-install.sh), as mp-harness.mjs does.
@@ -289,7 +321,7 @@ run_lane() { # the scenario names; output on stdout
   # becomes a zombie under the container's `sh`, and a full sweep ended with 2422 of them and a
   # load average of 39 on a 32-core box (#107) -- every timing assertion in the back half of the
   # run failed for reasons that had nothing to do with the code under test.
-  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw -e HARNESS_LANES="$HARNESS_LANES" -e HARNESS_CPUS="$HARNESS_CPUS" ${GPU_ARGS} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS} ${QUEST_OUT_MOUNT}   "$HARNESS_IMAGE"   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
+  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw -e HARNESS_LANES="$HARNESS_LANES" -e HARNESS_CPUS="$HARNESS_CPUS" ${GPU_ARGS} ${BOOT_LOCK_MOUNT} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS} ${QUEST_OUT_MOUNT}   "$HARNESS_IMAGE"   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
     -- "$@" 2>&1
 }
 

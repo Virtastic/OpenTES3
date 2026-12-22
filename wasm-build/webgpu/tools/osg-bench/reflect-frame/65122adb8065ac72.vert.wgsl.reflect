@@ -1,0 +1,35 @@
+omw-wgsl-reflect 1
+# compatibility/terrain.vert
+stage vertex
+entry main
+block 0 0 80
+uniform 0 0 0 vec4 0 osg_FrontMaterial_emission
+uniform 0 0 16 vec4 0 osg_FrontMaterial_ambient
+uniform 0 0 32 vec4 0 osg_FrontMaterial_diffuse
+uniform 0 0 48 vec4 0 osg_FrontMaterial_specular
+uniform 0 0 64 float 0 osg_FrontMaterial_shininess
+uniform 0 0 68 int 0 colorMode
+block 0 2 176
+uniform 0 2 0 mat4 0 osg_ModelViewMatrix
+uniform 0 2 64 mat4 0 osg_ModelViewProjectionMatrix
+uniform 0 2 128 mat3 0 osg_NormalMatrix
+block 0 3 2064
+uniform 0 3 0 int 0 PointLightCount
+uniform 0 3 16 mat4 32 LightBuffer
+block 0 4 512
+uniform 0 4 0 mat4 0 projectionMatrix
+uniform 0 4 128 mat4 0 osg_ViewMatrixInverse
+uniform 0 4 192 mat4 0 shadowSpaceMatrix0
+uniform 0 4 320 vec4 0 sun_position
+uniform 0 4 336 vec4 0 sun_diffuse
+uniform 0 4 352 vec4 0 sun_ambient
+uniform 0 4 368 vec4 0 sun_specular
+uniform 0 4 400 vec4 0 clipPlane
+uniform 0 4 416 vec3 0 gridSize
+uniform 0 4 428 float 0 clusterFar
+uniform 0 4 444 float 0 near
+uniform 0 4 448 vec2 0 screenRes
+input 0 position osg_Vertex
+input 1 normal osg_Normal
+input 2 color osg_Color
+input 8 texcoord0 osg_MultiTexCoord0

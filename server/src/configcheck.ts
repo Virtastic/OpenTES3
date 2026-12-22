@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-304: IS THIS CONFIG SAFE FOR WHAT IT IS ABOUT TO BE USED FOR?
 //
 // About twenty keys were added in two days, each with a default chosen on its own. This reads a
@@ -259,16 +259,21 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
 
   // ---- limits ---------------------------------------------------------------------------------
   if (cfg.limits.probationHours > 0) add('limits.probation', '[limits] probationHours', pt ? 'INFO' : 'OK',
-    `${cfg.limits.probationHours} h: a new account cannot drop items or put them in shared containers and chats one line per 5 s, no global chat (net/connection.ts:1086, :2281)${pt ? '. For a one-day playtest every tester is on probation the whole session: they cannot hand each other items' : ''}`,
-    pt ? 'probationHours = 0 for the playtest if trading between testers is part of the plan' : undefined);
+    `${cfg.limits.probationHours} h: a new account chats one line per 5 s and has no global chat (net/connection.ts, core/chat.ts); it may drop and sell (OT3-1102)${pt ? '. For a one-day playtest every tester is on probation the whole session: no global chat' : ''}`,
+    pt ? 'probationHours = 0 for the playtest if global chat between testers is part of the plan' : undefined);
   else add('limits.probation', '[limits] probationHours', pt ? 'OK' : 'WARN', 'no probation', pt ? undefined : 'probationHours = 24 on an open server');
   if (cfg.limits.itemSourceCheck === 'off') add('limits.item_source', '[limits] itemSourceCheck', 'WARN',
     'off: no record of where inventory increases came from (core/itemsource.ts); observe costs nothing visible', 'itemSourceCheck = "observe"');
 
   // ---- sharing (per-character world) ----------------------------------------------------------
-  if (cfg.sharing.scriptClasses) add('sharing.script_classes', '[sharing] scriptClasses', 'WARN',
-    'on: the script-class split is not validated for a public playtest (server.ts:914); the audit says OFF', 'scriptClasses = false');
-  else add('sharing.script_classes', '[sharing] scriptClasses', 'OK', 'off');
+  // Finding 061 (DECISIONS-V2 2026-12-01, delegated): production runs the class table ON, once its proof
+  // run (docs/sp-with-friends/061) passed on the images being shipped. Off, a client-class quest script
+  // runs on the sim peer for everyone or on one client's AI-off puppets.
+  if (cfg.sharing.scriptClasses) add('sharing.script_classes', '[sharing] scriptClasses', 'OK',
+    'on: the decided production setting (DECISIONS-V2 2026-12-01); ship it on images whose scriptClasses proof run passed (docs/sp-with-friends/061)');
+  else add('sharing.script_classes', '[sharing] scriptClasses', 'WARN',
+    'off: a client-class quest script runs on the sim peer for everyone or on one client\'s puppets (findings 053, 055, 056; 061: Raven Rock\'s attack on Falco never happens)',
+    'scriptClasses = true once the proof run of docs/sp-with-friends/061 passed on these images');
   if (cfg.sharing.questEffectCheck === 'enforce') add('sharing.quest_effect', '[sharing] questEffectCheck', 'WARN',
     'enforce: known false positives refuse honest quest effects (phase/effectcheck.ts)', 'questEffectCheck = "observe"');
   else if (cfg.sharing.questEffectCheck === 'off') add('sharing.quest_effect', '[sharing] questEffectCheck', 'WARN', 'off: nothing is counted', 'questEffectCheck = "observe"');
@@ -282,7 +287,7 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     const have = new Set(cfg.sharing.peerClientScripts.map((s) => s.toLowerCase()));
     const lost = DEFAULT_PEER_CLIENT_SCRIPTS.filter((s) => !have.has(s));
     if (lost.length) add('sharing.peer_client_scripts', '[sharing] peerClientScripts', 'WARN',
-      `lacks ${lost.join(', ')} from the shipped list: the sim peer runs ${lost.length === 1 ? 'it' : 'them'} for the whole world (endgame/dagothdoordetector: one character's ending kills the shared Dagoth Ur, OT3-901; ashvampire: every vampire death weakens him for everyone, OT3-900)`,
+      `lacks ${lost.join(', ')} from the shipped list: the sim peer runs ${lost.length === 1 ? 'it' : 'them'} for the whole world (endgame/dagothdoordetector: one character's ending kills the shared Dagoth Ur, OT3-901; ashvampire: every vampire death weakens him for everyone, OT3-900; dreamerworkerscript: one character's Heart kills the chamber's workers for everyone)`,
       `peerClientScripts = [${DEFAULT_PEER_CLIENT_SCRIPTS.map((s) => `"${s}"`).join(', ')}] plus your own, or remove the key to take the default`);
   }
   if (!cfg.sharing.peerStoryIsolation && !cfg.sharing.scriptClasses) add('sharing.peer_story', '[sharing] peerStoryIsolation', 'WARN',
@@ -512,6 +517,7 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
   return [
     { key: '[rules] thiefShout', value: r.thiefShout ?? true, ships: true, why: 'a reported theft makes the witness shout "Thief!" for everyone near (OT3-510)' },
     { key: '[rules] restSky', value: r.restSky, ships: 'shared', why: 'one sun for everyone; "personal" lets each character\'s rest move its own clock' },
+    { key: '[rules] restClock', value: r.restClock ?? 'character', ships: 'character', why: 'a rest moves the resting character\'s own clock in full for their scripts and dialogue ("come back tomorrow", night-only quest steps) while the sky stays shared (OT3-1096); "sky" = the clock follows the sky' },
     { key: '[rules] duels', value: r.duels, ships: true, why: 'a duel both accepted is the only player damage' },
     { key: '[rules] playerCollision', value: r.playerCollision ?? 'off', ships: 'off', why: 'strangers do not block doorways' },
     { key: '[rules] partyCredit', value: r.partyCredit ?? 'adjacent', ships: 'adjacent', why: 'party quest credit only for a member one stage behind (OT3-409)' },
@@ -528,7 +534,7 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[respawn] killerHoldHours', value: cfg.respawn?.killerHoldHours ?? 24, ships: 24, why: 'a due respawn waits this long at most while its killer is still in the cell (OT3-641); 0 = respawns on top of them' },
     { key: '[economy] handUnlocksShared', value: e.handUnlocksShared ?? false, ships: false, why: 'a lock one player opened stays locked for others (OT3-381); true is the old shared rule' },
     { key: '[sharing] ownLocalScripts', value: (cfg.sharing.ownLocalScripts ?? ['pub_*']).join(','), ships: 'pub_*', why: 'NPC locals filed per character outside conversations (the publicans\' rent scripts)' },
-    { key: '[sharing] personalDayCounters', value: cfg.sharing.personalDayCounters ?? false, ships: false, why: 'the day counters (WaitOneDay ...) run on the peer\'s shared clock; true runs them per character, so a personal rest advances "come back tomorrow" (OT3-777)' },
+    { key: '[sharing] personalDayCounters', value: cfg.sharing.personalDayCounters ?? true, ships: true, why: 'the day counters (WaitOneDay, the smiths Bols Indalen and Brynjolfr ...) run per character, so a personal rest advances "come back tomorrow" as in single player (OT3-777, OT3-1063); false = the peer\'s shared clock' },
     { key: '[setup] singlePlayer', value: cfg.setup.singlePlayer, ships: true, why: 'the front page offers single player' },
     { key: '[renderer] webgpu', value: cfg.renderer?.webgpu ?? 'opt-in', ships: 'opt-in', why: 'WebGL2 for everyone unless a player opts in to WebGPU; "default" + webgpuFor flips browser families, "off" (or a webgpu-off file) stops it (OT3-258)' },
     { key: '[renderer] webgpuFor', value: (cfg.renderer?.webgpuFor ?? []).join(','), ships: '', why: 'no browser family defaults to WebGPU for the playtest (OT3-258)' },

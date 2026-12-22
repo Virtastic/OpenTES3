@@ -1,5 +1,7 @@
 #include "storage.hpp"
 
+#include <components/resource/generatedmaps.hpp>
+
 #include <algorithm>
 #include <optional>
 #include <stdexcept>
@@ -678,6 +680,7 @@ namespace ESMTerrain
             return it->second;
 
         Terrain::LayerInfo info;
+        bool generatedPending = false;
         info.mParallax = false;
         info.mSpecular = false;
         info.mDiffuseMap = texture;
@@ -699,6 +702,22 @@ namespace ESMTerrain
                 VFS::Path::Normalized normalMap(std::move(normalMapValue));
                 if (mVFS->exists(normalMap))
                     info.mNormalMap = std::move(normalMap);
+                else if (mGeneratedMaps != nullptr)
+                {
+                    // OT3-1157: a generated map, once made. Pending: not cached, so the chunk's next
+                    // build asks again and picks it up.
+                    switch (mGeneratedMaps->request(normalMap))
+                    {
+                        case Resource::GeneratedMaps::State::Ready:
+                            info.mNormalMap = std::move(normalMap);
+                            break;
+                        case Resource::GeneratedMaps::State::Pending:
+                            generatedPending = true;
+                            break;
+                        case Resource::GeneratedMaps::State::None:
+                            break;
+                    }
+                }
             }
         }
 
@@ -713,6 +732,9 @@ namespace ESMTerrain
                 info.mSpecular = true;
             }
         }
+
+        if (generatedPending)
+            return info;
 
         mLayerInfoMap.emplace_hint(it, texture, info);
 

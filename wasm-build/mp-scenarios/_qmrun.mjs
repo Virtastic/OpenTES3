@@ -114,11 +114,15 @@ export function describeStanding(npc, me) {
  *    'adopt'     the window is a conversation with THIS NPC that opened again on its own (a script
  *                ForceGreeting, every time we come near): take it as the talk
  *    'fail'      anything else */
-export function afterTalk(r, lock, npc, tries = 1) {
+export function afterTalk(r, lock, npc, tries = 1, firstTalk = false) {
   const res = String(r?.result ?? '');
   if (/^too-far/.test(res)) return 'approach';
   if (/^window-open/.test(res)) {
     const mine = !!lock && String(lock.ref ?? '').toLowerCase() === String(npc).toLowerCase() && lock.granted === true;
+    // OT3-1417: a firstTalk ForceGreeting (Dralas's sleeper line) that opens DURING the Activate
+    // is the first talk too: closing it spends TalkedToPC, and the re-Activate hears the next
+    // greeting (s1096/s1107 on 2cdbf4ea; the r7c run saw it open before the Activate and adopted).
+    if (mine && /Dialogue/.test(res) && firstTalk) return 'adopt';
     return mine && /Dialogue/.test(res) && tries >= 2 ? 'adopt' : 'clear';
   }
   return 'fail';

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278 (false-positives F3): inventory gains spend a refilling per-key budget; a server-seen
 // source (container take, pickup, trade, staff give, reward, merchant sale) is taken as is; only
 // the surplus beyond the budget is held and paid out later. Never the whole snapshot.

@@ -1,10 +1,11 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The player app served by the server itself (issue #203): what Caddy's file block used to do.
 
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +23,10 @@ function fixture(): string {
   mkdirSync(join(dir, 'e', 'abc123'), { recursive: true });
   writeFileSync(join(dir, 'e', 'abc123', 'openmw.wasm'), 'WASMBYTES0');
   writeFileSync(join(dir, 'e', 'abc123', 'openmw.wasm.br'), 'BR');
+  mkdirSync(join(dir, 'demo', 'def456'), { recursive: true });
+  writeFileSync(join(dir, 'demo', 'def456', 'openmw-demo.js'), '// demo loader');
+  writeFileSync(join(dir, 'demo', 'def456', 'openmw-demo.data'), 'DEMOBYTES');
+  writeFileSync(join(dir, 'openmw-demo.js'), '// an unstamped dev layout');
   for (const f of ['server.py', '.env', '.release-tag', 'START-HERE.txt', 'Play.bat', 'Play.command']) writeFileSync(join(dir, f), 'secret');
   mkdirSync(join(dir, 'mwdata')); writeFileSync(join(dir, 'mwdata', 'Morrowind.esm'), 'secret');
   return dir;
@@ -102,7 +107,7 @@ test('the brotli sibling is used when accepted and not older than the file', asy
     const br = await fetch(`${s.base}/e/abc123/openmw.wasm`, { headers: { 'accept-encoding': 'br' } });
     assert.equal(br.headers.get('content-encoding'), 'br');
     assert.equal(br.headers.get('content-type'), 'application/wasm');
-    assert.match(br.headers.get('cache-control') ?? '', /immutable/);
+    srcMatch(br.headers.get('cache-control') ?? '', /immutable/);
     await br.body?.cancel();
     const plain = await fetch(`${s.base}/e/abc123/openmw.wasm`, { headers: { 'accept-encoding': 'identity' } });
     assert.equal(plain.headers.get('content-encoding'), null);
@@ -153,4 +158,22 @@ test('OT3-322 M4: the pages carry a connect-src CSP naming only this origin (and
   } finally { await s.stop(); }
   assert.equal(pageCsp('evil.example"; script-src *'), "connect-src 'self' blob: data:", 'a hostile Host is not echoed');
   assert.equal(pageCsp('[::1]:8080'), "connect-src 'self' ws://[::1]:8080 wss://[::1]:8080 blob: data:");
+});
+
+test('OT3-1072: the demo package under demo/<hash>/ is immutable like e/<hash>/; an unstamped root copy is not', async () => {
+  const s = await serve(fixture());
+  try {
+    for (const p of ['/demo/def456/openmw-demo.js', '/demo/def456/openmw-demo.data']) {
+      const r = await fetch(`${s.base}${p}`);
+      assert.equal(r.status, 200, p);
+      srcMatch(r.headers.get('cache-control') ?? '', /immutable/, p);
+      await r.body?.cancel();
+    }
+    const ranged = await fetch(`${s.base}/demo/def456/openmw-demo.data`, { headers: { range: 'bytes=0-3' } });
+    assert.equal(ranged.status, 206);
+    assert.equal(await ranged.text(), 'DEMO');
+    const root = await fetch(`${s.base}/openmw-demo.js`);
+    assert.equal(root.headers.get('cache-control'), 'no-cache');
+    await root.body?.cancel();
+  } finally { await s.stop(); }
 });

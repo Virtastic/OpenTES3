@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Phase C policy. The happy path (two people befriend) is the least interesting thing here;
 // these concentrate on the rules whose violation is invisible — presence leaking to a
 // blocked account, a reconnect storming friends, an invite surviving a block.

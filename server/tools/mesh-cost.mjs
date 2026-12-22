@@ -1,9 +1,13 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// Stays GPL-3.0-or-later, unlike the AGPL rest of server/: it carries code or tables ported from OpenMW (see NOTICE).
 // OT3-214: rank the vanilla meshes by what they cost the web build, to pick the hand-fix list.
 //
 //   node tools/mesh-cost.mjs --data-dir <Data Files> [--out ../docs/MESH-HANDFIX.md] [--json f] [--top 100]
 //                            [--alpha-fixes ../openmw/files/data/meshfixes/meshfixes.yaml]
+//                            [--hand-fixes ../openmw/files/data/meshfixes/meshfixes.yaml]
+//                            [--texture-fixes ../openmw/files/data/meshfixes/meshfixes.yaml]
+//                            [--mop-fixes ../openmw/files/data/meshfixes/meshfixes.yaml]
 //
 // Read-only. It reads the three retail BSAs (directory, then each .nif and each texture's header)
 // and the three masters (records with a model, plus every CELL reference), and writes a ranked
@@ -31,11 +35,23 @@
 // by the retail file's content hash, less the meshes the list's `alpha-exclude:` lines name. It
 // writes mesh paths, shape names and hashes, nothing else.
 //
+// OT3-1075: --texture-fixes rewrites the texture-remap block: every vanilla NIF that names a texture
+// no BSA holds gets a `texture: {from, to}` entry per name, from TEXTURE_REMAP (a name with no
+// entry there stops the tool), keyed by the retail hash.
+//
 // OT3-1015: --repeated lists the triangles the OT3-210 cleanup pass drops as repeats (the same
 // rule as Nif::dropRepeatedTriangles, after the fix list's hand entries) over every vanilla NIF;
 // --repeated-dump <file> also writes every shape it reaches for the C++ cross-check
 // (wasm-build/nif-hosttest, OMW_REPEATED_TRIS_DUMP). That file holds retail vertex data: keep it
 // out of the repo and delete it after.
+//
+// OT3-1131: --merge-survey prints the faithful optimizer model (tools/mop-merge.mjs: per osg group,
+// as SceneUtil::Optimizer merges) of every placed world model, before and after the cleanup pass's
+// node collapse, without and with the texture atlas, and the cells whose draws drop the most.
+// --broken-survey runs tools/mop-broken.mjs: broken vanilla meshes by class (slivers, inverted or bad
+// normals, hairline seams, alpha flags on opaque textures, missing textures), found and repaired.
+// --tree-collision runs tools/mop-trees.mjs: every placed tree's collision against its trunk, outliers.
+// --foliage-survey runs tools/mop-foliage.mjs: the flora leaf clumps the foliage normals reach.
 
 import { closeSync, openSync, readFileSync, readSync, writeFileSync, existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
@@ -373,6 +389,68 @@ export function partialAlpha(buf, info) {
   return partial / (bw * bh * 16);
 }
 
+/** The top mip's alpha of a DXT3/DXT5 texture, one byte a texel (row-major, w x h), or undefined. */
+export function alphaMap(buf, info) {
+  if (!info || (info.format !== 'DXT3' && info.format !== 'DXT5')) return undefined;
+  const bw = Math.max(1, Math.ceil(info.w / 4)), bh = Math.max(1, Math.ceil(info.h / 4));
+  if (buf.length < 128 + bw * bh * 16) return undefined;
+  const A = new Uint8Array(info.w * info.h);
+  const lv = new Array(8), vals = new Array(16);
+  for (let by = 0; by < bh; by++) {
+    for (let bx = 0; bx < bw; bx++) {
+      const o = 128 + 16 * (by * bw + bx);
+      if (info.format === 'DXT3') {
+        for (let i = 0; i < 8; i++) { const v = buf[o + i]; vals[2 * i] = (v & 15) * 17; vals[2 * i + 1] = (v >> 4) * 17; }
+      } else {
+        const a0 = buf[o], a1 = buf[o + 1];
+        lv[0] = a0; lv[1] = a1;
+        if (a0 > a1) for (let i = 1; i < 7; i++) lv[i + 1] = ((7 - i) * a0 + i * a1) / 7;
+        else { for (let i = 1; i < 5; i++) lv[i + 1] = ((5 - i) * a0 + i * a1) / 5; lv[6] = 0; lv[7] = 255; }
+        let bits = 0n; for (let i = 0; i < 6; i++) bits |= BigInt(buf[o + 2 + i]) << BigInt(8 * i);
+        for (let t = 0; t < 16; t++) vals[t] = Math.round(lv[Number((bits >> BigInt(3 * t)) & 7n)]);
+      }
+      for (let t = 0; t < 16; t++) {
+        const x = bx * 4 + (t & 3), y = by * 4 + (t >> 2);
+        if (x < info.w && y < info.h) A[y * info.w + x] = vals[t];
+      }
+    }
+  }
+  return A;
+}
+
+/**
+ * OT3-1126: where a soft-alpha texture's soft texels are. `soft`: the share of the top mip's texels
+ * whose alpha is partial (partialAlpha's rule: above 25 and under 230); `fringe`: the share of
+ * those with a clear (<= 25) or solid (>= 230) texel among their eight neighbours (the texture
+ * wraps), i.e. the soft one-texel rim of a card rather than a translucent area; `aboveTest`: the
+ * share of the soft ones an alpha test at `threshold` keeps. A row whose soft texels are mostly
+ * fringe can be alpha-tested at a low threshold without holes (the look check decides).
+ * Returns { soft, fringe, aboveTest } or undefined (not DXT3/5, data short).
+ */
+export function alphaFringe(buf, info, threshold = 64) {
+  const A = alphaMap(buf, info);
+  if (!A) return undefined;
+  const { w, h } = info;
+  let soft = 0, fringe = 0, kept = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const a = A[y * w + x];
+      if (a <= 25 || a >= 230) continue;
+      soft++;
+      if (a > threshold) kept++;
+      let edge = false;
+      for (let dy = -1; dy <= 1 && !edge; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const b = A[((y + dy + h) % h) * w + ((x + dx + w) % w)];
+          if (b <= 25 || b >= 230) { edge = true; break; }
+        }
+      }
+      if (edge) fringe++;
+    }
+  }
+  return { soft: soft / (w * h), fringe: soft ? fringe / soft : 0, aboveTest: soft ? kept / soft : 0 };
+}
+
 /** Under this share of partial-alpha texels (about a one-texel soft fringe on foliage) an alpha test at 50%
  * draws nearly the same pixels as blending; with alpha-to-coverage the fringe stays soft. A visual check decides. */
 export const BINARY_ALPHA = 0.1;
@@ -413,6 +491,7 @@ export function analyseNif(nif, tex = () => null, path = '') {
     collisionTris: 0, hasCollisionNode: false, particles: 0, skinned: 0, textures: new Map(), // path -> info
     findings: new Set(), warnings: new Set(),
     blendShapes: [], // OT3-964: every drawn sorted blended shape, { name, testable }
+    shapeInfo: new Map(), // OT3-1131: shape block -> { testable, blended, dynamic, nv, layout, tris }
   };
   if (nif.error) m.warnings.add(`parse error: ${nif.error}`);
   if (nif.stoppedAt) m.warnings.add(`not walked past ${nif.stoppedAt}`);
@@ -552,6 +631,8 @@ export function analyseNif(nif, tex = () => null, path = '') {
     const sigs = [...props.entries()].sort();
     const keyOf = (skipTex, test) => sigs.map(([t, i]) => (t === 'NiTexturingProperty' && skipTex ? 'tex' : t === 'NiAlphaProperty' && test ? 'test' : propSig(t, i))).join('|') + layout;
     const add = (map, key) => map.set(key, (map.get(key) ?? 0) + Math.max(1, s.nv));
+    // OT3-1131: what the faithful optimizer model (tools/mop-merge.mjs) needs of each drawn shape.
+    m.shapeInfo.set(o, { testable, blended, dynamic, nv: s.nv, layout, tris: s.tris });
     if (dynamic || !merge) { m.draws++; fixed.tested++; fixed.atlas++; return; }
     if (blended && !testable) { m.draws++; fixed.tested++; fixed.atlas++; return; }
     if (blended) m.draws++; else add(groups, keyOf(false, false));
@@ -602,6 +683,8 @@ export const isFlora = (path) => /^flora_|^in_cave_plant/.test(path.slice(path.l
 export function alphaExcludes(text) { return excludesOf(text, 'alpha'); }
 /** The same switch for the OT3-214 hand-fix block: `#   hand-exclude: <mesh path>  <why>`. */
 export function handExcludes(text) { return excludesOf(text, 'hand'); }
+/** OT3-1131: the same switch for the collision block: `#   collision-exclude: <mesh path>  <why>`. */
+export function collisionExcludes(text) { return excludesOf(text, 'collision'); }
 function excludesOf(text, kind) {
   const out = new Set();
   const re = new RegExp(`^\\s*#\\s*${kind}-exclude:\\s*(meshes[\\\\/]\\S+)`, 'gim');
@@ -623,6 +706,109 @@ export function alphaFixYaml(list) {
     L.push('    fixes:');
     if (plan.all) L.push('      - alpha: test');
     else for (const n of plan.shapes) L.push(`      - {alpha: test, shape: ${yamlStr(n)}}`);
+  }
+  return L;
+}
+
+// OT3-1131 (our MOP rebuild): the same alpha rule for EVERY vanilla NIF, not only the two top-100
+// tables: the Morrowind Optimization Patch turns all flora's blended leaves into alpha-tested ones,
+// so we do too, from the player's own files. Its own block, so OT3-964's block stays what
+// docs/MESH-HANDFIX.md lists; a mesh in that block is never repeated here.
+export const MOP_ALPHA_BEGIN = '  # BEGIN OT3-1131 alpha fixes (every mesh): generated by server/tools/mesh-cost.mjs --mop-fixes, do not edit by hand';
+export const MOP_ALPHA_END = '  # END OT3-1131 alpha fixes';
+
+/** Replace the block between `begin` and `end` (both must be there, inside meshes:). */
+export function replaceBlock(text, lines, begin, end, what) {
+  const a = text.indexOf(begin), b = text.indexOf(end);
+  if (a < 0 || b < a) throw new Error(`mesh fix list: the ${what} markers are missing`);
+  return text.slice(0, a) + [begin, ...lines].join('\n') + '\n' + text.slice(b);
+}
+
+/**
+ * OT3-1131: the alpha fixes of every placed, non-creature mesh `[{ path, m, count, types, world }]` with a plan, less
+ * the meshes OT3-964's block already lists (`taken`) and the `alpha-exclude:` ones; most costly in
+ * the world first, then by path. Returns [{ path, plan, why, r }] (hashes are added by the caller).
+ */
+export function mopAlphaFixes(meshes, taken = new Set(), exclude = new Set()) {
+  const out = [];
+  for (const r of meshes) {
+    if (taken.has(r.path) || exclude.has(r.path)) continue;
+    // World objects only: placed by a CELL reference and not a creature. Body parts, hair, worn
+    // armour, creatures, the cursor and spell effects are seen close up or animated; MOP leaves
+    // them alone too, and a visual check would have to come first.
+    if (!r.count || r.types?.has('CREA')) continue;
+    const plan = alphaFixPlan(r.m);
+    if (!plan) continue;
+    out.push({ path: r.path, plan, r, why: `${r.m.testable} sorted blended shape${r.m.testable > 1 ? 's' : ''} on binary alpha; draws ${r.m.draws} -> ${r.m.drawsTested}` });
+  }
+  return out.sort((a, b) => (b.r.world ?? 0) - (a.r.world ?? 0) || a.path.localeCompare(b.path));
+}
+
+// OT3-1131 (our MOP rebuild): collision. MOP gives the vanilla trees and flora "new, more accurate
+// collision". The automatable part: a flora mesh with no RootCollisionNode collides with its whole
+// render geometry, leaf cards included, so a fern's fronds (a quad far wider than the visible leaf)
+// stop the player, and the peer's NPCs path around them, in mid-air. Its leaf cards are the shapes
+// drawn with an alpha property (blended or tested); its stems and trunk are opaque. The plan takes
+// the leaf cards out of the collision when the mesh keeps at least one opaque shape that still
+// collides, so the object stays solid where it is visibly solid. An all-leaf mesh (heather, grass
+// tufts, shrubs) is left as it is: removing all of its collision is a gameplay call (docs/mop-rebuild.md).
+export const MOP_COLLISION_BEGIN = '  # BEGIN OT3-1131 collision fixes: generated by server/tools/mesh-cost.mjs --mop-fixes, do not edit by hand';
+export const MOP_COLLISION_END = '  # END OT3-1131 collision fixes';
+
+/** A placed model the collision pass looks at: a flora mesh (basename flora_*) placed as a colliding type. */
+export const isCollisionFlora = (path, types) => /^flora_/.test(path.slice(path.lastIndexOf('\\') + 1))
+  && [...(types ?? [])].some((t) => ['STAT', 'ACTI', 'DOOR', 'CONT', 'LIGH'].includes(t));
+
+/**
+ * OT3-1131: the collision plan of a parsed NIF, or null: { shapes: [names of the leaf cards to take
+ * out], leafTris, solidTris, unnamed } when the file has no RootCollisionNode, has alpha (blended or
+ * tested) tri shapes and keeps opaque ones. A name an opaque shape also has is never listed (the
+ * engine matches by name); `unnamed` counts leaf shapes with no name (left colliding).
+ */
+export function collisionFixPlan(nif) {
+  const B = nif.blocks, at = (i) => (i >= 0 && i < B.length ? B[i] : undefined);
+  let rcn = false;
+  const leaf = [], solid = [];
+  const walk = (o, alpha, depth) => {
+    if (!o || depth > 64) return;
+    if (o.type === 'RootCollisionNode') { rcn = true; return; }
+    let a = alpha;
+    for (const q of o.props ?? []) { const b = at(q); if (b?.type === 'NiAlphaProperty') a = b; }
+    if (o.kind === 'node') { for (const ch of o.children) walk(at(ch), a, depth + 1); return; }
+    if (o.kind !== 'shape' || o.particles) return;
+    const d = at(o.data);
+    const tris = d?.kind === 'tridata' ? (d.strips ? d.stripList.reduce((s, l) => s + Math.max(0, l.length - 2), 0) : d.tris.length / 3) : 0;
+    const cut = !!a && ((a.flags & 1) !== 0 || (a.flags & 0x200) !== 0); // blending or testing on
+    (cut ? leaf : solid).push({ name: o.name ?? '', tris });
+  };
+  for (const r of nif.roots) walk(at(r), null, 0);
+  if (rcn || !leaf.length || !solid.some((s) => s.tris > 0)) return null;
+  const solidNames = new Set(solid.map((s) => s.name.toLowerCase()));
+  const names = new Map();
+  let unnamed = 0;
+  for (const l of leaf) {
+    if (!l.name) { unnamed++; continue; }
+    const k = l.name.toLowerCase();
+    if (!solidNames.has(k) && !names.has(k)) names.set(k, l.name);
+  }
+  if (!names.size) return null;
+  const listed = new Set(names.keys());
+  return {
+    shapes: [...names.values()],
+    leafTris: leaf.filter((l) => listed.has(l.name.toLowerCase())).reduce((s, l) => s + l.tris, 0),
+    solidTris: solid.reduce((s, x) => s + x.tris, 0),
+    unnamed,
+  };
+}
+
+/** The YAML lines of the collision block for [{ path, hash, plan, count }]. */
+export function collisionFixYaml(list) {
+  const L = [];
+  for (const { path, hash, plan, count } of list) {
+    L.push(`  - mesh: ${path.replace(/\\/g, '/')}`, `    hash: ${hash}`);
+    L.push(`    # ${plan.shapes.length} leaf shape${plan.shapes.length > 1 ? 's' : ''} (${plan.leafTris} tris) out of the collision; ${plan.solidTris} opaque tris still collide; placed ${count ?? 0}`);
+    L.push('    fixes:');
+    for (const n of plan.shapes) L.push(`      - {collision: none, shape: ${yamlStr(n)}}`);
   }
   return L;
 }
@@ -1095,6 +1281,134 @@ export function replaceHandBlock(text, lines) {
   return text.slice(0, a) + [HAND_BEGIN, ...lines].join('\n') + '\n' + text.slice(b);
 }
 
+// ------------------------------------------------------------------------- texture remaps
+
+/**
+ * OT3-1075: the vanilla texture each name the retail meshes give but no BSA holds is drawn with
+ * instead of the loader's checker texture. Keyed by the name as the NIF gives it, lowercased;
+ * `to` is a name the engine resolves as any other (textures\ prefix, the .dds sibling), checked
+ * against the retail BSAs by server/test/meshcost.test.ts. Chosen from what the mesh's own
+ * siblings draw with (the same set's other pieces), else the nearest name of the same material;
+ * `why` says which. docs/MESH-FIXES.md lists the table. Names only: no texture data ships.
+ */
+export const TEXTURE_REMAP = new Map(Object.entries({
+  'tx_a_indoril_la_mail.tga': { to: 'tx_a_indoril_ua_mail.dds', why: 'the same armour\'s upper-arm mail' },
+  'tx_c_c_shirtcom03.bmp': { to: 'tx_c_c_shirtcom04.dds', why: 'common shirt 03 has no textures at all: common shirt 04\'s chest' },
+  'tx_c_ua_shirtcom03.bmp': { to: 'tx_c_ua_shirtcom04.dds', why: 'common shirt 04\'s upper arm' },
+  'tx_c_la_shirtcom03.bmp': { to: 'tx_c_ua_shirtcom04.dds', why: 'common shirt 04\'s wrist piece draws with its upper-arm texture' },
+  'tx_metal_circles_01.tga': { to: 'tx_metal_brass_01.dds', why: 'a gong: brass' },
+  'tx_cropmuck_base_01.tga': { to: 'tx_mucksponge_01.dds', why: 'the other six muckspunge meshes\' texture' },
+  'tx_cropmuck_rim_01.tga': { to: 'tx_mucksponge_01.dds', why: 'the other six muckspunge meshes\' texture' },
+  'tx_banner_temple_04.tga': { to: 'tx_banner_temple_03.dds', why: 'the other temple banners' },
+  'tx_misc_banner_red_01.tga': { to: 'tx_rug_03.dds', why: 'furn_rug_03: the rug of its number' },
+  'test skull.psd': { to: 'tx_bone_skull_01.dds', why: 'the other skull meshes\' texture' },
+  'tx_bm_snowrock_01.dds': { to: 'tx_bm_snow_rock_01.dds', why: 'the same name with an underscore' },
+  'tx_ma_rock01.tga': { to: 'tx_ma_rock04.dds', why: 'the Molag Amur rocks\' rock texture' },
+  'tx_s_stone_edges.dds': { to: 'tx_colony_stone_edges.dds', why: 'the Raven Rock colony\'s stone edges (the oven\'s other textures are colony stone)' },
+  'tx_eggmine_bannerback.tga': { to: 'tx_banner_redoran_01.dds', why: 'an Ald\'ruhn banner: Redoran' },
+  'tx_eggmine_banner.tga': { to: 'tx_banner_redoran_01.dds', why: 'an Ald\'ruhn banner: Redoran' },
+  'tx_lavacrust00.tga': { to: 'tx_lavacrust01.dds', why: 'the next lava crust' },
+  'tx_stone_base04.dds': { to: 'tx_stone_base03.dds', why: 'the other Old Mournhold walls\' base stone' },
+  'tx_border_adobe_blue_01.tga': { to: 'tx_redoran_border_01.dds', why: 'the Redoran interior set\'s border' },
+  'tx_border_adobe_blue_02.tga': { to: 'tx_redoran_border_02.dds', why: 'the Redoran interior set\'s second border' },
+  'tx_adobe_ltblue_01.tga': { to: 'tx_redoran_blue_01.dds', why: 'the Redoran interior set\'s blue' },
+  'tx_column_blue_01.tga': { to: 'tx_redoran_column_01.dds', why: 'the Redoran interior set\'s column' },
+  'tx_tile_blue_squares_01.tga': { to: 'tx_redoran_tile_03.dds', why: 'the Redoran interior set\'s tile' },
+  'tx_border_adobe_brown_05.tga': { to: 'tx_border_redoran_step_01.dds', why: 'on steps and stairs: the Redoran step border' },
+  'tx_border_wood_01.tga': { to: 'tx_wood_brown_posts_01.dds', why: 'the wood the same staircases and hanging lights draw with' },
+  'tx_block_marble_white_01.tga': { to: 'tx_redoran_marble_white.dds', why: 'the Redoran white marble' },
+  'tx_ci_azura_01.tga': { to: 'tx_ci_azura_02.dds', why: 'the next one (an editor test cavern)' },
+  'tx_menu_outerbevel_default.tga': { to: 'tx_menu_8x8grad.dds', why: 'unused menu model: the gradient its own other shapes draw with' },
+  'tx_menu_innerbevel_default.tga': { to: 'tx_menu_8x8black.dds', why: 'unused menu model: the black its own other shapes draw with' },
+  'tx_block_metal_gold_02.tga': { to: 'tx_block_metal_gold_01.dds', why: 'the first gold block' },
+  'tx_border_metal_gold_01.tga': { to: 'tx_border_metal_gold_03.dds', why: 'the gold border light_stand_01 draws with' },
+  'tx_border_metal_gold_02.tga': { to: 'tx_border_metal_gold_03.dds', why: 'the gold border light_stand_01 draws with' },
+  'tx_dome_metal_goldsection_01.tga': { to: 'tx_block_metal_gold_01.dds', why: 'gold metal' },
+  'tx_block_metal_goldtaper_01.tga': { to: 'tx_block_metal_gold_01.dds', why: 'gold metal' },
+  'tx_dome_metal_goldwedge_01.tga': { to: 'tx_block_metal_gold_01.dds', why: 'gold metal' },
+  'tx_stain_brown_01.tga': { to: 'tx_stain_pueblo00.dds', why: 'the stain the Velothi ruins draw with' },
+  'tx_rope_net_01.tga': { to: 'tx_rope_woven_01.dds', why: 'woven rope' },
+  'poxyclouds2.tga': { to: 'tx_sky_cloudy.dds', why: 'the cloud texture the same model\'s other shape draws with' },
+  'tx_moon2.tga': { to: 'tx_masser_full.dds', why: 'the large moon: Masser' },
+  'tx_moon.tga': { to: 'tx_secunda_full.dds', why: 'the small moon: Secunda' },
+  'tx_ashlands_01.tga': { to: 'tx_ashlands_08.dds', why: 'the land texture AL_ash_01 draws with' },
+  'tx_ashlands_02.tga': { to: 'tx_ashlands_08.dds', why: 'the land texture AL_ash_01 draws with' },
+  'tx_hlaalu_wall1_01.tga': { to: 'tx_hlaalu_wall2_01.dds', why: 'the Hlaalu wall the same balconies draw with' },
+  'tx_hlaalu_wall1_02.tga': { to: 'tx_hlaalu_wall2_02.dds', why: 'the Hlaalu wall the same balconies draw with' },
+  'tx_hlaalu_wall1_03.tga': { to: 'tx_hlaalu_wall2_03.dds', why: 'the Hlaalu wall the same balconies draw with' },
+  'droplet1.bmp': { to: 'nvwater\\droplet1.dds', why: 'the same file, in textures\\nvwater' },
+}));
+
+/** External texture names of a parsed NIF that resolve to no file (`has(name)`), first spelling of each. */
+export function missingTextures(nif, has) {
+  const seen = new Map();
+  for (const b of nif.blocks) {
+    if (b?.type !== 'NiSourceTexture' || !b.external || !b.file) continue;
+    const k = b.file.toLowerCase();
+    if (!seen.has(k) && !resolveTexture(b.file, has)) seen.set(k, b.file);
+  }
+  return [...seen.values()];
+}
+
+/** The remap fixes of one NIF: { fixes: [{ from, to, why }], unmapped: [name] }. */
+export function textureFixPlan(nif, has, remap = TEXTURE_REMAP) {
+  const fixes = [], unmapped = [];
+  for (const from of missingTextures(nif, has)) {
+    const r = remap.get(from.toLowerCase());
+    if (r) fixes.push({ from, to: r.to, why: r.why }); else unmapped.push(from);
+  }
+  return { fixes, unmapped };
+}
+
+/** Nif::applyMeshFixes's remap on a parsed NIF: every external texture named `from` (case, slashes) names `to`. */
+export function applyTextureFixes(nif, fixes) {
+  const norm = (s) => s.toLowerCase().replace(/\\/g, '/');
+  let applied = 0, skipped = 0;
+  for (const f of fixes) {
+    let hit = false;
+    for (const b of nif.blocks) if (b?.type === 'NiSourceTexture' && b.external && norm(b.file) === norm(f.from)) { b.file = f.to; hit = true; }
+    if (hit) applied++; else skipped++;
+  }
+  return { applied, skipped };
+}
+
+export const TEXTURE_BEGIN = '  # BEGIN OT3-1075 texture remaps: generated by server/tools/mesh-cost.mjs --texture-fixes, do not edit by hand';
+export const TEXTURE_END = '  # END OT3-1075 texture remaps';
+
+/** The YAML lines of the texture-remap block for [{ path, hash, plan }]. */
+export function textureFixYaml(list) {
+  const L = [];
+  for (const { path, hash, plan } of list) {
+    L.push(`  - mesh: ${path.replace(/\\/g, '/')}`, `    hash: ${hash}`, '    fixes:');
+    for (const f of plan.fixes) {
+      L.push(`      # ${f.from} is in no BSA: ${f.why}`);
+      L.push(`      - {texture: {from: ${yamlStr(f.from)}, to: ${yamlStr(f.to.replace(/\\/g, '/'))}}}`);
+    }
+  }
+  return L;
+}
+
+/** Replace the texture-remap block of a mesh fix list (the markers must be there, inside meshes:). */
+export function replaceTextureBlock(text, lines) {
+  const a = text.indexOf(TEXTURE_BEGIN), b = text.indexOf(TEXTURE_END);
+  if (a < 0 || b < a) throw new Error('mesh fix list: the OT3-1075 texture-remap markers are missing');
+  return text.slice(0, a) + [TEXTURE_BEGIN, ...lines].join('\n') + '\n' + text.slice(b);
+}
+
+/** The entries of the texture-remap block back as [{ mesh, hash, fixes: [{ from, to }] }]. */
+export function parseTextureBlock(text) {
+  const a = text.indexOf(TEXTURE_BEGIN), b = text.indexOf(TEXTURE_END);
+  if (a < 0 || b < a) return [];
+  const out = [];
+  for (const line of text.slice(a + TEXTURE_BEGIN.length, b).split('\n')) {
+    let m;
+    if ((m = /^  - mesh: (.+)$/.exec(line))) out.push({ mesh: m[1], hash: '', fixes: [] });
+    else if ((m = /^    hash: ([0-9a-f]+)$/.exec(line))) out[out.length - 1].hash = m[1];
+    else if ((m = /^      - \{texture: \{from: (.+), to: (.+)\}\}$/.exec(line))) out[out.length - 1].fixes.push({ from: unq(m[1]), to: unq(m[2]) });
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------------------- placements
 
 const MODEL_TYPES = new Set(['ACTI', 'ALCH', 'APPA', 'ARMO', 'BOOK', 'CLOT', 'CONT', 'CREA', 'DOOR', 'INGR', 'LIGH', 'LOCK', 'MISC', 'PROB', 'REPA', 'STAT', 'WEAP']);
@@ -1249,7 +1563,7 @@ export function renderMarkdown({ stats, perCopy, world, top, handFixes = [] }) {
 
 // --------------------------------------------------------------------------------------- main
 
-export function run({ dataDir, top = 100, exclude = new Set(), handExclude = new Set() }) {
+export function run({ dataDir, top = 100, exclude = new Set(), handExclude = new Set(), collisionExclude = new Set() }) {
   const bsas = ['Morrowind.bsa', 'Tribunal.bsa', 'Bloodmoon.bsa'].map((n) => join(dataDir, n)).filter(existsSync);
   const esms = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((n) => join(dataDir, n)).filter(existsSync);
   if (!bsas.length) throw new Error(`${dataDir}: no retail BSA`);
@@ -1268,11 +1582,16 @@ export function run({ dataDir, top = 100, exclude = new Set(), handExclude = new
     const stats = { nifs: 0, walked: 0, stopped: 0, errors: 0, stoppedTypes: '' };
     const stoppedTypes = new Map();
     const meshes = [];
+    const textureFixes = [];
     for (const name of [...vfs.files.keys()].sort()) {
       if (!name.endsWith('.nif')) continue;
       stats.nifs++;
-      const nif = parseNif(vfs.read(name));
+      const buf = vfs.read(name);
+      const nif = parseNif(buf);
       if (nif.error) stats.errors++; else if (nif.stoppedAt) { stats.stopped++; stoppedTypes.set(nif.stoppedAt, (stoppedTypes.get(nif.stoppedAt) ?? 0) + 1); } else stats.walked++;
+      // OT3-1075: the texture remaps (every vanilla NIF, placed or not), before analyseNif.
+      const tplan = textureFixPlan(nif, (n) => vfs.files.has(n));
+      if (tplan.fixes.length || tplan.unmapped.length) textureFixes.push({ path: name, hash: nifHashHex(buf), plan: tplan });
       meshes.push({ path: name, m: analyseNif(nif, tex, name) });
     }
     stats.stoppedTypes = [...stoppedTypes].sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t} x${n}`).join(', ');
@@ -1317,6 +1636,25 @@ export function run({ dataDir, top = 100, exclude = new Set(), handExclude = new
       if (plan) alphaFixes.push({ path: r.path, hash: nifHashHex(vfs.read(r.path)), plan, r, why: `${r.m.testable} sorted blended shape${r.m.testable > 1 ? 's' : ''} on binary alpha; draws ${r.m.draws} -> ${r.m.drawsTested}` });
     }
     stats.alphaFixMeshes = alphaFixes.length;
+    // OT3-1131: every other mesh the same rule fixes (our MOP rebuild's flora pass).
+    const mopAlpha = mopAlphaFixes(meshes, new Set(alphaFixes.map((f) => f.path)), exclude);
+    for (const f of mopAlpha) f.hash = nifHashHex(vfs.read(f.path));
+    stats.mopAlphaMeshes = mopAlpha.length;
+    stats.mopAlphaPlaced = mopAlpha.filter((f) => f.r.count).length;
+    stats.mopAlphaRefs = mopAlpha.reduce((a, f) => a + f.r.count, 0);
+    stats.mopAlphaDraws = mopAlpha.reduce((a, f) => a + f.r.m.draws * f.r.count, 0);
+    stats.mopAlphaDrawsAfter = mopAlpha.reduce((a, f) => a + f.r.m.drawsTested * f.r.count, 0);
+    // OT3-1131: the flora collision pass, most placed first.
+    const mopCollision = [];
+    for (const r of meshes.filter((x) => x.count > 0 && isCollisionFlora(x.path, x.types)).sort((a, b) => b.count - a.count || a.path.localeCompare(b.path))) {
+      const buf = vfs.read(r.path);
+      const plan = collisionFixPlan(parseNif(buf));
+      if (plan && collisionExclude.has(r.path)) { stats.mopCollisionExcluded = (stats.mopCollisionExcluded ?? 0) + 1; continue; }
+      if (plan) mopCollision.push({ path: r.path, hash: nifHashHex(buf), plan, count: r.count });
+    }
+    stats.mopCollisionMeshes = mopCollision.length;
+    stats.mopCollisionRefs = mopCollision.reduce((a, f) => a + f.count, 0);
+    stats.mopCollisionTris = mopCollision.reduce((a, f) => a + f.plan.leafTris, 0);
     stats.alphaFixFlora = alphaFixes.filter((f) => isFlora(f.path)).length;
     // OT3-214: the hand fixes (seams, z-fights) of every placed model, most placed first.
     const handFixes = [];
@@ -1345,7 +1683,10 @@ export function run({ dataDir, top = 100, exclude = new Set(), handExclude = new
     stats.alphaFixPlaced = alphaFixes.reduce((a, f) => a + f.r.count, 0);
     stats.alphaFixDraws = alphaFixes.reduce((a, f) => a + f.r.m.draws * f.r.count, 0);
     stats.alphaFixDrawsAfter = alphaFixes.reduce((a, f) => a + f.r.m.drawsTested * f.r.count, 0);
-    return { stats, perCopy, world, top, alphaFixes, handFixes };
+    stats.textureFixMeshes = textureFixes.length;
+    stats.textureFixEntries = textureFixes.reduce((a, f) => a + f.plan.fixes.length, 0);
+    stats.textureUnmapped = [...new Set(textureFixes.flatMap((f) => f.plan.unmapped))].join(', ');
+    return { stats, perCopy, world, top, alphaFixes, handFixes, textureFixes, mopAlpha, mopCollision };
   } finally { vfs.close(); }
 }
 
@@ -1354,7 +1695,46 @@ if (isMain) {
   const args = process.argv.slice(2);
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
   const dataDir = opt('--data-dir');
-  if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100] [--alpha-fixes meshfixes.yaml] [--hand-fixes meshfixes.yaml]\n       node tools/mesh-cost.mjs --data-dir <Data Files> --repeated [--fix-list meshfixes.yaml] [--repeated-dump file]'); process.exit(2); }
+  if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100] [--alpha-fixes meshfixes.yaml] [--hand-fixes meshfixes.yaml] [--texture-fixes meshfixes.yaml] [--mop-fixes meshfixes.yaml]\n       node tools/mesh-cost.mjs --data-dir <Data Files> --repeated [--fix-list meshfixes.yaml] [--repeated-dump file]'); process.exit(2); }
+  if (args.includes('--foliage-survey')) {
+    // OT3-1131 part 2: the flora leaf clumps foliage normals reach (tools/mop-foliage.mjs).
+    import('./mop-foliage.mjs').then(({ foliageSurvey }) => {
+      const res = foliageSurvey({ dataDir, recordsOf: () => recordsOf(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((n) => join(dataDir, n)).filter(existsSync)) });
+      console.log(`${res.models} placed flora models, ${res.placements} placements, ${res.shapes} leaf shapes`);
+      for (const r of res.rows.slice(0, Number(opt('--top') ?? 40))) console.log([r.count, r.shapes, r.cards, r.path].join('\t'));
+    });
+  } else if (args.includes('--tree-collision')) {
+    // OT3-1131 part 2: how well each placed tree's collision fits its trunk (tools/mop-trees.mjs).
+    import('./mop-trees.mjs').then(({ treeCollisionReport }) => {
+      const rows = treeCollisionReport({ dataDir, recordsOf: () => recordsOf(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((n) => join(dataDir, n)).filter(existsSync)) });
+      console.log(`${rows.length} placed tree models, ${rows.filter((r) => r.outlier).length} outliers`);
+      console.log('placed\tcollision node\tcollision tris\ttrunk tris\tleaf tris\tstray p95\tstray max\tbare\toutlier\tmesh\twhy');
+      for (const r of rows) console.log([r.count, r.hasRcn ? 'yes' : 'no', r.collisionTris, r.trunkTris, r.leafTris, r.strayP95, r.strayMax, r.bare, r.outlier ? 'OUTLIER' : '', r.path, r.why.join('; ')].join('\t'));
+    });
+  } else if (args.includes('--broken-survey')) {
+    // OT3-1131 part 2: broken vanilla meshes found and what the cleanup pass's repair fixes (tools/mop-broken.mjs).
+    const top = Number(opt('--top') ?? 30);
+    import('./mop-broken.mjs').then(({ brokenSurvey }) => {
+      const res = brokenSurvey({ dataDir, recordsOf: () => recordsOf(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((n) => join(dataDir, n)).filter(existsSync)) });
+      console.log('class\tmeshes\tfound\tplaced meshes\tplacements\tfixed meshes\tfixed\tfixed placements');
+      for (const [k, v] of Object.entries(res.totals)) console.log([k, v.meshes, v.items, v.placedMeshes, v.placements, v.fixedMeshes ?? '-', v.fixedItems ?? '-', v.fixedPlacements ?? '-'].join('\t'));
+      for (const k of ['normalInverted', 'seamVertex', 'sliver']) {
+        console.log(`\n${k}: most placed meshes fixed`);
+        for (const m of res.meshes.filter((x) => x.f.fixed[k]).sort((a, b) => b.count - a.count || a.path.localeCompare(b.path)).slice(0, top)) console.log([m.count, m.f.fixed[k], m.path].join('\t'));
+      }
+    });
+  } else if (args.includes('--merge-survey')) {
+    // OT3-1131 part 2: the faithful optimizer model before and after the node collapse
+    // (tools/mop-merge.mjs, which imports this file: loaded once this module has finished).
+    const top = Number(opt('--top') ?? 40);
+    import('./mop-merge.mjs').then(({ mergeSurvey }) => mergeSurvey({ dataDir, top })).then((res) => {
+      console.log(JSON.stringify(res.totals));
+      console.log('placed\tdraws\tatlas now\tatlas after\tnodes\tmesh');
+      for (const r of res.rows) console.log([r.count, r.now, r.nowAtlas, r.afterAtlas, r.collapsed, r.path].join('\t'));
+      console.log('\ncell\tdraws\tatlas now\tatlas after');
+      for (const c of res.cells.slice(0, top)) console.log([c.cell, c.now, c.nowAtlas, c.afterAtlas].join('\t'));
+    });
+  } else {
   if (args.includes('--repeated')) {
     // OT3-1015: the repeated triangles the cleanup pass drops, over every vanilla NIF.
     const list = opt('--fix-list') ?? fileURLToPath(new URL('../../openmw/files/data/meshfixes/meshfixes.yaml', import.meta.url));
@@ -1365,14 +1745,29 @@ if (isMain) {
   }
   const alpha = opt('--alpha-fixes');
   const hand = opt('--hand-fixes');
-  const res = run({ dataDir, top: Number(opt('--top') ?? 100), exclude: alpha && existsSync(alpha) ? alphaExcludes(readFileSync(alpha, 'utf8')) : new Set(),
-    handExclude: hand && existsSync(hand) ? handExcludes(readFileSync(hand, 'utf8')) : new Set() });
+  const exList = alpha ?? opt('--mop-fixes');
+  const res = run({ dataDir, top: Number(opt('--top') ?? 100), exclude: exList && existsSync(exList) ? alphaExcludes(readFileSync(exList, 'utf8')) : new Set(),
+    handExclude: hand && existsSync(hand) ? handExcludes(readFileSync(hand, 'utf8')) : new Set(),
+    collisionExclude: opt('--mop-fixes') && existsSync(opt('--mop-fixes')) ? collisionExcludes(readFileSync(opt('--mop-fixes'), 'utf8')) : new Set() });
   const md = renderMarkdown(res);
   const out = opt('--out');
   if (out) writeFileSync(out, md); else process.stdout.write(md);
   if (alpha) writeFileSync(alpha, replaceAlphaBlock(readFileSync(alpha, 'utf8'), alphaFixYaml(res.alphaFixes)));
   if (hand) writeFileSync(hand, replaceHandBlock(readFileSync(hand, 'utf8'), handFixYaml(res.handFixes)));
+  const texfix = opt('--texture-fixes');
+  if (texfix) {
+    if (res.stats.textureUnmapped) { console.error(`texture names with no TEXTURE_REMAP entry: ${res.stats.textureUnmapped}`); process.exit(1); }
+    writeFileSync(texfix, replaceTextureBlock(readFileSync(texfix, 'utf8'), textureFixYaml(res.textureFixes)));
+  }
+  // OT3-1131: our MOP rebuild's blocks of the same list.
+  const mop = opt('--mop-fixes');
+  if (mop) {
+    let text = replaceBlock(readFileSync(mop, 'utf8'), alphaFixYaml(res.mopAlpha), MOP_ALPHA_BEGIN, MOP_ALPHA_END, 'OT3-1131 alpha');
+    text = replaceBlock(text, collisionFixYaml(res.mopCollision), MOP_COLLISION_BEGIN, MOP_COLLISION_END, 'OT3-1131 collision');
+    writeFileSync(mop, text);
+  }
   const json = opt('--json');
   if (json) writeFileSync(json, JSON.stringify({ stats: res.stats, meshes: res.perCopy.map((r) => ({ path: r.path, placed: r.count, draws: r.m.draws, tris: r.m.tris, blendedTris: r.m.blendedTris, texMB: r.s.texMBTotal, score: r.s.score, world: r.world, reasons: r.s.reasons })) }, null, 1));
   console.error(JSON.stringify(res.stats));
+  }
 }

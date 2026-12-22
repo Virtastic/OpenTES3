@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-512 (module 05 / module 15 gates): a cheat bot, in the production shape (a sim peer holds
 // the cell and seeds its containers; an honest player stands next to the cheat), tries every
 // transfer path with things it does not have:
@@ -18,6 +18,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer, type RunningServer } from '../src/server';
@@ -25,7 +26,7 @@ import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
 import { refusals } from '../src/core/refusals';
 import { itemSources } from '../src/core/itemsource';
 import { metrics } from '../src/metrics';
-import { departures } from '../src/core/departures';
+import { departures, OVERTAKE_MS } from '../src/core/departures';
 
 const PEER_PASS = 'peer-secret-cheat';
 const ITEMS = ['gold_001', 'arrow_iron', 'silver_sword', 'iron_dagger', 'daedric_cuirass', 'glass_dagger', 'quest_note_m', 'art_relic_m'];
@@ -168,11 +169,11 @@ test('snapshot inflation: held to the earnable budget, counted and flagged; an i
 test('trade: an unheld item, an invented record and a bound item are refused; nothing moves', async (t) => {
   const w = await world(t);
   await openTrade(w.cheat, w.honest, 'Honest', 'Mallory');
-  assert.match(await offerRefused(w.cheat, [{ id: 'daedric_cuirass', n: 1 }]), /^not_held:daedric_cuirass/);
-  assert.match(await offerRefused(w.cheat, [{ id: 'gold_001', n: 101 }]), /^not_held:gold_001/);
-  assert.match(await offerRefused(w.cheat, [{ id: 'mw_invented_blade', n: 1 }]), /^not_held:/);
-  assert.match(await offerRefused(w.cheat, [{ id: 'quest_note_m', n: 1 }]), /^bound:quest_note_m/);
-  assert.match(await offerRefused(w.cheat, [{ id: 'art_relic_m', n: 1 }]), /^bound:art_relic_m/, 'a notable item with no loot window is bound');
+  srcMatch(await offerRefused(w.cheat, [{ id: 'daedric_cuirass', n: 1 }]), /^not_held:daedric_cuirass/);
+  srcMatch(await offerRefused(w.cheat, [{ id: 'gold_001', n: 101 }]), /^not_held:gold_001/);
+  srcMatch(await offerRefused(w.cheat, [{ id: 'mw_invented_blade', n: 1 }]), /^not_held:/);
+  srcMatch(await offerRefused(w.cheat, [{ id: 'quest_note_m', n: 1 }]), /^bound:quest_note_m/);
+  srcMatch(await offerRefused(w.cheat, [{ id: 'art_relic_m', n: 1 }]), /^bound:art_relic_m/, 'a notable item with no loot window is bound');
   // Confirming with an empty table after all that moves nothing.
   for (const c of [w.cheat, w.honest, w.cheat, w.honest]) { c.sendEvent('TradeConfirm', {}); await new Promise((r) => setTimeout(r, 20)); }
   await new Promise((r) => setTimeout(r, 100));
@@ -327,6 +328,10 @@ test('the redeclare dupe after a drop and after a put (enforce); picking the dro
   w.cheat.sendEvent('PlayerInventory', { items: START.cheat });
   await new Promise((r) => setTimeout(r, 150));
   assert.equal((await pack(w, w.cheatChar)).get('arrow_iron'), 3, 'the dropped and stored arrows came back');
+  // OT3-1523: a drop/put's way back may still be on the cell's lane, so the gain is withheld, and
+  // flagged only once no take or pickup has come within OVERTAKE_MS.
+  assert.ok(!refusals.flags(acct(w, 'Mallory')).some((f) => f.check === 'inventory_redeclare'), 'not flagged while its way back may land');
+  departures.sweep(Date.now() + OVERTAKE_MS + 1);
   assert.ok(refusals.flags(acct(w, 'Mallory')).some((f) => f.check === 'inventory_redeclare'));
   // Taking the stored arrows back is a server-seen way back: declaring them is honest.
   assert.equal((await op(w.cheat, CHEST, 'take', 'arrow_iron', 3)).ok, true);

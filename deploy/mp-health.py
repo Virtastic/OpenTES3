@@ -93,6 +93,16 @@ def probe(base):
         if code != 200: sp.append(f'{d}{name} answered {code}')
         elif ct not in h.get('content-type', ''): sp.append(f'{d}{name} content-type {h.get("content-type")!r}')
         elif h.get('content-encoding') != 'br': notes.append(f'{d}{name} not brotli-encoded')
+    # OT3-1072: the free demo is its own package (demo/<hash>/openmw-demo.{js,data}), no longer
+    # inside openmw.data: ?nomw boots only if the page names it and it is served.
+    m = re.search(r'var __DEMO_VER = "([^"]*)"', idx)
+    if not m: sp.append('index.html names no demo package (__DEMO_VER): ?nomw cannot boot')
+    else:
+        dd = '' if m[1].startswith('_') else f'demo/{m[1]}/'
+        for name, ct in (('openmw-demo.js', 'javascript'), ('openmw-demo.data', 'application/octet-stream')):
+            code, h, _ = req('/' + dd + name, method='HEAD', headers={'Accept-Encoding': 'br'})
+            if code != 200: sp.append(f'{dd}{name} answered {code}')
+            elif ct not in h.get('content-type', ''): sp.append(f'{dd}{name} content-type {h.get("content-type")!r}')
     code, _, _ = req('/index.html?nomw', method='HEAD')
     if code != 200: sp.append(f'/index.html?nomw answered {code}')
     for path in ('/mwdata-manifest.json', '/mwdata/Morrowind.esm'):
@@ -138,6 +148,7 @@ no_pose = Counter()  # windows with a drawn NPC that has no pose stream of its o
 facing_n = facing_bad = 0  # walking NPCs drawn >120 deg off the server's heading (180s)
 hitch = hitch_sfs = hidden_w = 0  # visible windows with a frame >= 500 ms; of those, >= 300 ms waiting on streamed reads
 frame_by_tier = defaultdict(lambda: ([], []))  # visible play windows by tier=: (fps, frameMs) -- frameMs is engine CPU ms per frame
+cross = Counter()  # OT3-1676: crossN/crossMs/... summed over the windows that had a cell crossing
 hitch_pf = [0, 0]  # those windows' slow streamed reads: [named by the cell prefetch already, never named] (sfsSlowPf)
 rtt50, rtt95, self_snaps, play_s = [], [], 0, 0.0
 npc_worst = Counter()  # visible windows' worst-off NPC (>= 300 u): record (puppet | run locally)
@@ -198,6 +209,9 @@ for e in lines():
                     rn = f(t, 'renderer')
                     if rn:
                         fr = frame_by_renderer[rn]; fr[0].append(float(fp)); fr[1].append(float(fm))
+                for ck in ('crossN', 'crossMs', 'crossSfs', 'crossNif', 'crossTex', 'crossPhys', 'crossState'):
+                    cv = re.search(r'\b' + ck + r'=(\d+)\b', t)
+                    if cv: cross[ck] += int(cv[1])
                 if wf and int(wf[1]) >= 500:
                     hitch += 1
                     if ss and int(ss[1]) >= 300: hitch_sfs += 1
@@ -271,6 +285,10 @@ print(f"network: round trip (server-measured) median p50 {q(rtt50, .5)} ms, p95 
       f" | own body pulled back (SELF SNAP) {self_snaps} = {self_snaps / max(play_s / 3600, 1e-9):.1f}/h over {play_s / 3600:.1f} h played")
 print(f"NPCs drawn 300 u+ off their server path, worst per visible 5 s window:\n{top(npc_worst, 8)}")
 print(f"NPCs drawn with no pose stream of their own (5 s windows, by record):\n{top(no_pose, 6)}")
+if cross['crossN']:  # OT3-1676: what one crossing costs on average, and where it goes (sfs is a share of the others)
+    cn = cross['crossN']
+    print(f"cell crossings: {cn}, mean {cross['crossMs'] / cn:.0f} ms (StreamFS wait {cross['crossSfs'] / cn:.0f}, NIF {cross['crossNif'] / cn:.0f},"
+          f" textures {cross['crossTex'] / cn:.0f}, physics/navmesh {cross['crossPhys'] / cn:.0f}); server cell state total {cross['crossState']} ms")
 print(f"hitches: {hitch} visible windows with a frame of 500 ms or more, {hitch_sfs} of them waiting 300 ms+ on streamed game files"
       f" (their slow reads: {hitch_pf[0]} already named by the cell prefetch, {hitch_pf[1]} never named) | {hidden_w} windows in a background tab (not counted)")
 print('frame time by tier (visible play windows; frameMs high = CPU-bound, low with low fps = GPU-bound):\n' + ('\n'.join(

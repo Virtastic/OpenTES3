@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-283: WHO CAUSED A SCRIPT EFFECT. Quest state is per character, and so (soon) is what a
 // quest script does to the world, so every quest/object event the server hears gets one shape:
 // `causerCharId`, the character whose action ran the script.

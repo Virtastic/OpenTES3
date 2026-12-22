@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-407: deploy/config.playtest.example.toml still says what was decided for the 2026-11-16
 // playtest. The file is loaded through the real loader (src/config.ts loadConfig, merged over
 // config.default.toml exactly as at boot) and judged by the real checker (tools/check-config.ts).
@@ -10,6 +10,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -81,7 +82,7 @@ const check = (toml: string) => withEnv(() => checkText(toml, { profile: 'playte
 /** Replace one `key = value` line that is not a comment. Fails when the example has no such line. */
 function setLine(toml: string, key: string, value: string): string {
   const re = new RegExp(`^${key} = .*$`, 'm');
-  assert.match(toml, re, `the example has no live "${key} = " line`);
+  srcMatch(toml, re, `the example has no live "${key} = " line`);
   return toml.replace(re, `${key} = ${value}`);
 }
 
@@ -121,8 +122,10 @@ test('decided (OT3-1011, 2026-11-30): open sign-up with no invite, hosted files 
   assert.equal(cfg.content.serveToAll, true, 'every signed-in account gets the hosted files, no upload');
 });
 
-test('decided: script classes off', { skip }, () => {
-  assert.equal(load(filled()).sharing.scriptClasses, false);
+// Finding 061 (DECISIONS-V2 2026-12-01, delegated): the class table is on in production, once its
+// proof run passed (docs/sp-with-friends/061); the template carries the decided value.
+test('decided: script classes on (finding 061)', { skip }, () => {
+  assert.equal(load(filled()).sharing.scriptClasses, true);
 });
 
 test('decided: open PvP off, duels on, no party friendly fire', { skip }, () => {

@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #ifndef OPENMW_COMPONENTS_SETTINGS_CATEGORIES_SHADERS_H
 #define OPENMW_COMPONENTS_SETTINGS_CATEGORIES_SHADERS_H
 
@@ -30,6 +32,9 @@ namespace Settings
         SettingValue<std::string> mSpecularMapPattern{ mIndex, "Shaders", "specular map pattern" };
         SettingValue<std::string> mTerrainSpecularMapPattern{ mIndex, "Shaders", "terrain specular map pattern" };
         SettingValue<bool> mApplyLightingToEnvironmentMaps{ mIndex, "Shaders", "apply lighting to environment maps" };
+        // OT3-1170 (G1): the enchantment glow is its own texture slot (glowMap), added after lighting
+        // (an emission). false = the old envMap slot, lit like a reflection (the A/B, page ?glowlit=1).
+        SettingValue<bool> mEnchantGlowEmissive{ mIndex, "Shaders", "enchant glow emissive" };
         SettingValue<bool> mClusteredLighting{ mIndex, "Shaders", "clustered lighting" };
         SettingValue<bool> mClassicFalloff{ mIndex, "Shaders", "classic falloff" };
         SettingValue<bool> mMatchSunlightToSun{ mIndex, "Shaders", "match sunlight to sun" };
@@ -45,8 +50,31 @@ namespace Settings
         SettingValue<bool> mAdjustCoverageForAlphaTest{ mIndex, "Shaders", "adjust coverage for alpha test" };
         SettingValue<bool> mSoftParticles{ mIndex, "Shaders", "soft particles" };
         SettingValue<bool> mWeatherParticleOcclusion{ mIndex, "Shaders", "weather particle occlusion" };
+        // OT3-1260 (SP3): the soft weather particles (storm puffs) fade out near the eye instead of
+        // popping at the near plane. false = the old soft effect (ground and walls only).
+        SettingValue<bool> mWeatherParticleEyeFade{ mIndex, "Shaders", "weather particle eye fade" };
         SettingValue<float> mWeatherParticleOcclusionSmallFeatureCullingPixelSize{ mIndex, "Shaders",
             "weather particle occlusion small feature culling pixel size" };
+        // OT3-1104 (web build): half an 8-bit step of noise on the scene write (lib/util/dither.glsl).
+        SettingValue<bool> mWebSceneDither{ mIndex, "Shaders", "web scene dither" };
+        // OT3-1175 (O1): split the sun's light by the weather's Glare_View into a shadowed direct part and an
+        // unshadowed sky part (lib/light/skylight.glsl), so overcast weather has no hard sun shadows.
+        SettingValue<bool> mWeatherLight{ mIndex, "Shaders", "weather light" };
+        // OT3-1157 (web build): normal (and gloss) maps generated in idle time from the diffuse textures.
+        // 0 off; 1 normals at half size (at most 128 px); 2 normals at full size (at most 256 px) + gloss.
+        SettingValue<int> mWebGeneratedNormalMaps{ mIndex, "Shaders", "web generated normal maps",
+            makeClampSanitizerInt(0, 2) };
+        SettingValue<int> mWebGeneratedMapsBudget{ mIndex, "Shaders", "web generated maps budget",
+            makeClampSanitizerInt(0, 1024) };
+        SettingValue<float> mWebGeneratedMapsFrameMs{ mIndex, "Shaders", "web generated maps frame ms",
+            makeClampSanitizerFloat(0, 1000) };
+        // OT3-1199 and siblings: PBR-lite materials (GGX + Schlick from the material class of
+        // materials.yaml). "pbr lite" is a shader define (read at startup); the rest are uniforms.
+        SettingValue<bool> mPbrLite{ mIndex, "Shaders", "pbr lite" };
+        SettingValue<bool> mPbrAmbientSpecular{ mIndex, "Shaders", "pbr ambient specular" };
+        SettingValue<bool> mPbrWetness{ mIndex, "Shaders", "pbr wetness" };
+        SettingValue<bool> mPbrGlass{ mIndex, "Shaders", "pbr glass" };
+        SettingValue<bool> mPbrPainted{ mIndex, "Shaders", "pbr painted" };
     };
 }
 

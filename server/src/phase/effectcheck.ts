@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-287 (S7): IS THIS CLIENT'S QUEST EFFECT ONE THE GAME DATA KNOWS?
 //
 // Quest scripts run on the owning client, so a client could claim any effect on a phase-relevant
@@ -44,6 +44,58 @@ export interface EffectTables {
    *  `unlisted`). Real stages for realStage (helper gold), never in questStages: the 'adjacent'
    *  party-credit rule and judgeEffect read that list, and an extra stage there would stop credit. */
   unlistedStages: Map<string, Set<number>>;
+  /** OT3-1463: quest -> "a:b" (both orders) for two stages written in different arms of one script
+   *  if/else chain (phase-quests.json `alternatives`): one is never a step on the way to the other. */
+  stageAlternatives: Map<string, Set<string>>;
+  /** OT3-1063 (finding 085): "quest:index" -> the topics an AddTopic in the same block as the
+   *  stage's `Journal` adds (phase-quests.json `topics`). Party credit hands them on with the stage. */
+  stageTopics?: Map<string, string[]>;
+  /** OT3-1063 (finding 086): "quest:index" -> the faction standing the stage's writers always give
+   *  with it (phase-quests.json `standing`: ModPCFacRep / PCRaiseRank beside the Journal). */
+  stageStanding?: Map<string, StageStanding>;
+  /** OT3-1063 (finding 087): "quest:index" -> the story globals every writer of the stage sets with
+   *  it (phase-quests.json `globals`: a constant, or an increment of the global's own value). */
+  stageGlobals?: Map<string, StageGlobals>;
+  /** OT3-1063 (finding 095): "<quest>:<index>" -> the items (record id -> count) every writer of
+   *  the stage hands the player with it (B8_MeetVivec 50's Wraithguard). Never gold. */
+  stageItems?: Map<string, Record<string, number>>;
+  /** OT3-1063 (finding 109): "<quest>:<index>" -> the spells every writer of the stage adds to and
+   *  removes from the player beside it (phase-quests.json `spells`: A2_3_CorprusCure 50 removes
+   *  corprus and adds the immunities). Lowercased ids. */
+  stageSpells?: Map<string, { add: string[]; remove: string[] }>;
+  /** OT3-1063 (finding 096): "<quest>:<index>" -> the speaker's locals that gate the stage's item-giving
+   *  writer (set by its result): party credit mirrors the writer's write of them onto the member. */
+  stageLocals?: Map<string, string[]>;
+  /** OT3-1063 (finding 097): "<quest>:<index>" -> the quest-driver global scripts every writer of the
+   *  stage starts with it (MoonAndStar's All_Hortator at A2_6_Incarnate 50, the stronghold timers). */
+  stageScripts?: Map<string, string[]>;
+  /** OT3-1063 (finding 093): quest -> its finishing stages (phase-quests.json `branches`, the
+   *  journal records flagged finished). A member who already finished a quest on one ending is never
+   *  moved to another by party credit. */
+  questFinishing?: Map<string, Set<number>>;
+  /** OT3-1063 (finding 093): quest -> the finishing stages that are a CHOICE: two finishing stages
+   *  set the same story global to different values (CO_Choice 40 sets ColonySide 1, Falco; 50 sets
+   *  it 2, Carnius; CO_4 100/110's ColonyService). Each character makes that choice in their own
+   *  dialogue; party credit never makes it for them. */
+  choiceStages?: Map<string, Set<number>>;
+  /** OT3-1063 (finding 108): stages only a sleeper's own dream writes (phase-quests.json `dreams`:
+   *  A1_Dreams 1-15, A1_SleepersAwake 3, BM_WildHunt 20). Never party-credited. */
+  dreamStages?: Map<string, Set<number>>;
+  /** OT3-1063 (finding 110): stages written only while the writer is a vampire or werewolf (or cured):
+   *  phase-quests.json `body` (BM_Lycanthropycure 20, MS_VampireCure 30/50, the werewolf dreams, the
+   *  VA_* clan stages). Never party-credited. */
+  bodyStages?: Map<string, Set<number>>;
+  /** OT3-1063 (finding 111): stages whose every writer also moves the writer elsewhere (phase-quests.json
+   *  `journey`: TR_SothaSil 20, TR_DBAttack 60, BM_WolfGiver 30, BM_WildHunt 15/100). Never party-credited. */
+  journeyStages?: Map<string, Set<number>>;
+  /** OT3-1063 (finding 094): quest -> the groups of stages written by the different answers to one
+   *  dialogue Choice (phase-quests.json `choices`: MV_InnocentAshlanders 30 agreed / 40 declined,
+   *  80 refused / 85 accepted the hides). A finishing stage in a group is also in choiceStages. A
+   *  member on one answer is never moved to another answer of the same group by party credit. */
+  choiceGroups?: Map<string, number[][]>;
+  /** OT3-1063 (finding 094): quest -> finishing stage -> the later finishing stages its own effects
+   *  go on to (phase-quests.json `chains`: BM_WolfGiver 110 -> 120). Not two endings. */
+  finishChains?: Map<string, Map<number, Set<number>>>;
   /** OT3-607: the scripts (lowercased ids) with an IMPLICIT enable/disable in the scan: they
    *  toggle the object they run on (`implicit: true`; the id is the executing script, from
    *  `site`, so a script started on an object counts as itself). */
@@ -122,7 +174,7 @@ type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown;
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
-  quests?: Record<string, { stages?: unknown; unlisted?: unknown }>): EffectTables {
+  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; spells?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown; body?: unknown; journey?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
@@ -142,6 +194,21 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     if (ws.length > 0) stageWriters.set(k.toLowerCase(), ws);
   }
   const unlistedStages = new Map<string, Set<number>>();
+  const stageAlternatives = new Map<string, Set<string>>();
+  const stageTopics = new Map<string, string[]>();
+  const stageStanding = new Map<string, StageStanding>();
+  const stageGlobals = new Map<string, StageGlobals>();
+  const stageItems = new Map<string, Record<string, number>>();
+  const stageSpells = new Map<string, { add: string[]; remove: string[] }>();
+  const stageLocals = new Map<string, string[]>();
+  const stageScripts = new Map<string, string[]>();
+  const questFinishing = new Map<string, Set<number>>();
+  const choiceStages = new Map<string, Set<number>>();
+  const dreamStages = new Map<string, Set<number>>();
+  const bodyStages = new Map<string, Set<number>>();
+  const journeyStages = new Map<string, Set<number>>();
+  const choiceGroups = new Map<string, number[][]>();
+  const finishChains = new Map<string, Map<number, Set<number>>>();
   const gatedEnables = new Map<string, GatedEnable[]>();
   const gatedSeen = new Set<string>();
   const add = (e: Eff, l: Listing) => {
@@ -244,20 +311,160 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
       const u = new Set(row.unlisted.filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
       if (u.size > 0) unlistedStages.set(q.toLowerCase(), u);
     }
+    if (Array.isArray(row?.alternatives)) {
+      const alt = new Set<string>();
+      for (const p of row.alternatives) {
+        if (!Array.isArray(p) || p.length !== 2 || !p.every((i) => typeof i === 'number' && Number.isFinite(i))) continue;
+        alt.add(`${p[0]}:${p[1]}`); alt.add(`${p[1]}:${p[0]}`);
+      }
+      if (alt.size > 0) stageAlternatives.set(q.toLowerCase(), alt);
+    }
+    if (row?.topics && typeof row.topics === 'object' && !Array.isArray(row.topics)) {
+      for (const [i, list] of Object.entries(row.topics as Record<string, unknown>)) {
+        if (!/^-?\d+$/.test(i) || !Array.isArray(list)) continue;
+        const ts = list.filter((t): t is string => typeof t === 'string' && t.length > 0 && t.length <= 64).map((t) => t.toLowerCase());
+        if (ts.length > 0) stageTopics.set(`${q.toLowerCase()}:${Number(i)}`, ts.slice(0, 16));
+      }
+    }
+    if (row?.standing && typeof row.standing === 'object' && !Array.isArray(row.standing)) {
+      for (const [i, v] of Object.entries(row.standing as Record<string, unknown>)) {
+        if (!/^-?\d+$/.test(i) || !v || typeof v !== 'object') continue;
+        const o = v as { rep?: unknown; raise?: unknown; join?: unknown };
+        const rep: Record<string, number> = {};
+        if (o.rep && typeof o.rep === 'object' && !Array.isArray(o.rep)) {
+          for (const [f, n] of Object.entries(o.rep as Record<string, unknown>)) {
+            if (f.length > 0 && f.length <= 64 && typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 100) rep[f.toLowerCase()] = n;
+          }
+        }
+        const raise = Array.isArray(o.raise) ? o.raise.filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 64).map((f) => f.toLowerCase()).slice(0, 4) : [];
+        // OT3-1063 (finding 088): the factions the stage's writers always join (PCJoinFaction).
+        const join = Array.isArray(o.join) ? o.join.filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 64).map((f) => f.toLowerCase()).slice(0, 4) : [];
+        if (Object.keys(rep).length > 0 || raise.length > 0 || join.length > 0) stageStanding.set(`${q.toLowerCase()}:${Number(i)}`, { rep, raise, ...(join.length > 0 ? { join } : {}) });
+      }
+    }
+    if (row?.globals && typeof row.globals === 'object' && !Array.isArray(row.globals)) {
+      const nums = (o: unknown): Record<string, number> => {
+        const out: Record<string, number> = {};
+        if (!o || typeof o !== 'object' || Array.isArray(o)) return out;
+        for (const [g, n] of Object.entries(o as Record<string, unknown>).slice(0, 8)) {
+          if (g.length > 0 && g.length <= 64 && typeof n === 'number' && Number.isInteger(n) && Math.abs(n) <= 100_000) out[g.toLowerCase()] = n;
+        }
+        return out;
+      };
+      for (const [i, v] of Object.entries(row.globals as Record<string, unknown>)) {
+        if (!/^-?\d+$/.test(i) || !v || typeof v !== 'object') continue;
+        const set = nums((v as { set?: unknown }).set), add = nums((v as { add?: unknown }).add);
+        if (Object.keys(set).length > 0 || Object.keys(add).length > 0) stageGlobals.set(`${q.toLowerCase()}:${Number(i)}`, { set, add });
+      }
+    }
+    if (row?.items && typeof row.items === 'object' && !Array.isArray(row.items)) {
+      for (const [i, v] of Object.entries(row.items as Record<string, unknown>)) {
+        if (!/^-?\d+$/.test(i) || !v || typeof v !== 'object' || Array.isArray(v)) continue;
+        const out: Record<string, number> = {};
+        for (const [id, n] of Object.entries(v as Record<string, unknown>).slice(0, 16)) {
+          if (id.length > 0 && id.length <= 64 && id.toLowerCase() !== 'gold_001' && typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 100) out[id.toLowerCase()] = n;
+        }
+        if (Object.keys(out).length > 0) stageItems.set(`${q.toLowerCase()}:${Number(i)}`, out);
+      }
+    }
+    if (row?.spells && typeof row.spells === 'object' && !Array.isArray(row.spells)) { // OT3-1063 (finding 109)
+      const ids = (v: unknown): string[] => (Array.isArray(v) ? v : []).filter((n): n is string => typeof n === 'string' && n.length > 0 && n.length <= 64).slice(0, 8).map((n) => n.toLowerCase());
+      for (const [i, v] of Object.entries(row.spells as Record<string, unknown>)) {
+        if (!/^-?\d+$/.test(i) || !v || typeof v !== 'object' || Array.isArray(v)) continue;
+        const add = ids((v as { add?: unknown }).add), remove = ids((v as { remove?: unknown }).remove);
+        if (add.length > 0 || remove.length > 0) stageSpells.set(`${q.toLowerCase()}:${Number(i)}`, { add, remove });
+      }
+    }
+    if (row?.creditLocals && typeof row.creditLocals === 'object' && !Array.isArray(row.creditLocals)) {
+      for (const [i, v] of Object.entries(row.creditLocals as Record<string, unknown>)) {
+        if (!/^-?\d+$/.test(i) || !Array.isArray(v)) continue;
+        const names = v.filter((n): n is string => typeof n === 'string' && n.length > 0 && n.length <= 64).slice(0, 8).map((n) => n.toLowerCase());
+        if (names.length > 0) stageLocals.set(`${q.toLowerCase()}:${Number(i)}`, names);
+      }
+    }
+    if (row?.scripts && typeof row.scripts === 'object' && !Array.isArray(row.scripts)) {
+      for (const [i, v] of Object.entries(row.scripts as Record<string, unknown>)) {
+        if (!/^-?\d+$/.test(i) || !Array.isArray(v)) continue;
+        const ids = v.filter((n): n is string => typeof n === 'string' && /^[a-z0-9_]{1,32}$/i.test(n)).slice(0, 8).map((n) => n.toLowerCase());
+        if (ids.length > 0) stageScripts.set(`${q.toLowerCase()}:${Number(i)}`, ids);
+      }
+    }
+    if (Array.isArray(row?.branches)) {
+      // OT3-1063 (finding 093): the finishing stages, and which of them are a choice.
+      const fin = new Set((row.branches as unknown[]).filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
+      if (fin.size > 0) {
+        const ql = q.toLowerCase();
+        questFinishing.set(ql, fin);
+        const valuesOf = new Map<string, Map<number, number[]>>();
+        for (const i of fin) {
+          for (const [g, v] of Object.entries(stageGlobals.get(`${ql}:${i}`)?.set ?? {})) {
+            let m = valuesOf.get(g);
+            if (!m) valuesOf.set(g, (m = new Map()));
+            const at = m.get(v);
+            if (at) at.push(i); else m.set(v, [i]);
+          }
+        }
+        const choice = new Set<number>();
+        for (const m of valuesOf.values()) if (m.size > 1) for (const list of m.values()) for (const i of list) choice.add(i);
+        // OT3-1063 (finding 094): an ending written by one answer of a dialogue Choice is a choice too.
+        if (Array.isArray(row.choices)) {
+          const groups: number[][] = [];
+          for (const g of row.choices as unknown[]) {
+            if (!Array.isArray(g)) continue;
+            const idx = g.filter((i): i is number => typeof i === 'number' && Number.isFinite(i));
+            if (idx.length < 2) continue;
+            groups.push(idx);
+            for (const i of idx) if (fin.has(i)) choice.add(i);
+          }
+          if (groups.length > 0) choiceGroups.set(ql, groups);
+        }
+        if (row.chains && typeof row.chains === 'object') {
+          const m = new Map<number, Set<number>>();
+          for (const [a, list] of Object.entries(row.chains as Record<string, unknown>)) {
+            if (!/^-?\d+$/.test(a) || !Array.isArray(list)) continue;
+            const next = new Set(list.filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
+            if (next.size > 0) m.set(Number(a), next);
+          }
+          if (m.size > 0) finishChains.set(ql, m);
+        }
+        if (choice.size > 0) choiceStages.set(ql, choice);
+      }
+    }
+    // Choice groups with no finishing stage (a quest with no QSTF record still has its picks).
+    if (Array.isArray(row?.choices) && !choiceGroups.has(q.toLowerCase())) {
+      const groups = (row.choices as unknown[]).filter(Array.isArray).map((g) => (g as unknown[]).filter((i): i is number => typeof i === 'number' && Number.isFinite(i))).filter((g) => g.length >= 2);
+      if (groups.length > 0) choiceGroups.set(q.toLowerCase(), groups);
+    }
+    if (Array.isArray(row?.dreams)) { // OT3-1063 (finding 108)
+      const d = new Set((row.dreams as unknown[]).filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
+      if (d.size > 0) dreamStages.set(q.toLowerCase(), d);
+    }
+    if (Array.isArray(row?.body)) { // OT3-1063 (finding 110)
+      const d = new Set((row.body as unknown[]).filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
+      if (d.size > 0) bodyStages.set(q.toLowerCase(), d);
+    }
+    if (Array.isArray(row?.journey)) { // OT3-1063 (finding 111)
+      const d = new Set((row.journey as unknown[]).filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
+      if (d.size > 0) journeyStages.set(q.toLowerCase(), d);
+    }
     if (!Array.isArray(row?.stages)) continue;
     let s = stagesSeen.get(q.toLowerCase());
     if (!s) stagesSeen.set(q.toLowerCase(), (s = new Set()));
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
+  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageStanding, stageGlobals, stageItems, stageSpells, stageLocals, stageScripts, questFinishing, choiceStages, dreamStages, bodyStages, journeyStages, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
 }
+
+/** OT3-1063 (finding 086): faction id (lowercase) -> reputation added; factions raised one rank. */
+export interface StageStanding { rep: Record<string, number>; raise: string[]; join?: string[] }
+export interface StageGlobals { set: Record<string, number>; add: Record<string, number> }
 
 export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';
 
 /** Pure: what the tables say about (kind, target) for a character with this journal. */
 export function judgeEffect(t: EffectTables, kind: CaptureEvent['kind'], target: string,
-  journal: Record<string, number> | undefined): EffectVerdict {
+  journal: Record<string, number> | undefined, opts?: { started?: boolean }): EffectVerdict {
   const j = new Map(Object.entries(journal ?? {}).map(([q, i]) => [q.toLowerCase(), i]));
   let best: EffectVerdict = 'unexpected';
   for (const op of KIND_OPS[kind] ?? []) {
@@ -267,7 +474,9 @@ export function judgeEffect(t: EffectTables, kind: CaptureEvent['kind'], target:
       if (have !== undefined && have >= l.index!) return 'staged';
       const stages = t.questStages.get(l.quest) ?? [];
       const prev = stages.filter((s) => s < l.index!).pop();
-      if (prev === undefined ? true : have !== undefined && have >= prev) best = 'near';
+      // opts.started (party sharing, OT3-1479): a quest's FIRST stage is near only for a journal
+      // that holds the quest; a member who never started it is not one step from its effects.
+      if (prev === undefined ? (opts?.started !== true || have !== undefined) : have !== undefined && have >= prev) best = 'near';
     }
   }
   return best;
@@ -290,12 +499,16 @@ export class EffectCheck {
 
   /** OT3-273: is `charId`'s journal at a stage this effect applies to (staged, or one step
    *  from it)? Party sharing writes an effect to another member only when this holds. No
-   *  tables, no target, or a gate the tables cannot pin to a stage: false (causer only). */
+   *  tables, no target, or a gate the tables cannot pin to a stage: false (causer only).
+   *  OT3-1479: an effect gated on a quest's first stage is shared only with a member whose
+   *  journal holds that quest (party credit gave them the stage, or they had it): one who never
+   *  started it got the Note to Amaya enabled in their own world by A's "orders" (A2_4 1), so
+   *  finding 067's borrowed-use rule saw both worlds agree and B's read wrote A2_4 10. */
   applies(ev: CaptureEvent, charId: string): boolean {
     const t = this.deps.tables();
     const target = this.deps.refId(ev.cellKey, ev.refKey)?.toLowerCase();
     if (!t || target === undefined || !KIND_OPS[ev.kind]) return false;
-    const v = judgeEffect(t, ev.kind, target, this.deps.journal(charId));
+    const v = judgeEffect(t, ev.kind, target, this.deps.journal(charId), { started: true });
     return v === 'staged' || v === 'near';
   }
 

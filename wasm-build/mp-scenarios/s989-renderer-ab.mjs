@@ -98,6 +98,11 @@ const SPOT_MIN_S = num('MEASURE_AB_SPOT_MIN_S', 15);
 const QUIET_S = num('MEASURE_AB_QUIET_S', 4);
 const CAP_S = num('MEASURE_AB_CAP_S', 60);
 const WEATHER_S = num('MEASURE_AB_WEATHER_S', 90);
+// OT3-1065 item 45 (OT3-1187/1670): MEASURE_AB_WEATHER=clear (default) | overcast | any look-ab WEATHER name.
+const AB_WX_IDS = { clear: 0, cloudy: 1, foggy: 2, overcast: 3, rain: 4, thunder: 5, ash: 6, blight: 7, snow: 8, blizzard: 9 };
+const WX_NAME = String(process.env.MEASURE_AB_WEATHER || 'clear').toLowerCase();
+if (!(WX_NAME in AB_WX_IDS)) throw new Error(`MEASURE_AB_WEATHER=${WX_NAME}: not one of ${Object.keys(AB_WX_IDS).join(',')}`);
+const WX_ID = WX_NAME === 'clear' ? AB_WEATHER : AB_WX_IDS[WX_NAME];
 const HOUR = num('MEASURE_AB_HOUR', AB_HOUR);
 const PROBE_S = num('MEASURE_AB_PROBE_S', 3);
 const SAMPLE_S = num('MEASURE_SAMPLE_S', 10);
@@ -194,10 +199,10 @@ async function measureRun(ctx, sc, renderer) {
     if (clock.problem) run.problems.push(clock.problem);
     ctx.log(`${scene} ${renderer}: hour ${clock.h0} -> ${clock.hour} (want ${HOUR})${clock.problem ? ` WRONG: ${clock.problem}` : ''}`);
     await snapToSpot(ctx, c, sc.views[0]);
-    run.weatherFiled = await forceWeather(ctx, c, sc.regions, AB_WEATHER, sc.ref);
-    for (const r of sc.regions) if (!run.weatherFiled.includes(r)) run.problems.push(`Clear not filed in ${r} (ChangeWeather on ${sc.ref})`);
+    run.weatherFiled = await forceWeather(ctx, c, sc.regions, WX_ID, sc.ref);
+    for (const r of sc.regions) if (!run.weatherFiled.includes(r)) run.problems.push(`${WX_NAME} not filed in ${r} (ChangeWeather on ${sc.ref})`);
     run.camera = await setupCamera(ctx, c, sc.ref);
-    ctx.log(`${scene} ${renderer}: Clear filed in ${run.weatherFiled.join(', ') || 'nothing'}; camera ${run.camera}, vanity off; ${WEATHER_S} s for the sky`);
+    ctx.log(`${scene} ${renderer}: ${WX_NAME} filed in ${run.weatherFiled.join(', ') || 'nothing'}; camera ${run.camera}, vanity off; ${WEATHER_S} s for the sky`);
     await ctx.sleep(WEATHER_S * 1000);
     // OT3-1008: what the controller chose on its own until now, then the tier's ceiling for the shots.
     const pin = await pinViewDistance(ctx, c, { to: 'max' });
@@ -252,7 +257,10 @@ async function measureRun(ctx, sc, renderer) {
       // CPU time of a frame goes (drawMs inside Scene::draw, lookups, encoder calls, uploads).
       const wgpuPerf = renderer === 'webgpu'
         ? JSON.parse(await c.eval('JSON.stringify(globalThis.__omwWgpuPerf || null)').catch(() => 'null')) : null;
-      run.shots.push({ spot: v.name, png, scene: stats, frame: w.frame, engine: w.engine, presented: w.presented, cpu, wgpuPerf, dead, blackLand: black, composite,
+      // Item 45: WebGL2's own 5 s counters (index.html __omwGlPerf: draws, progs, texb, gpuMs), for the draws column.
+      const glPerf = renderer === 'webgl2'
+        ? JSON.parse(await c.eval('JSON.stringify(window.__omwGlPerf || null)').catch(() => 'null')) : null;
+      run.shots.push({ spot: v.name, png, scene: stats, frame: w.frame, engine: w.engine, presented: w.presented, cpu, wgpuPerf, glPerf, dead, blackLand: black, composite,
         pose: chk.measured, poseTries: reached.tries ?? 1, settleS: Math.round(st.verdict.atMs / 100) / 10, settled: st.verdict.settled, settleReason: st.verdict.reason,
         viewDist: vdShot.vd, viewDistWhy: vdShot.why });
       ctx.log(`${scene} ${renderer} ${v.name}: pose ${JSON.stringify({ x: chk.measured.x, y: chk.measured.y, z: chk.measured.z, yaw: chk.measured.yaw, pitch: chk.measured.pitch, cam: chk.measured.cam?.mode })}, `
@@ -262,6 +270,8 @@ async function measureRun(ctx, sc, renderer) {
       ctx.log(`${scene} ${renderer} ${v.name}: ${black.black ? 'BLACK LAND' : 'no black land'} (${Math.round(black.share * 1000) / 10}% pure black above the HUD); `
         + `composite maps ${composite ? JSON.stringify(composite) : 'not reported (engine without the OT3-811 counters)'}`);
       if (wgpuPerf) ctx.log(`${scene} ${renderer} ${v.name}: wgpu perf ${wgpuPerfLine(wgpuPerf)}`);
+      // Item 45: one machine-read line per view (gfx-batch-read.mjs 45).
+      ctx.log(`S989_WX ${WX_NAME} ${renderer} ${scene.replace(/ /g, '_')}/${v.name} p50=${w.frame.p50} p95=${w.frame.p95} draws=${wgpuPerf?.draws ?? glPerf?.draws ?? 'NaN'} keepMiss=${wgpuPerf?.keepMiss ?? 'NaN'} keptDraws=${wgpuPerf?.keptDraws ?? 'NaN'}`);
       if (dead) {
         run.dead = `${v.name}: ${dead}`;
         ctx.log(`${scene} ${renderer}: ENGINE NOT DRAWING ${run.dead} (the remaining views are not measured)`);
@@ -319,7 +329,10 @@ function parityOf(sc, runs) {
   return out;
 }
 
-const engineFiles = () => Object.fromEntries(['openmw.wasm', 'openmw.wasm.br', 'openmw.js', 'openmw.js.br', 'openmw.data', 'openmw.data.br']
+// OT3-1072: openmw-demo.* is the free ?nomw demo's own package (out of openmw.data): an online
+// boot downloads the openmw.* set only.
+const engineFiles = () => Object.fromEntries(['openmw.wasm', 'openmw.wasm.br', 'openmw.js', 'openmw.js.br', 'openmw.data', 'openmw.data.br',
+  'openmw-demo.js', 'openmw-demo.js.br', 'openmw-demo.data', 'openmw-demo.data.br']
   .map((f) => { try { return [f, statSync(join(ROOT, 'play', f)).size]; } catch { return [f, null]; } }));
 
 export default async function run(ctx) {
@@ -331,7 +344,7 @@ export default async function run(ctx) {
   }
   assert.ok(PLAN, `the plan: ${PLAN_ERROR}`);
   mkdirSync(OUT, { recursive: true });
-  ctx.log(`scenes ${SCENES.join(' | ')}; renderers ${RENDERERS.join(',')}; tier ${TIER}; window ${windowSize}; hour ${HOUR}, weather Clear (${WEATHER_S} s); `
+  ctx.log(`scenes ${SCENES.join(' | ')}; renderers ${RENDERERS.join(',')}; tier ${TIER}; window ${windowSize}; hour ${HOUR}, weather ${WX_NAME} (${WEATHER_S} s); `
     + `views ${PLAN.map((sc) => `${sc.scene}: ${sc.views.map((v) => v.name).join(',')}`).join('; ')}; `
     + `${SAMPLE_S} s a view, frame cap ${UNCAPPED ? 'off' : 'on'}; parity ssim >= ${MIN_SSIM}, diff <= ${MAX_DIFF}; budget ${Math.round(timeoutMs / 60_000)} min`);
   const scenes = [];
@@ -353,7 +366,7 @@ export default async function run(ctx) {
   for (const sc of scenes) for (const r of Object.values(sc.runs)) delete r.frameMs;
   const thresholds = { minSsim: MIN_SSIM, maxDiffShare: MAX_DIFF, perfTolerance: PERF_TOL, perfGate: PERF_GATE, maxPoseApart: 64 };
   const file = writeResult(`measure-renderer-ab-${TIER}`, { measure: 'renderer-ab', ticket: 'OT3-257', machine: MACHINE, tier: TIER,
-    window: windowSize, smokeGl: process.env.SMOKE_GL ?? null, uncapped: UNCAPPED, hour: HOUR, weather: 'clear', thresholds,
+    window: windowSize, smokeGl: process.env.SMOKE_GL ?? null, uncapped: UNCAPPED, hour: HOUR, weather: WX_NAME, thresholds,
     engineFiles: engineFiles(), scenes, perf: verdict.perf, cpu, parity: verdict.parity, pass: verdict.pass, failures: verdict.failures });
   writeFileSync(file.replace(/\.json$/, '.perf.jsonl'), verdict.rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
   ctx.log(`perf: ${verdict.perf.verdict}${verdict.perf.worse.length ? `: ${verdict.perf.worse.join('; ')}` : ''}`);

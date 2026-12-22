@@ -1,11 +1,12 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // ONE BAD REQUEST DOES NOT END THE GATEWAY. Prod 2026-10-14 21:42: a request whose URL `new URL`
 // could not parse threw in the directory's handler -- an uncaughtException, the whole crash
 // shutdown, every world offline (502) until a manual restart.
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -52,7 +53,7 @@ test('a request whose URL cannot be parsed gets a 400, and the gateway keeps ser
 
   // Unparseable against the base: a bad Host header.
   const reply = await raw(dir.port, 'GET /worlds HTTP/1.1\r\nHost: bad host[\r\nConnection: close\r\n\r\n');
-  assert.match(reply, /^HTTP\/1\.1 400/, `expected a 400, got: ${reply.slice(0, 80)}`);
+  srcMatch(reply, /^HTTP\/1\.1 400/, `expected a 400, got: ${reply.slice(0, 80)}`);
   assert.deepEqual(crashed, [], 'nothing escaped the handler');
 
   const ok = await fetch(`http://127.0.0.1:${dir.port}/clientlog`, {

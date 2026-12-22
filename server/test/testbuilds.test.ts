@@ -1,10 +1,11 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-302: a client whose SessionHello says testHooks (a TEST_HOOKS=1 bake: give items, set
 // stats and quest stages, run MWScript from the page) is refused by a world that is not a
 // harness world, so hook-made state is never stored as normal play. An honesty flag only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { parseSessionMessage } from '../src/proto/session';
 import { metrics } from '../src/metrics';
@@ -37,7 +38,7 @@ test('a production world refuses a test-hook client with TEST_BUILD, and counts 
   t.after(() => c.close());
   helloWithHooks(c);
   const msg = await c.waitDisconnect('TEST_BUILD');
-  assert.match(String(msg['detail']), /this client is a test build/);
+  srcMatch(String(msg['detail']), /this client is a test build/);
   await c.closed;
   assert.equal((metrics.testBuildsRefused.get() ?? 0), before + 1);
 });

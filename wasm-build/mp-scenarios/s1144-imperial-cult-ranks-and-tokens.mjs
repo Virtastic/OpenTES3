@@ -13,8 +13,8 @@
 // Imperial Chapels:
 //   join: Lalatia, "join the imperial cult", choice 1 (s483's path; 100 gold given first).
 //   seams (logged, setattr:/setskill:/mwscript:): Personality and Willpower 40, Speechcraft 30,
-//         Unarmored 15 (the cult's rank-2 needs: favoured attributes 30/30, the best faction skill
-//         20, the second 8), 10 Imperial Cult reputation (ModPCFacRep; the reputation the cult's
+//         Unarmored 15, Conjuration 15 (the cult's rank-2 needs: favoured attributes 30/30, the best
+//         faction skill 20, the second AND third 8: npcstats.cpp hasSkillsForRank, OT3-1460), 10 Imperial Cult reputation (ModPCFacRep; the reputation the cult's
 //         quests pay, s1140 and s1143).
 //   promotion: Lalatia, "advancement" = 824626281811019302 (RankRequirement 3): PCRaiseRank,
 //         Goodbye; twice (rank 1 -> 3, 1-based as the factions mirror reports it).
@@ -41,7 +41,8 @@ const LALATIA = 'lalatia varian', CELL = 'Ebonheart, Imperial Chapels';
 export const INFO = { promote: '824626281811019302', refuse: ['901818461101694338', '7122108372643522238'], gift: '2394357342382936' };
 const rankOf = async (c) => (await standingOf(c, FACTION))?.rank ?? 0;
 
-/** What the cult's rank 2 (0-based) asks, by hooks: the attributes, the two best faction skills,
+/** What the cult's rank 2 (0-based) asks, by hooks: the attributes, the three best faction skills
+ *  (the engine checks the best against the primary and the next TWO against the favoured level),
  *  the reputation. */
 async function meetRank2(ctx, c) {
   const why = "the cult's rank-2 requirement (training and levelling not played)";
@@ -49,6 +50,7 @@ async function meetRank2(ctx, c) {
   await setStat(ctx, c, 'attr', 'willpower', 40, why);
   await setStat(ctx, c, 'skill', 'speechcraft', 30, why);
   await setStat(ctx, c, 'skill', 'unarmored', 15, why);
+  await setStat(ctx, c, 'skill', 'conjuration', 15, why);
   const rep0 = (await standingOf(c, FACTION))?.reputation ?? 0;
   seam(ctx, c, `10 Imperial Cult reputation by ModPCFacRep (the reputation the cult's quests pay: s1140, s1143) on top of ${rep0}`);
   await c.cmd(`mwscript:${LALATIA}:ModPCFacRep 10 "Imperial Cult"`);

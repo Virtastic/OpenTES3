@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Phase C: friends, presence and invites. Storage lives in socialstore.ts; this file is the
 // policy — who may see whom, who may contact whom, and what a reconnect looks like to your
 // friends.
@@ -91,7 +91,6 @@ type SocialFailure =
   | 'not_allowed'
   | 'cooldown'
   | 'in_combat'
-  | 'jailed'
   | 'no_teleport'
   // OT3-503 (layers): the party plays in a layer that is at its hard cap.
   | 'layer_full'
@@ -142,6 +141,15 @@ const FINDER_MAX = 10;
 export const FOLLOW_TTL_MS = 60_000;
 /** OT3-579: a PartyTravel is believed only this soon after the leader's accepted cell change. */
 export const PARTY_TRAVEL_WINDOW_MS = 15_000;
+/** Finding 082: the most game hours one trip takes. Vvardenfell's longest strider or boat leg is
+ *  well under 12 h at the retail fTravelTimeMult (16000 u per hour); a claim beyond is clamped. */
+export const MAX_TRAVEL_HOURS = 24;
+/** Finding 082: a claimed trip's hours as a whole number in [0, MAX_TRAVEL_HOURS] (the engine
+ *  truncates: travelwindow.cpp `int hours = d / fTravelTimeMult`). */
+export function travelHours(h: unknown): number {
+  const n = typeof h === 'number' && Number.isFinite(h) ? Math.floor(h) : 0;
+  return Math.max(0, Math.min(n, MAX_TRAVEL_HOURS));
+}
 
 /** How long a presence row stays believable without a refresh. Comfortably longer than the
  *  heartbeat, so a hiccup does not blink everyone offline, and short enough that a world which
@@ -182,7 +190,6 @@ interface SocialDeps {
   summon?: SummonRules;
   /** OT3-450: a player who may not be moved or move someone right now (summon). */
   inCombat?(player: Player): boolean;
-  jailed?(player: Player): boolean;
   downed?(player: Player): boolean;
   /** OT3-450: take `gold` from this player's pack on the server (Trades.charge): the group
    *  travel fare. false = they cannot cover it (nothing taken). Absent = the client pays (old). */
@@ -1086,8 +1093,11 @@ export class Social {
         return true;
       case 'PartyTravel': {
         // OT3-79: the leader's client saw itself travel. state = the cell it left, value = fare.
+        // Finding 082: `hours` = the trip's game hours (an exterior strider or boat: distance /
+        // fTravelTimeMult; a guild guide: 0), which a member who follows spends as the leader did.
         const fare = body?.get('value');
-        this.partyTravel(player, str('state'), typeof fare === 'number' ? fare : 0);
+        const hours = body?.get('hours');
+        this.partyTravel(player, str('state'), typeof fare === 'number' ? fare : 0, typeof hours === 'number' ? hours : 0);
         return true;
       }
       case 'PartyFollow': {
@@ -1196,7 +1206,7 @@ export class Social {
     const host = this.onlinePlayer(fromAcct);
     if (!host || !host.cellKey || !host.pose) return { ok: false, reason: 'not_online' };
     // OT3-579: an accepted invite is a teleport to the host, so it obeys the summon rules: neither
-    // end in chargen, combat, jail or downed, and the host's cell must take arrivals.
+    // end in chargen, combat or downed, and the host's cell must take arrivals.
     const why = this.summonBlocked(player) ?? this.summonBlocked(host);
     if (why) return { ok: false, reason: why };
     if (this.summonDenied(host.cellKey)) return { ok: false, reason: 'no_teleport' };
@@ -1438,7 +1448,7 @@ export class Social {
       const party = this.d.store.partyOf(player.accountKey);
       if (from !== undefined && claim.from.toLowerCase() === from.toLowerCase()
           && this.d.now() - claim.at <= PARTY_TRAVEL_WINDOW_MS && party?.leader === player.accountKey) {
-        this.offerFollow(player, party.members, claim.from, claim.fare);
+        this.offerFollow(player, party.members, claim.from, claim.fare, claim.hours ?? 0);
       }
     }
     if (player.system || player.bot) return;
@@ -1524,13 +1534,15 @@ export class Social {
   }
 
   // ------------------------------------------------------------ group travel (OT3-79)
-  private follows = new Map<AccountKey, { leader: AccountKey; fare: number; expires: number; summon?: true }>();
+  /** `dest`: where the leader's trip set them down (finding 151); absent for a summon. */
+  private follows = new Map<AccountKey, { leader: AccountKey; fare: number; expires: number; summon?: true; hours?: number;
+    dest?: { cellKey: string; x: number; y: number; z: number } }>();
   private readonly lastSummonAt = new Map<AccountKey, number>();
 
   /** The leader took a travel service out of `from`. Members standing in that cell (or one
    *  visible from it) are offered to follow; each pays the fare the leader paid, out of
    *  their own purse, on their own client (a member who cannot pay stays). */
-  partyTravel(player: Player, from: string, fare: number): void {
+  partyTravel(player: Player, from: string, fare: number, hours = 0): void {
     const me = player.accountKey;
     const party = this.d.store.partyOf(me);
     if (!party || party.leader !== me || !from) return;
@@ -1548,17 +1560,23 @@ export class Social {
       // party was ever offered a real strider, boat or guide trip (release sweep 5, s407). A
       // claim made while the leader still stands in `from` is kept for that cell change
       // (onCellChange): still only a real, accepted change out of that very cell is believed.
-      if (player.cellKey?.toLowerCase() === from.toLowerCase()) player.travelClaim = { from, fare, at: this.d.now() };
+      if (player.cellKey?.toLowerCase() === from.toLowerCase()) player.travelClaim = { from, fare, at: this.d.now(), hours };
       return;
     }
-    this.offerFollow(player, party.members, from, fare);
+    this.offerFollow(player, party.members, from, fare, hours);
   }
 
   /** The follow offer itself, once the leader's travel out of `from` is the server's own record. */
-  private offerFollow(player: Player, members: readonly AccountKey[], from: string, fare: number): void {
+  private offerFollow(player: Player, members: readonly AccountKey[], from: string, fare: number, hours = 0): void {
     const me = player.accountKey;
     fare = Math.max(0, Math.min(Math.round(fare), 100_000));
+    hours = travelHours(hours);
     const expires = this.d.now() + FOLLOW_TTL_MS;
+    // Finding 151: the trip's landing, read now (the accepted cell change out of `from` has just
+    // set the leader down; lastDeclared is the arrival even before player.pose is rewritten).
+    const at = player.lastDeclared ?? player.pose;
+    const dest = player.cellKey && player.cellKey.toLowerCase() !== from.toLowerCase() && at
+      ? { cellKey: player.cellKey, x: at.x, y: at.y, z: at.z } : undefined;
     for (const m of members) {
       if (m === me) continue;
       const p = this.onlinePlayer(m);
@@ -1567,7 +1585,7 @@ export class Social {
       const near = there === from
         || (parseExterior(there) !== null && parseExterior(from) !== null && cellsVisible(there, from));
       if (!near) continue;
-      this.follows.set(m, { leader: me, fare, expires });
+      this.follows.set(m, { leader: me, fare, expires, ...(hours > 0 ? { hours } : {}), ...(dest ? { dest } : {}) });
       p.peer.sendEvent('PartyFollowPrompt', { leaderAcct: this.wireId(me), leaderName: player.name, fare });
     }
   }
@@ -1589,19 +1607,29 @@ export class Social {
     // travel follow is the same teleport, so the same rules apply to it (both ends, and the
     // destination cell).
     if (offer.summon && !this.d.summon?.enabled) return 'disabled';
-    const why = this.summonBlocked(leader) ?? this.summonBlocked(player);
+    // Finding 151: A TRIP FOLLOWED IS THAT TRIP. While the leader still stands in the cell the
+    // trip set them down in, the member lands beside them (their live spot). Once the leader has
+    // gone on -- a second strider or guide, a door into a dungeon or a house locked for the
+    // member, a Recall -- the member lands where the TRIP ended, as the member's own ticket would
+    // have put them, not wherever the leader went next for the first trip's fare.
+    const moved = offer.dest !== undefined && leader.cellKey.toLowerCase() !== offer.dest.cellKey.toLowerCase();
+    const land = moved ? offer.dest! : { cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z };
+    const why = (moved ? undefined : this.summonBlocked(leader)) ?? this.summonBlocked(player);
     if (why) return why;
-    if (this.summonDenied(leader.cellKey)) return 'no_teleport';
+    if (this.summonDenied(land.cellKey)) return 'no_teleport';
     let fare = offer.fare, paid = 0;
     if (fare > 0 && this.d.chargeGold) {
       if (!this.d.chargeGold(player, fare, offer.summon ? 'summon_fare' : 'party_fare')) return 'cannot_afford';
       paid = fare; fare = 0;
     }
-    // The teleport this asks for is explained (#361), only as a landing on the leader's spot.
-    player.serverMove = { cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z, at: Date.now() };
+    // The teleport this asks for is explained (#361), only as a landing on that spot.
+    player.serverMove = { ...land, at: Date.now() };
     player.peer.sendEvent('PartyFollowGo', {
-      cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z, fare,
+      cellKey: land.cellKey, x: land.x, y: land.y, z: land.z, fare,
       ...(paid > 0 ? { paid } : {}),
+      // Finding 082: the trip's hours, which the member's client rests and advances as the
+      // Travel window does for the leader (a summon is no trip: none).
+      ...(offer.hours && !offer.summon ? { hours: offer.hours } : {}),
     });
     return 'ok';
   }
@@ -1611,7 +1639,7 @@ export class Social {
    *  gets the follow prompt (PartyFollowPrompt, summon: true) and, on yes, the server takes the
    *  fare from THEM (they travel) and moves them to the summoner's live spot, exactly as a
    *  group-travel follow. Refused: off, not in your party, offline, either side in combat,
-   *  jailed, downed or in character creation, the summoner in a chargen or [social] summonDenyCells cell, and within
+   *  downed or in character creation, the summoner in a chargen or [social] summonDenyCells cell, and within
    *  the summoner's cooldown. All of it is checked again when the answer arrives. */
   summonRequest(player: Player, targetAcct: AccountKey | undefined): SocialFailure | 'ok' {
     const rules = this.d.summon;
@@ -1643,7 +1671,6 @@ export class Social {
     // a new character out of chargen, or into it.
     if (p.inChargen === true || (p.cellKey !== undefined && isChargenCell(p.cellKey))) return 'not_allowed';
     if (this.d.inCombat?.(p)) return 'in_combat';
-    if (this.d.jailed?.(p)) return 'jailed';
     if (this.d.downed?.(p)) return 'in_combat';
     return undefined;
   }

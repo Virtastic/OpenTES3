@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // ONLY the sim peer simulates. This is the whole multiplayer contract for NPCs: players see
 // one shared simulation driven by the server, and a player's machine can never author actor
 // state for anyone else.

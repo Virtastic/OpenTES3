@@ -1,0 +1,12 @@
+diff --git a/wasm-build/mp-scenarios/perf-baseline.json b/wasm-build/mp-scenarios/perf-baseline.json
+index e965206d0..cda15b677 100644
+--- a/wasm-build/mp-scenarios/perf-baseline.json
++++ b/wasm-build/mp-scenarios/perf-baseline.json
+@@ -1,5 +1,5 @@
+ {
+-  "glTotal": 1742,
+-  "glDraw": 232,
++  "glTotal": 2080,
++  "glDraw": 317,
+   "bootPostRuntimeShare": 0.607
+ }

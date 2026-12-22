@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M7 cell resets. WHICH cells respawn their loot/objects and how often is an operator
 // policy, so it lives in a plugin: this one reads [cellReset] and registers a schedule
 // that the M7 world module persists (world/global.json) and sweeps. Replace it to reset

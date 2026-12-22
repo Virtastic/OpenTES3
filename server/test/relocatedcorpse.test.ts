@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-678 (s460, bake-9 sweep on cbaf0687): "the looted ring was taken back (0 !== 1)", with
 // "[mp] container op rejected: nostate" and world.container_seed_timeout fallback false. The
 // server half of s460, replayed message by message on a real server with the retail rows for

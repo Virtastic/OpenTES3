@@ -107,3 +107,17 @@ the maintainer has approved. Two ways:
 
 A `--refs` cellKey that contains a comma (most do: "Balmora, Guild of Fighters") cannot be listed,
 because the list is comma-separated: give that cell's refKeys instead.
+
+## 7. Where the logs are after a deploy (OT3-1487)
+A container recreated by a deploy loses nothing a player report needs. Three places, all on the host:
+
+| What | Where (play.opentes3.com layout) | Covers |
+|---|---|---|
+| The world: `player.join_world`, `conn.close`, `world.*`, `simpeer.*`, `actor.*`, `econ.*`, `quests.*` | `/opt/opentes3-mp/data/worlds/vvardenfell/logs/server.log` and `.1`-`.5` (8 MB each; each world process logs to its own `--data` dir, `server/src/main.ts`) | about two weeks at the 2026-12 rate, across deploys |
+| The gateway: front door, `/auth`, `client.log`, `world.started`/exits | `/opt/opentes3-mp/data/logs/server.log` and `.1`-`.5` | about one day (`client.log` is chatty) |
+| Both, as the container's stdout | journald, tag `opentes3-mp` / `opentes3` (compose `logging: journald`) | as long as the shared journal keeps it (by size) |
+
+Read them read-only, for example:
+`ssh ovh-vps 'sudo -n cat /opt/opentes3-mp/data/worlds/vvardenfell/logs/server.log* | grep "<character key>"'`, or
+`ssh ovh-vps 'sudo -n journalctl -t opentes3-mp --since "2026-12-03 10:00" --until "2026-12-03 11:00" -o cat'`.
+The dashboard's log view and a ticket's log slice (`logWindow`) read the world's files the same way.

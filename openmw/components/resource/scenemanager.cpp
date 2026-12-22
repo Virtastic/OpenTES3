@@ -1,7 +1,14 @@
 #include "scenemanager.hpp"
+#include "materials.hpp"
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include <osg/AlphaFunc>
 #include <osg/Capability>
@@ -31,6 +38,7 @@
 #include <components/nif/niffile.hpp>
 
 #include <components/misc/algorithm.hpp>
+#include <components/misc/crosstiming.hpp>
 #include <components/misc/osguservalues.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/strings/algorithm.hpp>
@@ -58,6 +66,7 @@
 
 #include "bgsmfilemanager.hpp"
 #include "errormarker.hpp"
+#include "generatedmaps.hpp"
 #include "imagemanager.hpp"
 #include "niffilemanager.hpp"
 #include "objectcache.hpp"
@@ -473,6 +482,124 @@ namespace Resource
         node->accept(*reinstateRemovedStateVisitor);
     }
 
+    void SceneManager::setTextureAtlas(bool enabled)
+    {
+        mTextureAtlas = enabled;
+#ifdef __EMSCRIPTEN__
+        MAIN_THREAD_ASYNC_EM_ASM({ globalThis.__omwAtlas = Object.assign(globalThis.__omwAtlas || {}, { on : $0 }); },
+            enabled ? 1 : 0);
+#endif
+    }
+
+    bool SceneManager::hasPbrHighlight(const std::string& fileName) const
+    {
+        // OT3-1181: a class whose look is its highlight (metal, glass, gear, anything smoother than
+        // the default's 0.85) keeps its own texture; matte classes may share the atlas (it reads as
+        // the default material, which they nearly are).
+        const Material m = sharedMaterials(mImageManager->getVFS()).lookup(fileName);
+        return m.mMetal > 0.f || m.mGlass || m.mF0[0] > 0.04f || m.mRoughness < 0.6f;
+    }
+
+    bool SceneManager::hasNamesakeMaps(const std::string& fileName) const
+    {
+        const VFS::Manager* vfs = mImageManager->getVFS();
+        auto exists = [&](bool use, const std::string& pattern) {
+            if (!use || pattern.empty())
+                return false;
+            std::string name = fileName;
+            Misc::StringUtils::replaceLast(name, ".", pattern + ".");
+            return vfs->exists(VFS::Path::Normalized(name));
+        };
+        // OT3-1157: a diffuse a map can be generated from stays out of the atlas too (the visitor
+        // finds the generated map by the diffuse's file name).
+        const GeneratedMaps* generated = mImageManager->getGeneratedMaps();
+        return exists(mAutoUseNormalMaps, mNormalMapPattern) || exists(mAutoUseNormalMaps, mNormalHeightMapPattern)
+            || exists(mAutoUseSpecularMaps, mSpecularMapPattern)
+            || (mAutoUseNormalMaps && generated != nullptr && generated->mayGenerate(fileName));
+    }
+
+    void SceneManager::publishAtlasStats(bool changed)
+    {
+        const std::int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+                                     .count();
+        std::int64_t last = mAtlasPublishedMs.load();
+        if (!changed && last >= 0 && now - last < 1000)
+            return;
+        if (!mAtlasPublishedMs.compare_exchange_strong(last, now) && !changed)
+            return; // another loading thread publishes this second
+        const SceneUtil::AtlasStats s = SceneUtil::atlasStats();
+        constexpr double mib = 1.0 / (1024.0 * 1024.0);
+
+        // OT3-1069: the atlas acts for every player, so its peak memory goes to the log (each 16 MB
+        // step it reaches) beside the budget, and the first refusals for the budget.
+        constexpr std::int64_t step = 16ll * 1024 * 1024;
+        const std::int64_t peakStep = s.mPeakLiveBytes / step;
+        std::int64_t logged = mAtlasLoggedPeakStep.load();
+        while (peakStep > logged && !mAtlasLoggedPeakStep.compare_exchange_weak(logged, peakStep))
+        {
+        }
+        if (peakStep > logged)
+            Log(Debug::Info) << "Texture atlas: peak " << static_cast<int>(s.mPeakLiveBytes * mib) << " MB live (now "
+                             << static_cast<int>(s.mLiveBytes * mib) << " MB, budget "
+                             << static_cast<int>(SceneUtil::sAtlasBudgetBytes * mib) << " MB), " << s.mMeshes
+                             << " meshes, " << s.mAtlases << " atlases";
+        std::uint64_t budgetLogged = mAtlasLoggedBudget.load();
+        if (s.mRefusedBudget > budgetLogged && budgetLogged < 1
+            && mAtlasLoggedBudget.compare_exchange_strong(budgetLogged, s.mRefusedBudget))
+            Log(Debug::Warning) << "Texture atlas: at the " << static_cast<int>(SceneUtil::sAtlasBudgetBytes * mib)
+                                << " MB budget (" << static_cast<int>(s.mLiveBytes * mib)
+                                << " MB live): no new atlas until templates leave the cache";
+#ifdef __EMSCRIPTEN__
+        // OT3-1069: what the atlas pass did (the [telemetry] line's atlas fields and s1283).
+        MAIN_THREAD_ASYNC_EM_ASM(
+            {
+                var a = globalThis.__omwAtlas || (globalThis.__omwAtlas = {});
+                a.meshes = $0;
+                a.atlases = $1;
+                a.tiles = $2;
+                a.shapes = $3;
+                a.merged = $4;
+                a.builtMb = $5;
+                a.inputMb = $6;
+                a.liveMb = $7;
+                a.peakMb = $8;
+                a.refusedFit = $9;
+                a.refusedWaste = $10;
+                a.refusedBudget = $11;
+                a.kept = $12;
+                a.buildMs = $13;
+            },
+            double(s.mMeshes), double(s.mAtlases), double(s.mTiles), double(s.mShapes), double(s.mStatesMerged),
+            double(s.mBuiltBytes) * mib, double(s.mInputBytes) * mib, double(s.mLiveBytes) * mib,
+            double(s.mPeakLiveBytes) * mib, double(s.mRefusedFit), double(s.mRefusedWaste), double(s.mRefusedBudget),
+            double(s.mKept), s.mBuildMs);
+        // OT3-1069: why the textured shapes were not packed (SceneUtil::AtlasStats::mWhy*), and the
+        // budget the peak is held to.
+        MAIN_THREAD_ASYNC_EM_ASM(
+            {
+                var a = globalThis.__omwAtlas || (globalThis.__omwAtlas = {});
+                a.scanned = $0;
+                a.shapesScanned = $1;
+                var w = a.why || (a.why = {}); // field by field: a comma here would split the macro
+                w.units = $2;
+                w.controllers = $3;
+                w.texMat = $4;
+                w.rigMorph = $5;
+                w.uvRange = $6;
+                w.notDxt = $7;
+                w.mipsShort = $8;
+                w.single = $9;
+                w.stateDiffers = $10;
+                a.budgetMb = $11;
+            },
+            double(s.mMeshesScanned), double(s.mShapesScanned), double(s.mWhyUnits), double(s.mWhyControllers),
+            double(s.mWhyTexMat), double(s.mWhyRigMorph), double(s.mWhyUvRange), double(s.mWhyNotDxt),
+            double(s.mWhyMipsShort), double(s.mWhySingle), double(s.mWhyStateDiffers),
+            double(SceneUtil::sAtlasBudgetBytes) * mib);
+#endif
+    }
+
     void SceneManager::setAutoUseNormalMaps(bool use)
     {
         mAutoUseNormalMaps = use;
@@ -491,6 +618,12 @@ namespace Resource
     void SceneManager::setAutoUseSpecularMaps(bool use)
     {
         mAutoUseSpecularMaps = use;
+    }
+
+    void SceneManager::setPbrLite(bool on, bool painted)
+    {
+        mPbrLite = on;
+        mPbrPainted = painted;
     }
 
     void SceneManager::setSpecularMapPattern(const std::string& pattern)
@@ -962,6 +1095,8 @@ namespace Resource
             return osg::ref_ptr<const osg::Node>(static_cast<osg::Node*>(obj.get()));
         else
         {
+            // OT3-1676: a miss inside a cell crossing counts as crossNif= (its textures as crossTex=).
+            Misc::CrossTiming::Scope crossNif(Misc::CrossTiming::Nif);
             // A texture cut off mid-read, or this file itself, must not leave a cached template: every
             // instance would share the purple (or the error marker) until the cache expired.
             const unsigned failures = transientLoadFailures();
@@ -983,9 +1118,19 @@ namespace Resource
             // optimizer runs: without MERGE_GEOMETRY the atlas would cost memory and save nothing.
             if (mTextureAtlas && canOptimize(path.value()))
             {
-                const unsigned atlased = SceneUtil::atlasTextures(*loaded);
+                // OT3-1069: a texture the shader visitor will pair with a namesake normal or specular
+                // map (found by its file name, which an atlas does not have) stays as it is.
+                std::function<bool(const osg::Image&)> keep;
+                if (mAutoUseNormalMaps || mAutoUseSpecularMaps || mPbrLite)
+                    keep = [this](const osg::Image& image) {
+                        return hasNamesakeMaps(image.getFileName())
+                            || (mPbrLite && hasPbrHighlight(image.getFileName()));
+                    };
+                const unsigned atlased = SceneUtil::atlasTextures(*loaded, 2048, keep);
                 if (atlased != 0)
                     Log(Debug::Verbose) << "Texture atlas " << path << ": " << atlased << " shapes";
+                // OT3-1069: also when nothing was packed (throttled), or the refusals stay invisible.
+                publishAtlasStats(atlased != 0);
             }
 
             // set filtering settings
@@ -1226,6 +1371,7 @@ namespace Resource
         shaderVisitor->setNormalHeightMapPattern(mNormalHeightMapPattern);
         shaderVisitor->setAutoUseSpecularMaps(mAutoUseSpecularMaps);
         shaderVisitor->setSpecularMapPattern(mSpecularMapPattern);
+        shaderVisitor->setPbrLite(mPbrLite, mPbrPainted);
         shaderVisitor->setConvertAlphaTestToAlphaToCoverage(mConvertAlphaTestToAlphaToCoverage);
         shaderVisitor->setAdjustCoverageForAlphaTest(mAdjustCoverageForAlphaTest);
         shaderVisitor->setSupportsNormalsRT(mSupportsNormalsRT);

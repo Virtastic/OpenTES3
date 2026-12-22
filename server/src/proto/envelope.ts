@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Binary-frame envelope per PROTOCOL.md: [u16 type LE][u32 seq LE][payload].
 // Event (0x0002) payload: [u8 nameLen][name ASCII][body: LSER blob].
 

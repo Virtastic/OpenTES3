@@ -1,11 +1,12 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Character slots: default character creation at first auth, legacy account-keyed doc
 // migration, explicit characterId selection (and its refusal), per-world positions in a
 // shared character doc, resume returning to the same character.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -32,7 +33,7 @@ test('first auth creates a default character and reports it in Welcome', async (
   // auto-created slot therefore gets a neutral placeholder and is named for real by chargen.
   assert.equal(chars[0]!.name, 'Adventurer');
   assert.notEqual(chars[0]!.name, 'Alice');
-  assert.match(chars[0]!.id, /^c[0-9a-f]{24}$/);
+  srcMatch(chars[0]!.id, /^c[0-9a-f]{24}$/);
   assert.equal(welcome['characterId'], chars[0]!.id);
   c.close();
 
@@ -136,7 +137,7 @@ test('CharacterCreate: adds a slot, enforces name rules and the cap; new slot is
 
 test('character-name rules (OT3-32)', () => {
   const ok = (n: string): void => assert.equal(characterNameProblem(n), null, n);
-  const bad = (n: string, re: RegExp): void => assert.match(characterNameProblem(n) ?? 'accepted', re, n);
+  const bad = (n: string, re: RegExp): void => srcMatch(characterNameProblem(n) ?? 'accepted', re, n);
   ok("M'aiq"); ok('Jo-Ann Telvanni'); ok('Drelas Arano');
   bad('A', /2-24 characters/);
   bad('A'.repeat(25), /2-24 characters/);
@@ -163,10 +164,10 @@ test('OT3-450: the content table reserves the full names of the world\'s people'
   ok0('Drelas Arano'); ok0('Nina');
   // Single-word names stay free (often ordinary first names); multi-part ones are reserved.
   assert.equal(setReservedNpcNames(['drelas arano', "Ra'Zhid", 'Also-He-Washes', 'nina', '  Ajira  ']), 3);
-  assert.match(characterNameProblem('Drelas Arano') ?? 'accepted', /someone in the game/);
-  assert.match(characterNameProblem('  DRELAS ARANO ') ?? 'accepted', /someone in the game/);
-  assert.match(characterNameProblem("ra'zhid") ?? 'accepted', /someone in the game/);
-  assert.match(characterNameProblem('Also-He-Washes') ?? 'accepted', /someone in the game/);
+  srcMatch(characterNameProblem('Drelas Arano') ?? 'accepted', /someone in the game/);
+  srcMatch(characterNameProblem('  DRELAS ARANO ') ?? 'accepted', /someone in the game/);
+  srcMatch(characterNameProblem("ra'zhid") ?? 'accepted', /someone in the game/);
+  srcMatch(characterNameProblem('Also-He-Washes') ?? 'accepted', /someone in the game/);
   ok0('Nina'); ok0('Drelas');
   setReservedNpcNames([]);
   ok0('Drelas Arano');

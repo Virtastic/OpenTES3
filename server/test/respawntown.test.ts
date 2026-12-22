@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-981: the town respawn point stays outside the door. s995 on 833e1eaf: p1 came off the
 // strider in -3,-3, into the Guild of Fighters, Drarayne Thelas' house and then her storage; the
 // storage's cave rat wiped them and every respawn.sent named the storage itself (via

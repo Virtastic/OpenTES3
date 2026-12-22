@@ -53,7 +53,7 @@ export const SHRINES = {
   puzzlecanal: {
     quest: 'tt_puzzlecanal', rec: 'ac_shrine_puzzlecanal', where: 'Vivec, Puzzle Canal, Center',
     line: 'Player->PositionCell 5470 7650 848 0 "Vivec, Puzzle Canal, Center"', cell: /^vivec, puzzle canal, center$/i,
-    offer: [['silver longsword', 1]],
+    offer: [['silver longsword', 1]], plain: true, // shrinePuzzleCanal asks nothing: one plain MessageBox in the OnActivate frame
     keeper: { npc: 'dremora_ttpc', stage: 50, steps: [{ topic: 'silver longsword', expectInfo: '177882818415072153' }, { choice: 1, expectInfo: '1123312651276024537' }] },
   },
 };
@@ -77,7 +77,17 @@ export async function waitBox(ctx, c, want = (r) => r.msgbox, ms = 15_000) {
  *  (two or more buttons) is answered with button `answer` (0 = the offering), every message after
  *  it is dismissed by its only button, until no box is left. Returns the boxes it saw, as
  *  { text, buttons } (logged, never asserted on: the text is the game's). */
-export async function activateShrine(ctx, c, rec, { answer = 0, tries = 3 } = {}) {
+export async function activateShrine(ctx, c, rec, { answer = 0, tries = 3, plain = false } = {}) {
+  // OT3-1462: a shrine whose script asks no question (shrinePuzzleCanal, shrineAssarnibibi:
+  // `if ( OnActivate == 0 ) Return` then MessageBox "..." with NO buttons) shows the engine's
+  // transient message (InterpreterContext::messageBox -> WindowManager::messageBox), never an
+  // interactive box, so bot:msgbox never reports it. Its proof is the journal the caller waits
+  // for: one Activate, no box to wait for or answer (another Activate would only replay it).
+  if (plain) {
+    await c.cmd(`activate:${rec}`);
+    ctx.log(`  (${c.name}: ${rec}: a plain message, no box to answer)`);
+    return [];
+  }
   const stale = await boxOf(c);
   if (stale.msgbox) await bot(c, 'msgbox:0', { what: 'a box left from before' }).catch(() => {});
   const seen = [];
@@ -117,7 +127,7 @@ export async function pilgrimage(ctx, c, key, via) {
     await converse(ctx, c, s.keeper.npc, s.keeper.steps);
     await c.waitFor(stageExpr(s.quest, s.keeper.stage), STEP, `${c.name}: ${s.keeper.npc}'s line did not write ${s.quest} ${s.keeper.stage} (engine journal ${JSON.stringify(await stageOf(c, s.quest))})`);
   }
-  await activateShrine(ctx, c, s.rec);
+  await activateShrine(ctx, c, s.rec, { plain: !!s.plain });
   await c.waitFor(stageExpr(s.quest, 100), STEP, `${c.name}: the shrine ${s.rec} did not write ${s.quest} 100 (engine journal ${JSON.stringify(await stageOf(c, s.quest))})`);
   ctx.log(`ok: ${c.name}: ${s.quest} 100 at ${s.where}`);
   return s.rec;

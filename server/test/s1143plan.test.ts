@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1143 plays the Imperial Cult's first almoner mission (IC_8_Nord_alms) for two players:
 // the Skyrim Mission's four donors must give each character its own alms. This pins, without a
 // browser, its shape and, on the retail masters, every INFO it expects; each donor's lines in the
@@ -8,6 +8,7 @@
 // greetings for the take and the hand-in; and where the NPCs stand.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { checkBeside, checkLines, checkShape, choiceCond, firstLine, journalCond, plannerSteps, skipRetail, skipShape, source, type Line } from './fullgameplan';
 
 const ID = 's1143', FILE = 's1143-imperial-cult-almoner.mjs';
@@ -20,10 +21,10 @@ const DONORS = [
 
 test('s1143: one scenario, on the skeleton, Imperial Cult + IC_8_Nord_alms, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
-  assert.match(s, /from '\.\/_contract\.mjs'/);
-  assert.match(s, /QUEST = 'ic_8_nord_alms', FACTION = 'imperial cult'/);
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /stage: 50, takes: \[\['gold_001', 100\]\], gets: \[\['p_fortify_personality_b', 2\]\]/);
+  srcMatch(s, /from '\.\/_contract\.mjs'/);
+  srcMatch(s, /QUEST = 'ic_8_nord_alms', FACTION = 'imperial cult'/);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /stage: 50, takes: \[\['gold_001', 100\]\], gets: \[\['p_fortify_personality_b', 2\]\]/);
   // The scenario's donor table is this test's.
   for (const d of DONORS) assert.ok(s.includes(`{ npc: '${d.npc}', quest: '${d.quest}', high: ['${d.high[0]}', ${d.high[1]}], low: ['${d.low[0]}', ${d.low[1]}], again: '${d.again}' }`), `the scenario's row for ${d.npc}`);
 });

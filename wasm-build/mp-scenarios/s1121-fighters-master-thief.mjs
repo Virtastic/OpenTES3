@@ -55,6 +55,8 @@ export const timeoutMs = 60 * 60_000;
 export const SJORING = 'sjoring hard-heart', STACEY = 'stacey', PERSIUS = 'persius mercius';
 export const QUEST = 'fg_bigbosses', MASTER = 'fg_killhardheart', TG_LAST = 'tg_killhardheart', TG_BEFORE = ['tg_killienith', 100];
 export const A_RANK = 9, B_FG_RANK = 8, B_TG_RANK = 1;
+/** The Fighters Guild's top rank, 1-based (Master); sjoringScript's OnDeath raises a killer of rank >= 7 (0-based) two ranks. */
+export const FG_MASTER = 10;
 export const INFO = {
   take: '6500325681567321531', told: '272228573618720353', tgTake: '140814791369423678',
   masterUnasked: '239495628700830035', masterAsked: '2601311142807014922',
@@ -88,9 +90,10 @@ async function sjoringWarm(ctx, c) {
     await ctx.sleep(2_000);
   }
 }
-/** A kills `rec` (a forked fight); the fork the server opened, or null. Murder bounty cleared. */
-async function kill(ctx, f, a, rec) {
-  const forks0 = srvEvents(ctx, 'phase.fork').length;
+/** A kills `rec` (a forked fight); the fork the server opened, or null. Murder bounty cleared.
+ *  `forks0` is where to look from: Sjoring's fork opens on his dialogue StartCombat (OT3-358), in
+ *  the converse BEFORE the blows, so his caller takes it before that line (OT3-1476). */
+async function kill(ctx, f, a, rec, forks0 = srvEvents(ctx, 'phase.fork').length) {
   const k = await killUntil(ctx, a, rec, { dmg: 400, every: 1_500, budgetMs: 240_000 });
   assert.ok(k.n >= 0, `A never killed ${rec} (${k.how}${k.why ? `: ${k.why}` : ''})`);
   await a.cmd('bounty:0');
@@ -143,12 +146,13 @@ export default async function run(ctx) {
   const barsB0 = await barsOf(b);
   const deathsB0 = srvEvents(ctx, 'player.death').filter((e) => e.name === b.name).length;
   await sjoringWarm(ctx, a);
+  const forksTold = srvEvents(ctx, 'phase.fork').length; // his StartCombat forks him here, not in kill()
   await converse(ctx, a, SJORING, [{ topic: 'master thief', expectInfo: INFO.told }]).catch((e) => {
     // The line's own Goodbye and StartCombat close the window under the bot: the journal decides.
     ctx.log(`  (A's "master thief" ended with: ${e.message.split('\n')[0]})`);
   });
   await reaches(a, QUEST, 100, `Sjoring's answer to Stacey's death (INFO ${INFO.told})`);
-  const forkSjoring = await kill(ctx, f, a, SJORING);
+  const forkSjoring = await kill(ctx, f, a, SJORING, forksTold);
   await ctx.sleep(4_000);
   const barsB1 = await barsOf(b);
   if (barsB0 && barsB1 && barsB1.c < barsB0.c) f.add(`B lost health (${barsB0.c} -> ${barsB1.c}) while Sjoring fought A: his turn on A reached B`);
@@ -158,12 +162,15 @@ export default async function run(ctx) {
 
   // --- 4. Persius makes A Master by the unasked line.
   const rankA0 = await rankOf(a, 'fighters guild');
+  if (rankA0 !== FG_MASTER) f.add(`A's Fighters Guild rank is ${rankA0} after killing Sjoring, not ${FG_MASTER}: sjoringScript's OnDeath (PCRaiseRank twice at rank >= 7) did not reach the killer`);
   await moveTo(ctx, a, HALL.vivecFG, HALL.aldruhnFG);
   await a.waitFor(standingExpr(PERSIUS), 120_000, `A sees ${PERSIUS}`);
   await converse(ctx, a, PERSIUS, [{ topic: SJORING, expectInfo: INFO.masterUnasked }]);
   await reaches(a, MASTER, 100, `Persius's unasked reward (INFO ${INFO.masterUnasked})`);
-  for (const until = Date.now() + 20_000; Date.now() < until && (await rankOf(a, 'fighters guild')) <= rankA0;) await ctx.sleep(1_000);
-  assert.ok((await rankOf(a, 'fighters guild')) > rankA0, `A's Fighters Guild rank did not rise with Persius's reward (${rankA0})`);
+  // Vanilla (OT3-1457): sjoringScript's OnDeath already ran PCRaiseRank twice for A (GetPCRank >= 7),
+  // so A was Master before Persius spoke and his own two PCRaiseRank have no rank left to give.
+  for (const until = Date.now() + 20_000; Date.now() < until && (await rankOf(a, 'fighters guild')) < FG_MASTER;) await ctx.sleep(1_000);
+  assert.equal(await rankOf(a, 'fighters guild'), FG_MASTER, `A is not Master of the Fighters Guild after Persius's reward (rank ${rankA0} before it)`);
   ctx.log(`ok: A is Master of the Fighters Guild by the road through Stacey (${MASTER} 100, rank ${rankA0} -> ${await rankOf(a, 'fighters guild')})`);
 
   // --- 5. B, a Fighter whose Sjoring lives, asks Persius: no pay.

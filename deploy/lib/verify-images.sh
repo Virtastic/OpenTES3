@@ -10,7 +10,9 @@
 #                             no scripts/mp/buildflags.lua "testHooks = true" (link-openmw.sh) while
 #                             still carrying player.lua's require of it (proves the grep looked at
 #                             the baked Lua at all), and none of the @testhook-region handlers
-#                             (mpSetItemState, OT3-439: strip-testhooks.awk ran).
+#                             (mpSetItemState, OT3-439: strip-testhooks.awk ran). OT3-1072: no
+#                             /gamedata in openmw.data's manifest, and /srv/demo/<hash>/ holds the
+#                             demo package.
 #   verify_peer_image TAG MODE  MODE image: /app/phase-tables holds every table
 #                             tools/build-tables.sh writes, non-empty: the phase tables,
 #                             content-table.json with every section the server reads,
@@ -21,7 +23,7 @@
 #                             (tools/tables-schema.json) and whose content list names the masters.
 #                             MODE host: skipped (the tables are mounted on the host).
 
-OMW_PHASE_TABLE_FILES="phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json door-links.json cell-water.json evidence-chests.json stash-chests.json weather-regions.json tables-stamp.json"
+OMW_PHASE_TABLE_FILES="phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json door-links.json cell-water.json evidence-chests.json stash-chests.json weather-regions.json actor-homes.json organic-loot.json menu-locals.json client-local-refs.json stat-raise-refs.json dialogue-sales.json tables-stamp.json"
 
 verify_engine_image() {
   local tag="$1"
@@ -32,11 +34,25 @@ verify_engine_image() {
     d=/srv/e/$(cat /srv/engine-version.txt)
     [ -s "$d/openmw.js" ] && [ -s "$d/openmw.data" ] || { echo "FAIL no engine in $d"; exit 1; }
     if grep -q omw_debug_ "$d/openmw.js"; then echo "FAIL openmw.js exports omw_debug_* (TEST_HOOKS=1 build)"; exit 1; fi
+    # OT3-1105: the draw-up counters (lightmanager.cpp, mwshadowtechnique.cpp EM_ASM) are TEST builds only.
+    if grep -q "__omwLightStats\|__omwShadowStats" "$d/openmw.js"; then echo "FAIL openmw.js publishes __omwLightStats/__omwShadowStats (TEST_HOOKS=1 build)"; exit 1; fi
     grep -q "scripts.mp.buildflags" "$d/openmw.data" || { echo "FAIL player.lua not found in openmw.data; the check cannot see the baked Lua"; exit 1; }
     if grep -q "testHooks = true" "$d/openmw.data"; then echo "FAIL openmw.data has buildflags.lua testHooks = true"; exit 1; fi
     # OT3-439: the @testhook regions were blanked too (strip-testhooks.awk): mpSetItemState lives only inside them.
     if grep -q "mpSetItemState" "$d/openmw.data"; then echo "FAIL openmw.data carries the mpSetItemState test hook (@testhook regions not stripped)"; exit 1; fi
-    echo "ok   no omw_debug_* exports, no testHooks flag in the baked Lua ($d)"'
+    # OT3-1072: the free demo is its own package; openmw.data (every online player downloads it)
+    # must not carry it again, and the demo package must be there for ?nomw.
+    if grep -q "/gamedata" "$d/openmw.js"; then echo "FAIL openmw.data carries the ?nomw demo (/gamedata in the preload manifest)"; exit 1; fi
+    ls /srv/demo/*/openmw-demo.data /srv/demo/*/openmw-demo.js >/dev/null 2>&1 || { echo "FAIL no demo package (/srv/demo/<hash>/openmw-demo.{js,data})"; exit 1; }
+    # OT3-1094: one ICU data file, at /icu (main.cpp u_setDataDirectory); the staging copy stays out.
+    grep -q "\"/icu/icudt68l.dat\"" "$d/openmw.js" || { echo "FAIL openmw.data has no /icu/icudt68l.dat (the engine dies in SettingsWindow)"; exit 1; }
+    if grep -q "\"/icudt68l.dat\"" "$d/openmw.js"; then echo "FAIL openmw.data carries the ICU data twice (/icudt68l.dat)"; exit 1; fi
+    # OT3-1500: FXC (Windows D3D12) rejects these modules (implicit sample in a loop, OT3-1498).
+    # Their presence means the WGSL was not rebaked after a349d66a8; the fixed shaders would miss.
+    for h in a9de44123e3cb1ff 6054c91f3902cb9e 2100c3a104479851; do
+      if grep -q "/resources/shaders/wgsl/$h\." "$d/openmw.js"; then echo "FAIL openmw.data carries FXC-rejected WGSL $h (stale wgsl/out: rerun wgsl-bake.mjs)"; exit 1; fi
+    done
+    echo "ok   no omw_debug_* exports, no testHooks flag in the baked Lua, the demo in its own package ($d)"'
 }
 
 verify_peer_image() {
@@ -63,6 +79,8 @@ verify_peer_image() {
         const v = ct[k], n = Array.isArray(v) ? v.length : v ? Object.keys(v).length : 0;
         if (!n) { console.log(\"FAIL content-table.json has no \" + k); process.exit(1); }
       }
+      // OT3-1063 (release 7): absent, the capacity of an enchanted item is not judged at all.
+      if (!ct.magic || !ct.magic.enchantCaps || !Object.keys(ct.magic.enchantCaps).length) { console.log(\"FAIL content-table.json has no magic.enchantCaps\"); process.exit(1); }
       // OT3-388 / OT3-534: absent or empty, doorLinkCheck judges nothing and every interior is dry.
       const dl = JSON.parse(fs.readFileSync(d + \"door-links.json\", \"utf8\"));
       if (!dl.links || !Object.keys(dl.links).length) { console.log(\"FAIL door-links.json has no links\"); process.exit(1); }

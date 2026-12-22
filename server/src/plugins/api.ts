@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Plugin surface: lifecycle + gameplay hooks and a small action API. Built-ins only in
 // M0; the shapes are the contract later external plugins will get.
 
@@ -91,6 +91,16 @@ export interface PluginApi {
   };
   /** OT3-294: a downed-mode player really respawned (not revived): fires onPlayerRespawn. */
   respawned?(player: PluginPlayer, reason: string): void;
+  /** OT3-1076: the wait between a death and its respawn (core/deathwait.ts). begin() replaces a
+   *  respawn sent at once: the server's own respawn runs when [rules] respawnDelaySeconds end.
+   *  Absent (a partial test api) = respawn at once, as before. */
+  deathWait?: {
+    begin(playerId: number, reason: string): void;
+    cancel(playerId: number): boolean;
+    isWaiting(playerId: number): boolean;
+    leftMs(playerId: number): number | undefined;
+    onDisconnect(playerId: number): void;
+  };
 }
 
 /** OT3-199: an actor died; `witnesses` are the humans credited (killer plus those who saw it). */

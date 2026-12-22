@@ -65,6 +65,18 @@ function retry.teleport(obj, cellArg, pos, onLanded, opts)
     return false
 end
 
+-- OT3-1084: a move for the NEXT tick, not tried now. For a body already mid-teleport this frame
+-- (the peer placed the avatar on its owner's pose a moment earlier in the same event batch): the
+-- try would only be refused, said ('teleport refused ... retrying'), and retried anyway. Same queue,
+-- same latest-wins, same onLanded as a refused retry.teleport. Returns whether it was queued.
+function retry.queue(obj, cellArg, pos, onLanded, opts)
+    if not obj or cellArg == nil or not valid(obj) then return false end
+    local id = idOf(obj)
+    if removes[id] then return false end
+    teleports[id] = { obj = obj, cellArg = cellArg, pos = pos, opts = opts, onLanded = onLanded }
+    return true
+end
+
 -- The queued target for `obj`, or nil: where it is GOING, which obj.position does not say yet.
 function retry.pendingTeleport(obj)
     return obj and teleports[idOf(obj)] or nil
@@ -149,7 +161,18 @@ function retry.tick(now)
         if not valid(r.obj) then
             removes[id] = nil
         elseif now >= r.at then
-            if pcall(function() r.obj:remove() end) then removes[id] = nil else r.at = now + 1 end
+            if pcall(function() r.obj:remove() end) then
+                removes[id] = nil
+            else
+                -- OT3-1612: a removed object stays valid at count 0 (World::deleteObject keeps the
+                -- ref registered until its cell unloads), and so does one mid-teleport, but only
+                -- until the end of ITS frame. Count 0 on two tries a second apart is therefore
+                -- an object already gone (another remove, a pickup, a script's Disable+delete):
+                -- done, not a retry once a second until the cell unloads.
+                local okC, c = pcall(function() return r.obj.count end)
+                local zero = okC and c == 0
+                if zero and r.zero then removes[id] = nil else r.zero = zero; r.at = now + 1 end
+            end
         end
     end
 end

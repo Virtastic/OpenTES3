@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // F3 — the directory a client talks to before it knows which world to dial.
 //
 // Deliberately small and deliberately NOT a proxy. It hands back a host:port and the client

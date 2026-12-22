@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M7 world-state family (PROTOCOL.md §M7): the server-owned clock, per-region weather
 // authority, server-issued custom records, operator cell resets, shared map exploration
 // and server-pushed GUI. This module is the router + the two pieces that have nowhere
@@ -68,6 +68,18 @@ const RECORDS_PER_SYNC = 128;
 // OT3-81: one account may author this many custom records. The deployment ceiling above bounds the
 // store; this bounds any single player's share of it, so one client cannot spend all 50,000.
 const MAX_RECORDS_PER_ACCOUNT = 1_000;
+// OT3-1063 finding 041: the quota counted every record the account had EVER authored that the
+// store still held, and the store frees records only near its own ceiling (EVICT_AT, 45,000). A
+// crafter's thousandth distinct potion, enchantment or spell was refused for good: an alchemist
+// levelling the skill brews a new record at nearly every point (the magnitudes follow the skill),
+// so a long career of brewing, drinking and selling reached it with almost none of those records
+// held by anyone. The refused potion stayed only in the client (never declared) and was gone at the
+// next login. An account at its quota now frees its own records nothing references, oldest first,
+// down to ACCOUNT_EVICT_TO, its newest ACCOUNT_PROTECT_NEWEST kept (an item still on its way to a
+// document), at most once per ACCOUNT_EVICT_COOLDOWN_MS (the scan reads every stored document).
+const ACCOUNT_EVICT_TO = Math.floor(MAX_RECORDS_PER_ACCOUNT * 0.8);
+const ACCOUNT_PROTECT_NEWEST = 50;
+const ACCOUNT_EVICT_COOLDOWN_MS = 10 * 60_000;
 const RECORD_REF = /mp_(?:spell|potion|enchantment|armor|weapon|clothing|book|misc)_\d+/g;
 // An outbound body is scanned once however many recipients a broadcast has.
 const refsCache = new WeakMap<object, string[]>();
@@ -173,6 +185,9 @@ interface M7Ctx {
   /** OT3-278: [rules] restSky: 'shared' (absent: only whole days of a rest offset reach the
    *  client's clock) or 'personal' (the OT3-108 rule: the whole offset). */
   restSky?(): 'shared' | 'personal';
+  /** OT3-1096: [rules] restClock: 'character' (absent: the rester's clock takes the whole offset,
+   *  its sky only restSky's part) or 'sky' (the clock is the sky, OT3-278). */
+  restClock?(): 'character' | 'sky';
   /** OT3-278: [sharing] weatherOverrides (absent = 'shared'). */
   weatherMode?(): 'character' | 'shared';
   /** OT3-582: the content's weather regions (weather-regions.json); absent = judged by the bounds only. */
@@ -181,8 +196,10 @@ interface M7Ctx {
   regionWeatherCheck?(): 'enforce' | 'observe' | 'off';
   /** OT3-273: whose world a player sees (the party anchor's character while following). */
   viewCharOf?(p: Player): string | undefined;
-  /** OT3-377: free records nothing references (recordevict.ts) down to `target` records. */
-  evictRecords?(target: number): Promise<{ evicted: number; ok: boolean }>;
+  /** OT3-377: free records nothing references (recordevict.ts) down to `target` records.
+   *  OT3-1063 finding 041: `account` = only that account's records, down to `target` of them,
+   *  its newest `protectNewest` kept. */
+  evictRecords?(target: number, account?: { key: string; protectNewest: number }): Promise<{ evicted: number; ok: boolean }>;
   /** OT3-581: what magic costs in this content (content-table.json `magic`); absent = unchecked. */
   magicCosts?(): MagicCosts | undefined;
   /** OT3-719: the public-channel chat filter (chat.ts makeChatFilter); absent = names unfiltered. */
@@ -275,31 +292,10 @@ export class WorldM7 {
     fanOut(body, (b) => { for (const p of this.ctx.roster.inWorld()) p.peer.sendEvent(name, b); });
   }
 
-  // OT3-112: JAIL IS A SERVER TIMER, NOT A REST. One player's sentence never moves the shared
-  // clock: the server holds it for the sentence's game hours at the world's time scale (scale 0
-  // = served at once), then tells the player they are free. Skill loss stays on the client.
-  // ponytail: release is a server chat line until the client has a JailRelease handler.
-  private readonly sentences = new Map<number, NodeJS.Timeout>();
-  /** OT3-450: serving a sentence right now (summon refuses either end). */
-  isJailed(playerId: number): boolean { return this.sentences.has(playerId); }
-
-  private jail(player: Player, hours: LValue | undefined): void {
-    if (typeof hours !== 'number' || !Number.isFinite(hours) || hours <= 0 || hours > 30 * 24 || this.sentences.has(player.id)) {
-      log('warn', 'time.jail_dropped', { from: player.name, hours: String(hours) });
-      return;
-    }
-    const scale = this.ctx.cells.worldM7().time.timeScale;
-    const ms = scale > 0 ? (hours * 3600 / scale) * 1000 : 0;
-    log('info', 'time.jailed', { from: player.name, hours, ms });
-    const timer = setTimeout(() => {
-      this.sentences.delete(player.id);
-      if (this.ctx.roster.get(player.id)) serverWhisper(player, msg('srv.jail.served'));
-    }, ms);
-    timer.unref();
-    this.sentences.set(player.id, timer);
-    // The sentence costs the prisoner game time too, on their own clock (polish OT3-449 list).
-    this.personalRest(player, hours);
-  }
+  // OT3-112's server jail timer (jail()/isJailed) is gone (finding 127): no client ever sent
+  // reason = 'jail'. Jail is instant in the engine and its days arrive as a rest from the
+  // client's jump detector (world.lua), onto the prisoner's own offset. A hand-made 'jail'
+  // request is now an unknown reason: worldtime.ts drops it.
 
   // Router, mirroring Quests/WorldState: returns true when `name` belongs to M7.
   handleEvent(player: Player, name: string, value: LValue | undefined): boolean {
@@ -311,7 +307,6 @@ export class WorldM7 {
     }
     switch (name) {
       case 'WorldTimeRequest': {
-        if (body.get('reason') === 'jail') { this.jail(player, body.get('advanceHours')); break; }
         // Phase 2.5: who may move the shared clock is a world rule ([rules] timeSkip; the one
         // world has no owning player). Refusals are TOLD to the player — a Rest that silently
         // does nothing gets pressed again and then reported as a bug.
@@ -389,10 +384,19 @@ export class WorldM7 {
   /** OT3-278: `sky` = the part of the offset the client's clock shows. Under the shared sky
    *  (default) only whole days: the sun the vampire sees is the sun the peer burns them by
    *  (spelleffects.cpp SunDamage on the peer's clock), and a rest never turns noon into night on
-   *  one screen. The calendar (days) still runs ahead, so day-counting quest timers move. */
-  private offsetBody(hours: number): { hours: number; sky: number } {
-    const sky = this.ctx.restSky?.() === 'personal' ? hours : Math.floor(hours / 24) * 24;
-    return { hours, sky };
+   *  one screen. The calendar (days) still runs ahead, so day-counting quest timers move.
+   *  OT3-1096: `clock` = the part the client's CLOCK applies, what its scripts and dialogue read
+   *  (GameHour, Day, Month, Year, DaysPassed): all of it under [rules] restClock = 'character'
+   *  (default), so a rest brings the night or the next day for the rester's quests as in single
+   *  player; the engine draws its sky clock - sky hours behind (DateTimeManager::getSkyTimeStamp),
+   *  on the shared sun. `split` = the two differ by rule (the client holds its sky back from its
+   *  own next rest on, before this answer). Under 'sky' the clock is the sky (OT3-278). */
+  private offsetBody(hours: number): { hours: number; sky: number; clock: number; split?: true } {
+    const personalSky = this.ctx.restSky?.() === 'personal';
+    const sky = personalSky ? hours : Math.floor(hours / 24) * 24;
+    const split = !personalSky && (this.ctx.restClock?.() ?? 'character') === 'character';
+    // clockOffsetHours (worldtime.ts) is the same rule: the journal's stamps follow it (finding 100).
+    return split ? { hours, sky, clock: hours, split: true } : { hours, sky, clock: sky };
   }
 
   /** OT3-108: a rest/wait moves this character's clock offset, never the world's. */
@@ -514,6 +518,7 @@ export class WorldM7 {
           if (masked.length > 0) this.ctx.noteRecordTexts?.(player, kind, existing.recordNetId, texts);
           return;
         }
+        if (this.ctx.records.countBy(accountKey) >= MAX_RECORDS_PER_ACCOUNT) await this.evictAccountIfDue(accountKey); // finding 041
         if (this.ctx.records.countBy(accountKey) >= MAX_RECORDS_PER_ACCOUNT) {
           metrics.recordsRefused.inc();
           log('warn', 'records.dropped', { from: player.name, account: accountKey, why: 'per-player quota', cap: MAX_RECORDS_PER_ACCOUNT });
@@ -564,6 +569,22 @@ export class WorldM7 {
   }
 
   private lastEvictAt = 0;
+  private readonly accountEvictAt = new Map<string, number>(); // OT3-1063 finding 041
+
+  /** OT3-1063 finding 041: free this account's unreferenced records, at most once per cooldown. */
+  async evictAccountIfDue(accountKey: string, now = Date.now()): Promise<void> {
+    if (!this.ctx.evictRecords) return;
+    const at = this.accountEvictAt.get(accountKey);
+    if (at !== undefined && now - at < ACCOUNT_EVICT_COOLDOWN_MS) return;
+    if (this.accountEvictAt.size >= 1_000) {
+      for (const [k, t] of this.accountEvictAt) if (now - t >= ACCOUNT_EVICT_COOLDOWN_MS) this.accountEvictAt.delete(k);
+    }
+    this.accountEvictAt.set(accountKey, now);
+    try {
+      const r = await this.ctx.evictRecords(ACCOUNT_EVICT_TO, { key: accountKey, protectNewest: ACCOUNT_PROTECT_NEWEST });
+      log('info', 'records.account_evicted', { account: accountKey, evicted: r.evicted, ok: r.ok, left: this.ctx.records.countBy(accountKey) });
+    } catch (err) { log('error', 'records.evict_failed', { account: accountKey, error: String(err) }); }
+  }
   /** OT3-377: make room by evicting unreferenced records, when the cooldown allows. */
   async evictIfDue(now = Date.now()): Promise<void> {
     if (!this.ctx.evictRecords) return;

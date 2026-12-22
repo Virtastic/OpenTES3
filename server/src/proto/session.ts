@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // JSON session tier (text frames) per PROTOCOL.md: parse+validate client messages,
 // build server messages. One JSON object per frame, discriminated by "t".
 
@@ -282,7 +282,8 @@ interface SessionFlags {
   // Known at join, before the first cell's authority info -- which is after the first
   // cell's lists have already rolled.
   simulated?: boolean;
-  // OT3-289: cosmetic hit feel at swing time on NPC puppets ([rules] hitPrediction); absent = on.
+  // OT3-289: cosmetic hit feel at swing time on NPC puppets ([rules] hitPrediction); absent = off
+  // (OT3-1093: the local roll is not the one that lands).
   hitPrediction?: boolean;
   // OT3-278: [rules] playerCollision; false = other players' bodies do not block (absent = solid, as before).
   playerCollision?: boolean;

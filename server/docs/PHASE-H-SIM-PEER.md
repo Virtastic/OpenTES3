@@ -1,5 +1,5 @@
 <!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app -->
-<!-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3 -->
 # Phase H — server-side simulation (headless authority peer)
 
 > **Historical design document (2026-11-12 note).** Phase H is built and the peer is MANDATORY

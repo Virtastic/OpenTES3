@@ -26,13 +26,18 @@ Models Settings
    :title: texture atlas
    :type: boolean
    :range: true, false
-   :default: false
+   :default: true
 
    Packs the base textures of sibling shapes within one mesh into a single S3TC atlas as the mesh
    loads and remaps their texture coordinates, so the shapes can merge into fewer draw calls.
-   Compressed blocks are copied as they are, without re-encoding. Only shapes whose texture
-   coordinates stay inside the texture (no tiling) and whose state differs only in that texture
-   take part. Visual only. Has no effect unless mesh cleanup is on.
+   Compressed blocks are copied as they are, without re-encoding. Each tile is surrounded by a
+   gutter holding what the texture's own wrap mode would sample past its edge, so filtering never
+   reads a neighbouring tile; the small mip levels where a tile is under one block are rebuilt, so
+   the atlas keeps a full mip chain. Only shapes whose texture coordinates stay inside the texture
+   (no tiling), whose state differs only in that texture and whose texture stores its mips down to
+   8 texels (as the retail textures do) take part; a texture with a namesake normal or specular map
+   keeps its own texture. Visual only.
+   Has no effect unless mesh cleanup is on.
 
 .. omw-setting::
    :title: mesh fix alpha
@@ -44,6 +49,46 @@ Models Settings
    mesh's sorted alpha-blended shapes, whose texture alpha is binary, draw with an alpha test
    (greater than 128) instead, so they no longer need depth sorting and can merge into fewer draw
    calls. Visual only. Has no effect unless mesh cleanup is on.
+
+.. omw-setting::
+   :title: mesh fix collision
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Applies the collision entries of the mesh fix list: the named shapes (the leaf cards of flora
+   meshes that have no collision mesh of their own) still draw but no longer collide. This changes
+   collision, so every process that shares a world must use the same value; in OpenTES3
+   multiplayer the server decides it. Has no effect unless mesh cleanup is on.
+
+.. omw-setting::
+   :title: mesh merge nodes
+   :type: boolean
+   :range: true, false
+   :default: true
+
+   Lets the mesh cleanup pass remove the static nodes that only group shapes, handing their
+   properties and transform down to each shape, so shapes under separate parents merge into one
+   draw call. Collision is bit-identical either way. Has no effect unless mesh cleanup is on.
+
+.. omw-setting::
+   :title: mesh repair
+   :type: boolean
+   :range: true, false
+   :default: true
+
+   Lets the mesh cleanup pass repair broken geometry: vertex normals that point away from their
+   faces (not on alpha shapes), and on shapes the collision does not read, zero-area triangles and
+   hairline seams. Collision is the same either way. Has no effect unless mesh cleanup is on.
+
+.. omw-setting::
+   :title: mesh foliage normals
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Gives the leaf clumps of flora models foliage normals pointing out from each clump's centre, so
+   the alpha cards shade as one rounded canopy. Visual only. Has no effect unless mesh cleanup is on.
 
 .. omw-setting::
    :title: xbaseanim

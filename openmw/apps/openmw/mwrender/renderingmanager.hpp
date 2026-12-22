@@ -1,6 +1,9 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #ifndef OPENMW_MWRENDER_RENDERINGMANAGER_H
 #define OPENMW_MWRENDER_RENDERINGMANAGER_H
 
+#include "webfog.hpp"
 #include "objects.hpp"
 #include "renderinginterface.hpp"
 #include "rendermode.hpp"
@@ -33,6 +36,7 @@ namespace osgUtil
 namespace Resource
 {
     class ResourceSystem;
+    class GeneratedMaps;
 }
 
 namespace osgViewer
@@ -142,10 +146,13 @@ namespace MWRender
         const osg::Vec4f& getSunLightPosition() const { return mSunLight->getPosition(); }
         void setSunDirection(const osg::Vec3f& direction);
         void setSunColour(const osg::Vec4f& diffuse, const osg::Vec4f& specular, float sunVis);
-        void setNight(bool isNight) { mNight = isNight; }
+        // OT3-1187: the weather's interpolated Glare_View, for the sunless-weather shadow skip
+        void setSunDirectness(float directness);
+        void setNight(bool isNight);
 
         void configureAmbient(const MWWorld::Cell& cell);
         void configureFog(const MWWorld::Cell& cell);
+        void configureAerialHaze(float fogDepthRatio, float height); // OT3-1186
         void configureFog(
             float fogDepth, float underwaterFog, float dlFactor, float dlOffset, const osg::Vec4f& colour);
 
@@ -231,7 +238,9 @@ namespace MWRender
         float getNearClipDistance() const { return mNearClip; }
         float getViewDistance() const { return mViewDistance; }
 
-        void setViewDistance(float distance, bool delay = false);
+        // OT3-1047: `glide` eases the land fog to the new distance (WebFog::ViewGlide); the culling
+        // distance steps at once either way. Without it the fog follows at once too.
+        void setViewDistance(float distance, bool delay = false, bool glide = false);
 
         float getTerrainHeightAt(const osg::Vec3f& pos, ESM::RefId worldspace);
 
@@ -302,6 +311,8 @@ namespace MWRender
 
         void reportStats() const;
 
+        void updatePbrLite(float dt, const osg::Vec4f& fogColor);
+
         void updateNavMesh();
 
         void updateRecastMesh();
@@ -333,10 +344,14 @@ namespace MWRender
         std::unordered_map<ESM::RefId, WorldspaceChunkMgr> mWorldspaceChunks;
         Terrain::World* mTerrain;
         std::unique_ptr<TerrainStorage> mTerrainStorage;
+        /// OT3-1157: generated normal/gloss maps (web build, [Shaders] web generated normal maps > 0), owned by
+        /// the ImageManager; null otherwise (and always on the peer).
+        Resource::GeneratedMaps* mGeneratedMaps = nullptr;
         ObjectPaging* mObjectPaging;
         Groundcover* mGroundcover;
         std::unique_ptr<SkyManager> mSky;
         std::unique_ptr<FogManager> mFog;
+        osg::ref_ptr<osg::Uniform> mAerialHazeUniform; // OT3-1186: fog.glsl aerialHaze
         std::unique_ptr<ScreenshotManager> mScreenshotManager;
         std::unique_ptr<EffectManager> mEffectManager;
         std::unique_ptr<SceneUtil::ShadowManager> mShadowManager;
@@ -351,15 +366,28 @@ namespace MWRender
         osg::ref_ptr<SceneUtil::PerViewUniformStateUpdater> mPerViewUniformStateUpdater;
 
         osg::Vec4f mAmbientColor;
+        float mPbrWetness = 0.f; ///< OT3-1216: the world's wetness ramp (0 dry .. 1 soaked)
         float mNightEyeFactor;
 
         float mNearClip;
         float mViewDistance;
+        WebFog::ViewGlide mFogViewDistance; // OT3-1047: the distance the land fog is clipped to
         bool mFieldOfViewOverridden;
         float mFieldOfViewOverride;
         float mFieldOfView;
         float mFirstPersonFieldOfView;
         bool mUpdateProjectionMatrix = false;
+        // OT3-1306 / OT3-1335 / OT3-1315 / OT3-1147 / OT3-1356: the realistic water's per-frame state.
+        void updateWaterLook(float dt, const osg::Vec3f& cameraPos);
+        float mWaterSunVis = 1.f;
+        float mWaterEnclosureTimer = 0.f;
+        float mWaterSwampTarget = 0.f;
+        bool mWaterLookInit = false;
+        float mWaterK[3] = { 0.f, 0.f, 0.f };
+        float mWaterDeep[3] = { 0.f, 0.f, 0.f };
+        float mWaterCaustics = 0.f;
+        float mUnderwaterFarCap = 0.f; // OT3-1340: far-plane cap while under water (0 = none)
+        unsigned long mUwFrames = 0, mUwFramesUnder = 0; // OT3-1340: frames, and frames under water
         bool mNight = false;
         osg::Vec2f mProjectionOffset;
         const MWWorld::GroundcoverStore& mGroundCoverStore;

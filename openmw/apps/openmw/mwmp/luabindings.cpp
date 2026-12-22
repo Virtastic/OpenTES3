@@ -4,6 +4,7 @@
 #include "partymarkers.hpp"
 #include "phases.hpp"
 #include "puppets.hpp"
+#include "puppetgait.hpp" // OT3-1082
 
 #include <algorithm>
 #include <cmath>
@@ -41,22 +42,31 @@
 #include <components/esm3/loadskil.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include "../mwgui/bookwindow.hpp"
+#include "../mwgui/container.hpp"
 #include "../mwgui/countdialog.hpp"
 #include "../mwgui/dialogue.hpp"
+#include "../mwgui/enchantingdialog.hpp"
 #include "../mwgui/inventorywindow.hpp"
 #include "../mwgui/messagebox.hpp"
 #include "../mwgui/scrollwindow.hpp"
 #include "../mwgui/sortfilteritemmodel.hpp"
+#include "../mwgui/spellcreationdialog.hpp"
 #include "../mwgui/tradewindow.hpp"
 #include "../mwgui/windowmanagerimp.hpp"
 #include "../mwworld/cellref.hpp"
+#include "../mwworld/containerstore.hpp"
 #endif
+#include "../mwworld/containerstore.hpp" // OT3-1659: mp.dropItem (every build)
+#include "../mwworld/inventorystore.hpp" // OT3-1659
+#include <components/esm3/loadweap.hpp> // OT3-1665: mp.armItem
 #include "../mwclass/creaturelevlist.hpp" // OT3-664: mp.rerollLevelled (peer and every build, not a test hook)
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
 #include "../mwbase/journal.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
+#include "../mwmechanics/threat.hpp"
 #include "../mwmechanics/actorutil.hpp"
+#include "../mwworld/actionteleport.hpp"
 #include "../mwmechanics/mechanicsmanagerimp.hpp" // OT3-451: mp.noteForkAssault
 #include "../mwbase/scriptmanager.hpp"
 #include "../mwbase/statemanager.hpp"
@@ -64,6 +74,9 @@
 #include "../mwscript/globalscripts.hpp"
 #include "../mwgui/mode.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwworld/datetimemanager.hpp" // OT3-1096
+#include "../mwworld/timestamp.hpp"
+#include "../mwrender/animation.hpp" // OT3-1082: mp.gaitSpeedScale
 #include "../mwworld/worldmodel.hpp"
 
 #include "../mwlua/context.hpp"
@@ -111,6 +124,7 @@ namespace MWMP
             bool mInChoice = false;
             bool mGoodbye = false;
             int mBalance = 0;
+            int mPrice = 0; // OT3-1063 finding 033: the spellmaking / enchanting price the window showed at Buy
             std::vector<std::string> mTopics;
             std::vector<int> mChoices;
             std::vector<std::string> mDestinations; // "<price>:<cell name>"
@@ -163,8 +177,82 @@ namespace MWMP
             }
 
             std::string result = "ok";
+            int price = 0;
             if (op == "sync")
             {
+            }
+            else if (op == "spellmake" || op == "enchant")
+            {
+                // OT3-1063 finding 033: fill a Spellmaking or Enchanting window and press Buy, through
+                // the window's own handlers. arg = "<effect id>|<spell name>" (spellmake) or
+                // "<item record id>|<soul gem record id>|<effect id>|<item name>" (enchant); count =
+                // the magnitude (duration 10 s, no area). "ok": the window closed on the purchase;
+                // "refused": it stayed open (its own message: gold, name, points, the chance).
+                std::vector<std::string> parts;
+                for (size_t from = 0;;)
+                {
+                    const size_t bar = arg.find('|', from);
+                    parts.push_back(arg.substr(from, bar == std::string::npos ? std::string::npos : bar - from));
+                    if (bar == std::string::npos)
+                        break;
+                    from = bar + 1;
+                }
+                const bool spellmaking = op == "spellmake";
+                const MWGui::GuiMode mode = spellmaking ? MWGui::GM_SpellCreation : MWGui::GM_Enchanting;
+                const MWWorld::Ptr player = MWMechanics::getPlayer();
+                // The first stack of the record in the player's inventory (a gem: the first holding a soul).
+                auto carried = [&](const std::string& id, bool souled) {
+                    MWWorld::ContainerStore& store = player.getClass().getContainerStore(player);
+                    const ESM::RefId ref = ESM::RefId::deserializeText(id);
+                    for (auto it = store.begin(); it != store.end(); ++it)
+                        if (it->getCellRef().getRefId() == ref && (!souled || !it->getCellRef().getSoul().empty()))
+                            return *it;
+                    return MWWorld::Ptr();
+                };
+                if (base->getMode() != mode)
+                    result = spellmaking ? "no-spellmaking" : "no-enchanting";
+                else if (parts.size() != (spellmaking ? 2u : 4u) || parts.back().empty())
+                    result = "bad-arg";
+                else if (spellmaking)
+                {
+                    MWGui::SpellCreationDialog* window = wm->testSpellCreationDialog();
+                    if (!window->testAddKnownEffect(ESM::RefId::deserializeText(parts[0]), count, 10))
+                        result = "effect-unknown";
+                    else
+                    {
+                        window->testSetName(parts[1]);
+                        price = window->testPrice();
+                        window->testBuy();
+                        if (base->containsMode(MWGui::GM_SpellCreation))
+                            result = "refused";
+                    }
+                }
+                else
+                {
+                    MWGui::EnchantingDialog* window = wm->testEnchantingDialog();
+                    const MWWorld::Ptr item = carried(parts[0], false);
+                    const MWWorld::Ptr gem = carried(parts[1], true);
+                    if (item.isEmpty())
+                        result = "no-item";
+                    else if (gem.isEmpty())
+                        result = "no-soul";
+                    else
+                    {
+                        window->testSelectItem(item);
+                        if (!window->testSelectSoul(gem))
+                            result = "no-soul";
+                        else if (!window->testAddKnownEffect(ESM::RefId::deserializeText(parts[2]), count, 10))
+                            result = "effect-unknown";
+                        else
+                        {
+                            window->testSetName(parts[3]);
+                            price = window->testPrice();
+                            window->testBuy();
+                            if (base->containsMode(MWGui::GM_Enchanting))
+                                result = "refused";
+                        }
+                    }
+                }
             }
             else if (op == "select" || op == "service")
             {
@@ -349,6 +437,7 @@ namespace MWMP
             s.mInChoice = dm->isInChoice();
             s.mGoodbye = dm->isGoodbye();
             s.mBalance = s.mBarter ? trade->testBalance() : 0;
+            s.mPrice = price;
             s.mTopics.clear();
             s.mChoices.clear();
             s.mDestinations.clear();
@@ -676,12 +765,32 @@ namespace MWMP
                 return;
             setPuppet(obj.as<MWLua::Object>().id(), on);
         };
-        // Which of them are PLAYERS (backlog 342): puppet.lua knows its playerId.
-        api["setPlayerPuppet"] = [](const sol::object& obj, bool on) {
+        // OT3-1082: how much faster than its formula speed a creature's gait carries it (run: the run
+        // animation's velocity over the walk's, for a non-flier; mwmp/puppetgait.hpp). puppet.lua
+        // steers a creature copy against formula speed x this, the speed character.cpp now moves it
+        // at. 1 for an NPC, a flier, or a body with no animation yet.
+        api["gaitSpeedScale"] = [](const sol::object& obj, bool run) -> float {
+            if (!obj.is<MWLua::Object>())
+                return 1.f;
+            const MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptr();
+            if (ptr.isEmpty() || ptr.getType() != ESM::Creature::sRecordId)
+                return 1.f;
+            const MWRender::Animation* anim = MWBase::Environment::get().getWorld()->getAnimation(ptr);
+            if (!anim)
+                return 1.f;
+            const bool flies = (ptr.get<ESM::Creature>()->mBase->mFlags & ESM::Creature::Flies) != 0;
+            return creatureGaitScale(
+                flies, anim->getVelocity("walkforward"), anim->getVelocity(run ? "runforward" : "walkforward"));
+        };
+        // Which of them are PLAYERS (backlog 342): puppet.lua knows its playerId, and passes it
+        // (OT3-1063 finding 022: the party rules ask whose body it is, playerOfPuppet).
+        api["setPlayerPuppet"] = [](const sol::object& obj, bool on, sol::optional<int> playerId) {
             if (!obj.is<MWLua::Object>())
                 return;
-            setPlayerPuppet(obj.as<MWLua::Object>().id(), on);
+            setPlayerPuppet(obj.as<MWLua::Object>().id(), on, playerId.value_or(0));
         };
+        // OT3-1063 (finding 022), client: our own player id, for getPlayer() in the party table.
+        api["setLocalPlayer"] = [](int playerId) { setLocalPlayer(playerId); };
         api["clearPuppets"] = []() { clearPuppets(); };
         // AVATAR REGISTRY (see puppets.hpp). The mirror image of the puppet one: on the SIM
         // PEER these are the bodies real players drive, and engine code that reacts to "the
@@ -879,9 +988,11 @@ namespace MWMP
             res["x"] = stats.getMarkedPosition().pos[0];
             res["y"] = stats.getMarkedPosition().pos[1];
             res["z"] = stats.getMarkedPosition().pos[2];
+            // Finding 091: the facing too, or Recall after a relog faced north.
+            res["rz"] = stats.getMarkedPosition().rot[2];
             return res;
         };
-        api["setMark"] = [](std::string_view cell, float x, float y, float z) {
+        api["setMark"] = [](std::string_view cell, float x, float y, float z, sol::optional<float> rz) {
             const MWWorld::Ptr player = MWMechanics::getPlayer();
             MWMechanics::NpcStats& stats = player.getClass().getNpcStats(player);
             if (cell.empty())
@@ -893,6 +1004,7 @@ namespace MWMP
             pos.pos[0] = x;
             pos.pos[1] = y;
             pos.pos[2] = z;
+            pos.rot[2] = rz.value_or(0.f);
             stats.setMarkedPosition(ESM::RefId::deserializeText(cell), pos);
         };
         // The skill books this character has read (OT3-16). NpcStats only, so every relog let
@@ -908,6 +1020,61 @@ namespace MWMP
         api["markUsed"] = [](std::string_view id) {
             const MWWorld::Ptr player = MWMechanics::getPlayer();
             player.getClass().getNpcStats(player).flagAsUsed(ESM::RefId::deserializeText(id));
+        };
+        // OT3-1596 (finding 132): the greater powers this character has used, and when (absolute
+        // game hours on its own clock: day * 24 + hour), as a save game kept them. usedPowers
+        // hands out {{id=, at=}, ...}; setUsedPowers replaces the whole set (an empty list clears
+        // the last character's on this engine). An id the content lacks is skipped.
+        api["usedPowers"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            int i = 1;
+            for (const auto& [spell, at] : player.getClass().getCreatureStats(player).getSpells().getUsedPowerHours())
+            {
+                sol::table e(state, sol::create);
+                e["id"] = spell->mId.serializeText();
+                e["at"] = at;
+                out[i++] = e;
+            }
+            return out;
+        };
+        api["setUsedPowers"] = [](const sol::table& list) {
+            const auto& store = MWBase::Environment::get().getESMStore()->get<ESM::Spell>();
+            std::vector<std::pair<const ESM::Spell*, double>> used;
+            for (const auto& [_, v] : list)
+            {
+                if (!v.is<sol::table>())
+                    continue;
+                const sol::table e = v.as<sol::table>();
+                const sol::optional<std::string> id = e["id"];
+                const sol::optional<double> at = e["at"];
+                if (!id || !at)
+                    continue;
+                if (const ESM::Spell* spell = store.search(ESM::RefId::deserializeText(*id)))
+                    used.emplace_back(spell, *at);
+            }
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            player.getClass().getCreatureStats(player).getSpells().setUsedPowerHours(used);
+        };
+        // OT3-1598 (finding 134): the Corprus worsenings and the next one's time (absolute game hours
+        // on the character's own clock), as a save game kept them. corprusState hands out
+        // {worsenings=, next=} or nil (no applied Corprus disease); setCorprusState(w, next) puts
+        // them back and returns false while there is none to put them on (the caller retries).
+        api["corprusState"] = [](sol::this_state state) -> sol::object {
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            int worsenings = 0;
+            double next = 0;
+            if (!player.getClass().getCreatureStats(player).getActiveSpells().getCorprusState(worsenings, next))
+                return sol::make_object(state, sol::lua_nil);
+            sol::table out(state, sol::create);
+            out["worsenings"] = worsenings;
+            out["next"] = next;
+            return out;
+        };
+        api["setCorprusState"] = [](int worsenings, double next) -> bool {
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            return player.getClass().getCreatureStats(player).getActiveSpells().setCorprusState(
+                player, worsenings, next);
         };
         // Backlog 312: the shield sound of a block the avatar made on the peer since the last
         // call ('' = none). Drained with the avatar's stats report (global.lua avatarStatsTick).
@@ -962,6 +1129,8 @@ namespace MWMP
         // OT3-622: what client scripts took off the local player's health (0) / fatigue (2) and
         // the engine withheld while the peer rules the body (statsextensions.cpp). Taken once.
         api["takeSelfScriptLoss"] = [](int index) -> float { return MWMP::takeSelfScriptLoss(index); };
+        // OT3-1031: the part of it the engine also applied to the local bar (non-lethal health).
+        api["takeSelfScriptLossShown"] = [](int index) -> float { return MWMP::takeSelfScriptLossShown(index); };
         // OT3-349: the latest script move of the local player since the last take (puppets.hpp
         // SelfScriptMove), or nil: {script=, cellKey=, x=, y=, z=}. player.lua drains it every frame.
         api["takeSelfScriptMove"] = [](sol::this_state state) -> sol::object {
@@ -976,12 +1145,44 @@ namespace MWMP
             out["z"] = move.mPos[2];
             return out;
         };
+        // Finding 025: the latest follower-less teleport of the local player (Recall, an
+        // Intervention) since the last take, or nil: {cellKey=, x=, y=, z=}. player.lua drains it.
+        api["takeSelfLoneTeleport"] = [](sol::this_state state) -> sol::object {
+            const MWMP::SelfScriptMove move = MWMP::takeSelfLoneTeleport();
+            if (!move.mSet)
+                return sol::nil;
+            sol::table out(state, sol::create);
+            out["cellKey"] = move.mCellKey;
+            out["x"] = move.mPos[0];
+            out["y"] = move.mPos[1];
+            out["z"] = move.mPos[2];
+            return out;
+        };
         // OT3-75: true once for an object a script's PlaceItem/PlaceAt* created.
         api["takeScriptPlaced"] = [](const sol::object& obj) -> bool {
             if (!obj.is<MWLua::Object>())
                 return false;
             const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
             return !ptr.isEmpty() && MWMP::takeScriptPlaced(ptr.getCellRef().getRefNum());
+        };
+        // OT3-1063 (finding 158): the corpses this client disposed since the last call (GObjects).
+        api["takeDisposed"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            int i = 1;
+            for (const ESM::RefNum ref : MWMP::takeDisposed())
+                out[i++] = MWLua::GObject(ref);
+            return out;
+        };
+        // Finding 158: shows a disposed corpse again, as a local toggle (no "enable" note).
+        api["undispose"] = [](const sol::object& obj) -> bool {
+            if (!obj.is<MWLua::Object>())
+                return false;
+            const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || ptr.getRefData().isEnabled())
+                return false;
+            MWMP::PlacementScope muted;
+            MWBase::Environment::get().getWorld()->enable(ptr);
+            return true;
         };
         api["takeFallKnockdown"] = []() -> bool { return MWMP::takeFallKnockdown(); };
         // The peer lays an avatar down when its owner's fall knocked the owner down (hp.kd).
@@ -1082,6 +1283,21 @@ namespace MWMP
             out["fh"] = std::min(stats.getFriendlyHits(), 4);
             out["att"] = stats.getAttacked();
             out["al"] = stats.isAlarmed();
+            // OT3-1063 (finding 015): WHO the witness is alarmed ABOUT. Vanilla's Alarmed is about
+            // the one player; here one guard pursuing A read Alarmed for every talker, and B,
+            // wanted for nothing, got "You violated the law" and the jail-or-resist choice. The
+            // player ids of the characters whose unpaid crimes it remembers (in the world now);
+            // the talker's client reads Alarmed as "about me".
+            sol::table about(state, sol::create);
+            int n = 0;
+            for (const std::string& character : witnessCrimeCharacters(ptr.getCellRef().getRefNum()))
+            {
+                const ESM::RefNum body = avatarBodyOf(character);
+                const int player = body.isSet() ? avatarPlayer(body) : 0;
+                if (player > 0)
+                    about[++n] = player;
+            }
+            out["alp"] = about;
             return out;
         };
         // OT3-356: what the holder's copy is doing, for the GetCurrentAIPackage / GetTarget a
@@ -1156,7 +1372,8 @@ namespace MWMP
         // Only for a client-class script: a world or both-class script runs on the peer, where
         // the avatar's real blow already sets both, and running it here too would fire twice.
         api["notePcHit"] = [luaManager = context.mLuaManager](
-                               const sol::object& obj, sol::optional<std::string_view> hitObject, bool successful) {
+                               const sol::object& obj, sol::optional<std::string_view> hitObject, bool successful,
+                               sol::optional<bool> landedOnly) {
             if (!isClient() || !obj.is<MWLua::Object>())
                 return;
             MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
@@ -1168,9 +1385,12 @@ namespace MWMP
                 return;
             const ESM::RefId object
                 = hitObject && !hitObject->empty() ? ESM::RefId::deserializeText(*hitObject) : ESM::RefId();
+            // OT3-1167: landedOnly = the peer's verdict on a blow whose OnPCHitMe was set at the swing.
+            const bool setPcHit = !landedOnly.value_or(false);
             luaManager->addAction(
-                [ptr, script, object, successful] {
-                    ptr.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
+                [ptr, script, object, successful, setPcHit] {
+                    if (setPcHit)
+                        ptr.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
                     if (successful && !object.empty())
                         ptr.getClass().getCreatureStats(ptr).setLastHitObject(object);
                 },
@@ -1337,6 +1557,8 @@ namespace MWMP
                 }
             }
             noteAvatarHit(vRef, aRef);
+            // OT3-1077: the replayed blow pulls its player into the copy's own threat table.
+            MWMechanics::Threat::notePull(v, a);
             if (!stats.getHitAttemptActor().isSet())
                 stats.setHitAttemptActor(aRef);
             MWMechanics::CreatureStats& aStats = a.getClass().getCreatureStats(a);
@@ -1399,6 +1621,25 @@ namespace MWMP
         // recordId, count, cellKey, cellName, x, y, z}. Global context: the objects come back
         // as GObjects, and a far-cell one may not resolve (obj:isValid() false) -- its id and
         // cellKey still travel, which is all the relay needs.
+        // Finding 060 (puppets.hpp WindowPickup): the world items this player picked up with the
+        // inventory or a container window open, since the last call: an array of {ref=<GObject>,
+        // content=bool (a content-file ref, addressed by its refnum), recordId, count, cellKey}.
+        api["takeWindowPickups"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            int i = 1;
+            for (const WindowPickup& p : takeWindowPickups())
+            {
+                sol::table e(state, sol::create);
+                if (p.mRef.isSet())
+                    e["ref"] = MWLua::GObject(p.mRef);
+                e["content"] = p.mRef.hasContentFile();
+                e["recordId"] = p.mRecordId;
+                e["count"] = p.mCount;
+                e["cellKey"] = p.mCellKey;
+                out[i++] = e;
+            }
+            return out;
+        };
         api["takeScriptNotes"] = [](sol::this_state state) {
             sol::table out(state, sol::create);
             int i = 1;
@@ -1470,6 +1711,16 @@ namespace MWMP
         // nothing starts a script. Persisted on the campaign so a relog keeps them running.
         // OT3-83: apply a relayed ModRegion (endgame blight) WITHOUT noting it again -- the
         // opcode notes, this does not, so a relay never echoes back to the server.
+        // OT3-1096: the drawn sky runs this many hours behind the character's clock (the world's
+        // hour while the character's own rests have moved their clock on). See
+        // DateTimeManager::getSkyTimeStamp. skyHour is what the sky shows (scenario evidence).
+        api["setSkyLagHours"] = [](double hours) {
+            MWBase::Environment::get().getWorld()->getTimeManager()->setSkyLagHours(hours);
+        };
+        api["skyLagHours"] = []() { return MWBase::Environment::get().getWorld()->getTimeManager()->getSkyLagHours(); };
+        api["skyHour"] = []() {
+            return static_cast<double>(MWBase::Environment::get().getWorld()->getTimeManager()->getSkyTimeStamp().getHour());
+        };
         api["modRegion"] = [](std::string_view region, sol::table chances) {
             std::vector<uint8_t> v;
             for (std::size_t i = 1; i <= chances.size() && i <= 10; ++i)
@@ -1589,13 +1840,53 @@ namespace MWMP
         // ref, the same way a dialogue result with `obj` as the speaker runs (DialogueManager::
         // executeScript: obj's locals, the "@dialogue:<record>" script scope), so AddItem /
         // RemoveItem / Lock / Unlock record their real ScriptEffect notes (the mwscript: hook, s209).
-        api["testRunResult"] = [luaManager = context.mLuaManager](const MWLua::GObject& object, std::string_view line) {
-            std::string script(line);
+        // OT3-1578: an optional third argument names the script the line runs as (see
+        // DialogueManager::testRunResult): mwscriptas:<script>:<record>:<line>.
+        // OT3-1629 (test builds only, s1567): the open loot window's Dispose of Corpse button, through
+        // its own click handler (ContainerWindow::onDisposeCorpseButtonClicked: take all, then the MP
+        // disable-and-mark of finding 158). Queued like a click; a no-op unless a corpse's window is up.
+        api["testDisposeCorpse"] = [luaManager = context.mLuaManager]() {
             luaManager->addAction(
-                [object, script] {
+                [] {
+                    MWBase::WindowManager* base = &*MWBase::Environment::get().getWindowManager();
+                    if (base->getMode() != MWGui::GM_Container)
+                        return;
+                    for (MWGui::WindowBase* w : base->getGuiModeWindows(MWGui::GM_Container))
+                    {
+                        auto* cw = dynamic_cast<MWGui::ContainerWindow*>(w);
+                        if (cw != nullptr && cw->testCanDispose())
+                        {
+                            cw->testDisposeCorpse();
+                            return;
+                        }
+                    }
+                },
+                "mpTestDisposeCorpse");
+        };
+        // OT3-1538 (test builds only, s1545): what draws an actor see-through, read where the
+        // renderer reads it: the Invisibility modifier and Chameleon magnitude in its MagicEffects
+        // (CharacterController::setVisibility) and the alpha its Animation was last given.
+        // "inv,cham,alpha"; alpha -1 when the actor has no animation.
+        api["testActorFade"] = [](const MWLua::GObject& object) -> std::string {
+            const MWWorld::Ptr ptr = object.ptr();
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return "";
+            const auto& fx = ptr.getClass().getCreatureStats(ptr).getMagicEffects();
+            const float inv = fx.getOrDefault(ESM::MagicEffect::Invisibility).getModifier();
+            const float cham = fx.getOrDefault(ESM::MagicEffect::Chameleon).getMagnitude();
+            const MWRender::Animation* anim = MWBase::Environment::get().getWorld()->getAnimation(ptr);
+            const float alpha = anim ? anim->getAlpha() : -1.f;
+            return std::to_string(inv) + "," + std::to_string(cham) + "," + std::to_string(alpha);
+        };
+        api["testRunResult"] = [luaManager = context.mLuaManager](const MWLua::GObject& object, std::string_view line,
+                                   sol::optional<std::string_view> as) {
+            std::string script(line);
+            std::string scope(as.value_or(std::string_view{}));
+            luaManager->addAction(
+                [object, script, scope] {
                     auto* dm = static_cast<MWDialogue::DialogueManager*>(
                         &*MWBase::Environment::get().getDialogueManager());
-                    dm->testRunResult(script, object.ptr());
+                    dm->testRunResult(script, object.ptr(), scope);
                     // OT3-356 (s862): `Set <global> to <expr>` read lines (_mwread.mjs) left the scratch
                     // global at its sentinel with no error anywhere, and nothing said whether this
                     // queued action ran or what it wrote. Say both: the line ran, and the global's
@@ -1630,7 +1921,7 @@ namespace MWMP
         // or a service for the main thread (testDialogueRun above): "sync", "select" <topic id>,
         // "service" <the row's caption>, "choice" <n = the choice's value>, "bye", "buy" / "sell"
         // <item record id> <n>, "offer", "travel" <cell name, or "" and n = the nth row>, "train"
-        // <skill name>, "msgbox" <n = the script message box's button, 0 = the first> (OT3-626), "take" (the open scroll's or book's Take button, OT3-619). mp.testDialogueState() is what the step answered and what the windows
+        // <skill name>, "msgbox" <n = the script message box's button, 0 = the first> (OT3-626), "take" (the open scroll's or book's Take button, OT3-619), "spellmake" <effect|name> <magnitude> and "enchant" <item|gem|effect|name> <magnitude> (fill the window and Buy, OT3-1063). mp.testDialogueState() is what the step answered and what the windows
         // offer after it (seq counts the steps run).
         api["testDialogue"] = [luaManager = context.mLuaManager](std::string_view op, std::string_view arg, int n) {
             std::string what(op);
@@ -1648,6 +1939,7 @@ namespace MWMP
             out["inChoice"] = s.mInChoice;
             out["goodbye"] = s.mGoodbye;
             out["balance"] = s.mBalance;
+            out["price"] = s.mPrice;
             sol::table topics(state, sol::create);
             for (size_t i = 0; i < s.mTopics.size(); ++i)
                 topics[i + 1] = s.mTopics[i];
@@ -1819,6 +2111,26 @@ namespace MWMP
         // Peer only: the world owner's level, which levelled lists roll against everywhere
         // (mwmechanics/actors.cpp nearestAvatarLevel). 0 = no owner known, nearest avatar rules.
         api["setPartyLevel"] = [](int level) { setPartyLevel(level); };
+        // OT3-1063 (finding 018): {[player id] = party id} for the players in a party, the whole
+        // table each time. On the peer from PvpPairs pt (avatars.lua applyPvpPairs): a blow of a
+        // member of a follower's leader's party is a friendly hit (mwmechanics/combat.cpp
+        // friendlyHit). Finding 022, on a client: its own party (global.lua MP_PartyState), so
+        // a party member's companion is no witness to its theft (mechanicsmanagerimp.cpp).
+        api["setPlayerParties"] = [](const sol::table& t) {
+            std::map<int, int> parties;
+            for (const auto& kv : t)
+            {
+                const sol::object& k = kv.first;
+                const int player = k.get_type() == sol::type::string ? std::atoi(k.as<std::string>().c_str())
+                    : k.get_type() == sol::type::number                ? static_cast<int>(k.as<double>())
+                                                                       : 0;
+                const int party
+                    = kv.second.get_type() == sol::type::number ? static_cast<int>(kv.second.as<double>()) : 0;
+                if (player > 0 && party > 0)
+                    parties[player] = party;
+            }
+            setPlayerParties(std::move(parties));
+        };
         api["partyLevel"] = []() { return partyLevel(); };
         api["setLocalSpawns"] = [](bool enabled) { setLocalSpawns(enabled); };
         api["isEnabled"] = []() { return std::getenv("OPENMW_MP_URL") != nullptr; };
@@ -1958,6 +2270,33 @@ namespace MWMP
                 [action] { MWBase::Environment::get().getInputManager()->executeAction(action); },
                 "MPExecuteAction");
             return true;
+        };
+        // OT3-1063 (finding 038): how many followers a Travel service counts for the player now
+        // (mwgui/travelwindow.cpp: price *= 1 + followers, ActionTeleport::getFollowers within
+        // 800 u, not fighting the player). player.lua reads it as the Travel window opens, when the
+        // window prices its destinations, so the party's fare is the leader's fare per head. 0 on
+        // the headless peer.
+        api["travelFollowers"] = []() -> int {
+            if (std::getenv("OPENMW_HEADLESS") != nullptr)
+                return 0;
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            if (player.isEmpty())
+                return 0;
+            std::set<MWWorld::Ptr> followers;
+            MWWorld::ActionTeleport::getFollowers(player, followers, true);
+            return static_cast<int>(followers.size());
+        };
+        // OT3-1063 (finding 035): the SDL scancode of the key the player has bound to an MP action
+        // in Options > Controls (0 = unbound, or bound to a mouse button). The page takes the
+        // Social key before SDL sees it (OT3-860), so it has to take the key the player chose, not
+        // a hard O: rebinding O to another action unbinds Social (ICS moves the key), and the page
+        // swallowed that action's key. Read-only; -1 for an unknown name and on the headless peer.
+        api["actionKey"] = [](std::string_view name) -> int {
+            if (std::getenv("OPENMW_HEADLESS") != nullptr)
+                return -1;
+            if (name == "social")
+                return MWBase::Environment::get().getInputManager()->getActionKeyScancode(MWInput::A_Social);
+            return -1;
         };
         // OT3-995: a script's interactive message box (MessageBox "..." "Ok") for the touch
         // overlay. Its buttons are MyGUI widgets on the canvas, Back cannot close it
@@ -2111,6 +2450,93 @@ namespace MWMP
         // there is no vanilla Lua API to revive the player.
         // With an object (#293): revive THAT actor instead -- the peer's scripted Resurrect
         // reaches every other engine as ActorRevive, and there is no Lua API to stand an NPC up.
+        // OT3-1652 (finding 176): a `werewolf` script order on the holder (scripts/mp/scriptorders.lua):
+        // BecomeWerewolf / UndoWerewolf from a client-class script, on the peer's own NPC. Applied
+        // only when the state differs (wildwereScript orders it every frame; setWerewolf unequips and
+        // re-equips on each call). NPCs only, never a player's body (an avatar's form is its own path).
+        api["setWerewolf"] = [luaManager = context.mLuaManager](const sol::object& who, bool on) {
+            if (!who.is<MWLua::Object>())
+                return;
+            const MWWorld::Ptr target = who.as<MWLua::Object>().ptrOrEmpty();
+            if (target.isEmpty() || !target.getClass().isNpc() || target == MWMechanics::getPlayer())
+                return;
+            luaManager->addAction(
+                [target, on] {
+                    if (target.getClass().getNpcStats(target).isWerewolf() == on)
+                        return;
+                    MWBase::Environment::get().getMechanicsManager()->setWerewolf(target, on);
+                },
+                "mp.setWerewolf");
+        };
+        // OT3-1659 (finding 177): a `drop` script order on the holder (scripts/mp/scriptorders.lua):
+        // a client-class script's Drop on the peer's own NPC (slaveScript: a freed slave's bracers).
+        // Dropped as the opcode does (unequipped, on the ground at the actor, no owner), up to what
+        // the actor carries: a repeat from another client finds nothing left and places nothing.
+        // The item then appears beside the avatars and the peer reports it (objects.onItemActive).
+        // NPCs and creatures only, never a player's body.
+        api["dropItem"] = [luaManager = context.mLuaManager](const sol::object& who, std::string_view id, int count) {
+            if (!who.is<MWLua::Object>() || count <= 0)
+                return;
+            const MWWorld::Ptr target = who.as<MWLua::Object>().ptrOrEmpty();
+            if (target.isEmpty() || !target.getClass().isActor() || target == MWMechanics::getPlayer())
+                return;
+            const ESM::RefId item = ESM::RefId::stringRefId(id);
+            luaManager->addAction(
+                [target, item, count] {
+                    // Unequipped first (a restack would invalidate the walk below), as OpDrop does.
+                    if (target.getClass().hasInventoryStore(target))
+                    {
+                        MWWorld::InventoryStore& inv = target.getClass().getInventoryStore(target);
+                        for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+                        {
+                            MWWorld::ContainerStoreIterator worn = inv.getSlot(slot);
+                            if (worn != inv.end() && worn->getCellRef().getRefId() == item)
+                                inv.unequipSlot(slot);
+                        }
+                    }
+                    MWWorld::ContainerStore& store = target.getClass().getContainerStore(target);
+                    int left = count;
+                    for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end() && left > 0; ++it)
+                    {
+                        if (it->getCellRef().getRefId() != item)
+                            continue;
+                        const int removed = store.remove(*it, left);
+                        if (removed <= 0)
+                            continue;
+                        MWWorld::Ptr dropped
+                            = MWBase::Environment::get().getWorld()->dropObjectOnGround(target, *it, removed);
+                        dropped.getCellRef().setOwner(ESM::RefId());
+                        left -= removed;
+                    }
+                },
+                "mp.dropItem");
+        };
+        // OT3-1665 (finding 183): an `arm` script order on the holder (scripts/mp/scriptorders.lua):
+        // a client-class script gave the peer's living NPC a weapon or ammunition (SadriFight:
+        // Golena Sadri's paralysis arrows). Tops the actor up to `count` of the item, never above:
+        // a repeat from another client, or one sent while she still has arrows, adds nothing.
+        // Weapons only (the order kind's bound), NPCs and creatures only, never a player's body.
+        api["armItem"] = [luaManager = context.mLuaManager](const sol::object& who, std::string_view id, int count) {
+            if (!who.is<MWLua::Object>() || count <= 0 || count > 100)
+                return;
+            const MWWorld::Ptr target = who.as<MWLua::Object>().ptrOrEmpty();
+            if (target.isEmpty() || !target.getClass().isActor() || target == MWMechanics::getPlayer())
+                return;
+            const ESM::RefId item = ESM::RefId::stringRefId(id);
+            if (MWBase::Environment::get().getESMStore()->get<ESM::Weapon>().search(item) == nullptr)
+                return;
+            luaManager->addAction(
+                [target, item, count] {
+                    if (target.getClass().getCreatureStats(target).isDead())
+                        return;
+                    MWWorld::ContainerStore& store = target.getClass().getContainerStore(target);
+                    const int have = store.count(item);
+                    if (have >= count)
+                        return;
+                    store.add(item, count - have);
+                },
+                "mp.armItem");
+        };
         // OT3-826: { fresh = true } (actors.lua reviveLocal, the holder's own actor that the server
         // stood up after forgetting its death) stands it up AS THE CONTENT COPY, the way
         // CellStore::respawn would hand back a new reference: the AI settings from its record
@@ -2300,13 +2726,17 @@ namespace MWMP
         // rebuilds its whole journal from the server at join -- so every entry read as
         // written on the day of the relog. Same dedupe and index handling as addEntry
         // (Journal::addEntryStamped); only the stamp differs.
-        api["addJournalEntryAt"] = [luaManager = context.mLuaManager](
-                                       std::string_view questId, int index, int day, int month, int dayOfMonth) {
+        // OT3-1063 (finding 011): `actorName`, the speaker the entry was written by (the server's
+        // log keeps it), rebuilds the text as that speaker's dialogue wrote it (Journal::
+        // addEntryNamed: %Name is the NPC's, not the player's). Absent or '': the player is the
+        // actor, as before. `day` < 0: dated today (a live relay, not a replay).
+        api["addJournalEntryAt"] = [luaManager = context.mLuaManager](std::string_view questId, int index, int day,
+                                       int month, int dayOfMonth, sol::optional<std::string> actorName) {
             ESM::RefId id = ESM::RefId::deserializeText(questId);
+            std::string name = actorName.value_or(std::string());
             luaManager->addAction(
-                [id, index, day, month, dayOfMonth] {
-                    MWBase::Environment::get().getJournal()->addEntryAt(
-                        id, index, MWMechanics::getPlayer(), day, month, dayOfMonth);
+                [id, index, day, month, dayOfMonth, name] {
+                    MWBase::Environment::get().getJournal()->addEntryNamed(id, index, name, day, month, dayOfMonth);
                 },
                 "MPAddJournalEntryAt");
         };

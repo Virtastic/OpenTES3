@@ -21,6 +21,8 @@ play/openmw.data
 play/openmw.js.br
 play/openmw.wasm.br
 play/openmw.data.br
+# OT3-1072: the free demo's package (run-harness.sh copies it here from the image)
+play/openmw-demo.*
 play/mwdata
 play/*.tar
 *.7z

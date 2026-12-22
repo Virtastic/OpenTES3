@@ -33,6 +33,7 @@
 
 #include "../mwlua/localscripts.hpp"
 
+#include "../mwmechanics/threat.hpp"
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/aisetting.hpp"
 #include "../mwmechanics/autocalcspell.hpp"
@@ -598,18 +599,39 @@ namespace MWClass
         if (!weapon.isEmpty())
             weapskill = weapon.getClass().getEquipmentSkill(weapon);
 
-        float hitchance = MWMechanics::getHitChance(ptr, victim, static_cast<int>(getSkill(ptr, weapskill)));
+        MWMechanics::HitChanceTerms terms;
+        float hitchance
+            = MWMechanics::getHitChance(ptr, victim, static_cast<int>(getSkill(ptr, weapskill)), &terms);
 
         // s118: indoors every avatar swing at a forked copy rolled a miss (0 of ~90). What the roll
         // was made from, once per swing, on the peer only.
+        // OT3-1085: and every input of it, so a scenario (s1313) can recompute the vanilla chance from
+        // the character's own stats and the victim's: the attacker's Agility, Luck and fatigue term
+        // (combat.cpp getHitChance: (skill + agi/5 + luck/10) x fatigue term + Fortify Attack - Blind),
+        // the victim's (its evasion: (agi/5 + luck/10) x its fatigue term + Sanctuary, counted only
+        // when `defended`), and the two terms the engine used.
         if (ptr != MWMechanics::getPlayer() && MWMP::isAvatar(ptr.getCellRef().getRefNum()))
         {
             const MWMechanics::CreatureStats& own = getCreatureStats(ptr);
+            const MWMechanics::CreatureStats& their = victim.getClass().getCreatureStats(victim);
+            const MWMechanics::MagicEffects& fx = own.getMagicEffects();
             Log(Debug::Info) << "[mp] avatar hit roll: chance=" << hitchance << " skill=" << weapskill.toDebugString()
                              << "=" << getSkill(ptr, weapskill) << " fatigue=" << own.getFatigue().getCurrent() << "/"
                              << own.getFatigue().getModified() << " weapon="
                              << (weapon.isEmpty() ? std::string("none") : weapon.getCellRef().getRefId().toDebugString())
-                             << " victim=" << victim.getCellRef().getRefId().toDebugString();
+                             << " victim=" << victim.getCellRef().getRefId().toDebugString()
+                             << " agi=" << own.getAttribute(ESM::Attribute::Agility).getModified()
+                             << " luck=" << own.getAttribute(ESM::Attribute::Luck).getModified()
+                             << " fterm=" << own.getFatigueTerm()
+                             << " fortify=" << fx.getOrDefault(ESM::MagicEffect::FortifyAttack).getMagnitude()
+                             << " blind=" << fx.getOrDefault(ESM::MagicEffect::Blind).getMagnitude()
+                             << " vagi=" << their.getAttribute(ESM::Attribute::Agility).getModified()
+                             << " vluck=" << their.getAttribute(ESM::Attribute::Luck).getModified()
+                             << " vfterm=" << their.getFatigueTerm()
+                             << " vfatigue=" << their.getFatigue().getCurrent() << "/" << their.getFatigue().getModified()
+                             << " attack=" << terms.mAttack << " defense=" << terms.mDefense
+                             << " defended=" << (terms.mDefended ? 1 : 0)
+                             << " by=#" << MWMP::avatarPlayer(ptr.getCellRef().getRefNum());
         }
 
         return Misc::Rng::roll0to99(world->getPrng()) < hitchance;
@@ -629,12 +651,13 @@ namespace MWClass
         // WHERE AN AVATAR'S BLOW ENDS, on the sim peer (#178: three NPCs' hp froze after ~10 landed
         // blows while every later swing left no hit line and no 'found nothing' line either --
         // so it stopped somewhere between the release and the damage). One line per release.
+        // OT3-1086: whose (by=#<player id>): the server counts them per player (core/combatstats.ts).
         const bool avatarBlow = ptr != MWMechanics::getPlayer() && MWMP::isAvatar(ptr.getCellRef().getRefNum());
         const auto say = [&](const char* fate) {
             if (avatarBlow)
                 Log(Debug::Info) << "[mp] avatar blow: strength=" << attackStrength << " success=" << success
                                  << " victim=" << (victim.isEmpty() ? std::string("none") : victim.getCellRef().getRefId().toDebugString())
-                                 << " -> " << fate;
+                                 << " -> " << fate << " by=#" << MWMP::avatarPlayer(ptr.getCellRef().getRefNum());
         };
 
         if (victim.isEmpty()) // Didn't hit anything
@@ -651,7 +674,9 @@ namespace MWClass
             return;
         }
 
-        if (!MWMechanics::isInMeleeReach(ptr, victim, MWMechanics::getMeleeWeaponReach(ptr, weapon)))
+        // OT3-1081: with the same lag slack the avatar's contact was found with (0 for anyone else).
+        if (!MWMechanics::isInMeleeReach(ptr, victim,
+                MWMechanics::getMeleeWeaponReach(ptr, weapon) + MWMechanics::avatarMeleeSlack(ptr, victim)))
         {
             say("out of reach");
             return;
@@ -777,6 +802,8 @@ namespace MWClass
             // OT3-478: the last player body to swing at it (the peer's threat-lite target rule).
             if (MWMP::isAvatar(attacker.getCellRef().getRefNum()))
                 MWMP::noteAvatarHit(ptr.getCellRef().getRefNum(), attacker.getCellRef().getRefNum());
+            // OT3-1077: any blow (a miss too) pulls its player into the threat table (sim peer).
+            MWMechanics::Threat::notePull(ptr, attacker);
             // First handle the attacked actor
             if (!stats.getHitAttemptActor().isSet()
                 && (statsAttacker.getAiSequence().isInCombat(ptr) || MWMechanics::isPlayerOrAvatar(attacker)))
@@ -853,6 +880,11 @@ namespace MWClass
                 stats.setMagicka(magicka);
             }
         }
+
+        // OT3-1077: the health it took, credited to the player side that dealt it (sim peer).
+        if (hasHealthDamage && !attacker.isEmpty())
+            MWMechanics::Threat::noteDamage(
+                ptr, attacker, healthDamage, sourceType == MWMechanics::DamageSourceType::Magical);
 
         if (hasDamage && !attacker.isEmpty())
         {

@@ -1,0 +1,121 @@
+# OT3-1181: material classes by texture name, for PBR-lite shading (OT3-1199 and its siblings) and
+# the generated normal maps (OT3-1157, the `normal:` field).
+#
+# This is OUR list, written as data: names and numbers only, measured on the player's own retail
+# files (docs/graphics-overhaul/archive/materials-pbr-lite.md, materials-glass-metal-classes.md,
+# materials-painted-highlights-by-class.md). No texture content. A misclassified texture is fixed
+# here; no code changes. Read by the engine from the VFS at materials/materials.yaml.
+#
+# FORMAT (version 1)
+#
+#   default: {...}            the material of a name nothing below matches (looks like today)
+#   classes:                  name -> fields; a class inherits default's fields it does not set
+#     <name>: {f0: 0.04 | [r, g, b], roughness: 0..1, metal: 0..1, painted: 0..1, wet: bool,
+#              glass: bool, normal: off|stone|wood|terrain|plaster|metal|dwemer|cloth|default}
+#       f0         reflectance at normal incidence (linear). For a metal (metal > 0) it is the
+#                  highlight's brightness; its colour comes from the albedo (M1).
+#       roughness  perceptual roughness (GGX alpha = roughness^2)
+#       metal      M1 half metal: the diffuse keeps 1 - 0.5 * metal
+#       painted    M2/P1: scale of the computed highlight where the texture already has its shine
+#                  painted in (1 = none). Also adds 0.15 * (1 - painted) / 0.65 to the roughness.
+#       wet        darkens and smooths when it faces up in rain (OT3-1216)
+#       glass      light through it (G2, OT3-1243)
+#       normal     the generated normal map's class (OT3-1157); unset = the name heuristic's
+#   rules:                    in order, first match wins; globs on the texture's base name
+#     - {class: <name>, match: [globs]}      (lower case, no folder, no extension; * = any run)
+#   painted-except: [globs]   P2: gear whose shine is NOT painted in: painted scale 1
+#   grit: [globs]             P3: speck-dense metal: roughness at least 0.55, so it does not sparkle
+#   fallback:                 the name heuristic's class (NormalGen::classify) -> a class here
+#
+# The values: the glass-metal note's measured class table supersedes the pbr-lite note's first
+# guesses for metal and glass (a full metal makes Arkngthand 2-4x darker).
+
+version: 1
+
+default: {f0: 0.04, roughness: 0.85, metal: 0, painted: 1, wet: true}
+
+classes:
+  none:        {wet: false, normal: off}           # skin, bodies, hair, creatures, sky, water, effects, GUI
+  paper:       {roughness: 0.9, wet: false, normal: off}
+  stone:       {roughness: 0.75, normal: stone}
+  plaster:     {roughness: 0.8, normal: plaster}
+  terrain:     {roughness: 0.8, normal: terrain}
+  mud:         {roughness: 0.4, normal: terrain}   # wet muck, Bitter Coast mud
+  wood:        {roughness: 0.7, normal: wood}
+  cloth:       {roughness: 0.9, normal: cloth}
+  ceramic:     {roughness: 0.35, normal: default}  # glazed ceramic (unglazed redware stays default)
+  # Glass (G1-G2). Opaque today (no NiAlphaProperty) except the lantern glass.
+  glass-dark:  {f0: 0.04, roughness: 0.15, glass: true, wet: false, normal: off}  # bottles, goblets
+  glass-pale:  {f0: 0.04, roughness: 0.10, glass: true, wet: false, normal: off}  # pale potion vessels (G3 later)
+  glass-lamp:  {f0: 0.04, roughness: 0.20, glass: true, wet: false, normal: off}  # lantern and candle glass
+  glass-potion: {f0: 0.04, roughness: 0.20, glass: true, wet: false, normal: off} # tx_bottle_*
+  crystal:     {f0: 0.05, roughness: 0.15, wet: false, normal: off}             # Telvanni crystals
+  # Gear and metal (M1 half metal; P1 painted scale on gear).
+  glass-armour: {f0: 0.05, roughness: 0.15, painted: 0.35, wet: false, normal: metal}
+  ebony:       {f0: 0.06, roughness: 0.25, painted: 0.35, wet: false, normal: metal}
+  obsidian:    {f0: 0.06, roughness: 0.30, wet: false, normal: metal}           # Sixth House black glass
+  daedric:     {f0: 0.08, roughness: 0.35, metal: 0.2, painted: 0.35, wet: false, normal: metal}
+  silver:      {f0: 0.9, roughness: 0.35, metal: 0.5, painted: 0.35, wet: false, normal: metal}
+  steel:       {f0: 0.55, roughness: 0.5, metal: 0.5, painted: 0.35, wet: false, normal: metal}  # steel, iron, gear metal
+  bronze:      {f0: 0.7, roughness: 0.4, metal: 0.5, painted: 0.35, wet: false, normal: metal}   # bronze, brass, gold
+  lacquer:     {f0: 0.04, roughness: 0.45, painted: 0.6, wet: false, normal: metal}  # chitin, bonemold, bone gear
+  dwemer:      {f0: 0.55, roughness: 0.45, metal: 0.5, wet: false, normal: dwemer}   # gear and architecture: not painted
+  dwemer-trim: {f0: 0.55, roughness: 0.7, metal: 0.5, wet: false, normal: dwemer}    # verdigris
+  arch-metal:  {f0: 0.55, roughness: 0.5, metal: 0.5, wet: false, normal: metal}     # matte patina, no painted shine
+  lantern-iron: {f0: 0.55, roughness: 0.65, metal: 0.5, wet: false, normal: metal}
+
+rules:
+  # Exclusions first (the name rules' false positives).
+  - {class: none, match: ["tx_b_*", "b_*", "tx_cr_*", "*hair*", "*_fx*", "fx_*", "*sky*", "*cloud*", "*water*"]}
+  - {class: paper, match: ["tx_book_*", "*_book_*", "*journal*", "*parchment*", "*paper*", "*scroll*", "*map_*"]}
+  - {class: default, match: ["tx_glass_amber_02"]}           # window glass: the windows note
+  # Glass.
+  - {class: glass-lamp, match: ["tx_item_pot_glass_*_03", "tx_glass_de_*"]}
+  - {class: glass-pale, match: ["tx_item_pot_glass_blue_01", "tx_item_pot_glass_blue_02",
+      "tx_item_pot_glass_peach_01", "tx_item_pot_glass_peach_02", "tx_item_pot_glass_yellow_01", "tx_item_pot_glass_yellow_02"]}
+  - {class: glass-dark, match: ["tx_glass_bottle_*", "tx_item_pot_glass_*", "*goblet*"]}
+  - {class: glass-potion, match: ["tx_bottle_*"]}
+  - {class: obsidian, match: ["*glass_6th*", "*obsidian*"]}
+  - {class: glass-armour, match: ["tx_a_glass*", "tx_w_glass*", "*_glass_armor*", "*glass_cuirass*", "*glass_helm*"]}
+  - {class: crystal, match: ["*crystal*"]}
+  # Metal.
+  - {class: arch-metal, match: ["tx_metal_*", "tx_brassmech_*", "tx_daed_metal_*", "tx_rustedmetal*", "tx_mh_metal_*"]}
+  - {class: dwemer-trim, match: ["tx_dwrv_trim*", "*verdigris*"]}
+  - {class: dwemer, match: ["tx_dwrv_*", "tx_dwe_*", "*dwemer*", "*dwrv*", "*sotha*"]}
+  - {class: ebony, match: ["*ebony*"]}
+  - {class: daedric, match: ["*daedric*"]}
+  - {class: silver, match: ["*silver*"]}
+  - {class: bronze, match: ["*bronze*", "*brass*", "*gold*", "*copper*"]}
+  - {class: lantern-iron, match: ["*lantern*iron*", "*iron*lantern*"]}
+  - {class: lacquer, match: ["*chitin*", "*bonemold*", "tx_a_bone*", "tx_w_bone*"]}
+  - {class: steel, match: ["*steel*", "*iron*", "*orcish*", "*imperial_*armor*", "*nordic*", "*indoril*", "*templar*",
+      "tx_a_*", "tx_w_*"]}
+  - {class: ceramic, match: ["*glazed*"]}
+  - {class: mud, match: ["*muck*", "tx_bc_mud*"]}
+
+# P2: gear whose shine is not painted in (q < 0.1% and median luma over 90 on the painted scan).
+painted-except:
+  - tx_w_arrow*
+  - tx_w_katana_blade*
+  - tx_w_dagger_iron_blade*
+  - tx_a_indoril_helmetmask*
+  - tx_w_chrysamere*
+
+# P3: speck-dense metal (the Dwemer ruin walls and their grit): roughness floor 0.55.
+grit:
+  - tx_dwrv_wall*
+  - tx_dwrv_floor*
+  - tx_dwrv_obsrv*
+  - tx_dwrv_ceiling*
+  - tx_dwrv_pillar*
+
+fallback:
+  off: none
+  stone: stone
+  wood: wood
+  terrain: terrain
+  plaster: plaster
+  metal: steel
+  dwemer: dwemer
+  cloth: cloth
+  default: default

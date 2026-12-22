@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "util.hpp"
 
 #include <algorithm>
@@ -14,6 +16,7 @@
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/texturetype.hpp>
+#include <components/settings/values.hpp>
 #include <components/vfs/pathutil.hpp>
 
 namespace SceneUtil
@@ -73,7 +76,19 @@ namespace SceneUtil
         , mResourceSystem(resourcesystem)
         , mColorChanged(false)
         , mDone(false)
+        , mColorUniform(enchantGlowNames(Settings::shaders().mEnchantGlowEmissive).second)
     {
+    }
+
+    std::pair<const char*, const char*> enchantGlowNames(bool emissive)
+    {
+        // OT3-1170 (G1): the NIF loader puts Bethesda's sphere-map shine on as envMap/envMapColor
+        // (NiTextureEffect), and the glow used the same names: the shader could not tell them apart,
+        // so the glow was lit like a reflection (dark in a tomb under 'apply lighting to environment
+        // maps') and, on a shiny mesh, replaced the shine and took the NIF's white envMapColor.
+        if (emissive)
+            return { "glowMap", "glowMapColor" };
+        return { "envMap", "envMapColor" };
     }
 
     void GlowUpdater::setDefaults(osg::StateSet* stateset)
@@ -83,7 +98,7 @@ namespace SceneUtil
         else
         {
             stateset->setTextureMode(mTexUnit, GL_TEXTURE_2D, osg::StateAttribute::ON);
-            stateset->addUniform(new osg::Uniform("envMapColor", mColor));
+            stateset->addUniform(new osg::Uniform(mColorUniform.c_str(), mColor));
         }
     }
 
@@ -91,7 +106,7 @@ namespace SceneUtil
     {
         stateset->removeTextureAttribute(mTexUnit, osg::StateAttribute::TEXTURE);
         stateset->removeTextureMode(mTexUnit, GL_TEXTURE_2D);
-        stateset->removeUniform("envMapColor");
+        stateset->removeUniform(mColorUniform);
 
         osg::StateSet::TextureAttributeList& list = stateset->getTextureAttributeList();
         while (list.size() && list.rbegin()->empty())
@@ -231,8 +246,9 @@ namespace SceneUtil
             node->setStateSet(writableStateSet);
         }
         writableStateSet->setTextureAttributeAndModes(texUnit, textures.front(), osg::StateAttribute::ON);
-        writableStateSet->setTextureAttributeAndModes(texUnit, new TextureType("envMap"), osg::StateAttribute::ON);
-        writableStateSet->addUniform(new osg::Uniform("envMapColor", glowColor));
+        const auto [glowType, glowColorName] = enchantGlowNames(Settings::shaders().mEnchantGlowEmissive);
+        writableStateSet->setTextureAttributeAndModes(texUnit, new TextureType(glowType), osg::StateAttribute::ON);
+        writableStateSet->addUniform(new osg::Uniform(glowColorName, glowColor));
         resourceSystem->getSceneManager()->recreateShaders(std::move(node));
 
         return glowUpdater;

@@ -15,6 +15,7 @@
 
 #include <components/sceneutil/controller.hpp>
 #include <components/sceneutil/depth.hpp>
+#include <components/sceneutil/extradata.hpp>
 #include <components/sceneutil/rtt.hpp>
 #include <components/sceneutil/shadow.hpp>
 #include <components/sceneutil/visitor.hpp>
@@ -24,6 +25,7 @@
 
 #include <components/vfs/manager.hpp>
 
+#include <components/misc/osguservalues.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/stereo/stereomanager.hpp>
 
@@ -233,6 +235,13 @@ namespace
 
 namespace MWRender
 {
+    namespace
+    {
+        // OT3-1260: a weather puff fades out over its last 450 units to the eye (a 400-unit puff's
+        // radius plus the near band).
+        constexpr float sWeatherEyeFadeDepth = 450.f;
+    }
+
     SkyManager::SkyManager(osg::Group* parentNode, osg::Group* rootNode, osg::Camera* camera,
         Resource::SceneManager* sceneManager, bool enableSkyRTT)
         : mSceneManager(sceneManager)
@@ -754,6 +763,25 @@ namespace MWRender
 
                     if (occlusionEnabledForEffect)
                         ps->setUserValue("particleOcclusion", true);
+
+                    // OT3-1260 (SP3): a storm's puffs (400-500 units: ash, blight, blizzard) fly
+                    // through the eye, and the soft effect the loader gave them faded them only into
+                    // the ground and walls: a puff kept full alpha until the near plane cut it, so it
+                    // filled the screen and vanished in one frame. The near-eye fade (particleFade,
+                    // soft.glsl quickstep(distance / softFalloffDepth)) fades it over its last 450
+                    // units instead. Only systems the loader made soft (the @softParticles define is
+                    // theirs); on the instance's own stateset (a copy), before recreateShaders.
+                    bool soft = false;
+                    if (Settings::shaders().mWeatherParticleEyeFade
+                        && ps->getUserValue(Misc::OsgUserValues::sXSoftEffect, soft) && soft)
+                    {
+                        if (const osg::StateSet* shared = ps->getStateSet())
+                            ps->setStateSet(new osg::StateSet(*shared, osg::CopyOp::SHALLOW_COPY));
+                        SceneUtil::setupSoftEffect(*ps,
+                            { .mSize = ps->getDefaultParticleTemplate().getSizeRange().maximum,
+                                .mFalloffDepth = sWeatherEyeFadeDepth,
+                                .mFalloff = true });
+                    }
                 }
 
                 mSceneManager->recreateShaders(mParticleNode);

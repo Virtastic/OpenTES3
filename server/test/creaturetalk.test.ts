@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-765: a talking creature (Yagrum Bagarn, Vivec, Creeper: CREA records with Greeting infos
 // written for them) takes the same dialogue lock as an NPC. The client asks only for a creature
 // with dialogue (quests.lua onCreatureActivate); the server keys the lock on the ref, never on

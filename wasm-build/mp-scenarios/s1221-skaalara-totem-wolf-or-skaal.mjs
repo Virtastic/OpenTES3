@@ -60,6 +60,7 @@ import { BOOT, goneExpr, probeAll, realTables, srvEvents, standingExpr } from '.
 import { rowStacks } from './s1030-item-states-honest-paths.mjs';
 import { LONG, countOf, countUntil, relogFresh, toughen } from './_journey.mjs';
 import { stageOf } from './_dialogue.mjs';
+import { runLine } from './_trib.mjs';
 import { snapTo, uiModeOf } from './_dayone.mjs';
 import {
   gOf, goInto, noLuaErrors, pairIn, seam, seamGlobal, seamStage, skipWithoutBloodmoon, stageIs, storedGlobal,
@@ -74,6 +75,7 @@ export const timeoutMs = 60 * 60_000;
 export const HUT = "Skaal Village, Shaman's Hut", TOMB = 'Solstheim, Tombs of Skaalara';
 const KORST = 'korst wind-eye', HUT_VIA = 'furn_com_cauldron_02', TOMB_VIA = 'ex_bm_tomb_door_skaalara';
 const IN_HUT = { x: 0, y: 60, z: -200 }, IN_TOMB = { x: 0, y: -150, z: -60 }, BY_CHEST = { x: -16, y: -7180, z: -111 };
+export const CHEST_LOCK = 30; // Bloodmoon.esm, Tombs of Skaalara ref 13953
 export const CHEST = 'chest_clawfang_unique', TOTEM = 'misc_bm_clawfang_unique', WOLVES = 'werewolf_ceremony';
 export const HUNTERS = ['skaal_hunter2', 'skaal_hunter'];
 const SPELL = 'bm_summonwolf', MARKS = [12210, 12211], SIDES = [0, Math.PI];
@@ -120,7 +122,24 @@ function blowsOnAvatars(ctx) {
   return out;
 }
 const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
-const livingHunter = async (c) => { const p = await probeAll(c); return HUNTERS.find((r) => p[r] && p[r].dead !== true) ?? null; };
+/** OT3-1468: a hunter record that may still stand. The probe keeps ONE row per record, the
+ *  NEAREST body (OT3-897), and n of them: after two kills the nearest skaal_hunter2 was a corpse
+ *  while three more stood in the tomb, and the defence stopped swinging (59a34a14: huntersdead
+ *  stuck at 2, so hunterScript, which pops from 4 dead, never placed a skaal_hunter). hitn: takes
+ *  the nearest LIVE body of the record itself, so a dead nearest row with n > 1 is still a target. */
+export const mayStand = (row) => !!row && (row.dead !== true || Number(row.n ?? 1) > 1);
+/** A record whose nearest row stands first; else, by turns, one with more bodies behind a corpse
+ *  (a re-run fixed on skaal_hunter2's corpse row while hunterScript's three skaal_hunter stood). */
+let turn = 0;
+export const pickHunter = (p, n = turn++) => {
+  const live = HUNTERS.find((r) => p[r] && p[r].dead !== true);
+  if (live) return live;
+  const maybe = HUNTERS.filter((r) => mayStand(p[r]));
+  return maybe.length ? maybe[n % maybe.length] : null;
+};
+const livingHunter = async (c) => pickHunter(await probeAll(c));
+/** A hunter whose nearest body is alive and enabled (the relog check: no guesses). */
+export const standingHunter = (p) => HUNTERS.find((r) => p[r] && p[r].dead !== true && p[r].enabled !== false && Number(p[r].hp ?? 1) > 0);
 
 /** A defends the totem: real blows on the nearest living hunter until BM_Ceremony2 50. */
 async function defend(ctx, a, budgetMs = 10 * 60_000) {
@@ -180,6 +199,12 @@ export default async function run(ctx) {
     assert.equal(await countOf(a, TOTEM), 0, 'the werewolf A got the totem');
     await snapTo(ctx, a, IN_TOMB, { cell: TOMB, within: 300, what: "the tomb's first hall" });
     await snapTo(ctx, b, BY_CHEST, { cell: TOMB, within: 300, what: 'the totem chest' });
+    // OT3-1468: the chest is LOCKED in Bloodmoon.esm (ref 13953, lock level 30). A player picks it or
+    // casts Open; the loot: hook alone opened it on B's engine while the server, rightly, sent B no
+    // contents (world.container_locked_for_viewer, 91d737a5 x2): "moved:1" and no totem kept.
+    seam(ctx, b, `${CHEST}'s lock 30 opened by Unlock (lockpicking is not played): B's own unlock (OT3-576)`);
+    await runLine(ctx, b, CHEST, 'Unlock');
+    await ctx.sleep(2_000); // the cell poll reports the script's Unlock as B's own (ObjectLock)
     await b.cmd(`loot:${CHEST}:${TOTEM}`);
     assert.ok(await countUntil(ctx, b, TOTEM, (n) => n > 0) > 0, `B did not get the totem from the chest (lootTest ${await b.eval('window.omw.state.lootTest||""')})`);
     await stageIs(b, 'bm_ceremony1', 30, 'the totem in the pack (totemScript)');
@@ -227,7 +252,10 @@ export default async function run(ctx) {
   a = await relogFresh(ctx, a, 'tz-a', { ...BOOT, startCell: TOMB });
   await stageIs(a, 'bm_ceremony2', 50, 'after the relog');
   await ctx.sleep(8_000);
-  assert.equal(await livingHunter(a), null, `a hunter stands again for A after the relog: ${JSON.stringify((await probeAll(a))[HUNTERS[0]])}`);
+  // OT3-1481: a killed hunter comes back as a corpse (dead, enabled), not hidden. Only a body that is
+  // alive counts here: pickHunter's mayStand guess is for choosing a target in the defence, not evidence.
+  const after = await probeAll(a);
+  assert.equal(standingHunter(after), undefined, `a hunter stands again for A after the relog: ${JSON.stringify(HUNTERS.map((r) => after[r]))}`);
   b = await relogFresh(ctx, b, 'tz-b', { ...BOOT, startCell: HUT });
   await stageIs(b, 'bm_ceremony1', 100, 'after the relog');
   noLuaErrors(a, b);

@@ -79,6 +79,7 @@ import { BOOT, RETAIL } from './_phase.mjs';
 import { cellOf } from './_dayone.mjs';
 import { forceWeather, pinHour, poseNow, reachPose, setupCamera, snapToSpot } from './_fixedpose.mjs';
 import { awaitSky, envNum, openPass, webgpuBakeHere } from './_webgpuab.mjs';
+import { profileQuery } from '../frame-profile.mjs';
 import { SERVER_RULES } from '../look-ab.mjs';
 import { decodePng } from '../image-diff.mjs';
 import { CHARGEN, SKY_ARRIVE_S, SKY_REGIONS, SKY_SPOT, SKY_VIEWS, SKY_WEATHER, bandStats, cropImage, flashSeries, particleVerdict, skyPlan,
@@ -139,7 +140,7 @@ export default async function run(ctx) {
   };
 
   try {
-    const a = await ctx.launchClient('sky', '&shaderlog=1', { ...BOOT, chromeArgs });
+    const a = await ctx.launchClient('sky', '&shaderlog=1' + profileQuery(), { ...BOOT, chromeArgs });
     try {
       await a.dismissTour().catch(() => {});
       pass.client(a);
@@ -148,6 +149,8 @@ export default async function run(ctx) {
       await snapToSpot(ctx, a, SKY_SPOT);
       const vp = await a.eval('innerWidth+","+innerHeight').then((s) => { const [w, h] = String(s).split(',').map(Number); return { w, h }; });
       let weatherNow = null;
+      // OT3-1029: the sky the client booted under (a weather compiled now is not recorded again later).
+      ctx.log(`  boot sky ${JSON.stringify((await awaitSky(ctx, a, SKY_WEATHER.clear, { timeoutS: 0 })).sky ?? null)}; ${(await keysOf(a)).length} permutation key(s) recorded`);
       for (const st of PLAN) {
         const keys0 = (await keysOf(a)).length;
         const hour = await pinHour(ctx, a, st.hour);
@@ -211,11 +214,15 @@ export default async function run(ctx) {
           for (const p of pv.problems) failures.push(`${st.name}: ${p}`);
         }
         if (st.capture) {
-          const fresh = (await keysOf(a)).slice(keys0);
-          const kc = weatherKeyCheck(fresh, known);
-          manifest.checks[`${st.name}-keys`] = { recorded: fresh.length, weather: kc.weather, missing: kc.missing, ok: kc.ok };
+          const all = await keysOf(a);
+          const fresh = all.slice(keys0);
+          // OT3-1029: a permutation compiled before the state (the page booted under that weather)
+          // is recorded once, then: those count when the state recorded none of its own.
+          const kc = weatherKeyCheck(fresh, known, { earlier: all.slice(0, keys0), want: st.weatherKey });
+          manifest.checks[`${st.name}-keys`] = { recorded: fresh.length, before: keys0, weather: kc.weather, earlier: kc.earlier, missing: kc.missing, ok: kc.ok };
           writeFileSync(join(pass.out, `${pass.renderer}-keys-${st.name}.json`), JSON.stringify({ format: 'omw-shaderlog/1', state: st.name, keys: fresh, sources: [] }, null, 2) + '\n');
-          ctx.log(`  ${st.name}: ${fresh.length} new permutation key(s), ${kc.weather.length} weather particle key(s), ${kc.missing.length} not in the WG5 corpus`);
+          ctx.log(`  ${st.name}: ${fresh.length} new permutation key(s) (${keys0} before), ${kc.weather.length} weather particle key(s)`
+            + `${kc.earlier ? ' (recorded before the state: the page compiled them earlier)' : ''}, ${kc.missing.length} not in the WG5 corpus`);
           for (const k of kc.missing) ctx.log(`    NOT IN THE CORPUS: ${k}`);
           if (!kc.weather.length) failures.push(`${st.name}: the engine recorded no weather particle permutation (particle=1, simpleLighting=1) while it fell: the inferred keys are unconfirmed`);
           if (kc.missing.length) failures.push(`${st.name}: ${kc.missing.length} weather particle key(s) the WG5 corpus lacks (the inferred keys are wrong): add ${pass.renderer}-keys-${st.name}.json with permutations.mjs --add-capture`);
@@ -246,7 +253,7 @@ export default async function run(ctx) {
 /** A new character off the prison ship: the sky from the deck, then with the race window open. */
 async function chargenLeg(ctx, pass, chromeArgs) {
   const { failures } = pass;
-  const n = await ctx.launchClient('sky-new', '', { retail: true, newGame: true, joinTimeoutMs: 600_000, charId: 'c' + randomBytes(12).toString('hex'), chromeArgs });
+  const n = await ctx.launchClient('sky-new', profileQuery(), { retail: true, newGame: true, joinTimeoutMs: 600_000, charId: 'c' + randomBytes(12).toString('hex'), chromeArgs });
   try {
     await n.dismissTour(15_000).catch(() => {});
     pass.client(n);
@@ -275,7 +282,10 @@ async function chargenLeg(ctx, pass, chromeArgs) {
     // No snap during chargen: only the camera turns, from where the hatch put the body.
     await reachPose(ctx, n, { x: at.x, y: at.y, z: at.z, yaw: CHARGEN.view.yaw, pitch: CHARGEN.view.pitch }, { snap: false })
       .catch((e) => failures.push(`chargen-deck: pose: ${errMsg(e)}`));
-    await pass.shot(n, 'chargen-deck', { what: CHARGEN.view.what });
+    // Judged by the dim rule (OT3-1029): the deck view is two thirds smooth sky and calm sea, 200-249
+    // colours at 4 bits over three runs (WebGPU on 0b1ef2a7: exactly 200, the day rule wants more);
+    // a void or a flat fill still fails the 5-bit rule.
+    await pass.shot(n, 'chargen-deck', { what: CHARGEN.view.what, dim: true });
     await n.cmd(`ui:${CHARGEN.raceMode}`);
     await n.waitFor(`String(window.omw.state.uiMode||"") === ${JSON.stringify(CHARGEN.raceMode)}`, 30_000, 'the race window opened');
     await ctx.sleep(2000);

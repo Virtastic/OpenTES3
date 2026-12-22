@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-294 follow-up: downs survive a GRACEFUL server restart (core/downed.ts save/load, wired in
 // server.ts next to the resume tickets). The downtime does not count against the bleed; a crash
 // (no file) keeps the arrived-dead fallback: one plain respawn, one penalty, never a second down.

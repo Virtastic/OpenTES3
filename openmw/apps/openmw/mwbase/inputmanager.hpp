@@ -58,6 +58,9 @@ namespace MWBase
 
         virtual std::string_view getActionDescription(int action) const = 0;
         virtual std::string getActionKeyBindingName(int action) const = 0;
+        /// OpenTES3: the SDL scancode bound to the action's key (0 = none: unbound or a mouse button).
+        /// The page takes the Social key before SDL does, so it must know which key that is.
+        virtual int getActionKeyScancode(int action) const = 0;
         virtual std::string getActionControllerBindingName(int action) const = 0;
         virtual bool actionIsActive(int action) const = 0;
 

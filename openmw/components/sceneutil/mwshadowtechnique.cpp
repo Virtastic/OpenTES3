@@ -28,8 +28,28 @@
 #include <osg/Depth>
 #include <osg/ClipControl>
 
+#include <algorithm>
 #include <sstream>
 #include <vector>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include "webshadowfit.hpp"
+#endif
+
+#include <components/misc/constants.hpp>
+
+#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
+namespace
+{
+    // OT3-1105: WeatherManager's isNight, for window.__omwShadowStats.night.
+    bool sWebShadowNight = false;
+}
+void SceneUtil::setWebShadowNight(bool night)
+{
+    sWebShadowNight = night;
+}
+#endif
 
 #include "glextensions.hpp"
 #include "shadowsbin.hpp"
@@ -1034,6 +1054,26 @@ void MWShadowTechnique::update(osg::NodeVisitor& nv)
     _shadowedScene->osg::Group::traverse(nv);
 }
 
+#ifdef __EMSCRIPTEN__
+// OT3-1048: the web's cascade splits are FIXED distances. Upstream's PSSM split runs over
+// [reducedNear, reducedFar], the near/far the cull computed from what is on screen and from the
+// casters' light-space bounds, so the split moved every time the camera turned or a far object
+// came into view, and with it which cascade (which resolution) a spot was shadowed from: the swim
+// that put the web on one cascade in 2026-07. Here the same formula runs over the fixed range
+// [0, maximum shadow map distance] (the log term is 0 at n = 0), so with the page's ratio 0.5 and
+// two maps the split is a quarter of the distance (high: 1024 of 4096, mid: 768 of 3072) whatever
+// is on screen. Clamped into the scene's range so a short view (an interior) never gets an empty or
+// inverted cascade; there the split only moves while nothing lies past it. Mirrored by
+// wasm-build/webgpu/wg_shadows.hpp webSplitDistance (host-tested).
+static double webCascadeSplit(double maxDistance, double i, double m, double ratio, double bias, double sceneNear, double sceneFar)
+{
+    double ci = (1.0 - ratio) * maxDistance * i / m + bias;
+    if (sceneFar > sceneNear)
+        ci = std::clamp(ci, sceneNear, sceneFar);
+    return ci;
+}
+
+#endif
 void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
 {
 
@@ -1041,18 +1081,27 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     {
         if (mSetDummyStateWhenDisabled)
         {
-            osg::ref_ptr<osg::StateSet> dummyState = new osg::StateSet();
-
+            // OT3-1670: one placeholder, built once and pushed every cull (rebuilt only if the shadow
+            // units or the fallback texture change). WebGPU's kept draws (OT3-1029) key by StateSet
+            // identity, so a fresh StateSet per frame would turn them into misses.
             ShadowSettings* settings = getShadowedScene()->getShadowSettings();
             int baseUnit = settings->getBaseShadowTextureUnit();
-            int endUnit = baseUnit + settings->getNumShadowMapsPerLight();
-            for (int i = baseUnit; i < endUnit; ++i)
+            int numMaps = settings->getNumShadowMapsPerLight();
+            if (!_disabledDummyStateSet || _disabledDummyBaseUnit != baseUnit || _disabledDummyNumMaps != numMaps
+                || _disabledDummyTexture != _fallbackShadowMapTexture.get())
             {
-                dummyState->setTextureAttribute(i, _fallbackShadowMapTexture, osg::StateAttribute::ON);
-                dummyState->addUniform(new osg::Uniform(("shadowTexture" + std::to_string(i - baseUnit)).c_str(), i));
+                _disabledDummyStateSet = new osg::StateSet;
+                for (int i = baseUnit; i < baseUnit + numMaps; ++i)
+                {
+                    _disabledDummyStateSet->setTextureAttribute(i, _fallbackShadowMapTexture, osg::StateAttribute::ON);
+                    _disabledDummyStateSet->addUniform(new osg::Uniform(("shadowTexture" + std::to_string(i - baseUnit)).c_str(), i));
+                }
+                _disabledDummyBaseUnit = baseUnit;
+                _disabledDummyNumMaps = numMaps;
+                _disabledDummyTexture = _fallbackShadowMapTexture.get();
             }
 
-            cv.pushStateSet(dummyState);
+            cv.pushStateSet(_disabledDummyStateSet.get());
         }
 
         _shadowedScene->osg::Group::traverse(cv);
@@ -1216,6 +1265,15 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     previous_sdl.swap(sdl);
 
     unsigned int numShadowMapsPerLight = settings->getNumShadowMapsPerLight();
+#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
+    double webFirstSplit = 0.0; // OT3-1048: where cascade 0 ends this cull (window.__omwShadowStats)
+    // OT3-1105: the first light's direction (world, pointing from the light into the scene), its
+    // base ortho half-width (units) and cascade 0's crop half (base clip space) this cull.
+    osg::Vec3d webLightDir;
+    double webBaseHalf = 0.0, webCrop0Half = 0.0;
+    bool webHaveLight = false;
+    const LightData* webFirstLight = nullptr;
+#endif
 
     LightDataList& pll = vdd->getLightDataList();
     for(LightDataList::iterator itr = pll.begin();
@@ -1253,6 +1311,15 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
             OSG_NOTICE<<"No valid Camera settings, no shadow to render"<<std::endl;
             continue;
         }
+#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
+        if (!webHaveLight)
+        {
+            webHaveLight = true;
+            webFirstLight = &pl;
+            webLightDir = pl.lightDir;
+            webBaseHalf = _webBaseHalf;
+        }
+#endif
 
         // if we are using multiple shadow maps and CastShadowTraversalMask is being used
         // traverse the scene to compute the extents of the objects
@@ -1435,6 +1502,9 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                     double ciLog = n * pow(f / n, i / m);
                     double ciUniform = n + (f - n) * i / m;
                     double ci = _splitPointUniformLogRatio * ciLog + (1.0 - _splitPointUniformLogRatio) * ciUniform + _splitPointDeltaBias;
+#ifdef __EMSCRIPTEN__
+                    ci = webCascadeSplit(maxZFar, i, m, _splitPointUniformLogRatio, _splitPointDeltaBias, reducedNear, reducedFar);
+#endif
                     cascaseNear = ci;
 
                     // work out where this is in light space
@@ -1451,6 +1521,13 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                     double ciLog = n * pow(f / n, (i + 1) / m);
                     double ciUniform = n + (f - n) * (i + 1) / m;
                     double ci = _splitPointUniformLogRatio * ciLog + (1.0 - _splitPointUniformLogRatio) * ciUniform + _splitPointDeltaBias;
+#ifdef __EMSCRIPTEN__
+                    ci = webCascadeSplit(maxZFar, i + 1, m, _splitPointUniformLogRatio, _splitPointDeltaBias, reducedNear, reducedFar);
+#ifdef OMW_TEST_HOOKS
+                    if (sm_i == 0)
+                        webFirstSplit = ci;
+#endif
+#endif
                     cascadeFar = ci;
                     
                     // work out where this is in light space
@@ -1525,6 +1602,10 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
             }
             else
                 cropShadowCameraToMainFrustum(frustum, camera, reducedNear, reducedFar, extraPlanes);
+#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
+            if (sm_i == 0 && webFirstLight == &pl)
+                webCrop0Half = _webCropHalf;
+#endif
 
             osg::ref_ptr<VDSMCameraCullCallback> vdsmCallback = new VDSMCameraCullCallback(this, local_polytope);
             camera->setCullCallback(vdsmCallback.get());
@@ -1577,6 +1658,62 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     }
 
     vdd->setNumValidShadows(numValidShadows);
+
+#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
+    // OT3-1048: window.__omwShadowStats for the draw-up scenarios (drawup.mjs FRAME_STATE), the
+    // main view only, every 8th cull: the cascades drawn, where the first ends (0 with one), the
+    // scene range the split is clamped into, and the maximum distance.
+    // OT3-1105 (TEST builds only, OMW_TEST_HOOKS): what explains a shadow finding --
+    //   light     a light cast this cull (false: no shadow light, the fields below are 0);
+    //   dx/dy/dz  the shadow light's direction (world, from the light into the scene, 3 decimals;
+    //             separate fields: a comma in an EM_ASM block splits the macro);
+    //             EM_ASM takes at most 16 arguments ($0..$15): the light and night flags share $6
+    //             (bit 0 light, bit 1 night) and fadeEnd is maxDistance ($4), not a 17th/18th argument;
+    //   elev      its elevation above the horizon in degrees (90 = overhead; near 0 the light lies
+    //             flat and every bump throws a long band: the night light at 20:00 and 06:00);
+    //   width     the base shadow frustum's width in units (2 x the latched half, computeShadowCameraSettings);
+    //   texel     units per shadow texel of the base map (width / map size);
+    //   width0 / texel0  the same for cascade 0 after its crop (the sharpest map, what lies under
+    //             the player), 0 when the crop left the base extent;
+    //   fadeStart / fadeEnd  where the shadow starts to fade and where it is gone (units);
+    //   night     the light casting is the night light (WeatherManager's isNight, setWebShadowNight).
+    if (cv.getCurrentCamera() && cv.getCurrentCamera()->getName() == Constants::SceneCamera
+        && cv.getTraversalNumber() % 8 == 0)
+    {
+        const double mapRes = std::max(1.0, static_cast<double>(settings->getTextureSize().x()));
+        const double width = 2.0 * webBaseHalf;
+        const double width0 = webCrop0Half > 0.0 ? width * webCrop0Half : 0.0;
+        const double horiz = std::sqrt(webLightDir.x() * webLightDir.x() + webLightDir.y() * webLightDir.y());
+        const double elev = webHaveLight ? osg::RadiansToDegrees(std::atan2(-webLightDir.z(), horiz)) : 0.0;
+        EM_ASM(
+            {
+                var s = {};
+                s.cascades = $0;
+                s.split = Math.round($1);
+                s.near = Math.round($2);
+                s.far = Math.round($3);
+                s.maxDistance = Math.round($4);
+                s.frame = $5;
+                s.light = ($6 & 1) !== 0;
+                s.dx = Math.round($7 * 1000) / 1000;
+                s.dy = Math.round($8 * 1000) / 1000;
+                s.dz = Math.round($9 * 1000) / 1000;
+                s.elev = Math.round($10 * 10) / 10;
+                s.width = Math.round($11);
+                s.texel = Math.round($12 * 100) / 100;
+                s.width0 = Math.round($13);
+                s.texel0 = Math.round($14 * 100) / 100;
+                s.fadeStart = Math.round($15);
+                s.fadeEnd = Math.round($4); // the shadow is gone at the maximum distance
+                s.night = ($6 & 2) !== 0;
+                globalThis.__omwShadowStats = s;
+            },
+            static_cast<double>(numValidShadows), webFirstSplit, reducedNear, reducedFar,
+            static_cast<double>(settings->getMaximumShadowMapDistance()), static_cast<double>(cv.getTraversalNumber()),
+            (webHaveLight ? 1 : 0) | (sWebShadowNight ? 2 : 0), webLightDir.x(), webLightDir.y(), webLightDir.z(), elev, width, width / mapRes,
+            width0, width0 / mapRes, static_cast<double>(_shadowFadeStart));
+    }
+#endif
 
     if (numValidShadows>0)
     {
@@ -1997,58 +2134,33 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
         else
         {
 #ifdef __EMSCRIPTEN__
-            // Fixed-size base ortho: fit X/Y to a square that encloses the frustum-corner box so
-            // the ortho SIZE is invariant to camera orientation (keeps the light-clip scale stable
-            // so the per-cascade texel snap below is consistent frame to frame), then snap the
-            // center to whole shadow-map texels to stop sub-texel crawl.
+            // OT3-1415: a view-independent, world-anchored base ortho (webshadowfit.hpp). The size
+            // is the frustum's bounding sphere (unchanged by turning), pow2 and grow-only latched
+            // per VIEW camera (main / water-reflection / local-map each keep their own, or the
+            // auxiliary passes would inflate the main view's every frame). The texel snap is taken
+            // on frustum.center's WORLD coordinate along the fixed light basis: the old snap was
+            // relative to frustum.center, which moves when the player only turns, so the grid slid
+            // sub-texel with every degree of yaw (the swim the maintainer saw on release 8).
             {
-                double cx = 0.5 * (xMin + xMax);
-                double cy = 0.5 * (yMin + yMax);
-                double half = 0.5 * osg::maximum(xMax - xMin, yMax - yMin);
-                if (half <= 0.0) half = 1.0;
-                // Quantize the ortho half-size to the next power of two so texelSize is INVARIANT to
-                // the frustum box shrinking/growing as the camera yaws/pitches. If half varied
-                // continuously, texelSize varied with it and the per-texel center snap below shifted
-                // every frame — the shadow "crawl"/swim. With a fixed texelSize the snap keeps the
-                // shadow map locked to whole-texel positions as the camera moves.
-                half = std::pow(2.0, std::ceil(std::log2(half)));
-                // Grow-only: even the pow2 step still jumps 2x whenever the frustum box crosses a
-                // boundary as the camera yaws (and oscillates if it hovers near one) — each jump
-                // doubles/halves texelSize and slides the whole shadow grid = the residual swim.
-                // Latch half to its running maximum so texelSize becomes constant after the first
-                // frames and the grid stays locked. Cost: shadows a touch softer (slightly oversized
-                // ortho); benefit: no orientation-driven texel-size changes.
-                // KEYED PER VIEW CAMERA (main / water-reflection / local-map): a single shared latch
-                // let the reflection & localmap passes — which cull the scene from a different
-                // viewpoint every frame — inflate the main view's half, so texelSize (hence the
-                // whole snapped shadow grid) shifted each frame = swim on ALL geometry, worst with
-                // water reflection enabled. Per-view keying gives each pass its own stable max.
+                double radius = 0.0;
+                for (const osg::Vec3d& corner : frustum.corners)
+                    radius = osg::maximum(radius, (corner - frustum.center).length());
                 static std::map<const osg::Camera*, double> sStableBaseHalf;
                 double& stableBase = sStableBaseHalf[_emsLatchViewCamera];
-                if (half < stableBase)
-                    half = stableBase;
-                else
-                    stableBase = half;
-                double mapRes = static_cast<double>(settings->getTextureSize().x());
-                if (mapRes < 1.0) mapRes = 1024.0;
-                double texelSize = (2.0 * half) / mapRes;
-                double cxRaw = cx, cyRaw = cy;
-                if (texelSize > 0.0)
-                {
-                    cx = std::floor(cx / texelSize) * texelSize;
-                    cy = std::floor(cy / texelSize) * texelSize;
-                }
+                const SceneUtil::WebShadowFit::Ortho o = SceneUtil::WebShadowFit::fit(frustum.center * lightSide, frustum.center * lightUp, 0.0, 0.0,
+                    radius, static_cast<double>(settings->getTextureSize().x()), stableBase);
+#ifdef OMW_TEST_HOOKS
+                _webBaseHalf = o.half; // OT3-1105: window.__omwShadowStats width/texel
+#endif
                 if (getenv("OMW_SHADOW_DEBUG"))
                 {
                     static int sDbgBase = 0;
                     if ((sDbgBase++ % 6) == 0)
-                        OSG_NOTICE << "[shadowdbg BASE] cam=" << _emsLatchViewCamera
-                            << " half=" << half << " texel=" << texelSize
-                            << " cxRaw=" << cxRaw << " cxSnap=" << cx
-                            << " cyRaw=" << cyRaw << " cySnap=" << cy << std::endl;
+                        OSG_NOTICE << "[shadowdbg BASE] cam=" << _emsLatchViewCamera << " half=" << o.half
+                                   << " texel=" << o.texel << " x=" << o.xMin << " y=" << o.yMin << std::endl;
                 }
-                xMin = cx - half; xMax = cx + half;
-                yMin = cy - half; yMax = cy + half;
+                xMin = o.xMin; xMax = o.xMax;
+                yMin = o.yMin; yMax = o.yMax;
             }
 #endif
             projectionMatrix.makeOrtho(xMin,xMax, yMin, yMax,0.0,zMax-zMin);
@@ -2790,6 +2902,9 @@ bool MWShadowTechnique::cropShadowCameraToMainFrustum(Frustum& frustum, osg::Cam
             double mapRes = static_cast<double>(s->getTextureSize().x());
             if (mapRes < 1.0) mapRes = 1024.0;
             double texel = (2.0 * half) / mapRes;
+#ifdef OMW_TEST_HOOKS
+            _webCropHalf = half; // OT3-1105: cascade 0's crop in __omwShadowStats (width0/texel0)
+#endif
             double cxRawC = cx, cyRawC = cy;
             if (texel > 0.0)
             {

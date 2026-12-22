@@ -1,17 +1,30 @@
 #include "journalimp.hpp"
 
+#include <algorithm>
 #include <functional>
 #include <iterator>
+#include <stdexcept>
 
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
 #include <components/esm3/journalentry.hpp>
+#include <components/esm3/loadclas.hpp>
+#include <components/esm3/loaddial.hpp>
+#include <components/esm3/loadfact.hpp>
+#include <components/esm3/loadinfo.hpp>
+#include <components/esm3/loadnpc.hpp>
+#include <components/esm3/loadrace.hpp>
 #include <components/esm3/queststate.hpp>
 
+#include <components/interpreter/defines.hpp>
 #include <components/misc/strings/algorithm.hpp>
 
+#include "../mwmp/speakerdefines.hpp"
+#include "../mwscript/interpretercontext.hpp"
+#include "../mwmechanics/npcstats.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
+#include "../mwworld/globals.hpp"
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/windowmanager.hpp"
@@ -109,7 +122,17 @@ namespace MWDialogue
 
     void Journal::addEntry(const ESM::RefId& id, int index, const MWWorld::Ptr& actor)
     {
-        addEntryStamped(id, index, [&] { return StampedJournalEntry::makeFromQuest(id, index, actor); });
+        addEntryStamped(id, index, [&] {
+            StampedJournalEntry entry = StampedJournalEntry::makeFromQuest(id, index, actor);
+            // OT3-1063 (finding 011): WHO WROTE IT. A dialogue result's `Journal` runs with the
+            // speaker as its actor, and %Name in the text is the speaker's name. Kept on the entry
+            // (the journal window shows a quest entry's text only), so a multiplayer session can
+            // send it with the stage and rebuild the same text after a relog (addEntryNamed). A
+            // global script's entry has the player as its actor: nothing to keep.
+            if (!actor.isEmpty() && actor != MWBase::Environment::get().getWorld()->getPlayerPtr())
+                entry.mActorName = actor.getClass().getName(actor);
+            return entry;
+        });
     }
 
     void Journal::addEntryAt(
@@ -174,6 +197,91 @@ namespace MWDialogue
         topic.addEntry(entry);
     }
 
+    // OT3-1088: THE SPEAKER IS NOT HERE to answer the escapes that name them, so their facts
+    // come from their NPC record: the INFO's own speaker, else the record with the stored
+    // name. Filled first; the engine's pass then fills the player's and the globals' with no
+    // actor and no longer throws "no implicit reference" for each (mwmp/speakerdefines.hpp).
+    // OT3-1063 (finding 011): shared by the Topics tab and the quest journal's rebuild.
+    static MWMP::SpeakerFacts speakerFacts(const ESM::DialInfo& info, std::string_view actorName)
+    {
+        const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
+        MWMP::SpeakerFacts facts;
+        facts.name = std::string(actorName);
+        const ESM::NPC* npc = info.mActor.empty() ? nullptr : store.get<ESM::NPC>().search(info.mActor);
+        if (npc == nullptr && !actorName.empty())
+        {
+            for (const ESM::NPC& candidate : store.get<ESM::NPC>())
+                if (Misc::StringUtils::ciEqual(candidate.mName, actorName))
+                {
+                    npc = &candidate;
+                    break;
+                }
+        }
+        if (npc != nullptr)
+        {
+            if (facts.name.empty())
+                facts.name = npc->mName;
+            if (const ESM::Race* race = store.get<ESM::Race>().search(npc->mRace))
+                facts.race = race->mName;
+            if (const ESM::Class* cls = store.get<ESM::Class>().search(npc->mClass))
+                facts.cls = cls->mName;
+            if (const ESM::Faction* faction = npc->mFaction.empty() ? nullptr : store.get<ESM::Faction>().search(npc->mFaction))
+            {
+                facts.faction = faction->mName;
+                const int rank = npc->mNpdt.mRank;
+                if (rank >= 0 && rank <= 9)
+                    facts.rank = faction->mRanks[rank];
+                const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+                const auto& ranks = player.getClass().getNpcStats(player).getFactionRanks();
+                const auto it = ranks.find(npc->mFaction);
+                const int next = std::min(it == ranks.end() ? 0 : it->second + 1, 9);
+                facts.nextPcRank = faction->mRanks[next];
+            }
+        }
+        return facts;
+    }
+
+    void Journal::addEntryNamed(
+        const ESM::RefId& id, int index, std::string_view actorName, int day, int month, int dayOfMonth)
+    {
+        if (actorName.empty())
+        {
+            const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+            if (day < 0)
+                addEntry(id, index, player);
+            else
+                addEntryAt(id, index, player, day, month, dayOfMonth);
+            return;
+        }
+        addEntryStamped(id, index, [&] {
+            const ESM::RefId& infoId = JournalEntry::idFromIndex(id, index);
+            const ESM::Dialogue* dialogue = MWBase::Environment::get().getESMStore()->get<ESM::Dialogue>().find(id);
+            const ESM::DialInfo* info = nullptr;
+            for (const ESM::DialInfo& candidate : dialogue->mInfo)
+                if (candidate.mId == infoId)
+                    info = &candidate;
+            if (info == nullptr)
+                throw std::runtime_error("unknown info ID " + infoId.toDebugString() + " for topic " + id.toDebugString());
+            // The speaker's escapes from their record, then the player's and the globals' with no
+            // actor: what the speaker's own dialogue wrote (finding 011: "I showed %Name my
+            // Wizard's Staff." read the player's name after every relog).
+            const MWMP::SpeakerFacts facts = speakerFacts(*info, actorName);
+            MWScript::InterpreterContext interpreterContext(nullptr, MWWorld::Ptr());
+            ESM::JournalEntry record;
+            record.mType = ESM::JournalEntry::Type_Journal;
+            record.mTopic = id;
+            record.mInfo = infoId;
+            record.mActorName = facts.name;
+            record.mText
+                = Interpreter::fixDefinesDialog(MWMP::fillSpeakerDefines(info->mResponse, facts), interpreterContext);
+            MWBase::World* world = MWBase::Environment::get().getWorld();
+            record.mDay = day >= 0 ? day : world->getGlobalInt(MWWorld::Globals::sDaysPassed);
+            record.mMonth = day >= 0 ? month : world->getGlobalInt(MWWorld::Globals::sMonth);
+            record.mDayOfMonth = day >= 0 ? dayOfMonth : world->getGlobalInt(MWWorld::Globals::sDay);
+            return StampedJournalEntry(record);
+        });
+    }
+
     void Journal::addTopicEntry(const ESM::RefId& topicId, const ESM::RefId& infoId, std::string_view actorName)
     {
         // Same guard a save game load applies (readRecord): content that no longer has the
@@ -181,24 +289,24 @@ namespace MWDialogue
         if (infoId.empty() || !isThere(topicId, infoId))
             return;
 
-        Topic& topic = getTopic(topicId);
+        const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
+        const ESM::Dialogue* dialogue = store.get<ESM::Dialogue>().find(topicId);
+        const ESM::DialInfo* info = nullptr;
+        for (const ESM::DialInfo& candidate : dialogue->mInfo)
+            if (candidate.mId == infoId)
+                info = &candidate;
+        if (info == nullptr)
+            return;
 
-        // No actor: the response text is built as a quest entry's is (JournalEntry::makeFromQuest).
-        JournalEntry entry(topicId, infoId, MWWorld::Ptr());
-        entry.mActorName = std::string(actorName);
-        // The speaker is not here to answer %Name; the stored name is what it would have said.
-        const std::string_view token = "%name";
-        for (std::size_t pos = 0; pos + token.size() <= entry.mText.size();)
-        {
-            if (Misc::StringUtils::ciEqual(std::string_view(entry.mText).substr(pos, token.size()), token))
-            {
-                entry.mText.replace(pos, token.size(), entry.mActorName);
-                pos += entry.mActorName.size();
-            }
-            else
-                ++pos;
-        }
-        topic.addEntry(entry);
+        // OT3-1088: THE SPEAKER IS NOT HERE to answer the escapes that name them (speakerFacts).
+        const MWMP::SpeakerFacts facts = speakerFacts(*info, actorName);
+        MWScript::InterpreterContext interpreterContext(nullptr, MWWorld::Ptr());
+        ESM::JournalEntry record;
+        record.mTopic = topicId;
+        record.mInfo = infoId;
+        record.mActorName = facts.name;
+        record.mText = Interpreter::fixDefinesDialog(MWMP::fillSpeakerDefines(info->mResponse, facts), interpreterContext);
+        getTopic(topicId).addEntry(JournalEntry(record));
     }
 
     void Journal::removeLastAddedTopicResponse(const ESM::RefId& topicId, std::string_view actorName)

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-990: A TRADE MUST NEVER REPAIR. s463 (full sweep of 01d9ab99) round 5: the worn cuirass
 // (condition 100) reached its receiver at 2000, full. The path, replayed here on the wire:
 //   round 4  B gives the cuirass to A. B's avatar on the peer still carries it (the body sheds on

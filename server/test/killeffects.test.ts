@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-292 with [sharing] scriptClasses OFF: every client runs a dead NPC's local script, so a
 // bystander's own engine reports the stage / global its OnDeath reaches. The killer (and a party
 // member the OT3-90 rule credits) keeps it; a bystander's is observed or, under enforce, refused.
@@ -30,6 +30,8 @@ const ACTOR = 'ms_bandit';
 const QUEST = 'ms_bandits';
 const GLOBAL = 'ms_bandit_dead';
 const SPELL = 'corprus'; // the spell ACTOR's OnDeath script adds to the player (a table that names it)
+const VAMP = 'gladroon'; // an Aundae lair vampire: Vampire_Aundae's OnDeath moves VampKills (finding 036)
+const GUILDMASTER = 'sjoring hard-heart'; // finding 190: OnDeath PCRaiseRank x2, no journal
 const OLD_TABLE_ACTOR = 'old_table_actor'; // an older table: its script adds some spell, unnamed
 
 function harness(mode: KillEffectMode, party: string[][] = []) {
@@ -52,7 +54,8 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
   const kills = new KillEffects({
     mode: () => mode,
     isKillStage: (a, q, i) => a === ACTOR && q === QUEST && i === 20,
-    isKillGlobal: (a, n) => a === ACTOR && n === GLOBAL,
+    isKillGlobal: (a, n) => (a === ACTOR && n === GLOBAL) || (a === VAMP && n === 'vampkills'),
+    isKillEffect: (a, k) => a === GUILDMASTER && k === 'faction', // finding 190: sjoringScript's PCRaiseRank
     isKillSpell: (a, sp) => (a === ACTOR && sp.toLowerCase() === SPELL ? 'exact' : a === OLD_TABLE_ACTOR ? 'coarse' : false),
     playerOf: (id) => players.get(id),
     talking: (p) => talking.has(p.id),
@@ -528,4 +531,133 @@ test('scanner + content table: the spells an OnDeath script adds to the PLAYER, 
   assert.equal(ct.isKillSpell('a vampire', 'vampire blood'), false, 'the scanner listed none for the player');
   assert.equal(ct.isKillSpell('old one', 'anything'), 'coarse', 'a table built before the scanner listed them');
   assert.equal(ct.isKillSpell('a teacher', 'corprus'), false, 'not an OnDeath script');
+});
+
+// OT3-1063 (finding 036): VampKills is a CHARACTER global (one body's state, backlog #151), and
+// the clan lair vampires' OnDeath moves it. The character-global branch stored the write before
+// the kill-effect check was reached: B, a Quarra vampire on the clan war, got +1 for A's kill.
+test('enforce: a friend\'s kill of a lair vampire does not move the watching vampire\'s VampKills', () => {
+  const h = harness('enforce');
+  const a = h.add(1), b = h.add(2);
+  h.docs.get('c1')!.globals!.VampKills = 2;
+  h.docs.get('c2')!.globals!.VampKills = 1;
+  h.kills.noteKill({ recordId: VAMP, cellKey: '0,0', killerId: a.id });
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: 'VampKills', value: 3 }));
+  h.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: 'VampKills', value: 2 }));
+  assert.equal(h.docs.get('c1')?.globals?.VampKills, 3, 'the killer\'s count moves');
+  assert.equal(h.docs.get('c2')?.globals?.VampKills, 1, 'the bystander\'s does not');
+  assert.deepEqual(sentOf(b, 'GlobalVarUpdate'), [{ name: 'VampKills', value: 1 }], 'B\'s engine is told its own count back');
+  assert.equal(sentOf(a, 'GlobalVarUpdate').length, 0, 'the killer is never corrected');
+});
+
+test('VampKills: observe keeps the bystander\'s write; with no death it is the writer\'s, never relayed', () => {
+  const o = harness('observe');
+  const a = o.add(1), b = o.add(2);
+  o.kills.noteKill({ recordId: VAMP, cellKey: '0,0', killerId: a.id });
+  o.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: 'VampKills', value: 1 }));
+  assert.equal(o.docs.get('c2')?.globals?.VampKills, 1, 'observe: stored (counted only)');
+  const h = harness('enforce');
+  const c = h.add(3), d = h.add(4);
+  h.quests.handleEvent(c, 'GlobalVarUpdate', ev({ name: 'VampKills', value: 1 }));
+  assert.equal(h.docs.get('c3')?.globals?.VampKills, 1, 'no death in the window: the writer\'s own');
+  assert.equal(sentOf(d, 'GlobalVarUpdate').length, 0, 'a character global is relayed to nobody');
+  assert.equal(sentOf(h.peer, 'GlobalVarUpdate').length, 0, 'not even the peer');
+});
+
+// OT3-1063 finding 054: A's dialogue result orders Therana to fight the slave Ra'Zahr (stage 72). No
+// human lands a blow, so the death named no fighter and every witness owned it: B, standing in the
+// room, took Ra'Zahr's `dead` fact for good. The ordered fight is A's (and A's party's).
+test('finding 054: an NPC killed in a fight a character\'s script ordered is that character\'s death', () => {
+  const k = new KillEffects({ mode: () => 'observe', isKillStage: () => false, isKillGlobal: () => false,
+    sharesKill: (f, p) => f === 1 && p.id === 3, isHuman: (id) => id < 50 }); // 99: the holder, as ActorDeath names it
+  const pl = (id: number) => fake(id);
+  const t0 = 5_000_000;
+  const kill = { recordId: "Ra'Zahr", cellKey: "tel branora, upper tower: therana's chamber", refKey: 'c:357795:0', killerId: 99 };
+  assert.deepEqual(k.deathOwners(kill, [pl(1), pl(2)], t0).owners.map((p) => p.id), [1, 2], 'before: nobody fought it, every witness owns it');
+  k.noteOrderedFight('c:357797:0', "ra'zahr", 1, t0); // Therana (the ordered attacker) on Ra'Zahr
+  const own = k.deathOwners(kill, [pl(1), pl(2), pl(3)], t0 + 20_000);
+  assert.deepEqual(own.owners.map((p) => p.id), [1, 3], 'the orderer and their party');
+  assert.deepEqual(own.bystanders.map((p) => p.id), [2], 'the friend beside them is a bystander');
+  // the ordered attacker's own death in that fight is theirs too
+  assert.deepEqual(k.fightersOf({ recordId: 'therana', cellKey: kill.cellKey, refKey: 'c:357797:0' }, t0 + 20_000), [1]);
+  // a long fight still counts; past ORDER_MS the order is forgotten
+  assert.deepEqual(k.fightersOf(kill, t0 + KillEffects.ORDER_MS), [1]);
+  assert.deepEqual(k.fightersOf(kill, t0 + KillEffects.ORDER_MS + 1), []);
+  // a human's blow on it adds that human; the death forgets the order
+  k.noteOrderedFight('c:357797:0', "ra'zahr", 1, t0);
+  assert.deepEqual(k.fightersOf({ ...kill, hitters: [2] }, t0 + 1000).sort(), [1, 2]);
+  k.noteKill(kill, t0 + 1000);
+  assert.deepEqual(k.fightersOf(kill, t0 + 2000), []);
+});
+
+// Finding 136: the fork's stand-down reads the ordered fight of the original: target and orderers.
+test('finding 136: orderedFightOf names the target and the live orderers; a death or ORDER_MS ends it', () => {
+  const k = new KillEffects({ mode: () => 'observe', isKillStage: () => false, isKillGlobal: () => false, sharesKill: () => false, isHuman: (id) => id < 50 });
+  const t0 = 5_000_000;
+  assert.equal(k.orderedFightOf('c:29542:3', t0), undefined);
+  k.noteOrderedFight('c:29542:3', 'Falco Galenus', 3, t0);
+  assert.deepEqual(k.orderedFightOf('c:29542:3', t0 + 1000), { target: 'falco galenus', by: [3] });
+  k.noteOrderedFight('c:29542:3', 'Falco Galenus', 2, t0 + 500);
+  assert.deepEqual(k.orderedFightOf('c:29542:3', t0 + 1000)?.by.sort(), [2, 3]);
+  assert.deepEqual(k.orderedFightOf('c:29542:3', t0 + KillEffects.ORDER_MS + 100)?.by, [2], 'the older order lapsed');
+  assert.equal(k.orderedFightOf('c:29542:3', t0 + KillEffects.ORDER_MS + 1000), undefined);
+  k.noteOrderedFight('c:29542:3', 'Falco Galenus', 3, t0);
+  k.noteKill({ recordId: 'capiton popillius', cellKey: '-25,19', refKey: 'c:29542:3', killerId: 99 }, t0 + 10);
+  assert.equal(k.orderedFightOf('c:29542:3', t0 + 20), undefined, 'a death forgets it');
+});
+
+// OT3-1480 (s1221): the peer's copy of the dead actor's script runs OnDeath too, and its write is
+// credited to the killer (the causer). The killer's own engine already counted that death: the
+// peer's value is an echo, not a second death (huntersdead 12 after 10 hunters, huntercount -1).
+test('OT3-1480: the peer\'s OnDeath write of a kill global is not applied to the killer who saw the death', () => {
+  const h = harness('observe');
+  const a = h.add(1);
+  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: a.id });
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 1 })); // A's own OnDeath
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 2, charId: a.charId })); // the peer's, from A's 1
+  assert.equal(h.docs.get('c1')?.globals?.[GLOBAL], 1, 'one death, counted once');
+  assert.deepEqual(sentOf(a, 'GlobalVarUpdate'), [], 'A\'s engine is not handed the peer\'s count');
+  // No death behind it (a peer script's own write), another global, a killer in a far cell, mode off: applied.
+  const n = harness('observe');
+  const na = n.add(1);
+  n.quests.handleEvent(n.peer, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 3, charId: na.charId }));
+  assert.equal(n.docs.get('c1')?.globals?.[GLOBAL], 3);
+  n.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: na.id });
+  n.quests.handleEvent(n.peer, 'GlobalVarUpdate', ev({ name: 'other_global', value: 4, charId: na.charId }));
+  assert.equal(n.docs.get('c1')?.globals?.other_global, 4);
+  const far = harness('observe');
+  const fa = far.add(1, '40,40');
+  far.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: fa.id });
+  far.quests.handleEvent(far.peer, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 5, charId: fa.charId }));
+  assert.equal(far.docs.get('c1')?.globals?.[GLOBAL], 5, 'a death A did not see: A\'s engine ran no OnDeath');
+  const off = harness('off');
+  const oa = off.add(1);
+  off.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: oa.id });
+  off.quests.handleEvent(off.peer, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 6, charId: oa.charId }));
+  assert.equal(off.docs.get('c1')?.globals?.[GLOBAL], 6);
+});
+
+// Finding 190: a guild master's OnDeath raises the killer two ranks with no dialogue and no journal
+// write (sjoringScript at Fighters Guild rank >= 7, enoHlaaluScript at Morag Tong 7). The killer's
+// own kill is the cause and the two steps are honest; a friend who did not fight it gets no cause.
+test('finding 190: the killer\'s OnDeath double PCRaiseRank is plausible; a bystander\'s and a kill-less jump are not', () => {
+  const h = harness('observe');
+  const a = h.add(1), b = h.add(2);
+  for (const id of ['c1', 'c2']) (h.docs.get(id) as { factions?: object }).factions = { 'fighters guild': { rank: 7 } };
+  h.kills.noteKill({ recordId: GUILDMASTER, cellKey: '0,0', killerId: a.id });
+  for (const p of [a, b]) h.quests.handleEvent(p, 'FactionUpdate', ev({ factionId: 'fighters guild', rank: 9 }));
+  type D = { factions?: Record<string, { rank: number }>; factionsUnverified?: Record<string, number> };
+  const da = h.docs.get('c1') as D, db = h.docs.get('c2') as D;
+  assert.equal(da.factions?.['fighters guild']?.rank, 9);
+  assert.equal(da.factionsUnverified, undefined, 'the killer\'s two ranks were marked unverified');
+  assert.deepEqual(db.factionsUnverified, { 'fighters guild': 7 }, 'the bystander\'s jump is still marked');
+  // Three steps are never a kill's, and with no kill a two-step rise is still marked.
+  const k = harness('observe');
+  const c = k.add(3);
+  (k.docs.get('c3') as { factions?: object }).factions = { 'fighters guild': { rank: 7 } };
+  k.quests.handleEvent(c, 'FactionUpdate', ev({ factionId: 'fighters guild', rank: 9 }));
+  assert.deepEqual((k.docs.get('c3') as D).factionsUnverified, { 'fighters guild': 7 }, 'no kill: still unverified');
+  k.kills.noteKill({ recordId: GUILDMASTER, cellKey: '0,0', killerId: c.id });
+  k.quests.handleEvent(c, 'FactionUpdate', ev({ factionId: 'fighters guild', rank: 12 }));
+  assert.deepEqual((k.docs.get('c3') as D).factionsUnverified, { 'fighters guild': 7 }, 'a three-step rise from a kill is still marked');
 });

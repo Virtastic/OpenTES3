@@ -1,0 +1,201 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+//
+// OT3-1110 step 3: EYE ADAPTATION, the first pass of the post-processing chain while the scene
+// renders to a float target ([Post Processing] web float scene) and [Post Processing] web eye
+// adaptation is on (both off by default). PostProcessor::loadChain puts it before the user chain
+// (internal: not in 'chain', the HUD or Lua getChain). It works on both renderers the same way: it
+// is plain omwfx with its own small render targets (the WebGPU bridge records them like
+// bloomlinear's), not upstream's hdr = true path (LuminanceCalculator), which WebGPU does not record.
+//
+//  1. lumprev: copies last frame's adapted exposure (RT_EyeAdapt, 1x1) to RT_EyePrev (a pass
+//     cannot read the target it writes).
+//  2. lumgrid: a 16x16 grid of the frame's log2 luminance, each cell the mean of 4x4 taps.
+//  3. lumadapt: the log-average over the grid; the target exposure, in stops, is 0 while that
+//     average is inside the band [uLow, uHigh] (an ordinary Morrowind scene: nothing changes), else
+//     what brings it to the band's edge, clamped to +uBrighten / -uDarken stops; the exposure moves
+//     towards it by 1 - exp(-dt x rate), fast when it falls (out of a dark interior into the sun),
+//     slow when it rises (into a cave). The first frame (the target's clear alpha 0) takes it at once.
+//  4. main: the scene times 2^exposure, for adjustments' curve to roll off.
+//
+// The maths is pinned by server/test/hdrscene.test.ts (a JS model of these lines). GLSL ES 3.00
+// rules as edgeaa.omwfx (omwfxreserved.test.ts); the WG5 WGSL bake reads every technique here.
+
+uniform_float uBrighten {
+    default = 0.5;
+    static = false;
+    step = 0.1;
+    min = 0.0;
+    max = 2.0;
+    display_name = "Brighten (stops)";
+    description = "The largest brightening of a dark scene, in stops.";
+}
+
+uniform_float uDarken {
+    default = 1.0;
+    static = false;
+    step = 0.1;
+    min = 0.0;
+    max = 3.0;
+    display_name = "Darken (stops)";
+    description = "The largest dimming of a bright scene, in stops.";
+}
+
+// The band of log-average luminance left alone (display values, 0..1).
+uniform_float uLow {
+    default = 0.08;
+    static = false;
+    step = 0.01;
+    min = 0.001;
+    max = 1.0;
+    display_name = "Band low";
+    description = "Below this average luminance the scene is brightened.";
+}
+
+uniform_float uHigh {
+    default = 0.45;
+    static = false;
+    step = 0.01;
+    min = 0.001;
+    max = 4.0;
+    display_name = "Band high";
+    description = "Above this average luminance the scene is dimmed.";
+}
+
+// Rates per second: falling exposure (bright light) is fast, rising (darkness) slow.
+uniform_float uFastRate {
+    default = 2.0;
+    static = false;
+    step = 0.1;
+    min = 0.01;
+    max = 20.0;
+    display_name = "Adapt to light (1/s)";
+    description = "How fast the exposure falls in bright light.";
+}
+
+uniform_float uSlowRate {
+    default = 0.5;
+    static = false;
+    step = 0.05;
+    min = 0.01;
+    max = 20.0;
+    display_name = "Adapt to dark (1/s)";
+    description = "How fast the exposure rises in the dark.";
+}
+
+render_target RT_EyeGrid {
+    width = 16;
+    height = 16;
+    internal_format = rgba16f;
+    source_type = half_float;
+    source_format = rgba;
+    mipmaps = false;
+    min_filter = nearest;
+    mag_filter = nearest;
+    clear_color = vec4(0,0,0,0);
+}
+
+render_target RT_EyePrev {
+    width = 1;
+    height = 1;
+    internal_format = rgba16f;
+    source_type = half_float;
+    source_format = rgba;
+    mipmaps = false;
+    min_filter = nearest;
+    mag_filter = nearest;
+    clear_color = vec4(0,0,0,0);
+}
+
+render_target RT_EyeAdapt {
+    width = 1;
+    height = 1;
+    internal_format = rgba16f;
+    source_type = half_float;
+    source_format = rgba;
+    mipmaps = false;
+    min_filter = nearest;
+    mag_filter = nearest;
+    clear_color = vec4(0,0,0,0);
+}
+
+fragment lumprev(target=RT_EyePrev, rt1=RT_EyeAdapt) {
+    omw_In vec2 omw_TexCoord;
+
+    void main()
+    {
+        omw_FragColor = omw_Texture2D(RT_EyeAdapt, vec2(0.5, 0.5));
+    }
+}
+
+fragment lumgrid(target=RT_EyeGrid) {
+    omw_In vec2 omw_TexCoord;
+
+    void main()
+    {
+        // This texel's cell of the frame, 4x4 taps at the centres of its sub-cells.
+        vec2 cell = floor(omw_TexCoord * 16.0) / 16.0;
+        float sum = 0.0;
+        for (int j = 0; j < 4; ++j)
+        {
+            for (int i = 0; i < 4; ++i)
+            {
+                vec2 uv = cell + (vec2(float(i), float(j)) + 0.5) / 64.0;
+                vec3 c = omw_GetLastShader(uv).rgb;
+                sum += log2(max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0001));
+            }
+        }
+        omw_FragColor = vec4(sum / 16.0, 0.0, 0.0, 1.0);
+    }
+}
+
+fragment lumadapt(target=RT_EyeAdapt, rt1=RT_EyeGrid, rt2=RT_EyePrev) {
+    omw_In vec2 omw_TexCoord;
+
+    void main()
+    {
+        float logSum = 0.0;
+        for (int j = 0; j < 16; ++j)
+        {
+            for (int i = 0; i < 16; ++i)
+                logSum += omw_Texture2D(RT_EyeGrid, (vec2(float(i), float(j)) + 0.5) / 16.0).r;
+        }
+        float logAvg = logSum / 256.0;
+        float lo = log2(uLow);
+        float hi = log2(max(uHigh, uLow));
+        float goal = 0.0;
+        if (logAvg < lo)
+            goal = lo - logAvg;
+        else if (logAvg > hi)
+            goal = hi - logAvg;
+        goal = clamp(goal, -uDarken, uBrighten);
+
+        vec4 prev = omw_Texture2D(RT_EyePrev, vec2(0.5, 0.5));
+        float exposure = goal;
+        if (prev.a > 0.5)
+        {
+            float rate = goal < prev.r ? uFastRate : uSlowRate;
+            float dt = clamp(omw.deltaSimulationTime, 0.0, 1.0);
+            exposure = prev.r + (goal - prev.r) * (1.0 - exp(-dt * rate));
+        }
+        omw_FragColor = vec4(clamp(exposure, -uDarken, uBrighten), logAvg, 0.0, 1.0);
+    }
+}
+
+fragment main(rt1=RT_EyeAdapt) {
+    omw_In vec2 omw_TexCoord;
+
+    void main()
+    {
+        vec4 color = omw_GetLastShader(omw_TexCoord);
+        float exposure = omw_Texture2D(RT_EyeAdapt, vec2(0.5, 0.5)).r;
+        omw_FragColor = vec4(color.rgb * exp2(exposure), color.a);
+    }
+}
+
+technique {
+    description = "Eye adaptation for the float scene (OT3-1110): a clamped, slow exposure from the frame's log-average luminance.";
+    version = "1.0";
+    author = "OpenTES3";
+    passes = lumprev, lumgrid, lumadapt, main;
+}

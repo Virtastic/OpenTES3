@@ -42,6 +42,7 @@
 
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
+#include <components/resource/imagemanager.hpp>
 #include <components/resource/niffilemanager.hpp>
 #include <components/resource/stats.hpp>
 
@@ -53,6 +54,7 @@
 #include <components/sceneutil/workqueue.hpp>
 
 #include <components/files/configurationmanager.hpp>
+#include <components/files/conversion.hpp>
 
 #include <components/version/version.hpp>
 
@@ -182,6 +184,36 @@ namespace
     {
         void operator()(std::string) const {}
     };
+
+#ifdef __EMSCRIPTEN__
+    // OT3-1063 finding 170 (OT3-1644): in the browser the screenshot file lands in the tab's
+    // IndexedDB, out of the player's reach and on the saves' quota. Hand it to the page, which
+    // offers it as a download and deletes the copy (index.html __omwScreenshot); the vanilla
+    // message, when enabled, still follows. Runs on the work queue's thread: MAIN_THREAD_EM_ASM
+    // runs the page code (DOM, FS) on the main thread, and the path outlives the blocking call.
+    // The operation's callback receives the bare file name (screenshot000.png), not a path: join it
+    // to the screenshot directory, or the page's FS.readFile resolves it against the FS cwd and
+    // finds nothing (pass 110 shipped that way; review in pass 111).
+    struct ScreenCaptureToPage
+    {
+        std::filesystem::path mDir;
+        std::function<void(std::string)> mNext;
+        void operator()(std::string filePath) const
+        {
+            if (!filePath.empty())
+            {
+                const std::string full = Files::pathToUnicodeString(mDir / Files::pathFromUnicodeString(filePath));
+                // clang-format off
+                MAIN_THREAD_EM_ASM({
+                    try { if (globalThis.__omwScreenshot) globalThis.__omwScreenshot(UTF8ToString($0)); }
+                    catch (e) {}
+                }, full.c_str());
+                // clang-format on
+            }
+            mNext(std::move(filePath));
+        }
+    };
+#endif
 
     class IdentifyOpenGLOperation : public osg::GraphicsOperation
     {
@@ -1007,10 +1039,21 @@ void OMW::Engine::prepareEngine()
     mResourceSystem->getSceneManager()->setFilterSettings(Settings::general().mTextureMagFilter,
         Settings::general().mTextureMinFilter, Settings::general().mTextureMipmap,
         static_cast<float>(Settings::general().mAnisotropy));
+    // OT3-1070: before the first texture loads; pointless when nothing samples mips.
+    Resource::ImageManager::setBuildMissingMips(
+        Settings::general().mBuildMissingMipmaps && Settings::general().mTextureMipmap.get() != "none");
     // OT3-210: before anything parses a NIF, so rendering and collision see the same tree.
     Resource::NifFileManager::setMeshCleanup(Settings::models().mMeshCleanup);
     // OT3-964: the fix list's alpha entries (visual only; the fix list runs under the cleanup switch).
     Resource::NifFileManager::setMeshFixAlpha(Settings::models().mMeshFixAlpha);
+    // OT3-1131: the fix list's collision entries (changes collision: the server decides it).
+    Resource::NifFileManager::setMeshFixCollision(Settings::models().mMeshFixCollision);
+    // OT3-1131: shapes under separate parents merge (collision bit-identical either way).
+    Resource::NifFileManager::setMeshMergeNodes(Settings::models().mMeshMergeNodes);
+    // OT3-1131: broken geometry repaired (collision the same either way).
+    Resource::NifFileManager::setMeshRepair(Settings::models().mMeshRepair);
+    // OT3-1131: foliage normals on flora leaf clumps (visual only; off by default).
+    Resource::NifFileManager::setMeshFoliageNormals(Settings::models().mMeshFoliageNormals);
     // OT3-211: shares the cleanup switch (it runs after it); visual only.
     mResourceSystem->getSceneManager()->setTextureAtlas(
         Settings::models().mMeshCleanup && Settings::models().mTextureAtlas);
@@ -1022,8 +1065,16 @@ void OMW::Engine::prepareEngine()
     mScreenCaptureOperation = new SceneUtil::AsyncScreenCaptureOperation(mWorkQueue,
         new SceneUtil::WriteScreenshotToFileOperation(mCfgMgr.getScreenshotPath(),
             Settings::general().mScreenshotFormat,
-            Settings::general().mNotifyOnSavedScreenshot ? std::function<void(std::string)>(ScreenCaptureMessageBox{})
-                                                         : std::function<void(std::string)>(IgnoreString{})));
+#ifdef __EMSCRIPTEN__
+            std::function<void(std::string)>(ScreenCaptureToPage{ mCfgMgr.getScreenshotPath(),
+#endif
+                Settings::general().mNotifyOnSavedScreenshot
+                    ? std::function<void(std::string)>(ScreenCaptureMessageBox{})
+                    : std::function<void(std::string)>(IgnoreString{})
+#ifdef __EMSCRIPTEN__
+                    })
+#endif
+                ));
 
     mScreenCaptureHandler = new osgViewer::ScreenCaptureHandler(mScreenCaptureOperation);
 
@@ -1435,6 +1486,26 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_debug_sethour(float hour)
 {
     // Same path the vanilla console/scripts use: set the GameHour global.
     MWBase::Environment::get().getWorld()->setGlobalFloat(MWWorld::Globals::sGameHour, hour);
+}
+
+// OT3-1108: hide (1) or show (0) every actor and the player in the main view, for the A/B that
+// measures the actors' share of a frame's draws (s990, look-ab.mjs "OT3-1108 actors": the same
+// view with and without them; play/index.html ?noactors=1 calls it every frame, since a menu
+// restores the cull mask it saved). It clears Mask_Actor | Mask_Player in the window manager's
+// cull mask, as RenderingManager::toggleRenderMode(Render_Scene) does for the world; the shadow
+// casting traversal mask is left alone, so the actors still cast (?noshadow=1 isolates that).
+// Returns the cull mask now in force.
+extern "C" EMSCRIPTEN_KEEPALIVE unsigned int omw_debug_hide_actors(int hide)
+{
+    MWBase::WindowManager* wm = MWBase::Environment::get().getWindowManager();
+    if (wm == nullptr)
+        return 0;
+    const unsigned int actors = MWRender::Mask_Actor | MWRender::Mask_Player;
+    unsigned int mask = wm->getCullMask();
+    const unsigned int want = hide ? (mask & ~actors) : (mask | actors);
+    if (want != mask)
+        wm->setCullMask(want);
+    return want;
 }
 
 // Debug: teleport the player to an exterior cell (like the console "COE x y"). Triggers a full

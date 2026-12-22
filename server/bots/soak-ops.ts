@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The soak bots' container and loose-item traffic (backlog 87), as plain messages so a unit
 // test can prove they VALIDATE against the server's handlers: a soak that only ever sent
 // invalid bodies would measure the invalid-message counter and still print PASS.

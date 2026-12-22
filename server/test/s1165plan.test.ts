@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1165 plays the Temple's "False Incarnate" (TT_FalseIncarnate) for two players by its two
 // endings (A talks Elvil Vidron out of it, B kills him). Pins, without a browser, the scenario's
 // shape, and on the retail masters: the six lines (speaker, filters, results), the disposition
@@ -9,17 +9,18 @@
 // disposition seam.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { filters, infoOf, landingOf, loadedAt, plansOf, resultHas, retail, scriptOn, shape, skipRetail, skipUnless } from './tmaplan';
 
 const FILE = 's1165-temple-false-incarnate.mjs';
 
 test('s1165: one scenario of that id, both endings, the disposition finding, documented in JOURNEY.md', { skip: skipUnless(FILE) }, () => {
   const s = shape(FILE);
-  assert.match(s, /QUEST = 'tt_falseincarnate'/);
-  assert.match(s, /a\.cmd\(`mwscript:\$\{ELVIL\}:ModDisposition \$\{RAISE\}`\)/, 'only A is persuaded');
+  srcMatch(s, /QUEST = 'tt_falseincarnate'/);
+  srcMatch(s, /a\.cmd\(`mwscript:\$\{ELVIL\}:ModDisposition \$\{RAISE\}`\)/, 'only A is persuaded');
   assert.ok(!/b\.cmd\(`mwscript:\$\{ELVIL\}:ModDisposition/.test(s), 'B is never persuaded');
-  assert.match(s, /killUntil\(ctx, b, ELVIL,/);
-  assert.match(s, /f\.add\(`B, with no persuasion/);
+  srcMatch(s, /killUntil\(ctx, b, ELVIL,/);
+  srcMatch(s, /f\.add\(`B, with no persuasion/);
 });
 
 test('s1165 on the retail masters: the lines, the disposition filters, the script, the landings and the planner agree', { skip: skipRetail(FILE) }, async () => {

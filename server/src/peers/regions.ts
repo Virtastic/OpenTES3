@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // REGIONS: which sim peer owns which cell (OT3-77 / OT3-202).
 //
 // One world used to mean one single-threaded peer, and that peer is the ceiling (fixed 1/20 s

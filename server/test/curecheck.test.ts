@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-322 (H1): a client-declared fall of attribute damage is a cure only with a cause.
 import test from 'node:test';
 import assert from 'node:assert/strict';

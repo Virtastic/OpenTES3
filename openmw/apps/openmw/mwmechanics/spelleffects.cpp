@@ -5,6 +5,7 @@
 // Unconditional: the native sim peer needs MWMP::isAvatarUnharmed (OT3-294); the other MWMP
 // uses below stay inside their __EMSCRIPTEN__ blocks.
 #include "../mwmp/puppets.hpp"
+#include "threat.hpp" // OT3-1077: the sim peer's threat table
 
 #include <algorithm>
 #include <array>
@@ -1339,8 +1340,23 @@ namespace MWMechanics
         // tick -- the owner applies the spell record whole, with its own durations -- and
         // let the local copy tick down untouched. (The two per-tick branches below are now
         // unreachable for puppets; they stay as the desktop path's shape.)
+        // OT3-1538: THE OWNER'S OWN EFFECTS, MIRRORED ONTO A FRIEND'S PUPPET, ARE NOT A HIT.
+        // global.lua MP_AvatarActiveSpells adds the friend's Invisibility, Chameleon, Light,
+        // Levitate... to the observer's puppet from Lua with the puppet itself as caster, so the
+        // body SHOWS them. This seam caught those too: it returned before the desktop path below
+        // put the magnitude into the puppet's MagicEffects, so CharacterController::setVisibility
+        // read Invisibility 0 / Chameleon 0 and drew an invisible friend fully solid (s1545), and
+        // it forwarded the mirror back to the server as a self-hit. Such a mirror takes the
+        // desktop path, like any spell on the local player's own body.
+        // OT3-1538 (pass 199): AN NPC'S OWN MAGIC IS THE SAME MIRROR. actors.lua MP_ActorEffects puts
+        // the holder's Invisibility, Chameleon, Light, Levitate, Paralyze... on an NPC puppet the
+        // same way (from Lua, the puppet as caster), and the seam swallowed those too: an invisible
+        // guard stood solid, a Light-casting mage lit nothing, a paralysed NPC kept walking, and each
+        // add went to the server as a hit. So the test is any puppet, not only a player's.
+        const bool ownerMirror = MWMP::isOwnerEffectMirror(MWMP::isPuppet(target.getCellRef().getRefNum()),
+            !caster.isEmpty() && caster == target, spellParams.hasFlag(ESM::ActiveSpells::Flag_Lua));
         if (!(effect.mFlags & ESM::ActiveEffect::Flag_Remove) && target.getClass().isActor()
-            && MWMP::isPuppet(target.getCellRef().getRefNum()))
+            && MWMP::isPuppet(target.getCellRef().getRefNum()) && !ownerMirror)
         {
             // A WEAPON'S ON-STRIKE ENCHANTMENT IS THE AVATAR'S SWING. The avatar lands the blow
             // on the peer and casts the enchantment there natively; the owner's dead local
@@ -1536,8 +1552,20 @@ namespace MWMechanics
                 applied |= ESM::ActiveEffect::Flag_Applied;
             }
             else
+            {
+                // OT3-1077: the sim peer's threat table hears what this tick did to the target's
+                // health -- a damage over time is its caster's damage, a heal on an ally its
+                // caster's support -- and a buff's first tick on an ally.
+                const bool threatOn = Threat::on();
+                const bool firstApply = !(effect.mFlags & ESM::ActiveEffect::Flag_Applied);
+                const float healthBefore = threatOn ? stats.getHealth().getCurrent() : 0.f;
                 applied |= applyActorMagicEffect(
                     target, caster, spellParams, effect, receivedMagicDamage, affectedHealth, recalculateMagicka);
+                if (threatOn && !caster.isEmpty())
+                    Threat::noteMagic(target, caster, stats.getHealth().getCurrent() - healthBefore,
+                        (magicEffect->mData.mFlags & ESM::MagicEffect::Harmful) != 0, firstApply,
+                        spellParams.hasFlag(ESM::ActiveSpells::Flag_Temporary));
+            }
             effect.mMagnitude = magnitude;
             magnitudes.add(EffectKey(effect.mEffectId, effect.getSkillOrAttribute()),
                 EffectParam(effect.mMagnitude - oldMagnitude));

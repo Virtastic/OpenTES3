@@ -2,6 +2,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,15 +47,15 @@ test('/mute and /unmute go to setMuted and land in the audit table', async () =>
   } as never);
   const mod = { id: 1, name: 'Mod', accountKey: 'mod', rank: 1 } as Player;
   const before = Date.now();
-  assert.match(String(await admin.exec(mod, 'mute', ['Bob', '30', 'spamming'])), /Muted Bob for 30 min/);
+  srcMatch(String(await admin.exec(mod, 'mute', ['Bob', '30', 'spamming'])), /Muted Bob for 30 min/);
   assert.equal(calls[0]![0], 'bob');
   assert.equal(calls[0]![1], true);
   assert.ok((calls[0]![2] as number) >= before + 30 * 60_000);
   assert.equal(calls[0]![3], 'spamming');
   assert.equal(audit.recent()[0]!.cmd, 'mute');
-  assert.match(String(await admin.exec(mod, 'mute', ['Bob', '0'])), /usage/);
-  assert.match(String(await admin.exec(mod, 'mute', ['Nobody', 'perm'])), /No account/);
-  assert.match(String(await admin.exec(mod, 'unmute', ['Bob'])), /Unmuted Bob/);
+  srcMatch(String(await admin.exec(mod, 'mute', ['Bob', '0'])), /usage/);
+  srcMatch(String(await admin.exec(mod, 'mute', ['Nobody', 'perm'])), /No account/);
+  srcMatch(String(await admin.exec(mod, 'unmute', ['Bob'])), /Unmuted Bob/);
   assert.deepEqual(calls.at(-1), ['bob', false]);
   assert.equal(audit.recent()[0]!.cmd, 'unmute');
 });

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-943: A SCRIPTED WATER LEVEL IS THE CHARACTER'S (DECISIONS-V2 OT3-943).
 //
 // Tribunal's water levers (changeWater_-550_400, the two cranks in Old Mournhold: Forgotten

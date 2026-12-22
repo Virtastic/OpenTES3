@@ -8,7 +8,9 @@
 #include "../wg_shadows.hpp"
 #include "check.hpp"
 
+#include <algorithm>
 #include <set>
+#include <vector>
 
 using namespace omw::wg::shadows;
 
@@ -35,6 +37,82 @@ static void splits()
         prev = r.farDist;
     }
     CHECK_NEAR(prev, f, 0.0);
+}
+
+// OT3-1048: the web split is a fixed distance (a quarter of the maximum with ratio 0.5 and two maps),
+// whatever near/far the cull computed from what is on screen; upstream's moved with them.
+static void webSplits()
+{
+    const double scenes[][2] = { { 1.0, 4096.0 }, { 5.0, 4096.0 }, { 40.0, 3500.0 }, { 300.0, 4096.0 } };
+    double upLo = 1e30, upHi = -1e30;
+    for (const auto& sc : scenes)
+    {
+        CHECK_NEAR(webSplitDistance(4096.0, 1, 2, 0.5, 0.0, sc[0], sc[1]), 1024.0, 1e-9);
+        CHECK_NEAR(webSplitDistance(3072.0, 1, 2, 0.5, 0.0, sc[0], sc[1]), 768.0, 1e-9);
+        const double up = splitDistance(sc[0], sc[1], 1, 2, 0.5, 0.0);
+        upLo = std::min(upLo, up);
+        upHi = std::max(upHi, up);
+    }
+    CHECK(upHi - upLo > 100.0); // upstream's split wandered by hundreds of units over the same scenes
+    // The last boundary is the maximum distance; a short view (an interior) clamps, never inverts.
+    CHECK_NEAR(webSplitDistance(4096.0, 2, 2, 0.5, 0.0, 1.0, 4096.0), 2048.0, 1e-9);
+    CHECK_NEAR(webSplitDistance(4096.0, 1, 2, 0.5, 0.0, 1.0, 600.0), 600.0, 1e-9);
+    CHECK_NEAR(webSplitDistance(4096.0, 1, 2, 0.5, 0.0, 1500.0, 4096.0), 1500.0, 1e-9);
+}
+
+// The shader's pick before OT3-1048: the min over the cascades whose outer 5% holds the fragment,
+// up to the first whose inner 90% does.
+static double oldPick(const std::vector<CascadeTap>& taps)
+{
+    double s = 1.0;
+    for (const CascadeTap& t : taps)
+    {
+        if (!(t.x < 1.0 && t.y < 1.0 && t.x > 0.0 && t.y > 0.0))
+            continue;
+        s = std::min(s, t.sample);
+        if (t.x < 0.95 && t.y < 0.95 && t.z < 1.0 && t.x > 0.05 && t.y > 0.05 && t.z > 0.0)
+            break;
+    }
+    return s;
+}
+
+// A ground spot walked from cascade 0's centre out past its edge, cascade 0 and cascade 1 giving it
+// different shadowing (two resolutions of one penumbra): the blend moves at most one band's slope
+// per step, the old pick jumped by the whole difference in one step.
+static void cascadeBlend()
+{
+    double worstNew = 0.0, worstOld = 0.0, prevNew = -1.0, prevOld = -1.0;
+    for (int k = 0; k <= 600; ++k)
+    {
+        const double x0 = 0.5 + k * 0.001; // in cascade 0's map: 0.5 .. 1.1
+        const double x1 = 0.5 + (x0 - 0.5) * 0.25; // cascade 1 covers 4x the width
+        std::vector<CascadeTap> taps{ { x0, 0.5, 0.5, 0.2 }, { x1, 0.5, 0.5, 0.6 } };
+        const double n = blendCascades(taps), o = oldPick(taps);
+        if (prevNew >= 0.0)
+        {
+            worstNew = std::max(worstNew, std::abs(n - prevNew));
+            worstOld = std::max(worstOld, std::abs(o - prevOld));
+        }
+        prevNew = n;
+        prevOld = o;
+        if (k == 0)
+            CHECK_NEAR(n, 0.2, 1e-12); // deep in cascade 0: cascade 0 alone (one sample)
+    }
+    CHECK_NEAR(prevNew, 0.6, 1e-12); // past cascade 0: cascade 1 alone
+    CHECK(worstOld >= 0.4 - 1e-9);
+    CHECK(worstNew <= 0.4 * 0.001 / kCascadeBlend + 1e-9);
+    // One cascade shades exactly as the old pick did, everywhere in and around its map.
+    for (int k = 0; k <= 120; ++k)
+    {
+        const double x = -0.05 + k * 0.01;
+        std::vector<CascadeTap> one{ { x, 0.97, 0.5, 0.3 } };
+        CHECK_NEAR(blendCascades(one), oldPick(one), 1e-12);
+        std::vector<CascadeTap> mid{ { x, 0.5, 0.5, 0.3 } };
+        CHECK_NEAR(blendCascades(mid), oldPick(mid), 1e-12);
+    }
+    // Beyond a cascade's depth range it takes no share (the next one does).
+    std::vector<CascadeTap> deep{ { 0.5, 0.5, 1.2, 1.0 }, { 0.5, 0.5, 0.5, 0.25 } };
+    CHECK_NEAR(blendCascades(deep), 0.25, 1e-12);
 }
 
 static void basis()
@@ -291,6 +369,8 @@ static void clipControl()
 int main()
 {
     splits();
+    webSplits();
+    cascadeBlend();
     basis();
     stabilisationUnderYaw();
     formats();

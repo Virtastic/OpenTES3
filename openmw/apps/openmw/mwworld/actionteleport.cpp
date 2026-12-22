@@ -11,6 +11,8 @@
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/creaturestats.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/worldmodel.hpp"
@@ -41,7 +43,17 @@ namespace MWWorld
                 teleport(*it);
         }
 
+        // Finding 025: vanilla leaves the followers where they stood on Recall and the
+        // Interventions; on the sim peer the avatar's followers are carried by global.lua, which
+        // must be told this move was not a door or travel. Asked before the move: the player's
+        // Ptr changes with its cell.
+        MWBase::World* world = MWBase::Environment::get().getWorld();
+        const bool lonePlayer = !mTeleportFollowers && actor == world->getPlayerPtr();
+
         teleport(actor);
+
+        if (lonePlayer)
+            MWMP::noteSelfLoneTeleport(world->getPlayerPtr());
     }
 
     void ActionTeleport::teleport(const Ptr& actor)

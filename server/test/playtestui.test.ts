@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-976: one of the UI faults the agent playtest's screenshots showed (s995 on 17eabffd), on
 // the page's side: a notice ("Party invitation sent.") in the feed was a bare semi-transparent
 // line the game's nameplates read through, kept on screen for good. Executes the page's
@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -37,10 +38,10 @@ test('a notice leaves the closed feed after OMW_NOTICE_MS; open, the feed shows 
 });
 
 test('a notice sits on a backing the plates do not read through, stamped on append, kept on rebuild', opts, () => {
-  assert.match(html, /#omw-chat \.feed \.ln\.c-server\{[^}]*background:rgba\(10,8,5,\.62\)/);
-  assert.match(html, /#omw-chat \.feed \.ln\.c-server\.gone\{ opacity:0; \}/);
-  assert.match(html, /#omw-chat \.feed \.ln\.c-server\.shut\{ display:none; \}/);
-  assert.match(html, /noticeStamp\(c, now\); \/\/ OT3-976/, 'appendFeed stamps the lines it adds');
-  assert.match(html, /noticeStamp\(c, prev\[c\.textContent\]\)/, 'renderFeed keeps each notice\'s stamp');
-  assert.match(html, /noticeSweep\(\); \/\/ OT3-976\n  \}, 1000\);/, 'swept with the idle check, once a second');
+  srcMatch(html, /#omw-chat \.feed \.ln\.c-server\{[^}]*background:rgba\(10,8,5,\.62\)/);
+  srcMatch(html, /#omw-chat \.feed \.ln\.c-server\.gone\{ opacity:0; \}/);
+  srcMatch(html, /#omw-chat \.feed \.ln\.c-server\.shut\{ display:none; \}/);
+  srcMatch(html, /noticeStamp\(c, now\); \/\/ OT3-976/, 'appendFeed stamps the lines it adds');
+  srcMatch(html, /noticeStamp\(c, prev\[c\.textContent\]\)/, 'renderFeed keeps each notice\'s stamp');
+  srcMatch(html, /noticeSweep\(\); \/\/ OT3-976\n  \}, 1000\);/, 'swept with the idle check, once a second');
 });

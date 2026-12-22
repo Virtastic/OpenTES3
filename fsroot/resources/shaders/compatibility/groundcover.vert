@@ -168,7 +168,11 @@ void main(void)
 #endif
 
 #if @normalMap
+#if @normalMapFollowsDiffuse
+    normalMapUV = diffuseMapUV; // OT3-1242: an added normal map scrolls with its diffuse
+#else
     normalMapUV = (gl_TextureMatrix[@normalMapUV] * gl_MultiTexCoord@normalMapUV).xy;
+#endif
 #endif
 
 #if PER_PIXEL_LIGHTING

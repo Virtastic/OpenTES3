@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-282: the server ships the script-class table (phase-tables/script-classes.json) to every
 // engine at join, first, when [sharing] scriptClasses is on.
 import { tmpDir } from './tmpdirs';

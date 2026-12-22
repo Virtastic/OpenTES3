@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // CL16 (OT3-230): v2 starts on a fresh data dir. A v1 accounts.db (001 applied, no v2 marker)
 // is refused at open; a fresh one is marked and reopens fine.
 

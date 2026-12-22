@@ -39,8 +39,11 @@ export const GLOBAL_DEFINES = {
   // Shader::getDefaultDefines (shadermanager.cpp)
   forcePPL: '0', clamp: '1', preLightEnv: '0', radialFog: '0', exponentialFog: '0', reverseZ: '0',
   waterRefraction: '0', classicFalloff: '1', skyBlending: '0', disableNormals: '1', useGPUShader4: '0',
-  useOVR_multiview: '0', distorionRTRatio: '0', numViews: '1', particle: '0', particlePointLighting: '1', useGLES: '0',
-  // ShadowManager::getShadowDefines (shadow.cpp): enable shadows = true, number of shadow maps = 1,
+  glowMap: '0', glowMapUV: '0', // OT3-1170
+  normalMapFollowsDiffuse: '0', specularMapFollowsDiffuse: '0', // OT3-1242
+  useOVR_multiview: '0', distorionRTRatio: '0', numViews: '1', particle: '0', particlePointLighting: '1', useGLES: '0', sceneDither: '0', weatherLight: '0',
+  // ShadowManager::getShadowDefines (shadow.cpp): enable shadows = true, number of shadow maps = 1
+  // (low; mid and high write 2 since OT3-1048: GLOBAL_DEFINE_SETS below expands both),
   // orthographic hint, normal offset distance 1.0, maximum shadow map distance > 0
   shadows_enabled: '1', shadow_texture_unit_list: '0', useShadowDebugOverlay: '0', perspectiveShadowMaps: '0',
   disableNormalOffsetShadows: '0', shadowNormalOffset: f(1.0), limitShadowMapDistance: '1',
@@ -63,22 +66,39 @@ Object.assign(GLOBAL_DEFINES, {
   // header's @reverseZ reads the same flag). PostProcessor's constructor adds distorionRTRatio =
   // std::to_string(DistortionRatio 0.25) to the globals (postprocessor.cpp:181).
   reverseZ: '1', distorionRTRatio: f(0.25),
+  // OT3-1104: [Shaders] web scene dither = true (settings-default.cfg; the page writes nothing unless
+  // ?dither=), so renderingmanager.cpp defines sceneDither 1 on the web. The WGSL corpus is baked
+  // with the default: ?dither=0 is a WebGL2 A/B switch (the WebGPU modules keep the dither).
+  sceneDither: '1',
+  // OT3-1175 (O1): [Shaders] weather light = true (settings-default.cfg; ?wxlight=0 sets the uniform to 1 instead,
+  // the WebGPU modules keep the define: lib/light/skylight.glsl, lighting_fragment_impl.glsl).
+  weatherLight: '1',
+  // OT3-1199: [Shaders] pbr lite = false (settings-default.cfg; renderingmanager.cpp defines pbrLite).
+  // The page turns it on per tier (play/index.html TIER.pbr): GLOBAL_DEFINE_SETS expands both.
+  pbrLite: '0',
 });
 
 const STEREO = { useOVR_multiview: '0', numViews: '1' }; // Stereo::shaderStereoDefines, no multiview on the web
-const TEXTURES = ['diffuseMap', 'normalMap', 'emissiveMap', 'darkMap', 'detailMap', 'envMap', 'specularMap', 'decalMap', 'bumpMap', 'glossMap'];
+// OT3-1170: glowMap is the enchantment glow's own slot (shadervisitor.cpp defaultTextures).
+const TEXTURES = ['diffuseMap', 'normalMap', 'emissiveMap', 'darkMap', 'detailMap', 'envMap', 'specularMap', 'decalMap', 'bumpMap', 'glossMap', 'glowMap'];
 
 // ShaderVisitor::createProgram (shadervisitor.cpp:608-803) for one material. `maps` is
 // { name: uvSet }. GL_EXT_gpu_shader4 counts as supported on WebGL2 (OSG reports GL 3.0 for
 // "OpenGL ES 3.0"), so alpha-tested materials get useGPUShader4=1; [Shaders] antialias alpha
 // test = true only converts with MSAA (antialiasing > 1), so both alphaToCoverage values occur;
 // adjust coverage for alpha test = true (settings-default.cfg).
+let normalsRTMemo = null;
+const normalsRT = () => (normalsRTMemo ??= webSupportsNormalsRT());
+
 export function materialDefines({ maps = { diffuseMap: 0 }, alphaFunc = GL.ALWAYS, additive = false, alphaBlend = false,
   particle = false, simpleLighting = false, soft = false, a2c = false, diffuseParallax = false, parallax = false,
-  reconstructNormalZ = false, particleOcclusion = false } = {}) {
+  reconstructNormalZ = false, particleOcclusion = false, normalFollows = false, specularFollows = false } = {}) {
   const d = {};
   for (const t of TEXTURES) { d[t] = '0'; d[t + 'UV'] = '0'; }
   for (const [t, uv] of Object.entries(maps)) { d[t] = '1'; d[t + 'UV'] = String(uv); }
+  // OT3-1242 (WF0): createProgram's mapFollowsDiffuse, on every ShaderVisitor key.
+  d.normalMapFollowsDiffuse = normalFollows ? '1' : '0';
+  d.specularMapFollowsDiffuse = specularFollows ? '1' : '0';
   d.diffuseParallax = diffuseParallax ? '1' : '0';
   d.parallax = parallax ? '1' : '0';
   d.reconstructNormalZ = reconstructNormalZ ? '1' : '0';
@@ -95,7 +115,11 @@ export function materialDefines({ maps = { diffuseMap: 0 }, alphaFunc = GL.ALWAY
   if (simpleLighting) d.simpleLighting = '1';
   if (simpleLighting || particle) d.forcePPL = '0';
   d.particleOcclusion = particleOcclusion ? '1' : '0'; // weather particle occlusion = false (default)
-  if (alphaBlend && soft) d.disableNormals = '1'; // mSupportsNormalsRT: post processing on
+  // shadervisitor.cpp sets disableNormals only when reqs.mAlphaBlend && mSupportsNormalsRT, and the
+  // web build never supports the normals target (webSupportsNormalsRT: postprocessor.cpp nulls
+  // ext->glDisablei under __EMSCRIPTEN__), so no web key carries it (OT3-1029 round 10: s1000's ash
+  // key on 0b1ef2a7; every key of both renderers' captures, additive particles included, lacks it).
+  if (alphaBlend && soft && normalsRT()) d.disableNormals = '1';
   d.softParticles = soft ? '1' : '0';
   Object.assign(d, STEREO);
   return d;
@@ -110,6 +134,10 @@ export const OBJECT_MATERIALS = {
   'diffuse+normal+specular': { maps: { diffuseMap: 0, normalMap: 0, specularMap: 0 } },
   'diffuse+normal(parallax)': { maps: { diffuseMap: 0, normalMap: 0 }, parallax: true },
   'diffuse+normal(rg)': { maps: { diffuseMap: 0, normalMap: 0 }, reconstructNormalZ: true },
+  // OT3-1157: the generated maps are RG8 (reconstructNormalZ); level 2 adds an RGBA8 gloss map, and
+  // an alpha-tested diffuse of a generatable class (a grate, a fence) gets one too.
+  'diffuse+normal(rg)+specular': { maps: { diffuseMap: 0, normalMap: 0, specularMap: 0 }, reconstructNormalZ: true },
+  'alpha-tested+normal(rg)': { maps: { diffuseMap: 0, normalMap: 0 }, alphaFunc: GL.GEQUAL, reconstructNormalZ: true },
   'diffuse+specular': { maps: { diffuseMap: 0, specularMap: 0 } },
   'diffuse+dark': { maps: { diffuseMap: 0, darkMap: 1 } },
   'diffuse+detail': { maps: { diffuseMap: 0, detailMap: 1 } },
@@ -118,6 +146,16 @@ export const OBJECT_MATERIALS = {
   'diffuse+env': { maps: { diffuseMap: 0, envMap: 0 } },
   'diffuse+env+bump': { maps: { diffuseMap: 0, envMap: 0, bumpMap: 0 } },
   'diffuse+gloss': { maps: { diffuseMap: 0, glossMap: 0 } },
+  // OT3-1170 (G1): the enchantment glow (SceneUtil::addEnchantedGlow) on the lowest unused unit:
+  // enchanted gear and items, the spell-cast flash on an actor, enchanted projectiles; with a
+  // normal map (a replacer), and beside a NIF's own env-map shine (enviro 01: Fireblade, the
+  // staves, the silver claymores) where the two used to share the envMap slot.
+  'diffuse+enchant': { maps: { diffuseMap: 0, glowMap: 1 } },
+  'untextured+enchant': { maps: { glowMap: 0 } },
+  'diffuse+normal+enchant': { maps: { diffuseMap: 0, normalMap: 0, glowMap: 1 } },
+  'diffuse+env+enchant': { maps: { diffuseMap: 0, envMap: 1, glowMap: 2 } },
+  'alpha-tested+enchant': { maps: { diffuseMap: 0, glowMap: 1 }, alphaFunc: GL.GEQUAL },
+  'alpha-blended+enchant': { maps: { diffuseMap: 0, glowMap: 1 }, alphaBlend: true },
   'diffuse+dark+detail+decal': { maps: { diffuseMap: 0, darkMap: 1, detailMap: 2, decalMap: 0 } },
   'alpha-tested': { alphaFunc: GL.GEQUAL },
   'alpha-tested+a2c': { alphaFunc: GL.GEQUAL, a2c: true },
@@ -154,6 +192,12 @@ export const SKY_TEXMAT = { textureMatrixUniforms: '0' };
 // A UVController covers every texture on its UV set, so all the material's units are listed.
 // OT3-963: the materials the distortion bin's DISTORTION 1 variant is baked for (permutations()).
 export const DISTORTION_MATERIALS = ['diffuse', 'alpha-tested', 'alpha-blended', 'additive'];
+export const OBJECT_FOLLOW_MATERIALS = {
+  'diffuse+auto normal': { maps: { diffuseMap: 0, normalMap: 1 }, normalFollows: true },
+  'diffuse+auto specular': { maps: { diffuseMap: 0, specularMap: 1 }, specularFollows: true },
+  'diffuse+auto normal+specular': { maps: { diffuseMap: 0, normalMap: 1, specularMap: 2 }, normalFollows: true, specularFollows: true },
+  'additive+auto normal': { maps: { diffuseMap: 0, normalMap: 1 }, alphaBlend: true, additive: true, normalFollows: true },
+};
 export const OBJECT_TEXMAT_MATERIALS = ['diffuse', 'diffuse+glow', 'alpha-tested', 'alpha-blended', 'alpha-blended+tested', 'additive', 'diffuse+normal'];
 export function texMatUnits(defines) {
   const units = new Set();
@@ -168,9 +212,14 @@ export function terrainDefines({ normalMap = false, blendMap = false, specularMa
     writeNormals: b(writeNormals), reconstructNormalZ: b(reconstructNormalZ), ...STEREO, ...TERRAIN_TEXMAT };
 }
 
-const WATER = (refraction) => ({ // water.cpp:710-742, [Water] refraction = true, rain ripple detail = 2
-  waterRefraction: refraction ? '1' : '0', rainRippleDetail: '2', rippleMapWorldScale: f(2.5), rippleMapSize: '1024.0',
-  sunlightScattering: '1', wobblyShores: '1', reflectionBlurEnabled: '1', reflectionBlur: '0.006', ...STEREO,
+// realism: OT3-1306/1315/1147's webWaterRealism ([Water] web caustics / web water colour 2 / web shore
+// foam: on for mid and high once the tier defaults are on, off on low, whose shader stays as it was).
+// OT3-1174: the ripple map's layout per [Water] ripple map size (ripplestep.hpp layoutFor): 1024 at
+// 2.5 units a texel on mid and high, 512 at 5 on low (play/index.html TIER).
+export const RIPPLE_LAYOUTS = { 1024: { size: '1024.0', scale: f(2.5) }, 512: { size: '512.0', scale: f(5) } };
+const WATER = (refraction, realism = false, ripple = RIPPLE_LAYOUTS[1024]) => ({ // water.cpp:710-742, [Water] refraction = true, rain ripple detail = 2
+  waterRefraction: refraction ? '1' : '0', rainRippleDetail: '2', rippleMapWorldScale: ripple.scale, rippleMapSize: ripple.size,
+  sunlightScattering: '1', wobblyShores: '1', webWaterRealism: realism ? '1' : '0', reflectionBlurEnabled: '1', reflectionBlur: '0.006', ...STEREO,
 });
 
 // Every permutation: [template, defines, label, programIds]. A program pairs one vertex and one
@@ -185,6 +234,9 @@ export function permutations() {
     const d = materialDefines(OBJECT_MATERIALS[label]);
     program('objects', { ...d, textureMatrixUniforms: texMatUnits(d) }, `objects ${label} (UV animated)`);
   }
+  // OT3-1242 (WF0): an auto normal / specular map (its own unit, no TexMat) under a scrolling diffuse
+  // reads the diffuse's coordinates; only the diffuse's unit is listed.
+  for (const [label, m] of Object.entries(OBJECT_FOLLOW_MATERIALS)) program('objects', { ...materialDefines(m), textureMatrixUniforms: '0' }, `objects ${label} (follows a scrolling diffuse)`);
   // objects.frag imports two StateSet defines (#pragma import_defines(FORCE_OPAQUE, DISTORTION)),
   // which OSG inserts after the expansion (withOsgDefines): the character preview sets
   // FORCE_OPAQUE 1 on its root and 0 on blended parts (characterpreview.cpp:141, :252). The
@@ -223,12 +275,29 @@ export function permutations() {
     'normal+specular+blend': { normalMap: true, specularMap: true, blendMap: true },
     'normal(parallax)+blend': { normalMap: true, parallax: true, blendMap: true },
     'normal(rg)+blend': { normalMap: true, reconstructNormalZ: true, blendMap: true },
+    // OT3-1157: a generated terrain normal map (RG8) on a one-layer chunk and on the base layer.
+    'normal(rg)': { normalMap: true, reconstructNormalZ: true },
+    'base layer normal(rg)': { normalMap: true, reconstructNormalZ: true, writeNormals: false },
     'base layer normal': { normalMap: true, writeNormals: false }, 'base layer specular': { normalMap: true, specularMap: true, writeNormals: false },
   })) program('terrain', terrainDefines(t), `terrain ${label}`);
+  // OT3-1073: the grouped layer passes (material.cpp createGroupedPasses): terrain.vert as the
+  // blended layer above, byte for byte, with terrain_layers.frag for 2-4 layers of a group (a group
+  // of 1 is a chunk whose layer count is 1 more than a multiple of 4), last group or not.
+  for (const layerCount of ['1', '2', '3', '4']) {
+    for (const writeNormals of [false, true]) {
+      const d = terrainDefines({ blendMap: true, writeNormals }), id = nextId++;
+      const l = `terrain ${layerCount} layers in one pass${writeNormals ? ' (last pass)' : ''}`;
+      out.push(['terrain.vert', d, l, [id]], ['terrain_layers.frag', { ...d, layerCount }, l, [id]]);
+    }
+  }
   for (const blend of ['0', '1']) program('terrain_composite', { blendMap: blend, ...TERRAIN_TEXMAT }, `terrain composite blendMap=${blend}`); // material.cpp createPasses
   program('sky', { ...STEREO, ...SKY_TEXMAT }, 'sky'); // sky.cpp
   program('water', WATER(true), 'water refraction'); // water.cpp:744
   program('water', WATER(false), 'water no refraction');
+  program('water', WATER(true, true), 'water refraction realistic (OT3-1306)');
+  program('water', WATER(false, true), 'water no refraction realistic (OT3-1306)');
+  program('water', WATER(true, false, RIPPLE_LAYOUTS[512]), 'water refraction, 512 ripple map (low)'); // OT3-1174
+  program('water', WATER(false, false, RIPPLE_LAYOUTS[512]), 'water no refraction, 512 ripple map (low)');
   // shadow casting (mwshadowtechnique.cpp:937-947): one vertex shader, a fragment per alpha func
   const casting = [];
   for (let a = GL.NEVER; a <= GL.ALWAYS; ++a) {
@@ -248,9 +317,11 @@ export function permutations() {
   const lum = { hdrExposureTime: f(0.9) }; // luminancecalculator.cpp:14, auto exposure speed = 0.9
   fsFrag('luminance/luminance.frag', lum, 'luminance');
   fsFrag('luminance/resolve.frag', lum, 'luminance resolve');
-  const ripple = { rippleMapSize: '1024.0' }; // ripples.cpp:123 (the WebGL2 fragment path)
-  fsFrag('ripples_blobber.frag', ripple, 'ripples blobber');
-  fsFrag('ripples_simulate.frag', ripple, 'ripples simulate');
+  for (const [n, l] of Object.entries(RIPPLE_LAYOUTS)) { // ripples.cpp setupFragmentPipeline (the WebGL2 fragment path); OT3-1174: 512 on low
+    const ripple = { rippleMapSize: l.size };
+    fsFrag('ripples_blobber.frag', ripple, n === '1024' ? 'ripples blobber' : `ripples blobber ${n}`);
+    fsFrag('ripples_simulate.frag', ripple, n === '1024' ? 'ripples simulate' : `ripples simulate ${n}`);
+  }
   out.push(['fullscreen_tri.vert', {}, 'fullscreen triangle', fullscreen]);
   // what browser captures added (wgsl/captured-keys.txt): the define maps above cannot predict
   // every material a mesh produces (a normal map on UV set 1, a particle system without the soft
@@ -534,8 +605,38 @@ export function withOsgDefines(source, defineStr) {
   return version + defineStr + src;
 }
 
-// Expands every permutation; returns { keys, sources: [{hash, stage, source, template, key, label}], failed }.
-export function expandAll(perms = permutations(), globals = GLOBAL_DEFINES, work = join(TOOLS_DIR, 'build')) {
+// OT3-1048: the page writes [Shadows] number of shadow maps = 1 on low and 2 on mid and high
+// (play/index.html TIER.shadowMaps), and ShadowManager::getShadowDefines turns that into
+// shadow_texture_unit_list "0" or "0,1": every shadowed scene shader exists twice, with one hash
+// each. The corpus holds both (a source WebGPU has no module for is a skipped draw).
+export const SHADOW_MAP_COUNTS = [1, 2];
+export const shadowUnitList = (n) => Array.from({ length: n }, (_, i) => String(i)).join(',');
+// OT3-1199: [Shaders] pbr lite is a define too, and a player may opt in or out on any tier (?pbr=),
+// so every shadow map count is expanded with PBR-lite off and on.
+export const PBR_LITE_VALUES = ['0', '1'];
+export const GLOBAL_DEFINE_SETS = SHADOW_MAP_COUNTS.flatMap((n) => PBR_LITE_VALUES.map((pbr) => ({ ...GLOBAL_DEFINES, shadow_texture_unit_list: shadowUnitList(n), pbrLite: pbr })));
+
+// Expands every permutation under each global define set (GLOBAL_DEFINE_SETS: one per shadow map
+// count the page writes; a single object is one set) and merges them by source hash; returns
+// { keys, sources: [{hash, stage, source, template, key, labels}], programs, failed, log }.
+export function expandAll(perms = permutations(), globals = GLOBAL_DEFINE_SETS, work = join(TOOLS_DIR, 'build')) {
+  const sets = Array.isArray(globals) ? globals : [globals];
+  const parts = sets.map((g, k) => expandWith(perms, g, work, k === 0));
+  if (parts.length === 1) return parts[0];
+  const keys = [...new Set(parts.flatMap((x) => x.keys))];
+  const byHash = new Map();
+  for (const x of parts) {
+    for (const e of x.sources) {
+      if (byHash.has(e.hash)) { const l = byHash.get(e.hash).labels; for (const x of e.labels) if (!l.includes(x)) l.push(x); }
+      else byHash.set(e.hash, { ...e, labels: [...e.labels] });
+    }
+  }
+  const programs = [...new Set(parts.flatMap((x) => x.programs.map(([v, f]) => `${v}:${f}`)))].map((p) => p.split(':'));
+  return { keys, sources: [...byHash.values()], programs, failed: parts.flatMap((x) => x.failed), log: parts.map((x) => x.log).join('') };
+}
+
+// One global define set (expandAll); the omwfx passes (globals-independent) only with `withFx`.
+function expandWith(perms, globals, work, withFx) {
   const bin = buildExpander();
   const spec = join(work, 'permutations.spec'), out = join(work, 'permutations.out');
   writeFileSync(spec, specText(globals, perms));
@@ -561,9 +662,9 @@ export function expandAll(perms = permutations(), globals = GLOBAL_DEFINES, work
     sources.push(e);
   }
   // omwfx passes (a technique's passes share one vertex source)
-  const flat = spawnSync(bin, ['--fx-flat'], { encoding: 'utf8' }).stdout;
+  const flat = withFx ? spawnSync(bin, ['--fx-flat'], { encoding: 'utf8' }).stdout : '';
   let fxId = -1;
-  for (const t of omwfxSources(flat)) {
+  for (const t of withFx ? omwfxSources(flat) : []) {
     for (const p of t.passes) {
       const ends1 = {};
       for (const [stage, source] of [['vert', p.vert], ['frag', p.frag]]) {

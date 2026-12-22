@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1160 plays the Seven Graces (TT_SevenGraces) for two players: the seven pilgrimage
 // shrines are activator scripts (_pilgrimage.mjs), the hand-in is gated by the steward's local
 // completedGraces (templeStewards). This pins, without a browser, the scenario's shape, and on the
@@ -10,22 +10,23 @@
 // same lines.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { expectedIds, filters, infoOf, landingOf, loadedAt, plansOf, resultHas, retail, scriptOn, shape, skipRetail, skipUnless, src } from './tmaplan';
 
 const FILE = 's1160-temple-seven-graces.mjs';
 
 test('s1160: one scenario of that id, the shrines library, the leak check, documented in JOURNEY.md', { skip: skipUnless(FILE) }, () => {
   const s = shape(FILE);
-  assert.match(s, /from '\.\/_pilgrimage\.mjs'/);
-  assert.match(s, /QUEST = 'tt_sevengraces'/);
-  assert.match(s, /TULS = 'tuls valen'/);
-  assert.match(s, /seam\(ctx, c, 'a Temple member by the faction: hook/);
-  assert.match(s, /walk\(ctx, b, ORDER\.filter\(\(k\) => k !== LAST\)\)/, 'B walks six graces before asking');
-  assert.match(s, /f\.add\(`B, with six graces of seven/, 'a finished answer to B is a finding');
+  srcMatch(s, /from '\.\/_pilgrimage\.mjs'/);
+  srcMatch(s, /QUEST = 'tt_sevengraces'/);
+  srcMatch(s, /TULS = 'tuls valen'/);
+  srcMatch(s, /seam\(ctx, c, 'a Temple member by the faction: hook/);
+  srcMatch(s, /walk\(ctx, b, ORDER\.filter\(\(k\) => k !== LAST\)\)/, 'B walks six graces before asking');
+  srcMatch(s, /f\.add\(`B, with six graces of seven/, 'a finished answer to B is a finding');
   const lib = src('_pilgrimage.mjs');
-  assert.match(lib, /seam\(ctx, c, `the walk to /);
-  assert.match(lib, /seam\(ctx, c, `the offering /);
-  assert.match(lib, /bot\(c, `msgbox:\$\{n\}`/, 'the box is answered by its own button');
+  srcMatch(lib, /seam\(ctx, c, `the walk to /);
+  srcMatch(lib, /seam\(ctx, c, `the offering /);
+  srcMatch(lib, /bot\(c, `msgbox:\$\{n\}`/, 'the box is answered by its own button');
 });
 
 test('s1160 on the retail masters: the lines, the steward, the shrines and the planner agree', { skip: skipRetail(FILE) }, async () => {
@@ -33,7 +34,7 @@ test('s1160 on the retail masters: the lines, the steward, the shrines and the p
   const { INFO, TULS } = await import('../../wasm-build/mp-scenarios/s1160-temple-seven-graces.mjs' as string) as { INFO: { take: string[]; open: string; done: string[]; doneUntaken: string }; TULS: string };
   const { SHRINES, ORDER } = await import('../../wasm-build/mp-scenarios/_pilgrimage.mjs' as string) as {
     ORDER: string[];
-    SHRINES: Record<string, { quest: string; rec: string; line: string; cell: RegExp; offer?: [string, number][]; gold?: number; keeper?: { npc: string; stage: number; steps: { topic?: string; choice?: number; expectInfo?: string }[] } }>;
+    SHRINES: Record<string, { quest: string; rec: string; line: string; cell: RegExp; plain?: boolean; offer?: [string, number][]; gold?: number; keeper?: { npc: string; stage: number; steps: { topic?: string; choice?: number; expectInfo?: string }[] } }>;
   };
   // The topic: the take, the unfinished answer and the two finished ones, all for Temple speakers of rank 8.
   for (const id of INFO.take) {
@@ -66,6 +67,10 @@ test('s1160 on the retail masters: the lines, the steward, the shrines and the p
     assert.ok(new RegExp(`Journal ${s.quest} 100`, 'i').test(script), `${s.rec} writes ${s.quest} 100`);
     if (!s.keeper) for (const [item] of s.offer ?? []) assert.ok(new RegExp(`GetItemCount,?\\s*"?${item}"?`, 'i').test(script), `${s.rec} asks for ${item}`);
     if (s.gold) assert.ok(new RegExp(`GetItemCount Gold_001 >= ${s.gold}`, 'i').test(script), `${s.rec} asks for ${s.gold} gold`);
+    // OT3-1462: a script whose every MessageBox has no button shows the engine's transient message,
+    // never the interactive box activateShrine waits for: such a shrine is `plain` (and only such).
+    const asks = /MessageBox "[^"]*"[ \t]+"/i.test(script);
+    assert.equal(!!s.plain, !asks, `${s.rec}: plain is ${!!s.plain} but its script ${asks ? 'asks a question' : 'has only plain messages'}`);
     if (/GetButtonPressed/i.test(script)) assert.ok(/button == 0 \)[\s\S]*Journal/i.test(script), `${s.rec}: button 0 is the offering`);
     const land = landingOf(s.line);
     assert.ok(s.cell.test(land.cell), `${k}: the landing ${land.cell} is the cell the scenario waits for (${s.cell})`);

@@ -323,6 +323,8 @@ end
 
 -- env = { cameraPos() -> {x,y,z}, project(x,y,z) -> sx, sy | nil (behind the camera),
 --         create() -> element{show(text,x,y,style,alpha), hide(), destroy()}, posOf(obj) -> {x,y,z} | nil,
+--         optional: liveOf(obj) -> bool (OT3-1066: an enabled body in the viewer's own space),
+--         cellKey() -> the viewer's server cell key (OT3-1066: downed markers in our space only),
 --         optional: stealthOf(obj) -> {invis, cham} | nil, occluded(cam, pos) -> bool | nil, now() }
 -- Plates in the list may carry `sneak = true` (global.lua, from the pose flag).
 function M.new(env)
@@ -362,7 +364,7 @@ function M.new(env)
                 m[o.id] = { name = o.name, bleedMs = o.bleedMs, total = o.bleedTotalMs, paused = o.paused == true,
                     by = o.held and o.held.by or nil, at = t,
                     helpAt = o.helpAgoMs and (t - o.helpAgoMs / 1000) or nil,
-                    x = o.x, y = o.y, z = o.z }
+                    x = o.x, y = o.y, z = o.z, cellKey = o.cellKey } -- OT3-1066: drawn only in that space
             end
         end
         self.markers = m
@@ -393,18 +395,32 @@ function M.new(env)
         for _, p in ipairs(self.list) do
             -- OT3-278: a plate with no id (seen[nil] threw) blanked EVERY plate, every refresh.
             local pos = (type(p) == 'table' and p.id ~= nil) and env.posOf(p.obj) or nil
+            -- OT3-1066: a body that is not a live one in the viewer's own space gets no plate:
+            -- disabled (a refused remove leaves the old body disabled), or in another cell or
+            -- worldspace (its coordinates mean nothing here: an interior's are local).
+            if pos and env.liveOf and not env.liveOf(p.obj) then pos = nil end
             local mk = self.markers[p.id]
             if pos and (self.enabled or mk) then
                 seen[p.id] = true
-                -- A body lying down: the marker sits lower than a standing head.
+                -- A body lying down: the marker sits lower than a standing head. OT3-1066: so does
+                -- a DEAD one's name. A corpse lies a whole minute now (OT3-1076's wait) and its
+                -- plate stayed at head height, 120 u over the origin of a body flat on the ground:
+                -- a name in the air over nobody (s1300's 30 s frame from B: A's name hung over the
+                -- water, high above A's body lying on the shore).
+                local low = mk or (env.deadOf and env.deadOf(p.obj) == true)
+                local dz = low and M.BODY_Z or M.HEAD_Z
                 live[#live + 1] = { id = p.id, obj = p.obj, name = p.name, title = p.title, status = self.status[p.id], marker = mk,
-                    sneak = p.sneak == true, dz = mk and M.BODY_Z or M.HEAD_Z, level = p.level, friend = p.friend == true,
-                    pos = { x = pos.x, y = pos.y, z = pos.z + (mk and M.BODY_Z or M.HEAD_Z) } }
+                    sneak = p.sneak == true, dz = dz, level = p.level, friend = p.friend == true,
+                    pos = { x = pos.x, y = pos.y, z = pos.z + dz } }
             end
         end
         -- A downed player whose body we do not puppet (out of the plate list): where the server says they fell.
+        -- OT3-1066: only when they fell in OUR space. A party member is told of every down
+        -- (server downed.ts audience), and a marker stays while we change cell: its x/y/z in
+        -- another interior (or outdoors while we are in one) is a spot in ours where nobody lies.
+        local here = env.cellKey and env.cellKey() or nil
         for id, mk in pairs(self.markers) do
-            if not seen[id] and mk.x then
+            if not seen[id] and mk.x and (not env.cellKey or M.sameSpaceKey(here, mk.cellKey)) then
                 live[#live + 1] = { id = id, name = mk.name, marker = mk, pos = { x = mk.x, y = mk.y, z = (mk.z or 0) + M.BODY_Z } }
             end
         end
@@ -602,6 +618,59 @@ function M.new(env)
     return self
 end
 
+-- OT3-1066: IS A POINT IN FRONT OF THE CAMERA? camera.worldToViewportVector cannot say: its z is
+-- the DISTANCE from the camera (camerabindings.cpp sets vpCoords.z = |pos - camera|), never
+-- negative, and its x/y come through osg's perspective divide, which for a point BEHIND the
+-- camera (clip w < 0) mirrors it through the screen centre. The old `v.z <= 0` test therefore
+-- never culled anything: every player behind the viewer within MAX_DIST had a plate drawn at
+-- that mirrored spot in front, where nobody stands. Depth along the view direction decides
+-- instead; points closer than NEAR_PLANE (inside the near clip plane) are not drawn either.
+--
+-- OT3-1066 (release 2 proof, fb7ea79e): the first fix took the view direction from
+-- camera.viewportToWorldVector(centre). That binding returns inverse(view) * (0,0,-1) MINUS
+-- camera.getPosition(): a point ONE unit ahead of the view matrix's eye, less a position that is
+-- only the same eye when the two agree. In first person they do not, by design: updateCamera
+-- re-reads the head bone after the animation for the view (camera.cpp "It is a hack ... becomes
+-- different from mPosition"), while getPosition is Camera::update's mPosition; and the eye sits
+-- ~70 000 u from the origin in float. Against a 1-unit vector, any gap of a unit or more turns the
+-- "direction" round. The depth now comes from the very matrix worldToViewportVector projects
+-- with (camera.getViewTransform: mViewMatrix), as the point's eye-space z (OSG eye space looks
+-- down -z): in front iff z_eye < -NEAR_PLANE. One source for the cull and the projection.
+M.NEAR_PLANE = 1
+--- In front of the camera, from the point's eye-space z (the view transform applied to it).
+function M.inFrontEye(zEye)
+    zEye = tonumber(zEye)
+    if not zEye then return true end -- no view transform: the old behaviour
+    return zEye < -M.NEAR_PLANE
+end
+--- The view direction (unit) from the camera's yaw and pitch as openmw.camera gives them (the
+--- objects' convention: yaw 0 = +y, clockwise toward +x; pitch > 0 looks down): camera.cpp
+--- getOrient applied to +y. The fallback when the view transform cannot be read.
+function M.forwardOf(yaw, pitch)
+    yaw, pitch = tonumber(yaw) or 0, tonumber(pitch) or 0
+    local cp = math.cos(pitch)
+    return { x = math.sin(yaw) * cp, y = math.cos(yaw) * cp, z = -math.sin(pitch) }
+end
+-- cam = {x,y,z} the camera position, fwd = {x,y,z} the view direction (any length > 0).
+function M.inFront(cam, fwd, x, y, z)
+    if not (cam and fwd) then return true end -- no view direction known: the old behaviour
+    local fx, fy, fz = fwd.x, fwd.y, fwd.z
+    local len = math.sqrt(fx * fx + fy * fy + fz * fz)
+    if not (len > 0) then return true end
+    local depth = ((x - cam.x) * fx + (y - cam.y) * fy + (z - cam.z) * fz) / len
+    return depth > M.NEAR_PLANE
+end
+
+-- OT3-1066: do two server cell keys ("x,y" outdoors, the lowercased name indoors) name the same
+-- space -- one interior, or the exterior (whose coordinates are world-wide)? Unknown = no.
+local function isExteriorKey(k) return k:match('^%-?%d+,%-?%d+$') ~= nil end
+function M.sameSpaceKey(a, b)
+    if type(a) ~= 'string' or type(b) ~= 'string' or a == '' or b == '' then return false end
+    a, b = string.lower(a), string.lower(b)
+    if a == b then return true end
+    return isExteriorKey(a) and isExteriorKey(b)
+end
+
 -- The real engine environment, built lazily so the module loads (and is testable) without it.
 function M.engineEnv()
     -- OT3-278: the headless sim peer builds no UI at all (both callers in player.lua already
@@ -624,8 +693,34 @@ function M.engineEnv()
     -- OT3-1040: read once a frame (beginFrame), not once a projection: it is two engine calls,
     -- a layer search and two vectors, and update() projects up to MAX_PLATES heads a frame.
     local kx, ky = uiScale()
+    -- OT3-1066: the view, read once a frame with the GUI scale (beginFrame): the view transform
+    -- worldToViewportVector projects with (see M.inFrontEye). Without one, the camera's position
+    -- and its yaw/pitch (M.forwardOf), never viewportToWorldVector (not a clean direction).
+    local viewT, camP, camF = nil, nil, nil
+    local function viewFrame()
+        local okT, T = pcall(camera.getViewTransform)
+        viewT = okT and T or nil
+        if viewT then camP, camF = nil, nil; return end
+        local okP, p = pcall(camera.getPosition)
+        local okY, yaw = pcall(camera.getYaw)
+        local okI, pitch = pcall(camera.getPitch)
+        camP = okP and p or nil
+        camF = (okY and okI) and M.forwardOf(yaw, pitch) or nil
+    end
+    viewFrame()
+    local function eyeZ(v) return (viewT * v).z end
     -- obj.position behind a pcall without a new closure per call (posOf runs per plate per frame).
-    local function positionOf(obj) if obj:isValid() then return obj.position end end
+    -- OT3-1066: count 0 = removed (a despawned body: valid, still with its last position) or a
+    -- teleport in flight (the position is the old spot): no plate either way.
+    local function positionOf(obj) if obj:isValid() and obj.count ~= 0 then return obj.position end end
+    -- OT3-1066: the slow half's (RATE Hz) check that a body is one to plate: enabled, and in the
+    -- viewer's own space (the same interior, or the same exterior worldspace: Cell:isInSameSpace).
+    local okSelf, me = pcall(require, 'openmw.self')
+    local function liveCheck(obj)
+        if not obj:isValid() or obj.enabled == false then return false end
+        local c = me.cell
+        return c ~= nil and c:isInSameSpace(obj) == true
+    end
     local COLORS = {
         plate = util.color.rgb(0.95, 0.88, 0.7), down = util.color.rgb(0.96, 0.93, 0.85),
         held = util.color.rgb(0.91, 0.78, 0.42), help = util.color.rgb(0.91, 0.78, 0.42),
@@ -650,7 +745,7 @@ function M.engineEnv()
     end
     return {
         now = function() return okCore and core.getRealTime() or 0 end,
-        beginFrame = function() kx, ky = uiScale() end,
+        beginFrame = function() kx, ky = uiScale(); viewFrame() end,
         cameraPos = function()
             local ok, p = pcall(camera.getPosition)
             return ok and p or nil
@@ -659,6 +754,25 @@ function M.engineEnv()
             local ok, p = pcall(positionOf, obj)
             return ok and p or nil
         end,
+        -- OT3-1066: the viewer's cell as a server cell key (shared.cellKeyOf), for the downed markers.
+        cellKey = okSelf and me and function()
+            local ok, key = pcall(function()
+                local c = me.cell
+                if not c then return nil end
+                if c.isExterior then return c.gridX .. ',' .. c.gridY end
+                return string.lower(c.name)
+            end)
+            return ok and key or nil
+        end or nil,
+        -- OT3-1066: a dead body (types.Actor.isDead, as the puppets mirror reads it): its name lies low.
+        deadOf = okT and function(obj)
+            local ok, dead = pcall(function() return types.Actor.isDead(obj) end)
+            return ok and dead == true
+        end or nil,
+        liveOf = okSelf and me and function(obj)
+            local ok, live = pcall(liveCheck, obj)
+            return ok and live == true
+        end or nil,
         -- The effects mirrored onto the puppet (avatars.lua VISIBLE_EFFECT): what the body shows.
         stealthOf = okT and function(obj)
             local ok, fx = pcall(function() return types.Actor.activeEffects(obj) end)
@@ -677,8 +791,15 @@ function M.engineEnv()
             return ok and hit or nil
         end or nil,
         project = function(x, y, z)
-            local ok, v = pcall(camera.worldToViewportVector, util.vector3(x, y, z))
-            if not ok or not v or v.z <= 0 then return nil end
+            -- OT3-1066: behind the camera = no plate (v.z is a distance, never <= 0): the point's
+            -- depth in the projection's own view transform (M.inFrontEye), else M.inFront.
+            local p = util.vector3(x, y, z)
+            if viewT then
+                local okZ, ze = pcall(eyeZ, p)
+                if okZ and not M.inFrontEye(ze) then return nil end
+            elseif not M.inFront(camP, camF, x, y, z) then return nil end
+            local ok, v = pcall(camera.worldToViewportVector, p)
+            if not ok or not v then return nil end
             return v.x / kx, v.y / ky
         end,
         create = function()

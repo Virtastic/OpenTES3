@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-290: a world script's default action belongs to the activating player. The peer reports
 // it (ScriptDefaultActivate, `by`), the server relays it to that player only; the class table
 // tells clients which world scripts read OnActivate (worldOnActivate).

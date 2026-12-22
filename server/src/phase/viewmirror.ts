@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-723: THE CLIENT'S ENGINE HOLDS THE CHARACTER'S VIEW OF EVERY REF A SCRIPT CAN ENABLE.
 //
 // World::enable records a script note (and so the client's ObjectEnabled) only when the ref WAS
@@ -89,4 +89,53 @@ export function mirrorDelta(deps: ViewMirrorDeps, cellKey: string, refKey: strin
   const was = viewOf(before, base), now = viewOf(after, base);
   if (now === undefined || now === was) return undefined;
   return now;
+}
+
+/** Finding 117 (OT3-1580): the character's OWN object locals that some client-class script reads
+ *  from another object (member-reads.json: Therdon2Script at the smithy reads Therdon's `change`,
+ *  filed under the tavern). A character's locals reach their engine only with the cell they are
+ *  filed under (worldstate.ts cellStateBody), so after a relog that script read 0 until the other
+ *  cell loaded, and hid or showed its ref the wrong way. These go out with the full PhaseView
+ *  (`members`): cellKey -> refKey -> local -> value; the client loads the cell's store and sets them
+ *  as a replay (objects.lua). `reads(refKey)`: the locals read across objects (undefined = none).
+ *  `skip(cellKey)`: a cell whose state the player gets anyway (shown now, chargen). Bounded. */
+export const MAX_MEMBER_REPLAY = 512;
+export function memberReplay(own: Readonly<Record<string, Record<string, Record<string, number>>>> | undefined,
+  reads: (refKey: string) => ReadonlySet<string> | undefined, skip: (cellKey: string) => boolean,
+  menuWait?: (cellKey: string, refKey: string, name: string, value: number) => boolean): Record<string, Record<string, Record<string, number>>> {
+  const out: Record<string, Record<string, Record<string, number>>> = {};
+  let n = 0;
+  for (const [cellKey, refs] of Object.entries(own ?? {})) {
+    if (skip(cellKey)) continue;
+    for (const [refKey, vars] of Object.entries(refs ?? {})) {
+      const want = reads(refKey);
+      if (!want) continue;
+      for (const [name, value] of Object.entries(vars ?? {})) {
+        if (!want.has(name.toLowerCase()) || typeof value !== 'number' || n >= MAX_MEMBER_REPLAY) continue;
+        if (menuWait?.(cellKey, refKey, name, value) === true) continue; // finding 171
+        ((out[cellKey] ??= {})[refKey] ??= {})[name] = value;
+        n++;
+      }
+    }
+  }
+  return out;
+}
+
+/** OT3-1063 (finding 171): a character's own locals in one cell, less the values that only mean
+ *  "this object's MessageBox is waiting" (a shrine's QuestionState 10/20 filed before the fix):
+ *  replayed onto a fresh engine they leave the script polling an answer that never comes. */
+export function withoutMenuWaits(cellKey: string, refs: Record<string, Record<string, number>> | undefined,
+  menuWait: (cellKey: string, refKey: string, name: string, value: number) => boolean): Record<string, Record<string, number>> | undefined {
+  if (!refs) return refs;
+  let out: Record<string, Record<string, number>> | undefined;
+  for (const [refKey, vars] of Object.entries(refs)) {
+    for (const [name, value] of Object.entries(vars ?? {})) {
+      if (typeof value !== 'number' || !menuWait(cellKey, refKey, name, value)) continue;
+      out ??= { ...refs };
+      const kept = { ...(out[refKey] ?? {}) };
+      delete kept[name];
+      out[refKey] = kept;
+    }
+  }
+  return out ?? refs;
 }

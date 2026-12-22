@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M6 quest layer (PROTOCOL.md §M6): shared journal, MWScript globals/locals, factions,
 // crime, and the dialogue lock. Sharing is a POLICY decision and lives in the `sharing`
 // plugin — this module asks the hook bus per family and only mechanises the arbitration:
@@ -22,10 +22,11 @@ import { cellsVisible } from './movement';
 import { partyNear } from '../phase/partyphase';
 import { cellMapFull, type CellStore, type FactionState } from '../persist/cellstore';
 import type { PlayerDoc, PlayerStore } from '../persist/playerstore';
-import { daysPassed } from './worldtime';
+import { calendarAfter, daysPassed } from './worldtime';
 import { log } from '../log';
 import { cureCheck } from './curecheck';
 import { blessings } from './blessings';
+import { statRaises } from './statraises';
 import { hintGold } from './economy';
 import { itemSources } from './itemsource';
 import type { ScriptClassLists } from './content-table';
@@ -122,6 +123,8 @@ export const MAX_CAMPAIGN_GLOBALS = 4096;
 const MAX_TOPIC_ID = 64;
 const MAX_TOPICS_PER_EVENT = 64;
 const MAX_TOPICS = 4096; // backlog 51: persisted per campaign doc
+const MAX_CREDITED_ITEMS = 2000; // OT3-1063 finding 096: retail has 436 item stages
+const LOCAL_CREDIT_MS = 5_000; // OT3-1063 finding 096: a result's Set and its Journal land together
 const MAX_TOPIC_LOG = 2000; // OT3-278 (state F4): Topics-tab entries kept, most recent last
 const MAX_TOPIC_ENTRIES_PER_EVENT = 64;
 const MAX_REACTIONS = 512; // OT3-278 (state F7)
@@ -168,6 +171,9 @@ const SCRIPT_VAR = /^[A-Za-z0-9_]{1,32}$/;
 
 export interface QuestCtx {
   roster: Roster;
+  /** OT3-1063 finding 100: the part of a rest offset the character's clock applies (worldtime.ts
+   *  clockOffsetHours under the configured rules). Absent = the world's calendar (unit tests). */
+  clockOffsetOf?(hours: number): number;
   cells: CellStore;
   players: PlayerStore;
   // Quest ids permitted to regress (operator config, surfaced via the plugin).
@@ -205,7 +211,11 @@ export interface QuestCtx {
   noteAnomaly?(accountKey: string, kind: string): void;
   /** OT3-566: does what the world knows contradict this human's claim that `ref` is in `cellKey`
    *  (worldstate.ts refClaim, which logs and counts a refusal)? undefined = no contradiction. */
-  refClaim?(player: Player, name: string, cellKey: string, ref: ObjRef, mode: 'touch' | 'see'): 'elsewhere' | 'far' | undefined;
+  refClaim?(player: Player, name: string, cellKey: string, ref: ObjRef, mode: 'touch' | 'see', seeFrom?: string): 'elsewhere' | 'far' | undefined;
+  /** OT3-1063 finding 067: is `refKey` in `p`'s OWN world (worldstate.ts ownWorldAgrees)? False
+   *  only for a party follower (or stronghold guest) looking at an object the anchor's facts put
+   *  there or took away. */
+  ownWorldAgrees?(p: Player, cellKey: string, refKey: string): boolean;
   // OT3-105: is this player in a menu/dialogue right now (busy.ts)? Counts as presence for credit.
   busyOf?(player: Player): boolean;
   // OT3-90: party accounts for an account, itself included (social.ts partyMembers).
@@ -217,6 +227,48 @@ export interface QuestCtx {
   // OT3-661: an index the content sets with no journal record (a script's Journal call): a real
   // stage for helper gold and party credit, but not in questStages (the 'adjacent' rule's list).
   unlistedStage?(questId: string, idx: number): boolean;
+  /** OT3-1463: stages `a` and `b` of the quest are written in different arms of one script if/else
+   *  (MT_WritSaren 80 seen / 90 unseen): reaching one never passes through the other. */
+  alternativeStages?(questId: string, a: number, b: number): boolean;
+  // OT3-1063 (finding 085): the topics the stage's own dialogue adds (AddTopic beside its Journal);
+  // party credit hands them on with the stage. Lowercased quest id.
+  stageTopics?(questId: string, idx: number): readonly string[] | undefined;
+  // OT3-1063 (finding 086): the faction reputation and rank the stage's writers always give with it
+  // (ModPCFacRep / PCRaiseRank beside its Journal); party credit hands them on. Lowercased quest id.
+  stageStanding?(questId: string, idx: number): { rep: Readonly<Record<string, number>>; raise: readonly string[]; join?: readonly string[] } | undefined;
+  // OT3-1063 (finding 087): the story globals every writer of the stage sets with it (a constant,
+  // or an increment of the global's own value); party credit hands them on. Lowercased quest id.
+  /** OT3-1063 (finding 093): is `idx` a finishing stage of the quest / a finishing stage that is a
+   *  choice (two endings set one story global to different values)? Lowercased quest id. */
+  finishingStage?(questId: string, idx: number): boolean;
+  choiceStage?(questId: string, idx: number): boolean;
+  /** OT3-1063 (finding 108): is `idx` a stage only the sleeper's own dream writes (A1_Dreams)? */
+  dreamStage?(questId: string, idx: number): boolean;
+  /** OT3-1063 (finding 110): is `idx` written only while the writer is a vampire or werewolf (or cured)? */
+  bodyStage?(questId: string, idx: number): boolean;
+  /** OT3-1063 (finding 111, OT3-1568): is `idx` written by a line that also moves the writer elsewhere (TR_SothaSil 20)? */
+  journeyStage?(questId: string, idx: number): boolean;
+  /** OT3-1063 (finding 094): are `a` and `b` different answers to one dialogue Choice of the quest
+   *  (phase-quests.json `choices`)? / does finishing stage `a` go on to finishing stage `b` by its own
+   *  effects (`chains`: BM_WolfGiver 110 -> 120, so not two endings)? Lowercased quest id. */
+  choiceBetween?(questId: string, a: number, b: number): boolean;
+  endingContinues?(questId: string, a: number, b: number): boolean;
+  stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>> } | undefined;
+  /** OT3-1063 (finding 095): the items (record id -> count) the stage's writer hands the player with it. */
+  stageItems?(questId: string, idx: number): Readonly<Record<string, number>> | undefined;
+  /** OT3-1063 (finding 109): the spells the stage's writer adds to / removes from the player beside it
+   *  (A2_3_CorprusCure 50: corprus off, the immunities on), and the hook that applies them to a member. */
+  stageSpells?(questId: string, idx: number): { readonly add: readonly string[]; readonly remove: readonly string[] } | undefined;
+  creditSpells?(m: Player, add: readonly string[], remove: readonly string[], questId: string, idx: number): void;
+  /** OT3-1063 (finding 095): put a credited stage's item on a party member (ledgered, AdminGive). */
+  creditItem?(m: Player, item: string, count: number, questId: string, idx: number): void;
+  /** OT3-1063 (finding 096): the sources that write the stage (`info:..`, `script:..`): an item one of
+   *  them gives is credited to a character once, whichever of its stages credits it. */
+  stageWriters?(questId: string, idx: number): readonly string[] | undefined;
+  /** OT3-1063 (finding 096): the speaker's locals that stop the stage's item-giving line from playing twice. */
+  stageLocals?(questId: string, idx: number): readonly string[] | undefined;
+  /** OT3-1063 (finding 097): the quest-driver global scripts the stage's writer starts (All_Hortator). */
+  stageScripts?(questId: string, idx: number): readonly string[] | undefined;
   // OT3-676: a human's own journal write of (quest, index) was just stored; and a human's
   // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
   /** `via` (OT3-717): a dialogue result's write (the character is talking, or just let go) or a
@@ -251,6 +303,9 @@ export interface QuestCtx {
   /** OT3-153: with the class table off, the client-class ids a human's client keeps filed outside
    *  a conversation ([sharing] ownLocalScripts, ownLocalScriptIds); empty/undefined = none. */
   ownLocalScripts?(): readonly string[] | undefined;
+  /** OT3-1063 (finding 171): this value of this content ref's local only means "its MessageBox is
+   *  waiting for an answer" (ContentTable.isMenuWait, menu-locals.json): never filed. */
+  menuWait?(cellKey: string, refKey: string, name: string, value: number): boolean;
   // OT3-284: the globals client-class (quest) scripts read or write (content-table storyGlobals),
   // lowercased; undefined = script classes off or no table = today's shared campaign seed.
   storyGlobals?(): ReadonlySet<string> | undefined;
@@ -284,6 +339,11 @@ export interface QuestCtx {
   // keeps (the peer names the script: quests.lua flushMemberVars) -- 'observe' (default): counted
   // and logged, handled as before; 'drop': not filed, attributed or relayed. See memberVar.
   peerClientLocals?(): 'observe' | 'drop';
+  // Finding 130 (OT3-1594): member-writes.json -- a client-class script on a ref in `from` writes
+  // `name` of `refKey` in another cell (core/content-table.ts memberWriteAllowed). Absent = none.
+  memberWriteAllowed?(from: string, cellKey: string, refKey: string, name: string): boolean;
+  // The same table as rows, sent to every human client at join (MemberWrites) so it watches them.
+  memberWriteList?(): readonly { from: string; cellKey: string; refKey: string; vars: string[] }[];
 }
 
 // OT3-282: ids per ScriptClasses frame. Each id is 2 LSER nodes, so 8000 is ~16k of the 65,536
@@ -310,6 +370,17 @@ export function presentForCredit(m: Pick<Player, 'lastInputAt' | 'lastActivityAt
 }
 
 type JournalLogEntry = NonNullable<PlayerDoc['journalLog']>[number];
+
+/** OT3-1063 (finding 011): a JournalEntry's `actor`, the speaker whose dialogue wrote the entry
+ *  (an NPC record's name: retail's longest is under 32 characters). Anything else is no speaker:
+ *  the replay then uses the player, as before. Control characters are refused, not stripped. */
+export const MAX_SPEAKER_NAME = 64;
+export function speakerArg(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const t = v.trim();
+  if (t === '' || t.length > MAX_SPEAKER_NAME || /[\u0000-\u001f\u007f]/.test(t)) return undefined;
+  return t;
+}
 
 function index(v: LValue | undefined): number | undefined {
   const n = finite(v);
@@ -348,6 +419,12 @@ export function oneKeyPerGlobal(globals: Record<string, number>): void {
   }
 }
 const SCRIPT_START_CREDIT_MS = 60_000;
+// Finding 072: how long after a cell change a member write may still name the cell left.
+const MEMBER_LEFT_GRACE_MS = 5_000;
+// Finding 130 (OT3-1594): rows of member-writes.json sent at join (retail has 12).
+const MAX_MEMBER_WRITE_ROWS = 1024;
+// Finding 131 (OT3-1595): how long after a global script stopped its cross-cell writes are accepted.
+const SCRIPT_STOP_GRACE_MS = 10_000;
 
 export class Quests {
   // refKey -> everyone talking to that NPC right now (OT3-155: a conversation is not a lock;
@@ -536,15 +613,20 @@ export class Quests {
     if (player.system === true) return;
     if (!cellsVisible(player.cellKey, cellKey)) { this.drop(player, 'ObjectActivated', 'activation from afar'); return; }
     player.questTriggerAt = Date.now();
+    this.noteBorrowedUse(player, cellKey, ref, 'ObjectActivated'); // OT3-1063 finding 067
     this.noteMemberTouch(player, cellKey, ref.key); // OT3-319
     // OT3-945: a shrine's (altar's, standing stone's) script casts its blessing on this client next:
     // the spells THIS content ref casts may land as the player's own active spells (blessings.ts).
     // Not the client's `rid`: the ref the table knows, in the named cell and in reach.
     const casts = ref.kind === 'ref' ? blessings.castsOf?.(cellKey, ref.key) : undefined;
-    const real = casts !== undefined && this.ctx.refClaim?.(player, 'ObjectActivated', cellKey, ref, 'touch') === undefined;
+    // Finding 192: the stats THIS content ref's script raises (the Bittercup), same rule.
+    const raises = ref.kind === 'ref' ? statRaises.raisesOf?.(cellKey, ref.key) : undefined;
+    const claimed = (casts !== undefined || raises !== undefined) && this.ctx.refClaim?.(player, 'ObjectActivated', cellKey, ref, 'touch') === undefined;
+    const real = casts !== undefined && claimed;
     // OT3-322: a shrine's cast is a cure cause. OT3-949: the same ref's spells, never the `rid`.
     cureCheck.noteActivate(player, real ? casts : undefined);
     if (real) blessings.noteActivated(player, cellKey, ref.key);
+    if (raises !== undefined && claimed) statRaises.noteActivated(player, cellKey, ref.key);
   }
 
   // OT3-95: a client activated an object whose local script is WORLD-class (scripts/mp/
@@ -563,6 +645,7 @@ export class Quests {
     const miss = this.ctx.refClaim?.(player, 'ScriptActivate', cellKey, ref, 'touch');
     if (miss !== undefined) { this.drop(player, 'ScriptActivate', miss === 'far' ? 'object out of reach' : 'object is not in the named cell'); return; }
     player.questTriggerAt = Date.now();
+    this.noteBorrowedUse(player, cellKey, ref, 'ScriptActivate'); // OT3-1063 finding 067
     const holderId = this.ctx.holderOf?.(cellKey);
     const holder = holderId === undefined ? undefined : this.ctx.roster.get(holderId);
     if (!holder || holder.system !== true) {
@@ -573,6 +656,36 @@ export class Quests {
       return;
     }
     holder.peer.sendEvent('ScriptActivate', { ...objRefToJs(ref), cellKey, by: player.id });
+  }
+
+  // (OT3-1479: the log line's field is `via`, not `event`: a field named event replaces the line's own event name, and s1344 never saw quest.use_not_own_world.)
+  // OT3-1063 FINDING 067: AN OBJECT FROM THE ANCHOR'S WORLD WRITES NOTHING INTO A FOLLOWER'S
+  // STORY. A party member co-present with the anchor sees the anchor's world (OT3-273), so they
+  // can read the Note to Amaya the anchor's dialogue enabled, and its OnActivate (AmayaJournal:
+  // `Journal A2_4_MiloGone 10`, no other check) runs on their own engine and writes the anchor's
+  // story beat into their journal. Finding 066 kept such an actor's OnDeath from them; this is
+  // the same rule for a use: a journal stage the follower's engine reports within
+  // BORROWED_USE_MS of using an object their own world does not have is refused and their engine
+  // put back to their character's stage (as for a bystander's kill stage, OT3-877). The use
+  // itself (reading, opening, the default action) is untouched.
+  static readonly BORROWED_USE_MS = 3000;
+  private readonly borrowedUse = new WeakMap<Player, { cellKey: string; refKey: string; at: number }>();
+
+  private noteBorrowedUse(player: Player, cellKey: string, ref: ObjRef, name: string): void {
+    if (ref.kind !== 'ref' || !this.ctx.ownWorldAgrees || this.ctx.ownWorldAgrees(player, cellKey, ref.key)) {
+      this.borrowedUse.delete(player);
+      return;
+    }
+    this.borrowedUse.set(player, { cellKey, refKey: ref.key, at: Date.now() });
+    log('info', 'quest.use_not_own_world', { from: player.name, via: name, cellKey, refKey: ref.key });
+  }
+
+  /** The borrowed object `player` used within the window, if any. */
+  private borrowedUseOf(player: Player, now = Date.now()): { cellKey: string; refKey: string } | undefined {
+    const u = this.borrowedUse.get(player);
+    if (u === undefined) return undefined;
+    if (now - u.at > Quests.BORROWED_USE_MS) { this.borrowedUse.delete(player); return undefined; }
+    return u;
   }
 
   // OT3-290: A WORLD SCRIPT'S DEFAULT ACTION IS THE ACTIVATING PLAYER'S. The peer ran the
@@ -953,6 +1066,12 @@ export class Quests {
         started.push(...keep);
       }
     }
+    if (stopped.length > 0) { // finding 131 (OT3-1595)
+      const at = (player.scriptsStoppedAt ??= new Map());
+      const now = Date.now();
+      for (const [k, t] of at) if (now - t > SCRIPT_STOP_GRACE_MS) at.delete(k);
+      for (const s of stopped.slice(0, 64)) at.set(s, now);
+    }
     this.ctx.players.update(player.charId, (doc) => {
       doc.scripts = apply(doc.scripts);
       // OT3-278: a stopped script's locals go with it (a fresh StartScript starts fresh).
@@ -1095,6 +1214,7 @@ export class Quests {
     const questId = str(body.get('questId'));
     const idx = index(body.get('index'));
     const actorRefId = body.get('actorRefId');
+    const speaker = speakerArg(body.get('actor')); // OT3-1063 finding 011
     // OT3-292: a bystander's kill-reached stage (its engine ran the dead NPC's OnDeath too) is
     // not theirs: observed, or refused before any reward hint under enforce.
     if (questId && idx !== undefined && this.ctx.killEffects && !this.ctx.killEffects.allowJournal(player, questId, idx)) {
@@ -1106,6 +1226,15 @@ export class Quests {
       const mine = this.storedStage(player.charId, questId);
       if (mine !== idx) player.peer.sendEvent('JournalEntry', { questId, index: mine ?? 0, regress: true });
       log('info', 'quest.kill_journal_corrected', { questId, refused: idx, to: mine ?? 0, from: player.name });
+      return;
+    }
+    // OT3-1063 finding 067: a stage written by an object only the anchor's world has.
+    // A conversation's stage (the follower talking, in their own story) is never one.
+    const borrowed = player.system === true || !questId || idx === undefined || this.holdsDialogue(player.id) ? undefined : this.borrowedUseOf(player);
+    if (borrowed !== undefined) {
+      const mine = this.storedStage(player.charId, questId!);
+      if (mine !== idx) player.peer.sendEvent('JournalEntry', { questId, index: mine ?? 0, regress: true });
+      log('info', 'quest.use_journal_corrected', { questId, refused: idx, to: mine ?? 0, from: player.name, cellKey: borrowed.cellKey, refKey: borrowed.refKey });
       return;
     }
     hintGold(player, 'quest'); // OT3-189: a reward lands in the next declaration
@@ -1158,12 +1287,19 @@ export class Quests {
       // Max: the one peer runs every character's scripts, so its lower stage is another
       // character's state, not this one's restart.
       for (const h of credited) {
+        // OT3-1063 finding 067: a world-class OnActivate the follower forwarded (ScriptActivate)
+        // for an object only the anchor's world has names the follower as its causer.
+        const borrowed = body.get('charId') !== undefined ? this.borrowedUseOf(h) : undefined;
+        if (borrowed !== undefined) {
+          log('info', 'quest.use_journal_corrected', { questId, refused: idx, to: this.storedStage(h.charId, questId) ?? 0, from: h.name, cellKey: borrowed.cellKey, refKey: borrowed.refKey, peer: true });
+          continue;
+        }
         this.ctx.players.update(h.charId, (doc) => {
           const log = (doc.journal ??= {});
           log[questId] = Math.max(log[questId] ?? -1, idx);
-          this.logEntry(doc, questId, idx);
+          this.logEntry(doc, questId, idx, speaker);
         }, 'now');
-        h.peer.sendEvent('JournalEntry', { questId, index: idx });
+        h.peer.sendEvent('JournalEntry', { questId, index: idx, ...(speaker ? { actor: speaker } : {}) });
       }
       // OT3-283: no causer named (or nobody to credit) -- counted in omwmp_event_causers_total
       // {event="JournalEntry",source="unattributed"} too; `credited` is the fallback's reach.
@@ -1193,12 +1329,12 @@ export class Quests {
     // took it. A quest step a player has earned must survive the next instant.
     this.ctx.players.update(player.charId, (doc) => {
       (doc.journal ??= {})[questId] = idx;
-      this.logEntry(doc, questId, idx);
+      this.logEntry(doc, questId, idx, speaker);
     }, 'debounced');
     // OT3-676: the enables this stage's result script makes are this character's, whether or not
     // its engine reports them (a ref it holds enabled already reports nothing).
     this.ctx.stageReached?.(player, questId, idx, this.talkingOrJustTalked(player.id) ? 'dialogue' : 'script');
-    if (!regressing) this.creditParty(player, questId, idx);
+    if (!regressing) this.creditParty(player, questId, idx, speaker);
   }
 
   // OT3-90: party credit. A member gets the stage the writer just reached when they are
@@ -1249,7 +1385,68 @@ export class Quests {
     return stages === undefined || stages.includes(idx) || this.ctx.unlistedStage?.(questId.toLowerCase(), idx) === true;
   }
 
-  private creditParty(player: Player, questId: string, idx: number): void {
+  /** OT3-1063 (finding 086): the faction standing a credited stage gives (FG_SilenceMagistrate
+   *  100's "ModPCFacRep 10", the Blades' PCRaiseRank). The member's journal now says the quest is
+   *  done, so the giver will never give it them again: without this the guild's reward for the
+   *  quest was lost for good. Only a member in good standing in that faction gets it (the dialogue
+   *  that gives it is filtered to members); a rank never goes past the faction's last. The server
+   *  writes the doc and sends the member's client the new state (its applier caches it, so the
+   *  client's next diff echoes nothing). */
+  private creditStanding(m: Player, questId: string, idx: number): void {
+    const st = this.ctx.stageStanding?.(questId.toLowerCase(), idx);
+    if (!st) return;
+    const changed: Array<{ factionId: string; rank: number; reputation?: number; expelled?: boolean }> = [];
+    const join = st.join ?? [];
+    this.ctx.players.update(m.charId, (doc) => {
+      // OT3-1063 (finding 088): the faction the stage's dialogue joins (A1_1_FindSpymaster 14's
+      // PCJoinFaction "Blades", A2_1_MeetSulMatuul 45's Ashlanders). The member's journal is past
+      // the line that joins, so without this they could never join: no Blades trainers, and every
+      // later PCRaiseRank skipped them. Never a faction that expelled them; a member keeps their rank.
+      for (const f of join) {
+        const had = doc.factions?.[f];
+        if (had && (had.rank >= 1 || had.expelled === true)) continue;
+        const next = { ...(had ?? {}), rank: 1, reputation: had?.reputation ?? 0 };
+        (doc.factions ??= {})[f] = next;
+        changed.push({ factionId: f, ...next });
+      }
+      for (const f of new Set([...Object.keys(st.rep), ...st.raise])) {
+        const had = doc.factions?.[f];
+        if (!had || had.rank < 1 || had.expelled === true) continue;
+        const max = this.ctx.factionRanks?.(f);
+        const rank = st.raise.includes(f) && (typeof max !== 'number' || had.rank < max) ? had.rank + 1 : had.rank;
+        const add = st.rep[f] ?? 0;
+        const reputation = add > 0 ? Math.min(MAX_FACTION_REP, (had.reputation ?? 0) + add) : had.reputation;
+        if (rank === had.rank && reputation === had.reputation) continue;
+        const next = { ...had, rank, ...(reputation !== undefined ? { reputation } : {}) };
+        (doc.factions ??= {})[f] = next;
+        const at = changed.findIndex((c) => c.factionId === f);
+        if (at >= 0) changed.splice(at, 1);
+        changed.push({ factionId: f, ...next });
+      }
+    }, 'now');
+    for (const c of changed) {
+      m.peer.sendEvent('FactionUpdate', c);
+      log('info', 'quest.party_credit_standing', { questId, index: idx, to: m.name, faction: c.factionId, rank: c.rank, reputation: c.reputation });
+    }
+  }
+
+  /** OT3-1063 (finding 087): the [name, value] pairs a credited stage sets in member `m`'s story
+   *  globals. Never a time, client, body (CHARACTER_GLOBALS) or world global; an increment counts
+   *  from the member's own value (stored, else the content's default, else 0). */
+  private creditGlobals(m: Player, questId: string, idx: number): Array<[string, number]> {
+    const st = this.ctx.stageGlobals?.(questId.toLowerCase(), idx);
+    if (!st) return [];
+    const out: Array<[string, number]> = [];
+    const ok = (g: string): boolean => !TIME_GLOBALS.has(g) && !CLIENT_GLOBALS.has(g) && !CHARACTER_GLOBALS.has(g) && !this.isWorldGlobal(g);
+    for (const [g, v] of Object.entries(st.set)) if (ok(g)) out.push([g, v]);
+    for (const [g, n] of Object.entries(st.add)) {
+      if (!ok(g) || st.set[g] !== undefined) continue;
+      out.push([g, (this.storedGlobal(m.charId, g) ?? this.ctx.globalDefault?.(g) ?? 0) + n]);
+    }
+    return out;
+  }
+
+  private creditParty(player: Player, questId: string, idx: number, speaker?: string): void {
     const members = this.ctx.partyMembers?.(player.accountKey) ?? [];
     const now = Date.now();
     // OT3-660: a stage the quest's content does not have (a modified client's made-up index) is
@@ -1266,6 +1463,57 @@ export class Quests {
       if (!m || !this.creditEligible(player, m, now)) continue;
       const have = this.ctx.players.getCached(m.charId)?.journal?.[questId];
       if (have === undefined || have >= idx) { this.ctx.helperReward?.(player, m, questId, idx); continue; } // OT3-91
+      // OT3-1063 (finding 093): an ending is each character's own. A member who already finished
+      // the quest on one ending is never moved to another ending (CO_Choice 40, Falco, is below 50, Carnius: "only
+      // forward" alone flipped them to the friend's side and set their ColonySide 2), and a stage
+      // that is a choice (CO_Choice 40/50) is never made for a member who has not made it.
+      const ql = questId.toLowerCase();
+      // OT3-1063 (finding 094): a member on one answer of a dialogue Choice (MV_InnocentAshlanders 80, refused the
+      // hides) is never moved to the friend's other answer (85, accepted), and an ending that goes on to a later
+      // one by its own script (BM_WolfGiver 110 -> 120) is not two endings.
+      const endToEnd = this.ctx.finishingStage?.(ql, have) === true && this.ctx.finishingStage?.(ql, idx) === true && this.ctx.endingContinues?.(ql, have, idx) !== true;
+      if (endToEnd || this.ctx.choiceStage?.(ql, idx) === true || this.ctx.choiceBetween?.(ql, have, idx) === true) {
+        log('info', 'quest.party_credit_choice', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
+      // OT3-1063 (finding 108): a dream is the sleeper's own (Sleepers' A1_Dreams 1-15, the Wild
+      // Hunt's BM_WildHunt 20). A friend awake beside them was moved past their own dream, which
+      // then never came: each is a one-time message the script shows only below that stage.
+      if (this.ctx.dreamStage?.(ql, idx) === true) {
+        log('info', 'quest.party_credit_dream', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
+      // OT3-1063 (finding 110): a stage written only behind a test of the writer's own body (PCWerewolf,
+      // PCVampire, IsWerewolf: Lycanthropycure's BM_Lycanthropycure 20, Molag Bal's MS_VampireCure 50,
+      // the werewolf dreams, the clan stages) is the writer's own cure or transformation. Credited, the
+      // friend's journal moved on while their own PCWerewolf/PCVampire (never credited) stayed, so their
+      // own cure never came (the scroll runs only below 20).
+      if (this.ctx.bodyStage?.(ql, idx) === true) {
+        log('info', 'quest.party_credit_body', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
+      // OT3-1063 (finding 111, OT3-1568): a stage written by a line that also moves the writer (Almalexia's
+      // "must be stopped": Journal TR_SothaSil 20 + StartScript SothaSilTeleport, the only way into the
+      // Clockwork City, offered only at TR_SothaSil == 10). Credited, the friend stayed behind with a
+      // journal past the offer and could never make the trip. It stays theirs to take.
+      if (this.ctx.journeyStage?.(ql, idx) === true) {
+        log('info', 'quest.party_credit_journey', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
+      // OT3-1063 (finding 112): under 'any', a jump over a stage the friend must take themselves (a
+      // dream, a body-state stage, a journey, an ending choice: the skips above) is refused like that
+      // stage would be. TR_SothaSil 10 -> 50 crossed the Clockwork City trip (20) the rule above keeps
+      // theirs, and they were left in Mournhold past it. 'adjacent' already refuses every jump.
+      const own = this.ownStagesCrossed(ql, have, idx);
+      if (own.length > 0) {
+        log('info', 'quest.party_credit_crosses_own', { questId, index: idx, have, own, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
       const gap = this.creditGap(questId, have, idx);
       if (gap.length > 0) {
         log('info', 'quest.party_credit_gap', { questId, index: idx, have, skipped: gap, from: player.name, to: m.name });
@@ -1273,13 +1521,102 @@ export class Quests {
         m.peer.sendEvent('ChatMessage', serverLine(msg('srv.party.quest_behind', { quest: questId })));
         continue;
       }
+      // OT3-1063 (finding 085): the topics the writer's dialogue added with this stage (EB_Express
+      // 20's "delivery for Llaalam Dredil"). The member did not hear that dialogue, so without them
+      // the journal sends them to someone who has nothing to say about it.
+      const topics = this.ctx.stageTopics?.(questId.toLowerCase(), idx) ?? [];
+      // OT3-1063 (finding 087): the story globals the stage's writer sets with it (BM_Smugglers
+      // 30's LuciusChosen, TR_Blade 60's BladeFix): the dialogue after the stage filters on them.
+      const globals = this.creditGlobals(m, questId, idx);
       this.ctx.players.update(m.charId, (doc) => {
         (doc.journal ??= {})[questId] = idx;
-        this.logEntry(doc, questId, idx);
+        this.logEntry(doc, questId, idx, speaker);
+        if (topics.length > 0) {
+          const set = new Set(doc.topics ?? []);
+          for (const t of topics) set.add(t);
+          doc.topics = [...set].slice(-MAX_TOPICS);
+        }
+        for (const [name, value] of globals) putDocGlobal((doc.globals ??= {}), name, value);
       }, 'now');
-      m.peer.sendEvent('JournalEntry', { questId, index: idx });
+      m.peer.sendEvent('JournalEntry', { questId, index: idx, ...(speaker ? { actor: speaker } : {}) });
+      if (topics.length > 0) {
+        m.peer.sendEvent('TopicsLearned', { topics: [...topics] });
+        // Logged so a run can tell "never sent" from "sent, not applied" (s1552 on f694ab05 could not).
+        log('info', 'quest.party_credit_topics', { questId, index: idx, to: m.name, topics: [...topics] });
+      }
+      for (const [name, value] of globals) m.peer.sendEvent('GlobalVarUpdate', { name, value });
+      if (globals.length > 0) log('info', 'quest.party_credit_globals', { questId, index: idx, to: m.name, globals: Object.fromEntries(globals) });
+      this.creditStanding(m, questId, idx);
+      // OT3-1063 (finding 095): the items the stage's dialogue hands over (B8_MeetVivec 50's
+      // Wraithguard). The member's journal is past the line that gives them, so without this a
+      // quest item was lost for good (no Wraithguard: the main quest could not be finished).
+      // OT3-1063 (finding 096): once per writer and item. One line can write several stages
+      // (Athyn Sarethi's Hortator package writes B5_RedoranHort 50 and B8_MeetVivec 1: two credits,
+      // one ring), and a quest whose journal may move back is credited again: the ledger on the
+      // member's doc keeps each line's item to the one copy the line itself gives.
+      const items = Object.entries(this.ctx.stageItems?.(ql, idx) ?? {});
+      if (items.length > 0) {
+        const writers = this.ctx.stageWriters?.(ql, idx)?.filter((w) => w.length > 0) ?? [];
+        const keys = writers.length > 0 ? writers : [`stage:${ql}:${idx}`];
+        const give: Array<[string, number]> = [];
+        this.ctx.players.update(m.charId, (doc) => {
+          const had = new Set(doc.creditedItems ?? []);
+          for (const [item, count] of items) {
+            if (keys.some((k) => had.has(`${k}|${item}`))) {
+              log('info', 'quest.party_credit_item_had', { questId, index: idx, to: m.name, item });
+              continue;
+            }
+            for (const k of keys) had.add(`${k}|${item}`);
+            give.push([item, count]);
+          }
+          if (give.length > 0) doc.creditedItems = [...had].slice(-MAX_CREDITED_ITEMS);
+        }, 'now');
+        for (const [item, count] of give) {
+          this.ctx.creditItem?.(m, item, count, questId, idx);
+          log('info', 'quest.party_credit_item', { questId, index: idx, to: m.name, item, count });
+        }
+      }
+      // OT3-1063 (finding 109): the spells the line gives or takes with the stage. Divayth Fyr's potion
+      // (A2_3_CorprusCure 50) is the only cure for Corprus: a member moved past it by a friend's drink
+      // got the journal's "cured" and kept the disease for good (his potion topic says "It worked" from 50).
+      const sp = this.ctx.stageSpells?.(ql, idx);
+      if (sp && (sp.add.length > 0 || sp.remove.length > 0)) {
+        this.ctx.creditSpells?.(m, sp.add, sp.remove, questId, idx);
+        log('info', 'quest.party_credit_spells', { questId, index: idx, to: m.name, add: [...sp.add], remove: [...sp.remove] });
+      }
+      // OT3-1063 (finding 096): the speaker's locals that stop the item line from playing twice
+      // (Baladas's givenReward): the writer's own write of them goes onto the member too.
+      const locals = this.ctx.stageLocals?.(ql, idx) ?? [];
+      if (locals.length > 0) this.creditLocals(player, m, locals);
+      // OT3-1063 (finding 097): the quest-driver scripts the writer starts with the stage (MoonAndStar's
+      // All_Hortator and All_Nerevarine: they write B8_All_Hortator 50 once the three Houses have named
+      // the character; the stronghold timers that build it). Never run for the member, their quest never
+      // moved on. They run on the member's own engine and are kept on their character (backlog 219).
+      const scripts = this.ctx.stageScripts?.(ql, idx) ?? [];
+      if (scripts.length > 0) {
+        this.ctx.players.update(m.charId, (doc) => {
+          const set = new Set(doc.scripts ?? []);
+          for (const s of scripts) set.add(s);
+          doc.scripts = [...set].slice(0, MAX_SCRIPTS);
+        }, 'now');
+        for (const script of scripts) m.peer.sendEvent('ClientScriptStart', { script });
+        log('info', 'quest.party_credit_scripts', { questId, index: idx, to: m.name, scripts: [...scripts] });
+      }
       log('info', 'quest.party_credit', { questId, index: idx, from: player.name, to: m.name });
     }
+  }
+
+  /** OT3-1063 (finding 112): the stages strictly between `have` and `idx` that party credit never
+   *  hands a member (dream 108, body 110, journey 111, ending choice 093), whatever the rule. The other
+   *  arm of the same if/else as idx (OT3-1463) is not crossed. Under 'adjacent' creditGap already
+   *  refuses any stage in between; this keeps the skips from being jumped under 'any'. */
+  private ownStagesCrossed(q: string, have: number, idx: number): number[] {
+    if ((this.ctx.partyCreditRule?.() ?? 'any') === 'adjacent') return []; // creditGap refuses it (and says why)
+    const stages = this.ctx.questStages?.(q);
+    if (!stages || stages.length === 0) return [];
+    return stages.filter((s) => s > have && s < idx && this.ctx.alternativeStages?.(q, s, idx) !== true
+      && (this.ctx.dreamStage?.(q, s) === true || this.ctx.bodyStage?.(q, s) === true
+        || this.ctx.journeyStage?.(q, s) === true || this.ctx.choiceStage?.(q, s) === true));
   }
 
   /** OT3-278: the stages strictly between `have` and `idx` the 'adjacent' rule would skip
@@ -1288,7 +1625,10 @@ export class Quests {
     if ((this.ctx.partyCreditRule?.() ?? 'any') !== 'adjacent') return [];
     const stages = this.ctx.questStages?.(questId.toLowerCase());
     if (!stages || stages.length === 0) return [];
-    return stages.filter((s) => s > have && s < idx);
+    // OT3-1463: a stage the content writes INSTEAD of idx (the other arm of the same if/else) is
+    // not skipped: A's unseen kill (90) never passed through the seen kill (80).
+    const q = questId.toLowerCase();
+    return stages.filter((s) => s > have && s < idx && this.ctx.alternativeStages?.(q, s, idx) !== true);
   }
 
   // The join-time replay window: JournalSync was sent this long ago at most. Echoes of its
@@ -1300,11 +1640,17 @@ export class Quests {
 
   // Backlog 257: the dated, ordered log behind the questId->index map. One line per entry
   // the engine would keep (Journal::addEntry ignores a repeat of the same stage).
-  private logEntry(doc: { journalLog?: JournalLogEntry[] }, q: string, i: number): void {
-    const t = this.ctx.cells.worldM7().time;
+  // OT3-1063 (finding 011): `speaker`, the NPC whose dialogue wrote it (speakerArg), kept as `n`.
+  // OT3-1063 finding 100: dated on the CHARACTER's calendar (the world's plus the part of their rest
+  // offset their clock applies, as their engine dated it live), not the world's: a relog rebuilt a
+  // friend's journal 30 days earlier than it read before, after the entries earned before the rest.
+  private logEntry(doc: { journalLog?: JournalLogEntry[]; timeOffsetHours?: number }, q: string, i: number, speaker?: string): void {
+    const w = this.ctx.cells.worldM7().time;
+    const off = this.ctx.clockOffsetOf?.(doc.timeOffsetHours ?? 0) ?? 0;
+    const t = off > 0 ? calendarAfter(w, off) : w;
     const logList = (doc.journalLog ??= []);
     if (logList.some((e) => e.q === q && e.i === i)) return;
-    logList.push({ q, i, d: daysPassed(t), m: t.month, dm: t.day });
+    logList.push({ q, i, d: daysPassed(t), m: t.month, dm: t.day, ...(speaker ? { n: speaker } : {}) });
     if (logList.length > MAX_JOURNAL_LOG) logList.splice(0, logList.length - MAX_JOURNAL_LOG);
   }
 
@@ -1376,6 +1722,49 @@ export class Quests {
   static MEMBER_CAUSE_MS = 3_000;
   // OT3-278: cell|ref|name -> a human's last own write of that NPC local (the peer-echo rule).
   private humanMemberWrite = new Map<string, { id: number; at: number; value: number }>();
+  // OT3-1063 (finding 096): a human's recent writes of NPC locals, and the credited members waiting
+  // for the writer's write of a gating local (the result's Set may come before or after its Journal).
+  private recentOwnLocals = new Map<number, Array<{ cellKey: string; ref: ObjRef; name: string; lower: string; value: number; body: JsLike; at: number }>>();
+  private pendingLocalCredit = new Map<number, Array<{ names: Set<string>; charId: string; until: number }>>();
+
+  private noteOwnLocal(player: Player, cellKey: string, ref: ObjRef, name: string, value: number, body: JsLike, now: number): void {
+    const lower = name.toLowerCase();
+    const list = (this.recentOwnLocals.get(player.id) ?? []).filter((w) => now - w.at <= LOCAL_CREDIT_MS);
+    list.push({ cellKey, ref, name, lower, value, body, at: now });
+    this.recentOwnLocals.set(player.id, list.slice(-32));
+    const pend = (this.pendingLocalCredit.get(player.id) ?? []).filter((p) => p.until >= now);
+    if (pend.length === 0) { this.pendingLocalCredit.delete(player.id); return; }
+    this.pendingLocalCredit.set(player.id, pend);
+    for (const p of pend) {
+      if (!p.names.has(lower)) continue;
+      const m = this.ctx.roster.inWorld().find((h) => h.system !== true && h.charId === p.charId);
+      if (m) this.mirrorLocal(m, cellKey, ref, name, value, body);
+    }
+  }
+
+  private creditLocals(writer: Player, m: Player, names: readonly string[]): void {
+    const now = Date.now();
+    const want = new Set(names.map((n) => n.toLowerCase()));
+    for (const w of this.recentOwnLocals.get(writer.id) ?? []) {
+      if (now - w.at <= LOCAL_CREDIT_MS && want.has(w.lower)) this.mirrorLocal(m, w.cellKey, w.ref, w.name, w.value, w.body);
+    }
+    const pend = (this.pendingLocalCredit.get(writer.id) ?? []).filter((p) => p.until >= now);
+    pend.push({ names: want, charId: m.charId, until: now + LOCAL_CREDIT_MS });
+    this.pendingLocalCredit.set(writer.id, pend.slice(-32));
+    if (this.pendingLocalCredit.size > 1024) for (const [k, v] of this.pendingLocalCredit) if (v.every((p) => p.until < now)) this.pendingLocalCredit.delete(k);
+    if (this.recentOwnLocals.size > 1024) for (const [k, v] of this.recentOwnLocals) if (v.every((x) => now - x.at > LOCAL_CREDIT_MS)) this.recentOwnLocals.delete(k);
+  }
+
+  /** The member's own copy of the speaker's local takes the writer's value: filed on their doc (replayed
+   *  when the cell loads) and sent at once when they can see the cell. */
+  private mirrorLocal(m: Player, cellKey: string, ref: ObjRef, name: string, value: number, body: JsLike): void {
+    if (m.bot === true) return;
+    if (this.ownMemberVar(m.charId, cellKey, ref.key, name) === value) return;
+    this.storeCharMemberVar(m.charId, cellKey, ref, name, value, m.name);
+    if (m.inWorld && m.inChargen !== true && cellsVisible(m.cellKey, cellKey)) m.peer.sendEvent('MemberVarUpdate', { ...(body as Record<string, JsLike>) });
+    log('info', 'quest.party_credit_local', { to: m.name, cellKey, ref: ref.key, name, value });
+  }
+
   private noteMemberTouch(player: Player, cellKey: string, refKey: string, now = Date.now()): void {
     if (player.system === true || player.bot === true || this.ctx.memberVarIsolation?.() !== true) return;
     const k = `${cellKey}|${refKey}`;
@@ -1415,6 +1804,20 @@ export class Quests {
     return undefined;
   }
 
+  /** OT3-292 enforce: a bystander's OnDeath write is not theirs. true = refused: their engine goes
+   *  back to their character's value (the same answer the peer-owned refusal gives).
+   *  OT3-616: also when the character never stored one: its value is then the content's
+   *  (global-defaults.json). Left alone, the bystander's engine kept the count (s223: B's
+   *  ratskilled 0 -> 4 for A's four rats, each report refused), and the next write that WAS
+   *  theirs carried it into their record: one rat of their own stored 5. */
+  private refusedKillGlobal(player: Player, name: string, lower: string): boolean {
+    if (!this.ctx.killEffects || this.ctx.killEffects.allowGlobal(player, lower)) return false;
+    const mine = this.storedGlobal(player.charId, name) ?? this.ctx.globalDefault?.(lower);
+    if (mine !== undefined) player.peer.sendEvent('GlobalVarUpdate', { name, value: mine });
+    else log('info', 'quest.kill_global_uncorrected', { name, from: player.name });
+    return true;
+  }
+
   private storedGlobal(charId: string, name: string): number | undefined {
     const g = this.ctx.players.getCached(charId)?.globals;
     if (!g) return undefined;
@@ -1448,6 +1851,12 @@ export class Quests {
       // One body's state: the writer's own doc, nobody else's, and nobody told. The peer's
       // dummy and a bot have no character to keep it for.
       if (player.system !== true && player.bot !== true) {
+        // OT3-1063 (finding 036): a CHARACTER global can be an OnDeath effect too. The clan lair
+        // vampires' scripts (Vampire_Aundae/_Berne/_Quarra) move VampKills, the clan war's count
+        // the clan leaders check, when one of them dies; with the class table off every client in
+        // the cell runs that OnDeath, and this branch stored the bystander's write before the
+        // kill-effect check below was reached: a friend's kills counted for a vampire watching.
+        if (this.refusedKillGlobal(player, name, lower)) return;
         const before = this.ctx.players.getCached(player.charId)?.globals?.[name];
         this.ctx.players.update(player.charId, (doc) => { putDocGlobal((doc.globals ??= {}), name, value); });
         // OT3-348: found out (or forgiven): the peer's NPCs judge this body by it. Join seeds it
@@ -1498,18 +1907,7 @@ export class Quests {
         return;
       }
     }
-    if (!this.isWorldGlobal(lower) && player.system !== true && this.ctx.killEffects && !this.ctx.killEffects.allowGlobal(player, lower)) {
-      // OT3-292 enforce: a bystander's OnDeath write is not theirs. Their engine goes back to
-      // their character's value (the same answer the peer-owned refusal above gives).
-      // OT3-616: also when the character never stored one: its value is then the content's
-      // (global-defaults.json). Left alone, the bystander's engine kept the count (s223: B's
-      // ratskilled 0 -> 4 for A's four rats, each report refused), and the next write that WAS
-      // theirs carried it into their record: one rat of their own stored 5.
-      const mine = this.storedGlobal(player.charId, name) ?? this.ctx.globalDefault?.(lower);
-      if (mine !== undefined) player.peer.sendEvent('GlobalVarUpdate', { name, value: mine });
-      else log('info', 'quest.kill_global_uncorrected', { name, from: player.name });
-      return;
-    }
+    if (!this.isWorldGlobal(lower) && player.system !== true && this.refusedKillGlobal(player, name, lower)) return;
     if (!this.isWorldGlobal(lower)) {
       // STORY GLOBALS ARE THE CHARACTER'S (OT3-51). Morrowind gates most quests on globals,
       // so these follow the journal: the writer's own doc, and no other human hears it --
@@ -1529,6 +1927,12 @@ export class Quests {
         }
         let first: Player | undefined;
         for (const h of this.peerCredit(body, () => false)) {
+          // OT3-1480: a kill's OnDeath counter the credited character's own engine also runs.
+          if (this.ctx.killEffects?.peerKillEcho(h, lower) === true) {
+            metrics.peerStoryDropped.inc({ kind: 'kill_echo' });
+            log('debug', 'quest.peer_kill_global_echo', { name, value, to: h.name });
+            continue;
+          }
           this.ctx.players.update(h.charId, (doc) => { putDocGlobal((doc.globals ??= {}), name, value); });
           h.peer.sendEvent('GlobalVarUpdate', { name, value });
           first ??= h;
@@ -1744,7 +2148,25 @@ export class Quests {
     // state was stored (and restored) against the wrong cell doc. A client's cell must be
     // one it can see. CL15: naming it is required -- v2 ships no client that omits it.
     const named = str(body.get('cellKey'), MAX_CELL_KEY);
-    if (named !== undefined && player.system !== true && !cellsVisible(player.cellKey, named)) {
+    // A character still in creation files nothing (below); said before the reach check, so the
+    // census office's scripted doors (CharGenDoorExitCaptain) are not a warn on every new account.
+    if (player.inChargen === true && player.system !== true) {
+      log('debug', 'quest.member_in_chargen', { name, ref: ref?.key, from: player.name });
+      return;
+    }
+    // OT3-1063 (finding 072): THE CELL JUST LEFT THROUGH A SCRIPTED DOOR. A door's script that sets
+    // its own local and then Activates (CavernIncarnateDoor: state 10 -> 0, then through; the
+    // Mournhold chapel and Helseth's doors: done = 1) writes the local on the frame the player is
+    // teleported; the client's watch reads it a poll later and names the door's cell, which the
+    // server already sees as left. Refused, the last value filed stayed the one before: the
+    // Cavern of the Incarnate's door kept state 10, and the next replay (a relog) ran its 5 s
+    // countdown again and pulled the player back inside. The cell left within MEMBER_LEFT_GRACE_MS
+    // is still the writer's for this.
+    const justLeft = named !== undefined && player.system !== true && !cellsVisible(player.cellKey, named)
+      && player.prevCellKey !== undefined && cellsVisible(player.prevCellKey, named)
+      && player.cellChangedAt !== undefined && Date.now() - player.cellChangedAt <= MEMBER_LEFT_GRACE_MS;
+    if (named !== undefined && player.system !== true && !justLeft && !cellsVisible(player.cellKey, named)) {
+      if (this.crossMemberWrite(player, named, body)) return; // finding 130 (OT3-1594)
       this.drop(player, 'MemberVarUpdate', 'cell out of reach');
       return;
     }
@@ -1773,7 +2195,7 @@ export class Quests {
     // is a watched script's, not the socket's (the name is at most 64 characters: lser str).
     if (player.system !== true) {
       if (!this.withinRate(player, 'MemberVarUpdate')) return;
-      if (this.ctx.refClaim?.(player, 'MemberVarUpdate', cellKey, ref, 'see') !== undefined) {
+      if (this.ctx.refClaim?.(player, 'MemberVarUpdate', cellKey, ref, 'see', justLeft ? player.prevCellKey : undefined) !== undefined) {
         this.drop(player, 'MemberVarUpdate', 'object is not in a cell in reach');
         return;
       }
@@ -1863,6 +2285,7 @@ export class Quests {
     if (player.system !== true) {
       if (player.bot !== true) this.storeCharMemberVar(player.charId, cellKey, ref, name, value, player.name);
       this.noteMemberTouch(player, cellKey, ref.key, nowMs);
+      if (player.bot !== true) this.noteOwnLocal(player, cellKey, ref, name, value, lToJs(body) as JsLike, nowMs); // OT3-1063 finding 096
       if (isolate) {
         this.humanMemberWrite.set(memberKey, { id: player.id, at: nowMs, value });
         if (this.humanMemberWrite.size > 4096) for (const [k, w] of this.humanMemberWrite) if (nowMs - w.at > Quests.MEMBER_CAUSE_MS) this.humanMemberWrite.delete(k);
@@ -1882,7 +2305,60 @@ export class Quests {
     this.relayCell(cellKey, player.id, 'MemberVarUpdate', { ...(lToJs(body) as Record<string, JsLike>) }, skip);
   }
 
+  /**
+   * OT3-1063 (finding 130, OT3-1594): A CLIENT SCRIPT'S WRITE TO AN OBJECT LOCAL IN ANOTHER CELL.
+   * sirilonweChest (Vivec's guild) sets Edwinna's bookInBox (Ald-ruhn's guild), landDeedChest
+   * Odral's replacedDocs, alvisTeriScript Neminda's murderedAlvisTeri, ... The writer runs on the
+   * character's own client, so the value is that character's; refused as out of reach, it lived
+   * only in their engine for the session: lost at relog, and an older value they had filed for
+   * that ref (MG_StealBook's dialogue files bookInBox 0) replayed over it at the target's cell
+   * entry. Accepted exactly when member-writes.json lists (writer cell, target cell, ref, local)
+   * and the player stands in the writer cell (or left it inside MEMBER_LEFT_GRACE_MS). Filed on
+   * the writer's character only: never relayed to the cell, never forwarded to the peer (the
+   * world's copy of that NPC is not this character's), never another character's row.
+   * Returns false (the caller refuses as before) for anything else.
+   */
+  private crossMemberWrite(player: Player, cellKey: string, body: LTable): boolean {
+    if (player.system === true || player.inChargen === true || !this.ctx.memberWriteAllowed) return false;
+    const ref = parseObjRef(body);
+    const name = str(body.get('name'));
+    const value = finite(body.get('value'));
+    if (!ref || ref.kind !== 'ref' || !name || value === undefined) return false;
+    const allowed = (from: string | undefined): boolean => from !== undefined && this.ctx.memberWriteAllowed!(from, cellKey, ref.key, name);
+    const leftRecently = player.cellChangedAt !== undefined && Date.now() - player.cellChangedAt <= MEMBER_LEFT_GRACE_MS;
+    if (!allowed(player.cellKey) && !(leftRecently && allowed(player.prevCellKey)) && !this.scriptMemberWrite(player, allowed)) return false;
+    if (!this.withinRate(player, 'MemberVarUpdate')) return true;
+    metrics.memberVarIsolation.inc({ result: 'own_cross_cell' });
+    log('debug', 'quest.member_cross_cell', { name, ref: ref.key, cellKey, from: player.name, value });
+    if (player.bot !== true) this.storeCharMemberVar(player.charId, cellKey, ref, name, value, player.name);
+    return true;
+  }
+
+  /**
+   * OT3-1063 (finding 131, OT3-1595): A DIALOGUE-STARTED GLOBAL SCRIPT'S CROSS-CELL WRITE.
+   * TherdonCellCheck, HolmarCellCheck, VelasCellCheck, ... are client-class globals with no cell
+   * of their own: on CellChanged (the player just left the target's cell) they set the NPC's
+   * local. member-writes.json keys them "script:<id>"; such a row is honoured only while that
+   * script runs for this character (doc.scripts) or stopped inside SCRIPT_STOP_GRACE_MS.
+   */
+  private scriptMemberWrite(player: Player, allowed: (from: string | undefined) => boolean): boolean {
+    const now = Date.now();
+    for (const [s, t] of player.scriptsStoppedAt ?? []) if (now - t <= SCRIPT_STOP_GRACE_MS && allowed(`script:${s}`)) return true;
+    for (const s of this.ctx.players.getCached(player.charId)?.scripts ?? []) if (allowed(`script:${s}`)) return true;
+    return false;
+  }
+
+  /** Finding 130 (OT3-1594): the cross-cell writes this client should watch (member-writes.json). */
+  sendMemberWrites(player: Player): void {
+    if (player.system === true) return;
+    const rows = this.ctx.memberWriteList?.() ?? [];
+    if (rows.length === 0) return;
+    const w = rows.slice(0, MAX_MEMBER_WRITE_ROWS).map((r) => ({ from: r.from, cellKey: r.cellKey, ref: r.refKey, vars: [...r.vars] }));
+    player.peer.sendEvent('MemberWrites', { w } as unknown as JsLike);
+  }
+
   private storeCharMemberVar(charId: string, cellKey: string, ref: ObjRef, name: string, value: number, by: string): void {
+    if (this.isMenuWait(cellKey, ref, name, value)) return; // finding 171
     this.ctx.players.update(charId, (doc) => {
       const cells = (doc.memberVars ??= {});
       const vars = (cells[cellKey] ??= {});
@@ -1897,7 +2373,46 @@ export class Quests {
     });
   }
 
+  /**
+   * OT3-1063 (finding 046): an actor walked from `fromCell` to `toCell`: each character's own
+   * locals of it (filed under the cell it stood in) move with it, so the cell it left no longer
+   * replays an older value onto it and the peer-echo rule (ownMemberVar) reads the right row.
+   * The characters in the world: a character offline keeps its rows until its next write.
+   */
+  rehomeCharMemberVars(fromCell: string, toCell: string, refKey: string): number {
+    let moved = 0;
+    for (const p of this.ctx.roster.inWorld()) {
+      if (p.system === true || p.bot === true || !p.charId) continue;
+      if (this.ctx.players.getCached(p.charId)?.memberVars?.[fromCell]?.[refKey] === undefined) continue;
+      this.ctx.players.update(p.charId, (doc) => {
+        const cells = doc.memberVars;
+        const vars = cells?.[fromCell]?.[refKey];
+        if (!cells || vars === undefined) return;
+        const there = (cells[toCell] ??= {});
+        there[refKey] = { ...(there[refKey] ?? {}), ...vars };
+        delete cells[fromCell]![refKey];
+        if (Object.keys(cells[fromCell]!).length === 0) delete cells[fromCell];
+      });
+      moved++;
+    }
+    return moved;
+  }
+
+  // OT3-1063 (FINDING 171): A SHRINE'S OPEN QUESTION IS NOT A STATE TO KEEP. shrineImperial sets
+  // QuestionState 10 when it asks "donate?" and 20 for "which blessing?", and goes back to 0 on the
+  // answer. The activation watch (quests.lua, 6 s) filed the 10 and had expired by the time the
+  // player answered, so the 0 never came: every later cell entry replayed 10 onto a fresh engine,
+  // whose script then polled GetButtonPressed (-1, no box open) for ever and swallowed every
+  // activation -- Fort Frostmoth's altar "won't let me interact with it anymore". Such a value is
+  // never filed (the last value filed, the rest state, stands), and one filed before is not replayed.
+  private isMenuWait(cellKey: string, ref: ObjRef, name: string, value: number): boolean {
+    if (ref.kind !== 'ref' || this.ctx.menuWait?.(cellKey, ref.key, name, value) !== true) return false;
+    log('debug', 'quest.member_menu_wait', { name, ref: ref.key, value });
+    return true;
+  }
+
   private storeMemberVar(cellKey: string, ref: ObjRef, name: string, value: number, by: string): Promise<void> {
+    if (this.isMenuWait(cellKey, ref, name, value)) return Promise.resolve(); // finding 171
     const work = (): Promise<void> => this.storeMemberVarNow(cellKey, ref, name, value, by);
     return this.ctx.inQueue ? this.ctx.inQueue(work) : work();
   }
@@ -1958,8 +2473,12 @@ export class Quests {
       else if (ranks !== 'unchecked' && rank > Math.max(ranks, 1)) why.push('rank_bound');
       const rises = rank > hadRank;
       const reinstated = had?.expelled === true && expelled === false;
-      if (rank - hadRank > 1) why.push('multi_step');
-      if ((rises || reinstated) && !this.factionCause(player)) why.push('no_cause');
+      // Finding 190: the character's own kill of a guild master whose OnDeath raises the rank
+      // (sjoringScript, enoHlaaluScript: two PCRaiseRank, no dialogue, no journal) is the cause,
+      // and its two steps are honest.
+      const killCause = rises && this.ctx.killEffects?.ownKillEffect(player, 'faction') === true;
+      if (rank - hadRank > (killCause ? 2 : 1)) why.push('multi_step');
+      if ((rises || reinstated) && !killCause && !this.factionCause(player)) why.push('no_cause');
       if (why.length > 0) {
         const enforce = this.ctx.factionCheck === 'enforce';
         // Enforce: a multi-step rise WITH a cause is clamped to one step; anything else refused.
@@ -2099,7 +2618,11 @@ export class Quests {
         peerCorroborated: peerAt !== undefined && Date.now() - peerAt <= 30_000,
       });
     }
-    if (bounty < before) delete player.arrestBy; // paid: the arrest is over
+    if (bounty < before) {
+      delete player.arrestBy; // paid: the arrest is over
+      // Finding 153: a sentence's release (the jail screen, after the window closes) may follow.
+      if (player.system !== true) player.sentenceAt = now;
+    }
     this.ctx.players.update(player.charId, (doc) => (doc.bounty = bounty));
     player.bounty = bounty;
     (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty, byId: player.id, ...this.charKey(player), ...(typeof kind === 'string' ? { kind } : {}) });

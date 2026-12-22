@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Worlds are reachable through ONE port. Each world is its own process on its own port, and
 // production publishes none of them — the edge reaches only the gateway (deploy/
 // openmw-mp.caddy: `reverse_proxy openmw-mp:8080`), so before this the multi-world
@@ -9,6 +9,7 @@
 // port. A raw socket pipe, so this test drives it with a real WebSocket.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { WebSocket } from 'ws';
 import { startDirectory } from '../src/gateway/directory';
 import { WorldSupervisor } from '../src/gateway/worlds';
@@ -48,7 +49,7 @@ test('a world is reachable through the gateway port, and a missing one fails fas
     ws.on('error', reject);
     setTimeout(() => reject(new Error('no reply through the proxy')), 8000);
   });
-  assert.match(hello, /SessionHelloOk|SessionDisconnect|serverName/i,
+  srcMatch(hello, /SessionHelloOk|SessionDisconnect|serverName/i,
     'the world did not answer through the gateway: ' + hello.slice(0, 200));
   ws.close();
 

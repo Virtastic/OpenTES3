@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-534: a respawn point is never under an interior's water. s223 (OT3-292): ?start= landed
 // both characters at the Telvanni Underworks grate (2061,688,-123), under water at 0; the
 // settlement respawn recorded that point, and every death brought them back there to drown again.

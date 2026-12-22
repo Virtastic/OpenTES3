@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-293: the shared mod module (src/modlib/) as ONE browser ES module, for the single-player
 // mod manager to import next to play/ (`import('./modlib.mjs')`). platform 'browser' and no
 // banner: it must not touch a Node built-in, and test/modlib-bundle.test.ts fails the suite if

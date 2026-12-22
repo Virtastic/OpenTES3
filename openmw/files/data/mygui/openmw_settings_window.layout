@@ -469,6 +469,18 @@
                             <Property key="AddItem" value="1.5x"/>
                             <Property key="AddItem" value="2x"/>
                         </Widget>
+                        <!-- OT3-1068: the edge anti-aliasing pass ([Post Processing] edge antialiasing), on by
+                             default; it smooths the scene's edges after post-processing, never the GUI. -->
+                        <Widget type="HBox" position="0 230 352 28" align="Left Top">
+                            <Widget type="AutoSizedButton" skin="MW_Button" position="0 0 24 24" align="Left Top" name="EdgeAntialiasingButton">
+                                <UserString key="SettingCategory" value="Post Processing"/>
+                                <UserString key="SettingName" value="edge antialiasing"/>
+                                <UserString key="SettingType" value="CheckButton"/>
+                            </Widget>
+                            <Widget type="AutoSizedTextBox" skin="SandText" position="28 4 160 16" align="Left Top">
+                                <Property key="Caption" value="Edge anti-aliasing"/>
+                            </Widget>
+                        </Widget>
 
                     </Widget>
                     <Widget type="TabItem">

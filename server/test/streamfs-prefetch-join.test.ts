@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-648: a cell crossing on a slow link read the next cell's chunks TWICE. The cell prefetch
 // (Scene::prefetchNearbyFiles -> StreamFS.prefetchPaths -> the worker's prefetchFiles) was still
 // pulling a chunk when the player crossed and the engine read the same chunk: the game's read
@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -84,7 +85,7 @@ test('OT3-648: a prefetch of ANOTHER chunk still yields to the game\'s read, and
   assert.equal(Atomics.load(w.ctrl, 0), 1);
   assert.deepEqual(w.data.subarray(0, CHUNK), w.bytesOf(256, 320));
   await until('the prefetch requeues chunk 0', () => w.fetches.length === 3);
-  assert.match(w.fetches[2]!.range, /^bytes=0-63$/);
+  srcMatch(w.fetches[2]!.range, /^bytes=0-63$/);
   w.fetches[2]!.release();
   await until('the prefetch finishes', () => w.posted.some((p) => p.prefetched === 8));
   assert.ok(!w.posted.some((p) => p.pfJoined), 'nothing joined');

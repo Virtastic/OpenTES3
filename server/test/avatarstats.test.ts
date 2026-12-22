@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Phase 4A: the peer reports each avatar's dynamic bars; the server owns the doc and hands
 // the OWNER their own bars (MP_SelfStats). One writer: while peer reports are fresh, the
 // client's own PlayerStatsDynamic assertion is ignored — and a player not driving the input
@@ -19,7 +19,8 @@ const bars = (hp: number) => ({
 async function world(t: { after(fn: () => unknown): void }) {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, admin: { dashboardToken: 'stats-dash' } },
+    // OT3-1076: the respawn at once (the death wait is deathwait.test.ts's).
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, admin: { dashboardToken: 'stats-dash' }, rules: { respawnDelaySeconds: 0 } as never },
   });
   t.after(() => server.close());
   const peer = await TestClient.simPeer(server.port, PEER_PASS);
@@ -526,24 +527,67 @@ test("a player's active effects reach the other clients, and a late joiner is ca
   a.sendEvent('PlayerActiveSpells', { add: [{ key: '7', id: 'invisibility', effects: [0] }], remove: [] });
   const seen = await b.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number })?.id === a.playerId);
   assert.equal((seen.value as { add: { id: string }[] }).add[0]!.id, 'invisibility', 'the observer gets the op');
+  // OT3-1063 (finding 012): a live op plays the landing burst on the observer's puppet...
+  assert.equal((seen.value as { resync?: boolean }).resync, undefined, 'a live op is not a resync');
   await peer.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number })?.id === a.playerId);
 
   const c = await TestClient.connect(server.port);
   t.after(() => c.close());
-  await c.joinAsNew('Latecomer');
+  const { playerId: cId } = await c.joinAsNew('Latecomer');
+  await c.waitEvent('PlayerList');
+  // OT3-1063 (finding 013): the catch-up comes with A's looks, when A comes into view.
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(c.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').length, 0, 'not before A is in view');
+  c.sendCellChange('0,0', 0, 0, 0);
+  await c.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === cId);
   const catchUp = await c.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number })?.id === a.playerId);
   assert.deepEqual((catchUp.value as { add: { key: string; id: string }[] }).add.map((s) => s.id), ['invisibility'],
     'a late joiner is told what A is under');
+  // ...a join's catch-up does not (it was cast before the joiner looked): only the glows show.
+  assert.equal((catchUp.value as { resync?: boolean }).resync, true, 'the catch-up is marked a resync');
 
   // Gone means gone: after the removal a newer joiner hears nothing about it.
   a.sendEvent('PlayerActiveSpells', { add: [], remove: [{ key: '7', id: 'invisibility' }] });
   await b.waitEvent('AvatarActiveSpells', (v) => ((v as { remove?: unknown[] })?.remove?.length ?? 0) > 0);
   const d = await TestClient.connect(server.port);
   t.after(() => d.close());
-  await d.joinAsNew('Later');
+  const { playerId: dId } = await d.joinAsNew('Later');
   await d.waitEvent('PlayerList');
+  d.sendCellChange('0,0', 0, 0, 0);
+  await d.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === dId);
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(d.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').length, 0, 'nothing to catch up on');
+});
+
+// OT3-1063 (finding 013): A FRIEND WHO CAST OUT OF VIEW. The op went only to those in view
+// (OT3-509), so whoever walked up to A afterwards saw A solid, unlit, unshielded for the
+// effect's whole duration. Coming into view hands over what A is under, as a resync, either way
+// round: B walking to A, and A walking to B.
+test('OT3-1063: coming into view of a player hands over what they are under (a resync)', async (t) => {
+  const { server, a } = await world(t);
+  const b = await TestClient.connect(server.port);
+  t.after(() => b.close());
+  const { playerId: bId } = await b.joinAsNew('Wanderer');
+  await b.waitEvent('PlayerList');
+  b.sendCellChange("Arrille's Tradehouse", 0, 0, 0); // indoors: out of A's view
+  await b.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === bId);
+  b.inbox.events.length = 0;
+  a.sendEvent('PlayerSpellbook', { add: ['invisibility'] });
+  a.sendEvent('PlayerActiveSpells', { add: [{ key: '9', id: 'invisibility', effects: [0] }], remove: [] });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(b.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').length, 0, 'B is out of view: no op (OT3-509)');
+  b.sendCellChange('0,0', 0, 0, 0);
+  const got = await b.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number })?.id === a.playerId);
+  const body = got.value as { add: { key: string; id: string }[]; resync?: boolean };
+  assert.deepEqual(body.add.map((s) => s.id), ['invisibility'], 'B walking up to A learns what A is under');
+  assert.equal(body.resync, true, 'as a resync: no landing burst on B\'s screen');
+  // ...and the other way round: A walks to where B now stands, after B stepped away again.
+  b.sendCellChange("Arrille's Tradehouse", 0, 0, 0);
+  await b.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === bId && (v as { cellKey?: string }).cellKey === "Arrille's Tradehouse");
+  b.inbox.events.length = 0;
+  a.sendCellChange("Arrille's Tradehouse", 100, 0, 0);
+  const again = await b.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number })?.id === a.playerId);
+  assert.equal((again.value as { resync?: boolean }).resync, true, 'A walking up to B: the same catch-up');
 });
 
 // A DEATH THE PEER DOES NOT CONFIRM IS NOT A DEATH. The raise-only path already refuses a
@@ -577,6 +621,36 @@ test("a client's PlayerDeath is ignored while the peer reports it alive, honoure
   await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 0);
   a.sendEvent('PlayerDeath', {});
   await a.waitEvent('PlayerResurrect', () => true, 3000);
+});
+
+// OT3-1512 (finding 077): THE RESEND OF A DEATH ALREADY TAKEN. The client resends PlayerDeath
+// every 5 s until it is stood up; one landing just after the respawn refilled the body read as a
+// death the peer contradicts: death_unconfirmed on an honest player (live: hp 55, 1 s after
+// respawn.sent). The same numbered death is dropped quietly; a new number is still judged.
+test('OT3-1512: a death resend landing after the respawn is not an unconfirmed death', async (t) => {
+  const { server, peer, a } = await world(t);
+  let seq = 0;
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  let hp = 0;
+  const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...bars(hp) }] }), 100);
+  t.after(() => clearInterval(reporter));
+  await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 0);
+  a.sendEvent('PlayerDeath', { n: 1 });
+  await a.waitEvent('PlayerResurrect', () => true, 3000);
+  hp = 55; // the respawn's refill, on the body
+  await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 55, 3000);
+  a.inbox.events.length = 0;
+  a.sendEvent('PlayerDeath', { n: 1 });
+  a.sendEvent('PlayerDeath', { n: 1 });
+  await new Promise((r) => setTimeout(r, 400));
+  const anomalies = async () => ((await (await fetch(`http://127.0.0.1:${server.port}/admin/api/overview`, { headers: { authorization: 'Bearer stats-dash' } })).json()) as { players: { account: string; anomalies: Record<string, number> }[] })
+    .players.find((p) => p.account === 'runner')?.anomalies.death_unconfirmed ?? 0;
+  assert.equal(await anomalies(), 0, 'the resend counted as an unconfirmed death');
+  assert.equal(a.inbox.events.filter((e) => e.name === 'PlayerResurrect').length, 0, 'nothing sent for a resend');
+  a.sendEvent('PlayerDeath', { n: 2 }); // a new death the peer does not confirm is still judged
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await anomalies(), 1);
 });
 
 // A CORPSE IS NOT HEALED, AND ITS DEATH IS NOT REFUSED (s22 #172, backlog 520). A raise claimed
@@ -818,7 +892,7 @@ for (const clientAuthority of [true, false]) {
   test(`hp.fall ${clientAuthority ? 'is taken off the avatar under the WoW model' : 'is ignored under the replay model (the avatar falls itself)'}`, async (t) => {
     const server = await startServer({
       requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, clientAuthority } },
+      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, clientAuthority }, rules: { respawnDelaySeconds: 0 } as never },
     });
     t.after(() => server.close());
     const peer = await TestClient.simPeer(server.port, PEER_PASS);
@@ -868,7 +942,7 @@ for (const clientAuthority of [true, false]) {
   test(`hp.script / ft.script are taken off the avatar (clientAuthority=${clientAuthority}), a lethal one kills`, async (t) => {
     const server = await startServer({
       requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, clientAuthority } },
+      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, clientAuthority }, rules: { respawnDelaySeconds: 0 } as never },
     });
     t.after(() => server.close());
     const peer = await TestClient.simPeer(server.port, PEER_PASS);

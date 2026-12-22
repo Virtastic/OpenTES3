@@ -15,6 +15,9 @@
 # files live at a UNIQUE path, so a mismatch is physically impossible. index.html is served no-cache,
 # so it always points at the current version.
 #
+# The free demo's package (openmw-demo.{js,data}, OT3-1072) goes to <play>/demo/<its own hash>/;
+# see below.
+#
 # Run AFTER link + make_br. Idempotent on a fresh build tree. Usage: PLAY=/srv sh version-engine.sh
 set -eu
 PLAY="${PLAY:-${1:-play}}"
@@ -47,10 +50,34 @@ for f in openmw.js openmw.wasm openmw.data openmw.js.br openmw.wasm.br openmw.da
   [ -f "$f" ] && mv -f "$f" "$DIR/$f" || true
 done
 
+# OT3-1072: THE FREE DEMO, ON ITS OWN HASH. openmw-demo.{js,data} (wasm-build/package-demo.sh) is
+# the ?nomw demo's preload package, loaded by index.html?nomw only. It is not part of the engine
+# set above: nothing in it depends on the wasm (the loader calls the same four Module functions
+# every emscripten preload does), and the demo changes far less often than the engine. So it
+# lives at demo/<hash of its own two files>/, immutable like e/<hash>/: a release that leaves
+# the demo alone keeps its URL, and demo players do not download it again. index.html is
+# stamped with that hash (__DEMO_VERSION__; Module.locateFile sends openmw-demo.* there).
+# No demo package (a local build without fsroot/gamedata): nothing moves, the page stays
+# unstamped for it, and ?nomw reports that the demo is not installed.
+DVER=""
+if [ -f openmw-demo.js ] && [ -f openmw-demo.data ]; then
+  DVER=$( cat openmw-demo.data openmw-demo.js | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-12 )
+  [ -n "$DVER" ] || { echo "version-engine: could not hash the demo package" >&2; exit 1; }
+  mkdir -p "demo/$DVER"
+  for f in openmw-demo.js openmw-demo.data openmw-demo.js.br openmw-demo.data.br; do
+    [ -f "$f" ] && mv -f "$f" "demo/$DVER/$f" || true
+  done
+else
+  echo "version-engine: no openmw-demo.{js,data} in $PLAY: ?nomw has no demo in this build" >&2
+fi
+
 # Stamp index.html in place (temp-file form is portable across GNU + BSD + busybox sed).
-# Two substitutions: the engine version placeholder, and streamfs.js's <script src> so it loads from
-# the same content-addressed dir. Unstamped (local dev) index.html keeps the plain relative path.
-sed -e "s/__ENGINE_VERSION__/$VER/g" -e "s|src=\"streamfs.js\"|src=\"$DIR/streamfs.js\"|g" \
+# Three substitutions: the engine version placeholder, streamfs.js's <script src> so it loads from
+# the same content-addressed dir, and the demo's version (when there is one). Unstamped (local
+# dev) index.html keeps the plain relative paths.
+DEMO_SED="s/__DEMO_VERSION__/__DEMO_VERSION__/"
+[ -n "$DVER" ] && DEMO_SED="s/__DEMO_VERSION__/$DVER/g"
+sed -e "s/__ENGINE_VERSION__/$VER/g" -e "s|src=\"streamfs.js\"|src=\"$DIR/streamfs.js\"|g" -e "$DEMO_SED" \
   index.html > index.html.tmp && mv index.html.tmp index.html
 # PUBLISH THE HASH. The world server has to pin the SAME engine it is serving, and until now
 # the only record of which one that is was this log line and a directory name. A pin typed into
@@ -60,4 +87,5 @@ sed -e "s/__ENGINE_VERSION__/$VER/g" -e "s|src=\"streamfs.js\"|src=\"$DIR/stream
 # Writing it where the deploy can read it makes the pin follow the engine automatically. See
 # OMW_ENGINE_PIN in server/src/config.ts.
 printf "%s" "$VER" > "$PLAY/engine-version.txt"
-echo "version-engine: engine -> $PLAY/$DIR ; index.html stamped ($VER) ; hash -> $PLAY/engine-version.txt"
+DEMO_AT=none; [ -n "$DVER" ] && DEMO_AT="$PLAY/demo/$DVER"
+echo "version-engine: engine -> $PLAY/$DIR ; demo -> $DEMO_AT ; index.html stamped ($VER) ; hash -> $PLAY/engine-version.txt"
