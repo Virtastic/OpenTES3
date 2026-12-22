@@ -33,9 +33,9 @@ export const MSG_AVATAR_MOVE_BATCH = 0x0105; // peer->S
 
 export const INPUT_PAYLOAD_BYTES = 12;
 
-// Input flag bits. Attack type rides bits 4-5 (NoAttack/Chop/Slash/Thrust), mirroring
-// MWMechanics::AttackType so the Lua side is a cast, not a mapping.
-// bit 0 run, bit 1 sneak, bit 2 jump (edge: pressed this frame), bit 3 attack/use held.
+// Input flag bits: bit 0 run, bit 1 sneak, bit 2 jump (edge: pressed this frame), bit 3 attack/use
+// held, bit 4 weapon drawn, bit 5 spell stance. Bits 6-7: the attack the press is (0 the engine picks,
+// 1 chop, 2 slash, 3 thrust; finding 429). The server forwards the byte as it came.
 
 // AvatarMoveBatch pose flag bit 7: this entry is the avatar's body where it stands NOW, for
 // everyone else; the entry for the same id without it is the seq-matched pose the owner
@@ -49,7 +49,7 @@ export interface PlayerInput {
   side: number; // i8 quantized -1..1 (strafe)
   yaw: number; // u16 quantized, same scale as PlayerPose.yaw
   pitch: number; // u8 quantized, same scale as PlayerPose.pitch
-  flags: number; // u8, INPUT_* bits + attack type in bits 4-5
+  flags: number; // u8, the input flag bits above
 }
 
 const quantAxis = (v: number): number => Math.max(-127, Math.min(127, Math.round(v * 127)));

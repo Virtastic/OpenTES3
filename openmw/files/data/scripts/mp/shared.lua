@@ -75,6 +75,26 @@ function shared.bit(flags, n)
     return math.floor((flags or 0) / 2 ^ n) % 2 == 1
 end
 
+-- OT3-1063 finding 429: WHICH ATTACK A PLAYER'S PRESS IS (1 chop, 2 slash, 3 thrust, 0 = the engine picks
+-- at random): mwmechanics/character.cpp getMovementBasedAttackType, or getBestAttack when "Always Use
+-- Best Attack" is on. The engine asks this of the player's own body only; the avatar has to be told.
+-- `rec` is the held weapon's record (nil = bare hands, which have no best attack).
+function shared.attackKind(move, side, best, rec)
+    if best then
+        if not rec then return 0 end
+        local chop = (rec.chopMinDamage or 0) + (rec.chopMaxDamage or 0)
+        local slash = (rec.slashMinDamage or 0) + (rec.slashMaxDamage or 0)
+        local thrust = (rec.thrustMinDamage or 0) + (rec.thrustMaxDamage or 0)
+        if slash == chop and slash == thrust then return 2 end
+        if thrust >= chop and thrust >= slash then return 3 end
+        return slash >= chop and 2 or 1
+    end
+    move, side = math.abs(move or 0), math.abs(side or 0)
+    if move > side + 0.2 then return 3 end
+    if side > move + 0.2 then return 2 end
+    return 1
+end
+
 function shared.shortestArc(a)
     while a > math.pi do a = a - 2 * math.pi end
     while a < -math.pi do a = a + 2 * math.pi end

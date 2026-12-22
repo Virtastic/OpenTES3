@@ -451,7 +451,18 @@ local function inputTick(now)
     -- key down (backlog 263), so the avatar stayed wound up for the whole menu. The harness's
     -- forced press is not a key and is kept.
     local inMenu = uiModeOpen()
-    if useLatched or shared.useBit(c.use, inMenu, now < forceUseUntil) then flags = flags + 8 end
+    if useLatched or shared.useBit(c.use, inMenu, now < forceUseUntil) then
+        flags = flags + 8
+        -- Finding 429: bits 6-7, the attack this press is. The avatar's blow is the real one, and without
+        -- this the peer's engine picked chop, slash or thrust at random (a spear did half its damage).
+        local okb, best = pcall(mp.bestAttack)
+        local rec
+        if okb and best == true then
+            local w = types.Actor.getEquipment(self, types.Actor.EQUIPMENT_SLOT.CarriedRight)
+            rec = w and types.Weapon.objectIsInstance(w) and types.Weapon.record(w) or nil
+        end
+        flags = flags + 64 * shared.attackKind(c.movement, c.sideMovement, okb and best == true, rec)
+    end
     useLatched = false
     -- THE STANCE RIDES THE INPUT, or the avatar never swings. The engine only starts an attack
     -- from UpperBodyState::WeaponEquipped (mwmechanics/character.cpp), and nothing on the peer

@@ -1796,7 +1796,7 @@ do
   check('avatar.lua latches the jump and use edges until onUpdate consumes them (198)',
     av:find('if bit(data.flags, 2) and not timed then jumpLatch = true end', 1, true) ~= nil
     and av:find('local jump = jumpLatch or bit(input.flags, 2)', 1, true) ~= nil
-    and av:find('strike.hold(useLatch or bit(input.flags, 3), body, core.getRealTime()) and 1 or 0', 1, true) ~= nil)
+    and av:find('strike.use(strike.hold(useLatch or bit(input.flags, 3), body, core.getRealTime()))', 1, true) ~= nil)
   -- prod 2026-10-16, rubber-banding hopping rock to rock: a timed jump fires when its SEGMENT
   -- plays, and waits for the body to be on the ground instead of being lost mid-air.
   check('avatar.lua fires a timed jump with its segment, once the body is on the ground',
@@ -3350,7 +3350,7 @@ do
   -- 263: the use bit is masked in a menu; the harness's forced press is not.
   check('inputTick masks the use bit while a UI mode is open',
     p:find('pcall(function() open = I.UI.getMode() ~= nil end)', 1, true) ~= nil
-      and p:find('if useLatched or shared.useBit(c.use, inMenu, now < forceUseUntil) then flags = flags + 8 end', 1, true) ~= nil)
+      and p:find('if useLatched or shared.useBit(c.use, inMenu, now < forceUseUntil) then\n        flags = flags + 8', 1, true) ~= nil)
   -- 256: the harness can spend a level.
   check("player.lua answers levelup:<a,b,c> with mp.applyLevelup",
     p:find("cmd:match('^levelup:(.+)$')", 1, true) ~= nil and p:find('mp.applyLevelup(attrs)', 1, true) ~= nil)
@@ -28053,6 +28053,18 @@ do
   p, d, s, a = die(100) -- the owner's bit stuck on for the whole wait (their Fighting switch is off)
   check('finding 425: a use bit stuck on through the wait does not swing at the respawn either', d == 0 and s == 0, d .. ' / ' .. s)
   check('finding 425: ...and the next real press does', a == 1, tostring(a))
+  -- Finding 429: the attack the player chose rides bits 6-7 (1 chop, 2 slash, 3 thrust) and reaches the
+  -- engine as AttackType Chop, Slash, Thrust (2, 3, 4). Any (1) makes character.cpp pick one at random.
+  for kind, name in ipairs({ 'chop', 'slash', 'thrust' }) do
+    dead, knocked, body = false, false, 'ready'; me.controls = {}
+    av = dofile('./openmw/files/data/scripts/mp/avatar.lua'); av.engineHandlers.onActive(); frame(DRAWN)
+    local first = frame(DRAWN + USE + 64 * kind)
+    check('finding 429: the avatar winds up a ' .. name .. ' when its player did', first == kind + 1, tostring(first))
+    local tapped = frame(DRAWN) -- a tap: released before the body started, the press is still pending
+    check('finding 429: ...and keeps it for a tap still waiting to start', tapped == kind + 1, tostring(tapped))
+    body = 'windup'; for _ = 1, 10 do frame(DRAWN) end
+    check('finding 429: ...then lets go', me.controls.use == 0, tostring(me.controls.use))
+  end
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
 
   -- The sender: a corpse presses nothing (the control keeps its last value while Fighting is off).
@@ -28223,6 +28235,51 @@ do
     h = run(60, 1, 1, true)
     check('finding 428: control: a click in a menu is still nothing', h == 0, tostring(h))
   end
+end
+
+-- ====================================== OT3-1063 finding 429: the avatar swings the attack its player chose
+print('player.lua -- finding 429: the input carries chop, slash or thrust, as the engine would choose it')
+do
+  local src = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local a = src:find('\nlocal inputSeq = 0', 1, true)
+  local f = a and src:find('\nlocal function inputTick(now)', a, true)
+  local b = f and src:find('\nend\n', f, true)
+  local chunk = a and b and loadstring(src:sub(a, b + 4) .. '\nreturn inputTick')
+  check('finding 429: inputTick is where this test expects it', chunk ~= nil)
+  local NAMES = { [0] = 'none', 'chop', 'slash', 'thrust' }
+  -- the retail iron spear, steel axe and a weapon with three equal attacks (play/mwdata/Morrowind.esm)
+  local SPEAR = { chopMinDamage = 2, chopMaxDamage = 4, slashMinDamage = 2, slashMaxDamage = 4, thrustMinDamage = 6, thrustMaxDamage = 15 }
+  local AXE = { chopMinDamage = 1, chopMaxDamage = 18, slashMinDamage = 1, slashMaxDamage = 10, thrustMinDamage = 1, thrustMaxDamage = 2 }
+  local EVEN = { chopMinDamage = 1, chopMaxDamage = 5, slashMinDamage = 1, slashMaxDamage = 5, thrustMinDamage = 1, thrustMaxDamage = 5 }
+  local function sent(move, side, best, rec, use)
+    local out
+    local me = { controls = { use = use or 1, movement = move, sideMovement = side }, position = { x = 0, y = 0, z = 0 },
+      rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    setfenv(chunk, setmetatable({ self = me, core = { sendGlobalEvent = function() end }, forceUseUntil = 0,
+      uiModeOpen = function() return false end, shared = require('scripts.mp.shared'),
+      mp = { isSystem = function() return false end, bestAttack = function() return best == true end, sendInput = function(i) out = i end },
+      types = { Actor = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }, EQUIPMENT_SLOT = { CarriedRight = 16 }, getStance = function() return 1 end,
+          getEquipment = function() return rec and { rec = rec } or nil end, isOnGround = function() return true end, isSwimming = function() return false end },
+        Weapon = { objectIsInstance = function(o) return o ~= nil and o.rec ~= nil end, record = function(o) return o.rec end } } }, { __index = _G }))
+    chunk()(10)
+    return out and NAMES[math.floor(out.flags / 64)], out and out.flags % 64
+  end
+  if chunk then
+    for _, c in ipairs({ { 1, 0, 'thrust' }, { -1, 0, 'thrust' }, { 0, 1, 'slash' }, { 0, -1, 'slash' }, { 0, 0, 'chop' }, { 1, 1, 'chop' }, { 0.5, 0.4, 'chop' } }) do
+      local k, low = sent(c[1], c[2], false, SPEAR)
+      check(string.format('finding 429: moving %g/%g swings a %s (character.cpp getMovementBasedAttackType)', c[1], c[2], c[3]), k == c[3] and low == 24, tostring(k) .. ' ' .. tostring(low))
+    end
+    for _, c in ipairs({ { SPEAR, 'thrust', 'a spear' }, { AXE, 'chop', 'an axe' }, { EVEN, 'slash', 'three equal attacks' } }) do
+      local k = sent(0, 1, true, c[1])
+      check(string.format('finding 429: "Always Use Best Attack" with %s swings a %s (getBestAttack)', c[3], c[2]), k == c[2], tostring(k))
+    end
+    local k = sent(1, 0, true, nil)
+    check('finding 429: best attack with bare hands has no choice: the engine picks at random', k == 'none', tostring(k))
+    k = sent(1, 0, false, SPEAR, 0)
+    check('finding 429: control: no press, no attack type', k == 'none', tostring(k))
+  end
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  check('finding 429: the engine tells the script the setting', lb:find('api["bestAttack"] = []() -> bool { return Settings::game().mBestAttack; };', 1, true) ~= nil)
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

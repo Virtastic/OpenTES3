@@ -31,6 +31,7 @@
 #include <components/esm3/loadrace.hpp>
 #include <components/lua/luastate.hpp>
 #include <components/lua/serialization.hpp>
+#include <components/settings/values.hpp>
 
 #include "../mwbase/dialoguemanager.hpp"
 #include "../mwbase/soundmanager.hpp" // OT3-880: mp.say cut
@@ -619,6 +620,8 @@ namespace MWMP
             res["waitMs"] = waitMs;
             return res;
         };
+        // OT3-1063 finding 429: the player's own "Always Use Best Attack" (player.lua tells the avatar).
+        api["bestAttack"] = []() -> bool { return Settings::game().mBestAttack; };
         // Phase 3 input tier: mp.sendInput{seq=,move=,side=,yaw=,pitch=,flags=} -> 0x0102.
         // The player's raw intent; the peer steers the avatar from it (avatar.lua).
         api["sendInput"] = [](const sol::table& t) {

@@ -50,7 +50,7 @@ local placedFatigue = {}
 -- frame or two into it. Prod 2026-10-15..23: most avatar blows went out at strength 0 (16:00 on
 -- the 23rd, 84 of 155) whatever the owner held. So a press is kept until this body actually winds
 -- up, and the wind-up runs as long as the owner held the button (a tap stays a tap), capped.
-local strike = { down = false, pressAt = 0, holdS = 0, pending = false, windupAt = nil, deadline = 0, spent = false }
+local strike = { down = false, pressAt = 0, holdS = 0, pending = false, windupAt = nil, deadline = 0, spent = false, kind = 0 }
 strike.MAX_HOLD_S, strike.START_WAIT_S = 1.5, 2.0
 -- OT3-1063 finding 425: A DEATH ENDS THE SWING. The killing blow's stagger never ends on a corpse, so
 -- the use latch (kept while staggered) and the pending press lived through the whole death wait and the
@@ -59,6 +59,10 @@ strike.MAX_HOLD_S, strike.START_WAIT_S = 1.5, 2.0
 function strike.die(useBit)
     strike.pending, strike.windupAt, strike.down, strike.spent = false, nil, useBit == true, useBit == true
 end
+-- OT3-1063 finding 429: THE ATTACK IS THE ONE THE PLAYER CHOSE. Input bits 6-7: 1 chop, 2 slash, 3 thrust.
+-- controls.use is the engine's AttackType (Any 1, Chop 2, Slash 3, Thrust 4), and Any on a body without AI
+-- is a random one (character.cpp getRandomAttackType). Kept past the release for a tap not yet started.
+function strike.use(on) return on and 1 + strike.kind or 0 end
 function strike.input(useBit, now)
     if not useBit then strike.spent = false end
     if useBit and not strike.down then
@@ -536,7 +540,7 @@ return guard.script({
                 local keepUse = input and bit(input.flags, 3) and not strike.spent and now - inputAt <= USE_HOLD_S
                 segs, spendPrev, doneInPrev, owed, jumpDue = {}, 0, false, 0, nil
                 stop()
-                if keepUse and not dn.protectedNow() then self.controls.use = 1 end
+                if keepUse and not dn.protectedNow() then self.controls.use = strike.use(true) end
                 return
             end
             -- MOVE FOR AS LONG AS THE OWNER DID, WITH WHAT THE OWNER DID THEN. A timed input
@@ -682,12 +686,12 @@ return guard.script({
             local okDead, isDead = pcall(types.Actor.isDead, self)
             isDead = okDead and isDead == true
             if isDead then useLatch = false; strike.die(bit(input.flags, 3)) end -- finding 425
-            self.controls.use = strike.hold(useLatch or bit(input.flags, 3), body, core.getRealTime()) and 1 or 0
+            self.controls.use = strike.use(strike.hold(useLatch or bit(input.flags, 3), body, core.getRealTime()))
             if dn.protectedNow() then self.controls.use = 0 end -- OT3-294: a protected body deals no blow
             -- WHAT THE BODY WAS DOING WHEN THE PRESS CAME, and a moment later (#159 s157: every
             -- press reached the controls, 1 of 113 swings reached the hit test). On each rising
             -- edge of use, and once ~0.3 s after it: attacking, staggered, stance, fatigue, weapon.
-            local useNow = self.controls.use == 1
+            local useNow = (self.controls.use or 0) ~= 0
             if useNow and not useWasOn then useProbeAt = core.getRealTime() + 0.3; useOnSince = core.getRealTime(); pressProbe('press') end
             if useProbeAt and core.getRealTime() >= useProbeAt then useProbeAt = nil; pressProbe('+0.3s') end
             -- THE FALLING EDGE, and a use held past 3 s (#178: NPC hp froze after ~10 landed blows;
@@ -986,6 +990,7 @@ return guard.script({
             if bit(data.flags, 2) and not timed then jumpLatch = true end
             if bit(data.flags, 3) and not strike.spent then useLatch = true end
             strike.input(bit(data.flags, 3), core.getRealTime())
+            if bit(data.flags, 3) then strike.kind = math.floor(data.flags / 64) % 4 end
         end,
     },
 })
