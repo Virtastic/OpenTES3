@@ -529,7 +529,11 @@ export class PhaseForks {
     const a = this.find(cellKey, refKey, phase)?.actors.get(refKey);
     if (!a || a.state !== 'dead') return false;
     a.state = 'live';
+    // Finding 1240: nothing of the death it rose from, or who was spared then (1180) or away (693) still
+    // is at the next one, although they struck: the kill counted for them and the actor stood again.
     delete a.witnesses;
+    delete a.there;
+    delete a.spared;
     return true;
   }
 
