@@ -156,6 +156,23 @@ int main()
         times += say.due(5.0 + frame / 60.0);
     CHECK(times == 3 && say.count() == 60 * 180, "a refusal in every frame of three minutes is told %d times", times);
 
+    Misc::SayRarelyEach each;
+    CHECK(each.due("the shadow camera", 1) && !each.due("the shadow camera", 2) && each.due("SkyCamera", 2),
+        "each camera is told once a minute, and none hides another");
+    {
+        const Misc::CullingFor shadow("the shadow camera");
+        CHECK(Misc::CullingFor::camera() == "the shadow camera", "inside its walk the camera has its name");
+        const Misc::CullingFor nobody("");
+        CHECK(Misc::CullingFor::camera() == "a camera without a name", "one without a name is no other's");
+    }
+    CHECK(Misc::CullingFor::camera() == "the main view", "after it the main view has its name back");
+
+    float head = 0.2f;
+    for (const float target : { 0.3f, nan, 0.3f, 0.3f })
+        head = Misc::usableOr(0.5f * head + 0.5f * target, head);
+    CHECK(head > 0.2f && head < 0.3f, "a head that looked nowhere for one frame looks on (%g)", head);
+    CHECK(Misc::usableOr(nan, nan) == 0.f, "a head that was already lost looks straight ahead");
+
     double latch = 0.0;
     SceneUtil::WebShadowFit::fit(0, 0, 0, 0, 3000, 2048, latch);
     const double before = latch;

@@ -22,8 +22,10 @@
 #include <array>
 #include <unordered_set>
 
+#include <components/debug/debuglog.hpp>
 #include <components/esm/records.hpp>
 #include <components/misc/mathutil.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
 #include <components/misc/strings/algorithm.hpp>
@@ -3257,6 +3259,23 @@ namespace MWMechanics
         factor = std::min(factor, 1.f);
         xAngleRadians = (1.f - factor) * mAnimation->getHeadPitch() + factor * xAngleRadians;
         zAngleRadians = (1.f - factor) * mAnimation->getHeadYaw() + factor * zAngleRadians;
+
+        if (!Misc::usable(xAngleRadians) || !Misc::usable(zAngleRadians))
+        {
+            // Finding 1398: the angle is blended into itself, so a bad one would stay for good, and whoever looks
+            // at this head would catch it.
+            static Misc::SayRarely say;
+            if (say.due(Misc::steadySeconds()))
+                Log(Debug::Error) << "Refused, not a number: the head of " << mPtr.getCellRef().getRefId() << " turned to ("
+                                  << xAngleRadians << " " << zAngleRadians << ") from (" << mAnimation->getHeadPitch() << " "
+                                  << mAnimation->getHeadYaw() << "), upper body " << zLimitOffset << ", looking at "
+                                  << (mHeadTrackTarget.isEmpty() ? std::string("nobody")
+                                                                 : mHeadTrackTarget.getCellRef().getRefId().toDebugString())
+                                  << ", step " << duration << "; seen " << say.count() << " times. The head stays.";
+            xAngleRadians = Misc::usableOr(xAngleRadians, mAnimation->getHeadPitch());
+            zAngleRadians = Misc::usableOr(zAngleRadians, mAnimation->getHeadYaw());
+            mAnimation->setUpperBodyYawRadians(Misc::usableOr(zLimitOffset, 0.f)); // it takes half of the head's turn
+        }
 
         mAnimation->setHeadPitch(xAngleRadians);
         mAnimation->setHeadYaw(zAngleRadians);

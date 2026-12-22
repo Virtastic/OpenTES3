@@ -12,6 +12,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <string_view>
 
 namespace Misc
 {
@@ -20,6 +25,13 @@ namespace Misc
     inline bool usable(double v)
     {
         return std::isfinite(v) && std::abs(v) < 1e15;
+    }
+
+    /// The new value, or else the one before, or else none at all: what a value blended into itself needs, or
+    /// one bad frame would last for good.
+    inline float usableOr(float v, float before)
+    {
+        return usable(v) ? v : usable(before) ? before : 0.f;
     }
 
     template <class Vec3>
@@ -66,6 +78,45 @@ namespace Misc
     private:
         std::atomic<double> mLast{ -1e9 };
         std::atomic<std::uint64_t> mCount{ 0 };
+    };
+
+    /// SayRarely for each of a few names (cameras), so that one does not hide the other.
+    class SayRarelyEach
+    {
+    public:
+        bool due(std::string_view name, double now)
+        {
+            const std::lock_guard<std::mutex> lock(mMutex);
+            auto it = mSay.find(name);
+            if (it == mSay.end())
+                it = mSay.try_emplace(std::string(name)).first;
+            return it->second.due(now);
+        }
+
+    private:
+        std::mutex mMutex;
+        std::map<std::string, SayRarely, std::less<>> mSay;
+    };
+
+    /// Which camera the thread is walking the scene for. OSG's "detected NaN" does not say it, and that hid where
+    /// the floods of finding 1398 came from. The name must outlive the scope.
+    class CullingFor
+    {
+    public:
+        explicit CullingFor(std::string_view camera)
+            : mBefore(sCamera)
+        {
+            sCamera = camera.empty() ? std::string_view("a camera without a name") : camera;
+        }
+        ~CullingFor() { sCamera = mBefore; }
+        CullingFor(const CullingFor&) = delete;
+        CullingFor& operator=(const CullingFor&) = delete;
+
+        static std::string_view camera() { return sCamera; }
+
+    private:
+        std::string_view mBefore;
+        static inline thread_local std::string_view sCamera = "the main view";
     };
 
     /// A cap on lines from a source that can speak for every object in every frame. The eight lines for one object

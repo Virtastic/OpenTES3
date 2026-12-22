@@ -183,6 +183,11 @@ namespace
             // eight lines each, and the page never got out of the first such frame. Fatal ones always pass.
             if (severity > osg::FATAL)
             {
+                // Once a minute for each camera, dropped lines included: whose view it was.
+                if (msgCopy.find("detected NaN") != std::string::npos
+                    && mNaN.due(Misc::CullingFor::camera(), Misc::steadySeconds()))
+                    Log(Debug::Error) << "Not a number, found by OSG while it looked through the scene for "
+                                      << Misc::CullingFor::camera() << ": " << msgCopy.substr(0, msgCopy.find('\n'));
                 const std::lock_guard<std::mutex> lock(mBudgetMutex);
                 const auto verdict = mBudget.ask(Misc::steadySeconds());
                 if (verdict == Misc::LineBudget::Verdict::Drop)
@@ -231,6 +236,7 @@ namespace
 
         std::mutex mBudgetMutex;
         Misc::LineBudget mBudget;
+        Misc::SayRarelyEach mNaN;
     };
 }
 

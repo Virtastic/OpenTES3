@@ -54,6 +54,23 @@ test('1398: a body is never put or turned to such a place, by physics or by anyb
   srcMatch(actor, /void Actor::adjustPosition\([^{]*\{\s*if \(!Misc::usable3\(offset\)\)/);
 });
 
+test('1398: every other camera is checked before its walk, and OSG\'s own message says whose view it was', engine, () => {
+  const rtt = read('components', 'sceneutil', 'rtt.cpp');
+  srcMatch(rtt, /CullingFor scope\(camera\.getName\(\)\)[\s\S]*?if \(view && projection && \([^\n]*usableMatrix\(\*parent\)\)\)\s*vdd->mCamera->accept\(\*cv\);/);
+  assert.equal((rtt.match(/mCamera->accept\(/g) ?? []).length, 1);
+  const shadow = read('components', 'sceneutil', 'mwshadowtechnique.cpp');
+  srcMatch(shadow, /CullingFor scope\("the shadow camera"\);\s*if \([^\n]*getViewMatrix[^\n]*getProjectionMatrix[^\n]*\)\s*camera->accept\(\*cv\);/);
+  srcMatch(read('apps', 'openmw', 'main.cpp'), /find\("detected NaN"\)[\s\S]*?CullingFor::camera\(\)[\s\S]*?mBudget\.ask\(/);
+  srcMatch(read('apps', 'openmw', 'mwrender', 'precipitationocclusion.cpp'), /if \(!Misc::usable3\(pos\)\)[^\n]*\n\s*return;/);
+});
+
+test('1398: a head angle that is not a number is not blended into the next', engine, () => {
+  const c = read('apps', 'openmw', 'mwmechanics', 'character.cpp');
+  const fn = c.slice(c.indexOf('void CharacterController::updateHeadTracking('));
+  const guard = fn.indexOf('!Misc::usable(xAngleRadians) || !Misc::usable(zAngleRadians)');
+  assert.ok(guard > 0 && guard < fn.indexOf('mAnimation->setHeadPitch(') && fn.indexOf('usableOr(zAngleRadians') > guard);
+});
+
 test('1398: the shadow view never starts from a scene without a size', engine, () => {
   const s = read('components', 'sceneutil', 'mwshadowtechnique.cpp');
   const fn = s.slice(s.indexOf('bool MWShadowTechnique::computeShadowCameraSettings('));

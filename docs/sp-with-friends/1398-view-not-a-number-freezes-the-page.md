@@ -28,11 +28,15 @@
     is reset, so that one bad frame does not last;
   - bodies: a physics step, `moveObject` and `rotateObject`;
   - the shadow view: a scene without a size is replaced by the view's own reach; a frustum or a sun that is not a number draws no shadow;
+  - the cameras of the water, the sky, the map and the doll, and the rain's: they are not walked, their last picture stays;
+  - the angle of a head that follows somebody: it is blended into itself, so a bad one would have stayed (read; no source of one found);
   - terrain: such an eye builds nothing and keeps the tiles it had.
 - **What the log says next time:** one line, at most once a minute, that begins `Refused, not a number:` and names the value: for the
   camera all its parts, for a body its id and place, for the scene the path down to the object without a size.
+  When OSG itself finds one, a line `Not a number, found by OSG while it looked through the scene for <camera>` says whose view it was,
+  once a minute for each camera, also when OSG's own lines are being dropped.
 - **OSG's messages:** at most 200 in 10 seconds, then one line that says how many were not written. Fatal ones always pass.
 - **Proof:** `viewnan1398.test.ts` with `wasm-build/nanview-hosttest` (the engine's own terrain files): 7 checks fail on the old
-  code. The camera, body and shadow guards are pinned in the source and passed the syntax gate; they have not run in an engine.
+  code. The guards of the cameras, bodies, shadow view and head are pinned in the source and passed the syntax gate; they have not run in an engine.
 - **Needs:** an engine rebake and a peer rebuild. Then `s131` and `s1481`: search their client logs for `Refused, not a number`.
   Plane OT3-2601.

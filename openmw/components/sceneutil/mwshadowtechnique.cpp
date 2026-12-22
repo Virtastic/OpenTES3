@@ -3512,7 +3512,21 @@ void MWShadowTechnique::cullShadowCastingScene(osgUtil::CullVisitor* cv, osg::Ca
 
     cv->setTraversalMask( traversalMask & _shadowedScene->getShadowSettings()->getCastsShadowTraversalMask() );
 
-        if (camera) camera->accept(*cv);
+    if (camera)
+    {
+        // Finding 1398: whatever made it so, no shadow is drawn from a view that is not a number.
+        const Misc::CullingFor scope("the shadow camera");
+        if (Misc::usableMatrix(camera->getViewMatrix()) && Misc::usableMatrix(camera->getProjectionMatrix()))
+            camera->accept(*cv);
+        else
+        {
+            static Misc::SayRarely say;
+            if (say.due(Misc::steadySeconds()))
+                Log(Debug::Error) << "Refused, not a number: the "
+                                  << (Misc::usableMatrix(camera->getViewMatrix()) ? "projection" : "view")
+                                  << " of the shadow camera; seen " << say.count() << " times. The last shadows stay.";
+        }
+    }
 
     cv->setTraversalMask( traversalMask );
 

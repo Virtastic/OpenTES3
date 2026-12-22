@@ -5,6 +5,7 @@
 #include <osgUtil/CullVisitor>
 
 #include <components/misc/constants.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/depth.hpp>
@@ -134,6 +135,8 @@ namespace MWRender
             return;
 
         const osg::Vec3 pos = mSceneCamera->getInverseViewMatrix().getTrans();
+        if (!Misc::usable3(pos)) // finding 1398; the main camera says it
+            return;
 
         const float zmin = pos.z() - mRange->z() - Constants::CellSizeInUnits;
         const float zmax = pos.z() + mRange->z() + Constants::CellSizeInUnits;
