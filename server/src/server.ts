@@ -3859,13 +3859,25 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // (and like an escort's death). The holder is asked for the corpse first (the write drops the
   // copy from the peer), so the body left lying on their screens can be looted; a quest item it
   // carries is owed as on a shared corpse: taken from the body, or given after the grace.
+  /** The character's own quest put this NPC here. */
+  const broughtHere = (charId: string, home: string, cellKey: string, refKey: string): boolean => {
+    const f = factsOf(charId)?.[home]?.[refKey];
+    return home === cellKey ? placedHere(home, f) : f?.t === 'moved' && f.cell === cellKey;
+  };
+  /** Finding 567: the leader's quest brought this NPC here and `p`, who follows them, has not got that far: at home he
+   *  still stands for them. Vivec's arena brings its four opponents only while GetDeadCount says 0, so a kill counted
+   *  now took their own duel away. They see him fall. One with the kill still ahead in a quest under way shares it. */
+  const onlyWatches = (p: Player, cellKey: string, refKey: string, phase: string, recordId?: string): boolean => {
+    const v = world.variants.get(cellKey, refKey, phase), home = v?.from ?? cellKey;
+    if (v?.kind !== 'rest' || broughtHere(p.charId, home, cellKey, refKey) || factsOf(p.charId)?.[home]?.[refKey]?.t === 'dead') return false;
+    if (recordId !== undefined && contentTable.killAhead(recordId, lowerJournal(playerStore.getCached(p.charId)?.journal))) return false;
+    return roster.humansInWorld().some((q) => q.id !== p.id && broughtHere(q.charId, home, cellKey, refKey) && world.playerPhaseKey?.(q.charId, cellKey) === phase);
+  };
   const relocatedDeath = (d: VariantDeath): boolean => {
     const home = d.from ?? d.cellKey; // finding 763: or placed within its own cell
-    const holding = [...new Set(d.witnesses.map((id) => roster.get(id)?.charId).filter((c): c is string => !!c))].filter((c) => {
-      const f = factsOf(c)?.[home]?.[d.refKey];
-      return d.from === undefined ? placedHere(home, f) : f?.t === 'moved' && f.cell === d.cellKey;
-    });
-    if (holding.length === 0) return false;
+    const saw = [...new Set(d.witnesses.map((id) => roster.get(id)?.charId).filter((c): c is string => !!c))];
+    if (!saw.some((c) => broughtHere(c, home, d.cellKey, d.refKey))) return false;
+    const holding = saw.filter((c) => factsOf(c)?.[home]?.[d.refKey]?.t !== 'dead'); // finding 567: whose kill it is has nobody left at home either
     // At home its body is a fork copy's: the row of (cell, ref) is the shared NPC's own pack.
     const atHome = d.from === undefined;
     const asked = atHome ? world.seedForkCorpse(d.cellKey, d.refKey, d.phase, holding, d.recordId) : world.seedVariantCorpse(d.cellKey, d.refKey, d.phase, d.recordId,
@@ -3886,7 +3898,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const f = forks.find(kill.cellKey, kill.refKey, phase);
     return f !== undefined && f.begunBy !== p.charId && killEffects.spared(kill, p);
   };
-  world.variantGuest = (p, cellKey, refKey, phase) => escorts.guestOf(p.charId, cellKey, refKey, phase); // finding 496
+  world.variantGuest = (p, cellKey, refKey, phase, recordId) => escorts.guestOf(p.charId, cellKey, refKey, phase) || onlyWatches(p, cellKey, refKey, phase, recordId); // findings 496, 567
   // OT3-1063 findings 645 and 743: the body of an NPC who walked with somebody, settled before the `dead`
   // facts take the copy off the holder: what each of them finds on it is kept with them
   // (followerpack.ts bury), and the holder is asked first when nobody ever looked into it. Its quest

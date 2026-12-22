@@ -17,3 +17,21 @@
 - **Proof:** the tests named "finding 567" in `server/test/questmpcopy765.test.ts` and `server/test/relocatedcorpse.test.ts`; both failed first.
   Not played. Peer image rebuild (server only).
 - **Ticket:** OT3-2320.
+
+## The same copy, two more ways (OT3-2463)
+
+- **The duel a friend watched was gone for them.** Vivec's arena script brings Bolvyn Venim (`B5_VenimHort` 30, `HR_Archmaster` 50), Trebonius
+  (`MG_Guildmaster` 50), Varus Vatinius (`IL_Grandmaster` 10) and Garding (`HH_BeroSupport` 50) into the pit only while `GetDeadCount` says 0. A
+  friend in the party who stood by at the leader's duel, at an earlier point of the story, had the kill on their own count. At home he still stood
+  for them, in the pit he never came. For Bolvyn that ends the Redoran Hortator, a step of the main quest: killed at home he only severs the thread
+  of prophecy, and with a count of 2 Nibani's line (`Dead = 1`) does not fit either.
+  - **Fix** (`server/src/server.ts` `onlyWatches`, `relocatedDeath`; `content-table.ts` `killAhead`): who has not begun a quest with that kill still
+    ahead sees him fall and no more, even if they struck a blow. Who has begun one shares the kill as before (party credit moves their journal
+    past it), and now he is dead at home for them too; he had stood there alive with the kill counted.
+- **Whoever walked in on a body that is kept down met the NPC on its feet,** and so did the killer whose page asked for the cell again: the cell
+  state named the place the quest had put it and no death.
+  - **Fix** (`worldstate.ts` `withFallenCopies`): a cell state lists every copy of the viewer's world that lies dead.
+- **Severity:** high for the first (a main quest step gone for good), low for the second.
+- **Left:** characters who already have the count from the live build keep it: nothing in their record says whose duel it was.
+- **Proof:** `server/test/watchedduel.test.ts` and the last test of `server/test/questmpcopy765.test.ts`; all failed first. The scripts were read in
+  `Morrowind.esm`. Not played. Peer image rebuild (server only).

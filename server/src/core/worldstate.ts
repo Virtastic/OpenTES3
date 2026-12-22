@@ -2026,7 +2026,7 @@ export class WorldState {
         const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, after, undefined, corpse,
           rows !== this.viewerOf(p, cellKey));
         this.holdView(p, cellKey, doc, body); // finding 812
-        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.withBodies(p, doc, cellKey, body), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
+        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, body)), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
         this.noteViewFrame(p, cellKey); // OT3-993
         sent = 'snapshot';
         return;
@@ -2693,7 +2693,7 @@ export class WorldState {
    *  the characters in its phase from this (refKey is the ORIGINAL's). */
   onVariantDeath?: (death: VariantDeath) => void;
   /** OT3-1063 finding 496: does `p` only walk along with this escort copy (escort.ts guestOf)? */
-  variantGuest?: (p: Player, cellKey: string, refKey: string, phase: string) => boolean;
+  variantGuest?: (p: Player, cellKey: string, refKey: string, phase: string, recordId?: string) => boolean;
   /** Finding 1180: did `p` only stand by at the death of this fight copy, their own story with the dead going on? */
   variantSpared?: (p: Player, phase: string, kill: { recordId: string; cellKey: string; refKey: string; killerId?: number; foe?: number; hitters?: number[] }) => boolean;
   /** Finding 740: what the NPCs who walk with a character carry (phase/followerpack.ts). */
@@ -2761,6 +2761,22 @@ export class WorldState {
 
   /** Finding 765: how long a copy at rest lies dead for those whose kill it was not. */
   static REST_RISE_MS = 2000;
+
+  /** Finding 567: a cell state says a copy of `p`'s world that lies dead lies there. The facts say where the quest put
+   *  it, or that it fights: whoever walked in met it on its feet, and a client stands up a body no state lists. */
+  private withFallenCopies(p: Player, cellKey: string, body: Record<string, JsLike>): Record<string, JsLike> {
+    if (p.system === true || !this.variants.hasAny(cellKey)) return body;
+    const phase = this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE;
+    const gone = body['disabled'] as string[] | undefined;
+    const down = this.variants.inCell(cellKey).filter((v) => v.state === 'dead' && v.phase === phase && gone?.includes(v.refKey) !== true);
+    if (down.length === 0) return body;
+    const out: Record<string, JsLike> = { ...body, deaths: [...new Set([...((body['deaths'] as string[] | undefined) ?? []), ...down.map((v) => v.refKey)])] };
+    for (const at of ['foreign', 'moved']) for (const v of down) {
+      const spots = out[at] as Record<string, Record<string, JsLike>> | undefined;
+      if (v.pose && spots?.[v.refKey]) out[at] = { ...spots, [v.refKey]: { ...spots[v.refKey], ...v.pose } };
+    }
+    return out;
+  }
 
   /** Finding 567: ...and not before the eyes of who killed it: a killer who stands in the world of a friend
    *  whose kill it was not (the friend leads) had two seconds to search the body. */
@@ -2943,7 +2959,7 @@ export class WorldState {
     if (recordId && this.variantSpared) for (const p of this.roster.inWorld()) {
       if (p.system !== true && !p.bot && (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) === vphase && this.variantSpared(p, vphase, vkill)) spared.push(p.id);
     }
-    const guest = (p: Player): boolean => this.variantGuest?.(p, cellKey, ref.key, vphase) === true || spared.includes(p.id);
+    const guest = (p: Player): boolean => this.variantGuest?.(p, cellKey, ref.key, vphase, recordId) === true || spared.includes(p.id);
     const present: Player[] = [];
     for (const p of this.roster.inWorld()) {
       if (p.system === true || p.bot || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) !== vphase) continue;
@@ -8755,7 +8771,7 @@ export class WorldState {
         if (off.length > 0) body = { ...body, disabled: [...(body['disabled'] as string[]), ...off] };
       }
       player.peer.sendEvent('WorldCellState', player.system ? body
-        : withoutPrivateSpawns(layBodies(this.followerPacks?.inCellState(player, cellKey, body) ?? body, this.farBodiesOf(player, doc, cellKey)), doc, viewer, this.avatarPhaseKey(player, cellKey), (n) => this.spawnShown(player, cellKey, netRefKey(n))));
+        : withoutPrivateSpawns(this.withFallenCopies(player, cellKey, layBodies(this.followerPacks?.inCellState(player, cellKey, body) ?? body, this.farBodiesOf(player, doc, cellKey))), doc, viewer, this.avatarPhaseKey(player, cellKey), (n) => this.spawnShown(player, cellKey, netRefKey(n))));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
       else {
         this.noteViewFrame(player, cellKey); // OT3-993: a fact its own script reports now is echoed
@@ -9022,7 +9038,7 @@ export class WorldState {
     };
     // hears, not cellsVisible: the far holder keeps stale litter otherwise (346)
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
-      const f = p.system ? frameFor(p) : withoutPrivateSpawns(this.withBodies(p, doc, cellKey, frameFor(p)), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))); // OT3-278
+      const f = p.system ? frameFor(p) : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, frameFor(p))), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))); // OT3-278
       p.peer.sendEvent('CellSnapshotReplace', f);
       if (p.system) this.notePeerPhases(p, cellKey, f); // OT3-267
       else this.noteViewFrame(p, cellKey); // OT3-993
