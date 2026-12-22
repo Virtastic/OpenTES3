@@ -878,7 +878,7 @@ test('OT3-936: an escort is kept alive: the hostiles around it die through the h
   assert.ok(clear > 0, 'playTalk clears around an escort, under the keep-alive switch');
   assert.ok(clear > talk.indexOf('arrived = now;'), 'after the arrival (bringNpc saw the escort)');
   assert.ok(clear > talk.indexOf('for (const s of ordered.slice(trips.length)) seams.push(await applySeam('), 'after the step\'s own seams');
-  assert.ok(clear < talk.indexOf('r = await converse('), 'before the conversation');
+  assert.ok(clear < talk.indexOf('r = await converseUntil('), 'before the conversation');
   const fn = src.slice(src.indexOf('async function clearAround('), src.indexOf('const lockNow ='));
   srcMatch(fn, /hostilesAround\(probe, \{ escort: step\.npc, keep, tried \}\)/);
   srcMatch(fn, /await killThroughHolder\(ctx, c, rec, \(await deadCount\(c, rec\)\) \+ 1, /, 'the kill seams\' kill, through the holder');
