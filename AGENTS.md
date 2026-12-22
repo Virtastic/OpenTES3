@@ -179,6 +179,9 @@ for **each** deploy.
 1. **Build:** `MWDATA_DIR=<Data Files> deploy/build-prod.sh` (`--dry-run` first).
    - It builds the engine with `TEST_HOOKS=0` and the peer with phase tables, as
      `opentes3:prod` / `opentes3-mp:prod` (the names the VPS compose files run).
+   - The engine carries WebGPU (every browser's default) without asking since OT3-2124: the script
+     bakes the shaders first, and the image check refuses an engine without them. The build
+     worktree needs `wasm-build/webgpu/.tools` or network access for `fetch-shader-tools.sh`.
    - `deploy/lib/verify-images.sh` must pass: no `omw_debug_*`, no test hooks, and non-empty phase
      tables plus `tables-stamp.json`.
 2. **Ship:**

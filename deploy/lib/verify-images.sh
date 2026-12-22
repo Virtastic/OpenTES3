@@ -12,7 +12,8 @@
 #                             the baked Lua at all), and none of the @testhook-region handlers
 #                             (mpSetItemState, OT3-439: strip-testhooks.awk ran). OT3-1072: no
 #                             /gamedata in openmw.data's manifest, and /srv/demo/<hash>/ holds the
-#                             demo package.
+#                             demo package. OT3-2124: the baked WebGPU shaders are in it, unless
+#                             the caller sets OMW_WEBGPU=0 (a WebGL2-only engine on purpose).
 #   verify_peer_image TAG MODE  MODE image: /app/phase-tables holds every table
 #                             tools/build-tables.sh writes, non-empty: the phase tables,
 #                             content-table.json with every section the server reads,
@@ -29,7 +30,7 @@ verify_engine_image() {
   local tag="$1"
   echo "==> verify $tag: test hooks compiled out"
   # shellcheck disable=SC2016
-  run docker run --rm --entrypoint sh "$tag" -c '
+  run docker run --rm -e "OMW_WEBGPU=${OMW_WEBGPU:-1}" --entrypoint sh "$tag" -c '
     set -e
     d=/srv/e/$(cat /srv/engine-version.txt)
     [ -s "$d/openmw.js" ] && [ -s "$d/openmw.data" ] || { echo "FAIL no engine in $d"; exit 1; }
@@ -52,6 +53,12 @@ verify_engine_image() {
     for h in a9de44123e3cb1ff 6054c91f3902cb9e 2100c3a104479851; do
       if grep -q "/resources/shaders/wgsl/$h\." "$d/openmw.js"; then echo "FAIL openmw.data carries FXC-rejected WGSL $h (stale wgsl/out: rerun wgsl-bake.mjs)"; exit 1; fi
     done
+    # OT3-2124: WebGPU is every browser'"'"'s default. Without its shaders (built with OMW_WEBGPU=0, or an
+    # empty wgsl/out, which link-openmw.sh only prints a line about) every player gets WebGL2 or a black scene.
+    n=$(grep -o "/resources/shaders/wgsl/[0-9a-f]\{16\}\.[a-z]*\.wgsl\"" "$d/openmw.js" | sort -u | wc -l)
+    if [ "$OMW_WEBGPU" = 0 ]; then echo "ok   WebGL2-only engine, as asked (OMW_WEBGPU=0)"
+    elif [ "$n" -lt 400 ]; then echo "FAIL openmw.data carries $n WebGPU shader files, expected 400 or more (built without OMW_WEBGPU=1, or the shader bake did not run)"; exit 1
+    else echo "ok   WebGPU: $n baked shader files"; fi
     echo "ok   no omw_debug_* exports, no testHooks flag in the baked Lua, the demo in its own package ($d)"'
 }
 

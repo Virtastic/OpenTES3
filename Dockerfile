@@ -63,8 +63,8 @@ COPY configure-openmw.sh /build/configure-openmw.sh
 ARG BUILD_JOBS=8
 # OT3-245 (WG3): 1 bakes the opt-in dual-renderer engine (emdawnwebgpu + the WG4 device bring-up,
 # wasm-build/link-openmw.sh reads OMW_WEBGPU from this ARG's environment). It still runs WebGL2
-# unless the page asks for WebGPU (?renderer=webgpu). Default 0: the engine is unchanged. Never 1
-# for prod (deploy/build-prod.sh does not pass it).
+# unless the page asks for WebGPU (?renderer=webgpu, or the server's [renderer] default). Default 0:
+# the engine is unchanged. Production passes 1 (deploy/build-prod.sh, OT3-2124).
 ARG OMW_WEBGPU=0
 RUN --mount=type=cache,target=/ccache,id=omw-wasm64-ccache \
     CCL='' \

@@ -109,7 +109,9 @@ SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu PEER_TAG=openmw-mp:tier2 HARN
   SCENARIOS="<ids>" LOG=<file> bash ci/jenkins/run-harness.sh
 ```
 
-`deploy/build-prod.sh` never passes `OMW_WEBGPU`, so a production engine is always the default one.
+`deploy/build-prod.sh` builds the WebGPU engine by itself since OT3-2124 (WebGPU is every browser's default since
+2026-12-09): it bakes the shaders and passes `OMW_WEBGPU=1`; `OMW_WEBGPU=0` in its environment builds a WebGL2-only
+engine on purpose. `deploy/lib/verify-images.sh` refuses an engine without the baked shaders.
 
 **Verify at the first `OMW_WEBGPU=1` bake** (nothing here has been compiled with emdawnwebgpu):
 

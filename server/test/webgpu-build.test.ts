@@ -46,15 +46,8 @@ test('link-openmw.sh: WEBGPU_LINK is empty unless OMW_WEBGPU=1, and expands to n
 
 test('Dockerfile / build scripts: OMW_WEBGPU defaults to 0 and only an explicit --build-arg sets it', opts, () => {
   srcMatch(read('Dockerfile'), /\nARG OMW_WEBGPU=0\nRUN --mount=type=cache/);
-  // The opt-in bake is the local engine command plus --build-arg OMW_WEBGPU=1 (docs/WEBGPU.md).
-  // Since 2026-12-01 prod ships the WebGPU engine (maintainer: WebGPU on Chrome/Edge): build-prod
-  // passes OMW_WEBGPU through ONLY when the caller sets it, never on its own.
-  const prod = read('deploy', 'build-prod.sh');
-  // OT3-1500's WGSL rebake is gated on the same caller value (`if [ "${OMW_WEBGPU:-0}" = 1 ]`):
-  // a read, never an assignment. What must not appear is build-prod setting it itself.
-  for (const line of prod.split('\n').filter((l) => /OMW_WEBGPU/.test(l)))
-    srcMatch(line, /\$\{OMW_WEBGPU:\+--build-arg OMW_WEBGPU=\$OMW_WEBGPU\}|^\s*if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then$/, `build-prod sets OMW_WEBGPU only from the caller: ${line}`);
-  srcNoMatch(prod, /^\s*(export\s+)?OMW_WEBGPU=|--build-arg OMW_WEBGPU=1/m, 'build-prod never sets OMW_WEBGPU on its own');
+  // The opt-in bake is the local engine command plus --build-arg OMW_WEBGPU=1 (docs/WEBGPU.md). Production
+  // is another matter: build-prod.sh builds the WebGPU engine by itself (OT3-2124, deploy-webgpu-image.test.ts).
   srcNoMatch(read('ci', 'jenkins', 'build-engine.sh'), /OMW_WEBGPU/);
 });
 
