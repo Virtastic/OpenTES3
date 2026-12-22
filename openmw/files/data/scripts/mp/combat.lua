@@ -603,6 +603,7 @@ landSpell = function(victim, data)
     -- re-rolled within the record's range.
     local ok, err = pcall(function()
         local spellId = worldmp.toLocal(data.spellId)
+        if data.strike then spellId = data.spellId end -- finding 532: this engine's own record id
         local effects = sourceEffects(spellId)
         if not effects then return end
         -- ZERO-BASED. activeSpells:add indexes the spell record's own effect list from 0
@@ -637,7 +638,9 @@ landSpell = function(victim, data)
         for _, i in ipairs(indexes) do
             local e = effects[i + 1]
             local mindWhy = e and data.target and data.target.playerId == nil and combat.mindRefusal(victim, data.attackerId, e.id)
-            if e and never[string.lower(tostring(e.id))] then
+            if data.strike then
+                allowed[#allowed + 1] = i -- the peer's own avatar struck: nothing came over the wire
+            elseif e and never[string.lower(tostring(e.id))] then
                 print(string.format('[mp] spell %s: effect %s refused on this target', tostring(spellId), tostring(e.id)))
             elseif mindWhy then
                 print(string.format('[mp] spell %s: mind effect %s from player %s refused on shared %s (%s)',
@@ -1028,17 +1031,49 @@ function combat.friendlyLeaders(victim, attackerId)
 end
 local spellFriendly, spellFriendlyN = {}, 0 -- "<victim id>|<player id>" -> friendly spells so far
 
--- A player's spell on `victim`: true = withheld because the fight forks (the request is sent), or
--- (finding 525: true, true) because it is a friend's 4th or later on a party member's companion.
-function combat.forkGate(victim, attackerId)
-    if attackerId == nil or variants.isVariant(victim) then return false end
+-- What forkrule.decide needs to know about a blow or a spell of `attackerId` on `victim`.
+local function forkInfo(victim, attackerId)
     local okr, rid = pcall(function() return string.lower(victim.recordId) end)
-    if not okr then return false end
+    if not okr then return nil end
     local lic = story.byPlayer[pidKey(attackerId)]
     local info = forkrule.actorInfo(victim, types) -- OT3-270: content, Respawn flag, Fight
     info.story = story.actors[rid] == true
     info.licensed = lic ~= nil and lic[rid] == true
     info.open = story.open == true -- OT3-644
+    return info
+end
+
+-- OT3-1063 (finding 532): A WEAPON'S ENCHANTMENT GOES WHERE ITS BLOW WENT. An avatar's on-strike
+-- enchantment on an actor whose blow may be withheld for a fork (mwmp/strikehold.hpp) is recorded by
+-- the engine instead of landing (avatars.lua heldStrikeTick). The verdict is the blow's own
+-- (forkrule.lua, companion.lua): `fork` -> held for the copy like a spell (finding 530); `spare` ->
+-- nothing, as the blow does nothing; otherwise the blow landed here and so does the enchantment.
+-- The blow asks for the fork, with its damage; this never does. A blow on a follower of the
+-- striker or of the striker's party is the engine's friendly hit: it lands.
+function combat.onHeldStrike(playerId, victim, item, indexes)
+    local okv, valid = pcall(function() return victim:isValid() end)
+    if not (okv and valid) or type(item) ~= 'string' then return end
+    local data = { attackerId = playerId, spellId = item, indexes = indexes, strike = true, target = {} }
+    local verdict = nil
+    if combat.friendlyLeaders(victim, playerId) == nil then
+        local info = forkInfo(victim, playerId)
+        if not info then return end
+        verdict = forkrule.decide(info)
+    end
+    local till = spellLandFor[heldKey(victim, playerId)]
+    if verdict == 'fork' and not (till and till > core.getRealTime()) then
+        holdSpell(victim, data)
+    elseif verdict ~= 'spare' then
+        landSpell(victim, data)
+    end
+end
+
+-- A player's spell on `victim`: true = withheld because the fight forks (the request is sent), or
+-- (finding 525: true, true) because it is a friend's 4th or later on a party member's companion.
+function combat.forkGate(victim, attackerId)
+    if attackerId == nil or variants.isVariant(victim) then return false end
+    local info = forkInfo(victim, attackerId)
+    if not info then return false end
     local by = combat.friendlyLeaders(victim, attackerId)
     if by ~= nil then -- OT3-1063 (finding 018)
         local key = tostring(victim.id) .. '|' .. string.format('%.0f', tonumber(attackerId) or 0)

@@ -1559,6 +1559,27 @@ namespace MWMP
             }
             return out;
         };
+        // OT3-1063 finding 532: the avatar's on-strike enchantments that wait for their blow's fork
+        // verdict (strikehold.hpp), since the last call: { { victim, item = record id, indexes } }.
+        api["takeHeldStrikes"] = [](sol::this_state state, const sol::object& obj) {
+            sol::table out(state, sol::create);
+            if (!obj.is<MWLua::Object>())
+                return out;
+            int i = 1;
+            for (const HeldStrike& s : takeHeldStrikesFor(obj.as<MWLua::Object>().id()))
+            {
+                sol::table e(state, sol::create);
+                sol::table indexes(state, sol::create);
+                int n = 1;
+                for (const int index : s.mIndexes)
+                    indexes[n++] = index;
+                e["victim"] = MWLua::GObject(s.mVictim);
+                e["item"] = s.mItem;
+                e["indexes"] = indexes;
+                out[i++] = e;
+            }
+            return out;
+        };
         // OT3-451: the actors an avatar murdered here since the last call (GObjects; peer).
         api["takeMurders"] = [](sol::this_state state, const sol::object& obj) {
             sol::table out(state, sol::create);

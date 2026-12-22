@@ -924,6 +924,40 @@ namespace MWMP
         return out;
     }
 
+    namespace
+    {
+        std::vector<std::pair<ESM::RefNum, HeldStrike>>& heldStrikes()
+        {
+            static std::vector<std::pair<ESM::RefNum, HeldStrike>> v;
+            return v;
+        }
+    }
+
+    void recordHeldStrike(ESM::RefNum avatar, HeldStrike strike)
+    {
+        if (!avatar.isSet() || !strike.mVictim.isSet() || strike.mItem.empty() || strike.mIndexes.empty()
+            || heldStrikes().size() >= sMaxPending)
+            return;
+        heldStrikes().emplace_back(avatar, std::move(strike));
+    }
+
+    std::vector<HeldStrike> takeHeldStrikesFor(ESM::RefNum avatar)
+    {
+        std::vector<HeldStrike> out;
+        auto& q = heldStrikes();
+        for (auto it = q.begin(); it != q.end();)
+        {
+            if (it->first == avatar)
+            {
+                out.push_back(std::move(it->second));
+                it = q.erase(it);
+            }
+            else
+                ++it;
+        }
+        return out;
+    }
+
     std::vector<ESM::RefNum> takeMurdersFor(ESM::RefNum avatar)
     {
         std::vector<ESM::RefNum> out;

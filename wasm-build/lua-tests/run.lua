@@ -15223,6 +15223,51 @@ do
   variants.applyCellState('3,4', row('c:42:1'))
   for i = 1, 8 do deadIds['v' .. (n + 1)] = true; deadIds['v' .. n] = true; step(0.3) end
   check('a copy that is already dead takes no spell', #cast == 0, #cast)
+  -- OT3-1063 finding 532: THE WEAPON'S ENCHANTMENT GOES WHERE THE BLOW WENT. The engine applied an
+  -- on-strike enchantment to the shared original before the blow's verdict withheld the blow (live
+  -- 2026-12-21: a poisoned blade's opening blow burned the original scrib for a second while the
+  -- fight went on with its copy). The peer now records the strike and combat.onHeldStrike lands it.
+  print('finding 532 -- an on-strike enchantment lands where its blow went: the copy, never the shared original')
+  do
+    local land = combat.onHeldStrike or function() end
+    env.types.Weapon = { record = function(id) return id == 'viper' and { enchant = 'viper_en' } or nil end }
+    env.core.magic.enchantments.records['viper_en'] = { id = 'viper_en', effects = { { id = 'poison' }, { id = 'restorehealth' } } }
+    env.core.magic.effects.records.poison = { harmful = true }
+    env.core.magic.effects.records.restorehealth = { harmful = false }
+    cast, clock, deadIds = {}, clock + 100, {}
+    variants.applyCellState('3,4', nil)
+    local n0 = #reqs()
+    land(5, origs[42], 'viper', { 0 })
+    check('the shared original takes no enchantment, and the strike asks for no fork (its blow does)', #cast == 0 and #reqs() == n0, #cast .. '/' .. (#reqs() - n0))
+    variants.applyCellState('3,4', row('c:42:1'))
+    for _ = 1, 6 do step(0.3) end
+    check('the copy takes it once, with the effects that are the victim\'s', #cast == 1 and cast[1].on == 'v' .. n
+      and cast[1].a.id == 'viper' and #cast[1].a.effects == 1 and cast[1].a.effects[1] == 0 and cast[1].a.caster == avatar,
+      #cast .. ' on ' .. tostring(cast[1] and cast[1].on))
+    -- No private fight for this actor after all (Fight at the hostile line by now): it lands at once.
+    cast = {}
+    local fight0 = env.types.Actor.stats.ai
+    env.types.Actor.stats.ai = { fight = function() return { modified = 90 } end }
+    land(5, origs[43], 'viper', { 0 })
+    check('a blow that lands on the original brings its enchantment at once', #cast == 1 and cast[1].on == 'o43', #cast)
+    env.types.Actor.stats.ai = fight0
+    -- A story actor this player may not hurt: spared the blow, spared the enchantment.
+    cast = {}
+    combat.handlers.MP_StoryLicense({ actors = { 'dura' }, players = { ['5'] = {} } })
+    variants.applyCellState('3,4', nil)
+    land(5, origs[42], 'viper', { 0 })
+    for _ = 1, 6 do step(0.3) end
+    check('a story actor spared the blow is spared the enchantment', #cast == 0, #cast)
+    combat.handlers.MP_StoryLicense({ actors = {}, players = {} })
+    -- Without the peer's body of the striker nothing is thrown.
+    check('a strike whose striker or victim is gone is dropped', pcall(land, 77, nil, 'viper', { 0 }) and #cast == 0)
+    local avs = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+    local gls = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    check('avatars.lua drains the engine\'s held strikes and global.lua hands them to combat.lua before the held spells land',
+      avs:find('pcall(mp.takeHeldStrikes, p.obj)', 1, true) ~= nil
+      and gls:find('av.heldStrikeTick(combat.onHeldStrike)', 1, true) ~= nil
+      and gls:find('av.heldStrikeTick(combat.onHeldStrike)', 1, true) < gls:find('combat.tickHeldSpells(now)', 1, true))
+  end
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('global.lua ticks the held spells after actors.tick (variants.tick)',
     gl:find("combat.tickHeldSpells(now)", 1, true) ~= nil and gl:find("combat.tickHeldSpells(now)", 1, true) > gl:find("tickStep('actors.tick'", 1, true))

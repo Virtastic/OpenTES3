@@ -332,6 +332,18 @@ namespace MWMP
     };
     void recordStuckArrow(ESM::RefNum avatar, ESM::RefNum victim, std::string item);
     std::vector<StuckArrow> takeStuckArrowsFor(ESM::RefNum avatar);
+    /** OT3-1063 finding 532 (peer): an avatar's on-strike enchantment on an actor whose blow may be
+     *  withheld for a fork (mwmp/strikehold.hpp), not applied: avatars.lua hands it to combat.lua
+     *  onHeldStrike, which applies it where the blow went. mItem: the weapon's or projectile's
+     *  serialized RefId; mIndexes: the effects of its enchantment that are the victim's. */
+    struct HeldStrike
+    {
+        ESM::RefNum mVictim;
+        std::string mItem;
+        std::vector<int> mIndexes;
+    };
+    void recordHeldStrike(ESM::RefNum avatar, HeldStrike strike);
+    std::vector<HeldStrike> takeHeldStrikesFor(ESM::RefNum avatar);
     /** OT3-451: a fork's variant stood up for `avatar`'s withheld first blow on a victim of
      *  crime (variants.lua copyState, mp.noteForkAssault). That blow never ran Npc::onHit on any
      *  body, and the variant starts engaged, so no later blow is an assault: this is the record

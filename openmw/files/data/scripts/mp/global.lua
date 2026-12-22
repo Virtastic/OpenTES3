@@ -4709,6 +4709,7 @@ return guard.script({
                 tickStep('actors.knockoutTick', actors.knockoutTick) -- OT3-451: OnKnockout for the fighters only
                 tickStep('quests.tick', function() quests.tick(now) end)
                 tickStep('combat.pollLaunches', function() combat.pollLaunches(now) end) -- OT3-517: our shots, for the others' screens
+                tickStep('av.heldStrikeTick', function() av.heldStrikeTick(combat.onHeldStrike) end) -- finding 532: a weapon's enchantment goes where its blow went
                 tickStep('combat.tickHeldSpells', function() combat.tickHeldSpells(now) end) -- finding 530: a fork's first spell lands on the copy
                 tickStep('combat.tickStoryFights', function() combat.tickStoryFights(now) end) -- OT3-787: a story script's SetFight forks (peer only)
                 tickStep('av.localSummonsTick', av.localSummonsTick) -- summons spawn on the peer while it holds our cell

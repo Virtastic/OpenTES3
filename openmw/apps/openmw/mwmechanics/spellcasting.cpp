@@ -1,7 +1,9 @@
 #include "spellcasting.hpp"
 
+#include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadench.hpp>
 #include <components/esm3/loadmgef.hpp>
+#include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadstat.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/resourcehelpers.hpp>
@@ -20,6 +22,7 @@
 
 #include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/strikehold.hpp"
 
 #include "../mwrender/animation.hpp"
 
@@ -31,6 +34,26 @@
 
 namespace MWMechanics
 {
+    namespace
+    {
+        /** Finding 532 (sim peer): does the strike of `caster`'s weapon on `target` wait for the
+         *  verdict on its blow? mwmp/strikehold.hpp. */
+        bool strikeWaits(const MWWorld::Ptr& caster, const MWWorld::Ptr& target)
+        {
+            if (!MWMP::isSimPeer() || caster.isEmpty() || target.isEmpty() || !target.getClass().isActor())
+                return false;
+            MWMP::StrikeVictim victim;
+            victim.placed = target.getCellRef().getRefNum().hasContentFile();
+            const CreatureStats& stats = target.getClass().getCreatureStats(target);
+            victim.dead = stats.isDead();
+            victim.respawning = target.getClass().isNpc()
+                ? (target.get<ESM::NPC>()->mBase->mFlags & ESM::NPC::Respawn) != 0
+                : (target.get<ESM::Creature>()->mBase->mFlags & ESM::Creature::Respawn) != 0;
+            victim.fight = static_cast<int>(stats.getAiSetting(AiSetting::Fight).getModified());
+            return MWMP::holdsStrike(true, MWMP::isAvatar(caster.getCellRef().getRefNum()), victim);
+        }
+    }
+
     CastSpell::CastSpell(
         const MWWorld::Ptr& caster, const MWWorld::Ptr& target, const bool fromProjectile, const bool scriptedSpell)
         : mCaster(caster)
@@ -376,6 +399,22 @@ namespace MWMechanics
             // finding 412: the avatar's landed strike is the one that counts (avatar.lua forwards it).
             if (isPlayerOrAvatar(mCaster) && !strikeIsPeers)
                 mCaster.getClass().skillUsageSucceeded(mCaster, ESM::Skill::Enchant, ESM::Skill::Enchant_CastOnStrike);
+        }
+
+        // Finding 532: a player's strike on an actor whose blow may be withheld for a private fight
+        // waits for that verdict (strikehold.hpp). The charge and the skill use above are the
+        // blow's; what the wielder gets lands now; the victim's effects land where the blow went.
+        if (type == ESM::Enchantment::WhenStrikes && strikeWaits(mCaster, mTarget))
+        {
+            if (!isProjectile)
+                inflict(mCaster, enchantment->mEffects, ESM::RT_Self);
+            MWMP::HeldStrike held{ mTarget.getCellRef().getRefNum(), mId.serializeText(), {} };
+            const auto& effects = enchantment->mEffects.mList;
+            for (std::size_t i = 0; i < effects.size(); ++i)
+                if (isProjectile || effects[i].mData.mRange != ESM::RT_Self)
+                    held.mIndexes.push_back(static_cast<int>(i));
+            MWMP::recordHeldStrike(mCaster.getCellRef().getRefNum(), std::move(held));
+            return true;
         }
 
         if (isProjectile)
