@@ -6,6 +6,8 @@
 //
 //   not phase-relevant (phase-refs.json does not list the ref, or there is no table)
 //       -> 'world': exactly today's shared path, untouched.
+//          Except (finding 651) a HUMAN's enable/disable where no simulator holds the cell: with
+//          the tables loaded it is that character's fact (captureOwn), never the shared row.
 //   phase-relevant, a causer known (core/causer.ts)
 //       -> written as that character's fact (facts.ts, through phaseFacts / changeFact); the
 //          shared cell doc is not touched and nothing is relayed to anyone else. The causer's
@@ -92,6 +94,8 @@ export type Verdict = 'world' | 'captured' | 'held' | 'dropped' | 'ignored' | 'r
 
 export interface CaptureDeps {
   isPhaseRef(cellKey: string, refKey: string): boolean;
+  /** Finding 651: are the quest tables loaded at all? Absent = no. */
+  tabled?(): boolean;
   facts(charId: string, cellKey: string): CellFacts | undefined;
   /** Writes (fact) or clears (undefined) one ref's fact for EVERY listed character. P11 passes
    *  the party here (causer first; its result is the causer's). skipPlayerId: the reporting session,
@@ -154,8 +158,16 @@ export class PhaseCapture {
     return e !== undefined && this.now() - e.at <= this.windowMs && (charId === undefined || e.charId === charId);
   }
 
-  capture(ev: CaptureEvent, applyWorld?: () => void): Verdict {
-    if (!this.deps.isPhaseRef(ev.cellKey, ev.refKey)) {
+  /** OT3-1063 finding 651: a human's enable/disable of a ref no quest table lists, taken as THEIR fact
+   *  (worldstate.enabled asks this only where it would otherwise become the shared row). With no
+   *  quest tables loaded nothing says whose a toggle is: 'world', as before. */
+  captureOwn(ev: CaptureEvent): Verdict {
+    if (this.deps.tabled?.() !== true || ev.system || ev.causerCharId === undefined) return 'world';
+    return this.capture(ev, undefined, true);
+  }
+
+  capture(ev: CaptureEvent, applyWorld?: () => void, own = false): Verdict {
+    if (!own && !this.deps.isPhaseRef(ev.cellKey, ev.refKey)) {
       // OT3-440: the peer's causer-less toggle of a ref no quest table lists goes to the shared
       // world at once. Counted only (the scanner's blind spots, OT3-359, show up here).
       if (ev.system && ev.causerCharId === undefined && ev.origin === 'object' && NONPHASE_CENSUS.has(ev.kind)) this.census('peer_nonphase', ev);

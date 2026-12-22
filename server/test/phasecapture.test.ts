@@ -291,10 +291,10 @@ test('wired: A\'s dialogue disables N -> A\'s fact; base doc unchanged; B hears 
   assert.deepEqual(about(a.c, 100), [], 'A, who reported it, is not echoed');
   assert.equal(JSON.stringify(await cellBody(b.c)), baseB, 'B still sees the base cell (N there)');
   assert.ok((await cellBody(a.c)).disabled.includes(PHASED), 'A\'s own view hides N');
-  // A ref no quest touches is shared exactly as before.
+  // Finding 651: nor is A's toggle of a ref no quest touches the world's (no simulator holds the cell here).
   a.c.sendEvent('ObjectEnabled', { ref: R(200), cellKey: CELL, enabled: false });
-  await b.c.waitEvent('ObjectEnabled', (v) => JSON.stringify((v as { ref: unknown }).ref) === JSON.stringify(R(200)));
-  assert.ok((await cellBody(b.c)).disabled.includes(PLAIN));
+  await until(() => server.world.viewerFacts?.(a.charId, CELL)?.[PLAIN]?.t === 'disabled', 'the own fact');
+  assert.ok(!(await cellBody(b.c)).disabled.includes(PLAIN));
 });
 
 // OT3-993 (s492 on 01d9ab99): a whole frame of the cell the server built BEFORE A's own report

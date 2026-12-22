@@ -3484,6 +3484,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     refused: (ev, charId, claimed) => void world.pushFactDelta(charId, ev.cellKey, ev.refKey, claimed,
       playerStore.getCached(charId)?.facts?.[ev.cellKey]?.[ev.refKey]),
     isPhaseRef: (cellKey, refKey) => contentTable.isPhaseRef(cellKey, refKey),
+    tabled: () => contentTable.phaseRefCount > 0, // finding 651
     facts: (charId, cellKey) => playerStore.getCached(charId)?.facts?.[cellKey],
     // OT3-273: charIds = the causer, then the party members the effect applies to
     // (partyPhase.sharers). The result is the causer's write; a sharer's no-op is not a failure.

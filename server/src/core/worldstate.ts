@@ -1567,6 +1567,17 @@ export class WorldState {
     return v !== 'world';
   }
 
+  /** Finding 651: a human's enable/disable of a content ref no quest lists, written as their own fact.
+   *  False = no quest tables (or a character-less account): the caller's shared path. */
+  private ownToggle(player: Player, body: LTable, cellKey: string, refKey: string, on: boolean, baseOn: boolean | undefined): boolean {
+    if (!this.phaseCapture || !player.charId) return false;
+    const { causerCharId } = causerOf(player, body, this.roster);
+    const script = body.get('script');
+    return this.phaseCapture.captureOwn({ kind: on ? 'enable' : 'disable', origin: 'object', cellKey, refKey, args: {}, fromId: player.id, system: false,
+      ...(baseOn !== undefined ? { baseOn } : {}), ...(causerCharId !== undefined ? { causerCharId } : {}),
+      ...(typeof script === 'string' ? { script } : {}) }) !== 'world';
+  }
+
   /** OT3-676: THE SERVER'S OWN ENABLE, DERIVED FROM A JOURNAL STAGE (phase/stageenable.ts).
    *  The stage `player`'s character holds lists an enable of this ref (the tables: the result
    *  script that writes the stage enables it in the same block), and the client's own report of
@@ -5914,6 +5925,12 @@ export class WorldState {
         log('debug', 'world.enabled_peer_owned', { key: ref.key, cellKey, from: player.name });
         return;
       }
+      // OT3-1063 finding 651: NOR IS IT THE WORLD'S WHERE NOBODY SIMULATES. A far cell's content ref
+      // that no quest touches took a human's toggle as the shared, stored row, so a merchant or a
+      // door disabled from the other end of the island was gone for everyone, for good (backlog 368's
+      // budget only slowed it). It is the sender's own fact, like a quest's effect (OT3-265) and an
+      // unflagged unlock (OT3-576): their world shows what their script did, nobody else's changes.
+      if (ref.kind === 'ref' && this.ownToggle(player, body, cellKey, ref.key, on, this.baseOnOf(doc, cellKey, ref.key))) return;
     }
     // BOTH STATES PERSIST (backlog 218). "Enabled is the vanilla default" was true until a
     // human's Startup disables were persisted (213): now a ref the content files ship ENABLED
