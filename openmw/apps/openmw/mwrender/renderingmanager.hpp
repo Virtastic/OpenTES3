@@ -165,8 +165,8 @@ namespace MWRender
         void configureFog(
             float fogDepth, float underwaterFog, float dlFactor, float dlOffset, const osg::Vec4f& colour);
 #ifdef __EMSCRIPTEN__
-        // OT3-1269: the scene root's webDayCap uniform (0 interiors, the setting outdoors).
-        void setWebDayCap(bool on);
+        // OT3-1269: the scene root's webDayCap uniform (0 interiors, WebClamps::dayCapLevel outdoors).
+        void setWebDayCap(float level);
 #endif
 
         void addCell(const MWWorld::CellStore* store);

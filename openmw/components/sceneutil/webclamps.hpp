@@ -60,6 +60,13 @@ namespace SceneUtil::WebClamps
         return head * (1.f - std::exp(-std::max(point, 0.f) / h));
     }
 
+    // OT3-2456: the webDayCap uniform outdoors: 0 neither, 1 the lamps' roll-off, 2 that and the whole light sum
+    // stopped at 1 as in the original. A float scene has a display curve for what goes above 1.
+    inline float dayCapLevel(bool lamps, bool sum, bool floatScene)
+    {
+        return sum && !floatScene ? 2.f : lamps ? 1.f : 0.f;
+    }
+
     // OT3-1312 GL1: particle systems that are light sources in the fiction (fire, frost and storm
     // atronachs, ancestor ghosts, bonelords, Sleepers, specters, Dagoth Ur, the Heart, the portals,
     // Karstaag's fire, the Ghostfence sparkle, summon glows). Every particle system in these NIFs is

@@ -522,7 +522,7 @@ namespace MWRender
         // above-water geometry — the scene collapses to just water + sky + the shoreline base.
         mRootNode->getOrCreateStateSet()->addUniform(new osg::Uniform("clipPlane", osg::Vec4f(0.f, 0.f, 0.f, 0.f)));
         // OT3-1269: 1 = cap the point lights by the sun's headroom (lib/light/clamp.glsl dayCapPoint).
-        // configureFog sets it per cell: 0 in interiors, the setting outdoors.
+        // configureFog sets it per cell: 0 in interiors, dayCapLevel outdoors.
         {
             osg::ref_ptr<osg::Uniform> dayCap = new osg::Uniform("webDayCap", 0.f);
             dayCap->setDataVariance(osg::Object::DYNAMIC);
@@ -923,7 +923,7 @@ namespace MWRender
     {
         mFog->configure(mFogViewDistance.mInit ? mFogViewDistance.mCur : mViewDistance, cell);
 #ifdef __EMSCRIPTEN__
-        setWebDayCap(false);
+        setWebDayCap(0.f);
 #endif
     }
 
@@ -933,15 +933,16 @@ namespace MWRender
         mFog->configure(mFogViewDistance.mInit ? mFogViewDistance.mCur : mViewDistance, fogDepth, underwaterFog, dlFactor, dlOffset, color);
 #ifdef __EMSCRIPTEN__
         // The weather's fog: exteriors and quasi-exteriors, where the sun is real.
-        setWebDayCap(Settings::shaders().mWebLightDayCap);
+        setWebDayCap(SceneUtil::WebClamps::dayCapLevel(
+            Settings::shaders().mWebLightDayCap, Settings::shaders().mWebSunCap, WebScene::floatSceneActive()));
 #endif
     }
 
 #ifdef __EMSCRIPTEN__
-    void RenderingManager::setWebDayCap(bool on)
+    void RenderingManager::setWebDayCap(float level)
     {
         if (osg::Uniform* u = mRootNode->getOrCreateStateSet()->getUniform("webDayCap"))
-            u->set(on ? 1.f : 0.f);
+            u->set(level);
     }
 #endif
 

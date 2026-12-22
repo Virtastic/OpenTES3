@@ -4,7 +4,7 @@
 // mp-scenarios/s2005-light-looks-ab.mjs, the test server/test/lightlooks.test.ts.
 //
 // A look is a page switch, so one side of a pair is one boot. The looks act in different places (moonlight outdoors by
-// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and eight cover all.
+// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and nine cover all.
 import { HOURS, placeNamed } from './drawup.mjs';
 
 const outdoors = (place, hour, pitch) => {
@@ -24,6 +24,8 @@ export const VIEWS = {
   // A low sun ahead of the camera, so what stands on the ground throws its shadow toward it.
   'seyda-morning': { ...outdoors('seyda-street', 10, 14), what: 'Seyda Neen, east down the street, 10:00: where posts, crates, walls and feet meet the ground' },
   'balmora-afternoon': { ...outdoors('balmora-street', 16, 14), what: 'Balmora, down the street, 16:00: the foot of the walls and steps' },
+  'seyda-noon': { ...outdoors('seyda-street', HOURS.noon, 8), what: 'Seyda Neen, east down the street, 12:00: faces, pale walls and planks in full sun' },
+  'skaal-noon': { ...outdoors('solstheim-skaal', HOURS.noon, 3), what: 'Solstheim, the Skaal village, 12:00: snow in full sun' },
   arrille: {
     interior: { cell: "Seyda Neen, Arrille's Tradehouse", outsideCell: '-2,-9', outside: { x: -12415, y: -70046, z: 427 } }, yaw: -176.6, pitch: 8,
     what: "Arrille behind his counter, 250 units ahead, a candle beside him and a chandelier above: the wall behind him, his face, his shadow",
@@ -49,17 +51,20 @@ export const BOOTS = {
   quada: { query: `&tier=high${ROOM}&lightquad=A`, cfg: { 'Shaders/web lamp shadow': 'true' } },
   quadb: { query: `&tier=high${ROOM}&lightquad=B`, cfg: { 'Shaders/web lamp shadow': 'true' } },
   low: { query: `&tier=low${ROOM}&indoorshadow=1`, cfg: { 'Shadows/enable indoor shadows': null, 'Shaders/actor skin': 'true', 'Shaders/web lamp shadow': 'true' } },
+  lowcap: { query: `&tier=low${ROOM}&indoorshadow=1&suncap=1`, cfg: { 'Shaders/web sun cap': 'true' } },
   lowflat: { query: `&tier=low${ROOM}&indoorshadow=0`, cfg: { 'Shadows/enable indoor shadows': 'false', 'Shaders/actor skin': 'true' } },
   lowskin: { query: '&tier=low&lampamb=1&lampshadow=1&skin=0&indoorshadow=1', cfg: { 'Shaders/actor skin': null } },
 };
 
-/** The pairs. First moonlight (on for mid and high since 2026-12-22), then the one that waits for a yes, then what else is on, then the falloff question.
+/** The pairs. First moonlight (on for mid and high since 2026-12-22), then the two that wait for a yes, then what else is on, then the falloff question.
  *  shadow: what the engine's shadow counters must say on the two sides, per view (shadowProblem). */
 export const LOOKS = [
   { name: 'moonlight', ticket: 'OT3-1142', on: true, a: 'before', b: 'after', views: ['balmora-moon', 'docks-moon', 'canton-moon', 'balmora-moonless'], shadow: 'moon',
     what: 'night light from Masser (?moonlight=1)', look: 'Shadows point away from the moon one sees, and at 21:00 there are none. The night must not be darker.' },
   { name: 'indoorshadow', ticket: 'OT3-1672', on: false, a: 'low', b: 'lowflat', views: ['arrille', 'mages'], shadow: 'none',
     what: 'low tier: no shadows indoors (?tier=low&indoorshadow=0)', look: 'What is lost: the shadow under a person within 7 m.' },
+  { name: 'suncap', ticket: 'OT3-2456', on: false, a: 'low', b: 'lowcap', views: ['seyda-noon', 'skaal-noon'],
+    what: "low tier: by day the light stops where the original's did (?tier=low&suncap=1)", look: 'Faces, snow and pale walls show their texture instead of burning out; everything in the sun is darker, the shade is as it was. Is it too dark?' },
   { name: 'lampshadow', ticket: 'OT3-1178', on: true, a: 'after', b: 'room', views: ['arrille', 'mages', 'waistworks'], shadow: 'turned',
     what: 'indoor shadows fall away from the lamps (?lampshadow=0|1)', look: 'The shadow lies on the far side of the lamp. Look for a hard line across a face turned from the lamp.' },
   { name: 'lampamb', ticket: 'OT3-2059', on: true, a: 'before', b: 'after', views: ['arrille', 'mages', 'waistworks'],

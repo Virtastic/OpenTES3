@@ -48,6 +48,7 @@ namespace Settings
             makeClampSanitizerFloat(0, 1) };
         // OT3-1065 rank 6 (web build): the original's clamps. All default true; false = upstream.
         SettingValue<bool> mWebLightDayCap{ mIndex, "Shaders", "web light day cap" };
+        SettingValue<bool> mWebSunCap{ mIndex, "Shaders", "web sun cap" }; // OT3-2456, default false
         SettingValue<bool> mWebModellessLightClamp{ mIndex, "Shaders", "web modelless light clamp" };
         SettingValue<bool> mWebParticleClamp{ mIndex, "Shaders", "web particle clamp" };
         SettingValue<bool> mWebSelfLitParticles{ mIndex, "Shaders", "web self-lit particles" };
