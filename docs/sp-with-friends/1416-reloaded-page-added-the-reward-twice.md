@@ -9,5 +9,7 @@
   **Severity:** low (one item too many).
 - **Fix:** the record names the items whose count the server set itself (`invSrv`). The page leaves its stored report of such an item
   out, as the server does when that report arrives. Gold is still added: the server owes none for a line.
+- **Since 1381 and [1384](1384-put-away-and-given-again.md):** the record lists the line's item with its number (`gives`), and the page takes that
+  number off its stored report instead of leaving the whole id out.
 - **Proof:** "finding 1416" in `wasm-build/lua-tests/run.lua`, red before. Not played.
 - **Needs:** an engine rebake. **Ticket:** OT3-2624.

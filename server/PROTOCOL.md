@@ -1325,6 +1325,8 @@ is absorbed, not credited again. Across a session break the same holds by `invSr
 session's first accepted `PlayerInventory`, a `PlayerItemAcquired` for an id listed in the
 record's `invSrv` (a replay from the outbox of the session that died) is ignored; the record's
 count stands for those ids.
+Except one with `script=true` (finding 1384): what a quest line gave is no copy of what the server moved. On both ways back the
+client counts its unheard `script` reports on top of the record, less the `line` entries of `gives`.
 
 ## Single sign-on (Phase B)
 

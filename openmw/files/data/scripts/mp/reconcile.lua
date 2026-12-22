@@ -790,38 +790,37 @@ end
 -- the seconds before a page was closed on a dead link is in the outbox tail that page left (outbox.stored), beside the
 -- stage the line wrote. The stage is applied to the new engine (1157), so the reward has to be as well. `list` is
 -- the record's [{id,n}]; ids are the server's. Once: a second drop finds nothing here.
--- Finding 1416: `invSrv` = the ids whose count the server set itself since the last declaration. It had the stage and not
--- the report: it has put the line's item into the record (737) and ignores this report, so it is not added here either.
--- Gold is: the server owes none for a line, and a trade or a fee names it too.
-function R.withStoredPack(list, outbox, since, invSrv, gives)
-    local has = {}
-    for _, id in ipairs(type(invSrv) == 'table' and invSrv or {}) do has[string.lower(tostring(id))] = true end
-    has['gold_001'] = nil
+-- `gives` (1381) names what the record counts already: the server heard the stage and not the item (`line`, 1416).
+-- Finding 1384: `only` = the ids a page that DROPPED sets to the record's count (record.invSrv: a trade, a put, a drop moved them a
+-- moment ago); nil on a reloaded page. A line gave one of them meanwhile and the server has not heard: it is no copy of what the
+-- server moved, and counts on top. Only a script's gain is told apart so; any other may be the server's own, reported back.
+function R.withStoredPack(list, outbox, since, gives, only)
+    local read = only and outbox.pending or outbox.stored
     local delta, order, any = {}, {}, false
     local function add(id, n)
         if type(id) ~= 'string' or type(n) ~= 'number' then return end
         local k = string.lower(id)
+        if only and only[k] == nil then return end
         if not delta[k] then delta[k] = 0 order[#order + 1] = id end
         delta[k] = delta[k] + n
         any = true
     end
-    -- Finding 1381: ...less what the record counts already: the server heard the stage and not the item (`line`).
     local counted = {}
     for _, g in ipairs(type(gives) == 'table' and gives or {}) do
         if g.line and type(g.id) == 'string' then counted[string.lower(g.id)] = (counted[string.lower(g.id)] or 0) + (tonumber(g.n) or 0) end
     end
-    for _, b in ipairs(outbox.stored('PlayerItemAcquired', since)) do
+    for _, b in ipairs(read('PlayerItemAcquired', since)) do
         local n, k = b.n, string.lower(tostring(b.id))
-        if type(n) == 'number' and counted[k] then
-            local use = math.min(n, counted[k])
-            counted[k], n = counted[k] - use, n - use
+        if type(n) == 'number' and b.script == true then
+            local use = math.min(n, counted[k] or 0)
+            counted[k] = (counted[k] or 0) - use
+            add(b.id, n - use)
         end
-        if not has[k] then add(b.id, n) end -- finding 1416
     end
-    for _, b in ipairs(outbox.stored('ItemGain', since)) do
+    for _, b in ipairs(read('ItemGain', since)) do
         for _, e in ipairs(type(b.took) == 'table' and b.took or {}) do add(e.id, type(e.n) == 'number' and -e.n or nil) end
     end
-    outbox.storedTaken('PlayerItemAcquired', 'ItemGain')
+    if not only then outbox.storedTaken('PlayerItemAcquired', 'ItemGain') end
     if not any then return list end
     local out = {}
     for _, e in ipairs(list or {}) do

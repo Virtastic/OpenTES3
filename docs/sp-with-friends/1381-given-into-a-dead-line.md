@@ -21,6 +21,6 @@
   item, each point and every coin once. Lua runner, "finding 1381"
   (seven of its checks fail on the Lua before). Not played.
 - **Left:** an item or gold that a trade or a chest moved in the last two seconds before the line died still takes the
-  record's count both ways.
+  record's count both ways, except for what a quest line gave ([1384](1384-put-away-and-given-again.md)).
 - **Needs:** an engine rebake and a server rebuild, **together**: the new server with an old engine would not add what was
   given into a dead line at all (the old engine does not read the list). A rollback of both is safe.

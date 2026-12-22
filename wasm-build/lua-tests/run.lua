@@ -27060,16 +27060,43 @@ do
       tostring(pack.Wraithguard) .. '/' .. tostring(pack.gold_001))
     check('finding 1159: a second drop does not give it again', has(fold({}, s.ob, 5)).wraithguard == nil)
     -- Finding 1416: the stage reached the server and the report of its item did not. The server put the item into the
-    -- record when the session ended (737) and names it (invSrv); the page's own report of it is that same item.
+    -- record when the session ended (737) and names it (`gives`, 1381); the page's own report of it is that same item.
     store = {}
     s, q = boot()
     s.net.onClose()
     s.ob.send('PlayerItemAcquired', { id = 'Ring_Keley', n = 1, script = true })
     s.ob.send('PlayerItemAcquired', { id = 'gold_001', n = 200, script = true })
     s = boot() -- F5
-    pack = has(rc.withStoredPack({ { id = 'gold_001', n = 40 }, { id = 'ring_keley', n = 1 } }, s.ob, 5, { 'ring_keley', 'gold_001' }))
+    pack = has(rc.withStoredPack({ { id = 'gold_001', n = 40 }, { id = 'ring_keley', n = 1 } }, s.ob, 5, { { id = 'ring_keley', n = 1, line = true } }))
     check('finding 1416: an item the server has put in the record for this line is not added again', pack.ring_keley == 1, tostring(pack.ring_keley))
     check('finding 1416: ...the gold is, which the server never owes for a line', pack.gold_001 == 240, tostring(pack.gold_001))
+    -- Finding 1384: a line gives a ring and gold the server had just moved (a chest, a trade), and the server heard nothing of it.
+    do
+        store = {}
+        s, q = boot()
+        s.net.onClose()
+        s.ob.send('ItemGain', { items = {}, took = { { id = 'gold_001', n = 50 } } })
+        s.ob.send('PlayerItemAcquired', { id = 'ring_keley', n = 1, script = true })
+        s.ob.send('PlayerItemAcquired', { id = 'gold_001', n = 200, script = true })
+        s.ob.send('PlayerItemAcquired', { id = 'ring_keley', n = 4 }) -- from a trade: in the record already
+        s.ob.send('PlayerItemAcquired', { id = 'shield', n = 1, script = true })
+        local function rec() return { { id = 'gold_001', n = 400 }, { id = 'Ring_Keley', n = 6 } } end
+        local only = { ring_keley = false, gold_001 = false }
+        for i = 1, 2 do
+            pack = has(rc.withStoredPack(rec(), s.ob, 5, nil, only))
+            check('finding 1384: the page that dropped keeps what the line gave, drop ' .. i, pack.Ring_Keley == 7 and pack.gold_001 == 550,
+                tostring(pack.Ring_Keley) .. '/' .. tostring(pack.gold_001))
+            check('finding 1384: ...and an id the server did not move is the page\'s own, drop ' .. i, pack.shield == nil)
+        end
+        pack = has(rc.withStoredPack(rec(), s.ob, 5, { { id = 'ring_keley', n = 1, line = true } }, only))
+        check('finding 1384: ...once, when the record has it', pack.Ring_Keley == 6, tostring(pack.Ring_Keley))
+        pack = has(rc.withStoredPack({ { id = 'gold_001', n = 400 } }, s.ob, 5, nil, only))
+        check('finding 1384: ...also when the server had taken every other one', pack.ring_keley == 1, tostring(pack.ring_keley))
+        s = boot() -- F5
+        pack = has(rc.withStoredPack(rec(), s.ob, 5))
+        check('finding 1384: the reloaded page has it too', pack.Ring_Keley == 7 and pack.gold_001 == 550, tostring(pack.Ring_Keley) .. '/' .. tostring(pack.gold_001))
+        check('finding 1384: wired for both ways back', globalSrc():find('(prog.firstHere or only) and net.outbox', 1, true) ~= nil)
+    end
     -- A dropped link on the SAME page: the engine is ahead of what it queued and nothing is put back.
     store = {}
     s, q = boot()

@@ -2491,7 +2491,7 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
     const use = Math.min(pre, n);
     if (pre > use) player.serverCredited!.set(sid, pre - use); else player.serverCredited!.delete(sid);
     if (n === use) return true;
-    return handleItemAcquired(ctx, player, new Map<unknown, unknown>([['id', id], ['n', n - use]]) as LTable);
+    return handleItemAcquired(ctx, player, new Map<unknown, unknown>([['id', id], ['n', n - use], ['script', body.get('script')]]) as LTable);
   }
   // OT3-673: THE SAME DOUBLE CREDIT ACROSS A SESSION BREAK. The note above lives in the session;
   // a report the dead connection swallowed is replayed from the client's outbox into the next
@@ -2500,7 +2500,9 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
   // (doc.invSrv: a trade, a take, a put, written with that change) is not a credit: on a resume
   // the record's count wins for exactly those ids, both ways (PROTOCOL.md "Warm-resume
   // inventory"), and the client is setting its pack to it.
-  if (!player.invDeclared && ctx.store.getCached(player.charId)?.invSrv?.includes(id.toLowerCase())) {
+  // Finding 1384: except what a quest line gave (`script`). It is no copy of what the server moved, and what the record
+  // counts of it already is absorbed above (creditListed).
+  if (!player.invDeclared && body.get('script') !== true && ctx.store.getCached(player.charId)?.invSrv?.includes(id.toLowerCase())) {
     log('info', 'state.acquired_replay_ignored', { player: player.name, item: id, n, note: 'the server changed this id itself (invSrv); its record stands until the first declaration' });
     return true;
   }

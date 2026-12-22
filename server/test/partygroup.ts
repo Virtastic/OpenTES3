@@ -27,6 +27,7 @@ export const until = async (pred: () => boolean, what: string, ms = 15_000): Pro
 export const eventsOf = (c: TestClient, name: string): Body[] => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
 
 export interface GroupWorld {
+  dataDir: string;
   server: RunningServer;
   peer: TestClient;
   epoch: number;
@@ -70,7 +71,7 @@ export async function groupWorld(t: TestContext, extraConfig: Record<string, unk
   };
   let deaths = 0;
   return {
-    server, peer, epoch, awake,
+    dataDir, server, peer, epoch, awake,
     join: async (name) => {
       const c = await TestClient.connect(server.port);
       t.after(() => c.close());
