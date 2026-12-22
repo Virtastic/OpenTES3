@@ -207,7 +207,9 @@ test('OT3-1306/1315/1147: the page -- TIER defaults as waterlook.hpp says, ?caus
 
 test('OT3-1306: WebGPU -- every water program carries webWaterRealism, and the realistic pair exists', perm, async () => {
   const m = await import(permPath);
-  const water = m.permutations().filter((p: [string, Record<string, string>, string]) => p[0] === 'water.frag');
+  const all = m.permutations().filter((p: [string, Record<string, string>, string]) => p[0] === 'water.frag');
+  const water = all.filter((p: [string, Record<string, string>]) => p[1].rainRippleDetail === '2');
+  assert.equal(all.length - water.length, 4, 'low with two grids of drop rings (OT3-2503)');
   // OT3-1692: each of the 6 also exists with the single-tap (sky-only) reflection, reflectionBlurEnabled 0.
   assert.equal(water.length, 12, 'mid/high plain and realistic at 1024, low plain at 512 (OT3-1174), each blurred and sky-only (OT3-1692)');
   assert.equal(water.filter((p: [string, Record<string, string>]) => p[1].reflectionBlurEnabled === '0').length, 6);

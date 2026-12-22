@@ -53,7 +53,10 @@ test('OT3-1833: the checker sees a missing key, set, switch and tier field, a st
   // Water has no nearest key, so a missing one is every session of that tier on WebGL2: the low tier's ripple map
   // (the vertex shader's half) and the realistic water of the others (the fragment shader's).
   const water = (f: (d: Any) => boolean) => k.check({ perms: all.filter((p: Any) => !/^water/.test(p[0]) || !f(p[1])) }).missing.map((x: Any) => [x.id, x.fallback]);
-  assert.deepEqual(water((d) => d.rippleMapSize === '512.0'), [['water.vert 512 refraction blur', false]]);
+  // ?rainlite=1 on low (OT3-2503): two ring grids are a fragment shader of their own, which only the 512 map's programs have.
+  const sparse = [' refraction blur', ' refraction', ' blur', ''].map((x) => [`water.frag 512${x} sparse rain`, false]);
+  assert.deepEqual(water((d) => d.rippleMapSize === '512.0'), [['water.vert 512 refraction blur', false], ...sparse]);
+  assert.deepEqual(water((d) => d.rainRippleDetail === '1'), sparse);
   assert.deepEqual(water((d) => d.webWaterRealism === '1' && d.waterRefraction === '0'), [['water.frag 1024 realistic blur', false], ['water.frag 1024 realistic', false]]);
   // Terrain: a middle layer once shared the last layer's entry, and Seyda Neen drew holes (OT3-248).
   const middle = (p: Any) => p[0] === 'terrain.frag' && p[1].blendMap === '1' && p[1].writeNormals === '0' && p[1].normalMap === '0';

@@ -316,8 +316,8 @@ export function terrainDefines({ normalMap = false, blendMap = false, specularMa
 // OT3-1174: the ripple map's layout per [Water] ripple map size (ripplestep.hpp layoutFor): 1024 at
 // 2.5 units a texel on mid and high, 512 at 5 on low (play/index.html TIER).
 export const RIPPLE_LAYOUTS = { 1024: { size: '1024.0', scale: f(2.5) }, 512: { size: '512.0', scale: f(5) } };
-export const waterDefines = (refraction, realism = false, ripple = RIPPLE_LAYOUTS[1024], blur = true) => ({ // water.cpp:710-742, [Water] refraction = true, rain ripple detail = 2
-  waterRefraction: refraction ? '1' : '0', rainRippleDetail: '2', rippleMapWorldScale: ripple.scale, rippleMapSize: ripple.size,
+export const waterDefines = (refraction, realism = false, ripple = RIPPLE_LAYOUTS[1024], blur = true, rain = '2') => ({ // water.cpp:710-742, [Water] refraction = true, rain ripple detail = 2
+  waterRefraction: refraction ? '1' : '0', rainRippleDetail: rain, rippleMapWorldScale: ripple.scale, rippleMapSize: ripple.size,
   sunlightScattering: '1', wobblyShores: '1', webWaterRealism: realism ? '1' : '0', reflectionBlurEnabled: blur ? '1' : '0', reflectionBlur: '0.006', ...STEREO,
 });
 
@@ -442,6 +442,12 @@ export function permutations() {
     program('water', waterDefines(r, false, RIPPLE_LAYOUTS[1024], false), `${tag}, sky-only reflection`);
     program('water', waterDefines(r, true, RIPPLE_LAYOUTS[1024], false), `${tag} realistic, sky-only reflection`);
     program('water', waterDefines(r, false, RIPPLE_LAYOUTS[512], false), `${tag}, 512 ripple map (low), sky-only reflection`);
+  }
+  // OT3-2503: ?rainlite=1 (low only) writes rain ripple detail = 1. Low has one shadow map and the dithered scene.
+  const lowSets = (g) => !generatesMaps(g) && g.sceneDither === '1';
+  for (const r of [true, false]) for (const blur of [true, false]) {
+    program('water', waterDefines(r, false, RIPPLE_LAYOUTS[512], blur, '1'), `water ${r ? 'refraction' : 'no refraction'}, 512 ripple map (low)${blur ? '' : ', sky-only reflection'}, sparse rain`);
+    for (const e of out.slice(-2)) { e[4] = ''; e[5] = lowSets; }
   }
   // shadow casting (mwshadowtechnique.cpp:937-947): one vertex shader, a fragment per alpha func
   const casting = [];
