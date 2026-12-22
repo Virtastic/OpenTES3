@@ -8,8 +8,9 @@
 // hands in the bowl and is paid (200 gold, 3 Divine Intervention scrolls, +5 reputation) while B
 // stays at 1; A takes IC16 (her greeting reads IC15 >= 50, B has none), kills the ancestor guardian
 // in the Heleran Ancestral Tomb with real blows and is paid on A's own Dead count; B then takes
-// IC16 and kills the SAME guardian again (a private body, not a shared death) and is paid on B's
-// own. IC19: both take Okur's errand (Kaye's greeting reads IC18_Silver_Staff >= 50); only A hands
+// IC16 and kills the SAME guardian again (Fight 90: it fights in the shared world, so its body lies
+// there until it is due again two game hours after A's kill, and the tally is each killer's alone)
+// and is paid on B's own. IC19: both take Okur's errand (Kaye's greeting reads IC18_Silver_Staff >= 50); only A hands
 // it in. Every step checks the other player's four tracked stages and the items it moved.
 // The ids, read from Morrowind.esm (pinned by server/test/s1413plan.test.ts), all Kaye's GREETING
 // (the chapel's greeting 5) in the Imperial Chapels:
@@ -69,7 +70,7 @@ export const SPEC = {
     // IC16: A takes it (B has no IC15 50 yet, so Kaye offers B none) and kills the guardian.
     { talk: KAYE, expectInfo: '287052387491320769', reaches: ['ic16_haunting', 1], who: 'a' },
     { seam: 'quest', quest: 'ic16_haunting', stage: 12, who: 'a', why: "Nedhelas's house in Caldera and his key are not played" },
-    { kill: 'ancestor_guardian_heler', who: 'a', at: 'tomb', toughen: 0 },
+    { kill: 'ancestor_guardian_heler', who: 'a', at: 'tomb', toughen: 0, shared: true },
     { move: 'kaye', who: 'a' },
     { talk: KAYE, expectInfo: '7860157281054513412', choices: [{ n: 3, expectInfo: '8169182463758855' }], who: 'a',
       reaches: ['ic16_haunting', 50], gets: [['sc_golnaraseyemaze', 2]], log: "A's guardian kill paid Kaye's IC16 report" },
@@ -80,7 +81,7 @@ export const SPEC = {
       reaches: ['ic15_missing_limeware', 50], gets: [['gold_001', 200], ['sc_divineintervention', 3]], takes: [['misc_lw_bowl_chapel', 1]] },
     { talk: KAYE, expectInfo: '287052387491320769', reaches: ['ic16_haunting', 1], who: 'b' },
     { seam: 'quest', quest: 'ic16_haunting', stage: 12, who: 'b', why: "Nedhelas's house in Caldera and his key are not played" },
-    { kill: 'ancestor_guardian_heler', who: 'b', at: 'tomb', toughen: 0 },
+    { kill: 'ancestor_guardian_heler', who: 'b', at: 'tomb', toughen: 0, shared: true },
     { move: 'kaye', who: 'b' },
     { talk: KAYE, expectInfo: '7860157281054513412', choices: [{ n: 3, expectInfo: '8169182463758855' }], who: 'b',
       reaches: ['ic16_haunting', 50], gets: [['sc_golnaraseyemaze', 2]], log: "B killed the same guardian and was paid on B's own Dead count" },

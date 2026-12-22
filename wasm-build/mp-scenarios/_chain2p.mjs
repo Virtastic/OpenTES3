@@ -24,10 +24,11 @@
 //   { seam: 'local', npc, name, value, who?, why }  the mvar: hook (an NPC script local), logged
 //   { seam: 'disp', npc, value, who?, why }         ModDisposition up to `value`, logged
 //   { move: key, who? }                             PositionCell/Position beside places[key].npc
-//   { kill: npc, at?: key, who?: 'a', toughen?: n, why? }   real blows (hitn:) until the body is down,
+//   { kill: npc, at?: key, who?: 'a', toughen?: n, why?, shared? }   real blows (hitn:) until the body is down,
 //                                                   then bounty:0; a death the SHARED world records
 //                                                   (world.kill) is a finding; the other player's
 //                                                   view of the NPC is checked in `check`
+//                                                   (shared: a victim hostile by default, see killStep)
 //   { run: async (ctx, { a, b, f, expected, handle, moveTo, places }) => ... }   anything else
 //   { talk: npc, topic?, greets?, expectInfo?, choices?: [{ n, expectInfo }], who?, reaches?:
 //     [quest, stage], notInfo?: [INFO ids this character must NOT be answered with], gets?: [[item, n]], takes?: [[item, n]], b?: { ...overrides for B },
@@ -48,6 +49,7 @@ import { STEP, countOf, countUntil, hasExpr, give, relogFresh, toughen } from '.
 import { closeAll, dispositionOf, goodbye, stageExpr, stageOf } from './_dialogue.mjs';
 import { MARK, converse, handOver, joinFaction, scriptMove, seam, seamRank, standingOf } from './_contract.mjs';
 import { findings, stageNow, stored, storedStage } from './_trib.mjs';
+import { sharedKill } from './_mqk.mjs';
 
 const sees = (npc) => `!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(npc)}]`;
 const reOf = (cell) => {
@@ -269,18 +271,29 @@ export async function runChain(ctx, spec) {
   }
 
   const tough = new Set();
+  const killedBy = {}; // record -> who killed it (shared steps)
+  // `shared: true` = the victim is hostile by default (AI Fight >= 80, forkrule.lua HOSTILE_FIGHT): no
+  // blow forks it, its death is the shared world's (world.kill), the tally is the killer's alone, and the
+  // body lies there for everybody until it is due again two game hours on (four minutes at timescale
+  // 30). The next killer waits for that. Without `shared` a world.kill of the victim is a finding.
   async function killStep(s) {
     for (const w of (s.who ?? 'a').split('')) {
       const c = handle(w);
       if (s.at) await moveTo(c, w, s.at);
       if (!tough.has(w)) { tough.add(w); await toughen(ctx, c, s.toughen ?? 3); }
-      await c.waitFor(standingExpr(s.kill), 120_000, `${c.name} sees ${s.kill} standing`);
+      await c.waitFor(standingExpr(s.kill), s.shared ? 360_000 : 120_000, `${c.name} sees ${s.kill} standing`);
       const kills0 = srvEvents(ctx, 'world.kill').length;
       const k = await killUntil(ctx, c, s.kill, { dmg: 400, every: 1_500, budgetMs: 240_000 });
       assert.ok(k.n >= 0, `${c.name} never killed ${s.kill} (${k.how}${k.why ? `: ${k.why}` : ''})`);
       await c.cmd('bounty:0');
       const shared = srvEvents(ctx, 'world.kill').slice(kills0).filter((e) => String(e.refId).toLowerCase() === s.kill.toLowerCase()).length;
-      if (shared) f.add(`the shared world recorded ${shared} death(s) of ${s.kill} (world.kill) when ${c.name} killed it: one character's kill ${s.why ?? ''}was everyone's`);
+      if (s.shared) {
+        if (!shared) f.add(`${s.kill} is hostile to everybody and its death at ${c.name}'s hands is not the shared world's (no world.kill)`);
+        const o = handle(w === 'a' ? 'b' : 'a');
+        const had = killedBy[s.kill]?.has(w === 'a' ? 'b' : 'a');
+        await sharedKill(ctx, c, had ? [] : [o], s.kill);
+        (killedBy[s.kill] ??= new Set()).add(w);
+      } else if (shared) f.add(`the shared world recorded ${shared} death(s) of ${s.kill} (world.kill) when ${c.name} killed it: one character's kill ${s.why ?? ''}was everyone's`);
       ctx.log(`ok: ${c.name} killed ${s.kill} (${k.n} blows, ${k.how})`);
     }
   }
