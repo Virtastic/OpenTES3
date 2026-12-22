@@ -1244,7 +1244,7 @@ test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: ch
   // the replay before the program's next applies and at the frame's end; the StateSet memos per pass
   srcMatch(body(bridge, 'struct WgUniformHooks'), /flushKeepReplay\(\*pending->record\);/);
   srcMatch(bridge, /flushKeepReplays\(\); \/\/ OT3-1029 \(round 11\)/);
-  srcMatch(bridge, /passOpen = true;\s*\+\+gKeepSerial;/);
+  srcMatch(bridge, /passOpen = true;\s*(?:\+\+passesOpened;\s*)?\+\+gKeepSerial;/);
   srcMatch(body(bridge, 'int keepMode()'), /\/\[\?&\]wgkeep=\(\[01\]\)\(&\|#\|\$\)\//);
   // The scene: recorded by the full draw, drawn again with every check before the first call.
   const scene = read('wgpu_scene.cpp');
