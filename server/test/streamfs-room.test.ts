@@ -59,6 +59,7 @@ test('1088: the store stops before the storage is full', { skip }, async () => {
   await s.preload('m.bsa', 60); // 120 MB of pieces for a storage of 100
   const free = 100 - s.used() / MB;
   assert.ok(free >= 6 && free <= 14, `${free} MB are left for the saves`);
+  assert.equal(s.said.filter((m) => m.full).length, 1, 'and the page is told, once: what comes now is not kept');
 });
 
 test('1088: a store of an earlier visit gives back what a save needs, the biggest file first', { skip }, async () => {

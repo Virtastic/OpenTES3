@@ -296,10 +296,12 @@
         navigator.storage.estimate().then((e) => { spare = e.quota ? e.quota - (e.usage || 0) - Math.min(KEEP_FREE, e.quota / 10) : Infinity; },
           () => { spare = Infinity; }).then(() => { sparing = false; });
       }
+      let saidFull = false;
+      const noRoom = () => { if (!saidFull) { saidFull = true; postMessage({ full: 1 }); } return false; }; // the page: arrived()
       const mayStore = (n) => {
-        if (gaveRoom) return false;
+        if (gaveRoom) return noRoom();
         if (spare === null) { askSpare(); return true; }
-        if (spare < n) { askSpare(); return false; }
+        if (spare < n) { askSpare(); return noRoom(); }
         spare -= n;
         return true;
       };
@@ -1279,7 +1281,7 @@
       S.data = new Uint8Array(dataBuf);
       S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
       S.worker.postMessage({ init: 1, ctrl: ctrlBuf, data: dataBuf, t0: S.t0 });
-      S.worker.onmessage = (e) => { if (e.data && e.data.gave) { const p = S.preloads.get(e.data.gave); if (p) p(e.data); return; } if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && (e.data.preload !== undefined || e.data.soon !== undefined)) { const p = S.preloads.get(e.data.preload || e.data.soon); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
+      S.worker.onmessage = (e) => { if (e.data && e.data.gave) { const p = S.preloads.get(e.data.gave); if (p) p(e.data); return; } if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && (e.data.preload !== undefined || e.data.soon !== undefined)) { const p = S.preloads.get(e.data.preload || e.data.soon); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.full) ST.full = 1; if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
       // OT3-683: a worker that died says why (the stall's next report carries it).
       S.worker.onerror = (e) => { ST.workerErr = String((e && e.message) || 'error').slice(0, 200); };
       S.worker.onmessageerror = () => { ST.workerErr = 'messageerror'; };
@@ -1574,9 +1576,10 @@
     },
 
     /** Finding 924: is the place the player is about to be put in (tag 'arrival'), or a body (finding 927), here,
-     *  its textures too? Yes when none was named, and when this browser can keep nothing (no file store, the cache given up as too slow):
+     *  its textures too? Yes when none was named, and when this browser can keep nothing (no file store, the cache given up as too slow;
+     *  or no room left for more, finding 1088):
      *  waiting would only fetch it all twice. */
-    arrived(tag = 'arrival') { return S.waits.has(tag) && !(ST.cacheSlow && ST.store !== 'file') ? 0 : 1; },
+    arrived(tag = 'arrival') { return S.waits.has(tag) && !ST.full && !(ST.cacheSlow && ST.store !== 'file') ? 0 : 1; },
 
     // Which chunks the engine read while recording, as [{path, offs}] -- the list preload() takes.
     // Recording starts at init and ends with record(false) (index.html: when the boot is released).
