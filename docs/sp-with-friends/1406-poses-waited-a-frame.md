@@ -20,5 +20,5 @@
 
   That is as close as before 1405 again. The order of events: `puppetmotion.test.ts` "1406" compiles the engine's rule;
   the way of the poses: `run.lua` "1406" (NPCs, ghosts, friends). No engine was built with it yet and nobody has seen it in the game.
-- **Left:** frames longer than 0.2 s ([1405](1405-npcs-rubber-band-on-a-slow-computer.md), "Left"): with some of those a
-  running copy makes a few more jumps than with 1405 alone (9 to 15 a minute with a 0.2 s frame every 3 s).
+- **Left:** long frames: with a 0.2 s frame every 3 s a running copy made a few more jumps than with 1405 alone (9 to 15 a
+  minute). [1407](1407-one-long-frame-made-everybody-leap.md) takes them to 0.

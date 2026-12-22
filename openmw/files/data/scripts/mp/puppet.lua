@@ -454,7 +454,8 @@ local function requestSnap(target, why, force)
     -- no previous teleport to let land, and losing this one to a cooldown left over from a
     -- past life of this script is exactly the case we cannot afford to miss.
     if not force and now - lastSnapReq < (SNAP_COOLDOWN_BY_TIER[tier] or SNAP_COOLDOWN) then return false end
-    lastSnapReq = now
+    -- (After a pause: time to land and no more, or a door its owner took meanwhile would wait the whole cooldown.)
+    lastSnapReq = why == 'pause' and now - SNAP_COOLDOWN / 2 or now
     interp.flight = {} -- a teleport ends what was under way
     -- obj: WHICH body is asking (480). The id alone named whichever body global.lua
     -- currently tracks for this player, and that is not always this one: a despawn while a
@@ -806,6 +807,8 @@ end
 -- fall. A FRIEND'S COPY RESTS TOO: in a crowd most friends stand, and each cost some seventy times what a
 -- standing NPC's does. Its drift samples (OT3-278) go on at their own times (rest.friendly).
 function rest.park(x, y, z)
+    -- A body that stands has no pace, and no pause it could be behind for: it starts anew (interp.lua beat, thawed).
+    interp.beatAt, interp.pace, interp.frozenAt = nil, nil, nil
     if not hitHandlerRegistered or pressLatch or releaseLatch or followAt
         or swingProbes[1] or pendingEquip or glowBook.list[1] ~= nil or next(glowShown) ~= nil then
         rest.n = 0
@@ -908,6 +911,8 @@ local function onUpdate(dt)
     local idle = now - newest > IDLE_TIMEOUT
     -- What this body was told and has not shown yet: it will stand at px + ix, py + iy by itself.
     local ix, iy = interp:moved(px, py, dt, lag)
+    local share = interp:beat(now, dt) -- of the full speed, for the step this order is for (finding 1407)
+    local thawed = interp:thawed(now)
     local target = interp:target(now, (lag or 0) * (interp.frame or dt))
     if not target then
         zeroControls()
@@ -945,8 +950,9 @@ local function onUpdate(dt)
         return
     end
 
-    if dist3d > (SNAP_BY_TIER[tier] or SNAP_BY_TIER[0]) then
-        requestSnap(target, 'distance')
+    -- (After a pause of the page a body left behind is put where it belongs, not sent running after it: 1407.)
+    if dist3d > (SNAP_BY_TIER[tier] or SNAP_BY_TIER[0]) or (thawed and gap2d > STEER_START) then
+        requestSnap(target, thawed and 'pause' or 'distance')
         zeroControls()
         return
     end
@@ -1137,7 +1143,7 @@ local function onUpdate(dt)
     end
     if actorKey == nil then top = friend.keepPace(now, flying and math.sqrt(tgtV * tgtV + (vz or 0) ^ 2) or tgtV, top) end
     local cx, cy = vx, vy
-    if steering then cx, cy = vx + gx / math.max(CATCHUP_S, dt or 0), vy + gy / math.max(CATCHUP_S, dt or 0) end
+    if steering then cx, cy = vx + gx / math.max(CATCHUP_S, interp.next), vy + gy / math.max(CATCHUP_S, interp.next) end
     -- OT3-1063 finding 380: A LEVITATING OR SWIMMING COPY MOVES IN 3D. The engine moves it along its
     -- pitched heading, so flat controls never lifted or sank it: a friend levitating up a tower
     -- left the copy on the floor until the 256 u distance snap, then it snapped up every second;
@@ -1158,6 +1164,7 @@ local function onUpdate(dt)
         -- when it steers again.
         if not steering and tgtV < 20 then fwd, side = 0, 0 end
     end
+    fwd, side = fwd * share, side * share
     interp:orderedControls(fwd, side, curYaw + yawErr, top, flyPitch)
     -- Look up and down too (avatar.lua applies the input's pitch the same way); a flying copy
     -- that is moving holds the pitch that carries its vertical motion.

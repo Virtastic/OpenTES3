@@ -40,6 +40,5 @@
 - **Left:**
   - the steps back that remain are at stops, where the copy hears late that the NPC has stopped: less with
     [1406](1406-poses-waited-a-frame.md), which also takes the price back;
-  - frames longer than 0.2 s still make a copy run after its NPC or jump;
-  - in the model a friend who turns corners while the watcher's page stops for a whole second every 3 s goes back more
-    than before (110 to 256 u a minute, with fewer jumps: 4 to 0).
+  - long frames and pauses: [1407](1407-one-long-frame-made-everybody-leap.md). It also ends the one case this fix alone made
+    worse, a friend turning corners while the watcher's page stops for a second every 3 s (110, then 256, now 0 u a minute).

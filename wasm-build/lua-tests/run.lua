@@ -6497,7 +6497,7 @@ do
     pp:find('Interp.flyControls(cx, cy, cz, curYaw, top, PUPPET_MAX_SPEED)', 1, true) ~= nil)
   local cc = io.open('./openmw/apps/openmw/mwmechanics/character.cpp'):read('*a')
   check('puppet steering may exceed top speed to close a gap',
-    pp:find('vx + gx / math.max(CATCHUP_S, dt or 0)', 1, true) ~= nil and pp:find('local PUPPET_MAX_SPEED = 1.25', 1, true) ~= nil)
+    pp:find('vx + gx / math.max(CATCHUP_S, interp.next)', 1, true) ~= nil and pp:find('local PUPPET_MAX_SPEED = 1.25', 1, true) ~= nil)
   check('the engine honours it for puppets only',
     cc:find('MWMP::isPuppet(mPtr.getCellRef().getRefNum()) ? 1.25f : 1.f', 1, true) ~= nil)
   package.loaded['scripts.mp.interp'] = nil

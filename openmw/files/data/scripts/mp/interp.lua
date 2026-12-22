@@ -215,6 +215,38 @@ function Interp:moved(x, y, dt, lag)
     return ix, iy
 end
 
+-- OT3-1063 finding 1407: A FRAME THAT TOOK LONG. The engine's next step runs for as long as this frame took, 0.2 s at
+-- most, while the NPC went on for all of it. `beat`, once a frame before the order: how long that step will be (self.next)
+-- and which part of the full speed to ask for (the result, 1 or less). After one long frame among short ones a body
+-- would go the whole of it in one picture, a jump; it goes a little faster than its pace instead for a few.
+-- After a pause of FROZEN_S or more there is nothing to walk: `thawed`, asked once a frame, is true in the frame the
+-- places it missed have come in, and a body left behind is then put where it belongs.
+local STEP_MAX = 0.2 -- engine.cpp maxSimulationInterval
+local STEP_MIN = 0.07 -- a step this long is never cut: it is 10 u at a walk, 21 at a run
+local FROZEN_S = 0.8
+function Interp:beat(now, dt)
+    local real = self.beatAt and now - self.beatAt or dt -- (a copy that rested has not been asked meanwhile)
+    self.beatAt = now
+    self.next = math.min(real, STEP_MAX)
+    if real >= FROZEN_S then self.frozenAt = now end
+    local pace = self.pace or self.next
+    self.pace = pace + (math.min(self.next, 2 * pace + 0.01) - pace) * GAP_GAIN
+    return math.min(1, math.max(1.5 * pace, STEP_MIN) / math.max(self.next, 0.001))
+end
+function Interp:thawed(now)
+    local b, at = self.buf, self.frozenAt
+    if at == nil or #b == 0 then return false end
+    if now - at > 0.5 then -- nothing came: it stands still
+        self.frozenAt = nil
+        return false
+    end
+    if b[#b].at <= at then return false end
+    self.frozenAt = nil
+    -- Places without the sender's time all came at once: only the last of them says where the body is.
+    if b[#b].st == nil then self.buf = { b[#b] } end
+    return true
+end
+
 -- Has the target stopped changing until the next push? Render time is past the newest sample and its
 -- extrapolation, and the delay in use has reached the wanted one.
 function Interp:settled(now)
@@ -318,6 +350,7 @@ function Interp:clear()
     self.off = 0
     self.rtNow = nil
     self.flight = {}
+    self.frozenAt = nil
 end
 
 return Interp

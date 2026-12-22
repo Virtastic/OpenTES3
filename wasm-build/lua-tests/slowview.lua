@@ -121,7 +121,8 @@ function M.sim(o)
     end
   end
 
-  local r = { back = 0, backs = 0, jumps = 0, worstJump = 0, gaps = {}, rough = 0, roughN = 0, moved = 0, extra = 0, true_ = 0, snaps = snaps, frames = 0, still = 0 }
+  local r = { back = 0, backs = 0, jumps = 0, worstJump = 0, gaps = {}, rough = 0, roughN = 0, moved = 0, extra = 0, true_ = 0, snaps = snaps, frames = 0, still = 0,
+    away = 0, awayNow = 0, awayMax = 0 }
   local start, nextLong, last = 0, o.longEvery and 3 or math.huge, nil
   local goingBack = false
   while start < (o.secs or 40) do
@@ -171,6 +172,9 @@ function M.sim(o)
       if o.each then o.each(at, shown.x, shown.y, newest) end -- newest: the last place the server sent
       r.frames = r.frames + 1
       r.gaps[#r.gaps + 1] = math.sqrt((tx - shown.x) ^ 2 + (ty - shown.y) ^ 2)
+      if last and r.gaps[#r.gaps] > 400 then -- the wrong side of a door: how long in all, and the longest
+        r.away = r.away + at - last.at; r.awayNow = r.awayNow + at - last.at; r.awayMax = math.max(r.awayMax, r.awayNow)
+      else r.awayNow = 0 end
       if last then
         local dx, dy = shown.x - last.x, shown.y - last.y
         local dt = at - last.at
@@ -287,6 +291,22 @@ function M.checks(check)
     b, r = backOf('walk', { fps = c[1], jitter = 0.3 }, { stage = 2 })
     check(string.format('1406: %d fps: poses in the frame they come: closer behind, less way back', c[1]), b < c[2] and r.p50 < c[3], M.line(r))
   end
+  -- Finding 1407: long frames among short ones. Before: 14, 9 and 14 jumps a minute running with 0.2 s and 0.3 s frames.
+  for _, c in ipairs({ { 'run', 15, 0.2 }, { 'run', 15, 0.2, true }, { 'run', 60, 0.3 }, { 'walk', 15, 0.5 }, { 'corners', 60, 0.3 } }) do
+    local r7 = M.sim({ path = c[1], fps = c[2], jitter = 0.3, long = c[3], longEvery = 3, friend = c[4], stage = 2, secs = 60 })
+    check(string.format('1407: %s%s at %d fps with a %.1f s frame every 3 s: no jump, no teleport', c[4] and 'a friend, ' or '', c[1], c[2], c[3]),
+      r7.jumps == 0 and r7.snapN == 0, M.line(r7))
+  end
+  -- ...and after a second's pause a body is where it belongs in the next picture or two, once, also a friend's.
+  -- Before: off by 262 and 342 u at p95 running (an NPC, a friend).
+  for _, c in ipairs({ { 'run', false, 160 }, { 'run', true, 160 }, { 'walk', false, 80 }, { 'corners', true, 190 } }) do
+    local r7 = M.sim({ path = c[1], fps = 15, jitter = 0.3, long = 1, longEvery = 3, friend = c[2], stage = 2, secs = 60 })
+    check(string.format('1407: %s%s after a pause of 1 s: placed at once, once', c[2] and 'a friend, ' or '', c[1]),
+      r7.p95 < c[3] and r7.snapN <= 20 and r7.back / r7.min < 90, M.line(r7))
+  end
+  local rd = M.sim({ path = 'door', fps = 15, jitter = 0.3, long = 1, longEvery = 3.7, stage = 2, secs = 180 })
+  check('1407: a door taken right after a pause does not wait for that placement (4.95 s a minute before, 5.66 if it did)',
+    rd.away / rd.min < 5.3 and rd.awayMax < 1.3, string.format('%.2f s a minute on the wrong side, longest %.2f s', rd.away / rd.min, rd.awayMax))
 end
 
 if arg and arg[0] and arg[0]:find('slowview.lua', 1, true) then
