@@ -32,6 +32,8 @@ export class HostileWorld {
   /** record id -> its placed refs a quest touches (phase-refs.json), as the wire names them. */
   readonly refs = new Map<string, { cell: string; key: string; index: number; file: number }[]>();
   constructor(readonly tools: Tools, readonly tablesDir: string, readonly config: Json = {}) {
+    tools.raises ??= new Map(Object.entries(JSON.parse(readFileSync(join(tablesDir, 'phase-quests.json'), 'utf8')) as Record<string, { raises?: Record<string, { reputation?: number }> }>)
+      .flatMap(([q, row]) => Object.entries(row.raises ?? {}).map(([i, v]): [string, number] => [`${q.toLowerCase()}:${i}`, v.reputation ?? 0])));
     for (const [cell, m] of Object.entries(JSON.parse(readFileSync(join(tablesDir, 'phase-refs.json'), 'utf8')) as Record<string, Record<string, { id: string }>>)) {
       for (const [k, r] of Object.entries(m)) {
         const [, index, file] = k.split(':');
@@ -336,7 +338,11 @@ export function differ(a: Body, b: Body, tools: Tools): string[] {
     const x = a.factions.get(k), y = b.factions.get(k), z = '0|0|false';
     if ((x && (x.rank > 0 || x.rep !== 0) ? fpF(x) : z) !== (y && (y.rank > 0 || y.rep !== 0) ? fpF(y) : z)) out.push(`faction ${k}: ${x ? fpF(x) : '-'} / ${y ? fpF(y) : '-'}`);
   }
-  for (const k of ['reputation', 'bounty']) if ((a.stats.get(k) ?? 0) !== (b.stats.get(k) ?? 0)) out.push(`${k}: ${a.stats.get(k) ?? 0} / ${b.stats.get(k) ?? 0}`);
+  // Finding 736: the record takes a stage's reputation with the stage. A plan that begins at another quest's stage never had that
+  // line said, so `b` may have more than `a` by what the stages in the journal give; less is a loss, and more than that a second helping.
+  const most = [...(tools.raises ?? [])].reduce((n, [k, v]) => { const i = k.lastIndexOf(':'); return n + ((b.journal.get(k.slice(0, i)) ?? -1) >= Number(k.slice(i + 1)) ? v : 0); }, 0);
+  const more = (b.stats.get('reputation') ?? 0) - (a.stats.get('reputation') ?? 0);
+  for (const k of ['reputation', 'bounty']) if ((a.stats.get(k) ?? 0) !== (b.stats.get(k) ?? 0) && !(k === 'reputation' && more > 0 && more <= most)) out.push(`${k}: ${a.stats.get(k) ?? 0} / ${b.stats.get(k) ?? 0}`);
   return out;
 }
 export type { HPlan, PlanStep, Seam };

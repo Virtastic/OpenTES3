@@ -14,7 +14,7 @@ export type Npc = { id: string; faction?: string; rank?: number; disposition?: n
 export type DDb = { npcs: Map<string, Npc>; creatures?: Map<string, unknown> | Set<string>; scripts: Map<string, string>; scriptOf: Map<string, string>; globals: Map<string, number>;
   dials: Map<string, { infos: Map<string, { id: string; result?: string }> }> };
 export type Answer = { info: string | null; result?: string; dial?: string; unsure: { id: string; why: string }[] };
-export type Tools = { db: DDb; answer: (db: DDb, q: { npc: string; topic: string; cell?: string; state: unknown }) => Answer };
+export type Tools = { db: DDb; answer: (db: DDb, q: { npc: string; topic: string; cell?: string; state: unknown }) => Answer; raises?: Map<string, number> };
 
 const lc = (s: unknown): string => String(s ?? '').toLowerCase();
 /** AddItem of any of these gives that many single coins (containerextensions.cpp): "Gold_100 1000" is 1000 gold. */
