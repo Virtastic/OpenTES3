@@ -35,6 +35,7 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 60 * 60_000;
 
 export const LAIR = 'Ashmelech', VIA = 'in_velothismall_ndoor_01', HEAD = 'dhaunayne aundae', HEAD_AT = { x: 3697, y: 4560, z: 3210 };
+const SHOP_AT = { x: -197, y: -261, z: 145 }; // beside Arrille
 export const RIVAL_LAIR = 'Druscashti, Upper Level', RIVAL_VIA = 'door_dwrv_load00', RIVALS = { a: 'pelf', b: 'knurguri' };
 export const RIVAL_AT = { a: { x: 493, y: -20, z: -1000 }, b: { x: 349, y: -2480, z: -1004 } };
 export const QUEST = 'va_vamphunter', COUNT = 'vampkills', WANTED = 12, TOPIC = 'future rewards';
@@ -91,6 +92,9 @@ export default async function run(ctx) {
   await kill(ctx, a, cow);
   await reaches(a, QUEST, 110, `cattleScript's OnDeath on ${cow}`).catch((e) => f.add(`${e.message}: a levelled spawn's death script did not run for its killer`));
   if ((await stageNow(b, QUEST)) !== 90) f.add(`B reads ${QUEST} ${await stageNow(b, QUEST)} after A killed one of the cattle`);
+
+  // The clan attacks its outcast on sight (finding 982), and Dhaunayne answers nobody while she fights: A leaves.
+  await jump(ctx, a, VIA, START.cell, SHOP_AT, 'the outcast leaves the lair');
 
   // --- 4. B's own twelfth.
   await go(ctx, b, LAIR, RIVAL_LAIR, RIVAL_AT.b);
