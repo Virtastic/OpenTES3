@@ -19,7 +19,8 @@
 // SEAMS (logged): the harness's page server has no gateway behind it, which is the server away of 1084; "back" is a small
 // answerer in this process. The update of 584 is the server's setting turned on, and off again once the page has reloaded
 // itself: a harness page has no version, so the reload cannot bring a new one. No sim peer: nobody is met here.
-// NOT HERE: 668 (the harness shapes each request by itself, so nothing competes for the line), 660 and 661 (s2026), 821.
+// NOT HERE: 668 (the harness shapes each request by itself, so nothing competes for the line), 821, and 660 and 661: no
+// scenario judges those two; s905 measures the way off the ship where they were seen.
 // NEEDS retail data, TEST_HOOKS not used; engine, page and server with OT3-1805. Window 640x360. About 6 minutes, 5 starts.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
