@@ -3455,6 +3455,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     escorts.gather(); // finding 683: and the quest NPCs they walk
     syncPhases(); // followers demand the anchor's key now, not their own (budget)
     for (const s of shifts) deliverShift(s);
+    world.reconcileOwnTags(); // finding 744: the pets of whoever they walk with now
   };
   const phaseFacts: PhaseFacts = {
     set: (charId: string, cellKey: string, refKey: string, fact: Fact) =>

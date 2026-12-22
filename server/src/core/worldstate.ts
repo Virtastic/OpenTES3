@@ -574,10 +574,11 @@ export function spawnInWorld(s: { charId: string; by?: string }, viewChar: strin
 }
 
 /** OT3-278: a cell body for one human viewer: another character's private spawns left out
- *  (`viewChar` = the character whose world they see). The same object when the cell has none. */
+ *  (`viewChar` = the character whose world they see). The same object when the cell has none.
+ *  `shown` (finding 744): worldstate's own answer for one, undefined = it does not know it. */
 export function withoutPrivateSpawns(body: Record<string, JsLike>, doc: CellDoc, viewChar: string | undefined,
-  viewPhase?: string): Record<string, JsLike> {
-  const hidden = Object.values(doc.placed).filter((p) => (p.owner !== undefined && !spawnInWorld(p.owner, viewChar))
+  viewPhase?: string, shown?: (netId: number) => boolean | undefined): Record<string, JsLike> {
+  const hidden = Object.values(doc.placed).filter((p) => (p.owner !== undefined && !(shown?.(p.netId) ?? spawnInWorld(p.owner, viewChar)))
     || (p.phases !== undefined && viewPhase !== undefined && !p.phases.includes(viewPhase))); // OT3-805
   if (hidden.length === 0) return body;
   const gone = new Set(hidden.map((p) => p.netId));
@@ -1912,7 +1913,7 @@ export class WorldState {
         const rows = this.rowsCharOf(p, cellKey); // OT3-1619: the snapshot keeps their own rows
         const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, after, undefined, this.corpseIn(cellKey),
           rows !== this.viewerOf(p, cellKey));
-        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(body, doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey)));
+        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(body, doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
         this.noteViewFrame(p, cellKey); // OT3-993
         sent = 'snapshot';
         return;
@@ -2306,8 +2307,7 @@ export class WorldState {
     if (p.system === true) return true;
     if (refKey.charCodeAt(0) === 110 /* n */ && isGhostNetRef(refKey)) return false; // OT3-274: a ghost is nobody's to touch
     if (refKey.charCodeAt(0) === 110 /* n */ && this.privateSpawns.size > 0) { // OT3-278: another character's private spawn
-      const own = this.privateSpawns.get(refKey);
-      if (own && !spawnInWorld(own, this.viewerOf(p, cellKey))) return false;
+      if (this.spawnShown(p, cellKey, refKey) === false) return false;
     }
     if (refKey.charCodeAt(0) === 110 /* n */) { // OT3-805: a phase spawn is in its phases only
       const phases = this.cells.getCached(cellKey)?.placed[refKey]?.phases;
@@ -3397,6 +3397,46 @@ export class WorldState {
     const s = this.privateSpawns.get(refKey);
     return s?.by ?? s?.charId;
   }
+  /** OT3-1063 finding 744: A PET IS IN THE WORLD ITS OWNER STANDS IN. A private spawn is in the worlds it
+   *  was asked in (spawnInWorld). One that follows the character it was made for (Rerlas Mon's pack rat)
+   *  goes with them: once its owner joined a party and stood in the leader's world, their own rat was
+   *  hidden from them and refused them, with all it carried. Its owner always sees it, and so does
+   *  everybody in the world the owner stands in now. undefined = no private spawn we know. */
+  private spawnShown(p: Player, cellKey: string, refKey: string): boolean | undefined {
+    const s = this.privateSpawns.get(refKey);
+    if (!s) return undefined;
+    const pet = this.petOwner(refKey), view = this.viewerOf(p, cellKey);
+    return pet === undefined ? spawnInWorld(s, view) : p.charId === pet || view === this.petWorld(pet);
+  }
+  /** The character a private spawn follows, when it was made for them. */
+  private petOwner(refKey: string): string | undefined {
+    const f = this.followedBy.get(refKey);
+    return f && this.privateSpawnAsker(refKey) === f.charId ? f.charId : undefined;
+  }
+  private petWorld(owner: string): string {
+    const o = this.roster.activeForChar(owner);
+    return (o?.inWorld === true && o.cellKey ? this.viewerOf(o, o.cellKey) : undefined) ?? owner;
+  }
+  /** playerId -> the pets of others on their screen: shown as soon as they and the owner share a world,
+   *  taken away when they part. A client that has one already ignores the place. */
+  private readonly petsShown = new Map<number, Set<string>>();
+  private syncPets(p: Player, here: readonly string[]): void {
+    const had = this.petsShown.get(p.id);
+    if (!had && here.length === 0) return;
+    const now = new Set<string>();
+    for (const key of here) {
+      const at = this.privateSpawns.get(key)?.cellKey;
+      if (at === undefined || this.petOwner(key) === p.charId || !cellsVisible(p.cellKey, at)) continue;
+      now.add(key);
+      const row = had?.has(key) ? undefined : this.cells.getCached(at)?.placed[key];
+      if (row) p.peer.sendEvent('ObjectPlace', { netId: row.netId, recordId: row.recordId, cellKey: at, x: row.x, y: row.y, z: row.z, rotZ: row.rotZ, count: row.count, byId: 0, actor: true });
+    }
+    for (const key of had ?? []) {
+      const at = this.privateSpawns.get(key)?.cellKey, ref = parseRefKey(key);
+      if (!now.has(key) && at !== undefined && ref && cellsVisible(p.cellKey, at)) p.peer.sendEvent('ObjectDelete', { ...objRefToJs(ref), cellKey: at, byId: 0 });
+    }
+    if (now.size > 0) this.petsShown.set(p.id, now); else this.petsShown.delete(p.id);
+  }
   /** Finding 636: does a character's quest count this actor's death (ContentTable.countsForCharacter)? */
   countsForCharacter?: (recordId: string) => boolean;
   /** OT3-1063 finding 481: A SCRIPT-PLACED KILL TARGET IS OWED UNTIL IT IS KILLED. Navil Ienith's
@@ -3467,10 +3507,19 @@ export class WorldState {
   /** Finding 120: every human whose world (viewerOf, in their cell) has a live private spawn is
    *  tagged with that world's own key on the sim peer; the rest are untagged. Only changes go out.
    *  Finding 704: a spawn stands under the key of the world it was asked in and is in its asker's own
-   *  world too (spawnInWorld), so a world can need more than one key: then `own` is a list. */
+   *  world too (spawnInWorld), so a world can need more than one key: then `own` is a list.
+   *  Finding 744: a pet's key goes with its owner (spawnShown). */
   reconcileOwnTags(): void {
     const keys = new Map<string, Set<string>>(); // world -> the own keys of the spawns in it
-    for (const s of this.privateSpawns.values()) {
+    const pets = new Map<string, string[]>(), mine = new Map<string, string[]>(); // the world its owner stands in | its owner -> pets
+    for (const [key, s] of this.privateSpawns) {
+      const pet = this.petOwner(key);
+      if (pet !== undefined) {
+        const w = this.petWorld(pet);
+        pets.set(w, [...(pets.get(w) ?? []), key]);
+        mine.set(pet, [...(mine.get(pet) ?? []), key]);
+        continue;
+      }
       for (const w of [s.charId, s.by]) {
         if (w === undefined) continue;
         let k = keys.get(w);
@@ -3488,13 +3537,17 @@ export class WorldState {
       if (p.system === true) continue;
       seen.add(p.id);
       const w = p.cellKey ? this.viewerOf(p, p.cellKey) : undefined;
-      const list = [...((w !== undefined && keys.get(w)) || [])].sort();
+      const here = (w !== undefined && pets.get(w)) || [];
+      this.syncPets(p, here);
+      const list = [...new Set([...((w !== undefined && keys.get(w)) || []),
+        ...[...here, ...(mine.get(p.charId) ?? [])].map((k) => WorldState.ownKey(this.privateSpawns.get(k)!.charId))])].sort();
       const want = list.join('\n');
       if ((this.ownSent.get(p.id) ?? '') === want) continue;
       if (want) this.ownSent.set(p.id, want); else this.ownSent.delete(p.id);
       for (const peer of peers) peer.peer.sendEvent('AvatarOwn', { id: p.id, own: list.length > 1 ? list : want });
     }
     for (const id of [...this.ownSent.keys()]) if (!seen.has(id)) this.ownSent.delete(id);
+    for (const id of [...this.petsShown.keys()]) if (!seen.has(id)) this.petsShown.delete(id);
   }
   private notePrivateAsk(player: Player, cellKey: string, recordId: string, count: number): void {
     const k = `${cellKey}|${recordId.toLowerCase()}`;
@@ -3881,6 +3934,7 @@ export class WorldState {
       }
       this.followedBy.set(ref.key, { ref, cellKey, follow, charId: player.charId, at: Date.now(), ...(escort ? { escort } : {}) });
       await this.storeFollow(cellKey, ref.key, { charId: player.charId, ...(escort ? { escort } : {}) });
+      if (ownPet) this.reconcileOwnTags(); // finding 744: it goes with them from now
       this.engageGhost(player, 'follow', cellKey, ref.key); // OT3-274
     }
     log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow: follow ?? null, escort: escort !== undefined });
@@ -8177,7 +8231,7 @@ export class WorldState {
         : cellStateBody(cellKey, doc, deaths, withMv, rows, ownMv, facts, arrivals, player.system ? undefined : this.corpseIn(cellKey), rows !== viewer, this.staleSharedLocal);
       if (player.system) { this.withPeerView(cellKey, body); withOwnKeys(body, doc); } // OT3-206 phases, OT3-268 variants, finding 705
       player.peer.sendEvent('WorldCellState', player.system ? body
-        : withoutPrivateSpawns(this.followerPacks?.inCellState(player, cellKey, body) ?? body, doc, viewer, this.avatarPhaseKey(player, cellKey)));
+        : withoutPrivateSpawns(this.followerPacks?.inCellState(player, cellKey, body) ?? body, doc, viewer, this.avatarPhaseKey(player, cellKey), (n) => this.spawnShown(player, cellKey, netRefKey(n))));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
       else {
         this.noteViewFrame(player, cellKey); // OT3-993: a fact its own script reports now is echoed
@@ -8438,7 +8492,7 @@ export class WorldState {
     };
     // hears, not cellsVisible: the far holder keeps stale litter otherwise (346)
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
-      const f = p.system ? frameFor(p) : withoutPrivateSpawns(frameFor(p), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey)); // OT3-278
+      const f = p.system ? frameFor(p) : withoutPrivateSpawns(frameFor(p), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))); // OT3-278
       p.peer.sendEvent('CellSnapshotReplace', f);
       if (p.system) this.notePeerPhases(p, cellKey, f); // OT3-267
       else this.noteViewFrame(p, cellKey); // OT3-993
