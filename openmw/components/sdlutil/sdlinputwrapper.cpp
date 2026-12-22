@@ -84,6 +84,10 @@ namespace SDLUtil
             return;
         }
 
+#ifdef __EMSCRIPTEN__
+        const bool look = mWebMotion.isLook(EM_ASM_INT({ return document.pointerLockElement ? 1 : 0; }) != 0);
+#endif
+
         while (SDL_PollEvent(&evt))
         {
 #if SDL_VERSION_ATLEAST(2, 30, 50)
@@ -108,9 +112,11 @@ namespace SDLUtil
 #ifdef __EMSCRIPTEN__
                         // Under emscripten, SDL emits MOUSEMOTION with xrel/yrel derived from
                         // canvas mousemove deltas even when Pointer Lock isn't held and the
-                        // canvas reports no input focus. Always deliver motion so first-person
-                        // camera look works without requiring a pointer-lock gesture.
-                        mMouseListener->mouseMoved(_packageMouseMotion(evt));
+                        // canvas reports no input focus. Deliver it, so first-person camera look
+                        // works where the lock is never given; once it was, the free cursor is not
+                        // the camera's (finding 604).
+                        if (look || !mWantRelative)
+                            mMouseListener->mouseMoved(_packageMouseMotion(evt));
 #else
                         if (!mWantRelative || mWindowHasFocus)
                             mMouseListener->mouseMoved(_packageMouseMotion(evt));

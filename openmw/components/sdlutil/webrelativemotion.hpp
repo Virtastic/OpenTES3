@@ -21,6 +21,16 @@ namespace SDLUtil
         int x(int rel, double scale) { return take(mRestX, rel, scale); }
         int y(int rel, double scale) { return take(mRestY, rel, scale); }
 
+        /// Whether motion in play is the camera's. When the browser ends the pointer lock (Esc, Alt+Tab) SDL
+        /// goes on reporting the free cursor, its first step counted from wherever SDL's own cursor had
+        /// drifted during the lock: up to the window's width at once. Where a lock was never given the free
+        /// cursor is all there is, and it does turn the view.
+        bool isLook(bool locked)
+        {
+            mEverLocked |= locked;
+            return locked || !mEverLocked;
+        }
+
     private:
         /// The part below one pixel waits for the next event: a slow hand must not be rounded away.
         static int take(double& rest, int rel, double scale)
@@ -33,6 +43,7 @@ namespace SDLUtil
 
         double mRestX = 0;
         double mRestY = 0;
+        bool mEverLocked = false;
     };
 }
 
