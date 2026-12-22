@@ -23,7 +23,8 @@
 //             hostile one stands again.
 //   spawned   on an actor a script or a line places for one character: that character's own (privateSpawns).
 //   given     a line's or a client script's Player->AddItem.
-//   filled    a line or a client script puts it on an NPC or in a chest: that character's own fact (phase/inventory.ts).
+//   filled    a line or a client script puts it on an NPC or in a chest: that character's own fact (phase/inventory.ts),
+//             if the scanner lists the NPC or chest as per character (phase refs, `additem`).
 //   effect    PlaceItem and the like: one object for everybody, the first taker has it. Never ok.
 // A route in a cell nothing leads to (the test cells) does not count.
 //
@@ -51,15 +52,25 @@ const add = (map, key, value) => { const s = map.get(key); if (s) s.add(value); 
 const ARG = `\\s*,?\\s*(?:"([^"]+)"|([^\\s,"()]+))`;
 const ASKS_PLAYER = new RegExp(`player"?\\s*->\\s*"?(removeitem|getitemcount|hasitemequipped|drop)"?${ARG}`, 'gi');
 const ASKS = new RegExp(`\\b(removeitem|getitemcount|hasitemequipped|drop)\\b${ARG}`, 'gi');
-const GIVES = new RegExp(`(?:(?:"([^"]+)"|([\\w'-]+))\\s*->\\s*)?\\b(additem|placeitem|placeitemcell|placeatpc|placeatme)\\b${ARG}`, 'gi');
+const GIVES = new RegExp(`(?:(?:"([^"]+)"|([\\w'-]+))\\s*->\\s*)?\\b(additem|removeitem|placeitem|placeitemcell|placeatpc|placeatme)\\b${ARG}`, 'gi');
 const ACTS = /\b(journal|setjournalindex|addtopic|startscript|forcegreeting|enable|disable|positioncell|placeatpc|unlock)\b/i;
 const HIDES = /\b(disable|setdelete)\b/i;
 const TRAVEL = /\b(?:positioncell|placeitemcell|centeroncell|coc)\b[^\r\n]*?"([^"]+)"/gi;
 
-/** Map item id -> { name, needs: string[], routes: { how, ok, at }[] }, plus what the caller checks itself against. */
+/** items: item id -> { name, needs: string[], routes: { how, ok, at }[], bound }.
+ *  moves: every AddItem / RemoveItem of a line or script, one per target: { to, call, item, by, run, placed, own }.
+ *  `own` = it lands in the copy of the character who caused it and in nobody else's. */
 export function questItemSources(files) {
   const db = load(files);
-  const classes = scan(files).scriptClasses;
+  const { scriptClasses: classes, refs } = scan(files);
+  // NPC or container id -> the ops kept per character on every placed copy of it. A copy a quest moves is listed again
+  // in the cells it goes to (`home`), under the same ref key: one copy, all its ops.
+  const copies = new Map();
+  for (const cell of Object.values(refs)) for (const [key, r] of Object.entries(cell)) {
+    const at = `${lc(r.id)}|${key}`;
+    copies.set(at, new Set([...(copies.get(at) ?? []), ...r.ops]));
+  }
+  const perCharacter = (id, op) => { const own = [...copies].filter(([at]) => at.startsWith(`${id}|`)); return own.length > 0 && own.every(([, ops]) => ops.has(op)); };
   const world = (script) => classes[script]?.run === 'world';
   const items = new Map(), actors = new Map(), chests = new Map(), entered = new Set(), levCreatures = new Map();
   const state = questItems.newState();
@@ -84,12 +95,15 @@ export function questItemSources(files) {
   // 1. What the game asks for.
   const needs = new Map();
   const need = (id, why) => { const k = lc(id); if (items.has(k) && !/^gold_/.test(k)) add(needs, k, why); };
-  const gives = new Map(), placers = new Map(); // item -> who adds or places it; actor -> who places it
-  const reads = (text, where, script) => {
+  const effects = new Map(), placers = new Map(), moves = []; // item -> who places it; actor -> who places it
+  const reads = (text, by, selves, script) => {
     for (const m of text.matchAll(GIVES)) {
-      const to = lc(m[1] ?? m[2] ?? 'self'), call = lc(m[3]), what = lc(m[4] ?? m[5]);
-      add(gives, what, JSON.stringify({ to, call, where, script }));
-      if (call !== 'additem') add(placers, what, where);
+      const call = lc(m[3]), item = lc(m[4] ?? m[5]), run = script && world(script) ? 'world' : 'client';
+      if (call !== 'additem' && call !== 'removeitem') { add(effects, item, `${call} by ${by}`); add(placers, item, by); continue; }
+      for (const to of m[1] ?? m[2] ? [lc(m[1] ?? m[2])] : selves) {
+        const placed = to === 'player' ? 0 : (db.refsById.get(to) ?? []).length;
+        moves.push({ to, call, item, by, run, placed, own: run === 'client' && (placed === 0 || perCharacter(to, call)) });
+      }
     }
     for (const m of text.matchAll(TRAVEL)) entered.add(lc(m[1]));
   };
@@ -104,13 +118,13 @@ export function questItemSources(files) {
       }
       const text = code(i.result);
       for (const m of text.matchAll(ASKS_PLAYER)) need(m[2] ?? m[3], `result ${who}`);
-      reads(text, `line ${who}`);
+      reads(text, `line ${who}`, i.actor ? [lc(i.actor)] : []);
     }
   }
   for (const [id, raw] of db.scripts) {
     const text = code(raw);
     for (const m of text.matchAll(ASKS)) need(m[2] ?? m[3], `script ${id}`);
-    reads(text, `script ${id}`, id);
+    reads(text, `script ${id}`, (db.attached.get(id) ?? []).map(lc), id);
   }
   for (const [id, item] of items) {
     if (!item.script) continue;
@@ -152,14 +166,11 @@ export function questItemSources(files) {
         if (at.length === 0 && (placers.has(holder) || bred.has(holder))) route('spawned', true, `${holder} by ${[...(placers.get(holder) ?? ['a levelled list'])][0]}`);
       }
     }
-    for (const g of gives.get(id) ?? []) {
-      const { to, call, where: by, script } = JSON.parse(g);
-      if (call !== 'additem') route('effect', false, `${call} by ${by}`);
-      else route(to === 'player' ? 'given' : 'filled', !(script && world(script)), to === 'player' ? by : `${to} by ${by}`);
-    }
+    for (const m of moves) if (m.item === id && m.call === 'additem') route(m.to === 'player' ? 'given' : 'filled', m.own, m.to === 'player' ? m.by : `${m.to} by ${m.by}`);
+    for (const e of effects.get(id) ?? []) route('effect', false, e);
     out.set(id, { name: items.get(id).name, needs: [...why], routes, bound: tables.questItems.includes(id) });
   }
-  return { items: out, tables };
+  return { items: out, moves, tables };
 }
 
 /** The best route's own words for the printed table. */

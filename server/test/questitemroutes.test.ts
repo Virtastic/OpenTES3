@@ -17,7 +17,8 @@ import { TestClient, tmpDataDir } from './helpers';
 
 type Route = { how: string; ok: boolean; at: string };
 type Item = { name: string; needs: string[]; routes: Route[]; bound: boolean };
-type Sources = { questItemSources(files: string[]): { items: Map<string, Item> } };
+type Move = { to: string; call: string; item: string; by: string; run: string; placed: number; own: boolean };
+type Sources = { questItemSources(files: string[]): { items: Map<string, Item>; moves: Move[] } };
 const tool = async (f: string): Promise<unknown> => await import(join(import.meta.dirname, '..', 'tools', f));
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -40,11 +41,11 @@ const EXERCISED = ['ground', 'chest', 'pocket', 'body', 'spawned', 'given', 'fil
 const table = skip ? undefined : (async () => {
   const { questItemSources } = await tool('quest-item-sources.mjs') as Sources;
   const { defaultContentList } = await tool('content-args.mjs') as { defaultContentList(dir: string): string[] };
-  return questItemSources(defaultContentList(MW!)).items;
+  return questItemSources(defaultContentList(MW!));
 })();
 
 test('every item the game asks for has a route for the second character', { skip }, async () => {
-  const items = await table!;
+  const { items } = await table!;
   assert.ok(items.size > 840, `only ${items.size} items found: the reader lost some (851 on 2026-12-22)`);
   const stuck = [...items].filter(([id, x]) => !NOBODY_GETS[id] && !x.routes.some((r) => r.ok));
   assert.equal(stuck.length, 0, `${stuck.length} items only the first character can get, e.g. ${stuck.slice(0, 5)
@@ -54,7 +55,7 @@ test('every item the game asks for has a route for the second character', { skip
 });
 
 test('the table leans on no kind of route that part 2 does not walk', { skip }, async () => {
-  const used = new Set([...(await table!).values()].flatMap((x) => x.routes.filter((r) => r.ok).map((r) => r.how)));
+  const used = new Set([...(await table!).items.values()].flatMap((x) => x.routes.filter((r) => r.ok).map((r) => r.how)));
   assert.deepEqual([...used].filter((h) => !EXERCISED.includes(h)), []);
 });
 
@@ -65,8 +66,21 @@ test('a key nobody can have never bars the way: its lock can be picked', { skip 
   assert.equal(barred.length, 0, barred.slice(0, 5).map((p) => `${p.id} in ${p.cell}: ${p.key}, lock ${p.lock}`).join('; '));
 });
 
+test('what a line or a script gives to or takes from somebody is that character\'s own copy', { skip }, async () => {
+  const { items, moves } = await table!;
+  const say = (m: Move) => `${m.by}: ${m.to}->${m.call} ${m.item}`;
+  const count = (f: (m: Move) => boolean) => moves.filter(f).length;
+  assert.ok(count((m) => m.placed > 0) > 550 && count((m) => m.to === 'player') > 1000, `the reader lost some moves (${moves.length} found)`);
+  // A script the sim peer runs for everybody never reaches into a player's pack.
+  assert.deepEqual(moves.filter((m) => m.to === 'player' && !m.own).map(say).slice(0, 5), []);
+  // What everybody shares is a creature's own arms, which nobody asks for.
+  const shared = moves.filter((m) => m.placed > 0 && !m.own);
+  assert.deepEqual([...new Set(shared.map((m) => m.to))].sort(), ['bm_riekling_mounted', 'centurion_projectile_c']);
+  assert.deepEqual(shared.filter((m) => items.has(m.item) && !NOBODY_GETS[m.item]).map(say).slice(0, 5), []);
+});
+
 test('the reader: a first-taker route is not ok, an unreachable or uncarriable thing does not count', { skip }, async () => {
-  const items = await table!;
+  const { items } = await table!;
   const how = (id: string) => items.get(id)!.routes.map((r) => `${r.how}${r.ok ? '' : '!'}`);
   assert.ok(how('ulfgar_ring').every((h) => h === 'effect!'));
   assert.ok(how('mazed_band_end').includes('body'), 'Almalexia\'s band');
