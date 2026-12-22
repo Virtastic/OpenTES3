@@ -390,6 +390,16 @@ shared.CARRY_NEAR = 96 -- flat: a follower this close to the landing point (push
 shared.CARRY_ASK_S = 2 -- an answer later than this is stale: the followers stay where they are
 local CELL_SIZE = 8192
 
+-- OT3-1063 finding 803: the height a friend carried to another player's spot ends at. `asked` is that
+-- spot's z, `landed` where the engine's ground trace put us, `level` the cell's water level (nil = no
+-- water). Beside a swimmer or a diver at their depth, on the surface under one in the air over water;
+-- on the ground everywhere else. nil = the trace's answer stands.
+function shared.landingZ(asked, landed, level)
+    if type(level) ~= 'number' then return nil end
+    local float = math.min(asked, level)
+    return landed < float - 16 and float or nil
+end
+
 -- Where to look: { x, y, ring, angle, top, bottom } in order of preference (the nearer ring
 -- first, straight behind first in a ring). `yaw` is the leader's facing (MW: 0 = +Y, clockwise;
 -- forward = (sin, cos)). In an exterior a spot over the border of `cellKey` is not offered.

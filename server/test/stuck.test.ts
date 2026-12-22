@@ -376,3 +376,15 @@ test('finding 802: /stuck does not move a corpse in its death wait, nor spend th
   assert.equal(c.inbox.events.filter((e) => e.name === 'AdminTeleport').length, 0, 'the corpse stays');
   assert.equal(server.admin.auditRecent(10, { cmd: 'stuck' }).filter((r) => r.outcome === 'ok').length, 0);
 });
+
+// OT3-2088 (finding 803): the page puts a followed or invited friend on the ground under the spot the
+// server named (the leader levitates, jumps or falls). Straight below it is that landing, however deep.
+test('finding 803: a landing straight below the ordered spot is that move; above it or beside it is not', () => {
+  const m = { cellKey: '-3,-3', x: 100, y: 200, z: 5000, at: 1000 };
+  assert.equal(serverMoveExplains(m, '-3,-3', 100, 200, 1200, 2000), true, 'on the ground 3800 below');
+  assert.equal(serverMoveExplains(m, '-3,-3', 130, 200, 1200, 2000), true, 'pushed a little by the floor');
+  assert.equal(serverMoveExplains(m, '-3,-3', 100, 200, 8800, 2000), false, 'not above');
+  assert.equal(serverMoveExplains(m, '-3,-3', 900, 200, 1200, 2000), false, 'not off to the side');
+  assert.equal(serverMoveExplains(m, '-3,-3', 100, 200, 1200, 20_000), false, 'not later');
+  assert.equal(serverMoveExplains(m, '-2,-3', 100, 200, 1200, 2000), false, 'not another cell');
+});

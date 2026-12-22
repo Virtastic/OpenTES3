@@ -1237,6 +1237,31 @@ function kit.orderedMove(why)
     if net.playerRecord then net.playerRecord.position = nil end
 end
 
+-- OT3-1063 finding 803: ON THE GROUND UNDER THE FRIEND, NOT IN THE AIR BESIDE THEM. A Follow or an
+-- invite names the other player's live spot, and they may be levitating, jumping or falling: the
+-- arriving friend dropped from there. Vanilla sets a traveller down with the engine's ground trace
+-- (onGround). The trace takes the seabed for ground, so landingTick finishes the landing where there
+-- is water (shared.landingZ).
+function kit.landBeside(player, data)
+    local x, y, z = data.x or 0, data.y or 0, data.z or 0
+    player:teleport(inviteCellArg(tostring(data.cellKey)), util.vector3(x, y, z), { onGround = true })
+    kit.landing = { cellKey = string.lower(tostring(data.cellKey)), x = x, y = y, z = z, till = core.getRealTime() + 5 }
+end
+
+-- The teleport lands at the end of the frame: finish it on the first tick that sees us there, once.
+function kit.landingTick()
+    local l = kit.landing
+    if not l then return end
+    local player = playerScript()
+    if not player or core.getRealTime() > l.till then kit.landing = nil return end
+    local at = player.position
+    if string.lower(tostring(shared.cellKeyOf(player.cell))) ~= l.cellKey
+        or math.abs(at.x - l.x) > 64 or math.abs(at.y - l.y) > 64 then return end
+    kit.landing = nil
+    local z = shared.landingZ(l.z, at.z, player.cell.waterLevel)
+    if z then player:teleport(player.cell, util.vector3(at.x, at.y, z)) end
+end
+
 -- OT3-722: player.lua drained a script move of us (mp.takeSelfScriptMove) and forwarded it.
 -- The event lands a frame or two after the move, and the hold may have re-asserted the login
 -- spot in between (a teleport, deferred); so once the hold lets go, the script's destination
@@ -2630,7 +2655,7 @@ local eventHandlers = {
         -- first -- the record then took the guest back to where they logged out (s154 #158).
         kit.orderedMove('invite')
         local ok, err = pcall(function()
-            player:teleport(inviteCellArg(tostring(data.cellKey)), util.vector3(data.x or 0, data.y or 0, data.z or 0))
+            kit.landBeside(player, data) -- finding 803
         end)
         if not ok then
             print('[mp] invite teleport failed: ' .. tostring(err))
@@ -2661,7 +2686,7 @@ local eventHandlers = {
         if paid > 0 then notice(l10n.msg('cl.travel.paid', { fare = paid })) end
         kit.orderedMove('follow') -- finding 800
         local ok, err = pcall(function()
-            player:teleport(inviteCellArg(tostring(data.cellKey)), util.vector3(data.x or 0, data.y or 0, data.z or 0))
+            kit.landBeside(player, data) -- finding 803
         end)
         if not ok then
             print('[mp] party follow teleport failed: ' .. tostring(err))
@@ -4763,6 +4788,7 @@ return guard.script({
             tickStep('bootPackTick', kit.bootPackTick) -- finding 540
             tickStep('restoreTick', restoreTick)
             tickStep('restorePositionTick', function() restorePositionTick(core.getRealTime()) end)
+            tickStep('landingTick', kit.landingTick) -- finding 803
             tickStep('bootQuietTick', function() bootQuietTick(core.getRealTime()) end) -- finding 400
             tickStep('puppetTick', puppetTick)
             tickStep('activesReplayTick', activesReplayTick) -- OT3-1063 finding 013

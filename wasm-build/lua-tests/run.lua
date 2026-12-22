@@ -31550,10 +31550,11 @@ do
   end
   local function fnOf(name) return cut('local function ' .. name .. '(', '\nend\n') .. '\nend\n' end
   local ordered = cut('function kit.orderedMove(', '\nend\n')
+  local beside = cut('function kit.landBeside(', '\nend\n')
   local stafffn = g:match('admin%.init%(.-teleportFn = (.-),[^\n]*\n        toLocalRecordFn')
   local src = 'local kit, restoreTarget, pendingRestore = {}, nil, nil\nlocal RESTORE_EPSILON = 25\n'
     .. fnOf('dist3') .. fnOf('teleportPlayerTo') .. fnOf('placeDone') .. fnOf('releaseRestoreHold') .. fnOf('restorePositionTick')
-    .. (ordered ~= '' and ordered .. '\nend\n' or '')
+    .. (ordered ~= '' and ordered .. '\nend\n' or '') .. (beside ~= '' and beside .. '\nend\n' or '')
     .. 'local h = {\n' .. cut('    MP_InviteAccepted = function(data)', '\n    MP_ChatMessage = function(data)')
     .. '\n' .. cut('    MP_PlayerResurrect = function(data)', '\n    -- OT3-1076: the wait before a respawn') .. '\n}\n'
     .. 'h.staff = ' .. tostring(stafffn) .. '\n'
@@ -31570,6 +31571,7 @@ do
       l10n = { msg = function(k) return k end }, toPlayer = function(n) said[#said + 1] = n end,
       util = { vector3 = function(x, y, z) return { x = x, y = y, z = z } end },
       parseExteriorKey = function() return nil end, inviteCellArg = function(k) return k end,
+      core = { getRealTime = function() return 50 end },
       require = function(n) return n == 'openmw.storage' and { globalSection = function() return { get = function() end, set = function() end } end } or require(n) end,
     }
     setfenv(fn, setmetatable({}, { __index = function(_, k)
@@ -31603,6 +31605,67 @@ do
     player.position = { x = 5000, y = 0, z = 0 } -- the engine's late placement
     tick(50)
     check('finding 800: standing up where they lie leaves the login hold on', player.position.x == 10)
+  end
+end
+
+print('finding 803: a friend who follows a leader in the air lands on the ground, not beside them in the air')
+do
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local function cut(from, to)
+    local a = g:find(from, 1, true)
+    local b = a and g:find(to, a + 1, true)
+    return a and b and g:sub(a, b - 1) or ''
+  end
+  local land, tick = cut('function kit.landBeside(', '\nend\n'), cut('function kit.landingTick(', '\nend\n')
+  local fn, err = loadstring('local kit = { orderedMove = function() end }\n'
+    .. (land ~= '' and land .. '\nend\n' or '') .. (tick ~= '' and tick .. '\nend\n' or '')
+    .. 'local h = {\n' .. cut('    MP_InviteAccepted = function(data)', '\n    MP_ChatMessage = function(data)') .. '\n}\n'
+    .. 'return h, kit.landingTick or function() end\n')
+  check('finding 803: the two landings cut out of global.lua compile', fn ~= nil, tostring(err))
+  check('finding 803: the landing is finished on the global tick', g:find("tickStep('landingTick', kit.landingTick)", 1, true) ~= nil)
+  if fn then
+    local clock, floor, level = 0, 0, nil
+    local player = { position = { x = 0, y = 0, z = 0 }, cell = { key = 'old' } }
+    -- The engine: onGround traces down from 20 above the spot to the floor; the seabed is a floor, water is not.
+    function player:teleport(cell, pos, opts)
+      self.cell = { key = cell, waterLevel = level }
+      local z = pos.z
+      if type(opts) == 'table' and opts.onGround then z = floor end
+      self.position = { x = pos.x, y = pos.y, z = z }
+    end
+    local names = {
+      playerScript = function() return player end, print = function() end, net = {},
+      mp = { set = function() end }, notice = function() end, l10n = { msg = function(k) return k end }, toPlayer = function() end,
+      util = { vector3 = function(x, y, z) return { x = x, y = y, z = z } end }, inviteCellArg = function(k) return k end,
+      core = { getRealTime = function() clock = clock + 0.02; return clock end },
+      shared = setmetatable({ cellKeyOf = function(c) return c.key end }, { __index = require('scripts.mp.shared') }),
+    }
+    setfenv(fn, setmetatable({}, { __index = function(_, k) if names[k] ~= nil then return names[k] end; return SANDBOX_G[k] end }))
+    local h, landingTick = fn()
+    local function arrive(name, z, ground, water)
+      floor, level = ground, water
+      player.position, player.cell = { x = 0, y = 0, z = 0 }, { key = 'old' }
+      h[name]({ cellKey = '-3,-3', x = 100, y = 200, z = z })
+      landingTick(); landingTick()
+      return player.position.z, player.position.x == 100 and player.position.y == 200
+    end
+    for _, name in ipairs({ 'MP_PartyFollowGo', 'MP_InviteAccepted' }) do
+      local z, flat = arrive(name, 3000, 1200, -1)
+      check('finding 803: a leader levitating 1800 up: the friend stands on the ground below (' .. name .. ')', z == 1200 and flat, tostring(z))
+      z = arrive(name, 1200, 1200, -1)
+      check('finding 803: a leader on the ground: beside them, as before (' .. name .. ')', z == 1200, tostring(z))
+      z = arrive(name, 900, -1500, -1)
+      check('finding 803: a leader levitating over the sea: at the surface, not on the seabed (' .. name .. ')', z == -1, tostring(z))
+      z = arrive(name, -400, -1500, -1)
+      check('finding 803: a diving leader: beside them under the water (' .. name .. ')', z == -400, tostring(z))
+      z = arrive(name, 60, 0, nil)
+      check('finding 803: a room with no water: on the floor (' .. name .. ')', z == 0, tostring(z))
+    end
+    -- The finish touches nothing later: the friend dives of their own accord a moment on.
+    arrive('MP_PartyFollowGo', 900, -1500, -1)
+    player.position = { x = 100, y = 200, z = -300 }
+    landingTick()
+    check('finding 803: the landing is finished once', player.position.z == -300)
   end
 end
 

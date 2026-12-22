@@ -401,10 +401,11 @@ const DEST_SLOP = 256;
 const sameCellDoors = new Map<string, number[][]>(
   Object.entries(sameCellDoorTable as Record<string, number[][]>).map(([k, v]) => [k.toLowerCase(), v]));
 
-/** A move the server itself ordered (staff /goto /summon /send), landing where it said. */
+/** A move the server itself ordered (staff /goto /summon /send), landing where it said. Finding 803:
+ *  or straight below it: a Follow or an invite to someone in the air ends on the ground under them. */
 export function serverMoveExplains(m: Player['serverMove'], cellKey: string, x: number, y: number, z: number, now: number): boolean {
   return m !== undefined && now - m.at <= SERVER_MOVE_MS && m.cellKey === cellKey
-    && Math.hypot(x - m.x, y - m.y, z - m.z) <= SAME_CELL_JUMP;
+    && (Math.hypot(x - m.x, y - m.y, z - m.z) <= SAME_CELL_JUMP || (z <= m.z && Math.hypot(x - m.x, y - m.y) <= 64));
 }
 
 /** A load door activated in the last few seconds, landing on a retail same-cell door destination
