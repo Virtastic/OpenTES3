@@ -56,7 +56,8 @@ export const VIEWS = {
     interior: placeNamed('vivec-waistworks').interior, yaw: 90, pitch: 5,
     what: 'Vivec, Foreign Quarter Upper Waistworks, down the corridor from the door: paper lanterns, the dark between them',
   },
-  // At level 1 only the burial by the door can wake, 2,250 units from here; door:enter does not mind the lock.
+  // At level 1 only the burial by the door can wake (a wolf skeleton, 570 units from where the door leads, 2,250 from here), so s2005 jumps
+  // here at once; door:enter does not mind the lock.
   'barrow-rock': {
     interior: { cell: 'Solstheim, Eddard Barrow', outsideCell: '-23,21', outside: { x: -185223, y: 176670, z: 889 } }, stand: { x: 78, y: -2760, z: -128 }, yaw: 339, pitch: -40, dim: true,
     what: 'Eddard Barrow on Solstheim, the round room, up at the vault over the way in: rock with its grain on every face; before, one face in the middle was grey streaks',

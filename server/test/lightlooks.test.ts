@@ -65,6 +65,7 @@ test('the repaired meshes: three single pictures in boots that go there anyway, 
     if (view !== 'barrow-rock') assert.equal(m.VIEWS[before].interior.cell, v.interior.cell, `${view} follows a view of its own room`);
   }
   assert.equal(views('after').at(-1), 'barrow-rock');
+  srcMatch(readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8'), /v\.stand \? 500 : 3000[\s\S]*reachPose\(ctx, c, want, \{ snap: !!v\.stand \}\);\n\s*if \(!here && v\.stand\) await ctx\.sleep\(3000\);/);
   const html = m.lookSheet([{ look: 'meshes', view: 'mages-stairs', renderer: 'webgpu', a: null, b: 'm.png', diff: null, notes: [] }], 'T');
   assert.match(html, /Repaired meshes/); assert.match(html, /src="m\.png"/);
 });

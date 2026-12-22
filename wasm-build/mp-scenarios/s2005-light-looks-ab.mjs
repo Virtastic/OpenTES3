@@ -106,9 +106,12 @@ export default async function run(ctx) {
           if (!here) await toOutdoors(c);
           let want;
           if (v.interior) {
-            if (!here) { await enterDoor(ctx, c, v.interior); await ctx.sleep(3000); home = await poseNow(c); } // the shadow light eases to the lamps
+            // The shadow light eases to the lamps in these 3 s; a stop with a place of its own waits there, not at the door (Eddard Barrow's
+            // burial by the door can wake a wolf skeleton, spawned from a list, so no mwscript: line finds it to calm it).
+            if (!here) { await enterDoor(ctx, c, v.interior); await ctx.sleep(v.stand ? 500 : 3000); home = await poseNow(c); }
             want = { ...(v.stand ?? { x: home.x, y: home.y, z: home.z }), yaw: v.yaw, pitch: v.pitch };
             await reachPose(ctx, c, want, { snap: !!v.stand });
+            if (!here && v.stand) await ctx.sleep(3000);
           } else {
             if (v.hour !== hour) {
               await reachPose(ctx, c, { ...start.spot, yaw: start.yaw, pitch: start.pitch }, { snap: true }); // Fargoth is here (ChangeWeather runs on him)
