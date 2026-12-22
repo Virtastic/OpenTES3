@@ -18,6 +18,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   shore: { key: 'Water/web shore tint', on: 'true', tiers: ['mid', 'high'], igpu: true },
   stars: { key: 'Shaders/web star field', on: 'true', tiers: ['mid', 'high'], igpu: true },
   grasstint: { key: 'Groundcover/web ground tint', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes
+  wind: { key: 'Shaders/web wind sway', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
 };
 
 test('the page and this file name the same outdoor looks, and the server can switch each off', opts, () => {

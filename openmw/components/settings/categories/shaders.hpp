@@ -86,6 +86,8 @@ namespace Settings
         SettingValue<bool> mActorSkin{ mIndex, "Shaders", "actor skin" };
         // OT3-2068: small stars and a faint Milky Way over the vanilla night sky (sky.frag omwStarField).
         SettingValue<bool> mWebStarField{ mIndex, "Shaders", "web star field" };
+        // OT3-1253: plants bend in the wind (sceneutil/windsway.hpp).
+        SettingValue<bool> mWebWindSway{ mIndex, "Shaders", "web wind sway" };
     };
 }
 

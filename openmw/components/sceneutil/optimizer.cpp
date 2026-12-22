@@ -1118,7 +1118,11 @@ bool isAbleToMerge(const osg::Geometry& g1, const osg::Geometry& g2)
 
     for (unsigned int eachTexCoordArray=0;eachTexCoordArray<g1.getNumTexCoordArrays();++eachTexCoordArray)
     {
-        if (!isArrayCompatible(numVertice1,numVertice2,g1.getTexCoordArray(eachTexCoordArray),g2.getTexCoordArray(eachTexCoordArray))) return false;
+        const osg::Array* t1 = g1.getTexCoordArray(eachTexCoordArray);
+        const osg::Array* t2 = g2.getTexCoordArray(eachTexCoordArray);
+        if (!isArrayCompatible(numVertice1,numVertice2,t1,t2)) return false;
+        // OT3-1253: a plant's coordinates have a third number (windsway.cpp); the merger drops an array of another type
+        if (t1 && t2 && t1->getType() != t2->getType()) return false;
     }
 
     // then verify data type compatibility

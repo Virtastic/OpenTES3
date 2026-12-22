@@ -37,6 +37,16 @@ export const LOOKS = {
       { name: 'grass-grazelands-dusk', x: 100224, y: 71808, z: 3000, yaw: 60, pitch: 8, hour: 18, weather: 'clear', region: GL, what: 'the same place at 18:00' },
     ],
   },
+  wind: {
+    ticket: 'OT3-1253', decides: true, line: 'web wind sway = true', what: 'trees, shrubs, reeds and flowers bend in the wind of the weather (it moves: three frames 0.7 s apart; before, they are alike)',
+    scenes: [
+      { name: 'wind-isles-storm', ...from('isles-paddy'), hour: 12, weather: 'thunder', region: AI, frames: 3, what: 'the Ascadian Isles saltrice paddy in a thunderstorm' },
+      { name: 'wind-trees-storm', ...from('isles-trees'), hour: 12, weather: 'thunder', region: AI, frames: 3, what: 'up the hillside there: the tree crowns' },
+      { name: 'wind-isles-clear', ...from('isles-paddy'), hour: 12, weather: 'clear', region: AI, frames: 3, what: 'the paddy under a clear sky: a light breeze' },
+      { name: 'wind-coast-clear', ...from('bc-ferns'), hour: 12, weather: 'clear', region: BC, frames: 3, what: 'the Bitter Coast ferns and trees under a clear sky' },
+      { name: 'wind-fog', ...from('bc-ferns'), hour: 12, weather: 'foggy', region: BC, frames: 2, what: 'the same place in fog: no wind, nothing moves' },
+    ],
+  },
   shore: {
     ticket: 'OT3-2067', line: 'web shore tint = true', what: 'shallow water turns light and sandy and the waterline is soft',
     scenes: [

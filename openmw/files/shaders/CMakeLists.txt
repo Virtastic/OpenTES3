@@ -18,6 +18,7 @@ set(SHADER_FILES
     lib/util/coordinates.glsl
     lib/util/distortion.glsl
     lib/util/dither.glsl
+    lib/util/windsway.glsl
     lib/core/fragment.glsl
     lib/core/fragment.h.glsl
     lib/core/fragment_multiview.glsl

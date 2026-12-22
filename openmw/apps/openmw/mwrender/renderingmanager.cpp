@@ -219,6 +219,7 @@ namespace MWRender
         // OT3-1181/1199/1313: PBR-lite. The material uniforms per texture class, the define below, and
         // the NIF sphere maps x2.5 (M3), all read at startup.
         resourceSystem->getSceneManager()->setPbrLite(Settings::shaders().mPbrLite, Settings::shaders().mPbrPainted);
+        resourceSystem->getSceneManager()->setWindSway(Settings::shaders().mWebWindSway); // OT3-1253
         NifOsg::Loader::setEnvMapScale(Settings::shaders().mPbrLite ? SceneUtil::Pbr::kEnvMapScale : 1.f);
 #ifdef __EMSCRIPTEN__
         // OT3-1157: normal (and gloss) maps generated in idle time from the player's own diffuse
@@ -924,7 +925,7 @@ namespace MWRender
             const MWWorld::Ptr& player = mPlayerAnimation->getPtr();
             osg::Vec3f playerPos(player.getRefData().getPosition().asVec3());
 
-            float windSpeed = mSky->getBaseWindSpeed();
+            float windSpeed = mSky->isEnabled() ? mSky->getBaseWindSpeed() : 0.f; // no wind indoors (OT3-1253)
             mSharedUniformStateUpdater->setWindSpeed(windSpeed);
             mSharedUniformStateUpdater->setPlayerPos(playerPos);
         }

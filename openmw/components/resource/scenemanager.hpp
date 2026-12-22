@@ -127,6 +127,9 @@ namespace Resource
         /// file name would lose the class.
         void setPbrLite(bool on, bool painted);
 
+        /// OT3-1253: plants loaded from now on bend in the wind (sceneutil/windsway.hpp).
+        void setWindSway(bool on) { mWindSway = on; }
+
         void setSupportsClusteredLighting(bool supported);
         bool isClusteredLightingSupported() const;
 
@@ -276,6 +279,7 @@ namespace Resource
         bool mAutoUseNormalMaps = false;
         bool mAutoUseSpecularMaps = false;
         bool mPbrLite = false;
+        bool mWindSway = false;
         bool mPbrPainted = true;
         bool mConvertAlphaTestToAlphaToCoverage = false;
         bool mAdjustCoverageForAlphaTest = false;

@@ -4,7 +4,7 @@
 // not a gate: it SKIPS unless MEASURE_ON=1. Retail, the managed sim peer, one client at a time.
 //
 // The plan is wasm-build/outdoor-looks.mjs (exact places, views, hours, weathers), pinned by
-// server/test/outdoorplan.test.ts. The first two looks are off by default until the maintainer says yes:
+// server/test/outdoorplan.test.ts. The first three looks are off by default until the maintainer says yes:
 //   seastate (?seastate=)    the sea follows the wind
 //   grasstint (?grasstint=)  grass as dark as its ground (with ?grass=1)
 // then what ships on: shore, stars, distland (and what the plan lists after them). A look is two boots,

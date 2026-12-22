@@ -35,8 +35,8 @@
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "b86fd2227645147d",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 762334e40c0bf727); hash from permutations.mjs"
+   "hash": "0a4c7fabe00671cb",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 762334e40c0bf727); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was b86fd2227645147d); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
@@ -45,8 +45,8 @@
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "563d3c5600c97f65",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was dd40342b7573f401); hash from permutations.mjs"
+   "hash": "72b1f8d8eee0b9d4",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was dd40342b7573f401); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was 563d3c5600c97f65); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
@@ -70,8 +70,8 @@
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=0|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "2fe78be9e8dfab78",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 7b2768f5b16794d8); hash from permutations.mjs"
+   "hash": "f2001279af2a9e95",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 7b2768f5b16794d8); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was 2fe78be9e8dfab78); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=0|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
@@ -99,8 +99,8 @@
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "2f34970dfb98f4d4",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 7dd6a63a7bf39213); hash from permutations.mjs"
+   "hash": "c0a12a273d12a5d3",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 7dd6a63a7bf39213); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was 2f34970dfb98f4d4); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
