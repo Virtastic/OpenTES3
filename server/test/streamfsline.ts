@@ -110,6 +110,8 @@ export function line(mbit: number, stored?: number[]) {
     now: () => now,
     wait: (ms: number) => { const t = now + ms; setT(() => {}, ms); return run(() => now >= t); },
     prefetch: (offs: number[], urgent: boolean) => post({ data: { prefetch: 1, id: 1, urgent: urgent ? 1 : undefined, chunk: CHUNK, files: [{ ...FILE, offs }], meshes: [] } }),
+    /** A sound that waits for its bytes (StreamFS.soon). */
+    soon: (offs: number[]) => post({ data: { soon: offs.map((start) => ({ url: FILE.url, pkey: FILE.pkey, start, end: start + CHUNK, chunk: CHUNK })), id: 3 } }),
     preload: (offs: number[]) => post({ data: { preload: [{ ...FILE, offs }], chunk: CHUNK, id: 2 } }),
     /** The game's own read: how long the page is blocked in it, and whether it got its bytes. */
     read: async (start: number, next = false) => {

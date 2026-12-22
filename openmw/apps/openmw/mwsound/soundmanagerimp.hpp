@@ -17,6 +17,7 @@
 
 #include "../mwbase/soundmanager.hpp"
 
+#include "pendingsays.hpp"
 #include "regionsoundselector.hpp"
 #include "soundbuffer.hpp"
 #include "type.hpp"
@@ -113,6 +114,16 @@ namespace MWSound
 
         typedef std::vector<StreamPtr> TrackList;
         TrackList mActiveTracks;
+
+        void sayNow(const MWWorld::ConstPtr& ptr, VFS::Path::NormalizedView filename);
+        void sayNow(VFS::Path::NormalizedView filename);
+#ifdef __EMSCRIPTEN__
+        PendingSays<MWWorld::ConstPtr, VFS::Path::Normalized> mPendingSays; // OT3-1124
+        static Speaker speakerNow(const MWWorld::ConstPtr& ptr);
+        int pageHas(VFS::Path::NormalizedView filename) const;
+        bool deferSay(const MWWorld::ConstPtr& ptr, VFS::Path::NormalizedView filename);
+        void updatePendingSays(float duration);
+#endif
 
         StreamPtr mMusic;
         MusicType mMusicType;

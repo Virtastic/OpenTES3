@@ -27,9 +27,11 @@
 #include "../mwbase/world.hpp"
 
 #include "../mwworld/cellstore.hpp"
+#include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
+#include "../mwmechanics/creaturestats.hpp"
 
 #include "constants.hpp"
 #include "ffmpegdecoder.hpp"
@@ -327,6 +329,15 @@ namespace MWSound
             return;
         }
 
+#ifdef __EMSCRIPTEN__
+        if (deferSay(ptr, filename))
+            return;
+#endif
+        sayNow(ptr, filename);
+    }
+
+    void SoundManager::sayNow(const MWWorld::ConstPtr& ptr, VFS::Path::NormalizedView filename)
+    {
         DecoderPtr decoder = loadVoice(filename);
         if (!decoder)
             return;
@@ -369,6 +380,15 @@ namespace MWSound
             return;
         }
 
+#ifdef __EMSCRIPTEN__
+        if (deferSay(MWWorld::ConstPtr(), filename))
+            return;
+#endif
+        sayNow(filename);
+    }
+
+    void SoundManager::sayNow(VFS::Path::NormalizedView filename)
+    {
         DecoderPtr decoder = loadVoice(filename);
         if (!decoder)
             return;
@@ -387,6 +407,54 @@ namespace MWSound
 #endif
         mActiveSaySounds.emplace(nullptr, std::move(say));
     }
+
+#ifdef __EMSCRIPTEN__
+    // OT3-1124: A VOICE LINE FROZE THE GAME (pendingsays.hpp). Can the page hand over a sound file without waiting
+    // for the network? 1 yes (also whenever it cannot tell), 0 not yet, it is being fetched now, 2 no, the fetch
+    // failed a moment ago. play/streamfs.js soon().
+    int SoundManager::pageHas(VFS::Path::NormalizedView filename) const
+    {
+        const VFS::Path::Normalized path = Misc::ResourceHelpers::correctSoundPath(filename, *mVFS);
+        const int has = EM_ASM_INT({
+            try { return Module.__omwSoon ? Module.__omwSoon(UTF8ToString($0)) | 0 : 1; } catch (e) { return 1; }
+        }, path.value().c_str());
+        if (has == 2)
+            Log(Debug::Error) << "Failed to load audio from \"" << path << "\": it could not be fetched";
+        return has;
+    }
+
+    Speaker SoundManager::speakerNow(const MWWorld::ConstPtr& ptr)
+    {
+        if (ptr.isEmpty() || ptr == MWMechanics::getPlayer())
+            return {};
+        const MWWorld::Ptr actor(
+            const_cast<MWWorld::LiveCellRefBase*>(ptr.mRef), const_cast<MWWorld::CellStore*>(ptr.mCell));
+        return { ptr.getRefData().getBaseNode() != nullptr,
+            ptr.getClass().isActor() && !ptr.getClass().getCreatureStats(actor).isDead() };
+    }
+
+    bool SoundManager::deferSay(const MWWorld::ConstPtr& ptr, VFS::Path::NormalizedView filename)
+    {
+        const int has = pageHas(filename);
+        if (has == 1)
+            return false;
+        if (has == 0)
+            mPendingSays.add(ptr, VFS::Path::Normalized(filename), speakerNow(ptr));
+        return true;
+    }
+
+    void SoundManager::updatePendingSays(float duration)
+    {
+        mPendingSays.update(
+            duration, [this](const VFS::Path::Normalized& file) { return pageHas(file); }, &speakerNow,
+            [this](const MWWorld::ConstPtr& ptr, const VFS::Path::Normalized& file) {
+                if (ptr.isEmpty())
+                    sayNow(file);
+                else
+                    sayNow(ptr, file);
+            });
+    }
+#endif
 
     // OT3-682: THE OPENING WAITED ON AUDIO. In the browser the output is a Web Audio context that
     // starts suspended until the player's first click or key press on the page. Nothing queued on it
@@ -459,6 +527,10 @@ namespace MWSound
     {
         if (!mOutput->isInitialized())
             return !silentSayRunning(ptr.mRef); // OT3-786
+#ifdef __EMSCRIPTEN__
+        if (mPendingSays.contains(ptr.mRef)) // OT3-1124
+            return !mPendingSays.heldUp(ptr.mRef);
+#endif
         SaySoundMap::const_iterator snditer = mActiveSaySounds.find(ptr.mRef);
         if (snditer != mActiveSaySounds.end())
         {
@@ -475,6 +547,10 @@ namespace MWSound
     {
         if (!mOutput->isInitialized())
             return silentSayRunning(ptr.mRef); // OT3-786
+#ifdef __EMSCRIPTEN__
+        if (mPendingSays.contains(ptr.mRef) && mPendingSays.active(ptr.mRef, speakerNow(ptr))) // OT3-1124
+            return true;
+#endif
         SaySoundMap::const_iterator snditer = mSaySoundsQueue.find(ptr.mRef);
         if (snditer != mSaySoundsQueue.end())
         {
@@ -499,6 +575,9 @@ namespace MWSound
     void SoundManager::stopSay(const MWWorld::ConstPtr& ptr)
     {
         mSilentSays.erase(ptr.mRef); // OT3-786
+#ifdef __EMSCRIPTEN__
+        mPendingSays.erase(ptr.mRef); // OT3-1124
+#endif
         SaySoundMap::iterator snditer = mSaySoundsQueue.find(ptr.mRef);
         if (snditer != mSaySoundsQueue.end())
         {
@@ -788,6 +867,9 @@ namespace MWSound
             for (SoundBufferRefPair& snd : snditer->second.mList)
                 mOutput->finishSound(snd.first.get());
         }
+#ifdef __EMSCRIPTEN__
+        mPendingSays.erase(ptr.mRef); // OT3-1124
+#endif
         SaySoundMap::iterator sayiter = mSaySoundsQueue.find(ptr.mRef);
         if (sayiter != mSaySoundsQueue.end())
             mOutput->finishStream(sayiter->second.mStream.get());
@@ -807,6 +889,9 @@ namespace MWSound
             }
         }
 
+#ifdef __EMSCRIPTEN__
+        mPendingSays.eraseCell(cell, MWMechanics::getPlayer().mRef); // OT3-1124
+#endif
         for (const auto& [ref, sound] : mSaySoundsQueue)
         {
             if (ref != nullptr && ref != MWMechanics::getPlayer().mRef && sound.mCell == cell)
@@ -1029,6 +1114,9 @@ namespace MWSound
 
     void SoundManager::updateSounds(float duration)
     {
+#ifdef __EMSCRIPTEN__
+        updatePendingSays(duration); // OT3-1124
+#endif
         // We update active say sounds map for specific actors here
         // because for vanilla compatibility we can't do it immediately.
         SaySoundMap::iterator queuesayiter = mSaySoundsQueue.begin();
@@ -1300,6 +1388,9 @@ namespace MWSound
         if (snditer != mActiveSounds.end())
             snditer->second.mCell = updated.mCell;
 
+#ifdef __EMSCRIPTEN__
+        mPendingSays.move(old.mRef, updated); // OT3-1124
+#endif
         if (const auto it = mSaySoundsQueue.find(old.mRef); it != mSaySoundsQueue.end())
             it->second.mCell = updated.mCell;
 
@@ -1420,6 +1511,9 @@ namespace MWSound
             mOutput->finishStream(snd.second.mStream.get());
         mActiveSaySounds.clear();
         mSilentSays.clear(); // OT3-786
+#ifdef __EMSCRIPTEN__
+        mPendingSays.clear(); // OT3-1124
+#endif
 
         for (StreamPtr& sound : mActiveTracks)
             mOutput->finishStream(sound.get());

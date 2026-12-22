@@ -73,7 +73,7 @@ add_openmw_dir (mwlua
 
 add_openmw_dir (mwsound
     soundmanagerimp openaloutput ffmpegdecoder sound soundbuffer sounddecoder soundoutput
-    loudness movieaudiofactory alext efx efxpresets regionsoundselector watersoundupdater
+    loudness movieaudiofactory alext efx efxpresets regionsoundselector watersoundupdater pendingsays
     )
 
 add_openmw_dir (mwworld

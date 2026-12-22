@@ -67,7 +67,8 @@
 
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
-  const S = { worker: null, ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, pfSeen: new Set() };
+  const S = { worker: null, ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, pfSeen: new Set(), soon: new Map() };
+  const SOON_AGAIN_MS = 5000;
 
   // Streaming cost counters, exposed as window.__streamfsStats. Chunk misses block the main thread
   // (see fetchChunkSync), so this is the only place the stall is observable. Two adds per read —
@@ -447,8 +448,8 @@
       // ask the network too and take whichever arrives first. A network failure still waits for
       // the store. Returns { buf, net } -- net: the bytes came from the network (worth storing).
       const HEDGE_MS = 150;
-      async function readChunk(url, start, end, ckey, budget = BUDGET_MS) {
-        const net = () => chunkFetch(ckey, url, start, end, ATTEMPTS, budget, { wanted: true });
+      async function readChunk(url, start, end, ckey, budget = BUDGET_MS, wanted = true) {
+        const net = () => chunkFetch(ckey, url, start, end, ATTEMPTS, budget, { wanted });
         if (ckey) {
           let settled = false;
           const fromStore = Promise.resolve().then(() => cacheRead(ckey))
@@ -762,9 +763,53 @@
         files.set(id, f); // only a snapshot that read well is kept
         return buf;
       }
+      // One chunk of a hosted file for the game: from this device's store, a fetch already under way, or the network,
+      // and kept for next time. wanted: the game stands still until it is here; without it the fetch gives way to
+      // such a read (it throws err.yielded).
+      async function readHosted(m, wanted) {
+        // Persistent chunk cache. The in-memory LRU dies with the page, so without this
+        // every boot re-downloaded every byte the engine touched (~300MB measured). Keyed
+        // by m.pkey — the ORIGINAL mount URL plus file size, so a renewed presigned URL
+        // still hits, and a re-uploaded file of a new size misses. pkey is null for URLs
+        // that should not persist (cross-origin or query-carrying, i.e. presigned S3).
+        const ckey = m.pkey ? 'https://sfs.chunk/' + encodeURIComponent(m.pkey) + '/' + m.start : null;
+        // OT3-648: the cell prefetch is fetching exactly this chunk: wanted at once (before any
+        // await, so it cannot yield meanwhile), and its bytes are taken below (it stores them).
+        const joined = ckey ? pfFlight.get(ckey) : undefined;
+        if (joined) { if (wanted) joined.wanted = true; postMessage({ pfJoined: 1 }); }
+        const t0 = Date.now();
+        const fromPf = joined ? await joined.done : undefined;
+        const fromFile = fromPf ? undefined : ckey ? await opfsGetInTime(m.pkey, m.start, m.end, m.chunk) : undefined;
+        const got = fromPf ? { buf: fromPf, net: false, file: true } : fromFile ? { buf: fromFile, net: false, file: true } : await readChunk(m.url, m.start, m.end, ckey, BUDGET_MS - (Date.now() - t0), wanted);
+        // Not awaited: the caller reads buf, the store keeps its own reference, and nothing
+        // mutates buf afterwards. A chunk from the network or the old
+        // Cache API goes to the file store; the Cache API takes it only where that is off.
+        if (ckey && !got.file) {
+          const keep = got.net ? opfsPut(m.pkey, m.start, got.buf, m.chunk) : opfsAdopt(m.pkey, ckey, m.start, got.buf, m.chunk);
+          keep.then((ok) => { if (!ok && got.net) return cachePut(ckey, got.buf); }).catch(() => {});
+        }
+        return got.buf;
+      }
+      // OT3-1124: A SOUND THE GAME PLAYS WHEN IT IS HERE (StreamFS.soon). The same read, with nobody standing still for
+      // it: each chunk goes to the page's memory, one at a time, and the end says whether all came.
+      async function readSoon(m) {
+        let ok = true;
+        for (const r of m.soon) {
+          let buf;
+          while (!buf && ok) {
+            try { buf = await readHosted(r, false); }
+            catch (err) { if (err && err.yielded) while (fg > 0) await nap(25); else ok = false; }
+          }
+          if (!buf) break;
+          const copy = buf.slice(); // its own buffer, transferred; the store and a joined read keep the original
+          postMessage({ soon: m.id, s: r.start, buf: copy }, [copy.buffer]);
+        }
+        postMessage({ soon: m.id, end: true, ok });
+      }
       onmessage = async (e) => {
         const m = e.data;
         if (m.prefetch) { prefetchFiles(m); return; }
+        if (m.soon) { readSoon(m); return; }
         if (m.texDir) {
           const { srcs, names, where } = m.texDir;
           texDir = { srcs, at: new Map(names.split('|').map((n, i) => [n, where.subarray(i * 3, i * 3 + 3)])) };
@@ -788,33 +833,7 @@
         if (fg === 1) Atomics.store(ctrl, 3, Date.now() - pageT0 + 1);
         Atomics.store(ctrl, 2, fg);
         try {
-          let buf;
-          if (m.id !== undefined) {
-            buf = await readLocalChunk(m.id, m.start, m.end, m.size);
-          } else {
-            // Persistent chunk cache. The in-memory LRU dies with the page, so without this
-            // every boot re-downloaded every byte the engine touched (~300MB measured). Keyed
-            // by m.pkey — the ORIGINAL mount URL plus file size, so a renewed presigned URL
-            // still hits, and a re-uploaded file of a new size misses. pkey is null for URLs
-            // that should not persist (cross-origin or query-carrying, i.e. presigned S3).
-            const ckey = m.pkey ? 'https://sfs.chunk/' + encodeURIComponent(m.pkey) + '/' + m.start : null;
-            // OT3-648: the cell prefetch is fetching exactly this chunk: wanted at once (before any
-            // await, so it cannot yield meanwhile), and its bytes are taken below (it stores them).
-            const joined = ckey ? pfFlight.get(ckey) : undefined;
-            if (joined) { joined.wanted = true; postMessage({ pfJoined: 1 }); }
-            const t0 = Date.now();
-            const fromPf = joined ? await joined.done : undefined;
-            const fromFile = fromPf ? undefined : ckey ? await opfsGetInTime(m.pkey, m.start, m.end, m.chunk) : undefined;
-            const got = fromPf ? { buf: fromPf, net: false, file: true } : fromFile ? { buf: fromFile, net: false, file: true } : await readChunk(m.url, m.start, m.end, ckey, BUDGET_MS - (Date.now() - t0));
-            buf = got.buf;
-            // Not awaited: the copy into the shared buffer below reads buf, the store keeps its own
-            // reference, and nothing mutates buf afterwards. A chunk from the network or the old
-            // Cache API goes to the file store; the Cache API takes it only where that is off.
-            if (ckey && !got.file) {
-              const keep = got.net ? opfsPut(m.pkey, m.start, buf, m.chunk) : opfsAdopt(m.pkey, ckey, m.start, buf, m.chunk);
-              keep.then((ok) => { if (!ok && got.net) return cachePut(ckey, buf); }).catch(() => {});
-            }
-          }
+          const buf = m.id !== undefined ? await readLocalChunk(m.id, m.start, m.end, m.size) : await readHosted(m, true);
           // A read the page gave up on (ctrl[6]: it timed out, or read the bytes itself) writes
           // nothing: the shared buffer may already hold a newer read's bytes.
           if (m.gen > Atomics.load(ctrl, 6)) {
@@ -1169,7 +1188,7 @@
       S.data = new Uint8Array(dataBuf);
       S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
       S.worker.postMessage({ init: 1, ctrl: ctrlBuf, data: dataBuf, t0: S.t0 });
-      S.worker.onmessage = (e) => { if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && e.data.preload !== undefined) { const p = S.preloads.get(e.data.preload); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
+      S.worker.onmessage = (e) => { if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && (e.data.preload !== undefined || e.data.soon !== undefined)) { const p = S.preloads.get(e.data.preload || e.data.soon); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
       // OT3-683: a worker that died says why (the stall's next report carries it).
       S.worker.onerror = (e) => { ST.workerErr = String((e && e.message) || 'error').slice(0, 200); };
       S.worker.onmessageerror = () => { ST.workerErr = 'messageerror'; };
@@ -1354,6 +1373,36 @@
         S.worker.postMessage({ preload: files.map(({ url, pkey, size, offs, whole }) => ({ url, pkey, size, offs, whole })), chunk: CHUNK, id });
       });
     },
+    /** OT3-1124: can `path` be read now without blocking the game? 1 = yes: in memory, or not a file this page
+     *  streams. 0 = no: its bytes are on their way into memory, ask again next frame. (The store alone is not
+     *  enough: the read would still wait for the worker.) 2 = no: that fetch failed (the worker's four attempts);
+     *  the answer for SOON_AGAIN_MS, then asking fetches again. */
+    soon(path) {
+      const hit = S.worker ? resolveVfs(path) : null;
+      if (!hit || !hit.size) return 1;
+      const { url, pkey, key, size } = hit.src, chunks = [];
+      for (let s = Math.floor(hit.off / CHUNK) * CHUNK; s < hit.off + hit.size; s += CHUNK) if (!S.cache.has(key + ':' + s)) chunks.push({ url, pkey, start: s, end: Math.min(s + CHUNK, size), chunk: CHUNK });
+      if (!chunks.length) return 1;
+      const file = key + ':' + hit.off, t0 = performance.now(), state = S.soon.get(file); // coming, or when to try again
+      if (state === 'coming') return 0;
+      if (state > t0) return 2;
+      S.soon.set(file, 'coming');
+      const id = ++S.nextId;
+      S.preloads.set(id, (d) => {
+        if (d.buf) {
+          S.cache.set(key + ':' + d.s, d.buf);
+          if (S.cache.size > LRU_MAX) { S.cache.delete(S.cache.keys().next().value); ST.evictions++; }
+        }
+        if (!d.end) return;
+        S.preloads.delete(id);
+        if (d.ok) S.soon.delete(file); else S.soon.set(file, performance.now() + SOON_AGAIN_MS);
+        ST.soon = (ST.soon || 0) + 1; ST.soonMs = (ST.soonMs || 0) + performance.now() - t0;
+        if (!d.ok) ST.soonLost = (ST.soonLost || 0) + 1;
+      });
+      S.worker.postMessage({ soon: chunks, id });
+      return 0;
+    },
+
     // A FILE THE ENGINE WILL ASK FOR, BY ITS VFS PATH ("meshes/x/ex_hlaalu_b_01.nif"): fetch its
     // bytes into the store in the background (Scene::prefetchNearbyFiles names the nearby door
     // destinations' and exterior cells' models; their textures follow from the worker's scan).
