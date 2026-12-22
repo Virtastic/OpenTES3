@@ -75,3 +75,37 @@ test('584: when the reload brings the same version back, it stops there and says
   assert.match(again.says(), /updated/i);
   assert.equal(again.buttons()[0]!.textContent, 'Reload');
 });
+
+test('585: every failure says what happened and what to do, in plain words', opts, () => {
+  const reload = ['BAD_PROTO', 'RATE', 'CLIENT_ERROR', 'UNREACHABLE', 'SHUTDOWN'];
+  for (const c of ['AUTH_FAILED', 'BANNED', 'KICKED', 'SUPERSEDED', 'TEST_BUILD', ...reload]) {
+    const p = page('a', new Map([['opentes3-mp-session', '{}']]));
+    p.fail(c, 'resume token expired or unknown');
+    const s = p.says();
+    assert.match(s, /^[A-Z].*\.$/s, `${c}: a sentence, not a fragment: "${s}"`);
+    if (c !== 'BANNED' && c !== 'KICKED') assert.doesNotMatch(s, /protocol|token|hash|client|build|flood|logged/i, `${c}: internal words`);
+    assert.equal(p.buttons()[0]!.textContent, reload.includes(c) ? 'Reload' : 'Back to your characters', c);
+    assert.equal(p.buttons().length, reload.includes(c) ? 2 : 1, c);
+  }
+});
+
+test('585: a reason meant for the player is kept, as text', opts, () => {
+  const p = page('a', new Map());
+  p.join();
+  p.fail('KICKED', 'Disconnected after 30 minutes idle. Log in again any time.');
+  assert.equal(p.title(), 'Disconnected');
+  assert.match(p.says(), /Disconnected after 30 minutes idle\. Log in again any time\.$/);
+  const b = page('a', new Map());
+  b.fail('BANNED', 'account banned: <b>x</b>');
+  assert.match(b.says(), /<b>x<\/b>/, 'a typed reason is shown, never run as markup');
+});
+
+test('585: a player who was in the world reads "Disconnected", not "can\'t join"', opts, () => {
+  const p = page('a', new Map());
+  p.join();
+  p.fail('UNREACHABLE', 'could not reach the server');
+  assert.equal(p.title(), 'Disconnected');
+  const q = page('a', new Map());
+  q.fail('UNREACHABLE', 'could not reach the server');
+  assert.notEqual(q.title(), 'Disconnected');
+});

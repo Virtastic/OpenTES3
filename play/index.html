@@ -4064,28 +4064,22 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              // OT3-721: the words are message codes (l10n.js, from server/src/l10n/en.json).
              function T(c, a){ try { return window.OMW_L10N ? window.OMW_L10N.t(c, a) : c; } catch(e){ return c; } }
              function mpErrorCode(raw){ var s = String(raw || ''); var sp = s.indexOf(' '); return sp > 0 ? s.slice(0, sp) : s; }
-             function friendlyMpError(raw){
-               var s = String(raw || ''); var sp = s.indexOf(' ');
-               var code = mpErrorCode(s), detail = sp > 0 ? s.slice(sp + 1) : '';
-               var base;
-               switch(code){
-                 case 'AUTH_FAILED': base = T('page.mperr.auth_failed'); break;
-                 case 'BANNED':      base = T('page.mperr.banned'); break;
-                 case 'BAD_CONTENT': base = T('page.mperr.bad_content'); break;
-                 case 'FULL': case 'SERVER_FULL': base = T('page.mperr.full'); break;
-                 default:            base = code ? T('page.mperr.unreachable_code', { code: code }) : T('page.mperr.unreachable');
-               }
-               return detail ? base + ' (' + detail + ')' : base;
+             // Finding 585: what a player reads when a session cannot start or ends for good: one sentence
+             // per code that says what happened and what to do (cl.fail.*). The server's own detail is
+             // for the log ("resume token expired or unknown"), except where it is written to the player:
+             // why they were removed or banned, and how full the world is.
+             function mpFailText(raw){
+               var s = String(raw || ''), code = mpErrorCode(s), detail = s.slice(code.length).trim();
+               console.log('[mp] session failed: ' + s);
+               var t = T('cl.fail.' + code);
+               if (t === 'cl.fail.' + code) t = T('cl.fail.connection'); // a code this page does not know
+               if (!detail) return t;
+               detail = detail.charAt(0).toUpperCase() + detail.slice(1) + (/[.!?]$/.test(detail) ? '' : '.');
+               if (code === 'SERVER_FULL') return detail;
+               return code === 'KICKED' || code === 'BANNED' ? t + ' ' + detail : t;
              }
-             // The game's own sentence for the failure (global.lua netfailMsg: a code, its English
-             // text and the server's detail), in the page's language; '' when there is none.
-             function netfailText(st){
-               try {
-                 var m = JSON.parse(st.netfailMsg || 'null');
-                 if (m && window.OMW_L10N) { var t = window.OMW_L10N.render(m); return m.detail ? t + ' (' + m.detail + ')' : t; }
-               } catch(e){}
-               return String(st.netfail || '');
-             }
+             // The failures a fresh page can fix; the others need another character or another sign-in.
+             var MP_RELOAD_HELPS = { BAD_PROTO: 1, RATE: 1, CLIENT_ERROR: 1, UNREACHABLE: 1, SHUTDOWN: 1, SERVER_FULL: 1 };
              // A themed modal (matching the app) with an explicit "Go back" button, rather than
              // a raw overlay + auto-redirect. The auto-redirect fired the browser's "Leave site?"
              // dialog; the button sets __omwAllowLeave so navigation is clean.
@@ -4125,7 +4119,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                box.className = 'mw-window omw-box';
                box.innerHTML = '<div class="omw-kick">' + T('page.mperr.kicker') + '</div>'
                  + '<h2>' + title + '</h2>'
-                 + '<p>' + msg + '</p>';
+                 + '<p></p>';
+               box.querySelector('p').textContent = msg; // text, never markup: a ban's reason is typed by hand
                var btn = document.createElement('button');
                // The session is usually still good (a kick, a duplicate login, an expired
                // boot ticket): take them back to their characters, not through SSO again.
@@ -4221,12 +4216,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                  if (s === 'Joined') { try { sessionStorage.removeItem(BAD_CONTENT_RELOADED); } catch(e){} }
                  if (s === 'Failed' && !handled){
                    handled = true;
-                   // Lua's own human sentence (netfail) first; the code+detail rendering is the fallback.
-                   // A session that ENDED (kicked, logged in elsewhere, banned mid-game) is not a
-                   // join that failed; the title says which.
+                   // A session that ENDED (kicked, logged in elsewhere, banned mid-game, a connection lost
+                   // after playing) is not a join that failed; the title says which.
                    var code = mpErrorCode(window.omw.state.lastError);
-                   var ended = code === 'KICKED' || code === 'SUPERSEDED' || code === 'BANNED' || code === 'SHUTDOWN';
-                   var msg = netfailText(window.omw.state) || friendlyMpError(window.omw.state.lastError);
+                   var ended = wasJoined || code === 'KICKED' || code === 'SUPERSEDED' || code === 'BANNED' || code === 'SHUTDOWN';
+                   var msg = mpFailText(window.omw.state.lastError);
                    if (code === 'BAD_ENGINE') {
                      if (omwReloadForUpdate(String(__ENGINE_VER))) return;
                      mpErrorModal(T('page.mperr.cant_join'), T('cl.fail.BAD_ENGINE'), { reload: true });
@@ -4247,7 +4241,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                      mpErrorModal(T('page.mperr.cant_join'), msg + ' ' + BAD_CONTENT_REMEDY, { reload: true });
                      return;
                    }
-                   mpErrorModal(T(ended ? 'page.mperr.disconnected' : 'page.mperr.cant_join'), msg);
+                   mpErrorModal(T(ended ? 'page.mperr.disconnected' : 'page.mperr.cant_join'), msg, { reload: !!MP_RELOAD_HELPS[code] });
                  }
                }, 1000);
              })();

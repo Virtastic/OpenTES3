@@ -1740,7 +1740,7 @@ do
     'a cross-world request or invite is silent again')
   -- Backlog 276: AUTH_FAILED is not always a wrong password; the detail says which.
   check("global.lua does not blame every AUTH_FAILED on the password",
-    g:find("'AUTH_FAILED'", 1, true) ~= nil and require('scripts.mp.strings').en['cl.fail.AUTH_FAILED'] == 'sign-in was refused'
+    g:find("'AUTH_FAILED'", 1, true) ~= nil and require('scripts.mp.strings').en['cl.fail.AUTH_FAILED']:find('password', 1, true) == nil
     and g:find('if detail == why then detail = nil end', 1, true) ~= nil)
   -- Backlog 136: pose bit 3 is USE on both ends. player.lua sent inAir there and puppet.lua
   -- read it as a swing, so every landing in degraded mode played a phantom chop.
