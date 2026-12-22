@@ -28131,6 +28131,8 @@ do
     notice = function(t) notes[#notes + 1] = type(t) == 'table' and t.text or t end,
     mailSeq = 0, mailUnseenSaid = -1, mailText = codedMail, l10n = require('scripts.mp.l10n'),
   }
+  local rows = excerpt(SO, 'local function packRows()\n', '\n-- end packRows', '', '\nreturn packRows', names)
+  names.packRows = rows and rows() -- finding 1102: the shared list of the pack
   local box = excerpt(SO, '        MP_MailBox = function(data)\n', '\n        MP_MailResult = function', 'local t = {', '}\nreturn t.MP_MailBox', names)
   check('MP_MailBox is where this test expects it', box ~= nil)
   if box then
@@ -28297,6 +28299,38 @@ do
     push({ channel = 'world', from = 'Ann', text = 'also', at = 31, replay = true })
     check('what was said while we were away is', text() == 'one,psst,two,back,while away,also', text())
     check('the page can tell a replayed line and when it was said', shown[5].replay == true and shown[5].at == 30 and shown[1].replay == nil)
+  end
+end
+
+print('social.lua -- OT3-1063 finding 1102: one row per item in the trade and letter lists')
+do
+  local src = io.open('./openmw/files/data/scripts/mp/social.lua'):read('*a'):gsub('\r\n', '\n')
+  local function body(from, to)
+    local a = src:find(from, 1, true); local b = a and src:find(to, a, true)
+    return a and b and src:sub(a, b - 1) or ''
+  end
+  local function it(id, n, name) return { recordId = id, count = n, type = { record = function() return { name = name } end } } end
+  -- The dagger in hand is a stack of its own beside the spare one; the gold is one stack.
+  local pack = { it('iron dagger', 1, 'Iron Dagger'), it('gold_001', 40, 'Gold'), it('iron dagger', 1, 'Iron Dagger'), it('Iron Dagger', 3, 'Iron Dagger') }
+  local set = {}
+  local env = setmetatable({ self = {}, tradeSeq = 0, mailSeq = 0, mailUnseenSaid = 0, trade = nil,
+    mp = { set = function(k, v) set[k] = v end }, json = { encode = function(t) return t end }, notice = function() end,
+    require = function() return { Actor = { inventory = function() return { getAll = function() return pack end } end } } end,
+  }, { __index = _G })
+  local chunk, err = (loadstring or load)(body('local function packRows()', '-- end packRows') .. '\nreturn {\n'
+    .. body('        MP_TradeState = function(data)', '        MP_TradeEnd = function(data)')
+    .. body('        MP_MailBox = function(data)', '        MP_MailResult = function(data)') .. '}', 'rows', 't', env)
+  check('finding 1102: both handlers are where this test expects them', chunk ~= nil, err)
+  if chunk then
+    if setfenv then setfenv(chunk, env) end
+    local h = chunk()
+    h.MP_TradeState({ with = 'Bob', mine = {}, theirs = {} })
+    h.MP_MailBox({ mails = {}, unseen = 0 })
+    for _, k in ipairs({ 'trade', 'mail' }) do
+      local inv = set[k].inv
+      check('finding 1102: ' .. k .. ' lists the five daggers in one row', #inv == 2 and inv[1].id == 'iron dagger' and inv[1].n == 5 and inv[1].name == 'Iron Dagger', #inv .. ' rows')
+      check('finding 1102: ' .. k .. ' keeps the order of the pack', inv[2] and inv[2].id == 'gold_001' and inv[2].n == 40)
+    end
   end
 end
 

@@ -253,6 +253,27 @@ end
 -- read the same as when they redrew a window.
 local render = function() end
 
+-- What the trade card and the letter form can give from: {id, name, n}, one row per ITEM. The engine keeps
+-- the dagger in hand (or a worn-down one) as a stack of its own; as two rows with one id, an offer of 1 stood
+-- in both and Lock sent their sum (finding 1102). Read-only: the server checks against the stored pack.
+local function packRows()
+    local rows, byId = {}, {}
+    pcall(function()
+        for _, item in ipairs(require('openmw.types').Actor.inventory(self):getAll()) do
+            local key, n = tostring(item.recordId):lower(), item.count or 1
+            if byId[key] then
+                byId[key].n = byId[key].n + n
+            else
+                local ok, rec = pcall(function() return item.type.record(item) end)
+                byId[key] = { id = item.recordId, name = ok and rec and rec.name or item.recordId, n = n }
+                rows[#rows + 1] = byId[key]
+            end
+        end
+    end)
+    return rows
+end
+-- end packRows
+
 -- The Social hub is now presented by the HTML overlay (index.html), not MyGUI. This script
 -- is the BRIDGE: it maintains social state from server events and MIRRORS it to JS via
 -- mirror() (window.omw.state.friends/presenceMode/availability/blocked/muted/...); the overlay reads
@@ -683,17 +704,9 @@ return guard.script({
             notice(l10n.msg('cl.trade.ask', { name = tostring(data.fromName) }))
         end,
         MP_TradeState = function(data)
-            -- What we could offer: the page picks from this. Read-only here; the server checks
-            -- every offer against the persisted inventory anyway.
-            local types = require('openmw.types')
-            local inv = {}
-            for _, item in ipairs(types.Actor.inventory(self):getAll()) do
-                local ok, rec = pcall(function() return item.type.record(item) end)
-                inv[#inv + 1] = { id = item.recordId, name = ok and rec and rec.name or item.recordId, n = item.count or 1 }
-            end
             tradeSeq = tradeSeq + 1
             trade = { seq = tradeSeq, phase = 'open', with = data.with, mine = data.mine or {},
-                theirs = data.theirs or {}, myStage = data.myStage or 0, theirStage = data.theirStage or 0, inv = inv }
+                theirs = data.theirs or {}, myStage = data.myStage or 0, theirStage = data.theirStage or 0, inv = packRows() }
             mp.set('trade', json.encode(trade))
         end,
         MP_TradeEnd = function(data)
@@ -726,17 +739,9 @@ return guard.script({
         -- OT3-650: the whole mailbox, mirrored to the page's Mail tab with what we could attach
         -- (read-only: the server checks every attachment against the persisted pack).
         MP_MailBox = function(data)
-            local types = require('openmw.types')
-            local inv = {}
-            pcall(function()
-                for _, item in ipairs(types.Actor.inventory(self):getAll()) do
-                    local ok, rec = pcall(function() return item.type.record(item) end)
-                    inv[#inv + 1] = { id = item.recordId, name = ok and rec and rec.name or item.recordId, n = item.count or 1 }
-                end
-            end)
             mailSeq = mailSeq + 1
             local unseen = tonumber(data.unseen) or 0
-            mp.set('mail', json.encode({ seq = mailSeq, unseen = unseen, mails = data.mails or {}, inv = inv }))
+            mp.set('mail', json.encode({ seq = mailSeq, unseen = unseen, mails = data.mails or {}, inv = packRows() }))
             if unseen > 0 and unseen ~= mailUnseenSaid then
                 notice(unseen == 1 and l10n.msg('cl.mail.waiting_one') or l10n.msg('cl.mail.waiting', { n = unseen }))
             end

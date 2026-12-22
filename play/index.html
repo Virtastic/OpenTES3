@@ -9056,7 +9056,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         mineCol.appendChild(el('div','st',pageT('page.trade.you_give', { stage: stage(tr.myStage) })));
         var offered = {}; lst(tr.mine).forEach(function(i){ offered[String(i.id).toLowerCase()] = i.n; });
         var inputs = [];
-        lst(tr.inv).slice(0, 60).forEach(function(i){
+        lst(tr.inv).forEach(function(i){
           var r = el('div'); r.style.cssText = 'display:flex;justify-content:space-between;gap:6px;margin:2px 0';
           var q = document.createElement('input'); q.type = 'number'; q.min = 0; q.max = i.n; q.style.width = '4.5em';
           q.value = offered[String(i.id).toLowerCase()] || 0;
@@ -9291,7 +9291,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       var goldI = stopKeys(document.createElement('input')); goldI.type = 'number'; goldI.min = 0; goldI.max = goldHave; goldI.style.width = '7em';
       goldI.value = mailDraft.gold; goldI.oninput = function(){ mailDraft.gold = goldI.value; }; field(pageT('page.mail.gold_of', { n: goldHave }), goldI);
       wc.appendChild(el('div','st',pageT('page.mail.attach')));
-      minv.filter(function(i){ return String(i.id).toLowerCase() !== 'gold_001'; }).slice(0, 60).forEach(function(i){
+      minv.filter(function(i){ return String(i.id).toLowerCase() !== 'gold_001'; }).forEach(function(i){
         var r = el('div'); r.style.cssText = 'display:flex;justify-content:space-between;gap:6px;margin:2px 0';
         var q = stopKeys(document.createElement('input')); q.type = 'number'; q.min = 0; q.max = i.n; q.style.width = '4.5em';
         q.value = mailDraft.qty[i.id] || 0; q.oninput = function(){ mailDraft.qty[i.id] = q.value; };
