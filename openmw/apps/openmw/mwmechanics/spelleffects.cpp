@@ -1388,6 +1388,17 @@ namespace MWMechanics
                         && MWMP::scriptClassOf(script.getRefIdString()) == MWMP::ScriptClass::Client)
                         target.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
                 }
+                // OT3-1063 (finding 480): THE PLAYER'S CURE ON AN NPC. The holder's copy is cured by the
+                // forwarded hit, but nothing sends its spell book back, and the script that waits for the
+                // cure (client class: it reads the player's journal) polls GetBlightDisease on this copy.
+                // Cure this one too, as the desktop path does (applyActorMagicEffect).
+                if (MWMP::curesOwnCopy(caster == getPlayer(), MWMP::isPlayerPuppet(target.getCellRef().getRefNum())))
+                {
+                    if (effect.mEffectId == ESM::MagicEffect::CureCommonDisease)
+                        purgePermanent(target, &Spells::purgeCommonDisease, ESM::Spell::ST_Disease);
+                    else if (effect.mEffectId == ESM::MagicEffect::CureBlightDisease)
+                        purgePermanent(target, &Spells::purgeBlightDisease, ESM::Spell::ST_Blight);
+                }
                 // THE WEARER'S OWN CONSTANT-EFFECT GEAR IS NOT A HIT. Nobody cast it: the owner's
                 // copy wears the same item and applies it natively. Forwarded, every instance
                 // became a CombatSpellHit the server refused ("spell not known to the caster",

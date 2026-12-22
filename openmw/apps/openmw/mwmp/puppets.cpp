@@ -182,6 +182,11 @@ namespace MWMP
         return puppet && casterIsTarget && luaAdded;
     }
 
+    bool curesOwnCopy(bool byLocalPlayer, bool playerPuppet)
+    {
+        return byLocalPlayer && !playerPuppet;
+    }
+
 
     void clearPuppets()
     {

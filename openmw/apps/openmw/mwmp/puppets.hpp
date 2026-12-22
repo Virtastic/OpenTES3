@@ -60,6 +60,12 @@ namespace MWMP
      *  puppet's MagicEffects, so Invisibility/Chameleon fade the body) instead of forwarding it as
      *  a hit. Pure, so the predicate is testable on its own. */
     bool isOwnerEffectMirror(bool puppet, bool casterIsTarget, bool luaAdded);
+    /** OT3-1063 (finding 480), CLIENT: our own Cure Common / Cure Blight Disease on an NPC's or a creature's
+     *  puppet also takes the disease off OUR copy. The holder's copy gets the forwarded cast, but its spell
+     *  book is never sent back, and a client-class script polls GetBlightDisease / GetCommonDisease on ours
+     *  (the kwama queens: HT_MineCure 70, HH_Stronghold 140, IL_GnisisBlight 50). Every character cures their own
+     *  copy, so nobody's cure finishes another's quest. Not a friend's puppet: finding 260 reports that. */
+    bool curesOwnCopy(bool byLocalPlayer, bool playerPuppet);
     /** OT3-1063 (finding 022), CLIENT: the player id a player puppet stands in for (puppet.lua
      *  passes it to setPlayerPuppet), 0 when it is none or was not said. The client's twin of
      *  avatarPlayer: the party rules (mwmp/friendlyfire.hpp) need the friend behind the body. */
