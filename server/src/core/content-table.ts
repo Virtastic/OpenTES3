@@ -508,6 +508,7 @@ export class ContentTable {
     const onces = new Set<string>(); // finding 1391
     this.onceHidden = new Map();
     this.ways = new Map();
+    this.wakers = new Map();
     this.fromZero = new Map();
     const forgiving = new Set<string>(); // finding 1281
     this.talkGated = new Set();
@@ -518,6 +519,8 @@ export class ContentTable {
       }
       const once = row?.run === 'client' ? row.analysis?.hidesOnce : undefined;
       if (once && typeof once === 'object') this.onceHidden.set(id.toLowerCase(), new Map(Object.entries(once).map(([k, v]) => [k.toLowerCase(), Number(v)])));
+      const wakes = row?.run === 'client' ? (row.analysis as { wakesOnShow?: unknown } | undefined)?.wakesOnShow : undefined; // finding 1410
+      if (wakes && typeof wakes === 'object') this.wakers.set(id.toLowerCase(), Object.keys(wakes).map((k) => k.toLowerCase()));
       const way = (row?.analysis as { wayOpened?: { shown?: unknown; gone?: unknown } } | undefined)?.wayOpened; // finding 886
       if (way && Array.isArray(way.shown) && Array.isArray(way.gone) && way.gone.length > 0) this.ways.set(id.toLowerCase(), { shown: way.shown.map(String), gone: way.gone.map(String) });
       const dayCounter = row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('day-counter');
@@ -528,7 +531,7 @@ export class ContentTable {
       if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) {
         local.add(id.toLowerCase());
         if (row.run === 'client' && Array.isArray(row.analysis?.globalsRead) && row.analysis.globalsRead.includes('day')) dayKeepers.add(id.toLowerCase());
-        if (row.run === 'client' && (row.analysis?.hidesOnce || Array.isArray((row.analysis as { givesAgain?: unknown } | undefined)?.givesAgain))) onces.add(id.toLowerCase());
+        if (row.run === 'client' && (row.analysis?.hidesOnce || wakes || Array.isArray((row.analysis as { givesAgain?: unknown } | undefined)?.givesAgain))) onces.add(id.toLowerCase());
         carriers.set(id.toLowerCase(), new Set(row.attachedTo.filter((a): a is string => typeof a === 'string').map((a) => a.toLowerCase()))); // OT3-900
       }
       const run = dayCounter && this.personalDayCounters ? 'client' : row?.run;
@@ -905,15 +908,18 @@ export class ContentTable {
   private rawClientLocalRefs: Record<string, Record<string, unknown>> | undefined = undefined;
   private clientLocalScripts = new Map<string, string>();
   private scriptsInCell = new Map<string, Set<string>>(); // finding 1281: cell key -> the scripts of clientLocalScripts there
+  private refsInCell = new Map<string, Map<string, string>>(); // finding 1410: cell key -> script -> its ref there (the last)
   setClientLocalRefs(table: Record<string, Record<string, unknown>>): void {
     this.rawClientLocalRefs = table;
     const out = new Map<string, string>();
     this.scriptsInCell = new Map();
+    this.refsInCell = new Map();
     for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
       if (!refs || typeof refs !== 'object') continue;
-      const here = new Set<string>();
-      for (const [r, v] of Object.entries(refs)) if (typeof v === 'string' && v.length > 0 && v.length <= 64) { out.set(r, v.toLowerCase()); here.add(v.toLowerCase()); }
+      const here = new Set<string>(), at = new Map<string, string>();
+      for (const [r, v] of Object.entries(refs)) if (typeof v === 'string' && v.length > 0 && v.length <= 64) { out.set(r, v.toLowerCase()); here.add(v.toLowerCase()); at.set(v.toLowerCase(), r); }
       this.scriptsInCell.set(cell.toLowerCase(), here);
+      this.refsInCell.set(cell.toLowerCase(), at);
     }
     this.clientLocalScripts = out;
   }
@@ -933,6 +939,21 @@ export class ContentTable {
     const once = this.onceHidden.get(this.clientLocalScripts.get(refKey) ?? '');
     return once !== undefined && !this.isPhaseRef(cellKey, refKey) && Object.entries(vars).some(([k, v]) => once.get(k.toLowerCase()) === v);
   }
+  /** Finding 1410: script -> the locals that say it has shown its object and gone on from there (script-classes.json
+   *  analysis.wakesOnShow: Azura at the end of the main quest and of Tribunal, the riekling of BM_Trees). */
+  private wakers = new Map<string, string[]>();
+  /** ...the refs of this cell whose script has not begun for the character whose own locals `vars` are: it waits
+   *  for its object to be hidden, and shows it itself when the time has come. */
+  asleepIn(cellKey: string, vars: Record<string, Record<string, number>> | undefined): string[] {
+    const refs = this.wakers.size > 0 ? this.refsInCell.get(cellKey.toLowerCase()) : undefined, out: string[] = [];
+    if (refs) for (const [id, locals] of this.wakers) {
+      const ref = refs.get(id);
+      if (ref !== undefined && !Object.entries(vars?.[ref] ?? {}).some(([k, v]) => v !== 0 && locals.includes(k.toLowerCase()))) out.push(ref);
+    }
+    return out;
+  }
+  /** Does the script on this ref show it, each character's page for itself? Then no friend is shown it by another's. */
+  wakesByItself(refKey: string): boolean { return this.wakers.has(this.clientLocalScripts.get(refKey) ?? ''); }
   /** Finding 886: script -> what it shows once for its player, and what it hides for good in the same breath
    *  (script-classes.json analysis.wayOpened: the Puzzle Canal's bridges; the glow and the force field). */
   private ways = new Map<string, { shown: string[]; gone: string[] }>();

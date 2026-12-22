@@ -243,6 +243,40 @@ export function hidesOnce(text) {
   return out.length ? Object.fromEntries(out) : null;
 }
 
+/** Finding 1410: A SCRIPT WHOSE STORY BEGINS WHEN IT SHOWS ITS OWN OBJECT. AzuraEnd: `if GetDisabled == 1`, and the quest is at its
+ *  stage, `Enable, set state to 2`; everything after (the walk up to Azura, the movie, C3_DestroyDagoth 50, her ring) hangs
+ *  on state 2. A page that finds the object shown already and holds 0 in that local waits for ever. Returns { local: value }
+ *  for a value that is given nowhere but beside a bare Enable reached with the object hidden, that something in the script
+ *  goes on from, and in a script that writes a journal stage; null for anything else (a local that only says "done"). */
+export function wakesOnShow(text) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
+  if (!lines.some((l) => /^journal\b/.test(l)) || lines.some((l) => /\bstartcombat\b/.test(l))) return null; // (a fighter is everybody's who is there)
+  const locals = new Set(), wakes = new Map(), elsewhere = new Set(), goesOn = new Set(), blocks = [{ ask: '', body: [] }];
+  const close = () => {
+    const b = blocks.pop();
+    const hidden = [...blocks, b].some((x) => /^getdisabled\s*==?\s*1$/.test(x.ask));
+    for (const l of b.body) {
+      const m = l.match(/^set\s+([^\s.]+)\s+to\s+\(?\s*(-?\d+)\s*\)?$/);
+      if (!m || !locals.has(m[1])) continue;
+      if (hidden && b.body.includes('enable')) wakes.set(m[1], Number(m[2])); else elsewhere.add(`${m[1]}=${Number(m[2])}`);
+    }
+    const on = b.ask.match(/^([a-z_]\w*)\s*==?\s*(-?\d+)$/);
+    if (on && locals.has(on[1]) && b.body[0] !== 'return') goesOn.add(`${on[1]}=${Number(on[2])}`);
+  };
+  const ask = (l) => l.replace(/^(?:if|elseif|else|while)\b/, '').replace(/[()]/g, ' ').trim().replace(/\s+/g, ' ');
+  for (const l of lines) {
+    const d = l.match(/^(?:short|long|float)\s+([^\s,;]+)/);
+    if (d) locals.add(d[1]);
+    else if (/^(?:if|while)\b/.test(l)) { blocks.at(-1).body.push('if'); blocks.push({ ask: ask(l), body: [] }); }
+    else if (/^else/.test(l)) { if (blocks.length > 1) close(); blocks.push({ ask: ask(l), body: [] }); }
+    else if (/^end(?:if|while)\b/.test(l)) { if (blocks.length > 1) close(); }
+    else blocks.at(-1).body.push(l);
+  }
+  while (blocks.length) close();
+  const out = [...wakes].filter(([name, value]) => value !== 0 && goesOn.has(`${name}=${value}`) && !elsewhere.has(`${name}=${value}`)).sort();
+  return out.length ? Object.fromEntries(out) : null;
+}
+
 /** Finding 1390: WHAT A SCRIPT DOES AGAIN ON A NEW PAGE BECAUSE IT HAS FORGOTTEN THAT IT DID IT. A page that has just loaded
  *  has every local at 0. The character's own values come with the state of the cell, a moment after the player: until then the
  *  script runs from the start. ColonyChestMaryn put five more raw ebony into its chest, manisVirmScript spoke to the player
@@ -957,9 +991,10 @@ export function analyzeScript(text, globalNames) {
   if (deathGatedSelfDisable(text)) player.add('dead-count');
   const once = hidesOnce(text); // finding 887
   const again = actsFromZero(text); // finding 1390
+  const wakes = wakesOnShow(text); // finding 1410
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
-    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(answersBlow(text) ? { answersBlow: true } : {}), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(once ? { hidesOnce: once } : {}), ...(again ? { actsFromZero: again.locals, ...(again.gives.length ? { givesAgain: again.gives } : {}) } : {}), ...(hazard ? { hazard: true } : {}),
+    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(answersBlow(text) ? { answersBlow: true } : {}), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(once ? { hidesOnce: once } : {}), ...(wakes ? { wakesOnShow: wakes } : {}), ...(again ? { actsFromZero: again.locals, ...(again.gives.length ? { givesAgain: again.gives } : {}) } : {}), ...(hazard ? { hazard: true } : {}),
     ...(writes.has('setatstart') && !more ? { swing: true } : {}), ...(rolledPlace(text, isGlobal) ? { rolledPlace: true } : {}),
     ...(fights.size ? { fights: sorted(fights) } : {}) };
 }

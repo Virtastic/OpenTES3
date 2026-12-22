@@ -1160,6 +1160,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.sharedWaits = (cellKey, mv) => withoutMenuWaits(cellKey, mv, contentTable.isMenuWait.bind(contentTable)); // finding 818
   world.hidByOwnScript = (cellKey, refKey, vars) => contentTable.hidByOwnScript(cellKey, refKey, vars); // finding 887
   world.charMemberVars = (charId, cellKey) => withoutMenuWaits(cellKey, playerStore.getCached(charId)?.memberVars?.[cellKey], contentTable.isMenuWait.bind(contentTable));
+  world.asleepIn = (cellKey, vars) => contentTable.asleepIn(cellKey, vars); // finding 1410
+  world.wakesByItself = (refKey) => contentTable.wakesByItself(refKey);
   world.keepWays = (charId, cellKey) => { // finding 886: a fact written before the guard in capture.ts
     const facts = playerStore.getCached(charId)?.facts?.[cellKey];
     for (const r of contentTable.openedWay(cellKey, facts)) {
@@ -3459,7 +3461,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // Finding 635: where a script ROLLED somebody to (CO_9's Carnius Magius) is the roller's own: a
     // friend on the stage rolls too, and is told the place of their own roll.
     applies: (ev, charId, causer) => (ev.kind === 'resurrect' ? factsOf(charId)?.[ev.cellKey]?.[ev.refKey]?.t === 'dead'
-      : !(ev.kind === 'move' && ev.script !== undefined && contentTable.rolledPlaceScripts.has(ev.script.toLowerCase())) && effectCheck.applies(ev, charId, causer)),
+      // Finding 1410: Azura shows herself to each of them; shown by a friend's page she never begins.
+      : !((ev.kind === 'enable' || ev.kind === 'disable') && contentTable.wakesByItself(ev.refKey))
+        && !(ev.kind === 'move' && ev.script !== undefined && contentTable.rolledPlaceScripts.has(ev.script.toLowerCase())) && effectCheck.applies(ev, charId, causer)),
   });
   partyPhaseRef = partyPhase;
   world.partyWorld = (p, cellKey) => partyPhase.partyWorldOf(p, cellKey);

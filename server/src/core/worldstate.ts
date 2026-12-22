@@ -1426,6 +1426,9 @@ export class WorldState {
   hidByOwnScript?: (cellKey: string, refKey: string, vars: Record<string, number>) => boolean;
   /** Finding 886: takes back what hides a way this character has opened for good, before the cell is told to them. */
   keepWays?: (charId: string, cellKey: string) => void;
+  /** Finding 1410: the refs of this cell whose story has not begun on this character's page (ContentTable.asleepIn). */
+  asleepIn?: (cellKey: string, vars: Record<string, Record<string, number>> | undefined) => string[];
+  wakesByItself?: (refKey: string) => boolean;
   /** OT3-1063 (finding 046): an actor walked from one cell to another: each character's own
    *  locals of it move with it (quests.ts rehomeCharMemberVars). */
   moveCharMemberVars?: (fromCell: string, toCell: string, refKey: string) => void;
@@ -1826,6 +1829,7 @@ export class WorldState {
    *  the capture exactly as that client's ObjectEnabled would be (same base row, same rank and
    *  party rules), so a report that does arrive is the same fact again. */
   stageEnable(player: Player, cellKey: string, refKey: string, stage: string): void {
+    if (this.wakesByItself?.(refKey) === true) return; // finding 1410: its own script has to show it
     if (!this.phaseCapture || player.system === true || !player.charId) return;
     const charId = player.charId;
     this.enqueue(async () => {
@@ -2125,6 +2129,21 @@ export class WorldState {
   private holdView(p: Player, cellKey: string, doc: CellDoc, body: Record<string, JsLike>): void {
     const hold = this.holdsFor(p, cellKey, doc);
     if (hold) body['hold'] = hold;
+  }
+
+  /** Finding 1410: a script that begins its story when it shows its own object finds the object hidden until it has: Azura at the
+   *  end of the main quest, shown already on a new page or by a friend's page, stood there for ever. In a world that is
+   *  not their own (a party's leader) the ref stands as that world has it, held against their own, which is hidden. */
+  private withAsleep(p: Player, cellKey: string, body: Record<string, JsLike>, own: Record<string, Record<string, number>> | undefined): Record<string, JsLike> {
+    const asleep = this.asleepIn?.(cellKey, own) ?? [];
+    if (asleep.length === 0) return body;
+    const disabled = body['disabled'] as string[], viewer = this.viewerOf(p, cellKey);
+    if (viewer !== undefined && viewer !== p.charId) {
+      const hold = { ...(body['hold'] as Record<string, boolean> | undefined) };
+      for (const r of asleep) if (disabled.includes(r)) delete hold[r]; else hold[r] = false;
+      return { ...body, hold };
+    }
+    return { ...body, enabled: (body['enabled'] as string[]).filter((r) => !asleep.includes(r)), disabled: [...new Set([...disabled, ...asleep])] };
   }
 
   private holdsFor(p: Player, cellKey: string, doc: CellDoc): Record<string, boolean> | undefined {
@@ -9016,6 +9035,7 @@ export class WorldState {
         const off = withMv && ownMv ? Object.keys(ownMv).filter((r) => this.hidByOwnScript?.(cellKey, r, ownMv[r]!) === true
           && !(body['disabled'] as string[]).includes(r)) : [];
         if (off.length > 0) body = { ...body, disabled: [...(body['disabled'] as string[]), ...off] };
+        if (withMv) body = this.withAsleep(player, cellKey, body, ownMv);
         body = this.withShownLocks(player, cellKey, body); // finding 1185
       }
       player.peer.sendEvent('WorldCellState', player.system ? body
