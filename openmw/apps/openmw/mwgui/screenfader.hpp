@@ -4,6 +4,7 @@
 #include <deque>
 #include <memory>
 
+#include "fadehold.hpp"
 #include "windowbase.hpp"
 
 namespace MWGui
@@ -22,6 +23,7 @@ namespace MWGui
         void start();
         void update(float dt);
         void finish();
+        float targetAlpha() const { return mTargetAlpha; }
 
     private:
         ScreenFader* mFader;
@@ -50,6 +52,9 @@ namespace MWGui
 
         void setFactor(float factor);
         void setRepeat(bool repeat);
+        /// Finding 829: the black screen lifts once the renderer leaves nothing out of the picture.
+        void setWaitsForPicture(bool waits) { mWaitsForPicture = waits; }
+        void setUnderLoadingScreen(bool under) { mUnderLoadingScreen = under; }
 
         void queue(float time, float targetAlpha, float delay);
         bool isEmpty();
@@ -66,6 +71,9 @@ namespace MWGui
         float mFactor;
 
         bool mRepeat; // repeat queued operations without removing them
+        bool mWaitsForPicture = false;
+        bool mUnderLoadingScreen = false;
+        FadeHold mHold;
         std::deque<FadeOp::Ptr> mQueue;
     };
 }

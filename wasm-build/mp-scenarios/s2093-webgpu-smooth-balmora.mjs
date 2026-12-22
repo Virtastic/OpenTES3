@@ -1,0 +1,84 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s2093 (findings 826, 827): NO FREEZE WHILE A NEW THING IS PREPARED. One retail player on WebGPU with nothing
+// prepared (&wgprewarm=0, a first visit): the first seconds in the world, a run through Balmora looking about, and a
+// cell border on foot (s992's: -2,-8 to -2,-7). Every displayed frame is timed (_hitch.mjs), and every WebGPU frame
+// says whether it left something out (_smooth.mjs).
+//
+// FAILS: a frame over 1 s after the loading screen; more than 10 frames over 100 ms in a stretch (frames that waited for
+// a file are listed and not judged: findings 920-923); standing still at the end of a stretch, a hole in the last 2 s; a WebGPU
+// error, or not on WebGPU; the player did not get anywhere.
+//
+// S2093_QUERY=wgrealgl=1 compiles every shader for the hidden WebGL2 context as before finding 826: run it once beside the
+// plain run to see what that cost ("first" line). S2093_WORST, S2093_OVER100: other limits.
+//
+// Run: HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s2093 ... bash ci/jenkins/run-harness.sh (a TEST_HOOKS engine).
+// WRITTEN, NOT RUN (2026-12-22).
+import assert from 'node:assert/strict';
+import { RETAIL, LOADING_CLEAR, asyncPipes, decision, gpuErrors, webgpuRun } from './_wgproof.mjs';
+import { cellOf, poseOf, snapTo } from './_dayone.mjs';
+import { PLACES } from '../webgpu-walk.mjs';
+import { RECORD, line, smoothProblems, take } from './_smooth.mjs';
+
+export const managedPeer = true;
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 20 * 60_000;
+const num = (k, d) => (Number(process.env[k]) > 0 ? Number(process.env[k]) : d);
+const LIMITS = { worstMs: num('S2093_WORST', 1000), over100: num('S2093_OVER100', 10) };
+const Q = (process.env.S2093_QUERY ?? '').trim().replace(/^[?&]+/, '');
+
+async function look(ctx, c) {
+  const p = await poseOf(c);
+  assert.ok(p, 'no pose');
+  for (const [dx, dy] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+    await c.cmd(`face:${Math.round(p.x + dx * 2000)},${Math.round(p.y + dy * 2000)},${Math.round(p.z + 100)}`);
+    await ctx.sleep(1_500);
+  }
+}
+
+export default async function run(ctx) {
+  if (!webgpuRun()) { ctx.log('NOTE: s2093 needs a WebGPU run (HARNESS_RENDERER=webgpu); nothing was tested'); return; }
+  const c = await ctx.launchClient('smooth', `&wgprewarm=0${Q ? `&${Q}` : ''}`, { ...RETAIL, renderer: 'webgpu', newDocScript: RECORD });
+  await c.waitFor(LOADING_CLEAR, 60_000, 'the loading screen cleared');
+  await ctx.sleep(10_000);
+  const problems = [], seen = async (what, limits) => { const s = await take(c); ctx.log(line(what, s)); problems.push(...smoothProblems(what, s, limits)); };
+  await seen('first', LIMITS);
+  await c.dismissTour?.();
+
+  // Balmora, outside Caius Cosades' house: every heading is tried, a wall only ends that leg.
+  await snapTo(ctx, c, PLACES.house.outside, { cell: PLACES.house.outsideCell, what: 'Balmora' });
+  await ctx.sleep(12_000);
+  ctx.log(line('arriving in Balmora (not judged)', await take(c)));
+  await look(ctx, c);
+  let from = await poseOf(c), far = 0;
+  for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+    const p = await poseOf(c);
+    await c.cmd(`face:${Math.round(p.x + dx * 4000)},${Math.round(p.y + dy * 4000)},${Math.round(p.z)}`);
+    await c.cmd('walk:0,1,6000:run');
+    await ctx.sleep(6_500);
+    const q = await poseOf(c);
+    far += Math.hypot(q.x - p.x, q.y - p.y);
+  }
+  await ctx.sleep(5_000);
+  await seen('Balmora', { ...LIMITS, wholeAtEndMs: 2_000 });
+  assert.ok(far > 1_000, `the run through Balmora covered ${Math.round(far)} units: nothing was tested`);
+
+  const { start, startCell, toCell, north } = PLACES.foot;
+  await snapTo(ctx, c, start, { cell: startCell, what: 'the border' });
+  await ctx.sleep(12_000);
+  ctx.log(line('arriving at the border (not judged)', await take(c)));
+  await c.cmd(`face:${north.x},${north.y},${start.z}`);
+  for (let i = 0; i < 10 && (await cellOf(c)) !== toCell; i++) { await c.cmd('walk:0,1,3000:run'); await ctx.sleep(3_200); }
+  assert.equal(await cellOf(c), toCell, 'the border was not crossed');
+  await c.cmd('walk:0,1,3000:run');
+  await ctx.sleep(8_000);
+  await seen('the border', { ...LIMITS, wholeAtEndMs: 2_000 });
+
+  ctx.log(`pipelines ${JSON.stringify(await asyncPipes(c))}`);
+  assert.deepEqual(gpuErrors(c), []);
+  const d = await decision(c);
+  assert.deepEqual([d.chosen, !!d.fellBack], ['webgpu', false], JSON.stringify(d));
+  assert.deepEqual(problems, []);
+  ctx.log('PASS: no freeze and no lasting hole on a first visit');
+  c.close();
+}

@@ -499,6 +499,8 @@ namespace OmwWgpu
         bool inFrame() const;
         // OT3-2084: draws skipped so far whose pipeline is still compiling and will land (it only grows).
         std::uint64_t waitingDraws() const;
+        // Finding 829: the last frame left such a draw out.
+        bool pictureWaiting() const;
         // Draws skipped so far for want of a pipeline: those, and the ones whose pipeline failed (OT3-2100).
         std::uint64_t deferredDraws() const;
         // OT3-1653: whether the texture is on the GPU as `src` describes it (its bytes are not needed again).

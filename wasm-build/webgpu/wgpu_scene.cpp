@@ -1038,6 +1038,8 @@ namespace OmwWgpu
         bool dumping() const { return dumpWanted == 1 && frameNumber >= firstFrame + 600 && dumpedDraws < 64; }
         std::uint64_t framesWithoutCreation = 0;
         std::uint64_t createdAtFrameStart = 0;
+        std::uint64_t waitingAtFrameStart = 0; // finding 829
+        bool pictureWaiting = false;
 
         void logOnce(const std::string& key, const std::string& line)
         {
@@ -4271,6 +4273,11 @@ namespace OmwWgpu
         ++mImpl->texGen;
     }
 
+    bool Scene::pictureWaiting() const
+    {
+        return mImpl->pictureWaiting;
+    }
+
     std::uint64_t Scene::waitingDraws() const
     {
         return mImpl->pipelineStats.waitingDraws;
@@ -4467,6 +4474,7 @@ namespace OmwWgpu
         ++I.frameSerial;
         I.clearMisses(); // OT3-982: this frame's misses by name id
         I.createdAtFrameStart = I.pipelineStats.created;
+        I.waitingAtFrameStart = I.pipelineStats.waitingDraws;
         I.pipelineStats.beginFrame(frameNumber);
         I.prewarmTick(); // OT3-1792
         I.frameOpen = true;
@@ -4559,6 +4567,7 @@ namespace OmwWgpu
         I.frameOpen = false;
         I.flushAllUnused(); // OT3-1029 (round 9): this frame's draws' unused names, before the counts are read
         I.last = I.stats;
+        I.pictureWaiting = I.pipelineStats.waitingDraws != I.waitingAtFrameStart;
         I.health.addFrame(I.stats.missingModules, I.stats.missingTextures, I.stats.missingUniforms, I.stats.skipped);
         // OT3-983: the frame's cost breakdown, averaged over 5 s.
         {
@@ -6194,6 +6203,12 @@ extern "C"
                 : which == 1                  ? st.asyncStarted
                 : which == 2                  ? st.deferredDraws
                                               : st.asyncFailed);
+    }
+
+    // Finding 829: MWGui::ScreenFader keeps the screen black while the last frame left something out.
+    EMSCRIPTEN_KEEPALIVE int omw_wgpu_picture_waiting()
+    {
+        return OmwWgpu::Scene::instance().pictureWaiting() ? 1 : 0;
     }
 
     // OT3-1792: the loading-screen pipeline prewarm, for the harness (which: 0 phase: 0 idle (no

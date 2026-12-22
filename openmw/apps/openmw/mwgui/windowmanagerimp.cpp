@@ -545,6 +545,7 @@ namespace MWGui
         mWindows.push_back(std::move(hitFader));
 
         auto screenFader = std::make_unique<ScreenFader>("black");
+        screenFader->setWaitsForPicture(true);
         mScreenFader = screenFader.get();
         mWindows.push_back(std::move(screenFader));
 
@@ -1067,7 +1068,11 @@ namespace MWGui
         handleScheduledMessageBoxes();
 
         if (mLoadingScreen)
+        {
             mLoadingScreen->updatePrewarmHold(); // OT3-1792
+            if (mScreenFader) // finding 829: no fade behind a loading screen that waits
+                mScreenFader->setUnderLoadingScreen(mLoadingScreen->isHeld());
+        }
 
         bool gameRunning
             = MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_NoGame;
