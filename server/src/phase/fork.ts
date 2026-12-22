@@ -652,7 +652,7 @@ export class PhaseForks {
     // Everybody who stands here is in every fight of it, as a friend who walks in is (join).
     const here = this.here(into).map((p) => p.charId).filter((c) => into.members.includes(c));
     for (const a of into.actors.values()) {
-      const open = a.state !== 'live' ? [] : here.filter((c) => standsAsShared(this.deps.facts(c, cellKey)?.[a.refKey]));
+      const open = a.state !== 'live' ? [] : here.filter((c) => standsAsShared(this.deps.facts(c, cellKey)?.[a.refKey], cellKey));
       if (open.length) this.deps.writeFacts(open, cellKey, a.refKey, { t: 'forked', id: into.id });
     }
     metrics.phaseForks.inc({ result: 'merged' });
