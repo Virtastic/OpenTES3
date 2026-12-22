@@ -310,12 +310,25 @@ end
 -- ON-STRIKE ENCHANTMENTS land before the Lua hit handler runs (npc.cpp/combat.cpp apply them
 -- first), so a refused blow could still burn with its weapon's enchantment. Each frame, an
 -- effect a refused player put on this body is taken off (at most one frame of it applies).
+-- Finding 960: ONLY HARM. A friend's heal or buff lands here with the friend's body as its caster
+-- (combat.lua landSpell), and friends are never in each other's list: a Restore Health over 5 s
+-- healed for one frame, and a Water Breathing or a Fortify was gone before anyone saw it.
+-- A spell whose effects cannot be read counts as harm.
+function pvp.harms(sp)
+    local any = false
+    for _, e in pairs(sp.effects or {}) do
+        local ok, rec = pcall(function() return core.magic.effects.records[e.id] end)
+        if not ok or not rec or rec.harmful then return true end
+        any = true
+    end
+    return not any
+end
 function pvp.sweep()
     pcall(function()
         local actives = types.Actor.activeSpells(self)
         local drop = {}
         for _, sp in pairs(actives) do
-            if sp.caster and not pvp.allows(sp.caster) then drop[#drop + 1] = sp.activeSpellId end
+            if sp.caster and not pvp.allows(sp.caster) and pvp.harms(sp) then drop[#drop + 1] = sp.activeSpellId end
         end
         for _, aid in ipairs(drop) do pcall(function() actives:remove(aid) end) end
     end)

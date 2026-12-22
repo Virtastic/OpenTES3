@@ -10981,6 +10981,51 @@ do
     and avs:find("if mp.setPvpPairs then pcall(mp.setPvpPairs, may) end\n    pushAvatarPolicy()", 1, true) ~= nil) -- finding 525: the engine too
 end
 
+print('finding 960: a friend\'s heal or buff stays on the body; only harm from a refused player is taken off')
+do
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.util' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local removed = {}
+  local function spell(id, by, ...)
+    local fx = {}
+    for i, e in ipairs({ ... }) do fx[i] = { id = e, index = i - 1 } end
+    return { activeSpellId = id, caster = { id = by }, temporary = true, effects = fx }
+  end
+  local actives = setmetatable({
+    spell('heal', 'bodyC', 'restorehealth'), spell('breath', 'bodyC', 'waterbreathing', 'fortifyattribute'),
+    spell('burn', 'bodyC', 'firedamage'), spell('mixed', 'bodyC', 'restorehealth', 'firedamage'),
+    spell('duel', 'bodyB', 'firedamage'), spell('summoned', 'scampC', 'firedamage'), spell('npc', 'npc', 'poison'),
+  }, { __index = { remove = function(_, id) removed[id] = true end } })
+  local rec = { restorehealth = {}, waterbreathing = {}, fortifyattribute = {}, firedamage = { harmful = true }, poison = { harmful = true } }
+  package.loaded['openmw.core'] = { getRealTime = function() return 0 end, sendGlobalEvent = function() end,
+    magic = { effects = { records = rec } } }
+  package.loaded['openmw.self'] = { controls = {}, object = { id = 'bodyA' }, enableAI = function() end }
+  package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1 }, getStance = function() return 0 end,
+    setStance = function() end, inventory = function() return { getAll = function() return {} end } end,
+    activeSpells = function() return actives end } }
+  package.loaded['openmw.interfaces'] = { Combat = { addOnHitHandler = function() end } }
+  local mpS = mpStub({})
+  mpS.summonerOf = function(o) if o.id == 'scampC' then return { id = 'bodyC' } end return nil end
+  mpS.setAvatar = function() end
+  package.loaded['openmw.mp'] = mpS
+  package.loaded['openmw.util'] = { vector3 = function(x, y, z) return { x = x, y = y, z = z } end }
+  local ok, av = pcall(dofile, './openmw/files/data/scripts/mp/avatar.lua')
+  check('finding 960: avatar.lua loads', ok and av, tostring(av))
+  if ok and av then
+    pcall(av.engineHandlers.onActive)
+    -- A=1 duels B=2. C=3 is a friend (or anyone else A never agreed to fight): not in A's list.
+    av.eventHandlers.mpAvatarPolicy({ me = '1', hands = { bodyA = '1', bodyB = '2', bodyC = '3' }, mayHitMe = { ['2'] = true } })
+    pcall(av.engineHandlers.onUpdate, 0.016)
+    check("finding 960: a friend's heal over time stays", not removed.heal)
+    check("finding 960: a friend's Water Breathing and Fortify stay", not removed.breath)
+    check('finding 960: harm from a player without consent is still taken off', removed.burn == true and removed.summoned == true)
+    check('finding 960: a spell that heals and burns is harm', removed.mixed == true)
+    check("finding 960: the duel partner's and an NPC's harm stays", not removed.duel and not removed.npc)
+  end
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+end
+
 print('1.7.1 silent failures are said: a refused drop that cannot go back, an avatar detach that throws')
 do
   local g = globalSrc()
