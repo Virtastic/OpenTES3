@@ -136,6 +136,14 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   assert.equal(asked.at(-1), 8, 'a finished chunk leaves nothing behind');
 }
 
+// Finding 667: a read that waited its whole time on another's download, which then failed, still gets one attempt.
+{
+  const [cf, fl] = new Function('fetch', 'AbortController', 'setTimeout', 'clearTimeout', body + '; return [chunkFetch, pfFlight];')(
+    async () => ok(4), AbortController, setTimeout, clearTimeout);
+  fl.set('k', { done: new Promise((r) => setTimeout(() => { fl.delete('k'); r(undefined); }, 60)) });
+  assert.equal((await cf('k', 'u', 0, 4, 4, 30, { wanted: true })).buf.length, 4);
+}
+
 // WARM-UP BUDGET (prod 2026-10-17): chunks already in the store cost nothing, so a file mostly
 // cached from a past visit is still finished; new bytes stop at the budget.
 {

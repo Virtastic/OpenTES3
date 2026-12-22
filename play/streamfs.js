@@ -215,7 +215,8 @@
           const buf = await f.done;
           if (buf) return { buf, joined: true };
         }
-        const p = rangeFetch(url, start, end, tries, budget - (Date.now() - t0), fl); // the wait counts
+        // The wait counts, but one attempt is always left (the page waits 70 s in all).
+        const p = rangeFetch(url, start, end, tries, Math.max(ATTEMPT_MS, budget - (Date.now() - t0)), fl);
         fl.done = p.then((b) => b, () => undefined);
         pfFlight.set(ckey, fl);
         try { return { buf: await p }; } finally { pfFlight.delete(ckey); }
