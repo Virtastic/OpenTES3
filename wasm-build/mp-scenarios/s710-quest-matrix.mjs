@@ -212,7 +212,7 @@ export async function goTo(ctx, c, cells, key, pos, side = 0) {
 }
 
 /** Meet one seam with its hook; returns its label for the row. */
-async function applySeam(ctx, c, cells, s, step) {
+async function applySeam(ctx, c, cells, s, step, held = {}) {
   const label = JSON.stringify(s);
   let extra = ''; // what happened on the way (a death during the kill: OT3-889)
   const runLine = async (line, onRec) => c.cmd(`mwscript:${onRec ?? await viaHere(c, cells)}:${line}`);
@@ -233,9 +233,12 @@ async function applySeam(ctx, c, cells, s, step) {
       break;
     }
     case 'item': {
-      const had = await countOf(c, s.id);
-      if (s.n <= 3 && s.id !== 'gold_001') for (let i = 0; i < s.n; i++) await c.cmd(`give:${s.id}`);
-      else await runLine(`Player->AddItem ${JSON.stringify(s.id)} ${s.n}`);
+      // The server pays a victim's quest items itself (core/questloot.ts): what this step's own kill brought
+      // counts, or a line that wants exactly one finds two (MS_Warlords 40: Soscean's sword).
+      const now = await countOf(c, s.id), had = Math.min(held[s.id] ?? now, now), n = had + s.n - now;
+      if (n <= 0) { extra = '; the kill brought it'; break; }
+      if (n <= 3 && s.id !== 'gold_001') for (let i = 0; i < n; i++) await c.cmd(`give:${s.id}`);
+      else await runLine(`Player->AddItem ${JSON.stringify(s.id)} ${n}`);
       for (const until = Date.now() + 20_000; Date.now() < until && (await countOf(c, s.id)) < had + s.n;) await ctx.sleep(PACE.poll);
       break;
     }
@@ -622,6 +625,8 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
   const deaths = () => deathCount(ctx, c);
   let died = deaths();
   let arrived = died; // OT3-911: the deaths counted when the character last stood by the speaker
+  const held = {}; // the step's items before its kills
+  if (trips.length) for (const s of ordered) if (s.k === 'item' && s.id !== 'gold_001') held[s.id] = await countOf(c, s.id);
   for (const s of trips) seams.push(await applySeam(ctx, c, cells, s, step));
   // A speaker a script puts at one of several places (CO_9: Carnius Magius waits in one of three): each
   // is looked at until he stands there; when he is at none, the last one's bringNpc says so or fetches him.
@@ -654,7 +659,7 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
     arrived = now;
     break;
   }
-  for (const s of ordered.slice(trips.length)) seams.push(await applySeam(ctx, c, cells, s, step));
+  for (const s of ordered.slice(trips.length)) seams.push(await applySeam(ctx, c, cells, s, step, held));
   // OT3-936: an escort is kept alive as the character is: the cell's hostiles die first.
   if (clearsFor(step, KEEPALIVE)) { const cleared = await clearAround(ctx, c, plan, step); if (cleared) seams.push(cleared); }
   // OT3-911: back to the speaker after a death or a move since the arrival (solo a1_sleepers_neldris
