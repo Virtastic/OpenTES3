@@ -54,6 +54,7 @@ export const WATCH = ["mg_escortscholar1","mg_potion","mg_escortscholar2","mg_st
 const is = (h, quest, stage) => h.step.quest === quest && h.step.stage === stage;
 /** Not standing: disabled or absent from this character's world. */
 async function goneFor(h, rec, why) {
+  await h.ctx.sleep(8_000); // the cell's actors reach the probe first, else "absent" says nothing
   const v = await (async () => { for (const until = Date.now() + 25_000; Date.now() < until;) { const x = await view(h.c, rec); if (x !== 'standing') return x; await h.ctx.sleep(1_000); } return view(h.c, rec); })();
   if (v === 'standing') h.f.add(`${h.c.name}: ${rec} still stands after ${why}`);
   else h.ctx.log(`ok: ${rec} is ${v} for ${h.c.name} after ${why}`);
@@ -77,7 +78,8 @@ async function after(h) {
     await goneFor(h, 'tenyeminwe', "Skink's hand-in (Tenyeminwe->Disable)");
   }
   if (is(h, 'mg_escortscholar2', 100)) {
-    await goTo(h.ctx, h.c, CELLS, 'balmora, eight plates', [350, -235, -246], h.who === 'a' ? 0 : Math.PI);
+    // He was last seen in the Halfway Tavern: "absent" from Eight Plates would prove nothing.
+    await goTo(h.ctx, h.c, CELLS, 'pelagiad, halfway tavern', [0, 240, -250], h.who === 'a' ? 0 : Math.PI);
     await goneFor(h, 'itermerel', "Ranis's hand-in (Itermerel->Disable)");
     await goTo(h.ctx, h.c, CELLS, 'balmora, guild of mages', [-565, -44, -246], h.who === 'a' ? 0 : Math.PI);
   }

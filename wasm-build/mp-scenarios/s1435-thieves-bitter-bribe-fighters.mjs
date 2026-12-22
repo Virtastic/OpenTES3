@@ -9,6 +9,8 @@
 // 25 and 30 (seams when it does not); Eydis (Balmora Fighters hall) 21232238463232921194, choice 1 = 30272251543206015838: 50 (the
 // cup is an item seam); Stacey 81581064827739327: 100 and the grandmaster lockpick; Persius "lorbumol gro-aglakh" 419314420283384079
 // (needs the bribe and a dead Lorbumol: the kill is a seam, hitn:): FG_KillCronies 100.
+// ORDER: the bribe (50) comes before Persius's errand: from FG_KillCronies 10 on Eydis attacks a Fighters member on sight (her
+// greeting 298158591472427873), and once TG_BitterBribe reads 100 Persius no longer gives the errand (936319538248841994).
 // What it proves, per character: the INFOs are the plan's; the other's journals never move; the cup is given away (A holds none,
 // B none before its own); the cronies' pay is answered for each only after ITS own bribe and ITS own Lorbumol kill (he stands
 // for B, FINDING otherwise), and B's pay does not need A's; records and a relog.
@@ -23,12 +25,12 @@ export const timeoutMs = 90 * 60_000;
 /** The plan steps (server/tools/quest-plans.mjs on the retail masters; server/test/guildline1046.test.ts pins
  *  every npc, topic, choice and INFO id against them). act 'move' and 'script' are this scenario's additions. */
 export const STEPS = [
-  {"quest":"fg_killcronies","act":"talk","stage":10,"npc":"persius mercius","cell":"ald-ruhn, guild of fighters","pos":[1493,-322,-752],"topic":"eydis fire-eye","expectInfo":"120212398643415761","choices":[],"seams":[{"k":"journal","quest":"fg_elithpalsupply","value":100},{"k":"faction","id":"fighters guild","rank":8}]},
-  {"quest":"fg_killcronies","act":"talk","stage":15,"npc":"persius mercius","cell":"ald-ruhn, guild of fighters","pos":[1493,-322,-752],"topic":"lorbumol gro-aglakh","expectInfo":"4880184866772598","choices":[],"seams":[]},
   {"quest":"tg_bitterbribe","act":"talk","stage":10,"npc":"stacey","cell":"vivec, simine fralinie: bookseller","pos":[6452,-894,-244],"topic":"bitter cup","expectInfo":"204069051240527734","choices":[],"seams":[{"k":"faction","id":"thieves guild","rank":1}]},
   {"quest":"tg_bitterbribe","act":"script","stage":25,"script":"bittercup","seams":[],"cell":"vivec, simine fralinie: bookseller","pos":[6452,-894,-244],"waitMs":15000},
   {"quest":"tg_bitterbribe","act":"script","stage":30,"script":"bittercup","seams":[],"cell":"vivec, simine fralinie: bookseller","pos":[6452,-894,-244],"waitMs":15000},
   {"quest":"tg_bitterbribe","act":"talk","stage":50,"npc":"eydis fire-eye","cell":"balmora, guild of fighters","pos":[241,28,140],"topic":"bitter cup","expectInfo":"21232238463232921194","choices":[{"n":1,"expectInfo":"30272251543206015838"}],"seams":[{"k":"item","id":"artifact_bittercup_01","n":1}]},
+  {"quest":"fg_killcronies","act":"talk","stage":10,"npc":"persius mercius","cell":"ald-ruhn, guild of fighters","pos":[1493,-322,-752],"topic":"eydis fire-eye","expectInfo":"120212398643415761","choices":[],"seams":[{"k":"journal","quest":"fg_elithpalsupply","value":100},{"k":"faction","id":"fighters guild","rank":8}]},
+  {"quest":"fg_killcronies","act":"talk","stage":15,"npc":"persius mercius","cell":"ald-ruhn, guild of fighters","pos":[1493,-322,-752],"topic":"lorbumol gro-aglakh","expectInfo":"4880184866772598","choices":[],"seams":[]},
   {"quest":"tg_bitterbribe","act":"talk","stage":100,"npc":"stacey","cell":"vivec, simine fralinie: bookseller","pos":[6452,-894,-244],"topic":"bitter cup","expectInfo":"81581064827739327","choices":[],"seams":[]},
   {"quest":"fg_killcronies","act":"talk","stage":100,"npc":"persius mercius","cell":"ald-ruhn, guild of fighters","pos":[1493,-322,-752],"topic":"lorbumol gro-aglakh","expectInfo":"419314420283384079","choices":[],"seams":[{"k":"journal","quest":"tg_bitterbribe","value":100},{"k":"dead","npc":"lorbumol gro-aglakh","cell":"vivec, guild of fighters","pos":[-147,-771,-501],"refKey":"c:215280:0"}]},
 ];
