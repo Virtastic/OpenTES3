@@ -103,6 +103,10 @@ namespace MWMechanics
      *  stands behind it (mwmp/playersides.hpp strikePassesBy)? A body on another player's side that
      *  the attacker's player may not harm, and of which there is no copy for him to fight. */
     bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target);
+    /** Finding 972, SIM PEER ONLY: does harmful magic of `caster`, a summon or companion of some player,
+     *  leave `target` alone, a peaceful actor everybody shares who fights nobody on that side
+     *  (mwmp/playersides.hpp strayMagicSpares)? */
+    bool strayMagicSpares(const MWWorld::Ptr& caster, const MWWorld::Ptr& target);
     /** SIM PEER ONLY: would a player's first blow on this actor open a private fight with a copy of it, as
      *  far as the engine can tell (mwmp/strikehold.hpp holdsStrike; scripts/mp/forkrule.lua decides)? */
     bool forksForStriker(const MWWorld::Ptr& target);

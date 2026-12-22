@@ -63,6 +63,18 @@ namespace MWMP
         return !mayFight && (!canBecomeCopy || sameParty);
     }
 
+    // Finding 972: THE AREA SPELL OF A PLAYER'S CREATURE AND THE PEOPLE EVERYBODY SHARES. A summon or a
+    // companion casts at whoever it fights, and in single player whoever else stood in the blast was hurt
+    // and turned on the player. Here that is the shopkeeper of every player: wounded or killed for all of
+    // them, and a bounty for the summoner, by an accident nobody could prevent. A player's own area spell
+    // opens a private fight instead (scripts/mp/combat.lua hitOrFork); a creature's spares whoever lives in
+    // peace and fights nobody on that side. `peaceful`: placed by the game, alive, not hostile by default.
+    inline bool strayMagicSpares(
+        int casterSide, bool casterIsPlayer, int targetSide, bool targetPeaceful, bool fightingUs)
+    {
+        return casterSide > 0 && !casterIsPlayer && targetSide <= 0 && targetPeaceful && !fightingUs;
+    }
+
     // The server's PvpPairs {victim: attackers who may hurt them}, a whole table each time. Default
     // deny: until the first one arrives nobody may hurt another player, as in scripts/mp/avatar.lua.
     class PvpPairTable

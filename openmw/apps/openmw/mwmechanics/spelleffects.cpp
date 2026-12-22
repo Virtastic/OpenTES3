@@ -347,6 +347,9 @@ namespace
         // companion. Before Reflect and Spell Absorption: what may not land is not sent back either.
         if (target != caster && !caster.isEmpty() && isHarmful && !MWMechanics::playerSidesMayFight(caster, target))
             return MWMechanics::MagicApplicationResult::Type::REMOVED;
+        // Finding 972: nor does a summon's or companion's area spell hurt a peaceful bystander everybody shares.
+        if (target != caster && isHarmful && MWMechanics::strayMagicSpares(caster, target))
+            return MWMechanics::MagicApplicationResult::Type::REMOVED;
         // Apply reflect and spell absorption
         if (target != caster && spellParams.hasFlag(ESM::ActiveSpells::Flag_Temporary))
         {
