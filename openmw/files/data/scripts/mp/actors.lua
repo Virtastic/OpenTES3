@@ -315,6 +315,7 @@ local sawDie = {} -- refKey -> true: its death was shown live here this session
 -- Finding 630 (holder): refKey -> true: a script's Resurrect order is what stands this body up, so
 -- its revive edge says `script` and the clients keep its script's variables (reviveLocal).
 actors.scriptRisen = {}
+actors.risen = {} -- finding 529: refKey -> true: the server brings it back, its place is still to be given
 -- OT3-781 (s595 on d28601ee): THE REVIVE THAT CAME TOO EARLY. A viewer's copy is only ever stood
 -- up by the relayed ActorRevive, and one that arrived while the cell was still loading (the
 -- server asks the holder from the viewer's own cell-entry state send) named a ref that did not
@@ -896,6 +897,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 local rk = refKeyOf(obj)
                 mp.sendEvent('ActorRevive', withAddr({ cellKey = cellKey, epoch = epoch, script = actors.scriptRisen[rk] }, obj))
                 actors.scriptRisen[rk] = nil
+                if actors.risen[rk] then actors.risen[rk] = nil; actors.riseAtHome(obj, rk) end
                 print(string.format('[mp] revive edge sent: %s in %s', tostring(obj.recordId), tostring(cellKey))) -- OT3-781
             end
             tracked.dead = false
@@ -3421,6 +3423,28 @@ end
 -- actor. BM_spriggan (Solstheim's forest) dies three times, counted in her script's `deathvar`,
 -- which runs on each client: zeroed at every rise she never reached 3 and could not be killed
 -- for good, by anyone.
+-- OT3-1063 finding 529: WHO THE WORLD BRINGS BACK STANDS AT ITS OWN PLACE, as the engine's own respawn
+-- has it (Npc::respawn, "Reset to original position"). It stood up where it had been killed: a cave's
+-- bandits at the entrance they were drawn to, a guard down the road, one on the bed of a harbour, and
+-- Tarhiel at the foot of his fall. Not one a quest had taken elsewhere, nor a body without a place.
+local HOME_NEAR, HOME_FAR = 64, 8192
+function actors.riseAtHome(obj, key)
+    if actors.phaseMoved[key] then return end
+    local ok, cell, home, at, to, rot = pcall(function()
+        if not obj.contentFile then return nil end
+        return obj.cell, obj.startingCell, obj.position, obj.startingPosition, obj.startingRotation
+    end)
+    if not (ok and cell and home and at and to) then return end
+    if cell ~= home and not (cell.isExterior and home.isExterior) then return end
+    local dx, dy, dz = at.x - to.x, at.y - to.y, at.z - to.z
+    local far = dx * dx + dy * dy
+    if far + dz * dz <= HOME_NEAR * HOME_NEAR or (cell ~= home and far > HOME_FAR * HOME_FAR) then return end
+    actors.noteNpcMove(obj, 'back home', to, cell.isExterior and '' or cell.name)
+    retry.teleport(obj, cell.isExterior and '' or cell.name, to, nil, { rotation = rot })
+    if mp.setWanderHome then pcall(mp.setWanderHome, obj, to.x, to.y, to.z) end
+    print(string.format('[mp] %s (%s) comes back at its own place (%.0f,%.0f,%.0f), not where it fell (%.0f,%.0f,%.0f)',
+        tostring(obj.recordId), key, to.x, to.y, to.z, at.x, at.y, at.z))
+end
 function actors.reviveLocal(obj, byScript)
     local key = refKeyOf(obj)
     -- OT3-1464: a resurrect at base health 0 stands the body up alive at 0 HP (CreatureStats::
@@ -3446,6 +3470,7 @@ function actors.reviveLocal(obj, byScript)
         -- script's locals at 0 (luabindings.cpp resetToRecord). Without it the peer's one
         -- Almalexia stood up for B's phase with Fight 100 and Sotha_Alma at -1 from A's fight.
         pcall(mp.resurrect, obj, { fresh = true })
+        if not byScript then actors.risen[key] = true end -- finding 529: moved once it lives
     end
     sawDie[key] = nil -- OT3-616: alive again: its next death is a new one
     recordedDead[key] = nil
@@ -4444,6 +4469,7 @@ function actors.reset()
     pendingDeaths = {}
     sawDie = {}
     actors.scriptRisen = {}
+actors.risen = {} -- finding 529: refKey -> true: the server brings it back, its place is still to be given
     pendingRevives, killedAt, recordedDead = {}, {}, {} -- OT3-781
     netDeadAt, lastRecord = {}, {} -- OT3-839
 end

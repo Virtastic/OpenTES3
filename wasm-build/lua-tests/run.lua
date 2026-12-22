@@ -11543,7 +11543,7 @@ do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('actors.lua has no bare teleport left (cell change, scripted position, snap, handoff, facing)',
-    ac:find('obj:teleport(', 1, true) == nil and select(2, ac:gsub('retry%.teleport%(obj, ', '')) == 10) -- 6: OT3-890's put-back; 7: finding 048's carryAway; 8: finding 049's sendHome; 9: finding 448's killHeld; 10: finding 519's voidHealOne
+    ac:find('obj:teleport(', 1, true) == nil and select(2, ac:gsub('retry%.teleport%(obj, ', '')) == 11) -- 11: finding 529's riseAtHome; 6: OT3-890's put-back; 7: finding 048's carryAway; 8: finding 049's sendHome; 9: finding 448's killHeld; 10: finding 519's voidHealOne
   check('MP_ActorCellChange retries its teleport',
     ac:find("retry.teleport(obj, cellArg, util.vector3(data.x or 0, data.y or 0, data.z or 0))", 1, true) ~= nil)
   check('the speaker-facing turn keeps rotation and onGround through the retry',
@@ -35829,6 +35829,70 @@ do
     int(100)
     check('finding 1129: ...and at its end the share stays, ' .. first .. ' first', at(W) == '40/100', at(W))
   end
+end
+
+-- OT3-1063 finding 529: WHO COMES BACK, COMES BACK TO THEIR OWN PLACE. The engine's own respawn does
+-- (Npc::respawn, "Reset to original position"); the server's stood the body up where it had fallen.
+print('finding 529: an NPC the world brings back stands at its own place, not where it was killed (sim peer)')
+do
+  fresh()
+  for _, n in ipairs({ 'scripts.mp.actors', 'scripts.mp.objects', 'scripts.mp.retry' }) do package.loaded[n] = nil end
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.NPC.objectIsInstance = function() return true end
+  local hadUnpack = table.unpack
+  table.unpack = table.unpack or unpack
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  env.mp.sendActorMoveBatch = function() end
+  local dead, homes = {}, {}
+  package.loaded['openmw.types'].Actor.isDead = function(o) return dead[o] == true end
+  env.mp.resurrect = function(o) dead[o] = false end
+  env.mp.setWanderHome = function(o, x, y, z) homes[o] = string.format('%g,%g,%g', x, y, z) end
+  local W = package.loaded['openmw.world']
+  W.activeActors = {}
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function(o) return o.net end, playerIdOf = function() return nil end,
+    isMpPuppetFn = function() return false end, ownCellKeyFn = function() return nil end })
+  local cave = { isExterior = false, name = 'Addamasartus' }
+  local road = { isExterior = true, gridX = -3, gridY = -8, name = '' }
+  local field = { isExterior = true, gridX = -3, gridY = -9, name = '' }
+  local n = 0
+  local function rise(key, cell, home, at, more)
+    n = n + 1
+    local o = { id = 'q' .. n, recordId = 'bandit', contentFile = 'morrowind.esm', count = 1, cell = cell, startingCell = home,
+      position = at, startingPosition = { x = 10, y = 20, z = 30 }, startingRotation = { start = true }, moves = {},
+      rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    for k, v in pairs(more or {}) do o[k] = v end
+    function o:isValid() return true end
+    function o:addScript() end
+    function o:sendEvent() end
+    function o:teleport(c, p, op) self.moves[#self.moves + 1] = { cell = c, pos = p, opts = op, dead = dead[self] == true } end
+    dead[o] = true
+    W.activeActors = { o }
+    actors.handlers.MP_ActorAuthorityGrant({ cellKey = key, epoch = 3 + n })
+    env.advance(0.1); actors.tick(env.now())
+    actors.handlers.MP_ActorRevive({ ref = o, cellKey = key, script = more and more.byScript or nil })
+    env.advance(0.1); actors.tick(env.now()); env.advance(0.1); actors.tick(env.now())
+    return o
+  end
+  local function went(o) local m = o.moves[1]; return m and string.format('%s|%g,%g,%g', m.cell, m.pos.x, m.pos.y, m.pos.z) or 'nowhere' end
+  local o = rise('addamasartus', cave, cave, { x = 900, y = 20, z = 30 })
+  check('a bandit killed at the entrance comes back at his own place, facing as he was placed',
+    #o.moves == 1 and went(o) == 'Addamasartus|10,20,30' and o.moves[1].opts and o.moves[1].opts.rotation == o.startingRotation, went(o))
+  check('...once he is alive, and wanders around that place', o.moves[1] ~= nil and not o.moves[1].dead and homes[o] == '10,20,30', homes[o])
+  o = rise('-3,-8', road, field, { x = 900, y = 20, z = 30 })
+  check('...outdoors over a cell border too', #o.moves == 1 and went(o) == '|10,20,30', went(o))
+  o = rise('addamasartus', cave, cave, { x = 14, y = 20, z = 30 })
+  check('one who fell where he stood is not moved', #o.moves == 0, went(o))
+  o = rise('addamasartus', cave, cave, { x = 900, y = 20, z = 30 }, { byScript = true })
+  check('one whose own script stands him up (a spriggan) rises where he lies', #o.moves == 0, went(o))
+  o = rise('addamasartus', cave, road, { x = 900, y = 20, z = 30 })
+  check('one who had been taken to another place altogether is not carried back', #o.moves == 0, went(o))
+  o = rise('-3,-8', road, field, { x = 90000, y = 20, z = 30 })
+  check('...nor one a quest had moved across the land', #o.moves == 0, went(o))
+  o = rise('addamasartus', cave, cave, { x = 900, y = 20, z = 30 }, { contentFile = false, net = 77 })
+  check('a summon or a script\'s own actor has no place of its own', #o.moves == 0, went(o))
+  table.unpack = hadUnpack
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
