@@ -771,7 +771,13 @@ end
 -- the seconds before a page was closed on a dead link is in the outbox tail that page left (outbox.stored), beside the
 -- stage the line wrote. The stage is applied to the new engine (1157), so the reward has to be as well. `list` is
 -- the record's [{id,n}]; ids are the server's. Once: a second drop finds nothing here.
-function R.withStoredPack(list, outbox, since)
+-- Finding 1416: `invSrv` = the ids whose count the server set itself since the last declaration. It had the stage and not
+-- the report: it has put the line's item into the record (737) and ignores this report, so it is not added here either.
+-- Gold is: the server owes none for a line, and a trade or a fee names it too.
+function R.withStoredPack(list, outbox, since, invSrv)
+    local has = {}
+    for _, id in ipairs(type(invSrv) == 'table' and invSrv or {}) do has[string.lower(tostring(id))] = true end
+    has['gold_001'] = nil
     local delta, order, any = {}, {}, false
     local function add(id, n)
         if type(id) ~= 'string' or type(n) ~= 'number' then return end
@@ -780,7 +786,9 @@ function R.withStoredPack(list, outbox, since)
         delta[k] = delta[k] + n
         any = true
     end
-    for _, b in ipairs(outbox.stored('PlayerItemAcquired', since)) do add(b.id, b.n) end
+    for _, b in ipairs(outbox.stored('PlayerItemAcquired', since)) do
+        if not has[string.lower(tostring(b.id))] then add(b.id, b.n) end
+    end
     for _, b in ipairs(outbox.stored('ItemGain', since)) do
         for _, e in ipairs(type(b.took) == 'table' and b.took or {}) do add(e.id, type(e.n) == 'number' and -e.n or nil) end
     end

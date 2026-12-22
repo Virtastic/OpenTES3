@@ -1550,7 +1550,7 @@ local function restoreTick()
     if prog.firstHere == nil then prog.firstHere = net.restoredChar == nil and record.liveEngine ~= true end -- finding 540: this page's first character
     net.restoredChar = net.characterId
     if prog.firstHere and net.outbox then -- finding 1159: a reloaded page: what the last lines gave and took
-        record.inventory = reconcile.withStoredPack(record.inventory, net.outbox, net.flags and net.flags.oseq)
+        record.inventory = reconcile.withStoredPack(record.inventory, net.outbox, net.flags and net.flags.oseq, record.invSrv)
     end
     local items = {}
     for _, entry in ipairs(record.inventory or {}) do

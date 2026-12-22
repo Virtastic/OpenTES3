@@ -27014,6 +27014,17 @@ do
     local told = s.events('PlayerItemAcquired')
     check('finding 1159: the server is told of the reward too', #told == 2 and told[1].id == 'wraithguard', tostring(#told))
     check('finding 1159: a second drop does not give it again', has(fold({}, s.ob, 5)).wraithguard == nil)
+    -- Finding 1416: the stage reached the server and the report of its item did not. The server put the item into the
+    -- record when the session ended (737) and names it (invSrv); the page's own report of it is that same item.
+    store = {}
+    s, q = boot()
+    s.net.onClose()
+    s.ob.send('PlayerItemAcquired', { id = 'Ring_Keley', n = 1, script = true })
+    s.ob.send('PlayerItemAcquired', { id = 'gold_001', n = 200, script = true })
+    s = boot() -- F5
+    pack = has(rc.withStoredPack({ { id = 'gold_001', n = 40 }, { id = 'ring_keley', n = 1 } }, s.ob, 5, { 'ring_keley', 'gold_001' }))
+    check('finding 1416: an item the server has put in the record for this line is not added again', pack.ring_keley == 1, tostring(pack.ring_keley))
+    check('finding 1416: ...the gold is, which the server never owes for a line', pack.gold_001 == 240, tostring(pack.gold_001))
     -- A dropped link on the SAME page: the engine is ahead of what it queued and nothing is put back.
     store = {}
     s, q = boot()
