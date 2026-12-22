@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Finding 1350: the pictures whose file is there but could not be read (the connection was away longer than a read
@@ -67,6 +68,15 @@ namespace Resource
                 return filled ? 1 : 0;
             }
             return 0;
+        }
+
+        // Any thread. Whether somebody wears a stand-in for this file.
+        bool holds(std::string_view path) const
+        {
+            const std::lock_guard<std::mutex> lock(mMutex);
+            Ref image;
+            return std::any_of(mEntries.begin(), mEntries.end(),
+                [&](const Entry& e) { return e.mPath == path && e.mImage.lock(image); });
         }
 
         std::size_t size() const

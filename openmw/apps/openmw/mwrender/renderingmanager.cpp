@@ -242,7 +242,14 @@ namespace MWRender
             config.mSpecularPattern = Settings::shaders().mSpecularMapPattern;
             Resource::ImageManager* imageManager = resourceSystem->getImageManager();
             auto maps = std::make_shared<Resource::GeneratedMaps>(resourceSystem->getVFS(), std::move(config),
-                [imageManager](VFS::Path::NormalizedView path) { return imageManager->getImage(path); });
+                [imageManager](VFS::Path::NormalizedView path) -> osg::ref_ptr<osg::Image> {
+                    // Finding 1350: no map from the warning picture of a file cut off mid-read (it would be kept for
+                    // the session), and no read of it here, which the game would wait for.
+                    if (imageManager->isCutOff(path))
+                        return nullptr;
+                    osg::ref_ptr<osg::Image> image = imageManager->getImage(path);
+                    return imageManager->isCutOff(path) ? nullptr : image;
+                });
             mGeneratedMaps = maps.get();
             imageManager->setGeneratedMaps(std::move(maps));
             Log(Debug::Info) << "Generated normal maps: level " << mGeneratedMaps->level() << ", budget "

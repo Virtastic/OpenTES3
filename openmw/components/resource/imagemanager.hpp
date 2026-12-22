@@ -53,6 +53,8 @@ namespace Resource
         /// Finding 1350: once a frame, on the thread that draws. A picture whose read failed while the connection
         /// was away gets its real bytes when the page has them; the game never waits for one.
         void refillCutOff();
+        /// Whether this file could not be read and somebody wears the warning picture for it.
+        bool isCutOff(VFS::Path::NormalizedView path) const { return mCutOff.holds(path.value()); }
 
         osg::Image* getWarningImage();
 

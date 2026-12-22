@@ -48,6 +48,7 @@ int main() {
   auto a = l.standIn("textures/a.dds", false, make);
   CHECK(l.standIn("textures/a.dds", false, make) == a);            // every user of the file shares it
   CHECK(l.standIn("textures/b.dds", false, make) != a);            // and no other file does; nobody holds b
+  CHECK(l.holds("textures/a.dds") && !l.holds("textures/b.dds"));    // no relief is made from a warning picture
   int page = 0, loads = 0;
   auto real = std::make_shared<Image>(); real->w = 256; real->h = 128; real->pf = 7; real->mips = { 2, 3 }; std::memset(real->d, 5, 4);
   std::shared_ptr<Image> answer = a;                                // still cut off: the loader hands out the stand-in again
@@ -60,7 +61,7 @@ int main() {
   answer = real; CHECK(l.refill(ready, get) == 1);
   CHECK(a->w == 256 && a->h == 128 && a->pf == 7 && a->mips.size() == 2 && a->data()[3] == 5);
   CHECK(a->data() != real->data() && a->count == 1);                // its own bytes, and the renderers see a change
-  CHECK(l.size() == 0);
+  CHECK(l.size() == 0 && !l.holds("textures/a.dds"));               // and one from the real picture may be
   // a broken file, all of it here: a few tries, then it stays as it is
   auto c = l.standIn("textures/c.dds", false, make); answer = c; loads = 0;
   for (int i = 0; i < 50; ++i) l.refill(ready, get);
@@ -76,5 +77,9 @@ test('engine: a cut-off file gets its stand-in, the frame fills it, and it never
   srcMatch(im, /if \(mVFS->exists\(path\)\)\s*\{\s*noteTransientLoadFailure\(\);\s*return mCutOff\.standIn\(/);
   srcMatch(im, /void ImageManager::refillCutOff\(\)[\s\S]*?__omwSoon[\s\S]*?mCutOff\.refill\(/);
   srcMatch(read('apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /getImageManager\(\)->refillCutOff\(\);/);
+  // The relief of a texture is made from its picture and kept for the session: never from the purple one, and never by a
+  // read the game would wait for.
+  srcMatch(read('apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /if \(imageManager->isCutOff\(path\)\)\s*return nullptr;\s*[^;]*getImage\(path\);\s*return imageManager->isCutOff\(path\) \? nullptr : image;/);
+  srcMatch(read('components', 'resource', 'generatedmaps.cpp'), /mLoadDiffuse\([^;]*;\s*if \(!image\)[^\n]*\n\s*return false;/);
   srcMatch(read('components', 'resource', 'scenemanager.cpp'), /if \(mTextureAtlas && canOptimize\(path\.value\(\)\) && transientLoadFailures\(\) == failures\)/);
 });
