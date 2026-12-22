@@ -19,7 +19,7 @@ the quest matrix. Ids and stage numbers only. The town, wilderness and Daedric s
 No known defect is open in these three lines. 25 plans carry finding 471 or 503 (a friend refused although they missed nothing),
 14 carry 505 (a friend credited the writer's failure), 4 carry 504 (a reward lost), 4 carry 480 (cures cast on an NPC or a creature), and one
 each 469, 500, 501 and 502; a plan can carry several.
-35 plans are in a scenario that is written and has never been run (s1410 to s1416, s1420, s1761).
+36 plans are in a scenario that is written and has never been run (s1410 to s1416, s1420, s1761 to s1763).
 
 ## How deep this went
 
@@ -81,7 +81,7 @@ each 469, 500, 501 and 502; a plan can carry several.
 | tt_compassion (100, 200) | 1 private kill, 1 item | played: s484 | fixed 505 | test | read | bulfim_gra_shugarz: cured on each character's own copy, by the potion given in dialogue, or by a spell since 480. Before 505, 200 (she died) reached only a friend already at 100 |
 | tt_curingtouch (100, 200) | 1 private kill | fixed 480 | fixed 505 | test | read | lette is cured on each character's own copy; the potion given in dialogue always worked, a cure cast on her only since 480; a stranger's cure takes nothing away. 200 (she died) stays with the one who reports it. Written, never run: s1762 (cured by a spell), s1761 (she dies for one of two friends) |
 | tt_dagonfel (100) | 1 item | read | read | test | read |  |
-| tt_diseasecarrier (100, 110) | 1 private kill, 1 item | read | fixed 505 | test | fixed 469 | tanusea veloth is sent away by a script of the character's own (TeleportTanusea); finding 469 covers a relog in between |
+| tt_diseasecarrier (100, 110) | 1 private kill, 1 item | read | fixed 505 | test | fixed 469 | tanusea veloth is sent away by a script of the character's own (TeleportTanusea); finding 469 covers a relog in between. Written, never run: s1763 |
 | tt_falseincarnate (100) | 1 private kill, 1 item | played: s1165 | fixed 471, 504 | test | read | three lines write 100 and one adds potions: each member reports for themselves |
 | tt_felmscleaver (100, 110) | 1 item | read | read | test | read |  |
 | tt_fieldskummu (100) | 1 item | played: s1160 | read | test | read |  |
