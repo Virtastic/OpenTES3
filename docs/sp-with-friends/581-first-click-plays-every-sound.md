@@ -9,4 +9,6 @@
 - **Fix (OT3-1918):** the page keeps each sound started while the clock stands, with the time it would be over. Just
   before the clock runs, those already over are cut off. Loops and sounds that would still be sounding are kept. The
   engine still counts the others out, so nothing waits on them.
-- **Proof:** `loadingquiet.test.ts`, failing before. Page only.
+- **Proof:** `loadingquiet.test.ts`, failing before. Page only. One browser run each, with the first click 25
+  seconds after the start, did not show the difference: only two sounds had started, and both pages were equally loud
+  after the click.

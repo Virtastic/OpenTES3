@@ -20,3 +20,7 @@
   runs the same timer once a second.
 - **Proof:** `loadingquiet.test.ts` (8 tests, 7 failing before). Page only: no engine rebuild. s1831 is written, not
   run.
+- **In a browser** (headless Chromium, software drawing, the live engine, single player started in Seyda Neen, measured
+  at the speakers): the old page was heard behind the loading screen in both runs (peaks 0.0137 and 0.0221). The new
+  page was silent behind it and heard after it (0.0409). At the title menu neither page started a sound in 65 seconds,
+  so title music could not be compared. No online join was measured.
