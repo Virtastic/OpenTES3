@@ -1690,7 +1690,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
 
   // Deliver swings that were parked while a cell had no simulator (combat.ts `hold`). Wired
   // here because the world is built before the combat relay and neither should import the other.
-  world.onHolderGained = (cellKey) => combat.flushCell(cellKey);
+  world.onHolderGained = (cellKey) => { combat.flushCell(cellKey); quests.replayHolds(cellKey); }; // finding 866
 
   // OT3-91: helpers (party members the quest credit gave nothing) are paid gold, via the ledger.
   const helperRewards = new HelperRewards({

@@ -2398,6 +2398,10 @@ do
     { ref = visitor, x = 300, y = 300, z = 0, hp = { c = 8, b = 40 } } } } })
   actors.handlers.MP_ActorAI({ ref = comp, cellKey = '0,0', epoch = 0, follow = 3 })
   actors.handlers.MP_ActorAI({ ref = hurt, cellKey = '0,0', epoch = 2, combat = 3 })
+  -- Finding 866: two in a conversation; one of the talkers says goodbye before the cell is loaded.
+  actors.handlers.MP_ActorAI({ ref = fresh1, cellKey = '0,0', epoch = 0, hold = true, by = 3, again = true })
+  actors.handlers.MP_ActorAI({ ref = visitor, cellKey = '0,0', epoch = 0, hold = true, by = 3, again = true })
+  actors.handlers.MP_ActorAI({ ref = visitor, cellKey = '0,0', epoch = 0, hold = false })
   env.calls.events = {}
   tick(6)
   local s = lastSnap()
@@ -2417,6 +2421,7 @@ do
   check('...with the health and the mood it had', st ~= nil and st.hp.c == 12 and st.ai and st.ai.fight == 90)
   check('one that died after its last snapshot lies there, and is not given its health back', #slain.moves == 1 and slain.moves[1].pos.x == 800 and got(slain, 'mpSetStats') == nil)
   check('an actor the snapshot does not name is left alone', #fresh1.moves == 0 and got(fresh1, 'mpSetStats') == nil)
+  check('finding 866: one that was in a conversation is parked again, and not moved for it', got(fresh1, 'MP_DialogueHold') ~= nil and got(fresh1, 'MP_DialogueHold').on == true)
   tick()
   check('the snapshot is applied once', #hurt.moves == 1)
   check('a fight waits for the body of the player', got(hurt, 'StartAIPackage') == nil and got(hurt, 'MP_ScriptOrderSelf') == nil)
@@ -2431,6 +2436,9 @@ do
   s = lastSnap()
   check('later snapshots are of the actors themselves', s ~= nil and rowOf(s, hurt) ~= nil and rowOf(s, hurt).x == 100, s and tostring(#s) or 'none')
   check('one that has still not come (disabled, not loaded) keeps its row', rowOf(s, visitor) ~= nil and rowOf(s, visitor).x == 300)
+  W.activeActors = { hurt, comp, fresh1, slain, visitor }; tick()
+  check('finding 866: ...and one whose talker has left is not parked', got(visitor, 'mpSetStats') ~= nil and (got(visitor, 'MP_DialogueHold') or {}).on ~= true)
+  W.activeActors = { hurt, comp, fresh1, slain }; tick()
   -- Finding 863: a fight or a chase the server says again (`again`) to a new engine.
   local function order(o) local d; for _, e in ipairs(o.events) do if e.n == 'MP_ScriptOrderSelf' then d = e.d end end; o.events = {}; return d end
   order(fresh1); order(hurt)

@@ -1417,7 +1417,7 @@ function actors.applyWaiting(cellKey, cell, live, frame)
             if not w.carried then actors.applyEntryPose(obj, w.snap, cellKey) end
             if not dying[obj.id] then actors.applyEntryState(obj, w.snap) end
         end
-        for _, what in ipairs({ 'travel', 'follow', 'combat' }) do
+        for _, what in ipairs({ 'travel', 'follow', 'combat', 'hold' }) do
             if w[what] then actors.handlers.MP_ActorAI(w[what]) end
         end
     end) end
@@ -2989,9 +2989,10 @@ function actors.noteCrimeFoe(obj, data)
 end
 actors.handlers.MP_ActorAI = function(data)
     local obj = actorOf(data)
-    if mp.isSystem() and not (obj and actors.scriptsUp(obj)) and data.position == nil and data.done ~= true and data.hold == nil then
+    if mp.isSystem() and not (obj and actors.scriptsUp(obj)) and data.position == nil and data.done ~= true then
         -- Finding 862: not here yet; its last word of each kind is acted on when it is.
-        local what = type(data.travel) == 'table' and 'travel' or data.combat ~= nil and 'combat' or 'follow'
+        local what = type(data.travel) == 'table' and 'travel' or data.combat ~= nil and 'combat'
+            or data.hold ~= nil and 'hold' or 'follow'
         if actors.awaitActor(data.cellKey, data, what, data) then return end
     end
     if not obj then return end
@@ -3015,7 +3016,9 @@ actors.handlers.MP_ActorAI = function(data)
         -- in that cell, with the talker's body in the same cell and within DIALOGUE_HOLD_REACH,
         -- is parked: a forged lock on a far NPC froze it for everyone. Letting go always passes.
         local talker = data.hold == true and data.by ~= nil and deps.playerObjOf and deps.playerObjOf(data.by) or nil
-        if data.hold == true and (not shared.inClaimedCell(obj, data.cellKey)
+        -- Finding 866: `again`, the server repeating to a new engine a hold it took before: judged then, and the
+        -- actor may be on its way to where it stood this very frame, so it is not measured, nor turned (a move).
+        if data.hold == true and data.again ~= true and (not shared.inClaimedCell(obj, data.cellKey)
             or shared.bodyWithin(talker, obj, actors.DIALOGUE_HOLD_REACH) == false) then
             print('[mp] dialogue hold refused: ' .. tostring(obj.recordId) .. ' is not in reach of player ' .. tostring(data.by))
             return
@@ -3024,7 +3027,7 @@ actors.handlers.MP_ActorAI = function(data)
             -- FACE THE ONE TALKING. In single player the engine turns an NPC to the player on its
             -- greeting (actors.cpp updateGreetingState); here its "player" is the peer's dummy,
             -- so it kept its back to whoever spoke to it. Turned once, in place, toward their body.
-            local body = data.hold == true and data.by ~= nil and deps.playerObjOf and deps.playerObjOf(data.by) or nil
+            local body = data.hold == true and data.again ~= true and data.by ~= nil and deps.playerObjOf and deps.playerObjOf(data.by) or nil
             if body and body:isValid() then
                 local okT, cellArg, pos, yaw = pcall(function()
                     local d = body.position - obj.position

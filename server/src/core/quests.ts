@@ -3192,7 +3192,7 @@ export class Quests {
   // Wander on top of its stack, companion.lua) for as long as the lock is held.
   // `by`: who is talking, so the holder can turn the NPC to face them -- the engine's own
   // greeting turn (actors.cpp updateGreetingState) faces the PEER's dummy player, not them.
-  private holdForDialogue(ref: ObjRef, cellKey: string, hold: boolean, by?: number, vphase?: string): void {
+  private holdForDialogue(ref: ObjRef, cellKey: string, hold: boolean, by?: number, vphase?: string, again = false): void {
     const holderId = this.ctx.holderOf?.(cellKey);
     const holder = holderId === undefined ? undefined : this.ctx.roster.get(holderId);
     // Logged both ways: "they walked away while I talked" is either a hold nobody could take
@@ -3200,7 +3200,19 @@ export class Quests {
     log('info', 'quests.dialogue_hold', { ref: ref.key, cellKey, hold, holder: holder?.inWorld ? holder.name : null, vphase: vphase ?? null });
     if (!holder?.inWorld) return;
     holder.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, epoch: 0, hold, ...(hold && by !== undefined ? { by } : {}),
-      ...(vphase !== undefined ? { vphase } : {}) });
+      ...(vphase !== undefined ? { vphase } : {}), ...(again ? { again } : {}) });
+  }
+  /** Finding 866: the cell has another engine (the peer started again, another one took over): whoever is in a
+   *  conversation there stays parked. `again`: it stands as the snapshot has it, turned to its talker already. */
+  replayHolds(cellKey: string): void {
+    for (const talkers of this.dialogueLocks.values()) {
+      const said = new Set<string | undefined>(); // the original and a private copy are parked apart
+      for (const [playerId, t] of talkers) {
+        if (!t.parked || t.cellKey !== cellKey || said.has(t.vphase)) continue;
+        said.add(t.vphase);
+        this.holdForDialogue(t.ref, cellKey, true, playerId, t.vphase, true);
+      }
+    }
   }
 
   // OT3-278 outbox: a conversation that ended while the connection was already dead sent its

@@ -85,3 +85,27 @@ test('on the wire: an engine that reported the fight itself is not told it again
   await fence(near, p, 'after');
   assert.deepEqual(claims(p), []);
 });
+
+// Finding 866: whoever was talking or trading when the peer went down: the NPC was parked for them by the old engine.
+test('on the wire: a new sim peer is told which NPCs are in a conversation, and with whom', async (t) => {
+  const { peerIn, join } = await world(t);
+  const old = await peerIn('Peer');
+  const talker = await join('Talker', '0,0', 0);
+  const other = await join('Other', '0,0', 50);
+  const talk = async (c: TestClient, index: number, want: boolean) => {
+    c.sendEvent('DialogueLock', { cellKey: '0,0', ref: ref(index), want });
+    if (want) await c.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean; ref: { __refnum: { index: number } } }).granted
+      && (v as { ref: { __refnum: { index: number } } }).ref.__refnum.index === index);
+  };
+  await talk(talker, 11, true);
+  await talk(other, 12, true);
+  await talk(other, 12, false); // said goodbye
+  await fence(other, old.p, 'before');
+  old.p.close();
+  await talker.waitEvent('ActorAuthorityInfo', (v) => (v as { holderId?: number }).holderId === undefined);
+  const fresh = await peerIn('Peer2');
+  await fence(talker, fresh.p, 'after');
+  const holds = fresh.p.inbox.events.filter((e) => e.name === 'ActorAI').map((e) => e.value as { ref: { __refnum: { index: number } }; hold?: boolean; by?: number })
+    .filter((c) => c.hold !== undefined).map((c) => `${c.ref.__refnum.index}:${c.hold}:${c.by}`);
+  assert.deepEqual(holds, [`11:true:${talker.playerId}`]);
+});
