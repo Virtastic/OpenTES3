@@ -115,3 +115,51 @@ test('OT3-683: a read the worker never picked up is read on the page by a synchr
   const bad = new Function('XMLHttpRequest', `${fn[0]}; return syncRange;`)(make(404)) as (u: string, s: number, e: number) => Uint8Array;
   assert.throws(() => bad('u', 0, 10), /direct read HTTP 404/);
 });
+
+test('#268: readLocalChunk refreshes a stale FileSystemFileHandle snapshot on error or short read', { skip }, async () => {
+  const w = workerSrc();
+  const m = /async function readLocalChunk\(id, start, end\) \{[\s\S]*?\n      \}\n/.exec(w);
+  assert.ok(m, 'readLocalChunk helper');
+  const make = (handles: Map<number, unknown>, files: Map<number, unknown>) =>
+    new Function('handles', 'files', m[0] + '; return readLocalChunk;')(handles, files) as (id: number, s: number, e: number) => Promise<Uint8Array>;
+
+  const payload = Uint8Array.from([10, 20, 30, 40]);
+  const goodFile = {
+    size: payload.length,
+    slice: (s: number, e: number) => ({ arrayBuffer: async () => payload.slice(s, e).buffer }),
+  };
+
+  // 1. Stale cached File throws NotReadableError -> evict, re-call handle.getFile(), retry succeeds.
+  let getFileCalls = 0;
+  const staleErrFile = {
+    size: payload.length,
+    slice: () => ({ arrayBuffer: async () => { throw new Error('NotReadableError: file changed'); } }),
+  };
+  const h1 = new Map([[1, { getFile: async () => { getFileCalls++; return goodFile; } }]]);
+  const f1 = new Map<number, unknown>([[1, staleErrFile]]);
+  const got1 = await make(h1, f1)(1, 1, 3);
+  assert.deepEqual(got1, Uint8Array.from([20, 30]));
+  assert.equal(getFileCalls, 1, 'handle.getFile() called once to refresh');
+  assert.equal(f1.get(1), goodFile, 'fresh File cached');
+
+  // 2. Stale cached File returns a short read -> refresh and retry succeeds.
+  const shortFile = {
+    size: payload.length,
+    slice: () => ({ arrayBuffer: async () => new Uint8Array([99]).buffer }),
+  };
+  const f2 = new Map<number, unknown>([[1, shortFile]]);
+  const got2 = await make(h1, f2)(1, 0, 4);
+  assert.deepEqual(got2, payload);
+  assert.equal(getFileCalls, 2);
+
+  // 3. Failing retry evicts the broken snapshot so later reads can still recover.
+  const brokenH = new Map([[2, { getFile: async () => staleErrFile }]]);
+  const f3 = new Map<number, unknown>([[2, staleErrFile]]);
+  await assert.rejects(() => make(brokenH, f3)(2, 0, 4), /NotReadableError/);
+  assert.equal(f3.has(2), false, 'broken snapshot evicted from files cache');
+
+  // 4. mountBlob (no handle in handles) still reads normally and surfaces errors directly.
+  const f4 = new Map<number, unknown>([[3, goodFile], [4, staleErrFile]]);
+  assert.deepEqual(await make(new Map(), f4)(3, 0, 2), Uint8Array.from([10, 20]));
+  await assert.rejects(() => make(new Map(), f4)(4, 0, 2), /NotReadableError/);
+});

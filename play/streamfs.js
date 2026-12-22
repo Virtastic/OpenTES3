@@ -592,6 +592,36 @@
         }
         postMessage({ prefetched: m.id, fetched, chunks: jobs.length, tex: [...tex] });
       }
+      async function readLocalChunk(id, start, end) {
+        const h = handles.get(id);
+        let f = files.get(id);
+        if (!f) { f = await h.getFile(); files.set(id, f); }
+        const want = Math.max(0, Math.min(end, f.size) - start);
+        try {
+          const buf = new Uint8Array(await f.slice(start, end).arrayBuffer());
+          if (buf.byteLength === want || !h) return buf;
+        } catch (err) {
+          if (!h) throw err;
+        }
+        // A cached File snapshot from FileSystemFileHandle.getFile() can go stale on Windows/Chrome
+        // (NotReadableError or a short read). Drop the stale snapshot, re-open via the handle, and
+        // retry once so reads do not fail permanently until a tab refresh (#268).
+        files.delete(id);
+        try {
+          f = await h.getFile();
+          files.set(id, f);
+          const buf = new Uint8Array(await f.slice(start, end).arrayBuffer());
+          const freshWant = Math.max(0, Math.min(end, f.size) - start);
+          if (buf.byteLength < freshWant) {
+            files.delete(id);
+            throw new Error('local short read ' + buf.byteLength + '/' + freshWant);
+          }
+          return buf;
+        } catch (err) {
+          files.delete(id);
+          throw err;
+        }
+      }
       onmessage = async (e) => {
         const m = e.data;
         if (m.prefetch) { prefetchFiles(m); return; }
@@ -614,9 +644,7 @@
         try {
           let buf;
           if (m.id !== undefined) {
-            let f = files.get(m.id);
-            if (!f) { f = await handles.get(m.id).getFile(); files.set(m.id, f); }
-            buf = new Uint8Array(await f.slice(m.start, m.end).arrayBuffer());
+            buf = await readLocalChunk(m.id, m.start, m.end);
           } else {
             // Persistent chunk cache. The in-memory LRU dies with the page, so without this
             // every boot re-downloaded every byte the engine touched (~300MB measured). Keyed
