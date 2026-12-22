@@ -1,5 +1,12 @@
 # WebGPU key-coverage checker (pass 313)
 
+**Status 2026-12-22 (OT3-1833): built.** `wasm-build/webgpu/keycheck.mjs`, `keycheck.json` (the allow list and the
+switch table), `nif-materials.json` from `tools/nif-scan.mjs`, `server/test/webgpu-keycheck.test.ts`. It
+differs from the draft below in four ways: the materials and which meshes are worn, carried or enchantable come
+from the scan, with the engine's own texture classes and mesh fixes; two keys count as one when the template
+reads no define that differs; a gap may be allowed only when the nearest-key chain (OT3-1801) draws it; and
+an entry with two maps on one texture unit is refused. `node wasm-build/webgpu/keycheck.mjs --all` prints everything.
+
 OT3-1065, notes only. Head `433b19694`, 2026-12-13. Goal: a missing WebGPU permutation key is caught by
 `npm test`, not by a player who sees a blank mesh (or, since OT3-1787, a silent fall back to WebGL2).
 Today the only checks are the hand list itself (`wasm-build/webgpu/permutations.mjs`), browser captures

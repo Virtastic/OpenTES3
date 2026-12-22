@@ -316,7 +316,7 @@ export function terrainDefines({ normalMap = false, blendMap = false, specularMa
 // OT3-1174: the ripple map's layout per [Water] ripple map size (ripplestep.hpp layoutFor): 1024 at
 // 2.5 units a texel on mid and high, 512 at 5 on low (play/index.html TIER).
 export const RIPPLE_LAYOUTS = { 1024: { size: '1024.0', scale: f(2.5) }, 512: { size: '512.0', scale: f(5) } };
-const WATER = (refraction, realism = false, ripple = RIPPLE_LAYOUTS[1024], blur = true) => ({ // water.cpp:710-742, [Water] refraction = true, rain ripple detail = 2
+export const waterDefines = (refraction, realism = false, ripple = RIPPLE_LAYOUTS[1024], blur = true) => ({ // water.cpp:710-742, [Water] refraction = true, rain ripple detail = 2
   waterRefraction: refraction ? '1' : '0', rainRippleDetail: '2', rippleMapWorldScale: ripple.scale, rippleMapSize: ripple.size,
   sunlightScattering: '1', wobblyShores: '1', webWaterRealism: realism ? '1' : '0', reflectionBlurEnabled: blur ? '1' : '0', reflectionBlur: '0.006', ...STEREO,
 });
@@ -429,19 +429,19 @@ export function permutations() {
   }
   for (const blend of ['0', '1']) program('terrain_composite', { blendMap: blend, ...TERRAIN_TEXMAT }, `terrain composite blendMap=${blend}`); // material.cpp createPasses
   program('sky', { ...STEREO, ...SKY_TEXMAT }, 'sky'); // sky.cpp
-  program('water', WATER(true), 'water refraction'); // water.cpp:744
-  program('water', WATER(false), 'water no refraction');
-  program('water', WATER(true, true), 'water refraction realistic (OT3-1306)');
-  program('water', WATER(false, true), 'water no refraction realistic (OT3-1306)');
-  program('water', WATER(true, false, RIPPLE_LAYOUTS[512]), 'water refraction, 512 ripple map (low)'); // OT3-1174
-  program('water', WATER(false, false, RIPPLE_LAYOUTS[512]), 'water no refraction, 512 ripple map (low)');
+  program('water', waterDefines(true), 'water refraction'); // water.cpp:744
+  program('water', waterDefines(false), 'water no refraction');
+  program('water', waterDefines(true, true), 'water refraction realistic (OT3-1306)');
+  program('water', waterDefines(false, true), 'water no refraction realistic (OT3-1306)');
+  program('water', waterDefines(true, false, RIPPLE_LAYOUTS[512]), 'water refraction, 512 ripple map (low)'); // OT3-1174
+  program('water', waterDefines(false, false, RIPPLE_LAYOUTS[512]), 'water no refraction, 512 ripple map (low)');
   // OT3-1692 (WS1): water.cpp drops the 5-tap reflection blur when the reflection is sky only (exterior at
   // reflection detail 0, every web tier), so each water program also exists with the single tap.
   for (const r of [true, false]) {
     const tag = r ? 'water refraction' : 'water no refraction';
-    program('water', WATER(r, false, RIPPLE_LAYOUTS[1024], false), `${tag}, sky-only reflection`);
-    program('water', WATER(r, true, RIPPLE_LAYOUTS[1024], false), `${tag} realistic, sky-only reflection`);
-    program('water', WATER(r, false, RIPPLE_LAYOUTS[512], false), `${tag}, 512 ripple map (low), sky-only reflection`);
+    program('water', waterDefines(r, false, RIPPLE_LAYOUTS[1024], false), `${tag}, sky-only reflection`);
+    program('water', waterDefines(r, true, RIPPLE_LAYOUTS[1024], false), `${tag} realistic, sky-only reflection`);
+    program('water', waterDefines(r, false, RIPPLE_LAYOUTS[512], false), `${tag}, 512 ripple map (low), sky-only reflection`);
   }
   // shadow casting (mwshadowtechnique.cpp:937-947): one vertex shader, a fragment per alpha func
   const casting = [];

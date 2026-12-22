@@ -1,310 +1,38 @@
 {
- "format": "omw-nif-materials/1",
- "origin": "retail Morrowind/Tribunal/Bloodmoon BSA scan (pass 306, docs/graphics-overhaul/webgpu-permutation-scan.md), 2026-12-13: 7,318 NIFs, 34,762 drawables; one row per distinct ShaderVisitor material tuple, maps = { name: texture unit }",
+ "format": "omw-nif-materials/2",
+ "origin": "retail Morrowind/Tribunal/Bloodmoon BSA + ESM scan (wasm-build/webgpu/tools/nif-scan.mjs), meshfixes.yaml alpha entries applied: 7319 NIFs, 34190 drawables, 0 not walked to the end; one row per distinct ShaderVisitor material, maps = { name: texture unit }",
+ "fields": {
+  "doll": "an example mesh drawn on the character preview (body part, worn or held item)",
+  "gen": "a mesh whose diffuse gets a generated normal map (OT3-1157)",
+  "dollGen": "both",
+  "item": "an enchantable worn or held item",
+  "itemGen": "item and gen",
+  "glow": "a mesh the enchantment / spell-cast glow can reach"
+ },
  "tuples": [
-  {
-   "maps": {
-    "diffuseMap": 0
-   },
-   "alphaFunc": 519,
-   "blend": false,
-   "additive": false,
-   "particle": false,
-   "texmat": "",
-   "drawables": 28907,
-   "meshes": 6476,
-   "example": "meshes/m/probe_journeyman_01.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0
-   },
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": false,
-   "particle": false,
-   "texmat": "",
-   "drawables": 2371,
-   "meshes": 503,
-   "example": "meshes/l/light_com_lantern_01.nif"
-  },
-  {
-   "maps": {},
-   "alphaFunc": 519,
-   "blend": false,
-   "additive": false,
-   "particle": false,
-   "texmat": "",
-   "drawables": 1149,
-   "meshes": 380,
-   "example": "meshes/l/light_com_lantern_01.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0
-   },
-   "alphaFunc": 518,
-   "blend": true,
-   "additive": false,
-   "particle": false,
-   "texmat": "",
-   "drawables": 1007,
-   "meshes": 72,
-   "example": "meshes/f/flora_treedead_mh_01.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0
-   },
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": true,
-   "particle": true,
-   "texmat": "",
-   "drawables": 469,
-   "meshes": 190,
-   "example": "meshes/l/light_com_lantern_01.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0
-   },
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": true,
-   "particle": false,
-   "texmat": "",
-   "drawables": 278,
-   "meshes": 30,
-   "example": "meshes/w/magic_target_conjure.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0
-   },
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": false,
-   "particle": true,
-   "texmat": "",
-   "drawables": 178,
-   "meshes": 99,
-   "example": "meshes/l/light_com_candle_15.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0
-   },
-   "alphaFunc": 516,
-   "blend": true,
-   "additive": false,
-   "particle": false,
-   "texmat": "",
-   "drawables": 131,
-   "meshes": 53,
-   "example": "meshes/b/b_n_darkelf_f_barenziahh.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0
-   },
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": false,
-   "particle": false,
-   "texmat": "0",
-   "drawables": 55,
-   "meshes": 25,
-   "example": "meshes/o/contain_egg_kwama00.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0,
-    "envMap": 3
-   },
-   "alphaFunc": 519,
-   "blend": false,
-   "additive": false,
-   "particle": false,
-   "texmat": "",
-   "drawables": 54,
-   "meshes": 16,
-   "example": "meshes/x/ex_common_dormer_round.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0
-   },
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": true,
-   "particle": false,
-   "texmat": "0",
-   "drawables": 41,
-   "meshes": 21,
-   "example": "meshes/o/contain_egg_kwama00.nif"
-  },
-  {
-   "maps": {
-    "darkMap": 1,
-    "diffuseMap": 0
-   },
-   "alphaFunc": 519,
-   "blend": false,
-   "additive": false,
-   "particle": false,
-   "texmat": "",
-   "drawables": 30,
-   "meshes": 16,
-   "example": "meshes/m/misc_6th_ash_statue_01.nif"
-  },
-  {
-   "maps": {},
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": false,
-   "particle": false,
-   "texmat": "",
-   "drawables": 28,
-   "meshes": 24,
-   "example": "meshes/marker_light.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0,
-    "emissiveMap": 1
-   },
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": false,
-   "particle": true,
-   "texmat": "",
-   "drawables": 19,
-   "meshes": 9,
-   "example": "meshes/f/xact_bm_firelake00.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0,
-    "emissiveMap": 1
-   },
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": false,
-   "particle": false,
-   "texmat": "",
-   "drawables": 10,
-   "meshes": 10,
-   "example": "meshes/r/xice troll.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0
-   },
-   "alphaFunc": 519,
-   "blend": false,
-   "additive": false,
-   "particle": false,
-   "texmat": "0",
-   "drawables": 9,
-   "meshes": 8,
-   "example": "meshes/i/in_lava_1024_01.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0,
-    "envMap": 3
-   },
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": true,
-   "particle": false,
-   "texmat": "0",
-   "drawables": 8,
-   "meshes": 1,
-   "example": "meshes/e/magic_area_alt.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0,
-    "envMap": 3
-   },
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": false,
-   "particle": false,
-   "texmat": "",
-   "drawables": 5,
-   "meshes": 2,
-   "example": "meshes/i/in_strong_portal_chamber.nif"
-  },
-  {
-   "maps": {
-    "darkMap": 0
-   },
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": false,
-   "particle": true,
-   "texmat": "",
-   "drawables": 4,
-   "meshes": 2,
-   "example": "meshes/i/xact_rockslide01.nif"
-  },
-  {
-   "maps": {
-    "darkMap": 1,
-    "diffuseMap": 0
-   },
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": true,
-   "particle": false,
-   "texmat": "",
-   "drawables": 3,
-   "meshes": 1,
-   "example": "meshes/e/magic_area_myst.nif"
-  },
-  {
-   "maps": {
-    "darkMap": 1,
-    "diffuseMap": 0
-   },
-   "alphaFunc": 519,
-   "blend": true,
-   "additive": true,
-   "particle": false,
-   "texmat": "0,1",
-   "drawables": 2,
-   "meshes": 2,
-   "example": "meshes/e/frost_shield.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0
-   },
-   "alphaFunc": 516,
-   "blend": true,
-   "additive": false,
-   "particle": true,
-   "texmat": "",
-   "drawables": 2,
-   "meshes": 1,
-   "example": "meshes/l/light_logpile.nif"
-  },
-  {
-   "maps": {
-    "diffuseMap": 0,
-    "emissiveMap": 1
-   },
-   "alphaFunc": 519,
-   "blend": false,
-   "additive": false,
-   "particle": false,
-   "texmat": "",
-   "drawables": 2,
-   "meshes": 1,
-   "example": "meshes/wolf/head.nif"
-  }
+  { "maps": { "diffuseMap": 0 }, "alphaFunc": 519, "blend": false, "additive": false, "particle": false, "texmat": "", "drawables": 29110, "meshes": 6880, "example": "meshes/a/a_adamantium_boots_a.nif", "doll": "meshes/a/a_adamantium_boots_a.nif", "gen": "meshes/a/a_adamantium_boots_a.nif", "dollGen": "meshes/a/a_adamantium_boots_a.nif", "item": "meshes/a/a_adamantium_boots_a.nif", "itemGen": "meshes/a/a_adamantium_boots_a.nif", "glow": "meshes/a/a_adamantium_boots_a.nif" },
+  { "maps": { "diffuseMap": 0 }, "alphaFunc": 519, "blend": true, "additive": false, "particle": false, "texmat": "", "drawables": 1300, "meshes": 341, "example": "meshes/a/a_imperialchain _c_female.nif", "doll": "meshes/a/a_imperialchain _c_female.nif", "gen": "meshes/a/a_imperialchain _c_female.nif", "dollGen": "meshes/a/a_imperialchain _c_female.nif", "item": "meshes/a/a_imperialchain _c_female.nif", "itemGen": "meshes/a/a_imperialchain _c_female.nif", "glow": "meshes/a/a_imperialchain _c_female.nif" },
+  { "maps": { "diffuseMap": 0 }, "alphaFunc": 516, "blend": false, "additive": false, "particle": false, "texmat": "", "drawables": 1079, "meshes": 175, "example": "meshes/a/a_bear_helmet.nif", "doll": "meshes/a/a_bear_helmet.nif", "gen": "meshes/f/flora_bc_lilypad_01.nif", "dollGen": "", "item": "meshes/a/a_bear_helmet.nif", "itemGen": "", "glow": "meshes/a/a_bear_helmet.nif" },
+  { "maps": { "diffuseMap": 0 }, "alphaFunc": 518, "blend": true, "additive": false, "particle": false, "texmat": "", "drawables": 1007, "meshes": 72, "example": "meshes/f/act_bm_tree_01.nif", "doll": "", "gen": "meshes/f/act_bm_tree_01.nif", "dollGen": "", "item": "", "itemGen": "", "glow": "meshes/f/act_bm_tree_01.nif" },
+  { "maps": { "diffuseMap": 0 }, "alphaFunc": 519, "blend": true, "additive": true, "particle": true, "texmat": "", "drawables": 473, "meshes": 191, "example": "meshes/amalexia_summon.nif", "doll": "meshes/l/light_buglamp_01.nif", "gen": "meshes/f/active_blight_medium.nif", "dollGen": "", "item": "meshes/w/w_almalexia_scimitar.nif", "itemGen": "", "glow": "meshes/amalexia_summon.nif" },
+  { "maps": {}, "alphaFunc": 519, "blend": false, "additive": false, "particle": false, "texmat": "", "drawables": 407, "meshes": 164, "example": "meshes/a/a_bonemold_armun_an_helm.nif", "doll": "meshes/a/a_bonemold_armun_an_helm.nif", "gen": "", "dollGen": "", "item": "meshes/a/a_bonemold_armun_an_helm.nif", "itemGen": "", "glow": "meshes/a/a_bonemold_armun_an_helm.nif" },
+  { "maps": { "diffuseMap": 0 }, "alphaFunc": 519, "blend": true, "additive": true, "particle": false, "texmat": "", "drawables": 263, "meshes": 28, "example": "meshes/e/absorb.nif", "doll": "", "gen": "", "dollGen": "", "item": "", "itemGen": "", "glow": "meshes/f/active_akhul_steam.nif" },
+  { "maps": { "diffuseMap": 0 }, "alphaFunc": 519, "blend": true, "additive": false, "particle": true, "texmat": "", "drawables": 180, "meshes": 100, "example": "meshes/ashcloud.nif", "doll": "meshes/l/light_com_candle_15.nif", "gen": "meshes/ashcloud.nif", "dollGen": "", "item": "", "itemGen": "", "glow": "meshes/chimney_smoke02.nif" },
+  { "maps": { "diffuseMap": 0 }, "alphaFunc": 516, "blend": true, "additive": false, "particle": false, "texmat": "", "drawables": 113, "meshes": 52, "example": "meshes/a/a_almindoril_skins.nif", "doll": "meshes/a/a_almindoril_skins.nif", "gen": "meshes/a/a_almindoril_skins.nif", "dollGen": "meshes/a/a_almindoril_skins.nif", "item": "meshes/a/a_almindoril_skins.nif", "itemGen": "meshes/a/a_almindoril_skins.nif", "glow": "meshes/a/a_almindoril_skins.nif" },
+  { "maps": { "diffuseMap": 0, "envMap": 3 }, "alphaFunc": 519, "blend": false, "additive": false, "particle": false, "texmat": "", "drawables": 54, "meshes": 16, "example": "meshes/a/a_ebony_cuirass.nif", "doll": "meshes/a/a_ebony_cuirass.nif", "gen": "meshes/a/a_ebony_cuirass.nif", "dollGen": "meshes/a/a_ebony_cuirass.nif", "item": "meshes/a/a_ebony_cuirass.nif", "itemGen": "meshes/a/a_ebony_cuirass.nif", "glow": "meshes/a/a_ebony_cuirass.nif" },
+  { "maps": { "diffuseMap": 0 }, "alphaFunc": 519, "blend": true, "additive": false, "particle": false, "texmat": "0", "drawables": 54, "meshes": 24, "example": "meshes/f/active_bm_forcefield.nif", "doll": "", "gen": "meshes/f/active_bm_forcefield.nif", "dollGen": "", "item": "", "itemGen": "", "glow": "meshes/f/active_bm_forcefield.nif" },
+  { "maps": { "diffuseMap": 0 }, "alphaFunc": 519, "blend": true, "additive": true, "particle": false, "texmat": "0", "drawables": 35, "meshes": 21, "example": "meshes/e/lightning_area.nif", "doll": "", "gen": "meshes/f/bm_ice_wall.nif", "dollGen": "", "item": "", "itemGen": "", "glow": "meshes/f/bm_ice_wall.nif" },
+  { "maps": { "diffuseMap": 0, "darkMap": 1 }, "alphaFunc": 519, "blend": false, "additive": false, "particle": false, "texmat": "", "drawables": 30, "meshes": 16, "example": "meshes/f/furn_6th_ashstatue.nif", "doll": "", "gen": "meshes/f/furn_6th_ashstatue.nif", "dollGen": "", "item": "", "itemGen": "", "glow": "meshes/r/durzog.nif" },
+  { "maps": {}, "alphaFunc": 519, "blend": true, "additive": false, "particle": false, "texmat": "", "drawables": 20, "meshes": 16, "example": "meshes/anim_dancinggirl.nif", "doll": "", "gen": "", "dollGen": "", "item": "", "itemGen": "", "glow": "meshes/marker_prison.nif" },
+  { "maps": { "diffuseMap": 0, "emissiveMap": 1 }, "alphaFunc": 519, "blend": true, "additive": false, "particle": true, "texmat": "", "drawables": 19, "meshes": 9, "example": "meshes/f/act_bm_beast_parts.nif", "doll": "meshes/w/w_art_ice_mace.nif", "gen": "meshes/f/act_bm_water_parts.nif", "dollGen": "meshes/w/w_art_ice_mace.nif", "item": "meshes/w/w_art_ice_mace.nif", "itemGen": "meshes/w/w_art_ice_mace.nif", "glow": "meshes/f/act_bm_beast_parts.nif" },
+  { "maps": { "diffuseMap": 0, "emissiveMap": 1 }, "alphaFunc": 519, "blend": true, "additive": false, "particle": false, "texmat": "", "drawables": 10, "meshes": 10, "example": "meshes/f/act_bm_firelake00.nif", "doll": "", "gen": "meshes/r/udyrfrykte.nif", "dollGen": "", "item": "", "itemGen": "", "glow": "meshes/r/cr_draugr.nif" },
+  { "maps": { "diffuseMap": 0 }, "alphaFunc": 519, "blend": false, "additive": false, "particle": false, "texmat": "0", "drawables": 9, "meshes": 8, "example": "meshes/i/act_hot_oil_512.nif", "doll": "", "gen": "meshes/i/act_hot_oil_512.nif", "dollGen": "", "item": "", "itemGen": "", "glow": "meshes/i/act_hot_oil_512.nif" },
+  { "maps": { "diffuseMap": 0, "envMap": 3 }, "alphaFunc": 519, "blend": true, "additive": true, "particle": false, "texmat": "0", "drawables": 8, "meshes": 1, "example": "meshes/e/magic_area_alt.nif", "doll": "", "gen": "", "dollGen": "", "item": "", "itemGen": "", "glow": "" },
+  { "maps": { "diffuseMap": 0, "envMap": 3 }, "alphaFunc": 519, "blend": true, "additive": false, "particle": false, "texmat": "", "drawables": 5, "meshes": 2, "example": "meshes/i/in_strong_portal_chamber.nif", "doll": "", "gen": "", "dollGen": "", "item": "", "itemGen": "", "glow": "meshes/i/in_strong_portal_chamber.nif" },
+  { "maps": { "darkMap": 0 }, "alphaFunc": 519, "blend": true, "additive": false, "particle": true, "texmat": "", "drawables": 4, "meshes": 2, "example": "meshes/i/act_rockslide01.nif", "doll": "", "gen": "", "dollGen": "", "item": "", "itemGen": "", "glow": "meshes/i/act_rockslide01.nif" },
+  { "maps": { "diffuseMap": 0, "darkMap": 1 }, "alphaFunc": 519, "blend": true, "additive": true, "particle": false, "texmat": "0,1", "drawables": 3, "meshes": 3, "example": "meshes/e/fire_shield.nif", "doll": "", "gen": "", "dollGen": "", "item": "", "itemGen": "", "glow": "" },
+  { "maps": { "diffuseMap": 0, "darkMap": 1 }, "alphaFunc": 519, "blend": true, "additive": true, "particle": false, "texmat": "", "drawables": 3, "meshes": 1, "example": "meshes/e/magic_area_myst.nif", "doll": "", "gen": "", "dollGen": "", "item": "", "itemGen": "", "glow": "" },
+  { "maps": { "diffuseMap": 0 }, "alphaFunc": 516, "blend": true, "additive": false, "particle": true, "texmat": "", "drawables": 2, "meshes": 1, "example": "meshes/l/light_logpile.nif", "doll": "", "gen": "", "dollGen": "", "item": "", "itemGen": "", "glow": "" },
+  { "maps": { "diffuseMap": 0, "emissiveMap": 1 }, "alphaFunc": 519, "blend": false, "additive": false, "particle": false, "texmat": "", "drawables": 2, "meshes": 1, "example": "meshes/wolf/head.nif", "doll": "meshes/wolf/head.nif", "gen": "", "dollGen": "", "item": "", "itemGen": "", "glow": "meshes/wolf/head.nif" }
  ]
 }
