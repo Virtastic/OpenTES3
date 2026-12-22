@@ -29,6 +29,7 @@ import os, { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
+import { wantsFirefox, spawnFirefox, bidiUrl, bidiAsCdp } from './firefox-cdp.mjs';
 import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, fallbackVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor, gpuErrorNote } from './gpu-modes.mjs'; // OT3-256, OT3-960, OT3-2467
 import { bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
 
@@ -699,7 +700,9 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   const url = gpuMode && opts.rawPath === undefined && opts.url === undefined ? withRenderer(gameUrl, gpuMode) : gameUrl;
   // opts.chromeArgs (OT3-257 s989): extra Chrome switches for this client only, e.g. the
   // uncapped frame rate a renderer comparison needs (--disable-gpu-vsync --disable-frame-rate-limit).
-  const chrome = spawn(CHROME, [
+  // HARNESS_BROWSER=firefox (or opts.browser): this client in Firefox, driven through the same calls (firefox-cdp.mjs).
+  const fx = wantsFirefox(opts);
+  const chrome = fx ? await spawnFirefox({ profile, webgpu: !!gpuMode, prefs: opts.firefoxPrefs }) : spawn(CHROME, [
     '--headless=new', ...glArgs, ...(Array.isArray(opts.chromeArgs) ? opts.chromeArgs : []),
     // --no-sandbox only off the developer machine: Chrome's sandbox needs user namespaces
     // that a CI VM usually does not grant, and it fails to launch at all rather than warning.
@@ -806,6 +809,7 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     chrome.stderr.on('data', (d) => {
       const m = String(d).match(/DevTools listening on (ws:\/\/\S+)/);
       if (m) wsUrl = m[1];
+      if (fx) wsUrl ??= bidiUrl(d);
     });
     // 60s, not 15: with a retail client already resident (~1.5 GB) the machine is under
     // memory pressure, and Chrome's own startup — before it ever prints the DevTools
@@ -817,10 +821,11 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // failed launch leaked BOTH the stillborn Chrome and its profile dir — 62 of them had
     // piled up under /var/folders from this session alone, and each leaked browser makes the
     // next launch likelier to fail the same way.
-    if (!wsUrl) { handle.close(); throw new Error('Chrome CDP endpoint never came up (60s)'); }
+    if (!wsUrl) { handle.close(); throw new Error(`${fx ? 'Firefox BiDi' : 'Chrome CDP'} endpoint never came up (60s)`); }
 
-    const browser = new WebSocket(wsUrl);
-    await new Promise((res, rej) => {
+    const [winW, winH] = (process.env.OMW_HARNESS_WINDOW || currentWindowSize || '640,360').split(',').map(Number);
+    const browser = fx ? await bidiAsCdp(wsUrl, { width: winW, height: winH }) : new WebSocket(wsUrl);
+    if (!fx) await new Promise((res, rej) => {
       browser.addEventListener('open', res, { once: true });
       browser.addEventListener('error', () => rej(new Error('CDP ws error')), { once: true });
     });
@@ -1422,7 +1427,7 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       }
       // OT3-960: a WebGPU client on a software adapter fails (except the SwiftShader mode), and
       // HARNESS_GPU=intel|nvidia (run-harness.sh HARNESS_GPU_VENDOR) requires that GPU's adapter.
-      const bad = allowFb ? fallbackVerdict(allowFb, d) : rendererVerdict(gpuMode, d, { vendor: requiredVendor() });
+      const bad = allowFb ? fallbackVerdict(allowFb, d) : rendererVerdict(gpuMode, d, { vendor: fx ? null : requiredVendor() });
       if (bad) { handle.close(); throw new Error(`[${name}] ${what}: ${bad}\n--- last logs ---\n${handle.logTail()}`); }
       const tag = rendererTag(d);
       // OT3-960: the adapter per client (handle.renderer.adapterInfo), the engine's own once it has one.

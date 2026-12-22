@@ -52,6 +52,13 @@ cd "$SRC"
 # the ones that have a ticket are counted apart as known (gpu-modes.mjs KNOWN_GPU_ERRORS). A note only.
 HARNESS_RENDERER="${HARNESS_RENDERER:-webgl2}"
 case "$HARNESS_RENDERER" in webgl2|webgpu|both) ;; *) echo "FATAL: HARNESS_RENDERER must be webgl2, webgpu or both (got $HARNESS_RENDERER)"; exit 1;; esac
+# HARNESS_BROWSER=firefox: every client runs in Mozilla's Firefox instead of Chrome, driven over WebDriver BiDi
+# (wasm-build/firefox-cdp.mjs: which prefs are set, and what a player does not have). It adds Firefox and weston to the
+# image (FIREFOX=1). webgpu: windowless, on the box's Vulkan driver. webgl2: on a weston display, as a Linux player has.
+# Firefox does not say which adapter it has, so the software one (lavapipe) is kept out of its sight.
+HARNESS_BROWSER="${HARNESS_BROWSER:-chrome}"
+case "$HARNESS_BROWSER" in chrome|firefox) ;; *) echo "FATAL: HARNESS_BROWSER must be chrome or firefox (got $HARNESS_BROWSER)"; exit 1;; esac
+export HARNESS_BROWSER
 # HARNESS_IMAGE: the harness image to build and run (default openmw-harness-peer:local).
 # HARNESS_BUILD_IMAGE=0 runs that image as it is (one already built with WEBGPU=1, e.g.
 # openmw-harness-peer:webgpu on top of the same peer) instead of rebuilding it.
@@ -88,8 +95,9 @@ if [ "${HARNESS_PREPARED:-0}" != 1 ]; then
     echo "==> harness image $HARNESS_IMAGE on top of $PEER"
     docker tag "$PEER" openmw-simpeer:local
     WEBGPU_BUILD_ARG=""
+    FIREFOX_BUILD_ARG=""; [ "$HARNESS_BROWSER" = firefox ] && FIREFOX_BUILD_ARG="--build-arg FIREFOX=1"
     [ "$HARNESS_RENDERER" != webgl2 ] && WEBGPU_BUILD_ARG="--build-arg WEBGPU=1"
-    docker build --no-cache ${WEBGPU_BUILD_ARG} -t "$HARNESS_IMAGE" -f wasm-build/Dockerfile.harness-peer . >/dev/null
+    docker build --no-cache ${WEBGPU_BUILD_ARG} ${FIREFOX_BUILD_ARG} -t "$HARNESS_IMAGE" -f wasm-build/Dockerfile.harness-peer . >/dev/null
   fi
 fi
 
@@ -268,6 +276,11 @@ if [ "$HARNESS_RENDERER" = webgpu ]; then
   fi
 elif [ -n "$GPU_KIND" ]; then
   HARNESS_SMOKE_GL=angle-gpu
+fi
+if [ "$HARNESS_BROWSER" = firefox ]; then
+  GPU_ARGS="${GPU_ARGS:+$GPU_ARGS }-e HARNESS_BROWSER=firefox --shm-size=1g"
+  [ -z "$GPU_KIND" ] || GPU_ARGS="$GPU_ARGS -e VK_LOADER_DRIVERS_DISABLE=*lvp*"
+  echo "==> browser: Firefox (HARNESS_BROWSER=firefox)"
 fi
 if [ -n "$HARNESS_SMOKE_GL" ]; then GPU_ARGS="${GPU_ARGS:+$GPU_ARGS }-e SMOKE_GL=$HARNESS_SMOKE_GL"; fi
 # OT3-960: an explicit HARNESS_GPU names the GPU, so every WebGPU client must be on that vendor's

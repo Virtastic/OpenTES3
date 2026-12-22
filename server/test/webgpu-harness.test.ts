@@ -221,7 +221,7 @@ test('OT3-960: a WebGPU client on a software adapter fails, the adapter is recor
   assert.equal(m.rendererTag({ chosen: 'webgpu', adapter: 'google/swiftshader', software: true }), 'webgpu adapter=google/swiftshader+software');
 
   const h = readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8');
-  srcMatch(h, /const bad = allowFb \? fallbackVerdict\(allowFb, d\) : rendererVerdict\(gpuMode, d, \{ vendor: requiredVendor\(\) \}\);/);
+  srcMatch(h, /const bad = allowFb \? fallbackVerdict\(allowFb, d\) : rendererVerdict\(gpuMode, d, \{ vendor: fx \? null : requiredVendor\(\) \}\);/);
   srcMatch(h, /adapterInfo: d \? d\.engineAdapter \|\| d\.adapterInfo \|\| null : null/);
   srcMatch(h, /\$\{rendererDetail\(d\)\} \(\$\{what\}\)`\);/);
   // run-harness: the client line still counts (its sed reads the tag before ' asked=')
