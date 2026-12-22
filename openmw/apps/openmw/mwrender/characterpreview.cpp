@@ -357,6 +357,11 @@ namespace MWRender
         light->setDiffuse(osg::Vec4(diffuseR, diffuseG, diffuseB, 1));
         light->setAmbient(osg::Vec4(ambientR, ambientG, ambientB, 1));
         light->setSpecular(osg::Vec4(0, 0, 0, 0));
+        // OT3-2527: what its metal mirrors: its own light, as in a room (RenderingManager::updatePbrLite), not the sky of the hour.
+        const osg::Vec3f env(ambientR, ambientG, ambientB);
+        stateset->addUniform(new osg::Uniform("pbrEnvSky", env));
+        stateset->addUniform(new osg::Uniform("pbrEnvHorizon", env));
+        stateset->addUniform(new osg::Uniform("pbrEnvGround", env * 0.5f));
         light->setConstantAttenuation(1.f);
         light->setLinearAttenuation(0.f);
         light->setQuadraticAttenuation(0.f);
