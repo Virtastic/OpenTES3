@@ -275,8 +275,8 @@ export interface Player {
   // Finding 361: the highest level-up refused for its rate (the client kept it): the next claim
   // one above it is a rate-held step, not a level_jump (playerstate.ts handleLevel).
   levelRefused?: number;
-  // When each bar's MAXIMUM last stepped (a level-up); one step per window per stat.
-  baseStepAt?: Partial<Record<'hp' | 'mp' | 'ft', number>>;
+  // How far each bar's MAXIMUM has stepped (level-ups) since `at`: a budget of points per window per stat.
+  baseStepAt?: Partial<Record<'hp' | 'mp' | 'ft', { at: number; sum: number }>>;
   // OT3-1090: when this session's character creation ended (ChargenComplete's edge): the health
   // maximum settles in the seconds around it (playerstate.ts creationHealth).
   chargenDoneAt?: number;

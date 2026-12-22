@@ -548,8 +548,8 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     // the claim: a player who levelled mid-session kept the old maximum on the avatar, the
     // body that actually fights, until they relogged. Accepted within a plausible step; a
     // jump beyond it is the modified-client shape and is refused, loudly.
-    // A level in Morrowind adds at most a few dozen points, minutes apart; the budget is one
-    // step of that size per stat per window, so ramping the maximum 50 points a tick to
+    // A level in Morrowind adds a few points, a few dozen at most; the budget is that many
+    // points per stat per window, so ramping the maximum 50 points a tick to
     // 2000 and "healing" to it is refused at the second step.
     const MAX_BASE = 2000, MAX_BASE_STEP = 60, BASE_STEP_WINDOW_MS = 10_000;
     // MAGICKA IS INTELLIGENCE TIMES A MULTIPLIER, and the multiplier jumps: a Breton Atronach is
@@ -584,6 +584,10 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       if (Math.abs(v.b - have.b) < 0.5) return undefined;
       const nowMs = Date.now();
       const steps = (player.baseStepAt ??= {});
+      // Finding 1124: the budget is the POINTS moved in the window, not one step whatever its size: two
+      // level-ups seconds apart are honest (finding 039), and the second one's 4 health was refused.
+      const step = Math.abs(v.b - have.b), last = steps[k];
+      const moved = last !== undefined && nowMs - last.at < BASE_STEP_WINDOW_MS ? last : { at: nowMs, sum: 0 };
       const racialMagicka = k === 'mp' && typeof intel === 'number' && v.b >= 1 && v.b <= Math.min(MAX_BASE, intel * MP_MULT_MAX);
       if (racialMagicka) return v.b;
       // OT3-2158 (finding 1120): and the MODIFIED Intelligence: a brewed Fortify Intelligence of
@@ -661,15 +665,14 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       // for CHARGEN_SETTLE_MS after its edge, a maximum up to what creation can make (half of the
       // ceiling's Strength plus Endurance, OpenMW's level-1 health) is the character's.
       if (k === 'hp' && creationHealth(ctx, player, nowMs, v.b)) {
-        steps[k] = nowMs;
+        steps[k] = { at: moved.at, sum: moved.sum + step };
         return v.b;
       }
-      if (v.b < 1 || v.b > MAX_BASE || Math.abs(v.b - have.b) > MAX_BASE_STEP
-        || (steps[k] !== undefined && nowMs - steps[k] < BASE_STEP_WINDOW_MS)) {
+      if (v.b < 1 || v.b > MAX_BASE || moved.sum + step > MAX_BASE_STEP) {
         noteGain(ctx, player, 'base_step', { stat: k, from: have.b, to: v.b });
         return undefined;
       }
-      steps[k] = nowMs;
+      steps[k] = { at: moved.at, sum: moved.sum + step };
       return v.b;
     };
     // A REST THAT WAS REFUSED HEALED NOBODY. The guest's engine restored their body for the

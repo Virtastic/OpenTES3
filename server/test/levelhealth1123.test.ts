@@ -30,3 +30,23 @@ test('a level-up under the sim peer: 45 + 4.3 health is stored, sent to the avat
   assert.equal((await again.get('c1123'))?.stats?.dynamic?.hp?.b, 49.3, 'the next login');
   await again.close();
 });
+
+// Finding 1124: two level-ups seconds apart (enough skill increases for both, two short rests) are honest
+// (finding 039 lets both levels in), and the second one's health was refused as base_step: one step per
+// ten seconds, whatever its size. The budget is the points, so a ramp to 2000 is still refused.
+test('finding 1124: the health of a second level-up seconds later is taken; a ramp is not', () => {
+  const doc = { stats: { level: 3, attributes: { strength: 47, endurance: 43 }, dynamic: { hp: { c: 45, b: 45 }, mp: { c: 40, b: 40 }, ft: { c: 170, b: 170 } } } };
+  const anomalies: string[] = [];
+  const ctx = { store: { getCached: () => doc, update: (_c: string, f: (d: typeof doc) => void) => f(doc) },
+    roster: { viewersAndPeers: () => {}, interest: { near: () => {} } }, peerFor: () => undefined, noteAnomaly: (_a: string, k: string) => anomalies.push(k) } as unknown as StateCtx;
+  const player = { id: 9, name: 'v', accountKey: 'acct-1124', charId: 'c1124', cellKey: '0,0', inWorld: true, peerStatsAt: Date.now(), peer: { sendEvent: () => {} } } as unknown as Player;
+  const claim = (b: number, d: number) => handleStateEvent(ctx, player, 'PlayerStatsDynamic', jsToL({ hp: { c: Math.floor(b), b, d } }) as never);
+  claim(49.3, 4.3);
+  claim(53.6, 4.3);
+  assert.equal(doc.stats.dynamic.hp.b, 53.6);
+  assert.deepEqual(anomalies, []);
+  claim(100, 46);
+  claim(150, 50);
+  assert.equal(doc.stats.dynamic.hp.b, 100, 'sixty points in ten seconds, as before');
+  assert.deepEqual(anomalies, ['base_step']);
+});
