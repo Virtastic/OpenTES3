@@ -44,6 +44,13 @@ async function lookAround(ctx, c) {
   }
 }
 
+/** The prewarm's phase once this boot draws: its list is read with the first recorded frame, and the join does not wait
+ *  for the device, so a phase 0 read before that says nothing. */
+export async function prewarmDrawing(c, what) {
+  await c.waitFor('Module._omw_wgpu_last_draws() > 0', 60_000, `${what}: the scene is drawn on WebGPU`);
+  return prewarm(c);
+}
+
 export default async function run(ctx) {
   if (!webgpuRun()) {
     ctx.log('NOTE: s1714 needs a WebGPU run (HARNESS_RENDERER=webgpu); not run');
@@ -56,7 +63,7 @@ export default async function run(ctx) {
   await c.dismissTour?.();
 
   // ---- Boot 1: cold.
-  const w1 = await prewarm(c);
+  const w1 = await prewarmDrawing(c, 'boot 1');
   ctx.log(`boot 1 prewarm ${JSON.stringify(w1)}`);
   assert.notEqual(w1.phase, -1, 'no Module._omw_wgpu_prewarm: an engine without OT3-1792, rebake');
   assert.equal(w1.phase, 0, `boot 1 (empty storage) prewarm phase ${w1.phase}, expected 0 (idle)`);
@@ -72,7 +79,7 @@ export default async function run(ctx) {
 
   // ---- Leg 3 (and the timing base): a reload with ?wgprewarm=0 -> phase 0.
   const ms0 = await reloadJoined(ctx, c, { search: { wgprewarm: 0 }, what: 'rejoined with ?wgprewarm=0' });
-  const w0 = await prewarm(c);
+  const w0 = await prewarmDrawing(c, '?wgprewarm=0');
   ctx.log(`?wgprewarm=0: Joined in ${ms0} ms, prewarm ${JSON.stringify(w0)}`);
   assert.equal(w0.phase, 0, `?wgprewarm=0: phase ${w0.phase}, expected 0 (the switch did not hold it off)`);
   assert.equal(w0.total, 0, `?wgprewarm=0: ${w0.total} keys prewarmed`);
@@ -82,7 +89,7 @@ export default async function run(ctx) {
 
   // ---- Boot 2: the prewarm.
   const ms2 = await reloadJoined(ctx, c, { search: { wgprewarm: null }, what: 'rejoined for boot 2 (prewarm on)' });
-  let w2 = await prewarm(c);
+  let w2 = await prewarmDrawing(c, 'boot 2');
   ctx.log(`boot 2: Joined in ${ms2} ms, prewarm ${JSON.stringify(w2)}`);
   if (w2.phase === 3) ctx.log(`NOTE: the loading screen stopped waiting for the prewarm (3 s) with ${w2.done}/${w2.total} done; the rest lands behind the game`);
   for (let i = 0; i < 30 && (w2.phase === 1 || w2.phase === 3); i++) { await ctx.sleep(1_000); w2 = await prewarm(c); }

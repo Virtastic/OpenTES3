@@ -152,3 +152,18 @@ test('s1716: the scan exemplar records are the ones placed', { skip }, async () 
   if (existsSync(scan)) for (const m of ['flora_treedead_mh_01.nif', 'ex_common_dormer_round.nif', 'in_strong_portal_chamber.nif', 'xice troll.nif', 'magic_area_alt.nif', 'magic_area_myst.nif', 'frost_shield.nif'])
     assert.ok(readFileSync(scan, 'utf8').includes(m), `${m} not in the scan`);
 });
+
+// A session can be Joined before its WebGPU device is there (s1997 on rc-2e333f58), and prewarmTick reads the list with
+// the first recorded frame: phase 0 before that is no answer, for the boot that must be ready nor for ?wgprewarm=0.
+test('s1714: the prewarm is read once the boot draws', { skip }, async () => {
+  const s = await load(fileOf('s1714'));
+  let drawing = false;
+  const c = { waitFor: async (e: string) => { drawing ||= /_omw_wgpu_last_draws\(\) > 0/.test(e); },
+    eval: async (e: string) => (/_omw_wgpu_prewarm\((\d)\)/.test(e) && drawing ? [1, 39, 4, 2, 0][Number(/\((\d)\) :/.exec(e)![1])]! : 0) };
+  assert.deepEqual(await s.prewarmDrawing(c, 'boot 2'), { phase: 1, total: 39, started: 4, done: 2, failed: 0 });
+  const src = readFileSync(fileOf('s1714'), 'utf8').split('export default')[1]!;
+  assert.equal(src.match(/await prewarmDrawing\(c, /g)?.length, 3, 'boot 1, ?wgprewarm=0 and boot 2');
+  const scene = readFileSync(SCENE, 'utf8');
+  assert.match(scene, /I\.pipelineStats\.beginFrame\(frameNumber\);\s*I\.prewarmTick\(\);/, 'the list is read in beginFrame');
+  assert.match(scene, /double omw_wgpu_last_draws\(\)/);
+});
