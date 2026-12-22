@@ -50,9 +50,17 @@ local placedFatigue = {}
 -- frame or two into it. Prod 2026-10-15..23: most avatar blows went out at strength 0 (16:00 on
 -- the 23rd, 84 of 155) whatever the owner held. So a press is kept until this body actually winds
 -- up, and the wind-up runs as long as the owner held the button (a tap stays a tap), capped.
-local strike = { down = false, pressAt = 0, holdS = 0, pending = false, windupAt = nil, deadline = 0 }
+local strike = { down = false, pressAt = 0, holdS = 0, pending = false, windupAt = nil, deadline = 0, spent = false }
 strike.MAX_HOLD_S, strike.START_WAIT_S = 1.5, 2.0
+-- OT3-1063 finding 425: A DEATH ENDS THE SWING. The killing blow's stagger never ends on a corpse, so
+-- the use latch (kept while staggered) and the pending press lived through the whole death wait and the
+-- body swung by itself the moment it respawned, at whoever stood there. Whatever was held is spent: the
+-- next swing needs a new press.
+function strike.die(useBit)
+    strike.pending, strike.windupAt, strike.down, strike.spent = false, nil, useBit == true, useBit == true
+end
 function strike.input(useBit, now)
+    if not useBit then strike.spent = false end
     if useBit and not strike.down then
         strike.down, strike.pressAt, strike.pending, strike.windupAt = true, now, true, nil
         strike.deadline = now + strike.START_WAIT_S
@@ -63,6 +71,7 @@ function strike.input(useBit, now)
 end
 -- `want` is what the raw input says this frame; returns whether use stays held.
 function strike.hold(want, body, now)
+    if strike.spent then return false end
     if not strike.pending then return want end
     if body == 'windup' and not strike.windupAt then strike.windupAt = now end
     if strike.down then return true end
@@ -510,6 +519,7 @@ return guard.script({
                 else
                     dn.holdDowned()
                     segs, owed, jumpDue = {}, 0, nil
+                    useLatch, strike.pending = false, false -- finding 425: a tap while down is no swing at the revive
                     stop()
                     return
                 end
@@ -523,7 +533,7 @@ return guard.script({
                 -- stuttered: a minimum-strength shot for 2 damage no matter how long the
                 -- owner held the button (measured 1.6 per arrow from a long bow). A bow held
                 -- a moment longer harms nothing; keep it for a bounded while.
-                local keepUse = input and bit(input.flags, 3) and now - inputAt <= USE_HOLD_S
+                local keepUse = input and bit(input.flags, 3) and not strike.spent and now - inputAt <= USE_HOLD_S
                 segs, spendPrev, doneInPrev, owed, jumpDue = {}, 0, false, 0, nil
                 stop()
                 if keepUse and not dn.protectedNow() then self.controls.use = 1 end
@@ -669,6 +679,9 @@ return guard.script({
             -- now because combat.lua no longer forwards a real swing while the peer holds
             -- the cell -- so a blow lands exactly once, here.
             local body = mp.upperBody(self.object)
+            local okDead, isDead = pcall(types.Actor.isDead, self)
+            isDead = okDead and isDead == true
+            if isDead then useLatch = false; strike.die(bit(input.flags, 3)) end -- finding 425
             self.controls.use = strike.hold(useLatch or bit(input.flags, 3), body, core.getRealTime()) and 1 or 0
             if dn.protectedNow() then self.controls.use = 0 end -- OT3-294: a protected body deals no blow
             -- WHAT THE BODY WAS DOING WHEN THE PRESS CAME, and a moment later (#159 s157: every
@@ -970,7 +983,7 @@ return guard.script({
                 end
             end
             if bit(data.flags, 2) and not timed then jumpLatch = true end
-            if bit(data.flags, 3) then useLatch = true end
+            if bit(data.flags, 3) and not strike.spent then useLatch = true end
             strike.input(bit(data.flags, 3), core.getRealTime())
         end,
     },

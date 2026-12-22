@@ -280,9 +280,13 @@ end
 local travelWatch = nil -- { cell, gold, until_ }
 local function goldCount() return types.Actor.inventory(self):countOf('gold_001') end
 
+-- True while the use control means nothing: a menu is open, or (OT3-1063 finding 425) we are dead. The
+-- death wait switches Fighting off, playercontrols.lua then stops writing controls.use, and a button
+-- down at the death read as held for the whole minute.
 local function uiModeOpen()
     local open = false
     pcall(function() open = I.UI.getMode() ~= nil end)
+    if not open then pcall(function() open = types.Actor.isDead(self) == true end) end
     return open
 end
 

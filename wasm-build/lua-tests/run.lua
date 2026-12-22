@@ -27982,6 +27982,99 @@ do
   package.loaded['scripts.mp.identity'] = nil
 end
 
+-- ====================================== OT3-1063 finding 425: the button held at a death must not swing at the respawn
+print('avatar.lua -- finding 425: a death ends the swing; the respawned body does not swing by itself')
+do
+  fresh()
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.util', 'openmw.nearby' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local now, dead, knocked, body, stance = 100, false, false, 'ready', 1
+  local bars = { hp = { current = 45, base = 45, modifier = 0 }, ft = { current = 7, base = 160, modifier = 0 }, mp = { current = 2, base = 60, modifier = 0 } }
+  local vmt = {}
+  local function V(x, y, z) return setmetatable({ x = x, y = y, z = z }, vmt) end
+  vmt.__sub = function(a, b) return V(a.x - b.x, a.y - b.y, a.z - b.z) end
+  vmt.__add = function(a, b) return V(a.x + b.x, a.y + b.y, a.z + b.z) end
+  vmt.__mul = function(a, k) return V(a.x * k, a.y * k, a.z * k) end
+  vmt.__index = { length = function(p) return math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) end }
+  local me = { controls = {}, position = V(0, 0, 0), object = { id = 'av425' }, enableAI = function() end,
+    rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+  package.loaded['openmw.self'] = me
+  package.loaded['openmw.core'] = { getRealTime = function() return now end, sendGlobalEvent = function() end, getGMST = function() return 0 end,
+    magic = { effects = { records = {} } } }
+  package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1 }, getStance = function() return stance end,
+    setStance = function(_, s) stance = s end, isDead = function() return dead end, isOnGround = function() return true end,
+    isSwimming = function() return false end, getEquipment = function() return {} end,
+    inventory = function() return { getAll = function() return {} end } end, activeSpells = function() return {} end,
+    stats = { dynamic = { health = function() return bars.hp end, fatigue = function() return bars.ft end, magicka = function() return bars.mp end },
+      attributes = {}, level = function() return {} end } }, NPC = { objectIsInstance = function() return false end } }
+  package.loaded['openmw.interfaces'] = { Combat = { addOnHitHandler = function() end } }
+  package.loaded['openmw.mp'] = mpStub({ upperBody = function() return body end, isKnockedDown = function() return knocked end,
+    isAttacking = function() return me.controls.use == 1 end })
+  package.loaded['openmw.util'] = { vector3 = V }
+  package.loaded['openmw.nearby'] = {}
+  package.loaded['scripts.mp.shared'] = nil
+  local seq = 0
+  local av
+  local USE, DRAWN = 8, 16
+  local function frame(bits)
+    now = now + 0.05
+    if bits then seq = seq + 1; av.eventHandlers.mpAvatarInput({ seq = seq, id = 1, move = 0, side = 0, yaw = 0, pitch = 0, flags = bits, simMs = 50 }) end
+    av.engineHandlers.onUpdate(0.05)
+    return me.controls.use
+  end
+  -- One death and respawn. heldUntil: frames of the wait the owner's use bit stays set; the
+  -- killing blow staggers (live 2026-12-18: staggered=true for the whole wait).
+  local function die(heldFrames)
+    me.controls = {}; dead, knocked, body = false, false, 'ready'
+    av = dofile('./openmw/files/data/scripts/mp/avatar.lua')
+    av.engineHandlers.onActive()
+    frame(DRAWN)
+    local pressed = frame(DRAWN + USE)
+    dead, knocked = true, true
+    local usedDead = 0
+    for i = 1, 100 do if frame(DRAWN + (i <= heldFrames and USE or 0)) == 1 and i > 1 then usedDead = usedDead + 1 end end
+    dead, knocked = false, false
+    local swung = 0
+    for i = 1, 20 do
+      if frame(DRAWN + (heldFrames >= 100 and i <= 3 and USE or 0)) == 1 then swung = swung + 1; body = 'windup' end
+    end
+    body = 'ready'
+    local again = frame(DRAWN + USE)
+    return pressed, usedDead, swung, again
+  end
+  local p, d, s, a = die(4)
+  check('finding 425: control: a living press swings', p == 1, tostring(p))
+  check('finding 425: no use reaches a dead body', d == 0, d .. ' of 100 frames')
+  check('finding 425: the respawned body does not swing the press its death cut off', s == 0, s .. ' frames of use')
+  check('finding 425: a fresh press after the respawn swings', a == 1, tostring(a))
+  p, d, s, a = die(100) -- the owner's bit stuck on for the whole wait (their Fighting switch is off)
+  check('finding 425: a use bit stuck on through the wait does not swing at the respawn either', d == 0 and s == 0, d .. ' / ' .. s)
+  check('finding 425: ...and the next real press does', a == 1, tostring(a))
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+
+  -- The sender: a corpse presses nothing (the control keeps its last value while Fighting is off).
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local fa = pl:find('\nlocal function uiModeOpen()', 1, true)
+  local fb = fa and pl:find('\nend\n', fa, true)
+  local corpse, mode = false, nil
+  local fchunk = fa and fb and loadstring(pl:sub(fa, fb + 4) .. '\nreturn uiModeOpen')
+  if check('finding 425: uiModeOpen is where this test expects it', fchunk ~= nil) ~= false and fchunk then
+    setfenv(fchunk, setmetatable({ I = { UI = { getMode = function() return mode end } }, self = {},
+      types = { Actor = { isDead = function() return corpse end } } }, { __index = _G }))
+    local held = fchunk()
+    check('finding 425: control: alive, no menu: the use bit counts', held() == false)
+    corpse = true
+    check('finding 425: a dead owner sends no use bit (input tier and fallback poses both ask uiModeOpen)', held() == true)
+  end
+  -- The engine: a resurrected body is not still reeling from the blow that killed it.
+  local cs = io.open('./openmw/apps/openmw/mwmechanics/creaturestats.cpp'):read('*a')
+  local r = cs:match('void CreatureStats::resurrect%(%)(.-)\n    }\n')
+  check('finding 425: resurrect() drops the hit recovery, the knockdown and the held attack',
+    r ~= nil and r:find('mHitRecovery = false;', 1, true) ~= nil and r:find('mKnockdown = false;', 1, true) ~= nil
+    and r:find('mAttackingOrSpell = false;', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
