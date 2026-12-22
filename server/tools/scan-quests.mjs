@@ -3029,6 +3029,24 @@ export function scan(files, opts = {}) {
     }
   }
   for (const q of Object.values(quests)) if (q.topics) for (const v of Object.values(q.topics)) v.sort();
+  // Finding 942: stage -> the topics its lines stand under (phase-quests.json `asked`), only where every writer is
+  // a line under a topic. Whoever heard one of them knows its topic; who knows none was moved there by party credit.
+  const asked = new Map(); // "quest:index" -> Set of topics, or null: a greeting or a script can write it too
+  const writes = (parsed, topic) => {
+    for (const st of parsed.stagesSet) {
+      const k = `${st.quest}:${st.index}`;
+      if (!quests[st.quest] || asked.get(k) === null) continue;
+      if (topic === undefined) asked.set(k, null); else asked.set(k, (asked.get(k) ?? new Set()).add(topic));
+    }
+  };
+  for (const id of db.scripts.keys()) writes(parse(id), undefined);
+  for (const dial of db.dials.values()) for (const info of dial.infos.values()) {
+    if (info.result) writes(parseScript(info.result), dial.type === 0 ? dial.id : undefined);
+  }
+  for (const [k, set] of asked) {
+    const at = k.lastIndexOf(':');
+    if (set) (quests[k.slice(0, at)].asked ??= {})[k.slice(at + 1)] = [...set].sort();
+  }
   // OT3-1063 (finding 086): stage -> the faction standing its writer gives with it (phase-quests.json
   // `standing`: { "<index>": { rep: { faction: n }, raise: [faction], join: [faction] } }). Every writer of the stage
   // counts: the reputation is the least any writer gives (a writer giving none makes it 0), and a

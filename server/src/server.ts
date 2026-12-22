@@ -36,6 +36,7 @@ import { passwordReset } from './net/admin/reset';
 import { deleteAccount } from './persist/erase';
 import { MAX_CLAIMS, PlayerStore, newJournalEpoch, repairBases, type ItemStateDoc } from './persist/playerstore';
 import { abilityRepairAtLogin } from './core/abilityrepair';
+import { stuckRepairAtLogin } from './core/stuckrepair';
 import { CellStore } from './persist/cellstore';
 import { Atomic } from './persist/atomic';
 import { LeaseStore } from './persist/leasestore';
@@ -2416,6 +2417,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-1063 finding 063: [persist] abilityRepair (report by default; apply is the maintainer's).
     abilityRepair: (charId, doc) => { abilityRepairAtLogin(config.persist.abilityRepair, contentTable, charId, doc,
       (fn) => playerStore.update(charId, (d) => { fn(d); repairBases(d); }, 'now'), (ev, f) => log('info', ev, f)); },
+    // OT3-1063 finding 942: only what the record itself proves.
+    stuckRepair: (charId, doc) => { stuckRepairAtLogin(config.persist.stuckRepair, {
+      stageAsked: (q, i) => contentTable.effectTables?.stageAsked?.get(`${q}:${i}`), stageTopics: (q, i) => contentTable.effectTables?.stageTopics?.get(`${q}:${i}`),
+      phaseRefId: (c, r) => contentTable.phaseRefId(c, r), phaseRefsOf: (id) => contentTable.phaseRefsOf(id),
+      killedOnce: contentTable.killedOnce, respawnQuestActors: contentTable.respawnQuestActors,
+    }, charId, doc, absGameHours(cellStore.worldM7().time), (fn) => playerStore.update(charId, fn, 'now'), (ev, f) => log('info', ev, f)); },
     worldPeer: () => worldPeerImpl(),
     peerFor: (ck) => peerForImpl(ck),
     isPeer: (p) => isPeerImpl(p),

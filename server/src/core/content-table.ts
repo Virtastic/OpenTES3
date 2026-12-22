@@ -65,7 +65,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
 const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
-  'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'keyItems', 'magic']);
+  'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'magic']);
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -82,6 +82,7 @@ interface ContentTableDoc {
   rewardArtifacts?: string[];
   // OT3-1063 finding 497 (quest-items.mjs): peaceful Respawn-flagged quest speakers placed once.
   respawnQuestActors?: string[];
+  killedOnce?: string[]; // finding 942
   /** Finding 783: keys of placed locks that an actor carries: each character lifts their own. */
   keyItems?: string[];
   // Every carryable item record id in the deployment's content (tools/gen-content-table.mjs).
@@ -336,6 +337,8 @@ export class ContentTable {
   readonly storyActors: ReadonlyMap<string, string[]>;
   /** Finding 497: story actors that respawn: their death in a character's own world passes (phase/respawndead.ts). */
   readonly respawnQuestActors: ReadonlySet<string>;
+  /** Finding 942: actors something asks exactly one death of, and that can die once only. */
+  readonly killedOnce: ReadonlySet<string>;
   readonly keyItems: ReadonlySet<string>;
   // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
   private storyKills = new Map<string, { quest: string; index: number }[]>();
@@ -410,6 +413,7 @@ export class ContentTable {
     this.rewardArtifacts = lower([...DEFAULT_REWARD_ARTIFACTS, ...(doc.rewardArtifacts ?? [])]);
     this.items = doc.items ? lower(doc.items) : undefined;
     this.stashes = lower(doc.stashes ?? []);
+    this.killedOnce = lower(Array.isArray(doc.killedOnce) ? doc.killedOnce : []);
     this.respawnQuestActors = lower(Array.isArray(doc.respawnQuestActors) ? doc.respawnQuestActors : []);
     this.keyItems = lower(Array.isArray(doc.keyItems) ? doc.keyItems : []);
     // Finding 497: the peer forks a blow on a story actor whatever its Respawn flag says.

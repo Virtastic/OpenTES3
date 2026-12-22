@@ -22,6 +22,8 @@
 //   questCarriers   - actor record id -> the quest items it carries (corpse loot);
 //   respawnQuestActors - peaceful Respawn-flagged quest speakers placed once (finding 497);
 //   questContainers - container record id -> the quest items it holds (container seeding);
+//   killedOnce     - actors a line or script asks ONE death of, that can die once only (finding 942): placed once,
+//                    no Respawn flag, in no levelled list, placed or raised by no script;
 //   keyItems       - the keys of placed locks that a placed actor carries (finding 783): kept in a living
 //                    NPC's pocket for each character, and not bound as a quest item is.
 //
@@ -44,6 +46,9 @@ const subOf = (rec, name) => rec.subs.find(([k]) => k === name)?.[1];
 const ITEM_CALL = /(?:getitemcount|removeitem)\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/gi;
 const REWARD_CALL = /\bplayer\s*->\s*additem\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/gi;
 const ARTIFACT_TYPES = new Set(['WEAP', 'ARMO', 'CLOT']);
+const DEAD_CALL = /\bgetdeadcount\s*,?\s*(?:"([^"]+)"|([^\s,"()=<>!]+))\s*\)?\s*(==|>=|>)\s*(\d+)/gi;
+const PLACE_CALL = /\bplaceat(?:pc|me)\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/gi;
+const RAISE_CALL = /(?:"([^"\r\n]+)"|([^\s,"]+))\s*->\s*resurrect\b/gi;
 const HOSTILE_FIGHT = 80; // forkrule.lua HOSTILE_FIGHT: such an actor fights in the shared world
 
 export function newState() {
@@ -60,7 +65,24 @@ export function newState() {
     respawners: new Set(), // finding 497: Respawn-flagged actors, AI Fight below 80
     speakers: new Set(), // finding 497: who a journal-writing INFO is filtered on
     keys: new Set(), // finding 783: the keys placed doors and containers name (KNAM)
+    deadAsked: new Map(), // finding 942: actor -> the most deaths of it anything asks for
+    exactlyOne: new Set(), // finding 942: actors something asks exactly one death of
+    raising: new Set(), scriptOf: new Map(), // finding 942: scripts that raise their own body, actor -> script
+    diesAgain: new Set(), // finding 942: Respawn-flagged, levelled, or placed or raised by a script
+    respawnsAny: new Set(), // finding 942: every Respawn-flagged actor, whatever its AI Fight
   };
+}
+
+/** Finding 942: the deaths a text asks for, and the actors it can put into the world again. */
+function deathsIn(text, state) {
+  for (const m of text.matchAll(DEAD_CALL)) noteDeadAsked(state, m[1] ?? m[2], Number(m[4]) + (m[3] === '>' ? 1 : 0), m[3] === '==');
+  for (const re of [PLACE_CALL, RAISE_CALL]) for (const m of text.matchAll(re)) state.diesAgain.add((m[1] ?? m[2]).trim().toLowerCase());
+}
+function noteDeadAsked(state, id, n, exact) {
+  id = String(id ?? '').trim().toLowerCase();
+  if (!id || !(n > 0)) return;
+  state.deadAsked.set(id, Math.max(n, state.deadAsked.get(id) ?? 0));
+  if (exact && n === 1) state.exactlyOne.add(id);
 }
 
 function itemsCalledIn(text, into, rewarded) {
@@ -86,12 +108,18 @@ export function collect(state, rec) {
   if (t === 'INFO') {
     const result = zs(subOf(rec, 'BNAM'));
     itemsCalledIn(result, state.checked, state.rewarded);
+    deathsIn(result, state);
     const speaker = zs(subOf(rec, 'ONAM')).toLowerCase();
     if (speaker && /\bjournal\b/i.test(result)) state.speakers.add(speaker);
     // Any Item filter: a line that depends on carrying it (Dren's note, a Hortator Choice that
     // leads to the stage later). The uniqueness bound keeps common items out.
     let filter; // the Item filter an INTV after it gives the count of
+    let dead; // finding 942: the same for a Dead filter
     for (const [k, v] of rec.subs) {
+      if (k === 'INTV' && dead && v.length >= 4) {
+        if ('023'.includes(dead.cmp)) noteDeadAsked(state, dead.id, v.readInt32LE(0) + (dead.cmp === '2' ? 1 : 0), dead.cmp === '0');
+        dead = undefined;
+      }
       if (k === 'INTV' && filter && v.length >= 4) {
         const n = v.readInt32LE(0) + (filter.cmp === '2' ? 1 : 0); // '2' is >, '3' is >=, '0' is =
         if ('023'.includes(filter.cmp) && n > (state.wanted.get(filter.id) ?? 0)) state.wanted.set(filter.id, n);
@@ -99,12 +127,20 @@ export function collect(state, rec) {
       if (k !== 'SCVR') continue;
       filter = undefined;
       const s = zs(v);
+      dead = s[1] === '6' ? { id: s.slice(5), cmp: s[4] } : undefined;
       if (s[1] === '5') { const id = s.slice(5).toLowerCase(); if (id) { state.checked.add(id); filter = { id, cmp: s[4] }; } }
     }
     return;
   }
   state.dialType = undefined;
-  if (t === 'SCPT') { itemsCalledIn(zs(subOf(rec, 'SCTX')), state.checked, state.rewarded); return; }
+  if (t === 'SCPT') { const text = zs(subOf(rec, 'SCTX')); itemsCalledIn(text, state.checked, state.rewarded); deathsIn(text, state);
+    if (/^\s*resurrect\b/im.test(text)) state.raising.add(zs(subOf(rec, 'SCHD')?.subarray(0, 32)).toLowerCase());
+    return;
+  }
+  if (t === 'LEVC') {
+    for (const [k, v] of rec.subs) if (k === 'CNAM') state.diesAgain.add(zs(v).toLowerCase());
+    return;
+  }
   if (ARTIFACT_TYPES.has(t)) {
     const id = zs(subOf(rec, 'NAME')).toLowerCase();
     if (id && zs(subOf(rec, 'ENAM'))) state.enchanted.add(id); else if (id) state.enchanted.delete(id);
@@ -141,6 +177,8 @@ export function collect(state, rec) {
     if (t !== 'CONT') {
       const flag = subOf(rec, 'FLAG'), ai = subOf(rec, 'AIDT');
       const respawns = flag?.length >= 4 && (flag.readUInt32LE(0) & (t === 'NPC_' ? 4 : 2)) !== 0;
+      state.scriptOf.set(id, zs(subOf(rec, 'SCRI')).toLowerCase());
+      if (respawns) state.respawnsAny.add(id); else state.respawnsAny.delete(id);
       if (respawns && ai?.length >= 3 && ai[2] < HOSTILE_FIGHT) state.respawners.add(id); else state.respawners.delete(id);
     }
   }
@@ -177,10 +215,13 @@ export function finish(state, keep = []) {
   // world. The peer lets a blow on a Respawn-flagged actor land in the shared world (forkrule.lua); these
   // fork instead (content-table.ts storyActors), or one player's kill takes them from every other.
   const respawnQuestActors = [...state.respawners].filter((id) => state.speakers.has(id) && state.placedRefs.get(id) === 1).sort();
+  // Finding 942: a count of 2 for one of these is never right, and no line has an answer to it.
+  const killedOnce = [...state.exactlyOne].filter((id) => state.deadAsked.get(id) === 1 && state.actorTypes.has(id) && state.placedRefs.get(id) === 1
+    && !state.diesAgain.has(id) && !state.respawnsAny.has(id) && !state.raising.has(state.scriptOf.get(id))).sort();
   const carried = new Set();
   for (const [owner, inv] of state.inventories) {
     if (state.actorTypes.has(owner) && (state.placedRefs.get(owner) ?? 0) > 0) for (const item of inv.keys()) carried.add(item);
   }
   const keyItems = [...state.keys].filter((id) => carried.has(id) && !set.has(id)).sort();
-  return { questItems, questCarriers, questContainers, respawnQuestActors, rewardArtifacts, keyItems, derived: derived.length };
+  return { questItems, questCarriers, questContainers, respawnQuestActors, killedOnce, rewardArtifacts, keyItems, derived: derived.length };
 }

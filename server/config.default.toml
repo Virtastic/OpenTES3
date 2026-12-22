@@ -738,6 +738,11 @@ viewIdleDays = 60
 #   value; core/abilityrepair.ts); "off" does neither. "apply" changes stored characters: a data
 #   operation for the maintainer (back up players.db first).
 abilityRepair = "report"
+# Finding 942: at login, put right a character that a defect fixed since the 2026-12-09 build left
+# stuck, only where the stored record proves it (core/stuckrepair.ts lists the cases).
+#   "apply" repairs and logs players.stuck_repair (character id, finding numbers, no names);
+#   "report" only logs what it would do; "off" does neither.
+stuckRepair = "apply"
 
 [limits]
 msgsPerSec = 60                   # per-session message token bucket

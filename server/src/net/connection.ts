@@ -314,6 +314,8 @@ export interface ServerCtx {
   /** OT3-1063 finding 063: judge (and per [persist] abilityRepair, repair) a stored character's
    *  base attributes lowered by a corpse's lost abilities, before the Welcome carries them. */
   abilityRepair?(charId: string, doc: PlayerDoc): void;
+  /** OT3-1063 finding 942: repair a stored character that a defect fixed since left stuck, where the record proves it. */
+  stuckRepair?(charId: string, doc: PlayerDoc): void;
   /** OT3-1063 finding 552: this id's character creation starts again from nothing. */
   creationRestarted?(charId: string): void;
   stateCtx: StateCtx;
@@ -3219,6 +3221,7 @@ export class Connection implements Peer {
     }
     // OT3-1063 finding 063: before the record (the client restores its attributes from it).
     if (doc?.appearance && !this.isSystem && !this.creationInProgress) this.ctx.abilityRepair?.(this.player.charId, doc);
+    if (doc?.appearance && !this.isSystem && !this.creationInProgress) this.ctx.stuckRepair?.(this.player.charId, doc);
     const record = doc && (doc.appearance || forceRecord)
       ? { ...doc, bounty: this.player.bounty ?? 0, ...(explored ? { explored } : {}),
           // OT3-278: what the server changed since the last declaration, [] = nothing; only

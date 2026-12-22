@@ -980,6 +980,25 @@ test('finding 470: a stage lists the topic its line stands under and the topics 
   assert.deepEqual(t.quests.q_blade.topics?.['40'], ['old tale', 'payment'], 'the question before the choice was read too');
 });
 
+// OT3-2198 (finding 942): who stands on a stage and knows none of the topics its lines are asked under never heard one.
+test('finding 942: a stage lists the topics it is asked under, only when nothing else can write it', () => {
+  const t = run([[
+    dial('q_ask', 4),
+    info({ id: 'n', name: true, text: 'Asked' }),
+    ...[10, 20, 30, 40].map((i) => info({ id: `s${i}`, index: i, text: 'So.', finished: i === 40 })),
+    dial('duties', 0),
+    info({ id: 'd1', text: 'Go.', result: 'Journal q_ask 10' }),
+    info({ id: 'd2', text: 'Well.', result: 'Journal q_ask 20' }),
+    info({ id: 'd3', text: 'Hm.', result: 'Journal q_ask 30' }),
+    dial('orders', 0),
+    info({ id: 'o1', text: 'Go.', result: 'Journal q_ask 10' }),
+    dial('greeting 1', 2),
+    info({ id: 'g1', text: 'You are back.', result: 'Journal q_ask 20' }),
+    scpt('askscript', 'Begin askscript\nJournal q_ask 30\nJournal q_ask 40\nEnd'),
+  ]]);
+  assert.deepEqual(t.quests.q_ask.asked, { 10: ['duties', 'orders'] }, '20 has a greeting, 30 and 40 a script');
+});
+
 // OT3-1593 (finding 129): a container's script that counts its own contents runs on the character's
 // client. Every chest is the character's own copy (OT3-82); the peer keeps the shared row, so on the
 // peer landDeedChest (HH_ReplaceDocs) never saw the fake deed a character put in, and
