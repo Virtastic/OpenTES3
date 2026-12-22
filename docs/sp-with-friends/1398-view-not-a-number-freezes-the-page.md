@@ -19,6 +19,11 @@
   - *Shown to be possible:* one object more than about 1e19 units away makes the scene's bounding sphere infinite, and the
     shadow view, which starts at the scene's edge, not a number, while the main picture is still right. Which object would be so
     far away is not known.
+  - *The same symptoms from either side (proved with OSG on the host):* a shadow view that is not a number hands its own view
+    point on as not a number, with a healthy main camera, so the full-detail island does not tell the main eye from the shadow's.
+    One object with a bad place, or at 1e30, is enough: the old test for "nothing to shadow" lets it through.
+  - *It repeats:* `s131` failed in both runs on fa9f1157 (script classes on and off) and passed on bada13b8 (2026-12-04). The host
+    still answered when the friend had come into the world, and no more once the friend was moved to the sea bed.
   - *Checked, no bad number:* the camera's sphere cast (5 million casts of the idle camera through Seyda Neen and past every solid retail model, 61
     million hits on single retail triangles, on the real Bullet in double precision); the arcsine of head tracking (300 million);
     the retail files (357,692 placed
@@ -38,5 +43,7 @@
 - **OSG's messages:** at most 200 in 10 seconds, then one line that says how many were not written. Fatal ones always pass.
 - **Proof:** `viewnan1398.test.ts` with `wasm-build/nanview-hosttest` (the engine's own terrain files): 7 checks fail on the old
   code. The guards of the cameras, bodies, shadow view and head are pinned in the source and passed the syntax gate; they have not run in an engine.
+- **`s131` names it too, also on an old build** (`_viewwatch.mjs`, `viewwatch1398.test.ts`): the page takes the engine's call stack at
+  the first bad line, and the run prints it with function names, the host's samples and the 70 lines before. Not run in a browser yet.
 - **Needs:** an engine rebake and a peer rebuild. Then `s131` and `s1481`: search their client logs for `Refused, not a number`.
   Plane OT3-2601.
