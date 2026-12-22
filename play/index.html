@@ -6584,6 +6584,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    // The HUD and sky textures ahead of both: every session reads them, few chunks (prod
                    // 2026-10-24: scroll, sun and stormy-sky .dds among the slow reads no prefetch named).
                    try { StreamFS.prefetchPaths(['scroll', 'compass', 'door_icon', 'tx_cursor', 'target', 'tx_sun_05', 'tx_sun_flash_grey_05', 'tx_sky_stormy', 'tx_stars'].map(function(n){ return 'textures/' + n + '.dds'; }), false); } catch (e) {}
+                   // Finding 662: WHAT A NEW CHARACTER'S MENUS SHOW, before the music: the race menu on the
+                   // dock draws every race, sex, head and hair the player tries, the beast races on a skeleton
+                   // of their own, and the class and birthsign menus a picture each. The boot set holds one
+                   // race; the others froze the game at each click (prod 2026-12: Morrowind.bsa@16-20, @204,
+                   // @232MB). About 24 MB beyond it, fetched while the ship is played.
+                   try {
+                     if (window.__omwNewGame) StreamFS.prefetchPaths(StreamFS.packed(/^(meshes\/(x?base_animkna\.(nif|kf)|b\/b_n_[^/]*\.nif)|textures\/(levelup|birthsigns)\/[^/]*\.dds)$/));
+                   } catch (e) {}
                    try { StreamFS.prefetchPaths(StreamFS.mounted(/^\/mwdata\/music\/explore\//i).concat(StreamFS.mounted(/^\/mwdata\/splash\//i)).map(function(p){ return p.slice(8); }), false); } catch (e) {}
                    release();
                  }, release);

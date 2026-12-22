@@ -1272,6 +1272,13 @@
     // Recording starts at init and ends with record(false) (index.html: when the boot is released).
     get chunk() { return CHUNK; },
     mounted(re) { return [...S.urlSrcs.keys()].filter((p) => re.test(p)); },
+    // The same for the files inside the mounted archives, by VFS path (what prefetchPaths takes).
+    // After the boot only: it reads the archives' directories, which the engine's start made local.
+    packed(re) {
+      const out = new Set();
+      for (const p of S.urlSrcs.keys()) if (/\.bsa$/i.test(p)) for (const n of (bsaDir(p) || new Map()).keys()) if (re.test(n)) out.add(n);
+      return [...out];
+    },
     record(on) { if (on) S.rec = S.rec || new Set(); else if (S.rec) { S.recDone = S.rec; S.rec = null; } },
     bootSet() {
       const byUrl = new Map();
