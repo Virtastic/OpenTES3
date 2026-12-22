@@ -173,7 +173,7 @@ import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
 import { MovedIndex, hereRow, placedHere, placeOf, touchedDestinations } from './phase/relocate';
-import { itemsOf, laid, layer, walked, withItems } from './phase/layers';
+import { itemsOf, laid, layer, walked, withItems, without } from './phase/layers';
 import { MAX_WALK_VARIANTS, type VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
 import { FollowerPacks } from './phase/followerpack';
@@ -1144,6 +1144,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.sharedWaits = (cellKey, mv) => withoutMenuWaits(cellKey, mv, contentTable.isMenuWait.bind(contentTable)); // finding 818
   world.hidByOwnScript = (cellKey, refKey, vars) => contentTable.hidByOwnScript(cellKey, refKey, vars); // finding 887
   world.charMemberVars = (charId, cellKey) => withoutMenuWaits(cellKey, playerStore.getCached(charId)?.memberVars?.[cellKey], contentTable.isMenuWait.bind(contentTable));
+  world.keepWays = (charId, cellKey) => { // finding 886: a fact written before the guard in capture.ts
+    const facts = playerStore.getCached(charId)?.facts?.[cellKey];
+    for (const r of contentTable.openedWay(cellKey, facts)) {
+      if (facts?.[r]?.t !== 'disabled') continue;
+      const next = without(facts[r], 'disabled');
+      const ok = changeFact(charId, cellKey, r, () => (next ? setFact(playerStore, charId, cellKey, r, next, factCapOf(cellKey)) : clearFact(playerStore, charId, cellKey, r)));
+      log('info', 'phase.way_restored', { cellKey, refKey: r, charId, ok });
+    }
+  };
   world.setQuarantineCheck(isQuarantined);
   world.setDropEnforcement(config.economy.refuseUnownedDrops);
   world.setContainerSeeding(config.economy.containerSeedWaitMs, config.economy.containerSeedFallback); // OT3-278
@@ -3626,6 +3635,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const phaseCapture = new PhaseCapture({
     peerUnattributed: (ev) => (config.sharing.peerUnattributedPhase === 'drop' && !isWorldScript(ev.script) ? 'drop' : 'hold'),
     check: (ev, charId) => effectCheck.check(ev, charId),
+    opened: (ev, charId) => ev.script !== undefined && contentTable.openedWay(ev.cellKey, playerStore.getCached(charId)?.facts?.[ev.cellKey], ev.script).has(ev.refKey), // finding 886
     // Enforce: the client already shows what it claimed; the fact-delta path takes it from that
     // claim back to the view it really has (base + its facts).
     refused: (ev, charId, claimed) => void world.pushFactDelta(charId, ev.cellKey, ev.refKey, claimed,

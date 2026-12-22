@@ -12,6 +12,16 @@
 - **Fix:** what a client-run script opens once for its player is that character's own: a script that hides and later shows
   a named object, and takes its own object away for good. On the retail masters that is this script alone: five
   objects, no other row of the tables moves. Committed as dbd1c07ba under OT3-1052.
+- **Second half, the bridges** (found in the script class audit, 2026-12-22): who had solved it and later walked in on a new
+  page found both bridges gone. The script begins again there, at state 0, before the server has said anything, and hides
+  them; that was taken as the character's own fact, and the finished script never shows them again. With script classes off
+  the same, until they drown once more. Read in the code and shown by the test, not seen in play.
+- **Fix of the second half:** the tables now say what such a script shows once and what it takes away for good
+  (`analysis.wayOpened`). A character for whom all of the latter is hidden has opened the way: that script's Disable of the
+  former is not taken any more, and their page is told to show it again (`phase.way_kept`). Whoever carries the wrong fact
+  already is put right when the server next sends them the room (`phase.way_restored`). It goes by the character's facts, so it
+  holds with script classes on and off. That the script gets its own saved state back before the first frame is finding 1390.
 - **Proof:** `server/test/questscan.test.ts` (a small world of the same shape; a steam jet that comes and goes stays as it
-  was) and `server/test/s1420plan.test.ts` (the five rows on the retail masters). Scenario s1420, with a relog by both
-  players, has not run in a browser yet. Needs a peer image build, for the tables.
+  was) and `server/test/s1420plan.test.ts` (the five rows on the retail masters). The second half:
+  `server/test/canalway886.test.ts` (both settings; fails with the guard taken out). Scenario s1420, with a relog inside the
+  room and one outside it, has not run in a browser yet. Needs a peer image build, for the server and the tables.

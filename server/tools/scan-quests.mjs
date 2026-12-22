@@ -694,6 +694,18 @@ export function opensWayOnce(text) {
   return [...named('disable')].filter((o) => shown.has(o));
 }
 
+/** Finding 886: ...and what is hidden for good once the way is open: { shown: the objects of opensWayOnce, gone: the
+ *  named objects it Disables and never Enables }. A character who holds every one of `gone` as hidden has opened
+ *  it. null when there is no such way, or nothing that would tell. */
+export function wayOpened(text) {
+  const shown = opensWayOnce(text);
+  if (shown.length === 0) return null;
+  const code = text.replace(/;.*$/gm, '');
+  const gone = [...new Set([...code.matchAll(/^[ \t]*(?:"([^"\r\n]+)"|([a-z_][\w']*))[ \t]*->[ \t]*disable\b/gim)].map((m) => (m[1] ?? m[2]).toLowerCase()))]
+    .filter((o) => !shown.includes(o)).sort();
+  return gone.length ? { shown: [...shown].sort(), gone } : null;
+}
+
 /** Finding 641: the own locals that gate a script's toggle of its OWN object (a bare Enable/Disable/SetDelete
  *  inside `if ( <local> ... )` blocks), whatever else the script does: slaveScript's `if ( slaveStatus == 3 )
  *  ... if ( CellChanged == 1 ) Disable`. [] when it has none. */
@@ -2607,7 +2619,11 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
   for (const [id, text] of db.scripts) {
     const a = analysis.get(id);
     if (!(classes[id]?.attachedTo ?? []).length || !a?.readsPlayer.length) continue;
-    if (opensWayOnce(text).some((o) => !db.actorIds?.has(o))) a.readsPlayer = [...new Set([...a.readsPlayer, 'own-way'])].sort();
+    if (opensWayOnce(text).some((o) => !db.actorIds?.has(o))) {
+      a.readsPlayer = [...new Set([...a.readsPlayer, 'own-way'])].sort();
+      const way = wayOpened(text); // finding 886
+      if (way) a.wayOpened = way;
+    }
   }
   // Finding 162 (OT3-1636): a self-toggle mirroring refs that a client-class script toggles.
   const clientToggled = (obj) => Object.entries(classes).some(([sid, e]) => (e.attachedTo ?? []).includes(obj)

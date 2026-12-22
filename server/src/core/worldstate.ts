@@ -1405,6 +1405,8 @@ export class WorldState {
   sharedWaits?: SharedWaits;
   /** Finding 887: do a character's own locals of this ref say its script has hidden it for good? */
   hidByOwnScript?: (cellKey: string, refKey: string, vars: Record<string, number>) => boolean;
+  /** Finding 886: takes back what hides a way this character has opened for good, before the cell is told to them. */
+  keepWays?: (charId: string, cellKey: string) => void;
   /** OT3-1063 (finding 046): an actor walked from one cell to another: each character's own
    *  locals of it move with it (quests.ts rehomeCharMemberVars). */
   moveCharMemberVars?: (fromCell: string, toCell: string, refKey: string) => void;
@@ -8836,6 +8838,7 @@ export class WorldState {
       }
       const withMv = player.inChargen !== true;
       const ownMv = player.system ? undefined : this.charMemberVars?.(player.charId, cellKey);
+      if (viewer !== undefined && !player.system) this.keepWays?.(viewer, cellKey);
       const facts = viewer === undefined ? undefined : this.viewerFacts?.(viewer, cellKey);
       const arrivals = viewer === undefined ? undefined : this.viewerArrivals?.(viewer, cellKey);
       // OT3-452: a viewer with nothing of their own in this cell gets the cell's shared base, built

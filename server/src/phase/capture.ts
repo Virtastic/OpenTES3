@@ -124,6 +124,9 @@ export interface CaptureDeps {
   placedApart?(charId: string, cellKey: string, refKey: string): boolean;
   /** Finding 763: is this `forked` id a private fight (not an escort's walk)? */
   fightId?(id: string): boolean;
+  /** Finding 886: has this character opened, for good, the way this Disable would close (a script that begins again
+   *  on a new page)? Absent = no. */
+  opened?(ev: CaptureEvent, charId: string): boolean;
   /** A refused effect: correct the client from what it claims (`claimed`) back to its view. */
   refused?(ev: CaptureEvent, charId: string, claimed: Fact | undefined): void;
   now?(): number;
@@ -255,6 +258,13 @@ export class PhaseCapture {
         return 'refused';
       }
       const ok = this.write(ev, ev.causerCharId);
+      // Finding 886: their page hid what they have opened: it is shown there again.
+      if (ev.kind === 'disable' && !ev.system && !ev.held && this.deps.opened?.(ev, ev.causerCharId)) {
+        count('refused');
+        log('info', 'phase.way_kept', { cellKey: ev.cellKey, refKey: ev.refKey, charId: ev.causerCharId, script: ev.script ?? null, result: ok });
+        this.deps.settle?.(ev, [], { t: 'disabled' });
+        return 'refused';
+      }
       if (ok === 'conflict') { count('conflict'); return 'captured'; }
       this.ledger.set(key, { at: this.now(), charId: ev.causerCharId });
       this.prune();
@@ -378,6 +388,7 @@ export class PhaseCapture {
         if (ev.kind === 'setdelete' && a.deleted === false) return 'noop'; // SetDelete 0 undoes nothing on the client
         if (cur?.t === 'dead') return ev.kind === 'enable' ? 'conflict' : 'noop';
         if (ev.kind === 'enable') return shown(cur, ev.baseOn);
+        if (ev.kind === 'disable' && this.deps.opened?.(ev, charId)) return cur?.t === 'disabled' || ev.baseOn === false ? shown(cur, ev.baseOn) : 'noop';
         return hidden(cur, ev.baseOn);
       }
       case 'kill': case 'death': return { t: 'dead' };

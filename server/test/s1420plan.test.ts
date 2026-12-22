@@ -20,7 +20,7 @@ test('s1420: one scenario of that id, class table on, per-character reads, docum
 test('s1420 on the retail masters: the stairs script, the four objects and the reader are what the scenario says', { skip: skipRetail(FILE) }, async () => {
   const { db } = await retail();
   const m = await import('../../wasm-build/mp-scenarios/s1420-puzzle-canal-drowning.mjs' as string) as {
-    CELL: string; READER: string; OBJECTS: Record<string, string>; REFKEYS: string[];
+    CELL: string; READER: string; OBJECTS: Record<string, string>; REFKEYS: string[]; HOUSE: { rec: string; cell: string };
   };
   const script = scriptOn(db, 'puzzle canal stairs');
   assert.ok(/Player->GetHealth <= 10/i.test(script), 'the drowning is health <= 10');
@@ -37,6 +37,7 @@ test('s1420 on the retail masters: the stairs script, the four objects and the r
     assert.equal(p[0]!.cell, m.CELL.toLowerCase(), `${rec} is in ${m.CELL}`);
     if (rec !== m.READER) keys.push(p[0]!.refKey);
   }
+  assert.ok(places(m.HOUSE.rec).some((p) => p.cell === m.HOUSE.cell.toLowerCase()), `${m.HOUSE.rec} stands in ${m.HOUSE.cell}`);
   assert.deepEqual(keys, m.REFKEYS, 'the fact keys the scenario logs are the objects\' refKeys');
 });
 
@@ -45,8 +46,13 @@ test('s1420 on the retail masters: the stairs script, the four objects and the r
 // relog, and the stairs' script, at its last state, never took it away again.
 test('s1420 on the retail masters: the bridges, the glow, the force field and the stairs are phase refs', { skip: skipRetail(FILE) }, async () => {
   const { files } = await retail();
-  const { scan } = await import('../tools/scan-quests.mjs' as string) as { scan: (f: string[]) => { refs: Record<string, Record<string, { ops: string[] }>> } };
-  const room = scan(files).refs['vivec, puzzle canal, center'] ?? {};
+  const { scan } = await import('../tools/scan-quests.mjs' as string) as { scan: (f: string[]) => { refs: Record<string, Record<string, { id: string; ops: string[] }>>; scriptClasses: Record<string, { analysis?: { wayOpened?: unknown } }> } };
+  const tables = scan(files), room = tables.refs['vivec, puzzle canal, center'] ?? {};
+  // Finding 886: what the server goes by, and every object of it is a phase ref of the room.
+  assert.deepEqual(tables.scriptClasses.puzzlecanal?.analysis?.wayOpened,
+    { shown: ['puzzle canal bridge a', 'puzzle canal bridge b'], gone: ['puzzle canal force field', 'puzzle canal glow'] });
+  assert.deepEqual(Object.values(room).map((r) => r.id.toLowerCase()).filter((id) => id.startsWith('puzzle canal')).sort(),
+    ['puzzle canal bridge a', 'puzzle canal bridge b', 'puzzle canal force field', 'puzzle canal glow', 'puzzle canal stairs']);
   const ops = (k: string) => [...(room[k]?.ops ?? [])].sort();
   assert.deepEqual([ops('c:270744:0'), ops('c:270743:0')], [['disable', 'enable'], ['disable', 'enable']], 'the bridges are hidden, then shown');
   assert.deepEqual([ops('c:477493:0'), ops('c:477492:0'), ops('c:209792:0')], [['disable'], ['disable'], ['disable']], 'the glow, the field and the stairs go');
