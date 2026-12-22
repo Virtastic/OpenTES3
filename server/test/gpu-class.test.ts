@@ -4,6 +4,7 @@
 // (omwTierGpuCap): an Intel UHD on "high" got 4096x2 shadows and hung (DXGI_ERROR_DEVICE_HUNG).
 // The Arc A750 harness must stay dgpu (uncapped), and a dGPU or unknown adapter keeps today's tier.
 
+import { pageLib } from './outdoorpage';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
@@ -221,4 +222,8 @@ test('tier: the [tier] line reaches the client log and the telemetry line carrie
   srcMatch(html, /\/\^\\\[\(boot\|sfs\|renderer\|gpu\|tier\)\\\] \/\.test\(text\)/);
   srcMatch(html, /\+ ' cores=' \+ \(\(window\.__omwTier && window\.__omwTier\.cores\) \|\| '-'\)/);
   assert.equal(observeClientGpuClass('[telemetry] fps=12.0 frameMs=64 tier=low gpu=igpu cores=4 heapMb=512'), true);
+  // OT3-2488: the picture's size in megapixels, one digit: whether a slow machine draws 1080p (2.1) or more. Not its exact size.
+  srcMatch(html, /\+ ' mpix=' \+ omwMegapixels\(window\.__renderW, window\.__renderH\)/);
+  const mp = pageLib().omwMegapixels;
+  assert.deepEqual([mp(1920, 1080), mp(1366, 768), mp(2880, 1800), mp(undefined, 0), mp(1, 1)], ['2.1', '1.0', '5.2', '-', '-']);
 });

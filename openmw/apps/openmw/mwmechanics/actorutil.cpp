@@ -15,6 +15,7 @@
 #include "../mwworld/player.hpp"
 #include "../mwworld/simanchorgrid.hpp"
 #include "../mwworld/worldmodel.hpp"
+#include "../mwmp/bodypass.hpp"
 #include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/strikehold.hpp"
@@ -158,6 +159,23 @@ namespace MWMechanics
             return 0;
         return MWMP::playerSideOf(
             actor, [](const MWWorld::Ptr& body) { return MWMP::avatarPlayer(body.getCellRef().getRefNum()); },
+            [](const MWWorld::Ptr& body) { return mastersOf(body); });
+    }
+
+    int bodyMaster(const MWWorld::Ptr& actor)
+    {
+        if (!MWMP::isClient())
+            return playerSide(actor);
+        if (actor.isEmpty())
+            return 0;
+        if (actor == getPlayer())
+            return MWMP::kOwnMaster;
+        const ESM::RefNum ref = actor.getCellRef().getRefNum();
+        if (MWMP::isPlayerPuppet(ref))
+            return MWMP::playerOfPuppet(ref);
+        // The follow the holder told us of stands on the copy (scripts/mp/actors.lua MP_ActorAI), a summon's too.
+        return MWMP::playerSideOf(
+            actor, [](const MWWorld::Ptr& body) { return MWMP::playerOfPuppet(body.getCellRef().getRefNum()); },
             [](const MWWorld::Ptr& body) { return mastersOf(body); });
     }
 

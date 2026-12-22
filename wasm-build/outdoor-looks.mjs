@@ -98,6 +98,22 @@ export const LOOKS = {
       { name: 'sea-fog', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'foggy', region: BC, what: 'the same place in fog, no wind: the flattest sea' },
     ],
   },
+  watercut: { // the pictures must be ALIKE: what is saved is drawn where the water covers it
+    ticket: 'OT3-2486', decides: true, line: 'web refraction sky = false', what: 'a saving: before and after must look the same (the sky is no longer drawn under the water). Water moves: hold the difference against that of the two frames of one side',
+    scenes: [
+      { name: 'watercut-shore', ...POINT, yaw: 240, pitch: 24, hour: 12, weather: 'clear', region: BC, frames: 2, what: 'Seyda Neen, the point past the docks: down at the waterline, where a thin line would show' },
+      { name: 'watercut-bank', ...BANK, yaw: 210, pitch: 16, hour: 12, weather: 'clear', region: BC, frames: 2, what: 'the bank east of the docks, a long shallow shelf' },
+      { name: 'watercut-lowsun', ...POINT, yaw: 270, pitch: 2, hour: 19, weather: 'clear', region: BC, frames: 2, what: 'west out to sea with the sun low: no floor under the far water, up to the edge of the drawn land' },
+      { name: 'watercut-night', ...from('bay'), hour: 0, weather: 'clear', region: BC, frames: 2, what: 'the bay at midnight, when the sky is 10 to 12 draws' },
+    ],
+  },
+  rainlite: {
+    ticket: 'OT3-2503', decides: true, only: 'low', line: 'rain ripple detail = 1', what: 'low only: fewer drop rings on the water in rain (OpenMW\'s own default), for about 7 ms less graphics time on a UHD 620 when half the screen is sea (computed)',
+    scenes: [
+      { name: 'rain-shore', ...POINT, yaw: 240, pitch: 24, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'Seyda Neen, the point past the docks in rain: down at the rings close by; three frames 0.7 s apart' },
+      { name: 'rain-sea', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'the same place out over the open sea in rain' },
+    ],
+  },
   stars: {
     ticket: 'OT3-2068', line: 'web star field = true', what: 'many small stars and a faint Milky Way on clear nights',
     scenes: [
@@ -172,7 +188,7 @@ export function outdoorPlan({ looks = [], tiers = ['high'], scenes = [] } = {}) 
   const wanted = Object.entries(LOOKS).filter(([look]) => !looks.length || looks.includes(look))
     .map(([look, l]) => ({ look, ...l, scenes: l.scenes.filter((s) => !scenes.length || scenes.includes(s.name)).map((s) => ({ ...s, look })) }));
   for (const n of scenes) if (!wanted.some((l) => l.scenes.some((s) => s.name === n))) throw new Error(`unknown scene "${n}" (${wanted.flatMap((l) => l.scenes.map((s) => s.name)).join(', ')})`);
-  const run = wanted.filter((l) => l.scenes.length);
+  const all = wanted.filter((l) => l.scenes.length);
   const groupsOf = (ls) => {
     const groups = [];
     for (const s of ls.flatMap((l) => l.scenes)) {
@@ -186,8 +202,10 @@ export function outdoorPlan({ looks = [], tiers = ['high'], scenes = [] } = {}) 
     return groups;
   };
   const clients = [];
-  for (const tier of tiers) for (const base of new Set(run.map((l) => l.base ?? ''))) {
+  for (const tier of tiers) for (const base of new Set(all.map((l) => l.base ?? ''))) {
+    const run = all.filter((l) => !l.only || l.only === tier); // a look one tier alone has
     const mine = run.filter((l) => (l.base ?? '') === base);
+    if (!mine.length) continue;
     const client = (side, on) => clients.push({ name: `${side} ${on.map((l) => l.look).join('+') || mine.map((l) => l.look).join('+')}`, side, tier, base, on: on.map((l) => l.look),
       query: `&tier=${tier}${base}${run.map((l) => `&${l.look}=${on.includes(l) ? 1 : 0}`).join('')}`,
       lines: run.map((l) => ({ look: l.look, line: typeof l.line === 'string' ? l.line : l.line[tier], wants: on.includes(l) })),

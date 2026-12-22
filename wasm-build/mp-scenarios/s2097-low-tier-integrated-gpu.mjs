@@ -18,13 +18,17 @@
 //
 //   MEASURE_ON=1 HARNESS_RENDERER=webgpu HARNESS_LANES=1 HARNESS_RETRY=0 [HARNESS_DRI_NODE=/dev/dri/renderD129] \
 //     SCENARIOS=s2097 ... bash ci/jenkins/run-harness.sh        (on a laptop: plugged in, nothing else running)
+// The price of one look or saving (OT3-2489): the same run with and without it, on the laptop. MEASURE_AB_QUERY adds
+// page switches (?watercut=1 ?rainlite=1 ?shore=1 ?foam=1 ?volfog=1 ?stars=1 ?moonlight=1), as in s989, and
+// MEASURE_LOW_WEATHER=rain asks for rain, when a water pixel costs three times as much:
+//   MEASURE_AB_QUERY='rainlite=1' MEASURE_LOW_WEATHER=rain
 // WRITTEN, NOT RUN (2026-12-22): the verdict and the names it reads are checked by server/test/lowtierscenario.test.ts.
 import assert from 'node:assert/strict';
 import { acceptSkip, bootClient, errMsg } from './_abrun.mjs';
 import { forceWeather, pinHour, poseNow, reachPose, settleScene, setupCamera, snapToSpot, viewDistNow } from './_fixedpose.mjs';
 import { measuring, num, writeResult } from './_measure.mjs';
-import { SERVER_RULES, faceCommand } from '../look-ab.mjs';
-import { AB_HOUR, AB_WEATHER, abPlan, deadClient, frameSummary } from '../renderer-ab.mjs';
+import { SERVER_RULES, WEATHER, faceCommand } from '../look-ab.mjs';
+import { AB_HOUR, abPlan, deadClient, frameSummary } from '../renderer-ab.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -35,6 +39,12 @@ export const windowSize = '1920,1080';
 export const P50_MAX = 1000 / 30, P95_LIMIT = 50;
 const SAMPLE_S = num('MEASURE_SAMPLE_S', 10), WEATHER_S = num('MEASURE_AB_WEATHER_S', 90);
 const TURN_STEPS = 24;
+/** What the run adds to the page's address, and the weather it asks for. */
+export function lowRun(env = process.env) {
+  const q = (env.MEASURE_AB_QUERY ?? '').trim().replace(/^[?&]+/, ''), weather = env.MEASURE_LOW_WEATHER || 'clear';
+  if (!(weather in WEATHER)) throw new Error(`MEASURE_LOW_WEATHER=${weather}: one of ${Object.keys(WEATHER).join(', ')}`);
+  return { query: `&tier=low${q ? `&${q}` : ''}`, weather };
+}
 
 /** The three towns with s989's views, then the interior, viewed from where its door puts the character. */
 export const PLACES = [...abPlan(['Seyda Neen', 'Balmora', 'Vivec']),
@@ -81,11 +91,11 @@ async function sample(ctx, c, name, { turnFrom = null } = {}) {
   return { name, frame, dead, perf, mainMs, viewDist: vd.vd, bound: boundBy(perf?.gpuMs, mainMs) };
 }
 
-async function place(ctx, sc, n, seen) {
+async function place(ctx, sc, n, seen, { query, weather }) {
   const views = [];
   let c = null;
   try {
-    c = await bootClient(ctx, 'webgpu', `low-${n}`, '&tier=low', { startCell: sc.scene,
+    c = await bootClient(ctx, 'webgpu', `low-${n}`, query, { startCell: sc.scene,
       chromeArgs: process.env.MEASURE_UNCAPPED === '0' ? [] : ['--disable-gpu-vsync', '--disable-frame-rate-limit'] });
     seen.tier = JSON.parse(String(await c.eval('JSON.stringify(window.__omwTier||null)')) || 'null');
     ctx.log(`${sc.scene}: ${JSON.stringify(seen.tier)}, canvas ${await c.eval('document.getElementById("canvas").width+"x"+document.getElementById("canvas").height')}`);
@@ -94,8 +104,8 @@ async function place(ctx, sc, n, seen) {
       const clock = await pinHour(ctx, c, AB_HOUR);
       assert.ok(!clock.problem, clock.problem);
       await snapToSpot(ctx, c, sc.views[0]);
-      const filed = await forceWeather(ctx, c, sc.regions, AB_WEATHER, sc.ref);
-      assert.deepEqual(sc.regions.filter((r) => !filed.includes(r)), [], 'Clear in every region');
+      const filed = await forceWeather(ctx, c, sc.regions, WEATHER[weather], sc.ref);
+      assert.deepEqual(sc.regions.filter((r) => !filed.includes(r)), [], `${weather} in every region`);
       await ctx.sleep(WEATHER_S * 1000);
     }
     await setupCamera(ctx, c, sc.ref);
@@ -126,10 +136,11 @@ export default async function run(ctx) {
   if (!measuring()) { ctx.log('SKIP: a measurement scenario (set MEASURE_ON=1; docs/MEASUREMENTS.md)'); return; }
   const skip = acceptSkip(ctx);
   if (skip) { ctx.log(`SKIP: ${skip}`); return; }
-  const views = [], seen = { tier: null };
-  for (const [i, sc] of PLACES.entries()) views.push(...await place(ctx, sc, i, seen));
+  const views = [], seen = { tier: null }, how = lowRun();
+  ctx.log(`the page: ${how.query}, weather: ${how.weather}`);
+  for (const [i, sc] of PLACES.entries()) views.push(...await place(ctx, sc, i, seen, how));
   const verdict = lowTierVerdict(views, seen.tier?.gpu);
-  const file = writeResult('measure-low-tier-1080p', { measure: 'low-tier-1080p', ticket: 'OT3-2289', tier: seen.tier, window: windowSize, views, ...verdict });
+  const file = writeResult('measure-low-tier-1080p', { measure: 'low-tier-1080p', ticket: 'OT3-2289', tier: seen.tier, window: windowSize, ...how, views, ...verdict });
   ctx.log(`RESULT: ${verdict.line} -> ${file}${verdict.failures.length ? `: ${verdict.failures.join('; ')}` : ''}`);
   assert.ok(verdict.pass, verdict.failures.join('; '));
 }

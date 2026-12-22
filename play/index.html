@@ -1606,7 +1606,7 @@ function omwBootResourceMarks(entries){
      var jsMb = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : '-';
      var mouse = window.__omwMouse; // the pointer-lock filter's counters (see mouseFilter)
      var line = '[telemetry] fps=' + (frames / secs).toFixed(1) + ' worstFrameMs=' + Math.round(worstGap)
-       + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + ' cores=' + ((window.__omwTier && window.__omwTier.cores) || '-') + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
+       + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + ' cores=' + ((window.__omwTier && window.__omwTier.cores) || '-') + ' mpix=' + omwMegapixels(window.__renderW, window.__renderH) + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
        + omwUsedHeapTelemetry(window.Module) // OT3-1547: MB below the allocator's break ('' on an older engine)
        + omwGpuMemTelemetry(window.__omwRenderer && window.__omwRenderer.chosen) // OT3-1137: '' on WebGL2
        + (window.__omwRendererTelemetry ? window.__omwRendererTelemetry() : '') // OT3-258: '' unless the renderer was opted into
@@ -2812,7 +2812,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      blizzard: { q: /[?&]blizzard=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web blizzard anchor = true$/m },
      mirror: { q: /[?&]mirror=([01])(?:&|#|$)/, tiers: '', igpu: false, cfg: /^web reflection distance = [1-9]/m },
      farlamps: { q: /[?&]farlamps=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^object paging lamps = true$/m },
-     plume: { q: /[?&]plume=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web plume light = true$/m }
+     plume: { q: /[?&]plume=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web plume light = true$/m },
+     watercut: { q: /[?&]watercut=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web refraction sky = false$/m },
+     rainlite: { q: /[?&]rainlite=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^rain ripple detail = 1$/m }
    };
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
@@ -2865,6 +2867,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    if (ctx.troubled) return 'this tab has lost the graphics card';
    return ctx.mark && ctx.mark === ctx.version ? 'it was not finished here last time' : '';
  }
+ // OT3-2488: the size of the picture in megapixels, one digit (1080p = 2.1), '-' before there is one: a frame rate
+ // says little without it. Rounded, so it does not tell one player's window from another's.
+ function omwMegapixels(w, h){ var mp = (w * h / 1e6).toFixed(1); return +mp > 0 ? mp : '-'; }
  // OT3-1731: the [telemetry] fields for the look: fx= the effects this session really runs
  // (ssao, godrays, volfog, hdr, adapt, filmic, caustics, foam, uwcolor, pbr, gennormals, bloom,
  // vd24k (view distance past 16384), the overhaul's looks (omwOutdoorLooks), igpucap when the iGPU cap
@@ -5084,11 +5089,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // 8192 units in the water, instead of the pale sky where they stand. The land and buildings nearby are drawn twice.
            (__outdoor('mirror') ? 'web reflection distance = 8192\n' : '') +
            'refraction = ' + (/[?&]norefr=1\b/.test(location.search) ? 'false' : 'true') + '\n' +   // ?norefr=1 disables refraction (QA isolation).
+           // OT3-2486: a saving, not a look: the sky stays out of the refraction while the eye is above the water, where the
+           // water's own colour covers it. Off until its pictures are alike (s2009 watercut-*).
+           (__outdoor('watercut') ? 'web refraction sky = false\n' : '') +
            // rtt size 1024 (was 512): sharper reflection/refraction (max-fidelity default). GPU cost
            // only (we're CPU-bound), and water.frag's reflectionBlur is rtt-aware (~3 texels) so the
            // sharper buffer reads sharper instead of over-blurring. ?rtt=N overrides (QA).
            'rtt size = ' + ((/[?&]rtt=(\d+)/.exec(location.search)||[])[1] || TIER.rtt) + '\n' +
-           'rain ripple detail = 2\n' +            // dense rain ripples (cheap)
+           // Drop rings in the rain: five grids of them (2). OT3-2503: they are two thirds of a water pixel's work in rain
+           // (2028 of 2963 instructions), so low can take two grids (1, OpenMW's own default). Off until its picture is
+           // judged; low only, as WebGPU has no water baked with 1 for the other tiers. ?rainlite=1.
+           'rain ripple detail = ' + (__tier === 'low' && __outdoor('rainlite') ? '1' : '2') + '\n' +
            // OT3-1315 / OT3-1306 / OT3-1335 / OT3-1356 / OT3-1147: the realistic water, per tier (TIER
            // caustics / waterColour / foam; the costs are measured by s990's OT3-1306 and OT3-1335 entries).
            // low gets only what is free: the underwater fog colour by sun and place (waterColour 1, CPU).
@@ -5097,9 +5108,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // ON BY DEFAULT per TIER since the maintainer's call 2026-12-09 (REALWATER_TIER_DEFAULTS = true):
            // mid and high get the TIER table, low keeps only the free part (waterColour 1).
            'web caustics = ' + (/[?&]caustics=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.caustics ? 'true' : 'false')) + '\n' +
-           'web water colour = ' + (/[?&]uwcolor=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? '2' : '0') : String(REALWATER_TIER_DEFAULTS ? TIER.waterColour : Math.min(TIER.waterColour, 1))) + '\n' +
+           'web water colour = ' + (/[?&]uwcolor=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? '2' : '0') : __outdoor('shore') ? '2' : String(REALWATER_TIER_DEFAULTS ? TIER.waterColour : Math.min(TIER.waterColour, 1))) + '\n' +
            'web shore foam = ' + (/[?&]foam=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.foam ? 'true' : 'false')) + '\n' +
-           // OT3-2067: lighter shallows and a soft waterline (low has no refraction colour to tint). Off until the maintainer's
+           // OT3-2067: lighter shallows and a soft waterline. The tint is part of water colour 2, which ?shore=1 brings
+           // along on low (OT3-2489; about 66 instructions more on the 935 of a water pixel). Off until the maintainer's
            // yes on the A/B pair: it lays a fifth of the water's colour over the floor, which makes clear shallows paler. ?shore=1.
            'web shore tint = ' + (__outdoor('shore') ? 'true' : 'false') + '\n' +
            // OT3-2066 (on: the maintainer's yes of 2026-12-22 on s2009's storm pair; ?seastate=0): the waves follow the
@@ -5416,7 +5428,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // creation and applied per-texture by the patched OSG. The engine default is only 4x;
            // bump the web build to 16x for crisp ground/road/floor textures at grazing angles
            // (the single biggest cheap sharpness win, near-zero cost on modern GPUs).
-           'anisotropy = 16\n' +
+           // ?aniso=2|4|8|16 for the A/B (OT3-2487): 8 saves an integrated GPU an estimated 0.3 to 0.6 ms, and
+           // ground seen at a flat angle from about 20 m on is a little softer.
+           'anisotropy = ' + ((/[?&]aniso=(2|4|8|16)(?:&|#|$)/.exec(location.search)||[])[1] || '16') + '\n' +
            // Trilinear mip filtering (engine default is 'nearest' mip = visible mip seams). Smooth
            // blending between mip levels; pairs with anisotropy=16. Cheap. ?mipnearest=1 reverts (QA).
            'texture mipmap = ' + (/[?&]mipnearest=1\b/.test(location.search) ? 'nearest' : 'linear') + '\n' +

@@ -7,6 +7,70 @@ else. **Every other figure here is an estimate**, and no look has ever been time
 be low from OT3-1837 on (an integrated GPU with four or fewer logical cores); the one that prompted it is a UHD 605 with 85 ms
 of **engine CPU** a frame. For that machine draw calls matter, not pixels.
 
+## Step 8 of the roadmap: live numbers, a budget, savings, looks (2026-12-22)
+
+**This section replaces the GPU costs in the tables further down**: haze and stars cost more than those guesses, the shoreline less.
+Nothing here has run on a small laptop. *Counted* = instructions from Mesa's Intel shader compiler (compiled, not drawn, on the
+Arc A750; an older chip's code differs somewhat). *Computed* = counted, times pixels, for a UHD 620: 24 units, 8 lanes, 1.0 GHz, a
+square root or power counted as 4. A thin laptop often runs at 0.6 to 0.8 GHz: then add a third to two thirds. Lamps, memory
+bandwidth and blending are left out, so these are the least it can be.
+
+### Who plays on low (measured: live log, 10 to 22 December, hotfix 13)
+
+| machine | sessions that played 30 s or more | fps (median) | what |
+|---|---|---|---|
+| integrated GPU on **low** | **1** | 49 | 25 minutes, 4% of its windows under 30 fps, 325 draws |
+| GPU name hidden, on **low** | 3 | 30, 60, and one of 18 windows | the first: 65 minutes on WebGL2, half its windows slow, 2 of 403 because of the main thread |
+| integrated GPU on high | 15 | 60 | 3% of windows under 30 fps |
+
+Four low sessions say nothing certain. None was in Vivec, and the log has no picture size: nobody can say who drew 1080p. OT3-2488 adds
+`mpix=` (2.1 = 1080p). From OT3-1837 on, integrated GPUs with four or fewer logical cores become low too, so there will be more.
+
+### What a low frame spends on the GPU (UHD 620, 1920x1080)
+
+| part | counted, instructions a pixel (of them roots and powers) | computed |
+|---|---|---|
+| ground, objects | 383 to 416 (48 to 50) | 6 ms each time the screen is covered; about 9 with overdraw |
+| water, dry | 935 (67) | 6 ms when it fills half the screen |
+| **water in rain** | **2,963 (172)** | **19 ms when it fills half the screen** |
+| sky, by day | 25 to 40 a layer | under 0.5 ms |
+| the scene again under the water (512 x 512) | as ground | 1 ms |
+
+Dry, 33 ms is within reach at full clock. **By the sea in rain it is not safe**: water alone takes over half of the frame.
+
+### Savings (all off until their pictures are judged)
+
+| switch | saves (computed) | what one sees | ticket |
+|---|---|---|---|
+| **`?rainlite=1`** | **7 ms in rain with half a screen of sea**, 0 when dry | two grids of drop rings instead of five, which is OpenMW's own default | OT3-2503 |
+| `?aniso=8` | 0.3 to 0.6 ms | flat ground from about 20 m on is a little softer | OT3-2487 |
+| `?watercut=1` | 0.1 ms, and 3 or 4 draws by day, 10 to 12 at night (under 0.2 ms of main thread) | nothing: at most 4% of a covered pixel | OT3-2486 |
+
+Tried and dropped: the same five grids written with less repetition saved 12% and spilled registers; not worth a shader change.
+
+### Looks, in the order to add them
+
+| | switch on low | costs (computed) | paid by |
+|---|---|---|---|
+| 1 | `?moonlight=1` | 0; saves the shadow pass on moonless nights | - |
+| 2 | **`?shore=1`** (with the water colour) | 66 instructions: 0.4 ms with half a screen of water | aniso 8 |
+| 3 | `?foam=1` | 30 instructions: 0.2 ms, the same | aniso 8 |
+| 4 | `?volfog=1` haze | 35 instructions on everything lit: 0.7 to 1.1 ms | rainlite in rain; dry, nothing pays for all of it |
+| 5 | `?stars=1` | clear nights, on sky pixels: up to 1.5 ms with 40% sky | night only; last |
+
+**Free, and on already:** lamps that warm the corners (a term the shader adds anyway) and soft skin (actor pixels only). Nothing else is free.
+Grain stays off on low by the maintainer's order; bloom needs the HDR scene.
+
+Before OT3-2489 `?shore=1` did nothing on low, and on WebGPU any realistic water there had no baked shader: the page fell back to
+WebGL2. Both need the next shader bake (8 fragment shaders more).
+
+### How to judge
+
+On a laptop with an integrated GPU, plugged in and idle: s2097, once as it is, then once a switch
+(`MEASURE_AB_QUERY='shore=1'`), and in rain (`MEASURE_LOW_WEATHER=rain`, with and without `rainlite=1`). Pictures on any machine:
+`OUTDOOR_TIERS=low OUTDOOR_LOOKS=watercut,rainlite,shore,stars` with s2009, haze with s990 (`MEASURE_LOOK_TICKETS=2489`), moonlight with s2005 (high only).
+A look goes on when the median stays under 33 ms and p95 under 50 with it. The server can switch each off again (`[fx] off`).
+
 ## What low has, and what is off
 
 | look | low today | cost on low (est.) | new WebGPU shaders | why off / verdict |

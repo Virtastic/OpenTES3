@@ -12,7 +12,7 @@ const opts = hasPage ? {} : { skip: 'play/ is not part of the server image' };
 const IGPU = 'ANGLE (Intel, Intel(R) UHD Graphics 630, OpenGL 4.6)';
 
 /** name -> the setting it writes, its value when on, the tiers it is on for, and whether a capped iGPU keeps it. */
-const LOOKS: Record<string, { key: string; on: string | Record<string, string>; tiers: string[]; igpu: boolean }> = {
+const LOOKS: Record<string, { key: string; on: string | Record<string, string>; tiers: string[]; igpu: boolean; only?: string }> = {
   lampamb: { key: 'Shaders/web lamp ambient', on: '0.08', tiers: ['low', 'mid', 'high'], igpu: true }, // no GPU name here: no HDR scene
   lampshadow: { key: 'Shaders/web lamp shadow', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
   moonlight: { key: 'Shaders/web moon light', on: 'true', tiers: ['mid', 'high'], igpu: true }, // the maintainer's yes, 2026-12-22
@@ -32,6 +32,8 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   mirror: { key: 'Water/web reflection distance', on: '8192', tiers: [], igpu: false }, // off until the maintainer's yes (A/B first)
   farlamps: { key: 'Terrain/object paging lamps', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   plume: { key: 'Shaders/web plume light', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
+  watercut: { key: 'Water/web refraction sky', on: 'false', tiers: [], igpu: true }, // a saving; off until its pictures are alike
+  rainlite: { key: 'Water/rain ripple detail', on: '1', tiers: [], igpu: true, only: 'low' }, // a saving on low; off until its picture is judged
 };
 
 test('the page and this file name the same looks, and the server can switch each off', opts, () => {
@@ -41,7 +43,7 @@ test('the page and this file name the same looks, and the server can switch each
 
 for (const [name, l] of Object.entries(LOOKS)) {
   test(`${name}: tiers ${l.tiers.join('+')}, ?${name}=0|1, the [fx] off list, an integrated GPU, fx=`, opts, () => {
-    for (const tier of ['low', 'mid', 'high']) {
+    for (const tier of l.only ? [l.only] : ['low', 'mid', 'high']) {
       const want = l.tiers.includes(tier), on = typeof l.on === 'string' ? l.on : l.on[tier];
       const b = boot(`?stream&tier=${tier}`);
       assert.equal(b.cfg.get(l.key) === on, want, `${tier}: ${l.key} = ${b.cfg.get(l.key)}`);
@@ -69,4 +71,23 @@ test('distland (OT3-2065): the three values move together, the QA switches win, 
   assert.deepEqual(v('?stream&tier=mid'), [undefined, '1.0', '0.01']);
   assert.deepEqual(v('?stream&tier=low'), [undefined, '1.0', '0.02']);
   assert.deepEqual(v('?stream&tier=high&compres=512&lodfactor=2'), ['512', '2', '0.003']);
+});
+
+test('rainlite (OT3-2503): low only, as WebGPU has the water with two ring grids baked for low alone', opts, () => {
+  const v = (q: string) => { const b = boot(`?stream&${q}`); return [b.cfg.get('Water/rain ripple detail'), b.fx.rainlite]; };
+  assert.deepEqual([v('tier=low'), v('tier=mid&rainlite=1'), v('tier=high&rainlite=1')], [['2', false], ['2', false], ['2', false]]);
+});
+
+test('shore on low (OT3-2489): the tint is part of the water colour, so ?shore=1 brings that too; ?uwcolor=0 and the kill list still win', opts, () => {
+  const v = (q: string, over = {}) => { const b = boot(`?stream&${q}`, over); return [b.cfg.get('Water/web water colour'), b.cfg.get('Water/web shore tint'), b.fx.uwcolor]; };
+  assert.deepEqual(v('tier=low'), ['1', 'false', false]);
+  assert.deepEqual(v('tier=low&shore=1'), ['2', 'true', true]);
+  assert.deepEqual(v('tier=low&shore=1&uwcolor=0'), ['0', 'true', false]);
+  assert.deepEqual(v('tier=low&shore=1', { off: ['uwcolor'] }), ['0', 'true', false]);
+  assert.deepEqual(v('tier=mid&shore=1'), ['2', 'true', true]);
+});
+
+test('aniso (OT3-2487): 16 on every tier; ?aniso=8 for a picture to judge, and nothing else', opts, () => {
+  const v = (q: string) => boot(`?stream&${q}`).cfg.get('General/anisotropy');
+  assert.deepEqual([v('tier=low'), v('tier=mid'), v('tier=high'), v('tier=low&aniso=8'), v('tier=low&aniso=4'), v('tier=low&aniso=99')], ['16', '16', '16', '8', '4', '16']);
 });

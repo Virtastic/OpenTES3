@@ -17,7 +17,7 @@ the long freezes (a frame of 0.2 s or more) happen while the game waits for a fi
 | **5. Smoother towns** | less work per frame for scripts and physics, most with friends around | 3 | middle: physics and scripts are the heart of the game | rebake of engine and sim peer; `up-5506-lua.diff` and the plan for upstream's Bullet change; GPL code from OpenMW, as ours |
 | **6. Surfaces with grain** | wood, stone and ground stay sharp at arm's length | done as a draft, 1 to land and tune | low, it is a matter of taste | rebake and shader bake; your yes after the pictures (row 67) |
 | **7. Clean ghosts** | friends at another stage of a quest look like one clear shape, in their own colours | 2-3 | low | rebake and shader bake |
-| **8. Low laptops** | haze, stars, a shore and grain, still at 30 frames | 2 | middle: only real small laptops can judge it | page; step 1's numbers; your yes to row 68 |
+| **8. Low laptops** | haze, stars, a shore and grain, still at 30 frames | 2 | middle: only real small laptops can judge it | in code since 2026-12-22, all off ([`low-tier-looks.md`](low-tier-looks.md)); left: a shader bake, s2097 on a small laptop, rows 71 and 72 |
 | **9. Smooth edges on high** | hair, fences and roofs without stairs (SMAA, approved) | 1 to rebase | low | rebake; two small tables under the MIT licence, to be named in the licence file |
 | **10. Weather you can feel** | smoke bends with the wind and spreads, puddles after rain | 4-5 | middle: puddles touch the ground shader | rebake and shader bake; puddles are a question of taste |
 | **11. Light through windows** | soft beams by day in rooms with windows | 5-10 | high: a list of windows made by hand, a new shader | rebake; replaces the withdrawn draft of row 47 |

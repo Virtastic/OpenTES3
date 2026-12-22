@@ -2145,6 +2145,9 @@ namespace MWMechanics
                 // advances it by the whole banked time, so it fires at the same rate in real time.
                 const Misc::TimerStatus engageCombatTimerStatus
                     = aiSkipped ? Misc::TimerStatus::Waiting : actor.updateEngageCombatTimer(aiDuration);
+                // Finding 1146: a summon, hireling or escort does not wall off its master's friends.
+                if (engageCombatTimerStatus == Misc::TimerStatus::Elapsed)
+                    world->refreshBodyMaster(actor.getPtr());
 
                 // For dead actors we need to update looping spell particles
                 if (actor.getPtr().getClass().getCreatureStats(actor.getPtr()).isDead())

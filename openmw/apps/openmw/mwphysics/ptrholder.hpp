@@ -77,10 +77,13 @@ namespace MWPhysics
         void setCompanionBody(bool on) { mCompanionBody.store(on, std::memory_order_relaxed); }
         void setHeldUp(bool on) { mHeldUp.store(on, std::memory_order_relaxed); }
 
+        /// Finding 1146: the player this body is or serves; asked about once a second (Actors::update).
+        void setMaster(int player) { mMaster.store(player, std::memory_order_relaxed); }
+
         MWMP::BodySide getSide() const
         {
             return { mAvatarBody.load(std::memory_order_relaxed), mCompanionBody.load(std::memory_order_relaxed),
-                mHeldUp.load(std::memory_order_relaxed) };
+                mHeldUp.load(std::memory_order_relaxed), mMaster.load(std::memory_order_relaxed) };
         }
 
         /// OT3-874: the ROOM this object stands in (physicssystem.cpp roomOfCell): 0 for the
@@ -103,6 +106,7 @@ namespace MWPhysics
         std::atomic<bool> mAvatarBody{ false };
         std::atomic<bool> mCompanionBody{ false };
         std::atomic<bool> mHeldUp{ false };
+        std::atomic<int> mMaster{ 0 };
         std::atomic<std::uint32_t> mRoom{ 0 };
     };
 }

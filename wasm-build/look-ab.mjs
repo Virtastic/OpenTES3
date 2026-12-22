@@ -533,6 +533,15 @@ export const TICKETS = [
     ],
   },
   {
+    // OT3-2489: the haze on low, where it is off: today the land ends in a flat wall of fog at 8192 units.
+    id: 'OT3-2489', what: 'the low tier with aerial haze (noon, Clear): the page as it ships against ?volfog=1 (off by default)',
+    weather: 'clear', views: ['coast', 'hill-coast', 'balmora-street'],
+    variants: [
+      { name: 'low-base', tier: 'low', params: {}, baseline: true },
+      { name: 'low-haze', tier: 'low', params: { volfog: 1 }, asserts: ['shaders'] },
+    ],
+  },
+  {
     // Into the morning sun from the hill (OT3-925's pose and boot: its default page is this one's).
     // Rays through a canopy are s1280's (DRAWUP_PLACES with a Bitter Coast or Ascadian tree line).
     id: 'OT3-1115', what: 'god rays alone: into the morning sun from the hill (08:00, Clear), ?godrays=0 against ?godrays=1 (off by default)',

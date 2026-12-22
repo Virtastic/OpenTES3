@@ -644,6 +644,8 @@ namespace MWBase
         /// MP (OT3-207): ptr's phase tag changed (mwmp/phases.hpp); refresh what the scene
         /// caches of it. No-op for a ptr not in the scene: it reads the tag when it is added.
         virtual void phaseTagChanged(const MWWorld::Ptr& ptr, const MWMP::PhaseMask& mask) = 0;
+        /// Finding 1146: this actor may have begun or stopped serving a player (mwmp/bodypass.hpp).
+        virtual void refreshBodyMaster(const MWWorld::Ptr& ptr) = 0;
 
         /// MP: set those anchors. Server-driven; see MWWorld::Scene::setSimAnchors.
         /// Exteriors anchor by WORLD POSITION (a player's live pose, so coverage follows

@@ -53,6 +53,24 @@ for (const leads of ['the killer', 'the other']) {
   });
 }
 
+test('finding 1180: the friend who stood by changes to another party over the body: he lives for them and for their new friend', async (t) => {
+  const w = await groupWorld(t, {}, {}, TABLES);
+  const a = await w.join('Avis'), b = await w.join('Brannoc'), c = await w.join('Cyra');
+  w.party(a, b);
+  await journal(a, 'fg_kill', 10);
+  await journal(b, 'tg_job', 10);
+  await journal(c, 'tg_job', 10);
+  await kill(w, a);
+  w.server.social.partyLeave(b.me.accountKey);
+  w.party(c, b);
+  await settle(2500);
+  assert.equal(w.server.partyPhase.worldOf(b.me, CELL), c.charId, 'Brannoc sees the world of Cyra now');
+  assert.equal(fact(w, c), undefined, 'where he never died');
+  await w.walk(b, FAR);
+  await until(() => fact(w, b) === undefined, 'and he lives in Brannoc\'s');
+  assert.deepEqual([fact(w, a), fact(w, c)], [{ t: 'dead' }, undefined]);
+});
+
 test('finding 1180: who struck a blow, who is on the same quest and who has no story with the dead share the kill as before', async (t) => {
   const w = await groupWorld(t, {}, {}, TABLES);
   const a = await w.join('Avis'), b = await w.join('Brannoc'), c = await w.join('Cyra'), d = await w.join('Dralas');

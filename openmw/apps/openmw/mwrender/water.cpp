@@ -90,9 +90,11 @@ namespace MWRender
         public:
             /// @param cullPlane The culling plane (in world space).
             /// @param maxDistance Cull what is farther than this in front of the eye (0 = no limit).
-            PlaneCullCallback(const osg::Plane* cullPlane, const float* maxDistance)
+            /// @param hiddenMask Node masks left out while the eye is on the side the plane culls (0 = none).
+            PlaneCullCallback(const osg::Plane* cullPlane, const float* maxDistance, const unsigned int* hiddenMask)
                 : mCullPlane(cullPlane)
                 , mMaxDistance(maxDistance)
+                , mHiddenMask(hiddenMask)
             {
             }
 
@@ -112,7 +114,11 @@ namespace MWRender
                 if (*mMaxDistance > 0.f) // in eye space; the sky takes only the frustum's own planes
                     cv->getProjectionCullingStack().back().getFrustum().add(osg::Plane(0.0, 0.0, 1.0, *mMaxDistance));
 
+                const auto traversalMask = cv->getTraversalMask();
+                if (*mHiddenMask != 0 && mCullPlane->distance(eyePoint) < 0)
+                    cv->setTraversalMask(traversalMask & ~*mHiddenMask);
                 traverse(node, cv);
+                cv->setTraversalMask(traversalMask);
 
                 // undo
                 cv->getProjectionCullingStack().back().getFrustum().set(origPlaneList);
@@ -121,6 +127,7 @@ namespace MWRender
         private:
             const osg::Plane* mCullPlane;
             const float* mMaxDistance;
+            const unsigned int* mHiddenMask;
         };
 
         class FlipCallback : public SceneUtil::NodeCallback<FlipCallback, osg::Node*, osgUtil::CullVisitor*>
@@ -188,7 +195,7 @@ namespace MWRender
     public:
         ClipCullNode()
         {
-            addCullCallback(new PlaneCullCallback(&mPlane, &mMaxDistance));
+            addCullCallback(new PlaneCullCallback(&mPlane, &mMaxDistance, &mHiddenMask));
 
             mClipNodeTransform = new osg::Group;
             mClipNodeTransform->addCullCallback(new FlipCallback(&mPlane, &mPublishWebClip));
@@ -218,6 +225,8 @@ namespace MWRender
 
         void setMaxDistance(float distance) { mMaxDistance = distance; }
 
+        void setHiddenMask(unsigned int mask) { mHiddenMask = mask; }
+
     private:
         osg::ref_ptr<osg::Group> mClipNodeTransform;
         osg::ref_ptr<osg::ClipNode> mClipNode;
@@ -225,6 +234,7 @@ namespace MWRender
         osg::Plane mPlane;
         bool mPublishWebClip = false;
         float mMaxDistance = 0.f;
+        unsigned int mHiddenMask = 0;
     };
 
     /// This callback on the Camera has the effect of a RELATIVE_RF_INHERIT_VIEWPOINT transform mode (which does not
@@ -325,6 +335,10 @@ namespace MWRender
         {
             setDepthBufferInternalFormat(GL_DEPTH24_STENCIL8);
             mClipCullNode = new ClipCullNode;
+            // OT3-2486: seen from above, the water's own colour covers every pixel of the sky in here. What no
+            // land covers keeps the clear colour, which is the fog's (inherited from the main camera).
+            if (!Settings::water().mWebRefractionSky)
+                mClipCullNode->setHiddenMask(Mask_Sky | Mask_Sun);
 #ifdef __EMSCRIPTEN__
             // OT3-1014: the shader clip follows the clip node (clipFudge and flip included).
             mClipCullNode->setPublishWebClip(true);
@@ -347,6 +361,12 @@ namespace MWRender
             fog->setEnd(10000000);
             camera->getOrCreateStateSet()->setAttributeAndModes(
                 fog, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
+
+            // OT3-2556: everything in this picture lies under the surface, where no rain falls: dry, and else as
+            // RenderingManager::updatePbrLite tells the scene.
+            camera->getOrCreateStateSet()->addUniform(new osg::Uniform("pbrState",
+                osg::Vec4f(Settings::shaders().mPbrAmbientSpecular ? 1.f : 0.f, 0.f,
+                    Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f)));
 
             camera->addChild(mClipCullNode);
             camera->setNodeMask(Mask_RenderToTexture);

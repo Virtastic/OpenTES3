@@ -335,7 +335,7 @@ namespace MWRender
 
         void reportStats() const;
 
-        void updatePbrLite(float dt, const osg::Vec4f& fogColor);
+        void updatePbrLite(float dt, const osg::Vec4f& fogColor, bool underwater);
 
         void updateNavMesh();
 

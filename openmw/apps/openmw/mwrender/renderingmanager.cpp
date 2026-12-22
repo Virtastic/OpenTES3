@@ -1077,10 +1077,10 @@ namespace MWRender
         stateUpdater->setSkyColor(mSky->getSkyColor());
         mPostProcessor->setUnderwaterFlag(isUnderwater);
 
-        updatePbrLite(paused ? 0.f : dt, fogColor);
+        updatePbrLite(paused ? 0.f : dt, fogColor, isUnderwater);
     }
 
-    void RenderingManager::updatePbrLite(float dt, const osg::Vec4f& fogColor)
+    void RenderingManager::updatePbrLite(float dt, const osg::Vec4f& fogColor, bool underwater)
     {
         if (!Settings::shaders().mPbrLite)
             return;
@@ -1091,13 +1091,18 @@ namespace MWRender
         const float rain = exposed && mSky->hasRain() ? mSky->getPrecipitationAlpha() : 0.f;
         if (exposed)
             mPbrWetness = SceneUtil::Pbr::wetnessStep(mPbrWetness, rain, dt);
-        const float wet = Settings::shaders().mPbrWetness && exposed ? mPbrWetness : 0.f;
+        // OT3-2556: no rain falls on the bed of the sea: with the eye under water nothing is wet (nor is the land above).
+        const float wet = Settings::shaders().mPbrWetness && exposed && !underwater ? mPbrWetness : 0.f;
 
         // OT3-1208: the hemisphere the ambient specular reflects. Outdoors: the weather's sky colour,
         // the fog colour at the horizon, the ambient at half below; indoors all three from the ambient.
+        // Under water the fog there is all there is to mirror, above too (OT3-2556).
         const osg::Vec3f ambient(mAmbientColor.r(), mAmbientColor.g(), mAmbientColor.b());
-        const osg::Vec3f sky = exposed ? osg::Vec3f(mSky->getSkyColor().r(), mSky->getSkyColor().g(), mSky->getSkyColor().b()) : ambient;
         const osg::Vec3f horizon = exposed ? osg::Vec3f(fogColor.r(), fogColor.g(), fogColor.b()) : ambient;
+        const osg::Vec3f sky = !exposed
+            ? ambient
+            : underwater ? horizon
+                         : osg::Vec3f(mSky->getSkyColor().r(), mSky->getSkyColor().g(), mSky->getSkyColor().b());
         const osg::Vec4f state(Settings::shaders().mPbrAmbientSpecular ? 1.f : 0.f, wet,
             Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f);
         mSharedUniformStateUpdater->setPbr(state, sky, horizon, ambient * 0.5f);

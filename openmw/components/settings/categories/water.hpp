@@ -38,6 +38,8 @@ namespace Settings
         // OT3-2067: the shallows' tint and the soft waterline (only where web water colour = 2).
         SettingValue<float> mWebReflectionDistance{ mIndex, "Water", "web reflection distance",
             makeMaxSanitizerFloat(0) };
+        // OT3-2486: false = the refraction leaves the sky out while the eye is above the water.
+        SettingValue<bool> mWebRefractionSky{ mIndex, "Water", "web refraction sky" };
         SettingValue<bool> mWebShoreTint{ mIndex, "Water", "web shore tint" };
         // OT3-2066: 1 = the sea follows the weather's wind; 2 = also the far sea's larger octave (one more read).
         SettingValue<int> mWebSeaState{ mIndex, "Water", "web sea state", makeClampSanitizerInt(0, 2) };

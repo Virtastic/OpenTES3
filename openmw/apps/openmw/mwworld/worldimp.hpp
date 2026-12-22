@@ -208,6 +208,7 @@ namespace MWWorld
         const MWWorld::SimAnchorGrid& getSimAnchorGrid() const override;
         void adjustActorPosition(const MWWorld::Ptr& actor, const osg::Vec3f& offset) override;
         void phaseTagChanged(const MWWorld::Ptr& ptr, const MWMP::PhaseMask& mask) override;
+        void refreshBodyMaster(const MWWorld::Ptr& ptr) override;
 
         void setSimAnchors(const std::vector<osg::Vec3f>& anchors,
             const std::vector<ESM::RefId>& interiors, const std::vector<osg::Vec3f>& idle) override;

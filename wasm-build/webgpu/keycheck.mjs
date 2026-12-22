@@ -201,8 +201,10 @@ export function requiredWorld(t) {
   // tier's shader-side features is (waterlook.hpp shaderRealism), and off again when the live kill list takes them.
   const size = +t.rippleMap > 0 && +t.rippleMap <= 512 ? 512 : 1024; // ripplestep.hpp layoutFor
   const realism = t.caustics === 'true' || +t.waterColour >= 2 || t.foam === 'true';
-  for (const real of new Set([realism, false])) for (const refraction of [true, false]) for (const blur of [true, false])
-    need('water', 'water', `${size}${real ? ' realistic' : ''}${refraction ? ' refraction' : ''}${blur ? ' blur' : ''}`, waterDefines(refraction, real, RIPPLE_LAYOUTS[size], blur));
+  // Low has it off, but ?shore=1 (OT3-2489), ?uwcolor=1, ?foam=1 and ?caustics=1 turn it on there.
+  for (const real of size === 512 ? [false, true] : new Set([realism, false])) for (const refraction of [true, false]) for (const blur of [true, false])
+    for (const rain of size === 512 ? ['2', '1'] : ['2']) // OT3-2503: ?rainlite=1, low only
+      need('water', 'water', `${size}${real ? ' realistic' : ''}${refraction ? ' refraction' : ''}${blur ? ' blur' : ''}${rain === '1' ? ' sparse rain' : ''}`, waterDefines(refraction, real, RIPPLE_LAYOUTS[size], blur, rain));
   // terrain/material.cpp createPasses (a blendmap on every layer but the first, writeNormals on the last; a
   // generated normal map is RG8) and createGroupedPasses (1 to 4 plain layers in one pass).
   for (const blendMap of [false, true]) for (const writeNormals of [false, true]) for (const generated of [false, true])

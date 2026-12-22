@@ -557,10 +557,18 @@ namespace MWPhysics
             foundActor->second->setPhaseMask(mask);
             // OT3-505: the avatar flag rides the same refresh (mp.setAvatar calls it).
             foundActor->second->setAvatarBody(isPlayersBody(ptr));
+            if (isPlayersBody(ptr)) // finding 1146
+                foundActor->second->setMaster(MWMechanics::bodyMaster(ptr));
         }
         else
             return false;
         return true;
+    }
+
+    void PhysicsSystem::refreshBodyMaster(const MWWorld::Ptr& ptr)
+    {
+        if (const auto found = mActors.find(ptr.mRef); found != mActors.end())
+            found->second->setMaster(MWMechanics::bodyMaster(ptr));
     }
 
     Actor* PhysicsSystem::getActor(const MWWorld::Ptr& ptr)
@@ -668,6 +676,8 @@ namespace MWPhysics
 
         actor->setPhaseMask(MWMP::phaseMaskOf(ptr.getCellRef().getRefNum())); // OT3-207
         actor->setAvatarBody(isPlayersBody(ptr)); // OT3-505
+        if (isPlayersBody(ptr)) // finding 1146: a creature's master is asked once a second (Actors::update)
+            actor->setMaster(MWMechanics::bodyMaster(ptr));
         actor->setRoom(roomOfCell(ptr.getCell())); // OT3-874
         mActors.emplace(ptr.mRef, std::move(actor));
     }

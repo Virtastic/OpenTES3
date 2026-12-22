@@ -105,6 +105,7 @@
    "shadowdist": "limitShadowMapDistance: 0 is not baked"
   },
   "neutral": [
+   "aniso",
    "autochargen",
    "blizzard",
    "bodywait",
@@ -166,6 +167,8 @@
    "objshadow",
    "ownstage",
    "farlamps",
+   "watercut",
+   "rainlite",
    "painted",
    "pass",
    "perfkeys",

@@ -53,8 +53,14 @@ test('OT3-1833: the checker sees a missing key, set, switch and tier field, a st
   // Water has no nearest key, so a missing one is every session of that tier on WebGL2: the low tier's ripple map
   // (the vertex shader's half) and the realistic water of the others (the fragment shader's).
   const water = (f: (d: Any) => boolean) => k.check({ perms: all.filter((p: Any) => !/^water/.test(p[0]) || !f(p[1])) }).missing.map((x: Any) => [x.id, x.fallback]);
-  assert.deepEqual(water((d) => d.rippleMapSize === '512.0'), [['water.vert 512 refraction blur', false]]);
-  assert.deepEqual(water((d) => d.webWaterRealism === '1' && d.waterRefraction === '0'), [['water.frag 1024 realistic blur', false], ['water.frag 1024 realistic', false]]);
+  // The page can write them for low: two ring grids (?rainlite=1, OT3-2503) and the realistic water (?shore=1, OT3-2489).
+  const ids = (reals: string[], size: number, rain: string) => reals.flatMap((real) => [' refraction blur', ' refraction', ' blur', ''].map((x) => [`water.frag ${size}${real}${x}${rain}`, false]));
+  const sorted = (x: Any[]) => [...x].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const sparse = ids(['', ' realistic'], 512, ' sparse rain');
+  assert.deepEqual(sorted(water((d) => d.rippleMapSize === '512.0')), sorted([['water.vert 512 refraction blur', false], ...sparse]));
+  assert.deepEqual(sorted(water((d) => d.rainRippleDetail === '1')), sorted(sparse));
+  // The realistic half without refraction (an Option) is one fragment shader for both ripple maps.
+  assert.deepEqual(sorted(water((d) => d.webWaterRealism === '1' && d.waterRefraction === '0' && d.rainRippleDetail === '2')), sorted(ids([' realistic'], 512, '').slice(2)));
   // Terrain: a middle layer once shared the last layer's entry, and Seyda Neen drew holes (OT3-248).
   const middle = (p: Any) => p[0] === 'terrain.frag' && p[1].blendMap === '1' && p[1].writeNormals === '0' && p[1].normalMap === '0';
   assert.deepEqual(k.check({ perms: all.filter((p: Any) => !middle(p)) }).missing.map((x: Any) => x.id), ['terrain.frag blend']);

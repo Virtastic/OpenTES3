@@ -13,7 +13,7 @@
 - **Fix:** the peer's own rule, which is about movement only, now holds on a client too: our own body and every other
   player's copy are players' bodies, and two of them pass while the rule is off. Bolts, arrows and blows still
   meet a friend's body, so nothing about heals changes. With world pvp or `playerCollision` on, everybody is solid as before.
-- **Not covered:** a friend's companion or summon is still solid, as your own is in the original game. A follower steps
+- **Not covered:** your own summon is solid, as in the original game (a friend's was too, until findings 1233 and 1146). A follower steps
   aside for a player who walks at it (the peer runs with the NPC avoidance of finding 292).
 - **Proof:** source checks in the Lua runner (seen failing before), the syntax gate on all three files. The collision itself is
   not proven: s1932 (a walk through a friend, first as strangers, then as a party) has not been run. Engine

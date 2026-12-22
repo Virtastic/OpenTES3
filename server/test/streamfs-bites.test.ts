@@ -24,7 +24,10 @@ const right = (g: Game, at: number, len: number, version = 0) => {
 
 play('the game goes on with its bytes long before the piece is here, and the piece is right in the end', async (g) => {
   g.speed(8); // the piece: 2 s
-  assert.ok(right(g, AT, LEN) < 1000);
+  right(g, AT, LEN);
+  // By what the server has sent, not by the clock: a busy machine took up to 1.2 s for the 11 KB, thread starts and all.
+  const sent = Atomics.load(g.st, 6);
+  assert.ok(sent < CHUNK, `the game goes on before the piece is sent: ${sent} of ${CHUNK} bytes`);
   right(g, AT + LEN, LEN);
   right(g, START, CHUNK);
   assert.equal(g.SF.stats().bites, 1);

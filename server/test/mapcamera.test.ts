@@ -21,6 +21,7 @@ const HARMLESS: Record<string, string> = {
   webDayCap: 'one value for every exterior', sky: 'a texture unit', near: 'a distance of the view', useTreeAnim: 'constant false',
   // no effect once another value is switched off, or from so high up
   osg_Fog_color: 'no fog: scale 0', osg_Fog_density: 'read by no shader', playerPos: 'read by grass only, which the map does not draw',
+  selfGrain: 'shows on a texture stretched twice or more (grain.glsl); a pixel of the map is 32 units of ground', layerGrain: 'as selfGrain',
   windSpeed: 'the sway ends 6500 units from the eye', pbrEnvSky: 'read when pbrState.x is 1', pbrEnvHorizon: 'as pbrEnvSky', pbrEnvGround: 'as pbrEnvSky',
 };
 

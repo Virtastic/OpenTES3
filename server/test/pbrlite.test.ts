@@ -147,8 +147,8 @@ test('OT3-1216/1208/1313: wetness follows the rain and only where there is sky; 
   srcMatch(fn, /const bool exposed = mSky->isEnabled\(\);/);
   srcMatch(fn, /const float rain = exposed && mSky->hasRain\(\) \? mSky->getPrecipitationAlpha\(\) : 0\.f;/);
   srcMatch(fn, /mPbrWetness = SceneUtil::Pbr::wetnessStep\(mPbrWetness, rain, dt\);/);
-  srcMatch(fn, /const float wet = Settings::shaders\(\)\.mPbrWetness && exposed \? mPbrWetness : 0\.f;/, 'covered interiors stay dry');
-  srcMatch(rm, /updatePbrLite\(paused \? 0\.f : dt, fogColor\);/, 'no drying while paused');
+  srcMatch(fn, /const float wet = Settings::shaders\(\)\.mPbrWetness && exposed && !underwater \? mPbrWetness : 0\.f;/, 'covered interiors stay dry');
+  srcMatch(rm, /updatePbrLite\(paused \? 0\.f : dt, fogColor, isUnderwater\);/, 'no drying while paused');
   srcMatch(rm, /globalDefines\["pbrLite"\] = Settings::shaders\(\)\.mPbrLite \? "1" : "0";/);
   srcMatch(rm, /NifOsg::Loader::setEnvMapScale\(Settings::shaders\(\)\.mPbrLite \? SceneUtil::Pbr::kEnvMapScale : 1\.f\);/);
   const nl = read('openmw', 'components', 'nifosg', 'nifloader.cpp');
@@ -245,4 +245,12 @@ test('OT3-1199/1216: s990 records PBR-lite and wetness off against on, per tier'
   assert.equal(p.length, 3);
   const s990 = read('wasm-build', 'mp-scenarios', 's990-look-ab.mjs');
   srcMatch(s990, /runLine\(ctx, c, 'fargoth', `PlaceItem "\$\{rec\}" \$\{x\} \$\{y\} \$\{z\} \$\{rot\}`\)/);
+});
+
+test('OT3-2556: the bed of the sea does not get wet in rain, seen from the shore or while diving, and nothing down there mirrors the day sky', engine, () => {
+  const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), fn = rm.slice(rm.indexOf('void RenderingManager::updatePbrLite('));
+  srcMatch(fn, /const float wet = Settings::shaders\(\)\.mPbrWetness && exposed && !underwater \? mPbrWetness : 0\.f;/, 'the eye under water: dry; the ramp goes on');
+  srcMatch(fn, /const osg::Vec3f sky = !exposed\s+\? ambient\s+: underwater \? horizon\s+:/, 'under water the fog is all there is to mirror');
+  const water = read('openmw', 'apps', 'openmw', 'mwrender', 'water.cpp'), refraction = water.slice(water.indexOf('class Refraction :'), water.indexOf('class Reflection :'));
+  srcMatch(refraction, /addUniform\(new osg::Uniform\("pbrState",\s+osg::Vec4f\(Settings::shaders\(\)\.mPbrAmbientSpecular \? 1\.f : 0\.f, 0\.f,\s+Settings::shaders\(\)\.mPbrGlass \? 1\.f : 0\.f, 0\.f\)\)\);/, 'the picture through the surface is dry, and else as the scene');
 });
