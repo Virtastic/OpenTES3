@@ -116,7 +116,7 @@ import { HookBus, TICK_MS } from './plugins/loader';
 import type { PluginApi } from './plugins/api';
 import { MoveBroadcaster, interestFromLimits } from './core/movement';
 import { configureAuthority, setOnSilentPeer, noteAnchorsChanged } from './core/authority';
-import { believedTown, Connection, type ServerCtx } from './net/connection';
+import { believedTown, Connection, tellSimReady, type ServerCtx } from './net/connection';
 import { attachWss } from './net/ws';
 import { createHttpServer, configureProxyTrust, gateAdmin, type HttpRoute } from './net/http';
 import { OidcService } from './auth/oidc';
@@ -4275,6 +4275,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-501: ...and the character goes to the body that now counts (after the cluster step
     // and the claims above, so a grant made in this pass hands the avatars over in it too).
     if (regionMap.size > 1) syncAvatarPeers(roster.humansInWorld());
+    // Finding 861: ANOTHER PEER TOOK THE CELLS OF A DEAD ONE. Only a joining peer told its players that the
+    // world runs again; after a failover or a promoted spare nobody joins, and "the simulation is
+    // restarting" stayed on their screens until they relogged (and with it the client's outage rules).
+    for (const p of roster.humansInWorld()) if (p.simReadyTold === false && ctx.simReady?.(p.cellKey) === true) tellSimReady(p, true);
   };
   // Every 2 s (was 5): anchors are player positions, and a running player covers ~1000 u
   // between passes at 5 s -- the edge of the peer's processing range trailing the edge of

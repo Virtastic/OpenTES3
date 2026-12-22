@@ -389,6 +389,8 @@ export interface Player {
   cellLoadRefusals?: number[];
   /** OT3-1063 finding 314: the cell the client declared and the cell-load cap refused; its moves are dropped until a cell change is accepted. */
   cellRefusedTo?: string;
+  /** Finding 861: the last SimReady this player's client was sent. */
+  simReadyTold?: boolean;
   /** Items this character has acquired SINCE its last full PlayerInventory snapshot.
    *
    *  Closes the race that made drop conservation unenforceable: the snapshot is a 2 s diff, so

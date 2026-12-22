@@ -477,6 +477,12 @@ function uncorkAll(): void {
   for (const c of list) c.uncorkTurn();
 }
 
+/** Is this player's area simulated? Remembered, so that a later pass can correct it (finding 861). */
+export function tellSimReady(p: Player, ready: boolean): void {
+  p.simReadyTold = ready;
+  p.peer.sendEvent('SimReady', { ready });
+}
+
 export class Connection implements Peer {
   state: SessionState = 'CONNECTED';
   player?: Player;
@@ -1040,7 +1046,7 @@ export class Connection implements Peer {
       // ready:true again through the join path above.
       if (this.player.system === true) {
         // another peer may still be here: asked PER CELL, so a region whose peer is still up stays ready
-        for (const p of wasSimulated) p.peer.sendEvent('SimReady', { ready: this.ctx.simReady?.(p.cellKey) ?? false }); // only the cells it held
+        for (const p of wasSimulated) tellSimReady(p, this.ctx.simReady?.(p.cellKey) ?? false); // only the cells it held
       }
       if (this.player.cellKey) this.ctx.world.onCellVacated(this.player.cellKey);
       this.ctx.hooks.playerDisconnect({ id: this.player.id, name: this.player.name, rank: this.player.rank });
@@ -2207,9 +2213,9 @@ export class Connection implements Peer {
     // OT3-205: SimReady is per REGION. Crossing into a region whose peer is not up (or back
     // into one that is) changes the answer, and the join-time answer was for the default region.
     if (!this.isSystem && this.ctx.simReady && oldCell !== cellKey) {
-      const was = this.ctx.simReady(oldCell);
+      // Finding 861: compared with what the client was told, not with the old cell's answer now.
       const now = this.ctx.simReady(cellKey);
-      if (was !== now) player.peer.sendEvent('SimReady', { ready: now });
+      if (now !== (player.simReadyTold ?? this.ctx.simReady(oldCell))) tellSimReady(player, now);
     }
     // An accepted cell entry is what area-trigger scripts react to (quests.ts guestWriteUnbacked).
     // The first placement after a join is not an entry anyone walked into.
@@ -3364,25 +3370,27 @@ export class Connection implements Peer {
       // it holds nothing, and every player already here is watching a loading screen until
       // it does. That pass is also what announces readiness — server.ts owns the signal,
       // because only it knows which cells the peer actually claimed.
+      const waiting = this.ctx.roster.inWorld().filter((p) => p.simReadyTold === false);
       this.ctx.onPeerJoined?.();
       // Tell everyone already waiting. A player who joined while the peer was still booting
       // is behind a loading screen for exactly this moment; without the push they would sit
       // out the client's ceiling instead, which is the fixed-delay guess all over again.
       for (const p of this.ctx.roster.inWorld()) {
         if (p.system === true) continue; // it is the subject of the announcement
+        if (p.simReadyTold === true && waiting.includes(p)) continue; // finding 861: the pass above told them
         // Only those it is about to simulate for: not yet placed, or in a cell nobody holds.
         if (p.cellKey !== undefined && this.ctx.world.holderOf(p.cellKey) !== undefined) continue;
         // OT3-205: only the players this peer's REGION covers.
         if (p.cellKey !== undefined && this.ctx.regionOfCell && peerRegion !== undefined
           && this.ctx.regionOfCell(p.cellKey) !== peerRegion) continue;
-        p.peer.sendEvent('SimReady', { ready: true });
+        tellSimReady(p, true);
       }
     } else {
       // A human joining an already-simulated world gets the answer immediately, so the
       // common case never holds at all. Absent (no peer configured — a test server, or
       // single-player) means nothing will ever simulate for them: say ready and let them
       // play, rather than holding a screen forever for something that is not coming.
-      this.player.peer.sendEvent('SimReady', { ready: this.ctx.simReady?.(this.player.cellKey) ?? true });
+      tellSimReady(this.player, this.ctx.simReady?.(this.player.cellKey) ?? true);
     }
     this.ctx.hooks.playerJoinWorld({ id: this.player.id, name: this.player.name, rank: this.player.rank });
   }

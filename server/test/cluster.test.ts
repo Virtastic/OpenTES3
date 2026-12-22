@@ -856,3 +856,20 @@ test('on the wire, cluster off: one world peer; no handover, no authority filter
   assert.equal(peer.inbox.events.filter((e) => e.name === 'SimPrepare' || e.name === 'SimFreeze').length, 0, 'no cluster handover messages');
   assert.deepEqual(spawned, ['world'], 'one engine started: no slot, no spare');
 });
+
+// Finding 861: the players of a dead peer were told that their world stands still. When another peer took their
+// cells no peer joined, and only a peer's join said that it runs again: the banner stayed until they relogged.
+test('on the wire: players told that the world stands still are told when another peer has taken their cells (finding 861)', async (t) => {
+  const { server, peers, join, slotOf } = await clusterWorld(t, 2, { failoverGraceSec: 0.5 });
+  const a = await join('Stayer', '1,1', mid(1), mid(1));
+  await until('somebody simulates the player\'s cell', () => slotOf('1,1') !== undefined);
+  const dead = slotOf('1,1') === 'c0' ? 0 : 1;
+  const told = (): boolean[] => a.inbox.events.filter((e) => e.name === 'SimReady').map((e) => (e.value as { ready: boolean }).ready);
+  await new Promise((r) => setTimeout(r, 300));
+  const before = told().length;
+  peers[dead]!.close();
+  await until('the player hears that it stopped', () => told().at(-1) === false && told().length > before);
+  await until('the other peer holds the cell', () => server.world.holderOf('1,1') === peers[1 - dead]!.playerId);
+  await until('the player hears that it runs again', () => told().at(-1) === true, 5_000);
+  assert.deepEqual(told().slice(before), [false, true], 'each once');
+});
