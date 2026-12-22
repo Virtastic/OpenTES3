@@ -280,9 +280,10 @@ test('OT3-1295 (AA3): the water-and-sky views are flagged sparse; the rest are n
 
 test('OT3-1295 (AA3): isScene judges a sparse water-and-sky frame a scene and a blank one not', wb, async () => {
   const w = await import(join(ROOT, 'wasm-build', 'webgpu-walk.mjs'));
-  // release 5's seyda-coast: 182 colours, 21% in one 4-bit colour: "not a rendered scene" by the day rule.
+  // release 5's seyda-coast: 182 colours, 21% in one 4-bit colour. s1002's hill-ground: 199 and 24%.
   const water = { colours: 182, dominant: 0.21, fineDominant: 0.1, meanLum: 120 };
-  assert.equal(w.isScene(water), false, 'the day rule (200 colours) fails it, which is the bug');
+  assert.equal(w.isScene(water), true, 'under 200 colours, but no colour holds a quarter of the frame');
+  assert.equal(w.isScene({ ...water, dominant: 0.4 }), false, 'a fog fill');
   assert.equal(w.isScene(water, { sparse: true }), true);
   assert.equal(w.isScene({ colours: 1, dominant: 1, fineDominant: 1, meanLum: 0 }, { sparse: true }), false, 'black');
   assert.equal(w.isScene({ colours: 3, dominant: 0.98, fineDominant: 0.98, meanLum: 128 }, { sparse: true }), false, 'one colour');
