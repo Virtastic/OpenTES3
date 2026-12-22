@@ -15,11 +15,15 @@
 // with the partner, the fights with the smugglers (hostile to A until 93, to B for good), BM_Morale's drinks and Antonius
 // Nuncius's desk.
 // RETAIL DATA (Morrowind + Tribunal + Bloodmoon) + managed peer + TEST_HOOKS. Unrun at commit time.
+import { SCRIPT_CLASSES_RULES } from './_phase.mjs';
 import { SOL_ANCH, solSkip, tablesEnv } from './_solsplay.mjs';
 import { playTwo } from './_tribplay.mjs';
 
 export const managedPeer = true;
 export const serverEnv = tablesEnv;
+// As production will have it: Spurius's calm beside Saenus (spuriousScript: StopCombat, SetFight 30) is an order of a client
+// class script, which the server drops with the switch off (finding 184): Fight 100, he would strike A through the talk.
+export const serverRules = SCRIPT_CLASSES_RULES;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 60 * 60_000;
 export const START = "Fort Frostmoth, Carius' Chambers";
@@ -60,7 +64,7 @@ export const SMUG_B = [
 
 export default async function run(ctx) {
   await playTwo(ctx, {
-    tag: 'frost', start: START, anchors: ANCHORS, tough: 6, skip: solSkip('-22,17'),
+    tag: 'frost', start: START, anchors: ANCHORS, tough: 6, classes: true, skip: solSkip('-22,17'),
     quests: ['bm_smugglers', 'bm_morale'], globals: ['luciuschosen', 'artoriachosen'],
     rounds: [{ a: SMUG_A, b: SMUG_B }],
     expect: { a: { globals: { luciuschosen: 1, artoriachosen: 0 }, items: [AXE] }, b: { globals: { luciuschosen: 0, artoriachosen: 1 } } },

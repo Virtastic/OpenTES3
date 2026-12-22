@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { DIR, code, journeyRow, journeyText, MW, placesOf, retail, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
 type Step = { q?: string; stage?: number; npc?: string; kill?: string; use?: string; near?: boolean; movedHere?: boolean; cell?: string; at?: number[]; talk?: [string | number, string | string[]][];
-  sets?: Record<string, number>; pre?: { quest?: [string, number]; gvar?: [string, number]; item?: [string, number]; disp?: [string, number]; bring?: [string, string, number, number, number]; via?: string }[]; gets?: string[]; clear?: boolean };
+  sets?: Record<string, number>; pre?: { quest?: [string, number]; gvar?: [string, number]; item?: [string, number]; disp?: [string, number]; bring?: [string, string, number, number, number]; via?: string }[]; gets?: string[]; clear?: boolean; after?: string };
 const IDS: Record<string, string[][]> = { // each inner list: the tables one character plays, in order
   s1741: [['BAMZ_A', 'PLOT_A'], ['BAMZ_B', 'PLOT_B']],
   s1743: [['SMUG_A'], ['SMUG_B']],
@@ -149,6 +149,10 @@ test('s1741, s1743-s1746: nobody is sent among hostiles as a level 1 character, 
       if (foes.some((d) => d < 600)) assert.equal(s.clear, true, `${tag}: a hostile stands ${Math.round(Math.min(...foes))} units from the spot`);
       const calmed = stepsOf(m, name).slice(0, i + 1).some((x) => x.npc === s.npc && x.pre?.some((p) => p.bring));
       if (s.talk && hostile(s.npc!)) assert.ok(calmed, `${tag}: ${s.npc} attacks who comes alone`);
+      // A Fight >= 80 body no script enables is one death for the world (OT3-270): the next one to kill it waits its reset out.
+      const killers = players.length === 1 ? 2 : players.filter((ns) => ns.some((n) => stepsOf(m, n).some((x) => x.kill === s.kill))).length; // one list: both play it
+      if (s.kill && killers > 1 && hostile(s.kill) && !/(^|\n)\s*enable\b/i.test(code(scriptOn(db, s.kill).text)))
+        assert.ok(stepsOf(m, name).slice(0, i).some((x) => x.after === s.kill), `${tag}: the other player's kill is this one's corpse for two game hours`);
     }
   }
   // s1743: what calms Gualtierus Spurius is Saenus within 512 of him, for the player who chose Saenus; nothing does for Gaea's.

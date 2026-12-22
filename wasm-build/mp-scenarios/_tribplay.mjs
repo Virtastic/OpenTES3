@@ -20,12 +20,13 @@
 // (told apart by the marker story global) must agree.
 // WRITTEN WITHOUT A RUN (no harness in the authoring session).
 import assert from 'node:assert/strict';
-import { standingExpr } from './_phase.mjs';
+import { standingExpr, waitClasses } from './_phase.mjs';
 import { countOf, give, toughen } from './_journey.mjs';
 import { activateAnswer } from './_hookanswer.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { converse } from './_contract.mjs';
 import { clearFoes, go, slay } from './_daedric.mjs';
+import { RESET_REAL_MS, SHARED_RESET_HOURS } from './_qmrun.mjs';
 import { MARKS, findings, globalByHook, pair, relogBoth, sameAs, seam, skipped, runLine, snapshotOf, stageByHook, stageNow, stageWithin, stored, storedGlobal, storedHas, storedStage } from './_trib.mjs';
 
 export { findings, seam, skipped };
@@ -68,6 +69,7 @@ export const ANCH = {
 };
 
 const low = (s) => String(s).toLowerCase();
+const gameAbs = async (c) => Number(JSON.parse(String(await c.eval('window.omw.state.gameTime||"{}"')) || '{}').abs);
 
 /** The seam hooks a step runs before it talks. Each is logged. */
 async function applyPre(ctx, c, p) {
@@ -106,6 +108,7 @@ export async function playTwo(ctx, spec) {
   const anch = { ...ANCH, ...(spec.anchors ?? {}) };
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, spec.tag, spec.start);
+  if (spec.classes) for (const c of [a, b]) await waitClasses(c);
   if (spec.tough) await Promise.all([toughen(ctx, a, spec.tough), toughen(ctx, b, spec.tough)]);
   const who = { a, b };
   const watch = { quests: spec.quests, globals: spec.globals };
@@ -130,11 +133,22 @@ export async function playTwo(ctx, spec) {
     await go(ctx, c, anch, st.cell, { x: st.at[0] + 120, y: st.at[1], z: st.at[2] + 10 }, `the walk through the cell to ${st.npc}`);
   };
 
+  // A hostile-by-default quest actor that stands for everyone (AI Fight >= 80, no script enables it) dies for the world and is
+  // back two game hours on (OT3-270). The next character waits that out where it is, before the way in: `after` names the record.
+  const killed = new Map();
+  const sitOut = async (key, c, rec) => {
+    const k = killed.get(low(rec));
+    if (!k || k.by === key) return;
+    ctx.log(`  (${c.name}: waiting for the ${SHARED_RESET_HOURS} h reset of ${rec}, the other character's kill)`);
+    for (const until = Date.now() + RESET_REAL_MS; Date.now() < until && !((await gameAbs(c)) >= k.at + SHARED_RESET_HOURS + 0.1);) await ctx.sleep(5_000);
+  };
+
   const play = async (key, st) => {
     const c = who[key], other = who[key === 'a' ? 'b' : 'a'], ok = key === 'a' ? 'b' : 'a';
     const label = `${c.name}${st.q ? ` ${st.q} ${st.stage}` : ''} ${st.npc ?? st.kill ?? st.use ?? (st.near ? 'the walk' : 'hooks')}`;
     ctx.log(`-- ${label}`);
     const items = Object.fromEntries(await Promise.all((st.gets ?? []).map(async (i) => [i, await countOf(other, i)])));
+    if (st.after) await sitOut(key, c, st.after);
     if (st.cell) await walk(c, st, st.at);
     // Twice: clearFoes takes each record id once, and two bodies of one record may stand there.
     if (st.clear) for (let i = 0; i < 2 && await clearFoes(ctx, c, { keep: [st.npc ?? st.kill ?? ''] }); i++) await ctx.sleep(1_000);
@@ -152,6 +166,7 @@ export async function playTwo(ctx, spec) {
     if (st.kill) {
       await closeAll(c).catch(() => {}); // a ForceGreeting may have opened on the way (Krish)
       await slay(ctx, c, st.kill);
+      killed.set(low(st.kill), { by: key, at: await gameAbs(c) });
       // As _chain2p and _guildline do: a killing someone saw sends every Ordinator of the later rooms after the player, and the
       // arrest speaks first (s1453: Ilnori Faustus dies among the craftsmen, then the bazaar and the courtyard).
       await ctx.sleep(2_000);
