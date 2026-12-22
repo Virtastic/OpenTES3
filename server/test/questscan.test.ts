@@ -1172,6 +1172,27 @@ test('finding 472: a death a speaker\'s script counts for its own journal line i
   assert.deepEqual([...(buildEffectTables(t.refEffects, t.quests).ownDeaths ?? [])], ['sphere_bot']);
 });
 
+// OT3-2036 (finding 473): "a wager?" -> no (the end), or yes -> how much? (another end). The two endings are answers of one
+// question though no single Choice writes both. A refusal that is no ending, and another speaker's answers, are not listed.
+test('finding 473: the endings behind nested questions are one group; `choices` keeps to a single question', () => {
+  const end = (id: string, index: number) => info({ id, index, finished: true, text: id });
+  const t = run([[
+    npc('ignatius', ''), npc('other', ''),
+    dial('Q_Bet', 4), info({ id: 'n', name: true, text: 'Bet' }), info({ id: 's20', index: 20, text: 'asked' }), info({ id: 's30', index: 30, text: 'not now' }), end('s60', 60), end('s90', 90), end('s95', 95),
+    dial('wager', 0),
+    info({ id: 'q1', actor: 'ignatius', text: 'A wager?', conds: [['04JX0Q_Bet', 20]], result: 'Choice "Yes" 1 "No" 2 "Later" 3' }),
+    info({ id: 'a1', actor: 'ignatius', text: 'How much?', conds: [['01500', 1]], result: 'Choice "50" 5 "250" 6' }),
+    info({ id: 'a2', actor: 'ignatius', text: 'Pity.', conds: [['01500', 2]], result: 'Journal "Q_Bet" 90' }),
+    info({ id: 'a3', actor: 'ignatius', text: 'Later.', conds: [['01500', 3]], result: 'Journal "Q_Bet" 30' }),
+    info({ id: 'a5', actor: 'ignatius', text: 'Done.', conds: [['01500', 5]], result: 'Journal "Q_Bet" 60' }),
+    info({ id: 'a6', actor: 'ignatius', text: 'Done!', conds: [['01500', 6]], result: 'Journal "Q_Bet" 60' }),
+    info({ id: 'x2', actor: 'other', text: 'Mine.', conds: [['01500', 2]], result: 'Journal "Q_Bet" 95' }),
+  ]]);
+  assert.deepEqual(t.quests.q_bet?.endings, [[60, 90]]);
+  assert.equal(t.quests.q_bet?.choices?.some((g: number[]) => g.includes(60)) ?? false, false, 'no single question writes 60 beside another stage');
+  assert.deepEqual(buildEffectTables(t.refEffects, t.quests).endingGroups?.get('q_bet'), [[60, 90]]);
+});
+
 // OT3-1639 (finding 165): Drulene Falen's druleneScript sets her own corkyFollow to 1 once Corky
 // (guar_llovyn_unique) follows within 1000 units, and her "Corky" sale line reads that local.
 // Llovyn Andus's dialogue orders Corky to AiFollow the player, which on the peer forks him into a

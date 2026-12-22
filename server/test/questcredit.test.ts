@@ -16,7 +16,7 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; body?: (q: string, i: number) => boolean; journey?: (q: string, i: number) => boolean; clock?: (q: string, i: number) => string | undefined; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; otherEnding?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; body?: (q: string, i: number) => boolean; journey?: (q: string, i: number) => boolean; clock?: (q: string, i: number) => string | undefined; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -69,6 +69,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.journey ? { journeyStage: opts.journey } : {}),
     ...(opts.clock ? { clockStage: opts.clock } : {}),
     ...(opts.between ? { choiceBetween: opts.between } : {}),
+    ...(opts.otherEnding ? { otherEnding: opts.otherEnding } : {}),
     ...(opts.continues ? { endingContinues: opts.continues } : {}),
     ...(opts.spells ? { stageSpells: opts.spells, creditSpells: (m: Player, a: readonly string[], r: readonly string[]) => void spelled.push([m.accountKey, [...a], [...r]]) } : {}),
     ...(opts.items ? { stageItems: opts.items, creditItem: (m: Player, item: string, n: number) => void given.push([m.accountKey, item, n]) } : {}),
@@ -259,6 +260,25 @@ test("party credit 'adjacent': a member who stood where the writer stood skips n
   w.setJournal('beside', 'Late', 10);
   w.quests.handleEvent(a, 'JournalEntry', entry('Late', 30));
   assert.equal(w.journalOf('beside').Late, 10, 'the writer never stood at 10: 20 is still a skipped step');
+  await w.close();
+});
+
+// Finding 473: MS_BattleBots1. Ignatius asks "a wager?" (no: 90, the end), then which robot, then how much (60, 70, 80 follow).
+// The writer who declines jumped past the wager's own ending; 471 alone handed the friend beside them the refusal.
+test("party credit 'adjacent': a jump past another answer's ending is the writer's own ending (finding 473)", async () => {
+  const w = harness({ party: ['a', 'beside'], rule: 'adjacent', stages: { ms_battlebots1: [1, 10, 20, 60, 70, 80, 90, 100] },
+    otherEnding: (q, x, y) => q === 'ms_battlebots1' && [60, 90].includes(x) && [60, 90].includes(y) && x !== y });
+  const a = w.add('a');
+  (w.add('beside') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('a', 'MS_BattleBots1', 20); w.setJournal('beside', 'MS_BattleBots1', 20);
+  w.quests.handleEvent(a, 'JournalEntry', entry('MS_BattleBots1', 90));
+  assert.equal(w.journalOf('beside').MS_BattleBots1, 20, 'the friend may still bet');
+  assert.deepEqual(w.helped, ['beside']);
+  assert.equal(w.events('beside', 'ChatMessage').length, 0, 'they are not behind: nobody tells them to catch up');
+  // The bet itself, won: 60 is a stage by the way there, not another ending of the same question.
+  w.setJournal('a', 'MS_BattleBots1', 20);
+  w.quests.handleEvent(a, 'JournalEntry', entry('MS_BattleBots1', 80));
+  assert.equal(w.journalOf('beside').MS_BattleBots1, 80);
   await w.close();
 });
 

@@ -179,7 +179,7 @@ good; after it at 2, both offered by a greeting. This replays filters and result
 | ms_bouncer_galms | 1 | needs a run | ok by reading | ok by reading | ok by reading | one line of one speaker writes 50 and two locals the friend lacks; the friend can ask the same speaker; the plan has no step | - |
 | tr09_journalist | 15 | needs a run | defect 470 471, fixed | ok by test | ok by test | topic at 30; gap at 70; own: 100 answer, 110 answer; the friend sees the attack through the shared fight; the script stays with the speaker | unrun: s1452 |
 | ms_battlebots2 | 3 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
-| ms_battlebots1 | 8 | needs a run | defect 472, fixed | needs a run | ok by test | own: 100 answer; the bet is the speaker's local and stays with who bet; strangers: the fight counts for the better alone only if it ends within 2 minutes (estimate 70 to 120 s) | unrun: s1453 |
+| ms_battlebots1 | 8 | needs a run | defect 472, fixed | needs a run | ok by test | own: 100 answer; the bet is the speaker's local and stays with who bet; declining it (90) is each player's own ending (finding 473); strangers: the fight counts for the better alone only if it ends within 2 minutes (estimate 70 to 120 s) | unrun: s1453 |
 | tr_killgoblins | 8 | part run | defect 470, fixed | ok by test | ok by test | topic at 30 40 | ran: s713; unrun: s1451 s1741 s1749 |
 | ms_scrollsales | 7 | needs a run | defect 467 470, fixed | ok by test | defect 469, fixed | topic at 100; own: 30 own scene; script on its NPC from 30 | unrun: s1453 |
 | ms_blackdart_b | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |

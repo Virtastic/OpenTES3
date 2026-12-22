@@ -2469,6 +2469,53 @@ export function choiceAnswerStages(dial, info) {
   }
   return out;
 }
+/**
+ * Finding 473 (OT3-2036): quest -> the groups of FINISHING stages written by different answers to one question, followed
+ * through the questions an answer asks on: Ignatius's "a wager?" -> no (MS_BattleBots1 90), or yes -> which robot? -> how
+ * much? (60). `choices` compares the answers of a single question only and must stay so: a refusal that can be taken back
+ * (B8_MeetVivec 38/40, then 50) is no pick for good. Read by party credit only to keep a jump past the one ending to the other
+ * the writer's own (core/quests.ts). Only a named speaker's lines, and never through a value already asked on the way.
+ */
+export function alternativeEndings(db, quests) {
+  const out = {};
+  for (const dial of db.dials.values()) {
+    if (dial.type === 4) continue;
+    const asks = (info) => (info.result ?? '').split(/\r?\n/).flatMap((line) => {
+      const at = stripComment(line).search(/\bchoice\b/i);
+      return at < 0 ? [] : [...stripComment(line).slice(at).matchAll(/"[^"]*"\s*,?\s*(-?\d+)/g)].map((x) => Number(x[1]));
+    });
+    const lines = [...dial.infos.values()].filter((i) => i.actor && i.result).map((info) => ({
+      who: info.actor.toLowerCase(), asks: new Set(asks(info)),
+      value: info.conds.find((c) => c.type === '1' && c.fn === CHOICE_FN && c.cmp === '0' && typeof c.value === 'number')?.value,
+      stages: parseScript(info.result).stagesSet.filter((x) => quests[x.quest]?.branches?.includes(x.index)),
+      writes: parseScript(info.result).stagesSet.length > 0,
+    }));
+    const behind = (line, seen) => {
+      if (line.writes) return line.stages;
+      const vals = new Set([...line.asks].filter((v) => !seen.has(v)));
+      if (!vals.size) return [];
+      const on = new Set([...seen, ...vals]);
+      return lines.filter((b) => b.who === line.who && vals.has(b.value)).flatMap((b) => behind(b, on));
+    };
+    for (const q of lines.filter((l) => l.asks.size >= 2)) {
+      const by = new Map(); // quest -> stage -> the answers that lead to it
+      for (const a of lines) {
+        if (a.who !== q.who || !q.asks.has(a.value)) continue;
+        for (const st of behind(a, new Set([...q.asks]))) {
+          const m = by.get(st.quest) ?? by.set(st.quest, new Map()).get(st.quest);
+          (m.get(st.index) ?? m.set(st.index, new Set()).get(st.index)).add(a.value);
+        }
+      }
+      for (const [quest, m] of by) {
+        if (m.size < 2 || new Set([...m.values()].flatMap((v) => [...v])).size < 2) continue;
+        const idx = [...m.keys()].sort((x, y) => x - y);
+        const list = (out[quest] ??= []);
+        if (!list.some((g) => g.join() === idx.join())) list.push(idx);
+      }
+    }
+  }
+  return out;
+}
 export function choicesAndChains(db, quests, stages) {
   for (const dial of db.dials.values()) {
     if (dial.type === 4) continue;
@@ -3131,6 +3178,8 @@ export function scan(files, opts = {}) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.clock = rows;
   }
+  // Finding 473: the endings different answers lead to, nested questions included (`endings`).
+  for (const [q, groups] of Object.entries(alternativeEndings(db, quests))) quests[q].endings = groups;
   // Finding 472: the actors whose deaths a speaker's own script counts for its journal lines (`ownDeaths`).
   const counted = ownDeaths(db, storyKills);
   for (const [q, list] of Object.entries(counted)) {

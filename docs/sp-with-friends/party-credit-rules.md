@@ -17,6 +17,7 @@ Counts: `node tools/scan-quests.mjs --data-dir play/mwdata` (Morrowind + Tribuna
 | 3 | Ending to ending | 093, 094 | member already finished on one ending, stage is another ending; not when the scanner's `chains` say the first ending goes on to the second (BM_WolfGiver 110 -> 120) | 919 finishing, 146 chain links |
 | 4 | Ending choice | 093, 094 | a finishing stage that is a choice (different story-global values, or an answer of a dialogue Choice) | 124 |
 | 5 | Choice between | 094 | member on one answer of a Choice group, stage is another answer | 136 quests, 407 stages in groups |
+| 5b | Another answer's ending | **473** | to a member in step with the writer (471): a jump past one ending to the ending a different answer leads to, nested questions included (MS_BattleBots1 20 -> 90 past 60) | 21 quests listed, 20 of them already held by rule 4 |
 | 6 | Dream | 108 | a stage written only by a sleep (GetPCSleep) script | 6 |
 | 7 | Body state | 110 | a stage written only behind the writer's own PCVampire/PCWerewolf | 58 |
 | 8 | Journey | 111, 501 | a stage every writer of which moves the player (PositionCell, directly or by StartScript); a vow that the greeting of any NPC breaks (TT_SanctusShrine 20) | 10 |

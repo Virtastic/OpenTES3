@@ -175,6 +175,14 @@ test('the deaths only the orderer owns are Ignatius\'s robots (finding 472)', { 
   assert.deepEqual(t.quests.ms_battlebots1.ownDeaths, ['centurion_sphere_bbot1', 'centurion_steam_bbot2']);
 });
 
+// Finding 473 (OT3-2036): the endings different answers lead to are held by the ending-choice rule (093, 094) everywhere but
+// here, so the rule that a jump never crosses to another answer's ending changes one quest. A new row wants a look.
+test('the only alternative endings no older rule keeps are Ignatius\'s wager and its refusal (finding 473)', { skip }, async () => {
+  const { t, tables } = await data();
+  const open = Object.entries(t.quests as Record<string, any>).flatMap(([q, r]) => (r.endings ?? []).filter((g: number[]) => !g.every((i) => tables.choiceStages?.get(q)?.has(i))).map((g: number[]) => `${q} ${g.join('/')}`));
+  assert.deepEqual(open, ['ms_battlebots1 60/90']);
+});
+
 const RUNNER = fileURLToPath(new URL('../../wasm-build/mp-scenarios/_qmrun.mjs', import.meta.url));
 test('strangers and a relog cannot take a plan\'s people, kills or scripts away', { skip: skip || (existsSync(RUNNER) ? false : 'no wasm-build') }, async () => {
   const { t, db } = await data();

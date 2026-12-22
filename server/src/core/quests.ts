@@ -272,6 +272,8 @@ export interface QuestCtx {
    *  (phase-quests.json `choices`)? / does finishing stage `a` go on to finishing stage `b` by its own
    *  effects (`chains`: BM_WolfGiver 110 -> 120, so not two endings)? Lowercased quest id. */
   choiceBetween?(questId: string, a: number, b: number): boolean;
+  /** Finding 473: are `a` and `b` two different endings the answers to one question lead to (nested questions included)? */
+  otherEnding?(questId: string, a: number, b: number): boolean;
   endingContinues?(questId: string, a: number, b: number): boolean;
   stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>> } | undefined;
   /** OT3-1063 (finding 095): the items (record id -> count) the stage's writer hands the player with it. */
@@ -1694,6 +1696,14 @@ export class Quests {
       const own = this.ownStagesCrossed(ql, have, idx);
       if (own.length > 0) {
         log('info', 'quest.party_credit_crosses_own', { questId, index: idx, have, own, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
+      // Finding 473: in step with the writer (471), but the writer went past one ending to another answer's (MS_BattleBots1
+      // 20 -> 90, the wager declined; 60 is the wager). An ending is each character's own (093): theirs is still open.
+      if ((this.ctx.partyCreditRule?.() ?? 'any') === 'adjacent' && writerWas !== undefined && have >= writerWas
+        && this.stagesBetween(ql, have, idx).some((s) => this.ctx.otherEnding?.(ql, s, idx) === true)) {
+        log('info', 'quest.party_credit_choice', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
         continue;
       }
