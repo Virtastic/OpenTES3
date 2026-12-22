@@ -2441,7 +2441,17 @@ export class WorldState {
     // for it, and read as untagged it reached every viewer (duma gro-lag2 in -9,5).
     const judge = this.phaseStream.judgeCell(cellKey, refKey);
     if (!this.phaseStream.phased(judge)) return true;
-    return this.phaseStream.present(judge, refKey, this.viewerPhaseKey(p, judge) ?? BASE_PHASE);
+    const key = this.viewerPhaseKey(p, judge) ?? BASE_PHASE;
+    // Finding 1060: the character's phase changed a moment ago (a stage just written) and the peer,
+    // whose tags these are, has not been sent it: the key is in no tag, and every actor somebody
+    // else has dead or turned on read as absent. Their own fact, else the base world, says it.
+    if (!this.phaseStream.answersFor(judge, refKey, key)) {
+      const fact = this.factsFor(p, judge)?.[refKey];
+      if (fact?.t === 'enabled') return true;
+      if (fact?.t === 'dead' || fact?.t === 'disabled' || (fact?.t === 'moved' && fact.cell !== judge)) return false;
+      return this.phaseStream.present(judge, refKey, BASE_PHASE);
+    }
+    return this.phaseStream.present(judge, refKey, key);
   }
 
   /** OT3-1063 finding 066: does `p`'s OWN world agree with the world they are looking at about
@@ -2584,6 +2594,7 @@ export class WorldState {
     // OT3-829: the peer keys this state holds; the ones the peer has not acknowledged yet wait for
     // its ActorPhaseSetsApplied (echoing `gen`). A key dropped from the state stops counting at once.
     const keys = new Set(Object.keys(this.phaseOverlays?.(cellKey) ?? {}));
+    this.phaseStream.noteKeys(cellKey, keys);
     const ack = this.peerAckOf(peer, cellKey);
     for (const k of [...ack.held]) if (!keys.has(k)) ack.held.delete(k);
     // Finding 447: nor does a wait for it go on: counted from an earlier visit, it was over at once.

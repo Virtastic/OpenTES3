@@ -140,6 +140,19 @@ export class PhaseStreamState {
     return home !== undefined && cellsVisible(home, cellKey) ? home : cellKey;
   }
 
+  /** Finding 1060: the phases the last state sent for this cell was made of (worldstate.ts
+   *  notePeerPhases, which has them; the tags alone cannot tell a phase nobody named from one that
+   *  lacks every tagged ref). */
+  private readonly sentKeys = new Map<string, ReadonlySet<string>>();
+  noteKeys(cellKey: string, keys: ReadonlySet<string>): void {
+    if (this.cells.has(cellKey)) this.sentKeys.set(cellKey, keys); else this.sentKeys.delete(cellKey);
+  }
+  /** Does a tag on `refKey` answer for `viewerKey`? No while the peer has not been sent that phase:
+   *  the key is in no tag then, whatever the character's world holds. */
+  answersFor(cellKey: string, refKey: string, viewerKey: string): boolean {
+    return viewerKey === BASE_PHASE || !this.cells.get(cellKey)?.refTags.has(refKey) || this.sentKeys.get(cellKey)?.has(viewerKey) !== false;
+  }
+
   /** Is `refKey` in the phase `viewerKey` (undefined = base) of this cell? An unphased cell, or
    *  an untagged ref, is in every phase. */
   present(cellKey: string, refKey: string, viewerKey: string | undefined): boolean {
