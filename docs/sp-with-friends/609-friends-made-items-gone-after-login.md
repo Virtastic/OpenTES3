@@ -36,6 +36,6 @@ Items lost before this fix do not come back.
 
 ## Proof
 
-`server/test/heldrecords.test.ts`: a second player holds a potion the first one made (and brews the same one), leaves,
+Scenario s2053 covers it in the browser (not run yet). `server/test/heldrecords.test.ts`: a second player holds a potion the first one made (and brews the same one), leaves,
 and logs in again; the record arrives with the login, and a potion they do not hold does not. It failed before the fix:
 no record was sent at all. The loss on the client side is from reading the code; no browser run was made.

@@ -32,4 +32,4 @@ A character with nothing made is restored at once, as before. One with a made sp
 
 Lua runner, on the real `restoreTick`: six of the eight checks failed before the fix (the record went out at once with
 `mp_spell_3` in the book, on the quick key, readied and running). That the engine drops the unknown id is from reading
-`identity.lua`; no browser run was made.
+`identity.lua`; scenario s2053 covers it in the browser and has not been run.
