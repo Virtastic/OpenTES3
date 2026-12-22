@@ -42,17 +42,20 @@ import type { PhaseOverlay } from './peertags';
 import { rankOfOverlay, type PhaseBudget, type Demand } from './budget';
 import { withInvDelta, type Item } from './inventory';
 import { DEATH_POSES } from './deathposes';
-import { arrivalViewerFacts, foreignOf, type ArrivalRow } from './relocate';
+import { arrivalViewerFacts, crossCell, foreignOf, type ArrivalRow } from './relocate';
+import { LEVEL, layer, layersOf } from './layers';
 
-/** One fact about one ref, as THIS character's world has it. A tagged union: extend by `t`. */
+/** One fact about one ref, as THIS character's world has it. A tagged union: extend by `t`.
+ *  Finding 760: `under` = what earlier effects left on the same ref (layers.ts): always of a lower
+ *  level, never under `dead`; absent when there is nothing. */
 export type Fact =
   | { t: 'dead' }
-  | { t: 'disabled' }
-  | { t: 'enabled' }
+  | { t: 'disabled'; under?: Fact }
+  | { t: 'enabled'; under?: Fact }
   // OT3-271: `id` = the escort fork (phase/escort.ts) still walking the NPC: while it is set the
   // destination side is unique to that fork (two escorts of one NPC never share a copy); it is
   // dropped when the escort ends, and the NPC then lives at `cell`/`pos` for the character.
-  | { t: 'moved'; cell: string; pos: [number, number, number]; rot: [number, number, number]; id?: string }
+  | { t: 'moved'; cell: string; pos: [number, number, number]; rot: [number, number, number]; id?: string; under?: Fact }
   | { t: 'invDelta'; items: Record<string, number> } // recordId -> count added (+) / removed (-)
   // OT3-1458: `items` = the invDelta the character's world also holds for that ref. A ref has one
   // fact per character, and a lock and a quest gift are the same rank: a quest's AddItem into a
@@ -63,9 +66,7 @@ export type Fact =
   // `id` names the fork (phase/fork.ts): everyone forked together holds the same id and so the
   // same peer key; two forks of one actor never share a phase. Becomes `dead` when the copy
   // dies, and is cleared when the fight is abandoned (the variant retired) or on a restart.
-  // Finding 686: `items` = the invDelta they held on it before the fight, as a lock keeps one: the
-  // copy carries it, and it is theirs again when the fight is dropped (withGift).
-  | { t: 'forked'; id: string; items?: Record<string, number> };
+  | { t: 'forked'; id: string; under?: Fact };
 
 export type CellFacts = Record<string, Fact>;
 
@@ -92,28 +93,16 @@ function validItems(items: unknown): boolean {
 export function validFact(f: unknown): f is Fact {
   if (!f || typeof f !== 'object') return false;
   const o = f as Record<string, unknown>;
+  if (o['under'] !== undefined && (o['t'] === 'dead' || !validFact(o['under']) || !(LEVEL[o['under'].t] < LEVEL[o['t'] as Fact['t']]))) return false;
   switch (o['t']) {
     case 'dead': case 'disabled': case 'enabled': return true;
     case 'moved': return typeof o['cell'] === 'string' && o['cell'].length <= MAX_KEY_LEN && vec3(o['pos']) && vec3(o['rot'])
       && (o['id'] === undefined || (typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64));
     case 'invDelta': return validItems(o['items']);
     case 'lock': return Number.isInteger(o['level']) && (o['level'] as number) >= 0 && (o['items'] === undefined || validItems(o['items']));
-    case 'forked': return typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64 && (o['items'] === undefined || validItems(o['items']));
+    case 'forked': return typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64;
     default: return false;
   }
-}
-
-/** Finding 686: does this fact leave the actor standing in the character's world as everybody else sees it?
- *  None, or only items a quest gave it or took from it. Such an actor can be fought and can die. */
-export const standsAsShared = (f: Fact | undefined): boolean => f === undefined || f.t === 'invDelta';
-
-/** Finding 686: what a fight (phase/fork.ts) writes over `was`. A ref has one fact per character, so the
- *  gift rides in the `forked` fact and is a plain `invDelta` again when that is cleared. */
-export function withGift(was: Fact | undefined, next: Fact | undefined): Fact | undefined {
-  const items = was?.t === 'invDelta' || was?.t === 'forked' ? was.items : undefined;
-  if (!items) return next;
-  if (next === undefined) return { t: 'invDelta', items: { ...items } };
-  return next.t === 'forked' ? { ...next, items: { ...items } } : next;
 }
 
 /** Canonical JSON: object keys sorted at every level, so equal values serialise equally. */
@@ -149,10 +138,10 @@ export function overlayOf(facts: CellFacts | undefined, cellKey?: string, arriva
   let forked: Set<string> | undefined;
   for (const r of Object.keys(facts ?? {}).sort()) {
     const f = facts![r]!;
-    if (f.t === 'dead' || f.t === 'disabled') disabled.push(r);
-    else if (f.t === 'enabled') enabled.push(r);
-    else if (f.t === 'moved' && cellKey !== undefined && f.cell !== cellKey) disabled.push(r);
-    else if (f.t === 'forked') (forked ??= new Set()).add(f.id);
+    if (f.t === 'dead' || f.t === 'disabled') { disabled.push(r); continue; }
+    if (f.t === 'moved' && cellKey !== undefined && f.cell !== cellKey) { disabled.push(r); continue; }
+    if (layer(f, 'enabled')) enabled.push(r);
+    if (f.t === 'forked') (forked ??= new Set()).add(f.id);
   }
   // OT3-271: refs of other cells moved INTO this one (relocate.ts): the key says "R stands here",
   // and an escort still walking R makes it unique to that escort (its fork id).
@@ -483,6 +472,7 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
   // OT3-271: the refs of other cells that stand HERE for this viewer (relocate.ts). None: no key.
   const foreign = foreignOf(arrivals);
   if (foreign) body['foreign'] = foreign;
+  for (const a of arrivals ?? []) if (a.items) layDelta(body, a.refKey, a.items); // finding 760
   if (!facts) return;
   const refs = Object.keys(facts);
   if (refs.length === 0) return;
@@ -493,12 +483,12 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
   const locks = body['locks'] as Record<string, unknown>;
   const hide = (r: string) => { enabled.delete(r); disabled.add(r); };
   let corpses = false;
-  for (const r of refs.sort()) {
-    const f = facts[r]!;
+  for (const r of refs.sort()) for (const f of layersOf(facts[r])) { // finding 760: the lowest layer first
+    if (crossCell(cellKey, facts[r]) && f.t === 'invDelta') continue; // it stands elsewhere: named there
     switch (f.t) {
       case 'dead':
         // Finding 690: what their own death script turned stays turned (a pose fact below wins).
-        for (const [ref, pose] of Object.entries(DEATH_POSES.get(cellKey.toLowerCase())?.get(r) ?? {})) if (facts[ref]?.t !== 'moved') moved[ref] = { ...pose };
+        for (const [ref, pose] of Object.entries(DEATH_POSES.get(cellKey.toLowerCase())?.get(r) ?? {})) if (!layer(facts[ref], 'moved')) moved[ref] = { ...pose };
         if (deaths.has(r)) break;
         // OT3-1481 (s1221 on 9e83068c, both tries): a ref some script of the cell Enables is shown
         // as the corpse it is, not hidden. hunter3Script ("if GetDisabled == 1 and BM_Ceremony2 >=
@@ -536,9 +526,9 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
 export interface RefBase { enabled?: boolean; dead: boolean; pose?: Pose; lock?: number | null }
 interface RefView { on?: boolean; pose?: Pose; lock?: number | null }
 
-function viewOf(cellKey: string, base: RefBase, f: Fact | undefined): RefView {
+function viewOf(cellKey: string, base: RefBase, fact: Fact | undefined): RefView {
   const v: RefView = { on: base.enabled, pose: base.pose, lock: base.lock };
-  switch (f?.t) {
+  for (const f of layersOf(fact)) switch (f.t) {
     case 'dead': if (!base.dead) v.on = false; break;
     case 'disabled': v.on = false; break;
     case 'enabled': v.on = true; break;
@@ -590,7 +580,7 @@ export function factDelta(cellKey: string, base: RefBase, before: Fact | undefin
   if (a.on !== b.on) {
     const on = b.on ?? !a.on;
     events.push(revive && on ? { name: 'ObjectEnabled', enabled: true, revive: true } : { name: 'ObjectEnabled', enabled: on });
-  } else if (before?.t === 'forked' && standsAsShared(after) && !base.dead && b.on !== false) {
+  } else if (before?.t === 'forked' && after?.t !== 'forked' && !base.dead && b.on !== false) { // finding 760: what lay under the fight stays
     // OT3-816 (s728 on 991aa2e6): a fork dropped (its end, or the stale sweep clearing a `forked`
     // a relog carried past the fork's end). The viewer's body puppeted a copy that is gone, and a
     // cell entered while they held the fact routed it to that copy's phase: their engine may
@@ -602,12 +592,13 @@ export function factDelta(cellKey: string, base: RefBase, before: Fact | undefin
 }
 
 /** Does this fact own the field a shared relay of `name` would change on the viewer's screen? */
-export function factGoverns(f: Fact | undefined, name: string, cellKey: string): boolean {
-  if (!f) return false;
-  switch (name) {
-    case 'ObjectEnabled': return f.t === 'dead' || f.t === 'disabled' || f.t === 'enabled' || (f.t === 'moved' && f.cell !== cellKey);
-    case 'ObjectMove': return f.t === 'moved';
-    case 'ObjectLock': return f.t === 'lock';
-    default: return false;
-  }
+export function factGoverns(fact: Fact | undefined, name: string, cellKey: string): boolean {
+  return layersOf(fact).some((f) => {
+    switch (name) {
+      case 'ObjectEnabled': return f.t === 'dead' || f.t === 'disabled' || f.t === 'enabled' || (f.t === 'moved' && f.cell !== cellKey);
+      case 'ObjectMove': return f.t === 'moved';
+      case 'ObjectLock': return f.t === 'lock';
+      default: return false;
+    }
+  });
 }

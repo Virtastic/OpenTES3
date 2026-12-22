@@ -18997,6 +18997,15 @@ do
   objects.reset()
   objects.handlers.MP_WorldCellState({ cellKey = 'Vivec, Arena', disabled = { 'c:812:1' } })
   check('a fresh session (no relocation yet) hides it at home', mehra.enabled == false)
+  -- Finding 760: a login where the quest put the NPC: what a quest gave it finds it, too.
+  objects.reset()
+  loaded = {}
+  local apply, found = objects.applyInvDeltas, nil
+  objects.applyInvDeltas = function(d) for k in pairs(d) do found = (k == 'c:812:1') and loaded['Vivec, Arena'] == true end end
+  objects.handlers.MP_WorldCellState({ cellKey = '2,-9', invDeltas = { ['c:812:1'] = { ['lords_mail'] = 1 } },
+    foreign = { ['c:812:1'] = { from = 'Vivec, Arena', x = 100, y = 200, z = 300, rotZ = 1.5 } } })
+  objects.applyInvDeltas = apply
+  check('finding 760: the NPC is moved in before its gifts are laid on it', found == true, tostring(found))
   local gl = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('VariantRehome reaches variants.lua', gl:find('handlers.MP_VariantRehome = function(data) variants.rehome(data) end', 1, true) ~= nil)
   package.loaded['scripts.mp.objects'] = nil

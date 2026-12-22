@@ -26,6 +26,7 @@
 import type { CellDoc } from '../persist/cellstore';
 import type { PlayerDoc } from '../persist/playerstore';
 import type { Escort } from './escort';
+import { stands } from './relocate';
 import { wireItems } from '../core/containerstates';
 
 export type FollowerPack = CellDoc['containers'][string] & { home: string;
@@ -70,7 +71,7 @@ export class FollowerPacks {
     if (!pack || pack.dead !== undefined) return undefined;
     const doc = this.deps.doc(world);
     const f = doc?.facts?.[pack.home]?.[refKey];
-    if (f ? f.t !== 'moved' : !Object.values(doc?.memberVars ?? {}).some((c) => (c[refKey]?.['companion'] ?? 0) !== 0)) return undefined;
+    if (f?.t !== 'moved' && (!stands(pack.home, f) || !Object.values(doc?.memberVars ?? {}).some((c) => (c[refKey]?.['companion'] ?? 0) !== 0))) return undefined; // finding 760: a gift is no absence
     return { owner: world, home: pack.home };
   }
 

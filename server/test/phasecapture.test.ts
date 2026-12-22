@@ -347,8 +347,9 @@ test('wired: every ScriptEffect kind lands as the causer\'s fact and nobody else
     ['lock', { level: 50 }, { t: 'lock', level: 50 }],
     ['unlock', { level: 0 }, { t: 'lock', level: 0 }],
     ['move', { x: 10, y: 20, z: 30, rotZ: 1, destCellKey: 'balmora, guild of mages' },
-      { t: 'moved', cell: 'balmora, guild of mages', pos: [10, 20, 30], rot: [0, 0, 1] }],
-    ['setdelete', { deleted: true }, { t: 'disabled' }],
+      { t: 'moved', cell: 'balmora, guild of mages', pos: [10, 20, 30], rot: [0, 0, 1], under: { t: 'lock', level: 0 } }], // finding 760: it is still open
+    ['setdelete', { deleted: true }, { t: 'disabled',
+      under: { t: 'moved', cell: 'balmora, guild of mages', pos: [10, 20, 30], rot: [0, 0, 1], under: { t: 'lock', level: 0 } } }],
     ['kill', {}, { t: 'dead' }],
   ];
   for (const [kind, args, want] of steps) {

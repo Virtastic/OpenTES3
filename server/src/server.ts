@@ -157,7 +157,7 @@ import { RegionMap, partitionAnchors, AnchorSender, ringCells, type AnchorPlayer
 import { RemotePeers } from './peers/remotepeer';
 import { ClusterMap, isSpareKey, spareKey, type ClusterAction, type ClusterStats } from './peers/cluster';
 import { parseExterior, isChargenCell, isChargenArea, CHARGEN_EXTERIORS, cellsVisible } from './core/movement';
-import { PhaseIndex, setFact, clearFact, canonical, withGift, MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type Fact } from './phase/facts';
+import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type Fact } from './phase/facts';
 import { FactAdmin } from './phase/factadmin';
 import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
@@ -167,6 +167,7 @@ import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
 import { MovedIndex, placeOf, touchedDestinations } from './phase/relocate';
+import { laid } from './phase/layers';
 import type { VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
 import { FollowerPacks } from './phase/followerpack';
@@ -3483,6 +3484,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       await playerStore.releaseCached(charId);
     },
     clear: (charId, cellKey, refKey) => phaseFacts.clear(charId, cellKey, refKey),
+    set: (charId, cellKey, refKey, fact) => phaseFacts.set(charId, cellKey, refKey, fact),
     waits: (charId) => playerStore.getCached(charId)?.escortWaits, // OT3-1063 finding 415
     dropWait: (charId, refKey) => setEscortWait(charId, refKey, undefined),
     online: (charId) => { const p = roster.activeForChar(charId); return p?.inWorld && p.system !== true ? p : undefined; },
@@ -3555,14 +3557,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     facts: (charId, cellKey) => playerStore.getCached(charId)?.facts?.[cellKey],
     // OT3-273: charIds = the causer, then the party members the effect applies to
     // (partyPhase.sharers). The result is the causer's write; a sharer's no-op is not a failure.
-    writeFacts: (charIds, cellKey, refKey, fact, skipPlayerId) => {
+    writeFacts: (charIds, cellKey, refKey, fact, skipPlayerId, settle = true) => {
       const ok = charIds.map((c) => changeFact(c, cellKey, refKey,
         fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey), skipPlayerId))[0] ?? false;
       // The reporter already shows the effect. Seeing a world it was not written to (following
       // an anchor it does not apply to), it goes back to that world's state of the ref.
       const reporter = skipPlayerId !== undefined ? roster.get(skipPlayerId) : undefined;
       const sees = reporter && reporter.system !== true ? worldCharOf(reporter, cellKey) : undefined;
-      if (reporter && sees !== undefined && !charIds.includes(sees)) {
+      if (settle && reporter && sees !== undefined && !charIds.includes(sees)) {
         const theirs = factsOf(sees)?.[cellKey]?.[refKey];
         void world.pushViewShift(reporter, cellKey, fact ? { [refKey]: fact } : {}, theirs ? { [refKey]: theirs } : {}, SHIFT_DIFF_CAP);
       }
@@ -3630,7 +3632,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // and finding 196's late friend was skipped as such (finding 681).
     allFacts: (charId) => { const doc = playerStore.getCached(charId); return doc ? doc.facts ?? {} : undefined; },
     writeFacts: (charIds, cellKey, refKey, fact) => charIds.map((c) => {
-      const next = withGift(factsOf(c)?.[cellKey]?.[refKey], fact); // finding 686
+      const next = laid(factsOf(c)?.[cellKey]?.[refKey], fact); // findings 686, 760
       return changeFact(c, cellKey, refKey,
         next ? () => setFact(playerStore, c, cellKey, refKey, next, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey));
     }).every(Boolean),
@@ -3685,8 +3687,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         const doc = await playerStore.get(charId);
         const f = doc?.facts?.[cellKey]?.[refKey];
         if (f?.t === 'forked' && f.id === id) {
-          const gift = withGift(f, undefined); // finding 686
-          changeFact(charId, cellKey, refKey, gift ? () => setFact(playerStore, charId, cellKey, refKey, gift, factCapOf(cellKey)) : () => clearFact(playerStore, charId, cellKey, refKey));
+          const left = laid(f, undefined); // findings 686, 760
+          changeFact(charId, cellKey, refKey, left ? () => setFact(playerStore, charId, cellKey, refKey, left, factCapOf(cellKey)) : () => clearFact(playerStore, charId, cellKey, refKey));
           log('info', 'phase.fork_release_stored', { charId, cellKey, refKey, id });
         }
         if (roster.activeForChar(charId)) return;

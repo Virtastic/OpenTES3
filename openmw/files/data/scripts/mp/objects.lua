@@ -3038,6 +3038,13 @@ handlers.MP_WorldCellState = function(data)
             end
         end)
     end
+    -- OT3-271: refs of other cells that stand here for us: moved in before the lists below. Finding 760:
+    -- and before what they carry (containers, invDeltas): at a login here nothing had loaded their home cell.
+    if type(data.foreign) == 'table' then
+        for refKey, m in pairs(data.foreign) do
+            guard.entry('WorldCellState.foreign', relocate, refKey, type(m) == 'table' and m.from or nil, data.cellKey, m)
+        end
+    end
     for refKey, cont in pairs(sectionOf(data.containers)) do
         guard.entry('WorldCellState.containers', function()
             trackContainerData(refKey, cont.items or {}, cont.stateSeq)
@@ -3049,12 +3056,6 @@ handlers.MP_WorldCellState = function(data)
     -- Phase 4: refs a script disabled, and (backlog 218) refs a script re-enabled after a
     -- persisted disable -- a reveal the content files do not know about. Everything absent
     -- from both keeps whatever the content files say.
-    -- OT3-271: refs of other cells that stand here for us: moved in before the lists below.
-    if type(data.foreign) == 'table' then
-        for refKey, m in pairs(data.foreign) do
-            guard.entry('WorldCellState.foreign', relocate, refKey, type(m) == 'table' and m.from or nil, data.cellKey, m)
-        end
-    end
     for refKey, m in pairs(sectionOf(data.visitors)) do -- OT3-1063 (finding 048)
         guard.entry('WorldCellState.visitors', objects.applyVisitor, refKey, data.cellKey, m)
     end

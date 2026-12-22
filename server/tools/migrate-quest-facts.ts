@@ -56,12 +56,14 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setFact, type Fact, type FactStore } from '../src/phase/facts';
-import { RANK } from '../src/phase/capture';
 import { readFullDoc, writeFullDoc, type PlayerDoc } from '../src/persist/playerstore';
 import type { CellDoc } from '../src/persist/cellstore';
 import { rekeyPhaseTable } from '../src/core/content-table';
 import { sameContentList } from '../src/proto/ref';
 import { envValue } from '../src/envnames';
+
+/** One fact per ref comes out of a shared doc: the highest (finding 760 stacks later ones over it). */
+const RANK: Record<Fact['t'], number> = { dead: 5, disabled: 4, enabled: 4, moved: 3, lock: 2, invDelta: 2, forked: 1 };
 
 export type ChangeKind = 'disabled' | 'enabled' | 'deleted' | 'dead' | 'moved' | 'lock';
 type Cond = { quest?: string; global?: string; cmp?: string; value?: number };
@@ -424,7 +426,7 @@ function run(o: MigrateOptions, tables: Tables, contentList: string[], overrides
       const listings = tables.byTarget.get(id) ?? [];
       const ov = overrides[`${cell.cellKey}|${refKey}`] ?? overrides[`${cell.cellKey.toLowerCase()}|${refKey}`];
 
-      // Highest rank first: a ref holds one fact, the highest (capture.ts RANK).
+      // Highest rank first: a ref holds one fact, the highest (RANK).
       found.sort((a, b) => RANK[b.fact.t] - RANK[a.fact.t]);
       for (const f of found) {
         const { ops } = opsOf(f.kind, f.shared);

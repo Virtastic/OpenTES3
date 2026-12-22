@@ -41,8 +41,8 @@ import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } fr
 import { packCounts, type FollowerPacks, type PackOf } from '../phase/followerpack';
 import { VariantRegistry, type BlowOpts, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantStats } from '../phase/variants';
 import { forkLandsBlow, type ForkOutcome, type ForkRequest } from '../phase/fork';
-import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, standsAsShared, type CellFacts, type Fact, MAX_INV_DELTA_ITEMS } from '../phase/facts';
-import { crossCell, type ArrivalRow } from '../phase/relocate';
+import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type CellFacts, type Fact, MAX_INV_DELTA_ITEMS } from '../phase/facts';
+import { crossCell, stands, type ArrivalRow } from '../phase/relocate';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
 import { AiWaits } from './aiwaits';
@@ -52,6 +52,7 @@ import { ScriptFx, SCRIPT_FX_EVENTS } from './scriptfx';
 import { isWorldSetupScript } from './worldsetup';
 import { takeSent, takeDone } from './takesinflight';
 import { moveStolen, type StolenEntry } from './stolen';
+import { itemsOf, layer, withLock } from '../phase/layers';
 import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, lockedByFact, lockRefused, privateSwing, doorOpenRelayed,
   refHiddenFor, variantInvDelta, negateDelta, type ContentLock } from '../phase/inventory';
 
@@ -1670,8 +1671,8 @@ export class WorldState {
     const { causerCharId } = causerOf(player, body, this.roster);
     // OT3-271: an effect on a ref that, for this viewer, stands here although it belongs to
     // another cell (a relocated NPC) is about the ref of its HOME cell, where its fact lives.
-    const home = this.refHome(player, ev.cellKey, ev.refKey);
-    if (home !== undefined) ev = { ...ev, cellKey: home };
+    const home = this.effectHome(player, causerCharId, ev.cellKey, ev.refKey);
+    if (home !== ev.cellKey) ev = { ...ev, cellKey: home };
     const v = this.phaseCapture.capture({ ...ev, fromId: player.id, system: player.system === true,
       ...(causerCharId !== undefined ? { causerCharId } : {}) }, applyWorld);
     return v !== 'world';
@@ -1701,7 +1702,7 @@ export class WorldState {
     this.enqueue(async () => {
       if (!this.phaseCapture?.relevant(cellKey, refKey)) return;
       const cur = this.viewerFacts?.(charId, cellKey)?.[refKey];
-      if (cur?.t === 'enabled') return; // the client's report came first
+      if (layer(cur, 'enabled') && cur?.t !== 'disabled') return; // the client's report came first
       // No doc = nobody ever changed the cell: the ref is at the content default (cells.get
       // would create one).
       const baseOn = this.cells.has(cellKey) ? this.baseOnOf(await this.cells.get(cellKey), cellKey, refKey) : undefined; // OT3-794
@@ -1738,8 +1739,8 @@ export class WorldState {
     const rows = this.rowsCharOf(p, cellKey);
     const docLock = docLockFor(doc, refKey, rows);
     const fact = this.factsFor(p, cellKey)?.[refKey];
-    const ownOver = fact?.t === 'lock' && rows !== undefined && rows !== this.viewerOf(p, cellKey) && doc.unlocked?.[refKey]?.includes(rows) === true;
-    return { docLock, fact: ownOver ? undefined : fact };
+    const ownOver = layer(fact, 'lock') !== undefined && rows !== undefined && rows !== this.viewerOf(p, cellKey) && doc.unlocked?.[refKey]?.includes(rows) === true;
+    return { docLock, fact: ownOver ? withLock(fact, undefined) : fact };
   }
   /** OT3-271: `refKey`'s home cell when, in the world `p` sees, it stands in `cellKey` although it
    *  belongs to another cell; undefined otherwise (the usual case, one lookup). */
@@ -1747,6 +1748,19 @@ export class WorldState {
     if (!this.viewerArrivals) return undefined;
     const c = this.viewerOf(p, cellKey);
     return c === undefined ? undefined : this.viewerArrivals(c, cellKey)?.find((r) => r.refKey === refKey)?.from;
+  }
+  /** The cell a quest effect on `refKey`, reported from `cellKey`, is filed under: its home when it
+   *  stands here for the reporter, or (the peer's report of a copy it runs) for the causer. */
+  private effectHome(player: Player, causerCharId: string | undefined, cellKey: string, refKey: string): string {
+    if (player.system !== true) return this.refHome(player, cellKey, refKey) ?? cellKey;
+    return (causerCharId === undefined ? undefined : this.viewerArrivals?.(causerCharId, cellKey)?.find((r) => r.refKey === refKey)?.from) ?? cellKey;
+  }
+  /** Finding 760: the fact the world `p` sees holds on `refKey`, which stands in `cellKey` for them, and
+   *  the cell it is filed under (a relocated NPC's home: what a quest gave it went with it). */
+  private factAt(p: Player, cellKey: string, refKey: string): { home: string; fact: Fact | undefined } {
+    const c = this.viewerOf(p, cellKey);
+    const home = this.refHome(p, cellKey, refKey) ?? cellKey;
+    return { home, fact: c === undefined ? undefined : this.viewerFacts?.(c, home)?.[refKey] };
   }
   private factsFor(p: Player, cellKey: string): CellFacts | undefined {
     const c = this.viewerOf(p, cellKey);
@@ -1776,19 +1790,27 @@ export class WorldState {
       // hide it (the hide would find the object wherever it stands and switch it off there).
       if (crossCell(cellKey, after)) {
         const to = after.cell;
+        // Finding 760: only what it carries changed (a gift to an NPC that stands there): it is there already.
+        if (crossCell(cellKey, before) && before.cell === to && canonical([before.pos, before.rot]) === canonical([after.pos, after.rot])) return;
         const more = this.roster.inWorld().filter((p) => p.system !== true && p.id !== skipPlayerId && !viewers.includes(p)
           && cellsVisible(p.cellKey, to) && this.viewerOf(p, to) === charId);
         const ev = { ...objRefToJs(ref), refKey, cellKey: to, from: cellKey, x: after.pos[0], y: after.pos[1], z: after.pos[2], rotZ: after.rot[2] };
         for (const p of [...viewers, ...more]) if (p.id !== skipPlayerId) p.peer.sendEvent('ObjectRelocate', ev); // OT3-993: never a move back to its reporter
         return;
       }
-      if (crossCell(cellKey, before)) log('info', 'world.fact_delta_unrestorable', { cellKey, refKey, fields: ['home'], why: 'back from a relocation: the home pose is the content file\'s; the next session places it' });
+      // Finding 760: hidden where it stands: whoever sees the cell it was moved to is told too.
+      if (crossCell(cellKey, before) && after?.t === 'disabled') {
+        for (const p of this.roster.inWorld()) {
+          if (p.system === true || p.id === skipPlayerId || viewers.includes(p) || !cellsVisible(p.cellKey, before.cell) || this.viewerOf(p, before.cell) !== charId) continue;
+          p.peer.sendEvent('ObjectEnabled', { ...objRefToJs(ref), cellKey: before.cell, byId: 0, enabled: false });
+        }
+      } else if (crossCell(cellKey, before)) log('info', 'world.fact_delta_unrestorable', { cellKey, refKey, fields: ['home'], why: 'back from a relocation: the home pose is the content file\'s; the next session places it' });
       // OT3-1453 (finding 070): a fork dropped while its member is away (the 2 s sweep retires the copy
       // as soon as they take a door). The OT3-816 restore below reaches only screens that show the
       // cell, and their next WorldCellState says nothing about a ref they hold no fact on, so their
       // engine kept the body as the copy's fight left it. Owed to each such session, paid on its
       // next WorldCellState of the cell (payForkRestore).
-      if (before?.t === 'forked' && standsAsShared(after)) {
+      if (before?.t === 'forked' && stands(cellKey, after)) {
         for (const p of this.roster.inWorld()) {
           if (p.system === true || viewers.includes(p) || this.viewerOf(p, cellKey) !== charId) continue;
           let set = this.forkRestoreOwed.get(p);
@@ -1826,9 +1848,10 @@ export class WorldState {
       if (k.slice(0, at) !== cellKey) continue;
       set.delete(k);
       const refKey = k.slice(at + 1);
-      if (this.factsFor(p, cellKey)?.[refKey] !== undefined) continue;
+      const fact = this.factsFor(p, cellKey)?.[refKey];
+      if (!stands(cellKey, fact)) continue;
       const doc = this.cells.getCached(cellKey);
-      if (doc && (doc.actorDeaths?.[refKey] !== undefined || doc.enabled?.[refKey] === false)) continue; // the shared world hides it
+      if (doc && (doc.actorDeaths?.[refKey] !== undefined || (doc.enabled?.[refKey] === false && !layer(fact, 'enabled')))) continue; // the shared world hides it
       const ref = parseRefKey(refKey);
       if (!ref) continue;
       p.peer.sendEvent('ObjectEnabled', { ...objRefToJs(ref), cellKey, byId: 0, enabled: true, revive: true });
@@ -1924,7 +1947,7 @@ export class WorldState {
       const foreign = rows !== this.viewerOf(p, cellKey);
       for (const r of refs) {
         const own = rows !== undefined && doc.unlocked?.[r]?.includes(rows) === true;
-        const to = own && foreign && after?.[r]?.t === 'lock' ? undefined : after?.[r];
+        const to = own && foreign ? withLock(after?.[r], undefined) : after?.[r];
         for (const [name, body] of this.refDeltaEvents(doc, cellKey, r, before?.[r], to, own)) p.peer.sendEvent(name, body);
       }
       sent = 'deltas';
@@ -2329,13 +2352,17 @@ export class WorldState {
   ownWorldAgrees(p: Player, cellKey: string, refKey: string): boolean {
     const seen = this.viewerOf(p, cellKey);
     if (p.system === true || seen === undefined || seen === p.charId) return true;
-    const theirs = this.viewerFacts?.(seen, cellKey)?.[refKey], mine = this.viewerFacts?.(p.charId, cellKey)?.[refKey];
+    const home = this.refHome(p, cellKey, refKey) ?? cellKey;
+    const theirs = this.viewerFacts?.(seen, home)?.[refKey], mine = this.viewerFacts?.(p.charId, home)?.[refKey];
     // OT3-1063 FINDING 197 (OT3-1691): a `forked` fact is the same actor, alive, in a fight copy (fork.ts): a
     // friend who partied up mid-fight and followed the anchor into the fork has that actor in their
     // own world too (the untouched original). Read as "not theirs", a Morag Tong writ holder who
     // helped kill the copy was refused its OnDeath (BILL_MT_Writ*: Journal 80/90) while finding 196
     // wrote the death into their world: the target dead for them, the writ stranded at 10.
-    const kind = (f: { t: string } | undefined): string | null => (f === undefined || f.t === 'forked' ? null : f.t);
+    // Finding 760: and so is one a quest gave something, unlocked or set down elsewhere in its own cell:
+    // only whether it stands there counts, not what it carries.
+    const kind = (f: Fact | undefined): string | null => (f?.t === 'dead' || f?.t === 'disabled' ? f.t
+      : crossCell(home, f) ? `moved:${f.cell}` : layer(f, 'enabled') ? 'enabled' : null);
     return kind(theirs) === kind(mine);
   }
 
@@ -2565,8 +2592,7 @@ export class WorldState {
     const deltas: (Record<string, number> | undefined)[] = [];
     for (const p of this.roster.inWorld()) {
       if (p.system === true || !cellsVisible(p.cellKey, cellKey) || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) !== phase) continue;
-      const facts = this.factsFor(p, cellKey), f = facts?.[refKey];
-      deltas.push(f?.t === 'forked' ? f.items : invDeltaOf(facts, refKey)); // finding 686: a fight keeps the gift
+      deltas.push(itemsOf(this.factAt(p, cellKey, refKey).fact));
     }
     return variantInvDelta(deltas);
   }
@@ -4842,8 +4868,8 @@ export class WorldState {
     const enableTarget = this.scriptEnableTarget?.(cellKey, ref.key) === true;
     const copyHeld = (p: Player | undefined): boolean => {
       if (p === undefined) return false;
-      const t = this.factsFor(p, cellKey)?.[ref.key]?.t;
-      if (t === 'enabled') return true;
+      const f = this.factsFor(p, cellKey)?.[ref.key];
+      if (layer(f, 'enabled') && f?.t !== 'disabled') return true;
       return enableTarget && this.refPresentFor(p, cellKey, ref.key);
     };
     const inBase = !phased && player.system === true && this.phaseCapture !== undefined && this.refInBase(cellKey, ref.key);
@@ -6053,7 +6079,7 @@ export class WorldState {
       }
       if (mine) this.onUnlock?.(player, cellKey);
       if (this.viewerOf(player, cellKey) === player.charId
-        && lockedByFact(this.viewerFacts?.(player.charId, cellKey)?.[ref.key])) this.writeFact?.(player.charId, cellKey, ref.key, undefined);
+        && lockedByFact(this.viewerFacts?.(player.charId, cellKey)?.[ref.key])) this.writeFact?.(player.charId, cellKey, ref.key, withLock(this.viewerFacts?.(player.charId, cellKey)?.[ref.key], undefined));
       this.noteCaused(player, body, 'ObjectLock', cellKey, ref.key);
       return;
     }
@@ -6063,7 +6089,7 @@ export class WorldState {
     if (lockLevel === null && !player.system && !alreadyOpen) this.onUnlock?.(player, cellKey);
     // OT3-272: a hand unlock stays shared; a lock THEIR quest put there is opened for them too.
     if (lockLevel === null && !player.system && this.viewerOf(player, cellKey) === player.charId
-      && lockedByFact(this.viewerFacts?.(player.charId, cellKey)?.[ref.key])) this.writeFact?.(player.charId, cellKey, ref.key, undefined);
+      && lockedByFact(this.viewerFacts?.(player.charId, cellKey)?.[ref.key])) this.writeFact?.(player.charId, cellKey, ref.key, withLock(this.viewerFacts?.(player.charId, cellKey)?.[ref.key], undefined));
     this.noteCaused(player, body, 'ObjectLock', cellKey, ref.key);
     this.relayCell(cellKey, 'ObjectLock', {
       ...objRefToJs(ref),
@@ -6420,7 +6446,8 @@ export class WorldState {
     // Finding 622: an actor is not in that table (it lists what a player activates), so a ref a quest
     // touches (phase-refs.json) counts too: Neminda's orders, the slaves Savile Imayn sells.
     if (!player.system && !cellsVisible(player.cellKey, cellKey) && !this.cells.has(cellKey)
-        && this.contentRefPos?.(cellKey, ref.key) === undefined && this.contentRefId?.(cellKey, ref.key) === undefined) {
+        && this.contentRefPos?.(cellKey, ref.key) === undefined && this.contentRefId?.(cellKey, ref.key) === undefined
+        && this.refHome(player, cellKey, ref.key) === undefined) { // finding 760: it stands there in their world
       metrics.scriptEffects.inc({ kind, result: 'out_of_reach' });
       log('warn', 'object.out_of_reach', { from: player.name, name: 'ScriptEffect', at: player.cellKey ?? null, cellKey });
       return;
@@ -6450,33 +6477,37 @@ export class WorldState {
     const row = mayRise ? this.cells.getCached(cellKey) : undefined;
     const rises = mayRise && causerCharId !== undefined && row?.actorDeaths?.[ref.key] === undefined
       && this.viewerFacts?.(causerCharId, cellKey)?.[ref.key]?.t === 'dead';
+    const home = this.effectHome(player, causerCharId, cellKey, ref.key); // OT3-271, finding 760
+    const homeDoc = kind === 'move' ? this.cells.getCached(home) : undefined;
     const riseInBase = rises && row?.enabled?.[ref.key] !== false && this.refInBase(cellKey, ref.key);
     // OT3-265: an effect on a phase-relevant ref becomes the causer's fact.
     // Finding 645: an item put on an escort's body away from home is judged as at home, where the ref is known.
     const bodyHome = kind === 'additem' && causerCharId === player.charId ? this.escortBodyHome(player, cellKey, ref.key) : undefined;
     const verdict = kind === 'resurrect' && !rises ? undefined : this.phaseCapture?.capture({
-      kind: kind as CaptureEvent['kind'], origin: 'effect', cellKey: bodyHome ?? cellKey, refKey: ref.key, fromId: player.id, system: player.system === true,
+      kind: kind as CaptureEvent['kind'], origin: 'effect', cellKey: bodyHome ?? home, refKey: ref.key, fromId: player.id, system: player.system === true,
       ...(causerCharId !== undefined ? { causerCharId } : {}), ...(script !== undefined ? { script } : {}),
       ...(rises ? { baseOn: riseInBase } : {}),
+      // Finding 760: placed while the world does not show it (Startup hid it): it is still hidden.
+      ...(homeDoc && this.baseOnOf(homeDoc, home, ref.key) === false ? { baseOn: false } : {}),
       args: {
         ...(typeof args.level === 'number' ? { level: args.level } : {}), ...(typeof args.item === 'string' ? { item: args.item } : {}),
         ...(typeof args.count === 'number' ? { count: args.count } : {}), ...(typeof args.x === 'number' ? { x: args.x } : {}),
         ...(typeof args.y === 'number' ? { y: args.y } : {}), ...(typeof args.z === 'number' ? { z: args.z } : {}),
         ...(typeof args.rotZ === 'number' ? { rotZ: args.rotZ } : {}),
-        ...(typeof args.destCellKey === 'string' ? { destCellKey: args.destCellKey } : {}),
+        ...(typeof args.destCellKey === 'string' ? { destCellKey: args.destCellKey } : home !== cellKey ? { destCellKey: cellKey } : {}),
         ...(typeof args.deleted === 'boolean' ? { deleted: args.deleted } : {}),
       },
     });
     // OT3-272: remember it, so the engine's own report of the same item move (OT3-72) does not
     // land in a container on top of the fact (phase/inventory.ts InvEcho).
-    if ((kind === 'additem' || kind === 'removeitem') && (bodyHome !== undefined || this.phaseCapture?.relevant(cellKey, ref.key) === true)
+    if ((kind === 'additem' || kind === 'removeitem') && (bodyHome !== undefined || this.phaseCapture?.relevant(home, ref.key) === true)
       && typeof args.item === 'string' && typeof args.count === 'number' && Number.isInteger(args.count) && args.count > 0) {
       this.invEcho.note(cellKey, ref.key, args.item, kind === 'additem' ? args.count : -args.count, {
         system: player.system === true, fromId: player.id,
         ...(causerCharId !== undefined && (verdict === 'captured' || verdict === 'refused') ? { charId: causerCharId, fact: verdict === 'captured' } : {}),
       });
       if (kind === 'additem' && verdict === 'captured' && causerCharId !== undefined && !player.system
-        && this.factsFor(player, bodyHome ?? cellKey)?.[ref.key]?.t === 'dead') { // finding 482
+        && this.factsFor(player, bodyHome ?? home)?.[ref.key]?.t === 'dead') { // finding 482
         const { item, count } = args as { item: string; count: number };
         this.enqueue(() => this.deathGift(causerCharId, cellKey, ref.key, item, count), cellKey);
       }
@@ -7313,7 +7344,7 @@ export class WorldState {
       }
       // OT3-272: a human opener's client already shows its world's delta on its own copy
       // (invDeltas, or its engine ran the AddItem): that part of its contents is not the world's.
-      const ownDelta = player.system === true ? undefined : invDeltaOf(this.factsFor(player, cellKey), ref.key);
+      const ownDelta = player.system === true ? undefined : itemsOf(this.factAt(player, cellKey, ref.key).fact);
       if (ownDelta) items = withInvDelta(items, negateDelta(ownDelta));
       if (player.system === true && relevant) this.invEcho.noteSeed(cellKey, ref.key);
       // An unseeded row opened empty again stays as it is. A re-seed climbs past stateSeq 1,
@@ -7449,7 +7480,7 @@ export class WorldState {
       // OT3-272: plus what their world's quests gave to / took from it (phase/inventory.ts).
       // OT3-972: each entry carries its stateful stacks (st): the client writes them onto the
       // objects it rebuilds, so a stored filled gem shows filled (an older client reads id and count).
-      items: wireItems(player.system ? view.items : withInvDelta(view.items, invDeltaOf(this.factsFor(player, cellKey), ref.key))),
+      items: wireItems(player.system ? view.items : withInvDelta(view.items, itemsOf(this.factAt(player, cellKey, ref.key).fact))),
       stateSeq: view.stateSeq,
       ...(purse !== undefined ? { gold: purse.gold } : {}),
       // OT3-179: the client clears the chest's owner, so taking back what you stored is no theft.
@@ -7886,13 +7917,13 @@ export class WorldState {
     if (!player.system && this.cellCopy?.(cellKey)) { reply(false, 'hub_copy', cont?.stateSeq ?? 0); return; }
     // OT3-272 (phase/inventory.ts): the lock their quest put there, the echo of a quest's item
     // move, and a quest gift recovered from a ref that has no row.
-    const viewerFacts = player.system ? undefined : this.factsFor(player, cellKey);
+    const { home, fact: ownFact } = this.factAt(player, cellKey, ref.key); // finding 760: a relocated NPC's gift is under its home
     if (!isGold && !player.system && ((v) => lockRefused(v.docLock, v.fact, this.contentLock?.(cellKey, ref.key)))(this.lockView(player, doc, cellKey, ref.key))) { // OT3-1619
       log('info', 'world.container_op_locked', { player: player.name, cellKey, key: ref.key, op, itemId }); // OT3-1063 pass 80: never silent
       reply(false, 'locked', cont?.stateSeq ?? 0);
       return;
     }
-    if (!isGold && itemId && n !== undefined && (this.phaseCapture?.relevant(cellKey, ref.key) || this.escortBodyHome(player, cellKey, ref.key) !== undefined)) {
+    if (!isGold && itemId && n !== undefined && (this.phaseCapture?.relevant(home, ref.key) || this.escortBodyHome(player, cellKey, ref.key) !== undefined)) {
       const signed = op === 'put' ? n : -n;
       const echo = player.system !== true
         ? this.invEcho.humanEcho(player.charId, cellKey, ref.key, itemId, signed, body.get('script') === true)
@@ -7920,12 +7951,12 @@ export class WorldState {
         return;
       }
     }
-    const delta = player.system ? undefined : invDeltaOf(viewerFacts, ref.key);
+    const delta = player.system ? undefined : itemsOf(ownFact);
     const owner = this.viewerOf(player, cellKey) === player.charId;
     if (!cont && op === 'take' && delta && itemId && n !== undefined) {
       const plan = planTake(0, deltaCount(delta, itemId), n, owner);
       if (plan.ok) {
-        this.writeFact?.(player.charId, cellKey, ref.key, consumeDelta(delta, itemId, plan.fromDelta, viewerFacts?.[ref.key]));
+        this.writeFact?.(player.charId, home, ref.key, consumeDelta(delta, itemId, plan.fromDelta, ownFact));
         player.questTriggerAt = Date.now();
         itemSources.credit(player, 'container', itemId, n, cellKey); // OT3-278
         if (player.charId) this.binding?.noteLoot(player.charId, itemId, this.lootParty?.(player) ?? []);
@@ -8054,7 +8085,7 @@ export class WorldState {
       fromBase = plan.fromBase;
       if (plan.fromDelta > 0) {
         // Recovered once: the fact goes down by what was taken from it, the row is not touched.
-        this.writeFact?.(player.charId, cellKey, ref.key, consumeDelta(delta!, itemId, plan.fromDelta, viewerFacts?.[ref.key]));
+        this.writeFact?.(player.charId, home, ref.key, consumeDelta(delta!, itemId, plan.fromDelta, ownFact));
         if (fromBase === 0) {
           if (player.charId) this.binding?.noteLoot(player.charId, itemId, this.lootParty?.(player) ?? []);
           reply(true, undefined, view.stateSeq);

@@ -36,6 +36,7 @@
 // under the HOME cell (server.ts relocatedDeath), which ends the arrival: the holder is asked for
 // the corpse first, so the body left on their screens can still be looted.
 import type { CellFacts, Fact } from './facts';
+import { itemsOf } from './layers';
 
 /** One ref moved into a cell from its home. `id`: an escort still walking it (escort.ts). */
 export interface ArrivalRow {
@@ -44,6 +45,8 @@ export interface ArrivalRow {
   pos: [number, number, number];
   rot: [number, number, number];
   id?: string;
+  /** Finding 760: what this character's quests gave it (+) or took from it (-); it goes with it. */
+  items?: Record<string, number>;
 }
 
 /** destination cell -> rows, from a character's facts. Pure. */
@@ -54,7 +57,8 @@ export function arrivalsOf(facts: Record<string, CellFacts> | undefined): Map<st
       if (f.t !== 'moved' || f.cell === home) continue;
       let rows = out.get(f.cell);
       if (!rows) out.set(f.cell, (rows = []));
-      rows.push({ refKey, from: home, pos: f.pos, rot: f.rot, ...(f.id !== undefined ? { id: f.id } : {}) });
+      const items = itemsOf(f);
+      rows.push({ refKey, from: home, pos: f.pos, rot: f.rot, ...(f.id !== undefined ? { id: f.id } : {}), ...(items ? { items } : {}) });
     }
   }
   for (const rows of out.values()) rows.sort((a, b) => (a.refKey < b.refKey ? -1 : a.refKey > b.refKey ? 1 : 0));
@@ -64,6 +68,11 @@ export function arrivalsOf(facts: Record<string, CellFacts> | undefined): Map<st
 /** Is this fact a move to a cell other than `home`? */
 export function crossCell(home: string, f: Fact | undefined): f is Extract<Fact, { t: 'moved' }> {
   return f?.t === 'moved' && f.cell !== home;
+}
+
+/** Does a ref with this fact stand in its own cell, as itself (the shared world willing)? */
+export function stands(home: string, f: Fact | undefined): boolean {
+  return f?.t !== 'dead' && f?.t !== 'disabled' && f?.t !== 'forked' && !crossCell(home, f);
 }
 
 /** The viewer-body section for the rows moved into a cell; undefined when none. */
@@ -79,7 +88,8 @@ export function foreignOf(rows: readonly ArrivalRow[] | undefined): Record<strin
  *  key with one built without it. */
 export function arrivalViewerFacts(facts: CellFacts | undefined, rows: readonly ArrivalRow[]): CellFacts {
   const out: CellFacts = { ...(facts ?? {}) };
-  for (const r of rows) out[`>${r.refKey}`] = { t: 'moved', cell: r.from, pos: r.pos, rot: r.rot, ...(r.id !== undefined ? { id: r.id } : {}) };
+  for (const r of rows) out[`>${r.refKey}`] = { t: 'moved', cell: r.from, pos: r.pos, rot: r.rot, ...(r.id !== undefined ? { id: r.id } : {}),
+    ...(r.items ? { under: { t: 'invDelta', items: r.items } } : {}) };
   return out;
 }
 
