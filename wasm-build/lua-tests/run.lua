@@ -17596,7 +17596,7 @@ do
   do
     local loose = ref('misc_soulgem_petty', false)
     local placed = ref('placed_1', false)
-    loose.contentFile, placed.contentFile = nil, nil
+    loose.contentFile, placed.contentFile, loose.count, placed.count = nil, nil, 0, 1 -- the engine empties the copy it moved from
     check('finding 419: the loose copy of a granted item takes no slot of the note meter',
       objects.claimEnableNote({ kind = 'enable', ref = loose, cellKey = '0,0', on = false }) == false)
     check('finding 419: a script that disables an object with no address yet is still kept',
