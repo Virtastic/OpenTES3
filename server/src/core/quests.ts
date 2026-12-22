@@ -3464,7 +3464,10 @@ export class Quests {
   /** Economy fix 8: the peer arrested this player by this guard (connection.ts PlayerArrest).
    *  The arrest is held open for FORCED_DIALOGUE_MS, and the guard becomes a known guard. */
   noteArrest(player: Player, guardKey: string): void {
-    player.arrestBy = { key: guardKey, at: Date.now() };
+    const now = Date.now(), prev = player.arrestBy;
+    const others = prev && now - prev.at <= Quests.FORCED_DIALOGUE_MS
+      ? [prev.key, ...(prev.others ?? [])].filter((k) => k !== guardKey).slice(0, 8) : [];
+    player.arrestBy = { key: guardKey, at: now, ...(others.length > 0 ? { others } : {}) };
     if (this.knownGuards.size >= 50_000) this.knownGuards.clear(); // ponytail: bounded
     this.knownGuards.add(guardKey);
   }

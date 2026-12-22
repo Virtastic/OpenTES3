@@ -190,6 +190,13 @@ local lastPoseMirror = 0
 local liveContainerOpen = false -- a pickpocket window is up (Container mode on a live actor)
 local arrestDialoguePending = false -- the next Dialogue mode is MP_PlayerArrest's: no lock request (343); OT3-278: the real time it was set, or false
 local dialogueWith = nil -- the id of the NPC the Dialogue window is on (finding 563)
+local dialogueGuard = false -- ...and whether that is a guard (finding 1305)
+local function isGuard(npc)
+    local ok, yes = pcall(function()
+        return types.NPC.objectIsInstance(npc) and string.lower(tostring(types.NPC.record(npc).class)) == 'guard'
+    end)
+    return ok and yes == true
+end
 -- OT3-105 / OT3-278: ANY window in which the player cannot act counts as busy: every engine UI
 -- mode (inventory, map, journal, books included), the page's input-taking overlays (they hold
 -- the Interface mode), and a script's button box (no UI mode; item 5). Busy is not immunity:
@@ -2604,7 +2611,10 @@ local script = {
             -- Finding 563: a guard we are already talking to has his say on the screen. For a bounty
             -- of 1000 or more the peer's guard "reaches" us again every 8 s, and each time he started
             -- his speech over while the player was still reading it.
-            if dialogueWith ~= nil and dialogueWith == target.id and I.UI.getMode() == 'Dialogue' then return end
+            -- Finding 1305: nor does another guard take the window from him: two of them beside one wanted
+            -- player took turns at it, and the answer was gone from under the hand. The first one's window
+            -- settles it for both (paid, jailed, or a fight every guard on the way joins).
+            if dialogueWith ~= nil and (dialogueWith == target.id or dialogueGuard) and I.UI.getMode() == 'Dialogue' then return end
             pcall(shared.closeOwnedWindows, I.UI)
             -- An arrest is not a conversation to arbitrate (backlog 343): the lock request
             -- the UiModeChanged below would send could be DENIED (two players on one guard)
@@ -2858,7 +2868,7 @@ local script = {
         end,
         UiModeChanged = function(data)
             core.sendGlobalEvent('mpItemSourceMode', { mode = data.newMode, arg = data.arg }) -- OT3-314
-            if data.newMode == 'Dialogue' and data.arg then dialogueWith = data.arg.id -- finding 563
+            if data.newMode == 'Dialogue' and data.arg then dialogueWith = data.arg.id; dialogueGuard = isGuard(data.arg) -- findings 563, 1305
             elseif data.newMode ~= 'Dialogue' and not GOLD_SERVICE_MODES[data.newMode or ''] then dialogueWith = nil end
             -- OT3-1435: A CONVERSATION IS THE PLAYER'S OWN ACT. The post-login restore hold
             -- (global.lua restorePositionTick, 8 s) let go only on a movement key or a script's

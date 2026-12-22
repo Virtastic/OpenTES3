@@ -4602,7 +4602,7 @@ export class WorldState {
         // the shared NPC. A hostile-by-default NPC, a crime claim and the arresting guard's fight
         // (resisting arrest: a guard's fight is the world's) keep the old path.
         this.talkerFightRaise.delete(`${ref.key}|${player.id}`);
-        const arrest = player.arrestBy !== undefined && player.arrestBy.key === ref.key; // the arresting guard's fight: shared
+        const arrest = player.arrestBy !== undefined && (player.arrestBy.key === ref.key || player.arrestBy.others?.includes(ref.key) === true); // the arresting guard's fight: shared
         const eligible = !crime && !arrest && ref.kind === 'ref' && body.has(VARIANT_FIELD) === false && this.onCombatOrderFork !== undefined;
         // OT3-802 (s716 on 31b30b2e): AN UNKNOWN FIGHT IS NOT "NOT HOSTILE". Lich Barilzar is Fight 90,
         // but the holder's `ai` report had not arrived when A's claim did, so "unknown" forked him:

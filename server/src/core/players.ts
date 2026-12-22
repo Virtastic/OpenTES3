@@ -338,7 +338,8 @@ export interface Player {
   serverMove?: { cellKey: string; x: number; y: number; z: number; at: number };
   lastDialogueAt?: number;
   // Economy fix 8: an open arrest (the guard's ref key, when), and the NPC last talked to.
-  arrestBy?: { key: string; at: number };
+  // Finding 1305: `others`, guards who arrived in the same while; the window is with whoever came first.
+  arrestBy?: { key: string; at: number; others?: string[] };
   // OT3-1063 (finding 153): a bounty lowered out of a guard's arrest or conversation (a fine paid
   // or a sentence taken): the jail screen's release at the closest PrisonMarker, which lands in the
   // marker's own exterior cell a few seconds AFTER the window closes, may follow. One same-cell

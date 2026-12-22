@@ -7692,6 +7692,27 @@ do
     env.dialogueWith = 'someone else'
     arrest({ target = guard })
     check('...but he interrupts a talk with somebody else', #pushes > 0 and pushes[#pushes][2] == guard)
+    -- Finding 1305: two guards after one player. In the original the first one's window stops the second.
+    open({ 'Dialogue' })
+    env.dialogueWith, env.dialogueGuard = 'g2', true
+    arrest({ target = guard })
+    check('finding 1305: a second guard does not take the window from the first', #pushes == 0)
+    env.dialogueWith, env.dialogueGuard = nil, false
+    open({})
+    arrest({ target = guard })
+    check('finding 1305: ...and once that window is closed he makes his arrest', #pushes > 0 and pushes[#pushes][2] == guard)
+    check('finding 1305: player.lua keeps whether the conversation is with a guard',
+      pl:find('dialogueGuard = isGuard(data.arg)', 1, true) ~= nil)
+    local gfn = pl:match('local function isGuard%(npc%)(.-)\nend\n')
+    local gchunk = gfn and loadstring('return function(npc)' .. gfn .. '\nend')
+    check('finding 1305: isGuard is where this test expects it', gchunk ~= nil)
+    if gchunk then
+      setfenv(gchunk, setmetatable({ types = { NPC = { objectIsInstance = function(o) return o.cls ~= nil end,
+        record = function(o) return { class = o.cls } end } } }, { __index = _G }))
+      local isGuard = gchunk()
+      check('...a guard is one, a smith is none, nor a creature', isGuard({ cls = 'guard' }) == true and isGuard({ cls = 'Guard' }) == true
+        and isGuard({ cls = 'smith' }) == false and isGuard({}) == false)
+    end
     check('player.lua keeps who the conversation is with',
       pl:find("if data.newMode == 'Dialogue' and data.arg then dialogueWith = data.arg.id", 1, true) ~= nil)
     -- Finding 804: the server moves us away (a Follow, an invite, a staff move, a respawn) with a window open.
