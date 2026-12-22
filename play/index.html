@@ -757,6 +757,24 @@ function omwBootResourceMarks(entries){
  }
  /*END GLPERF*/
  window.__omwGlCount = /[?&]glperf=0\b/.test(location.search) ? null : omwGlPerf(5000);
+ // S3TC/DXT, enabled EXPLICITLY: an extension has to be fetched before the context will accept its
+ // enums. Morrowind ships its textures as DXT-compressed DDS, so without this every compressed upload
+ // fails and the mesh samples black -- which is what an opaque black tree canopy IS. Reported from
+ // Brave, whose shields can hide extensions from the list and so defeat Emscripten's automatic
+ // enable, while getExtension() still hands them out: ask, do not read the list.
+ // OT3-1151: A GPU THAT REALLY LACKS IT (Mali, Adreno: 45 of 1010 live sessions, 2026-12) lists other
+ // compressed formats, so looking for any of them missed it. The engine reads __omwGlNoS3tc and
+ // decodes the textures itself (components/resource/imagemanager.cpp).
+ function omwGlS3tc(ctx){
+   var s3tc = null, list = [];
+   try { s3tc = ctx.getExtension('WEBGL_compressed_texture_s3tc'); } catch (e) {}
+   try { ctx.getExtension('WEBGL_compressed_texture_s3tc_srgb'); } catch (e) {}
+   try { list = (ctx.getSupportedExtensions() || []).filter(function(e){ return /compressed/i.test(e); }); } catch (e) {}
+   window.__omwGlNoS3tc = !s3tc;
+   // The one line that settles a black-foliage report: the affected machine says it itself.
+   if (window.__omwLog) window.__omwLog('[gl] compressed texture formats: ' + (list.join(', ') || 'none listed')
+     + (s3tc ? '' : '; no S3TC, the engine decodes'));
+ }
  // Wrap getContext (installed BEFORE openmw.js loads) to fix the WebGL2 context attributes:
  //  - alpha:false (CORRECTNESS): the default transparent canvas composites the PAGE BACKGROUND
  //    through any fragment with dst-alpha<1 (halos on particles/weather/GUI edges) and treats
@@ -818,34 +836,7 @@ function omwBootResourceMarks(entries){
        try { ctx.getExtension('EXT_color_buffer_float'); } catch (e) {}
        try { ctx.getExtension('EXT_color_buffer_half_float'); } catch (e) {}
        try { ctx.getExtension('OES_texture_float_linear'); } catch (e) {}
-       // S3TC/DXT, enabled EXPLICITLY for the same reason as the lines above: an extension
-       // has to be fetched before the context will accept its enums. Morrowind ships its
-       // textures as DXT-compressed DDS, so without this every compressed upload fails and
-       // the mesh samples black -- which is what an opaque black tree canopy IS. Reported
-       // from Brave, where the shields' fingerprinting defence can hide extensions from
-       // enumeration and so defeat Emscripten's automatic-enable. Harmless where the
-       // extension was already live; the call is idempotent and returns the same object.
-       try { ctx.getExtension('WEBGL_compressed_texture_s3tc'); } catch (e) {}
-       try { ctx.getExtension('WEBGL_compressed_texture_s3tc_srgb'); } catch (e) {}
-       // Say what actually came back. This is the one line that settles whether a black-
-       // foliage report is a missing S3TC extension or something else entirely -- the
-       // affected machine reports it itself instead of us guessing from a screenshot.
-       try {
-         var exts = ctx.getSupportedExtensions() || [];
-         var comp = exts.filter(function(e){ return /compressed/i.test(e); });
-         if (window.__omwLog) window.__omwLog('[gl] compressed texture formats: '
-           + (comp.length ? comp.join(', ') : 'NONE -- DXT textures cannot upload and will sample BLACK'));
-         // AND TELL THE PLAYER, not just the console. A black tree canopy with no explanation
-         // is indistinguishable from "this game looks broken"; the actual cause is a browser
-         // setting the player can change. The explicit getExtension() calls above are the
-         // workaround -- they can succeed even where enumeration is hidden -- so reaching here
-         // means the extension is genuinely unavailable and not merely invisible.
-         //
-         // A FLAG, read and surfaced by the notice code far below. showNotice() is declared
-         // inside another script block and calling it from here is a ReferenceError, which is
-         // the exact trap that once killed every world switch.
-         if (!comp.length) window.__omwMissingS3TC = true;
-       } catch (e) {}
+       omwGlS3tc(ctx);
        // ?glcount=1 (QA): count GL calls per frame to attribute the Draw phase. Wrap a curated set
        // of hot methods (draws + state changes + uniform uploads) with a counter. Pure diagnostic —
        // the counter increment perturbs timing slightly but COUNTS are exact. window.__glCalls is the
@@ -1035,7 +1026,8 @@ function omwBootResourceMarks(entries){
      // OT3-811: which GPU this client draws with ([gl] renderer:, once per boot), and the engine's
      // land lines ("[terrain] on/off", "[terrain] land X,Y ... not read"): a live report of no land
      // at all came with nothing on the server to tell a driver, a stream or a state apart.
-     if (/^\[gl\] renderer: |\[terrain\] /.test(text)) return true;
+     // OT3-1151: and whether its GPU takes the game's textures as they are.
+     if (/^\[gl\] (renderer|compressed texture formats): |\[terrain\] /.test(text)) return true;
      // HOW FAR THE JOIN GOT. Sessions that sat on the loading screen until the 5-minute settle
      // ceiling with no error shipped at all (prod 2026-10-18: 4 of 6) -- the game was running and
      // never joined, and nothing said where the session stopped. A handful of lines per boot.
@@ -7711,29 +7703,6 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // before it could navigate, having ALREADY set `seen`, so the first Public click did
   // nothing and every click after it was swallowed as a duplicate. Use the exported handles.
   function mpLog(t, cls){ try { if (window.__omwLog) window.__omwLog(t, cls); } catch (e) {} }
-
-  // Surfaced once, from a block where showNotice() is actually in scope (see the flag's own
-  // comment). Deferred rather than immediate: at boot there is no UI to put it in yet.
-  (function warnMissingS3TC(){
-    if (!window.__omwMissingS3TC) return;
-    // NOT FOR AUTOMATION. ?mpauto is a harness client with nobody at the keyboard, and the
-    // test renderer (SwiftShader) genuinely has no compressed formats -- so this would fire on
-    // every scenario, every time, and put a panel in front of a bot that cannot dismiss it. A
-    // diagnostic that interferes with the thing it is diagnosing is worse than the bug.
-    if (/[?&]mpauto=1\b/.test(location.search)) return;
-    setTimeout(function(){
-      try {
-        // NOT URGENT. This is information, not a decision the player has to make before they
-        // can carry on -- the game is entirely playable, the foliage just looks wrong.
-        showNotice('Your browser is hiding a graphics feature',
-          'This game stores its textures in a compressed format (S3TC) that your browser is not '
-          + 'making available — most often a privacy or fingerprinting shield. Trees and other '
-          + 'foliage will look solid black until it is allowed. Turning shields off for this '
-          + 'site, or switching browser, fixes it. Nothing is wrong with your save.',
-          GLYPH_WORLD, false);
-      } catch (e) { /* no UI yet; the console line above still carries it */ }
-    }, 8000);
-  })();
 
   // THE IN-GAME EXIT (mainmenu.cpp): a deliberate departure says so, so a Party host's guests
   // are sent home now rather than after the ninety-second crash grace with no host in the

@@ -156,6 +156,23 @@ namespace Resource
         return true;
     }
 
+    std::size_t s3tcLevelOffset(S3tcFormat format, int width, int height, int level)
+    {
+        std::size_t offset = 0;
+        for (int i = 0; i < level; ++i)
+            offset += s3tcLevelSize(format, std::max(1, width >> i), std::max(1, height >> i));
+        return offset;
+    }
+
+    int s3tcDecodeLevel(int width, int height, int levels)
+    {
+        constexpr int maxSide = 1024;
+        int level = 0;
+        while (level + 1 < levels && std::max(width, height) >> level > maxSide)
+            ++level;
+        return level;
+    }
+
     bool buildsMissingMips(std::string_view path)
     {
         constexpr std::string_view textures = "textures/";

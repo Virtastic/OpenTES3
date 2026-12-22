@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdlib>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <osgDB/Registry>
@@ -123,6 +124,45 @@ namespace Resource
                 image.s(), image.t(), 1, channels == 3 ? GL_RGB : GL_RGBA, GL_UNSIGNED_BYTE);
             if (!decodeS3tc(*format, image.data(), image.getTotalSizeInBytes(), image.s(), image.t(),
                     decoded->data()))
+                return nullptr;
+            decoded->setFileName(image.getFileName());
+            decoded->setOrigin(image.getOrigin());
+            return decoded;
+        }
+
+        // OT3-1151: A GPU WITHOUT S3TC (Mali, Adreno) refuses every DXT upload and the texture draws
+        // black. checkSupported() cannot see it: the OSG patch says S3TC is there on every WebGL2. The
+        // page asked the context itself (index.html omwGlS3tc). WebGPU has its own answer and decoder.
+        bool webGlLacksS3tc()
+        {
+            // clang-format off
+            return MAIN_THREAD_EM_ASM_INT({
+                var r = globalThis.__omwRenderer;
+                if (r && r.chosen === 'webgpu') return 0;
+                return globalThis.__omwGlNoS3tc ? 1 : 0;
+            }) != 0;
+            // clang-format on
+        }
+
+        // The texture as RGB(A)8, one level: WebGL2 builds the chain (it can, on uncompressed data).
+        // Null, and the image stays as it was, when the data is short.
+        osg::ref_ptr<osg::Image> decodeWithoutS3tc(const osg::Image& image)
+        {
+            const std::optional<S3tcFormat> format = s3tcFormatOf(image.getPixelFormat());
+            if (!format || image.r() != 1 || image.data() == nullptr)
+                return nullptr;
+            const int level
+                = s3tcDecodeLevel(image.s(), image.t(), static_cast<int>(image.getNumMipmapLevels()));
+            const int width = std::max(1, image.s() >> level);
+            const int height = std::max(1, image.t() >> level);
+            const std::size_t offset = s3tcLevelOffset(*format, image.s(), image.t(), level);
+            const std::size_t size = image.getTotalSizeInBytesIncludingMipmaps();
+            if (offset >= size)
+                return nullptr;
+            osg::ref_ptr<osg::Image> decoded = new osg::Image;
+            decoded->allocateImage(
+                width, height, 1, s3tcDecodedChannels(*format) == 3 ? GL_RGB : GL_RGBA, GL_UNSIGNED_BYTE);
+            if (!decodeS3tc(*format, image.data() + offset, size - offset, width, height, decoded->data()))
                 return nullptr;
             decoded->setFileName(image.getFileName());
             decoded->setOrigin(image.getOrigin());
@@ -345,6 +385,10 @@ namespace Resource
             }
 
 #ifdef __EMSCRIPTEN__
+            if (isS3TC(image) && webGlLacksS3tc())
+                if (osg::ref_ptr<osg::Image> decoded = decodeWithoutS3tc(*image))
+                    image = decoded;
+
             // OT3-1070: give a compressed world texture without stored mips a chain. Retail holds
             // 31 such world textures (the Bloodmoon bear armour a_bear_*, the Mournhold sewer walls
             // and burnt door, the waterfalls, tx_blade00, the Nordic claymore edge, fire, smoke and
