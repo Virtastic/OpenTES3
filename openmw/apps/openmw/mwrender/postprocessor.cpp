@@ -1070,6 +1070,15 @@ namespace MWRender
                                         ? "on"
                                         : "off");
         }
+        // OT3-1133: contact shadows of the sun, on the scene's own light and so before god rays and bloom
+        // (internal like the pass above).
+        if (Settings::postProcessing().mWebContactShadows)
+        {
+            auto technique = loadTechnique(sContactTechnique);
+            technique->setInternal(true);
+            mTechniques.push_back(std::move(technique));
+            Log(Debug::Info) << "[pp] contact shadows on";
+        }
 #endif
 
         for (const std::string& techniqueName : Settings::postProcessing().mChain.get())

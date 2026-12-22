@@ -273,6 +273,10 @@ namespace SceneUtil {
 
         void setWorldMask(unsigned int worldMask) { _worldMask = worldMask; }
 
+        /// OT3-1178: cast shadows as if the light shone this way (world space, away from the light) whatever the light's
+        /// own direction is, which goes on shading the scene. A zero vector: the light's own.
+        void setCastDirection(const osg::Vec3d& direction) { mCastDirection = direction; }
+
         osg::ref_ptr<osg::StateSet> getOrCreateShadowsBinStateSet();
 
     protected:
@@ -295,6 +299,8 @@ namespace SceneUtil {
 
         std::array<Uniforms, 2>                 _uniforms;
         osg::ref_ptr<osg::Program>              _program;
+
+        osg::Vec3d                              mCastDirection;
 
         bool                                    _enableShadows;
         bool                                    mSetDummyStateWhenDisabled;

@@ -82,13 +82,21 @@ export class PvpConsent {
     return `${this.flagged.has(id) ? 'f' : ''}${duel ? `d${duel.with}${this.d.now() < duel.until ? '+' : '-'}` : ''}`;
   }
 
+  /** Finding 969: take `id`'s duel off the books, and the partner's side of the same one. A duel that ran
+   *  out stays here until then, and by now the partner may be in the next one: that is not ours. */
+  private drop(id: number): { with: number; until: number } | undefined {
+    const duel = this.duels.get(id);
+    if (!duel) return undefined;
+    this.duels.delete(id);
+    if (this.duels.get(duel.with)?.with === id) this.duels.delete(duel.with);
+    return duel;
+  }
+
   /** Idempotent: the pvp builtin calls it on PlayerDeath, respawn again when it resurrects. */
   diedInDuel(id: number): boolean {
     const now = this.d.now();
-    const duel = this.duels.get(id);
+    const duel = this.drop(id);
     if (duel) {
-      this.duels.delete(id);
-      this.duels.delete(duel.with);
       const me = this.d.byId(id), them = this.d.byId(duel.with);
       this.d.changed?.();
       if (now < duel.until) {
@@ -105,10 +113,8 @@ export class PvpConsent {
 
   /** Leaving ends a duel (no winner) and drops the flag; the flag cooldown stays. */
   end(p: Player): void {
-    const duel = this.duels.get(p.id);
-    if (duel) {
-      this.duels.delete(p.id);
-      this.duels.delete(duel.with);
+    const duel = this.drop(p.id);
+    if (duel && this.d.now() < duel.until) {
       const them = this.d.byId(duel.with);
       if (them) this.d.tell(them, msg('srv.pvp.duel_left', { name: p.name }));
     }

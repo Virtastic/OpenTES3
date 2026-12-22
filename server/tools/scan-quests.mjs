@@ -406,6 +406,63 @@ export function speakerCreditLocals(stages, infoActor, scripts, classes, placed,
   return out;
 }
 
+/** Finding 786: a script's own local that is all that stops it from handing its reward over again. DaedraBoethiah2 gives
+ *  Goldbrand, writes DA_Boethiah 70 and sets `state` to 10; it asks for the quest at 60 OR LATER and for state 0. A friend
+ *  who was credited 70, and Goldbrand with it, had state 0: one click on the shrine was a second Goldbrand. Every other
+ *  shrine asks for a stage it has left. Finding 787: and `companion`, whatever is paid: it opens an actor's pack to the
+ *  player (beastBearScript with BM_Beasts 30: the arrow is taken out of the bear). Returns { quest: { index: ["local@refKey"] } } for creditLocals (096's mirror). */
+export function scriptCreditLocals(scripts, classes, placed) {
+  const refsOf = new Map(); // object id -> [refKey]
+  for (const [refKey, p] of placed ?? []) {
+    const id = String(p?.id ?? '').toLowerCase();
+    if (id) (refsOf.get(id) ?? refsOf.set(id, []).get(id)).push(String(refKey).toLowerCase());
+  }
+  const holds = (op, a, b) => (op === '<' ? a < b : op === '<=' ? a <= b : op === '>' ? a > b : op === '>=' ? a >= b : op === '!=' ? a !== b : a === b);
+  const out = {};
+  for (const [id, text] of scripts) {
+    if (classes[id]?.run !== 'client') continue;
+    const keys = (classes[id].attachedTo ?? []).flatMap((o) => refsOf.get(String(o).toLowerCase()) ?? []);
+    if (keys.length === 0 || keys.length > 8) continue; // a unique object only: never every same-named local
+    const row = (quest, index, name) => {
+      const list = ((out[quest] ??= {})[index] ??= []);
+      for (const k of keys) if (!list.includes(`${name}@${k}`)) list.push(`${name}@${k}`);
+      list.sort();
+    };
+    const locals = new Set([...text.matchAll(/^\s*(?:short|long|float)\s+([a-z_]\w*)/gim)].map((m) => m[1].toLowerCase()));
+    const open = []; // the blocks we are in: { cond, stages, sets, gives }
+    const close = () => {
+      const b = open.pop();
+      if (!b) return;
+      const conds = [...open.map((o) => o.cond), b.cond];
+      for (const [quest, index] of b.stages) {
+        for (const [name, value] of b.sets) {
+          if (name === 'companion') { row(quest, index, name); continue; } // finding 787: "Companion Share" in its talk
+          const own = conds.map((c) => new RegExp(`(?:^|[\\s(])${name}\\s*(==|!=|<=|>=|<|>|=)\\s*(-?\\d+)`, 'i').exec(c)).filter(Boolean);
+          const spent = own.some((m) => holds(m[1], 0, Number(m[2])) && !holds(m[1], value, Number(m[2])));
+          const stillAsked = conds.every((c) => {
+            const m = /getjournalindex[\s,]+"?([\w']+)"?[\s)]*(==|!=|<=|>=|<|>|=)\s*(\d+)/i.exec(c);
+            return !m || m[1].toLowerCase() !== quest || holds(m[2], index, Number(m[3]));
+          });
+          if (b.gives && spent && stillAsked) row(quest, index, name);
+        }
+      }
+    };
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.replace(/;.*$/, '').trim();
+      const top = open[open.length - 1];
+      let m;
+      if (/^if\b/i.test(line)) open.push({ cond: line.slice(2), stages: [], sets: [], gives: false });
+      else if (/^else/i.test(line)) { close(); open.push({ cond: line.replace(/^else(if)?/i, ''), stages: [], sets: [], gives: false }); }
+      else if (/^endif\b/i.test(line)) close();
+      else if (!top) continue;
+      else if ((m = /^journal[\s,]+"?([\w']+)"?[\s,]+(\d+)/i.exec(line))) top.stages.push([m[1].toLowerCase(), Number(m[2])]);
+      else if ((m = /^set\s+([a-z_]\w*)\s+to\s+\(?\s*(-?\d+)\s*\)?$/i.exec(line)) && locals.has(m[1].toLowerCase())) top.sets.push([m[1].toLowerCase(), Number(m[2])]);
+      else if (/^"?player"?\s*->\s*additem\b/i.test(line)) top.gives = true;
+    }
+  }
+  return out;
+}
+
 /** Finding 117 (OT3-1580): member-reads.json -- cellKey -> refKey -> [locals]: every placed ref
  *  whose local a CLIENT-class script reads as `<object>.<local>` (other than through its own
  *  attached script). A character's locals are filed per cell and replayed with that cell, so
@@ -590,6 +647,16 @@ export function memberGatedSelfToggle(text) {
     return null;
   }
   return toggles && gates.size ? [...gates].sort() : null;
+}
+
+/** OT3-1052: the named objects a script both Disables and Enables, when it also Disables its own object and
+ *  never Enables that again: a way that opens once (puzzlecanal's bridges). Lower case; [] for any other script. */
+export function opensWayOnce(text) {
+  const code = text.replace(/;.*$/gm, '');
+  if (!/^[ \t]*disable\b/im.test(code) || /^[ \t]*enable\b/im.test(code)) return [];
+  const named = (op) => new Set([...code.matchAll(new RegExp(`^[ \\t]*(?:"([^"\\r\\n]+)"|([a-z_][\\w']*))[ \\t]*->[ \\t]*${op}\\b`, 'gim'))].map((m) => (m[1] ?? m[2]).toLowerCase()));
+  const shown = named('enable');
+  return [...named('disable')].filter((o) => shown.has(o));
 }
 
 /** Finding 641: the own locals that gate a script's toggle of its OWN object (a bare Enable/Disable/SetDelete
@@ -2145,6 +2212,45 @@ export function dialogueSales(dials) {
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
+/** OT3-1063 (finding 1180): story-talk.json -- actor -> [[quest, from, to]]: the stages of `quest` at which that actor
+ *  (by name, no line anybody of a class or faction could say) has a line that moves it on, 0 = not begun. A
+ *  finished quest is not moved on by a line that does not ask for that very stage (HR_GuardGuarherds 200, "she died", is no
+ *  need for Drulene Falen at 100). Read when a friend's quest kills them: whose story is not over with them keeps them. */
+export function storyTalk(dials, quests) {
+  const out = {};
+  for (const dial of dials.values()) {
+    if (dial.type === 4) continue;
+    for (const info of dial.infos.values()) {
+      if (!info.actor || !info.result) continue;
+      for (const st of [...parseScript(info.result).stagesSet, ...choiceAnswerStages(dial, info)]) {
+        let lo = 0, hi = st.index - 1, asked = false;
+        for (const c of info.conds) {
+          if (c.type !== '4' || c.name?.toLowerCase() !== st.quest || typeof c.value !== 'number') continue;
+          if (c.cmp === '0') { lo = Math.max(lo, c.value); hi = Math.min(hi, c.value); }
+          else if (c.cmp === '2') lo = Math.max(lo, c.value + 1);
+          else if (c.cmp === '3') lo = Math.max(lo, c.value);
+          else if (c.cmp === '4') hi = Math.min(hi, c.value - 1);
+          else if (c.cmp === '5') hi = Math.min(hi, c.value);
+          if (['0', '2', '3'].includes(c.cmp) && lo > 0) asked = true;
+        }
+        const rows = (out[info.actor.toLowerCase()] ??= []);
+        for (const end of (quests[st.quest]?.branches ?? []).filter((b) => b >= lo && b <= hi && !(asked && b === lo)).sort((a, b) => a - b)) {
+          if (end > lo) rows.push([st.quest, lo, end - 1]);
+          lo = end + 1;
+        }
+        if (lo <= hi) rows.push([st.quest, lo, hi]);
+      }
+    }
+  }
+  for (const [actor, rows] of Object.entries(out)) {
+    const uniq = [...new Map(rows.map((r) => [r.join('|'), r])).values()]
+      .filter((r, _i, all) => !all.some((o) => o !== r && o[0] === r[0] && o[1] <= r[1] && o[2] >= r[2]))
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1] || a[2] - b[2]));
+    if (uniq.length) out[actor] = uniq; else delete out[actor];
+  }
+  return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
 /** OT3-974: ref-souls.json -- cellKey -> refKey -> {id, soul} for every placed object the content
  *  files fill with a soul (a CELL ref's XSOL: thirty filled gems in the retail data, eight on the
  *  Balmora Mages Guild's shelves). The server hands that soul to the character who picks the gem
@@ -2332,6 +2438,16 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
     const shown = [...text.matchAll(/(?:^|\n)[ \t]*(?:"([^"\n]+)"|([a-z_][\w']*))[ \t]*->[ \t]*enable\b/gi)].map((m) => (m[1] ?? m[2]).toLowerCase())
       .filter((o) => db.actorIds?.has(o));
     if (shown.some((o) => fightsPlayer(id) || (scriptsOf.get(o) ?? []).some(fightsPlayer))) a.readsPlayer = [...new Set([...a.readsPlayer, 'ambush'])].sort();
+  }
+  // OT3-1052: A WAY ONE CHARACTER OPENS. puzzlecanal (Vivec, Puzzle Canal, Center) hides two bridges, shows
+  // them when its player drowns, takes the glow and the force field away and then its own object, for good. It
+  // runs on the character's client and its local is kept for them, but the sim peer holds the room, so the
+  // server refused each toggle (worldstate.ts enabled): after the next login the force field stood again and
+  // the script, long done, never took it away. What such a script toggles is that character's (phase refs).
+  for (const [id, text] of db.scripts) {
+    const a = analysis.get(id);
+    if (!(classes[id]?.attachedTo ?? []).length || !a?.readsPlayer.length) continue;
+    if (opensWayOnce(text).some((o) => !db.actorIds?.has(o))) a.readsPlayer = [...new Set([...a.readsPlayer, 'own-way'])].sort();
   }
   // Finding 162 (OT3-1636): a self-toggle mirroring refs that a client-class script toggles.
   const clientToggled = (obj) => Object.entries(classes).some(([sid, e]) => (e.attachedTo ?? []).includes(obj)
@@ -2974,6 +3090,24 @@ export function scan(files, opts = {}) {
     }
   }
   for (const q of Object.values(quests)) if (q.topics) for (const v of Object.values(q.topics)) v.sort();
+  // Finding 942: stage -> the topics its lines stand under (phase-quests.json `asked`), only where every writer is
+  // a line under a topic. Whoever heard one of them knows its topic; who knows none was moved there by party credit.
+  const asked = new Map(); // "quest:index" -> Set of topics, or null: a greeting or a script can write it too
+  const writes = (parsed, topic) => {
+    for (const st of parsed.stagesSet) {
+      const k = `${st.quest}:${st.index}`;
+      if (!quests[st.quest] || asked.get(k) === null) continue;
+      if (topic === undefined) asked.set(k, null); else asked.set(k, (asked.get(k) ?? new Set()).add(topic));
+    }
+  };
+  for (const id of db.scripts.keys()) writes(parse(id), undefined);
+  for (const dial of db.dials.values()) for (const info of dial.infos.values()) {
+    if (info.result) writes(parseScript(info.result), dial.type === 0 ? dial.id : undefined);
+  }
+  for (const [k, set] of asked) {
+    const at = k.lastIndexOf(':');
+    if (set) (quests[k.slice(0, at)].asked ??= {})[k.slice(at + 1)] = [...set].sort();
+  }
   // OT3-1063 (finding 086): stage -> the faction standing its writer gives with it (phase-quests.json
   // `standing`: { "<index>": { rep: { faction: n }, raise: [faction], join: [faction] } }). Every writer of the stage
   // counts: the reputation is the least any writer gives (a writer giving none makes it 0), and a
@@ -3234,6 +3368,15 @@ export function scan(files, opts = {}) {
       row.sort();
     }
   }
+  // Finding 786: the local that keeps a shrine from paying twice.
+  for (const [q, byIdx] of Object.entries(scriptCreditLocals(db.scripts, classes, db.placed))) {
+    if (!quests[q]) continue;
+    for (const [idx, names] of Object.entries(byIdx)) {
+      const row = ((quests[q].creditLocals ??= {})[idx] ??= []);
+      for (const n of names) if (!row.includes(n)) row.push(n);
+      row.sort();
+    }
+  }
   choicesAndChains(db, quests, stages);
 
   // Eligibility and kind: from the INFOs (any DIAL) whose result sets the quest's first stage.
@@ -3441,6 +3584,8 @@ export function scan(files, opts = {}) {
   report.menuLocalRefs = Object.values(menuWaits).reduce((n, c) => n + Object.keys(c).length, 0);
   const speakers = speakerRefs(db.placed, db.dials); // OT3-951
   const sales = dialogueSales(db.dials); // finding 193
+  const talk = storyTalk(db.dials, quests); // finding 1180
+  report.storyTalk = Object.keys(talk).length;
   report.dialogueSales = Object.keys(sales).length;
   report.speakerRefs = Object.values(speakers).reduce((n, c) => n + Object.keys(c).length, 0);
   const souls = refSouls(db.placed); // OT3-974
@@ -3457,7 +3602,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, containerReads: contReads, clientLocals, blessings, menuWaits, statRaises, sales, speakers, souls, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, containerReads: contReads, clientLocals, blessings, menuWaits, statRaises, sales, talk, speakers, souls, stashes, globalDefaults, report };
 }
 
 /*
@@ -3547,7 +3692,7 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
   // ref, and the first toggle (a Redoran's) became the shared row, so a Telvanni friend found
   // Indarys Manor's lord gone. Faction reads count as quest state for the effects of that script.
   const FACTION_READS = new Set(['pc-func:getpcrank', 'pc-func:pcexpelled', 'pc-func:getpcfacrep', 'pc-func:pcjoinfaction',
-    'dead-count', 'member-gate', 'mirror-gate', 'talk-gate', 'ambush']); // talk-gate: finding 641 (a freed slave leaves); mirror-gate: finding 162 (OT3-1636): a self-toggle mirroring a phase ref (Baro's ship) // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
+    'dead-count', 'member-gate', 'mirror-gate', 'talk-gate', 'ambush', 'own-way']); // talk-gate: finding 641 (a freed slave leaves); mirror-gate: finding 162 (OT3-1636): a self-toggle mirroring a phase ref (Baro's ship) // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
   const factionScripts = [...analysis].filter(([, a]) => a.readsPlayer.some((r) => FACTION_READS.has(r))).map(([id]) => id);
   reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g)), ...factionScripts]);
   // Finding 632: A REF ANOTHER QUEST REF'S LOCAL SHOWS. Raven Rock's second and third spriggan read
@@ -3789,6 +3934,7 @@ export function writeTables(outDir, t) {
   if (t.menuWaits) w('menu-locals.json', t.menuWaits); // finding 171 (optional for the server)
   w('stat-raise-refs.json', t.statRaises ?? {}); // finding 192 (OT3-1682; always written, optional for the server)
   w('dialogue-sales.json', t.sales ?? {}); // finding 193 (OT3-1686; always written, optional for the server)
+  if (t.talk) w('story-talk.json', t.talk); // finding 1180 (OT3-2240; optional for the server)
   if (t.speakers) w('speaker-refs.json', t.speakers); // OT3-951 (optional for the server)
   if (t.souls) w('ref-souls.json', t.souls); // OT3-974 (optional for the server)
   if (t.stashes) w('stash-chests.json', t.stashes); // OT3-179

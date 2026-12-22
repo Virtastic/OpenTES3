@@ -1,54 +1,32 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1065: the outdoor looks (play/index.html omwOutdoorLooks): each is on for its tiers, off for a
+// OT3-1065: the graphics overhaul's looks, indoors too (play/index.html omwOutdoorLooks): each is on for its tiers, off for a
 // capped integrated GPU when it says so, off with ?x=0, on with ?x=1, off for everyone with [fx] off, and
 // named in fx= telemetry when it is on. The page's own settings block is run as it is.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import vm from 'node:vm';
-import { withPageFns } from './pagecut';
 import { FX_EFFECTS } from '../src/config';
+import { bootPage as boot, hasPage, pageLib as lib } from './outdoorpage';
 
-const indexUrl = new URL('../../play/index.html', import.meta.url);
-const opts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the server image' };
-const html = existsSync(indexUrl) ? readFileSync(indexUrl, 'utf8') : '';
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type Any = any;
-const lib = (): Any => {
-  const m = /\/\*RENDERER\*\/([\s\S]*?)\/\*END RENDERER\*\//.exec(html);
-  assert.ok(m, 'RENDERER block present');
-  return new Function(`${m[1]}; return { omwOutdoorLooks, omwFxFromSettings, omwFxTelemetry };`)();
-};
-/** The settings.cfg the page writes: "Section/key" -> value, and fx = what telemetry would name. */
-function boot(search: string, { gl = '', off = [] as string[] } = {}): { cfg: Map<string, string>; fx: Record<string, boolean> } {
-  const at = html.indexOf('var rW = (typeof window!=='), end = html.indexOf("FS.writeFile('/settings.cfg', settingsCfg);", at);
-  assert.ok(at > 0 && end > at, 'index.html has the settings block');
-  const ctx: Record<string, unknown> = {
-    window: { __omwGlRenderer: gl, __omwFxOff: off }, navigator: { deviceMemory: 8, hardwareConcurrency: 8 }, location: { search },
-    ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {}, StreamFS: { applySetting: (c: string) => c, engineOpts: () => [] },
-  };
-  const head = /\/\*RENDERER\*\/([\s\S]*?)\/\*END RENDERER\*\//.exec(html)?.[1] ?? ''; // OMW_FX_EFFECTS, which the [fx] off list needs
-  vm.runInNewContext(`${head}\n${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx);
-  const cfg = new Map<string, string>();
-  let sec = '';
-  for (const raw of String(ctx.__out).split('\n')) {
-    const m = /^\[(.+)\]$/.exec(raw.trim());
-    if (m) { sec = m[1] ?? ''; continue; }
-    const eq = raw.indexOf('=');
-    if (eq > 0) cfg.set(`${sec}/${raw.slice(0, eq).trim()}`, raw.slice(eq + 1).trim());
-  }
-  return { cfg, fx: lib().omwFxFromSettings(String(ctx.__out)) };
-}
+const opts = hasPage ? {} : { skip: 'play/ is not part of the server image' };
 const IGPU = 'ANGLE (Intel, Intel(R) UHD Graphics 630, OpenGL 4.6)';
 
 /** name -> the setting it writes, its value when on, the tiers it is on for, and whether a capped iGPU keeps it. */
 const LOOKS: Record<string, { key: string; on: string | Record<string, string>; tiers: string[]; igpu: boolean }> = {
+  lampamb: { key: 'Shaders/web lamp ambient', on: '0.08', tiers: ['low', 'mid', 'high'], igpu: true }, // no GPU name here: no HDR scene
+  lampshadow: { key: 'Shaders/web lamp shadow', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
+  moonlight: { key: 'Shaders/web moon light', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  contact: { key: 'Post Processing/web contact shadows', on: 'true', tiers: ['mid', 'high'], igpu: false },
   distland: { key: 'Terrain/composite map resolution', on: '1024', tiers: ['high'], igpu: false },
-  seastate: { key: 'Water/web sea state', on: { low: '1', mid: '2', high: '2' }, tiers: ['low', 'mid', 'high'], igpu: true },
+  seastate: { key: 'Water/web sea state', on: { low: '1', mid: '2', high: '2' }, tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  shore: { key: 'Water/web shore tint', on: 'true', tiers: ['mid', 'high'], igpu: true },
+  stars: { key: 'Shaders/web star field', on: 'true', tiers: ['mid', 'high'], igpu: true },
+  grasstint: { key: 'Groundcover/web ground tint', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes
+  wind: { key: 'Shaders/web wind sway', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  ownstage: { key: 'Terrain/object paging script state', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
 };
 
-test('the page and this file name the same outdoor looks, and the server can switch each off', opts, () => {
+test('the page and this file name the same looks, and the server can switch each off', opts, () => {
   assert.deepEqual(Object.keys(lib().omwOutdoorLooks()), Object.keys(LOOKS));
   for (const name of Object.keys(LOOKS)) assert.ok((FX_EFFECTS as readonly string[]).includes(name), `${name} is in FX_EFFECTS`);
 });

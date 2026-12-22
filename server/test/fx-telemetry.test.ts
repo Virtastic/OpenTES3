@@ -27,7 +27,7 @@ const CFG_HIGH = '[Camera]\nviewing distance = 24576.0\n[Shaders]\npbr lite = tr
 test('omwFxFromSettings reads what the defaults layer turns on', opts, () => {
   const { omwFxFromSettings } = lib();
   assert.deepEqual(omwFxFromSettings(CFG_HIGH), { ssao: true, godrays: true, volfog: true, hdr: true, adapt: true, filmic: true, caustics: true, foam: true, uwcolor: true,
-    pbr: true, gennormals: true, bloom: true, vd24k: true, grass: false, ...Object.fromEntries(OUTDOOR_FX.map((n) => [n, false])) }, 'the outdoor looks (OT3-1065) write their own lines: outdoorlooks.test.ts');
+    pbr: true, gennormals: true, bloom: true, vd24k: true, grass: false, ...Object.fromEntries(OUTDOOR_FX.map((n) => [n, false])) }, 'the looks of OUTDOOR_FX (OT3-1065) write their own lines: outdoorlooks.test.ts');
   // Rows 33-36 one at a time: each reads only its own key.
   const one = (cfg: string) => Object.entries(omwFxFromSettings(cfg)).filter(([, v]) => v).map(([k]) => k);
   assert.deepEqual(one('[Shaders]\npbr lite = true\n'), ['pbr']);
@@ -40,6 +40,11 @@ test('omwFxFromSettings reads what the defaults layer turns on', opts, () => {
   assert.deepEqual(one('[Camera]\nviewing distance = 16384.0\n'), []);
   assert.deepEqual(one('[Groundcover]\nprocedural = true\n'), ['grass']);
   assert.deepEqual(one('[Groundcover]\nprocedural = false\n'), []);
+  assert.deepEqual(one('[Shaders]\nweb lamp ambient = 0.08\n'), ['lampamb']);
+  assert.deepEqual(one('[Shaders]\nweb lamp ambient = 0\n'), []);
+  assert.deepEqual(one('[Shaders]\nweb lamp shadow = true\n'), ['lampshadow']);
+  assert.deepEqual(one('[Shaders]\nweb moon light = true\n'), ['moonlight']);
+  assert.deepEqual(one('[Post Processing]\nenabled = true\nweb contact shadows = true\n'), ['contact']);
   const low = '[Water]\nweb caustics = false\nweb water colour = 1\nweb shore foam = false\n[Fog]\nweb aerial haze = false\n[Post Processing]\nenabled = true\nchain = adjustments\n';
   const none = omwFxFromSettings(low);
   for (const k of Object.keys(none)) assert.equal(none[k], false, k);

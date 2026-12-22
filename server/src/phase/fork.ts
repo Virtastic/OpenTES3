@@ -137,7 +137,10 @@ export interface ForkActor { refKey: string; recordId?: string; state: 'live' | 
   witnesses?: string[];
   /** OT3-1063 finding 693: everyone who was there when the copy fell (the death's witnesses: in the
    *  fork's phase and in sight of it, or its killer). Only they hold the death. */
-  there?: ReadonlySet<string> }
+  there?: ReadonlySet<string>;
+  /** Finding 1180: members who stood by while it fell and still need the dead for a quest of their own. The death is
+   *  theirs only for as long as they stay (deps.onLoan). */
+  spared?: ReadonlySet<string> }
 
 export interface Fork {
   id: string;
@@ -217,6 +220,9 @@ export interface ForkDeps {
   /** OT3-278: these characters now hold `dead` for this actor (a fork's copy died, or a shared
    *  death credited them): their quest loot from its body (server.ts questCorpseLoot). */
   onDead?(charIds: string[], cellKey: string, refKey: string, recordId: string | undefined, how: 'fork' | 'shared'): void;
+  /** Finding 1180: these characters hold `dead` for as long as they stay in sight of the place: nobody rises before their eyes,
+   *  and the party may stand in one of these characters' world. Then the actor is back in their own. */
+  onLoan?(charIds: string[], cellKey: string, refKey: string): void;
   /** OT3-363: the variant's last reported health (variants.ts stats). Absent = wounds are not kept. */
   variantHp?(cellKey: string, refKey: string, phase: string): { c: number; b: number } | undefined;
   /** OT3-363: did this player just fall (downed, dead or respawned)? Picks the message. */
@@ -485,6 +491,8 @@ export class PhaseForks {
     }
     if (extra.length) a.witnesses = extra;
     if (d.witnesses) a.there = there;
+    const spared = (d.spared ?? []).flatMap((id) => this.deps.player(id)?.charId ?? []).filter((c) => f.members.includes(c));
+    if (spared.length) a.spared = new Set(spared);
     metrics.phaseForks.inc({ result: 'killed' });
     log('info', 'phase.fork_killed', { id: f.id, cellKey: f.cellKey, refKey: d.refKey, refId: a.recordId ?? d.recordId ?? null,
       held: [...f.actors.values()].some((x) => x.state === 'live') });
@@ -510,7 +518,8 @@ export class PhaseForks {
   corpseTakers(d: VariantDeath): string[] {
     const f = this.find(d.cellKey, d.refKey, d.phase);
     if (f?.actors.get(d.refKey)?.state !== 'live') return [];
-    return [...f.members, ...this.latecomers(f, d).filter((c) => standsAsShared(this.deps.facts(c, d.cellKey)?.[d.refKey], d.cellKey))];
+    const spared = new Set((d.spared ?? []).map((id) => this.deps.player(id)?.charId)); // finding 1180: it is not their kill
+    return [...f.members.filter((c) => !spared.has(c)), ...this.latecomers(f, d).filter((c) => standsAsShared(this.deps.facts(c, d.cellKey)?.[d.refKey], d.cellKey))];
   }
 
   /** Finding 630: a script's Resurrect stood a fork's copy up again while another fight of the same
@@ -548,8 +557,14 @@ export class PhaseForks {
     // Almalexia, a writ's target: gone for them for good, the stage their death gives out of reach.
     // The actor goes back to their world, whole, like an unloaded member's (OT3-816) and as a shared
     // death does it (OT3-783): they can fight it again, alone or with the others beside them.
-    const away = a.state === 'dead' && a.there ? holding.filter((c) => !a.there!.has(c)) : [];
-    const held = away.length ? holding.filter((c) => !away.includes(c)) : holding;
+    const spared = a.state === 'dead' && a.spared ? holding.filter((c) => a.spared!.has(c)) : [];
+    const away = a.state === 'dead' && a.there ? holding.filter((c) => !a.there!.has(c) && !spared.includes(c)) : [];
+    const held = away.length || spared.length ? holding.filter((c) => !away.includes(c) && !spared.includes(c)) : holding;
+    if (spared.length) {
+      this.deps.writeFacts(spared, f.cellKey, a.refKey, { t: 'dead' });
+      this.deps.onLoan?.(spared, f.cellKey, a.refKey);
+      log('info', 'phase.fork_death_spared', { id: f.id, cellKey: f.cellKey, refKey: a.refKey, refId: a.recordId ?? null, members: spared.length });
+    }
     if (held.length) this.deps.writeFacts(held, f.cellKey, a.refKey, a.state === 'dead' ? { t: 'dead' } : undefined);
     if (away.length) {
       this.deps.writeFacts(away, f.cellKey, a.refKey, undefined);

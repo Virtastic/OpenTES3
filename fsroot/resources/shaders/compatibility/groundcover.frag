@@ -37,6 +37,7 @@ centroid varying vec3 passLighting;
 #endif
 
 varying vec3 passNormal;
+varying vec3 passTint; // OT3-2070: the land's vertex colour, multiplied in as the terrain does
 #if @useGLES
 varying float passClipDist; // water reflection/refraction clip (see objects.vert)
 #endif
@@ -90,7 +91,7 @@ void main()
     clampLighting(lighting);
 #endif
 
-    gl_FragData[0].xyz *= lighting;
+    gl_FragData[0].xyz *= lighting * passTint;
 #if PER_PIXEL_LIGHTING
     gl_FragData[0] = applyFogAtDistView(gl_FragData[0], euclideanDepth, linearDepth, far, passViewPos);
 #else

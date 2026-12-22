@@ -1,0 +1,256 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-2198 (OT3-1063 finding 942): CHARACTERS STUCK BY DEFECTS THAT ARE FIXED NOW. The fixes stop new cases; these
+// repair the stored ones, each only where the record itself proves it. Every rule here has a stuck character and healthy ones.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { startServer } from '../src/server';
+import { recentLogs } from '../src/log';
+import type { PlayerDoc } from '../src/persist/playerstore';
+import { PlayerStore } from '../src/persist/playerstore';
+import { NAVIL, RITUALS, SCRIPT_SPEAKER, SLAVE_SALES, UNDERGROUND, repairStuck, stuckRepairAtLogin, type StuckRepairTables } from '../src/core/stuckrepair';
+// @ts-expect-error plain JS tool, no types
+import { newState, collect, finish } from '../tools/quest-items.mjs';
+// @ts-expect-error plain JS tool, no types
+import * as esm from '../tools/esm-reader.mjs';
+import { TestClient, tmpDataDir } from './helpers';
+
+const { readRecords, sub, zstr } = esm as { readRecords(f: string): Iterable<{ type: string; subs: [string, Buffer][] }>; sub(r: unknown, n: string): Buffer | undefined; zstr(b?: Buffer): string };
+const SAVILE = 'c:175647:1', CIRALINDE = 'c:177000:1', DREMORA = 'c:5000:1';
+const T: StuckRepairTables = {
+  stageAsked: (q, i) => (({ 'ms_x:20': ['the errand'], 'ms_x:30': ['the errand', 'the delivery'] }) as Record<string, string[]>)[`${q}:${i}`],
+  stageTopics: (q, i) => (({ 'ms_x:20': ['the delivery', 'the errand'], 'ms_x:30': ['the delivery', 'the errand'], 'ms_x:40': ['a greeting'] }) as Record<string, string[]>)[`${q}:${i}`],
+  phaseRefId: (_c, r) => (r === DREMORA ? 'dremora_ttmg' : r === 'c:5001:1' ? 'fjol' : undefined),
+  phaseRefsOf: (id) => (({ 'savile imayn': [{ cellKey: '15,5', refKey: SAVILE }], ciralinde: [{ cellKey: UNDERGROUND, refKey: CIRALINDE }] }) as Record<string, { cellKey: string; refKey: string }[]>)[id] ?? [],
+  killedOnce: new Set(['fjol']), respawnQuestActors: new Set(['dremora_ttmg']),
+};
+const NOW = 1000;
+/** The findings repaired, and the record after it. */
+const run = (doc: PlayerDoc): [number[], PlayerDoc] => { const d = structuredClone(doc); return [repairStuck(T, d, NOW).map((r) => r.finding), d]; };
+const healthy = (why: string, doc: PlayerDoc) => { const [f, d] = run(doc); assert.deepEqual(f, [], why); assert.deepEqual(d, doc, `${why}: nothing written`); };
+/** A second login has nothing to do. */
+const once = (doc: PlayerDoc) => healthy('repaired already', doc);
+
+test('finding 469: a script that runs without the NPC it was started on gets that NPC back', () => {
+  const [f, d] = run({ scripts: ['helsmovescript', 'other'], scriptTargets: { other: 'x' } });
+  assert.deepEqual(f, [469]);
+  assert.deepEqual(d.scriptTargets, { helsmovescript: 'king hlaalu helseth', other: 'x' });
+  once(d);
+  healthy('its NPC is known', { scripts: ['helsmovescript'], scriptTargets: { helsmovescript: 'king hlaalu helseth' } });
+  healthy('a script that needs none', { scripts: ['colonytimer'] });
+});
+
+test('finding 466: a timer the stage always starts, and that is not running, is started', () => {
+  const [f, d] = run({ journal: { co_1: 50 }, scripts: ['other'] });
+  assert.deepEqual([f, d.scripts], [[466], ['other', 'colonytimer']]);
+  once(d);
+  assert.deepEqual(run({ journal: { CO_1: 310 } })[1].scripts, ['colonytimer'], 'expelled: the line starts it too');
+  assert.deepEqual(run({ journal: { ms_matchmaker: 100 } })[1].scripts, ['matchmakertimer']);
+  assert.deepEqual(run({ journal: { ms_warlords_a: 30 } })[1].scripts, ['warlord_ascript']);
+  healthy('it runs', { journal: { co_1: 50 }, scripts: ['colonytimer'] });
+  healthy('not there yet', { journal: { co_1: 40, ms_matchmaker: 80, ms_warlords_a: 20 } });
+  healthy('the timer has done its work and stopped', { journal: { ms_matchmaker: 118 } });
+  healthy('past it', { journal: { ms_matchmaker: 150, ms_warlords_a: 35 } });
+});
+
+test('finding 467: the champion a credited friend could never fight: his script is started on the King', () => {
+  const [f, d] = run({ journal: { tr_champion: 20 }, globals: { KarrodFightStart: 0 } });
+  assert.deepEqual([f, d.scripts, d.scriptTargets], [[467], ['karrodmovement'], { karrodmovement: 'king hlaalu helseth' }]);
+  once(d);
+  healthy('the script has moved him already', { journal: { tr_champion: 20 }, globals: { karrodfightstart: 1 } });
+  healthy('it runs', { journal: { tr_champion: 20 }, scripts: ['karrodmovement'], scriptTargets: { karrodmovement: 'king hlaalu helseth' } });
+  healthy('the duel is on or over', { journal: { tr_champion: 70 } });
+});
+
+test('finding 465: the Skaal stones count as many as the rituals that are done', () => {
+  const six = { bm_water: 100, bm_earth: 100, bm_trees: 100, bm_beasts: 100, bm_sun: 100, bm_wind: 100 };
+  const [f, d] = run({ journal: { ...six, bm_stones: 70 }, globals: { Stones: 4 } });
+  assert.deepEqual([f, d.globals], [[465], { stones: 6 }], 'the next stone they stand by ends the ritual');
+  once(d);
+  assert.deepEqual(run({ journal: { bm_water: 100, bm_earth: 100, bm_sun: 40, bm_stones: 62 } })[1].globals, { stones: 2 }, 'no count at all');
+  healthy('the count is right', { journal: { bm_water: 100, bm_earth: 70, bm_stones: 60 }, globals: { stones: 1 } });
+  healthy('counted out: the stone set it to -1', { journal: { ...six, bm_stones: 80 }, globals: { stones: -1 } });
+  healthy('its last stage is written, the journal is a step behind', { journal: { ...six, bm_stones: 70 }, globals: { stones: -1 } });
+  healthy('not begun', { journal: { bm_stones: 50 } });
+});
+
+test('finding 640: a slave who was paid for is the buyer\'s again', () => {
+  const sold = { '15,5': { [SAVILE]: { ciralindebought: 1 } } };
+  const [f, d] = run({ memberVars: sold });
+  assert.deepEqual([f, d.memberVars?.[UNDERGROUND]], [[640], { [CIRALINDE]: { slavestatus: 2 } }]);
+  once(d);
+  assert.deepEqual(run({ memberVars: { ...sold, [UNDERGROUND]: { [CIRALINDE]: { slaveStatus: 0, nolore: 1 } } } })[1].memberVars?.[UNDERGROUND],
+    { [CIRALINDE]: { slaveStatus: 2, nolore: 1 } }, 'under the name it has');
+  healthy('bought and following', { memberVars: { ...sold, [UNDERGROUND]: { [CIRALINDE]: { slaveStatus: 2 } } } });
+  healthy('bought and freed', { memberVars: { ...sold, [UNDERGROUND]: { [CIRALINDE]: { slaveStatus: 3 } } } });
+  healthy('never bought', { memberVars: { '15,5': { [SAVILE]: { ciralindebought: 0 } } } });
+  healthy('dead since', { memberVars: sold, facts: { [UNDERGROUND]: { [CIRALINDE]: { t: 'dead' } } } });
+});
+
+test('finding 642: somebody who exists once died once', () => {
+  const [f, d] = run({ kills: { Fjol: 2, mudcrab: 9 } });
+  assert.deepEqual([f, d.kills], [[642], { Fjol: 1, mudcrab: 9 }]);
+  once(d);
+  healthy('one is right, and others can die often', { kills: { fjol: 1, mudcrab: 9 } });
+});
+
+test('finding 497: a quest actor who stands up again in the original game does so', () => {
+  const [f, d] = run({ facts: { 'maar gan, shrine': { [DREMORA]: { t: 'dead' } } } });
+  assert.deepEqual([f, d.respawnDue], [[497], { [DREMORA]: { cell: 'maar gan, shrine', atH: NOW + 72 } }]);
+  once(d);
+  healthy('one who stays dead', { facts: { '0,0': { 'c:5001:1': { t: 'dead' } } } });
+  healthy('alive', { facts: { 'maar gan, shrine': { [DREMORA]: { t: 'disabled' } } } });
+});
+
+test('finding 481: Ranes Ienith, placed once and gone, is owed again beside Navil', () => {
+  const at = { cellKey: NAVIL.cellKey, x: NAVIL.x, y: NAVIL.y, z: NAVIL.z };
+  const [f, d] = run({ journal: { mt_writnavil: 75 }, kills: { 'navil ienith': 1 } });
+  assert.deepEqual([f, d.owedSpawns], [[481], { 'ranes ienith': at }]);
+  once(d);
+  assert.deepEqual(run({ journal: { tg_killienith: 10 }, memberVars: { [NAVIL.cellKey]: { 'c:269206:1': { doOnce: 1 } } } })[1].owedSpawns, { 'ranes ienith': at }, 'only hit so far');
+  healthy('Navil untouched', { journal: { mt_writnavil: 10 } });
+  healthy('both dead', { journal: { mt_writnavil: 90 }, kills: { 'navil ienith': 1, 'ranes ienith': 1 } });
+  healthy('quest over', { journal: { mt_writnavil: 100 }, kills: { 'navil ienith': 1 } });
+  healthy('no quest asks for it', { kills: { 'navil ienith': 1 } });
+  healthy('its own spot is known', { journal: { mt_writnavil: 75 }, kills: { 'navil ienith': 1 }, owedSpawns: { 'ranes ienith': { cellKey: 'x', x: 1, y: 2, z: 3 } } });
+});
+
+test('finding 470: a friend who never heard the line gets the topics its credit gives now', () => {
+  const [f, d] = run({ journal: { ms_x: 20 }, topics: ['Background'] });
+  assert.deepEqual([f, d.topics], [[470], ['Background', 'the delivery', 'the errand']]);
+  once(d);
+  healthy('who heard it knows its topic; what the speaker could not tell them stays unknown', { journal: { ms_x: 20 }, topics: ['The Errand'] });
+  healthy('one of two lines is enough', { journal: { ms_x: 30 }, topics: ['the delivery'] });
+  healthy('a greeting can write it: nothing is proved', { journal: { ms_x: 40 }, topics: ['background'] });
+  healthy('a record from before topics were kept', { journal: { ms_x: 20 } });
+});
+
+test('a record no rule can read is left alone and the login goes on', () => {
+  const seen: string[] = [];
+  const bad = { journal: { ms_x: 20 }, topics: ['background', 7] } as unknown as PlayerDoc;
+  assert.deepEqual(stuckRepairAtLogin('apply', T, 'c1', bad, NOW, () => { throw new Error('must not write'); }, (ev) => seen.push(ev)), []);
+  assert.deepEqual(seen, ['players.stuck_repair_failed']);
+});
+
+test('killedOnce: placed once, asked for exactly once, and nothing brings them back', () => {
+  const z = (s: string) => Buffer.from(s + '\0', 'latin1');
+  const n4 = (n: number) => { const b = Buffer.alloc(4); b.writeInt32LE(n, 0); return b; };
+  const rec = (type: string, subs: [string, Buffer][]) => ({ type, flags: 0, subs });
+  const npc = (id: string, flag = 8, script = '') => rec('NPC_', [['NAME', z(id)], ['FLAG', n4(flag)], ['AIDT', Buffer.alloc(12)], ...(script ? [['SCRI', z(script)] as [string, Buffer]] : [])]);
+  const asks = (id: string, cmp: string, n: number) => rec('INFO', [['SCVR', z(`06DX${cmp}${id}`)], ['INTV', n4(n)]]);
+  const st = newState();
+  for (const r of [npc('Fjol'), npc('twice'), npc('guard', 8 | 4), npc('ranes'), npc('phoenix', 8, 'risescript'), npc('pair'), npc('atleast'), npc('raised'),
+    rec('LEVC', [['CNAM', z('levelled')]]), npc('levelled'),
+    ...['fjol', 'twice', 'guard', 'ranes', 'phoenix', 'pair', 'raised', 'levelled'].map((id) => asks(id, '0', 1)), asks('twice', '0', 2), asks('atleast', '3', 1),
+    rec('SCPT', [['SCHD', z('risescript')], ['SCTX', z('begin risescript\nif ( ondeath == 1 )\n resurrect\nendif\nend')]]),
+    rec('SCPT', [['SCHD', z('other')], ['SCTX', z('PlaceAtPC "ranes" 1 128 1\n"raised"->Resurrect')]]),
+    rec('CELL', [['NAME', z('a')], ...['Fjol', 'twice', 'guard', 'ranes', 'phoenix', 'pair', 'pair', 'atleast', 'raised', 'levelled'].flatMap((id): [string, Buffer][] => [['FRMR', n4(1)], ['NAME', z(id)]])]),
+  ]) collect(st, r);
+  assert.deepEqual(finish(st).killedOnce, ['fjol']);
+});
+
+// ---- the constants, against the game files ----
+const MW = process.env.OMW_MWDATA;
+test('the names and places the repairs rely on are the game\'s own', { skip: !MW || !existsSync(join(MW, 'Bloodmoon.esm')) }, () => {
+  const starts = new Map<string, Set<string>>(), sales = new Map<string, string>(), scripts = new Map<string, string>(), results: string[] = [];
+  let navil: number[] | undefined;
+  for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of readRecords(join(MW!, f))) {
+    if (r.type === 'SCPT') scripts.set(zstr(sub(r, 'SCHD')!.subarray(0, 32)).toLowerCase(), zstr(sub(r, 'SCTX')).toLowerCase());
+    if (r.type === 'INFO') {
+      const who = zstr(sub(r, 'ONAM')).toLowerCase(), result = zstr(sub(r, 'BNAM')).toLowerCase();
+      results.push(result);
+      for (const m of result.matchAll(/^\s*startscript[\s,]+"?([^"\r\n;]+?)"?\s*$/gm)) starts.set(m[1]!, (starts.get(m[1]!) ?? new Set()).add(who));
+      const sale = /set (\w+bought) to 1/.exec(result), slave = /set "?([^"\r\n]+?)"?\.slavestatus to 2/.exec(result);
+      if (sale && slave) sales.set(slave[1]!, sale[1]!);
+    }
+    if (r.type === 'CELL' && zstr(sub(r, 'NAME')).toLowerCase() === NAVIL.cellKey) {
+      let id = '';
+      for (const [k, v] of r.subs) { if (k === 'NAME') id = zstr(v).toLowerCase(); else if (k === 'DATA' && id === 'navil ienith') navil = [v.readFloatLE(0), v.readFloatLE(4), v.readFloatLE(8)].map(Math.round); }
+    }
+  }
+  for (const [s, npc] of Object.entries(SCRIPT_SPEAKER)) {
+    assert.deepEqual([...(starts.get(s) ?? [])], [npc], `${s} is started by one speaker`);
+    const by = [...scripts].filter(([, text]) => new RegExp(`startscript[\\s,]+"?${s}\\b`).test(text)).map(([id]) => id);
+    assert.deepEqual(by, s === 'karrodmovement' ? ['karrodscript'] : [], `${s}: and by no script`);
+  }
+  assert.deepEqual(Object.fromEntries(sales), SLAVE_SALES);
+  for (const q of RITUALS) {
+    const by = [...scripts].filter(([, text]) => new RegExp(`journal[\\s,]+"?${q}"?[\\s,]+100`).test(text));
+    assert.equal(by.length, 1, `one stone ends ${q}`);
+    assert.equal(by[0]![1].match(/set stones to \( stones \+ 1 \)/g)?.length, 1, `${q}: and counts once`);
+    assert.ok(!results.some((r) => new RegExp(`journal[\\s,]+"?${q}\\b`).test(r)), `${q}: no line writes it`);
+  }
+  assert.deepEqual(navil, [NAVIL.x, NAVIL.y, NAVIL.z]);
+  for (const s of ['colonytimer', 'warlord_ascript']) assert.ok(![...scripts.values(), ...results].some((t) => new RegExp(`stopscript[\\s,]+"?${s}`).test(t)), `${s} never stops`);
+  assert.match(scripts.get('matchmakertimer')!, /getjournalindex ms_matchmaker == 118 \)\s*stopscript matchmakertimer/, 'it stops at 118 only');
+});
+
+// ---- through a real server ----
+test('wired: the stuck character is repaired at the login, before anything is sent; the healthy one is not touched; a second login does nothing', async (t) => {
+  const tables = join(tmpDataDir(), 'phase-tables'), dataDir = tmpDataDir();
+  mkdirSync(tables, { recursive: true });
+  const w = (f: string, v: unknown) => writeFileSync(join(tables, f), JSON.stringify(v));
+  w('phase-refs.json', { '0,0': { 'c:1:0': { id: 'x', ops: ['disable'], stages: [] } } });
+  w('phase-ref-effects.json', {});
+  w('phase-quests.json', { ms_x: { name: 'X', stages: [10, 20], topics: { 20: ['the delivery', 'the errand'] }, asked: { 20: ['the errand'] } } });
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = tables;
+  t.after(() => { if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev; });
+  const start = async (stuckRepair?: 'report') => {
+    const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+      configOverride: { limits: { harness: true }, ...(stuckRepair ? { persist: { stuckRepair } } : {}) } as never });
+    let open = true;
+    const stop = async () => { if (open) { open = false; await server.close(); } };
+    t.after(stop);
+    return { server, stop };
+  };
+  const look = { race: 'dark elf', isMale: true, head: 'h', hair: 'h', class: 'warrior', name: 'Known Name' } as unknown as NonNullable<PlayerDoc['appearance']>;
+  const ids: Record<string, string> = {};
+  const login = async (port: number, name: string): Promise<{ topics: string[]; scripts: string[] }> => {
+    const c = await TestClient.connect(port);
+    try {
+      await c.joinExisting(name);
+      const j = (await c.waitEvent('JournalSync')).value as { topics?: string[] };
+      const s = c.inbox.events.find((e) => e.name === 'GlobalScriptsSync')?.value as { running?: string[] } | undefined;
+      return { topics: j.topics ?? [], scripts: s?.running ?? [] };
+    } finally { c.close(); }
+  };
+  const first = await start();
+  for (const name of ['Stucky', 'Healthy']) {
+    const c = await TestClient.connect(first.server.port);
+    const { playerId } = await c.joinAsNew(name);
+    ids[name] = first.server.roster.get(playerId)!.charId;
+    c.close();
+  }
+  await first.stop();
+  const edit = async (fn: (s: PlayerStore) => Promise<void>) => { const s = new PlayerStore(dataDir); try { await fn(s); } finally { await s.close(); } };
+  await edit(async (s) => {
+    for (const [name, topics] of [['Stucky', ['background']], ['Healthy', ['background', 'the errand']]] as const) {
+      await s.get(ids[name]!);
+      s.update(ids[name]!, (d) => { d.appearance = look; d.journal = { ms_x: 20, co_1: 50 }; d.topics = [...topics]; d.scripts = name === 'Healthy' ? ['colonytimer'] : []; }, 'now');
+    }
+  });
+
+  const lines = () => recentLogs(5000, 'players.stuck_repair');
+  const seen0 = lines().length;
+  const report = await start('report');
+  assert.deepEqual((await login(report.server.port, 'Stucky')).topics, ['background'], 'report only says so');
+  await report.stop();
+  assert.equal(lines().length, seen0 + 1);
+  assert.equal(lines().at(-1)!['applied'], false);
+
+  const second = await start();
+  const got = await login(second.server.port, 'Stucky');
+  assert.deepEqual(got.topics.sort(), ['background', 'the delivery', 'the errand']);
+  assert.deepEqual((await login(second.server.port, 'Healthy')).topics.sort(), ['background', 'the errand']);
+  const mine = lines().slice(seen0 + 1);
+  assert.equal(mine.length, 1, 'one line, for the one who was stuck');
+  assert.deepEqual([mine[0]!['charId'], mine[0]!['applied'], (mine[0]!['repairs'] as { finding: number }[]).map((r) => r.finding)], [ids['Stucky'], true, [466, 470]]);
+  assert.doesNotMatch(JSON.stringify(mine[0]), /Stucky|Known Name/, 'no name in the log');
+  await login(second.server.port, 'Stucky');
+  assert.equal(lines().length, seen0 + 2, 'the second login has nothing to do');
+  await second.stop();
+  await edit(async (s) => { assert.deepEqual((await s.get(ids['Stucky']!))!.scripts, ['colonytimer'], 'and it is on disk'); });
+});

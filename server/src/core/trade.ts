@@ -35,6 +35,7 @@ import { countTrade, overPackCap } from './economy';
 import { itemSources } from './itemsource';
 import { departures } from './departures';
 import { moveStolen, type StolenEntry } from './stolen';
+import { parseNamedStacks, pickNamed, type ItemMax, type NamedStack } from './containerstates';
 
 export type Item = { id: string; n: number };
 /** One stack's state (persist/playerstore.ts ItemStateDoc): n, condition, charge, soul. */
@@ -64,6 +65,8 @@ export interface TradeDeps {
   /** Economy fix 3: per-stack item states (doc.itemStates) move with the items. Absent = none. */
   statesOf?(charId: string): States | undefined;
   setStates?(charId: string, states: States): void;
+  /** Finding 393: a record's true maximum condition and charge (a stack naming none is fresh). */
+  itemMax?(id: string): ItemMax;
   /** OT3-278: request gate. Blocked either way, either side in combat, target busy (a window,
    *  away, loading): the request is refused and nothing reaches the target. */
   blocked?(a: Player, b: Player): boolean;
@@ -98,7 +101,9 @@ export interface LedgerEntry {
 }
 
 /** `away` (OT3-953): this side's connection dropped at `at`; `cancel` disarms its expiry. */
-interface Side { p: Player; offer: Item[]; stage: 0 | 1 | 2; away?: { at: number; cancel: () => void } }
+interface Side { p: Player; offer: Item[]; stage: 0 | 1 | 2; away?: { at: number; cancel: () => void }; worn?: Worn }
+/** Finding 393: what a giver wears, by record: the stacks its engine gives away last. */
+export type Worn = Map<string, NamedStack[]>;
 interface Trade { id: number; a: Side; b: Side }
 /** One half of a swap: who gave what (`gave`) and whether their engine has answered. */
 interface Half { p: Player; gave: Item[]; answered: boolean }
@@ -154,7 +159,7 @@ export class Trades {
       case 'TradeRequest': this.request(p, str('name')); return true;
       case 'TradeAccept': this.accept(p, str('name')); return true;
       case 'TradeOffer': this.offer(p, str('payload')); return true;
-      case 'TradeConfirm': this.confirm(p); return true;
+      case 'TradeConfirm': this.confirm(p, parseWorn(body?.get('worn'))); return true;
       case 'TradeCancel': this.cancel(p, 'cancelled'); return true;
       case 'TradeApplied': this.applied(p, body?.get('id'), body?.get('short')); return true;
       default: return false;
@@ -299,11 +304,12 @@ export class Trades {
     this.push(t);
   }
 
-  private confirm(p: Player): void {
+  private confirm(p: Player, worn?: Worn): void {
     const t = this.byPlayer.get(p.id);
     if (!t) return this.fail(p, 'no_trade');
     if (this.held(t, p, 'TradeConfirm')) return;
     const me = mine(t, p), them = theirs(t, p);
+    me.worn = worn;
     if (me.stage === 0) me.stage = 1;
     else if (me.stage === 1 && them.stage >= 1) me.stage = 2;
     else return; // a second accept before they locked, or a resend
@@ -360,20 +366,22 @@ export class Trades {
   /** The two offers change packs: docs, item states, stolen marks, ledger, credits, and each
    *  engine's TradeApply. The caller checked that each side holds what it gives. `undo` (finding
    *  652): the ledger's reason for a swap taken back; its own shortfall is never asked about. */
-  private swap(id: number, a: { p: Player; offer: Item[] }, b: { p: Player; offer: Item[] }, undo?: string): void {
+  private swap(id: number, a: { p: Player; offer: Item[]; worn?: Worn }, b: { p: Player; offer: Item[]; worn?: Worn }, undo?: string): void {
     const t = { id, a, b };
     const invA = this.d.inventoryOf(a.p.charId), invB = this.d.inventoryOf(b.p.charId);
     const nextA = add(sub(invA, a.offer), b.offer);
     const nextB = add(sub(invB, b.offer), a.offer);
     // ITEM STATE MOVES WITH THE ITEM (economy fix 3): the given stacks' wear, charge and soul
-    // leave the giver's buckets (from the head: the client removes the first stacks it finds,
-    // and buckets are in inventory order) and join the receiver's, so a trade is not a repair,
+    // leave the giver's buckets (from the head: the client removes the first stacks it finds, what
+    // it wears last (wornLast), and buckets are in inventory order) and join the receiver's, so a trade is not a repair,
     // a recharge or an emptied soul gem.
     const statesA = cloneStates(this.d.statesOf?.(t.a.p.charId)), statesB = cloneStates(this.d.statesOf?.(t.b.p.charId));
     // OT3-990: each side's buckets describe the stacks its pack holds, no more: what the given
     // stacks join is the receiver's real stacks, never a leftover entry for a record it held none of.
     fitStates(statesA, invA, t.a.p.name);
     fitStates(statesB, invB, t.b.p.name);
+    wornLast(statesA, invA, a.offer, a.worn, this.d.itemMax);
+    wornLast(statesB, invB, b.offer, b.worn, this.d.itemMax);
     moveStates(statesA, statesB, t.a.offer);
     moveStates(statesB, statesA, t.b.offer);
     // STOLEN STATUS MOVES WITH THE ITEM (OT3-505): the giver's marks for the given records
@@ -496,7 +504,7 @@ export class Trades {
    *  departure (redeclare check) and the client's TradeApply follow the commit. The letter gets
    *  the stacks' states and stolen marks with the items (`load`). `to`: the recipient's charId,
    *  for the binding check. */
-  escrowOut(p: Player, items: Item[], to: string, reason: string, rows: (load: EscrowLoad) => number):
+  escrowOut(p: Player, items: Item[], to: string, reason: string, rows: (load: EscrowLoad) => number, worn?: Worn):
   { ok: true; id: number; load: EscrowLoad } | { ok: false; why: string } {
     const want = mergeItems(items);
     if (want.length === 0) return { ok: false, why: 'empty' };
@@ -513,6 +521,7 @@ export class Trades {
     const prev = this.snapshot(p.charId);
     const states = cloneStates(prev.states);
     fitStates(states, prev.inv, p.name); // OT3-990
+    wornLast(states, prev.inv, want, worn, this.d.itemMax);
     const carried: States = {};
     moveStates(states, carried, want);
     const st = moveStolen(prev.stolen ?? [], [], want);
@@ -879,6 +888,40 @@ export function fitStates(states: States, inv: readonly Item[], who?: string): b
   }
   if (cut.length > 0 && who !== undefined) log('info', 'trade.states_trimmed', { player: who, records: cut.slice(0, 8) });
   return cut.length > 0;
+}
+
+const MAX_WORN = 32; // more than a body has slots
+/** Finding 393: TradeConfirm's and MailSend's `worn`: [{id, n, condition?, charge?, soul?}], what the
+ *  giver has on. Absent from an older client: the first stacks go, as before. */
+export function parseWorn(raw: LValue | undefined): Worn | undefined {
+  if (!(raw instanceof Map)) return undefined;
+  const out: Worn = new Map();
+  let seen = 0;
+  for (const [, v] of raw) {
+    if (++seen > MAX_WORN) break;
+    const id = v instanceof Map ? v.get('id') : undefined, n = v instanceof Map ? v.get('n') : undefined;
+    if (typeof id !== 'string' || id === '' || id.length > 64 || typeof n !== 'number') continue;
+    const one = parseNamedStacks(new Map([[1, v]]) as LValue, n);
+    if (one) out.set(id.toLowerCase(), [...(out.get(id.toLowerCase()) ?? []), ...one]);
+  }
+  return out;
+}
+
+/** Finding 393: the giver's engine gives the spare copies of a record first and the worn one last
+ *  (global.lua MP_TradeApply). The record's buckets do not say which stack is worn, so its state
+ *  went to the receiver with the spare copy: a whole spare arrived broken, and a broken one whole.
+ *  The worn stacks go behind the others here, before moveStates takes from the head. Only stacks the
+ *  record holds are moved, so what a client says it wears can pick among them and make none. */
+function wornLast(states: States, inv: readonly Item[], give: readonly Item[], worn: Worn | undefined, max?: (id: string) => ItemMax): void {
+  for (const it of give) {
+    const named = worn?.get(it.id), k = keyOf(states, it.id);
+    if (!named || k === undefined) continue;
+    const bucket = states[k]!;
+    const listed = bucket.reduce((sum, st) => sum + (st.n ?? 1), 0);
+    const held = inv.reduce((sum, i) => sum + (i.id.toLowerCase() === it.id ? i.n : 0), 0);
+    // Units the bucket does not list are fresh ones: listed here, so a worn stack goes behind them too.
+    states[k] = pickNamed(held > listed ? [...bucket, { n: held - listed }] : bucket, named, max?.(it.id)).bucket;
+  }
 }
 
 /** Move the state entries of `items` from the head of `from`'s buckets to the tail of `to`'s,

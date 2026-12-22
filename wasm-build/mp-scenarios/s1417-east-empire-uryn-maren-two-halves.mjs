@@ -32,6 +32,7 @@
 // and he "was found dead" is a LINE, not the NPC's death, in A's world).
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS (bot:, faction:, give:, quest:,
 // gvar:, topic:). Unrun at commit time.
+import { toughen } from './_journey.mjs';
 import { runChain } from './_chain2p.mjs';
 
 export const managedPeer = true;
@@ -50,6 +51,8 @@ export const SPEC = {
   },
   quests: ['co_3', 'co_5', 'co_6', 'co_6a'],
   joins: [{ faction: 'east empire company', npc: CARNIUS, steps: [{ topic: 'join the east empire company' }, { choice: 1 }] }],
+  // The mine's ten hostile Nords (ColonyNordAttack) stand until each character's own script hides them.
+  prepare: (ctx, c) => toughen(ctx, c, 2),
   steps: [
     { seam: 'gvar', name: 'ColonySide', value: 1, who: 'a', why: "A sided with Falco (s1141's choice)" },
     { seam: 'gvar', name: 'ColonySide', value: 2, who: 'b', why: "B sided with Carnius (s1141's choice)" },

@@ -233,7 +233,9 @@ test('look-ab variants through the page: each switch writes its engine key, and 
   // OT3-1157: ?gennormals=N writes the tier's memory cap and frame target with the level.
   const ALSO: Record<string, string[]> = { fogend: ['Fog/distant land fog start'], gennormals: ['Shaders/web generated maps budget', 'Shaders/web generated maps frame ms'],
     // OT3-1199: ?pbr=1 writes PBR-lite with all its parts (the tier's, or the switches').
-    pbr: ['Shaders/pbr ambient specular', 'Shaders/pbr glass', 'Shaders/pbr painted', 'Shaders/pbr wetness'] };
+    pbr: ['Shaders/pbr ambient specular', 'Shaders/pbr glass', 'Shaders/pbr painted', 'Shaders/pbr wetness'],
+    // OT3-2059: an HDR scene gives the lamps' share of the ambient 0.12, a plain one 0.08.
+    floatscene: ['Shaders/web lamp ambient'] };
   for (const r of p.runs) {
     const cfg = pageSettings(`?stream${r.query}`);
     for (const e of m.expectedSettings(r.params)) assert.equal(cfg.get(`${e.section}/${e.key}`), e.value, `${r.name} ${r.query}: [${e.section}] ${e.key}`);

@@ -637,6 +637,29 @@ namespace
         CHECK(chainOf(deep).overflow);
     }
 
+    // OT3-2250: a render bin's own StateSet is under every leaf of it and not in the leaf's chain, so one that
+    // holds anything rules them out; OSG gives its back-to-front bin one that is empty on the web.
+    void binStates()
+    {
+        CHECK(K::holdsNothing(*set()));
+        const auto with = [](auto&& put) {
+            Set* s = set();
+            put(*s);
+            return !K::holdsNothing(*s);
+        };
+        CHECK(with([](Set& s) { s.modes[1] = 1; }));
+        CHECK(with([](Set& s) { s.attributes[{ kBlend, 0 }] = { Ref<Attribute>{ attribute() }, 0 }; }));
+        CHECK(with([](Set& s) { addUniform(s, "opaqueDepthTex", 1); }));
+        CHECK(with([](Set& s) { s.defines["DISTORTION"] = { "1", 1 }; }));
+        CHECK(with([](Set& s) { setTexture(s, 2, attribute()); }));
+        CHECK(with([](Set& s) { s.textureModes = { {}, { { 1, 1 } } }; }));
+        // units with nothing on them hold nothing
+        Set* units = set();
+        units->textureModes.resize(3);
+        units->textureAttributes.resize(3);
+        CHECK(K::holdsNothing(*units));
+    }
+
     void memoAndReplay()
     {
         K::SerialMemo<int, 64> memo; // 16 values a serial
@@ -810,6 +833,7 @@ int main()
     animated();
     culledThenVisible();
     stackRule();
+    binStates();
     memoAndReplay();
     slots();
     switches();

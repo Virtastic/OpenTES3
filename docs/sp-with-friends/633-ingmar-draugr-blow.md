@@ -19,5 +19,4 @@
 - **Proof:** Lua runner, "finding 633" (11 checks: the simulator's note, the report, a private copy, the order on the watcher);
   `server/test/actorhitpos.test.ts` (the name is bounded and relayed). They fail on the old code. Engine rebake and peer rebuild.
   Not played in a browser.
-- **Left:** a player who reloads the page in the middle of that fight may still get 40. Their draugr loads at full health and then
-  falls to the simulator's value with no blow named. Read, not reproduced.
+- **Left:** a reload in the middle of that fight: fixed as [639](639-reload-in-ingmars-duel.md).

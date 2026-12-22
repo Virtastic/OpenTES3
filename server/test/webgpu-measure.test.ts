@@ -252,7 +252,7 @@ test('renderer-ab: frame and boot summaries, perf-ab rows for perf-table, and th
 test('s989 is wired: a MEASURE_ON scenario on both renderers per client, documented, its knobs reach the container', opts, () => {
   const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
   srcMatch(s, /if \(!measuring\(\)\) \{ ctx\.log\('SKIP: a measurement scenario/);
-  srcMatch(s, /startCell: scene, renderer,/, 'each run asks launchClient for its renderer');
+  srcMatch(s, /startCell: sc\.start \?\? scene, renderer,/, 'each run asks launchClient for its renderer');
   srcMatch(s, /from '\.\.\/image-diff\.mjs'/); srcMatch(s, /from '\.\.\/gpu-memory\.mjs'/); srcMatch(s, /from '\.\.\/renderer-ab\.mjs'/);
   srcMatch(s, /writeResult\(`measure-renderer-ab-\$\{TIER\}`/);
   srcMatch(s, /export const serverRules = SERVER_RULES;/, 'the clock is frozen (look-ab.mjs SERVER_RULES) so both runs see the same sky');

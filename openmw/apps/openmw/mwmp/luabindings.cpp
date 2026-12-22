@@ -1095,6 +1095,18 @@ namespace MWMP
             if (npc.is<MWLua::Object>() && avatar.is<MWLua::Object>())
                 setAvatarDread(npc.as<MWLua::Object>().id(), avatar.as<MWLua::Object>().id(), flee);
         };
+        // Finding 812 (viewhold.hpp): this ref stands as the server says; `own`: how it stands in the
+        // character's own world. releaseView ends it and gives that value back (nil = it was not held).
+        api["holdView"] = [](const sol::object& obj, bool own) {
+            if (obj.is<MWLua::Object>())
+                holdView(obj.as<MWLua::Object>().id(), own);
+        };
+        api["releaseView"] = [](const sol::object& obj) -> sol::optional<bool> {
+            if (!obj.is<MWLua::Object>())
+                return sol::nullopt;
+            const std::optional<bool> own = releaseView(obj.as<MWLua::Object>().id());
+            return own ? sol::optional<bool>(*own) : sol::nullopt;
+        };
         // OT3-206: PHASE TAGS (see phases.hpp). The keys this ref is present in; an empty list
         // makes it a base ref again (present in every phase), which is every ref until the
         // server sends a cell with active overlays.
@@ -2218,6 +2230,8 @@ namespace MWMP
                     e["script"] = n.mScript;
                 if (n.mBy > 0) // OT3-283: the causing player (sim peer)
                     e["by"] = n.mBy;
+                if (n.mHeld) // finding 812: the ref itself did not change here
+                    e["held"] = true;
                 out[i++] = e;
             }
             return out;

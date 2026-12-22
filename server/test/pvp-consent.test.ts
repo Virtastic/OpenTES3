@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
-import { PvpConsent, FLAG_COOLDOWN_MS } from '../src/core/pvp-consent';
+import { PvpConsent, DUEL_MAX_MS, FLAG_COOLDOWN_MS } from '../src/core/pvp-consent';
 import { pvp } from '../src/plugins/builtin/pvp';
 import type { Player } from '../src/core/players';
 import type { PluginApi } from '../src/plugins/api';
@@ -94,4 +94,29 @@ test('OT3-775: a refused challenge is logged with why (busy, too far, nobody, bl
     assert.equal(busyW.told.length, 1, 'the challenger is still told');
     assert.equal(w.c.consent(1, 2), undefined, 'nothing was started');
   } finally { off(); }
+});
+
+test('finding 969: the partner of a duel that ran out takes nothing with them from the next one', () => {
+  for (const how of ['dies', 'leaves'] as const) {
+    const { c, ps: [a, b, carl], ev, told, tick } = world();
+    (carl as { cellKey?: string }).cellKey = a!.cellKey;
+    ev(a!, 'DuelRequest', 'name', 'Bob');
+    ev(b!, 'DuelRequest', 'name', 'Alice');
+    tick(DUEL_MAX_MS + 1);
+    assert.equal(c.consent(1, 2), undefined, 'ran out');
+    ev(a!, 'DuelRequest', 'name', 'Carl');
+    ev(carl!, 'DuelRequest', 'name', 'Alice');
+    assert.equal(c.consent(1, 3), 'duel');
+    told.length = 0;
+    if (how === 'dies') assert.equal(c.diedInDuel(2), false, 'Bob was in no duel');
+    else c.end(b!);
+    assert.equal(c.consent(3, 1), 'duel', `Bob ${how}: Carl may still strike Alice`);
+    assert.equal(c.consent(1, 3), 'duel', `Bob ${how}: ...and Alice may strike back`);
+    assert.ok(c.inDuel(1) && c.inDuel(3));
+    assert.deepEqual([...told], [], `Bob ${how}: nobody hears that he left a duel that was over`);
+    // The one that runs still ends for both.
+    c.end(carl!);
+    assert.equal(c.consent(1, 3), undefined);
+    assert.equal(told.filter((t) => t.startsWith('Alice: ')).length, 1);
+  }
 });

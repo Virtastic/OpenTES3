@@ -270,6 +270,19 @@ test('item states and stolen marks travel inside the letter', (t) => {
   assert.ok(apply.states && apply.stolen);
 });
 
+test('393: a letter carries the spare copy with its own wear, not that of the one in hand', (t) => {
+  const a = player(1), w = boot(tmpDataDir(t), { online: [a] });
+  w.store.batch(() => w.store.update('c1', (d) => {
+    d.inventory = [{ id: 'iron_longsword', n: 2 }];
+    d.itemStates = { iron_longsword: [{ n: 1, condition: 37 }, { n: 1, condition: 800 }] };
+  }, 'now'));
+  const worn = new Map([[1, new Map<string, unknown>([['id', 'iron_longsword'], ['n', 1], ['condition', 37]])]]);
+  w.mail.handleEvent(a, 'MailSend', new Map<string, unknown>([['name', 'P2'], ['worn', worn],
+    ['payload', payload({ items: [{ id: 'iron_longsword', n: 1 }] })]]) as never);
+  assert.deepEqual(w.mailStore.inbox('c2')[0]!.escrow?.states, { iron_longsword: [{ n: 1, condition: 800 }] });
+  assert.deepEqual(w.store.getCached('c1')!.itemStates, { iron_longsword: [{ n: 1, condition: 37 }] });
+});
+
 test('off by default: every op answers disabled and nothing moves', (t) => {
   const dir = tmpDataDir(t);
   const a = player(1);

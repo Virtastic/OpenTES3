@@ -39,6 +39,7 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/luamanager.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
+#include "../mwbase/scriptmanager.hpp"
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
@@ -492,6 +493,11 @@ namespace MWWorld
             mChangeCellGridRequest.reset();
         }
 
+        // OT3-2064: a stage reached far from its buildings (a journal entry, a house's days) shows within a second.
+        mSelfStateAge += duration;
+        if (mSelfStateAge > 1.f)
+            updateSelfStates();
+
         loadSimAnchorQueue();
 
         mPreloader->updateCache(mRendering.getReferenceTime());
@@ -605,6 +611,8 @@ namespace MWWorld
 
         MWBase::Environment::get().getMechanicsManager()->drop(cell);
 
+        if (mRendering.pagingCellLeft(*cell))
+            reloadTerrain();
         mRendering.removeCell(cell);
         MWBase::Environment::get().getWindowManager()->removeCell(cell);
 
@@ -1105,6 +1113,8 @@ namespace MWWorld
         {
         }
 #endif
+
+        updateSelfStates(); // before any distant chunk of this place is built
 
         // NOTE: setActiveGrid must be after enableTerrain, otherwise we set the grid in the old exterior worldspace
         mRendering.enableTerrain(true, playerCellIndex.mWorldspace);
@@ -2191,6 +2201,14 @@ namespace MWWorld
         loadingListener->setLabel("#{OMWEngine:InitializingData}");
 
         mPreloader->syncTerrainLoad(*loadingListener);
+    }
+
+    void Scene::updateSelfStates()
+    {
+        mSelfStateAge = 0.f;
+        if (mRendering.pagingAsksScripts()
+            && mRendering.pagingSetSelfStates(MWBase::Environment::get().getScriptManager()->getSelfStates()))
+            reloadTerrain();
     }
 
     void Scene::reloadTerrain()

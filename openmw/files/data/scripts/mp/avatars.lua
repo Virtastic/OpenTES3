@@ -444,9 +444,11 @@ function M.carryBodyState(obj)
     local out = { dynamic = {}, attributes = {} }
     local ok = pcall(function()
         local d = types.Actor.stats.dynamic
-        out.dynamic.hp = { c = d.health(obj).current }
-        out.dynamic.mp = { c = d.magicka(obj).current }
-        out.dynamic.ft = { c = d.fatigue(obj).current }
+        -- Without its effects' points: they are put on the new body again (finding 1126).
+        local hp = d.health(obj)
+        out.dynamic.hp = { c = hp.current > 0 and math.max(1, shared.barWithout(types.Actor, obj, 'health', hp)) or hp.current }
+        out.dynamic.mp = { c = shared.barWithout(types.Actor, obj, 'magicka', d.magicka(obj)) }
+        out.dynamic.ft = { c = shared.barWithout(types.Actor, obj, 'fatigue', d.fatigue(obj)) }
         for _, a in ipairs(CARRY_ATTRS) do
             local st = types.Actor.stats.attributes[a]
             if st then out.attributes[a .. '_damage'] = st(obj).damage or 0 end
@@ -858,13 +860,15 @@ local function avatarStatsTick(now)
                     print(string.format('[mp] avatar #%s dead-latch mismatch: isDead=%s hp=%.1f/%.1f', tostring(id), tostring(isDead), hp.current, hp.base))
                 end
                 M.clearDeadLatch(id, p.obj, okd and isDead == true, hp.current, now)
+                -- `m`, `e` (findings 245, 1126): the maximum with a Fortify on this body, the owner's or a
+                -- friend's (the server caps the owner's claims there, not at the base: a cast from a
+                -- fortified pool was free), and the points of `c` that are the effects' own.
+                local function bar(s, stat)
+                    local fort, drain = shared.barEffects(types.Actor, p.obj, stat)
+                    return { c = s.current, b = s.base, m = s.base + fort, e = fort ~= drain and fort - drain or nil }
+                end
                 return { id = id,
-                    -- OT3-1063 (finding 245): `m`, the MODIFIED maximum (a Fortify Health/Magicka/
-                    -- Fatigue on this body, the owner's or a friend's): the server caps the owner's
-                    -- claims there, not at the base (a cast from a fortified pool was free).
-                    hp = { c = hp.current, b = hp.base, m = hp.base + (hp.modifier or 0) },
-                    mp = { c = m.current, b = m.base, m = m.base + (m.modifier or 0) },
-                    ft = { c = ft.current, b = ft.base, m = ft.base + (ft.modifier or 0) },
+                    hp = bar(hp, 'health'), mp = bar(m, 'magicka'), ft = bar(ft, 'fatigue'),
                     -- Backlog 73: knocked down here = the owner must stop walking (player.lua).
                     -- ...or PARALYZED: a placed avatar no longer freezes its owner by refusing to
                     -- move, so the owner walked on (and dragged it) until the 1 Hz effect relay.
@@ -1691,6 +1695,8 @@ end
 M.pushAvatarPolicyQueued = false
 M.pushAvatarPolicyAt = 0
 M.pvpMay = {} -- [victim playerId string] = {[attacker playerId string] = true}, from PvpPairs
+M.pvpAble = {} -- [playerId, '%.0f'] = true: in at least one of those pairs (finding 970)
+M.retagAvatar = function() end -- global.lua applyAvatarPhase
 -- OT3-500: [playerId string] = true for each avatar this peer drives WITHOUT being canonical (a
 -- region border: the player's cell belongs to another peer). Server AvatarCanonical {off = ids}.
 M.borderOf = {}
@@ -1731,6 +1737,15 @@ function M.applyPvpPairs(data)
         may[tostring(victim)] = set
     end
     M.pvpMay = may
+    -- Finding 970: whoever somebody may fight, or may fight somebody, carries one more phase key.
+    local able, was = {}, M.pvpAble
+    local function note(id) id = tonumber(id); if id then able[string.format('%.0f', id)] = true end end
+    for victim, set in pairs(may) do
+        for attacker in pairs(set) do note(victim); note(attacker) end
+    end
+    M.pvpAble = able
+    for id in pairs(able) do if not was[id] then M.retagAvatar(tonumber(id)) end end
+    for id in pairs(was) do if not able[id] then M.retagAvatar(tonumber(id)) end end
     -- OT3-1063 (finding 525): the engine's copy: whom a player's summons, followers and commanded
     -- creatures may fight (mwmp/playersides.hpp).
     if mp.setPvpPairs then pcall(mp.setPvpPairs, may) end

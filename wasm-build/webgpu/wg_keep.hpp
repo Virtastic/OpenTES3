@@ -134,6 +134,17 @@ namespace omw::wg::keep
         return h;
     }
 
+    // OT3-2250: whether a StateSet changes nothing for what is drawn under it.
+    template <class Set>
+    bool holdsNothing(const Set& s)
+    {
+        const auto empty = [](const auto& units) {
+            return std::all_of(units.begin(), units.end(), [](const auto& unit) { return unit.empty(); });
+        };
+        return s.getModeList().empty() && s.getAttributeList().empty() && s.getUniformList().empty()
+            && s.getDefineList().empty() && empty(s.getTextureModeList()) && empty(s.getTextureAttributeList());
+    }
+
     // A leaf's StateGraph chain this frame, root first (the StateSets OSG's stack holds for it, then the
     // leaf graph's own, which OSG applies without pushing: the same override rule either way).
     struct Chain

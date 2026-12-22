@@ -95,6 +95,23 @@ namespace SceneUtil
         light->setQuadraticAttenuation(quadraticAttenuation);
     }
 
+    /// OT3-2059: the light an interior lamp gives without regard to a surface's direction, as if it came back from the
+    /// room: [Shaders] web lamp ambient of its colour. The shaders already add this term for every point light. Negative
+    /// lights and glows without a model give none. A flame's own brightness moves between 0.25 and 1
+    /// (LightController), so it gives the share of its mean: the bounce does not flicker.
+    static osg::Vec4f lampAmbient(const SceneUtil::LightCommon& esmLight, bool isExterior)
+    {
+        osg::Vec4f ambient(0, 0, 0, 1);
+        const float share = Settings::shaders().mWebLampAmbient;
+        if (share > 0.f && !isExterior && !esmLight.mNegative && !esmLight.mModelless)
+        {
+            const bool moves = esmLight.mFlicker || esmLight.mFlickerSlow || esmLight.mPulse || esmLight.mPulseSlow;
+            ambient = esmLight.mColor * (moves ? share * 0.625f : share);
+            ambient.a() = 1.f;
+        }
+        return ambient;
+    }
+
     osg::ref_ptr<LightSource> addLight(
         osg::Group* node, const SceneUtil::LightCommon& esmLight, unsigned int lightMask, bool isExterior)
     {
@@ -103,7 +120,11 @@ namespace SceneUtil
 
         osg::Group* attachTo = visitor.mFoundNode ? visitor.mFoundNode : node;
         osg::ref_ptr<LightSource> lightSource
-            = createLightSource(esmLight, lightMask, isExterior, osg::Vec4f(0, 0, 0, 1));
+            = createLightSource(esmLight, lightMask, isExterior, lampAmbient(esmLight, isExterior));
+        // OT3-1178: an interior's shadows fall away from the lamps one can see (lampaim.hpp).
+        if (!isExterior && !esmLight.mNegative && !esmLight.mModelless)
+            lightSource->setLampStrength(
+                std::max({ esmLight.mColor.r(), esmLight.mColor.g(), esmLight.mColor.b() }));
         attachTo->addChild(lightSource);
 
         CheckEmptyLightVisitor emptyVisitor;

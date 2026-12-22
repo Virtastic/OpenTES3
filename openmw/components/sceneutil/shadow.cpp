@@ -15,6 +15,7 @@
 #include <components/settings/categories/shadows.hpp>
 #include <components/stereo/stereomanager.hpp>
 
+#include "lampaim.hpp"
 #include "mwshadowtechnique.hpp"
 #include "noshadowuniforms.hpp"
 
@@ -88,6 +89,7 @@ namespace SceneUtil
         shadowedState->addUniform(new osg::Uniform("shadowPcfTaps", settings.mPcfTaps >= 4 ? 4.f : 1.f));
         shadowedState->addUniform(
             new osg::Uniform("shadowMapTexel", 1.f / static_cast<float>(std::max(1, static_cast<int>(mapres)))));
+        shadowedState->addUniform(mLampBias);
 
         mShadowTechnique->setSplitPointUniformLogarithmicRatio(settings.mSplitPointUniformLogarithmicRatio);
         mShadowTechnique->setSplitPointDeltaBias(settings.mSplitPointBias);
@@ -158,6 +160,7 @@ namespace SceneUtil
         , mShadowTechnique(new MWShadowTechnique)
         , mOutdoorShadowCastingMask(outdoorShadowCastingMask)
         , mIndoorShadowCastingMask(indoorShadowCastingMask)
+        , mLampBias(new osg::Uniform("shadowLampBias", 0.f))
     {
         if (sInstance)
             throw std::logic_error("A ShadowManager already exists");
@@ -251,6 +254,8 @@ namespace SceneUtil
     void ShadowManager::enableOutdoorMode()
     {
         mOutdoors = true;
+        mShadowTechnique->setCastDirection({});
+        mLampBias->set(0.f);
         if (mEnableShadows)
         {
             if (mSunGate.mSuppressed)
@@ -259,6 +264,16 @@ namespace SceneUtil
                 mShadowTechnique->enableShadows();
         }
         mShadowSettings->setCastsShadowTraversalMask(mOutdoorShadowCastingMask);
+    }
+
+    void ShadowManager::setIndoorLight(const osg::Vec3f& toLight)
+    {
+        if (mOutdoors)
+            return;
+        mShadowTechnique->setCastDirection(-osg::Vec3d(toLight));
+        // Called every frame; a value set again counts as a change, and WebGPU keeps the draws of a frame without one.
+        if (float now = 0.f; mLampBias->get(now) && now != LampAim::sOwnShade)
+            mLampBias->set(LampAim::sOwnShade);
     }
 
     void ShadowManager::setSunDirectness(float directness)

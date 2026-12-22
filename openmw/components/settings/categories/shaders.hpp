@@ -81,9 +81,19 @@ namespace Settings
         SettingValue<bool> mPbrGlass{ mIndex, "Shaders", "pbr glass" };
         SettingValue<bool> mPbrPainted{ mIndex, "Shaders", "pbr painted" };
         SettingValue<bool> mWebStableLightSets{ mIndex, "Shaders", "web stable light sets" };
+        // OT3-2059: an interior lamp's ambient share (lightutil.cpp). Per-light data, not a define.
+        SettingValue<float> mWebLampAmbient{ mIndex, "Shaders", "web lamp ambient", makeClampSanitizerFloat(0, 0.5f) };
+        // OT3-1178: interior shadows fall away from the lamps (renderingmanager.cpp updateLampShadows). Not a define.
+        SettingValue<bool> mWebLampShadow{ mIndex, "Shaders", "web lamp shadow" };
+        // OT3-1142: by night the light comes from Masser (mwworld/nightlight.hpp). Read every frame; not a define.
+        SettingValue<bool> mWebMoonLight{ mIndex, "Shaders", "web moon light" };
         // OT3-1065 C1: wrap + rim on actor skin (NPC race body parts and head, flesh creatures).
         // Not a shader define (r2): off leaves skinAmount 0 on every draw, so objects.frag skips it.
         SettingValue<bool> mActorSkin{ mIndex, "Shaders", "actor skin" };
+        // OT3-2068: small stars and a faint Milky Way over the vanilla night sky (sky.frag omwStarField).
+        SettingValue<bool> mWebStarField{ mIndex, "Shaders", "web star field" };
+        // OT3-1253: plants bend in the wind (sceneutil/windsway.hpp).
+        SettingValue<bool> mWebWindSway{ mIndex, "Shaders", "web wind sway" };
     };
 }
 

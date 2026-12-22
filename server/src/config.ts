@@ -352,7 +352,9 @@ export interface Config {
   // inventory) reaches disk. 0 = the 45 s sweep, as before.
   persist: { progressFlushMs: number; viewIdleDays: number;
     /** OT3-1063 finding 063: characters stored with an ability's points off (core/abilityrepair.ts). 'apply' is a data operation. */
-    abilityRepair: 'off' | 'report' | 'apply' };
+    abilityRepair: 'off' | 'report' | 'apply';
+    /** Finding 942: at login, repair a character a defect fixed since left stuck, where the record proves it (core/stuckrepair.ts). */
+    stuckRepair: 'off' | 'report' | 'apply' };
   /** OT3-641 (core/respawnpace.ts): how soon a shared death of an ordinary content actor is
    *  forgotten in a cell many characters use. All game hours on the world clock. */
   respawn: { busyHours: number; busyVisitors: number; windowHours: number; killerHoldHours: number };
@@ -1046,9 +1048,10 @@ export const ENUM_OPTIONS = {
 /** OT3-258: the browser families play/index.html omwBrowserFamily tells apart (keep in step). */
 export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'firefox', 'safari', 'other'] as const;
 
-/** OT3-1065: the outdoor looks: play/index.html omwOutdoorLooks() (keep in step). */
+/** OT3-1065: the graphics overhaul's looks, indoors too: play/index.html omwOutdoorLooks() (keep in step). */
 export const OUTDOOR_FX = [
-  'distland', 'seastate',
+  'lampamb', 'lampshadow', 'moonlight', 'contact', // lamps, moon and shadows
+  'distland', 'seastate', 'shore', 'stars', 'grasstint', 'wind', 'ownstage',
 ] as const;
 /** OT3-1743: the look effects [fx] off may name: play/index.html OMW_FX_EFFECTS (keep in step). */
 export const FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass', ...OUTDOOR_FX] as const;
@@ -1332,7 +1335,8 @@ function validate(t: Tree): Config {
       redeclareCheck: optEnum(t, 'economy', 'redeclareCheck', ['enforce', 'observe', 'off'] as const, 'observe'),
     },
     persist: { progressFlushMs: optNonNeg(t, 'persist', 'progressFlushMs', 1500), viewIdleDays: optNonNeg(t, 'persist', 'viewIdleDays', 60),
-      abilityRepair: optEnum(t, 'persist', 'abilityRepair', ['off', 'report', 'apply'] as const, 'report') },
+      abilityRepair: optEnum(t, 'persist', 'abilityRepair', ['off', 'report', 'apply'] as const, 'report'),
+      stuckRepair: optEnum(t, 'persist', 'stuckRepair', ['off', 'report', 'apply'] as const, 'apply') },
     respawn: {
       busyHours: optRange(t, 'respawn', 'busyHours', 12, 1, 72),
       busyVisitors: optRange(t, 'respawn', 'busyVisitors', 6, 2, 64),

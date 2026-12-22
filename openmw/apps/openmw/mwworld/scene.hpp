@@ -111,6 +111,7 @@ namespace MWWorld
         std::unique_ptr<CellPreloader> mPreloader;
         float mCellLoadingThreshold;
         float mPreloadDistance;
+        float mSelfStateAge = 0.f; // seconds since updateSelfStates
         bool mPreloadEnabled;
 
         bool mPreloadExteriorGrid;
@@ -271,6 +272,9 @@ namespace MWWorld
         ~Scene();
 
         void reloadTerrain();
+
+        /// OT3-2064: asks the scripts of buildings far away which stage is this player's (MWRender::PagedStates).
+        void updateSelfStates();
 
         void playerMoved(const osg::Vec3f& pos);
 

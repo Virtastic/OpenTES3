@@ -22,7 +22,6 @@
 
 #include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
-#include "../mwmp/strikehold.hpp"
 
 #include "../mwrender/animation.hpp"
 
@@ -40,17 +39,8 @@ namespace MWMechanics
          *  verdict on its blow? mwmp/strikehold.hpp. */
         bool strikeWaits(const MWWorld::Ptr& caster, const MWWorld::Ptr& target)
         {
-            if (!MWMP::isSimPeer() || caster.isEmpty() || target.isEmpty() || !target.getClass().isActor())
-                return false;
-            MWMP::StrikeVictim victim;
-            victim.placed = target.getCellRef().getRefNum().hasContentFile();
-            const CreatureStats& stats = target.getClass().getCreatureStats(target);
-            victim.dead = stats.isDead();
-            victim.respawning = target.getClass().isNpc()
-                ? (target.get<ESM::NPC>()->mBase->mFlags & ESM::NPC::Respawn) != 0
-                : (target.get<ESM::Creature>()->mBase->mFlags & ESM::Creature::Respawn) != 0;
-            victim.fight = static_cast<int>(stats.getAiSetting(AiSetting::Fight).getModified());
-            return MWMP::holdsStrike(true, MWMP::isAvatar(caster.getCellRef().getRefNum()), victim);
+            return MWMP::isSimPeer() && !caster.isEmpty() && MWMP::isAvatar(caster.getCellRef().getRefNum())
+                && forksForStriker(target);
         }
     }
 

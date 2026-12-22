@@ -5,7 +5,12 @@
 #include <components/resource/resourcemanager.hpp>
 #include <components/terrain/quadtreeworld.hpp>
 
+#include <map>
 #include <mutex>
+#include <set>
+#include <vector>
+
+#include "pagedstates.hpp"
 
 namespace Resource
 {
@@ -36,6 +41,21 @@ namespace MWRender
 
         /// @return true if view needs rebuild
         bool blacklistObject(int type, ESM::RefNum refnum, const osg::Vec3f& pos, const osg::Vec2i& cell);
+
+        /// OT3-2064: what the objects' own scripts say of themselves for this player (PagedStates).
+        /// @return true if view needs rebuild
+        bool setSelfStates(PagedStates::Verdicts verdicts);
+
+        struct LeftObject
+        {
+            ESM::RefId mScript;
+            osg::Vec3f mPosition;
+            bool mHidden;
+        };
+
+        /// The player's grid moved off this cell: its scripted objects stay as they were left.
+        /// @return true if view needs rebuild
+        bool cellLeft(const osg::Vec2i& cell, const std::vector<LeftObject>& objects);
 
         void clear();
 
@@ -72,6 +92,12 @@ namespace MWRender
 
         const RefTracker& getRefTracker() const { return mRefTracker; }
         RefTracker& getWritableRefTracker() { return mRefTrackerLocked ? mRefTrackerNew : mRefTracker; }
+
+        // Both under mRefTrackerMutex. The distant chunks that asked a script, to build them again when it
+        // answers otherwise.
+        PagedStates mStates;
+        bool mForgotCells = false; // since the last unlockCache
+        std::map<ESM::RefId, std::set<ChunkId>> mScriptChunks;
 
         std::mutex mSizeCacheMutex;
         typedef std::map<ESM::RefNum, float> SizeCache;

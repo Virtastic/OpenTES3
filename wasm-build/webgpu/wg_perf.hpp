@@ -1313,6 +1313,78 @@ namespace omw::wg::perf
     // (index 0, Keep, unused), and the records it made (the perf line's keepMiss= and keepRecords=).
     inline std::array<std::uint64_t, 8> gKeepMisses{};
     inline std::uint64_t gKeepRecords = 0;
+
+    // OT3-2277: why a leaf was drawn in full: one reason each, so a frame's add up to its leaves less its
+    // kept draws. Those of a record given up on stay with its slot until the next try (Backoff: up to 64
+    // frames away). Three causes went unseen for want of this (OT3-2234 Unit, OT3-2246 Value, OT3-2250 Bin).
+    enum class Unkept : std::uint8_t
+    {
+        New, // no record yet
+        Kind, // a drawable that draws itself (a skinned body, particles, the interface)
+        Bin, // in a render bin with a state of its own
+        Depth, // more StateSets above it than a record holds
+        Slot, // no slot left for this leaf of its drawable
+        Moved, // the record did not hold (keepMiss= and the keep* counts say what moved)
+        Value, // a uniform or sampler the draw reads is not in its own state
+        Unset, // a uniform no state gives now but an earlier draw did ("draws not kept" names it)
+        Block, // a block or bind group a record cannot bind again
+        Unit, // a texture unit over those followed (wg_keep.hpp kUnits)
+        Texture, // a unit answered by another texture than the state's (the opaque depth copy)
+        Structure, // the chain changed while it was drawn
+        Pipeline, // its pipeline was still being made
+        State, // anything else of the draw
+        Count
+    };
+    using UnkeptCounts = std::array<std::uint64_t, static_cast<std::size_t>(Unkept::Count)>;
+    inline UnkeptCounts gUnkept{};
+    // Counts it; false, as keepDraw answers.
+    inline bool unkept(Unkept why)
+    {
+        ++gUnkept[static_cast<std::size_t>(why)];
+        return false;
+    }
+    inline const char* unkeptName(Unkept why)
+    {
+        switch (why)
+        {
+            case Unkept::New: return "new";
+            case Unkept::Kind: return "kind";
+            case Unkept::Bin: return "bin";
+            case Unkept::Depth: return "depth";
+            case Unkept::Slot: return "slot";
+            case Unkept::Moved: return "moved";
+            case Unkept::Value: return "value";
+            case Unkept::Unset: return "unset";
+            case Unkept::Block: return "block";
+            case Unkept::Unit: return "unit";
+            case Unkept::Texture: return "texture";
+            case Unkept::Structure: return "structure";
+            case Unkept::Pipeline: return "pipeline";
+            case Unkept::State: return "state";
+            case Unkept::Count: break;
+        }
+        return "?";
+    }
+    // "unit=400.0 value=25.0": a frame's leaves by reason since `since`, the most first; "" with none.
+    inline std::string unkeptText(const UnkeptCounts& since, const UnkeptCounts& now, std::uint64_t frames)
+    {
+        std::array<std::size_t, static_cast<std::size_t>(Unkept::Count)> order{};
+        for (std::size_t i = 0; i < order.size(); ++i)
+            order[i] = i;
+        std::stable_sort(order.begin(), order.end(),
+            [&](std::size_t a, std::size_t b) { return now[a] - since[a] > now[b] - since[b]; });
+        std::string out;
+        for (const std::size_t i : order)
+        {
+            if (!frames || now[i] == since[i])
+                break;
+            char buf[48];
+            std::snprintf(buf, sizeof buf, "%s%s=%.1f", out.empty() ? "" : " ", unkeptName(static_cast<Unkept>(i)),
+                double(now[i] - since[i]) / double(frames));
+            out += buf;
+        }
+        return out;
+    }
     inline std::uint64_t gKeptDraws = 0; // the scene's kept draws since the start (osg-bench's share)
     // OT3-1029 (round 13): kept draws' shared blocks (wg_keep.hpp Shared): the records that joined one, the
     // shared blocks made, and their syncs (a chain's levels moved: read once for every record sharing it).

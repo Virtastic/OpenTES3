@@ -51,7 +51,8 @@ import { LEVEL, layer, layersOf } from './layers';
 export type Fact =
   | { t: 'dead' }
   | { t: 'disabled'; under?: Fact }
-  | { t: 'enabled'; under?: Fact }
+  // Finding 762: `lent` = not of their own quest: the world of a friend who walks with the NPC, for the walk.
+  | { t: 'enabled'; lent?: true; under?: Fact }
   // OT3-271: `id` = the escort fork (phase/escort.ts) still walking the NPC: while it is set the
   // destination side is unique to that fork (two escorts of one NPC never share a copy); it is
   // dropped when the escort ends, and the NPC then lives at `cell`/`pos` for the character.
@@ -97,7 +98,8 @@ export function validFact(f: unknown): f is Fact {
   const o = f as Record<string, unknown>;
   if (o['under'] !== undefined && (o['t'] === 'dead' || !validFact(o['under']) || !(LEVEL[o['under'].t] < LEVEL[o['t'] as Fact['t']]))) return false;
   switch (o['t']) {
-    case 'dead': case 'disabled': case 'enabled': return true;
+    case 'dead': case 'disabled': return true;
+    case 'enabled': return o['lent'] === undefined || o['lent'] === true;
     case 'moved': return typeof o['cell'] === 'string' && o['cell'].length <= MAX_KEY_LEN && vec3(o['pos']) && vec3(o['rot'])
       && (o['here'] === undefined || o['here'] === true)
       && (o['id'] === undefined || (typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64));
@@ -479,7 +481,7 @@ type Body = Record<string, unknown>;
 /** Lays `facts` over a cellStateBody-shaped body, in place. No facts: the body is untouched
  *  (byte-identical to the base frame). */
 export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts | undefined, arrivals?: readonly ArrivalRow[],
-  corpse?: (refKey: string) => boolean): void {
+  corpse?: (refKey: string) => boolean | { x: number; y: number; z: number; rotZ: number }): void {
   // OT3-271: the refs of other cells that stand HERE for this viewer (relocate.ts). None: no key.
   const foreign = foreignOf(arrivals);
   if (foreign) body['foreign'] = foreign;
@@ -506,8 +508,11 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
         // 10: Enable") turned the hide straight back on a relogged engine, where the content ref
         // is alive: the hunter A killed stood again. A recorded death is killed on arrival with
         // its OnDeath muted (actors.lua killRecorded1), and a corpse reads GetDisabled 0.
-        if (corpse?.(r) === true) { deaths.add(r); enabled.delete(r); disabled.delete(r); corpses = true; }
-        else hide(r);
+        // Finding 1140: so is whoever this viewer killed in a private fight, laid where it fell.
+        { const body = corpse?.(r) ?? false;
+          if (body === false) { hide(r); break; }
+          deaths.add(r); enabled.delete(r); disabled.delete(r); corpses = true;
+          if (body !== true) moved[r] = { ...body }; }
         break;
       case 'disabled': hide(r); break;
       case 'enabled': disabled.delete(r); enabled.add(r); break;
@@ -551,6 +556,16 @@ function viewOf(cellKey: string, base: RefBase, fact: Fact | undefined): RefView
     default: break; // invDelta (P10) / forked (their copy stands) / no fact
   }
   return v;
+}
+
+/** Finding 812: somebody sees another character's world. Where a ref shows there and in their own world it
+ *  does not, or the other way round: how it stands in their OWN (true = it shows). undefined = both agree,
+ *  or a fact is about where it stands or a fight, which no script's Enable / Disable undoes. `shows`: how it
+ *  is without a fact; `lies`: a killed one is shown as the corpse it is (applyViewerFacts). */
+export function heldOwn(cellKey: string, base: RefBase, shows: boolean, lies: boolean, own: Fact | undefined, theirs: Fact | undefined): boolean | undefined {
+  for (const f of [...layersOf(own), ...layersOf(theirs)]) if (f.t === 'forked' || (f.t === 'moved' && f.cell !== cellKey)) return undefined;
+  const on = (f: Fact | undefined): boolean => (f?.t === 'dead' && lies) || (viewOf(cellKey, base, f).on ?? shows);
+  return on(own) === on(theirs) ? undefined : on(own);
 }
 
 /** One live event that moves a viewer's screen from one fact to the next. */

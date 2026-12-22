@@ -71,7 +71,7 @@ function run(files: Buffer[][], overrides?: object, masters: string[][] = []) {
     const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
-    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined, containerReads: (existsSync(join(out, 'container-reads.json')) ? j('container-reads.json') : undefined) as Record<string, Record<string, string[]>> | undefined, organicLoot: (existsSync(join(out, 'organic-loot.json')) ? j('organic-loot.json') : undefined) as { lists: Record<string, { cn: number; fl: number; e: [string, number][] }>; conts: Record<string, [number, string][]>; refs: Record<string, Record<string, string>> } | undefined };
+    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), talk: j('story-talk.json') as Record<string, [string, number, number][]>, refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined, containerReads: (existsSync(join(out, 'container-reads.json')) ? j('container-reads.json') : undefined) as Record<string, Record<string, string[]>> | undefined, organicLoot: (existsSync(join(out, 'organic-loot.json')) ? j('organic-loot.json') : undefined) as { lists: Record<string, { cn: number; fl: number; e: [string, number][] }>; conts: Record<string, [number, string][]>; refs: Record<string, Record<string, string>> } | undefined };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -345,6 +345,28 @@ test('quest table: `byDeath` lists the endings that hinge on a death a lower end
   const q = Object.fromEntries(Object.entries(t.quests as Record<string, { byDeath?: number[] }>).map(([k, v]) => [k.toLowerCase(), v.byDeath]));
   assert.deepEqual(q.q_cure, [200]);
   assert.equal(q.q_kill, undefined, 'both endings want the same death: it is the quest');
+});
+
+// Finding 1180: who still has a line that moves whose quest on, read when a friend's quest kills them.
+test('story talk: per actor the stages at which a line of theirs moves a quest on (finding 1180)', () => {
+  const t = run([[
+    dial('Q_JOB', 4), ...[1, 10, 50].map((n) => info({ id: `j${n}`, index: n })), info({ id: 'j100', index: 100, finished: true }), info({ id: 'j120', index: 120, finished: true }),
+    dial('talk', 0), info({ id: 't1', actor: 'Boss', result: 'Journal Q_JOB 10' }),
+    info({ id: 't2', actor: 'boss', conds: [['04JX3Q_JOB', 50], ['14JX4Q_JOB', 100]], result: 'Journal Q_JOB 100' }), // >= 50, < 100
+    info({ id: 't3', actor: 'rival', conds: [['04JX2Q_JOB', 10]], result: 'Journal Q_JOB 120' }), // > 10, and no way back from 100
+    info({ id: 't4', actor: 'late', conds: [['04JX0Q_JOB', 100]], result: 'Journal Q_JOB 120' }), // asks for the ending itself
+    info({ id: 't5', actor: 'asker', conds: [['04JX0Q_JOB', 10]], result: 'Choice "Yes" 1 "No" 2' }),
+    info({ id: 't6', actor: 'asker', conds: [['01500', 1]], result: 'Journal Q_JOB 50' }),
+    info({ id: 't7', actor: 'chatter', result: 'Goodbye' }),
+    info({ id: 't8', faction: 'Guild', result: 'Journal Q_JOB 10' }), // anybody of the guild
+    dial('greeting 9', 2), info({ id: 'g1', actor: 'door', conds: [['04JX5Q_JOB', 9]], result: 'Journal Q_JOB 10' }), // <= 9
+  ]]);
+  assert.deepEqual(t.talk.boss, [['q_job', 0, 9], ['q_job', 50, 99]]);
+  assert.deepEqual(t.talk.rival, [['q_job', 11, 99], ['q_job', 101, 119]]);
+  assert.deepEqual(t.talk.late, [['q_job', 100, 100]]);
+  assert.ok(t.talk.asker?.some(([q, lo, hi]) => q === 'q_job' && lo <= 10 && hi >= 10));
+  assert.deepEqual(t.talk.door, [['q_job', 0, 9]]);
+  assert.deepEqual(Object.keys(t.talk).sort(), ['asker', 'boss', 'door', 'late', 'rival']);
 });
 
 // OT3-1063 finding 503: the journal stages no line and no running script writes.
@@ -980,6 +1002,25 @@ test('finding 470: a stage lists the topic its line stands under and the topics 
   assert.deepEqual(t.quests.q_blade.topics?.['40'], ['old tale', 'payment'], 'the question before the choice was read too');
 });
 
+// OT3-2198 (finding 942): who stands on a stage and knows none of the topics its lines are asked under never heard one.
+test('finding 942: a stage lists the topics it is asked under, only when nothing else can write it', () => {
+  const t = run([[
+    dial('q_ask', 4),
+    info({ id: 'n', name: true, text: 'Asked' }),
+    ...[10, 20, 30, 40].map((i) => info({ id: `s${i}`, index: i, text: 'So.', finished: i === 40 })),
+    dial('duties', 0),
+    info({ id: 'd1', text: 'Go.', result: 'Journal q_ask 10' }),
+    info({ id: 'd2', text: 'Well.', result: 'Journal q_ask 20' }),
+    info({ id: 'd3', text: 'Hm.', result: 'Journal q_ask 30' }),
+    dial('orders', 0),
+    info({ id: 'o1', text: 'Go.', result: 'Journal q_ask 10' }),
+    dial('greeting 1', 2),
+    info({ id: 'g1', text: 'You are back.', result: 'Journal q_ask 20' }),
+    scpt('askscript', 'Begin askscript\nJournal q_ask 30\nJournal q_ask 40\nEnd'),
+  ]]);
+  assert.deepEqual(t.quests.q_ask.asked, { 10: ['duties', 'orders'] }, '20 has a greeting, 30 and 40 a script');
+});
+
 // OT3-1593 (finding 129): a container's script that counts its own contents runs on the character's
 // client. Every chest is the character's own copy (OT3-82); the peer keeps the shared row, so on the
 // peer landDeedChest (HH_ReplaceDocs) never saw the fake deed a character put in, and
@@ -1126,6 +1167,22 @@ test('finding 643: an actor a script shows to fight the player is a phase ref, w
   assert.ok(ops(3).includes('disable'), 'and the corpse it replaces');
   assert.equal(t.classes.cursedchest.run, 'client');
   assert.equal(t.refs.tomb?.['c:5:0'], undefined, 'no fight, no ambush');
+});
+
+// OT3-1052: the Puzzle Canal. One character's drowning shows the bridges and takes the force field and the
+// script's own stairs away; the peer-held room refused all of it, and after a relog the field was back for good.
+test('OT3-1052: what a script opens once for its player (bridges shown, force field and its own object gone) is a phase ref', () => {
+  const t = run([[
+    glob('gamehour'),
+    scpt('canal', 'Begin canal\nshort state\nif ( state == 0 )\n\t"bridge a"->disable\n\tset state to 10\nelseif ( state == 10 )\n\tif ( Player->GetHealth <= 10 )\n\t\t"bridge a"->enable\n\t\t"field"->disable\n\t\tset state to 100\n\t\tdisable\t;the stairs\n\tendif\nendif\nEnd'),
+    scpt('steam', 'Begin steam\nif ( Player->GetHealth <= 10 )\n\t"jet"->Enable\nelse\n\t"jet"->Disable\nendif\nEnd'),
+    acti('stairs', 'canal'), acti('bridge a', 'none'), acti('field', 'none'), acti('valve', 'steam'), acti('jet', 'none'),
+    cellRefs('Canal', [[1, 'stairs'], [2, 'bridge a'], [3, 'field'], [4, 'valve'], [5, 'jet']]),
+  ]]);
+  const ops = (n: number) => [...(t.refs.canal?.[`c:${n}:0`]?.ops ?? [])].sort();
+  assert.equal(t.classes.canal.run, 'client');
+  assert.deepEqual([ops(1), ops(2), ops(3)], [['disable'], ['disable', 'enable'], ['disable']]);
+  assert.equal(t.refs.canal?.['c:5:0'], undefined, 'a jet that comes and goes stays as it was');
 });
 
 // OT3-1882 (finding 498): a chest a client-class script counts from ANOTHER cell (boneScript, a

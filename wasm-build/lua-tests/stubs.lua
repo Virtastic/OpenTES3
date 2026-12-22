@@ -100,6 +100,7 @@ function M.install(opts)
     end,
   } })
 
+  local fx = {}
   local types = {
     Actor = {
       inventory = function() return { getAll = function() return inventory end } end,
@@ -110,6 +111,7 @@ function M.install(opts)
       -- snapSpells expects) with add/clear on a metatable, kept off the array part.
       spells = function() return spellbook end,
       activeSpells = function() return active end,
+      activeEffects = function() return { getEffect = function(_, id) return { magnitude = fx[id] or 0 } end } end,
       stats = {
         dynamic = { health = function() return dyn.health end,
                     magicka = function() return dyn.magicka end,
@@ -192,6 +194,7 @@ function M.install(opts)
     setActive = function(list) active = list end,
     level = levelStat,
     wk = wkState,
+    fx = fx, -- effect id -> magnitude running on the player
     dyn = dyn, -- the dynamic stats, mutable: a heal is `dyn.health.current = 100`
     attrs = attrs, skills = skills, -- the attribute / skill stats, mutable (OT3-448)
     spellbook = spellbook,

@@ -14,6 +14,7 @@
 // FAILS when a boot is not on WebGPU, keepVerdict says no, nothing asked for a removed shader (then the run proves
 // nothing), a '[gpu] wgsl miss' or a missing texture or skipped draw is reported, no image was freed, or a
 // validation error or lost device is logged.
+// Needs an engine with finding 714 (e849e9c5f): before it a driver with 32 texture units (Linux) keeps nothing.
 // The keep limits are set between the live numbers before the fixes and none measured after: tighten them after the
 // first run (the numbers are logged).
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s2000 ... bash ci/jenkins/run-harness.sh

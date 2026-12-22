@@ -70,6 +70,32 @@ server test that runs it; `/facts … clearquest` was the one without, now in fa
 | 10 | Snapshot / backup now | `GET /admin/api/export` (owner): tar of the data dir, checkpointed | | Keep it with the session notes. | **R** |
 | 10 | Per-character state | `/inventory`, `/facts`, `/quest … globals` per character in the bug list. A full doc: the export above (`players.db`). | | | **R** |
 
+## Characters stuck since before the Christmas release (finding 942)
+
+The server repairs what a record proves, at the player's next login (`players.stuck_repair` in the log names the findings:
+465, 466, 467, 469, 470, 481, 497, 640, 642), and shows hidden freed slaves again (941). Ask the player to log in once
+first. The cases below look the same as healthy play in the record, so they need the player's own account of what happened.
+Look first (`/quest <player> <questId>`, `/facts <player>`), then act. `/quest set` without `live` disconnects the player. A
+`/restore` reaches back 7 days, and takes back everything since. All rows are **R**: stages and commands checked, not played.
+
+| What the player says (finding) | What to do |
+|---|---|
+| Caius took the package and never asked (436) | `/restoreitem <player> bk_a1_1_caiuspackage 1 live <reason>`: he takes it and asks again |
+| Aldam Berendus never builds the Factor's Estate, CO_Estate 40 (467) | `/quest set <player> CO_Estate 30`, then ask him about the estate |
+| Cured by a friend's ritual on paper, still a werewolf, BM_WolfGiver 110 (467) | `/quest set <player> BM_WolfGiver 105`, then the altar again |
+| Calvus will not hire on, Merc_Calvus 11 and never hired (467) | `/quest clear <player> Merc_Calvus` |
+| "It is already done" and no reward, after a friend's hand-in (504) | `/quest set <player> <questId> <the stage before>` and do the hand-in, or `/restoreitem` for the one item |
+| Failed by a friend: the vow of silence, TT_SanctusShrine 70 (501); an escort or patient who died (505); somebody else's ending (473) | `/quest set <player> <questId> <the stage before>` (the vow: 10) |
+| A quest giver is gone from the road after a friend's escort (496); a boss or guard is dead only for them and still needed (484, 693) | `/facts <player> clear "<cellKey>" <refKey> -- <reason>` |
+| The orders, armor or miner of a House quest never reached the NPC (622) | `/quest set <player> HH_DisguisedArmor 10 effects`, `/quest set <player> HH_Stronghold 150 effects` |
+| The hunters are dead and the hunt does not end (636, 637) | `/quest set <player> BM_Ceremony2 50` or `/quest set <player> BM_BearHunt2 30` |
+| Out of the Clockwork City or Hircine's maze with the quest open (692) | `/send <player> <a player or staff character who is inside>` |
+| The people of Shishi or Odirniran attack on sight (620) | have the line that calmed them said again; staff cannot set a calm |
+| A friend lacks a kill the leader has (631) | they still have the actor in their own world: party off, kill it there |
+| Things handed to Calvus or the bear are gone (740); made gear lost after a dropped connection (554) | `/restoreitem <player> <recordId> <count> live <reason>` |
+| Still a wolf after the Ring of Hircine (594); half the health since then (595); a stat above 110 cut (360) | `/restore` to before it, within 7 days. After that nothing puts it back |
+| The colony moved past an open job (468); a creature merchant was led away (881) | no command. Write it down for the maintainer |
+
 ## Checks: observe or enforce for the 2026-11-16 playtest (OT3-389)
 
 Decided under OT3-313: an honest tester refused, snapped back or kicked costs more than a cheat

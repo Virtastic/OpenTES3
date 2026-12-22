@@ -723,8 +723,12 @@ local function applyAvatarPhase(id)
     local key = avatarPhase[id]
     local keys = key and { key } or {}
     for _, own in ipairs(avatarOwn[id] or {}) do keys[#keys + 1] = own end
+    -- Finding 970: a duel, the Arena pit, two flags: the two bodies meet, whatever each one's quests did to
+    -- the place. One key for all of them: who may hurt whom is asked at the blow (mwmp/playersides.hpp).
+    if #keys > 0 and av.pvpAble[string.format('%.0f', id)] then keys[#keys + 1] = 'pvp' end
     pcall(mp.setRefPhases, p.obj, keys)
 end
+av.retagAvatar = applyAvatarPhase
 local function noteAvatarPhase(id, key)
     if not mp.isSystem() then return end
     avatarPhase[id] = (type(key) == 'string' and key ~= '') and key or nil
@@ -1645,10 +1649,12 @@ local function restoreTick()
         for slot, id in pairs(record.equipment) do slots[slot] = worldmp.toLocal(id) end
         record.equipment = slots
     end
-    if record.spells then
-        local spells = {}
-        for k, id in pairs(record.spells) do spells[k] = worldmp.toLocal(id) end
-        record.spells = spells
+    for _, field in ipairs({ 'spells', 'statSpells' }) do -- finding 987: the second
+        if record[field] then
+            local spells = {}
+            for k, id in pairs(record[field]) do spells[k] = worldmp.toLocal(id) end
+            record[field] = spells
+        end
     end
     if type(record.selection) == 'table' then -- OT3-278 (state F6)
         if type(record.selection.spell) == 'string' then record.selection.spell = worldmp.toLocal(record.selection.spell) end
@@ -4110,7 +4116,15 @@ local eventHandlers = {
         }
         local op = tostring(data.op or '')
         if not OPS[op] then return end
+        local worn -- finding 393
+        if op == 'TradeConfirm' or op == 'MailSend' then
+            local okW, w = pcall(function()
+                return reconcile.wornStacks(types.Actor.getEquipment(playerScript()), types.Item.itemData, worldmp.toNet)
+            end)
+            if okW then worn = w end
+        end
         mp.sendEvent(op, {
+            worn = worn,
             name = data.name, acct = data.acct, mode = data.mode, id = data.id,
             target = data.target, kind = data.kind, payload = data.payload,
             reason = data.reason, value = data.value,
@@ -4236,6 +4250,7 @@ local eventHandlers = {
     end,
     mpActorCombat = function(data)
         actors.noteCombat(data and data.actor, data and data.target)
+        combat.forgetFriendly(data and data.actor) -- finding 968
     end,
     mpActorHitBy = function(data) -- kill credit: who hurt this actor (companion.lua, peer only)
         if mp.isSystem() then actors.noteHitBy(data and data.actor, data and data.attacker) end

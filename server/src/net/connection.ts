@@ -22,7 +22,7 @@ import type { ContentGate, EngineGate } from '../core/manifest';
 import type { Player, Peer, Roster } from '../core/players';
 import { INPUT_DRIVING_MS, PEER_POSE_FRESH_MS } from '../core/players';
 import type { HookBus } from '../plugins/loader';
-import { handleChatSend, serverWhisper, type ChatContext } from '../core/chat';
+import { handleChatSend, refuseLine, type ChatContext } from '../core/chat';
 import type { Social } from '../core/social';
 import type { Trades } from '../core/trade';
 import type { Mail } from '../core/mail'; // OT3-650
@@ -191,7 +191,7 @@ import type { Admin } from '../core/admin';
 import type { BanStore } from '../persist/banstore';
 import type { ResumeStore, ResumeTicket } from '../core/resume';
 import type { LoginTicketStore, SessionIndex } from '../auth/identities';
-import type { PlayerStore, PlayerDoc } from '../persist/playerstore';
+import { settledBars, type PlayerStore, type PlayerDoc } from '../persist/playerstore';
 import { lserDecode, lToJs, LserError, type JsLike, type LValue, type LTable } from '../proto/lser';
 import { parseObjRef } from '../proto/ref';
 import {
@@ -314,6 +314,8 @@ export interface ServerCtx {
   /** OT3-1063 finding 063: judge (and per [persist] abilityRepair, repair) a stored character's
    *  base attributes lowered by a corpse's lost abilities, before the Welcome carries them. */
   abilityRepair?(charId: string, doc: PlayerDoc): void;
+  /** OT3-1063 finding 942: repair a stored character that a defect fixed since left stuck, where the record proves it. */
+  stuckRepair?(charId: string, doc: PlayerDoc): void;
   /** OT3-1063 finding 552: this id's character creation starts again from nothing. */
   creationRestarted?(charId: string): void;
   stateCtx: StateCtx;
@@ -1601,7 +1603,8 @@ export class Connection implements Peer {
       // which is the one thing that makes a flood worse.
       if (!this.chatWarned) {
         this.chatWarned = true;
-        serverWhisper(this.player, onProbation ? msg('srv.chat.rate_probation') : msg('srv.chat.rate'));
+        const line = value instanceof Map ? value.get('text') : undefined;
+        refuseLine(this.player, onProbation ? msg('srv.chat.rate_probation') : msg('srv.chat.rate'), typeof line === 'string' ? line : '');
         log('warn', 'chat.rate_limited', { ip: this.ip, player: this.player.name });
         metrics.rateLimited.inc({ budget: 'chat' });
       }
@@ -3219,8 +3222,10 @@ export class Connection implements Peer {
     }
     // OT3-1063 finding 063: before the record (the client restores its attributes from it).
     if (doc?.appearance && !this.isSystem && !this.creationInProgress) this.ctx.abilityRepair?.(this.player.charId, doc);
+    if (doc?.appearance && !this.isSystem && !this.creationInProgress) this.ctx.stuckRepair?.(this.player.charId, doc);
     const record = doc && (doc.appearance || forceRecord)
-      ? { ...doc, bounty: this.player.bounty ?? 0, ...(explored ? { explored } : {}),
+      ? { ...doc, ...(doc.stats ? { stats: settledBars(doc.stats) } : {}), // finding 1126
+          bounty: this.player.bounty ?? 0, ...(explored ? { explored } : {}),
           // OT3-278: what the server changed since the last declaration, [] = nothing; only
           // an outbox client reads it (warm-resume inventory reconcile, global.lua restoreTick).
           ...(this.outbox ? { invSrv: this.ctx.players.getCached(this.player.charId)?.invSrv ?? doc.invSrv ?? [] } : {}) }

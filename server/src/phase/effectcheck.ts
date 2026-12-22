@@ -52,6 +52,9 @@ export interface EffectTables {
   stageTopics?: Map<string, string[]>;
   /** Finding 558: "quest:index" -> the places a ShowMap in that block marks (phase-quests.json `maps`). */
   stageMaps?: Map<string, string[]>;
+  /** Finding 942: "quest:index" -> the topics its lines stand under, where only such lines write it
+   *  (phase-quests.json `asked`): a character on the stage who knows none of them never heard it. */
+  stageAsked?: Map<string, string[]>;
   /** OT3-1063 (finding 086): "quest:index" -> the faction standing the stage's writers always give
    *  with it (phase-quests.json `standing`: ModPCFacRep / PCRaiseRank beside the Journal). */
   stageStanding?: Map<string, StageStanding>;
@@ -82,6 +85,8 @@ export interface EffectTables {
    *  it 2, Carnius; CO_4 100/110's ColonyService). Each character makes that choice in their own
    *  dialogue; party credit never makes it for them. */
   choiceStages?: Map<string, Set<number>>;
+  /** Finding 505/1180: quest -> its endings that hinge on a death a lower ending does not need (phase-quests.json `byDeath`). */
+  deathEndings?: Map<string, Set<number>>;
   /** OT3-1063 (finding 108): stages only a sleeper's own dream writes (phase-quests.json `dreams`:
    *  A1_Dreams 1-15, A1_SleepersAwake 3, BM_WildHunt 20). Never party-credited. */
   dreamStages?: Map<string, Set<number>>;
@@ -161,7 +166,9 @@ export interface GatedEnable { target: string; stage: string; script: string; wh
   /** OT3-794: derived from a base self-disable (baseSelfDisablers): the script's own Enable of its
    *  object under the complement of the Disable's gate. The phase-refs row lists no stage for it
    *  (the scan gave the Enable none), so the one placed ref of the target is taken. */
-  selfBase?: true }
+  selfBase?: true;
+  /** Finding 1001: hidden by their own script, shown again only by a dialogue line outside every stage. */
+  shownByLine?: true }
 const CMPS = new Set<JournalCmp>(['ge', 'gt', 'eq', 'lt', 'le', 'ne']);
 /** OT3-794: a non-empty `when` of GetJournalIndex `lt` comparisons with positive values only: it
  *  holds on a fresh journal (every quest at 0). */
@@ -209,7 +216,7 @@ type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown;
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
-  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; maps?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; spells?: unknown; sky?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown; body?: unknown; journey?: unknown; pick?: unknown; byDeath?: unknown; unwritten?: unknown; clock?: unknown; ownDeaths?: unknown; endings?: unknown }>): EffectTables {
+  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; maps?: unknown; asked?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; spells?: unknown; sky?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown; body?: unknown; journey?: unknown; pick?: unknown; byDeath?: unknown; unwritten?: unknown; clock?: unknown; ownDeaths?: unknown; endings?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
@@ -220,6 +227,8 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   // own ungated Enable of the same target (it follows the gate's early return: skaalwere1Script).
   const selfDisableGate = new Map<string, JournalCond[]>();
   const selfEnable = new Set<string>();
+  const selfDisableLater = new Map<string, JournalCond[]>(); // finding 1001: the same script's Disables past a later stage
+  const lineEnabled = new Set<string>(); // finding 1001: records a dialogue line outside every stage enables
   const stageEnables = new Map<string, string[]>();
   const stageEnableSources = new Map<string, Map<string, Set<string>>>();
   const stageWriters = new Map<string, string[]>();
@@ -232,6 +241,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const stageAlternatives = new Map<string, Set<string>>();
   const stageTopics = new Map<string, string[]>();
   const stageMaps = new Map<string, string[]>();
+  const stageAsked = new Map<string, string[]>();
   const stageStanding = new Map<string, StageStanding>();
   const stageGlobals = new Map<string, StageGlobals>();
   const stageItems = new Map<string, Record<string, number>>();
@@ -241,6 +251,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const stageScripts = new Map<string, string[]>();
   const questFinishing = new Map<string, Set<number>>();
   const choiceStages = new Map<string, Set<number>>();
+  const deathEndings = new Map<string, Set<number>>();
   const dreamStages = new Map<string, Set<number>>();
   const bodyStages = new Map<string, Set<number>>();
   const journeyStages = new Map<string, Set<number>>();
@@ -305,6 +316,14 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         if (!selfDisableGate.has(k)) selfDisableGate.set(k, (e.when as JournalCond[]).map((c) => ({ quest: c.quest.toLowerCase(), cmp: c.cmp, value: c.value })));
       }
     }
+    if (e.implicit === true && e.unresolved === undefined && op === 'disable' && none(e.via) && typeof e.site === 'string' && Array.isArray(e.when)
+      && e.when.length === 1 && (e.when as JournalCond[])[0]!.cmp === 'ge') {
+      const m = SITE_SCRIPT.exec(e.site), c = (e.when as JournalCond[])[0]!;
+      const k = m ? `${m[1]!.toLowerCase()}|${e.target.toLowerCase()}` : '';
+      if (m) selfDisableLater.set(k, [...(selfDisableLater.get(k) ?? []), { quest: c.quest.toLowerCase(), cmp: 'lt', value: c.value }]);
+    }
+    if (l.quest === undefined && e.implicit !== true && e.unresolved === undefined && op === 'enable' && none(e.when) && none(e.via)
+      && typeof e.source === 'string' && e.source.startsWith('info:')) lineEnabled.add(e.target.toLowerCase());
     if (e.implicit === true && e.unresolved === undefined && op === 'enable' && none(e.when) && none(e.via) && typeof e.site === 'string') {
       const m = SITE_SCRIPT.exec(e.site);
       if (m && journalAlso(e.also, true)) selfEnable.add(`${m[1]!.toLowerCase()}|${e.target.toLowerCase()}`); // OT3-2004: Gavis Velas waits for his brother's death
@@ -339,11 +358,18 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   // good (s723 on cd895b59: "sv-a does not see bm_werewolf_skaal1a3"). The Enable is filed as a
   // gated enable under the complement of the Disable's gate (one `lt v` condition: `ge v`), so the
   // stage write (and a join past it) derives the character's `enabled` fact.
+  // FINDING 1001: A PERSON ONLY A LINE BRINGS BACK. almaScript hides Almalexia below TR_MazedBand 90 and has no
+  // Enable; Gavas Drin's "speak with her directly" has it, a line no stage writes with and that he says only below
+  // 100. A friend credited with 90 and 100 never heard it and never could: hidden in their world for good. Vanilla
+  // shows her at 90 to whoever first enters the chapel then (nothing had hidden her yet), so the gate alone gives her
+  // here too, until her script's later Disable (TR_SothaSil 70).
   for (const [k, gate] of selfDisableGate) {
-    if (!selfEnable.has(k) || gate.length !== 1) continue;
     const [script, target] = [k.slice(0, k.indexOf('|')), k.slice(k.indexOf('|') + 1)];
+    const byLine = !selfEnable.has(k) && lineEnabled.has(target);
+    if ((!selfEnable.has(k) && !byLine) || gate.length !== 1) continue;
     const c = gate[0]!;
-    const g: GatedEnable = { target, stage: `${c.quest}:${c.value}`, script, when: [{ quest: c.quest, cmp: 'ge', value: c.value }], selfBase: true };
+    const g: GatedEnable = { target, stage: `${c.quest}:${c.value}`, script, selfBase: true, ...(byLine ? { shownByLine: true as const } : {}),
+      when: [{ quest: c.quest, cmp: 'ge', value: c.value }, ...(byLine ? selfDisableLater.get(k) ?? [] : [])] };
     const key = `${g.script}|${g.target}|${g.stage}|${JSON.stringify(g.when)}`;
     if (gatedSeen.has(key)) continue;
     gatedSeen.add(key);
@@ -375,6 +401,13 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         if (!/^-?\d+$/.test(i) || !Array.isArray(list)) continue;
         const ns = list.filter((n): n is string => typeof n === 'string' && n.length > 0 && n.length <= 64).map((n) => n.toLowerCase());
         if (ns.length > 0) stageMaps.set(`${q.toLowerCase()}:${Number(i)}`, ns.slice(0, 64));
+      }
+    }
+    if (row?.asked && typeof row.asked === 'object' && !Array.isArray(row.asked)) {
+      for (const [i, list] of Object.entries(row.asked as Record<string, unknown>)) {
+        if (!/^-?\d+$/.test(i) || !Array.isArray(list)) continue;
+        const ts = list.filter((t): t is string => typeof t === 'string' && t.length > 0).map((t) => t.toLowerCase());
+        if (ts.length > 0 && ts.length === list.length) stageAsked.set(`${q.toLowerCase()}:${Number(i)}`, ts);
       }
     }
     if (row?.standing && typeof row.standing === 'object' && !Array.isArray(row.standing)) {
@@ -473,7 +506,10 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         for (const m of valuesOf.values()) if (m.size > 1) for (const list of m.values()) for (const i of list) choice.add(i);
         // OT3-1063 (finding 505): so is one that hinges on a death a lower ending does not need (TT_CuringTouch 200):
         // the one who died is the writer's own copy, and the member's may be alive.
-        if (Array.isArray(row.byDeath)) for (const i of row.byDeath as unknown[]) if (typeof i === 'number' && fin.has(i)) choice.add(i);
+        if (Array.isArray(row.byDeath)) for (const i of row.byDeath as unknown[]) if (typeof i === 'number' && fin.has(i)) {
+          choice.add(i);
+          (deathEndings.get(ql) ?? deathEndings.set(ql, new Set()).get(ql)!).add(i);
+        }
         // OT3-1063 (finding 094): an ending written by one answer of a dialogue Choice is a choice too.
         if (Array.isArray(row.choices)) {
           const groups: number[][] = [];
@@ -539,7 +575,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageMaps, stageStanding, stageGlobals, stageItems, stageSpells, stageSky, stageLocals, stageScripts, questFinishing, choiceStages, dreamStages, bodyStages, journeyStages, unwrittenStages, pickStages, clockStages, ownDeaths, endingGroups, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
+  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageAsked, stageMaps, stageStanding, stageGlobals, stageItems, stageSpells, stageSky, stageLocals, stageScripts, questFinishing, choiceStages, deathEndings, dreamStages, bodyStages, journeyStages, unwrittenStages, pickStages, clockStages, ownDeaths, endingGroups, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
 }
 
 /** Finding 1000: one region's sky a stage gives: ModRegion's chances and ChangeWeather's weather, region lowercase. */

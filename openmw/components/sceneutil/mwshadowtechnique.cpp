@@ -1769,6 +1769,8 @@ bool MWShadowTechnique::selectActiveLights(osgUtil::CullVisitor* cv, ViewDepende
                 OSG_INFO<<"Light num "<<light->getLightNum()<<std::endl;
                 LightData* ld = new LightData(vdd);
                 ld->setLightData(itr->second.get(), light, modelViewMatrix);
+                if (ld->directionalLight && mCastDirection.length2() > 0.0)
+                    ld->lightDir = mCastDirection; // OT3-1178
                 pll.push_back(ld);
             }
             else

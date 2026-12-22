@@ -86,12 +86,32 @@ end
 local DURABLE = { JournalEntry = true, JournalWritten = true, GlobalVarUpdate = true, FactionUpdate = true, CrimeUpdate = true,
     TopicsLearned = true, WorldMapExplored = true, MapShown = true, ItemGain = true,
     GlobalScriptsUpdate = true, GlobalScriptVars = true, -- finding 1156: the scripts a stage's line started
-    DialogueMenu = true } -- finding 436: kept with the stage it belongs to
+    DialogueMenu = true, -- finding 436: kept with the stage it belongs to
+    PlayerSpellbook = true } -- finding 987: the spells a stage or a transformation gives and takes
+
 -- Finding 1159: and the credit of what a SCRIPT put in the pack (a line's reward): its stage is stored and is never
 -- written twice, so nobody would give it again. Any other gain is not: the chest, the ground or the
 -- merchant it came from never heard of it either, and still has it.
 local function outlives(name, body)
     return DURABLE[name] == true or (name == 'PlayerItemAcquired' and type(body) == 'table' and body.script == true)
+end
+
+-- Finding 987: a record this engine made is known by its own number here ("$dynamic3", "Generated:0x1"),
+-- which names another thing on the next page. The body to store, or nil for none.
+local function storedBody(name, body)
+    if not outlives(name, body) or not plainValue(body, 0) then return nil end
+    if name ~= 'PlayerSpellbook' then return body end
+    local out, n = {}, 0
+    for _, field in ipairs({ 'add', 'remove' }) do
+        out[field] = {}
+        for _, id in ipairs(type(body[field]) == 'table' and body[field] or {}) do
+            if type(id) == 'string' and id:sub(1, 1) ~= '$' and id:sub(1, 10) ~= 'Generated:' then
+                n = n + 1
+                out[field][#out[field] + 1] = id
+            end
+        end
+    end
+    return n > 0 and out or nil
 end
 
 -- OT3-1063 finding 406: ONE SLOT, MANY TABS. localStorage is per origin, so every tab of this
@@ -128,7 +148,8 @@ local function persist(claim)
     end
     local entries = {}
     for _, e in ipairs(queue) do
-        if outlives(e.name, e.body) and plainValue(e.body, 0) then entries[#entries + 1] = { seq = e.seq, name = e.name, body = e.body } end
+        local body = storedBody(e.name, e.body)
+        if body then entries[#entries + 1] = { seq = e.seq, name = e.name, body = body } end
     end
     -- OT3-1806 (finding 408): an EMPTY tail is still signed. Clearing the slot to '' erased the
     -- claim with it, and an older tab that had not written since the newer one took over (so it
@@ -407,6 +428,38 @@ function M.storedTaken(...)
     for _, name in ipairs({ ... }) do
         for _, e in ipairs(queue) do if e.name == name then e.stored = nil end end
     end
+end
+-- Finding 679: the same for the entries about one thing only (`body[field]` is `value`, in lower case).
+function M.storedTakenOf(name, field, value)
+    for _, e in ipairs(queue) do
+        if e.name == name and string.lower(tostring(e.body[field])) == value then e.stored = nil end
+    end
+end
+
+-- Finding 987: the Welcome's character is older than a stored tail that gives or takes spells. The page would
+-- build it from the old book, and the next diff would be made against that. `spells` becomes the book as the
+-- closed page left it; `statSpells` keeps the one the record's numbers were taken with (an ability's points
+-- are inside them: identity.abilityRestoreShift).
+function M.storedBook(record)
+    if type(record) ~= 'table' then return end
+    local tail = M.stored('PlayerSpellbook')
+    if #tail == 0 then return end
+    local was, book = {}, {}
+    for _, id in ipairs(type(record.spells) == 'table' and record.spells or {}) do
+        was[#was + 1], book[#book + 1] = id, id
+    end
+    local function drop(id)
+        for i = #book, 1, -1 do
+            if string.lower(tostring(book[i])) == string.lower(id) then table.remove(book, i) end
+        end
+    end
+    for _, b in ipairs(tail) do
+        for _, id in ipairs(type(b.remove) == 'table' and b.remove or {}) do if type(id) == 'string' then drop(id) end end
+        for _, id in ipairs(type(b.add) == 'table' and b.add or {}) do
+            if type(id) == 'string' then drop(id); book[#book + 1] = id end
+        end
+    end
+    record.spells, record.statSpells = book, was
 end
 
 -- Any un-acknowledged event called `name` above `since`?

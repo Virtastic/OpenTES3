@@ -16,7 +16,7 @@
 // MailDelete {id}; the server answers MailBox (the whole mailbox) and MailResult {op, ok, why?}.
 import type { Player } from './players';
 import type { LValue } from '../proto/lser';
-import type { Item, Trades } from './trade';
+import { parseWorn, type Item, type Trades, type Worn } from './trade';
 import type { MailRow, MailStore } from '../persist/mailstore';
 import { log } from '../log';
 import { GOLD_ID } from './economy';
@@ -100,7 +100,7 @@ export class Mail {
     try {
       switch (op) {
         case 'List': this.list(p); break;
-        case 'Send': this.sendMail(p, str('name'), str('payload')); break;
+        case 'Send': this.sendMail(p, str('name'), str('payload'), parseWorn(body?.get('worn'))); break;
         case 'Collect': this.collect(p, Number(str('id'))); break;
         case 'Return': this.giveBack(p, Number(str('id'))); break;
         case 'Delete': this.remove(p, Number(str('id'))); break;
@@ -134,7 +134,7 @@ export class Mail {
     if (deleted) log('info', 'mail.expired', { deleted });
   }
 
-  private sendMail(p: Player, toName: string, payload: string): void {
+  private sendMail(p: Player, toName: string, payload: string, worn?: Worn): void {
     if (!p.inWorld || !p.charId) return this.result(p, 'Send', false, 'not_ready');
     if (this.d.downed?.(p.id) || this.d.inCombat?.(p.id)) return this.result(p, 'Send', false, 'busy');
     const draft = parseDraft(payload, this.cfg.maxBodyChars);
@@ -161,7 +161,7 @@ export class Mail {
     };
     let id: number;
     if (draft.items.length > 0) {
-      const r = this.d.trades.escrowOut(p, draft.items, to.charId, to.name, (load) => insert(load));
+      const r = this.d.trades.escrowOut(p, draft.items, to.charId, to.name, (load) => insert(load), worn);
       if (!r.ok) return this.result(p, 'Send', false, r.why === 'failed' && this.d.store.count(to.charId) >= this.cfg.mailboxCap ? 'mailbox_full' : r.why);
       id = r.id;
     } else {

@@ -48,6 +48,7 @@ namespace MWGui
 
         // OT3-1792: once per frame; ends a loading screen held for the wgpu pipeline prewarm.
         void updatePrewarmHold();
+        bool isHeld() const { return mPrewarmHold; }
 
         double getTargetFrameRate() const;
 

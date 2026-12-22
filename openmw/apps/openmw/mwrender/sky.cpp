@@ -334,6 +334,16 @@ namespace MWRender
         mAtmosphereNightUpdater = new AtmosphereNightUpdater(mSceneManager->getImageManager());
         atmosphereNight->addUpdateCallback(mAtmosphereNightUpdater);
 
+        // OT3-2068: the star field, drawn right after the vanilla stars and turning with them (one draw a
+        // night view). Behind the moons and the clouds, which are drawn later.
+        if (Settings::shaders().mWebStarField)
+        {
+            osg::ref_ptr<osg::Node> stars = createStarDome();
+            mStarFieldUpdater = new AtmosphereNightUpdater(mSceneManager->getImageManager());
+            stars->addUpdateCallback(mStarFieldUpdater);
+            mAtmosphereNightNode->addChild(stars);
+        }
+
         mSun = std::make_unique<Sun>(mEarlyRenderBinRoot, *mSceneManager);
         mSun->setSunglare(mSunglareEnabled);
         mMasser = std::make_unique<Moon>(
@@ -379,6 +389,7 @@ namespace MWRender
 #endif
         auto program = mSceneManager->getShaderManager().getProgram("sky", defines);
         mEarlyRenderBinRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("pass", -1));
+        mEarlyRenderBinRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("starLayer", 0.f)); // OT3-2068
 #ifdef __EMSCRIPTEN__
         {
             // OT3-1788: sky.frag declares maskMap (the moon circle, read only by the moon pass), so every
@@ -907,6 +918,8 @@ namespace MWRender
             mStarsOpacity = nextStarsOpacity;
 
             mAtmosphereNightUpdater->setFade(mStarsOpacity);
+            if (mStarFieldUpdater)
+                mStarFieldUpdater->setFade(mStarsOpacity);
         }
 
         mAtmosphereNightNode->setNodeMask(weather.mNight ? ~0u : 0);

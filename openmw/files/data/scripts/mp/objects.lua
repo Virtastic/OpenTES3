@@ -185,6 +185,25 @@ local function applyEnabled(obj, want)
     poll.stamps = {} -- the poll counts it until it lands
     pcall(function() obj.enabled = want end)
 end
+-- OT3-1063 finding 812: A REF OF ANOTHER CHARACTER'S WORLD, HELD AGAINST OUR OWN SCRIPTS. A party
+-- follower sees the leader's world, a guest the host's, and some 320 scripts show or hide their own
+-- object from OUR journal and globals on every frame (Raven Rock's houses, the strongholds, the
+-- Ghostfence): each undid what the server had shown and was corrected again, without end. The server
+-- names such a ref with `own`, how it stands in our own world. While it is held the engine leaves it alone
+-- (mwmp/viewhold.hpp): our scripts read and change `own`, and a change is reported as `held`.
+-- obj.id -> { obj =, cellKey = }. Kept over a lost link, like the engine's own list: the next cell
+-- state says what is still held.
+local heldRefs = {}
+local function holdView(obj, own, cellKey)
+    heldRefs[obj.id] = { obj = obj, cellKey = cellKey }
+    mp.holdView(obj, own == true)
+end
+-- Ends it. The value our own scripts left, nil when it was not held.
+local function releaseView(obj)
+    if not heldRefs[obj.id] then return nil end
+    heldRefs[obj.id] = nil
+    return mp.releaseView(obj)
+end
 -- OT3-1580 (s1555 on 4af9ae17, both tries): A PRE-RESTORE TOGGLE THAT IS NOT REPORTED MUST NOT
 -- STAY ON THIS ENGINE EITHER. A relogged browser boots into its arrival cell and runs that cell's
 -- scripts on default locals before the Welcome: Therdon2Script read therdon.change 0 and Disabled
@@ -2488,6 +2507,7 @@ handlers.MP_ObjectEnabled = function(data)
     -- `obj.enabled` (mwlua/objectbindings.cpp); there is no obj:setEnabled, so this and the
     -- snapshot paths below threw inside their pcalls and no enable or disable ever landed
     -- on another client.
+    if data.own ~= nil then holdView(obj, data.own, data.cellKey) else releaseView(obj) end -- finding 812
     applyEnabled(obj, want) -- records the mute BEFORE applying: the poll must not re-report this
     -- OT3-277: a per-character death taken back (staff `/facts clear`) on an actor alive in the
     -- shared world. Our body may be a LOCAL CORPSE (a fork's copy that died on our screen is left
@@ -2987,6 +3007,18 @@ local function noteCellStateApplied(cellKey)
     pcall(function() mp.set('crossState', tostring(crossState.n) .. ':' .. tostring(math.floor(crossState.ms + 0.5))) end)
 end
 
+-- A cell state names everything still held in its cell (`hold`: refKey -> own); the rest is ours again,
+-- as our scripts left it, before the state's own lists are laid over it.
+function objects.releaseHeld(cellKey, hold)
+    local gone = {}
+    for _, h in pairs(heldRefs) do
+        if h.cellKey == cellKey and h.obj:isValid() and hold[refKeyOfObj(h.obj)] == nil then gone[#gone + 1] = h.obj end
+    end
+    for _, obj in ipairs(gone) do
+        local own = releaseView(obj)
+        if own ~= nil then applyEnabled(obj, own) end
+    end
+end
 handlers.MP_WorldCellState = function(data)
     local named = {}
     for _, place in ipairs(sectionOf(data.placed)) do
@@ -3103,6 +3135,8 @@ handlers.MP_WorldCellState = function(data)
         guard.entry('WorldCellState.away', objects.applyAway, refKey, data.cellKey, m)
     end
     guard.entry('WorldCellState.home', objects.homeUnlessFiled, data) -- OT3-1063 (finding 049)
+    local hold = sectionOf(data.hold)
+    guard.entry('WorldCellState.release', objects.releaseHeld, data.cellKey, hold) -- finding 812
     for _, refKey in ipairs(sectionOf(data.disabled)) do
         guard.entry('WorldCellState.disabled', function()
             local obj = resolveRefKey(refKey)
@@ -3119,6 +3153,15 @@ handlers.MP_WorldCellState = function(data)
             local obj = resolveRefKey(refKey)
             if obj and obj:isValid() then
                 applyEnabled(obj, true)
+            end
+        end)
+    end
+    for refKey, own in pairs(hold) do -- finding 812: the other way round in the world we see
+        guard.entry('WorldCellState.hold', function()
+            local obj = resolveRefKey(refKey)
+            if obj and obj:isValid() then
+                holdView(obj, own, data.cellKey)
+                applyEnabled(obj, own ~= true)
             end
         end)
     end
@@ -3355,6 +3398,7 @@ function objects.claimEnableNote(n)
     if n._claimed ~= nil then return n._claimed end
     local obj = n.ref
     if not obj or type(n.cellKey) ~= 'string' or n.cellKey == '' then n._claimed = false; return false end
+    if n.held then n._claimed = true; return true end -- finding 812: the ref here did not change
     local on = n.on == true
     -- OT3-855: a stale network apply landing over the script toggle that overtook it. Decided
     -- here, as the note is taken (OT3-869), so a note the meter holds cannot outlive the window.
@@ -3426,7 +3470,8 @@ function objects.onScriptNote(n)
         if not objects.claimEnableNote(n) then return end
         local obj, on = n.ref, n.on == true
         -- OT3-286: which script did it ("@dialogue:<speaker>" for a dialogue result).
-        sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script, by = causerArg(n.by) })
+        sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script, by = causerArg(n.by),
+            held = n.held or nil }) -- finding 812
     elseif n.kind == 'spawn' then
         if type(n.recordId) ~= 'string' or type(n.cellKey) ~= 'string' or isChargenCell(n.cellKey) then return end
         -- OT3-278: a script's PlaceAtPC runs once, so its request is held until acknowledged.

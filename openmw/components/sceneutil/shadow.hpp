@@ -1,6 +1,10 @@
 #ifndef COMPONENTS_SCENEUTIL_SHADOW_H
 #define COMPONENTS_SCENEUTIL_SHADOW_H
 
+#include <osg/Uniform>
+#include <osg/Vec3f>
+#include <osg/ref_ptr>
+
 #include <components/sceneutil/sungate.hpp>
 #include <components/shader/shadermanager.hpp>
 
@@ -50,6 +54,11 @@ namespace SceneUtil
         // skips the shadow pass (the dummy state interiors use); see sungate.hpp.
         void setSunDirectness(float directness);
 
+        bool isOutdoors() const { return mOutdoors; }
+
+        // OT3-1178: where an interior's shadows come from (toward the light, unit length); outdoors the sun's own.
+        void setIndoorLight(const osg::Vec3f& toLight);
+
     protected:
         static ShadowManager* sInstance;
 
@@ -64,6 +73,7 @@ namespace SceneUtil
 
         unsigned int mOutdoorShadowCastingMask;
         unsigned int mIndoorShadowCastingMask;
+        osg::ref_ptr<osg::Uniform> mLampBias; // OT3-1178: shaders lib/light/lampbias.glsl; 0 but in a room lit by lamps
     };
 }
 

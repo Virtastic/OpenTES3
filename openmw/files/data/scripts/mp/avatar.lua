@@ -913,12 +913,14 @@ return guard.script({
                         if d.b and not (k == 'ft' and not (stats.doc and docSeeds)) then stat.base = d.b end
                         -- A restore carries its change (`g`, playerstate.ts): added to what the
                         -- body holds NOW, so a bite or a report in between is not undone (s165).
-                        if d.g then stat.current = math.max(0, math.min(stat.base + (stat.modifier or 0), stat.current + d.g)) -- base + modifier: a Fortify raises the cap; capping at base cut a fortified bar on every spend (prod scan 2026-10-23)
-                        elseif d.c and docSeeds then stat.current = d.c end
+                        -- By the engine's rules (finding 1125): a Fortify's points stay on top.
+                        if d.g then stat.current = shared.barChanged(stat.current, stat.base, d.g)
+                        elseif d.c and docSeeds then stat.current = shared.barOnBody(types.Actor, self, statName, d.c, stat.base) end
                         -- A base that DROPS (chargen, a record edit) leaves current where it was;
                         -- the next bar report then hands the owner 50/30 magicka (prod 1.7.13).
-                        local cap = stat.base + (stat.modifier or 0)
-                        if stat.current > cap then stat.current = cap end
+                        if stat.current > stat.base then
+                            stat.current = math.min(stat.current, stat.base + shared.barEffects(types.Actor, self, statName))
+                        end
                     end
                 end
             end)
@@ -970,7 +972,7 @@ return guard.script({
                         if ev.weakened then
                             for _, s in ipairs({ hp, d.magicka(self), ft }) do s.current = math.max(1, math.floor(s.base / 2)) end
                         end
-                        if ev.hp then hp.current = math.max(1, math.min(ev.hp, hp.base + (hp.modifier or 0))) end
+                        if ev.hp then hp.current = math.max(1, math.min(ev.hp, hp.base + shared.barEffects(types.Actor, self, 'health'))) end
                         if ev.fatigueFraction then ft.current = ft.base * math.max(0, math.min(1, ev.fatigueFraction)) end
                     end)
                 end

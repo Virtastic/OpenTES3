@@ -1,0 +1,99 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-2060: s2005's plan and verdicts (wasm-build/light-looks.mjs) without a browser: every light look has its pair, the
+// two the maintainer decides come first, the two sides of a pair differ in that look's switch alone, each boot's settings
+// are the ones the page really writes, and the counters catch a switch that did nothing.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import vm from 'node:vm';
+import { srcMatch } from './srcassert';
+import { withPageFns } from './pagecut';
+
+const ROOT = join(import.meta.dirname, '..', '..'), WB = join(ROOT, 'wasm-build');
+const opts = existsSync(join(WB, 'light-looks.mjs')) ? {} : { skip: 'wasm-build/ is not part of the server image' };
+const page = existsSync(join(ROOT, 'play', 'index.html')) ? opts : { skip: 'play/ is not part of the server image' };
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Any = any;
+const lib = async (): Promise<Any> => import(join(WB, 'light-looks.mjs'));
+
+test('the pairs: what the maintainer decides first; both sides exist and differ in one switch', opts, async () => {
+  const m = await lib();
+  assert.deepEqual(m.LOOKS.slice(0, 2).map((l: Any) => l.name), ['moonlight', 'indoorshadow']);
+  const params = (b: string) => new URLSearchParams(m.BOOTS[b].query.slice(1));
+  const own: Record<string, string> = { 'lightquad-a': 'lightquad', 'lightquad-b': 'lightquad' };
+  for (const l of m.LOOKS) {
+    const a = params(l.a), b = params(l.b), name = own[l.name] ?? l.name;
+    assert.equal(a.get('tier'), b.get('tier'), l.name);
+    assert.notEqual(a.get(name), b.get(name), `${l.name}: the switch itself`);
+    // What else differs acts elsewhere: moonlight outdoors by night, contact outdoors by day, the lamp looks indoors.
+    const where = (v: string) => (m.VIEWS[v].interior ? 'in' : m.VIEWS[v].night ? 'night' : 'day');
+    const acts: Record<string, string> = { moonlight: 'night', contact: 'day', lampamb: 'in', lampshadow: 'in', skin: 'in', indoorshadow: 'in', lightquad: 'in' };
+    for (const k of new Set([...a.keys(), ...b.keys()])) {
+      if (k === name || a.get(k) === b.get(k) || (k === 'skin' && !a.has('skin'))) continue; // skin is on by default on high
+      for (const v of l.views) assert.notEqual(where(v), acts[k], `${l.name} at ${v}: ?${k}= differs too`);
+    }
+    for (const v of l.views) { assert.ok(m.VIEWS[v], v); assert.equal(where(v), acts[name], `${l.name} shows at ${v}`); }
+  }
+});
+
+test('the plan: eight boots for all, only the needed ones for one look, the clock rested forward, rooms last', opts, async () => {
+  const m = await lib();
+  const p = m.lightPlan();
+  assert.equal(p.boots.length, 8);
+  assert.deepEqual(p.boots[0].views, ['seyda-morning', 'balmora-afternoon', 'balmora-moonless', 'balmora-moon', 'docks-moon', 'canton-moon', 'arrille', 'mages', 'waistworks']);
+  assert.deepEqual(m.lightPlan(['indoorshadow']).boots.map((b: Any) => b.name), ['low', 'lowflat']);
+  assert.throws(() => m.lightPlan(['moon']), /unknown look moon/);
+  assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 200, `${m.lightMinutes(p)} min`);
+});
+
+test('each boot writes the settings the plan expects of it', page, async () => {
+  const m = await lib();
+  const { settingsSections } = await import(join(WB, 'drawup.mjs')) as Any;
+  const html = readFileSync(join(ROOT, 'play', 'index.html'), 'utf8');
+  const at = html.indexOf('var rW = (typeof window!=='), end = html.indexOf("FS.writeFile('/settings.cfg', settingsCfg);", at);
+  for (const [name, b] of Object.entries<Any>(m.BOOTS)) {
+    const ctx: Any = { window: { __omwFxOff: [] }, navigator: { deviceMemory: 8, hardwareConcurrency: 8 }, location: { search: `?stream${b.query}` },
+      ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {}, StreamFS: { engineOpts: () => [], applySetting: (s: string) => s }, OMW_FX_EFFECTS: [] };
+    vm.runInNewContext(`${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx);
+    const got = settingsSections(ctx.__out);
+    assert.deepEqual(m.cfgProblems(b, got), [], name);
+  }
+  assert.match(m.cfgProblems(m.BOOTS.room, {})[0], /web lamp ambient is null/);
+});
+
+test('the counters: a moon where he is, no shadows without him, a light the lamps turned', opts, async () => {
+  const m = await lib();
+  const at = (dx: number, dy: number, dz: number, elev: number) => ({ casts: true, stats: { light: true, dx, dy, dz, elev, frame: 9 } });
+  const none = { casts: false, stats: { light: false, frame: 9 } }, sun = at(0.9, -0.2, -0.3, 18);
+  assert.equal(m.shadowProblem('moon', 'balmora-moon', sun, at(0.15, -0.45, -0.88, 62)), null); // day 2, 01:00
+  assert.match(m.shadowProblem('moon', 'balmora-moon', sun, sun), /not where Masser is/);
+  assert.match(m.shadowProblem('moon', 'balmora-moon', sun, none), /though Masser is up/);
+  assert.equal(m.shadowProblem('moon', 'balmora-moonless', sun, none), null);
+  assert.match(m.shadowProblem('moon', 'balmora-moonless', sun, sun), /Masser is down/);
+  assert.equal(m.shadowProblem('none', 'arrille', sun, none), null);
+  assert.match(m.shadowProblem('none', 'arrille', sun, sun), /still drawn/);
+  assert.equal(m.shadowProblem('turned', 'arrille', sun, at(0.1, 0.3, -0.95, 71)), null);
+  assert.match(m.shadowProblem('turned', 'arrille', sun, sun), /turned 0\.0 degrees/);
+  assert.match(m.shadowProblem('turned', 'arrille', { casts: false }, { casts: false }), /TEST_HOOKS/);
+  assert.equal(m.shadowProblem(undefined, 'arrille', none, none), null);
+  assert.equal(m.castsNow({ frame: 8 }, { frame: 16, light: true }), true);
+  assert.equal(m.castsNow({ frame: 8, light: true }, { frame: 8, light: true }), false, 'old counters: the pass is skipped');
+  assert.ok(Math.abs(m.biggestTurn([{ dx: 0, dy: 0, dz: -1 }, { dx: 0, dy: 0, dz: -1 }, { dx: 1, dy: 0, dz: 0 }]) - 90) < 0.01);
+});
+
+test('the sheet: every look asked for, before and after, and a missing picture says so', opts, async () => {
+  const m = await lib();
+  const html = m.lookSheet([{ look: 'moonlight', view: 'docks-moon', renderer: 'webgpu', a: 'a.png', b: null, diff: null, notes: ['x < y'] }], 'T');
+  assert.match(html, /src="a\.png"/); assert.match(html, /no picture/); assert.match(html, /x &lt; y/); assert.match(html, /off until decided/);
+  assert.ok(!html.includes('contact shadows'), 'looks without rows are left out');
+});
+
+test('s2005 runs this plan: a measurement, both renderers, listed', opts, () => {
+  const s = readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8');
+  srcMatch(s, /if \(!measuring\(\)\) \{ ctx\.log\('SKIP: a measurement scenario/);
+  srcMatch(s, /from '\.\.\/light-looks\.mjs'/);
+  srcMatch(s, /wgslMisses\(c\)/, 'a missing shader fails the run');
+  srcMatch(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /^\| s2005 \| s2005-light-looks-ab\.mjs \|/m);
+});

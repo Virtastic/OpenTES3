@@ -83,12 +83,13 @@ local HIT_POS_S = 0.5
 -- Two blows in one report name a weapon only when both were the same NPC weapon's.
 function actors.noteHitPos(actor, x, y, z, by)
     if not (actor and type(x) == 'number' and type(y) == 'number' and type(z) == 'number') then return end
-    if hitPosN >= 2048 then hitPosOf, hitPosN = {}, 0 end
+    if hitPosN >= 2048 then hitPosOf, hitPosN, actors.lastBy = {}, 0, {} end
     local key = refKeyOf(actor)
     if not hitPosOf[key] then hitPosN = hitPosN + 1 end
     by = type(by) == 'string' and by ~= '' and string.lower(string.sub(by, 1, 64)) or nil
     local prev = hitPosOf[key]
     if prev and prev.by ~= by and core.getRealTime() - prev.t <= HIT_POS_S then by = nil end
+    actors.lastBy[key] = by
     hitPosOf[key] = { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5), t = core.getRealTime(), by = by }
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     print(string.format('[mp] OT3-1220 hitpos %.0f,%.0f,%.0f', hitPosOf[key].x, hitPosOf[key].y, hitPosOf[key].z)) -- s1580's contact check
@@ -104,6 +105,11 @@ local function takeHitPos(obj, hpDropped)
     return core.getRealTime() - h.t <= HIT_POS_S and { x = h.x, y = h.y, z = h.z, by = h.by } or nil
 end
 actors._takeHitPos = takeHitPos -- the Lua runner's handle (OT3-1220)
+-- Finding 639: what an NPC last wounded this actor with (nil: a player, or nobody). Every report of a wounded
+-- actor carries it (`was`), for whoever comes into the fight later: on their screen it stands whole and falls to
+-- the value we send, and ValbrandrDraugr took that fall for the player's own blow (BM_Ingmar 40).
+actors.lastBy = {}
+function actors.lastBlowBy(obj) return actors.lastBy[refKeyOf(obj)] end
 
 -- WIRE ADDRESS of an actor: content ref, or the net id of a runtime-spawned one. nil for a
 -- runtime actor the server has not named yet -- it must not travel until it can be resolved
@@ -867,7 +873,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 local okL, isLev = pcall(mp.isLevelledSpawn, obj)
                 lev = (okL and isLev == true) or nil
             end
-            mp.sendEvent('ActorDeath', {
+            mp.sendEvent('ActorDeath', shared.fell(obj, {
                 cellKey = cellKey,
                 epoch = epoch,
                 ref = actorAddr(obj) and actorAddr(obj).ref or nil,
@@ -879,7 +885,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 lev = lev,
                 -- Kill credit: every player whose hand landed a blow in the last 30 s.
                 hitters = (function() local h = actors.hittersOf(obj) return #h > 0 and h or nil end)(),
-            })
+            }))
             actors.forgetHits(obj)
             if deps.corpseFn then pcall(deps.corpseFn, obj) end -- #297: our copy is the loot
         elseif not dead then
@@ -913,7 +919,8 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 local hit = takeHitPos(obj, tracked.statsHp ~= nil and dyn.hp.c < tracked.statsHp) -- OT3-1220
                 tracked.statsHp = dyn.hp.c
                 mp.sendEvent('ActorStatsDynamic',
-                    withAddr({ cellKey = cellKey, epoch = epoch, hp = dyn.hp, mp = dyn.mp, ft = dyn.ft, hit = hit }, obj))
+                    withAddr({ cellKey = cellKey, epoch = epoch, hp = dyn.hp, mp = dyn.mp, ft = dyn.ft, hit = hit,
+                        was = dyn.hp.c < dyn.hp.b and actors.lastBlowBy(obj) or nil }, obj))
             end
         end
 
@@ -1782,7 +1789,7 @@ actors.handlers.MP_ActorStatsDynamic = function(data)
                 actors.reviveLocal(obj)
             end
         end
-        pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft, hit = data.hit }) end)
+        pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft, hit = data.hit, was = data.was }) end)
     end
 end
 
@@ -4387,6 +4394,7 @@ function actors.init(d)
         aiPackageState = actors.aiPackageState, -- ... and GetTarget, for the phase's clients
         follow = followVariant, -- OT3-271
         takeHitPos = takeHitPos, -- finding 633
+        lastBlowBy = actors.lastBlowBy, -- finding 639
         effectsOf = effectsDelta, applyEffects = function(obj, fx) applyScriptState(obj, { fx = fx }) end, -- finding 864
         standPose = function(orig, p, cellKey) return actors.grantPose(orig, p, cellKey) end,
     })

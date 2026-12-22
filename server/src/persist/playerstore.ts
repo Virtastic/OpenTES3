@@ -238,6 +238,7 @@ export interface PlayerAppearanceDoc {
 export type DynamicStatDoc = {
   c: number;
   b: number;
+  e?: number; // the points of `c` a running Fortify (+) or Drain (-) holds, 0 left out (settledBars)
 };
 
 export type ItemStateDoc = { n?: number; condition?: number; charge?: number; soul?: string; own?: true };
@@ -605,6 +606,22 @@ function mostRecentPosition(
 // Tribunal's sethealth 0. Only a harness hook (sethpbase:) raises it, and the resume that re-reads
 // the doc then gives the derived maximum back (s713: B's 515 came back 30). Returned and logged
 // (players.bases_repaired) so a run's server log says when it happened.
+/** OT3-2285 (sp-with-friends 1126): THE BAR WITHOUT ITS EFFECT. A Fortify or a Drain of Health, Magicka
+ *  or Fatigue moves the bar's current for as long as it runs (spelleffects.cpp), and a body that is
+ *  handed the bar puts the effect on again itself: with the points left in they counted twice at each
+ *  login, 90 of 100 coming back as 140 under Fortify Health 50, and 30 of 60 as 0 under Drain Health
+ *  30. Taken off as the effect's own end does: never above the maximum. A living character stays
+ *  alive, where the end of the effect would have been the death. */
+export function settledBar(k: 'hp' | 'mp' | 'ft', d: DynamicStatDoc): DynamicStatDoc {
+  if (!d.e) return d;
+  const floor = k === 'hp' ? 1 : 0;
+  return { c: k === 'hp' && d.c <= 0 ? d.c : Math.max(floor, Math.min(d.b, d.c - d.e)), b: d.b };
+}
+export function settledBars<T extends NonNullable<PlayerDoc['stats']> | undefined>(stats: T): T {
+  const d = stats?.dynamic;
+  if (!stats || !d || !(d.hp?.e || d.mp?.e || d.ft?.e)) return stats;
+  return { ...stats, dynamic: { hp: d.hp && settledBar('hp', d.hp), mp: d.mp && settledBar('mp', d.mp), ft: d.ft && settledBar('ft', d.ft) } };
+}
 export type BaseRepair = { stat: 'hp' | 'mp' | 'ft'; from: number; to: number };
 /** Bloodmoon's GMST fWereWolfHealth (playerstate.ts WEREWOLF_HEALTH is the same number). */
 export const WEREWOLF_HEALTH_MULT = 2;
@@ -999,8 +1016,9 @@ export class PlayerStore {
       loaded.equipment = eq;
     }
     // A bar above its max is a 1.7.13 leftover (a base-only restore left current where it
-    // was: prod "Control" saved magicka 50/30). Active spells are not saved, so no Fortify
-    // survives a relog to explain it; cap it here, the one door every reader comes through.
+    // was: prod "Control" saved magicka 50/30); cap it here, the one door every reader comes
+    // through. What a running Fortify explains of it comes off first (finding 1126).
+    if (loaded.stats) loaded.stats = settledBars(loaded.stats);
     const dyn = loaded.stats?.dynamic;
     if (dyn) {
       const fixed = repairBases(loaded);

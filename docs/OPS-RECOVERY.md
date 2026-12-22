@@ -128,7 +128,8 @@ The rollback puts the old images on the data the new ones wrote. Rehearsed again
 
 - **Lost for good:** base attributes and skills above 110 become 110 when their owner next logs in.
 - **Unseen until the release runs again** (kept in the record, not deleted): items in a companion's pack, an open
-  dialogue choice, a waiting escort, a quest target still owed, saved states of scripted items.
+  dialogue choice, a waiting escort, a quest target still owed, saved states of scripted items, places marked on the
+  world map.
 - **Do not restore the pre-deploy backup** for any of this: that throws away everything played since the deploy.
 - **The engine pin goes back with the images** (`deploy-compose.sh --set-pin` does it, OT3-2126). If players get
   BAD_ENGINE after a rollback, this is why.

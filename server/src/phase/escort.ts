@@ -17,6 +17,11 @@
 //     everyone else still finds the original where it always stood.
 // Non-phase-relevant followers (a hired mercenary, companions) keep the shared one-owner rule.
 //
+// WHAT THE QUEST HAD DONE BEFORE (OT3-1063 finding 762). An NPC brought in by the quest, given something
+// or set down in its own cell walks like any other: a walk is one layer of the member's fact (layers.ts
+// `walked`), laid over the rest and taken off again. An anchor whose own world lacks the NPC is lent the
+// `enabled` for the walk.
+//
 // CROSSING CELLS. The variant follows its player's avatar through doors (actors.lua follower
 // list). The peer reports ActorCellChange for it (original ref + vphase); onCellChange writes the
 // members' fact to the new cell (quietly: the screens already follow the copy's stream), re-files
@@ -40,7 +45,7 @@
 // stands as an at-rest `moved` fact --
 // vanilla leaves an abandoned NPC standing where it was left, and a fact is the one thing that
 // survives relog -- unless it never left its home cell, in which case the fork is simply dropped
-// and the NPC is back at its place for them (a same-cell `moved` cannot be held by the peer).
+// and the NPC is back at its place for them (its wait keeps where it was, finding 745).
 // Vanilla's NPC still holds its AiFollow there and walks on when the player is back, and most quests
 // order the follow ONCE (no topic re-issues it): see THE WAIT.
 //
@@ -86,13 +91,12 @@ import { msg, type Msg } from '../l10n';
 import { randomBytes } from 'node:crypto';
 import { log } from '../log';
 import { metrics } from '../metrics';
-import { standing } from './layers';
 import type { CellFacts, Fact } from './facts';
+import { layer, sameStand, standing } from './layers';
+import { stands } from './relocate';
 import type { ForeignOpts, Variant, VariantDeath, VariantStats } from './variants';
 import type { ForkPlayer } from './fork';
 
-/** Finding 708: the same place and state; what each one's quests gave the NPC is no difference. */
-const sameFact = (a: Fact | undefined, b: Fact | undefined): boolean => JSON.stringify(standing(a) ?? null) === JSON.stringify(standing(b) ?? null);
 export const ESCORT_REFUSED_TEXT = msg('srv.escort.refused');
 export const ESCORT_GRACE_MS = 120_000;
 /** Finding 414: how long after a copy was lost, or a restart of the escort refused, before the next try. */
@@ -155,9 +159,10 @@ export interface EscortDeps {
   allFacts(charId: string): Record<string, CellFacts> | undefined;
   /** Finding 683: the character whose world `charId` stands in here. Absent = their own. */
   worldOf?(charId: string, cellKey: string): string;
-  /** Writes / clears one ref's fact for every listed character. quiet: no screen deltas; skipPlayerId:
+  /** Lays the walk's own layer over each listed character's fact, or takes it off (layers.ts `walked`,
+   *  finding 762): what each one's quests did to the NPC stays theirs. quiet: no screen deltas; skipPlayerId:
    *  none for this player, whose screen follows the copy already. */
-  writeFacts(charIds: string[], cellKey: string, refKey: string, fact: Fact | undefined, quiet: boolean, skipPlayerId?: number): boolean;
+  writeFacts(charIds: string[], cellKey: string, refKey: string, fact: Fact | undefined | 'home', quiet: boolean, skipPlayerId?: number): boolean;
   keyOf(charId: string, cellKey: string): string | undefined;
   wantedKeyOf(charId: string, cellKey: string): string | undefined;
   hasRoom?(cellKey: string): boolean;
@@ -254,7 +259,7 @@ export class EscortForks {
         if (f?.t === 'forked') continue; // a fight, or a stale fork the next fork.ts sweep clears
         const still = w.at
           ? f?.t === 'moved' && f.cell === w.at.cell && f.pos[0] === w.at.x && f.pos[1] === w.at.y && f.pos[2] === w.at.z
-          : standing(f) === undefined;
+          : stands(w.home, f); // findings 708, 762: given something, brought in or set down there, it still waits
         if (!still) { this.dropWait(p.charId, refKey); continue; } // the quest moved it on, or it died
         const at = w.at?.cell ?? w.home;
         const k = `${p.charId} ${refKey}`;
@@ -294,7 +299,7 @@ export class EscortForks {
     const world = this.world(p.charId, cellKey);
     const cur = standing(this.deps.facts(world, home)?.[refKey]); // finding 708: a gift is no absence
     const own = this.deps.facts(p.charId, home)?.[refKey];
-    if (!sameFact(own, cur)) { // it stands otherwise in their own story: that one is not here
+    if (!sameStand(own, cur)) { // it stands otherwise in their own story: that one is not here
       this.count('refused');
       log('info', 'phase.escort_refused', { charId: p.charId, home, refKey, has: own?.t ?? null, party: cur?.t ?? null });
       return 'refused';
@@ -302,17 +307,24 @@ export class EscortForks {
     let fact: Fact;
     let pose: Pose | undefined;
     const id = randomBytes(6).toString('hex');
-    if (cur === undefined) {
+    let prior: Fact | undefined; // the walk's layer as it was, for `restore`
+    if (stands(home, cur) && layer(cur, 'moved')?.id === undefined) {
+      // At home, as itself: untouched, or (finding 762) brought in, given something,
+      // set down here (finding 709: a slave bought from Savile Imayn: PositionCell, AiFollow).
       if (cellKey !== home) { this.count('refused'); return 'refused'; } // nothing stands there for them
       fact = { t: 'forked', id };
+      const at = layer(cur, 'moved');
       if (last) pose = { x: last.x, y: last.y, z: last.z, rotZ: last.rotZ };
-    } else if (cur.t === 'moved' && cur.id === undefined && cur.cell === cellKey && cur.cell !== home) {
+      else if (at) pose = { x: at.pos[0], y: at.pos[1], z: at.pos[2], rotZ: at.rot[2] };
+    } else if (cur?.t === 'moved' && cur.id === undefined && cur.cell === cellKey && cur.cell !== home) {
       // Relocated earlier (or left there by an abandoned escort / a restart): it walks on from there.
+      const { under: _u, ...at } = cur;
+      prior = at;
       pose = last ? { x: last.x, y: last.y, z: last.z, rotZ: last.rotZ } : { x: cur.pos[0], y: cur.pos[1], z: cur.pos[2], rotZ: cur.rot[2] };
-      fact = { ...cur, pos: [pose.x, pose.y, pose.z], rot: [0, 0, pose.rotZ], id };
+      fact = { ...at, pos: [pose.x, pose.y, pose.z], rot: [0, 0, pose.rotZ], id };
     } else {
       this.count('refused'); // dead, disabled, in a fight, or escorted by another fork of theirs
-      log('info', 'phase.escort_refused', { charId: p.charId, home, refKey, has: cur.t });
+      log('info', 'phase.escort_refused', { charId: p.charId, home, refKey, has: cur?.t });
       return 'refused';
     }
     // Finding 515: most dialogues order the follow once. Refused for want of a slot, the order is kept
@@ -327,17 +339,17 @@ export class EscortForks {
     const listed = (this.deps.sharers?.(p) ?? [p.charId]).filter((c) => c === p.charId || this.deps.near(c, cellKey));
     const members = [...new Set([p.charId, world, ...listed.filter((c) => c !== p.charId && !this.of(c, refKey)
       && this.deps.wantedKeyOf(this.world(c, cellKey), cellKey) === mine
-      && sameFact(this.deps.facts(c, home)?.[refKey], cur))])];
+      && sameStand(this.deps.facts(c, home)?.[refKey], cur))])];
     if (!this.deps.writeFacts(members, home, refKey, fact, true)) {
-      this.restore(members, home, refKey, id, cur);
+      this.restore(members, home, refKey, id, prior);
       this.count('refused_write');
       return 'refused';
     }
     const phase = this.deps.keyOf(world, cellKey);
-    if (phase === undefined) { this.restore(members, home, refKey, id, cur); return full('not_admitted'); }
+    if (phase === undefined) { this.restore(members, home, refKey, id, prior); return full('not_admitted'); }
     const v = this.deps.requestVariant(cellKey, refKey, phase, { kind: 'escort', follow: p.id,
       ...(escortTo ? { escortTo } : {}), ...(cellKey !== home ? { from: home } : {}), ...(pose ? { pose } : {}), ...(last?.stats ? { stats: last.stats } : {}) });
-    if (!v.ok) { this.restore(members, home, refKey, id, cur); return full(v.reason ?? 'variant_refused'); }
+    if (!v.ok) { this.restore(members, home, refKey, id, prior); return full(v.reason ?? 'variant_refused'); }
     const e: Escort = { id, home, refKey, cellKey, phase, members, owner: p.charId, playerId: p.id, since: this.now(),
       ...(escortTo ? { escortTo } : {}), ...(pose ? { pose } : {}), ...(last ? { last } : {}) };
     this.escorts.set(id, e);
@@ -403,12 +415,16 @@ export class EscortForks {
     if (!fact) return;
     for (const w of worlds) {
       if (e.members.includes(w) || this.of(w, e.refKey) || this.rejoin(e, w)) continue;
-      const has = standing(this.deps.facts(w, e.home)?.[e.refKey]);
-      if (has !== undefined && !this.holds(w, e.home, e.refKey, e.id)) continue; // a story of their own about the NPC
+      const has = this.deps.facts(w, e.home)?.[e.refKey];
+      // A story of their own about the NPC (dead, hidden, in a fight, elsewhere). Finding 762: where only the
+      // walker's quest brought it in, the world is lent that too, for the walk.
+      if (!this.holds(w, e.home, e.refKey, e.id) && !stands(e.home, has)) continue;
+      const brought = layer(fact, 'enabled') !== undefined && !layer(has, 'enabled');
       e.members.push(w);
       (e.joined ??= new Set()).add(w);
       this.mark(w, e.refKey, { home: e.home, joined: true });
-      this.deps.writeFacts([w], e.home, e.refKey, fact, false, e.playerId);
+      const { under: _u, ...walk } = fact as Fact & { under?: Fact };
+      this.deps.writeFacts([w], e.home, e.refKey, brought ? { ...walk, under: { t: 'enabled', lent: true } } as Fact : walk as Fact, false, e.playerId);
       this.count('gathered');
       log('info', 'phase.escort_gathered', { id: e.id, refKey: e.refKey, cellKey, charId: w });
     }
@@ -427,7 +443,10 @@ export class EscortForks {
     if (!this.holds(c, e.home, e.refKey, e.id)) return false;
     if (this.deps.waits && !this.deps.waits(c)?.[e.refKey] && !this.guest(c, e.refKey)) return false;
     const fact = e.members.map((m) => this.deps.facts(m, e.home)?.[e.refKey]).find((f) => (f?.t === 'forked' || f?.t === 'moved') && f.id === e.id);
-    if (fact && !sameFact(this.deps.facts(c, e.home)?.[e.refKey], fact)) this.deps.writeFacts([c], e.home, e.refKey, fact, false);
+    if (fact && !sameStand(this.deps.facts(c, e.home)?.[e.refKey], fact)) {
+      const { under: _u, ...walk } = fact as Fact & { under?: Fact };
+      this.deps.writeFacts([c], e.home, e.refKey, walk as Fact, false);
+    }
     if (c === e.owner) e.members.unshift(c); else e.members.push(c); // the first one's script re-orders the walk (start)
     this.keepWait([c], e.home, e.refKey, e.cellKey, e.pose, e.escortTo);
     this.count('rejoined');
@@ -647,7 +666,7 @@ export class EscortForks {
             continue;
           }
           if (f.t !== 'moved' || f.id === undefined) continue;
-          const { id: _drop, ...rest } = f;
+          const { id: _drop, under: _u, ...rest } = f;
           this.deps.writeFacts([p.charId], home, refKey, rest, false);
           this.count('stale');
           log('info', 'phase.escort_stale', { charId: p.charId, home, refKey, at: f.cell });
@@ -666,7 +685,7 @@ export class EscortForks {
     if (e.members.some((c) => this.walks(e, c)) || !e.owner) return false;
     if (![...this.deps.online()].some((p) => p.charId === e.owner)) return false; // away: the copy waits for them
     const f = this.deps.facts(e.owner, e.home)?.[e.refKey];
-    const rest = f?.t === 'moved' && f.id === undefined ? f : undefined;
+    const rest: Fact | undefined = f?.t === 'moved' && f.id === undefined ? { t: 'moved', cell: f.cell, pos: f.pos, rot: f.rot, ...(f.here ? { here: f.here } : {}) } : undefined;
     this.escorts.delete(e.id);
     this.deps.retireVariant(e.cellKey, e.refKey, e.phase, 'escort_arrived');
     this.deps.writeFacts(e.members, e.home, e.refKey, rest, false);
@@ -697,12 +716,12 @@ export class EscortForks {
       for (const [refKey, g] of Object.entries(this.deps.guests?.(p.charId) ?? {})) {
         const f = this.deps.facts(p.charId, g.home)?.[refKey];
         if (f && (f.t === 'forked' || f.t === 'moved') && f.id !== undefined) continue; // it still runs (or the sweeps above and fork.ts clear it)
-        const at = f?.t === 'dead' ? g.died : f?.t === 'moved' ? f.cell : undefined;
+        const at = f?.t === 'dead' ? g.died : f?.t === 'moved' && f.cell !== g.home ? f.cell : undefined;
         // Another fact, their own kill, or a quest of theirs by now (a death they saw is still not theirs).
         if (at === undefined || (f?.t === 'moved' && this.theirs(p.charId, g.home, refKey))) { this.mark(p.charId, refKey, undefined); continue; }
         if (this.deps.near(p.charId, at)) continue;
         this.mark(p.charId, refKey, undefined);
-        this.deps.writeFacts([p.charId], g.home, refKey, undefined, false);
+        this.deps.writeFacts([p.charId], g.home, refKey, 'home', false);
         this.count('guest_home');
         log('info', 'phase.escort_guest_home', { charId: p.charId, home: g.home, refKey, was: f!.t, at });
         n++;

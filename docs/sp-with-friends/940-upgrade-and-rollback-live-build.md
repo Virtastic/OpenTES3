@@ -31,3 +31,7 @@
 - A changed content **list** re-keys every record at the first join. With 3009 heavy characters that took 10.7 s, longer than the sim
   peer's 10 s to sign in, so its first try is refused. This release changes no file name in the list.
 - The new-field list is kept by hand, but the test fails when a field of `PlayerDoc` or `CellDoc` is missing from it.
+- **Again on the merged branch, 2026-12-22:** two differences came in since, both meant. A player's magicka and fatigue keep
+  their share of the bar when the login works out the maximum again (1121; the live build kept the number), and the friend
+  list also says the player's own visibility and open party invites (1100, 1101). New in the record: `mapShown` (558), which
+  the live build ignores and keeps. A private fight that was running at the restart is over, on either build.

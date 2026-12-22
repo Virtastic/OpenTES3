@@ -115,3 +115,17 @@ test('indoors in a fight with everybody, the one they fight goes there: Dagoth U
   await put(a);
   assert.equal(orders(w).length, 1, 'the order was dropped');
 });
+
+// Finding 709: Savile Imayn sells a slave: 1000 gold, PositionCell to the foot of the stairs in the same
+// cellar, slaveStatus 2, and slavescript's AiFollow Player.
+test('finding 709: set down in the same cell and then told to follow, it follows from that place', async (t) => {
+  const w = await questWorld(t, { [NPC]: 'manilian scerius' }, { tables: HOMES });
+  w.server.world.acceptScriptOrders = true; // [sharing] scriptClasses on
+  const a = await w.join('Ada'), b = await w.join('Bo');
+  await place(w, a, SPOT);
+  a.c.sendEvent('ScriptEffect', { ref: R(NPC), cellKey: CELL, kind: 'ai', args: { package: 'follow', target: 'player', order: true, x: 0, y: 0, z: 0 }, script: 'slavescript' });
+  await settle(400);
+  await w.reread();
+  assert.deepEqual(rows(w).map((v) => [v['phase'] === phaseOf(w, a), v['follow'], v['pose']]), [[true, a.id, { ...SPOT, rotZ: 1.5 }]], 'one copy, at the stairs, behind its owner');
+  assert.equal(phaseOf(w, b), undefined, 'the stranger still finds the slave for sale');
+});

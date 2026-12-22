@@ -123,7 +123,7 @@ namespace MWRender
         /// OT3-1306 / OT3-1315 / OT3-1147 / OT3-1356: the realistic water's uniforms for this frame.
         struct Look
         {
-            osg::Vec4f mLook; // x caustics, y colour on, z foam
+            osg::Vec4f mLook; // x caustics, y colour on, z foam, w shore tint
             osg::Vec3f mAbsorb; // per unit
             osg::Vec3f mDeep;
             osg::Vec3f mUnderwaterColour;

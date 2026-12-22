@@ -318,6 +318,7 @@ namespace OmwWgpu
             std::uint32_t version = 0, width = 0, height = 0;
         };
         bool valid = false;
+        std::uint8_t refused = 0; // OT3-2277: when not: why (wg_perf.hpp Unkept)
         std::vector<Source> sources;
         std::vector<Texture> textures;
         std::vector<std::uint32_t> dirtyList; // the sources the bridge set dirty (drawKept clears them)
@@ -498,6 +499,8 @@ namespace OmwWgpu
         bool inFrame() const;
         // OT3-2084: draws skipped so far whose pipeline is still compiling and will land (it only grows).
         std::uint64_t waitingDraws() const;
+        // Finding 829: the last frame left such a draw out.
+        bool pictureWaiting() const;
         // Draws skipped so far for want of a pipeline: those, and the ones whose pipeline failed (OT3-2100).
         std::uint64_t deferredDraws() const;
         // OT3-1653: whether the texture is on the GPU as `src` describes it (its bytes are not needed again).

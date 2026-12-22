@@ -699,6 +699,48 @@ function worldmp.isNetRecord(netId)
     return netToLocal[netId] ~= nil
 end
 
+-- OT3-1063 finding 906: THE ITEM A MADE PIECE WAS ENCHANTED FROM. The engine's enchanting copies the
+-- whole base record; what travels is what Lua can read of the copy, and that leaves out the body parts
+-- armour and clothes are drawn with, the silver of a silver blade and the script. Built from the fields
+-- alone, a cuirass was worn and not seen: a bare chest on every other screen, and on its maker's own
+-- after the next login. The base has the same type and mesh, and everything enchanting leaves alone.
+local MADE_FROM_BASE = { armor = true, clothing = true, weapon = true }
+local BASE_SAME = { 'icon', 'weight', 'value', 'health', 'baseArmor', 'chopMinDamage', 'chopMaxDamage',
+    'slashMinDamage', 'slashMaxDamage', 'thrustMinDamage', 'thrustMaxDamage', 'speed', 'reach' }
+-- The scripts that only say what the wearer has on (a Legion or Ordinator uniform, the Hlaalu disguise,
+-- the Bal Molagmer gloves). No other script comes back with a made piece, as before (wire F1).
+local WORN_SCRIPTS = { legionuniform = true, ordinatoruniform = true, disguisedarmor = true, glovescript = true }
+
+local madeFromId = {} -- server record id -> the content record it was built from (s2021)
+
+-- (pure) The content record among `records` that `data` was made from, and whether everything they can
+-- share is equal; nil when no piece of that type has that mesh. Of two alike, the one without a script.
+function worldmp.madeFrom(data, records)
+    local best, bestScore, bestPlain, bestExact
+    for _, rec in ipairs(records) do
+        if rec.type == data.type and rec.model == data.model and not isDynamicId(rec.id)
+            and (rec.enchant == nil or rec.enchant == '') then
+            local score, exact = 0, true
+            for _, field in ipairs(BASE_SAME) do
+                local v = data[field]
+                if v ~= nil then
+                    local w = rec[field]
+                    if v == w or (type(v) == 'number' and type(w) == 'number' and math.abs(v - w) < 1e-4) then
+                        score = score + 1
+                    else
+                        exact = false
+                    end
+                end
+            end
+            local plain = rec.mwscript == nil or rec.mwscript == ''
+            if best == nil or score > bestScore or (score == bestScore and plain and not bestPlain) then
+                best, bestScore, bestPlain, bestExact = rec, score, plain, exact
+            end
+        end
+    end
+    return best, bestExact == true
+end
+
 local function applyRecord(entry)
     local netId = entry.recordNetId
     if type(netId) ~= 'string' or netToLocal[netId] then return end
@@ -740,6 +782,15 @@ local function applyRecord(entry)
             end
         end
         data.effects = effects
+    end
+    if MADE_FROM_BASE[entry.kind] then -- finding 906
+        local okB, base, exact = pcall(worldmp.madeFrom, data, draftType.records)
+        if okB and base then
+            local script = exact and type(base.mwscript) == 'string' and base.mwscript or ''
+            data.template = base
+            madeFromId[entry.recordNetId] = base.id
+            data.mwscript = WORN_SCRIPTS[string.lower(script)] and script or ''
+        end
     end
     local ok, rec = pcall(function()
         return world.createRecord(draftType.createRecordDraft(data))
@@ -1401,7 +1452,11 @@ end
 
 -- Mint an ENCHANTED item: enchantment record + an armor record that references it, which
 -- is the case where a raw local id would poison the peer twice over.
+-- `name@base` enchants that armour of the content files instead, as the engine does: its whole record,
+-- another name and capacity and the enchantment (finding 906).
 function worldmp.testCreateEnchanted(name)
+    local base = nil
+    if name:find('@', 1, true) then name, base = name:match('^(.-)@(.+)$') end
     local effectId = nil
     pcall(function()
         for _, rec in ipairs(core.magic.effects.records) do
@@ -1427,6 +1482,10 @@ function worldmp.testCreateEnchanted(name)
         return nil
     end
     local okA, armor = pcall(function()
+        if base then
+            return world.createRecord(types.Armor.createRecordDraft({ template = types.Armor.records[base],
+                name = name, enchantCapacity = 40, enchant = ench.id }))
+        end
         return world.createRecord(types.Armor.createRecordDraft({
             name = name,
             model = 'meshes/marker_error.osgt',
@@ -1460,7 +1519,7 @@ function worldmp.describeRecord(recordId)
     for _, entry in ipairs(RECORD_KIND_OF_TYPE) do
         local ok, rec = pcall(function() return entry.t.records[recordId] end)
         if ok and rec then
-            local out = { kind = entry.kind, name = rec.name or '' }
+            local out = { kind = entry.kind, name = rec.name or '', base = madeFromId[localToNet[recordId]] }
             local okc, cost = pcall(function() return rec.cost end)
             if okc and cost then out.cost = cost end
             local oke, enchant = pcall(function() return rec.enchant end)

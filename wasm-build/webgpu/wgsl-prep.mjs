@@ -77,6 +77,9 @@ export const FRAME_BLOCK = {
     // OT3-1065 SW2 (r3): shadow PCF taps and texel size (shadow.cpp, on the shadowed scene): frame
     // uniforms, not defines, so they add no WebGPU permutation. 500 -> 508 bytes, still one 512 block.
     ['shadowPcfTaps', 'float'], ['shadowMapTexel', 'float'],
+    // OT3-1178: the lamp shadows' look-up in a room (shadow.cpp). The last free 4 of the 512 bytes: one more
+    // member makes two slices of it.
+    ['shadowLampBias', 'float'],
   ],
 };
 export const FRAME_PAD = 'omw_framePad_';

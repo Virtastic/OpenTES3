@@ -39,3 +39,15 @@ test('s1420 on the retail masters: the stairs script, the four objects and the r
   }
   assert.deepEqual(keys, m.REFKEYS, 'the fact keys the scenario logs are the objects\' refKeys');
 });
+
+// The sim peer holds the room, so the server keeps a client's Enable and Disable there only for a phase ref
+// (worldstate.ts `enabled`, world.enabled_peer_only). Without these rows the force field was back after a
+// relog, and the stairs' script, at its last state, never took it away again.
+test('s1420 on the retail masters: the bridges, the glow, the force field and the stairs are phase refs', { skip: skipRetail(FILE) }, async () => {
+  const { files } = await retail();
+  const { scan } = await import('../tools/scan-quests.mjs' as string) as { scan: (f: string[]) => { refs: Record<string, Record<string, { ops: string[] }>> } };
+  const room = scan(files).refs['vivec, puzzle canal, center'] ?? {};
+  const ops = (k: string) => [...(room[k]?.ops ?? [])].sort();
+  assert.deepEqual([ops('c:270744:0'), ops('c:270743:0')], [['disable', 'enable'], ['disable', 'enable']], 'the bridges are hidden, then shown');
+  assert.deepEqual([ops('c:477493:0'), ops('c:477492:0'), ops('c:209792:0')], [['disable'], ['disable'], ['disable']], 'the glow, the field and the stairs go');
+});

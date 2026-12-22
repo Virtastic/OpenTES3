@@ -100,6 +100,7 @@ local function pushMessage(data)
         -- OT3-650: a faction channel line names its faction and the speaker's rank (1-based).
         faction = type(data.faction) == 'string' and data.faction or nil,
         rank = tonumber(data.rank),
+        refused = type(data.line) == 'string' and data.line or nil, -- finding 1111: our own line, not delivered
         at = at, replay = data.replay == true or nil, -- the page keeps lines over a reload and needs the same test
     }
     if #chatHistory > CHAT_LOG_MAX then table.remove(chatHistory, 1) end
@@ -2603,6 +2604,7 @@ local script = {
         MP_ForgetDeclared = function(data) identity.forgetDeclared(data and data.kind) end,
         MP_SelfName = function(data) identity.applyServerName(data) end, -- OT3-988
         MP_ForgetSpells = function(data) identity.forgetSpells(data and data.ids) end,
+        MP_BodyNow = function() identity.bodyNow() end, -- finding 987
         MP_SpellMinted = function(data)
             pcall(function()
                 types.Actor.spells(self):add(data.id)

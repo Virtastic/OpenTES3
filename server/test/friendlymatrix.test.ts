@@ -7,6 +7,7 @@
 //   engine  mwmp/playersides.hpp, compiled here with the host c++: whom a swing or a shot can meet, and
 //           whether a harmful effect lands
 //   server  core/combat.ts with the real pvp plugin: every kind of spell cast at another player
+//   scripts the sim peer's Lua, one row per way to act (played in wasm-build/lua-tests/run.lua)
 // plus wiring checks that pin where the engine asks.
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
@@ -59,10 +60,14 @@ const mayHarm = (a: Who, t: Who): boolean => {
   return sa === 0 || st === 0 || sa === st || agreed(sa, st);
 };
 const ROWS = WHO.flatMap((attacker) => WHO.filter((t) => t !== 'trap').map((target) => ({ attacker, target, harm: mayHarm(attacker, target) })));
+// A companion is of one of two kinds: somebody unique, whom a stranger may fight in a copy of their own, or a
+// hireling, a pack animal or a commanded creature, of whom there is no copy. My party never fights either.
+const PARTY: Record<number, number> = { 1: 7, 2: 7 };
+const sameParty = (a: Who, t: Who): boolean => PARTY[sideOf(a)] !== undefined && PARTY[sideOf(a)] === PARTY[sideOf(t)];
+const BLOWS = ROWS.flatMap((r) => (r.target.endsWith('Companion') ? [true, false] : [false]).map((copy) => ({ ...r, copy })));
 
 function driver(): string {
   const idx = (w: Who) => WHO.indexOf(w) + 1;
-  const isSummon = (w: Who) => w.endsWith('Summon') || w === 'mySummon';
   return `
 #include "playersides.hpp"
 #include <cstdio>
@@ -76,9 +81,9 @@ static int side(int body)
         body, [](int b) { const auto it = players.find(b); return it == players.end() ? 0 : it->second; },
         [](int b) { const auto it = masters.find(b); return it == masters.end() ? std::vector<int>{} : it->second; });
 }
-struct Row { int attacker, target; bool targetIsPlayer, targetIsSummon; };
+struct Row { int attacker, target; bool canBecomeCopy, sameParty; };
 static const Row rows[] = {
-${ROWS.map((r) => `    { ${idx(r.attacker)}, ${idx(r.target)}, ${PLAYER[r.target] !== undefined}, ${isSummon(r.target)} },`).join('\n')}
+${BLOWS.map((r) => `    { ${idx(r.attacker)}, ${idx(r.target)}, ${r.copy}, ${sameParty(r.attacker, r.target)} },`).join('\n')}
 };
 int main()
 {
@@ -88,7 +93,7 @@ int main()
     {
         const int a = side(r.attacker), t = side(r.target);
         const bool may = MWMP::playerSidesMayFight(a, t, pairs.allowed(a, t));
-        std::printf("%d %d\\n", may ? 1 : 0, MWMP::strikePassesBy(may, r.targetIsPlayer, r.targetIsSummon) ? 1 : 0);
+        std::printf("%d %d\\n", may ? 1 : 0, MWMP::strikePassesBy(may, r.canBecomeCopy, r.sameParty) ? 1 : 0);
     }
 }
 `;
@@ -111,13 +116,14 @@ test('engine: whom a swing or a shot can meet, and whether harm lands, for every
     const run = spawnSync(bin, [], { encoding: 'utf8' });
     assert.equal(run.status, 0);
     const got = run.stdout.trim().split('\n').map((l) => l.split(' ').map(Number));
-    assert.equal(got.length, ROWS.length);
-    ROWS.forEach((r, i) => {
+    assert.equal(got.length, BLOWS.length);
+    BLOWS.forEach((r, i) => {
       assert.equal(got[i]![0] === 1, r.harm, `${r.attacker} -> ${r.target}: harm lands`);
       // A body that can neither be harmed nor become a private copy is not there for the blow: it goes on to
-      // whoever stands behind. A companion is met: its copy may be fought (forkrule.lua decides).
-      const passes = !r.harm && !r.target.endsWith('Companion');
-      assert.equal(got[i]![1] === 1, passes, `${r.attacker} -> ${r.target}: a blow passes by`);
+      // whoever stands behind. A stranger's quest companion is met: its copy may be fought (forkrule.lua decides).
+      // Finding 971: a friend's is not, nor is a hireling: that blow is refused, and it is lost to the enemy.
+      const passes = !r.harm && (!r.copy || sameParty(r.attacker, r.target));
+      assert.equal(got[i]![1] === 1, passes, `${r.attacker} -> ${r.target}${r.copy ? ' (unique)' : ''}: a blow passes by`);
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -127,7 +133,8 @@ test('engine: whom a swing or a shot can meet, and whether harm lands, for every
 test('finding 961: the sim peer asks before a player\'s swing, arrow or thrown weapon picks its victim', srcOpts, () => {
   const util = fnOf(read('mwmechanics', 'actorutil.cpp'), 'bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target)');
   srcMatch(util, /if \(!MWMP::isSimPeer\(\)/, 'clients and single player: vanilla');
-  srcMatch(util, /MWMP::strikePassesBy\(playerSidesMayFight\(attacker, target\)/);
+  srcMatch(util, /const bool copy = !MWMP::isAvatar\(body\) && !MWMP::summonerOf\(body\)\.isSet\(\) && forksForStriker\(target\);/);
+  srcMatch(util, /MWMP::strikePassesBy\(false, copy, party > 0 && party == MWMP::partyOfPlayer\(playerSide\(target\)\)\);/);
   const contact = fnOf(read('mwmechanics', 'combat.cpp'), 'std::pair<MWWorld::Ptr, osg::Vec3f> getHitContact(');
   const skip = contact.search(/if \(whyNot && strikePassesBy\(actor, target\)\)/);
   assert.ok(skip > 0 && skip < contact.indexOf('MWMP::meleeContactBetter('), 'before the nearest body is chosen');
@@ -169,6 +176,41 @@ test('finding 966: the blast of an enchanted strike goes the way of its blow, fo
   srcMatch(read('mwmp', 'luabindings.cpp'), /e\["splash"\] = s\.mSplash;/);
   const lua = (f: string) => readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', f), 'utf8');
   srcMatch(lua('avatars.lua'), /pcall\(land, id, s\.victim, s\.item, s\.indexes, s\.splash\)/);
+});
+
+// The sim peer's scripts judge what the engine's rule leaves to them. One row per way to act; the behaviour is in
+// wasm-build/lua-tests/run.lua under the finding named, this pins that the place asked is still there.
+const LUA = (f: string) => readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', f), 'utf8');
+const SCRIPT_GATES: { way: string; finding: number; file: string; asks: RegExp }[] = [
+  { way: 'a blow at a player: damage, fatigue, knockdown', finding: 960, file: 'avatar.lua',
+    asks: /if not pvp\.allows\(attack\.attacker\) then sayVeto\('pvp pair not listed', attack\); return false end/ },
+  { way: 'an effect on a player: a heal or a buff stays, harm goes', finding: 960, file: 'avatar.lua',
+    asks: /not pvp\.allows\(sp\.caster\) and pvp\.harms\(sp\) then drop/ },
+  { way: 'a blow at a companion or a commanded creature', finding: 963, file: 'companion.lua',
+    asks: /if attack\.attacker and mayFight and mayFight\(attack\.attacker, self\.object\) == false then[\s\S]{0,200}?return false/ },
+  { way: 'a harmful spell or a Dispel at a companion or a summon', finding: 965, file: 'combat.lua',
+    asks: /if others and \(combat\.effectHarms\(e\) or \(string\.lower\(tostring\(e\.id\)\) == 'dispel'/ },
+  { way: 'Command, Frenzy, Calm, Demoralize, Rally at a companion or a summon', finding: 964, file: 'combat.lua',
+    asks: /if combat\.anothers\(victim, attackerId\) and \(id == 'commandcreature' or id == 'frenzycreature'/ },
+  { way: 'the blast of an enchanted strike on a peaceful bystander', finding: 966, file: 'combat.lua',
+    asks: /if splash then hitOrFork\(victim, data\); return end/ },
+  { way: 'a spell at a story character', finding: 967, file: 'combat.lua',
+    asks: /if not story\.open and not combat\.storyMayHurt\(victim, data\.attackerId\) then/ },
+  { way: 'my own stray blow at my companion', finding: 968, file: 'companion.lua',
+    asks: /info\.friendlyHits = true, countFriendly\(aid, by == 'leader' or info\.party\)/ },
+  { way: 'a duel between two worlds', finding: 970, file: 'global.lua',
+    asks: /if #keys > 0 and av\.pvpAble\[string\.format\('%\.0f', id\)\] then keys\[#keys \+ 1\] = 'pvp' end/ },
+];
+test('scripts: every way to act on somebody asks the rule, and the Lua runner plays it', srcOpts, () => {
+  const runner = join(ROOT, 'wasm-build', 'lua-tests', 'run.lua');
+  const run = existsSync(runner) ? readFileSync(runner, 'utf8') : undefined;
+  for (const g of SCRIPT_GATES) {
+    srcMatch(LUA(g.file), g.asks, `${g.way} (${g.file})`);
+    if (run !== undefined) assert.ok(new RegExp(`check\\(['"](finding )?${g.finding}:`).test(run), `${g.way}: finding ${g.finding} in run.lua`);
+  }
+  // Nobody starts a fight, whoever asks for it, between two sides that may not have one.
+  srcMatch(read('mwmechanics', 'mechanicsmanagerimp.cpp'),
+    /if \(MWMP::isAvatar\(ptr\.getCellRef\(\)\.getRefNum\(\)\) \|\| !playerSidesMayFight\(ptr, target\)\)\s*return;/);
 });
 
 // ------------------------------------------------------------------ spells cast at another player

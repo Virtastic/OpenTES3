@@ -288,12 +288,15 @@ local function snapDynamic()
     -- and the record's maximum is what the next login writes back: rounded to a whole point here, each
     -- level lost or gained up to half a point there, for good. The other two are derived again by the
     -- engine from the attributes.
-    local function stat(s, unit)
+    -- Finding 1126: `e`, the points of the current a running Fortify or Drain holds, so that the next
+    -- login does not count them twice.
+    local function stat(s, unit, name)
         local c, b = math.floor(s.current + 0.5), math.floor(s.base * unit + 0.5) / unit
         if s.current <= s.base then c = math.min(c, b) end
-        return { c = c, b = b }
+        local fort, drain = shared.barEffects(Actor, self, name)
+        return { c = c, b = b, e = fort ~= drain and fort - drain or nil }
     end
-    return { hp = stat(d.health(self), 10), mp = stat(d.magicka(self), 1), ft = stat(d.fatigue(self), 1) }
+    return { hp = stat(d.health(self), 10, 'health'), mp = stat(d.magicka(self), 1, 'magicka'), ft = stat(d.fatigue(self), 1, 'fatigue') }
 end
 
 -- WHAT THE CLIENT HEALED, MEASURED PER FRAME. While the peer's avatar rules our bars
@@ -519,16 +522,20 @@ trackLocalChange = function()
     local resting = false
     if tracked.ft.restOnly then pcall(function() resting = I.UI.getMode() == 'Rest' end) end
     for _, t in pairs(tracked) do
-        local ok, cur, mod = pcall(function()
+        local ok, cur, base = pcall(function()
             local s = Actor.stats.dynamic[t.stat](self)
-            return s.current, s.modifier or 0
+            return s.current, s.base
         end)
         if t.skip and (t.skip > 0 or core.getRealTime() < (t.skipUntil or 0)) then -- OT3-175: the resurrect's frame(s)
             t.skip = math.max(0, t.skip - 1); ok = false; t.prev = nil
             if t.skip == 0 and core.getRealTime() >= (t.skipUntil or 0) then t.skip = nil end
         end
-        if ok and cur and t.prev and (resting or not t.restOnly) then
-            local d = (cur - t.prev) - (mod - (t.prevMod or mod))
+        -- Finding 1125: what a Fortify or a Drain did to the bar is no heal and no spend: the avatar
+        -- runs its own copy of the effect.
+        local fort, drain
+        if ok and cur and (resting or not t.restOnly) then fort, drain = shared.barEffects(Actor, self, t.stat) end
+        if fort and t.prev then
+            local d = cur - shared.barAfterEffects(t.prev, base, t.fort or fort, t.drain or drain, fort, drain)
             if t.restoreId and t.at then
                 local r = equipRestoreRate(simNow)[t.restoreId]
                 if r and r > 0 then d = d - r * math.max(0, simNow - t.at) end
@@ -536,7 +543,7 @@ trackLocalChange = function()
             if d > 0 or not t.gainsOnly then t.delta = t.delta + d end
             if resting and d > 0 and t == tracked.hp then restHeal.n, restHeal.at = restHeal.n + d, core.getRealTime() end
         end
-        if ok and cur then t.prev = cur; t.prevMod = mod; t.at = simNow end
+        if ok and cur then t.prev = cur; t.fort = fort; t.drain = drain; t.at = simNow end
     end
 end
 
@@ -646,6 +653,16 @@ local function snapSpells()
         heldSpells[string.lower(tostring(spell.id))] = true
     end
     return set
+end
+
+-- Finding 987: A STAGE'S SPELLS GO WITH IT. A quest line or a transformation that gives or takes spells wrote its
+-- stage at once and its spells at the next look, up to a second later: a page closed or reloaded in between was
+-- cured by the journal and a vampire for good, or had PCVampire 1 and none of the powers. Asked for by quests.lua
+-- in the frame of the stage; looked at again for a second, since the script a line starts runs a frame later.
+local bodyUntil = nil
+function identity.bodyNow()
+    bodyUntil = 0 -- from the next tick's clock
+    nextAt.progression = 0
 end
 
 -- Spellbook add/remove diff (the 1 s progression cadence; also from the acquisition pass when a
@@ -1153,7 +1170,7 @@ function identity.tick(now)
         pendingWolfBar = nil
         pcall(function()
             local hp = Actor.stats.dynamic.health(self)
-            hp.current = math.max(1, math.min(bar.c, hp.base + (hp.modifier or 0)))
+            hp.current = math.max(1, shared.barOnBody(Actor, self, 'health', math.min(bar.c, hp.base), hp.base))
         end)
     end
 
@@ -1340,6 +1357,8 @@ function identity.tick(now)
     step('identity.progression', function()
         if baselineReady and now >= nextAt.progression then
             nextAt.progression = now + INTERVALS.progression
+            if bodyUntil == 0 then bodyUntil = now + 1 end
+            if bodyUntil and now < bodyUntil then nextAt.progression = now + 0.1 else bodyUntil = nil end -- finding 987
             talkedToTick()
             local prog = snapProgression()
             -- Finding 063: a corpse's base is missing its abilities' share; never declared.
@@ -1717,7 +1736,12 @@ end
 -- id like the selection), restored with the selection (mp.setQuickKeys / mp.setMapNotes) once
 -- the inventory has landed. Nothing is read before that restore, so an empty engine never
 -- overwrites the stored set. Nothing happens on an engine without the bindings.
-local QUICK_KEYS, MAP_NOTES_MAX, NOTE_LEN, CELL_LEN = 9, 256, 256, 128
+local QUICK_KEYS, MAP_NOTES_MAX, CELL_LEN = 9, 256, 128
+-- Finding 628: the engine's note box takes any length, and 256 bytes of each were kept. A note keeps
+-- 1024 now, while all notes together are at most LONG bytes over that old 256 each: the whole list goes
+-- out in one message on every change, and one over [limits] maxMsgBytes (256 KB) drops the socket.
+-- playerstate.ts refuses a list over the same limits.
+local NOTE = { MAX = 1024, SHORT = 256, LONG = 32768 }
 local pendingUi = nil -- { keys=, notes= } from the record, applied with the selection
 function identity.quickKeyList(raw)
     local out = {}
@@ -1747,13 +1771,16 @@ function identity.utf8Cut(s, n)
     return string.sub(s, 1, cut)
 end
 function identity.mapNoteList(raw)
-    local out = {}
+    local out, room = {}, NOTE.LONG
     if type(raw) ~= 'table' then return out end
     for _, e in ipairs(raw) do
         if #out >= MAP_NOTES_MAX then break end
         if type(e) == 'table' and type(e.cell) == 'string' and e.cell ~= '' and #e.cell <= CELL_LEN
             and type(e.x) == 'number' and type(e.y) == 'number' and e.x == e.x and e.y == e.y then
-            out[#out + 1] = { cell = e.cell, x = e.x, y = e.y, note = identity.utf8Cut(tostring(e.note or ''), NOTE_LEN) }
+            local note = identity.utf8Cut(tostring(e.note or ''), NOTE.MAX)
+            if #note - NOTE.SHORT > room then note = identity.utf8Cut(note, NOTE.SHORT) end
+            room = room - math.max(0, #note - NOTE.SHORT)
+            out[#out + 1] = { cell = e.cell, x = e.x, y = e.y, note = note }
         end
     end
     return out
@@ -2095,6 +2122,8 @@ function identity.applyRecord(record)
     local live = record.sameEngine and liveSheet() or nil -- finding 556: before the rebuild below
     if live then
         record._told = keepLiveSheet(record, live)
+        record.statSpells = {} -- finding 987: these numbers were read with the book of this engine
+        for id in pairs(live.spells) do record.statSpells[#record.statSpells + 1] = id end
         if extrasOwn then keepLiveExtras(record) end -- finding 598
     elseif not record.sameEngine then heldSpells = {} end
     sheetOwn, extrasOwn = false, false -- until this restore is done the numbers here are nobody's
@@ -2143,8 +2172,10 @@ function identity.abilityRestoreShift(record)
             end
         end
     end)
+    -- Finding 987: the points inside the numbers are those of the book they were taken with, which a stored
+    -- tail may have moved on from; the spells put back below bring their own.
     local ids = {}
-    for _, id in pairs(record.spells) do ids[#ids + 1] = id end
+    for _, id in pairs(type(record.statSpells) == 'table' and record.statSpells or record.spells) do ids[#ids + 1] = id end
     local ability = core.magic.SPELL_TYPE and core.magic.SPELL_TYPE.Ability
     return shared.abilityRestoreShift(active, ids, function(id)
         local ok, effects = pcall(function()
@@ -2212,7 +2243,7 @@ local function applyPhase2(record)
                 pcall(function() mult = tonumber(core.getGMST('fWereWolfHealth')) or 2 end)
                 d.health(self).base = shared.wolfRestoreBase(dyn.hp.b, true, alreadyWolf, mult)
                 local cur = (dyn.hp.c > 0) and dyn.hp.c or math.max(1, math.floor(dyn.hp.b * 0.1))
-                d.health(self).current = math.min(cur, d.health(self).base)
+                d.health(self).current = shared.barOnBody(Actor, self, 'health', math.min(cur, d.health(self).base), d.health(self).base)
                 if not alreadyWolf then pendingWolfBar = { c = cur } end
             elseif dyn.hp then
                 -- NEVER RESTORE A CORPSE. Death is a flush point, so a player who died and
@@ -2222,10 +2253,12 @@ local function applyPhase2(record)
                 -- at the spot they died, so a bad spot became a loop across rejoins. They
                 -- already paid for that death. Back at a sliver of health, where they fell.
                 d.health(self).base = dyn.hp.b
-                d.health(self).current = (dyn.hp.c > 0) and dyn.hp.c or math.max(1, math.floor(dyn.hp.b * 0.1))
+                -- Finding 1126: what runs on this body already (a reconnect without a reload) is on top.
+                d.health(self).current = shared.barOnBody(Actor, self, 'health',
+                    (dyn.hp.c > 0) and dyn.hp.c or math.max(1, math.floor(dyn.hp.b * 0.1)), dyn.hp.b)
             end
-            if dyn.mp then d.magicka(self).base = dyn.mp.b; d.magicka(self).current = dyn.mp.c end
-            if dyn.ft then d.fatigue(self).base = dyn.ft.b; d.fatigue(self).current = dyn.ft.c end
+            if dyn.mp then d.magicka(self).base = dyn.mp.b; d.magicka(self).current = shared.barOnBody(Actor, self, 'magicka', dyn.mp.c, dyn.mp.b) end
+            if dyn.ft then d.fatigue(self).base = dyn.ft.b; d.fatigue(self).current = shared.barOnBody(Actor, self, 'fatigue', dyn.ft.c, dyn.ft.b) end
         end
         if record.spells and next(record.spells) ~= nil then
             local spells = Actor.spells(self)
@@ -2323,6 +2356,8 @@ local function applyPhase2(record)
         if record._told then -- finding 556: the server has not heard what this engine kept
             last.progression, last.skills, last.level, last.levelExtra, last.mark = nil, nil, nil, nil, nil
             last.spells = record._told
+        elseif record.statSpells then -- finding 987: the replay says the book, nobody the numbers
+            last.progression, last.skills = nil, nil
         end
         if record._ownExtras then -- finding 598: nor of these
             last.powers, last.stolen = nil, nil

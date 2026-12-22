@@ -327,6 +327,8 @@ namespace MWScript
                     return;
                 if (!R::implicit && peerRefGated(ptr))
                     return;
+                if (MWMP::viewHeldToggle(ptr, true)) // finding 812: the server holds it
+                    return;
                 MWBase::Environment::get().getWorld()->enable(ptr);
             }
         };
@@ -361,6 +363,8 @@ namespace MWScript
                     if (peerPhaseGated(ptr))
                         return;
                 }
+                if (MWMP::viewHeldToggle(ptr, false)) // finding 812: the server holds it
+                    return;
                 MWBase::Environment::get().getWorld()->disable(ptr);
             }
         };
@@ -372,7 +376,8 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
-                runtime.push(!ptr.getRefData().isEnabled());
+                const bool* own = MWMP::viewHeldState(ptr); // finding 812: as this character's scripts left it
+                runtime.push(own != nullptr ? !*own : !ptr.getRefData().isEnabled());
             }
         };
 

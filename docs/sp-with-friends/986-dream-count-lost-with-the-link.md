@@ -26,6 +26,12 @@ they can only be older.
 reloaded page gives them back to the script. On a rejoin of the same page a running script keeps its own locals, and
 what the server missed is said again. A value never overtakes an older one that still waits.
 
+**A second drop.** On a page that was reloaded and loses the link again before the server has confirmed the stored
+locals, they must not go over the script once more. That is finding 679
+([679](679-stored-script-locals-applied-twice.md), OT3-2282): a script's stored locals are taken once, at the moment
+they are set on it, and those that still wait come with the next restore. Its checks in the Lua runner play this dream
+night.
+
 **Proof.** Lua runner, "finding 986": three checks failed before (dreamcount 0, nothing told, 0 after a reload) and pass
 after. Not run in a browser.
 

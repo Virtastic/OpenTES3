@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #ifdef __EMSCRIPTEN__
@@ -412,8 +413,11 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
         profile.mCurrentHealth = stats.getHealth().getCurrent();
         profile.mMaximumHealth = stats.getHealth().getModified();
 
-        Log(Debug::Info) << "Making a screenshot for saved game '" << description << "'";
-        writeScreenshot(profile.mScreenshot);
+        if (!mRescueSave)
+        {
+            Log(Debug::Info) << "Making a screenshot for saved game '" << description << "'";
+            writeScreenshot(profile.mScreenshot);
+        }
 
         if (!slot)
             slot = character->createSlot(profile);
@@ -455,7 +459,9 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
 
         writer.save(stream);
 
-        Loading::Listener& listener = *MWBase::Environment::get().getWindowManager()->getLoadingScreen();
+        Loading::Listener noScreen;
+        Loading::Listener& listener
+            = mRescueSave ? noScreen : *MWBase::Environment::get().getWindowManager()->getLoadingScreen();
         // Using only Cells for progress information, since they typically have the largest records by far
         listener.setProgressRange(MWBase::Environment::get().getWorld()->countSavedGameCells());
         listener.setLabel("#{OMWEngine:SavingInProgress}", true);
@@ -569,6 +575,30 @@ void MWState::StateManager::quickSave(std::string name)
     // Once all the saves have been visited, the save finder can tell us which
     // one to replace (or create)
     saveGame(name, saveFinder.getNextQuickSaveSlot());
+}
+
+// Finding 1086: the browser took the graphics card away (a driver reset, a laptop that slept) and the page
+// has to reload. The game itself is whole, so it is saved first, under the rule and the name of the save
+// before a rest. Nothing is drawn: no picture for the save, no loading screen.
+bool MWState::StateManager::rescueSave()
+{
+    if (isOnlineSession() || mState != State_Running
+        || MWBase::Environment::get().getWorld()->getGlobalInt(MWWorld::Globals::sCharGenState) != -1
+        || !MWBase::Environment::get().getWindowManager()->isSavingAllowed())
+        return false;
+    const MWWorld::Ptr player = MWMechanics::getPlayer();
+    if (player.getClass().getCreatureStats(player).isDead())
+        return false;
+
+    // saveGame names the save it wrote here, and tells the player of one it could not write.
+    const std::filesystem::path last = std::exchange(mLastSavegame, {});
+    mRescueSave = true;
+    quickSave("Autosave");
+    mRescueSave = false;
+    if (!mLastSavegame.empty())
+        return true;
+    mLastSavegame = last;
+    return false;
 }
 
 void MWState::StateManager::loadGame(const std::filesystem::path& filepath)

@@ -12,7 +12,7 @@ import type { Player, Roster } from './players';
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS } from './players';
 import { noteUnpaidFee, packGoldFell, unpaidFee } from './feepair';
 import type { PlayerStore, PlayerAppearanceDoc, PlayerDoc, DynamicStatDoc, ItemStateDoc } from '../persist/playerstore';
-import { WEREWOLF_HEALTH_MULT } from '../persist/playerstore';
+import { WEREWOLF_HEALTH_MULT, settledBar, settledBars } from '../persist/playerstore';
 import { cellsVisible } from './movement';
 import { parseObjRef } from '../proto/ref';
 import { log } from '../log';
@@ -508,7 +508,9 @@ function parseDynamicStat(v: LValue | undefined): DynamicStatDoc | undefined {
   const t = tbl(v);
   const c = t ? finite(t.get('c')) : undefined;
   const b = t ? finite(t.get('b')) : undefined;
-  return c !== undefined && b !== undefined ? { c, b } : undefined;
+  if (c === undefined || b === undefined) return undefined;
+  const e = finite(t!.get('e')); // finding 1126: what a running Fortify (+) or Drain (-) holds of `c`
+  return e !== undefined && e !== 0 && Math.abs(e) <= PEER_MAX_CEILING ? { c, b, e } : { c, b };
 }
 
 function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolean {
@@ -839,7 +841,8 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     const gains = { hp: changeOf('hp'), mp: changeOf('mp'), ft: changeOf('ft') };
     ctx.store.update(player.charId, (doc) => {
       const d = doc.stats?.dynamic; if (!d) return;
-      if (r.hp) d.hp = r.hp; if (r.mp) d.mp = r.mp; if (r.ft) d.ft = r.ft;
+      // The effect's points stay in the bar whatever else is spent or healed (finding 1126).
+      for (const k of ['hp', 'mp', 'ft'] as const) { const v = r[k]; if (v) d[k] = d[k]?.e ? { ...v, e: d[k].e } : v; }
     }, 'sweep');
     const worldPeer = ctx.peerFor(player.cellKey);
     // THE CHANGE RIDES ALONG AS `g`, and the avatar ADDS it. An absolute `c` raced the peer's
@@ -855,7 +858,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       const seeded = doc?.stats?.dynamic?.hp;
       if (worldPeer && doc && seeded) {
         worldPeer.peer.sendEvent('AvatarState', { ...(avatarStateBody(player.id, doc, player.bounty, JOIN_SEED, player) as Record<string, JsLike>), handover: true });
-        player.barsReseed = { at: Date.now(), hp: seeded.c, b: seeded.b };
+        player.barsReseed = { at: Date.now(), hp: settledBar('hp', seeded).c, b: seeded.b };
       }
       return true;
     }
@@ -1460,7 +1463,10 @@ function handleStolen(ctx: StateCtx, player: Player, body: LTable): boolean {
 // snapshots on change. A save game carried both and MP uses none. Stored for the owner alone and
 // handed back in the join record; nothing else reads them, so the checks are bounds only.
 export const MAX_MAP_NOTES = 256;
-const MAX_NOTE_LEN = 256;
+// Finding 628: 1024 a note, and all of them together what 256 notes of the old 256 were plus 32 KB: the
+// list is one message (maxMsgBytes 256 KB). identity.lua (NOTE) cuts to the same limits, in bytes.
+const MAX_NOTE_LEN = 1024;
+const MAX_NOTES_TEXT = MAX_MAP_NOTES * 256 + 32_768;
 const MAX_NOTE_CELL = 128;
 function handleQuickKeys(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = body.get('list');
@@ -1486,12 +1492,13 @@ function handleMapNotes(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = body.get('list');
   if (!(list instanceof Map) || list.size > MAX_MAP_NOTES) return false;
   const notes: NonNullable<PlayerDoc['mapNotes']> = [];
+  let text = 0;
   for (const [, v] of list) {
     const e = tbl(v);
     const cell = e?.get('cell'), note = e?.get('note') ?? '';
     const x = e ? finite(e.get('x')) : undefined, y = e ? finite(e.get('y')) : undefined;
     if (typeof cell !== 'string' || cell.length === 0 || cell.length > MAX_NOTE_CELL
-      || typeof note !== 'string' || note.length > MAX_NOTE_LEN || x === undefined || y === undefined) return false;
+      || typeof note !== 'string' || note.length > MAX_NOTE_LEN || (text += note.length) > MAX_NOTES_TEXT || x === undefined || y === undefined) return false;
     notes.push({ cell, x, y, note });
   }
   ctx.store.update(player.charId, (doc) => {
@@ -1857,7 +1864,13 @@ export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: '
 //       removed at each dawn by WereChangeScript / WereChange2Script / HircineRingScript: the
 //       client added them itself (`c`), or the character is a lycanthrope. Removing a werewolf
 //       form's own gifts helps nobody, so this is no cure a cheat can buy.
+// Finding 987: ...and a cure told LATE. The page closed in the second after it: the journal and PCVampire were heard
+// then, the spells come from the next page's storage, past the journal's window. Handed back, the character was
+// cured on paper and a vampire (or a corprus carrier) for good. The cure on the character's record is the cause:
+//   "vampire ..." spells: PCVampire -1 (Vampire_Cure_PC sets it as it takes them; no way back to vampirism).
+//   "corprus": A2_3_CorprusCure 50 (Fyr's potion; its result gives the immunity too).
 const VAMPIRE_BLOOD = /^vampire blood /;
+const VAMPIRE_SPELL = /^vampire (attributes|skills|immunities|sun damage|touch|(aundae|berne|quarra) specials)$/;
 const VAMPIRE_ATTRIBUTES = 'vampire attributes';
 const WEREWOLF_FORM = new Set(['werewolf vision', 'werewolf regeneration', 'werewolf resists']);
 function transformationRemoval(doc: PlayerDoc | undefined, id: string, src: 'c' | 'p' | undefined, adding: readonly string[]): boolean {
@@ -1866,6 +1879,8 @@ function transformationRemoval(doc: PlayerDoc | undefined, id: string, src: 'c' 
     const has = (list: readonly string[] | undefined) => (list ?? []).some((sp) => String(sp).toLowerCase() === VAMPIRE_ATTRIBUTES);
     return has(adding) || has(doc?.spells) || charGlobal(doc, 'pcvampire') === 1;
   }
+  if (VAMPIRE_SPELL.test(lc)) return charGlobal(doc, 'pcvampire') === -1;
+  if (lc === 'corprus') return charStage(doc, 'a2_3_corpruscure') >= 50;
   if (lc === LYCANTHROPY) return charGlobal(doc, 'pcwerewolf') === 1;
   if (WEREWOLF_FORM.has(lc)) return src === 'c' || isLycanthrope(doc);
   return false;
@@ -2531,7 +2546,7 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
       const seeded = doc?.stats?.dynamic?.hp;
       if (doc && seeded && seeded.c > 0) {
         sender.peer.sendEvent('AvatarState', { ...(avatarStateBody(p.id, doc, p.bounty, JOIN_SEED, p) as Record<string, JsLike>), handover: true });
-        p.barsReseed = { at: now, hp: seeded.c, b: seeded.b };
+        p.barsReseed = { at: now, hp: settledBar('hp', seeded).c, b: seeded.b }; // without effects on both sides (1126)
         log('info', 'simpeer.avatar_bars_reseeded', { id: p.id, hp: Math.round(seeded.c), max: Math.round(seeded.b), body: `${Math.round(hp.c)}/${Math.round(hp.b)}` });
         continue;
       }
@@ -2539,7 +2554,7 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     }
     if (p.barsReseed) {
       const r = p.barsReseed;
-      if (now - r.at < 5_000 && !(Math.abs(hp.c - r.hp) <= 1 && Math.abs(hp.b - r.b) <= 1)) continue;
+      if (now - r.at < 5_000 && !(Math.abs(settledBar('hp', hp).c - r.hp) <= 1 && Math.abs(hp.b - r.b) <= 1)) continue;
       p.barsReseed = undefined;
       p.barsClientRuled = false;
     }
@@ -3570,14 +3585,19 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
     // Almalexia's Wrath on B) left no line in the log, so the cause could only be inferred.
     if (add.length > 0 || spellsAdd.length > 0) log('info', 'state.peer_effects', { player: p.name, add: add.map((o) => o.id).slice(0, 8), spells: spellsAdd.slice(0, 8), remove: remove.length });
     // OT3-300: a report taken before the owner's cure reached the body (spellCuredAt) is stale.
+    // Finding 988: ...or a new catch (cured in the middle of the fight, bitten again). The peer says a spell once, so
+    // a dropped report left the disease on the body that fights, under a healthy sheet. The body goes with the sheet;
+    // for a stale report the cure is already on its way and a second one changes nothing.
     const nowMs = Date.now();
+    const stale: string[] = [];
     for (let i = spellsAdd.length - 1; i >= 0; i--) {
       const t = p.spellCuredAt?.get(spellsAdd[i]!);
       if (t !== undefined && nowMs - t <= CURE_RACE_MS) {
         log('info', 'state.peer_spell_after_cure', { player: p.name, spell: spellsAdd[i], msAgo: nowMs - t });
-        spellsAdd.splice(i, 1);
+        stale.push(...spellsAdd.splice(i, 1));
       }
     }
+    if (stale.length > 0) sender.peer.sendEvent('AvatarRestore', { id: p.id, cure: stale });
     if (spellsAdd.length > 0) {
       ctx.store.update(p.charId, (doc) => {
         const have = new Set(doc.spells ?? []);
@@ -3958,6 +3978,12 @@ function charGlobal(doc: PlayerDoc | undefined, name: string): number | undefine
   for (const [k, v] of Object.entries(doc?.globals ?? {})) if (k.toLowerCase() === name) return typeof v === 'number' ? v : undefined;
   return undefined;
 }
+/** A character's stage of a quest, any case; -1 for none. */
+function charStage(doc: PlayerDoc | undefined, quest: string): number {
+  let at = -1;
+  for (const [k, v] of Object.entries(doc?.journal ?? {})) if (typeof v === 'number' && k.toLowerCase() === quest) at = Math.max(at, v);
+  return at;
+}
 /** OT3-328: the game made this character a lycanthrope: the disease, or PCWerewolf 1 (-2: Hircine's Ring). */
 export function isLycanthrope(doc: PlayerDoc | undefined): boolean {
   const g = charGlobal(doc, 'pcwerewolf');
@@ -4010,7 +4036,7 @@ export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number,
   // "You have died." 3.5 s after the relog (s1300 on d302fd67). The two copies agree on a
   // corpse; the wait's respawn stands both up (PlayerResurrect -> AvatarResurrect), and the
   // client's death reports meanwhile are the wait's resends, never a new death.
-  let stats = doc.stats;
+  let stats = settledBars(doc.stats); // finding 1126: the body puts its effects on by itself
   const hp = stats?.dynamic?.hp;
   if (stats && hp && hp.c <= 0 && !deathWaitPending(doc)) {
     stats = { ...stats, dynamic: { ...stats.dynamic!, hp: { c: Math.max(1, Math.floor(hp.b * 0.1)), b: hp.b } } };

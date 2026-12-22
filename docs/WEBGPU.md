@@ -169,6 +169,7 @@ locations) are answered from the baked modules: a uniform the WGSL reads has a l
 none. A shader the bake lacks is compiled as before, with the other shaders of its program. `?wgrealgl=1` compiles
 everything (to compare); the `[gpu] hidden GL:` line ends with `programs not linked N, linked M`.
 
+
 What is **not** cut: GL state calls (`useProgram`, uniforms, binds: the bridge reads OSG's state
 after it is applied), and the hidden canvas's default framebuffer: SDL and OSG take the window size and viewport from
 that canvas, so it keeps the page's size (1920x1080 with `antialias` off, the web default: about
@@ -207,6 +208,19 @@ grows (high tier: at least the 256 MiB cascade per shadowed view); no `FBO setup
 unchanged against a run with the wrappers off; GPU process memory (WG15 / `chrome://gpu`, task
 manager) drops by about the table's figure against the previous WebGPU bake; the EM_JS calls
 into `_omw_wg_glq_plan` resolve (it is `EMSCRIPTEN_KEEPALIVE`; with `OMW_CLOSURE` too).
+
+### When a pipeline is made, and what is seen until then (findings 826-829)
+
+- **Where it is made** (`PipelineNeed`, `scene_logic.hpp`): the interface and the world map overlay on the spot; a mesh
+  this kind of pass has drawn before, and the ground, on the spot within two a frame (`kSyncPerFrame`); everything new off
+  the main thread (`createRenderPipelineAsync`), left out until it lands.
+- **What hides the wait:** the loading screen holds for the prepared list (OT3-1792, at most 3 s); after a door, a journey
+  or a new game the black does not lift while the last frame left something out (`mwgui/fadehold.hpp`, at most 1 s).
+  Pictures that are drawn once are drawn again until they are whole (OT3-2084).
+- **What is not hidden:** something of a new kind met on foot appears a moment late, once per browser and shader bake.
+- **To look at it:** `Module._omw_wgpu_picture_waiting()` is 1 when the last frame left something out;
+  `_omw_wgpu_pipelines_async(0..3)`: pending, started, draws left out, failed. Scenarios s2093, s2094.
+- **A hidden tab** draws one frame a second (`misc/hiddendraw.hpp`); `globalThis.__omwDrawHidden = true` draws them all.
 
 ### WG13: selection, fallback, device loss (done)
 
@@ -2000,6 +2014,8 @@ WebGPU frameMs 14.68 of a 31.8 ms frame against WebGL2's 30.07):
 
 The game's noon street is between the last two, **~0.94-0.98x: not 0.9x**. The bake's perf line says which:
 `keptDraws=` against `draws=`, and `keepMiss=` with `__omwWgpuPerf.keepNone/Epoch/Geometry/Chain/Texture/Uniform/Scene`.
+OT3-2277: the line after it, `[gpu] draws not kept a frame: unit=400.0 value=25.0`, gives every leaf drawn in full one
+reason (`Unkept` in `wg_perf.hpp`; also `__omwWgpuPerf.unkept`), so with `keptDraws=` it adds up to `leaves=`.
 
 **Step 2 (render bundles) and step 3 (one upload per buffer), not done, and why.**
 - **Bundles.** A bundle bakes each setBindGroup's dynamic offsets. Every kept draw's matrix block and, in the

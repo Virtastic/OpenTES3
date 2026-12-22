@@ -186,6 +186,8 @@ export type ChatMessageBody = {
   // OT3-721: a line the SERVER wrote (a notice, a refusal, a canned emote) also carries its
   // message code and parameters; the client renders it in the player's language and falls back
   // to `text`. Player chat carries none: what a player typed is not translated.
+  /** Finding 1111: on a refusal, the player's own line that was not delivered. */
+  line?: string;
   code?: MsgCode;
   args?: MsgArgs;
   // OT3-103: an action line ("Alice waves"): the client draws it as "* Alice waves" and, for a
@@ -256,6 +258,12 @@ export function serverWhisper(player: Player, m: Msg): void {
   player.peer.sendEvent('ChatMessage', serverLine(m));
 }
 
+/** Finding 1111: a chat line that is not delivered. The page emptied its field when it sent the line, so
+ *  the refusal brings it back (`line`) and the page puts it in the field again. */
+export function refuseLine(player: Player, m: Msg, line: string): void {
+  player.peer.sendEvent('ChatMessage', { ...serverLine(m), line: line.slice(0, MAX_CHAT_CHARS) } satisfies ChatMessageBody);
+}
+
 interface ChatHooks {
   // false = a plugin vetoed the line.
   onChat(player: Player, text: string): boolean;
@@ -291,12 +299,12 @@ function deliverWhisper(
   mod?: Moderation,
 ): void {
   if (toAcct === '' || toAcct === player.accountKey) {
-    serverWhisper(player, tr('srv.chat.whisper_pick'));
+    refuseLine(player, tr('srv.chat.whisper_pick'), line);
     return;
   }
   const target = ctx.roster.activeForAccount(toAcct) ?? ctx.roster.findByName(toAcct);
   if (target === player) {
-    serverWhisper(player, tr('srv.chat.whisper_pick'));
+    refuseLine(player, tr('srv.chat.whisper_pick'), line);
     return;
   }
   if (!target || !target.inWorld) {
@@ -311,7 +319,7 @@ function deliverWhisper(
       log('info', 'chat.whisper', { from: player.name, to: relayed, chars: line.length, relayed: true });
       return;
     }
-    serverWhisper(player, tr('srv.chat.whisper_nobody', { name: toAcct }));
+    refuseLine(player, tr('srv.chat.whisper_nobody', { name: toAcct }), line);
     return;
   }
   recordChat(mod, player, 'whisper', line);
@@ -384,7 +392,7 @@ export function handleChatSend(
   if (channel === 'global') {
     const refused = globalRefusal(ctx.lastGlobalAt ??= new Map(), ctx.globalCooldownMs ?? 0, player, Date.now());
     if (refused !== null) {
-      serverWhisper(player, refused);
+      refuseLine(player, refused, line);
       log('info', 'chat.global_refused', { from: player.name });
       return;
     }
@@ -392,7 +400,7 @@ export function handleChatSend(
   } else if (channel === 'world' || (channel === 'say' && ctx.sayProximity !== true)) {
     const refused = wideRefusal(ctx.wideChat ??= new Map(), player, Date.now());
     if (refused !== null) {
-      serverWhisper(player, refused);
+      refuseLine(player, refused, line);
       log('info', 'chat.wide_refused', { from: player.name, channel });
       return;
     }
@@ -410,7 +418,7 @@ export function handleChatSend(
     return;
   }
   if (channel === 'novice' && ctx.noviceOk?.(player) !== true) {
-    serverWhisper(player, tr('srv.chat.novice_only', { level: NOVICE_MAX_LEVEL }));
+    refuseLine(player, tr('srv.chat.novice_only', { level: NOVICE_MAX_LEVEL }), line);
     return;
   }
   // OT3-110: 'party' means the party now. A client from before the rename sends its world
@@ -419,11 +427,11 @@ export function handleChatSend(
     : channel === 'party' ? ctx.partyMembers?.(player.accountKey) ?? []
     : channel === 'fellowship' ? ctx.fellowshipMembers?.(player.accountKey) ?? [] : [];
   if (channel === 'party' && members.length === 0) {
-    serverWhisper(player, tr('srv.chat.no_party'));
+    refuseLine(player, tr('srv.chat.no_party'), line);
     return;
   }
   if (channel === 'fellowship' && members.length === 0) {
-    serverWhisper(player, tr('srv.chat.no_fellowship'));
+    refuseLine(player, tr('srv.chat.no_fellowship'), line);
     return;
   }
   recordChat(mod, player, channel, line);
@@ -441,7 +449,7 @@ export function handleChatSend(
     // WORLD: the people in your world (server.ts commandCtx). PARTY / FELLOWSHIP: its members
     // here (a member offline reads the channel's scrollback on their next join).
     if (members.length === 0) {
-      serverWhisper(player, tr('srv.chat.nobody_hears'));
+      refuseLine(player, tr('srv.chat.nobody_hears'), line);
       return;
     }
     // OT3-124: one pass with a Set; includes() per recipient was O(N^2) on world chat.
@@ -485,12 +493,12 @@ export function handleChatSend(
 function deliverFaction(ctx: ChatContext, player: Player, factionId: string, rawLine: string, mod?: Moderation): void {
   const me = ctx.factionStanding?.(player, factionId);
   if (!me) {
-    serverWhisper(player, tr('srv.chat.not_in_faction'));
+    refuseLine(player, tr('srv.chat.not_in_faction'), rawLine);
     return;
   }
   const refused = wideRefusal(ctx.wideChat ??= new Map(), player, Date.now());
   if (refused !== null) {
-    serverWhisper(player, refused);
+    refuseLine(player, refused, rawLine);
     log('info', 'chat.wide_refused', { from: player.name, channel: 'faction' });
     return;
   }

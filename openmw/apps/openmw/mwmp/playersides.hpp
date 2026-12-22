@@ -54,11 +54,13 @@ namespace MWMP
     // yours stands between you and the enemy; with friends somebody always does, and the swing went
     // to the nearest body: the friend's was struck, refused the blow, and the enemy behind it was
     // never hit. A body the striker may not harm is not there for the blow, if nothing can come of
-    // meeting it: another player's own body, or a creature they summoned. A companion is met: the
-    // fight may be the striker's own copy of it (scripts/mp/forkrule.lua).
-    inline bool strikePassesBy(bool mayFight, bool targetIsPlayer, bool targetIsSummon)
+    // meeting it: another player's own body, or a creature they summoned. Only somebody unique who
+    // follows a stranger is met: the striker may fight a copy of his own (scripts/mp/forkrule.lua).
+    // Finding 971: not a hireling, a pack animal or a commanded creature (`canBecomeCopy` false), nor
+    // any companion of a friend, whom the striker never fights (findings 525 and 963).
+    inline bool strikePassesBy(bool mayFight, bool canBecomeCopy, bool sameParty)
     {
-        return !mayFight && (targetIsPlayer || targetIsSummon);
+        return !mayFight && (!canBecomeCopy || sameParty);
     }
 
     // The server's PvpPairs {victim: attackers who may hurt them}, a whole table each time. Default

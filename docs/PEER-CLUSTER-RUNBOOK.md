@@ -292,11 +292,13 @@ cost are the maintainer's decisions.
 | **Borders: who hit an NPC** | Fixed in code (finding 860), never run on a real engine |
 | **Borders: a guard's arrest** | Fixed in code (finding 863), never run on a real engine: a chase to arrest is repeated to the new slot like a fight |
 | **Borders: private copies** | Fixed in code (finding 864), never run on a real engine: place, fight, mood and effects of a quest fight's copy go with it |
+| **Borders: conversations** | Fixed in code (finding 866), never run on a real engine: an NPC somebody talks to stays parked. Open: a private copy that is not stood up yet |
+| **Borders: NPC against NPC** | Open, by reading only: a fight between two NPCs is not repeated to the new slot. They fight on if they notice each other again |
 | **Borders: a spell or arrow in the air** | By reading only: the real one flies in the engine that fired it. If that engine dies it is a miss. What it does to somebody who crosses meanwhile was not looked at |
 | **Borders: doors, locks, the dead** | No defect: a slot asks for the cell's record when it is granted the cell (`actors.lua`), and that answer carries the private quest copies |
 | **Parties split over slots** | Works by design: members in one patch share a slot, members in different patches do not need to. Companions follow since finding 615. Not run |
 | **World scripts** | Low risk in the retail game. Of 116 global scripts, 114 belong to a character and are not run by the peer when script classes are on; the other two are new-game scripts and run once (tested). A script started on one slot is stored but not told to slots already running; they get it at their next restart. With script classes off this matters more: turn them on first |
-| **Restart of one slot** | A dead slot's cells go to the others after 5 s from a snapshot at most 5 s old. Since finding 617 a slot that cannot start no longer stops the healthy ones. The pause a player sees is unmeasured |
+| **Restart of one slot** | A dead slot's cells go to the others after 5 s from a snapshot at most 5 s old. Since finding 617 a slot that cannot start no longer stops the healthy ones, and since finding 867 one that had been running is started again after 1 s, not 15. A slot that hangs is noticed after 75 to 135 s, and its NPCs stand still that long. The pause a player sees is unmeasured |
 | **Cost of the other slots' players** | Every slot moves a body for every player and reports on all of them; the server throws away the reports about players another slot owns. Estimated 3 to 4 ms of a 50 ms frame for each 100 such players, not measured. It matters at 200, not at 100 |
 | **A crowd in one place** | The cluster does not help. A 4x4 patch is never split |
 | **Real engines, real browsers** | Bots only, once, on 2026-11-17. No browser has played on a cluster and no harness scenario starts more than one peer |
@@ -305,7 +307,7 @@ cost are the maintainer's decisions.
 
 | stage | what | brings | needs |
 |---|---|---|---|
-| 0 | Done in code on 2026-12-22 (findings 860, 863, 864, 865) | a crossing nobody notices | the peer image, then stage 1 |
+| 0 | Done in code on 2026-12-22 (findings 860 to 867). Nothing of it has run on a real engine: s2013, s2014 and s2015 do, with one simulator | a crossing nobody notices | the peer image, those three scenarios, then stage 1 |
 | 1 | The bot runs of `CAPACITY-2026-11-16.md` section 8, then `--stage2` (a slot killed on purpose) | the numbers for every stage below | an idle laptop, one peer image |
 | 2 | A browser run with 3 slots: walk a companion over a border, fight over it, cross under a Shield, kill a slot with a player in it, and the journey scenarios | proof that players do not see it | a harness switch for `[simPeer.cluster]` (does not exist) |
 | 3 | Live, 3 slots and no spare, `maxPlayers` unchanged | about 24 separate areas at full speed instead of 8 | the maintainer's yes, about 3 GB for the container, one core a slot |

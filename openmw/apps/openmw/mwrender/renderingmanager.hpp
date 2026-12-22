@@ -11,6 +11,8 @@
 
 #include "../mwmp/gridloadcells.hpp"
 
+#include <components/esm/refid.hpp>
+#include <components/sceneutil/lampaim.hpp>
 #include <components/settings/settings.hpp>
 #include <components/vfs/pathutil.hpp>
 
@@ -151,6 +153,9 @@ namespace MWRender
         void setSunColour(const osg::Vec4f& diffuse, const osg::Vec4f& specular, float sunVis);
         // OT3-1187: the weather's interpolated Glare_View, for the sunless-weather shadow skip
         void setSunDirectness(float directness);
+        /// OT3-1142: after setSunDirection and setSunColour, at night: the light stands at `toMoon` (unit length), and
+        /// highlights and the sea's glint are as strong as `directness` (0..1). The sky and the effects keep the unseen sun.
+        void setMoonLight(const osg::Vec3f& toMoon, float directness);
         void setNight(bool isNight);
 
         void configureAmbient(const MWWorld::Cell& cell);
@@ -293,6 +298,10 @@ namespace MWRender
 
         bool pagingEnableObject(int type, const MWWorld::ConstPtr& ptr, bool enabled);
         void pagingBlacklistObject(int type, const MWWorld::ConstPtr& ptr);
+        /// OT3-2064: the distant chunks ask what scripted objects of cells not loaded say of themselves.
+        bool pagingAsksScripts() const;
+        bool pagingSetSelfStates(std::map<ESM::RefId, bool> hiddenByScript);
+        bool pagingCellLeft(const MWWorld::CellStore& cell);
         bool pagingUnlockCache();
         void getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<ESM::RefNum>& out);
 
@@ -371,6 +380,11 @@ namespace MWRender
         std::unique_ptr<SceneUtil::ShadowManager> mShadowManager;
         osg::ref_ptr<PostProcessor> mPostProcessor;
         osg::ref_ptr<NpcAnimation> mPlayerAnimation;
+
+        // OT3-1178: indoors, people's shadows fall away from the lamps near the player (lampaim.hpp).
+        void updateLampShadows(float dt);
+        SceneUtil::LampAim::Aim mLampAim;
+        ESM::RefId mLampCell;
         osg::ref_ptr<SceneUtil::PositionAttitudeTransform> mPlayerNode;
         std::unique_ptr<Camera> mCamera;
         osg::ref_ptr<Debug::DebugDrawer> mDebugDraw;

@@ -717,4 +717,64 @@ function shared.useBit(use, inMenu, forced)
     return use ~= nil and use ~= 0 and use ~= false and not inMenu
 end
 
+-- Finding 1140: WHERE AN ACTOR FELL rides its death report (`body`, returned): its killers find it there when
+-- they come back, as the server's record of a private fight has no other word on it.
+function shared.fell(obj, body)
+    pcall(function()
+        local p = obj.position
+        body.x, body.y, body.z = p.x, p.y, p.z
+        body.rotZ = obj.rotation:getYaw()
+    end)
+    return body
+end
+
+-- OT3-2252 (finding 1125): WHAT A RUNNING FORTIFY OR DRAIN HOLDS OF A BAR ('health' | 'magicka' |
+-- 'fatigue'): the points of the Fortify, the points of the Drain. The engine moves only the bar's
+-- current for them (spelleffects.cpp adjustDynamicStat); the bar's `modifier` stays 0 for ever, so
+-- asking it saw no effect at all. An ability's Fortify moves the base instead and is not counted.
+function shared.barEffects(Actor, obj, stat)
+    local fort, drain = 0, 0
+    pcall(function()
+        local fx = Actor.activeEffects(obj)
+        local f, d = fx:getEffect('fortify' .. stat), fx:getEffect('drain' .. stat)
+        fort, drain = f and tonumber(f.magnitude) or 0, d and tonumber(d.magnitude) or 0
+        if fort > 0 then
+            for _, sp in pairs(Actor.activeSpells(obj)) do
+                if sp.affectsBaseValues then
+                    for _, e in ipairs(sp.effects or {}) do
+                        if e.id == 'fortify' .. stat then fort = fort - (tonumber(e.magnitudeThisFrame) or 0) end
+                    end
+                end
+            end
+        end
+    end)
+    return math.max(0, fort), math.max(0, drain)
+end
+-- Where a bar at `cur` stands once its effects went from (fort0, drain0) to (fort1, drain1), by the
+-- engine's rules (stat.cpp setCurrent): a Fortify goes over the base, its end and a Drain may go
+-- below zero, and a Drain's end gives back no more than the base has room for.
+function shared.barAfterEffects(cur, base, fort0, drain0, fort1, drain1)
+    cur = cur + (fort1 - fort0)
+    if drain1 > drain0 then return cur - (drain1 - drain0) end
+    if drain1 < drain0 and cur < base then return math.min(base, cur + (drain0 - drain1)) end
+    return cur
+end
+-- Finding 1126: a bar handed to a body has no effect's points in it (the server takes them out,
+-- playerstore.ts settledBar): this is where it stands on a body with what is running there now.
+function shared.barOnBody(Actor, obj, stat, c, base)
+    local fort, drain = shared.barEffects(Actor, obj, stat)
+    return shared.barAfterEffects(c, base, 0, 0, fort, drain)
+end
+-- ...and the other way round: this body's bar without them. `s`: the engine's dynamic stat.
+function shared.barWithout(Actor, obj, stat, s)
+    local fort, drain = shared.barEffects(Actor, obj, stat)
+    return shared.barAfterEffects(s.current, s.base, fort, drain, 0, 0)
+end
+-- A gain or a spend put on a bar, by the same rules: a gain fills up to the base and does nothing to
+-- a bar a Fortify holds above it; a spend stops at zero and does not lift a bar a Drain holds below.
+function shared.barChanged(cur, base, change)
+    if change > 0 then return cur >= base and cur or math.min(base, cur + change) end
+    return cur <= 0 and cur or math.max(0, cur + change)
+end
+
 return shared

@@ -2130,6 +2130,24 @@ function omwBootResourceMarks(entries){
    go();
  };
  /*END GPURELOAD*/
+ /*GPUSAVE*/
+ // Finding 1086: the panel shown before that reload. Online the server keeps the character. In single
+ // player the reload goes back to the last save, so the game is saved first (the engine is whole, only its
+ // drawing is gone), and the panel says what the player comes back to. Not inside this call: a lost WebGPU
+ // device is told during a frame.
+ function omwGpuOverlay(title, detail){
+   var M = window.Module, playing = !window.__omwMPEnabled && !!(M && M.__omwRunning); // fatalOverlay stops the engine
+   fatalOverlay(title, detail);
+   if (!playing) return;
+   setTimeout(function(){
+     var saved = 0;
+     try { if (M._omw_rescue_save) saved = M._omw_rescue_save(); } catch (e) { append('[gpu] save before the reload: ' + e, 'err'); }
+     append('[gpu] before the reload: ' + (saved ? 'saved as Autosave' : 'no save could be made here'), 'err');
+     var d = document.getElementById('omw-fatal-d');
+     if (d) d.textContent = d.textContent.replace('Your game is safe.', saved ? 'Your game was saved as “Autosave”.' : 'The game goes back to your last save.');
+   }, 0);
+ }
+ /*END GPUSAVE*/
  /*SHOTSAVE*/
  // OT3-1063 finding 170 (OT3-1644): the engine's screenshot key (F12 by default) wrote a PNG into
  // the tab's IndexedDB (/userdata/.../screenshots), where the player can never open it and where it
@@ -2163,7 +2181,7 @@ function omwBootResourceMarks(entries){
      e.preventDefault();
      try { if (window.__omwSync) window.__omwSync(); } catch(ex){}
      append('GPU context lost', 'err');
-     fatalOverlay('Graphics context lost',
+     omwGpuOverlay('Graphics context lost',
        'The browser lost the graphics card for a moment. Your game is safe. Reloading…');
      // OT3-1063 finding 168: a reload the page starts itself must not meet its own "Leave site?"
      // guard (armed while the engine runs), and it waits for the save flush to land (OT3-999).
@@ -2282,7 +2300,8 @@ function omwBootResourceMarks(entries){
  var OMW_SOFTWARE_ADAPTER = /swiftshader|llvmpipe|lavapipe|softpipe|microsoft basic render|basic render driver/i;
  // OT3-1065 look switches (QA, OFF by default: no query = no extra line, the shipped look is unchanged).
 // openmw.cfg fallback lines pushed AFTER the bundled ones (a later fallback= line wins, pass 79), on both
-// /mwdata load paths. ?lightquad=A|B: inverse-square light falloff (OT3-1169, batch item 36).
+// /mwdata load paths. ?lightquad=A|B: inverse-square light falloff with a bulb term (OT3-1169, batch item 36;
+// r5-51 fix: a = 1/(1 + k (d/r)^2), k = 3 (A) or 8 (B); the old lines had no constant and burnt out near the lamp).
 // ?nightlift=1: clear night sky +2% and its fog toward the moon tint (OT3-1351/1267, item 37).
 // ?expfog=1 (OT3-1172, item 35) is a settings line in the [Fog] block, not here.
 // OT3-1548 (QA, OFF by default): ?cacheexpiry=N writes [Cells] cache expiry delay = N seconds
@@ -2318,8 +2337,9 @@ function omwLookCfgLines(search){
   search = String(search || '');
   var out = [];
   var q = /[?&]lightquad=([AB])(?:&|#|$)/.exec(search);
-  if (q) out.push('fallback=LightAttenuation_UseLinear,0', 'fallback=LightAttenuation_UseQuadratic,1',
-                  'fallback=LightAttenuation_QuadraticValue,' + (q[1] === 'A' ? '16.0' : '8.0'));
+  if (q) out.push('fallback=LightAttenuation_UseConstant,1', 'fallback=LightAttenuation_ConstantValue,1.0',
+                  'fallback=LightAttenuation_UseLinear,0', 'fallback=LightAttenuation_UseQuadratic,1',
+                  'fallback=LightAttenuation_QuadraticValue,' + (q[1] === 'A' ? '3.0' : '8.0'));
   if (/[?&]nightlift=1(?:&|#|$)/.test(search))
     out.push('fallback=Weather_Clear_Sky_Night_Color,014,015,016',
              'fallback=Weather_Clear_Fog_Night_Color,012,014,018');
@@ -2599,15 +2619,26 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // fx: { off: [...] } (server/src/config.ts FX_EFFECTS, keep in step); an effect listed there is
  // treated exactly like its per-player ?x=0, and a player's explicit ?x=... (QA) still wins.
  var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass'];
- // OT3-1065: the outdoor looks of the graphics overhaul, one line each: q = the page switch (?x=0 off,
- // ?x=1 on, for one boot), tiers = where it is on by default, igpu = whether an integrated GPU whose
+ // OT3-1065: the looks of the graphics overhaul (lamps, moon and shadows, then the outdoor ones),
+ // one line each: q = the page switch (?x=0 off,
+ // ?x=1 on, for one boot), tiers = where it is on by default ('' = nowhere until the maintainer has seen
+ // the A/B pair), igpu = whether an integrated GPU whose
  // tier was capped (omwTierGpuCap) gets it too, cfg = the settings.cfg line it writes, which is how
  // fx= on [telemetry] tells it is on. All of them can be on the [fx] off list. A function, not a var,
  // so the tests' cut of the page (server/test/pagecut.ts) carries it.
  function omwOutdoorLooks(){
    return {
+     lampamb:    { q: /[?&]lampamb=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web lamp ambient = 0\.\d*[1-9]/m },
+     lampshadow: { q: /[?&]lampshadow=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web lamp shadow = true$/m },
+     moonlight:  { q: /[?&]moonlight=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web moon light = true$/m },
+     contact:    { q: /[?&]contact=([01])(?:&|#|$)/, tiers: 'mid high', igpu: false, cfg: /^web contact shadows = true$/m },
      distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m },
-     seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web sea state = [12]$/m }
+     seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sea state = [12]$/m },
+     shore:    { q: /[?&]shore=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web shore tint = true$/m },
+     stars:    { q: /[?&]stars=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web star field = true$/m },
+     grasstint: { q: /[?&]grasstint=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ground tint = true$/m },
+     wind: { q: /[?&]wind=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web wind sway = true$/m },
+     ownstage: { q: /[?&]ownstage=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^object paging script state = true$/m }
    };
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
@@ -2648,7 +2679,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  }
  // OT3-1731: the [telemetry] fields for the look: fx= the effects this session really runs
  // (ssao, godrays, volfog, hdr, adapt, filmic, caustics, foam, uwcolor, pbr, gennormals, bloom,
- // vd24k (view distance past 16384), the outdoor looks (omwOutdoorLooks), igpucap when the iGPU cap
+ // vd24k (view distance past 16384), the overhaul's looks (omwOutdoorLooks), igpucap when the iGPU cap
  // changed the tier; '-' for none), fxOff= the server's kill list when not empty, fam= the
  // browser family (omwBrowserFamily). `fx` is window.__omwFx, set by the settings writer.
  function omwFxTelemetry(fx, family){
@@ -3054,7 +3085,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
      append('[renderer] webgpu failed: ' + why + (detail ? ' (' + String(detail).slice(0, 200) + ')' : '')
        + ' -- reloading on webgl2', 'err');
-     fatalOverlay(title || 'Switching graphics to WebGL2',
+     omwGpuOverlay(title || 'Switching graphics to WebGL2',
        'WebGPU stopped working in this browser (' + why + '). Your game is safe. '
        + 'Reloading with WebGL2 for this tab…');
      setTimeout(function(){ if (window.__omwGpuReload) window.__omwGpuReload(); else location.reload(); }, 2500); // OT3-1063 finding 168
@@ -3110,7 +3141,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      failing = true;
      pendingClear();
      try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
-     fatalOverlay(title, detail);
+     omwGpuOverlay(title, detail);
      setTimeout(function(){ if (window.__omwGpuReload) window.__omwGpuReload(); else location.reload(); }, 1500);
    };
    // The engine: a render target could not be made (kind 'oom' or 'validation'; ms = the samples asked
@@ -4545,7 +4576,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // The working set settles at 259 chunks, so high:384 is headroom, not a guess. A streamfs
          // miss blocks the main thread, so this buys frame time, not just bandwidth.
          var TIERS = {
-           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, shadowPcf: 1, skin: false, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0, volfog: false, godrays: false, caustics: false, waterColour: 1, foam: false, rippleMap: '512', bloom: false },
+           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, shadowPcf: 1, skin: true, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0, volfog: false, godrays: false, caustics: false, waterColour: 1, foam: false, rippleMap: '512', bloom: false },
            mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, shadowPcf: 4, skin: true, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: false, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true },
            high: { vd: '24576', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, shadowPcf: 4, skin: true, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: true, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true }
          };
@@ -4707,6 +4738,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            '[Terrain]\n' +
            'distant terrain = ' + (/[?&]dt=0/.test(location.search) ? 'false' : 'true') + '\n' +  // QuadTree LOD: radial terrain+statics to the view distance (else only the 3x3 active cells render = square boundary). ?dt=0 disables (QA)
            'object paging = true\n' +
+           (__outdoor('ownstage') ? 'object paging script state = true\n' : '') + // OT3-2064: far buildings of the player's own quest stage only
            'object paging active grid = true\n' +
            'object paging min size = ' + (__distland ? '0.003' : TIER.minSize) + '\n' +   // render/merge the distant backdrop rocks + trees
            // Merge factor: how aggressively object paging batches statics into single merged
@@ -4737,6 +4769,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // composite map ... drew black") with what its passes sampled. Each read stalls on the GPU.
            (/[?&]terraindiag=1(?:&|$)/.test(location.search) ? 'web composite check = true\n' : '') +
            (/[?&]grass=1(?:&|$)/.test(__fxQ) ? '[Groundcover]\nprocedural = true\ndensity = ' + (+TIER.vd >= 16384 ? '0.6' : +TIER.vd >= 12288 ? '0.3' : '0.15') + '\n' : '') + // OT3-1065 row 45: procedural groundcover from vanilla flora, OFF by default; ?grass=1 tries it (density per tier; rendering distance stays 6144, the WGSL corpus value)
+           // OT3-2070 (off until the maintainer's yes on the A/B pair): grass as dark as the ground under it.
+           (__outdoor('grasstint') ? '[Groundcover]\nweb ground tint = true\n' : '') +
            '[Water]\n' +
            'shader = true\n' +                     // real water shader (reflections/refractions)
            // reflection detail: 0=sky only (no scene geometry re-rendered into the reflection),
@@ -4761,7 +4795,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            'web caustics = ' + (/[?&]caustics=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.caustics ? 'true' : 'false')) + '\n' +
            'web water colour = ' + (/[?&]uwcolor=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? '2' : '0') : String(REALWATER_TIER_DEFAULTS ? TIER.waterColour : Math.min(TIER.waterColour, 1))) + '\n' +
            'web shore foam = ' + (/[?&]foam=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.foam ? 'true' : 'false')) + '\n' +
-           // OT3-2066: the waves follow the weather's wind on every tier (arithmetic only); mid and high also
+           // OT3-2067: lighter shallows and a soft waterline, mid and high (low has no refraction colour to tint).
+           'web shore tint = ' + (__outdoor('shore') ? 'true' : 'false') + '\n' +
+           // OT3-2066 (off until the maintainer's yes on the A/B pair; ?seastate=1): the waves follow the
+           // weather's wind on every tier (arithmetic only); mid and high also
            // break up the far sea's repeat (one more read of the wave map a water pixel). No new shader.
            'web sea state = ' + (__outdoor('seastate') ? (__tier === 'low' ? '1' : '2') : '0') + '\n' +
            // OT3-1174: the wake ripple map, 512 texels (5 units a texel, 30 Hz) on low, 1024 (2.5, 60 Hz)
@@ -4830,6 +4867,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // ?noshadow=1 (QA) disables shadows entirely for A/B — confirms whether the hard-edged
            // "swimming" patches on flat surfaces (esp. water) are the shadow cascade boundary.
            'enable shadows = ' + (/[?&]noshadow=1\b/.test(location.search) ? 'false' : 'true') + '\n' +
+           // OT3-1672: indoors only people cast, and on low their one map covers 7 m, so a shadow comes up beside the
+           // player, for an estimated 0.2-0.4 ms. Turning them off on low removes something a player sees: on until the
+           // maintainer has seen the pair (s2005). ?indoorshadow=0 for one boot, any tier.
+           (/[?&]indoorshadow=0(?:&|#|$)/.test(location.search) ? 'enable indoor shadows = false\n' : '') +
            // SWIM FIX (live-confirmed 2026-07-06): the residual shadow "swim" was CASCADE TRANSITIONS --
            // with 3 PSSM cascades objects crossing the split boundaries got re-shadowed at a different
            // cascade resolution as the camera moved -- so the web went to ONE cascade of 8192 over
@@ -5024,9 +5065,23 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            (__genNormals > 0 ? 'web generated normal maps = ' + __genNormals + '\n' +
               'web generated maps budget = ' + TIER.genBudget + '\n' +
               'web generated maps frame ms = ' + TIER.genFrameMs + '\n' : '') +
-           // OT3-1065 C1: actor skin wrap + rim (TIER.skin: mid/high), ?skin=0|1 forces it for one boot.
+           // OT3-2059: interior lamps warm what faces away from them, every tier: a term the shader already adds.
+           // Less without the HDR scene (low, an integrated GPU), where nothing rolls a bright wall off.
+           // ?lampamb=0|1, or the share itself for one boot: ?lampamb=0.05..0.3.
+           ((function () { var m = /[?&]lampamb=(0?\.\d{1,3})(?:&|#|$)/.exec(__fxQ);
+                           var k = m ? Math.min(+m[1], 0.3) : __outdoor('lampamb') ? (__hdrPick.fs === true ? 0.12 : 0.08) : 0;
+                           return k > 0 ? 'web lamp ambient = ' + k + '\n' : ''; })()) +
+           // OT3-1178: indoors, shadows fall away from the lamps near the player. The same shadow pass, turned.
+           (__outdoor('lampshadow') ? 'web lamp shadow = true\n' : '') +
+           // OT3-1142: by night the light comes from Masser. No pass more; with no moon up, the shadow pass less.
+           // Off until the maintainer has seen the pair (s2005): then tiers: 'low mid high' in omwOutdoorLooks.
+           (__outdoor('moonlight') ? 'web moon light = true\n' : '') +
+           // OT3-1065 C1: actor skin wrap + rim (TIER.skin: every tier; a uniform branch on actor
+           // pixels, no pass, no shader more), ?skin=0|1 forces it for one boot.
            ((function () { var m = /[?&]skin=([01])(?:&|$)/.exec(location.search); return m ? m[1] === '1' : TIER.skin; })()
               ? 'actor skin = true\n' : '') +
+           (__outdoor('stars') ? 'web star field = true\n' : '') + // OT3-2068: small stars and the Milky Way
+           (__outdoor('wind') ? 'web wind sway = true\n' : '') + // OT3-1253: plants bend in the wind (off until the maintainer's yes; ?wind=1)
            // OT3-1199: PBR-lite (see __pbr above).
            (__pbr ? 'pbr lite = true\n' + 'pbr ambient specular = ' + __pbr.ambient + '\n' + 'pbr wetness = ' + __pbr.wet + '\n' +
               'pbr glass = ' + __pbr.glass + '\n' + 'pbr painted = ' + __pbr.painted + '\n' : '') +
@@ -5089,6 +5144,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    chain.push('adjustments');
                    return chain.join(','); })() + '\n' +
                 (/[?&]postaa=([01])(?:&|$)/.test(location.search) ? 'edge antialiasing = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
+                // OT3-1133: contact shadows of the sun (shaders/contact.omwfx, an internal technique: the chain
+                // above stays as it is) on mid and high, not on a capped integrated GPU.
+                (__outdoor('contact') ? 'web contact shadows = true\n' : '') +
                 // OT3-1110 (QA only; nothing is written without the parameter, so the engine default
                 // stands: off): ?floatscene=1 renders the scene to RGBA16F for one boot (WebGPU, or WebGL2 with
                 // EXT_color_buffer_float; the engine logs "[pp] scene target ..."), ?floatscene=0
@@ -8866,6 +8924,16 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     return at > 0 ? [t.slice(0, at), t.slice(at + 1)] : [t.slice(0, max), t.slice(max)];
   }
   /*END CHATLEN*/
+  /*CHATBACK*/
+  // Finding 1111: a line the server did not deliver (too fast, a mistyped name, no party) comes back with the
+  // refusal. typed = the field now, left = what sending left in it: anything typed since is not touched.
+  function omwChatBack(lines, typed, left){
+    var back = lines.filter(function(l){ return l && l.channel === 'server' && l.refused; }).map(function(l){ return l.refused; });
+    if (!back.length || typed !== left) return typed;
+    return back.join(' ') + (left ? ' ' + left : '');
+  }
+  /*END CHATBACK*/
+  var chatLeft = '';
   function sendChat(){
     var t = tx.value.trim(); if (!t){ closeChat(); return; }
     if (omwStuckLine(t)){ cmd('stuck'); tx.value = ''; return; } // never a chat line
@@ -8879,7 +8947,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       t = rp.text;
     }
     var to = (chChan === 'whisper') ? (chWhisper||'') : '';
-    var parts = omwChatSplit(t, omwChatMax(chChan)); t = parts[0]; tx.value = parts[1];
+    var parts = omwChatSplit(t, omwChatMax(chChan)); t = parts[0]; tx.value = chatLeft = parts[1];
     // OT3-650: a faction tab sends on 'faction' with the faction's id where a whisper names its target.
     if (String(chChan).indexOf('f:') === 0){ cmd('chatx:faction:'+chChan.slice(2)+':'+t); return; }
     cmd('chatx:'+(WIRE[chChan]||chChan)+':'+to+':'+t);
@@ -10821,7 +10889,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         else if (tstep.act === 'open'){ sTab = 'friends'; openSocial(); }
         else if (tstep.act === 'close') closeSocial(); }
     }
-    if (cs > seenChatSeq){ appendFeed(cs - seenChatSeq); seenChatSeq = cs; lastChatAt = Date.now(); feed.classList.remove('idle'); }
+    if (cs > seenChatSeq){
+      var kept = omwChatBack((pj(m.chatLog) || []).slice(seenChatSeq - cs), tx.value, chatLeft); // finding 1111
+      if (kept !== tx.value) tx.value = chatLeft = kept;
+      appendFeed(cs - seenChatSeq); seenChatSeq = cs; lastChatAt = Date.now(); feed.classList.remove('idle'); }
     // The engine mirrors the server's ack for every social action. Surface it: an action that
     // silently does nothing is indistinguishable from a broken server, and a REFUSAL that says
     // nothing is worse — the privacy control was refused on every click and looked fine.

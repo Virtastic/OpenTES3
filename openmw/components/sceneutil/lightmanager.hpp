@@ -17,6 +17,7 @@
 #include <components/misc/constants.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/sceneutil/clusteredlighting.hpp>
+#include <components/sceneutil/lampaim.hpp>
 #include <components/sceneutil/lightcut.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 
@@ -111,6 +112,10 @@ namespace SceneUtil
 
         float mActorFade;
 
+        osg::Vec4f mOwnAmbient;
+
+        float mLampStrength = 0.f;
+
         size_t mLastAppliedFrame;
 
         bool mEmpty = false;
@@ -123,6 +128,11 @@ namespace SceneUtil
         LightSource(const LightSource& copy, const osg::CopyOp& copyop);
 
         float getRadius() const { return mRadius; }
+
+        // OT3-1178: how much this light counts for where an interior's shadows fall (lampaim.hpp); 0 = not at all.
+        // Set once, so a flame's flicker does not move a shadow.
+        void setLampStrength(float strength) { mLampStrength = strength; }
+        float getLampStrength() const { return mLampStrength; }
 
         /// The LightSource will affect objects within this radius.
         void setRadius(float radius) { mRadius = radius; }
@@ -148,7 +158,12 @@ namespace SceneUtil
         {
             mLight[0] = light;
             mLight[1] = new osg::Light(*light);
+            mOwnAmbient = light->getAmbient();
         }
+
+        // OT3-2059: the ambient setLight was given. The distance fade scales this one: no controller writes a light's
+        // ambient again each frame, as LightController does the diffuse.
+        const osg::Vec4f& getOwnAmbient() const { return mOwnAmbient; }
 
         /// Get the unique ID for this light source.
         int getId() const { return mId; }
@@ -221,6 +236,11 @@ namespace SceneUtil
         osg::ref_ptr<osg::StateSet> getLightListStateSet(const LightList& lightList, size_t frameNum,
             const osg::RefMatrix* viewMatrix, const osg::Camera* camera = nullptr);
 
+        // OT3-1178: the lamps as seen from a point, summed while the update traversal hands them over (each light is
+        // alive then). Read it before the next traversal, and set the point for that one.
+        const LampAim::Sum& getLampSum() const { return mLampSum; }
+        void setLampPoint(const osg::Vec3f& at) { mLampPoint = at; }
+
         void setSunlight(osg::ref_ptr<osg::Light> sun);
         osg::ref_ptr<osg::Light> getSunlight();
 
@@ -266,6 +286,9 @@ namespace SceneUtil
         Resource::ResourceSystem* mResourceSystem;
 
         std::vector<LightSourceTransform> mLights;
+
+        LampAim::Sum mLampSum;
+        osg::Vec3f mLampPoint;
 
         using LightSourceViewBoundCollection = std::vector<LightSourceViewBound>;
         std::map<osg::observer_ptr<osg::Camera>, LightSourceViewBoundCollection> mLightsInViewSpace;

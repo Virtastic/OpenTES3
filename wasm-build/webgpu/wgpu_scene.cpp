@@ -756,11 +756,13 @@ namespace OmwWgpu
         // and whether something of it cannot be kept (then it is left invalid).
         KeptDraw* recording = nullptr;
         bool recordFail = false;
+        omw::wg::perf::Unkept recordWhy = omw::wg::perf::Unkept::State; // OT3-2277
         // OT3-1874: a uniform drawn states leave out stops every draw that reads it from being kept: named once
         // each, as a frame member named here (binding 4, in every program) costs the whole frame.
         std::vector<std::uint32_t> unkeepable;
         void noteUnkeepable(std::uint32_t id, const std::string& name)
         {
+            recordWhy = omw::wg::perf::Unkept::Unset;
             if (unkeepable.size() >= 32 || std::find(unkeepable.begin(), unkeepable.end(), id) != unkeepable.end())
                 return;
             unkeepable.push_back(id);
@@ -1023,6 +1025,7 @@ namespace OmwWgpu
         std::uint64_t sameGraphSeen = 0, sameMeshSeen = 0; // OT3-1029 (round 9): gSameGraphLeaves, gSameMeshLeaves
         std::array<std::uint64_t, 8> keepMissesSeen{}; // OT3-1029 (round 11): gKeepMisses
         std::uint64_t keepRecordsSeen = 0; // and gKeepRecords
+        omw::wg::perf::UnkeptCounts unkeptSeen{}; // OT3-2277: gUnkept at the last perf line
         std::uint64_t osgFindsSeen = 0; // OT3-983 (5e0d6f72 follow-up): omw::wg::perf::gOsgFinds then
         // Increments at every beginFrame (a second scene frame with the same OSG frame number too).
         std::uint64_t frameSerial = 0;
@@ -1035,6 +1038,8 @@ namespace OmwWgpu
         bool dumping() const { return dumpWanted == 1 && frameNumber >= firstFrame + 600 && dumpedDraws < 64; }
         std::uint64_t framesWithoutCreation = 0;
         std::uint64_t createdAtFrameStart = 0;
+        std::uint64_t waitingAtFrameStart = 0; // finding 829
+        bool pictureWaiting = false;
 
         void logOnce(const std::string& key, const std::string& line)
         {
@@ -3382,6 +3387,7 @@ namespace OmwWgpu
             if (plan.matrices)
             {
                 recordFail = !direct;
+                recordWhy = omw::wg::perf::Unkept::Block;
                 return;
             }
             bool unsetHere = false; // (round 13: a member of this block GL answers from the program's last value)
@@ -3394,6 +3400,7 @@ namespace OmwWgpu
                     if ((!v.source && !v.token) || (!v.floats && !v.ints))
                     {
                         recordFail = true;
+                        recordWhy = omw::wg::perf::Unkept::Value;
                         return;
                     }
                     KeptDraw::Source& src = r.sources.emplace_back();
@@ -3421,6 +3428,7 @@ namespace OmwWgpu
                 if (plan.opaqueMembers)
                 {
                     recordFail = true;
+                    recordWhy = omw::wg::perf::Unkept::Block;
                     return;
                 }
                 kb.layoutId = plan.layoutId;
@@ -3447,6 +3455,7 @@ namespace OmwWgpu
                 if (!tp.found[k] || !v.source)
                 {
                     recordFail = true;
+                    recordWhy = omw::wg::perf::Unkept::Value;
                     return;
                 }
                 KeptDraw::Source& src = r.sources.emplace_back();
@@ -4115,7 +4124,10 @@ namespace OmwWgpu
                     if (tp && keepGroup)
                         recordKeptTextures(*tp, info, bg, tp->notes);
                     else if (!info.textures.empty() || !info.samplers.empty() || !info.storage.empty() || !rp)
+                    {
                         recordFail = true;
+                        recordWhy = omw::wg::perf::Unkept::Block;
+                    }
                     else
                         recording->groups.emplace_back();
                 }
@@ -4259,6 +4271,11 @@ namespace OmwWgpu
     void Scene::samplersChanged()
     {
         ++mImpl->texGen;
+    }
+
+    bool Scene::pictureWaiting() const
+    {
+        return mImpl->pictureWaiting;
     }
 
     std::uint64_t Scene::waitingDraws() const
@@ -4457,6 +4474,7 @@ namespace OmwWgpu
         ++I.frameSerial;
         I.clearMisses(); // OT3-982: this frame's misses by name id
         I.createdAtFrameStart = I.pipelineStats.created;
+        I.waitingAtFrameStart = I.pipelineStats.waitingDraws;
         I.pipelineStats.beginFrame(frameNumber);
         I.prewarmTick(); // OT3-1792
         I.frameOpen = true;
@@ -4549,6 +4567,7 @@ namespace OmwWgpu
         I.frameOpen = false;
         I.flushAllUnused(); // OT3-1029 (round 9): this frame's draws' unused names, before the counts are read
         I.last = I.stats;
+        I.pictureWaiting = I.pipelineStats.waitingDraws != I.waitingAtFrameStart;
         I.health.addFrame(I.stats.missingModules, I.stats.missingTextures, I.stats.missingUniforms, I.stats.skipped);
         // OT3-983: the frame's cost breakdown, averaged over 5 s.
         {
@@ -4589,6 +4608,12 @@ namespace OmwWgpu
                 using omw::wg::perf::FramePerf;
                 const omw::wg::perf::PerfWindow& w = I.perfWindow;
                 std::printf("%s\n", w.line(I.frameNumber, now).c_str());
+                // OT3-2277: the leaves drawn in full, by why (with the kept draws: leaves=)
+                const std::string unkept
+                    = omw::wg::perf::unkeptText(I.unkeptSeen, omw::wg::perf::gUnkept, w.frames());
+                I.unkeptSeen = omw::wg::perf::gUnkept;
+                if (!unkept.empty())
+                    std::printf("[gpu] draws not kept a frame: %s\n", unkept.c_str());
                 const double v[17] = { double(I.frameNumber), double(w.frames()), w.avg(&FramePerf::draws),
                     w.avgMs(&FramePerf::drawMs), w.avgMs(&FramePerf::frameMs), w.maxFrameMs(),
                     w.avgMs(&FramePerf::submitMs), w.avg(&FramePerf::pipelinesCreated),
@@ -4656,6 +4681,7 @@ namespace OmwWgpu
                     w.avg(&FramePerf::keptDraws), w.keepMissesAvg(), w.avg(&FramePerf::keepRecords), w.keepMissesAvg(1),
                     w.keepMissesAvg(2), w.keepMissesAvg(3), w.keepMissesAvg(4), w.keepMissesAvg(5), w.keepMissesAvg(6),
                     w.keepMissesAvg(8));
+                EM_ASM({ globalThis.__omwWgpuPerf.unkept = UTF8ToString($0); }, unkept.c_str()); // OT3-2277
                 // OT3-1793: the window's health sums for [telemetry] (missModules= ... texSkipped=), not per frame.
                 I.health.addTotals(I.pipelineStats.deferredDraws, I.pipelineStats.asyncFailed, gTexSkipped);
                 {
@@ -4940,9 +4966,11 @@ namespace OmwWgpu
         // OT3-1029 (round 11): the KeptDraw this draw fills for a later frame (bindResources' blocks and
         // groups, the primitives below), left invalid when anything of it cannot be kept.
         KeptDraw* const kr = draw.record;
+        using omw::wg::perf::Unkept;
         if (kr)
         {
             kr->valid = false;
+            kr->refused = static_cast<std::uint8_t>(Unkept::State);
             kr->sources.clear();
             kr->textures.clear();
             kr->blocks.clear();
@@ -4957,6 +4985,7 @@ namespace OmwWgpu
         } recordingEnd{ I };
         I.recording = kr && recordable ? kr : nullptr;
         I.recordFail = false;
+        I.recordWhy = Unkept::State;
         Impl::ProgramMemo& pm = I.programMemo;
         if (rec)
         {
@@ -5387,6 +5416,8 @@ namespace OmwWgpu
             keep->usesInstance = usesInstance;
             keep->valid = true;
         }
+        if (I.recording) // OT3-2277: for the record this does not make
+            kr->refused = static_cast<std::uint8_t>(pipelinePending ? Unkept::Pipeline : I.recordWhy);
         if (I.recording && drew && !I.recordFail && !pipelinePending && kr->groups.size() == prog->groups.size())
         {
             // OT3-1029 (round 11): what Scene::drawKept checks and binds again.
@@ -6172,6 +6203,12 @@ extern "C"
                 : which == 1                  ? st.asyncStarted
                 : which == 2                  ? st.deferredDraws
                                               : st.asyncFailed);
+    }
+
+    // Finding 829: MWGui::ScreenFader keeps the screen black while the last frame left something out.
+    EMSCRIPTEN_KEEPALIVE int omw_wgpu_picture_waiting()
+    {
+        return OmwWgpu::Scene::instance().pictureWaiting() ? 1 : 0;
     }
 
     // OT3-1792: the loading-screen pipeline prewarm, for the harness (which: 0 phase: 0 idle (no

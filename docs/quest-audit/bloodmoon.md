@@ -47,7 +47,7 @@ another lane.
 | bm_wolfgiver, bm_wolfgiver_a | 10-120; 10 | fixed 630 (the innocent) | fixed 467 | rules | unrun s1463, s1465 | - |
 | bm_meadhall | 10-120 | fixed 469 (relog) | rules | rules | unrun s1746 | 110, 120 (Svenja's death); Thirsk's doubles |
 | bm_meadhall_a, _b, _c | 10; 10, 20; 10, 20 | rules | rules | rules | unrun s1746 (a, b) | seven days of _b |
-| bm_ingmar | 10-100 | fixed 469, 633; lines (10, 20, 30) | rules | rules | unrun s1882 (to 30) | the duel itself; a page reload during it may write 40 |
+| bm_ingmar | 10-100 | fixed 469, 633; lines (10, 20, 30) | rules | rules | unrun s1882 (to 30) | the duel itself (a reload during it: fixed 639) |
 | bm_bloodskal01 | 10 | read; lines | rules | rules | unrun s1882 | - |
 | bm_furarmor | 5-10 | rules | rules | rules | none | - |
 | bm_missionary | 10-130 | rules | fixed 466 | rules | none | - |

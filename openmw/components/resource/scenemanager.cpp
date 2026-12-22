@@ -55,6 +55,7 @@
 #include <components/sceneutil/textureatlas.hpp>
 #include <components/sceneutil/riggeometryosgaextension.hpp>
 #include <components/sceneutil/util.hpp>
+#include <components/sceneutil/windsway.hpp>
 #include <components/sceneutil/visitor.hpp>
 
 #include <components/shader/shadermanager.hpp>
@@ -1156,6 +1157,9 @@ namespace Resource
             }
             else
                 shareState(loaded);
+
+            if (mWindSway)
+                SceneUtil::addWindSway(*loaded, path.value());
 
             if (compile && mIncrementalCompileOperation)
                 mIncrementalCompileOperation->add(loaded);

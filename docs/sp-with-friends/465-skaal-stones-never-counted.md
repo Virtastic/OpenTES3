@@ -15,4 +15,4 @@
   `creditedItems`, as `<writer>|global:<name>`.
 - **Proof:** `questcredit.test.ts` "finding 465" and, over the retail files, `questaudit-mq.test.ts` "hands on what its line
   counts" (12 stages on the old scanner). Peer rebuild (tables and server). No engine rebake.
-- **Not repaired:** a character already credited a ritual without its count stays short. Nothing in the record says which.
+- **Characters already short** are repaired at their next login (finding 942): the count is the number of rituals at 100.

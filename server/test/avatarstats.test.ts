@@ -1460,6 +1460,7 @@ test("finding 245: the peer's avatar report carries each bar's modified maximum"
   const f = new URL('../../openmw/files/data/scripts/mp/avatars.lua', import.meta.url);
   if (!existsSync(f)) { t.skip('avatars.lua not in this tree'); return; }
   const s = readFileSync(f, 'utf8');
-  srcMatch(s, /hp = \{ c = hp\.current, b = hp\.base, m = hp\.base \+ \(hp\.modifier or 0\) \}/);
-  srcMatch(s, /mp = \{ c = m\.current, b = m\.base, m = m\.base \+ \(m\.modifier or 0\) \}/);
+  // Finding 1125: from the active effects. This engine never sets a bar's modifier.
+  srcMatch(s, /return \{ c = s\.current, b = s\.base, m = s\.base \+ fort, e = fort ~= drain and fort - drain or nil \}/);
+  srcMatch(s, /hp = bar\(hp, 'health'\), mp = bar\(m, 'magicka'\), ft = bar\(ft, 'fatigue'\),/);
 });

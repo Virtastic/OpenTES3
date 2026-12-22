@@ -105,8 +105,15 @@ export interface Variant {
   /** Finding 740: it was stood up with one character's pack, and this is what the NPC itself had: what
    *  the holder reads off this body is not anybody else's to be handed. */
   ownThings?: { id: string; n: number }[];
+  /** Finding 765, a copy at rest: the characters who see it, and where their quest put it. When a quest
+   *  effect gives them another key, the body goes with them (worldstate.ts rekeyRest). */
+  viewers?: Set<string>;
+  place?: string;
+  /** Finding 765: when it died: it stands up again for those whose kill it was not. */
+  diedAt?: number;
 }
 
+export type VariantPose = NonNullable<Variant['pose']>;
 /** Finding 864. */
 export interface VariantSeen { ai?: Record<string, number>; disp?: number; fx?: unknown[] }
 
@@ -119,6 +126,8 @@ export interface VariantDeath {
   recordId?: string;
   killerId?: number;
   witnesses: number[];
+  /** Finding 1180: who stood by with their own story with the dead unfinished: they see it, it is not theirs. */
+  spared?: number[];
   deathNo: number;
   /** OT3-678: the original's home cell when the copy stood in another one (a relocated NPC). */
   from?: string;
@@ -215,11 +224,14 @@ export class VariantRegistry {
   }
 
   /** The peer says the variant died. False for a duplicate (same or older deathNo) or an unknown variant. */
-  noteDeath(cellKey: string, refKey: string, phase: string, deathNo: number): boolean {
+  /** `at` (finding 1140): where it fell; absent, where it was last seen. */
+  noteDeath(cellKey: string, refKey: string, phase: string, deathNo: number, at?: VariantPose): boolean {
     const v = this.get(cellKey, refKey, phase);
     if (!v || (v.deathNo ?? -Infinity) >= deathNo) return false;
     v.deathNo = deathNo;
     v.state = 'dead';
+    if (at) v.pose = at;
+    v.diedAt = Date.now();
     return true;
   }
 
@@ -349,8 +361,8 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
       // only the copy is stood up here, at its pose, tagged [K].
       inForce.push(v);
       if (v.state === 'live') {
-        const pack = packOf?.(v);
-        rows.push({ ref: v.refKey, phase: v.phase, from: v.from, ...(pack ? { pack } : {}), ...(v.seenAt ?? v.pose ? { pose: v.seenAt ?? v.pose } : {}),
+        const inv = invOf?.(v.refKey, v.phase), pack = packOf?.(v); // finding 566: what a quest gave him came along
+        rows.push({ ref: v.refKey, phase: v.phase, from: v.from, ...(inv ? { inv } : {}), ...(pack ? { pack } : {}), ...(v.seenAt ?? v.pose ? { pose: v.seenAt ?? v.pose } : {}),
           ...(v.follow !== undefined ? { follow: v.follow } : {}), ...(v.escortTo ? { escort: v.escortTo } : {}),
           ...(v.stats ? { seed: v.stats } : {}), ...lastSeen(v) });
       }

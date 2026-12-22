@@ -1416,7 +1416,8 @@ have worked, but that changes authority for every cell, and this fix touches onl
 away. Its contents, minus the quest items already paid to the killers (OT3-337/758), become a corpse row that only the
 fork's members open, each from their own copy (OT3-82). Nobody else ever sees it; the original's own row is untouched.
 If the peer does not answer within 8 s, or nothing is left after the quest items, the body leaves the killers' screens as
-OT3-758 already did. The row lasts 6 h, at most 32 per cell (the body goes at their next load of the cell anyway).
+OT3-758 already did. The row lasts 6 h, at most 32 per cell. As long as it lasts the body lies where it fell whenever a
+member loads the cell (finding 1140, 2026-12-22; before that it went at their next load of the cell).
 **Why.** Three party members killed Thavere Vedrano in a private fight on release 7, and all 19 of their opens and
 takes of her body were refused "not here in the story you are in"
 (docs/sp-with-friends/069-forked-kill-corpse-unlootable.md). DECISIONS OT3-644 says the corpse of a private fight belongs

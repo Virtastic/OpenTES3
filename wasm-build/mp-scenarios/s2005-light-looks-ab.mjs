@@ -1,0 +1,157 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s2005 (OT3-2060): BEFORE AND AFTER OF THE LIGHT, SHADOW AND INTERIOR LOOKS, for the maintainer's eye. A MEASUREMENT:
+// it SKIPS unless MEASURE_ON=1. The plan is wasm-build/light-looks.mjs (LOOKS: the pairs, the two that wait for a yes
+// first; VIEWS: exact place, camera, hour; BOOTS: the page switches); server/test/lightlooks.test.ts pins it.
+//
+// Per renderer pass, one retail client per boot (eight for everything): the settings it wrote read back; outdoors the
+// clock frozen and rested to the view's hour, Clear forced and arrived; indoors in through the shop's own door; first
+// person, view distance pinned, the scene settled, one shot. Then per look and view before | after | what changed on
+// harness-out/s2005/light-looks.html, both renderers under each other. `index.html` beside it pairs WebGL2 with WebGPU.
+//
+// FAILS: a settings line the boot should have written and did not (a stale page), an hour, sky, door or pose missed, a
+// frame that is no scene, a WebGPU error or a shader the bake lacks ('[gpu] wgsl miss'), and a look the engine's shadow
+// counters say did nothing (light-looks.mjs shadowProblem: the moon's direction, no pass without him, the lamps' turn).
+// And no jump: a 6 s walk in the waistworks with the lamp shadows on; the shadow light may not turn more than S2005_TURN
+// (20) degrees between two readings (8 frames apart). How good it looks is for the eye.
+//
+//   MEASURE_ON=1 HARNESS_LANES=1 HARNESS_RETRY=0 HARNESS_RENDERER=both [S2005_LOOKS=moonlight,indoorshadow] \
+//     SCENARIOS=s2005 ENGINE_TAG=... PEER_TAG=... bash ci/jenkins/run-harness.sh
+//
+// RETAIL DATA REQUIRED; a TEST_HOOKS engine baked with this branch (contact shadows need its WGSL bake too).
+// WRITTEN, NOT RUN (2026-12-22).
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { BOOT, RETAIL } from './_phase.mjs';
+import { measuring } from './_measure.mjs';
+import { enterDoor } from './_journey.mjs';
+import { comparePngs, errMsg } from './_abrun.mjs';
+import { forceWeather, pinHour, poseNow, reachPose, setupCamera } from './_fixedpose.mjs';
+import { awaitSky, envNum, openPass } from './_webgpuab.mjs';
+import { wgslMisses } from './_wgproof.mjs';
+import { SERVER_RULES, snapCommand } from '../look-ab.mjs';
+import { CLEAR, placeNamed, settingsSections } from '../drawup.mjs';
+import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
+import { VIEWS, biggestTurn, castsNow, cfgProblems, lightMinutes, lightPlan, lookSheet, shadowProblem } from '../light-looks.mjs';
+
+let PLAN = null, PLAN_ERROR = null;
+try { PLAN = lightPlan((process.env.S2005_LOOKS ?? '').split(',').map((s) => s.trim()).filter(Boolean)); } catch (e) { PLAN_ERROR = errMsg(e); }
+
+export const windowSize = process.env.S2005_WINDOW || '1920,1080';
+export const managedPeer = true; // the peer follows the client to Balmora and Vivec
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = (PLAN ? lightMinutes(PLAN) : 10) * 60_000;
+export const serverRules = SERVER_RULES; // frozen clock, personal rest sky
+
+const MAX_TURN = envNum('S2005_TURN', 20);
+const READ_CFG = "(function(){try{var fs=(typeof FS!=='undefined')?FS:(window.Module&&Module.FS);return fs?fs.readFile('/settings.cfg',{encoding:'utf8'}):''}catch(e){return ''}})()";
+const OUTDOORS = '/^-?\\d+,-?\\d+$/.test(String(window.omw.state.cell||""))';
+const STATS = 'JSON.stringify(globalThis.__omwShadowStats||null)';
+const stats = async (c) => JSON.parse(await c.eval(STATS).catch(() => 'null') || 'null');
+// The shadow light's direction on every new reading of the counters, for `ms`.
+const samplesFor = (ms) => `new Promise(function(done){var out=[],last=-1,end=performance.now()+${ms};(function f(){var s=globalThis.__omwShadowStats;`
+  + 'if(s&&s.light&&s.frame!==last){last=s.frame;out.push({dx:s.dx,dy:s.dy,dz:s.dz});}if(performance.now()<end)requestAnimationFrame(f);else done(JSON.stringify(out));})();})';
+
+export default async function run(ctx) {
+  if (!measuring()) { ctx.log('SKIP: a measurement scenario (set MEASURE_ON=1)'); return; }
+  if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
+  assert.ok(PLAN, `the plan: ${PLAN_ERROR}`);
+  const pass = openPass(ctx, { dir: 's2005', title: 's2005 light looks: WebGL2 beside WebGPU', ticket: 'OT3-2060', sampleS: 5,
+    intro: 'The same boot and view on both renderers. The before and after pairs are on light-looks.html.' });
+  const { failures, out: OUT, renderer: R } = pass;
+  ctx.log(`pass ${R}: ${PLAN.looks.map((l) => l.name).join(', ')}; ${PLAN.boots.length} boots; budget ${Math.round(timeoutMs / 60_000)} min`);
+  const got = {}; // got[boot][view] = { file, casts, stats }
+
+  async function toOutdoors(c) {
+    if (await c.eval(OUTDOORS).catch(() => false)) return;
+    await c.cmd('door:enter');
+    await c.waitFor(OUTDOORS, 60_000, `${c.name} back outdoors`);
+    await ctx.sleep(1500);
+  }
+
+  async function bootOnce(boot) {
+    const fail = (m) => { failures.push(`${boot.name}: ${m}`); ctx.log(`  ${boot.name}: FAIL ${m}`); };
+    const c = await ctx.launchClient(`look${boot.name}`, boot.query, { ...BOOT, chromeArgs: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] });
+    try {
+      pass.client(c);
+      await c.dismissTour().catch(() => {});
+      await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 180_000, 'the character is settled').catch(() => {});
+      for (const p of cfgProblems(boot, settingsSections(await c.eval(READ_CFG).catch(() => '')))) fail(p);
+      await c.eval(HIDE_PAGE_NOTES).catch(() => {});
+      await setupCamera(ctx, c);
+      const start = placeNamed('seyda-street');
+      let hour = null;
+      for (const name of boot.views) {
+        const v = VIEWS[name];
+        try {
+          await toOutdoors(c);
+          let want;
+          if (v.interior) {
+            await enterDoor(ctx, c, v.interior);
+            await ctx.sleep(3000); // the shadow light eases to the lamps
+            const p = await poseNow(c);
+            want = { x: p.x, y: p.y, z: p.z, yaw: v.yaw, pitch: v.pitch };
+            await reachPose(ctx, c, want, { snap: false });
+          } else {
+            if (v.hour !== hour) {
+              await reachPose(ctx, c, { ...start.spot, yaw: start.yaw, pitch: start.pitch }, { snap: true }); // Fargoth is here (ChangeWeather runs on him)
+              const h = await pinHour(ctx, c, v.hour);
+              if (h.problem) fail(`${name}: ${h.problem}`);
+              hour = v.hour;
+              const regions = [...new Set(boot.views.map((x) => VIEWS[x].region).filter(Boolean))];
+              const filed = await forceWeather(ctx, c, regions, CLEAR);
+              for (const r of regions) if (!filed.includes(r)) fail(`${name}: Clear not filed in ${r}`);
+            }
+            want = v.pose;
+            await reachPose(ctx, c, want, { snap: true });
+            const sky = await awaitSky(ctx, c, CLEAR, { timeoutS: 180 });
+            if (sky.mirror && !sky.arrived) fail(`${name}: the sky is not Clear after ${sky.waitedS} s: ${sky.reason}`);
+          }
+          const { shot } = await pass.shot(c, `${boot.name}-${name}`, { what: `${boot.query}: ${v.what}`, night: !!v.night, dim: !!v.interior });
+          const first = await stats(c);
+          await ctx.sleep(1500);
+          const second = await stats(c);
+          (got[boot.name] ??= {})[name] = { file: shot.file, casts: castsNow(first, second), stats: second, frame: shot.frame.p50 };
+          ctx.log(`  ${boot.name} ${name}: shadow light ${castsNow(first, second) ? `from ${second.elev} degrees up, into (${second.dx}, ${second.dy}, ${second.dz})` : 'none'}`);
+          if (boot.name === 'room' && name === 'waistworks') {
+            const walk = c.evalAsync(samplesFor(6500));
+            await c.cmd('walk:0,1,6000');
+            const seen = JSON.parse(await walk), most = biggestTurn(seen);
+            ctx.log(`  walk under the lamps: ${seen.length} readings, the shadow light turned at most ${most.toFixed(1)} degrees between two`);
+            if (seen.length < 10) fail(`the walk gave ${seen.length} readings of the shadow light`);
+            if (most > MAX_TURN) fail(`the shadow light jumped ${most.toFixed(1)} degrees while walking (at most ${MAX_TURN})`);
+          }
+          if (v.interior) { await c.cmd(snapCommand(want)).catch(() => {}); await ctx.sleep(1500); } // back at the door
+        } catch (e) { fail(`${name}: ${errMsg(e)}`); }
+      }
+      await pass.endClient(c);
+      for (const l of [...new Set(wgslMisses(c).map((x) => x.trim()))].slice(0, 5)) fail(`a shader the bake lacks: ${l.slice(0, 200)}`);
+    } finally { await c.close?.(); }
+  }
+
+  for (const boot of PLAN.boots) {
+    ctx.log(`BOOT ${boot.name} (${boot.query}): ${boot.views.join(', ')}`);
+    try { await bootOnce(boot); } catch (e) { failures.push(`${boot.name}: ${errMsg(e)}`); ctx.log(`  ${boot.name}: FAIL ${errMsg(e)}`); }
+  }
+
+  const rows = [];
+  for (const l of PLAN.looks) for (const view of l.views) {
+    const a = got[l.a]?.[view], b = got[l.b]?.[view];
+    const diff = `diff-${R}-${l.name}-${view}.png`;
+    const cmp = comparePngs(a && join(OUT, a.file), b && join(OUT, b.file), join(OUT, diff));
+    const problem = a && b ? shadowProblem(l.shadow, view, a, b) : 'one of the two pictures is missing';
+    if (problem) failures.push(`${l.name} at ${view}: ${problem}`);
+    const note = cmp.error ?? `${(cmp.diffShare * 100).toFixed(1)}% of the picture changed, brightness ${cmp.lumShift >= 0 ? '+' : ''}${cmp.lumShift}; frame p50 ${a.frame} -> ${b.frame} ms`;
+    rows.push({ look: l.name, view, renderer: R, a: a?.file ?? null, b: b?.file ?? null, diff: cmp.error ? null : diff, notes: [note, ...(problem ? [problem] : [])] });
+    ctx.log(`LOOK ${l.name} ${view} [${R}]: ${note}${problem ? `; ${problem}` : ''}`);
+  }
+  writeFileSync(join(OUT, `looks-${R}.json`), JSON.stringify(rows, null, 1) + '\n');
+  const all = ['webgpu', 'webgl2'].flatMap((r) => { const f = join(OUT, `looks-${r}.json`); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : []; });
+  writeFileSync(join(OUT, 'light-looks.html'), lookSheet(all, 'Lamps, moon and shadows: before and after'));
+  pass.finish();
+  ctx.log(`the pairs: ${join(OUT, 'light-looks.html')}`);
+  for (const f of failures) ctx.log(`FAIL: ${f}`);
+  assert.equal(failures.length, 0, failures.slice(0, 20).join('; '));
+}

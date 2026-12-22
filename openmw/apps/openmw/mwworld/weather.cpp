@@ -26,6 +26,7 @@
 
 #include "cellstore.hpp"
 #include "esmstore.hpp"
+#include "nightlight.hpp"
 #include "player.hpp"
 
 #include <algorithm>
@@ -864,6 +865,7 @@ namespace MWWorld
         else
             mRendering.getSkyManager()->sunEnable();
 
+        bool night = false;
         // Update the sun direction.  Run it east to west at a fixed angle from overhead.
         // The sun's speed at day and night may differ, since mSunriseTime and mNightStart
         // mark when the sun is level with the horizon.
@@ -896,6 +898,7 @@ namespace MWWorld
             const osg::Vec3f sunDir(-400.f * orbit, 75.f, -100.f);
             mRendering.setSunDirection(sunDir);
             mRendering.setNight(isNight);
+            night = isNight;
         }
 
         float underwaterFog = mUnderwaterFog.getValue(time.getHour(), mTimeSettings, "Fog");
@@ -919,7 +922,20 @@ namespace MWWorld
         mRendering.configureAerialHaze(mResult.mFogDepthRatio, mResult.mAerialHeight); // OT3-1186
         mRendering.setAmbientColour(mResult.mAmbientColor);
         mRendering.setSunColour(mResult.mSunColor, mResult.mSunColor, mResult.mGlareView * glareFade);
-        mRendering.setSunDirectness(mResult.mGlareView); // OT3-1187
+        float directness = mResult.mGlareView;
+        if (Settings::shaders().mWebMoonLight) // OT3-1142: nightlight.hpp
+        {
+            directness *= NightLight::handover(time.getHour(), mSunriseTime, mTimeSettings.mNightStart);
+            if (night)
+            {
+                const MWRender::MoonState masser = mMasser.calculateState(time);
+                const NightLight::Light light = NightLight::fromMoon(masser.mRotationFromHorizon,
+                    masser.mRotationFromNorth, masser.mMoonAlpha, static_cast<int>(masser.mPhase));
+                directness *= light.mDirectness;
+                mRendering.setMoonLight(osg::Vec3f(light.mX, light.mY, light.mZ), directness);
+            }
+        }
+        mRendering.setSunDirectness(directness); // OT3-1187
 
         mRendering.getSkyManager()->setWeather(mResult);
 

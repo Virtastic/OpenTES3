@@ -121,6 +121,31 @@ test('s1997: the injected answers reach the page, and its lines are what the pag
   assert.ok(readFileSync(engineUrl, 'utf8').includes('"[gpu] start refused (%s: %s), asking again in %d ms%s\\n"'));
 });
 
+// The engine asks its second time 250 ms or more after the first refusal, and the join does not wait for the device
+// (rc-2e333f58, 2026-12-22: Joined first, '["good"]' still in the list): s1997 waits for it.
+test('s1997: a session that is Joined before the engine has its second device is waited for', existsSync(scenUrl) ? {} : { skip: 'wasm-build/ is not here' }, async () => {
+  const scen = await import(scenUrl.href) as { default: (ctx: Any) => Promise<void> };
+  let left = '', lost = false;
+  const page = ['[renderer] the GPU is not back yet (no-adapter): asking again in 500 ms', '[renderer] the GPU is not back yet (no-device): asking again in 1000 ms',
+    '[gpu] start refused (requestDevice: s1997 refused), asking again in 250 ms'];
+  const c: Any = { close() {},
+    eval: async (e: string) => {
+      if (/setItem\('omwTestGpu'/.test(e)) { left = '["good"]'; return '1'; }
+      if (/omwWebGpuDeviceLost/.test(e)) { lost = true; return '1'; }
+      if (/getItem\("omwTestGpu"\)/.test(e)) return left;
+      if (/__omwRenderer/.test(e)) return JSON.stringify({ chosen: 'webgpu', at: lost ? 2 : 1 });
+      if (/_omw_webgpu_frames/.test(e)) return '0';
+      return JSON.stringify(page);
+    },
+    waitFor: async (e: string) => { if (/omwTestGpu/.test(e)) left = '[]'; } };
+  const was = process.env.HARNESS_RENDERER;
+  process.env.HARNESS_RENDERER = 'webgpu';
+  try { await scen.default({ log() {}, launchClient: async () => c }); } finally {
+    if (was === undefined) delete process.env.HARNESS_RENDERER; else process.env.HARNESS_RENDERER = was;
+  }
+  assert.equal(left, '[]');
+});
+
 test('a GPU remembered as failing is tried again by a new version of the game', opts, async () => {
   // Two hangs in a row on version A: this browser is on WebGL2 there, in every tab.
   const A = { __ENGINE_VER: 'aaaaaaaaaaaa' }, B = { __ENGINE_VER: 'bbbbbbbbbbbb' };
@@ -144,4 +169,40 @@ test('a GPU remembered as failing is tried again by a new version of the game', 
   // The tab that failed: on WebGL2 across its reloads, and back on WebGPU when a reload brings the new version.
   assert.equal((await start({ ls, ss: second.ss, gpu: HW(), globals: A })).r.reason, 'failed-this-tab:device-lost');
   assert.equal((await start({ ls, ss: second.ss, gpu: HW(), globals: B })).r.chosen, 'webgpu');
+});
+
+// On 2e333f582 the client was Joined before the engine had asked its second time (250 ms after the refusal, and
+// only once the boot lets the main thread go): the scenario read the answers at once and failed, while the client
+// drew on WebGPU a moment later.
+test('s1997: the engine may ask its last time after the join, and a WebGL2 after that still fails', existsSync(scenUrl) ? {} : { skip: 'wasm-build/ is not here' }, async () => {
+  const { default: run } = await import(scenUrl.href) as { default: (ctx: unknown) => Promise<void> };
+  const play = async (end: string, comesBack = true) => {
+    let used = false, frames = 0, lost = false;
+    const log = ['no-adapter', 'no-device'].map((r) => `[renderer] the GPU is not back yet (${r}): asking again in 500 ms`)
+      .concat('[gpu] start refused (requestDevice: s1997 refused), asking again in 250 ms');
+    const c = {
+      close() {},
+      async eval(e: string) {
+        if (e.includes('omwWebGpuDeviceLost')) { lost = true; return '1'; }
+        if (e.includes('setItem')) return '1';
+        if (e.includes('__omwRenderer')) return JSON.stringify({ chosen: used ? end : 'webgpu', fellBack: used && end !== 'webgpu', at: lost ? 2 : 1 });
+        if (e.includes('__pageKept')) return JSON.stringify(log); // _wgproof.mjs pageLines
+        if (e.includes('getElementById("log")')) return log.join('\n');
+        if (e.includes('omwTestGpu')) return used ? '[]' : '["good"]';
+        if (e.includes('_omw_webgpu_frames')) return String(frames);
+        throw new Error(`not expected: ${e}`);
+      },
+      async waitFor(e: string, _ms: number, what: string) {
+        if (e.includes('omwTestGpu')) { if (!comesBack) throw new Error(`timed out: ${what}`); used = true; }
+        if (e.includes('_omw_webgpu_frames')) frames += 100;
+      },
+    };
+    const renderer = process.env['HARNESS_RENDERER'];
+    process.env['HARNESS_RENDERER'] = 'webgpu';
+    try { await run({ launchClient: async () => c, log() {}, sleep: async () => {} }); }
+    finally { if (renderer === undefined) delete process.env['HARNESS_RENDERER']; else process.env['HARNESS_RENDERER'] = renderer; }
+  };
+  await play('webgpu');
+  await assert.rejects(play('webgl2'), /ended on/);
+  await assert.rejects(play('webgpu', false), /timed out/, 'the engine never asked again');
 });

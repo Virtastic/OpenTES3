@@ -14,6 +14,6 @@
 - **Proof:** `server/test/questitems.test.ts` "finding 484" and, on the retail data, `server/test/guildhouseplans.test.ts`
   (both fail before, pass after). Not played. Needs the peer image rebuilt (it generates the table).
 - **Not covered:** a body that holds several of a needed item (the hides of MV_OutcastAshlanders, 10 on one NPC, and of
-  MV_InnocentAshlanders, 5 on each of two) has the same trap and is still open.
+  MV_InnocentAshlanders, 5 on each of two) had the same trap: finding 1140 keeps the body for six hours.
 - **Characters already stuck** are not repaired.
 - **Ticket:** OT3-1900.

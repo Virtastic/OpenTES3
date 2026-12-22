@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1895: s1741, s1743 to s1746, s1881 and s1882 are table-driven (_tribplay.mjs playTwo). Each table is replayed here, step by step, on
+// OT3-1895, OT3-1050, OT3-1051: s1741, s1743 to s1746, s1881, s1882 and s1450 to s1454 are table-driven (_tribplay.mjs playTwo). Each table is replayed here, step by step, on
 // the retail dialogue (tools/dialogue-filter.mjs: the engine's INFO order and filters), with the journal, globals and items
 // the steps before it wrote: the line each click expects is the FIRST one that NPC would say, it writes the stage the step
 // waits for and pays the items it claims. Also: the speaker is placed in the step's cell (or a quest line moves it there),
@@ -22,6 +22,19 @@ const IDS: Record<string, string[][]> = { // each inner list: the tables one cha
   s1746: [['HALL_A'], ['HALL_B']],
   s1881: [['MORALE_A'], ['MORALE_B']],
   s1882: [['FIRST_A'], ['FIRST_B']],
+  // The older Tribunal tables (s1450plan pins their single lines; here they are replayed in the order they are played).
+  s1450: [['BLADE']],
+  s1451: [['SHRINE', 'MAZED', 'CHAMPION_A', 'SHOWPOWER'], ['SHRINE', 'MAZED', 'CHAMPION_B', 'SHOWPOWER']],
+  s1452: [['PEOPLE', 'TEMPLE', 'GUARD', 'CONSPIRACY_A'], ['PEOPLE:0:1', 'CONSPIRACY_B', 'JOURNALIST', 'PEOPLE:1:9', 'TEMPLE', 'GUARD']],
+  s1453: [['SET_X', 'SET_Y'], ['SET_Y', 'SET_X']],
+  s1454: [['DONATE_RING', 'SELL_STAFF'], ['SELL_RING', 'DONATE_STAFF']],
+};
+/** The steps of an exported table (or of one exported step); 'NAME:i:j' is NAME.slice(i, j). */
+const stepsOf = (m: Record<string, unknown>, name: string): Step[] => { const [n, i, j] = name.split(':'); const l = [m[n!]].flat() as Step[]; return i ? l.slice(Number(i), Number(j)) : l; };
+/** What a speaker's own script does each frame with the player's pack (MuseumScript): local X is 1 while the item is held once. */
+const heldLocals = (script: string, items: Record<string, number>, locals: Record<string, number>) => {
+  for (const x of script.matchAll(/if \(\s*(\w+) == 0\s*\)\s*if player->\s*\(\s*GetItemCount "([^"]+)"\s*\)\s*== 1\s*addtopic "[^"]+"\s*set \1 to 1/gi))
+    if (items[x[2]!.toLowerCase()] === 1) locals[x[1]!.toLowerCase()] ??= 1;
 };
 const gone = Object.keys(IDS).map((id) => skipWithout(scenarioFile(id))).find(Boolean) ?? false;
 const skip = gone || (MW && existsSync(join(MW, 'Bloodmoon.esm')) && existsSync(join(MW, 'Tribunal.esm')) ? false : 'no retail Tribunal.esm + Bloodmoon.esm');
@@ -46,22 +59,27 @@ for (const [id, players] of Object.entries(IDS)) {
     const anch = { ...ANCH, ...(m['ANCHORS'] as Record<string, string>) };
     assert.ok(anch[String(m['START']).toLowerCase()], `${id}: no anchor for the start cell`);
     for (const tables of players) {
-      const st = { journal: {} as Record<string, number>, globals: {} as Record<string, number>, items: {} as Record<string, number>, dead: {} as Record<string, number>, disposition: {} as Record<string, number>, funcs: { PCWerewolf: 0, PCVampire: 0, PCCorprus: 0, PCBlightDisease: 0, PCCommonDisease: 0, PCCrimeLevel: 0, SameSex: 1, 42: 100, 49: 0 } as Record<string, number> };
+      const st = { journal: {} as Record<string, number>, globals: {} as Record<string, number>, items: {} as Record<string, number>, dead: {} as Record<string, number>, disposition: {} as Record<string, number>, funcs: { PCWerewolf: 0, PCVampire: 0, PCCorprus: 0, PCBlightDisease: 0, PCCommonDisease: 0, PCCrimeLevel: 0, SameSex: 1, PCSex: 0, 3: 0, 42: 100, 49: 0 } as Record<string, number> }; // the ?start= character is a man (PCSex 0) without reputation (3)
       const apply = (result: string, speaker?: string) => {
         for (const l of code(result).split(/\r?\n/)) {
           let x = /^\s*journal\s*,?\s*"?(\w+)"?\s*,?\s*(\d+)/i.exec(l); if (x) st.journal[x[1]!.toLowerCase()] = Math.max(st.journal[x[1]!.toLowerCase()] ?? 0, Number(x[2]));
           x = /^\s*set\s+(\w+)\s+to\s+(-?\d+)\s*$/i.exec(l); if (x) st.globals[x[1]!.toLowerCase()] = Number(x[2]);
+          x = /^\s*set\s+(\w+)\s+to\s+\(?\s*(\w+)\s*\+\s*(\d+)/i.exec(l); if (x) st.globals[x[1]!.toLowerCase()] = (st.globals[x[2]!.toLowerCase()] ?? 0) + Number(x[3]);
           x = /^\s*player\s*->\s*(add|remove)item\s*,?\s*"?([^",]+?)"?\s*,?\s*(\d+)\s*$/i.exec(l);
           if (x) { const k = x[2]!.toLowerCase(); st.items[k] = Math.max(0, (st.items[k] ?? 0) + (x[1]!.toLowerCase() === 'add' ? 1 : -1) * Number(x[3])); }
           x = /^\s*moddisposition\s*,?\s*(-?\d+)\s*$/i.exec(l);
           if (x && speaker) st.disposition[speaker] = Math.max(0, Math.min(100, (st.disposition[speaker] ?? 50) + Number(x[1])));
         }
       };
-      for (const name of tables) for (const s of m[name] as Step[]) {
+      for (const name of tables) for (const s of stepsOf(m, name)) {
         const tag = `${id} ${name} ${s.q} ${s.stage} ${s.npc ?? s.kill ?? s.use ?? 'near'}`;
         for (const p of s.pre ?? []) {
           if (p.quest) st.journal[p.quest[0]] = Math.max(st.journal[p.quest[0]] ?? 0, p.quest[1]);
-          if (p.gvar) st.globals[p.gvar[0].toLowerCase()] = p.gvar[1];
+          if (p.gvar) {
+            // The gvar: hook drops a name that is no global (s1450, s1454: Torasa's ringphynaster is a local), and the wait for it fails the run.
+            assert.ok((D as { globals: Map<string, number> }).globals.has(p.gvar[0].toLowerCase()), `${tag}: ${p.gvar[0]} is a global of the masters`);
+            st.globals[p.gvar[0].toLowerCase()] = p.gvar[1];
+          }
           if (p.item) st.items[p.item[0]] = (st.items[p.item[0]] ?? 0) + p.item[1];
           if (p.disp) st.disposition[p.disp[0]] = 100;
         }
@@ -69,7 +87,8 @@ for (const [id, players] of Object.entries(IDS)) {
         const who = s.npc ?? s.kill ?? s.use;
         if (who && !s.movedHere) assert.ok(placesOf(db, who).some((p) => p.cell === s.cell && Math.hypot(p.pos![0]! - s.at![0]!, p.pos![1]! - s.at![1]!) < 5), `${tag}: ${who} stands there`);
         if (s.movedHere) assert.ok([...db.dials.values()].some((d) => [...d.infos.values()].some((i) => new RegExp(`"${who}"\\s*->\\s*PositionCell\\s+${s.at!.join('\\s+')}\\b`, 'i').test(i.result))), `${tag}: a line moves ${who} there`);
-        if (!s.q) continue; // only the standing check
+        if (!s.q && s.kill) st.dead[s.kill] = 1;
+        if (!s.q && !s.talk) continue; // only the standing check
         if (!s.talk) { // a script's stage: on the ref stood by, used or killed
           const near = [...db.placed.values()].filter((p) => p.cell === s.cell && p.pos && Math.hypot(p.pos[0]! - s.at![0]!, p.pos[1]! - s.at![1]!) < 5).map((p) => p.id);
           const texts = (who ? [who] : near).map((r) => code(scriptOn(db, r).text));
@@ -82,18 +101,19 @@ for (const [id, players] of Object.entries(IDS)) {
           if (s.kill) st.dead[s.kill] = 1;
           continue;
         }
-        const results: string[] = [];
+        const results: string[] = [], locals: Record<string, number> = {};
+        if (s.npc) heldLocals(code(scriptOn(db, s.npc).text), st.items, locals);
         let topic = '';
         for (const [k, want] of s.talk) {
           if (typeof k === 'string') topic = k === 'greets' ? 'greeting' : k;
-          const a = f.answer(D, { npc: s.npc, topic, cell: s.cell, state: { ...st, ...(typeof k === 'number' ? { choice: k } : {}) } });
+          const a = f.answer(D, { npc: s.npc, topic, cell: s.cell, state: { ...st, locals, ...(typeof k === 'number' ? { choice: k } : {}) } });
           assert.deepEqual(a.unsure, [], `${tag}: an earlier line of "${topic}" cannot be judged`);
           assert.ok([want].flat().includes(String(a.info)), `${tag}: ${typeof k === 'number' ? `choice ${k}` : `"${topic}"`} answers INFO ${a.info}, not ${want}`);
           results.push(a.result ?? '');
           apply(a.result ?? '', s.npc);
         }
         const all = code(results.join('\n'));
-        assert.match(all, new RegExp(`journal\\s*,?\\s*"?${s.q}"?\\s*,?\\s*${s.stage}\\b`, 'i'), `${tag}: a line writes the stage`);
+        if (s.q) assert.match(all, new RegExp(`journal\\s*,?\\s*"?${s.q}"?\\s*,?\\s*${s.stage}\\b`, 'i'), `${tag}: a line writes the stage`);
         for (const g of s.gets ?? []) assert.match(all, new RegExp(`additem\\s*,?\\s*"?${g}"?`, 'i'), `${tag}: a line pays ${g}`);
       }
     }
@@ -112,19 +132,22 @@ async function fights(): Promise<Map<string, number>> {
   return out;
 }
 
+/** Disabled by a script until stages no table reaches: the plague rats (PlagueHallRat1: MS_CrimsonPlague below 30, and s1453 leaves
+ *  the hall at 20), the bots of Ignatius's second fight (IgnatiusBBot2Script: MS_BattleBots2 below 1). */
+const ASLEEP = /^(rat_plague_hall|centurion_\w+_bbot[3-8]$)/;
 // OT3-1934: a ?start= character has about 40 health, and a speaker who fights (AI Fight 80 or more) refuses to talk.
 test('s1741, s1743-s1746: nobody is sent among hostiles as a level 1 character, or to talk to one', { skip }, async () => {
   const { db } = await retail();
   const fight = await fights(), hostile = (id: string) => (fight.get(id.toLowerCase()) ?? 0) >= 80;
   for (const [id, players] of Object.entries(IDS)) {
     const m = await scenarioExports(scenarioFile(id)!), tough = /playTwo\(ctx, \{[^\n]*\n[^\n]*\btough: \d/.test(readFileSync(scenarioFile(id)!, 'utf8'));
-    for (const name of new Set(players.flat())) for (const [i, s] of (m[name] as Step[]).entries()) {
+    for (const name of new Set(players.flat())) for (const [i, s] of stepsOf(m, name).entries()) {
       if (!s.cell || !s.at) continue;
       const tag = `${id} ${name} ${s.q ?? ''} ${s.stage ?? ''} ${s.npc ?? s.kill ?? s.use ?? 'near'}`, own = s.npc ?? s.kill;
-      const foes = [...db.placed.values()].filter((p) => p.cell === s.cell && p.pos && p.id !== own && hostile(p.id)).map((p) => Math.hypot(p.pos![0]! - s.at![0]!, p.pos![1]! - s.at![1]!, p.pos![2]! - s.at![2]!));
+      const foes = [...db.placed.values()].filter((p) => p.cell === s.cell && p.pos && p.id !== own && hostile(p.id) && !ASLEEP.test(p.id)).map((p) => Math.hypot(p.pos![0]! - s.at![0]!, p.pos![1]! - s.at![1]!, p.pos![2]! - s.at![2]!));
       if (foes.some((d) => d < 3000) || (own && hostile(own))) assert.ok(tough, `${tag}: hostiles near, and playTwo gets no tough:`);
       if (foes.some((d) => d < 600)) assert.equal(s.clear, true, `${tag}: a hostile stands ${Math.round(Math.min(...foes))} units from the spot`);
-      const calmed = (m[name] as Step[]).slice(0, i + 1).some((x) => x.npc === s.npc && x.pre?.some((p) => p.bring));
+      const calmed = stepsOf(m, name).slice(0, i + 1).some((x) => x.npc === s.npc && x.pre?.some((p) => p.bring));
       if (s.talk && hostile(s.npc!)) assert.ok(calmed, `${tag}: ${s.npc} attacks who comes alone`);
     }
   }

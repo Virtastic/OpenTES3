@@ -1352,7 +1352,9 @@ export class Social {
     if (rest.length < 2) {
       this.d.store.disbandParty(party.id); // a party of one is no party
     } else if (party.leader === acct) {
-      this.d.store.setPartyLeader(party.id, rest[0]!); // next by join order
+      // Next by join order among those who are here (finding 1112); nobody here: by join order alone.
+      this.d.store.setPartyLeader(party.id, rest.find((m) => this.presenceOf(m).online) ?? rest[0]!);
+      this.leadAway.delete(party.id); // the grace of the one who left is not the next one's
     }
     this.sendPartyState(acct);
     for (const m of rest) this.sendPartyState(m);

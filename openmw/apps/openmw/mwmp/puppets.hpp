@@ -488,6 +488,18 @@ namespace MWMP
     /** The headless sim peer: a session URL and OPENMW_MP_SYSTEM. Read once. */
     bool isSimPeer();
 
+    /** Finding 812 (viewhold.hpp): refs that stand as the server says, whatever this character's own
+     *  scripts make of them (a party follower sees the leader's world). `own`: how the ref stands in
+     *  their own world. Clients only; the Lua side holds and releases (mp.holdView, mp.releaseView). */
+    void holdView(ESM::RefNum ref, bool own);
+    /** Ends it; the character's own value, nothing when the ref was not held. */
+    std::optional<bool> releaseView(ESM::RefNum ref);
+    /** A script's Enable (on) or Disable of `ptr`: true when the ref is held, and then nothing is to be
+     *  done to it here. A change for the character's own world is noted (mHeld). */
+    bool viewHeldToggle(const MWWorld::Ptr& ptr, bool on);
+    /** What the character's scripts read of a held ref: true = enabled. nullptr = not held. */
+    const bool* viewHeldState(const MWWorld::Ptr& ptr);
+
     /** OT3-875: ONE ROOM, ONE WORLD, for the mechanics too (OT3-874 did physics: mwphysics/
      *  phasefilter.hpp sameRoom). The sim peer holds every occupied interior at once and interiors
      *  share coordinates, so a distance test alone let an NPC in one held room pick, detect or hear
@@ -582,6 +594,8 @@ namespace MWMP
         float mRotX = 0.f; // pose
         float mRotY = 0.f; // pose
         float mPitch = 1.f; // sound*
+        // Finding 812: an enable note of a ref the server holds (viewHeldToggle): nothing changed here.
+        bool mHeld = false;
     };
     void recordScriptNote(ScriptNote note);
     /** OT3-286: a note for an effect a script had on `target`, with mKind, mRef and mCellKey

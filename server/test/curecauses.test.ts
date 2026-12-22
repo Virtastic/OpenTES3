@@ -345,6 +345,7 @@ const TABLE = {
     'almsivi restoration': { mag: 10, dur: 1, t: 0 },
     'rust chancre': { mag: 0, dur: 0, t: 3 }, // OT3-951: a common disease
     'ash-chancre': { mag: 0, dur: 0, t: 2 }, // and a blight
+    corprus: { mag: 0, dur: 0, t: 2 },
   },
   effects: {
     'restore strength': [[74, 0]], 'companion restore': [[74, 0]],
@@ -656,6 +657,48 @@ test('OT3-328 wire: becoming a vampire takes the disease out (Vampire_Aundae_PC)
   await cureOf(peer, 'vampire blood aundae');
   await sleep(200);
   assert.ok(!givenBack(a, 'vampire blood aundae'), 'not handed back');
+});
+
+// OT3-1063 finding 988: cured in the middle of the fight with the sick animal, and bitten again within 5 s. The report
+// was dropped as one from before the cure, and the sim peer says a spell once: the body that fights stayed sick, with
+// its strength drained, under a sheet that showed a healthy player.
+test('finding 988 wire: a disease caught again right after its cure is not left on the body alone', async (t) => {
+  const { peer, a } = await world(t, { mode: 'observe' });
+  await diseased(peer, a, ['rust chancre']);
+  a.sendEvent('PlayerSpellbook', { add: [], remove: ['rust chancre'] });
+  await cureOf(peer, 'rust chancre');
+  peer.inbox.events.length = 0;
+  a.inbox.events.length = 0;
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, spellsAdd: ['rust chancre'] }] });
+  await cureOf(peer, 'rust chancre'); // the body goes with the sheet
+  assert.ok(!givenBack(a, 'rust chancre'), 'a report from before the cure still gives nothing back (OT3-300)');
+});
+
+// OT3-1063 finding 987: the page closed in the second after the cure. The journal and PCVampire -1 were heard then;
+// the spells come from the next page's storage, minutes later, when the journal is no longer a fresh cause.
+test('finding 987 wire: the spells of a cure told late (the next page\'s replay) go, for a character the cure is on record for', async (t) => {
+  const { peer, a } = await world(t);
+  let shift = 0;
+  cureCheck.now = () => Date.now() + shift;
+  const VAMP = ['vampire attributes', 'vampire aundae specials'];
+  a.sendEvent('GlobalVarUpdate', { name: 'PCVampire', value: 1, seq: 1 });
+  a.sendEvent('PlayerSpellbook', { add: [...VAMP, 'corprus'], remove: [] });
+  await sleep(200);
+  shift = CURE_CAUSE_MS + 5_000;
+  // Canary: still a vampire, still corprus: nothing goes.
+  a.sendEvent('PlayerSpellbook', { add: [], remove: [...VAMP, 'corprus'] });
+  await sleep(300);
+  for (const id of [...VAMP, 'corprus']) assert.ok(givenBack(a, id), `${id} stays with a vampire who was not cured`);
+  a.inbox.events.length = 0;
+  peer.inbox.events.length = 0;
+  a.sendEvent('GlobalVarUpdate', { name: 'PCVampire', value: -1, seq: 2 });
+  a.sendEvent('JournalEntry', { questId: 'a2_3_corpruscure', index: 50 });
+  await sleep(200);
+  shift += CURE_CAUSE_MS + 5_000;
+  a.sendEvent('PlayerSpellbook', { add: [], remove: [...VAMP, 'corprus'] });
+  await cureOf(peer, 'vampire attributes');
+  await sleep(200);
+  for (const id of [...VAMP, 'corprus']) assert.ok(!givenBack(a, id), `${id} is not handed back to the cured`);
 });
 
 test('OT3-328 wire: a werewolf\'s first change takes the disease, and each dawn its form\'s gifts, with no refusal', async (t) => {

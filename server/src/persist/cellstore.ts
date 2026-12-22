@@ -188,7 +188,8 @@ interface PlacedObject {
    *  script placed it. Named, listed and relayed only to viewers of that character's world
    *  (them and party members following them); never on the wire. */
   owner?: { charId: string; at: number; by?: string; // by (finding 637): the character whose script asked, when it is not charId
-    summon?: true }; // finding 903: conjured by a private spawn; ends with the engine that ran the spell
+    summon?: true; // finding 903: conjured by a private spawn; ends with the engine that ran the spell
+    pet?: true }; // finding 746: it follows, or has followed, the character it was made for
   /** OT3-805: a sim peer's summon of a phase-tagged actor: the summoner's phase keys. Listed and
    *  relayed only to viewers in one of them; never on the wire. Absent = every phase. */
   phases?: string[];
@@ -340,7 +341,8 @@ export interface CellDoc {
   // stays in `containers` (it still stands, alive, for everyone else); each member loots their
   // own copy (`views`, made on their first take/put, as OT3-82's) and nobody else sees it.
   // `gifts` (finding 482): the items the actor's own death script put on each member's copy.
-  forkCorpses?: Record<string, CellDoc['containers'][string] & { chars: string[]; at: number; gifts?: Record<string, string[]> }>;
+  // `fell` (finding 1140): where it fell; the body lies there whenever a member loads the cell.
+  forkCorpses?: Record<string, CellDoc['containers'][string] & { chars: string[]; at: number; gifts?: Record<string, string[]>; fell?: { x: number; y: number; z: number; rotZ: number } }>;
   // OT3-503 slice 7 (hub overflow, off by default): the cell lease epoch this world's own row of
   // a HUB cell was written under (core/hubcells.ts load: an own row stamped at or after the shared
   // doc's epoch is newer than it -- its publish failed).

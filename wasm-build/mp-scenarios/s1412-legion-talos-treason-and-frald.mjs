@@ -66,9 +66,10 @@ export const SPEC = {
     { talk: 'oritius maro', topic: 'talos cult', expectInfo: '282837096228974394', choices: [{ n: 1, expectInfo: '49469844955710400' }], reaches: ['il_talostreason', 20] },
     { move: 'arius' },
     { talk: 'arius rulician', topic: 'talos cult', expectInfo: '16659161031010627963', reaches: ['il_talostreason', 30] },
-    { seam: 'item', id: 'bk_talostreason', n: 1, why: "the letter in the barracks chest is not searched" },
     // A: letter, fight, pay. B waits in the barracks and must still see both alive.
+    // The letter comes here, not in the barracks: talosTraitorScript turns both men hostile to whoever holds it.
     { move: 'darius', who: 'a' },
+    { seam: 'item', id: 'bk_talostreason', n: 1, who: 'a', why: "the letter in the barracks chest is not searched" },
     { talk: 'general darius', topic: 'conspiracy against the emperor', expectInfo: '10059168633212818068', reaches: ['il_talostreason', 50], takes: [['bk_talostreason', 1]], who: 'a' },
     { move: 'arius', who: 'a' },
     { kill: 'arius rulician', who: 'a', at: 'arius', toughen: 0 },
@@ -82,6 +83,7 @@ export const SPEC = {
     { talk: 'general darius', topic: 'conspiracy against the emperor', expectInfo: '16994673217549149', reaches: ['il_talostreason', 100], who: 'a', log: "A's Dead counts paid Darius's treason line" },
     // B: the same bodies again.
     { move: 'darius', who: 'b' },
+    { seam: 'item', id: 'bk_talostreason', n: 1, who: 'b', why: "the letter in the barracks chest is not searched" },
     { talk: 'general darius', topic: 'conspiracy against the emperor', expectInfo: '10059168633212818068', reaches: ['il_talostreason', 50], takes: [['bk_talostreason', 1]], who: 'b' },
     { kill: 'arius rulician', who: 'b', at: 'arius', toughen: 0 },
     { kill: 'oritius maro', who: 'b', at: 'oritius' },

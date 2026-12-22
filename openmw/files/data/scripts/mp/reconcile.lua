@@ -211,6 +211,18 @@ function R.readState(item, itemData)
     return st
 end
 
+-- Finding 393: the stacks a player has on ({id, n, condition, charge, soul}), named with a trade's
+-- confirm and a letter: this engine gives those away last (MP_TradeApply), so the server must too.
+function R.wornStacks(equipment, itemData, toNet)
+    local out = {}
+    for _, item in pairs(equipment or {}) do
+        local st = R.readState(item, itemData)
+        st.id, st.n = toNet(item.recordId), item.count or 1
+        out[#out + 1] = st
+    end
+    return out
+end
+
 -- Units of `localId` in `inventory` whose gem holds a soul (finding 051: MP_SelfItemStates says
 -- "soul captured" when the peer's report raises it).
 function R.soulUnits(inventory, localId, itemData)

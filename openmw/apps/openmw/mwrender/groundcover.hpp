@@ -1,6 +1,8 @@
 #ifndef OPENMW_MWRENDER_GROUNDCOVER_H
 #define OPENMW_MWRENDER_GROUNDCOVER_H
 
+#include "groundtint.hpp"
+
 #include <components/esm3/loadcell.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/terrain/quadtreeworld.hpp>
@@ -32,7 +34,8 @@ namespace MWRender
     {
     public:
         Groundcover(Resource::SceneManager* sceneManager, float density, float viewDistance,
-            const MWWorld::GroundcoverStore& store, ESMTerrain::Storage* proceduralTerrain = nullptr);
+            const MWWorld::GroundcoverStore& store, ESMTerrain::Storage* proceduralTerrain = nullptr,
+            ESMTerrain::Storage* tintTerrain = nullptr);
         ~Groundcover();
 
         osg::ref_ptr<osg::Node> getChunk(float size, const osg::Vec2f& center, unsigned char lod, unsigned int lodFlags,
@@ -46,6 +49,7 @@ namespace MWRender
         {
             ESM::Position mPos;
             float mScale;
+            float mTint = GroundTint::sWhite; // OT3-2070: the land's colour under it, packed (groundtint.hpp)
 
             GroundcoverEntry(const ESM::CellRef& ref)
                 : mPos(ref.mPos)
@@ -77,8 +81,11 @@ namespace MWRender
         const MWWorld::GroundcoverStore& mGroundcoverStore;
         // OT3-1065 row 45: non-null when [Groundcover] procedural = true; the land/height source.
         ESMTerrain::Storage* mProceduralTerrain;
+        // OT3-2070: non-null when [Groundcover] web ground tint = true; the land colour source.
+        ESMTerrain::Storage* mTintTerrain;
 
         osg::ref_ptr<osg::Node> createChunk(InstanceMap& instances, const osg::Vec2f& center);
+        void applyLandTint(InstanceMap& instances) const;
         void collectInstances(InstanceMap& instances, float size, const osg::Vec2f& center);
         void collectProcedural(InstanceMap& instances, int cellX, int cellY, const osg::Vec2f& minBound,
             const osg::Vec2f& maxBound, ESM::ReadersCache& readers);
