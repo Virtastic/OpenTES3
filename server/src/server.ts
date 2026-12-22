@@ -3344,7 +3344,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-525: a cell change recounts the mover's own demand only (facts.ts reconcileFor); a
     // party shift it caused already ran the full one (refreshParty).
     const changed = mover !== undefined ? phases.reconcileFor(mover) : phases.reconcile();
-    for (const ck of changed) forks.rekeyCell(ck); // finding 682: before the peer drops the old key's copies
+    for (const ck of changed) { forks.rekeyCell(ck); escorts.rekeyCell(ck); } // findings 682, 683: before the peer drops the old key's copies
     for (const ck of changed) retagCell(ck);
     if (mover !== undefined) return;
     movedIndex.retain(new Set(roster.inWorld().filter((p) => p.system !== true).map((p) => p.charId))); // OT3-271
@@ -3419,6 +3419,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const shifts = mover ? partyPhase.refreshFor(mover) : partyPhase.refresh();
     if (shifts.length === 0) return;
     forks.gather(); // finding 682: the running fights go with them into the world they see now
+    escorts.gather(); // finding 683: and the quest NPCs they walk
     syncPhases(); // followers demand the anchor's key now, not their own (budget)
     for (const s of shifts) deliverShift(s);
   };
@@ -3678,8 +3679,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     online: () => roster.inWorld(),
     facts: (charId, cellKey) => factsOf(charId)?.[cellKey],
     allFacts: (charId) => playerStore.getCached(charId)?.facts,
-    writeFacts: (charIds, cellKey, refKey, fact, quiet) => charIds.map((c) => changeFact(c, cellKey, refKey,
-      fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey), undefined, quiet)).every(Boolean),
+    writeFacts: (charIds, cellKey, refKey, fact, quiet, skipPlayerId) => charIds.map((c) => changeFact(c, cellKey, refKey,
+      fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey), skipPlayerId, quiet)).every(Boolean),
     keyOf: (charId, cellKey) => phases.keyOf(charId, cellKey),
     wantedKeyOf: (charId, cellKey) => phases.wantedKeyOf(charId, cellKey),
     hasRoom: (cellKey) => phaseBudget.hasRoom(cellKey),
@@ -3693,10 +3694,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     holderOf: (cellKey) => world.holderOf(cellKey), // OT3-1063 finding 342: re-keys a copy
     waits: (charId) => playerStore.getCached(charId)?.escortWaits, // OT3-1063 finding 414
     setWait: setEscortWait,
+    worldOf: actsAs, // finding 683
     onQuest: (charId, home, refKey) => { // OT3-1063 finding 496
       const quests = contentTable.phaseRefQuests(home, refKey);
       const journal = lowerJournal(playerStore.getCached(charId)?.journal);
-      return quests.length === 0 || quests.some((q) => journal[q] !== undefined);
+      return quests.length === 0 ? undefined : quests.some((q) => journal[q] !== undefined);
     },
     guests: (charId) => playerStore.getCached(charId)?.escortGuests,
     setGuest: (charId, refKey, g) => playerStore.update(charId, (doc) => {

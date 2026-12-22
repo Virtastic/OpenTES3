@@ -4,7 +4,7 @@
 // fight: the fight's copy goes with its people into the world they stand in.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupWorld, settle, GROUP_CELL as CELL, type Body, type Friend, type GroupWorld } from './partygroup';
+import { groupWorld, settle, until, GROUP_CELL as CELL, type Body, type Friend, type GroupWorld } from './partygroup';
 
 const X = 'c:50:1', OLD = 'c:90:1', FAR = '6,6';
 const tag = (w: GroupWorld, f: Friend) => w.server.world.avatarPhaseKey(f.me, CELL);
@@ -84,8 +84,7 @@ test('finding 682: a friend who only looked in on the fight is out of it when th
   await settle(2200);
   assert.equal(fact(w, c, X)?.t, 'forked', 'Cyra is in the fight');
   await w.walk(c, FAR);
-  await settle(4500);
-  assert.equal(fact(w, c, X), undefined, 'and out of it');
+  await until(() => fact(w, c, X) === undefined, 'and out of it');
   assert.equal(live(w, X).length, 1, 'the others fight on');
   w.copyDies(live(w, X)[0]!.phase, 50, b);
   await settle(400);

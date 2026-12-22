@@ -19,6 +19,11 @@ export interface Friend { c: TestClient; id: number; name: string; charId: strin
 /** Wire refs: Morrowind.esm is content file 1 (helpers.ts MANIFEST). */
 export const contentRef = (index: number) => ({ __refnum: { index, contentFile: 1 } });
 export const settle = (ms = 200) => new Promise<void>((r) => setTimeout(r, ms));
+/** Waits for `pred` (the 2 s sweeps, the party's grace window), however loaded the machine is. */
+export const until = async (pred: () => boolean, what: string, ms = 15_000): Promise<void> => {
+  const end = Date.now() + ms;
+  while (!pred()) { if (Date.now() > end) throw new Error(`timed out: ${what}`); await settle(50); }
+};
 export const eventsOf = (c: TestClient, name: string): Body[] => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
 
 export interface GroupWorld {
@@ -39,7 +44,7 @@ export interface GroupWorld {
 }
 
 /** `phaseRefs`: a phase-refs.json (home cell -> refKey -> {id}), for quest NPCs. */
-export async function groupWorld(t: TestContext, extraConfig: Record<string, unknown> = {}, phaseRefs?: Record<string, Record<string, { id: string }>>): Promise<GroupWorld> {
+export async function groupWorld(t: TestContext, extraConfig: Record<string, unknown> = {}, phaseRefs?: Record<string, Record<string, { id: string; stages?: string[] }>>): Promise<GroupWorld> {
   const dataDir = tmpDataDir();
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: {} }));
   const saved = process.env.OMW_PHASE_TABLES;
