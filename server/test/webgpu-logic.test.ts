@@ -506,7 +506,8 @@ test('OT3-982: render-to-texture passes clear as OSG clears their stage (the inh
   srcNoMatch(scene, /\+\+stats\.missing(Uniforms|Textures)/, 'only noteMiss counts misses');
   srcMatch(scene, /glDefaultUniforms=%llu unusedUniforms=%llu "\s*"glDefaultTextures=%llu unusedTextures=%llu\\n"/);
   srcMatch(scene, /"\[gpu\] frame %llu by name: %s\\n"/);
-  srcMatch(scene, /I\.last\.missingUniforms \|\| I\.last\.missingTextures/, 'printed once a second while real misses last');
+  // OT3-1841: each set of missing names once in a release (scene_logic_test.cpp CountersLogGate), once a second in a test build
+  srcMatch(scene, /I\.countersLog\.due\(I\.frameNumber, I\.last\.skipped != 0, I\.missCounts\.missingSet\(\), everySecond\)/, 'printed when the names behind real misses change');
   // A texture replaced mid-frame is destroyed after the submit, not under this frame's commands.
   srcMatch(scene, /if \(frameOpen\)\s*texGraveyard\.push_back\(t\.texture\);/);
   srcMatch(scene, /I\.destroyShadowGraveyard\(\);[^\n]*\n\s*I\.destroyTexGraveyard\(\);/);
