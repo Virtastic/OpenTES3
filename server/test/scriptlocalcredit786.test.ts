@@ -6,6 +6,9 @@
 // them a second one. phase-quests.json creditLocals now names that local, and party credit hands it on (096's path).
 // Finding 787: `companion` is what puts "Companion Share" in an actor's talk. The wounded bear of BM_Beasts sets it on
 // the client that writes 30; the friend credited 30 could not take the arrow out of the bear.
+// Finding 789: a traitor of House Hlaalu pays for Odral's land deed (HH_ReplaceDocs 50, 55) and sets their own local, and
+// the line above asks for that local. Finding 096 credited such a local only where the paying line itself asks for it, so a
+// friend credited with the stage and the reward handed over their own deed and was paid again.
 // Retail part skips without the masters.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -60,7 +63,19 @@ End`;
   assert.deepEqual(rowsOf(bear('doonce')), {}, 'any other local that pays nothing');
 });
 
-test('786, 787: on the retail data that is Boethiah\'s shrine and the bear, and the friend is credited 70 with Goldbrand and with it',
+test('789: the local that makes the line above answer is credited with the reward it ends', () => {
+  const line = (id: string, conds: unknown[], result = '', actor = 'crassius') => ({ id, actor, conds, result });
+  const is = (name: string, value: number) => ({ type: '3', fn: 'sX', cmp: '0', name, value });
+  const choice = { type: '1', fn: '50', cmp: '0', name: '', value: 1 };
+  const pay = line('pay', [choice], 'Journal Q 50\r\nPlayer->AddItem "amulet" 1\r\nSet givenDocuments to 1\r\nSet mood to 1');
+  const names = (...above: object[]): string[] => (sq.localsAnsweredAbove as (...a: unknown[]) => string[])({ infos: new Map([...above, pay].map((l) => [(l as { id: string }).id, l])) }, pay);
+  assert.deepEqual(names(line('done', [is('givenDocuments', 1)])), ['givendocuments']);
+  assert.deepEqual(names(line('done', [is('givenDocuments', 0)])), [], 'it asks for the time before');
+  assert.deepEqual(names(line('done', [is('givenDocuments', 1)], '', 'rovone')), [], 'somebody else says it');
+  assert.deepEqual(names(line('done', [is('givenDocuments', 1), choice])), [], 'an answer to a choice, not to the topic');
+});
+
+test('786, 787, 789: on the retail data that is Boethiah\'s shrine and the bear, and the friend is credited 70 with Goldbrand and with it',
   { skip: MW === undefined || !existsSync(join(MW, 'Bloodmoon.esm')) }, async () => {
     // @ts-ignore -- a plain .mjs tool, no types
     const { defaultContentList } = await import('../tools/content-args.mjs') as { defaultContentList(d: string): string[] };
@@ -73,6 +88,7 @@ test('786, 787: on the retail data that is Boethiah\'s shrine and the bear, and 
     const tables = buildEffectTables(scanned as never, scanned.quests as never);
     assert.deepEqual(tables.stageLocals?.get('da_boethiah:70'), ['state@c:320831:0']);
     assert.deepEqual(tables.stageLocals?.get('bm_beasts:30'), ['companion@c:19439:2']);
+    assert.deepEqual(scanned.quests.hh_replacedocs!.creditLocals, { 50: ['givendocuments'], 55: ['givendocuments'] });
     const s = creditServer(['first', 'friend'], tables);
     for (const who of ['first', 'friend']) s.setJournal(who, 'da_boethiah', 60);
     const seen = s.write('first', 'da_boethiah', 70)['friend']!;

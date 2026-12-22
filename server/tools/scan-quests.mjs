@@ -2719,6 +2719,22 @@ export function choiceAnswerStages(dial, info) {
   }
   return out;
 }
+/** Finding 789: the locals `info`'s result sets to a value that another line of the same speaker and topic asks for: from
+ *  then on that line answers and `info` is not said again (Crassius Curio's `givenDocuments`, set where he pays for
+ *  Odral's deed). An answer to a Choice does not count, nor a line that also holds before the Set. */
+export function localsAnsweredAbove(dial, info) {
+  const holds = (c, v) => [v === c.value, v !== c.value, v > c.value, v >= c.value, v < c.value, v <= c.value][Number(c.cmp)] === true;
+  const who = info.actor?.toLowerCase();
+  if (!who) return [];
+  const out = [];
+  for (const m of (info.result ?? '').matchAll(/^\s*set\s+"?([a-z_]\w*)"?\s+to\s+(-?\d+)\s*(?:;.*)?$/gim)) {
+    const name = m[1].toLowerCase();
+    const shut = [...dial.infos.values()].some((e) => e !== info && e.actor?.toLowerCase() === who && !e.conds.some((c) => c.type === '1' && c.fn === CHOICE_FN)
+      && e.conds.some((c) => c.type === '3' && c.name?.toLowerCase() === name && holds(c, Number(m[2])) && !holds(c, 0)));
+    if (shut && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
 /**
  * Finding 473 (OT3-2036): quest -> the groups of FINISHING stages written by different answers to one question, followed
  * through the questions an answer asks on: Ignatius's "a wager?" -> no (MS_BattleBots1 90), or yes -> which robot? -> how
@@ -2919,7 +2935,7 @@ export function scan(files, opts = {}) {
   for (const id of db.scripts.keys()) sources.push({ from: `script:${id}`, parsed: parse(id) });
   for (const dial of db.dials.values()) {
     for (const info of dial.infos.values()) {
-      if (info.result) sources.push({ from: `info:${dial.id}:${info.id}`, parsed: parseScript(info.result), actor: info.actor, faction: info.faction, result: info.result, conds: info.conds });
+      if (info.result) sources.push({ from: `info:${dial.id}:${info.id}`, parsed: parseScript(info.result), actor: info.actor, faction: info.faction, result: info.result, conds: info.conds, dial, info });
     }
   }
   const unresolvedSeen = new Set(), targets = new Set();
@@ -3276,9 +3292,10 @@ export function scan(files, opts = {}) {
   // party credit mirrors the writer's own write of them onto the credited member.
   for (const s of sources) {
     if (!s.conds || !s.result) continue;
+    if (!s.parsed.itemGives?.length) continue;
     const locals = s.conds.filter((c) => c.type === '3' && c.name).map((c) => c.name);
-    if (locals.length === 0) continue;
     const setters = locals.filter((n) => new RegExp(`\\bset\\s+"?${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?\\s+to\\b`, 'i').test(s.result));
+    for (const n of localsAnsweredAbove(s.dial, s.info)) if (!setters.some((x) => x.toLowerCase() === n)) setters.push(n); // finding 789
     if (setters.length === 0) continue;
     for (const st of s.parsed.itemGives ?? []) {
       if (!quests[st.quest] || st.items.length === 0 || !quests[st.quest].items?.[st.index]) continue;
