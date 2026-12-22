@@ -5533,7 +5533,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        // (until this game writes a file of that name). done gets { failed, unread: [paths] }.
        function __loadUserStore(root, done){
          var IDBFS = FS.filesystems.IDBFS, r = { failed: false, unread: [] }, hidden = {}, hideAll = false, tries = 0;
-         var remote0 = IDBFS.getRemoteSet, read0 = IDBFS.loadRemoteEntry, store0 = IDBFS.storeLocalEntry;
+         var remote0 = IDBFS.getRemoteSet, read0 = IDBFS.loadRemoteEntry, store0 = IDBFS.storeLocalEntry, write0 = IDBFS.reconcile;
          function skip(path){ if (r.unread.indexOf(path) < 0) r.unread.push(path); hidden[path] = 1; }
          // Not calling back is how an entry is left out: reconcile ends with its transaction.
          IDBFS.loadRemoteEntry = function(store, path, cb){
@@ -5548,6 +5548,47 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              if (hideAll) { hideAll = false; Object.keys(set.entries).forEach(function(k){ hidden[k] = 1; }); }
              Object.keys(hidden).forEach(function(k){ if (FS.analyzePath(k).exists) delete hidden[k]; else delete set.entries[k]; });
              cb(null, set);
+           });
+         };
+         // Finding 1087: A SAVE THAT DOES NOT FIT TAKES NOTHING WITH IT. A flush is one transaction, and with the
+         // storage full the browser takes back all of it: also the old saves the player had just deleted to make
+         // room, so every later flush failed too. After a refused flush the same work is done in parts: the
+         // deletes, the small files, then the saves, the newest first. What still does not fit asks for the
+         // room of the game files kept for the next visit (they can be downloaded again), once a flush.
+         IDBFS.reconcile = function(src, dst, cb){
+           write0.call(IDBFS, src, dst, function(err){
+             if (!err || dst.type !== 'remote' || !dst.db || /closing|InvalidStateError/i.test(String(err))) return cb(err);
+             var gone = {}, todo = [];
+             Object.keys(dst.entries).forEach(function(k){ if (!src.entries[k]) gone[k] = dst.entries[k]; });
+             Object.keys(src.entries).forEach(function(k){
+               var is = src.entries[k].timestamp.getTime(), was = dst.entries[k];
+               if (!was || was.timestamp.getTime() !== is) todo.push({ k: k, save: /\.omwsave$/i.test(k), at: is });
+             });
+             todo.sort(function(a, b){ return a.save !== b.save ? (a.save ? 1 : -1) : a.save ? b.at - a.at : a.k < b.k ? -1 : 1; });
+             var one = function(local, remote, next){
+               write0.call(IDBFS, { type: 'local', entries: local }, { type: 'remote', db: dst.db, entries: remote }, next);
+             };
+             var parts = function(list, end){
+               var left = [], first = null;
+               (function next(i){
+                 if (i === list.length) return end(left, first);
+                 var e = {}; e[list[i].k] = src.entries[list[i].k];
+                 one(e, {}, function(err2){ if (err2) { left.push(list[i]); first = first || err2; } next(i + 1); });
+               })(0);
+             };
+             one({}, gone, function(err1){
+               parts(todo, function(left, err2){
+                 var give = window.StreamFS && window.StreamFS.giveRoom;
+                 if (!left.length) return cb(err1);
+                 if (!give || !/quota/i.test(String(err2 && err2.name) + err2)) return cb(err2);
+                 var need = left.reduce(function(n, x){ try { return n + FS.stat(x.k).size; } catch(e){ return n; } }, 0);
+                 give.call(window.StreamFS, need).then(function(got){
+                   append('[syncfs] no room for ' + left.length + ' file(s), ' + need + ' bytes; the stored game files gave ' + got, 'warn');
+                   if (!got) return cb(err2);
+                   parts(left, function(_left, err3){ cb(err3); });
+                 }, function(){ cb(err2); });
+               });
+             });
            });
          };
          window.__omwStoreLoading = true;

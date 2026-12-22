@@ -33,7 +33,8 @@ function world(disk: Map<string, Entry>, o: { unreadable?: string[]; openFails?:
       if ((o.unreadable ?? []).includes(path)) cb(new Error('Failed to read large IndexedDB value')); else cb(null, disk.get(path));
     },
     storeLocalEntry(path: string, e: Entry, cb: Cb): void { mem.set(path, e); cb(null); },
-    reconcile(populate: boolean, local: string[], remote: RemoteSet, cb: Cb): void {
+    reconcile(from: RemoteSet | string[], to: RemoteSet | string[], cb: Cb): void {
+      const populate = Array.isArray(to), remote = (populate ? from : to) as RemoteSet, local = (populate ? to : from) as string[];
       const src = populate ? Object.keys(remote.entries) : local, dst = populate ? local : Object.keys(remote.entries);
       const stamp = (k: string): boolean => mem.get(k)?.timestamp === remote.entries[k]?.timestamp;
       const create = src.filter((k) => !dst.includes(k) || !stamp(k)).sort(), remove = dst.filter((k) => !src.includes(k));
@@ -58,7 +59,7 @@ function world(disk: Map<string, Entry>, o: { unreadable?: string[]; openFails?:
     analyzePath: (p: string) => ({ exists: mem.has(p) }),
     syncfs(populate: boolean, cb: Cb): void {
       const local = [...mem.keys()];
-      IDBFS.getRemoteSet(mount, (err, remote) => { if (err) cb(err); else IDBFS.reconcile(populate, local, remote as RemoteSet, cb); });
+      IDBFS.getRemoteSet(mount, (err, remote) => { if (err) cb(err); else if (populate) IDBFS.reconcile(remote as RemoteSet, local, cb); else IDBFS.reconcile(local, remote as RemoteSet, cb); });
     },
   };
   const cut = (n: string): string => {
