@@ -1084,6 +1084,26 @@ test('finding 641: an object that hides behind a local a dialogue result sets is
   assert.equal(t.refs['hlormaren, dome']?.['c:2:0'], undefined, 'no dialogue sets its gate');
 });
 
+// Finding 726: the prisoners of the Legion forts, the Ministry and the jails leave on a local that a line with
+// NO speaker sets ("get me out", filtered by cell and key). Only a line of the object's own speaker was
+// counted, so prisonerScript stayed the peer's, and the first player's word freed the prisoner for everybody.
+test('finding 726: a prisoner freed by a line that names no speaker leaves the one who freed him, not the world', () => {
+  const body = (name: string) => `Begin ${name}\nshort prisonerFreed\nshort doOnce\nshort NoLore\nif ( prisonerFreed == 0 )\n\tReturn\nendif\nif ( doOnce == 1 )\n\tReturn\nendif\nif ( CellChanged == 1 )\n\tSet doOnce to 1\n\tDisable\nendif\nEnd`;
+  const t = run([[
+    glob('gamehour'),
+    scpt('prisonerscript', body('prisonerScript')), npc('eldil bradyn', 'prisonerScript'),
+    // the twin's gate is set by a line of somebody else alone: nobody's word about the twin
+    scpt('twinscript', body('twinScript').replace(/prisonerFreed/g, 'twinFreed')), npc('twin', 'twinScript'), npc('warden', 'none'),
+    dial('get me out', 0), info({ id: 'p1', result: 'Set prisonerFreed to 1\nModDisposition 25' }),
+    info({ id: 'p2', actor: 'warden', result: 'Set twinFreed to 1' }),
+    cellRefs('Fort Prison', [[1, 'eldil bradyn'], [2, 'twin'], [3, 'warden']]),
+  ]]);
+  assert.deepEqual([t.classes.prisonerscript.run, t.classes.prisonerscript.analysis.readsPlayer], ['client', ['member-gate']]);
+  assert.deepEqual(t.refs['fort prison']?.['c:1:0']?.ops, ['disable'], JSON.stringify(t.refs));
+  assert.equal(t.classes.twinscript.run, 'world');
+  assert.equal(t.refs['fort prison']?.['c:2:0'], undefined);
+});
+
 // OT3-1997 (finding 643): an ambush. The script that shows an actor which then fights the player runs on the
 // client of the one who sprang it; the sim peer holds the cell, so the server refused that Enable as a stale
 // copy of the peer's own. The actor is a phase ref. An actor shown without a fight is not one (Tarhiel).

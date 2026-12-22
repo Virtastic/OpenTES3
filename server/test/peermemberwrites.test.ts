@@ -73,7 +73,7 @@ test('finding 182 on retail: no world-class script reads a client-class object\'
 const SPOKEN_OK = /^(?:mehramiloscript)$/; // the walk to the back of the library ends on the peer, which says so once
 test('finding 724 on retail: no world-class script keeps a local that its own actor\'s lines ask about', { skip: !FILES.every(existsSync) && 'retail ESMs absent' }, () => {
   const { scriptClasses: cls } = scan(FILES) as { scriptClasses: Record<string, { run: string; why: string[]; attachedTo?: string[] }> };
-  const db = load(FILES) as { scripts: Map<string, string>; dials: Map<string, { infos: Map<string, { actor?: string; conds: { type: string; name: string }[] }> }> };
+  const db = load(FILES) as { scripts: Map<string, string>; dials: Map<string, { infos: Map<string, { actor?: string; result?: string; conds: { type: string; name: string }[] }> }> };
   const asked = new Map<string, Set<string | undefined>>();
   for (const d of db.dials.values()) for (const i of d.infos.values()) for (const c of i.conds) {
     if (c.type === '3' || c.type === 'C') (asked.get(c.name) ?? asked.set(c.name, new Set()).get(c.name)!).add(i.actor);
@@ -89,6 +89,24 @@ test('finding 724 on retail: no world-class script keeps a local that its own ac
   }
   assert.deepEqual([...new Set(bad)], []);
   for (const id of ['galmsscript', 'dancinggirlscript', 'barenalenscript', 'scampscript']) assert.equal(cls[id]?.run, 'client', id);
+  // Finding 726: nor does one act on a local that a line sets (a freed prisoner's Disable was the world's).
+  const said = new Map<string, Set<string>>(); // local -> its speakers, '' for a line that names none
+  for (const d of db.dials.values()) for (const i of d.infos.values()) for (const m of (i.result ?? '').matchAll(/(?:^|\n)\s*set\s+([a-z_]\w*)\s+to\b/gi)) {
+    const k = m[1]!.toLowerCase();
+    (said.get(k) ?? said.set(k, new Set()).get(k)!).add(i.actor?.toLowerCase() ?? '');
+  }
+  assert.ok(said.get('prisonerfreed')?.has(''), 'the line that frees a prisoner names no speaker');
+  const acts: string[] = [];
+  for (const [id, text] of db.scripts) {
+    const c = cls[id];
+    if (c?.run !== 'world' || !c.attachedTo?.length) continue;
+    const own = new Set([...text.matchAll(/^\s*(?:short|long|float)\s+(\w+)/gim)].map((m) => m[1]!.toLowerCase()));
+    for (const l of text.split(/\r?\n/).map(strip)) if (/^(else)?if\b/.test(l)) for (const w of l.match(/[a-z_]\w*/g) ?? []) {
+      const by = own.has(w) ? said.get(w) : undefined;
+      if (by && (by.has('') || c.attachedTo.some((o) => by.has(o)))) acts.push(`${id}.${w}`);
+    }
+  }
+  assert.deepEqual([...new Set(acts)], []);
 });
 
 test('finding 724: only a script that does nothing else moves, never one that watches the actor itself', () => {

@@ -2270,7 +2270,7 @@ export function phaseLocks(placed, refs) {
  *  the character (a dialogue result, or a script that reads the player, reads or writes a story
  *  global, or is started from dialogue) reads the player (`member-gate`): client class, and its
  *  object a phase ref (refEffects). Writers: `Set <object>.<gate> to` anywhere, and a bare
- *  `Set <gate> to` in a dialogue result the object itself speaks. */
+ *  `Set <gate> to` in a dialogue result the object itself speaks, or that names no speaker. */
 function memberGates(db, classes, analysis, names, fromDialogue) {
   const results = [];
   for (const dial of db.dials.values()) for (const info of dial.infos.values()) if (info.result) results.push({ text: info.result, actor: info.actor?.toLowerCase() });
@@ -2299,7 +2299,8 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
         writers++;
         if (!mine(sid)) ok = false;
       }
-      for (const r of results) if (re.test(r.text) || (r.actor && on.includes(r.actor) && bare.test(r.text))) writers++;
+      // Finding 726: a line anybody may speak ("get me out": Set prisonerFreed to 1) sets the speaker's own local.
+      for (const r of results) if (re.test(r.text) || ((r.actor ? on.includes(r.actor) : !cross) && bare.test(r.text))) writers++;
       if (!writers) ok = false;
     }
     if (ok) a.readsPlayer = [...new Set([...a.readsPlayer, 'member-gate'])].sort();
