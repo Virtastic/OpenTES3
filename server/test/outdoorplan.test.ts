@@ -118,3 +118,18 @@ test('OT3-2509: a scene with a clip is on the page as a film beside its pictures
   const s2009 = readFileSync(join(ROOT, 'wasm-build', 'mp-scenarios', 's2009-outdoor-looks-ab.mjs'), 'utf8');
   assert.ok(s2009.indexOf('c.eval(HIDE_PAGE_NOTES)') > 0 && s2009.indexOf('c.eval(HIDE_PAGE_NOTES)') < s2009.indexOf('await shoot(c'));
 });
+
+test('finding 1351: a torn mesh over the sky and a page that went on in WebGL2 fail the run', opts, async () => {
+  const m = await plan(), width = 100, height = 100, data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < data.length; i += 4) data.set([120, 160, 230, 255], i);
+  const s = m.LOOKS.grasstint.scenes.find((x: Any) => x.name === 'grass-grazelands');
+  assert.ok(m.skyCovered({ width, height, data }) <= s.openSky);
+  for (let y = 0; y < 12; y++) for (let x = 0; x < 12; x++) data.set([88, 104, 84, 255], (y * width + x) * 4); // the colour of the plates
+  assert.ok(m.skyCovered({ width, height, data }) > s.openSky);
+  assert.equal(m.rendererLeft('webgpu', { chosen: 'webgpu' }), '');
+  assert.match(m.rendererLeft('webgpu', { chosen: 'webgl2' }, ['[gpu] wgsl miss: compatibility/groundcover.frag 0']), /on webgl2, not webgpu; .*groundcover/);
+  assert.match(m.rendererLeft('webgpu', null), /unknown/);
+  const sc = readFileSync(join(ROOT, 'wasm-build', 'mp-scenarios', 's2009-outdoor-looks-ab.mjs'), 'utf8');
+  assert.match(sc, /rendererLeft\(RENDERER, /);
+  assert.match(sc, /skyCovered\(decodePng\(/);
+});

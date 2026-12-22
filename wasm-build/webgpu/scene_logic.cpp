@@ -2983,7 +2983,11 @@ namespace OmwWgpu
         const auto [ft, fd] = splitShaderKey(fragKey);
         if (set < 0 || vt.empty() || ft.empty() || vd != fd)
             return std::nullopt;
-        for (const std::string& d : fallbackDefineSets(fd))
+        // Finding 1351: first the key as it is. Its source can miss for a number among the global defines alone (the
+        // grass's fade distance was baked with another rounding), and its own module is then the nearest there is.
+        std::vector<std::string> sets = fallbackDefineSets(fd);
+        sets.insert(sets.begin(), std::string(fd));
+        for (const std::string& d : sets)
         {
             std::string vh = hashFor(std::string(vt) + "|" + d, set);
             std::string fh = hashFor(std::string(ft) + "|" + d, set);
