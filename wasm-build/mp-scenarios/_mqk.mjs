@@ -10,7 +10,7 @@
 // move (Position, no PositionCell).
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, STEP, killMarks, srvEvents, standingExpr } from './_phase.mjs';
-import { hasExpr, pick, toughen } from './_journey.mjs';
+import { barsOf, hasExpr, pick, toughen } from './_journey.mjs';
 import { closeAll, stageOf } from './_dialogue.mjs';
 import { MARK, converse, scriptMove } from './_contract.mjs';
 import { journalOf, room, sees, seam, stageByHook } from './_mq.mjs';
@@ -114,6 +114,31 @@ export async function privateKill(ctx, killer, bystanders, rec, forks0) {
     await o.waitFor(standingExpr(rec), STEP, `${rec} stands on ${o.name}'s screen after ${killer.name}'s kill`);
   }
   return fork;
+}
+/** The proof of a kill of a HOSTILE-by-default quest target (AI Fight >= 80: Calvario): the fight is in
+ *  the shared world (forkrule.lua HOSTILE_FIGHT: no phase.fork), so the body lies there for everybody
+ *  until the reset two game hours on; the tally and the `dead` fact are the killer's alone. */
+export async function sharedKill(ctx, killer, bystanders, rec) {
+  assert.ok(await deadCount(killer, rec) >= 1, `${killer.name}'s GetDeadCount of ${rec} is 0 after the kill`);
+  await ctx.sleep(4_000); // the server's WorldKillCount goes out with the death; a wrong one would be here by now
+  for (const o of bystanders) assert.equal(await deadCount(o, rec), 0, `${o.name}, who struck nothing, was credited with ${killer.name}'s kill of ${rec}`);
+}
+/** Keep `c` standing among hostile NPCs a level-1 character cannot fight: sethp: back to the maximum
+ *  whenever the bar is under 85% (s963's keepAlive, a logged SEAM), until the returned stop(). */
+export async function keepStanding(ctx, c, why) {
+  const max = Math.round((await barsOf(c))?.b ?? 0);
+  assert.ok(max > 0, `${c.name}: no health bar to keep (selfStats ${await c.eval('window.omw.state.selfStats||""')})`);
+  seam(ctx, c, `KEPT ALIVE: sethp:${max} whenever below 85% (${why})`);
+  let on = true, low = max;
+  const loop = (async () => {
+    while (on) {
+      const b = await barsOf(c).catch(() => null);
+      if (b && b.c < low) low = b.c;
+      if (b && b.c < max * 0.85) await c.cmd(`sethp:${max}`).catch(() => {});
+      await ctx.sleep(400);
+    }
+  })();
+  return async () => { on = false; await loop; ctx.log(`  ${c.name} kept standing: lowest health seen ${low} of ${max}`); };
 }
 export const forkCount = (ctx) => srvEvents(ctx, 'phase.fork').length;
 export { killMarks };

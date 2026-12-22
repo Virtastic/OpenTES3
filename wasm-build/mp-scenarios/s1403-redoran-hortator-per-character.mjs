@@ -33,8 +33,8 @@
 import assert from 'node:assert/strict';
 import { seamRank } from './_contract.mjs';
 import { countOf, pick, relogFresh } from './_journey.mjs';
-import { RETAIL, askNot, besideNpc, converse, deadCount, forkCount, goTo, journalOf, killRules, killThrough, reach, room, seam, sees, standingExpr, startPair, stagesAre, storedOf, toughenFor } from './_mqk.mjs';
-import { realTables, srvEvents } from './_phase.mjs';
+import { RETAIL, askNot, besideNpc, converse, deadCount, goTo, journalOf, killRules, killThrough, reach, room, seam, sees, standingExpr, startPair, stagesAre, storedOf, toughenFor } from './_mqk.mjs';
+import { realTables } from './_phase.mjs';
 
 export const managedPeer = true;
 export const serverRules = killRules;
@@ -104,10 +104,10 @@ export default async function run(ctx) {
   await toughenFor(ctx, a, 5); // before the pit: Bolvyn (level 20) attacks on arrival (s496)
   await both(PIT, 'the road to the Arena is not played', 'in_r_s_door_01'); // a door: vivecArenaScript takes Bolvyn away as A arrives
   await a.waitFor(standingExpr(VENIM), 120_000, `A sees Bolvyn Venim brought into the pit by vivecArenaScript (cell "${await a.eval('window.omw.state.cell||""')}")`);
-  const forks0 = forkCount(ctx);
   const hits = await killThrough(ctx, a, VENIM, 1, { budgetMs: 120_000 });
   await reach(a, 'b5_venimhort', 50, "bolvynScript's OnDeath");
-  assert.ok(srvForked(ctx, forks0), "A's blows on Bolvyn Venim forked nothing (no phase.fork refId=bolvyn venim)");
+  // No phase.fork here: the ring's Bolvyn is A's own copy already (the arena script moved him for A and set his
+  // Fight to 100; s496's seven passing runs logged none). B's side is the proof that the duel was A's.
   assert.equal(await deadCount(b, VENIM), 0, "B's tally of Bolvyn Venim moved with A's duel");
   const rowB = JSON.parse(await b.eval('window.omw.state.actorProbe||"{}"'))[VENIM];
   assert.ok(!rowB || rowB.dead !== true, `Bolvyn lies dead on B's screen after A's duel (${JSON.stringify(rowB)})`);
@@ -144,9 +144,4 @@ export default async function run(ctx) {
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
   ctx.log("PASS: the Redoran Hortator's votes, the duel and the ring are A's alone; B stood beside A and holds no B5 stage");
-}
-
-/** Did the server fork Bolvyn into A's phase since `forks0`? */
-function srvForked(ctx, forks0) {
-  return srvEvents(ctx, 'phase.fork').slice(forks0).some((e) => String(e.refId).toLowerCase() === VENIM);
 }

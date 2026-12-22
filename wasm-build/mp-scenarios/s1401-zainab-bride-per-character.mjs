@@ -12,8 +12,9 @@
 //      "nerevarine" = 67666712799429931 (menu), choice 2 = 196463234774831796, choice 5 =
 //      92132424381704403 (B3 5). B asks "nerevarine" once: B3 1, and no later line answers B.
 //   2. CALVARIO, "Nerano Ancestral Tomb" (SEAM: PositionCell). A is toughened and kills him through
-//      the holder (hitn:); the server forks the fight into A's phase (phase.fork), A's GetDeadCount
-//      of calvario is 1, B's is 0 and B sees him standing.
+//      the holder (hitn:). A vampire is hostile by default (Fight 90), so the fight is in the shared world
+//      (no phase.fork, B sees the body until the reset two game hours on), but the kill is A's: A's
+//      GetDeadCount of calvario is 1, B's is 0. Both are kept alive in the tomb (SEAM).
 //   3. KAUSHAD again. A "nerevarine" = 22466138011353127518 (Calvario's Dead filter; "Continue" 3),
 //      choice 3 = 3117512738144743548: B3 22 then 20, and Falura Llervu is enabled for A. B asks
 //      "nerevarine" and is answered by neither line (its tally of Calvario is 0). SONUMMU "counsel" =
@@ -35,7 +36,7 @@ import assert from 'node:assert/strict';
 import { goldOf } from './_dialogue.mjs';
 import { handOver } from './_contract.mjs';
 import { countOf, relogFresh } from './_journey.mjs';
-import { RETAIL, askNot, besideNpc, converse, forkCount, goTo, killRules, killThrough, privateKill, reach, seam, sees, standingExpr, startPair, stagesAre, storedOf, storedStages, toExterior, toughenFor } from './_mqk.mjs';
+import { RETAIL, askNot, besideNpc, converse, goTo, keepStanding, killRules, killThrough, reach, seam, sees, sharedKill, standingExpr, startPair, stagesAre, storedOf, storedStages, toExterior, toughenFor } from './_mqk.mjs';
 import { realTables } from './_phase.mjs';
 
 export const managedPeer = true;
@@ -102,15 +103,16 @@ export default async function run(ctx) {
 
   // --- 2. Calvario dies for A only.
   for (const c of [a, b]) await toughenFor(ctx, c, 3); // the tomb's vampires attack both on arrival
+  const stop = await Promise.all([a, b].map((c) => keepStanding(ctx, c, "the tomb's vampire and undead attack on sight")));
   await both(TOMB, 'the road to the Nerano tomb is not played', KAUSHAD);
   for (const c of [a, b]) await sees(c, CALVARIO, 'in the Nerano tomb');
-  const forks0 = forkCount(ctx);
   const hits = await killThrough(ctx, a, CALVARIO, 1, { budgetMs: 90_000 });
-  const fork = await privateKill(ctx, a, [b], CALVARIO, forks0);
-  ctx.log(`ok 2: A killed Calvario in ${hits} blow(s) (fork ${fork.id} ${fork.refKey}); B's tally is 0 and he stands for B`);
+  await sharedKill(ctx, a, [b], CALVARIO); // a vampire is hostile by default (Fight 90): no private fight, B sees the body
+  ctx.log(`ok 2: A killed Calvario in ${hits} blow(s), in the shared world; the kill is A's alone (B's tally is 0)`);
 
   // --- 3. Kaushad frees the bride; B is not answered by the Calvario lines.
   await both(ASHKHAN, 'back to Kaushad', 'in_velothismall_ndoor_01');
+  for (const s of stop) await s();
   await converse(ctx, a, KAUSHAD, [{ topic: 'nerevarine', expectInfo: INFO.calvarioDead }, { choice: 3, expectInfo: INFO.calvarioDone }]);
   await reach(a, Q, 20, "Kaushad's thanks for Calvario");
   await askNot(ctx, b, KAUSHAD, 'nerevarine', [INFO.calvarioDead, INFO.calvarioDone]);
@@ -173,5 +175,5 @@ export default async function run(ctx) {
 
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
-  ctx.log("PASS: the Zainab bride chain is A's alone: A's Calvario kill, the freed slave, the purchase and the bride's walk moved A to 50; B stayed at 1 with Calvario standing and Falura disabled");
+  ctx.log("PASS: the Zainab bride chain is A's alone: A's Calvario kill, the freed slave, the purchase and the bride's walk moved A to 50; B stayed at 1, not credited with Calvario, and Falura disabled");
 }
