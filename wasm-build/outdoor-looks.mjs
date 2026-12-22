@@ -19,17 +19,6 @@ const SNOW = { x: -158720, y: 166912, z: 1000 };
 const POINT = { x: -14432, y: -76824, z: 400 }, BANK = { x: -9568, y: -76312, z: 400 }, BEACH = { x: -21088, y: -75800, z: 400 };
 
 export const LOOKS = {
-  seastate: {
-    ticket: 'OT3-2066', decides: true, line: { mid: 'web sea state = 2', high: 'web sea state = 2', low: 'web sea state = 1' }, off: 'web sea state = 0',
-    what: 'the open sea follows the wind (flat water in fog, taller and faster waves in a storm) and keeps its waves in the distance',
-    scenes: [
-      { name: 'sea-storm', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'thunder', region: BC, frames: 3, what: 'Seyda Neen, the point past the docks: open sea in a thunderstorm; three frames 0.7 s apart' },
-      { name: 'sea-ashwind', ...POINT, yaw: 210, pitch: 12, hour: 12, weather: 'ash', region: BC, frames: 3, what: 'the same place looking a little down, in the wind of an ash storm (the strongest sea)' },
-      { name: 'sea-clear', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'clear', region: BC, what: 'the same place at noon under a clear sky: near today\'s sea close by, waves kept further out' },
-      { name: 'sea-far', ...from('hill-coast'), hour: 12, weather: 'clear', region: AI, what: 'from the hill north-east of Seyda Neen over the coast: the far sea' },
-      { name: 'sea-fog', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'foggy', region: BC, what: 'the same place in fog, no wind: the flattest sea' },
-    ],
-  },
   grasstint: {
     ticket: 'OT3-2070', decides: true, base: '&grass=1', line: 'web ground tint = true',
     what: 'grass as dark as the ground it stands on (both pictures have ?grass=1; grass itself stays off by default)',
@@ -94,6 +83,17 @@ export const LOOKS = {
       { name: 'shore-bank', ...BANK, yaw: 210, pitch: 16, hour: 12, weather: 'clear', region: BC, what: 'the bank east of the docks, a long shallow shelf' },
       { name: 'shore-bay', ...from('bay'), hour: 12, weather: 'clear', region: BC, what: 'from the Seyda Neen street south onto the bay' },
       { name: 'shore-dusk', ...BEACH, yaw: 180, pitch: 14, hour: 18, weather: 'clear', region: BC, what: 'the beach west of Seyda Neen (cell -3,-10) at 18:00: the tint must not glow' },
+    ],
+  },
+  seastate: {
+    ticket: 'OT3-2066', line: { mid: 'web sea state = 2', high: 'web sea state = 2', low: 'web sea state = 1' }, off: 'web sea state = 0',
+    what: 'the open sea follows the wind (flat water in fog, taller and faster waves in a storm) and keeps its waves in the distance',
+    scenes: [
+      { name: 'sea-storm', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'thunder', region: BC, frames: 3, what: 'Seyda Neen, the point past the docks: open sea in a thunderstorm; three frames 0.7 s apart' },
+      { name: 'sea-ashwind', ...POINT, yaw: 210, pitch: 12, hour: 12, weather: 'ash', region: BC, frames: 3, what: 'the same place looking a little down, in the wind of an ash storm (the strongest sea)' },
+      { name: 'sea-clear', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'clear', region: BC, what: 'the same place at noon under a clear sky: near today\'s sea close by, waves kept further out' },
+      { name: 'sea-far', ...from('hill-coast'), hour: 12, weather: 'clear', region: AI, what: 'from the hill north-east of Seyda Neen over the coast: the far sea' },
+      { name: 'sea-fog', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'foggy', region: BC, what: 'the same place in fog, no wind: the flattest sea' },
     ],
   },
   stars: {

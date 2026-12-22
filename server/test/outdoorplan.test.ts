@@ -61,7 +61,7 @@ test('the plan: shared clients, yet every picture has its pair and differs in on
 
 test('the three looks to judge: four clients, well under an hour, and stopped only long after', opts, async () => {
   const m = await plan(), three = m.outdoorPlan({ looks: ['seastate', 'grasstint', 'wind'] });
-  assert.deepEqual(three.map((c: Any) => c.name), ['before seastate+wind', 'after seastate+wind', 'before grasstint', 'after grasstint']);
+  assert.deepEqual(three.map((c: Any) => c.name), ['before grasstint', 'after grasstint', 'before wind+seastate', 'after wind+seastate']);
   assert.ok(m.outdoorExpected(three) < 50, String(m.outdoorExpected(three)));
   assert.ok(m.outdoorMinutes(three) > 2 * m.outdoorExpected(three));
 });
@@ -78,11 +78,11 @@ test('dawn, dusk and blizzard: one client pair, half an hour, and the pictures o
 
 test('OUTDOOR_SCENES: only the pictures asked for are taken again, and the page keeps the others', opts, async () => {
   const m = await plan(), again = m.outdoorPlan({ scenes: ['sea-fog', 'wind-fog'] });
-  assert.deepEqual(again.map((c: Any) => c.name), ['before seastate+wind', 'after seastate+wind']);
-  assert.deepEqual(again[0].groups.map((g: Any) => g.scenes.map((s: Any) => s.name)), [['sea-fog', 'wind-fog']]);
+  assert.deepEqual(again.map((c: Any) => c.name), ['before wind+seastate', 'after wind+seastate']);
+  assert.deepEqual(again[0].groups.map((g: Any) => g.scenes.map((s: Any) => s.name)), [['wind-fog', 'sea-fog']]);
   assert.throws(() => m.outdoorPlan({ scenes: ['nope'] }), /unknown scene/);
   assert.throws(() => m.outdoorPlan({ looks: ['wind'], scenes: ['sea-fog'] }), /unknown scene/);
   const row = (look: string, scene: string, n: number) => ({ look, scene, tier: 'high', n });
   assert.deepEqual(m.mergeRows([row('wind', 'wind-fog', 1), row('seastate', 'sea-storm', 1), row('seastate', 'sea-fog', 1), row('gone', 'x', 1)], [row('seastate', 'sea-fog', 2)]),
-    [row('seastate', 'sea-storm', 1), row('seastate', 'sea-fog', 2), row('wind', 'wind-fog', 1)]);
+    [row('wind', 'wind-fog', 1), row('seastate', 'sea-storm', 1), row('seastate', 'sea-fog', 2)]);
 });
