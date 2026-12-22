@@ -99,12 +99,12 @@ export const LOOKS = {
     ],
   },
   watercut: { // the pictures must be ALIKE: what is saved is drawn where the water covers it
-    ticket: 'OT3-2486', decides: true, line: 'web refraction sky = false', what: 'a saving: before and after must look the same (the sky is no longer drawn under the water)',
+    ticket: 'OT3-2486', decides: true, line: 'web refraction sky = false', what: 'a saving: before and after must look the same (the sky is no longer drawn under the water). Water moves: hold the difference against that of the two frames of one side',
     scenes: [
-      { name: 'watercut-shore', ...POINT, yaw: 240, pitch: 24, hour: 12, weather: 'clear', region: BC, what: 'Seyda Neen, the point past the docks: down at the waterline, where a thin line would show' },
-      { name: 'watercut-bank', ...BANK, yaw: 210, pitch: 16, hour: 12, weather: 'clear', region: BC, what: 'the bank east of the docks, a long shallow shelf' },
-      { name: 'watercut-lowsun', ...POINT, yaw: 270, pitch: 2, hour: 19, weather: 'clear', region: BC, what: 'west out to sea with the sun low: no floor under the far water, up to the edge of the drawn land' },
-      { name: 'watercut-night', ...from('bay'), hour: 0, weather: 'clear', region: BC, what: 'the bay at midnight, when the sky is 10 to 12 draws' },
+      { name: 'watercut-shore', ...POINT, yaw: 240, pitch: 24, hour: 12, weather: 'clear', region: BC, frames: 2, what: 'Seyda Neen, the point past the docks: down at the waterline, where a thin line would show' },
+      { name: 'watercut-bank', ...BANK, yaw: 210, pitch: 16, hour: 12, weather: 'clear', region: BC, frames: 2, what: 'the bank east of the docks, a long shallow shelf' },
+      { name: 'watercut-lowsun', ...POINT, yaw: 270, pitch: 2, hour: 19, weather: 'clear', region: BC, frames: 2, what: 'west out to sea with the sun low: no floor under the far water, up to the edge of the drawn land' },
+      { name: 'watercut-night', ...from('bay'), hour: 0, weather: 'clear', region: BC, frames: 2, what: 'the bay at midnight, when the sky is 10 to 12 draws' },
     ],
   },
   rainlite: {

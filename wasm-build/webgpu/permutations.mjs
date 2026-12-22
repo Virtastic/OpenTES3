@@ -444,8 +444,8 @@ export function permutations() {
     program('water', waterDefines(r, false, RIPPLE_LAYOUTS[512], false), `${tag}, 512 ripple map (low), sky-only reflection`);
   }
   // Low only: ?rainlite=1 (OT3-2503) writes rain ripple detail = 1, and ?shore=1 (OT3-2489) the realistic water.
-  // Low has one shadow map and the dithered scene.
-  const lowSets = (g) => !generatesMaps(g) && g.sceneDither === '1';
+  // Low has one shadow map, the dithered scene and no PBR-lite: 8 more fragment shaders.
+  const lowSets = (g) => !generatesMaps(g) && g.sceneDither === '1' && g.pbrLite === '0';
   for (const real of [false, true]) for (const rain of ['2', '1']) for (const r of [true, false]) for (const blur of [true, false]) {
     if (!real && rain === '2') continue; // above
     program('water', waterDefines(r, real, RIPPLE_LAYOUTS[512], blur, rain), `water ${r ? 'refraction' : 'no refraction'}${real ? ' realistic' : ''}, 512 ripple map (low)${blur ? '' : ', sky-only reflection'}${rain === '1' ? ', sparse rain' : ''}`);
