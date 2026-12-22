@@ -24,12 +24,16 @@ test('s1604: one scenario of that id; fork, then the party, then the kill, then 
   const blow = run.indexOf('hitUntil(ctx, a'), party = run.indexOf('partyUp('), kill = run.indexOf('killUntil(ctx, a'), leave = run.indexOf("social:PartyLeave:");
   assert.ok(blow > 0 && blow < party && party < kill && kill < leave, 'A strikes unpartied, B joins mid-fight, the copy dies, the party splits');
   srcMatch(run, /phase\.fork_death_witness/);
+  srcMatch(run, /phase\.fork_gathered/); // finding 682: who partied up mid-fight is taken into the fight
   srcMatch(run, /settledTallyOf\(b, rec\)/);
 });
 
 test('s1604: witnessLines counts only lines that name a witness, after the mark', { skip }, async () => {
   const m = await import(pathToFileURL(FILE).href) as { witnessLines: (l: object[], from?: number) => object[] };
   assert.equal(m.witnessLines([{ witnesses: 1 }, { witnesses: 0 }, { witnesses: 2 }], 1).length, 1);
+  const g = await import(pathToFileURL(FILE).href) as { gatheredInto: (l: object[], id: string | undefined, from?: number) => object[] };
+  assert.equal(g.gatheredInto([{ id: 'x' }, { id: 'y' }, { id: 'x' }], 'x', 1).length, 1);
+  assert.equal(g.gatheredInto([{}], undefined).length, 0, 'no fork, nobody was taken in');
 });
 
 test('s1604: the PEACEFUL townsfolk are unscripted, Fight <= 40, and placed in Seyda Neen (Morrowind.esm)', { skip: existsSync(ESM) && !skip ? false : 'no retail Morrowind.esm' }, async () => {

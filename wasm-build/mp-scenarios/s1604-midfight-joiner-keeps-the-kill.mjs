@@ -13,7 +13,8 @@
 //   1. A and B, unpartied, both see the same peaceful townsperson standing.
 //   2. A strikes it (phase.fork, one member); B still sees it standing (its own world).
 //   3. A invites B mid-fight, B accepts and strikes it too; A finishes it.
-//   4. The server wrote the death to B as a witness (phase.fork_death_witness).
+//   4. The server counts B in: B was taken into the fight on joining the party (phase.fork_gathered,
+//      finding 682), or got the death as a witness (phase.fork_death_witness, finding 196's own way).
 //   5. B leaves the party: within 60 s B draws no standing copy, and B's tally of it reads 1
 //      (the fact and the tally agree), A's tally reads 1.
 //   6. No Lua error on either client.
@@ -31,6 +32,9 @@ export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 15 * 60_000;
 
+/** B was taken into the running fight `forkId`: phase.fork_gathered lines of it, from `from` on. */
+export const gatheredInto = (lines, forkId, from = 0) => lines.slice(from).filter((e) => forkId !== undefined && e.id === forkId);
+
 /** The fork-witness lines naming at least one witness, from `from` on. */
 export const witnessLines = (lines, from = 0) => lines.slice(from).filter((e) => Number(e.witnesses ?? 0) >= 1);
 
@@ -43,7 +47,7 @@ export default async function run(ctx) {
   await Promise.all([toughen(ctx, a, 2), toughen(ctx, b, 2)]); // the copy strikes back while the party forms
 
   // --- 2. A's first blow forks the fight for A alone.
-  const forks0 = srvEvents(ctx, 'phase.fork').length, wit0 = srvEvents(ctx, 'phase.fork_death_witness').length;
+  const forks0 = srvEvents(ctx, 'phase.fork').length, wit0 = srvEvents(ctx, 'phase.fork_death_witness').length, gat0 = srvEvents(ctx, 'phase.fork_gathered').length;
   seam(ctx, a, `strikes ${rec} by hitn: blows`);
   await hitUntil(ctx, a, rec, 'false', { dmg: 5, budgetMs: 3_000 });
   const fork = srvEvents(ctx, 'phase.fork').slice(forks0)[0];
@@ -59,10 +63,11 @@ export default async function run(ctx) {
   const k = await killUntil(ctx, a, rec, { dmg: 80, budgetMs: 120_000 });
   if (k.n < 0) throw new Error(`${a.name} never killed ${rec} (${k.how}${k.why ? `: ${k.why}` : ''})`);
 
-  // --- 4. the witness write.
+  // --- 4. B is in the fight, or its witness.
   await ctx.sleep(5_000);
   const wl = witnessLines(srvEvents(ctx, 'phase.fork_death_witness'), wit0);
-  if (wl.length === 0) f.add(`no phase.fork_death_witness after the copy died: ${b.name}'s world was not told`);
+  const gl = gatheredInto(srvEvents(ctx, 'phase.fork_gathered'), fork?.id, gat0);
+  if (wl.length === 0 && gl.length === 0) f.add(`neither phase.fork_gathered nor phase.fork_death_witness: ${b.name}'s world was not told of the death`);
 
   // --- 5. split, then B's world.
   await b.cmd('social:PartyLeave:');
