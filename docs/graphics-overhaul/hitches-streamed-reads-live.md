@@ -1,4 +1,4 @@
-# Live hitches are streamed reads, and voice lines lead (pass 321)
+# Live hitches are streamed reads, and voice lines lead (passes 321, 322)
 
 OT3-1065, notes only. Live telemetry 2026-12-13..22, hotfix 13: 6346 five-second windows, 24 sessions, 8.8 hours, tab
 visible, more than 2 minutes after load. A hitch is a window whose worst frame is >= 100 ms: 947 windows (15%).
@@ -33,38 +33,64 @@ file is 21 KB; why it takes 0.5 s (latency, or a queue in the worker) was not lo
 **What this does to the ranking.** Rank 6 (local-map redraw, 1-3 ms) and rank 7 (travel prefetch) act on cell changes, 23% of
 hitches at most. Voice and music were in the backlog as OT3-1124 and OT3-1657 without numbers.
 
-## Fix V1: never block on a voice line (P1, engine + page, drafted)
+## Every blocking read, ranked (pass 322)
 
-`~/opentes3-work/gfx-diffs-combined/v1-voice-no-block.diff`, for review, not committed. The line waits for its bytes; the game
-does not.
+216 hours of live logs on 2026-12-22, 468 named reads of more than 300 ms. Inside a cell, by total time:
 
-- `SoundManager::say` asks the page first (`Module.__omwSoon` -> `StreamFS.soon`). Yes: play as today. No: an urgent fetch
-  starts at once, beside the background queue, and the line goes into `mPendingSays`; each update asks again.
-- **It fails open.** A file the page does not stream, a failed fetch, a page without the function, or 8 s of waiting all
-  end in today's behaviour: open the file, blocking if need be. No line is lost.
-- A waiting line counts as speaking (`sayActive`, and `sayDone` false from the next update on), or story scripts would run
-  ahead: that was OT3-682 and OT3-786. `Say` then `SayDone` in one script frame still reads 1, as it always has.
-- `stopSay`, `stopSound3D`, cell unload, `updatePtr` and `clear` handle the new map. Native builds and the peer: no change.
-- Music: the page already warms the explore tracks after boot. The draft adds the battle and death tracks to that list.
-- `?voicewait=0` gives the old behaviour on the same bake.
+| # | file | reads | total | half / 90% / worst | what covers it |
+|---|---|---|---|---|---|
+| 1 | **voice lines** | 101 | 52.8 s | 0.56 / 0.64 / 0.96 s | V1 below; the prefetch named none |
+| 2 | textures in the archives | 38 | 44.0 s | 0.87 / 1.89 / 7.16 s | OT3-1677 (`31a0a184f`, on the branch), then `t012-travel-prefetch-r3.diff` |
+| 3 | meshes in the archives | 27 | 32.2 s | 0.90 / 2.61 / 7.94 s | OT3-1922 and 1951 (on the branch), then t012 |
+| 4 | **music** | 20 | 17.7 s | 0.45 / 2.74 / 3.29 s | V2 below; 15 of the 20 are battle tracks |
+| 5 | meshes in our asset pack | 13 | 16.7 s | 0.79 / 1.91 / 5.80 s | as 3 |
+| 6 | loose sound effects (`.wav`) | 7 | 3.9 s | | nothing yet; V1's way would fit, small |
+| 7 | book art, pack textures, game file | 6 | 2.9 s | | nothing; rare |
 
-Cost: 0 ms and no extra bytes for voices; the battle tracks are extra download for a player who never fights. A first line
-starts late by the time it used to freeze the game. Multiplayer: a relayed line is a little later for one listener.
+With no cell yet (loading, so no frozen play): archive textures 74 s, splash screens 55 s (worst 7.7 s), game files 36 s, pack meshes
+28 s, archive meshes 23 s, voices 16 s, archive directories 27 s. The splash is a picture nobody needs to wait for: next in line.
 
-**Checked:** `server/test/voicesoon.test.ts` 5/5 and the three existing StreamFS files (15 tests) pass; the sound manager
-compiles in g++ and clang, all six modes (with a small stub for the OpenAL header). **Not checked:** the engine half has no
-test, only the compile, and nothing ran in a browser. Risk: medium, because scripts depend on SayDone.
+Counted by file name, 132 reads were voices, in 16 of the 43 sessions that sent streaming telemetry. The time hardly depends on the
+file: it is a round trip, not size. The edge answers this machine in 0.10-0.15 s, so some 0.4 s of each wait is unexplained and was not
+looked into.
 
-Rejected: prefetching voices by race and sex. A folder is 3.3-13.2 MB (median 4.7 MB, 228 files); four kinds of NPC in a
-street would mean about 900 requests. Packing the voices (OT3-1124's first idea) shrinks the wait but still blocks.
+## Fix V1: never block on a voice line (P1, OT3-1124, drafted)
 
-## Fix V2: textures and meshes without a cell change (P2)
+`~/opentes3-work/gfx-diffs-combined/v1-voice-no-block-r2.diff` replaces `v1-voice-no-block.diff`. The line waits for its bytes; the
+game does not. `?voicewait=0` gives the old behaviour on the same bake.
 
-78 archive and asset-pack reads, 91 s. `t012-travel-prefetch-r2.diff` (row 24, applies on `d3ce02433`) also names the skeletons
-and body parts of a cell's actors, so it helps beyond travel. Land it, then read the `in=` names again.
+**What happens when the line comes late** (the first draft left this open):
+
+| | |
+|---|---|
+| subtitle | at once, as today: it never depended on the sound |
+| lips | move with the voice when it starts; closed until then |
+| a script waiting on `SayDone`, another line for the same speaker | the waiting line counts as being said, with no gap when it starts, so nothing runs ahead (OT3-682, OT3-786) |
+| the speaker died or left the scene meanwhile | the line is dropped, and `SayDone` is 1 |
+| the player left the cell | dropped with the cell; a speaker who walked into another loaded cell keeps it |
+| the player's own lines, lines nobody speaks | always play |
+| the bytes do not come in 8 s, or the fetch fails | opened as today, blocking: a story line is never lost |
+
+Dropping a departed speaker's line loses no story: of the 79 retail scripts that use `Say`, 24 wait on `SayDone`, and none removes its speaker in
+the block that speaks. The first draft also stored the bytes only on disk, so the read still waited for the worker; they now land in memory.
+
+**Checked:** `soundwait.test.ts` cuts the real functions out of `soundmanagerimp.cpp` and runs them against stand-ins; `voicesoon.test.ts` runs
+the page half. Every mutant tried is caught. Compiles in g++ and clang, six modes. **Not run in a browser.**
+New telemetry: `sfsSoon=<files>/<mean ms>`.
+
+Cost: 0 ms, no extra download. A first line starts late by the time it used to freeze the game.
+
+## Fix V2: never block on music (P2, OT3-1657, drafted)
+
+`v2-music-no-block.diff`, after V1. A track waits the same way, the old one goes on or there is silence, and a track that cannot be fetched is skipped.
+The playlist script is told that music plays while one waits, or it would start another every frame. This replaces the first draft's
+download of all battle tracks after the boot. Its tests are part of `soundwait.test.ts`.
 
 ## Proof
 
-A retail client with a cold store and a shaped network (`MEASURE_NET_RTT_MS`) that greets three NPCs, `?voicewait=0` against
-default: no `[sfs] slow read ... .mp3`, `soon` > 0 in `__streamfsStats`, and a script that waits on SayDone (Jiub, s590) goes on
-only after the line. Live: `.mp3` slow reads per played hour, now 14.
+A retail client with a cold store and a shaped network (`MEASURE_NET_RTT_MS`) greets three NPCs and draws one fight, default against
+`?voicewait=0`: no `[sfs] slow read ... .mp3`, `sfsSoon` above 0, and a script that waits on SayDone (Jiub, s590) goes on only after the
+line. Live: `.mp3` slow reads per played hour, 14 before.
+
+Rejected: prefetching voices by race and sex. A folder is 3.3-13.2 MB (median 4.7 MB, 228 files); four kinds of NPC in a
+street would mean about 900 requests. Packing the voices (OT3-1124's first idea) shrinks the wait but still blocks.

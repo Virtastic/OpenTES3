@@ -37,12 +37,42 @@ of **engine CPU** a frame. For that machine draw calls matter, not pixels.
    Corrects SH4, which called 1024 "~free": 1024 is four times the area and 22-25 draws an NPC, so 768. Paid by the hotfix
    15 CPU bundle (row 1) and the sky-only water reflection (row 22), if their proof shows the saving on low.
 
+## Pass 322: the interior look is drafted
+
+`~/opentes3-work/gfx-diffs-combined/low-interiors.diff`, after `r5-50-lampamb-r2.diff` and `look-OT3-1672-r2.diff`. **Only the low tier
+changes.** All three parts are page settings on an engine that has r5-50.
+
+| part | low before | low after | cost on low | known how |
+|---|---|---|---|---|
+| lamp ambient | 0 | 0.08 (mid and high 0.12) | 0 ms: a term the shader already adds | read |
+| skin wrap and rim | off | on | under 0.02 ms, actor pixels only | estimate |
+| indoor shadow pass | on | off | **saves** 0.2-0.4 ms CPU | estimate |
+
+A face turned away from a lamp gets 8% of its light instead of none; a face turned to it gets at most 8% more, which bounds the
+clipping. `?lampamb=0`, `?skin=0`, `?indoorshadow=1` undo each part for one boot; `[fx] off lampamb` for everyone, all tiers. OT3-1874
+is on the branch (`e31e19780`).
+
+**s989 could not have measured this: all its views are outdoors.** The draft adds two rooms, asked for by name, entered through their own
+doors: `Balmora Mages Guild` (Galbedir stands 170 units ahead, between candles) and `Vivec Waistworks` (paper lanterns). Default runs are unchanged.
+
+### Proof: one bake, two runs of s989
+
+```
+MEASURE_ON=1 HARNESS_LANES=1 HARNESS_RETRY=0 HARNESS_RENDERER=webgpu MEASURE_RENDERERS=webgpu MEASURE_TIER=low \
+  MEASURE_SCENES="Balmora Mages Guild;Vivec Waistworks" SCENARIOS=s989 \
+  MEASURE_AB_QUERY="&lampamb=0&skin=0&indoorshadow=1"   # before; then again without MEASURE_AB_QUERY: after
+```
+
+Copy `wasm-build/harness-out/s989` away between the runs: the second overwrites the first. Pass: frame p50 after is not above before; with
+`g1-gpu-time.diff` on the bake, `gpuMs` after is at most 0.1 above before; the wall behind Galbedir is warmer; no more pixels at 255 than
+before by half a percent. The Arc can prove the CPU side only: the pixel side needs `gpuMs` from a live integrated GPU.
+
 ## How to measure
 
 s989 with `MEASURE_TIER=low`, 1 lane, off/on per item: `?lampamb=0.08`, `?skin=1`, `?indoorshadow=0`, `?volfog=1`,
 `?shadowdist=768`. Views: Balmora street, a tavern, Seyda Neen. The Arc decides items 1 and 3 (CPU).
 
-**Item 2 cannot be judged yet.** It needs GPU time on an integrated GPU, and WebGPU reports none: `gpuMs=-` by code
+**Item 2 cannot be judged yet** (pass 322: `g1-gpu-time.diff` is the way, [`webgpu-gpu-time.md`](webgpu-gpu-time.md)). It needs GPU time on an integrated GPU, and WebGPU reports none: `gpuMs=-` by code
 (`play/index.html:612`), on all 11318 live WebGPU lines that carry the field (OT3-1893). The device already asks for `timestamp-query`
 (`omw_webgpu.cpp:79`); nothing uses it. Two timestamps a pass, read back every 60th frame, would fill the field (est.
 0.5-1 day, engine; Chrome rounds to 0.1 ms, enough here). Until then the "+0 on low" rule cannot be checked on the

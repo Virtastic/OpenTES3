@@ -173,3 +173,34 @@ Apply order: `hf16-stack-r2.diff` -> `r5-50-lampamb.diff` -> `r5-51-lightquad-fi
 - **Whole server suite, `351078be5`:** stack 5588 pass / 2 fail; bare head 5581 pass / 3 fail. The stack adds no failure. Both of the
   stack's failures are on the bare head: icu-once and 'OT3-1010: no harness scenario waits for an interior ...'. The bare head's third,
   'OT3-322: a flood of bucket keys ...', failed only there, with both suites running at once (likely load, not re-run).
+
+## 8. Pass 322: the one order that applies (replaces section 7's lists)
+
+All in `~/opentes3-work/gfx-diffs-combined/`. Applied in this order without a reject on `835f00fd7`, `31a0a184f`, `0bc4bf81a` and
+`1fa7bff42` (ot3-fan-hf15scen, 2026-12-22, which now holds both WebGPU branches). `hf15-canvas-one-owner` and `hf15-s1712-r2` have landed (`16ec9873a`,
+`7f720f7fd`). Older versions of these files no longer apply or fail a test: do not use them.
+
+| # | file | why it is new | alone, after 0 |
+|---|---|---|---|
+| 0 | `hf16-0-head-tests.diff` | **the branch itself fails three tests**: `?startmem=` and `?wgunref=` are not classified in `keycheck.json` (2 tests), and `MouseEvent` is missing from `pagescope.test.ts`. Also puts the switch list one name a line, so the drafts do not collide on it | - |
+| 1 | `v1-voice-no-block-r2.diff` | finished, and ported to finding 666's streaming code | yes |
+| 2 | `v2-music-no-block.diff` | new | needs 1 |
+| 3 | `g1-gpu-time.diff` | new | yes |
+| 4 | `hf16-stack-r3.diff` | the tier lines moved | yes |
+| 5 | `r5-50-lampamb-r2.diff` | classifies its switch | needs 4 |
+| 6 | `r5-51-lightquad-fix-r2.diff` | line numbers only | yes |
+| 7 | `r5-52-actorshadow-lamps-r2.diff` | classifies its switch | needs 5 |
+| 8 | `r6-sea-wind-r2.diff` | classifies its switch | needs 7 |
+| 9 | `r6-grass-tint-r2.diff` | broke two tests (a comment, the define list) | yes |
+| 10 | `t012-travel-prefetch-r3.diff` | broke `crosstelemetry.test.ts` | yes |
+| 11 | `look-OT3-1672-r2.diff` | classifies its switch | needs 5 |
+| 12 | `low-interiors.diff` | new: [`low-tier-looks.md`](low-tier-looks.md) | needs 5, 11 |
+| 13 | `r7-moon-light.diff` | new: [`night-light-from-masser.md`](night-light-from-masser.md) | needs 8 |
+
+"Needs" is what the file was tried with; only 0 and full order are tested as a whole. 0, 1, 2, 3 and 10 change no look.
+
+**Checks.** 423 server test files that read the page, the engine or the WebGPU sources, with all fourteen drafts on `0bc4bf81a`: 2472 tests,
+2282 pass, 185 skipped, 5 fail. None of the five is from a draft. Three fail on the bare branch too (`1fa7bff42`): `interiorrooms.test.ts` (OT3-875)
+and `s1690plan.test.ts` look for older source text, and `playtest-mq.test.ts` (s996 plan) expects a gold credit that is not paid. The other
+two (`normalgen`, `admin-redesign`) ran 30-40 s on a machine at load 111 and pass when run again. `tsc` is clean, and the key checker passes
+on `1fa7bff42` with the full stack. None of this has been baked or seen in a browser.

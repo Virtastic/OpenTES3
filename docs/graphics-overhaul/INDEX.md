@@ -3,6 +3,8 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
+**One draft order, voices finished, GPU time, moonlight (pass 322):** [`hotfix16-plan.md`](hotfix16-plan.md) section 8 (fourteen drafts, one order, checked on `1fa7bff42`; start with `hf16-0-head-tests.diff`, the branch itself fails three tests), [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) (every blocking read ranked; voice and music drafts finished, late lines decided), [`webgpu-gpu-time.md`](webgpu-gpu-time.md) (OT3-1893 drafted), [`low-tier-looks.md`](low-tier-looks.md) (low interiors drafted; s989 gets two rooms), [`night-light-from-masser.md`](night-light-from-masser.md) (row 65: the best look per millisecond left, and it saves time on moonless nights).
+
 **Wrong numbers, wrong canvas, real hitches (pass 321):** [`canvas-size-one-owner.md`](canvas-size-one-owner.md) (the 36 MP canvas is the DPR applied twice; OT3-1799 hides it from the canvas but not from the engine; draft fix, **land before the hotfix 15 proof**), [`used-memory-rebase.md`](used-memory-rebase.md) (every `usedMb` conclusion: what falls, what stands, how to measure again), [`low-tier-looks.md`](low-tier-looks.md) (what low can afford on WebGPU, three next improvements; rows 63-64), [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) (78% of live hitches hold a blocked streamed read; voice lines lead; draft `v1-voice-no-block.diff`). s1712 rewritten in [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md).
 
 **Hotfix 16 stack tests fixed (pass 320):** [`hotfix16-plan.md`](hotfix16-plan.md) section 7 — r3-39 (distant land) broke two stale server tests (webgfxsettings composite map, webgpu-accept-sky s1002); `hf16-stack-r2.diff` corrected in place, test edits only; r2 + r5-50..52 apply on `5c64fa402` and add no server test failure (head's own `icu-once` failure remains).
@@ -43,7 +45,7 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 
 **Round 3 (pass 293):** [`round3-candidates.md`](round3-candidates.md) — top 6 after round 2: distant land quality, wind sway, shoreline tint, night sky, SMAA 1x, groundcover spike (DECISIONS-PENDING rows 39-44). **Pass 294:** rows 39-43 decided yes (hotfix 16); ready diffs `r3-39-distantland`, `r3-40-wind`, `r3-41-shore`, `r3-42-stars`, `r3-43-smaa` in `~/opentes3-work/gfx-diffs-combined/` (apply in that order).
 
-## 1. Open top 10 (pass 321, 2026-12-22, head `5c64fa402`)
+## 1. Open top 10 (pass 322, 2026-12-22, head `1fa7bff42`)
 
 **Where things stand.** Live: hotfix 13 (engine `541aa95e601e`) plus the live-config WebGPU default (row 29).
 **Hotfix 15 (built, proof window open):** rank1-all, god rays + haze, real water/HDR/eye adaptation/SSAO, iGPU cap,
@@ -59,21 +61,19 @@ then looks. Drafts are in `~/opentes3-work/gfx-diffs-combined/`; all of them wai
 
 | # | item | kind | effort | state | source |
 |---|---|---|---|---|---|
-| 1 | **One owner for the canvas size** (OT3-1892): drop SDL's HIGHDPI and RESIZABLE on the web | stability, memory | land a draft | `hf15-canvas-one-owner.diff`; before the hotfix 15 bake | [`canvas-size-one-owner.md`](canvas-size-one-owner.md) |
-| 2 | **Prove the WebGPU stability set on one bake**: key checker and missing keys (OT3-1800, 1833-1835), out-of-memory ladder (1822), tab-kill marker (1732), prewarm list (1836), kept draws without shadows (1874), 512 MiB start (1820) | stability | merge + one bake and sweep | built on agent branches, unproven | [`webgpu-plan-after-hf15.md`](webgpu-plan-after-hf15.md), status table |
-| 3 | **Voice lines never freeze the game** (OT3-1124) | hitches | land a draft + proof | `v1-voice-no-block.diff` | [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) |
-| 4 | **Low tier interiors**: lamp ambient, skin light, no indoor shadow pass | look, saves CPU | page only after r5-50 | row 63, needs a low s989 pair | [`low-tier-looks.md`](low-tier-looks.md) |
-| 5 | **GPU time on WebGPU** (OT3-1893; `timestamp-query`, already requested, unused) | measurement | 0.5-1 day | not started; no pixel cost can be judged on low without it | same note |
+| 1 | **Prove the WebGPU stability set on one bake**: missing keys (OT3-1800, 1833-1835), out-of-memory ladder (1822), tab-kill marker (1732), prewarm list (1836), kept draws without shadows (1874), smaller start memory (1820), one canvas owner (1892) | stability | one bake and sweep | all merged on ot3-fan-hf15scen, unproven | [`webgpu-plan-after-hf15.md`](webgpu-plan-after-hf15.md) |
+| 2 | **Voice lines never freeze the game** (OT3-1124), then music (OT3-1657) | hitches | land two drafts + proof | `v1-voice-no-block-r2.diff`, `v2-music-no-block.diff` | [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) |
+| 3 | **GPU time on WebGPU** (OT3-1893) | measurement | land a draft | `g1-gpu-time.diff`; on the same bake as every look below, or their cost stays a guess | [`webgpu-gpu-time.md`](webgpu-gpu-time.md) |
+| 4 | **Low tier interiors** | look, saves CPU | land three drafts + s989 pair | `r5-50`, `look-OT3-1672`, `low-interiors` | [`low-tier-looks.md`](low-tier-looks.md) |
+| 5 | **Night light from Masser** (OT3-1142, 1331), every tier | look, saves the shadow pass half of the night | land a draft + s1280 pair | `r7-moon-light.diff`, row 65 | [`night-light-from-masser.md`](night-light-from-masser.md) |
 | 6 | PBR-lite + generated maps on WebGPU: proof | look | proof only | the missing keys are in (OT3-1800, 1834) | [`pbr-genmaps-default.md`](pbr-genmaps-default.md) |
-| 7 | Travel prefetch, which also names actors' skeletons and body parts (OT3-1697) | hitches | land a draft | `t012-travel-prefetch-r2.diff` applies on `d3ce02433` | row 24 |
-| 8 | Measure memory again, then free the texture copies by default (OT3-1653) and set the budgets | memory | one bake, 3 runs | `?wgunref=1` built | [`used-memory-rebase.md`](used-memory-rebase.md) |
+| 7 | Travel prefetch, which also names actors' skeletons and body parts (OT3-1697) | hitches | land a draft | `t012-travel-prefetch-r3.diff`; measure it after OT3-1677, 1922 and 1951, which take part of its gain | row 24 |
+| 8 | Measure memory again, then free the texture copies by default (OT3-1653) and set the budgets | memory | one bake, 3 runs | `?wgunref=1` merged | [`used-memory-rebase.md`](used-memory-rebase.md) |
 | 9 | Per-cell prewarm and shipped baseline (W10, W11) | hitches | 2.5-3 days | only 10% of live hitch windows made a new pipeline, before OT3-1789 | [`webgpu-prewarm-per-cell.md`](webgpu-prewarm-per-cell.md) |
 | 10 | Local-map redraw off the crossing frame (OT3-1526) | hitches | rebase + bake | est. 1-3 ms; `rank10-localmap.diff` no longer applies (`play/index.html`) | row 7 |
 
-**Moved since pass 310.** In: 1, 3, 4, 5. Done or built elsewhere: old 1 (size guard: the clamp is in, the cause is new rank 1),
-old 2 (ladder), old 3 (keys), old 5 (sky-only reflection is in, K1 is built), old 8 (interior parity is in), old 9 (bloom uniforms are
-fixed). Old 4 (PBR) is rank 6, now only a proof. Down: local map 6 -> 10, travel prefetch stays 7 with a better reason. Dropped: old 10, WGSL split. It was ranked on a
-2.9-4.9 MB download; the corpus costs 531 KB (OT3-1865).
+**Moved since pass 321.** Out: old 1 (the canvas owner landed; its proof is in rank 1). In: 5. Up: GPU time 5 -> 3, because it is drafted
+and every look after it needs it on the bake. Voices 3 -> 2 with music added.
 
 ## 1a. Live / shipping (no decision left)
 
