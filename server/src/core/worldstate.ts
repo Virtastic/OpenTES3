@@ -2265,9 +2265,13 @@ export class WorldState {
   // echo of ActorPhaseSets.gen) gets none of the cell's actor batches until it has. A peer that
   // never acknowledges (an older build) is trusted after PHASE_ACK_FALLBACK_MS, logged.
   static PHASE_ACK_FALLBACK_MS = 2_000;
+  // OT3-1063 finding 459: a wait nobody has asked about for this long belongs to a viewer who left
+  // before the answer. The key is a hash of the facts, so it comes back whenever somebody holds
+  // those facts again, and the old wait read as "timed out" on their first frame (live: 5 days).
+  static PHASE_WAIT_STALE_MS = 10_000;
   private phaseSetsGen = 0;
-  private readonly peerAck = new Map<string, { peerId: number; held: Set<string>; pending?: { gen: number; keys: Set<string> }; waiting: Map<string, number> }>();
-  private peerAckOf(peer: Player, cellKey: string): { peerId: number; held: Set<string>; pending?: { gen: number; keys: Set<string> }; waiting: Map<string, number> } {
+  private readonly peerAck = new Map<string, { peerId: number; held: Set<string>; pending?: { gen: number; keys: Set<string> }; waiting: Map<string, { since: number; last: number }> }>();
+  private peerAckOf(peer: Player, cellKey: string): { peerId: number; held: Set<string>; pending?: { gen: number; keys: Set<string> }; waiting: Map<string, { since: number; last: number }> } {
     let a = this.peerAck.get(cellKey);
     // Another peer (a restart, a region handoff) has applied nothing of what the last one held.
     if (!a || a.peerId !== peer.id) this.peerAck.set(cellKey, (a = { peerId: peer.id, held: new Set(), waiting: new Map() }));
@@ -2292,12 +2296,17 @@ export class WorldState {
     const a = this.peerAckOf(holder, cellKey);
     if (a.held.has(key)) return false;
     const now = Date.now();
-    const since = a.waiting.get(key);
-    if (since === undefined) { a.waiting.set(key, now); return true; }
-    if (now - since < WorldState.PHASE_ACK_FALLBACK_MS) return true;
+    const w = a.waiting.get(key);
+    if (w === undefined || now - w.last > WorldState.PHASE_WAIT_STALE_MS) {
+      for (const [k, v] of a.waiting) if (now - v.last > WorldState.PHASE_WAIT_STALE_MS) a.waiting.delete(k);
+      a.waiting.set(key, { since: now, last: now });
+      return true;
+    }
+    w.last = now;
+    if (now - w.since < WorldState.PHASE_ACK_FALLBACK_MS) return true;
     a.waiting.delete(key);
     a.held.add(key);
-    log('warn', 'phase.peer_ack_timeout', { cellKey, key, waitedMs: now - since, pending: a.pending?.keys.has(key) === true });
+    log('warn', 'phase.peer_ack_timeout', { cellKey, key, waitedMs: now - w.since, pending: a.pending?.keys.has(key) === true });
     return false;
   }
 
