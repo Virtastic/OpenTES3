@@ -29,14 +29,21 @@ const path = (p: HPlan): Body[] | undefined => { const b = member(fresh(), p), a
 /** The seams of a step that are still ahead of `b`: a plan never takes a quest back. */
 const ahead = (b: Body, seams: readonly Seam[] | undefined): Seam[] => (seams ?? []).filter((m) => m.k !== 'journal' || (b.journal.get(lc(m.quest)) ?? -1) < m.value!);
 async function each<T>(xs: T[], n: number, f: (x: T) => Promise<void>): Promise<void> { const q = [...xs]; await Promise.all(Array.from({ length: n }, async () => { for (let x = q.shift(); x !== undefined; x = q.shift()) await f(x); })); }
-/** Finding 987: a login hands over the spell that was taught with a stage. A step that begins at another quest's stage never had
+/** Findings 987 and 1261: the server stores the spell that is taught with a stage together with the stage. A step that begins at another quest's stage never had
  *  that talk, so the spell is new to the page and still right: `d` is one of those. */
 function taught(b: Body, d: string): boolean {
   const spell = /^spell (.+): only second$/.exec(d)?.[1];
   if (!spell) return false;
+  const stage = (r: string): boolean => [...r.matchAll(/^\s*journal[\s,]+"?([\w' -]+?)"?[\s,]+(\d+)/gm)].some((m) => (b.journal.get(m[1]!) ?? -1) >= Number(m[2]));
+  const gives = (r: string): boolean => r.includes('addspell') && r.includes(spell);
   for (const t of tools.db.dials.values()) for (const i of (t as { infos: Map<string, { result?: string }> }).infos.values()) {
     const r = (i.result ?? '').toLowerCase();
-    if (r.includes('addspell') && r.includes(spell)) for (const m of r.matchAll(/^\s*journal[\s,]+"?([\w' -]+?)"?[\s,]+(\d+)/gm)) if ((b.journal.get(m[1]!) ?? -1) >= Number(m[2])) return true;
+    if (gives(r) && stage(r)) return true;
+  }
+  // A plan's step done by a script writes its stage only; the wolf's dreams teach theirs on the very next line.
+  for (const text of tools.db.scripts.values()) {
+    const lines = text.toLowerCase().split(/\r?\n/).filter((l) => l.trim() !== '' && !l.trim().startsWith(';'));
+    if (lines.some((l, i) => gives(l) && stage(lines.slice(Math.max(0, i - 1), i + 2).join('\n')))) return true;
   }
   return false;
 }
