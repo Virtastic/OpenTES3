@@ -2257,9 +2257,13 @@ local function applyPhase2(record)
                 -- the doc as it is: nothing will transform it again.
                 local mult = 2
                 pcall(function() mult = tonumber(core.getGMST('fWereWolfHealth')) or 2 end)
-                d.health(self).base = shared.wolfRestoreBase(dyn.hp.b, true, alreadyWolf, mult)
+                -- Finding 1130: less an ability's points (as 1127 below), after the halving: the engine
+                -- puts the ability on first and then doubles (mechanicsmanagerimp.cpp setWerewolf).
+                local up = shift.health or 0
+                d.health(self).base = math.max(1, shared.wolfRestoreBase(dyn.hp.b, true, alreadyWolf, mult) + up)
                 local cur = (dyn.hp.c > 0) and dyn.hp.c or math.max(1, math.floor(dyn.hp.b * 0.1))
-                d.health(self).current = shared.barOnBody(Actor, self, 'health', math.min(cur, d.health(self).base), d.health(self).base)
+                d.health(self).current = shared.barOnBody(Actor, self, 'health',
+                    math.max(1, math.min(cur + up, d.health(self).base)), d.health(self).base)
                 if not alreadyWolf then pendingWolfBar = { c = cur } end
             elseif dyn.hp then
                 -- NEVER RESTORE A CORPSE. Death is a flush point, so a player who died and

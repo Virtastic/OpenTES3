@@ -2553,6 +2553,40 @@ do
 end
 
 
+print('Almalexia\'s blessing on a werewolf who logs in as the wolf (finding 1130)')
+do
+  -- The engine: the transformation is queued behind the restore; mechanicsmanagerimp.cpp setWerewolf runs
+  -- updateActor first, which puts the ability on, and applyWerewolfStats then doubles the base it finds.
+  local GLORY = 'her_reflected_glory'
+  local function login(doc, already)
+    fresh()
+    local e = stubs.install({})
+    local magic = package.loaded['openmw.core'].magic
+    magic.SPELL_TYPE = { Ability = 1 }
+    magic.spells.records[GLORY] = { type = 1, effects = { { id = 'fortifyhealth', magnitudeMin = 10 } } }
+    local wolf, turn = already == true, false
+    e.types.NPC.isWerewolf = function() return wolf end
+    e.types.NPC.setWerewolf = function(_, on) turn = on end
+    local id = require('scripts.mp.identity')
+    id.applyRecord({ appearance = { race = 'nord', head = 'h', hair = 'x', isMale = true, class = 'nightblade', name = 'w', isWerewolf = true },
+      stats = { level = 20, dynamic = { hp = doc, mp = { c = 60, b = 60 }, ft = { c = 100, b = 180 } } }, spells = { GLORY } })
+    e.advance(1.0); id.equipRetryTick(e.now())
+    local hp = e.dyn.health
+    hp.base, hp.current = hp.base + 10, hp.current + 10
+    if turn and not wolf then wolf = true; hp.base = hp.base * 2; hp.current = hp.base end
+    e.advance(0.05); id.tick(e.now())
+    return hp
+  end
+  local b, c = 160, 90 -- a character of 80 with the blessing in it, as the wolf
+  for _ = 1, 3 do local hp = login({ c = c, b = b }); b, c = hp.base, hp.current end
+  check('finding 1130: the wolf\'s maximum is 160 after three logins (80 at dawn)', b == 160, tostring(b))
+  check('finding 1130: and its health the 90 it left with', c == 90, tostring(c))
+  local hp = login({ c = 90, b = 160 }, true)
+  check('finding 1130: the same on a body that is the wolf already', hp.base == 160 and hp.current == 90,
+    tostring(hp.base) .. '/' .. tostring(hp.current))
+end
+
+
 print('world.lua -- dayspassed counts from the vanilla start, on every engine alike')
 do
   package.loaded['scripts.mp.world'] = nil

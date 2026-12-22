@@ -10,7 +10,7 @@
   skills.
 - **Fix (OT3-2298):** the same for health, for the maximum and the current; a character with less than 11 health logs in with at
   least 1 before the ability goes on.
-- **Known rest:** a werewolf who logs in as a wolf with the blessing still gets it on top (the doubling and the ability cross).
+- **Known rest:** the wolf's login is finding 1130.
   The simulator's own copy has 10 too many until the owner's client says its maximum, a moment after the login (read in the
   code, not measured). Health already gained this way is not taken back: nothing tells it from a level-up's.
 - **Proof:** `wasm-build/lua-tests/run.lua`, block "finding 1127": 120 after five logins before the fix, 70 now. Engine rebake.
