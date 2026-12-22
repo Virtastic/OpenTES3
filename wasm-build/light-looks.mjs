@@ -63,8 +63,8 @@ export const BOOTS = {
   low: { query: `&tier=low${ROOM}&indoorshadow=1`, cfg: { 'Shadows/enable indoor shadows': null, 'Shaders/actor skin': 'true', 'Shaders/web lamp shadow': 'true' } },
   lowcap: { query: `&tier=low${ROOM}&indoorshadow=1&suncap=1`, cfg: { 'Shaders/web sun cap': 'true' } },
   lowflat: { query: `&tier=low${ROOM}&indoorshadow=0`, cfg: { 'Shadows/enable indoor shadows': 'false', 'Shaders/actor skin': 'true' } },
-  grainoff: { query: `&tier=high${ROOM}&grain=0`, cfg: { 'Shaders/web self grain': null } },
-  grainon: { query: `&tier=high${ROOM}&grain=1`, cfg: { 'Shaders/web self grain': 'true' } },
+  grainoff: { query: `&tier=high&wet=0${ROOM}&grain=0`, cfg: { 'Shaders/web self grain': null } },
+  grainon: { query: `&tier=high&wet=0${ROOM}&grain=1`, cfg: { 'Shaders/web self grain': 'true' } },
   lowskin: { query: '&tier=low&lampamb=1&lampshadow=1&skin=0&indoorshadow=1', cfg: { 'Shaders/actor skin': null } },
 };
 

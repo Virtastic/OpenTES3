@@ -87,17 +87,6 @@ export const LOOKS = {
       { name: 'shore-dusk', ...BEACH, yaw: 180, pitch: 14, hour: 18, weather: 'clear', region: BC, what: 'the beach west of Seyda Neen (cell -3,-10) at 18:00: the tint must not glow' },
     ],
   },
-  seastate: {
-    ticket: 'OT3-2066', line: { mid: 'web sea state = 2', high: 'web sea state = 2', low: 'web sea state = 1' }, off: 'web sea state = 0',
-    what: 'the open sea follows the wind (flat water in fog, taller and faster waves in a storm) and keeps its waves in the distance',
-    scenes: [
-      { name: 'sea-storm', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'thunder', region: BC, frames: 3, clip: 6, what: 'Seyda Neen, the point past the docks: open sea in a thunderstorm; three frames 0.7 s apart' },
-      { name: 'sea-ashwind', ...POINT, yaw: 210, pitch: 12, hour: 12, weather: 'ash', region: BC, frames: 3, what: 'the same place looking a little down, in the wind of an ash storm (the strongest sea)' },
-      { name: 'sea-clear', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'clear', region: BC, what: 'the same place at noon under a clear sky: near today\'s sea close by, waves kept further out' },
-      { name: 'sea-far', ...HEIGHT, yaw: 210, pitch: 6, hour: 12, weather: 'clear', region: BC, what: 'from the top of the coast hills west of Seyda Neen: the far sea' },
-      { name: 'sea-fog', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'foggy', region: BC, what: 'the same place in fog, no wind: the flattest sea' },
-    ],
-  },
   watercut: { // the pictures must be ALIKE: what is saved is drawn where the water covers it
     ticket: 'OT3-2486', decides: true, line: 'web refraction sky = false', what: 'a saving: before and after must look the same (the sky is no longer drawn under the water). Water moves: hold the difference against that of the two frames of one side',
     scenes: [
@@ -112,6 +101,17 @@ export const LOOKS = {
     scenes: [
       { name: 'rain-shore', ...POINT, yaw: 240, pitch: 24, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'Seyda Neen, the point past the docks in rain: down at the rings close by; three frames 0.7 s apart' },
       { name: 'rain-sea', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'the same place out over the open sea in rain' },
+    ],
+  },
+  seastate: {
+    ticket: 'OT3-2066', line: { mid: 'web sea state = 2', high: 'web sea state = 2', low: 'web sea state = 1' }, off: 'web sea state = 0',
+    what: 'the open sea follows the wind (flat water in fog, taller and faster waves in a storm) and keeps its waves in the distance',
+    scenes: [
+      { name: 'sea-storm', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'thunder', region: BC, frames: 3, clip: 6, what: 'Seyda Neen, the point past the docks: open sea in a thunderstorm; three frames 0.7 s apart' },
+      { name: 'sea-ashwind', ...POINT, yaw: 210, pitch: 12, hour: 12, weather: 'ash', region: BC, frames: 3, what: 'the same place looking a little down, in the wind of an ash storm (the strongest sea)' },
+      { name: 'sea-clear', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'clear', region: BC, what: 'the same place at noon under a clear sky: near today\'s sea close by, waves kept further out' },
+      { name: 'sea-far', ...HEIGHT, yaw: 210, pitch: 6, hour: 12, weather: 'clear', region: BC, what: 'from the top of the coast hills west of Seyda Neen: the far sea' },
+      { name: 'sea-fog', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'foggy', region: BC, what: 'the same place in fog, no wind: the flattest sea' },
     ],
   },
   stars: {
