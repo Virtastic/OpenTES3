@@ -613,6 +613,18 @@ test('live build -> this one: the first start loses nothing, takes no time, and 
   note('live.boot', { ...b.ms });
   // The image's health check allows 10 s before the first failure counts, then three misses 30 s apart.
   assert.ok(b.ms.start + b.ms.hello < 10_000, `the first start took ${b.ms.start + b.ms.hello} ms`);
+  // A migration may add a table: it starts empty, and is noted as applied. Nothing else may be new.
+  const now = lasting(root).rows;
+  for (const [f, tables] of Object.entries(was.rows)) {
+    if (typeof tables !== 'object' || !tables) continue;
+    const t = tables as Record<string, unknown>, after = now[f] as Record<string, unknown>;
+    for (const name of Object.keys(after)) if (!(name in t)) { assert.deepEqual(after[name], [], `${f}: the new table ${name} starts empty`); t[name] = []; }
+    if (t['schema_migrations']) {
+      const done = after['schema_migrations'] as string[];
+      assert.ok((t['schema_migrations'] as string[]).every((r) => done.includes(r)), `${f}: a migration already applied stays applied`);
+      t['schema_migrations'] = done;
+    }
+  }
   const first = sameButTheClock(root, was, 'the first start changed or lost a stored row');
   const again = await boot(root, L0);
   await again.close();
@@ -649,6 +661,8 @@ test('live build put back on what this one wrote (images-only rollback): what it
   runLive('current', 'look', liveSpecOn(root));
   runLive('current', 'plant', { ...liveSpecOn(root), chars: live.chars, kills: [], plantPlayers: NEW_SINCE_LIVE_PLAYERS, plantCells: NEW_SINCE_LIVE_CELLS, plantGains: { ava: [['rh_gem', 2]] } });
   const written = players(root), writtenCells = cells(root);
+  const sql = <T>(q: string, ...a: string[]): T => { const db = new DatabaseSync(join(root, 'players.db')); try { return db.prepare(q).get(...a) as T; } finally { db.close(); } };
+  sql('INSERT INTO map_tiles (key, cell, px) VALUES (?, ?, ?)', liveChar('ava'), SN, 'px'); // finding 723: a table the live build has not
   const ava = () => players(root).get(liveChar('ava'))! as unknown as Record<string, unknown>;
   for (const k of Object.keys(NEW_SINCE_LIVE_PLAYERS.ava)) assert.ok(ava()[k] !== undefined, `the release wrote ${k}`);
   assert.deepEqual(ava()['gains'], [{ id: 'rh_gem', n: 2 }], 'a killed release leaves the last pickups beside the pack');
@@ -686,6 +700,7 @@ test('live build put back on what this one wrote (images-only rollback): what it
   assert.equal(bram.stats!.skills!['sneak'], 110);
   // Everything else new is carried through untouched, so putting the release on again finds it.
   for (const k of [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains']) assert.deepEqual(ava()[k], (written.get(liveChar('ava'))! as unknown as Record<string, unknown>)[k], `${k} survives the live build`);
+  assert.equal(sql<{ n: number }>('SELECT count(*) n FROM map_tiles').n, 1, 'the painted map waits');
   const sn = cells(root).get(SN)!, was = writtenCells.get(SN)!;
   assert.deepEqual(sn.stuckArrows, was.stuckArrows);
   assert.deepEqual(sn.forkCorpses, was.forkCorpses);

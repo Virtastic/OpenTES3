@@ -9,7 +9,8 @@
   put in through that build's own stores. Synthetic data only.
 
 **Upgrade: checked, no defect.**
-- Every record is the same after the first start, and a second start changes nothing.
+- Every record is the same after the first start, and a second start changes nothing. The one new migration
+  (`008-map-tiles`, players.db) adds an empty table; the live build opens a file that has it.
 - Each player is told exactly what the live build tells them: pack, equipment, journal, topics, globals, facts, open
   fights, bounty, clocks, party, friends, mutes, mail, and the cell with its placed things, containers, doors and corpses.
 - The three open sessions resume as the same characters.
@@ -20,7 +21,8 @@
   birthsigns: finding 360).
 - **Not seen while the old build runs, back when the release is:** items in a companion's pack (740), an open choice
   (436), a waiting escort or guest (414, 496), a quest target still owed (481), the day a quest actor stands up again (497), an
-  item's or script's saved state (469, 594), a far NPC's calm (620), arrows in a body, a gift on a corpse.
+  item's or script's saved state (469, 594), a far NPC's calm (620), the painted world map (723), arrows in a body, a gift on
+  a corpse.
 - **Last pickups:** if the release is killed (not stopped), pickups no pack report has counted yet lie beside the pack.
   The live build does not read them. The release adds them when it runs again.
 - **The engine pin** must go back too, or nobody can join: OT3-2126 (`--set-pin`).
