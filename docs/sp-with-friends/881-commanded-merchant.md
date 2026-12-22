@@ -23,3 +23,6 @@
 - **Proof:** Lua runner "881": 3 of 8 checks failed before, all pass after. Not played in a game. Client Lua: peer
   rebuild, and an engine rebake so both carry the same scripts. OT3-2134.
 - **Not repaired:** a creature that was led away before this fix stays where it is.
+
+**Game proof:** s2149, written and not run (it needs the sim peer): a real Command Creature must reach Creeper
+on the peer, be refused, and leave him at his spot while the caster walks off.

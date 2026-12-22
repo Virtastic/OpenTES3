@@ -22,3 +22,6 @@
   knockdown and paralysis controls unchanged); `puppetknockdown.test.ts`. The binding is checked as source
   text and by the syntax gate. Needs a peer rebuild with the C++ and Lua together; the engine rebake carries
   the same binding. No scenario has run.
+
+**Game proof:** s2149, written and not run (it needs the sim peer): two mudcrabs strike a strafing
+player, whose feet must move as far after a blow as without one.
