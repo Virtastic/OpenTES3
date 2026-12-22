@@ -3726,6 +3726,31 @@ do
   check('finding 498: restored once it has landed', vars.summon == 1, tostring(vars.summon))
 end
 
+-- Finding 728: bloodmoonScript turns the moon red once (`doOnce`), and the engine starts every page with a white
+-- one. Handed back, the local said "done" and the blood moon was gone after a login.
+print('finding 728 quests.lua -- the blood moon rises again after a login')
+fresh()
+package.loaded['scripts.mp.quests'] = nil
+env = stubs.install({})
+do
+  local function relog(stored)
+    fresh()
+    package.loaded['scripts.mp.quests'] = nil
+    env = stubs.install({})
+    local vars = { doonce = 0 }
+    env.world.mwscript.getGlobalScript = function(id) if string.lower(id) == 'bloodmoonscript' then return { isRunning = true, variables = vars } end end
+    env.mp.runningGlobalScripts = function() return { 'bloodmoonScript' } end
+    env.mp.startGlobalScript = function() end
+    local q = require('scripts.mp.quests')
+    q.init({ playerFn = function() return nil end })
+    q.handlers.MP_GlobalScriptsSync({ running = { 'bloodmoonscript' }, vars = { bloodmoonscript = { doonce = stored } } })
+    q.tick(1)
+    return vars.doonce
+  end
+  check('finding 728: "the moon is red" is not handed back: the script paints it again', relog(1) == 0, tostring(relog(1)))
+  check('finding 728: "it is over" is (the hunt was won)', relog(2) == 2, tostring(relog(2)))
+end
+
 print('finding 498 objects.lua -- MP_FarContainers writes our own copy into a chest in a cell never entered, settled once it lands')
 do
   local savedObjects, savedWorld = package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.world']
