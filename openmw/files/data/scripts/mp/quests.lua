@@ -177,6 +177,14 @@ local pendingApply = {} -- inbound {q,i,stamp} that arrived before the player ob
 -- never moves a stage below it, and the stages and topics the server lacks are sent again.
 -- An engine never outlives its world or character (both reload the page), so `carry` is only
 -- ever this character's.
+-- Finding 559: AN ENTRY BELOW THE QUEST'S STAGE. The engine reports a write only when it raises the
+-- stage; one that does not still puts its text in the journal (and may finish the quest). So the
+-- journal's own list is read too: what is in it and was neither reported nor applied is told to the
+-- server. Kept across reset(): the engine's journal is this page's, and this character's (see above).
+local written = {} -- "quest:stage" (lowercased) -> true: reported by the engine, applied, or told
+local entriesSeen = 0 -- how many of the journal's entries were looked at
+local entriesDue = {} -- found last beat: the engine's own report comes a frame after the text
+local function writtenKey(questId, stage) return string.lower(questId) .. ':' .. guard.int(stage) end
 local carry = nil -- { journal = questId -> stage, topics = set, epoch = string } from the last session
 local syncEpoch = nil -- the epoch of the JournalSync this session applied
 local baselineTopics = nil -- the engine's topics at its first snapshot: never reported, never resent
@@ -316,6 +324,7 @@ local function applyJournalEntry(questId, index, stamp, regress)
     -- later stages still echo a frame later. Entries expire (APPLIED_ECHO_S) instead.
     applied[questId] = applied[questId] or {}
     applied[questId][index] = core.getRealTime()
+    written[writtenKey(questId, index)] = true
     local player = playerObj()
     if not player then
         pendingApply[#pendingApply + 1] = { q = questId, i = index, stamp = stamp, regress = regress } -- retried from tick()
@@ -392,7 +401,9 @@ local globalCauser = {}
 -- From player.lua's onQuestUpdate engine handler (PLAYER context) via mpQuestUpdate.
 function quests.onQuestUpdate(questId, stage, by)
     stage = asInt(stage)
-    if applying or type(questId) ~= 'string' or stage == nil then return end
+    if type(questId) ~= 'string' or stage == nil then return end
+    written[writtenKey(questId, stage)] = true -- finding 559
+    if applying then return end
     if journal[questId] == stage then return end -- echo of an applied entry
     -- Echo of a replayed log stage -- but only for a moment (1.7.1). The engine reports an
     -- apply a frame later; held for the whole session, the set swallowed a REAL restart to
@@ -443,6 +454,39 @@ function quests.entrySpeaker(questId, stage)
         return quests.speakerOf(types.Player.journal(player).journalTextEntries, rec and rec.infos, stage)
     end)
     return ok and name or nil
+end
+
+-- Finding 559: once a beat, the entries the journal gained that nobody reported (see `written`).
+local function tellWrittenEntries()
+    if not journalSynced or mp.isSystem() then return end
+    local player = playerObj()
+    if not player then return end
+    for _, d in ipairs(entriesDue) do
+        local key = writtenKey(d.questId, d.index)
+        if not written[key] then
+            outbox.send('JournalWritten', d)
+            written[key] = true
+        end
+    end
+    entriesDue = {}
+    local entries = types.Player.journal(player).journalTextEntries
+    local n = #entries
+    if n < entriesSeen then entriesSeen = 0 end -- another journal: `written` still knows ours
+    for i = entriesSeen + 1, n do
+        local e = entries[i]
+        local rec = core.dialogue.journal.records[e.questId]
+        for _, info in ipairs(rec and rec.infos or {}) do
+            local stage = info.id == e.id and asInt(info.questStage)
+            if stage then
+                if not written[writtenKey(e.questId, stage)] then
+                    local who = e.actorName
+                    entriesDue[#entriesDue + 1] = { questId = e.questId, index = stage, actor = type(who) == 'string' and who ~= '' and who or nil }
+                end
+                break
+            end
+        end
+    end
+    entriesSeen = n
 end
 
 -- ================================================================== mwscript globals
@@ -2466,6 +2510,7 @@ function quests.tick(now)
         guard.step('quests.diffFactions', diffFactions)
         guard.step('quests.diffCrime', diffCrime)
         guard.step('quests.diffTopics', diffTopics)
+        guard.step('quests.tellWrittenEntries', tellWrittenEntries)
     end
     if journalSynced then guard.step('quests.diffReactions', quests.diffReactions, now) end -- OT3-278 (state F7)
     if now >= nextScriptsAt then

@@ -149,6 +149,7 @@ export type ShareFamily = 'map';
 
 export const QUEST_EVENTS = new Set([
   'JournalEntry',
+  'JournalWritten',
   'GlobalVarUpdate',
   'MemberVarUpdate',
   'FactionUpdate',
@@ -623,6 +624,7 @@ export class Quests {
     if (CAUSED_QUEST_EVENTS.has(name)) this.stampCauser(player, name, body);
     switch (name) {
       case 'JournalEntry': this.journal(player, body); break;
+      case 'JournalWritten': this.journal(player, body, true); break;
       case 'GlobalVarUpdate': this.globalVar(player, body); break;
       case 'MemberVarUpdate': this.memberVar(player, body); break;
       case 'FactionUpdate': this.faction(player, body); break;
@@ -1311,7 +1313,9 @@ export class Quests {
 
   // ---------------------------------------------------------------- journal
 
-  private journal(player: Player, body: LTable): void {
+  // `written` (finding 559, JournalWritten): the entry went into the writer's journal below the quest's
+  // stage, which the engine does not report as a change: the log gets it, the stage stays.
+  private journal(player: Player, body: LTable, written = false): void {
     const questId = str(body.get('questId'));
     const idx = index(body.get('index'));
     const actorRefId = body.get('actorRefId');
@@ -1414,6 +1418,11 @@ export class Quests {
     // replay of JournalSync's log (backlog 335) writes nothing.
     const doc0 = this.ctx.players.getCached(player.charId);
     const current = doc0?.journal?.[questId];
+    if (written) {
+      if (player.system || current === undefined || idx > current) return; // only JournalEntry raises a stage
+      this.ctx.players.update(player.charId, (doc) => this.logEntry(doc, questId, idx, speaker), 'debounced');
+      return;
+    }
     if (current === idx) return;
     const regressing = current !== undefined && idx < current;
     if (regressing && !this.ctx.regressAllowed(questId)) {

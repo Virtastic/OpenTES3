@@ -83,7 +83,7 @@ end
 -- What may outlive the page: character facts named by record or quest ids. Object-addressed
 -- events (a container take, a lock, a spawn, a script local by net id, a record net id) name
 -- things a later session (or a restarted server) may number differently: those are not stored.
-local DURABLE = { JournalEntry = true, GlobalVarUpdate = true, FactionUpdate = true, CrimeUpdate = true,
+local DURABLE = { JournalEntry = true, JournalWritten = true, GlobalVarUpdate = true, FactionUpdate = true, CrimeUpdate = true,
     TopicsLearned = true, WorldMapExplored = true, MapShown = true, ItemGain = true,
     DialogueMenu = true } -- finding 436: kept with the stage it belongs to
 

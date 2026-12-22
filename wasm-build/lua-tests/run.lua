@@ -32387,6 +32387,79 @@ do
   end
 end
 
+print('OT3-1063 finding 559: a journal entry written below the quest\'s stage is told to the server (quests.lua)')
+do
+  fresh()
+  package.loaded['scripts.mp.quests'] = nil
+  local e = stubs.install({})
+  local engine, entries = {}, {} -- questId -> stage; the journal as the window shows it
+  local records = { q = { infos = {} }, r = { infos = {} } }
+  for id, rec in pairs(records) do for _, st in ipairs({ 10, 50, 80, 85 }) do rec.infos[#rec.infos + 1] = { id = id .. st, questStage = st } end end
+  local keepDialogue = e.core.dialogue
+  e.core.dialogue = { journal = { records = records } }
+  local function write(id, st, who) -- Journal::addEntry: the text once, the stage only upwards
+    local have = false
+    for _, x in ipairs(entries) do if x.id == id .. st then have = true end end
+    if not have then entries[#entries + 1] = { id = id .. st, questId = id, actorName = who or '' } end
+    if (engine[id] or 0) < st then engine[id] = st; return true end
+  end
+  e.types.Player.quests = function() return setmetatable({}, { __index = function(_, id)
+    return setmetatable({ addJournalEntry = function(_, i) write(id, i) end },
+      { __index = function(_, k) if k == 'stage' then return engine[id] end end,
+        __newindex = function(_, k, v) if k == 'stage' then engine[id] = v end end })
+  end }) end
+  local keepJournal = e.types.Player.journal
+  e.types.Player.journal = function() return { journalTextEntries = entries } end
+  e.types.Player.addTopic = function() end
+  local keepAt = e.mp.addJournalEntryAt
+  e.mp.addJournalEntryAt = function(id, i, _, _, _, who) write(id, i, who) end
+  local q = require('scripts.mp.quests')
+  q.init({ playerFn = function() return {} end })
+  local now = 5000
+  local function pass(n) for _ = 1, n do now = now + 1.1; q.tick(now) end end
+  local function sent(name)
+    local out = {}
+    for _, c in ipairs(e.calls.events) do if c.name == name then out[#out + 1] = c.body.questId .. ':' .. c.body.index .. ':' .. tostring(c.body.actor) end end
+    return table.concat(out, ' ')
+  end
+  local sync = { quests = { q = 85 }, journalLog = { { q = 'q', i = 85, d = 1, m = 1, dm = 1 }, { q = 'q', i = 10, d = 1, m = 1, dm = 1 } }, topics = {}, epoch = 'c1:' }
+  pass(3)
+  check('finding 559: nothing is said before the journal is restored', sent('JournalWritten') == '')
+  q.handlers.MP_JournalSync(sync)
+  pass(3)
+  check('finding 559: the restored entries are not new', #entries == 2 and sent('JournalWritten') == '', #entries .. ' ' .. sent('JournalWritten'))
+  write('q', 80, 'Socucius Ergalla')
+  pass(3)
+  check('finding 559: an entry below the stage is told, with its speaker', sent('JournalWritten') == 'q:80:Socucius Ergalla', sent('JournalWritten'))
+  check('finding 559: and moves no stage', sent('JournalEntry') == '' and engine.q == 85)
+  -- Two stages in one frame: both reports arrive a frame after the text.
+  write('r', 10); write('r', 50)
+  q.tick(now) -- the beat may see the text first
+  q.onQuestUpdate('r', 10); q.onQuestUpdate('r', 50)
+  pass(3)
+  check('finding 559: a stage the engine reports is said once, the usual way', sent('JournalWritten') == 'q:80:Socucius Ergalla'
+    and sent('JournalEntry') == 'r:10:nil r:50:nil', sent('JournalWritten') .. ' / ' .. sent('JournalEntry'))
+  -- A friend's credit is the server's own word.
+  q.handlers.MP_JournalEntry({ questId = 'r', index = 85 })
+  pass(3)
+  check('finding 559: a credited entry is not sent back', sent('JournalWritten') == 'q:80:Socucius Ergalla')
+  -- Written while the link was dead: told once the journal is back.
+  q.reset()
+  write('q', 50)
+  pass(3)
+  local before = sent('JournalWritten')
+  q.handlers.MP_JournalSync(sync)
+  pass(3)
+  check('finding 559: one written while the link was dead is told after the reconnect, the others not again',
+    before == 'q:80:Socucius Ergalla' and sent('JournalWritten') == 'q:80:Socucius Ergalla q:50:nil', sent('JournalWritten'))
+  e.types.Player.journal = keepJournal
+  e.mp.addJournalEntryAt = keepAt
+  e.core.dialogue = keepDialogue
+  package.loaded['scripts.mp.quests'] = nil
+  local o = io.open('./openmw/files/data/scripts/mp/outbox.lua'):read('*a')
+  check('finding 559: the entry outlives a closed tab', (o:match('local DURABLE = (%b{})') or ''):find('JournalWritten = true', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
