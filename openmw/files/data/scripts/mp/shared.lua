@@ -728,6 +728,17 @@ function shared.fell(obj, body)
     return body
 end
 
+-- Finding 1371: does a second use of `id` run BESIDE the first? A potion's and an ingredient's does
+-- (spellcasting.cpp Flag_Stackable); a spell, a power or an enchanted item cast again replaces itself.
+function shared.stacksOnBody(types, id)
+    for _, name in ipairs({ 'Potion', 'Ingredient' }) do
+        local T = types[name]
+        local ok, rec = pcall(function() return T and T.record(id) end)
+        if ok and type(rec) ~= 'nil' and rec ~= false then return true end
+    end
+    return false
+end
+
 -- OT3-2252 (finding 1125): WHAT A RUNNING FORTIFY OR DRAIN HOLDS OF A BAR ('health' | 'magicka' |
 -- 'fatigue'): the points of the Fortify, the points of the Drain. The engine moves only the bar's
 -- current for them (spelleffects.cpp adjustDynamicStat); the bar's `modifier` stays 0 for ever, so

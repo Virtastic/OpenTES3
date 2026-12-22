@@ -2591,6 +2591,7 @@ local eventHandlers = {
             end)
             pcall(function() p.obj:sendEvent('MP_EffectFx', { reset = true }) end)
         end
+        local replaced = {}
         for _, sp in ipairs(waits and {} or data.add or {}) do
             local localId = sp.id and worldmp.toLocal(sp.id)
             local effects = sp.effects or {}
@@ -2603,6 +2604,24 @@ local eventHandlers = {
                 -- the instance): eight "Fortify Health 100" adds of one custom spell were eight
                 -- times the effect. Distinct records still stack (two different potions).
                 local stack = (av.ownerActive[data.id][localId] or 0) <= 1 and (observer or not data.replay)
+                -- Finding 1371: a potion does (spellcasting.cpp Flag_Stackable): two are two effects. A
+                -- replay hands all of them over again, so what the body still has of them goes first.
+                if shared.stacksOnBody(types, localId) then
+                    stack = true
+                    if data.replay and not observer and not replaced[localId] then
+                        replaced[localId] = true
+                        pcall(function()
+                            local old = {}
+                            for _, active in pairs(spells) do
+                                if active.temporary and active.id == localId and active.activeSpellId then old[#old + 1] = active.activeSpellId end
+                            end
+                            for _, aid in ipairs(old) do
+                                spells:remove(aid)
+                                if av.avatarOwnerEffectsSeen[data.id] then av.avatarOwnerEffectsSeen[data.id][aid] = nil end
+                            end
+                        end)
+                    end
+                end
                 local ok, err = pcall(function()
                     spells:add({ id = localId, effects = effects, caster = p.obj, stackable = stack,
                         magnitudes = av.rolledMagnitudes(sp), elapsed = not observer and tonumber(sp.elapsed) or nil,
@@ -2642,16 +2661,34 @@ local eventHandlers = {
                 -- -- the first expiring used to strip the second here, and the tick below then
                 -- told the owner theirs was gone too. Forget the instance from the owner-seen
                 -- set as well, so the tick does not report the owner's own expiry back to them.
-                pcall(function()
+                -- Finding 1371: which of two identical potions is over: the one with the least time left,
+                -- and none when the body's own copy ran out first (it has no more than still run).
+                local over
+                if shared.stacksOnBody(types, localId) then
+                    local left, have, least = 0, 0, nil
+                    for _, v in pairs(av.observedActives[data.id] or {}) do if v.id == sp.id then left = left + 1 end end
+                    pcall(function()
+                        for _, active in pairs(spells) do
+                            if active.temporary and active.id == localId and active.activeSpellId then
+                                have = have + 1
+                                local e = (active.effects or {})[1]
+                                local t = e and tonumber(e.durationLeft) or 0
+                                if not least or t < least then least, over = t, active.activeSpellId end
+                            end
+                        end
+                    end)
+                    if have <= left then over = false end
+                end
+                if over ~= false then pcall(function()
                     for _, active in pairs(spells) do
-                        if active.temporary and active.id == localId and active.activeSpellId then
+                        if active.temporary and active.id == localId and active.activeSpellId and (over == nil or active.activeSpellId == over) then
                             spells:remove(active.activeSpellId)
                             if av.avatarOwnerEffectsSeen[data.id] then av.avatarOwnerEffectsSeen[data.id][active.activeSpellId] = nil end
                             if av.avatarEffectsReported[data.id] then av.avatarEffectsReported[data.id][active.activeSpellId] = nil end
                             break
                         end
                     end
-                end)
+                end) end
             end
         end
     end,
