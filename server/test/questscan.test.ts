@@ -257,6 +257,21 @@ test('story kills: a Dead-gated Choice credits only its own quest\'s answers', (
   assert.deepEqual(k.bandit_a?.map((x) => [x.quest, x.index]), [['q_herd', 50]], 'HR_GuardGuarHerds-like: still credited');
 });
 
+// OT3-1063 finding 500: a kill can be worth something without a stage: the Koal Cave shrine hands its cuirass
+// only to a pilgrim whose own dead count holds the Dreugh Warlord (`if ( GetDeadCount x >= 1 ) ...
+// Player->AddItem`, the Journal after the endif). Its row names the reward and no quest.
+test('story kills: a GetDeadCount that gates an item for the player is a row without a stage', () => {
+  const t = run([[
+    dial('TT_Shrine', 4), info({ id: 'j100', index: 100 }),
+    scpt('shrine', 'begin shrine\nif ( button == 0 )\n  if ( GetDeadCount "Warlord" >= 1 )\n    Player->AddItem "Dreugh_Cuirass" 1\n  endif\n  if ( GetDeadCount "crab" == 0 )\n    Player->AddItem "pearl" 1\n  endif\n  if ( GetDeadCount "guard" >= 1 )\n    AddItem "key" 1\n  endif\n  Journal TT_Shrine 100\nendif\nend'),
+    record('ACTI', [['NAME', z('altar')], ['SCRI', z('shrine')]]),
+  ]]);
+  const k = t.storyKills as Record<string, { quest?: string; index?: number; reward?: string }[]>;
+  assert.deepEqual(k.warlord, [{ reward: 'dreugh_cuirass', source: 'script:shrine' }]);
+  assert.equal(k.crab, undefined, 'alive is not a kill');
+  assert.equal(k.guard, undefined, 'the script\'s own object is given the item, not the player');
+});
+
 // OT3-279: every script gets one engine run class (world / client / both) with a reason.
 const glob = (id: string, v = 0) => record('GLOB', [['NAME', z(id)], ['FNAM', raw('s')], ['FLTV', Buffer.from(new Float32Array([v]).buffer)]]);
 const npc = (id: string, script: string) => record('NPC_', [['NAME', z(id)], ['SCRI', z(script)]]);

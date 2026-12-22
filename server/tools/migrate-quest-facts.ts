@@ -183,7 +183,7 @@ function loadTables(dir: string, world: readonly string[]): Tables {
     if (typeof e?.op === 'string' && typeof e.target === 'string') add(e.target, { op: e.op.toLowerCase(), when: e.when, source: e.source });
   }
   for (const [actor, ks] of Object.entries(sk)) {
-    for (const k of ks ?? []) add(actor, { op: 'kill', quest: k.quest.toLowerCase(), index: k.index, source: k.source, story: true });
+    for (const k of ks ?? []) if (typeof k.quest === 'string') add(actor, { op: 'kill', quest: k.quest.toLowerCase(), index: k.index, source: k.source, story: true });
   }
   return { refs, byTarget, count };
 }

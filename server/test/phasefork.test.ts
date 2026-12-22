@@ -895,6 +895,24 @@ test('OT3-783 wired: a storied shared death is dead only for the credited witnes
   assert.equal(vb.deaths.includes('c:63:1') || vb.disabled.includes('c:63:1'), false, 'past 2 h it stands again for the bystander');
 });
 
+// OT3-1063 (finding 500): the Dreugh Warlord of Koal Cave writes no stage by dying, but the shrine gives its
+// cuirass only to a character whose own dead count holds him (story-kills.json: a row with `reward`). One
+// pilgrim's kill left him down for everybody for 72 game hours, like any beast of the open world.
+test('finding 500 wired: a kill a shrine rewards is a storied death: back after 2 h for everyone but the killer', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', undefined, { warlord: [{ reward: 'cuirass' }] as never });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  server.world.tallyCredit = (p) => p.id === a.id;
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'warlord', killerPlayerId: a.id, hitters: [a.id] });
+  await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length >= 1, 'B sees the shared death');
+  await settle(300);
+  assert.equal((await deathDoc(server))['c:63:1']!.reset, true, 'a storied (resetting) shared death');
+  assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'the killer keeps him dead');
+  assert.equal(server.phases.wantedKeyOf(b.charId, CELL), undefined, 'the stranger holds no fact on him');
+  server.api.world.advanceTime(2.5);
+  assert.equal((await viewOf(b)).deaths.includes('c:63:1'), false, 'past 2 h he stands again for the stranger');
+});
+
 // OT3-1063 (finding 497): the Maar Gan dremora is Respawn-flagged and peaceful, and each pilgrim must taunt
 // him alive (TT_MaarGan 30). A blow on such an actor landed in the shared world: one pilgrim's kill took
 // him from every other for 12 to 72 game hours. The table names him, so he forks like a story actor;

@@ -919,9 +919,12 @@ export function parseScript(text) {
  * OT3-164: the stages a script body reaches through an actor's DEATH. A `Journal`/`SetJournalIndex`
  * inside an `if` whose condition reads `GetDeadCount "actor"` as at least one (> 0, >= 1, == 1+, != 0),
  * or -- with `ownActor` set, for a local script attached to that actor -- `OnDeath`, is a stage that
- * needs that actor dead. Returns [{ actor, quest, index }].
+ * needs that actor dead. Returns [{ actor, quest, index }]. Finding 500 (OT3-1063): an item such a
+ * branch gives the player is a row too, [{ actor, reward }]: the kill is worth something to that
+ * character though it writes no stage (shrineKoalCave: the Dreugh Warlord's cuirass). `rewards`
+ * asks for those rows; the stages alone otherwise.
  */
-export function killStages(text, ownActor) {
+export function killStages(text, ownActor, rewards = false) {
   const out = [];
   const stack = [[]]; // per if-frame: the actors whose death the current branch requires
   const lines = text.split(/\r?\n/);
@@ -955,6 +958,8 @@ export function killStages(text, ownActor) {
     if ((op === 'journal' || op === 'setjournalindex') && w[1] && /^-?\d+$/.test(w[2] ?? '')) {
       for (const actor of new Set(need)) out.push({ actor, quest: w[1].toLowerCase(), index: Number(w[2]) });
     }
+    const gift = rewards && line.match(/^"?player"?\s*->\s*additem\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/i);
+    if (gift) for (const actor of new Set(need)) out.push({ actor, reward: (gift[1] ?? gift[2]).toLowerCase() });
   }
   return out;
 }
@@ -2852,6 +2857,14 @@ export function scan(files, opts = {}) {
   for (const list of Object.values(storyKills)) list.sort((a, b) => a.quest.localeCompare(b.quest) || a.index - b.index);
 
   const refTables = refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames, storyKills, report);
+  // Finding 500: a kill that only a reward asks for (no stage), so that its death is a storied one too
+  // (content-table.ts hasKillStage). Added after refEffects: a reward is no stage of any quest.
+  for (const [id, text] of db.scripts) {
+    if (!db.attached.get(id)?.length) continue;
+    for (const k of killStages(text, undefined, true)) {
+      if (k.reward && !storyKills[k.actor]) storyKills[k.actor] = [{ reward: k.reward, source: `script:${id}` }];
+    }
+  }
   // OT3-1063 (finding 108): the stages only a sleeper's dream writes (phase-quests.json `dreams`).
   const dreams = sleepStages(refTables.effects?.writers, db.scripts, db.attached, db.placed, classes);
   for (const [q, list] of Object.entries(dreams)) {

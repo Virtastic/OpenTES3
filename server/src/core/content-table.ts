@@ -332,6 +332,8 @@ export class ContentTable {
   readonly respawnQuestActors: ReadonlySet<string>;
   // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
   private storyKills = new Map<string, { quest: string; index: number }[]>();
+  // Finding 500: actors whose kill only an item of a script asks for (story-kills.json rows with `reward`).
+  private rewardKills: ReadonlySet<string> = new Set();
   readonly stashes: ReadonlySet<string>;
   /** OT3-282: where each MWScript runs (script-classes.json `run`), lowercased ids; undefined = no table. */
   scriptClasses: ScriptClassLists | undefined = undefined;
@@ -1101,17 +1103,19 @@ export class ContentTable {
   }
 
   /** OT3-164: the game data's kill stages (tools/scan-quests.mjs story-kills.json). */
-  setStoryKills(table: Record<string, { quest: string; index: number }[]>): void {
+  setStoryKills(table: Record<string, { quest?: string; index?: number; reward?: string }[]>): void {
+    this.rewardKills = new Set(Object.entries(table).filter(([, ks]) => ks.some((k) => typeof k?.reward === 'string')).map(([a]) => a.toLowerCase()));
     this.storyKills = new Map(Object.entries(table).map(([a, ks]) =>
-      [a.toLowerCase(), ks.filter((k) => typeof k?.quest === 'string' && Number.isFinite(k.index))
-        .map((k) => ({ quest: k.quest.toLowerCase(), index: k.index }))]));
+      [a.toLowerCase(), ks.flatMap((k) => (typeof k?.quest === 'string' && typeof k.index === 'number' && Number.isFinite(k.index)
+        ? [{ quest: k.quest.toLowerCase(), index: k.index }] : []))]));
   }
 
   /** OT3-511: does the game data reach any quest stage through `actor`'s death (a Dead filter, a
    *  GetDeadCount gate or an OnDeath block that sets a stage)? Such an actor matters to a story
-   *  even when no script references its ref (HR_MudcrabNest's mudcrab_hrmudcrabnest). */
+   *  even when no script references its ref (HR_MudcrabNest's mudcrab_hrmudcrabnest). So does one
+   *  whose kill a script rewards with an item and no stage (finding 500: Koal Cave's Dreugh Warlord). */
   hasKillStage(actor: string): boolean {
-    return (this.storyKills.get(actor.toLowerCase())?.length ?? 0) > 0;
+    return (this.storyKills.get(actor.toLowerCase())?.length ?? 0) > 0 || this.rewardKills.has(actor.toLowerCase());
   }
 
   /** Finding 691: does `actor`'s own death script pay or move the character who killed it, or count
