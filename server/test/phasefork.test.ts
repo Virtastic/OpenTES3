@@ -979,6 +979,40 @@ test('finding 496 wired: an escort dies beside a friend who is not on its quest:
   assert.equal(server.playerStore.getCached(b.charId)?.escortGuests, undefined);
 });
 
+// OT3-1063 (finding 642, OT3-1986): quests ask `Dead <X> = 1` of a target that stands once in the world (111 names on
+// retail: every Morag Tong writ, Fjol, the Camonna Tong five). A killed theirs, then helps party friend B with
+// the same quest: A stands in B's world, where X is alive, and B's kill counted for A again (tally 2, no line fits).
+for (const how of ['shared', 'copy'] as const) {
+  test(`finding 642 wired: a target already dead in my own world does not count twice when I help a friend kill theirs (${how} death)`, async (t) => {
+    const { server, peer, epoch, join, lastPeerState, forkHit } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } });
+    const b = await join('Brannoc');
+    const a = await join('Avis');
+    // A's own kill, earlier.
+    server.phaseFacts.set(a.charId, CELL, 'c:63:1', { t: 'dead' });
+    server.playerStore.update(a.charId, (d) => { d.kills = { quest_bandit: 1 }; });
+    const acct = (id: number) => server.roster.get(id)!.accountKey;
+    b.c.sendEvent('PartyInvite', { acct: acct(a.id) });
+    await b.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyInvite');
+    a.c.sendEvent('PartyAccept', { acct: acct(b.id) });
+    await a.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyAccept');
+    await settle(2500); // the party's shared view: B, the leader, is the anchor
+    for (const p of [a, b]) server.roster.get(p.id)!.lastInputAt = Date.now();
+    assert.equal(server.world.refPresentFor(server.roster.get(a.id)!, CELL, 'c:63:1'), true, "in B's world the bandit stands, for A too");
+    let vphase: string | undefined;
+    if (how === 'copy') {
+      await lastPeerState(() => { forkHit(b.id, 63, 'quest_bandit'); });
+      vphase = server.phases.keyOf(b.charId, CELL);
+      assert.ok(vphase, 'B fights their own copy');
+    }
+    peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: b.id, hitters: [b.id], ...(vphase ? { vphase } : {}) });
+    await b.c.waitUntil(() => evs(b.c, 'WorldKillCount').some((v) => v['refId'] === 'quest_bandit'), 'B is credited');
+    await settle(300);
+    assert.equal(server.playerStore.getCached(b.charId)?.kills?.quest_bandit, 1);
+    assert.equal(server.playerStore.getCached(a.charId)?.kills?.quest_bandit, 1, "A's own tally stays 1");
+    assert.equal(evs(a.c, 'WorldKillCount').filter((v) => v['refId'] === 'quest_bandit').at(-1)?.['count'], 1, "and A's engine is told so (its own counter moved with the death it saw)");
+  });
+}
+
 // OT3-812: with no per-character credit rule every witness is credited, but the storied fact is the
 // kill's owners': a death no human fought (a guard, a fall) is every witness's; a player's kill is theirs.
 test('OT3-783 wired: with no per-character credit rule every witness of an unfought storied death holds it', async (t) => {

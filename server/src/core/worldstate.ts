@@ -1058,6 +1058,21 @@ export class WorldState {
   setCharacterKills(k: NonNullable<WorldState['charKills']>): void {
     this.charKills = k;
   }
+  /** One more kill on `p`'s own tally (GetDeadCount, the Dead filters); returns the new count.
+   *  OT3-1063 finding 642: NOT for an actor already dead in their own world. A party member stands in
+   *  the anchor's world (partyphase.ts), so one who had killed a quest's target saw it alive again beside
+   *  a friend on the same quest, and the friend's kill made their tally 2. Quests ask `Dead <X> = 1` of
+   *  some 110 targets that stand once in the world: no line fitted any more, the quest could not end.
+   *  The unchanged count still goes to their engine, whose own counter moved with the death it saw. A
+   *  `dead` fact written within the capture window is THIS death (a script's kill arrives first). */
+  private tallyKill(p: Player, cellKey: string, refKey: string, recordId: string): number {
+    const home = this.refHome(p, cellKey, refKey) ?? cellKey;
+    if (this.viewerFacts?.(p.charId, home)?.[refKey]?.t === 'dead' && this.phaseCapture?.fresh(home, refKey, 'death', p.charId) !== true) {
+      const have = this.charKills!.all(p.charId).find(([id]) => id === recordId)?.[1] ?? 0;
+      if (have > 0) return have;
+    }
+    return this.charKills!.bump(p.charId, recordId);
+  }
   /** OT3-319: may this witness's own tally count the death? (core/killeffects.ts tallyCredit:
    *  the killer, the party sharing it and, OT3-319 assists, who fought it; [sharing]
    *  killEffectCheck decides what happens to a bystander.) Unset = every witness, as before. */
@@ -2560,7 +2575,7 @@ export class WorldState {
       if (guest(p)) continue;
       witnesses.push(p.id);
       // Per-character tallies only: the shared tally (and the peer's) did not lose that NPC.
-      if (recordId && this.charKills) p.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.charKills.bump(p.charId, recordId) });
+      if (recordId && this.charKills) p.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.tallyKill(p, cellKey, ref.key, recordId) });
     }
     const vfoe = this.combatOf.get(ref.key); // OT3-319
     const vhitters = hittersOf(player, body);
@@ -4693,7 +4708,7 @@ export class WorldState {
         if (this.tallyCredit && !this.tallyCredit(p, { recordId: killedRecordId.toLowerCase(), cellKey, refKey: ref.key,
           ...(killer !== undefined ? { killerId: killer } : {}), ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) })) continue;
         credited.push(p.id);
-        p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count: this.charKills.bump(p.charId, killedRecordId) });
+        p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count: this.tallyKill(p, cellKey, ref.key, killedRecordId) });
       }
       const kill = { recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}),
         refKey: ref.key, ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) };
