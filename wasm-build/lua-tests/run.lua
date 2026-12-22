@@ -33301,7 +33301,10 @@ do
     rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
   package.loaded['openmw.self'] = me
   package.loaded['openmw.core'] = { getRealTime = function() return now end, sendGlobalEvent = function() end, getGMST = function() return 0 end }
+  local fx = {}
   package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1 }, isDead = function() return false end,
+    activeSpells = function() return {} end,
+    activeEffects = function() return { getEffect = function(_, id) return { magnitude = fx[id] or 0 } end } end,
     stats = { dynamic = { health = function() return bars.hp end, fatigue = function() return bars.ft end, magicka = function() return bars.mp end } } } }
   package.loaded['openmw.interfaces'] = {}
   package.loaded['openmw.mp'] = mpStub({})
@@ -33337,6 +33340,13 @@ do
     check('finding 426: control: a revive is the server\'s health and fatigue, magicka as it was', got == '20/2/40', got)
     got = respawn({ id = 5, restoreHp = false, standUp = true, hp = 12 })
     check('finding 426: control: a refused death stands up at the peer\'s health, nothing refilled', got == '12/2/7', got)
+    -- Finding 1128: the engine has put a worn item's Fortify back on by then; its points stay on top.
+    fx.fortifyhealth, fx.drainfatigue = 50, 30
+    got = respawn({ id = 5, cellKey = '-2,-9', restoreHp = true })
+    check('finding 1128: a respawn with a Fortify Health 50 worn and Fatigue drained: full under the effects', got == '95/60/130', got)
+    got = respawn({ id = 5, cellKey = '-2,-9', restoreHp = true, weakened = true })
+    check('finding 1128: ...and half of each base under them', got == '72/30/50', got)
+    fx.fortifyhealth, fx.drainfatigue = nil, nil
   end
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
 end

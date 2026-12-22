@@ -967,10 +967,14 @@ return guard.script({
                     pcall(function()
                         local d = types.Actor.stats.dynamic
                         local hp, ft = d.health(self), d.fatigue(self)
-                        if ev.full then for _, s in ipairs({ hp, d.magicka(self), ft }) do s.current = s.base end end -- finding 426
-                        -- OT3-175: a repeat death within minutes: half of each base, as on the client.
-                        if ev.weakened then
-                            for _, s in ipairs({ hp, d.magicka(self), ft }) do s.current = math.max(1, math.floor(s.base / 2)) end
+                        -- Finding 426: every bar full. OT3-175: a repeat death within minutes: half of each
+                        -- base, as on the client. Finding 1128: under the effects back on this body by now.
+                        if ev.full or ev.weakened then
+                            for _, name in ipairs({ 'health', 'magicka', 'fatigue' }) do
+                                local s = d[name](self)
+                                local to = ev.weakened and math.max(1, math.floor(s.base / 2)) or s.base
+                                s.current = shared.barOnBody(types.Actor, self, name, to, s.base)
+                            end
                         end
                         if ev.hp then hp.current = math.max(1, math.min(ev.hp, hp.base + shared.barEffects(types.Actor, self, 'health'))) end
                         if ev.fatigueFraction then ft.current = ft.base * math.max(0, math.min(1, ev.fatigueFraction)) end
