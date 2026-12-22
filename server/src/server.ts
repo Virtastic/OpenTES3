@@ -3967,8 +3967,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (takers.length) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, takers, d.recordId);
   };
   world.variantSpared = (p, phase, kill) => { // finding 1180: a fight's copy only, and never who began the fight
-    const f = forks.find(kill.cellKey, kill.refKey, phase);
-    return f !== undefined && f.begunBy !== p.charId && killEffects.spared(kill, p);
+    const a = forks.find(kill.cellKey, kill.refKey, phase)?.actors.get(kill.refKey);
+    return a !== undefined && a.begunBy !== p.charId && killEffects.spared(kill, p);
   };
   world.variantGuest = (p, cellKey, refKey, phase, recordId) => escorts.guestOf(p.charId, cellKey, refKey, phase) || onlyWatches(p, cellKey, refKey, phase, recordId); // findings 496, 567
   // OT3-1063 findings 645 and 743: the body of an NPC who walked with somebody, settled before the `dead`
