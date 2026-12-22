@@ -14,6 +14,10 @@
 - **Fix (OT3-1960):** a member at the writer's previous stage, or past it, skips nothing the writer did not skip, and is credited.
   Unchanged: a member behind that stage is refused, a writer who had no stage of the quest before proves nothing (the stage list
   decides), and a stage that is always the member's own (dream 108, body 110, journey 111, ending choice 093) is never jumped.
+- **Consequence, for the maintainer to know:** an ending is shared from further back too, failures included. Over the quest plans of all
+  presets, 192 endings that no plan plays can now reach a friend in step across a gap: 92 follow a death (the party shares the kill, so the
+  friend's target is dead as well), 73 are a speaker's line, 17 an answer, 10 a script. Before, the same endings were shared only from the stage
+  just before them. The one case where the writer's pick closed an open choice for the friend is finding 473; ship the two together.
 - **Not repaired:** characters already refused keep the stage they have.
 - **Proof:** `questcredit.test.ts` "finding 471" (fixture), `questaudit-mq.test.ts` "a friend who stood where the writer stood" (every
   plan, through the real `Quests` class: 202 refusals before, 0 after). Both fail without the fix. No scenario. Server only (peer image rebuild).
