@@ -5635,8 +5635,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              'Close that tab and the game starts here. Only one tab at a time can use your saves.');
          }
          return {
-           on: function(){ if (iv) return; append('[sp] waiting: this game is open in another tab', 'warn'); say(); iv = setInterval(say, 500); },
-           off: function(){ if (!iv) return; clearInterval(iv); iv = 0; window.__omwLoading.set(null, 'Loading', ''); }
+           on: function(){ if (iv) return; window.__omwOtherTab = true; append('[sp] waiting: this game is open in another tab', 'warn'); say(); iv = setInterval(say, 500); },
+           off: function(){ if (!iv) return; window.__omwOtherTab = false; clearInterval(iv); iv = 0; window.__omwLoading.set(null, 'Loading', ''); }
          };
        })();
        /*END SPTAB*/
@@ -7959,7 +7959,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
     window.__omwBootNames = names;
     function text(id){ var e = document.getElementById(id); return e ? e.textContent : ''; }
     function stage(){
-      if (held['mw-local']) return '';                                     // the player's own files: a click, a copy of any length
+      if (held['mw-local'] || window.__omwOtherTab) return '';             // the player's own files: a click, a copy of any length; the other tab (1080): until it is closed
       var others = Object.keys(held).filter(function(k){ return k !== 'ld-paint' && k !== 'loading-workers'; });
       var B = window.__omwBoot || {}, missing = pool.length && ready() < pool.length;
       if (B.wasmCompiled !== undefined) return missing && !others.length && !(window.__omwDepsLeft > 2) ? 'workers' : 'files';

@@ -21,7 +21,9 @@
      page says "Starting again" and reloads, once in ten minutes, with everything downloaded kept. The second time it
      says so and offers the button.
   3. Only time in which the page itself had its turns counts: not a hidden tab, a sleeping laptop or a machine at its
-     limit. Not while the player is to choose a folder.
+     limit. Not while the player is to choose a folder, nor while the same game is open in another tab ([1080](1080-second-single-player-tab-waits-silently.md) waits there
+     and says so: with the first version of this watch that page reloaded itself after 240 s in sight, and the second time
+     said the game did not finish starting).
   4. The live log: `[boot] worker replaced why=error ...` and `[boot] stuck stage=workers act=again secs=45 workers=7/8
      ... waiting=...`, counted in `opentes3_client_boot_stuck_total{stage,act}`. No names, no addresses.
 - **Not covered:** a page whose main thread itself hangs (it cannot see that), and what comes after the engine has

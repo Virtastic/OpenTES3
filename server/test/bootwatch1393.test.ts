@@ -104,6 +104,15 @@ test('1393: nothing happens while the player is to choose a folder, on a page th
   bg.document.hidden = false; await bg.run(45); assert.ok(bg.up(), 'and it is put right when they look');
 });
 
+test('1393: nor while this game is open in another tab: the page says so and waits (finding 1080)', opts, async () => {
+  const p = page({ held: ['ld-paint', 'sp-store'] }), cut = /\/\*SPTAB\*\/([\s\S]*?)\/\*END SPTAB\*\//.exec(readFileSync(indexUrl, 'utf8')); assert.ok(cut);
+  p.window.OmwSpSaves = { sourceLabel: () => 'Morrowind' }; p.window.__omwLoading.set = (_n: Any, a: string) => { p.window.detail = a; };
+  const wait = new Function('window', 'append', 'setInterval', 'clearInterval', cut[1] + '\nreturn __spTabWait;')(p.window, () => {}, () => 1, () => {});
+  p.window.addRunDependency('sp-store'); await p.pool(); await p.run(2); wait.on(); await p.run(1800);
+  assert.deepEqual([p.reloads, p.panels], [0, []]);
+  wait.off(); await p.run(250); assert.equal(p.reloads, 1, 'the watch goes on once the other tab is closed');
+});
+
 test('1393: any other start that stops moving ends in the same way, later', opts, async () => {
   const p = page({ held: ['ld-paint', 'mw-data'] }); p.window.addRunDependency('mw-data'); p.window.__omwBoot.wasmCompiled = 1; await p.pool(); await p.run(200); assert.equal(p.reloads, 0);
   await p.run(60); assert.equal(p.reloads, 1); assert.match(p.said.at(-1)!, / stage=files .* waiting=\S*mw-data/);
