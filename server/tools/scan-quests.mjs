@@ -592,6 +592,25 @@ export function memberGatedSelfToggle(text) {
   return toggles && gates.size ? [...gates].sort() : null;
 }
 
+/** Finding 641: the own locals that gate a script's toggle of its OWN object (a bare Enable/Disable/SetDelete
+ *  inside `if ( <local> ... )` blocks), whatever else the script does: slaveScript's `if ( slaveStatus == 3 )
+ *  ... if ( CellChanged == 1 ) Disable`. [] when it has none. */
+export function selfToggleGates(text) {
+  const locals = new Set(), out = new Set(), stack = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const l = stripComment(raw).trim().toLowerCase();
+    const d = l.match(/^(?:short|long|float)\s+([^\s,;]+)/);
+    if (d) { locals.add(d[1]); continue; }
+    if (/^if\b/.test(l)) stack.push(l);
+    else if (/^else(?:if)?\b/.test(l)) stack[stack.length - 1] = l;
+    else if (/^endif\b/.test(l)) stack.pop();
+    else if (/^(?:disable|enable|setdelete\s+1)$/.test(l)) {
+      for (const c of stack) for (const m of (c ?? '').matchAll(/(?<![\w".])([a-z_]\w*)\s*(?:==|>=|<=|!=|>|<|=)/g)) if (locals.has(m[1])) out.add(m[1]);
+    }
+  }
+  return [...out].sort();
+}
+
 /**
  * OT3-279: a full-text pass over one script body. Every statement and condition, comments
  * stripped, string literals kept apart from bare words (a quoted id is never a global read,
@@ -2088,6 +2107,19 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
     }
     if (ok) a.readsPlayer = [...new Set([...a.readsPlayer, 'member-gate'])].sort();
   }
+  // Finding 641: a script that already runs on the character's client and hides or shows its own object
+  // behind an own local that a dialogue result sets (slaveScript: "go free" sets slaveStatus 3, the slave
+  // Disables on the next cell change). The local is the character's (OT3-113), so the toggle is too: the
+  // object is a phase ref (refEffects). The class does not change.
+  for (const [id, text] of db.scripts) {
+    const objs = classes[id]?.attachedTo ?? [];
+    const a = analysis.get(id);
+    if (!objs.length || !a?.readsPlayer.length) continue;
+    const gates = selfToggleGates(text);
+    if (gates.some((g) => { const re = new RegExp(`(^|\\n)\\s*set\\s+${esc(g)}\\s+to\\b`, 'i'); return results.some((r) => (r.actor === undefined || r.actor === '' || objs.includes(r.actor)) && re.test(r.text)); })) {
+      a.readsPlayer = [...new Set([...a.readsPlayer, 'talk-gate'])].sort();
+    }
+  }
   // Finding 162 (OT3-1636): a self-toggle mirroring refs that a client-class script toggles.
   const clientToggled = (obj) => Object.entries(classes).some(([sid, e]) => (e.attachedTo ?? []).includes(obj)
     && mine(sid) && (analysis.get(sid)?.refWrites ?? []).some((w) => w === 'enable' || w === 'disable'));
@@ -3162,7 +3194,7 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
   // ref, and the first toggle (a Redoran's) became the shared row, so a Telvanni friend found
   // Indarys Manor's lord gone. Faction reads count as quest state for the effects of that script.
   const FACTION_READS = new Set(['pc-func:getpcrank', 'pc-func:pcexpelled', 'pc-func:getpcfacrep', 'pc-func:pcjoinfaction',
-    'dead-count', 'member-gate', 'mirror-gate']); // finding 162 (OT3-1636): a self-toggle mirroring a phase ref (Baro's ship) // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
+    'dead-count', 'member-gate', 'mirror-gate', 'talk-gate']); // talk-gate: finding 641 (a freed slave leaves); mirror-gate: finding 162 (OT3-1636): a self-toggle mirroring a phase ref (Baro's ship) // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
   const factionScripts = [...analysis].filter(([, a]) => a.readsPlayer.some((r) => FACTION_READS.has(r))).map(([id]) => id);
   reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g)), ...factionScripts]);
   reach.storyGlobal = close([...reach.questGlobal, ...touches(isStoryGlobal)]);

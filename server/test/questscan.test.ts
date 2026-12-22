@@ -1010,6 +1010,24 @@ test('finding 640: member-writes lists the cross-cell object locals a dialogue r
   assert.deepEqual(t.memberWrites, { 'slave market': { 'tel aruhn, underground': { 'c:4:0': ['slavestatus'], 'c:2:0': ['slavestatus'] } } }, JSON.stringify(t.memberWrites));
 });
 
+// OT3-1959 (finding 641): a freed slave Disables itself on the character's client (slaveScript, slaveStatus 3, set by
+// "go free"). The ref was in no phase table, so the server took the Disable as the shared world's: one
+// player's freed slave was gone for everybody. The object is the character's (a phase ref); the class of the
+// script does not change. A gate only the script itself sets is no dialogue gate.
+test('finding 641: an object that hides behind a local a dialogue result sets is a phase ref', () => {
+  const t = run([[
+    glob('gamehour'),
+    scpt('slavescript', 'begin slaveScript\nshort slaveStatus\nshort doOnce\nif ( slaveStatus == 2 )\n\tif ( doOnce == 0 )\n\t\tAIFollow Player 0 0 0 0 0\n\t\tset doOnce to 1\n\tendif\n\treturn\nendif\nif ( slaveStatus == 3 )\n\tif ( CellChanged == 1 )\n\t\tDisable\n\tendif\nendif\nend slaveScript'),
+    scpt('ghostscript', 'begin ghostScript\nshort seen\nif ( GetDistance Player < 200 )\n\tset seen to 1\nendif\nif ( seen == 1 )\n\tDisable\nendif\nend ghostScript'),
+    npc("s'vandra", 'slaveScript'), npc('ghost', 'ghostScript'),
+    dial('go free', 0), info({ id: 'd1', result: 'Set slaveStatus to 3\nModDisposition 50' }),
+    cellRefs('Hlormaren, Dome', [[1, "s'vandra"], [2, 'ghost']]),
+  ]]);
+  assert.equal(t.classes.slavescript.run, 'client');
+  assert.ok(t.refs['hlormaren, dome']?.['c:1:0']?.ops.includes('disable'), JSON.stringify(t.refs));
+  assert.equal(t.refs['hlormaren, dome']?.['c:2:0'], undefined, 'no dialogue sets its gate');
+});
+
 // OT3-1882 (finding 498): a chest a client-class script counts from ANOTHER cell (boneScript, a
 // dialogue-started global, wherever the player is; staceyScript in Vivec for a chest in Ghostgate).
 // The character's own copy of it reaches their engine only with that cell's state, so after a relog
