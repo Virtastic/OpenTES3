@@ -118,3 +118,15 @@ test('the retail game: the known spoilers clash, and most pairs do not', { skip:
   const pairs = withSteps.reduce((n, p) => n + Object.keys(f[p.id]!.clash).length, 0);
   assert.ok(pairs < 0.06 * withSteps.length * withSteps.length, `${pairs} clashes`);
 });
+
+test('OT3-2186: a line for people the speaker likes is not reached by what that same line gives (ic10_aengoth: "alms for the poor" at 30 gives 10; after a Redoran quest he stood at 24)', () => {
+  const w = world({ alpha: [info('11', { actor: 'ann', result: 'Journal qa 10\nModDisposition 10' })] });
+  Object.assign(w.ex.npcs.get('ann')!, { faction: 'thieves', disposition: 50 });
+  w.ex.infos.set('11', { disposition: 30 } as never);
+  w.ex.reactions.set('thieves' as never, new Map([['redoran', -1]]) as never);
+  const guest = plan('qr', [talk('bob', 'beta', '21', 10, { seams: [{ k: 'faction', id: 'redoran', rank: 10 }] })]);
+  const f = footprints([QA, guest], w) as Foot;
+  assert.match(f.qa!.clash.qr ?? '', /line 11: disposition 30/);
+  const lifted = plan('qa', [talk('ann', 'alpha', '11', 10, { seams: [{ k: 'disposition', npc: 'ann', value: 30 }] })]);
+  assert.equal((footprints([lifted, guest], w) as Foot).qa!.clash.qr, undefined, 'a lift before the line still counts');
+});

@@ -236,6 +236,9 @@ export function footprints(plans, src) {
       if (!npc) { last ??= `no NPC record ${step.npc}`; continue; }
       needs.add(npc.id);
       const expect = [step, ...(step.before ?? [])].flatMap((x) => [x.expectInfo, ...(x.sameInfo ?? []), ...(x.choices ?? []).map((c) => c.expectInfo)]).map((id) => infoById.get(id)).filter(Boolean);
+      // What lifts the speaker's opinion before the line: not what the line itself gives (IC10's "alms for the
+      // poor" at 30 gives 10, and a Redoran councillor's 24 is not enough for it).
+      const lifts = [...(dom.get(`o:${npc.id}`) ?? [])], up = lifts.includes(ANY) ? 100 : lifts.reduce((a, v) => a + Math.max(0, v), 0);
       for (const i of expect) for (const [k, v] of resultKeys(i, npc)) add(dom, k, v);
       add(dom, `t:${npc.id}`, 1);
       // The lines ahead of the one the step expects: every greeting, then the topic's up to it.
@@ -250,7 +253,7 @@ export function footprints(plans, src) {
       const opened = new Set((step.seams ?? []).filter((s) => s.k === 'global').map((s) => `g:${s.name}`));
       const opener = opened.size && step.topic !== null ? greets.find((l) => l.conds.some((c) => opened.has(c[0])) && l.conds.every((c) => canHold(c, [dom], globals).yes)) : null;
       if (opener) for (const [k, v] of opener.wrote) add(dom, k, v);
-      talks.push({ npc, before: before.filter((l) => l !== opener), expect: [...expect.map((i) => lineFor(npc, i, step.cell)), opener].filter(Boolean) });
+      talks.push({ npc, up, before: before.filter((l) => l !== opener), expect: [...expect.map((i) => lineFor(npc, i, step.cell)), opener].filter(Boolean) });
     }
     // The scripts of the cells it visits, and the global ones, whose tests its values newly pass.
     const running = new Set(globalScripts);
@@ -303,7 +306,7 @@ export function footprints(plans, src) {
       const disp = relevant(q, t.npc) ? { own: dispRange(t.npc, [p.dom]), both: dispRange(t.npc, [p.dom, q.dom]) } : null;
       for (const l of t.expect) {
         for (const c of l.conds) if (q.dom.has(c[0]) && !heldAnyway(c, p.dom) && [...q.dom.get(c[0])].some((v) => v === ANY || !compare(v, c[1], c[2]))) return `line ${l.id}: ${c.join(' ')}`;
-        if (disp && l.disp > 0 && disp.both.low < disp.own.low && disp.both.low + disp.own.up < l.disp) return `line ${l.id}: disposition ${l.disp}`;
+        if (disp && l.disp > 0 && disp.both.low < disp.own.low && disp.both.low + t.up < l.disp) return `line ${l.id}: disposition ${l.disp}`;
       }
       for (const l of t.before) {
         const touched = l.conds.some((c) => q.dom.has(c[0])) || (disp && l.disp > disp.own.high && l.disp <= disp.both.high);
