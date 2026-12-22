@@ -753,6 +753,25 @@ local function sampleDrift(now, pos)
     if sum and sum.n > 0 then core.sendGlobalEvent('mpPuppetDrift', { id = playerId, sum = sum }) end
 end
 
+-- OT3-1063 (finding 448): A CORPSE LIES WHERE IT FELL. A dead puppet took no poses at all, so a body
+-- this engine killed by the cell's record (a friend who came after the fight, a relog) lay where the
+-- content files or its spawn put it, however far the fight had gone. The holder still streams its
+-- corpse: once that one lies still, ours is laid beside it. One seen to fall here, a step off, stays.
+local CORPSE_OFF = 128
+local function placeCorpse()
+    if not actorKey then return end
+    local a, b = interp.buf[#interp.buf], interp.buf[#interp.buf - 1]
+    if not a or not b or (a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2 > 1 then return end -- still falling
+    local p = self.position
+    if (a.x - p.x) ^ 2 + (a.y - p.y) ^ 2 + (a.z - p.z) ^ 2 > CORPSE_OFF ^ 2 then requestSnap(a, 'corpse') end
+end
+
+-- One function for the two: onUpdate is at Lua's limit of 60 upvalues.
+local function glowAndEquipTick(now)
+    guard.step('puppet.glowTick', glowTick, now) -- OT3-1063 finding 012: a glow whose remove never came expires
+    guard.step('puppet.equipTick', equipTick, now)
+end
+
 local function onUpdate(dt)
     -- OT3-278: the helpers beside the motion run isolated: one that throws every frame is said
     -- (rate-limited) and the body still follows its poses.
@@ -762,6 +781,7 @@ local function onUpdate(dt)
     if dead then
         zeroControls()
         pressLatch, releaseLatch = false, false
+        guard.step('puppet.placeCorpse', placeCorpse)
         return
     end
     -- The swing first: nothing below (a snap, a far tier, a parked puppet) may swallow it.
@@ -787,8 +807,7 @@ local function onUpdate(dt)
         end)
     end
     while swingProbes[1] and now >= swingProbes[1].at do guard.step('puppet.probeSwing', probeSwing, table.remove(swingProbes, 1).label) end
-    guard.step('puppet.glowTick', glowTick, now) -- OT3-1063 finding 012: a glow whose remove never came expires
-    guard.step('puppet.equipTick', equipTick, now)
+    glowAndEquipTick(now)
     -- IDLE MEANS "NOTHING NEW TO CHASE", NOT "STOP WHERE YOU STAND".
     --
     -- The server only relays a pose when it CHANGES, so a player who stops walking stops

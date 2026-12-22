@@ -5622,6 +5622,71 @@ do
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
 end
 
+print('finding 448: a corpse lies where it fell on the holder, on every screen')
+do
+  local names = { 'openmw.util', 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.animation', 'scripts.mp.interp' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local a1 = math.atan
+  local now = 9000
+  local V = {}
+  V.__index = V
+  V.__sub = function(a, b) return setmetatable({ x = a.x - b.x, y = a.y - b.y, z = a.z - b.z }, V) end
+  function V:length() return math.sqrt(self.x ^ 2 + self.y ^ 2 + self.z ^ 2) end
+  local function v3(x, y, z) return setmetatable({ x = x, y = y, z = z }, V) end
+  package.loaded['openmw.util'] = { clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end, normalizeAngle = function(a) return a end, vector3 = v3 }
+  local health = { base = 50, current = 50 }
+  local me = { object = {}, position = v3(0, 0, 0), controls = {}, enableAI = function() end, isActive = function() return true end,
+    rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+  local snaps = {}
+  package.loaded['openmw.core'] = { getRealTime = function() return now end, sound = { playSound3d = function() end },
+    sendGlobalEvent = function(name, d) if name == 'mpSnapRequest' then snaps[#snaps + 1] = d end end }
+  package.loaded['openmw.self'] = me
+  package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }, getStance = function() return 0 end,
+    setStance = function() end, getRunSpeed = function() return 250 end, getWalkSpeed = function() return 150 end,
+    EQUIPMENT_SLOT = { CarriedRight = 16 }, getEquipment = function() return nil end, isDead = function() return health.current <= 0 end,
+    stats = { dynamic = { health = function() return health end } } },
+    Creature = { objectIsInstance = function() return false end }, Weapon = { objectIsInstance = function() return false end, TYPE = {} } }
+  package.loaded['openmw.interfaces'] = {}
+  package.loaded['openmw.mp'] = mpStub({ set = function() end })
+  package.loaded['openmw.animation'] = { PRIORITY = { Weapon = 5, WeaponLowerBody = 1 }, BONE_GROUP = { LowerBody = 0, Torso = 1, LeftArm = 2, RightArm = 3 },
+    hasGroup = function() return true end, playBlended = function() end }
+  package.loaded['scripts.mp.interp'] = nil
+  local function pose(x, y, z) return { x = x, y = y, z = z, yaw = 0, pitch = 0, flags = 0, t = now } end
+  -- The bandit fell 3000 u from the spot the content files give him; `from` is where this screen has him.
+  local function run(from, lead, fall)
+    health.current, me.position, snaps = 50, from, {}
+    local pup = dofile('./openmw/files/data/scripts/mp/puppet.lua')
+    local ok, err = pcall(function()
+      pup.engineHandlers.onInit({ actorKey = 'o:0x1045149' })
+      lead(pup)
+      pup.eventHandlers.MP_Kill()
+      snaps = {}
+      for i = 1, 90 do
+        pup.eventHandlers.MP_Pose(pose(3000, 0, fall and math.max(0, 900 - i * 20) or 0))
+        pup.engineHandlers.onUpdate(1 / 30)
+        if snaps[#snaps] and me.position ~= snaps[#snaps].at then
+          local d = snaps[#snaps]; d.at = v3(d.x, d.y, d.z); me.position = d.at
+        end
+        now = now + 1 / 30
+      end
+    end)
+    return ok, err
+  end
+  local ok, err = run(v3(0, 0, 0), function() end)
+  check('448: a friend who comes later finds the body where it fell, not at its content spot',
+    ok and #snaps == 1 and snaps[1].x == 3000 and me.position.x == 3000, tostring(err) .. ' ' .. #snaps .. ' snaps')
+  ok, err = run(v3(2960, 0, 0), function(pup)
+    for _ = 1, 10 do pup.eventHandlers.MP_Pose(pose(2960, 0, 0)); pup.engineHandlers.onUpdate(1 / 30); now = now + 1 / 30 end
+  end)
+  check('448: a witness\'s body, a step off, is left where it was seen to fall', ok and #snaps == 0, tostring(err) .. ' ' .. #snaps .. ' snaps')
+  ok, err = run(v3(0, 0, 0), function() end, true)
+  check('448: a body still falling on the holder is placed once, when it lies', ok and #snaps == 1 and snaps[1].z == 0,
+    tostring(err) .. ' ' .. #snaps .. ' snaps, z ' .. tostring(snaps[1] and snaps[1].z))
+  math.atan = a1
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+end
+
 print('s177 a near-tier puppet reads interp:speed once a frame, not twice (#175: 20 puppets missed the frame budget)')
 do
   local pp = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
@@ -9724,7 +9789,7 @@ do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('actors.lua has no bare teleport left (cell change, scripted position, snap, handoff, facing)',
-    ac:find('obj:teleport(', 1, true) == nil and select(2, ac:gsub('retry%.teleport%(obj, ', '')) == 8) -- 6: OT3-890's put-back; 7: finding 048's carryAway; 8: finding 049's sendHome
+    ac:find('obj:teleport(', 1, true) == nil and select(2, ac:gsub('retry%.teleport%(obj, ', '')) == 9) -- 6: OT3-890's put-back; 7: finding 048's carryAway; 8: finding 049's sendHome; 9: finding 448's killHeld
   check('MP_ActorCellChange retries its teleport',
     ac:find("retry.teleport(obj, cellArg, util.vector3(data.x or 0, data.y or 0, data.z or 0))", 1, true) ~= nil)
   check('the speaker-facing turn keeps rotation and onGround through the retry',
@@ -29095,6 +29160,35 @@ do
     count('ObjectDelete', function(b) return b.net == 42 and b.cellKey == CAVE end) == 1)
   check('445: ...and one that stands in another cell is told as a crossing, not deleted',
     count('ActorCellChange', function(b) return b.net == 43 end) == 1 and count('ObjectDelete', function(b) return b.net == 43 end) == 0)
+
+  -- 448: a restarted peer loads a killed NPC alive at its content spot: the recorded death is
+  -- applied where the snapshot had the corpse, not where the NPC began.
+  local moved = {}
+  local umbra, guard2 = body('u1', 'morrowind.esm'), body('g1', 'morrowind.esm')
+  function umbra:teleport(_, pos) moved[#moved + 1] = { o = self, x = pos.x } end
+  function guard2:teleport(_, pos) moved[#moved + 1] = { o = self, x = pos.x } end
+  function umbra:hasScript() return false end
+  function guard2:hasScript() return false end
+  W.activeActors = { umbra, guard2 }
+  local utilS = package.loaded['openmw.util']
+  local tr0 = utilS.transform
+  utilS.transform = tr0 or { rotateZ = function(a) return a end }
+  local coreS = package.loaded['openmw.core']
+  local cf0, gf0, gb0 = coreS.contentFiles, coreS.getFormId, W.getObjectByFormId
+  coreS.contentFiles = { list = { 'Morrowind.esm' } }
+  coreS.getFormId = function(_, i) return i end
+  W.getObjectByFormId = function(i) return i == 71 and umbra or i == 72 and guard2 or nil end
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = CAVE, epoch = 7, snapshot = { actors = {
+    { ref = umbra, x = 3000, y = 5, z = 6, rotZ = 1, dead = true }, { ref = guard2, x = 4000, y = 5, z = 6, dead = true } } } })
+  check('448: the grant alone moves no dead entry (a respawned guard stays)', #moved == 0, #moved .. ' moved')
+  actors.noteCellDeaths(CAVE, { 'c:71:0' }) -- the guard's death was forgotten: he lives
+  tick(0.05)
+  check('448: a recorded death is applied where the corpse lay', #moved == 1 and moved[1].o == umbra and moved[1].x == 3000,
+    #moved .. ' moved, x ' .. tostring(moved[1] and moved[1].x))
+  dead[umbra] = true; tick(0.05); tick(0.05)
+  check('448: ...once', #moved == 1, #moved .. ' moved')
+  coreS.contentFiles, coreS.getFormId, W.getObjectByFormId = cf0, gf0, gb0
+  utilS.transform = tr0
 
   -- The wiring: the peer's cell state names a body it already has.
   local told = {}

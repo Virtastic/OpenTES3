@@ -1251,6 +1251,11 @@ actors.handlers.MP_ActorAuthorityGrant = function(data)
         -- resolves, and it is carried into this cell (a dead one too: the record's death row then
         -- finds its body here).
         if type(a.home) == 'string' and actors.awayEntry(a, cellKey) then return end
+        if a.dead then -- finding 448: where the corpse lay, for a death the record still has (killHeld)
+            local h = held[cellKey]
+            h.deadSnap = h.deadSnap or {}
+            h.deadSnap[#h.deadSnap + 1] = a
+        end
         local obj = (not a.dead) and actorOf(a) or nil
         -- OT3-278 (state F8): what this engine loaded, before the snapshot overwrites it, is the
         -- base the next snapshot's deltas are measured against.
@@ -3110,6 +3115,24 @@ end
 -- keys and retries each tick for DEATH_RETRY_SECONDS. Bounded: a scripted Resurrect after that
 -- must not be undone by a stale list.
 local DEATH_RETRY_SECONDS = 30
+-- OT3-1063 (finding 448): a recorded death on an actor alive here (a restarted peer loads it so):
+-- its body dies for real, in its own Self context (selfkill.lua), where the snapshot had the corpse.
+-- It used to die at its content spot, away from where every player had left the body.
+function actors.killHeld(cell, obj)
+    if obj:hasScript('scripts/mp/selfkill.lua') then return end
+    local key = refKeyOf(obj)
+    for i, a in ipairs(cell.deadSnap or {}) do
+        local o = actorOf(a)
+        if o and refKeyOf(o) == key then
+            table.remove(cell.deadSnap, i)
+            local cellArg = obj.cell and not obj.cell.isExterior and obj.cell.name or ''
+            retry.teleport(obj, cellArg, util.vector3(a.x, a.y, a.z), nil,
+                type(a.rotZ) == 'number' and { rotation = util.transform.rotateZ(a.rotZ) } or nil)
+            break
+        end
+    end
+    pcall(function() obj:addScript('scripts/mp/selfkill.lua', {}) end)
+end
 local function killRecorded(cell, now)
     local left = {}
     for _, wireKey in ipairs(cell.deathKeys or {}) do
@@ -3118,7 +3141,7 @@ local function killRecorded(cell, now)
         if okv and valid then
             local okd, dead = pcall(types.Actor.isDead, obj) -- a key that names a non-actor must not abort the holder tick
             if okd and not dead then
-                if not obj:hasScript('scripts/mp/selfkill.lua') then pcall(function() obj:addScript('scripts/mp/selfkill.lua', {}) end) end
+                actors.killHeld(cell, obj)
                 left[#left + 1] = wireKey -- until it reads dead
             end
         else
@@ -3226,7 +3249,7 @@ function actors.noteCellDeaths(cellKey, keys)
             if held[cellKey] then
                 -- We simulate this cell: the body dies for real, in its own Self context
                 -- (dynamic stats are Self-gated; selfkill.lua is exactly that one write).
-                if not types.Actor.isDead(obj) then pcall(function() obj:addScript('scripts/mp/selfkill.lua', {}) end) end
+                if not types.Actor.isDead(obj) then actors.killHeld(held[cellKey], obj) end
             elseif puppetActors[key] then
                 killRecorded1(obj, key) -- OT3-616: no OnDeath for a death we were not shown
             else
