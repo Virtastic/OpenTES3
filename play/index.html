@@ -2226,6 +2226,19 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      why: full ? 'rt-oom-lost' : 'device-lost'
    };
  }
+ // OT3-1732 (W6): the marker a WebGPU start leaves until the game has run in the world for a while
+ // (localStorage opentes3.gpuBootPending = { n, beat, tab, hidden }; RENDERER_BOOT writes it). Returns how
+ // many starts in a row ended without a word: the browser or the driver killed the tab. 0 when the
+ // marker is old, from a hidden tab (phones kill those for memory all the time), or another tab's that
+ // is still beating.
+ var OMW_BOOT_PENDING_MS = 15 * 60 * 1000;
+ function omwBootPending(raw, now, tab){
+   var r = null; try { r = JSON.parse(String(raw || 'null')); } catch (e) { r = null; }
+   if (!r || !(r.n > 0) || r.hidden) return 0;
+   var age = now - r.beat;
+   if (!(age >= 0 && age < OMW_BOOT_PENDING_MS)) return 0;
+   return r.tab !== tab && age < 10000 ? 0 : r.n;
+ }
  // OT3-1823: 'Requested allocation size (16035840) is smaller than the image requires (17104896)'
  // (NVIDIA, Linux/Vulkan, a 2784x1437 canvas): the browser's side of the canvas texture has 1440 rows,
  // the importing side wants 1536, the next multiple of 128. A height that IS a multiple of 128 is the
@@ -2575,6 +2588,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      if (r === 'webgpu' || r === 'webgl2') store('set', 'opentes3.renderer', r); else store('del', 'opentes3.renderer');
      sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); store('del', 'opentes3.gpuFailed'); store('del', 'opentes3.gpuLostStrike'); store('del', 'opentes3.gpuRtRung');
      sess('del', 'opentes3.gpuRetry'); store('del', 'opentes3.canvasSnap');
+     pendingClear(); store('del', PENDING_KEY);
      try { if (window.__omwSync) window.__omwSync(); } catch (e) {}
      location.reload();
    };
@@ -2604,6 +2618,41 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        .catch(function(){ return null; });
    };
    window.__omwRefreshRendererPolicy = fetchPolicy;
+   // OT3-1732 (W6): the boot-pending marker (omwBootPending). One timer while a start is unproven:
+   // it keeps the marker alive and clears it after 20 s in the world with frames on the screen.
+   var PENDING_KEY = 'opentes3.gpuBootPending', pendingDeaths = 0, pendingTimer = 0;
+   var tabId = function(){
+     var id = sess('get', 'opentes3.tabId');
+     if (!id) { id = Math.random().toString(36).slice(2, 12); sess('set', 'opentes3.tabId', id); }
+     return id;
+   };
+   var pendingClear = function(){
+     if (!pendingTimer) return;
+     clearInterval(pendingTimer); pendingTimer = 0;
+     store('del', PENDING_KEY);
+   };
+   var pendingStart = function(M){
+     if (typeof setInterval !== 'function' || typeof window.addEventListener !== 'function') return;
+     var worldAt = 0;
+     var beat = function(){
+       store('set', PENDING_KEY, JSON.stringify({ n: pendingDeaths + 1, beat: Date.now(), tab: tabId(), hidden: !!document.hidden }));
+     };
+     pendingTimer = setInterval(function(){
+       if (!pendingTimer) return;
+       var cross = globalThis.__omwCross; // counts the cells entered (scene.cpp): the player is in the world
+       if (!worldAt && cross && cross.n > 0) worldAt = Date.now();
+       if (worldAt && Date.now() - worldAt >= 20000 && M._omw_webgpu_frames && Number(M._omw_webgpu_frames()) >= 600) {
+         pendingClear();
+         // A start made lighter because of a death, and it held: this machine starts there from now on.
+         if (pendingDeaths && window.__omwRt) rtKeep(window.__omwRt.mask);
+         return;
+       }
+       beat();
+     }, 3000);
+     beat();
+     document.addEventListener('visibilitychange', function(){ if (pendingTimer) beat(); });
+     window.addEventListener('pagehide', pendingClear);
+   };
    // Called by the engine loader with the versioned engine dir. Returns the decision directly
    // for a WebGL2 boot (the default: nothing awaited, nothing probed) or a Promise of it.
    window.omwSelectRenderer = function(){
@@ -2619,6 +2668,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      // same answer for its own adapter (omw_webgpu.cpp onAdapter).
      var softwareForced = omwGpuFallbackForced(location.search);
      window.__omwAllowSoftwareGpu = softwareForced;
+     // OT3-1732: two WebGPU starts in a row that killed the tab: WebGL2 for this session, and only this one.
+     pendingDeaths = !tabFailed && req.want === 'webgpu' ? omwBootPending(store('get', PENDING_KEY), Date.now(), tabId()) : 0;
+     if (pendingDeaths >= 2) {
+       tabFailed = 'boot-killed';
+       sess('set', 'opentes3.gpuFallback', tabFailed);
+       store('del', PENDING_KEY);
+     }
      var finish = function(req, dec, probe){
        dec.adapter = probe && probe.adapter ? omwAdapterName(probe.adapter) : '';
        // OT3-960: the whole adapter (vendor, architecture, device, description, fallback) and
@@ -2691,6 +2747,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var r = window.__omwRenderer;
      if (failing || !r || r.chosen !== 'webgpu') return false;
      failing = true;
+     pendingClear();
      r.failed = why;
      sess('set', 'opentes3.gpuFallback', why);
      if (r.source === 'policy') {
@@ -2735,6 +2792,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var had = omwRtRemembered(store('get', 'opentes3.gpuRtRung'), Date.now(), r.probeAdapter, canvasPx());
      var mask = had ? had.mask : 0;
      if (mask) append('[gpu] rt start at R' + omwRtRung(mask) + ' (' + rtWords(mask) + '), kept from an earlier session');
+     if (pendingDeaths) {
+       mask |= OMW_RT_LIGHTER;
+       append('[renderer] boot-pending: the last WebGPU start on this browser ended without a word (tab killed or hung): starting at R'
+         + omwRtRung(mask), 'err');
+     }
      return { mask: mask, start: mask, n: 0, last: '' };
    };
    var rtWords = function(mask){ var w = []; for (var k = 1; k <= OMW_RT_LAST; k++) if (mask & (1 << k)) w.push(OMW_RT_WHAT[k]); return w.join(', '); };
@@ -2755,6 +2817,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // given back to a running engine.
    var gpuReloadSame = function(title, detail){
      failing = true;
+     pendingClear();
      try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
      fatalOverlay(title, detail);
      setTimeout(function(){ if (window.__omwGpuReload) window.__omwGpuReload(); else location.reload(); }, 1500);
@@ -2826,6 +2889,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      main.setAttribute('data-omw-surface', 'webgpu');
      rtModule = M;
      if (window.__omwRt) rtSend(M, window.__omwRt.mask);
+     pendingStart(M);
      var ok = 0;
      try { ok = M._omw_webgpu_start(); } catch (e) { append('[gpu] start threw: ' + e, 'err'); }
      // #canvas now belongs to WebGPU, so a refusal would leave the player a black screen.

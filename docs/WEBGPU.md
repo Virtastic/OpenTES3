@@ -263,6 +263,15 @@ clears them). `[telemetry]` has `rtOom=<n>:R<rung>:<target>` (`rtOom=0`: nothing
 1080p. TEST_HOOKS bakes: `?rtoomtest=PostMsaa` (any target name) answers that target's first creation
 "out of memory".
 
+**A tab that was killed says nothing (OT3-1732).** When the browser or the driver kills the tab during
+a WebGPU start there is no error, no device loss and no `pagehide`. The page writes `localStorage
+opentes3.gpuBootPending` just before `_omw_webgpu_start()`, refreshes it every 3 s, and removes it after
+20 s in the world with 600 frames presented, on `pagehide`, and before any reload of its own. A marker
+the next boot finds (at most 15 minutes old, not from a hidden tab, not another tab's that still beats)
+is one silent death: the boot starts at R2 + R4 and logs `[renderer] boot-pending: ...`; if that run holds,
+the steps are kept like any other (3 days). Two in a row: WebGL2 for this session only
+(`failed-this-tab:boot-killed`), never in localStorage.
+
 Render scale and tiers: unchanged code paths. The tier logic only writes engine settings, and the
 render scale resizes `#canvas`, which the WebGPU surface follows each frame.
 
