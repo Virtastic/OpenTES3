@@ -32,8 +32,11 @@ test('finding 179 on retail: no world-class script feeds a client-class reader o
       if ((runsOn.get(obj) ?? []).includes('client')) bad.push(`${id} writes ${obj}.${v} (a client-class reader)`);
     }
     if (!COSMETIC_ANIM.has(id) && text.split(/\r?\n/).some((l) => /\b(playgroup|loopgroup)\b/.test(strip(l)))) bad.push(`${id} animates on the peer only`);
+    // Finding 725: a loop the peer starts is passed on once, and an engine drops one 2000 units away for good.
+    if (text.split(/\r?\n/).some((l) => /\bplayloopsound/.test(strip(l)))) bad.push(`${id} loops a sound on the peer only`);
   }
   assert.deepEqual(bad, []);
+  assert.equal(cls.sound_flies?.run, 'both', 'the flies on 192 corpses (finding 725)');
   for (const id of ['frelenecelldoor', 'bardoor1script', 'hircinechestscript', 'bill_gts_cursed_chest']) assert.equal(cls[id]?.run, 'client', id);
 });
 

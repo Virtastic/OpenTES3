@@ -387,6 +387,7 @@ const runRecs = () => [
   scpt('hotlava', 'Begin HotLava\nif ( GetSoundPlaying "lava layer" == 0 )\n  PlayLoopSound3DVP "lava layer", 1.0, 1.0\nendif\nHurtStandingActor, 20.0\nEnd'), acti('lava00', 'HotLava'),
   scpt('oiltrap', 'Begin OilTrap\nshort on\nif ( OnActivate == 1 )\n  set on to 1\nendif\nif ( on == 1 )\n  HurtStandingActor, 20.0\nendif\nEnd'), acti('oil00', 'OilTrap'),
   scpt('flies', 'Begin Flies\nif ( GetSoundPlaying "Flies" == 0 )\n  PlayLoopSound3DVP "Flies", 0.5, 1.0\nendif\nEnd'), npc('corpse', 'Flies'),
+  scpt('dance', 'Begin Dance\nif ( MenuMode == 0 )\n  PlaySound3D "Flies"\n  LoopGroup, Idle9, 5\nendif\nEnd'), npc('dancer', 'Dance'),
   scpt('creak', 'Begin Creak\nif ( OnActivate == 1 )\n  PlaySound3D "Door Creaky Open"\nendif\nEnd'), acti('gate', 'Creak'),
   scpt('steam', 'Begin Steam\nif ( machine.state == 1 )\n  PlayGroup Idle2\nendif\nEnd'), acti('steam00', 'Steam'),
   scpt('blocked', 'Begin Blocked\nif ( GetCollidingPC == 1 )\n  MessageBox "You may not leave."\nendif\nEnd'), acti('wall', 'Blocked'),
@@ -452,8 +453,10 @@ test('run classes: a sound / animation group on its own object and nothing else 
   assert.deepEqual([c.hotlava.run, c.hotlava.why, c.hotlava.analysis.hazard], ['both', ['hazard'], true]);
   // ...but not one that does more: a switch that turns it on is the peer's.
   assert.deepEqual([c.oiltrap.run, c.oiltrap.why], ['world', ['world-only', 'on-activate']]);
-  // carried by an actor: the peer animates it, a client copy is a puppet
-  assert.deepEqual([c.flies.run, c.flies.why], ['world', ['world-only']]);
+  // finding 725: a sound on an actor is ambience too (the flies on a corpse)...
+  assert.deepEqual([c.flies.run, c.flies.why], ['both', ['ambient']]);
+  // ...an animation is not: the peer animates the actor, a client copy is a puppet
+  assert.deepEqual([c.dance.run, c.dance.why], ['world', ['world-only']]);
   // an activation is forwarded for one player; the sound travels as a ScriptNote instead
   assert.deepEqual([c.creak.run, c.creak.why], ['world', ['world-only', 'on-activate']]);
   // reads another ref's script state, which only the peer's copy keeps

@@ -752,10 +752,15 @@ function rolledPlace(text, isGlobal) {
 /** OT3-307: a world-only script that each engine may run for itself: it uses a sound or an
  *  animation group on its own object and nothing else a player could tell apart -- no ref
  *  write, no global write, no StartScript, no command on another ref, no message or 2D sound
- *  (those need a causer), no OnActivate / OnDeath (those are forwarded for one player), and it
- *  is not carried by an actor (the peer animates actors; a client copy is a puppet). */
+ *  (those need a causer), no OnActivate / OnDeath (those are forwarded for one player), and on
+ *  an actor it does not animate (the peer animates actors; a client copy is a puppet).
+ *  Finding 725: a SOUND on an actor is ambience all the same (Sound_Flies, on 192 corpses). The engine
+ *  neither starts nor keeps a loop further than 2000 units from the listener, and the script starts it
+ *  again each time it finds it off. Run by the peer alone the loop was passed on once, when a player
+ *  came in, so every corpse further off than that was silent, and one walked away from stayed so. */
 export function isAmbient(a, onActor) {
-  return (a.cosmetic.length > 0 || a.hazard === true) && a.selfOnly && !onActor && !a.onActivate && !a.onDeath
+  if (onActor && (a.hazard === true || a.cosmetic.some((c) => c === 'playgroup' || c === 'loopgroup'))) return false;
+  return (a.cosmetic.length > 0 || a.hazard === true) && a.selfOnly && !a.onActivate && !a.onDeath
     && a.refWrites.length === 0 && a.globalsWritten.length === 0 && a.starts.length === 0;
 }
 
