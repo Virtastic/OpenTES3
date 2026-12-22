@@ -217,8 +217,23 @@ namespace MWGui
         startWaiting(mManualHours);
     }
 
+    bool WaitDialog::enemyCameSince()
+    {
+        // Finding 1293: setPtr asked when the window opened, and in single player the world has stood still since.
+        // A shared world has not: whoever left the window open slept eight hours with an enemy at their throat.
+        if (!MWMP::isClient()
+            || (MWBase::Environment::get().getWorld()->canRest() & MWBase::World::Rest_EnemiesAreNearby) == 0)
+            return false;
+        MWBase::Environment::get().getWindowManager()->messageBox("#{sNotifyMessage2}");
+        MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Rest);
+        return true;
+    }
+
     void WaitDialog::startWaiting(int hoursToWait)
     {
+        if (enemyCameSince())
+            return;
+
         if (Settings::saves().mAutosave) // autosaves when enabled
             MWBase::Environment::get().getStateManager()->quickSave("Autosave");
 
