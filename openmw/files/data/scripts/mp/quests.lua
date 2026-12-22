@@ -575,6 +575,24 @@ local function factionFingerprint(rank, reputation, expelled)
     return string.format('%d|%d|%s', rank, reputation, tostring(expelled))
 end
 
+-- Finding 1385: the faction credits of a friend's steps this page has (`add.k`), and by faction the last of them, which our own
+-- reports name (`had`): after a reload the numbers of such a report are known to have them in. Kept over a reconnect.
+local giftsHad, giftsOf = {}, {}
+local function hadGift(id, k)
+    if giftsHad[k] then return end
+    giftsHad[k] = true
+    local list = giftsOf[id] or {}
+    list[#list + 1] = k
+    if #list > 8 then table.remove(list, 1) end
+    giftsOf[id] = list
+end
+
+local function sayFaction(id, rank, reputation, expelled)
+    local had
+    for _, k in ipairs(giftsOf[id] or {}) do had = had or {}; had[#had + 1] = k end
+    outbox.send('FactionUpdate', { factionId = id, rank = rank, reputation = reputation, expelled = expelled, had = had })
+end
+
 local function diffFactions()
     local player = playerObj()
     if not player then return end
@@ -592,11 +610,7 @@ local function diffFactions()
             local fp = factionFingerprint(rank, reputation, expelled)
             if factions[id] ~= fp then
                 factions[id] = fp
-                if factionsSeeded then
-                    outbox.send('FactionUpdate', {
-                        factionId = id, rank = rank, reputation = reputation, expelled = expelled,
-                    })
-                end
+                if factionsSeeded then sayFaction(id, rank, reputation, expelled) end
             end
         end
     end
@@ -1518,6 +1532,7 @@ handlers.MP_JournalSync = function(data)
     -- window is neither swallowed into a fresh baseline nor lost: the server's list is applied
     -- over it, and what the server lacks is said again.
     local lostTopics = nil
+    if rejoin then for q, i in pairs(carry.own or {}) do ownStage[q] = math.max(ownStage[q] or i, i) end end -- finding 1385
     if rejoin and type(carry.topics) == 'table' then
         knownTopics = carry.topics
         local server = {}
@@ -2200,6 +2215,15 @@ handlers.MP_MemberVarUpdate = function(data)
     memberApplied[obj.recordId .. '.' .. data.name] = data.value
 end
 
+-- Our own dialogue or script wrote stage `i` of `q` (or a later one): on this engine, or on the page before a reload (still unheard).
+local function ownWrote(q, i)
+    if (ownStage[q] or -1) >= i or (carry and carry.own and carry.own[q] or -1) >= i then return true end
+    for _, b in ipairs(outbox.pending('JournalEntry')) do
+        if string.lower(tostring(b.questId)) == q and (asInt(b.index) or -1) >= i then return true end
+    end
+    return false
+end
+
 handlers.MP_FactionUpdate = function(data)
     local player = playerObj()
     local rank = asInt(data.rank)
@@ -2207,6 +2231,10 @@ handlers.MP_FactionUpdate = function(data)
     local id = data.factionId
     local reputation = asInt(data.reputation) or 0
     local expelled = data.expelled == true
+    if type(data.add) == 'table' and type(data.add.k) == 'string' then
+        if giftsHad[data.add.k] then return end
+        hadGift(id, data.add.k)
+    end
     -- Cache first (echo guard) so the next diff sees no change.
     factions[id] = factionFingerprint(rank, reputation, expelled)
     -- Finding 1282: a friend's step gave us this. The server's numbers may lack what we earned ourselves within the
@@ -2216,7 +2244,7 @@ handlers.MP_FactionUpdate = function(data)
         -- We were thrown out before the gift came, or took that step ourselves (a duel both fight), and our own
         -- engine gave its reward: nothing is added, and what we have is said again if the server holds less.
         if types.NPC.isExpelled(player, id) == true
-            or (type(data.add.q) == 'string' and (ownStage[data.add.q] or -1) >= (asInt(data.add.i) or 0)) then return end
+            or (type(data.add.q) == 'string' and ownWrote(data.add.q, asInt(data.add.i) or 0)) then return end
         local up = math.max(live, 1) + (asInt(data.add.rank) or 0)
         rank = math.max(live, math.min(up, asInt(data.add.max) or up))
         reputation = (types.NPC.getFactionReputation(player, id) or 0) + (asInt(data.add.reputation) or 0)
@@ -2359,6 +2387,27 @@ function quests.restoreStanding(record, since)
     local crimes = outbox.stored('CrimeUpdate', since)
     if #crimes > 0 then handlers.MP_CrimeUpdate({ bounty = crimes[#crimes].bounty }) end
     outbox.storedTaken('FactionUpdate', 'CrimeUpdate') -- finding 678: here, the record can land after RestoreDone
+    -- Finding 1385: the record's numbers have a friend's credit in. Where ours stand over them, because the server has not heard
+    -- them yet, the credit is laid on ours, and the sum is said behind what is waiting.
+    for _, g in ipairs(type(record.standings) == 'table' and record.standings or {}) do
+        local id, st = g.factionId, type(g.factionId) == 'string' and (record.factions or {})[g.factionId]
+        if type(g.k) == 'string' and type(g.add) == 'table' and st and not giftsHad[g.k] then
+            local mine, theirs = mineF[id], false
+            for _, k in ipairs(mine and type(mine.had) == 'table' and mine.had or {}) do theirs = theirs or k == g.k end
+            local player = playerObj()
+            local live = player and types.NPC.getFactionRank(player, id) or 0
+            if not mine or theirs or not (live > 0 or g.add.join == true) then
+                hadGift(id, g.k)
+            else
+                g.add.k = g.k
+                handlers.MP_FactionUpdate({ factionId = id, rank = st.rank, reputation = st.reputation, expelled = st.expelled, add = g.add })
+                local rank, rep = types.NPC.getFactionRank(player, id) or 0, types.NPC.getFactionReputation(player, id) or 0
+                local out = types.NPC.isExpelled(player, id) == true
+                if rank ~= mine.rank or rep ~= mine.reputation then sayFaction(id, rank, rep, out) end
+                factions[id] = factionFingerprint(rank, rep, out)
+            end
+        end
+    end
 end
 
 handlers.MP_DialogueLockResult = function(data)
@@ -2766,13 +2815,15 @@ function quests.tick(now)
 end
 
 function quests.reset()
+    -- Finding 1385: a promotion of the last second has not been looked at, and the record would take it back at the reconnect.
+    if factionsSeeded and not mp.isSystem() then guard.step('quests.diffFactions', diffFactions) end
     -- OT3-454: what this session's engine had, for the rejoin's sync. Only from a synced
     -- session (reset runs on every non-Joined state; the later ones carry nothing new).
     if journalSynced then
         -- Finding 1158: a global seen but not sent yet is not known to the server either.
         for _, name in ipairs(globalQueue) do globals[name] = nil end
         carry = { journal = journal, topics = knownTopics, epoch = syncEpoch, globals = globalsSeeded and globals or nil,
-            unsent = globalQueued, scripts = reportedScripts }
+            unsent = globalQueued, scripts = reportedScripts, own = ownStage }
         globalQueue, globalQueued = {}, {}
     end
     syncEpoch = nil

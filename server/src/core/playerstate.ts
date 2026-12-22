@@ -24,6 +24,7 @@ import { countInventory, spendPursePaid, noteBrewFell, spendBrewFell } from './e
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
 import { owedArrived, settleOwedGives } from './owedgives';
 import { crossing, noteRose } from './stageraises'; // finding 736
+import { settleStandings } from './standinggifts'; // finding 1385
 import { savedTakes, takeArrived, takesDeclared } from './opentakes'; // OT3-1063 finding 915
 import { takePickedSoul } from './pickedsouls';
 import { parkLeftStates, parkedStates, spendParked } from './leftstates';
@@ -2378,6 +2379,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     if (doc.openTakes) { const open = savedTakes(player); if (open) doc.openTakes = open; else delete doc.openTakes; } // finding 915
     delete doc.invSrv; // OT3-278: the client has spoken since; nothing is the server's alone now
     delete doc.gives; delete doc.raises; // finding 1381: it came back, and has them
+    settleStandings(doc); // finding 1385
     // Phase 4D one-writer rule for item STATE: while the peer reports the avatar's wear /
     // charge / soul (it swings the weapon now -- 4C -- so it is where wear happens), the
     // client's own states are ignored; COUNTS above still land, those stay client/M3-owned.

@@ -9,6 +9,8 @@
 //   locals   cell-scoped, stored in the cell doc
 // Individual mode stores per-player and never relays.
 
+import { giveName } from './owedgives';
+import { listStanding, standingNamed, standingSaid, type StandingGift } from './standinggifts'; // finding 1385
 import { msg } from '../l10n';
 import { serverLine } from './chat';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -1587,6 +1589,7 @@ export class Quests {
     const changed: Array<{ factionId: string; rank: number; reputation?: number; expelled?: boolean }> = [];
     const join = st.join ?? [];
     const before = new Map<string, FactionState | undefined>();
+    const gifts: StandingGift[] = [];
     this.ctx.players.update(m.charId, (doc) => {
       for (const f of [...join, ...Object.keys(st.rep), ...st.raise]) before.set(f, doc.factions?.[f]);
       // OT3-1063 (finding 088): the faction the stage's dialogue joins (A1_1_FindSpymaster 14's
@@ -1616,13 +1619,17 @@ export class Quests {
         if (at >= 0) changed.splice(at, 1);
         changed.push({ factionId: f, ...next });
       }
+      for (const c of changed) {
+        const had = before.get(c.factionId);
+        const joined = (had?.rank ?? 0) < 1;
+        const max = this.ctx.factionRanks?.(c.factionId), k = giveName();
+        gifts.push({ k, at: Date.now(), factionId: c.factionId, rank: c.rank, add: { k, q: questId.toLowerCase(), i: idx, rank: c.rank - (joined ? 1 : had!.rank), reputation: (c.reputation ?? 0) - (had?.reputation ?? 0),
+          ...(joined ? { join: true } : {}), ...(typeof max === 'number' ? { max } : {}) } });
+      }
+      listStanding(doc, gifts); // finding 1385
     }, 'now');
-    for (const c of changed) {
-      const had = before.get(c.factionId);
-      const joined = (had?.rank ?? 0) < 1;
-      const max = this.ctx.factionRanks?.(c.factionId);
-      m.peer.sendEvent('FactionUpdate', { ...c, add: { q: questId.toLowerCase(), i: idx, rank: c.rank - (joined ? 1 : had!.rank), reputation: (c.reputation ?? 0) - (had?.reputation ?? 0),
-        ...(joined ? { join: true } : {}), ...(typeof max === 'number' ? { max } : {}) } });
+    for (const [n, c] of changed.entries()) {
+      m.peer.sendEvent('FactionUpdate', { ...c, add: gifts[n]!.add });
       const given = this.rankGiven.get(m) ?? new Map<string, { rank: number; at: number }>();
       this.rankGiven.set(m, given.set(c.factionId, { rank: c.rank, at: Date.now() }));
       log('info', 'quest.party_credit_standing', { questId, index: idx, to: m.name, faction: c.factionId, rank: c.rank, reputation: c.reputation });
@@ -2963,6 +2970,8 @@ export class Quests {
     // no cause: losing standing is never checked. A first update for a faction is a join (rank 1).
     let rankOut = rank;
     let unverified = false;
+    const hadRaw = body.get('had'), said: string[] = []; // finding 1385: the friends' credits these numbers have in
+    if (hadRaw instanceof Map) for (const [, k] of hadRaw) if (typeof k === 'string' && k.length <= 32 && said.length < 8) said.push(k);
     // Finding 621: the most ranks one dialogue result of the content gives in this faction (Hlaalu 2,
     // Telvanni 3, the East Empire Company 10); the client reports them as one change.
     const steps = this.ctx.factionSteps?.(factionId) ?? 1;
@@ -2980,11 +2989,11 @@ export class Quests {
       // (sjoringScript, enoHlaaluScript: two PCRaiseRank, no dialogue, no journal) is the cause,
       // and its two steps are honest.
       const killCause = rises && this.ctx.killEffects?.ownKillEffect(player, 'faction') === true;
-      if (rank - hadRank > (killCause ? Math.max(2, steps) : steps) && !this.givenRank(player, factionId, rank)) why.push('multi_step');
+      if (rank - hadRank > (killCause ? Math.max(2, steps) : steps) && !this.givenRank(player, factionId, rank, said)) why.push('multi_step');
       // Finding 1281: the Mages Guild readmits by the script on a ring in its halls, not by a conversation.
       const forgiven = reinstated && !rises && this.ctx.forgivesIn?.(player.cellKey ?? '') === true;
       // Finding 1282: a rank we gave them ourselves, said again after a report from before it had arrived.
-      const ours = !reinstated && this.givenRank(player, factionId, rank);
+      const ours = !reinstated && this.givenRank(player, factionId, rank, said);
       if ((rises || reinstated) && !killCause && !forgiven && !ours && !this.factionCause(player)) why.push('no_cause');
       if (why.length > 0) {
         const enforce = this.ctx.factionCheck === 'enforce';
@@ -3008,6 +3017,7 @@ export class Quests {
     this.ctx.players.update(player.charId, (doc) => {
       const hadRank = doc.factions?.[factionId]?.rank ?? 0;
       (doc.factions ??= {})[factionId] = state;
+      if (said.length > 0) standingSaid(doc, said);
       // The mark holds the last VERIFIED rank: an implausible update sets it (keeping an older
       // mark), and the nameplate title shows at most that rank. It clears once the stored rank
       // is back within one plausible step of it.
@@ -3029,9 +3039,10 @@ export class Quests {
     return causes.includes('quest') || causes.includes('dialogue');
   }
   private readonly rankGiven = new WeakMap<Player, Map<string, { rank: number; at: number }>>();
-  private givenRank(player: Player, factionId: string, rank: number): boolean {
+  private givenRank(player: Player, factionId: string, rank: number, said: readonly string[]): boolean {
     const g = this.rankGiven.get(player)?.get(factionId);
-    return g !== undefined && rank <= g.rank && Date.now() - g.at <= RANK_GIVEN_MS;
+    return (g !== undefined && rank <= g.rank && Date.now() - g.at <= RANK_GIVEN_MS)
+      || standingNamed(this.ctx.players.getCached(player.charId), factionId, rank, said); // finding 1385
   }
   private readonly factionLogAt = new WeakMap<Player, number>();
   private factionLogBudget(player: Player): boolean {

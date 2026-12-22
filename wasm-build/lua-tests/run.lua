@@ -6317,6 +6317,51 @@ do
   st.q.tick(120)
   check('finding 1282: thrown out before it came: the guild gives nothing and is told so', st.rank.temple == 3 and st.rep.temple == 20
     and st.out.temple == true and #st.sent() == 1 and st.sent()[1].expelled == true)
+  -- Finding 1385: the friend's 10 went into a dead line. We were 3|20, earned 5 (and a rank) meanwhile, and the server has not
+  -- heard: its record says 3|30, and what is waiting to be said (4|25) would be said over it.
+  local function cutOff(o)
+    local p = member(3, 20)
+    p.rank.temple, p.rep.temple = 4, 25
+    if o.stage then p.q.onQuestUpdate('TT_AldDaedroth', o.stage) end
+    p.q.tick(120)
+    local mine = p.sent()[1]
+    local before = p
+    if o.cold then
+      p = page() -- F5: an engine that knows nothing, and the storage of the closed page
+      if o.had then mine.had = { 'g1' } end
+    end
+    local ob = require('scripts.mp.outbox')
+    ob.pendingBy = function(name) return name == 'FactionUpdate' and { temple = mine } or {} end
+    ob.stored = function(name) return o.cold and name == 'FactionUpdate' and { mine } or {} end
+    ob.pending = function(name) return name == 'JournalEntry' and o.stage and { { questId = 'TT_AldDaedroth', index = o.stage } } or {} end
+    if o.live then p.q.handlers.MP_FactionUpdate(gift(3, 30, { rank = 0, reputation = 10, k = 'g1' })) end
+    p.told0 = #p.sent()
+    for _ = 1, o.times or 1 do
+      if not o.cold then p.q.reset() end
+      p.q.restoreStanding({ factions = { temple = { rank = 3, reputation = 30 } },
+        standings = { { k = 'g1', factionId = 'temple', rank = 3, add = { k = 'g1', q = 'tt_alddaedroth', i = 100, rank = 0, reputation = 10 } } } })
+    end
+    return p, before
+  end
+  local function now(p) return tostring(p.rank.temple) .. '|' .. tostring(p.rep.temple) .. ' said ' .. (#p.sent() - p.told0) end
+  st = cutOff({})
+  check('finding 1385: the friend\'s reputation is laid on what we earned on the dead line, and said', st.rank.temple == 4 and st.rep.temple == 35
+    and #st.sent() == st.told0 + 1 and st.sent()[#st.sent()].reputation == 35 and st.sent()[#st.sent()].rank == 4, now(st))
+  check('finding 1385: ...by its name', (st.sent()[#st.sent()].had or {})[1] == 'g1')
+  st = cutOff({ times = 2 })
+  check('finding 1385: ...once, however often the line drops', st.rep.temple == 35 and #st.sent() == st.told0 + 1, now(st))
+  st = cutOff({ live = true })
+  check('finding 1385: one that did arrive is not laid again', st.rep.temple == 35, now(st))
+  st = cutOff({ stage = 100 })
+  check('finding 1385: nor one for a step we took ourselves meanwhile', st.rep.temple == 25, now(st))
+  st = cutOff({ cold = true })
+  check('finding 1385: a reloaded page has both', st.rank.temple == 4 and st.rep.temple == 35 and #st.sent() == st.told0 + 1, now(st))
+  st = cutOff({ cold = true, had = true })
+  check('finding 1385: ...and not twice, when the closed page had it', st.rank.temple == 4 and st.rep.temple == 25, now(st))
+  st = member(3, 20)
+  st.rank.temple = 4 -- promoted in the second before the drop was noticed: not looked at yet
+  st.q.reset()
+  check('finding 1385: a promotion of the last second is said, not forgotten', #st.sent() == 1 and st.sent()[1].rank == 4, tostring(#st.sent()))
   package.loaded['scripts.mp.quests'] = nil
 end
 

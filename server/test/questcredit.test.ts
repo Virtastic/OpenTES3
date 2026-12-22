@@ -96,6 +96,13 @@ function harness(opts: { worldGlobals?: string[]; maps?: (q: string, i: number) 
 const entry = (questId: string, index: number) =>
   new Map<string, unknown>([['questId', questId], ['index', index]]) as never;
 
+/** The bodies without the name of each credit (finding 1385), which every one has. */
+const unnamed = (events: { body: unknown }[]) => events.map(({ body }) => {
+  const { add: { k, ...add }, ...rest } = body as { add: Record<string, unknown> };
+  assert.equal(typeof k, 'string');
+  return { ...rest, add };
+});
+
 test("a player's deed advances their own log, and nobody else's", async () => {
   const w = harness();
   w.add('alice');
@@ -451,7 +458,7 @@ test('party credit hands on the faction standing the stage gives (finding 086)',
   w.quests.handleEvent(lead, 'JournalEntry', entry('FG_SilenceMagistrate', 100));
   assert.equal(w.journalOf('mate').FG_SilenceMagistrate, 100);
   assert.deepEqual(w.players.getCached('mate')?.factions?.['fighters guild'], { rank: 3, reputation: 30 });
-  assert.deepEqual(w.events('mate', 'FactionUpdate').map((e) => e.body), [{ factionId: 'fighters guild', rank: 3, reputation: 30, add: { q: 'fg_silencemagistrate', i: 100, rank: 0, reputation: 10, max: 10 } }]);
+  assert.deepEqual(unnamed(w.events('mate', 'FactionUpdate')), [{ factionId: 'fighters guild', rank: 3, reputation: 30, add: { q: 'fg_silencemagistrate', i: 100, rank: 0, reputation: 10, max: 10 } }]);
   assert.equal(w.events('out', 'FactionUpdate').length, 0, 'an expelled member gets no standing');
   assert.equal(w.players.getCached('out')?.factions?.['fighters guild']?.reputation, 5);
   assert.equal(w.events('lead', 'FactionUpdate').length, 0, 'the writer had it from their own dialogue');
@@ -501,7 +508,7 @@ test('party credit joins the member to the faction the stage joins (finding 088)
   w.quests.handleEvent(lead, 'JournalEntry', entry('A1_1_FindSpymaster', 14));
   assert.equal(w.journalOf('mate').A1_1_FindSpymaster, 14);
   assert.deepEqual(w.players.getCached('mate')?.factions?.blades, { rank: 1, reputation: 0 });
-  assert.deepEqual(w.events('mate', 'FactionUpdate').map((e) => e.body), [{ factionId: 'blades', rank: 1, reputation: 0, add: { q: 'a1_1_findspymaster', i: 14, rank: 0, reputation: 0, join: true, max: 9 } }]);
+  assert.deepEqual(unnamed(w.events('mate', 'FactionUpdate')), [{ factionId: 'blades', rank: 1, reputation: 0, add: { q: 'a1_1_findspymaster', i: 14, rank: 0, reputation: 0, join: true, max: 9 } }]);
   assert.equal(w.events('out', 'FactionUpdate').length, 0, 'an expelled member is not rejoined');
   assert.equal(w.players.getCached('out')?.factions?.blades?.expelled, true);
   assert.equal(w.events('old', 'FactionUpdate').length, 0, 'a member keeps their rank');

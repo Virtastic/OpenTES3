@@ -1319,6 +1319,11 @@ gave that). A cold boot adds nothing: the record counts them. A `PlayerItemAcqui
 stage took out and no `PlayerSpellbook` has named since. A client that keeps its own book over the record's takes them off and
 reports them as removed, which ends the entry.
 
+**Faction credits (finding 1385).** `FactionUpdate.add` (S→C) carries a name, `k`. `playerRecord.standings`
+(`[{k, at, factionId, rank, add}]`) lists the credits of friends' steps until a `PlayerInventory` is accepted ten seconds after them.
+A client with an unheard `FactionUpdate` of its own for that faction keeps its numbers over the record's, lays on the credits it has
+not had and says the sum. `FactionUpdate.had` (C→S, `[k, ...]`, at most 8) names the credits those numbers have in.
+
 **Credits for what the server wrote itself (OT3-673).** A `PlayerItemAcquired` for items the
 server already put in the record (a container take, a pickup, what a trade's `TradeApply` adds)
 is absorbed, not credited again. Across a session break the same holds by `invSrv`: until a

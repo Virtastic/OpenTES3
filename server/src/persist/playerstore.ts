@@ -16,6 +16,7 @@ import { metrics } from '../metrics';
 import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
 import { eraseMapTiles } from '../core/maptiles';
 import { takeKey } from '../core/opentakes';
+import type { StandingGift } from '../core/standinggifts';
 
 const PLAYER_MIGRATIONS = [
   {
@@ -481,6 +482,8 @@ export interface PlayerDoc {
   raises?: { k: string; add: Record<string, number> }[];
   // Finding 1383: spells the server took out of the book that the page has not said are gone (core/bookgone.ts).
   spellsGone?: string[];
+  // Finding 1385: faction credits of friends' steps the page may not have had (core/standinggifts.ts).
+  standings?: StandingGift[];
   // OT3-1076: a death this character is waiting out (core/deathwait.ts): when it died and when
   // the respawn is due, epoch ms. Written 'now' at the death, cleared at the respawn; a relog or a
   // restart resumes the time left from it.
