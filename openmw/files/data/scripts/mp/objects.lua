@@ -3413,7 +3413,8 @@ local function effectArgs(n)
         return { on = n.on == true, target = n.target }
     elseif k == 'aisetting' then -- OT3-291: recordId "set:fight" | "mod:hello" ...
         local op, name = tostring(n.recordId or ''):match('^(%a+):(%a+)$')
-        return { op = op, setting = name, value = math.floor(tonumber(n.count) or 0) }
+        -- target: the actor's record, only on a calm of an actor of a cell not loaded here (finding 620)
+        return { op = op, setting = name, value = math.floor(tonumber(n.count) or 0), target = n.target }
     elseif k == 'cast' then
         return { spell = n.recordId, target = n.target }
     elseif k == 'spell' then

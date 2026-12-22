@@ -168,6 +168,14 @@ namespace MWMP
     void setAvatarKnownWerewolf(ESM::RefNum ref, bool on);
     bool isAvatarKnownWerewolf(ESM::RefNum ref);
 
+    /** OT3-1063 finding 620: the actors (record id -> Fight value) this avatar's character has calmed
+     *  from afar: a dialogue-started script's SetFight on NPCs of another cell (the player's own side at
+     *  Shishi and Odirniran). getFightTerm uses the value in place of a higher base Fight toward this
+     *  avatar only; everybody else meets the actor as the content sets it. Replaces the avatar's
+     *  list; set from `mp.setAvatarCalms` (avatars.lua, the server's AvatarCalms). */
+    void setAvatarCalms(ESM::RefNum avatar, std::map<ESM::RefId, int> calms);
+    std::optional<int> avatarCalm(ESM::RefNum avatar, const ESM::RefId& actor);
+
     /** Under the WoW model ([limits] clientAuthority) the peer PLACES each avatar on its owner's
      * poses instead of walking it, and the owner's own engine measures every real fall and claims
      * it (hp.fall). Set from `mp.setAvatarsPlaced` (global.lua sendAvatarPolicy). While set, an
@@ -565,6 +573,11 @@ namespace MWMP
      *  script is running: the caller also records the change as an ORDER for the holder. The server
      *  admits only a calming line the content has (content table dialogueCalms). */
     bool globalScriptOrdersPuppet(const MWWorld::Ptr& target);
+    /** Finding 620: the same script on an actor of a cell NOT loaded here (ShishiOdirniranFights,
+     *  started in Vivec or Tel Vos, sets Fight on NPCs of Shishi and Odirniran). Nobody has that actor
+     *  awake, so there is no puppet to order through: the caller notes the change with the actor's
+     *  record id (mTarget), and the server keeps a content calm on the character's own record. */
+    bool scriptCalmsFarActor(const MWWorld::Ptr& target);
     /** OT3-307: this is the sim peer and the script executing now is a WORLD-class one (never a
      *  dialogue result or "@activate", never with an empty class table): what it shows or plays
      *  here reaches nobody unless it is noted. Both-class scripts run on every client too and

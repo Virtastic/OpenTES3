@@ -15953,6 +15953,15 @@ do
   objects.onScriptEffect({ kind = 'cast', ref = npc, cellKey = '0,0', recordId = 'fireball', target = 'player', order = true })
   e = effects()
   check('SetFight and Cast orders', e[6].args.setting == 'fight' and e[6].args.value == 90 and e[7].args.spell == 'fireball' and e[7].args.target == 'player')
+  check('a near order names no actor; a calm on an actor of an unloaded cell names its record (finding 620)', (function()
+    local n = #e
+    objects.onScriptEffect({ kind = 'aisetting', ref = { id = 'far1', contentFile = 'morrowind.esm', recordId = 'brerama selas', isValid = function() return true end },
+      cellKey = 'shishi', recordId = 'set:fight', count = 40, target = 'brerama selas', script = 'ShishiOdirniranFights', order = true })
+    local f = effects()
+    local out = e[6].args.target == nil and #f == n + 1 and f[n + 1].args.target == 'brerama selas' and f[n + 1].cellKey == 'shishi'
+    for i = #env.calls.events, 1, -1 do if env.calls.events[i].body == f[n + 1] then table.remove(env.calls.events, i) end end
+    return out
+  end)())
   -- OT3-1652 (finding 176): BecomeWerewolf on a puppet is a `werewolf` order; wildwereScript's
   -- every-frame call goes out once.
   objects.onScriptEffect({ kind = 'werewolf', ref = npc, cellKey = '0,0', on = true, order = true })
@@ -18485,6 +18494,21 @@ do
     marked[157] = true -- what global.lua MP_AvatarState does with av.avatarDocDirty
     av.avatarDocTick() -- applyAvatarDoc(157) returns early (no puppet); the mark is consumed
     check('the dirty table global.lua writes is the one the tick drains', av.avatarDocDirty == marked and marked[157] == nil)
+
+    -- Finding 620: the server's AvatarCalms lands on every body at once, a whole table each time.
+    do
+      local mpS = package.loaded['openmw.mp']
+      local laid, saved = {}, mpS.setAvatarCalms
+      mpS.setAvatarCalms = function(obj, list) laid[obj.id] = list or 'none' end
+      local bodies = { [3] = { obj = { id = 'b3', isValid = function() return true end } }, [4] = { obj = { id = 'b4', isValid = function() return true end } } }
+      local okI = pcall(av.init, { puppets = bodies, remoteIdentity = {} })
+      av.handlers.MP_AvatarCalms({ calms = { { id = 3, fight = { ['brerama selas'] = 40 } } } })
+      check('AvatarCalms: the calmed character\'s body gets its list, another body none',
+        okI and type(laid.b3) == 'table' and laid.b3['brerama selas'] == 40 and laid.b4 == 'none')
+      av.handlers.MP_AvatarCalms({ calms = {} })
+      check('AvatarCalms: an empty table clears it', laid.b3 == 'none')
+      mpS.setAvatarCalms = saved
+    end
 
     -- OT3-278: re-applying the doc mid-session must not strip a disease the body caught here.
     local book = { ['ancestor guardian'] = true } -- the template NPC's kit

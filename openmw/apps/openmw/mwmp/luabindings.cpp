@@ -934,6 +934,19 @@ namespace MWMP
                 return;
             setAvatarKnownWerewolf(obj.as<MWLua::Object>().id(), on);
         };
+        // Finding 620: the actors this avatar's character calmed from afar, { [record id] = fight };
+        // replaces the list (nil or empty clears it). Only for a known avatar.
+        api["setAvatarCalms"] = [](const sol::object& obj, const sol::optional<sol::table>& list) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            std::map<ESM::RefId, int> calms;
+            if (list)
+                for (const auto& [k, v] : *list)
+                    if (k.is<std::string>() && v.is<double>())
+                        calms[ESM::RefId::stringRefId(k.as<std::string>())]
+                            = std::clamp(static_cast<int>(v.as<double>()), 0, 100);
+            setAvatarCalms(obj.as<MWLua::Object>().id(), std::move(calms));
+        };
         api["clearAvatars"] = []() { clearAvatars(); };
         // The character this body belongs to (AvatarState `ck`): crime marks follow it.
         api["setAvatarKey"] = [](const sol::object& obj, std::string_view character) {

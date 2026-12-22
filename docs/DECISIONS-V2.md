@@ -1306,6 +1306,10 @@ talker's (a per-character hostility is OT3-358's fork).
 **Why.** It is what the class-table path already did; friends who go in together are not split; a stranger loses a
 fight, never a quest; a per-character calm would fork whole prisons into copies for a setting.
 
+**Finding 620 (2026-12-22):** a calm on an NPC of a cell the talker is not in is the character's own and their party's, not
+the shared NPC's. `ShishiOdirniranFights` calms one house's people and leaves the rival's hostile, so a shared calm would let
+one Telvanni pacify Shishi for every Redoran. An NPC in sight keeps the rule above.
+
 ## Finding 025 Recall and the Interventions leave the followers behind (2026-12-01, delegated)
 
 **Decision.** The vanilla rule. A teleport the engine makes without followers (Recall, Almsivi and Divine

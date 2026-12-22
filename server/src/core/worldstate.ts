@@ -1323,6 +1323,8 @@ export class WorldState {
   /** Finding 056: the actors a dialogue-started script may calm (content table dialogueCalms).
    *  Unset = none: such an order is refused without a class table, as before. */
   dialogueCalmActors?: (script: string, what: 'stopcombat' | 'fight', fight?: number) => string[];
+  /** Finding 620: keep a calm on an actor of a cell the talker is not in, on the character's record. */
+  farCalm?: (charId: string, recordId: string, fight: number) => void;
   // OT3-155: a conversation's disposition is the talker's own (quests.ts notePersonalDisposition).
   personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number) => void;
   /** OT3-446: when the talker's live conversation began and their modifier then (quests.ts). */
@@ -6049,6 +6051,18 @@ export class WorldState {
     // OT3-322: a dialogue result ran: its speaker's results' effects (the table's), causes only without one.
     // OT3-951: the speaker of the conversation the server granted, never the one the script names.
     if (!player.system && script?.startsWith('@dialogue:')) cureCheck.noteDialogueResult(player);
+    // Finding 620: a dialogue-started script's calm on an actor of a cell this client has not loaded
+    // (ShishiOdirniranFights): no holder has that actor awake, so there is nobody to order. It is the
+    // character's own (server.ts pushCalms). The actor is named by its record, and only a line the
+    // content has counts, so the ref and the cell need no check.
+    if (kind === 'aisetting' && args.order === true && !player.system && typeof args.target === 'string') {
+      const actor = args.target.toLowerCase();
+      const ok = script !== undefined && !script.startsWith('@') && this.dialogueCalmOf(player, kind, args, script)?.includes(actor) === true;
+      metrics.scriptEffects.inc({ kind, result: ok ? 'accepted' : 'order_refused' });
+      log(ok ? 'info' : 'debug', 'world.far_calm', { from: player.name, actor, fight: args.value ?? null, script: script ?? null, ok });
+      if (ok) this.farCalm?.(player.charId, actor, args.value as number);
+      return;
+    }
     // OT3-1458 (s1124): or a ref the game files place in that cell. Aengoth's result runs
     // `"chest_small_02_anararen"->AddItem "devil_tanto_tgamg" 1` in the Rat in the Pot, on a chest
     // in the Guild of Mages, a cell nobody had loaded yet: the effect was dropped here, so the job's

@@ -420,6 +420,9 @@ export interface PlayerDoc {
   // and that they have not killed yet, by record id: where to stand each one up again when its
   // private spawn went (logout, TTL, a released cell, a restart). Capped (MAX_OWED_SPAWNS).
   owedSpawns?: Record<string, OwedSpawn>;
+  // OT3-1063 finding 620: the Fight value a dialogue-started script gave an actor of a cell this
+  // character was not in, by the actor's record id: that actor is this calm toward them.
+  calms?: Record<string, number>;
   // OT3-265: the content list (file names, load order) every c:<index>:<contentFile> key in
   // THIS doc (facts, memberVars, dispositions, talkedTo) is written against. Stamped on every
   // flush once the world's list is known; a doc stamped under another list is remapped by

@@ -518,6 +518,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     all: (charId) => Object.entries(playerStore.getCached(charId)?.kills ?? {}),
   });
+  world.farCalm = (charId, recordId, fight) => playerStore.update(charId, (doc) => { // OT3-1063 finding 620
+    (doc.calms ??= {})[recordId] = fight; // bounded by the content's own lines (81 in retail)
+  }, 'soon');
   world.owedSpawns = { // OT3-1063 finding 481
     needed: (recordId) => contentTable.hasKillStage(recordId),
     killed: (charId, recordId) => Object.entries(playerStore.getCached(charId)?.kills ?? {}).some(([k, n]) => n > 0 && k.toLowerCase() === recordId),
@@ -4246,6 +4249,30 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const body = config.phases.storyUnlicensedFork ? { ...licence, open: true } : licence;
     for (const peer of allPeersImpl()) peer.peer.sendEvent('StoryLicense', body);
   };
+  // OT3-1063 finding 620: WHO IS CALM TOWARD WHOM. The calms dialogue-started scripts gave each
+  // character on actors far from the talk (PlayerDoc.calms), as a whole table, to every peer that
+  // does not hold it yet. A party shares them: a friend walks in with the player who has the pass
+  // (DECISIONS-V2 finding 056); anybody else is met as the content says.
+  const calmsSent = new WeakMap<Player, string>();
+  const pushCalms = (): void => {
+    const calms: { id: number; fight: Record<string, number> }[] = [];
+    for (const p of roster.humansInWorld()) {
+      if (p.bot) continue;
+      const mates = social.partyMembers(p.accountKey).map((acct) => roster.activeForAccount(acct)?.charId);
+      const fight: Record<string, number> = {};
+      for (const charId of new Set([p.charId, ...mates])) {
+        const own = charId === undefined ? undefined : playerStore.getCached(charId)?.calms;
+        for (const [rec, v] of Object.entries(own ?? {})) fight[rec] = Math.min(fight[rec] ?? 100, v);
+      }
+      if (Object.keys(fight).length > 0) calms.push({ id: p.id, fight });
+    }
+    const sig = JSON.stringify(calms);
+    for (const peer of allPeersImpl()) {
+      if ((calmsSent.get(peer) ?? '[]') === sig) continue;
+      calmsSent.set(peer, sig);
+      peer.peer.sendEvent('AvatarCalms', { calms });
+    }
+  };
   // ONE PvP RULE ON THE PEER TOO (pvp-pairs.ts): the plugin's answer for every ordered pair of
   // players in view of each other, the whole table each push, so a restarted or new peer is
   // current within 2 s.
@@ -4322,7 +4349,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
     }
   };
-  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); pushPvpPairs(undefined, true); for (const p of roster.humansInWorld()) { castCheck.sweep(p); progressCheck.sweep(p); } social.sweepAwayLeads(); afkSweep(); titles.tick(); factionChannels.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); world.sweepPrivateSpawns(); escorts.sweep(); forks.sweep(); respawnDead.sweep();  }, 2_000);
+  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushCalms(); social.pushPartyUpdates(); pushPvpPairs(undefined, true); for (const p of roster.humansInWorld()) { castCheck.sweep(p); progressCheck.sweep(p); } social.sweepAwayLeads(); afkSweep(); titles.tick(); factionChannels.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); world.sweepPrivateSpawns(); escorts.sweep(); forks.sweep(); respawnDead.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
   ctx.onPeerJoined = (mover?: Player) => { refreshParty(mover); syncPhases(mover); simPeerPass(); pushStoryLicence(mover); pushPvpPairs(mover); }; // OT3-164: the actor list at once

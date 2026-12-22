@@ -80,7 +80,9 @@ namespace MWScript
         {
             // Finding 056: with no class table, a dialogue-started global script's calm (PrisonSafe's
             // SetFight 10) is ordered too; the server admits only the content's calming lines.
-            if (!MWMP::ordersPuppet(ptr) && !MWMP::globalScriptOrdersPuppet(ptr))
+            // Finding 620: or a calm on an actor of a cell not loaded here, named by its record.
+            const bool far = MWMP::scriptCalmsFarActor(ptr);
+            if (!far && !MWMP::ordersPuppet(ptr) && !MWMP::globalScriptOrdersPuppet(ptr))
                 return;
             const char* name = nullptr;
             switch (index)
@@ -104,6 +106,8 @@ namespace MWScript
             note.mOrder = true;
             note.mRecordId = std::string(op) + name;
             note.mCount = value;
+            if (far)
+                note.mTarget = ptr.getCellRef().getRefId().toString();
             MWMP::recordScriptNote(std::move(note));
         }
 

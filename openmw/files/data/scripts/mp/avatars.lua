@@ -161,6 +161,13 @@ function M.spellIdOf(sp)
     local ok, id = pcall(function() return sp.id end)
     return (ok and type(id) == 'string') and id or nil
 end
+-- Finding 620: player id (string) -> { [actor record id] = fight }: the actors each character calmed
+-- from afar (the server's AvatarCalms, the whole table each time). Laid on the body by applyAvatarDoc,
+-- and at once when the table changes.
+local avatarCalms = {}
+local function applyCalms(id, obj)
+    if mp.setAvatarCalms then pcall(mp.setAvatarCalms, obj, avatarCalms[string.format('%.0f', id)]) end
+end
 local function applyAvatarDoc(id)
     local doc = avatarDocs[id]
     local p = puppets and puppets[id]
@@ -175,6 +182,7 @@ local function applyAvatarDoc(id)
     -- crime-law F2: this body's crime marks are its CHARACTER's (`ck`), so a relog's new body
     -- inherits them and a fine paid now calms the witnesses of the old one.
     if type(doc.ck) == 'string' and doc.ck ~= '' and mp.setAvatarKey then pcall(mp.setAvatarKey, obj, doc.ck) end
+    applyCalms(id, obj) -- finding 620
     -- OT3-348: a known werewolf is one to the NPCs here too (their PCKnownWerewolf, never ours).
     if mp.setAvatarKnownWerewolf then pcall(mp.setAvatarKnownWerewolf, obj, doc.kw == 1) end
     -- Faction ranks too (#145): an NPC's aggression toward the avatar reads ITS memberships,
@@ -1935,6 +1943,18 @@ end
 M.downedTick = downedTick
 M.handlers = {
     MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) end end,
+    MP_AvatarCalms = function(data) -- finding 620
+        if not mp.isSystem() or type(data) ~= 'table' then return end
+        avatarCalms = {}
+        for _, row in pairs(type(data.calms) == 'table' and data.calms or {}) do
+            if type(row) == 'table' and type(row.id) == 'number' and type(row.fight) == 'table' then
+                avatarCalms[string.format('%.0f', row.id)] = row.fight
+            end
+        end
+        for id, p in pairs(puppets) do
+            if p.obj and p.obj:isValid() then applyCalms(id, p.obj) end
+        end
+    end,
     MP_AvatarWater = function(data) M.avatarWater(data) end, -- OT3-943: the owner's own water for its cell
     -- OT3-500: the full list each time; pushed to every body at once (and on the policy cadence).
     MP_AvatarCanonical = function(data)

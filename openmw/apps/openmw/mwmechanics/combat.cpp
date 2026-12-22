@@ -636,7 +636,14 @@ namespace MWMechanics
         int disposition = actor.getClass().isNpc()
             ? mechanicsManager->getDerivedDisposition(actor, avatar ? target : MWWorld::Ptr())
             : 50;
-        int fight = actor.getClass().getCreatureStats(actor).getAiSetting(AiSetting::Fight).getModified()
+        const MWMechanics::Stat<int> setting = actor.getClass().getCreatureStats(actor).getAiSetting(AiSetting::Fight);
+        int base = setting.getBase();
+        // Finding 620: this avatar's character calmed the actor from afar (mwmp/puppets.hpp avatarCalm).
+        if (avatar)
+            if (const auto calm
+                = MWMP::avatarCalm(target.getCellRef().getRefNum(), actor.getCellRef().getRefId()))
+                base = std::min(base, *calm);
+        int fight = base + (setting.getModified() - setting.getBase())
             + static_cast<int>(
                 getFightDistanceBias(actor, target) + getFightDispositionBias(static_cast<float>(disposition)));
         // MP: a crime this avatar committed in front of the actor (kept per character, not on

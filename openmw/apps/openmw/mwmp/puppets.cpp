@@ -25,6 +25,7 @@
 #include "../mwworld/containerstore.hpp"
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/refdata.hpp"
+#include "../mwworld/scene.hpp"
 
 #include "../mwscript/globalscripts.hpp"
 
@@ -374,6 +375,34 @@ namespace MWMP
         return !knownWerewolfAvatars().empty() && knownWerewolfAvatars().find(ref) != knownWerewolfAvatars().end();
     }
 
+    namespace
+    {
+        std::unordered_map<ESM::RefNum, std::map<ESM::RefId, int>, RefNumHash, RefNumEq>& calmsOfAvatars()
+        {
+            static std::unordered_map<ESM::RefNum, std::map<ESM::RefId, int>, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    void setAvatarCalms(ESM::RefNum avatar, std::map<ESM::RefId, int> calms)
+    {
+        if (calms.empty() || avatars().find(avatar) == avatars().end())
+            calmsOfAvatars().erase(avatar);
+        else
+            calmsOfAvatars()[avatar] = std::move(calms);
+    }
+
+    std::optional<int> avatarCalm(ESM::RefNum avatar, const ESM::RefId& actor)
+    {
+        if (calmsOfAvatars().empty())
+            return std::nullopt;
+        const auto it = calmsOfAvatars().find(avatar);
+        if (it == calmsOfAvatars().end())
+            return std::nullopt;
+        const auto calm = it->second.find(actor);
+        return calm == it->second.end() ? std::nullopt : std::optional<int>(calm->second);
+    }
+
     void setAvatar(ESM::RefNum ref, bool on)
     {
         if (on)
@@ -386,6 +415,7 @@ namespace MWMP
             dryAvatars().erase(ref); // OT3-916
             ownWaterAvatars().erase(ref); // OT3-943
             knownWerewolfAvatars().erase(ref);
+            calmsOfAvatars().erase(ref); // finding 620
         }
         Log(Debug::Info) << "[mp] avatar registry " << ref.mIndex << (on ? " +" : " -")
                          << " (now " << avatars().size() << ")";
@@ -757,6 +787,7 @@ namespace MWMP
         avatars().clear();
         unharmedAvatars().clear();
         knownWerewolfAvatars().clear();
+        calmsOfAvatars().clear(); // finding 620
         crimeOffenders().clear();
         crimeMarks().clear();
         avatarKeys().clear();
@@ -2175,6 +2206,24 @@ namespace MWMP
         const std::string& script = runningScript();
         if (script.empty() || script[0] == '@') // outside a script, a dialogue result, "@activate"
             return false;
+        return MWBase::Environment::get().getScriptManager()->getGlobalScripts().isRunning(
+            ESM::RefId::stringRefId(script));
+    }
+
+    bool scriptCalmsFarActor(const MWWorld::Ptr& target)
+    {
+        if (!isClient() || target.isEmpty() || !target.isInCell())
+            return false;
+        const ESM::RefNum ref = target.getCellRef().getRefNum();
+        if (!ref.hasContentFile() || isPuppet(ref) || isPlayerPuppet(ref))
+            return false;
+        const std::string& script = runningScript();
+        if (script.empty() || script[0] == '@') // outside a script, a dialogue result, "@activate"
+            return false;
+        if (MWBase::Environment::get().getWorldScene()->isCellActive(*target.getCell()))
+            return false;
+        if (!scriptClasses().empty())
+            return scriptClassOf(script) == ScriptClass::Client;
         return MWBase::Environment::get().getScriptManager()->getGlobalScripts().isRunning(
             ESM::RefId::stringRefId(script));
     }
