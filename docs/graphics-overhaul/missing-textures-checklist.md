@@ -1,0 +1,66 @@
+# "Textures and meshes do not load": the causes, and how to read the live log on 26 December
+
+Counted on 2026-12-22 on the live log of build 8093645c, 2026-12-10 to 22: 1,033 page sessions, 310 of them drew on
+WebGPU. Totals only. Players = addresses. "Unrun" = the scenario has not been run on a build with the fix.
+
+## 1. After the release: is it over?
+
+`[miss]` lines come from every session that lasts a minute, on both renderers and in single player (finding 1353).
+Read-only, on the VPS, `SINCE` = the time of the deploy:
+
+```
+sudo -n docker logs --since "$SINCE" opentes3-mp 2>&1 | python3 -c '
+import sys, json, re, collections
+last = {}
+for l in sys.stdin:
+    try: o = json.loads(l[l.index("{"):])
+    except Exception: continue
+    m = re.search(r"\[miss\] tex=(\d+) mesh=(\d+) gpu=(\d+)/(\d+) (\S+) ", o.get("text") or "")
+    if m: last[o.get("session")] = m.groups()
+c = collections.Counter()
+for t, me, g, n, r in last.values():
+    c[r, "sessions"] += 1
+    c[r, "texture files"] += t != "0"
+    c[r, "model files"] += me != "0"
+    c[r, "drawn without"] += g != "0"
+for k, v in sorted(c.items()): print(*k, v)'
+```
+
+- **Over:** the last three are 0 on both renderers, or a few sessions that rows of section 2 explain.
+- **No `[miss]` line at all** from new sessions means that the page is the old one or the count is broken, not that all is well.
+- `drawn without` above 0 on WebGPU: look in the same sessions for `[gpu] wgsl miss` (a shader) and
+  `[gpu] texture missing: sampler` (a texture); both name what it was.
+- On WebGPU a value of 1 in a long session can be the first window. A value that grows is a fault.
+
+## 2. The causes found so far
+
+| what the player saw | live by default | log line | sessions (players) | fix | proof |
+|---|---|---|---|---|---|
+| explored cells missing on the world map | yes | `[gpu] wgsl miss:` without a name, `e99c0390334dd4ab`, `089591c421cc5b5a` | 272 (246) | OT3-2081 | webgpu-wgsl.test.ts; s2003 unrun |
+| things invisible all session: enchanted gear, items on the inventory figure | yes | `[gpu] wgsl miss: compatibility/objects.*` | 15 | OT3-1800, 1834; 1801 draws with the nearest shader; 1787 goes to WebGL2 | today's list has all 5 shaders they missed; s1711 unrun |
+| almost the whole world missing | on browsers without `EXT_clip_control` | the same, 8 at once | 4 (3) | OT3-1835 | 6 of the 8 are our shaders with reversed depth off; renderer-select.test.ts |
+| the world undrawn after a change under Options | after that change | the same, 6 to 22 at once, `sky.vert` among them | 3 (1) | OT3-1794 | 10 shaders match per-pixel lighting off; `sky.vert` changes only with clustered lighting; webgpupins.test.ts |
+| every texture black | on GPUs without S3TC | only `missing-feature:texture-compression-bc` | 45 (19) | OT3-1151 (663) | nos3tc.test.ts |
+| book pages and some mod textures missing on WebGL2 | yes | `Compressed osg::Image not a power of two` | 16 (16) | OT3-1983 (664) | nos3tc.test.ts |
+| things arriving late, freezes | yes | `[sfs] slow read` | 53 (22) | OT3-1921, 1922, 1677, 2020, 2021 (660, 661, 666, 667, 668) | host tests |
+| the inventory figure on the wrong skeleton | returning players | `Can't find attachment node Tail` | 6 (3) | OT3-2042 (669) | restoredfigure.test.ts; s1911 unrun |
+| no picture, then WebGL2 | very large canvas | `exceeded maximum texture size` | 2 | OT3-1799, 1892, 1822 | canvasoneowner.test.ts; s1712 unrun |
+| the picture froze, then WebGL2 | rare | `[gpu] device lost reason=` | 5 | OT3-2254, 2437 to 2442 (1043, 1310 to 1315) | gpuloss, gpuladder tests; s2135 unrun |
+| the same at the start, Chrome on Linux with an NVIDIA card | rare | `Requested allocation size (..) is smaller than the image requires` | 1 | OT3-1823 (the browser's own canvas size; the page takes a height it can) | gpuloss.test.ts |
+| purple textures, error markers after a lost connection | rare | `Error loading`, `Failed to load` | 0 | OT3-2579 (1350), 1995 (665) | cutoffimages, skeletoncache tests |
+| grass as huge shards | no | `[gpu] wgsl miss: compatibility/groundcover` | 0 | OT3-2494 (1351) | grassinstances.test.ts |
+| a flame's neighbour in the wrong material | yes | none | not countable | OT3-2367 | host test |
+
+New with the release, because since OT3-1789 a draw waits for its shader instead of stopping the game: OT3-2114 (825),
+2249 (827), 2273 (829), 2084. Lines: `asyncFail=` and `pendingPipelines=` on `[telemetry]`.
+
+## 3. Counted, and no fault a player sees
+
+- `maskMap` missing: 183 sessions; OT3-1788. `sky` missing: 36 sessions; the map and the inventory figure, finding 1352.
+- `out of memory` at the start: 8 sessions, one machine; OT3-1820.
+
+## 4. Left open
+
+- One bare `Validation Error` in Firefox, one session. The log says no more about it.
+- Refused shaders on WebGL2, a wrong picture that did load, and OT3-2367 left no line on this build, so the numbers above
+  are what the log could show, not all that players may have seen.

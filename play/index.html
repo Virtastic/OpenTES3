@@ -829,6 +829,77 @@ function omwBootResourceMarks(entries){
    return ' vd=' + vd + (w ? ' vdWhy=' + w[1] + (w[2] ? ' vdCeil=' + w[2] : '') : '');
  }
  /*END GLPERF*/
+ /*MISSING*/
+ // Finding 1353: do textures and meshes load? Counted alike on both renderers, online and in single player. tex, mesh:
+ // the files (and body parts) the engine wrote it could not use. gpu: the 5 s windows in which something was drawn
+ // without its texture or its shader: WebGPU's own counts, on WebGL2 an upload or a program the browser refused.
+ // ' miss=tex/mesh/gpu' is on [telemetry]; [miss] lines, at most six a session and also when all is well, reach the
+ // server from everyone. Counts only, no names.
+ function omwMissingNew(){
+   var tex = 0, mesh = 0, gpu = 0, windows = 0, refused = 0, seen = null, said = 0, next = 0, told = [false, false, false], AT = [60, 600, 3600];
+   var cap = function(n){ return Math.min(n, 999); };
+   return {
+     // Every line the engine writes: its own begin with the time and the level.
+     line: function(t){
+       if (!t || t.charCodeAt(0) !== 91 || !/^\[[\d:.]+ [EW]\] /.test(t)) return;
+       if (/\] (Failed to open image: |Error loading [^:]*\.(dds|tga|bmp|png|jpe?g)\b|Warning:: Compressed osg::Image not a power)/i.test(t)) tex++;
+       else if (/\] (Failed to load '|Error adding NPC part: )/.test(t)) mesh++;
+     },
+     watch: function(ctx){
+       var known = {};
+       function check(format){
+         if (known[format] === undefined) {
+           known[format] = true;
+           try { known[format] = Array.prototype.indexOf.call(ctx.getParameter(ctx.COMPRESSED_TEXTURE_FORMATS), format) >= 0; } catch (e) {}
+         }
+         if (!known[format]) refused++;
+       }
+       [['compressedTexImage2D', 2], ['compressedTexSubImage2D', 6]].forEach(function(f){
+         var own = ctx[f[0]];
+         if (typeof own === 'function') ctx[f[0]] = function(){ check(arguments[f[1]]); return own.apply(this, arguments); };
+       });
+       var param = ctx.getProgramParameter;
+       if (typeof param === 'function') ctx.getProgramParameter = function(p, what){
+         var v = param.apply(this, arguments);
+         if (what === 0x8B82 /*LINK_STATUS*/ && v === false) refused++;
+         return v;
+       };
+     },
+     // Once every 5 s. w: the engine's numbers of its last window, a new object for each (wgpu_scene.cpp).
+     sample: function(renderer, w){
+       if (renderer === 'webgpu') {
+         if (!w || w === seen || typeof w.missTextures !== 'number') return;
+         seen = w; windows++;
+         if (w.missTextures > 0 || w.missModules > 0 || w.asyncFail > 0 || w.texSkipped > 0) gpu++;
+       } else { windows++; if (refused) gpu++; }
+       refused = 0;
+     },
+     windows: function(){ return windows; },
+     field: function(){ return ' miss=' + cap(tex) + '/' + cap(mesh) + '/' + cap(gpu); },
+     // The line to send now, or '': after 1, 10 and 60 minutes, and when one of the three is no longer 0.
+     due: function(secs, renderer){
+       var now = false;
+       [tex, mesh, gpu].forEach(function(n, i){ if (n && !told[i]) now = told[i] = true; });
+       while (next < AT.length && secs >= AT[next]) { next++; now = true; }
+       if (!now || said >= 6) return '';
+       said++;
+       return '[miss] tex=' + cap(tex) + ' mesh=' + cap(mesh) + ' gpu=' + cap(gpu) + '/' + windows + ' ' + (renderer || '-') + ' ' + Math.round(secs) + 's';
+     }
+   };
+ }
+ /*END MISSING*/
+ var omwMissing = omwMissingNew();
+ (function(){
+   var from = 0;
+   setInterval(function(){
+     if (document.hidden || !(window.__omwBoot && window.__omwBoot.firstFrame !== undefined)) return;
+     from = from || Date.now();
+     var chosen = window.__omwRenderer && window.__omwRenderer.chosen;
+     omwMissing.sample(chosen, globalThis.__omwWgpuPerf);
+     var said = omwMissing.due((Date.now() - from) / 1000, chosen);
+     if (said) append(said);
+   }, 5000);
+ })();
  window.__omwGlCount = /[?&]glperf=0\b/.test(location.search) ? null : omwGlPerf(5000);
  // S3TC/DXT, enabled EXPLICITLY: an extension has to be fetched before the context will accept its
  // enums. Morrowind ships its textures as DXT-compressed DDS, so without this every compressed upload
@@ -911,6 +982,7 @@ function omwBootResourceMarks(entries){
        try { ctx.getExtension('EXT_color_buffer_half_float'); } catch (e) {}
        try { ctx.getExtension('OES_texture_float_linear'); } catch (e) {}
        omwGlS3tc(ctx);
+       omwMissing.watch(ctx);
        // ?glcount=1 (QA): count GL calls per frame to attribute the Draw phase. Wrap a curated set
        // of hot methods (draws + state changes + uniform uploads) with a counter. Pure diagnostic —
        // the counter increment perturbs timing slightly but COUNTS are exact. window.__glCalls is the
@@ -1096,7 +1168,7 @@ function omwBootResourceMarks(entries){
      if (/^\[(mw|assets|data)\] |Adding BSA archive|Adding data directory|Loading content file/.test(text)) return true;
      // One line per page: where this boot's seconds went (__omwLoading, the boot timeline).
      // And each read the player waited on (streamfs, capped below).
-     if (/^\[(boot|sfs|renderer|gpu|tier)\] /.test(text)) return true; // [renderer]/[gpu]: only an opted-in WebGPU boot prints them (OT3-255)
+     if (/^\[(boot|sfs|renderer|gpu|tier|miss)\] /.test(text)) return true; // [renderer]/[gpu]: only an opted-in WebGPU boot prints them (OT3-255)
      // OT3-811: which GPU this client draws with ([gl] renderer:, once per boot), and the engine's
      // land lines ("[terrain] on/off", "[terrain] land X,Y ... not read"): a live report of no land
      // at all came with nothing on the server to tell a driver, a stream or a state apart.
@@ -1614,6 +1686,7 @@ function omwBootResourceMarks(entries){
        + omwRtTelemetry(window.__omwRt) // OT3-1822: '' on WebGL2
        // OT3-1074: draws, program switches, texture binds and GPU ms per frame (5 s window).
        + omwGlPerfTelemetry(window.__omwGlPerf, globalThis.__omwWgpuPerf, window.__omwRenderer && window.__omwRenderer.chosen)
+       + omwMissing.field() // finding 1353
        + omwVdTelemetry(s) // OT3-1239: the view distance and why the controller set it
        + omwAtlasTelemetry(globalThis.__omwAtlas) // OT3-1069: the texture atlas, on or off, and its memory
        + omwActorDrawsTelemetry(lastActorDraws, (lastActorDraws = globalThis.__omwActorDraws || null)) // OT3-1108
@@ -7524,14 +7597,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      window.__omwPaintArmed = true;
      if (window.__omwDepsLeft === 1) Module.monitorRunDependencies(1);
    }],
-   print: (t)=>{ console.log(t); append(t);
+   print: (t)=>{ console.log(t); append(t); omwMissing.line(t);
      // OT3-1787: an unbaked world-geometry shader on WebGPU: those meshes would stay invisible.
      if (t && t.charCodeAt(0) === 91 && t.indexOf('wgsl miss') > 0) {
        var miss = omwWgslMissFatal(t);
        if (miss && window.omwWebGpuFail) window.omwWebGpuFail('wgsl-miss', miss);
      }
    },
-   printErr: (t)=>{ console.warn(t); append(t,'err'); },
+   printErr: (t)=>{ console.warn(t); append(t,'err'); omwMissing.line(t); },
    onAbort: function(w){
      append('ABORT: '+w,'err');
      try { if (window.__omwSync) window.__omwSync(); } catch(e){}
