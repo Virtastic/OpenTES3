@@ -47,6 +47,13 @@ M.MEMBERS = {
   os = set({ 'date', 'difftime', 'time' }),
   utf8 = set({ 'char', 'charpattern', 'codes', 'codepoint', 'len', 'offset' }),
 }
+-- The 5.1 names the engine puts back on the browser's 5.4 (components/lua/lua51compat.hpp, finding
+-- 420), so OpenMW's own scripts and mods may use them on both builds. shipped.lua proves that each one
+-- is there. scripts/mp is held to MEMBERS alone.
+M.COMPAT = {
+  math = set({ 'atan2', 'pow', 'log10', 'cosh', 'sinh', 'tanh', 'frexp', 'ldexp' }),
+  table = set({ 'getn', 'maxn', 'foreach', 'foreachi' }),
+}
 M.MEMBER_WHY = {
   ['math.pow'] = 'gone in Lua 5.4 (browser): use x ^ y', ['math.atan2'] = 'gone in Lua 5.4 (browser)',
   ['math.log10'] = 'gone in Lua 5.4 (browser)', ['math.ldexp'] = 'gone in Lua 5.4 (browser)',
@@ -141,7 +148,8 @@ end
 
 -- ------------------------------------------------------------------ the scan
 -- Returns a list of { line, kind, msg } and the list of require()s { line, name, guarded }.
-function M.scan(src)
+-- `extra`: library members allowed besides MEMBERS (M.COMPAT).
+function M.scan(src, extra)
   local toks = M.lex(src)
   local out, requires = {}, {}
   local okLines = {}
@@ -254,7 +262,7 @@ function M.scan(src)
       local lib = M.MEMBERS[nm]
       if lib and tk(k + 1).v == '.' and tk(k + 2).t == 'name' then
         local mem = tk(k + 2).v
-        if not lib[mem] then
+        if not lib[mem] and not (extra and extra[nm] and extra[nm][mem]) then
           report(line, 'library', '`' .. nm .. '.' .. mem .. '` does not exist in the engine sandbox'
             .. (M.MEMBER_WHY[nm .. '.' .. mem] and (' (' .. M.MEMBER_WHY[nm .. '.' .. mem] .. ')') or ''))
         elseif nm == 'math' and mem == 'atan' and tk(k + 3).v == '(' then
@@ -375,16 +383,16 @@ end
 -- The runner's chunks run with this instead of _G, so `debug`, `io`, `loadstring`... are nil
 -- exactly as in the engine. `require` is the runner's own (its stubs answer openmw.*); print goes
 -- through _G.print at call time so the stubs' capture still sees it.
-function M.env(G)
+function M.env(G, extra)
   G = G or _G
   local base = {}
   for nm in pairs(M.GLOBALS) do base[nm] = G[nm] end
   base.print = function(...) return G.print(...) end
   base.unpack = G.unpack or G.table.unpack
   local function ro(name)
-    local real, allowed = G[name], M.MEMBERS[name]
+    local real, allowed, more = G[name], M.MEMBERS[name], extra and extra[name] or {}
     return setmetatable({}, { __index = function(_, k)
-      if allowed[k] then return real[k] end
+      if allowed[k] or more[k] then return real[k] end
       error('sandbox: ' .. name .. '.' .. tostring(k) .. ' does not exist in the engine', 2)
     end, __newindex = function(_, k) error('sandbox: ' .. name .. ' is read-only (' .. tostring(k) .. ')', 2) end })
   end

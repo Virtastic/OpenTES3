@@ -34,7 +34,11 @@ if [ -n "${LUA:-}" ]; then
       awk -f wasm-build/strip-testhooks.awk "$f" > "$tmp" && "$LUAC54" -p "$tmp" \
         || { echo "FAIL $f does not compile once its @testhook regions are stripped (the release bake)"; exit 1; }
     done
-    echo "  ok   every mp/*.lua compiles under Lua 5.4, with and without its test hooks"
+    find openmw/files/data openmw/files/data-mw openmw/components/lua openmw/components/lua_ui -name '*.lua' -not -path '*/scripts/mp/*' > "$tmp"
+    while read -r f; do
+      "$LUAC54" -p "$f" || { echo "FAIL $f does not compile under Lua 5.4 (the browser engine)"; exit 1; }
+    done < "$tmp"
+    echo "  ok   every mp/*.lua compiles under Lua 5.4, with and without its test hooks; so does every omw/builtin script"
   else
     echo "  skip no luac5.4 on PATH: the browser's Lua 5.4 compile was NOT checked" >&2
   fi
@@ -45,6 +49,12 @@ if [ -n "${LUA:-}" ]; then
     a="$(mktemp)"; b="$(mktemp)"
     "$LUA" wasm-build/lua-tests/portable.lua > "$a" 2>&1; "$LUA54" wasm-build/lua-tests/portable.lua > "$b" 2>&1
     if ! diff "$a" "$b"; then echo "FAIL portable.lua: Lua 5.1 and Lua 5.4 disagree (the peer and the browser would)"; rm -f "$a" "$b"; exit 1; fi
+    # Finding 420: every omw/builtin script against the browser's real library, the engine's 5.1 compat
+    # text executed, and the same answers from both interpreters.
+    "$LUA" wasm-build/lua-tests/shipped.lua > "$a" 2>&1 || { cat "$a"; rm -f "$a" "$b"; exit 1; }
+    "$LUA54" wasm-build/lua-tests/shipped.lua > "$b" 2>&1 || { cat "$b"; rm -f "$a" "$b"; exit 1; }
+    if ! diff "$a" "$b"; then echo "FAIL shipped.lua: a shipped script or a 5.1 library function answers differently under Lua 5.4 (the browser)"; rm -f "$a" "$b"; exit 1; fi
+    grep '^  ok ' "$b"
     rm -f "$a" "$b"
     "$LUA54" wasm-build/lua-tests/json54.lua && "$LUA" wasm-build/lua-tests/json54.lua || exit 1
     echo "  ok   portable.lua gives the same answers under $("$LUA" -v 2>&1 | cut -d' ' -f1-2) and $("$LUA54" -v 2>&1 | cut -d' ' -f1-2)"
@@ -83,6 +93,11 @@ exec docker run --rm -v "$ROOT:/repo" -w /repo alpine:3 sh -c \
    && lua5.1 wasm-build/lua-tests/portable.lua > /tmp/p51 2>&1 && lua5.4 wasm-build/lua-tests/portable.lua > /tmp/p54 2>&1 \
    && { diff /tmp/p51 /tmp/p54 || { echo "FAIL portable.lua: Lua 5.1 and Lua 5.4 disagree"; exit 1; }; } \
    && echo "  ok   portable.lua gives the same answers under Lua 5.1 and Lua 5.4" \
+   && for f in $(find openmw/files/data openmw/files/data-mw openmw/components/lua openmw/components/lua_ui -name "*.lua" -not -path "*/scripts/mp/*"); do luac5.4 -p "$f" || { echo "FAIL $f does not compile under Lua 5.4 (the browser engine)"; exit 1; }; done \
+   && { lua5.1 wasm-build/lua-tests/shipped.lua > /tmp/s51 2>&1 || { cat /tmp/s51; exit 1; }; } \
+   && { lua5.4 wasm-build/lua-tests/shipped.lua > /tmp/s54 2>&1 || { cat /tmp/s54; exit 1; }; } \
+   && { diff /tmp/s51 /tmp/s54 || { echo "FAIL shipped.lua: a shipped script or a 5.1 library function answers differently under Lua 5.4 (the browser)"; exit 1; }; } \
+   && grep "^  ok " /tmp/s54 \
    && { lua5.1 wasm-build/lua-tests/run.lua > /tmp/run.out 2>&1; rc=$?; cat /tmp/run.out; \
         grep -qx "RUNNER COMPLETE" /tmp/run.out || { echo "FAIL run.lua ABORTED before its summary (rc=$rc): the counts above are a PARTIAL run, not a result"; exit 1; }; \
         exit $rc; }'

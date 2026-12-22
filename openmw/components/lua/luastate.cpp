@@ -11,6 +11,7 @@
 #include <components/files/conversion.hpp>
 #include <components/vfs/manager.hpp>
 
+#include "lua51compat.hpp"
 #include "luastateptr.hpp"
 #include "scriptscontainer.hpp"
 #include "utf8.hpp"
@@ -235,6 +236,9 @@ namespace LuaUtil
                 sol["unpack"] = sol["table"]["unpack"];
             else if (sol["table"]["unpack"] == sol::nil)
                 sol["table"]["unpack"] = sol["unpack"];
+            // MP/web: the browser runs Lua 5.4, the scripts are written for LuaJIT (finding 420).
+            if (LUA_VERSION_NUM >= 503)
+                sol.script(sLua51Compat);
             if (LUA_VERSION_NUM <= 501)
             {
                 sol.script(R"(
