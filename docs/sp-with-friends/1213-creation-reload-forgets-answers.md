@@ -8,7 +8,7 @@
 - **Live, 2026-12-10:** one new player reloaded 20.9 minutes into creation, and once more 5.3 minutes in.
 - **Why it starts again:** no written decision asks for it. It came with e897bdf23 (2026-07-31): a save written in the middle
   of the opening came back as a half-made character in a script that was already past the step. The steps live in the local
-  variables of nine scripts on the people, doors and barrels of three places, so that reason still holds, and findings
+  variables of twelve scripts on the people, doors and barrels of three places, so that reason still holds, and findings
   552 and 553 are built on it. It is kept.
 - **What a reload loses, by step:**
 
