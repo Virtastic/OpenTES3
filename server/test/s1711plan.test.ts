@@ -110,6 +110,29 @@ test('_wgproof editUrl keeps valueless switches and the fragment', { skip }, asy
   assert.deepEqual(w.limitsOf(['x', '[gpu] limits: maxTextureDimension2D=16384 (adapter 16384)']), { max: 16384, adapter: 16384, line: '[gpu] limits: maxTextureDimension2D=16384 (adapter 16384)' });
 });
 
+test('_wgproof keeps the page lines #log has dropped, and tells a void from a drawn frame', { skip }, async () => {
+  const w = await load(join(DIR, '_wgproof.mjs'));
+  let seen: ((ms: any[]) => void) | null = null;
+  const watched: string[] = [], logEl = { id: 'log', textContent: '' };
+  class MutationObserver { constructor(f: (ms: any[]) => void) { seen = f; } observe(o: any): void { watched.push(o.id); } disconnect(): void { /* the test calls it */ } }
+  const page: Record<string, any> = { MutationObserver, document: { id: 'document', getElementById: () => logEl }, JSON };
+  page.window = page;
+  vm.runInNewContext(w.KEEP_PAGE_LINES, page);
+  const add = (...t: string[]) => seen!([{ target: logEl, addedNodes: t.map((textContent) => ({ textContent })) }]);
+  add('[renderer] webgl2 (x)\n', 'plain\n');
+  add('[gpu] later\n');
+  logEl.textContent = 'plain\n[gpu] later\n'; // the renderer line is past the 400
+  assert.deepEqual(watched, ['document', 'log']);
+  const c = { eval: async (e: string) => vm.runInNewContext(e, page) };
+  assert.deepEqual(await w.pageLines(c), ['[renderer] webgl2 (x)', '[gpu] later', 'plain', '']);
+  page.__pageKept = undefined;
+  assert.deepEqual(await w.pageLines(c), ['plain', '[gpu] later', '']);
+  assert.match(readFileSync(PAGE, 'utf8'), /while \(logEl\.childNodes\.length > 400\)/);
+  const f = (colours: number, dominant: number, meanLum: number) => w.notScene({ colours, dominant, meanLum });
+  assert.deepEqual([f(85, 0.4, 60), f(199, 0.24, 49), f(241, 0.56, 15.9)], ['', '', '']); // real frames of past runs
+  for (const v of [f(206, 0.93, 6), f(190, 0.95, 120), f(20, 0.5, 30)]) assert.match(v, /not a rendered scene/);
+});
+
 test('s1716: the scan exemplar records are the ones placed', { skip }, async () => {
   const s = await load(fileOf('s1716'));
   const placed = s.VIEWS.filter((v: any) => v.place).map((v: any) => v.place);

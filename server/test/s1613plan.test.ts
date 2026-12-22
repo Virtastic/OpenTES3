@@ -47,8 +47,8 @@ function pageFns() {
 test('s1613: one scenario of that id, both legs and the allowance wired', { skip }, () => {
   assert.equal(readdirSync(DIR).filter((n) => /^s1613-/.test(n)).length, 1);
   const s = readFileSync(FILE, 'utf8');
-  assert.match(s, /launchClient\('fb-nogpu', '&renderer=webgpu', \{[^}]*newDocScript: NO_GPU_SCRIPT, allowRendererFallback: ALLOW \}/);
-  assert.match(s, /launchClient\('fb-lost', '', \{ \.\.\.JOIN, renderer: 'webgpu' \}\)/);
+  assert.match(s, /launchClient\('fb-nogpu', '&renderer=webgpu', \{[^}]*newDocScript: NO_GPU_SCRIPT \+ KEEP_PAGE_LINES, allowRendererFallback: ALLOW \}/);
+  assert.match(s, /launchClient\('fb-lost', '', \{ \.\.\.JOIN, renderer: 'webgpu', newDocScript: KEEP_PAGE_LINES \}\)/);
   assert.match(s, /window\.omwWebGpuDeviceLost\(1, /);
   assert.ok(!/allowRendererFallback/.test(s.slice(s.indexOf("'fb-lost'"))), 'leg 2 boot must keep the default stop-on-fallback');
   const h = readFileSync(HARNESS, 'utf8');
