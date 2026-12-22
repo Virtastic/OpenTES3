@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,8 +18,8 @@ const skip = !existsSync(join(TOOL, 'build.sh')) ? 'wasm-build/ is not part of t
     : spawnSync('g++', ['--version']).status !== 0 ? 'no g++' : false;
 
 type Frame = { what: string; kept: number; draws: number; picture: string };
-function run(dir: string, mode: string): Frame[] {
-  const out = execFileSync('./scene_keep', [mode, 'wgsl'], { cwd: dir, encoding: 'utf8' });
+function run(dir: string, mode: string, story: string[] = []): Frame[] {
+  const out = execFileSync('./scene_keep', [mode, 'wgsl', ...story], { cwd: dir, encoding: 'utf8' });
   return [...out.matchAll(/^frame \d+ (\S+) kept=(\d+)\/(\d+) picture=(\w+)$/gm)]
     .map((m) => ({ what: m[1]!, kept: Number(m[2]), draws: Number(m[3]), picture: m[4]! }));
 }
@@ -54,7 +54,38 @@ test('finding 1321: a mesh or texture streamed in or out refuses no draw that do
       best = short.length ? short.map((f) => `${f.what} ${f.kept} of ${may(f)}`).join(', ') : 'exact';
     }
     assert.equal(best, 'exact');
+    second(dir);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// What else can change under a kept draw, with the pass batched, the arenas and the fast bind on as in the game. The tool
+// itself ends the run when a released bind group is bound or a destroyed texture or buffer is submitted.
+function second(dir: string): void {
+  const full = run(dir, 'full', ['more']), at = (f: Frame[], what: string) => f.filter((x) => x.what === what);
+  assert.equal(full.length, 32);
+  assert.equal(new Set(full.map((x) => x.picture)).size, 10, 'the pictures tell the events apart');
+  for (const mode of ['epochs', 'names']) {
+    const got = run(dir, mode, ['more']);
+    for (const [i, f] of full.entries())
+      assert.equal(got[i]!.picture, f.picture, `${mode}, frame ${i + 1}: ${f.what}: the picture of drawing everything in full`);
+    // and it is kept draws that made them: a value moved in place, both grown arenas, the ghost's second and third frame
+    for (const f of [...at(got, 'a-value-moves'), ...at(got, 'depth-first-then-colour').slice(1)]) assert.equal(f.kept, f.draws, `${mode}: ${f.what}`);
+    assert.equal(at(got, 'the-arenas-grow')[0]!.kept, 120);
+    assert.equal(at(got, 'drawn-into-a-second-target')[0]!.kept, 0, 'another target is another draw');
+    assert.equal(at(got, 'the-late-ones-are-ready')[0]!.kept, 116, 'what waited for its pipeline was not kept without it');
+    assert.equal(got[31]!.kept, 120);
+  }
+}
+
+test('finding 1321: whatever moves an epoch says what moved, or a kept draw is stale', { skip }, () => {
+  const src = readFileSync(join(TOOL, '..', '..', 'wgpu_scene.cpp'), 'utf8').split('\n');
+  const bare = src.flatMap((l, i) => /\+\+(I\.|mImpl->)?(recordEpoch|bindGroupEpoch|texGen)\b/.test(l)
+    && !src.slice(i - 2, i + 3).some((x) => /\bmoved\.(one|all)\(/.test(x)) ? [l.trim()] : []);
+  // releaseTex alone: its caller has put the views on the list purgeReleasedViews goes by, which names the groups.
+  assert.equal(bare.length, 1, bare.join('\n'));
+  assert.match(bare[0]!, /purgeReleasedViews/);
+  const calls = src.filter((l) => /\breleaseTex\(/.test(l) && !/void releaseTex\(/.test(l));
+  assert.equal(calls.length, 1, 'only releaseTexKeepingBindGroups may call it');
 });

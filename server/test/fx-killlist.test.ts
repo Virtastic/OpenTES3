@@ -76,13 +76,14 @@ test('omwFxSearch: a listed effect reads as ?x=0, an explicit ?x= wins', opts, (
   assert.deepEqual(omwFxOffNorm({ off: 'ssao' }), []);
 });
 
-test('827, 829: the kill list reaches the engine\'s own switches through the flags it reads', opts, () => {
+test('827, 829, 1420: the kill list reaches the engine\'s own switches through the flags it reads', opts, () => {
   const { omwFxSearch, omwGpuSwitches } = lib();
   const flags = (search: string, off: string[]): Record<string, unknown> => { const g = {}; omwGpuSwitches(omwFxSearch(search, off), g); return g; };
   assert.deepEqual(flags('?x=1', []), {}, 'nothing listed: the engine keeps its defaults');
   assert.deepEqual(flags('', ['wgappear', 'ssao']), { __omwWgpuAppear: false });
   assert.deepEqual(flags('', ['wgfadehold']), { __omwFadeHold: false });
-  assert.deepEqual(flags('?wgappear=1', ['wgappear']), {}, 'an explicit ?wgappear=1 keeps it on');
+  assert.deepEqual(flags('', ['wgkeep']), { __omwWgpuKeep: false });
+  assert.deepEqual([flags('?wgappear=1', ['wgappear']), flags('?wgkeep=1', ['wgkeep'])], [{}, {}], 'an explicit ?wgappear=1 or ?wgkeep=1 keeps it on');
   srcMatch(html, /window\.__omwFx = \{ off: __fxOff \}; omwGpuSwitches\(__fxQ, window\);/);
 });
 

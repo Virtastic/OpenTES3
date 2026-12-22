@@ -6,8 +6,11 @@
 //   scene_keep full     every draw in full in every frame
 //   scene_keep names    kept draws, refused only for what they name
 //   scene_keep epochs   kept draws, all refused when anything moved (?wgkeepnames=0)
+// A third argument "more": the second story (finding 1420's review), what else can change under a kept draw: a value, the
+// uniform ring and the arenas growing, a second target, a body drawn for its depth and then its colour, a render target
+// taken away, more bind groups than the cache holds.
 // Per frame: "frame N <what happened> kept=K/D picture=H". The picture is a hash over every draw's pipeline, buffers,
-// draw arguments, the bytes of its uniform blocks and the texels of its textures as they are at the submit, so the
+// draw arguments, the bytes of its buffers and uniform blocks and the texels of its textures as they are at the submit, so the
 // three runs must print the same pictures (server/test/scenekeep.test.ts).
 #include "wg_rtscope.hpp"
 #include "wgpu_scene.hpp"
@@ -19,6 +22,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -35,7 +39,13 @@
 #define wgpuRenderPassEncoderSetIndexBuffer unusedSetIndexBuffer
 #define wgpuRenderPassEncoderSetPipeline unusedSetPipeline
 #define wgpuRenderPassEncoderSetVertexBuffer unusedSetVertexBuffer
+#define wgpuCommandEncoderCopyBufferToBuffer unusedCopyBuffer
+#define wgpuBufferDestroy unusedBufferDestroy
+#define wgpuTextureDestroy unusedTextureDestroy
 #include "../scene-bench/stubs.cpp"
+#undef wgpuCommandEncoderCopyBufferToBuffer
+#undef wgpuBufferDestroy
+#undef wgpuTextureDestroy
 #undef wgpuDeviceCreateBindGroup
 #undef wgpuBindGroupRelease
 #undef wgpuDeviceCreateTexture
@@ -52,6 +62,7 @@
 namespace
 {
     std::string gMode;
+    bool gShipped = false; // the second story: the pass batched, the arenas and the fast bind on, as in the game
     std::uint64_t fold(std::uint64_t h, const void* p, std::size_t n)
     {
         for (std::size_t i = 0; i < n; ++i)
@@ -83,6 +94,18 @@ namespace
     } gBound;
     std::vector<Bound> gDraws;
     std::uint64_t gPicture = 0;
+    std::vector<WGPUCreateRenderPipelineAsyncCallbackInfo> gCompiling;
+    std::set<const void*> gDestroyed;
+    std::map<WGPURenderPipeline, std::uint32_t> gPipelines; // by the order they were first drawn with
+    bool gCopied = false; // the next submit is an arena's growth, not the frame's
+    omw::wg::rtguard::Owner gOwner;
+    void living(const void* what, const char* name)
+    {
+        if (!gDestroyed.count(what))
+            return;
+        std::printf("FAIL: a destroyed %s is submitted\n", name);
+        std::exit(1);
+    }
 }
 
 // What the bench's stubs do not have yet.
@@ -94,8 +117,9 @@ extern "C" WGPUFuture wgpuDevicePopErrorScope(WGPUDevice, WGPUPopErrorScopeCallb
     return {};
 }
 extern "C" WGPUFuture wgpuDeviceCreateRenderPipelineAsync(
-    WGPUDevice, const WGPURenderPipelineDescriptor*, WGPUCreateRenderPipelineAsyncCallbackInfo)
+    WGPUDevice, const WGPURenderPipelineDescriptor*, WGPUCreateRenderPipelineAsyncCallbackInfo cb)
 {
+    gCompiling.push_back(cb); // ready when the story says so
     return {};
 }
 namespace omw::wg
@@ -103,7 +127,7 @@ namespace omw::wg
     std::uint64_t maxBufferSize() { return 0; }
     namespace rtguard
     {
-        void setOwner(const Owner&) {}
+        void setOwner(const Owner& o) { gOwner = o; }
         Caps caps() { return {}; }
         bool halted() { return false; }
         void frameOpened() {}
@@ -119,6 +143,9 @@ int hostAsmInt(const char* code)
 {
     if (std::strstr(code, "wgkeepnames"))
         return gMode == "epochs" ? 0 : 1;
+    for (const char* shipped : { "batch", "Batch", "arena", "Arena", "fastbind", "FastBind" })
+        if (gShipped && std::strstr(code, shipped))
+            return -1; // nothing said: on
     return 0;
 }
 extern "C" double emscripten_get_now() { return 0.0; }
@@ -149,6 +176,18 @@ extern "C" void wgpuQueueWriteBuffer(WGPUQueue, WGPUBuffer b, uint64_t offset, c
         v.resize(offset + n);
     std::memcpy(v.data() + offset, p, n);
 }
+extern "C" void wgpuCommandEncoderCopyBufferToBuffer(
+    WGPUCommandEncoder, WGPUBuffer from, uint64_t, WGPUBuffer to, uint64_t, uint64_t)
+{
+    gBuffers[to] = gBuffers[from]; // (submitted at once, from its start to its start)
+    gCopied = true;
+}
+extern "C" void wgpuBufferDestroy(WGPUBuffer b)
+{
+    gDestroyed.insert(b);
+    gBuffers.erase(b);
+}
+extern "C" void wgpuTextureDestroy(WGPUTexture t) { gDestroyed.insert(t); }
 extern "C" void wgpuRenderPassEncoderSetPipeline(WGPURenderPassEncoder, WGPURenderPipeline p) { gBound.pipeline = p; }
 extern "C" void wgpuRenderPassEncoderSetBindGroup(
     WGPURenderPassEncoder, uint32_t at, WGPUBindGroup g, size_t n, const uint32_t* offsets)
@@ -177,12 +216,25 @@ extern "C" void wgpuRenderPassEncoderDrawIndexed(
 }
 extern "C" void wgpuQueueSubmit(WGPUQueue, size_t, const WGPUCommandBuffer*)
 {
+    if (gCopied)
+    {
+        gCopied = false;
+        return;
+    }
     std::uint64_t h = 1469598103934665603ull;
+    const auto bytes = [&](WGPUBuffer b, std::uint64_t from, std::uint64_t n) {
+        living(b, "buffer");
+        const std::vector<unsigned char>& v = gBuffers[b];
+        h = from + n <= v.size() ? fold(h, v.data() + from, n) : foldValue(h, 0xbadbadull);
+    };
     for (const Bound& d : gDraws)
     {
-        h = foldValue(foldValue(foldValue(h, d.pipeline), d.index), d.args);
+        const auto pipeline = gPipelines.emplace(d.pipeline, static_cast<std::uint32_t>(gPipelines.size())).first->second;
+        h = foldValue(foldValue(foldValue(h, pipeline), d.args[0]), d.args[1]);
+        bytes(d.index, d.args[2] * 2ull, d.args[0] * 2ull);
+        // the first twelve vertices of the draw (a stride of 20: position and texture coordinate), what else it reads
         for (const auto& [slot, b] : d.vertex)
-            h = foldValue(foldValue(h, b.first), b.second);
+            bytes(b.first, slot == 0 ? b.second + d.args[3] * 20ull : b.second, slot == 0 ? 240 : 4);
         for (const auto& [at, group] : d.groups)
         {
             std::size_t dynamic = 0;
@@ -197,6 +249,8 @@ extern "C" void wgpuQueueSubmit(WGPUQueue, size_t, const WGPUCommandBuffer*)
                     else
                         h = foldValue(h, 0xbadbadull);
                 }
+                if (e.view)
+                    living(gViews[e.view], "texture");
                 if (e.view)
                     h = foldValue(h, gTexels[gViews[e.view]]);
             }
@@ -313,12 +367,30 @@ namespace
         int texture = 0;
         std::uint64_t version = 1;
         KeptDraw kept;
+        std::map<int, KeptDraw> parts; // one for each other state it is drawn under, as the bridge's slots
     };
+    // What the bridge does before drawKept (keepDraw): the values that moved are handed to the record.
+    void handMoved(KeptDraw& k)
+    {
+        for (std::uint32_t i = 0; i < k.sources.size(); ++i)
+        {
+            KeptDraw::Source& s = k.sources[i];
+            const auto* u = static_cast<const Uniform*>(s.value.source);
+            if (!u || u->version == s.value.version)
+                continue;
+            s.value.version = u->version;
+            s.value.token = 0;
+            if (!s.dirty)
+                k.dirtyList.push_back(i);
+            s.dirty = true;
+        }
+    }
 }
 
 int main(int argc, char** argv)
 {
     gMode = argc > 1 ? argv[1] : "names";
+    gShipped = argc > 3;
     Scene& scene = Scene::instance();
     scene.setWgslRoot(argc > 2 ? argv[2] : "wgsl");
     constexpr int kMeshes = 120, kTextures = 12;
@@ -347,9 +419,11 @@ int main(int argc, char** argv)
     std::map<std::string, Uniform> uniforms;
     const char vs = 0, fs = 0;
     int kept = 0;
-    const auto draw = [&](Mesh& m) {
+    enum Part { Whole, Depth, Colour, Late }; // Late + n: a state no draw had before
+    const auto draw = [&](Mesh& m, int part = Whole) {
+        KeptDraw& record = part == Whole ? m.kept : m.parts[part];
         const Inputs inputs(uniforms, m.matrix, &textures[static_cast<std::size_t>(m.texture)]->src);
-        if (gMode != "full" && m.kept.valid && scene.drawKept(m.kept, inputs))
+        if (gMode != "full" && record.valid && (handMoved(record), scene.drawKept(record, inputs)))
         {
             ++kept;
             return;
@@ -374,14 +448,149 @@ int main(int argc, char** argv)
         d.geometryId = &m;
         d.geometryVersion = m.version;
         d.gl.depthTest = true;
+        if (part == Depth)
+            d.gl.colorMask = { false, false, false, false };
+        else if (part == Colour)
+        {
+            d.gl.blend = true;
+            d.gl.depthWrite = false;
+            d.gl.depthFunc = 0x0203; // GL_LEQUAL
+        }
+        else if (part >= Late)
+        {
+            d.gl.polygonOffset = true;
+            d.gl.offsetUnits = static_cast<float>(part);
+        }
         d.inputs = &inputs;
-        d.record = gMode == "full" ? nullptr : &m.kept;
+        d.record = gMode == "full" ? nullptr : &record;
         scene.draw(d);
     };
     PassTarget target;
     target.surface = true;
     target.clearColor = target.clearDepth = true;
     const auto streamed = [&](int n) -> Mesh& { return *meshes[static_cast<std::size_t>(kMeshes + n)]; };
+    if (argc > 3)
+    {
+        TextureSource shown, away; // a render target ten meshes show, and one drawn into
+        for (TextureSource* t : { &shown, &away })
+        {
+            t->id = t;
+            t->version = 1;
+            t->width = t->height = 64;
+            t->renderTarget = true;
+            t->internalFormat = t == &shown ? 0x8058 : 0x881A;
+            t->wantsMips = false;
+            t->sampler.mipmapped = false;
+        }
+        PassTarget second;
+        second.surface = false;
+        second.color = { &away };
+        second.width = second.height = 64;
+        second.clearColor = true;
+        textures[5]->src = shown;
+        textures[5]->src.id = &shown;
+        Mesh big; // fills the vertex and the uint16 index arena
+        for (int v = 0; v < 1000000; ++v)
+        {
+            big.pos.insert(big.pos.end(), { 1.f, 2.f, 3.f });
+            big.uv.insert(big.uv.end(), { 4.f, 5.f });
+        }
+        big.idx.assign(2200000, 7);
+        std::fill(std::begin(big.matrix), std::end(big.matrix), 3.f);
+        // The record goes with each of these: their matrix or texture is another one in every draw.
+        const auto once = [&](Mesh& m) {
+            m.kept.valid = false;
+            draw(m);
+        };
+        for (int f = 1; f <= 32; ++f)
+        {
+            const char* what = "still";
+            if (f == 4 || f == 5)
+            {
+                what = "a-value-moves";
+                Uniform& sun = uniforms[f == 4 ? "sun_diffuse" : "LightBuffer"];
+                sun.f[1] += 1.f;
+                ++sun.version;
+            }
+            else if (f == 7)
+                what = "the-uniform-ring-grows";
+            else if (f == 10)
+                what = "the-arenas-grow";
+            else if (f == 13)
+                what = "drawn-into-a-second-target";
+            else if (f >= 16 && f <= 18)
+                what = "depth-first-then-colour";
+            else if (f == 21)
+            {
+                what = "a-shown-target-is-dropped";
+                gOwner.drop(gOwner.user, omw::wg::rtguard::Target::Rtt, &shown);
+            }
+            else if (f == 23)
+            {
+                what = "more-bind-groups-than-are-kept";
+                for (int i = 0; i < 8300; ++i)
+                {
+                    textures.push_back(std::make_unique<Texture>());
+                    textures.back()->make(i);
+                }
+            }
+            else if (f == 25)
+            {
+                what = "a-shown-target-is-resized";
+                textures[5]->src.width = textures[5]->src.height = 128;
+                ++textures[5]->src.version;
+            }
+            else if (f == 27)
+                what = "six-new-pipelines"; // two are made at once, the others when they are ready
+            else if (f == 29)
+            {
+                what = "the-late-ones-are-ready";
+                for (const auto& cb : std::exchange(gCompiling, {}))
+                    cb.callback(WGPUCreatePipelineAsyncStatus_Success, fake<WGPURenderPipeline>(), {}, cb.userdata1, cb.userdata2);
+            }
+            kept = 0;
+            if (!scene.beginFrame(static_cast<std::uint64_t>(f)))
+            {
+                std::printf("FAIL: beginFrame\n");
+                return 1;
+            }
+            int extra = 0;
+            if (f == 13)
+            {
+                scene.beginPass(second);
+                for (int i = 0; i < kMeshes; ++i, ++extra)
+                    draw(*meshes[static_cast<std::size_t>(i)]);
+            }
+            scene.beginPass(target);
+            gBound = Bound();
+            for (int i = 0; i < kMeshes; ++i)
+            {
+                Mesh& m = *meshes[static_cast<std::size_t>(i)];
+                if (f == 10 && i == 60)
+                    ++extra, once(big);
+                if (f == 7 && i == 60)
+                    for (int n = 0; n < 17000; ++n, ++extra)
+                    {
+                        streamed(0).matrix[0] = static_cast<float>(n);
+                        once(streamed(0));
+                    }
+                if (f == 23 && i == 60)
+                    for (int n = 0; n < 8300; ++n, ++extra)
+                    {
+                        streamed(1).texture = kTextures + 20 + n;
+                        once(streamed(1));
+                    }
+                const bool twice = f >= 16 && f <= 18 && i < 20;
+                if (twice)
+                    ++extra, draw(m, Depth);
+                draw(m, twice ? Colour : f >= 27 && i < 6 ? Late + i : Whole);
+            }
+            scene.endFrame();
+            std::printf("frame %d %s kept=%d/%d picture=%016llx\n", f, what, kept, kMeshes + extra,
+                static_cast<unsigned long long>(gPicture));
+        }
+        return 0;
+    }
     for (int f = 1; f <= 14; ++f)
     {
         const char* what = "still";

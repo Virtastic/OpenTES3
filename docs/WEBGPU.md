@@ -237,7 +237,7 @@ into `_omw_wg_glq_plan` resolve (it is `EMSCRIPTEN_KEEPALIVE`; with `OMW_CLOSURE
   are for, as before finding 827. `?wgfadehold=0` / `globalThis.__omwFadeHold = false`: the black lifts at once, as before
   finding 829. `?wgshipped=0`: the shipped list is not fetched; `?wgprewarm=0`: nothing is prepared at all. The server's live
   kill list turns any of the first three off for every browser at its next page load: `[fx] off = ["wgappear"]`,
-  `["wgfadehold"]`, `["wgshipped"]`, then a restart of the server.
+  `["wgfadehold"]`, `["wgshipped"]`, then a restart of the server. `["wgkeep"]` (finding 1420) is `?wgkeep=0` for everybody.
 - **To look at it:** `Module._omw_wgpu_picture_waiting()` is 1 when the last frame left something out;
   `_omw_wgpu_pipelines_async(0..3)`: pending, started, draws left out, failed. Scenarios s2093, s2094.
 - **A hidden tab** draws one frame a second (`misc/hiddendraw.hpp`); `globalThis.__omwDrawHidden = true` draws them all.

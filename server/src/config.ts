@@ -1056,13 +1056,14 @@ export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'f
 
 /** OT3-1065: the graphics overhaul's looks, indoors too: play/index.html omwOutdoorLooks() (keep in step). */
 export const OUTDOOR_FX = [
-  'ghosts', // people at another stage of a quest
   'lampamb', 'lampshadow', 'moonlight', 'suncap', 'daycolour', 'contact', // lamps, moon and shadows
   'smaa', // edges
-  'distland', 'seastate', 'shore', 'stars', 'grasstint', 'wind', 'grain', 'relief', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'plume', 'watercut', 'rainlite', 'animblend',
+  'distland', 'seastate', 'shore',
+  'ghosts', // people at another stage of a quest
+  'stars', 'grasstint', 'wind', 'grain', 'relief', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'plume', 'watercut', 'rainlite', 'animblend',
 ] as const;
-/** Findings 827, 829, 830: not looks, but the WebGPU path's off switches: play/index.html omwGpuSwitches (keep in step). */
-export const WEBGPU_FX = ['wgappear', 'wgfadehold', 'wgshipped'] as const;
+/** Findings 827, 829, 830, 1420: not looks, but the WebGPU path's off switches: play/index.html omwGpuSwitches (keep in step). */
+export const WEBGPU_FX = ['wgappear', 'wgfadehold', 'wgkeep', 'wgshipped'] as const;
 /** OT3-1743: the look effects [fx] off may name: play/index.html OMW_FX_EFFECTS (keep in step). */
 export const FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass', ...WEBGPU_FX, ...OUTDOOR_FX] as const;
 
