@@ -69,7 +69,9 @@ export type Fact =
   // `id` names the fork (phase/fork.ts): everyone forked together holds the same id and so the
   // same peer key; two forks of one actor never share a phase. Becomes `dead` when the copy
   // dies, and is cleared when the fight is abandoned (the variant retired) or on a restart.
-  | { t: 'forked'; id: string; under?: Fact };
+  // Finding 771: `fell` = their copy is dead already and the fight goes on with somebody else: `dead` as soon as it ends,
+  // however it does.
+  | { t: 'forked'; id: string; fell?: true; under?: Fact };
 
 export type CellFacts = Record<string, Fact>;
 
@@ -105,7 +107,7 @@ export function validFact(f: unknown): f is Fact {
       && (o['id'] === undefined || (typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64));
     case 'invDelta': return validItems(o['items']);
     case 'lock': return Number.isInteger(o['level']) && (o['level'] as number) >= 0 && (o['items'] === undefined || validItems(o['items']));
-    case 'forked': return typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64;
+    case 'forked': return typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64 && (o['fell'] === undefined || o['fell'] === true);
     default: return false;
   }
 }
@@ -502,8 +504,9 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
   const locks = body['locks'] as Record<string, unknown>;
   const hide = (r: string) => { enabled.delete(r); disabled.add(r); };
   let corpses = false;
-  for (const r of refs.sort()) for (const f of layersOf(facts[r])) { // finding 760: the lowest layer first
-    if (crossCell(cellKey, facts[r]) && f.t === 'invDelta') continue; // it stands elsewhere: named there
+  for (const r of refs.sort()) for (const l of layersOf(facts[r])) { // finding 760: the lowest layer first
+    if (crossCell(cellKey, facts[r]) && l.t === 'invDelta') continue; // it stands elsewhere: named there
+    const f: Fact = l.t === 'forked' && l.fell ? { t: 'dead' } : l; // finding 771
     switch (f.t) {
       case 'dead':
         // Finding 690: what their own death script turned stays turned (a pose fact below wins).

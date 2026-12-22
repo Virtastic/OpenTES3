@@ -22,7 +22,7 @@ export const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 /** `actors`: ref index -> record id of the cell's quest actors (phase-refs.json). */
 export async function questWorld(t: test.TestContext, actors: Record<number, string>, opts: {
   storyKills?: Record<string, { quest: string; index: number }[]>; tables?: Record<string, unknown>;
-  content?: Body; config?: Record<string, unknown>; dataDir?: string; cell?: string } = {}) {
+  content?: Body; config?: Record<string, unknown>; dataDir?: string; cell?: string; peerName?: string } = {}) {
   const CELL = opts.cell ?? EXTERIOR;
   const dataDir = opts.dataDir ?? tmpDataDir();
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify(opts.content ?? {}));
@@ -36,8 +36,10 @@ export async function questWorld(t: test.TestContext, actors: Record<number, str
     configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 }, ...(opts.config ?? {}) },
   });
   if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
-  t.after(async () => { await server.flush(); await server.close(); });
-  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  let open = true;
+  const close = async (): Promise<void> => { if (!open) return; open = false; await server.flush(); await server.close(); };
+  t.after(close);
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, opts.peerName);
   t.after(() => peer.close());
   peer.sendCellChange(CELL, 4096, 4096, 0);
   const epoch = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as Body)['cellKey'] === CELL)).value as { epoch: number }).epoch;
@@ -69,5 +71,5 @@ export async function questWorld(t: test.TestContext, actors: Record<number, str
     server.social.partyAccept(of(b), of(a).accountKey);
     await settle(200);
   };
-  return { server, peer, epoch, dataDir, join, blow, fact, peerState, reread, party };
+  return { server, peer, epoch, dataDir, join, blow, fact, peerState, reread, party, close };
 }
