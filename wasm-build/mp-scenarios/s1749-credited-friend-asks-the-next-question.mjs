@@ -1,12 +1,13 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s1749: A FRIEND CREDITED A STAGE CAN ASK THE NEXT QUESTION (finding 470, OT3-1911). TR_KillGoblins, Fedris Hler:
-// "goblin army" writes 20, and its text is the only line of that stage that links "altmer trainers" (30) and "goblins" (40).
+// "goblin army" writes 20, and its text is the only line of that stage that links "altmer trainers" (30) and "goblins".
 // The engine teaches a linked topic to whoever READS the line; a party member is credited 20 and read nothing.
 //   1. A and B each hear of the recruits (10) and party up; A asks about the army (20); B is credited 20.
 //   2. B opens Fedris's window: "altmer trainers" is IN ITS LIST. No hook teaches it (converse() would, so the window is
 //      read here first). B asks it by a click: 30 by B's own line.
-//   3. B logs out and in: Fedris still offers "goblins", the other topic of A's line, and B's click writes 40.
+//   3. B logs out and in: Fedris still offers "goblins", the other topic of A's line, and answers it. His own line writes
+//      nothing (40 is what the rest of Mournhold says, "Goblins? In Mournhold?", never he).
 // THE SEAMS (logged): "new recruits" taught by topic: when the greeting does not link it.
 // RETAIL DATA (Morrowind + Tribunal) + the scanner's tables of OT3-1911 (peer rebuild) + managed peer + TEST_HOOKS.
 // Pinned by server/test/s1741plan.test.ts. Unrun at commit time.
@@ -26,7 +27,7 @@ export const ASK = [
   { topic: 'new recruits', info: '12366207102559928084', stage: 10 },
   { topic: 'goblin army', info: '3152315133273668049', stage: 20 },
   { topic: 'altmer trainers', info: '2080483792882917730', stage: 30 },
-  { topic: 'goblins', info: '14253327322505112419', stage: 40 },
+  { topic: 'goblins', info: '31175272302842530884' },
 ];
 
 /** Open Fedris's window, require `ask.topic` in the list the player sees, and ask it by a click. */
@@ -34,7 +35,7 @@ async function askUntaught(ctx, c, ask, why) {
   const r = await converse(ctx, c, FEDRIS, [], { side: Math.PI, keepOpen: true });
   assert.ok((r.topics ?? []).includes(ask.topic), `${c.name}: Fedris does not offer "${ask.topic}" ${why} (offered ${JSON.stringify(r.topics)}): finding 470`);
   await pickTopic(c, ask.topic, { expectInfo: ask.info });
-  await reaches(c, Q, ask.stage, `"${ask.topic}" (INFO ${ask.info})`);
+  if (ask.stage) await reaches(c, Q, ask.stage, `"${ask.topic}" (INFO ${ask.info})`);
   await goodbye(c).catch(() => {});
 }
 

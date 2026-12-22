@@ -183,11 +183,20 @@ test('s1748: KarrodMovement is started by the King\'s line and has an order that
 test('s1749: only the line that writes TR_KillGoblins 20 links the next topics at that stage, and the tables hand them on', { skip: skip || skipWithout(scenarioFile('s1749')) }, async () => {
   const { db, files } = await retail();
   const { scan, topicLinks } = await import('../tools/scan-quests.mjs' as string) as { scan: (f: string[]) => { quests: Record<string, { topics?: Record<string, string[]> }> }; topicLinks: (db: unknown, i: unknown) => string[] };
-  const m = await scenarioExports(scenarioFile('s1749')!) as { ROOM: string; FEDRIS: string; Q: string; ASK: { topic: string; info: string; stage: number }[] };
+  const m = await scenarioExports(scenarioFile('s1749')!) as { ROOM: string; FEDRIS: string; Q: string; ASK: { topic: string; info: string; stage?: number }[] };
   assert.match(journeyText(), journeyRow('s1749'));
   assert.ok(placesOf(db, m.FEDRIS).some((p) => p.cell === m.ROOM.toLowerCase()), 'Fedris stands in the start cell');
   const lines = m.ASK.map((a) => ({ ...a, line: db.dials.get(a.topic)?.infos.get(a.info) }));
-  for (const a of lines) assert.match(a.line!.result, new RegExp(`Journal TR_KillGoblins ${a.stage}\\b`, 'i'), a.topic);
+  // The line HE answers with at that point, not only one that exists: his own "goblins" line stands before the city's (40).
+  const F = await import('../tools/dialogue-filter.mjs' as string) as { loadDialogue: (f: string[]) => unknown; answer: (db: unknown, q: object) => Ans };
+  const D = F.loadDialogue(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((x) => join(MW!, x)));
+  const st = { journal: {} as Record<string, number>, globals: {}, items: {}, dead: {}, disposition: {}, funcs: { PCCrimeLevel: 0, SameSex: 1, 42: 100, 49: 0 } };
+  for (const a of lines) {
+    assert.equal(F.answer(D, { npc: m.FEDRIS, topic: a.topic, cell: m.ROOM.toLowerCase(), state: st }).info, a.info, `${m.FEDRIS} on "${a.topic}" at ${st.journal[m.Q] ?? 0}`);
+    if (a.stage === undefined) { assert.doesNotMatch(a.line!.result, /journal/i, a.topic); continue; }
+    assert.match(a.line!.result, new RegExp(`Journal TR_KillGoblins ${a.stage}\\b`, 'i'), a.topic);
+    st.journal[m.Q] = a.stage;
+  }
   const given = topicLinks(db, lines[1]!.line);
   for (const a of lines.slice(2)) assert.ok(given.includes(a.topic), `the 20 line links "${a.topic}"`);
   const T = scan(files).quests[m.Q]?.topics?.['20'] ?? [];
