@@ -130,11 +130,16 @@ const PC_LOCALS = new Set(['onpcequip', 'onpcadd', 'onpcdrop', 'onpchitme', 'onp
 const COSMETIC_OPS = new Set(['playsound3d', 'playsound3dvp', 'playloopsound3d', 'playloopsound3dvp', 'stopsound',
   'playgroup', 'loopgroup']);
 // ...and the ONLY other words such a script may use: control flow and reads of the engine's own
-// local state. A whitelist on purpose: anything else (HurtStandingActor in `lava`, a Rotate, a
+// local state. A whitelist on purpose: anything else (a StartCombat, a Rotate, a
 // MessageBox) makes the script a world one, so a new command is never run twice by accident.
 const AMBIENT_WORDS = new Set([...COSMETIC_OPS, 'if', 'elseif', 'else', 'endif', 'while', 'endwhile', 'set', 'to',
   'return', 'and', 'or', 'menumode', 'cellchanged', 'getsoundplaying', 'getsecondspassed', 'random',
   'getcurrentweather', 'getdisabled', 'idle', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']);
+
+/** Finding 701: the hazards. Who they hurt is each engine's own matter (openmw/mwmp/hazard.hpp: a client
+ *  judges its own player and claims the loss, the peer everybody else), so a script that does this, and
+ *  otherwise only what an ambient one may, runs on both sides without hurting anybody twice. */
+const HAZARD_OPS = new Set(['hurtstandingactor', 'hurtcollidingactor']);
 
 /*
  * Finding 053 (OT3-1577): A DEATH-GATED SELF-DISABLE. The six Telvanni Mouths
@@ -567,6 +572,7 @@ export function analyzeScript(text, globalNames) {
   const playerSpells = new Set(); // OT3-616: CorprusOnPC's `player->AddSpell "Corprus"` on OnDeath
   const cosmetic = new Set();
   let onActivate = false, onDeath = false, addsTopic = false, other = false; // other: a word no ambient script uses
+  let hazard = false; // finding 701
   let otherRef = false; // OT3-777: a command on, or a write to, another object (`x->Cmd`, `Set x.var`)
   const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean);
   for (const line of lines) {
@@ -599,8 +605,9 @@ export function analyzeScript(text, globalNames) {
     if (line.includes('->')) { other = true; otherRef = true; }
     if (/^set\s+("[^"]*"|[^\s"]+)\.[^\s]/i.test(body)) otherRef = true; // `Set x.var` / `Set "x y".var`
     if (cmd && COSMETIC_OPS.has(cmd)) cosmetic.add(cmd);
+    if (cmd && HAZARD_OPS.has(cmd)) hazard = true; // finding 701
     for (const x of toks) {
-      if (x.w === undefined || locals.has(x.w) || /^[0-9.]+$/.test(x.w) || AMBIENT_WORDS.has(x.w)) continue;
+      if (x.w === undefined || locals.has(x.w) || /^[0-9.]+$/.test(x.w) || AMBIENT_WORDS.has(x.w) || HAZARD_OPS.has(x.w)) continue;
       other = true; // a ref.var read, a global, any other function or command
     }
     if (cmd === 'addtopic') addsTopic = true; // OT3-319: an OnDeath AddTopic is the killer's
@@ -629,7 +636,7 @@ export function analyzeScript(text, globalNames) {
   if (deathGatedSelfDisable(text)) player.add('dead-count');
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
-    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}) };
+    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}), ...(hazard ? { hazard: true } : {}) };
 }
 
 /** OT3-307: a world-only script that each engine may run for itself: it uses a sound or an
@@ -638,7 +645,7 @@ export function analyzeScript(text, globalNames) {
  *  (those need a causer), no OnActivate / OnDeath (those are forwarded for one player), and it
  *  is not carried by an actor (the peer animates actors; a client copy is a puppet). */
 export function isAmbient(a, onActor) {
-  return a.cosmetic.length > 0 && a.selfOnly && !onActor && !a.onActivate && !a.onDeath
+  return (a.cosmetic.length > 0 || a.hazard === true) && a.selfOnly && !onActor && !a.onActivate && !a.onDeath
     && a.refWrites.length === 0 && a.globalsWritten.length === 0 && a.starts.length === 0;
 }
 
@@ -1942,6 +1949,9 @@ export function phaseLocks(placed, refs) {
  *           animation groups on its own object (isAmbient): the 30-odd sound_* loops, a waving
  *           banner. Run on the peer only, nobody would hear or see them; every engine runs its
  *           own copy instead, and nothing travels.
+ *   both    (finding 701, why: hazard) the same, plus HurtStandingActor / HurtCollidingActor: each
+ *           client hurts its own player where its screen shows them in the lava or under the crusher,
+ *           the peer hurts every other body (openmw/mwmp/hazard.hpp).
  *   world   everything else that runs (why: world-only, plus on-activate / on-death when used).
  *           OnActivate alone is NOT a player read: activation is forwarded to the peer, which
  *           runs the object's script for whoever activated. Writes to references (Enable,
@@ -2050,7 +2060,7 @@ function classifyScripts(db, classes, overrides, analysis) {
       // finding 129 (OT3-1593): a container's own contents are the character's own copy.
       if (e.attachedTo.length && e.attachedTo.every((o) => db.kinds.get(o) === 'CONT') && readsOwnContents(db.scripts.get(id) ?? '')) why.push('container-view');
       if (why.length) run = 'client';
-      else if (isAmbient(a, db.actorAttached.has(id))) { run = 'both'; why = ['ambient']; }
+      else if (isAmbient(a, db.actorAttached.has(id))) { run = 'both'; why = [a.hazard ? 'hazard' : 'ambient']; }
       else {
         run = 'world'; why = ['world-only'];
         if (a.onActivate) why.push('on-activate');

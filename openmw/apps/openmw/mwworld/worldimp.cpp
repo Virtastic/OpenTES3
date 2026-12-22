@@ -92,6 +92,7 @@
 
 #include "../mwclass/door.hpp"
 
+#include "../mwmp/hazard.hpp"
 #include "../mwmp/puppets.hpp"
 #include "waterplane.hpp"
 
@@ -2489,6 +2490,56 @@ namespace MWWorld
         mPhysics->getActorsCollidingWith(object, actors);
     }
 
+    namespace
+    {
+        // Shared by HurtStandingActor and HurtCollidingActor. Who pays: mwmp/hazard.hpp (finding 701).
+        void hurtActors(const std::vector<MWWorld::Ptr>& actors, const ConstPtr& object, float healthPerSecond,
+            MWPhysics::PhysicsSystem& physics, const Ptr& player, bool godMode)
+        {
+            for (const Ptr& actor : actors)
+            {
+                MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+                if (stats.isDead())
+                    continue;
+
+                const ESM::RefNum ref = actor.getCellRef().getRefNum();
+                // A script only the peer runs (world class) has nobody else to hurt the players with.
+                const bool placedAvatar = MWMP::isSimPeer() && MWMP::avatarsPlaced() && MWMP::isAvatar(ref)
+                    && !MWMP::worldScriptRunning();
+                const MWMP::HazardPays pays = MWMP::hazardPays(
+                    placedAvatar, MWMP::isClient(), actor == player, MWMP::peerRulesBody(), MWMP::isPuppet(ref));
+                if (pays == MWMP::HazardPays::No)
+                    continue;
+
+                physics.markAsNonSolid(object);
+
+                if (actor == player && godMode)
+                    continue;
+
+                MWMechanics::DynamicStat<float> health = stats.getHealth();
+                const float loss = healthPerSecond * MWBase::Environment::get().getFrameDuration();
+                if (pays == MWMP::HazardPays::Claim && loss > 0.f)
+                    // never more than is left: a crusher's 9999999 is one death, not a debt
+                    MWMP::recordFall(std::min(loss, std::max(health.getCurrent(), 0.f)));
+                else
+                {
+                    health.setCurrent(health.getCurrent() - loss);
+                    stats.setHealth(health);
+                }
+
+                if (healthPerSecond > 0.0f)
+                {
+                    if (actor == player)
+                        MWBase::Environment::get().getWindowManager()->activateHitOverlay(false);
+
+                    auto healthDamage = ESM::RefId::stringRefId("Health Damage");
+                    if (!MWBase::Environment::get().getSoundManager()->getSoundPlaying(actor, healthDamage))
+                        MWBase::Environment::get().getSoundManager()->playSound3D(actor, healthDamage, 1.0f, 1.0f);
+                }
+            }
+        }
+    }
+
     void World::hurtStandingActors(const ConstPtr& object, float healthPerSecond)
     {
         if (MWBase::Environment::get().getWindowManager()->isGuiMode())
@@ -2496,31 +2547,7 @@ namespace MWWorld
 
         std::vector<MWWorld::Ptr> actors;
         mPhysics->getActorsStandingOn(object, actors);
-        for (const Ptr& actor : actors)
-        {
-            MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
-            if (stats.isDead())
-                continue;
-
-            mPhysics->markAsNonSolid(object);
-
-            if (actor == getPlayerPtr() && mGodMode)
-                continue;
-
-            MWMechanics::DynamicStat<float> health = stats.getHealth();
-            health.setCurrent(health.getCurrent() - healthPerSecond * MWBase::Environment::get().getFrameDuration());
-            stats.setHealth(health);
-
-            if (healthPerSecond > 0.0f)
-            {
-                if (actor == getPlayerPtr())
-                    MWBase::Environment::get().getWindowManager()->activateHitOverlay(false);
-
-                auto healthDamage = ESM::RefId::stringRefId("Health Damage");
-                if (!MWBase::Environment::get().getSoundManager()->getSoundPlaying(actor, healthDamage))
-                    MWBase::Environment::get().getSoundManager()->playSound3D(actor, healthDamage, 1.0f, 1.0f);
-            }
-        }
+        hurtActors(actors, object, healthPerSecond, *mPhysics, getPlayerPtr(), mGodMode);
     }
 
     void World::hurtCollidingActors(const ConstPtr& object, float healthPerSecond)
@@ -2530,31 +2557,7 @@ namespace MWWorld
 
         std::vector<Ptr> actors;
         mPhysics->getActorsCollidingWith(object, actors);
-        for (const Ptr& actor : actors)
-        {
-            MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
-            if (stats.isDead())
-                continue;
-
-            mPhysics->markAsNonSolid(object);
-
-            if (actor == getPlayerPtr() && mGodMode)
-                continue;
-
-            MWMechanics::DynamicStat<float> health = stats.getHealth();
-            health.setCurrent(health.getCurrent() - healthPerSecond * MWBase::Environment::get().getFrameDuration());
-            stats.setHealth(health);
-
-            if (healthPerSecond > 0.0f)
-            {
-                if (actor == getPlayerPtr())
-                    MWBase::Environment::get().getWindowManager()->activateHitOverlay(false);
-
-                auto healthDamage = ESM::RefId::stringRefId("Health Damage");
-                if (!MWBase::Environment::get().getSoundManager()->getSoundPlaying(actor, healthDamage))
-                    MWBase::Environment::get().getSoundManager()->playSound3D(actor, healthDamage, 1.0f, 1.0f);
-            }
-        }
+        hurtActors(actors, object, healthPerSecond, *mPhysics, getPlayerPtr(), mGodMode);
     }
 
     float World::getWindSpeed() const

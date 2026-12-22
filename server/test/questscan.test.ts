@@ -296,6 +296,7 @@ const runRecs = () => [
   scpt('drip', 'Begin Drip\nif ( CellChanged == 0 )\n  if ( GetSoundPlaying "Cave Drip" == 0 )\n    PlayLoopSound3DVP "Cave Drip", 1.0, 1.0\n  endif\nendif\nEnd'), acti('drip00', 'Drip'),
   scpt('banner', 'Begin Banner\nshort ran\nif ( MenuMode == 0 )\n  set ran to random 100\n  if ( ran < 30 )\n    PlayGroup, Idle2\n  endif\nendif\nEnd'), acti('flag', 'Banner'),
   scpt('hotlava', 'Begin HotLava\nif ( GetSoundPlaying "lava layer" == 0 )\n  PlayLoopSound3DVP "lava layer", 1.0, 1.0\nendif\nHurtStandingActor, 20.0\nEnd'), acti('lava00', 'HotLava'),
+  scpt('oiltrap', 'Begin OilTrap\nshort on\nif ( OnActivate == 1 )\n  set on to 1\nendif\nif ( on == 1 )\n  HurtStandingActor, 20.0\nendif\nEnd'), acti('oil00', 'OilTrap'),
   scpt('flies', 'Begin Flies\nif ( GetSoundPlaying "Flies" == 0 )\n  PlayLoopSound3DVP "Flies", 0.5, 1.0\nendif\nEnd'), npc('corpse', 'Flies'),
   scpt('creak', 'Begin Creak\nif ( OnActivate == 1 )\n  PlaySound3D "Door Creaky Open"\nendif\nEnd'), acti('gate', 'Creak'),
   scpt('steam', 'Begin Steam\nif ( machine.state == 1 )\n  PlayGroup Idle2\nendif\nEnd'), acti('steam00', 'Steam'),
@@ -358,8 +359,10 @@ test('run classes: a sound / animation group on its own object and nothing else 
   const c = run([runRecs()]).classes;
   assert.deepEqual([c.drip.run, c.drip.why, c.drip.analysis.cosmetic], ['both', ['ambient'], ['playloopsound3dvp']]);
   assert.deepEqual([c.banner.run, c.banner.why, c.banner.analysis.cosmetic], ['both', ['ambient'], ['playgroup']]);
-  // HurtStandingActor hurts whoever stands there: run twice it would hurt twice.
-  assert.deepEqual([c.hotlava.run, c.hotlava.why], ['world', ['world-only']]);
+  // Finding 701: each engine judges its own bodies (mwmp/hazard.hpp), so nobody is hurt twice.
+  assert.deepEqual([c.hotlava.run, c.hotlava.why, c.hotlava.analysis.hazard], ['both', ['hazard'], true]);
+  // ...but not one that does more: a switch that turns it on is the peer's.
+  assert.deepEqual([c.oiltrap.run, c.oiltrap.why], ['world', ['world-only', 'on-activate']]);
   // carried by an actor: the peer animates it, a client copy is a puppet
   assert.deepEqual([c.flies.run, c.flies.why], ['world', ['world-only']]);
   // an activation is forwarded for one player; the sound travels as a ScriptNote instead
@@ -413,7 +416,7 @@ test('run classes: every script has exactly one of world/client/both, and the re
     counts[t.classes[id].run] = (counts[t.classes[id].run] ?? 0) + 1;
   }
   assert.deepEqual(t.report.scriptRun.counts, counts);
-  assert.equal(t.report.scriptRun.reasons.unreferenced + (t.report.scriptRun.reasons.ambient ?? 0), counts.both);
+  assert.equal(t.report.scriptRun.reasons.unreferenced + (t.report.scriptRun.reasons.ambient ?? 0) + (t.report.scriptRun.reasons.hazard ?? 0), counts.both);
   srcMatch(t.stdout, /Run classes: world \d+, client \d+, both \d+; reasons: /);
 });
 
