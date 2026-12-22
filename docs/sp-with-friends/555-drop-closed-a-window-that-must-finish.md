@@ -9,5 +9,5 @@
 - **Who:** anyone in creation when the server restarts or the link drops. Several minutes of creation are spent in these windows. The jail and rest cases need a drop in a very short moment.
 - **Severity:** medium. Not seen live: no link dropped in the last 13 days except by closing or reloading the page.
 - **Fix:** the reset leaves the creation windows, a jail term and a rest open, closes what lies over them, and closes everything else as before (shared.closeSessionWindows).
-- **Left:** the hours of a jail term or a rest that ends while the link is down are not told to the server: the reconnect puts the server's clock back. A level-up window is still closed; the next rest opens it again.
+- **Left:** the page holds the game while it reconnects, so a jail term or a rest normally ends after the reconnect. If it ends in the moment before that hold, its hours are not told to the server and the clock goes back. A level-up window is still closed; the next rest opens it again.
 - **Proof:** Lua runner, "a session reset leaves a window that has to finish": five checks failed first. They run the reset's own line against a copy of the mode stack. What the engine then does with the windows is read from the C++; none of it was played. Engine rebake (client Lua). OT3-2006.
