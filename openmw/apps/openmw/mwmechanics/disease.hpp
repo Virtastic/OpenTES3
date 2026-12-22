@@ -25,7 +25,9 @@ namespace MWMechanics
     /// @param carrier The disease carrier.
     inline void diseaseContact(const MWWorld::Ptr& actor, const MWWorld::Ptr& carrier)
     {
-        if (!carrier.getClass().isActor() || carrier == getPlayer())
+        // OT3-1063 finding 434: NOR FROM A PLAYER'S AVATAR. On the sim peer a player's blows come from it, and it
+        // carries its owner's spellbook, diseases included: a sick player infected whoever they hit.
+        if (!carrier.getClass().isActor() || isPlayerOrAvatar(carrier))
             return;
 
         float fDiseaseXferChance = MWBase::Environment::get()
