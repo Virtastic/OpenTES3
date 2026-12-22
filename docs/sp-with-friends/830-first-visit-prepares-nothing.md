@@ -18,7 +18,8 @@
   - WebGL2 because of an old entry: a shader this build lacks is skipped, one that needs clip distances is replaced by its
     plain twin on a card without them, and errors stay in a scope of their own.
 - **Not covered:** the file in the repository is still empty: until s2096 has run and its list is committed, a first visit is as
-  before. Mournhold and the start on the prison ship are not on the tour. Whether 256 entries hold the whole tour, and how
+  before. Mournhold, the inside of the prison ship and the census office are not on the tour (the
+  step off the ship is). Whether 256 entries hold the whole tour, and how
   long the preparation takes on a small card, is not measured.
 - **Off switch:** `?wgshipped=0`, or `wgshipped` on the server's `[fx] off` list.
 - **Proof:** `webgpu-shippedlist.test.ts` and the "830" checks of `scene_logic_test.cpp`. Not run in a browser.

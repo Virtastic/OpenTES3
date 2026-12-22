@@ -35,6 +35,8 @@ const { noon, dusk, night } = HOURS;
  * have one (the override stays for the regions further out). `weather`: wait until this sky is there. `acts`: see s2096.
  */
 export const STOPS = [
+  // Where chargen_shipdoor puts a new character (Morrowind.esm): live, 39 to 60 pipelines were made in one frame there.
+  { name: 'ship-door', spot: { x: -8482, y: -73627, z: 320 }, yaw: 45, hour: noon },
   { ...STREET, name: 'seyda-noon', hour: noon, weather: WEATHER.clear, acts: ['windows', 'torch', 'weapon', 'spell'],
     sky: [['Bitter Coast Region', WEATHER.clear], ['Ascadian Isles Region', WEATHER.clear], ['West Gash Region', WEATHER.clear],
       ['Ashlands Region', WEATHER.ash], ['Hirstaang Forest Region', WEATHER.snow], ['Moesring Mountains Region', WEATHER.blizzard], ['Felsaad Coast Region', WEATHER.clear]] },
@@ -60,7 +62,7 @@ export const STOPS = [
   { ...at('solstheim-moesring-blizzard'), weather: WEATHER.blizzard },
   { ...at('solstheim-skaal'), hour: night },
 ];
-/** Four headings round, a little down, and one look up at the sky. */
+/** Four headings round from the stop's `yaw` (0 without one), a little down, and one look up at the sky. */
 export const LOOKS = [[0, 5], [90, 5], [180, 5], [270, 5], [270, -35]];
 /** Fewer than this from a whole tour: something was not drawn, or not on WebGPU. */
 export const MIN_RECORDS = 40;

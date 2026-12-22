@@ -74,7 +74,7 @@ async function visit(ctx, c, stop) {
   const p = await poseNow(c);
   if (!p) throw new Error('no pose mirror');
   if (stop.spot && Math.hypot(p.x - stop.spot.x, p.y - stop.spot.y) > 1_500) problems.push(`stands at ${Math.round(p.x)},${Math.round(p.y)}, not at the stop`);
-  for (const [yaw, pitch] of LOOKS) { await c.cmd(faceCommand(p, yaw, pitch)); await ctx.sleep(2_500); }
+  for (const [yaw, pitch] of LOOKS) { await c.cmd(faceCommand(p, (stop.yaw ?? 0) + yaw, pitch)); await ctx.sleep(2_500); }
   for (const act of stop.acts ?? []) await ACTS[act](ctx, c).catch((e) => problems.push(`${act}: ${errMsg(e)}`));
   if (problems.length) throw new Error(problems.join('; '));
 }

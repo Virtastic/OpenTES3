@@ -181,7 +181,8 @@ test('830: the recording tour: every part of the list, places and weathers that 
   assert.deepEqual(t.variantsOf('low, igpu').map((v: Any) => v.id), ['igpu', 'low']);
   assert.equal(t.variantsOf('').length, 4);
   assert.throws(() => t.variantsOf('lwo'), /no variant lwo/);
-  assert.equal(t.STOPS[0].name, 'seyda-noon'); assert.equal(t.STOPS[1].name, 'arrille');
+  assert.deepEqual(t.STOPS.slice(0, 3).map((s: Any) => s.name), ['ship-door', 'seyda-noon', 'arrille'], 'a new character steps off the prison ship first');
+  assert.equal(t.STOPS[0].yaw, 45, 'looking the way the door turns them');
   assert.equal(new Set(t.STOPS.map((s: Any) => s.name)).size, t.STOPS.length, 'one name each');
   const forced = new Map<string, number>();
   for (const s of t.STOPS) {
