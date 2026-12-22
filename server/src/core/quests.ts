@@ -2628,7 +2628,8 @@ export class Quests {
     if (this.isMenuWait(cellKey, ref, name, value)) return; // finding 171
     this.ctx.players.update(charId, (doc) => {
       const cells = (doc.memberVars ??= {});
-      const vars = (cells[cellKey] ??= {});
+      const f = doc.facts?.[cellKey]?.[ref.key]; // finding 742: named by its home cell, standing elsewhere for them
+      const vars = (cells[f?.t === 'moved' ? f.cell : cellKey] ??= {});
       const own = (vars[ref.key] ??= {});
       let total = 0;
       for (const c of Object.values(cells)) for (const v of Object.values(c)) total += Object.keys(v).length;
@@ -2650,19 +2651,25 @@ export class Quests {
     let moved = 0;
     for (const p of this.ctx.roster.inWorld()) {
       if (p.system === true || p.bot === true || !p.charId) continue;
-      if (this.ctx.players.getCached(p.charId)?.memberVars?.[fromCell]?.[refKey] === undefined) continue;
-      this.ctx.players.update(p.charId, (doc) => {
-        const cells = doc.memberVars;
-        const vars = cells?.[fromCell]?.[refKey];
-        if (!cells || vars === undefined) return;
-        const there = (cells[toCell] ??= {});
-        there[refKey] = { ...(there[refKey] ?? {}), ...vars };
-        delete cells[fromCell]![refKey];
-        if (Object.keys(cells[fromCell]!).length === 0) delete cells[fromCell];
-      });
-      moved++;
+      if (this.moveCharMemberVars(p.charId, fromCell, toCell, refKey)) moved++;
     }
     return moved;
+  }
+
+  /** OT3-1063 (finding 742): the same for one character: the NPC stands somewhere else in their world
+   *  now (their fact of it changed place), with everybody else's where it was. */
+  moveCharMemberVars(charId: string, fromCell: string, toCell: string, refKey: string): boolean {
+    if (this.ctx.players.getCached(charId)?.memberVars?.[fromCell]?.[refKey] === undefined) return false;
+    this.ctx.players.update(charId, (doc) => {
+      const cells = doc.memberVars;
+      const vars = cells?.[fromCell]?.[refKey];
+      if (!cells || vars === undefined) return;
+      const there = (cells[toCell] ??= {});
+      there[refKey] = { ...(there[refKey] ?? {}), ...vars };
+      delete cells[fromCell]![refKey];
+      if (Object.keys(cells[fromCell]!).length === 0) delete cells[fromCell];
+    });
+    return true;
   }
 
   // OT3-1063 (FINDING 171): A SHRINE'S OPEN QUESTION IS NOT A STATE TO KEEP. shrineImperial sets

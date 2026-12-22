@@ -128,3 +128,10 @@ export function touchedDestinations(home: string, before: Fact | undefined, afte
   if (crossCell(home, after)) out.add(after.cell);
   return [...out];
 }
+
+/** The cell a content ref stands in for a character with this fact (finding 742); undefined = it stands
+ *  nowhere for them (dead, disabled). */
+export function placeOf(home: string, f: Fact | undefined): string | undefined {
+  if (f?.t === 'dead' || f?.t === 'disabled') return undefined;
+  return f?.t === 'moved' ? f.cell : home;
+}

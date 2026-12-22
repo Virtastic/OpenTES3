@@ -164,7 +164,7 @@ import { memberReplay, withoutMenuWaits, mirrorDelta, mirrorFor, type ViewMirror
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
-import { MovedIndex, touchedDestinations } from './phase/relocate';
+import { MovedIndex, placeOf, touchedDestinations } from './phase/relocate';
 import type { VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
 import { FollowerPacks } from './phase/followerpack';
@@ -3392,6 +3392,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-271: a move to (or from) another cell changes what stands in the destination too.
     const dests = r.ok ? touchedDestinations(cellKey, was, now) : [];
     if (dests.length) { movedIndex.invalidate(charId); for (const d of dests) phases.invalidate(charId, d); }
+    if (r.ok) { // OT3-1063 finding 742: its script's locals are filed where it stands
+      const from = placeOf(cellKey, was), to = placeOf(cellKey, now);
+      if (from !== undefined && to !== undefined && from !== to) quests.moveCharMemberVars(charId, from, to, refKey);
+    }
     // quiet: an escort's own bookkeeping (escort.ts): the screens already follow the variant.
     if (r.ok && !quiet && canonical(was ?? null) !== canonical(now ?? null)) void world.pushFactDelta(charId, cellKey, refKey, was, now, skipPlayerId);
     // OT3-723: their engine's mirror of a cell their screen does not show (one it shows got the delta above).
