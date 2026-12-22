@@ -2364,6 +2364,7 @@ namespace
         omw::wg::keep::Record record;
         OmwWgpu::KeptDraw scene;
         omw::wg::keep::Backoff backoff;
+        omw::wg::perf::Unkept why = omw::wg::perf::Unkept::New; // OT3-2277: why it has no record that holds
         bool zeroToOne = false; // the GL clip control the draw's projection was remapped with
         std::vector<std::shared_ptr<SharedEntry>> shared; // OT3-1029 (round 13): the blocks its record shares
     };
@@ -2674,13 +2675,17 @@ namespace
         r.textures.clear();
         r.shared.clear(); // (OT3-1029 round 13: the blocks it shared go with its sources)
         slot.shared.clear();
-        auto refused = [&]() { slot.backoff.refused(gKeepFrame); };
+        using omw::wg::perf::Unkept;
+        auto refused = [&](Unkept why) {
+            slot.why = why; // OT3-2277
+            slot.backoff.refused(gKeepFrame);
+        };
         if (!slot.scene.valid)
-            return refused();
+            return refused(static_cast<Unkept>(slot.scene.refused));
         const omw::wg::keep::Chain& chain = keepChain(graph);
         const osg::Program::PerContextProgram* pcp = state.getLastAppliedProgramObject();
         if (chain.overflow || !pcp || !gLinkCounter.installed())
-            return refused();
+            return refused(chain.overflow ? Unkept::Depth : Unkept::State);
         const osg::StateSet* sets[omw::wg::keep::kMaxDepth];
         for (std::uint32_t l = 0; l < chain.depth; ++l)
             sets[l] = static_cast<const osg::StateSet*>(chain.sets[l]);
@@ -2695,23 +2700,23 @@ namespace
             const osg::Uniform* top = static_cast<const osg::Uniform*>(omw::wg::keep::uniformTop(
                 sets, chain.depth, s.name, osg::StateAttribute::OVERRIDE, osg::StateAttribute::PROTECTED, level));
             if (!top || level < 0)
-                return refused();
+                return refused(Unkept::Value);
             const GLint location = pcp->getUniformLocation(top->getNameID());
             const auto entry = location >= 0 ? applied.find(static_cast<unsigned>(location)) : applied.end();
             if (ks.value.source)
             {
                 if (ks.value.source != top || ks.value.version != top->getModifiedCount())
-                    return refused();
+                    return refused(Unkept::Value);
             }
             else if (s.name == "projectionMatrix" && ks.value.token && !ks.texture)
             {
                 // answered remapped from the program's value: that value must be the chain's
                 if (entry == applied.end() || entry->second.first.get() != top)
-                    return refused();
+                    return refused(Unkept::Value);
                 s.projection = true;
             }
             else
-                return refused();
+                return refused(Unkept::Value);
             s.level = static_cast<std::uint8_t>(level);
             s.uniform = top;
             s.version = top->getModifiedCount();
@@ -2726,26 +2731,27 @@ namespace
         for (const OmwWgpu::KeptDraw::Texture& t : slot.scene.textures)
         {
             if (t.unit >= omw::wg::keep::kUnits)
-                return refused();
+                return refused(Unkept::Unit);
             const osg::StateAttribute* top = static_cast<const osg::StateAttribute*>(chain.textures[t.unit]);
             if (textureSource(gCasts.texture.cast(top)) != t.src)
-                return refused(); // (the opaque depth copy, or a unit the state answers otherwise)
+                return refused(Unkept::Texture); // (the opaque depth copy, or a unit the state answers otherwise)
             r.textures.push_back(omw::wg::keep::TextureUse{ static_cast<std::uint8_t>(t.unit), top, t.src });
         }
         shareKeptBlocks(slot, chain); // OT3-1029 (round 13): its frame and light blocks, shared with the records reading the same
         if (!r.sortSources())
-            return refused();
+            return refused(Unkept::State);
         r.geometry = geometryStamp(g);
         r.epoch = gLinkCounter.links();
         r.program = pcp;
         r.setChain(chain);
         if (chain.structure != slot.structure)
-            return refused();
+            return refused(Unkept::Structure);
         for (std::uint32_t l = 0; l < omw::wg::keep::kMaxDepth; ++l)
             pinLevel(slot, l, l < chain.depth ? sets[l] : nullptr);
         pinGeometry(slot, g);
         slot.zeroToOne = inputs.zeroToOne();
         r.valid = true;
+        slot.why = Unkept::New;
         ++omw::wg::perf::gKeepRecords;
     }
 
@@ -4285,6 +4291,7 @@ namespace
                 slot.record.valid = false;
                 slot.scene.valid = false;
                 slot.backoff = omw::wg::keep::Backoff();
+                slot.why = omw::wg::perf::Unkept::New;
             });
         }
 
@@ -4531,27 +4538,32 @@ namespace
     // side: Scene::drawKept). Asks for a record to be made by the full draw otherwise (gKeepAsk).
     bool keepDraw(osg::RenderInfo& info, FastState& state, osgUtil::RenderLeaf& leaf)
     {
+        using omw::wg::perf::Unkept;
+        using omw::wg::perf::unkept;
         gKeepAsk = KeepAsk();
         if (keepMode() <= 0)
             return false;
         const osg::Drawable* drawable = leaf._drawable.get();
         const std::type_info& type = typeid(*drawable);
         if (type != typeid(osg::Geometry) && type != typeid(Terrain::TerrainDrawable))
-            return false;
+            return unkept(Unkept::Kind);
         const RecorderCallback* cb = recorderOf(const_cast<osg::Drawable*>(drawable)->getDrawCallback());
-        if (!cb || cb->readback() || !keepableBins(info))
-            return false;
+        if (!cb || cb->readback())
+            return unkept(Unkept::Kind);
+        if (!keepableBins(info))
+            return unkept(Unkept::Bin);
         // The frame first: its start moves the keep frame the chain and slot memos go by.
         if (!gRecorder.ensureFrameAndPass(info))
             return false;
         const osg::Camera* camera = info.getCurrentCamera();
         const omw::wg::keep::Chain& chain = keepChain(leaf._parent);
         if (chain.overflow)
-            return false;
+            return unkept(Unkept::Depth);
         KeepSlot* slot = cb->keepSlot(chain.structure, camera);
         if (!slot)
-            return false;
+            return unkept(Unkept::Slot);
         auto record = [&]() {
+            omw::wg::perf::unkept(slot->why);
             if (slot->backoff.ready(gKeepFrame))
                 gKeepAsk = KeepAsk{ slot, drawable, leaf._parent };
             return false;
@@ -4561,6 +4573,7 @@ namespace
             if (v != omw::wg::keep::Verdict::None)
             {
                 slot->record.valid = false;
+                slot->why = Unkept::Moved;
                 slot->backoff.refused(gKeepFrame);
             }
             return record();
@@ -4611,6 +4624,7 @@ namespace
         if (!Scene::instance().drawKept(slot->scene, matrices))
         {
             slot->record.valid = false;
+            slot->why = Unkept::Moved;
             slot->backoff.refused(gKeepFrame);
             return record();
         }

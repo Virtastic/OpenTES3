@@ -318,6 +318,7 @@ namespace OmwWgpu
             std::uint32_t version = 0, width = 0, height = 0;
         };
         bool valid = false;
+        std::uint8_t refused = 0; // OT3-2277: when not: why (wg_perf.hpp Unkept)
         std::vector<Source> sources;
         std::vector<Texture> textures;
         std::vector<std::uint32_t> dirtyList; // the sources the bridge set dirty (drawKept clears them)

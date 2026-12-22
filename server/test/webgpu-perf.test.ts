@@ -1196,6 +1196,24 @@ test('OT3-1875: every leaf of a drawable has its own record, and the records of 
   srcMatch(bridge, /~RecorderCallback\(\) override\s*\{\s*keepOwners\(\)\.remove\(this\);/);
 });
 
+test('OT3-2277: every leaf not kept counts one reason, and a line names them', opts, () => {
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp')), scene = read('wgpu_scene.cpp');
+  const kd = body(bridge, 'bool keepDraw(osg::RenderInfo& info, FastState& state, osgUtil::RenderLeaf& leaf)');
+  // the ways out before the slot say theirs, the ways out after it say the slot's
+  for (const why of ['Kind', 'Bin', 'Depth', 'Slot']) srcMatch(kd, new RegExp(`return unkept\\(Unkept::${why}\\);`), why);
+  srcMatch(kd, /auto record = \[&\]\(\) \{\s*omw::wg::perf::unkept\(slot->why\);/);
+  assert.equal((kd.match(/return false;/g) ?? []).length, 3, 'off, no frame, and the helper that counted');
+  // a record given up on says why, and one made is only new
+  const ck = body(bridge, 'void completeKeep(KeepSlot& slot, const osgUtil::StateGraph* graph, osg::State& state, const osg::Geometry& g,');
+  assert.doesNotMatch(ck, /refused\(\)/);
+  srcMatch(ck, /return refused\(static_cast<Unkept>\(slot\.scene\.refused\)\);/);
+  srcMatch(ck, /slot\.why = Unkept::New;/);
+  // the scene's half, and the line
+  srcMatch(scene, /kr->refused = static_cast<std::uint8_t>\(pipelinePending \? Unkept::Pipeline : I\.recordWhy\);/);
+  srcMatch(scene, /"\[gpu\] draws not kept a frame: %s\\n"/);
+  srcMatch(scene, /__omwWgpuPerf\.unkept = UTF8ToString\(\$0\)/);
+});
+
 test('OT3-2250: a render bin\'s own StateSet rules its draws out only when it holds something', opts, () => {
   // what counts as something: wg_keep_test.cpp binStates() (webgpu-logic.test.ts builds and runs it)
   const bins = body(read(join('osg', 'osg_wgpu_bridge.cpp')), 'bool keepableBins(osg::RenderInfo& info)');
@@ -1232,8 +1250,8 @@ test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: ch
     'pinLevel(*slot, l, static_cast<const osg::StateSet*>(chain.sets[l]));', 'if (!StateInputs::valuesOf(*u, value))',
     'if (!Scene::instance().drawKept(slot->scene, matrices))', 'slot->record.pending = pcp;'].map((m) => kd.indexOf(m));
   assert.ok(steps.every((v, i) => v > 0 && (i === 0 || v > steps[i - 1]!)), 'keepDraw in that order');
-  srcMatch(kd, /if \(type != typeid\(osg::Geometry\) && type != typeid\(Terrain::TerrainDrawable\)\)\s*return false;/);
-  srcMatch(kd, /if \(!cb \|\| cb->readback\(\) \|\| !keepableBins\(info\)\)\s*return false;/);
+  srcMatch(kd, /if \(type != typeid\(osg::Geometry\) && type != typeid\(Terrain::TerrainDrawable\)\)\s*return unkept\(Unkept::Kind\);/);
+  srcMatch(kd, /if \(!cb \|\| cb->readback\(\)\)\s*return unkept\(Unkept::Kind\);\s*if \(!keepableBins\(info\)\)\s*return unkept\(Unkept::Bin\);/);
   srcMatch(kd, /opaqueDepthFor\(gOpaqueDepth\.mark, tex,/);
   // the leaf: OSG's stack moves always, the StateSet applied unless kept, and owed to the next full leaf
   const render = body(bridge, 'void render(osg::RenderInfo& renderInfo, osgUtil::RenderLeaf* previous) override');
@@ -1245,7 +1263,7 @@ test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: ch
   srcMatch(body(bridge, 'void pinLevel(KeepSlot& slot, std::uint32_t l, const osg::StateSet* ss)'), /pinSet\(slot\.pins\[l\], ss\);/);
   srcMatch(body(bridge, 'void pinSet(std::vector<osg::ref_ptr<const osg::Referenced>>& pins, const osg::StateSet* ss)'), /pins\.emplace_back\(ss\);/);
   const complete = body(bridge, 'void completeKeep(KeepSlot& slot, const osgUtil::StateGraph* graph, osg::State& state, const osg::Geometry& g,');
-  srcMatch(complete, /if \(ks\.value\.source != top \|\| ks\.value\.version != top->getModifiedCount\(\)\)\s*return refused\(\);/);
+  srcMatch(complete, /if \(ks\.value\.source != top \|\| ks\.value\.version != top->getModifiedCount\(\)\)\s*return refused\(Unkept::Value\);/);
   srcMatch(complete, /pinGeometry\(slot, g\);/);
   // the replay before the program's next applies and at the frame's end; the StateSet memos per pass
   srcMatch(body(bridge, 'struct WgUniformHooks'), /flushKeepReplay\(\*pending->record\);/);

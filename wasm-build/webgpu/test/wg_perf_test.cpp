@@ -999,9 +999,32 @@ static void fastBind()
     CHECK(after && after->offset == 64 + 256 * 6); // the slice the full bind of draw 6 wrote
 }
 
+// OT3-2277: the leaves not kept, by reason, a frame.
+void unkeptReasons()
+{
+    UnkeptCounts since{}, now{};
+    CHECK(unkeptText(since, now, 10).empty()); // everything kept: nothing to say
+    now[static_cast<std::size_t>(Unkept::Bin)] = 30;
+    now[static_cast<std::size_t>(Unkept::Unit)] = 4000;
+    now[static_cast<std::size_t>(Unkept::Value)] = 250;
+    CHECK(unkeptText(since, now, 10) == "unit=400.0 value=25.0 bin=3.0"); // the largest first
+    since = now;
+    now[static_cast<std::size_t>(Unkept::Kind)] += 5;
+    CHECK(unkeptText(since, now, 10) == "kind=0.5"); // only since the last line
+    CHECK(unkeptText(since, now, 0).empty());
+    // every reason has a name of its own
+    for (std::size_t i = 0; i < since.size(); ++i)
+        for (std::size_t j = i + 1; j < since.size(); ++j)
+            CHECK(std::strcmp(unkeptName(static_cast<Unkept>(i)), unkeptName(static_cast<Unkept>(j))) != 0);
+    const auto before = gUnkept;
+    unkept(Unkept::Slot);
+    CHECK(gUnkept[static_cast<std::size_t>(Unkept::Slot)] == before[static_cast<std::size_t>(Unkept::Slot)] + 1);
+}
+
 int main()
 {
     pipelineTotals();
+    unkeptReasons();
     textureBindMemo();
     passCommands();
     findMemo();

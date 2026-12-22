@@ -2000,6 +2000,8 @@ WebGPU frameMs 14.68 of a 31.8 ms frame against WebGL2's 30.07):
 
 The game's noon street is between the last two, **~0.94-0.98x: not 0.9x**. The bake's perf line says which:
 `keptDraws=` against `draws=`, and `keepMiss=` with `__omwWgpuPerf.keepNone/Epoch/Geometry/Chain/Texture/Uniform/Scene`.
+OT3-2277: the line after it, `[gpu] draws not kept a frame: unit=400.0 value=25.0`, gives every leaf drawn in full one
+reason (`Unkept` in `wg_perf.hpp`; also `__omwWgpuPerf.unkept`), so with `keptDraws=` it adds up to `leaves=`.
 
 **Step 2 (render bundles) and step 3 (one upload per buffer), not done, and why.**
 - **Bundles.** A bundle bakes each setBindGroup's dynamic offsets. Every kept draw's matrix block and, in the
