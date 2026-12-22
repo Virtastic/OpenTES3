@@ -71,6 +71,21 @@ test('s2001, s2003: their probes read the lines and names the engine has', opts,
   assert.equal(new Set(once.SET.map(([, slot]) => slot)).size, once.SET.length);
 });
 
+test('s2001: only the doll is compared, and a missing pair of boots is over the limit', opts, async () => {
+  const m = await import(join(DIR, 's2001-webgpu-drawn-once.mjs')) as { part: (i: Img, r: object) => Img; DOLL: { x: number; y: number; w: number; h: number }; SAME: number };
+  const { compareImages } = await import(join(ROOT, 'wasm-build', 'image-diff.mjs')) as { compareImages: (a: Img, b: Img) => { diffShare: number } };
+  const cfg = readFileSync(join(ROOT, 'openmw', 'files', 'settings-default.cfg'), 'utf8');
+  for (const [k, v] of [['x', m.DOLL.x], ['y', m.DOLL.y], ['h', m.DOLL.h]]) assert.ok(cfg.includes(`\ninventory ${k} = ${v}\n`), String(k));
+  const frame = (...rects: number[][]): Img => {
+    const data = new Uint8Array(1280 * 720 * 4).fill(60);
+    for (const [x, y, w, h] of rects as [number, number, number, number][]) for (let j = y; j < y + h; j++) data.fill(180, (j * 1280 + x) * 4, (j * 1280 + x + w) * 4);
+    return { width: 1280, height: 720, data };
+  };
+  const diff = (a: Img, b: Img) => compareImages(m.part(a, m.DOLL), m.part(b, m.DOLL)).diffShare;
+  assert.equal(diff(frame(), frame([600, 200, 200, 300])), 0); // the trader took a step
+  assert.ok(diff(frame([110, 580, 40, 25]), frame()) > m.SAME); // the boots
+});
+
 test('s2003: a far wall that fades into the noon sky fails, one in the fog colour of its room passes', opts, async () => {
   const m = await import(join(DIR, 's2003-webgpu-world-map-explored.mjs')) as {
     meanColour: (i: Img) => number[]; wallProblem: (gl: number[], gpu: number[]) => string;
