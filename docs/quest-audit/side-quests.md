@@ -44,7 +44,7 @@ of them passed when it last ran (2026-12-04, `bada13b8`; s1263 on `4af9ae17`). S
 | mv_abusedhealer | 10, 30, 35, 40, 50, 60, 70, 75, 80, 85 | 2 speakers; own kill: sosia caristiana; 1 item; escort | read | read | test | escort: 414, 496 |
 | mv_angrytrader | 5, 10, 20, 23, 25, 30, 100, 105, 110 | 1 speaker; shared fight: alvur hleran, dondir; 1 item | read | read | test | the glass is in a chest: own copy each |
 | mv_banditvictim | 10, 20, 25, 30, 40, 50, 60, 100, 105, 110, 120 | 2 speakers; 2 items | read | read | test |  |
-| mv_bastard | 10, 100, 105, 110 | 2 speakers; own kill: fjol | read | fixed 642 | test | fixed 642: killing Fjol for a friend counted twice, and the quest asks for exactly 1 |
+| mv_bastard | 10, 100, 105, 110 | 2 speakers; own kill: fjol | read | fixed 642 | test | fixed 642: killing Fjol for a friend counted twice, and the quest asks for exactly 1. s1892 plays it; not run yet |
 | mv_bountyhunter | 10, 20, 30, 40, 50, 60, 65, 70, 80, 90, 100, 110, 120, 130, 140 | 3 speakers | read | read | test |  |
 | mv_bugrol | 10, 20, 25, 30, 35, 40, 100 | 2 speakers; 1 item | read | read | test |  |
 | mv_cultistvictim | 10, 15, 20, 30, 35, 40, 45, 46, 50, 100, 110 | 2 speakers; own kill: malexa | read | read | test |  |
