@@ -113,7 +113,7 @@ test('finding 969: the partner of a duel that ran out takes nothing with them fr
     assert.equal(c.consent(3, 1), 'duel', `Bob ${how}: Carl may still strike Alice`);
     assert.equal(c.consent(1, 3), 'duel', `Bob ${how}: ...and Alice may strike back`);
     assert.ok(c.inDuel(1) && c.inDuel(3));
-    assert.deepEqual(told, [], `Bob ${how}: nobody hears that he left a duel that was over`);
+    assert.deepEqual([...told], [], `Bob ${how}: nobody hears that he left a duel that was over`);
     // The one that runs still ends for both.
     c.end(carl!);
     assert.equal(c.consent(1, 3), undefined);

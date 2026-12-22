@@ -6,6 +6,7 @@
 // search the body, and does a stranger still have the one of the world?
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { JsLike } from '../src/proto/lser';
 import { CELL, R, evs, questWorld, settle, type Body } from './questmpworld';
 
 const NPC = 70, NAME = 'calvus horatius';
@@ -14,7 +15,7 @@ type World = Awaited<ReturnType<typeof questWorld>>;
 type Who = Awaited<ReturnType<World['join']>>;
 type Items = { id: string; n: number }[];
 type Do = (p: Who) => void;
-const eff = (kind: string, args: Body): Do => (p) => p.c.sendEvent('ScriptEffect', { ref: R(NPC), cellKey: CELL, kind, args, script: 'queststage' });
+const eff = (kind: string, args: Record<string, JsLike>): Do => (p) => p.c.sendEvent('ScriptEffect', { ref: R(NPC), cellKey: CELL, kind, args, script: 'queststage' });
 const on = (enabled: boolean): Do => (p) => p.c.sendEvent('ObjectEnabled', { ref: R(NPC), cellKey: CELL, enabled, script: 'queststage' });
 const gift = eff('additem', { item: 'gold_001', count: 250 }), taken = eff('removeitem', { item: 'iron dagger', count: 1 });
 const here = eff('move', { x: 700, y: 640, z: 90, rotZ: 1 }), there = eff('move', { x: 100, y: 140, z: 90, rotZ: 1 });
