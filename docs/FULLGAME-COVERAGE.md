@@ -228,12 +228,20 @@ times solo):
 | `houses` | 133 | 130 | 450 | 2.0 h | 4.1 h | never |
 | `imperial` | 144 | 139 | 294 | 1.5 h | 3.1 h | never |
 | `tribunal` | 59 | 57 | 264 | 1.1 h | 2.2 h | never |
-| `bloodmoon` | 67 | 67 | 395 | 1.6 h | 3.2 h | never |
-| `misc` | 105 | 102 | 381 | 1.7 h | 3.4 h | never |
-| **total** | 772 | 755 | 2473 | 11.2 h | 22.8 h | 129 |
+| `bloodmoon` | 67 | 67 | 398 | 1.6 h | 3.2 h | never |
+| `misc` | 105 | 102 | 380 | 1.7 h | 3.4 h | never |
+| **total** | 772 | 755 | 2475 | 11.2 h | 22.9 h | 129 |
 
 The fit comes from main-quest and Fighters Guild plans. Tribunal and Bloodmoon plans have more
 script and kill steps, so they may run slower.
+
+### The fast way first
+
+`run-quest-matrix.sh --fast` plays the same 772 plans through s2073 in about 3 to 5 hours for both modes
+instead of 34 (estimated, no fast run yet): about ten plans to a character, six browsers in one world,
+slices that go on. The commands, the order and what it cannot show are in `wasm-build/mp-scenarios/QUESTBOT.md`,
+"The fast matrix". The commands below are the old way: a new character and browser for every plan. Use them
+for single plans that need that.
 
 ### Commands for the coordinator
 
