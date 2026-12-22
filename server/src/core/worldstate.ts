@@ -4226,13 +4226,20 @@ export class WorldState {
         // OT3-278 (dialogue F7): A TAUNT IS BETWEEN THE NPC AND THE TAUNTER. A raised Fight or
         // Alarm on the shared NPC turned it on every player whose (unchanged) disposition no
         // longer outweighed it. The fight itself reaches the holder as the talker's combat claim
-        // (ActorAI combat=talker, a StartCombat on that avatar only), so only a LOWERED Fight/
-        // Alarm, and Flee, stay shared. Unknown holder value = treated as a raise.
+        // (ActorAI combat=talker, a StartCombat on that avatar only), so only a LOWERED value
+        // stays shared. Unknown holder value = treated as a raise.
+        // Finding 983: nor a raised Flee. "Get away from me, vampire!" is ModFlee 100: shared, the
+        // townsman or the guard ran from every fight from then on. The holder hears it as this
+        // player's (actors.lua personalFor), and there he runs from their avatar only.
         if (this.talkerAiRaise === 'private' && shared['ai'] !== null && typeof shared['ai'] === 'object') {
           const known = this.sharedAi.get(ref.key);
           const kept: Record<string, JsLike> = {};
           for (const [k, v] of Object.entries(shared['ai'] as Record<string, JsLike>)) {
-            const raise = (k === 'fight' || k === 'alarm') && (known?.[k] === undefined || (v as number) > known[k]!);
+            const raise = known?.[k] === undefined || (v as number) > known[k]!;
+            if (raise && k === 'flee') {
+              this.roster.get(this.authority.holderOf(cellKey) ?? -1)?.peer.sendEvent('ActorDisposition',
+                { ...objRefToJs(ref), cellKey, epoch: 0, personalFor: player.id, flee: v });
+            }
             // OT3-795: a dialogue result raised the NPC's Fight to hostile for this talker: their
             // combat claim that follows is their own fight (a fork), not the shared NPC's.
             if (raise && k === 'fight' && (v as number) >= TALK_HOSTILE_FIGHT) {

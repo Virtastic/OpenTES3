@@ -1980,6 +1980,9 @@ actors.handlers.MP_ActorDisposition = function(data)
     -- about that avatar. Kept here only; never written into the shared value.
     if data.personalFor ~= nil then
         if type(data.personal) == 'number' then actors.notePersonalFor(obj, data.personalFor, data.personal) end
+        -- Finding 983: he runs from that player only ("Get away from me, vampire!" is ModFlee 100).
+        local body = type(data.flee) == 'number' and mp.isSystem() and actors.playerObjOf(data.personalFor)
+        if body and mp.setAvatarDread then pcall(mp.setAvatarDread, obj, body, math.floor(data.flee)) end
         return
     end
     actors.applyCombatMemory(obj, data.cm, deps.ownIdFn and deps.ownIdFn()) -- OT3-505: only a holder's beat carries it

@@ -22407,6 +22407,18 @@ do
     local stranger = { id = 'benbody', isValid = function() return true end }
     actors.pushPersonals(7, stranger)
     check('finding 564: a later player on the same session number inherits nothing', #told == 2)
+    -- Finding 983: a Flee the talker raised ("Get away from me, vampire!") is toward their avatar only.
+    local dread, ran = {}, 0
+    rawset(mpPkg, 'setAvatarDread', function(o, av, n) dread[#dread + 1] = { o, av, n } end)
+    local oldSend = npc.sendEvent
+    npc.sendEvent = function() ran = ran + 1 end
+    actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', personalFor = 7, flee = 100 })
+    check('finding 983: the engine hears whom this NPC runs from', #dread == 1 and dread[1][1] == npc and dread[1][2] == ann and dread[1][3] == 100)
+    check('... and the NPC\'s own Flee is not touched', ran == 0)
+    npc.sendEvent = oldSend
+    rawset(mpPkg, 'setAvatarDread', nil)
+    local flee = io.open('./openmw/apps/openmw/mwmechanics/aicombataction.cpp'):read('*a')
+    check('... and he weighs it against that player', flee:find('MWMP::avatarDread(actor.getCellRef().getRefNum(), enemy.getCellRef().getRefNum())', 1, true) ~= nil)
     actors.playerObjOf = oldBody
     rawset(mpPkg, 'setPersonalDisposition', oldSet); rawset(mpPkg, 'isSystem', oldSys)
     local avl = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')

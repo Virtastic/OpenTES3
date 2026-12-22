@@ -1043,6 +1043,11 @@ namespace MWMP
                 return;
             setPersonalDisposition(npc.as<MWLua::Object>().id(), avatar.as<MWLua::Object>().id(), modifier);
         };
+        // Finding 983: this NPC's Flee toward this avatar's character alone.
+        api["setAvatarDread"] = [](const sol::object& npc, const sol::object& avatar, int flee) {
+            if (npc.is<MWLua::Object>() && avatar.is<MWLua::Object>())
+                setAvatarDread(npc.as<MWLua::Object>().id(), avatar.as<MWLua::Object>().id(), flee);
+        };
         // OT3-206: PHASE TAGS (see phases.hpp). The keys this ref is present in; an empty list
         // makes it a base ref again (present in every phase), which is every ref until the
         // server sends a cell with active overlays.

@@ -607,6 +607,11 @@ namespace MWMP
             static PersonalDispositions<ESM::RefNum> sPersonal;
             return sPersonal;
         }
+        PersonalDispositions<ESM::RefNum>& avatarDreads() // finding 983: the same store, for Flee
+        {
+            static PersonalDispositions<ESM::RefNum> sDreads;
+            return sDreads;
+        }
         std::string keyOf(ESM::RefNum avatar)
         {
             const auto it = avatarKeys().find(avatar);
@@ -629,6 +634,7 @@ namespace MWMP
             return;
         keyBodies().erase(old);
         personalDispositions().rename(old, character);
+        avatarDreads().rename(old, character);
         if (const auto m = crimeMarks().find(old); m != crimeMarks().end())
         {
             const CrimeMarks moved = m->second;
@@ -804,6 +810,17 @@ namespace MWMP
         return personalDispositions().knows(npc) ? personalDispositions().get(npc, keyOf(avatar)) : 0;
     }
 
+    void setAvatarDread(ESM::RefNum npc, ESM::RefNum avatar, int flee)
+    {
+        if (npc.isSet() && avatar.isSet())
+            avatarDreads().set(npc, keyOf(avatar), std::max(0, flee));
+    }
+
+    int avatarDread(ESM::RefNum npc, ESM::RefNum avatar)
+    {
+        return avatarDreads().knows(npc) ? avatarDreads().get(npc, keyOf(avatar)) : 0;
+    }
+
     bool hasWitnessCrimes(ESM::RefNum witness)
     {
         if (witnessCrimes().empty())
@@ -874,6 +891,7 @@ namespace MWMP
         settled().clear();
         witnessCrimes().clear();
         personalDispositions().clear();
+        avatarDreads().clear();
     }
 
     void recordMagicHit(const MagicHit& hit)

@@ -257,6 +257,10 @@ namespace MWMP
      *  quest result), stated whole by the server; added toward that avatar only. */
     void setPersonalDisposition(ESM::RefNum npc, ESM::RefNum avatar, int modifier);
     int personalDisposition(ESM::RefNum npc, ESM::RefNum avatar);
+    /** Finding 983: this NPC's Flee toward that avatar's character (0-100, 0 = none of its own). A greeting's
+     *  ModFlee 100 on the shared NPC made it run from everybody. Read by vanillaRateFlee. */
+    void setAvatarDread(ESM::RefNum npc, ESM::RefNum avatar, int flee);
+    int avatarDread(ESM::RefNum npc, ESM::RefNum avatar);
     /** True while that witness remembers an unpaid crime of any avatar. */
     bool hasWitnessCrimes(ESM::RefNum witness);
     /** OT3-1063 (finding 015): the characters whose unpaid crimes that witness remembers. The
