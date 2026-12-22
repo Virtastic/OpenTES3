@@ -21,3 +21,8 @@
 - **Proof:** the three cases fail before and pass after; escort.test.ts checks whose body it is. Server only (peer image). Built on
   finding 482 (OT3-1877), which must be merged first. Not played: that the sim peer answers for an escort's copy as it
   does for the other two kinds is by reading.
+- **What stands now:** finding [743](743-companion-body-cannot-be-searched.md) (OT3-2125) mended the same body for hired
+  companions too, with what they had been given. The two are one rule since: the body is kept with the character the NPC
+  walked with (`server/src/phase/followerpack.ts`, `bury` and `gift`), no longer in the cell's `forkCorpses`. Of this fix
+  stand `escorts.walkersOf`, the quest items paid at the death, and the death script's own put taken as an echo. Its three
+  tests are unchanged and pass.

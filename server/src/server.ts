@@ -3757,6 +3757,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return playerStore.getCached(charId);
     },
     update: (charId, fn) => playerStore.update(charId, fn, 'soon'),
+    questItem: (id) => world.isQuestItem(id),
   });
   world.onEscortOrder = (p, home, cellKey, refKey, escort) => escorts.start(p.id, home, cellKey, refKey, escort);
   world.onEscortOrderEnd = (p, refKey, spoken) => escorts.orderOnEscorted(p.charId, refKey, spoken);
@@ -3793,13 +3794,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (takers.length) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, takers, d.recordId);
   };
   world.variantGuest = (p, cellKey, refKey, phase) => escorts.guestOf(p.charId, cellKey, refKey, phase); // finding 496
-  // Finding 645: an escort's body is asked for and its quest items are paid like a fork's, to whoever it walked with.
+  // OT3-1063 findings 645 and 743: the body of an NPC who walked with somebody, settled before the `dead`
+  // facts take the copy off the holder: what each of them finds on it is kept with them
+  // (followerpack.ts bury), and the holder is asked first when nobody ever looked into it. Its quest
+  // items are paid like a fork's.
   world.onVariantDeath = (d) => {
     forkCorpse(d);
     const walked = escorts.walkersOf(d);
-    if (walked) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, walked.chars, d.recordId, walked.home);
+    const walk = walked && { owner: walked.owner, home: walked.home, refKey: d.refKey, members: walked.chars };
+    if (walk && !world.followerPacks!.bury(walk, d.cellKey)) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, walk.members, d.recordId, walk);
     if (forks.onDeath(d)) return;
-    if (escorts.onDeath(d)) questLoot.onDead(walked?.chars ?? [], d.cellKey, d.refKey, d.recordId, 'fork');
+    if (escorts.onDeath(d)) questLoot.onDead(walk?.members ?? [], d.cellKey, d.refKey, d.recordId, 'fork', { hide: false }); // the body stays to be searched
     else relocatedDeath(d);
   };
   world.onVariantRevive = (cellKey, refKey, phase) => { forks.noteRevive(cellKey, refKey, phase); }; // finding 630

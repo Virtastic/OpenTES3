@@ -11,3 +11,6 @@
 - **Reproduce:** `server/test/phasefork.test.ts` "finding 646 wired", the report before and after the holder's answer.
 - **Proof:** both cases fail before (4015 instead of 2015) and pass after. That the peer's script has run by the time it
   answers is by reading, not seen in a run. Server only (peer image); must go out together with finding 482.
+- **What stands now:** `giveToCorpse` as above for the body of a private fight's copy. The body of an NPC that walked with
+  a player follows the same rule in `followerpack.ts` `gift` since finding
+  [743](743-companion-body-cannot-be-searched.md) (OT3-2125), with its own test in `companioncorpse743.test.ts`.

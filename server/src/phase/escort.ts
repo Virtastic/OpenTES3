@@ -68,6 +68,11 @@
 // the escort: back in the world they are a member again, with the NPC where it is now (rejoin), and
 // the copy follows its owner again once they are beside it (rebindFollow).
 //
+// GONE FOR A MOMENT (OT3-1063 finding 741). A logout or a dropped connection takes a member out of the
+// escort (their record is not loaded) while the copy walks on with a friend. Their record still names
+// the escort: back in the world they are a member again, with the NPC where it is now (rejoin), and
+// the copy follows its owner again once they are beside it (rebindFollow).
+//
 // RESTART. Variants are runtime state: on a restart every escort is gone. The fact sweep then
 //   - clears a `forked` fact no live fork owns (fork.ts sweep, ownsId): the NPC is home again;
 //   - drops the `id` from a `moved` fact no live escort owns: the NPC stays at the last
@@ -480,11 +485,11 @@ export class EscortForks {
     return true;
   }
 
-  /** Finding 645: whose escort this copy is (their body to loot, asked for before onDeath writes their
-   *  `dead` fact) and the cell that fact is filed under. A guest's journal lacks the quest: not theirs. */
-  walkersOf(d: Pick<VariantDeath, 'cellKey' | 'refKey' | 'phase'>): { chars: string[]; home: string } | undefined {
+  /** Finding 645: whose escort this copy is: the body is theirs to search (followerpack.ts bury, before
+   *  onDeath writes their `dead` fact). A guest's journal lacks the quest: not theirs. */
+  walkersOf(d: Pick<VariantDeath, 'cellKey' | 'refKey' | 'phase'>): { chars: string[]; owner: string; home: string } | undefined {
     const e = [...this.escorts.values()].find((x) => x.cellKey === d.cellKey && x.refKey === d.refKey && x.phase === d.phase);
-    return e && { chars: e.members.filter((c) => this.holds(c, e.home, e.refKey, e.id) && !this.guestOf(c, d.cellKey, d.refKey, d.phase)), home: e.home };
+    return e && { chars: e.members.filter((c) => this.holds(c, e.home, e.refKey, e.id) && !this.guestOf(c, d.cellKey, d.refKey, d.phase)), owner: e.owner, home: e.home };
   }
 
   /** world.onVariantDeath: the escorted copy died: `dead` for the members. True = ours. */

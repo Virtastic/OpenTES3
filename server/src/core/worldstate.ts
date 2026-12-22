@@ -1095,6 +1095,8 @@ export class WorldState {
 
   /** Integration (OT3-278): the quest items an actor record carries (content table questCarriers). */
   questItemsCarriedBy?: (recordId: string) => string[];
+  /** A quest item (questloot.ts pays it at its carrier's death). */
+  isQuestItem(id: string): boolean { return this.questItems.has(id.toLowerCase()); }
 
   setQuestItems(ids: Iterable<string>, keys: Iterable<string> = []): void {
     this.questItems = new Set([...ids].map((s) => s.toLowerCase()));
@@ -6676,17 +6678,8 @@ export class WorldState {
   static KEPT_CORPSE_TTL_MS = 14 * 86400_000; // finding 780: a body some script enables lies there at every load (finding 071)
   static MAX_FORK_CORPSES = 32; // per cell (the oldest goes)
   static MAX_FORK_CORPSE_CHARS = 64; // earlier killers whose body a new kill of the actor keeps (finding 782)
-  private readonly forkCorpseAsks = new Map<string, { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>;
-    waiters: { player: Player; body: LTable }[]; gifts?: { charId: string; item: string; n: number }[]; home?: string }>();
-
-  /** OT3-1063 (finding 645): the home cell of an escort of theirs whose body lies in `cellKey` (or is being
-   *  asked for), when that is another cell: the `dead` fact is filed there, and the ref is no phase ref here. */
-  private escortBodyHome(p: Player, cellKey: string, refKey: string): string | undefined {
-    if (p.system === true || !p.charId) return undefined;
-    for (const [k, ask] of this.forkCorpseAsks) if (ask.home !== undefined && k.startsWith(`${cellKey}|${refKey}|`) && ask.chars.includes(p.charId)) return ask.home;
-    const fc = this.cells.getCached(cellKey)?.forkCorpses?.[refKey];
-    return fc?.chars.includes(p.charId) ? fc.home : undefined;
-  }
+  private readonly forkCorpseAsks = new Map<string, { chars: string[]; recordId?: string; walk?: Parameters<FollowerPacks['bury']>[0]; timer: ReturnType<typeof setTimeout>;
+    waiters: { player: Player; body: LTable }[]; gifts?: { charId: string; item: string; n: number }[] }>();
 
   /** OT3-1063 (finding 482): AN ITEM THE ACTOR'S OWN DEATH SCRIPT PUTS ON THE BODY. girasscript (the 2000
    *  gold HR_BillCollect asks for), enohlaaluscript (the Sanguine items handed in), staceyscript
@@ -6705,6 +6698,16 @@ export class WorldState {
     const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey));
     const row = doc?.forkCorpses?.[refKey];
     if (row?.chars.includes(charId)) this.giveToCorpse(cellKey, refKey, row, charId, item, n);
+    else if (this.followerPacks?.gift(charId, refKey, item, n)) log('info', 'phase.fork_corpse_gift', { cellKey, refKey, item, n }); // finding 743
+  }
+  /** Findings 645, 743: the home cell of an NPC whose body lies in `cellKey` (or is being asked for) since it
+   *  died walking with this character: the `dead` fact is filed there, and the ref may be no phase ref here. */
+  private escortBodyHome(p: Player, cellKey: string, refKey: string): string | undefined {
+    if (p.system === true || !p.charId) return undefined;
+    const pack = this.followerPacks?.row(p.charId, refKey);
+    if (pack?.dead === cellKey) return pack.home;
+    for (const [k, ask] of this.forkCorpseAsks) if (ask.walk && k.startsWith(`${cellKey}|${refKey}|`) && ask.chars.includes(p.charId)) return ask.walk.home;
+    return undefined;
   }
   private giveToCorpse(cellKey: string, refKey: string, row: NonNullable<CellDoc['forkCorpses']>[string], charId: string, item: string, n: number): void {
     const had = ((row.gifts ??= {})[charId] ??= []);
@@ -6729,9 +6732,8 @@ export class WorldState {
   }
 
   /** The fork copy (cellKey, refKey, phase) just died, `chars` are the fork's members: ask the
-   *  holder for its body now. False = nothing asked (no holder, no such copy). `home`: the cell the
-   *  members' fact is filed under, when that is another one (finding 645: an escort's copy). */
-  seedForkCorpse(cellKey: string, refKey: string, phase: string, chars: string[], recordId?: string, home?: string): boolean {
+   *  holder for its body now. False = nothing asked (no holder, no such copy). */
+  seedForkCorpse(cellKey: string, refKey: string, phase: string, chars: string[], recordId?: string, walk?: Parameters<FollowerPacks['bury']>[0]): boolean {
     const ref = parseRefKey(refKey);
     const holder = this.authority.holderOf(cellKey);
     const hp = holder === undefined ? undefined : this.roster.get(holder);
@@ -6742,7 +6744,7 @@ export class WorldState {
     if (had) clearTimeout(had.timer);
     const timer = setTimeout(() => this.enqueue(() => this.forkCorpseUnanswered(k, cellKey, refKey), cellKey), WorldState.FORK_CORPSE_WAIT_MS);
     (timer as { unref?: () => void }).unref?.();
-    this.forkCorpseAsks.set(k, { chars: members, ...(recordId ? { recordId } : {}), timer, waiters: had?.waiters ?? [], ...(home !== undefined && home !== cellKey ? { home } : {}) });
+    this.forkCorpseAsks.set(k, { chars: members, ...(recordId ? { recordId } : {}), ...(walk ? { walk } : {}), timer, waiters: had?.waiters ?? [] });
     hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey, [VARIANT_FIELD]: phase });
     log('info', 'world.container_seed_ask', { player: null, cellKey, key: refKey, holder, phase, why: 'fork_corpse', members: members.length });
     return true;
@@ -6784,7 +6786,7 @@ export class WorldState {
   /** The holder's read of a fork copy's body: it becomes the members' corpse row. */
   private forkCorpseAnswered(k: string, doc: CellDoc, cellKey: string, refKey: string, contents: ContainerItems,
     ask: { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>; waiters: { player: Player; body: LTable }[];
-      gifts?: { charId: string; item: string; n: number }[]; home?: string }): { hide: boolean } {
+      gifts?: { charId: string; item: string; n: number }[] }): { hide: boolean } {
     clearTimeout(ask.timer);
     this.forkCorpseAsks.delete(k);
     // questloot.ts paid its quest items at the death, so they are not in the row.
@@ -6809,7 +6811,7 @@ export class WorldState {
     }
     const rows = (doc.forkCorpses ??= {});
     const old = rows[refKey];
-    const row = rows[refKey] = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now(), ...(ask.home !== undefined ? { home: ask.home } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
+    const row = rows[refKey] = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now() } as NonNullable<CellDoc['forkCorpses']>[string];
     // Finding 782: ANOTHER CHARACTER'S KILL OF THE SAME ACTOR LEAVES THE FIRST KILLER'S BODY ALONE. The
     // row was replaced, so whoever had not looted theirs yet was refused. What is left on each
     // earlier killer's body goes along as their own copy.
@@ -6841,7 +6843,7 @@ export class WorldState {
       this.cells.markDirty(cellKey);
       return undefined;
     }
-    const t = this.factsFor(p, fc.home ?? cellKey)?.[refKey]?.t;
+    const t = this.factsFor(p, cellKey)?.[refKey]?.t;
     return t === 'dead' || t === 'forked' ? fc : undefined;
   }
 
@@ -7027,8 +7029,15 @@ export class WorldState {
       if (fork) {
         const contents = body.get('contents') === undefined ? [] : parseItems(body.get('contents'));
         if (contents === undefined) { this.invalid(player, 'ContainerOpen'); return; }
-        const { hide } = this.forkCorpseAnswered(k, doc, cellKey, ref.key, contents, fork);
-        if (hide) await this.hideCorpseForNow(fork.chars, cellKey, ref.key);
+        if (fork.walk) { // finding 743: an escort's body: kept with each of them (followerpack.ts)
+          clearTimeout(fork.timer);
+          this.forkCorpseAsks.delete(k);
+          this.followerPacks?.bury(fork.walk, cellKey, contents);
+          for (const g of fork.gifts ?? []) this.followerPacks?.gift(g.charId, ref.key, g.item, g.n); // finding 482
+        } else {
+          const { hide } = this.forkCorpseAnswered(k, doc, cellKey, ref.key, contents, fork);
+          if (hide) await this.hideCorpseForNow(fork.chars, cellKey, ref.key);
+        }
         for (const w of fork.waiters) if (this.online(w.player)) await this.containerOpen(w.player, w.body, 'answered');
         return;
       }

@@ -10,7 +10,14 @@
 // The pack is kept on the character (PlayerDoc.followerPacks, by content-ref key) from the first time
 // anybody opens it while the NPC walks with them. It has no cell: doors, a relog, a peer restart and a
 // "wait here" change nothing in it. Party members on the same walk open the owner's pack (there is one
-// copy, so one pack). It ends with the NPC's death.
+// copy, so one pack).
+//
+// ITS DEATH (finding 743). What the copy carried is on its body for who it followed, where it fell and,
+// after the next load, at the NPC's own place (dead there in their world). Everybody else who walked
+// along finds the NPC's own gear on it, one copy each as on any body (OT3-82), less what the owner had
+// taken out: what the owner gave it is the owner's. A guest of the walk (finding 496) finds nothing: the
+// death is not theirs. The NPC's own quest items are not on it: questloot.ts pays them at the death, as
+// for a private fight's kill (finding 645). An item its death script adds is on it once (findings 482, 646).
 //
 // WHOSE PACK an open is about (`of`): the owner's of the walk the opener is on; else the pack of the
 // character whose world they stand in, while that world has the NPC away from its place, or while
@@ -21,7 +28,13 @@ import type { PlayerDoc } from '../persist/playerstore';
 import type { Escort } from './escort';
 import { wireItems } from '../core/containerstates';
 
-export type FollowerPack = CellDoc['containers'][string] & { home: string };
+export type FollowerPack = CellDoc['containers'][string] & { home: string;
+  /** Finding 743: its body fell in this cell. The pack counts while the character's fact says `dead`. */
+  dead?: string;
+  /** What its own death script put on the body, each item once (finding 482). */
+  gifts?: string[];
+  /** The holder read this body after the death: with script classes off it ran the death script too. */
+  read?: true };
 /** `cellKey` and `phase`: the running copy that carries it (none: the NPC waits, or is at home). */
 export interface PackOf { owner: string; home: string; cellKey?: string; phase?: string }
 export interface PackViewer { id: number; charId: string; system?: boolean; bot?: boolean; cellKey?: string }
@@ -39,6 +52,7 @@ export interface FollowerPackDeps {
   near(p: PackViewer, cellKey: string): boolean;
   doc(charId: string): PlayerDoc | undefined;
   update(charId: string, fn: (doc: PlayerDoc) => void): void;
+  questItem(id: string): boolean;
 }
 
 export class FollowerPacks {
@@ -49,8 +63,11 @@ export class FollowerPacks {
     const world = this.deps.worldOf(p, cellKey);
     const e = this.deps.walkOf(p.charId, refKey) ?? this.deps.walkOf(world, refKey);
     if (e) return { owner: e.owner, home: e.home, cellKey: e.cellKey, phase: e.phase };
+    const body = this.row(p.charId, refKey);
+    if (body?.dead !== undefined && (cellKey === body.dead || cellKey === body.home)
+      && this.deps.doc(world)?.facts?.[body.home]?.[refKey]?.t === 'dead') return { owner: p.charId, home: body.home };
     const pack = this.row(world, refKey);
-    if (!pack) return undefined;
+    if (!pack || pack.dead !== undefined) return undefined;
     const doc = this.deps.doc(world);
     const f = doc?.facts?.[pack.home]?.[refKey];
     if (f ? f.t !== 'moved' : !Object.values(doc?.memberVars ?? {}).some((c) => (c[refKey]?.['companion'] ?? 0) !== 0)) return undefined;
@@ -60,15 +77,57 @@ export class FollowerPacks {
   /** The running walk `owner` started. */
   walk(owner: string, refKey: string): Escort | undefined { return this.deps.walkOf(owner, refKey) ?? [...this.deps.walks()].find((e) => e.owner === owner && e.refKey === refKey); }
 
-  row(owner: string, refKey: string): FollowerPack | undefined { return this.deps.doc(owner)?.followerPacks?.[refKey]; }
+  row(owner: string, refKey: string): FollowerPack | undefined {
+    const doc = this.deps.doc(owner);
+    const pack = doc?.followerPacks?.[refKey];
+    return pack && spent(doc!, refKey, pack) ? undefined : pack;
+  }
 
   /** The copy's own things, as its holder reads them the first time somebody looks. */
   seed(owner: string, refKey: string, pack: FollowerPack): void {
     this.deps.update(owner, (doc) => {
       const all = (doc.followerPacks ??= {});
+      for (const [k, had] of Object.entries(all)) if (spent(doc, k, had) || (had.dead !== undefined && had.items.length === 0)) delete all[k];
       if (all[refKey] === undefined && Object.keys(all).length >= MAX_FOLLOWER_PACKS) return;
       all[refKey] = pack;
     });
+  }
+
+  /** The walk's copy died in `at`: what each of its members finds on the body. Called before their `dead`
+   *  facts are written. False = nobody ever looked into it: its holder has to be asked (then `read`). */
+  bury(e: Pick<Escort, 'owner' | 'home' | 'refKey' | 'members'>, at: string, read?: FollowerPack['items']): boolean {
+    const had = read ? undefined : this.row(e.owner, e.refKey);
+    const items = read ?? had?.items, own = read ?? had?.origin;
+    if (!items || !own) return false;
+    const left = new Map<string, number>(), paid = new Map<string, number>();
+    for (const i of own) if (this.deps.questItem(i.id)) paid.set(i.id, (paid.get(i.id) ?? 0) + i.n);
+    const body = items.map((i) => {
+      const n = Math.min(i.n, paid.get(i.id) ?? 0);
+      if (n > 0) paid.set(i.id, paid.get(i.id)! - n);
+      return { ...i, n: i.n - n };
+    }).filter((i) => i.n > 0);
+    for (const i of body) left.set(i.id, (left.get(i.id) ?? 0) + i.n);
+    const gear = own.filter((i) => !this.deps.questItem(i.id)).map((i) => ({ ...i, n: Math.min(i.n, left.get(i.id) ?? 0) })).filter((i) => i.n > 0);
+    for (const c of new Set(e.members)) {
+      const mine = (c === e.owner ? body : gear).map((i) => ({ ...i }));
+      this.deps.update(c, (doc) => { if (doc.followerPacks) delete doc.followerPacks[e.refKey]; });
+      this.seed(c, e.refKey, { home: e.home, dead: at, items: mine, stateSeq: (had?.stateSeq ?? 0) + 1, origin: mine.map((i) => ({ ...i })), ...(read ? { read: true } : {}) });
+    }
+    return true;
+  }
+
+  /** The NPC's own death script puts `n` of `item` on the body this character finds (finding 482's rule). */
+  gift(charId: string, refKey: string, item: string, n: number): boolean {
+    const pack = this.row(charId, refKey);
+    if (pack?.dead === undefined || pack.gifts?.includes(item) || (pack.gifts?.length ?? 0) >= MAX_FOLLOWER_PACKS) return false;
+    (pack.gifts ??= []).push(item);
+    const held = pack.read ? (pack.origin ?? []).reduce((sum, i) => sum + (i.id.toLowerCase() === item ? i.n : 0), 0) : 0;
+    if (held >= n) { this.touch(charId); return false; } // finding 646: the holder's answer had it already
+    const stack = pack.items.find((i) => i.id.toLowerCase() === item && !i.st);
+    if (stack) stack.n += n; else pack.items.push({ id: item, n });
+    pack.stateSeq += 1;
+    this.touch(charId);
+    return true;
   }
 
   /** The pack was changed in place. */
@@ -101,7 +160,7 @@ export class FollowerPacks {
 
   /** The packs `p` sees, and the cell each one's carrier stands in. */
   private shown(p: PackViewer, cellKey: string): { refKey: string; at: string; pack: FollowerPack }[] {
-    const refs = new Set(Object.keys(this.deps.doc(this.deps.worldOf(p, cellKey))?.followerPacks ?? {}));
+    const refs = new Set([p.charId, this.deps.worldOf(p, cellKey)].flatMap((c) => Object.keys(this.deps.doc(c)?.followerPacks ?? {})));
     for (const e of this.deps.walks()) if (e.members.includes(p.charId)) refs.add(e.refKey);
     const out: { refKey: string; at: string; pack: FollowerPack }[] = [];
     for (const refKey of refs) {
@@ -109,7 +168,7 @@ export class FollowerPacks {
       const pack = v && this.row(v.owner, refKey);
       if (!v || !pack) continue;
       const f = this.deps.doc(v.owner)?.facts?.[v.home]?.[refKey];
-      out.push({ refKey, pack, at: v.cellKey ?? (f?.t === 'moved' ? f.cell : v.home) });
+      out.push({ refKey, pack, at: v.cellKey ?? (pack.dead !== undefined ? cellKey : f?.t === 'moved' ? f.cell : v.home) });
     }
     return out;
   }
@@ -130,6 +189,11 @@ export class FollowerPacks {
     return next ? { ...body, containers: next } : body;
   }
 }
+
+/** A body's pack once the NPC is no longer dead in that character's world (it respawned, or the death was
+ *  not theirs to keep). */
+const spent = (doc: PlayerDoc, refKey: string, pack: FollowerPack): boolean =>
+  pack.dead !== undefined && doc.facts?.[pack.home]?.[refKey]?.t !== 'dead';
 
 /** The peer's variant row: record id -> count. */
 export function packCounts(pack: FollowerPack): Record<string, number> {
