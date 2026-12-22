@@ -2860,6 +2860,11 @@ namespace MWWorld
             physicActor->adjustPosition(offset);
     }
 
+    void World::refreshBodyMaster(const MWWorld::Ptr& ptr)
+    {
+        mPhysics->refreshBodyMaster(ptr);
+    }
+
     void World::phaseTagChanged(const MWWorld::Ptr& ptr, const MWMP::PhaseMask& mask)
     {
         const MWPhysics::Object* object = mPhysics->getObject(ptr);

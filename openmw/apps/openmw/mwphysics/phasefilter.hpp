@@ -105,7 +105,7 @@ namespace MWPhysics
     // phasesCollide, so a duel's bolts and a party heal still land. Finding 688: the same on a client,
     // where a party friend's copy is not tagged (ghosts.lua) and blocked our way.
     // Findings 1232, 1233: and an NPC that walks with a player stops no player, and one that people hold up walks
-    // past them (mwmp/bodypass.hpp has the rule and the reasons).
+    // past them (mwmp/bodypass.hpp has the rule and the reasons). Finding 1146: nor does another player's summon.
     inline bool bodiesPass(const btCollisionObject* me, const btCollisionObject* other)
     {
         const auto* mine = static_cast<const PtrHolder*>(me->getUserPointer());

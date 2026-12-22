@@ -96,6 +96,10 @@ namespace MWMechanics
      *  and a commanded creature are their leader's, up the chain. When Command runs out the
      *  package goes, and the creature is the world's again. */
     int playerSide(const MWWorld::Ptr& actor);
+    /** Finding 1146: the player this body is or serves, for who may walk past whom (mwmp/bodypass.hpp). On the sim
+     *  peer playerSide; on a client the player this copy is or serves, MWMP::kOwnMaster for our own body, and 0 for
+     *  whoever serves us (solid, as in the original). Always 0 in single player. */
+    int bodyMaster(const MWWorld::Ptr& actor);
     // Finding 1233, SIM PEER: an NPC that is following or escorting a player right now (not while it fights).
     // Creatures are left out: the clients are not told whom one follows, and both engines must agree.
     bool walksWithPlayer(const MWWorld::Ptr& actor);
