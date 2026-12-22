@@ -7573,7 +7573,7 @@ do
   check('identity.lua holds an instance that is not rolled yet for a tick',
     idn:find("if m == 0 and (e.minMagnitude or 0) > 0 then rolled = false end", 1, true) ~= nil)
   check('mpActiveSpellsOut forwards mags',
-    g:find("out[i] = { key = e.key, id = worldmp.toNet(e.id), effects = e.effects, mags = e.mags }", 1, true) ~= nil)
+    g:find("return { key = e.key, id = worldmp.toNet(e.id), effects = e.effects, mags = e.mags }", 1, true) ~= nil)
   check('the peer reports the avatar roll back to the owner',
     g:find("{ id = worldmp.toNet(sp.id), effects = idx, mags = mags }", 1, true) ~= nil)
   local _, n = g:gsub('magnitudes = av%.rolledMagnitudes%(sp%),', '')
@@ -33701,6 +33701,63 @@ do
     check('finding 1241: a friend in that cabin is reached there', w.player.position.x == 4300, tostring(w.player.position.x))
   end
   package.loaded['scripts.mp.bootroom'] = nil
+end
+
+print('finding 1242: an effect of a thing made a moment ago reaches the avatar and the record as soon as the server has a name for it')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local types = package.loaded['openmw.types']
+  local saved = types.Potion
+  types.Potion = { records = { ['Generated:0x21'] = { name = 'Brew', value = 1 }, ['Generated:0x22'] = { name = 'Refused brew', value = 1 } } }
+  local okL, worldmp = pcall(require, 'scripts.mp.world')
+  check('finding 1242: world.lua loads', okL, tostring(worldmp))
+  local fn, err = excerpt('./openmw/files/data/scripts/mp/global.lua', 'mpActivesSaveOut = function(data)',
+    "\n    -- A spell made at the spellmaker's", 'local kit = {} local h = {', '} return h', { worldmp = worldmp, mp = env.mp })
+  check('finding 1242: the two senders are where this test expects them', fn ~= nil, tostring(err))
+  if okL and fn then
+    local h = fn()
+    local function sent(name)
+      local out = {}
+      for _, c in ipairs(env.calls.events) do if c.name == name then out[#out + 1] = c.body end end
+      return out
+    end
+    local function ids(list) local o = {} for _, e in ipairs(list or {}) do o[#o + 1] = e.id end return table.concat(o, ',') end
+    local brew = { key = '9', id = 'Generated:0x21', effects = { 0 }, mags = { 5 } }
+    local old = { key = '8', id = 'levitate', effects = { 0 }, mags = { 1 } }
+    -- drunk before the server answered: with the credit of the use (OT3-834), as identity.lua sends it
+    worldmp.toNet('Generated:0x21'); worldmp.creditOnRegister('Generated:0x21', 1)
+    h.mpActiveSpellsOut({ add = { old, brew }, remove = {} })
+    h.mpActivesSaveOut({ list = { { id = 'levitate', effects = { 0 }, elapsed = 3 }, { id = 'Generated:0x21', effects = { 0 }, elapsed = 1 } } })
+    local a, s = sent('PlayerActiveSpells'), sent('PlayerActivesSave')
+    check('finding 1242: what the server knows goes out at once, the brew under no name it cannot know', #a == 1 and ids(a[1].add) == 'levitate', a[1] and ids(a[1].add))
+    check('finding 1242: ...and so in the record (an unknown name counts against the player)', #s == 1 and ids(s[1].list) == 'levitate', s[1] and ids(s[1].list))
+    env.calls.events = {}
+    worldmp.handlers.MP_RecordCreateAck({ tempId = 1, recordNetId = 'mp_potion_1' })
+    local order = {}
+    for _, c in ipairs(env.calls.events) do order[#order + 1] = c.name end
+    a, s = sent('PlayerActiveSpells'), sent('PlayerActivesSave')
+    check('finding 1242: with the answer the avatar gets the effect', #a == 1 and ids(a[1].add) == 'mp_potion_1' and a[1].add[1].key == '9', #a .. ' sent')
+    check('finding 1242: ...and the record all that runs', #s == 1 and ids(s[1].list) == 'levitate,mp_potion_1', #s .. ' saves')
+    check('finding 1242: ...after the credit that explains it', order[1] == 'PlayerItemAcquired', table.concat(order, ' '))
+    env.calls.events = {}
+    worldmp.handlers.MP_RecordCreateAck({ tempId = 1, recordNetId = 'mp_potion_1' })
+    check('finding 1242: once', #sent('PlayerActiveSpells') == 0 and #sent('PlayerActivesSave') == 0)
+    -- gone again before the answer: neither the add nor its end is said, and the record is the newest one
+    h.mpActiveSpellsOut({ add = { { key = '10', id = 'Generated:0x22', effects = { 0 } } }, remove = {} })
+    h.mpActivesSaveOut({ list = { { id = 'Generated:0x22', effects = { 0 }, elapsed = 1 } } })
+    h.mpActiveSpellsOut({ add = {}, remove = { { key = '10', id = 'Generated:0x22' } } })
+    h.mpActivesSaveOut({ list = {} })
+    worldmp.handlers.MP_RecordCreateAck({ tempId = 2, recordNetId = 'mp_potion_2' })
+    local said = {}
+    for _, e in ipairs(sent('PlayerActiveSpells')) do said[#said + 1] = ids(e.add) .. '/' .. ids(e.remove) end
+    s = sent('PlayerActivesSave')
+    check('finding 1242: an effect that ended before the answer is never started on the avatar', table.concat(said, ' '):find('potion') == nil
+      and table.concat(said, ' '):find('Generated') == nil, table.concat(said, ' '))
+    check('finding 1242: ...nor put back into the record', #s > 0 and #s[#s].list == 0, #s .. ' saves')
+  end
+  types.Potion = saved
+  package.loaded['scripts.mp.world'] = nil
 end
 
 print('finding 402: a returning character never announces the default start (cell 0,0) to the server before the restore moves them home')

@@ -134,6 +134,7 @@ local MAX_PENDING_ACQUIRED = 64
 -- Finding 092: a just-made spell added to the book before its record had a net id. Its add goes
 -- out in the ack handler itself, not a spellbook diff (1 s) later.
 local pendingSpellAdds = {} -- local record id -> true
+local waiting = {} -- finding 1242: local record id -> { { key, fn } ... }
 -- localId -> {dep=<local id it references>, until_=} : a record whose RecordCreate must
 -- WAIT for another record's ack (see registerRecord).
 local pendingDeps = {}
@@ -724,6 +725,31 @@ local function tickHold(now)
     if readyAt and not holdSince and now - readyAt > 1 then worldmp.sendReadyCredits() end
 end
 
+
+-- Finding 1242: WHAT CANNOT BE SAID WITHOUT THE NET ID WAITS FOR IT. `fn` runs once in the ack handler, after
+-- the credits; a later call with the same `key` takes the place of the first. A refused record, or a new
+-- session, forgets it. False: no wait needed (the record has its net id, or is not ours).
+function worldmp.whenRegistered(localId, key, fn)
+    if type(localId) ~= 'string' or not isDynamicId(localId) or worldmp.toNet(localId) ~= localId then return false end
+    local list = waiting[localId]
+    if not list then list = {}; waiting[localId] = list end
+    for _, w in ipairs(list) do if w.key == key then w.fn = fn; return true end end
+    list[#list + 1] = { key = key, fn = fn }
+    return true
+end
+-- True when it was still waiting (and now never runs).
+function worldmp.cancelWaiting(localId, key)
+    local list = waiting[localId]
+    for i, w in ipairs(list or {}) do
+        if w.key == key then
+            table.remove(list, i)
+            if #list == 0 then waiting[localId] = nil end
+            return true
+        end
+    end
+    return false
+end
+
 function worldmp.toNet(localId)
     if localToNet[localId] then return localToNet[localId] end
     if isDynamicId(localId) then
@@ -1041,6 +1067,9 @@ handlers.MP_RecordCreateAck = function(data)
         outbox.send('PlayerSpellbook', { add = { data.recordNetId }, remove = {} })
     end
     if (gained or holdSince) and deps and deps.declareNowFn then deps.declareNowFn() end
+    local list = waiting[localId]
+    waiting[localId] = nil
+    for _, w in ipairs(list or {}) do guard.step('worldmp.whenRegistered', w.fn) end
 end
 
 -- The server would not mint the record (caps or ceiling, backlog 323): forget the pending
@@ -1048,7 +1077,7 @@ end
 handlers.MP_RecordCreateRefused = function(data)
     if data.tempId ~= nil then
         local localId = pendingRecords[data.tempId]
-        if localId then pendingAcquired[localId] = nil; pendingSpellAdds[localId] = nil; noHold[localId] = true end
+        if localId then pendingAcquired[localId] = nil; pendingSpellAdds[localId] = nil; noHold[localId] = true; waiting[localId] = nil end
         pendingRecords[data.tempId] = nil
         if holdSince and deps and deps.declareNowFn then deps.declareNowFn() end -- finding 913
     end
@@ -1417,6 +1446,7 @@ function worldmp.reset()
     -- made spells and potions pointed at nothing, and the first declaration dropped the items.
     pendingRecords = {}
     pendingAcquired = {}
+    waiting = {}
     pendingDeps = {}
     pendingSpellAdds = {}
     holdSince, holdNudged, noHold, readyCredits, readyAt = nil, false, {}, {}, nil
