@@ -43,6 +43,9 @@ namespace MWMechanics
         // Finding 523: true once after an evasion is over: the plan it was following began somewhere else
         bool takeSteppedAside();
 
+        // Finding 1232: it has stepped aside, and stands before the same thing again
+        bool isHeldUp() const { return mStepsInVain >= 2; }
+
         // Updates internal state, call each frame for moving actor
         // mayStepTo: finding 523, where the package lets the actor step aside to (none: anywhere)
         void update(const MWWorld::Ptr& actor, const osg::Vec3f& destination, float duration,
@@ -66,6 +69,9 @@ namespace MWMechanics
         float mInitialDistance = 0;
         std::size_t mEvadeDirectionIndex;
         bool mSteppedAside = false;
+        unsigned mStepsInVain = 0; // finding 1231: since it last got anywhere
+        float mEvadeDuration = 1; // seconds, of the step it is on
+        float mHeadway = 0; // seconds it has walked freely since that step
         bool mCanEvade = true; // finding 523: false when there is no safe way to step
         osg::Vec3f mPrev;
         osg::Vec3f mDestination;

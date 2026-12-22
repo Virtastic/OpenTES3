@@ -49,7 +49,7 @@ test('finding 523: the engine\'s own code beside what it was: blocked walkers ge
     'the same on a bridge with a hand of room: before arrives, now arrives',
     'person on a walkway with a corner: before arrives, now arrives',
     'streets, now: over an edge 0, into deep water 0, into lava 0',
-    'streets: stuck now less than half as often: yes',
+    'streets: stuck now less than 200 times: yes', // finding 1231
     'not blocked, 2000 open roads and over 200 with posts, over 500000 frames: walks that differ in any frame: 0',
     'a shopkeeper pushed against a wall is never further from the counter than 170 u: yes',
     'doors: before beside, now beside, asked for the one ahead ahead',
