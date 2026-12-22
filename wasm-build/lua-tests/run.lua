@@ -13386,6 +13386,7 @@ do
   check('OT3-270: a unique actor not hostile by default forks on any player\'s blow', fr.decide({ story = false, content = true, fight = 30 }) == 'fork')
   check('OT3-270: hostile by default (Fight >= 80) fights in the shared world', fr.decide({ story = false, content = true, fight = 80 }) == nil)
   check('OT3-270: a Respawn-flagged actor stays shared', fr.decide({ story = false, content = true, fight = 0, respawning = true }) == nil)
+  check('finding 497: a Respawn-flagged quest actor the server names (story) forks', fr.decide({ story = true, open = true, content = true, fight = 0, respawning = true }) == 'fork')
   check('OT3-270: a levelled spawn / summon (no content file) stays shared', fr.decide({ story = false, content = false, fight = 0 }) == nil)
   check('a story actor forks on a licensed blow whatever its Fight', fr.decide({ story = true, licensed = true, content = true, fight = 100 }) == 'fork')
   -- OT3-644: [phases] storyUnlicensedFork (the licence's `open`): Vivec for the back path.

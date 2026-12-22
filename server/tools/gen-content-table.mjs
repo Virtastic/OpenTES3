@@ -351,7 +351,7 @@ const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems 
 Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, effects, objectEffects, dialogueEffects,
   dialogueFights: [...dialogueFights].sort().map((k) => k.split('\0')), dialogueCalms, constantCures, itemMax, itemValues, ownKinds,
   questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames,
-  rewardArtifacts: quest.rewardArtifacts, magic });
+  rewardArtifacts: quest.rewardArtifacts, respawnQuestActors: quest.respawnQuestActors, magic });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
 console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers, ${quest.rewardArtifacts.length} reward artifacts`);
 console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(factions).length} factions, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +

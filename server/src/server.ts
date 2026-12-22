@@ -52,7 +52,7 @@ import { BanStore } from './persist/banstore';
 import { avatarStateBody, dropRaiseCauses, pushAvatarsToPeer, setRepairTalkProbe, recentlyLeft, spendLeft, stampItemStates } from './core/playerstate';
 import { UNSTOLEN_GRACE_MS, type StolenEntry } from './core/stolen';
 import type { StateCtx } from './core/playerstate';
-import { WorldState } from './core/worldstate';
+import { WorldState, absGameHours } from './core/worldstate';
 import { Combat } from './core/combat';
 import { Quests, presentForCredit } from './core/quests';
 import { clockOffsetHours } from './core/worldtime';
@@ -165,6 +165,7 @@ import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
 import { MovedIndex, touchedDestinations } from './phase/relocate';
 import type { VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
+import { RespawnDead } from './phase/respawndead';
 import { soakFactsSource } from './phase/soakfacts';
 
 export interface PhaseFacts {
@@ -3578,7 +3579,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }),
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
     ownsId: (id) => escorts.owns(id), // OT3-271
-    onDead: (charIds, cellKey, refKey, recordId, how) => questLoot.onDead(charIds, cellKey, refKey, recordId, how),
+    onDead: (charIds, cellKey, refKey, recordId, how) => {
+      questLoot.onDead(charIds, cellKey, refKey, recordId, how);
+      if (how === 'fork') respawnDead.note(charIds, cellKey, refKey, recordId); // OT3-1063 finding 497
+    },
     // OT3-816: a member who left while the fight ran: load, clear the fork's fact, write, release
     // (as factAdmin.persist; a character who came back in the meantime keeps their cached doc).
     clearStored: (charId, cellKey, refKey, id) => {
@@ -3595,6 +3599,23 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         if (!roster.activeForChar(charId)) await playerStore.releaseCached(charId);
       })().catch((e) => log('warn', 'phase.fork_release_stored_failed', { charId, cellKey, refKey, err: String(e) }));
     },
+  });
+  // OT3-1063 finding 497: a Respawn-flagged quest actor comes back in its killer's own world.
+  const respawnDead = new RespawnDead({
+    respawns: (id) => contentTable.respawnQuestActors.has(id.toLowerCase()),
+    nowH: () => absGameHours(cellStore.worldM7().time),
+    online: () => roster.inWorld(),
+    facts: (charId, cellKey) => factsOf(charId)?.[cellKey],
+    writeFacts: (charIds, cellKey, refKey, fact) => charIds.map((c) => changeFact(c, cellKey, refKey,
+      fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey))).every(Boolean),
+    near: (charId, cellKey) => roster.inWorld().some((p) => p.system !== true && p.charId === charId && cellsVisible(p.cellKey, cellKey)),
+    due: (charId) => playerStore.getCached(charId)?.respawnDue,
+    setDue: (charId, refKey, d) => playerStore.update(charId, (doc) => {
+      if (d) { (doc.respawnDue ??= {})[refKey] = d; return; }
+      if (!doc.respawnDue) return;
+      delete doc.respawnDue[refKey];
+      if (Object.keys(doc.respawnDue).length === 0) delete doc.respawnDue;
+    }, 'soon'),
   });
   // OT3-271: a quest script's follow / escort of a phase-relevant NPC forks it (phase/escort.ts).
   const escorts = new EscortForks({
@@ -4257,7 +4278,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
     }
   };
-  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); pushPvpPairs(undefined, true); for (const p of roster.humansInWorld()) { castCheck.sweep(p); progressCheck.sweep(p); } social.sweepAwayLeads(); afkSweep(); titles.tick(); factionChannels.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); world.sweepPrivateSpawns(); escorts.sweep(); forks.sweep();  }, 2_000);
+  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); pushPvpPairs(undefined, true); for (const p of roster.humansInWorld()) { castCheck.sweep(p); progressCheck.sweep(p); } social.sweepAwayLeads(); afkSweep(); titles.tick(); factionChannels.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); world.sweepPrivateSpawns(); escorts.sweep(); forks.sweep(); respawnDead.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
   ctx.onPeerJoined = (mover?: Player) => { refreshParty(mover); syncPhases(mover); simPeerPass(); pushStoryLicence(mover); pushPvpPairs(mover); }; // OT3-164: the actor list at once

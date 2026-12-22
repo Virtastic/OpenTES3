@@ -254,7 +254,7 @@ const UNIQUE_OPEN_WORLD_HOURS = CORPSE_RESPAWN_HOURS;
 // and a merchant whose restock fell due around a month boundary was simply not restocked
 // until the calendar caught up again. MONTH_DAYS is imported rather than restated for that
 // reason: one copy of the calendar, or it drifts again.
-function absGameHours(t: { gameHour: number; day: number; month: number; year: number }): number {
+export function absGameHours(t: { gameHour: number; day: number; month: number; year: number }): number {
   let days = t.year * 365 + (t.day - 1); // sum(MONTH_DAYS) === 365; no leap years in-game
   for (let m = 0; m < t.month - 1; m++) days += MONTH_DAYS[m] ?? 30;
   return days * 24 + t.gameHour;

@@ -65,7 +65,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
 const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions',
-  'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'magic']);
+  'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'magic']);
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -80,6 +80,8 @@ interface ContentTableDoc {
   npcNames?: string[];
   // OT3-445 (quest-items.mjs): quest-reward artifacts, bound at once (binding.ts).
   rewardArtifacts?: string[];
+  // OT3-1063 finding 497 (quest-items.mjs): peaceful Respawn-flagged quest speakers placed once.
+  respawnQuestActors?: string[];
   // Every carryable item record id in the deployment's content (tools/gen-content-table.mjs).
   // Absent = no whitelist: inventory ids are taken as declared, as before.
   items?: string[];
@@ -326,6 +328,8 @@ export class ContentTable {
   readonly rewardArtifacts: ReadonlySet<string>;
   readonly items: ReadonlySet<string> | undefined;
   readonly storyActors: ReadonlyMap<string, string[]>;
+  /** Finding 497: story actors that respawn: their death in a character's own world passes (phase/respawndead.ts). */
+  readonly respawnQuestActors: ReadonlySet<string>;
   // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
   private storyKills = new Map<string, { quest: string; index: number }[]>();
   readonly stashes: ReadonlySet<string>;
@@ -383,8 +387,11 @@ export class ContentTable {
     this.rewardArtifacts = lower([...DEFAULT_REWARD_ARTIFACTS, ...(doc.rewardArtifacts ?? [])]);
     this.items = doc.items ? lower(doc.items) : undefined;
     this.stashes = lower(doc.stashes ?? []);
-    this.storyActors = new Map(Object.entries(doc.storyActors ?? DEFAULT_STORY_ACTORS)
-      .map(([id, qs]) => [id.toLowerCase(), qs.map((q) => q.toLowerCase())]));
+    this.respawnQuestActors = lower(Array.isArray(doc.respawnQuestActors) ? doc.respawnQuestActors : []);
+    // Finding 497: the peer forks a blow on a story actor whatever its Respawn flag says.
+    this.storyActors = new Map([...[...this.respawnQuestActors].map((id): [string, string[]] => [id, []]),
+      ...Object.entries(doc.storyActors ?? DEFAULT_STORY_ACTORS)
+        .map(([id, qs]): [string, string[]] => [id.toLowerCase(), qs.map((q) => q.toLowerCase())])]);
   }
 
   /** OT3-451 (mwscript #13, the OT3-440 census): what the scanner says about a script the sim

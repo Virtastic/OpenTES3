@@ -18,6 +18,7 @@
 // Plus the vanilla defaults (content-table.ts DEFAULT_QUEST_ITEMS) and anything an existing
 // table already lists. Also written, for the per-character loot paths:
 //   questCarriers   - actor record id -> the quest items it carries (corpse loot);
+//   respawnQuestActors - peaceful Respawn-flagged quest speakers placed once (finding 497);
 //   questContainers - container record id -> the quest items it holds (container seeding).
 //
 // OT3-445 (decision OT3-410): `rewardArtifacts`, the quest-reward artifacts that bind to the
@@ -39,6 +40,7 @@ const subOf = (rec, name) => rec.subs.find(([k]) => k === name)?.[1];
 const ITEM_CALL = /(?:getitemcount|removeitem)\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/gi;
 const REWARD_CALL = /\bplayer\s*->\s*additem\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/gi;
 const ARTIFACT_TYPES = new Set(['WEAP', 'ARMO', 'CLOT']);
+const HOSTILE_FIGHT = 80; // forkrule.lua HOSTILE_FIGHT: such an actor fights in the shared world
 
 export function newState() {
   return {
@@ -50,6 +52,8 @@ export function newState() {
     rewarded: new Set(), // OT3-445: Player->AddItem targets in journal-writing text
     enchanted: new Set(), // OT3-445: WEAP/ARMO/CLOT ids with an enchantment (a later file replaces)
     levelled: new Set(), // OT3-445: every item a levelled item list names
+    respawners: new Set(), // finding 497: Respawn-flagged actors, AI Fight below 80
+    speakers: new Set(), // finding 497: who a journal-writing INFO is filtered on
   };
 }
 
@@ -76,6 +80,8 @@ export function collect(state, rec) {
   if (t === 'INFO') {
     const result = zs(subOf(rec, 'BNAM'));
     itemsCalledIn(result, state.checked, state.rewarded);
+    const speaker = zs(subOf(rec, 'ONAM')).toLowerCase();
+    if (speaker && /\bjournal\b/i.test(result)) state.speakers.add(speaker);
     // Any Item filter: a line that depends on carrying it (Dren's note, a Hortator Choice that
     // leads to the stage later). The uniqueness bound keeps common items out.
     for (const [k, v] of rec.subs) {
@@ -119,6 +125,11 @@ export function collect(state, rec) {
     }
     if (inv.size > 0) state.inventories.set(id, inv); else state.inventories.delete(id); // a later file replaces
     if (t !== 'CONT') state.actorTypes.add(id); else state.actorTypes.delete(id);
+    if (t !== 'CONT') {
+      const flag = subOf(rec, 'FLAG'), ai = subOf(rec, 'AIDT');
+      const respawns = flag?.length >= 4 && (flag.readUInt32LE(0) & (t === 'NPC_' ? 4 : 2)) !== 0;
+      if (respawns && ai?.length >= 3 && ai[2] < HOSTILE_FIGHT) state.respawners.add(id); else state.respawners.delete(id);
+    }
   }
 }
 
@@ -143,5 +154,9 @@ export function finish(state, keep = []) {
   }
   const rewardArtifacts = [...state.rewarded].filter((id) => state.enchanted.has(id) && !state.levelled.has(id)
     && (copies.get(id) ?? 0) <= MAX_PLACED).sort();
-  return { questItems, questCarriers, questContainers, rewardArtifacts, derived: derived.length };
+  // Finding 497 (OT3-1063): peaceful Respawn-flagged actors that speak a journal stage and stand once in the
+  // world. The peer lets a blow on a Respawn-flagged actor land in the shared world (forkrule.lua); these
+  // fork instead (content-table.ts storyActors), or one player's kill takes them from every other.
+  const respawnQuestActors = [...state.respawners].filter((id) => state.speakers.has(id) && state.placedRefs.get(id) === 1).sort();
+  return { questItems, questCarriers, questContainers, respawnQuestActors, rewardArtifacts, derived: derived.length };
 }

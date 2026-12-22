@@ -64,3 +64,23 @@ test('OT3-445: reward artifacts are enchanted, unique, non-levelled items a jour
     assert.ok(!out.rewardArtifacts.includes(id), why);
   }
 });
+
+// OT3-1063 (finding 497): the peaceful, Respawn-flagged actors that speak a journal stage and stand once
+// in the world (the Maar Gan dremora every pilgrim must taunt, Din on the road). A blow on a
+// Respawn-flagged actor lands in the shared world, so one player's kill took them from everybody.
+test('finding 497: respawnQuestActors: peaceful, Respawn-flagged, speaks a stage, placed once', () => {
+  const st = newState();
+  const aidt = (fight: number) => Buffer.from([30, 0, fight, 30, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const flag = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32LE(n, 0); return b; };
+  const actor = (type: string, id: string, flags: number, fight: number) => rec(type, [['NAME', z(id)], ['FLAG', flag(flags)], ['AIDT', aidt(fight)]]);
+  const says = (id: string, result: string) => rec('INFO', [['ONAM', z(id)], ['BNAM', z(result)]]);
+  for (const r of [
+    actor('CREA', 'shrine_dremora', 2, 0), actor('NPC_', 'Road_Pilgrim', 4 | 8, 30), actor('CREA', 'wild_dremora', 2, 90),
+    actor('NPC_', 'lasting_giver', 8, 30), actor('NPC_', 'patrol', 4, 30), actor('NPC_', 'chatty', 4, 30), actor('CREA', 'npc_bit_only', 4, 0),
+    rec('DIAL', [['NAME', z('taunt')], ['DATA', Buffer.from([0])]]),
+    says('shrine_dremora', 'Journal TT_X 30\nStartCombat Player'), says('road_pilgrim', 'Journal MV_X 10'), says('wild_dremora', 'Journal TT_X 40'),
+    says('lasting_giver', 'Journal MV_X 20'), says('patrol', 'Journal MV_X 30'), says('chatty', 'Goodbye'), says('npc_bit_only', 'Journal MV_X 40'),
+    cell('shrine_dremora', 'Road_Pilgrim', 'wild_dremora', 'lasting_giver', 'patrol', 'chatty', 'npc_bit_only'), cell('patrol', 'patrol'),
+  ]) collect(st, r);
+  assert.deepEqual(finish(st).respawnQuestActors, ['road_pilgrim', 'shrine_dremora']);
+});

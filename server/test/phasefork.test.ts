@@ -895,6 +895,34 @@ test('OT3-783 wired: a storied shared death is dead only for the credited witnes
   assert.equal(vb.deaths.includes('c:63:1') || vb.disabled.includes('c:63:1'), false, 'past 2 h it stands again for the bystander');
 });
 
+// OT3-1063 (finding 497): the Maar Gan dremora is Respawn-flagged and peaceful, and each pilgrim must taunt
+// him alive (TT_MaarGan 30). A blow on such an actor landed in the shared world: one pilgrim's kill took
+// him from every other for 12 to 72 game hours. The table names him, so he forks like a story actor;
+// he is Respawn-flagged, so in the killer's own world he comes back after the vanilla 72 h.
+test('finding 497 wired: a respawning quest actor forks: alive for the next player, back for the killer after 72 h', async (t) => {
+  const { server, peer, epoch, join, lastPeerState, forkHit } = await world(t, tmpDataDir(), 'simpeer-world',
+    undefined, undefined, true, { respawnQuestActors: ['dremora_ttmg'] });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  await peer.waitUntil(() => evs(peer, 'StoryLicense').some((v) => (v['actors'] as string[] | undefined)?.includes('dremora_ttmg')), 'the peer is told a blow on him forks');
+  await lastPeerState(() => { forkHit(a.id, 50, 'dremora_ttmg'); });
+  const K = server.phases.keyOf(a.charId, CELL)!;
+  assert.ok(K, 'A fights their own copy');
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'dremora_ttmg', killerPlayerId: a.id, hitters: [a.id], respawns: true });
+  const row = (c: string) => server.playerStore.getCached(c)?.facts?.[CELL]?.[X]?.t;
+  for (let i = 0; i < 20 && row(a.charId) !== 'dead'; i++) await settle(100);
+  assert.equal(row(a.charId), 'dead');
+  assert.equal(row(b.charId), undefined, 'the next pilgrim finds him standing');
+  assert.equal((await deathDoc(server))[X], undefined, 'no shared death');
+  server.api.world.advanceTime(73);
+  await settle(2500);
+  assert.equal(row(a.charId), 'dead', 'not on top of his killer');
+  a.c.sendCellChange('40,40', 40 * 8192 + 4096, 40 * 8192 + 4096, 0);
+  for (let i = 0; i < 40 && row(a.charId) !== undefined; i++) await settle(200);
+  assert.equal(row(a.charId), undefined, 'he respawned in the killer\'s world');
+  assert.equal(server.playerStore.getCached(a.charId)?.respawnDue, undefined);
+});
+
 // OT3-1063 (finding 496): the party friend beside an escort whose own journal has not got its quest. The copy
 // dies: they see the body, but their engine is told not to run its OnDeath (it wrote the failure stage
 // of a quest they never took), no kill counts for them, and once they have left the giver is alive.
