@@ -2468,6 +2468,21 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // fx: { off: [...] } (server/src/config.ts FX_EFFECTS, keep in step); an effect listed there is
  // treated exactly like its per-player ?x=0, and a player's explicit ?x=... (QA) still wins.
  var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass'];
+ // OT3-1065: the outdoor looks of the graphics overhaul, one line each: q = the page switch (?x=0 off,
+ // ?x=1 on, for one boot), tiers = where it is on by default, igpu = whether an integrated GPU whose
+ // tier was capped (omwTierGpuCap) gets it too, cfg = the settings.cfg line it writes, which is how
+ // fx= on [telemetry] tells it is on. All of them can be on the [fx] off list. A function, not a var,
+ // so the tests' cut of the page (server/test/pagecut.ts) carries it.
+ function omwOutdoorLooks(){
+   return {
+     distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m }
+   };
+ }
+ function omwOutdoorLook(name, tier, igpuCapped, search){
+   var l = omwOutdoorLooks()[name], m = l.q.exec(String(search || ''));
+   return m ? m[1] === '1' : l.tiers.split(' ').indexOf(tier) >= 0 && (l.igpu || !igpuCapped);
+ }
+ OMW_FX_EFFECTS = OMW_FX_EFFECTS.concat(Object.keys(omwOutdoorLooks()));
  function omwFxOffNorm(fx){
    var off = fx && Array.isArray(fx.off) ? fx.off : [], out = [];
    for (var i = 0; i < off.length; i++) if (OMW_FX_EFFECTS.indexOf(off[i]) >= 0 && out.indexOf(off[i]) < 0) out.push(off[i]);
@@ -2490,15 +2505,18 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var chain = /^chain = (.*)$/m.exec(t), pp = /^\[Post Processing\]$/m.test(t) && /^enabled = true$/m.test(t);
    var names = pp && chain ? chain[1].split(',').map(function(x){ return x.trim(); }) : [];
    var hdr = pp && on('web float scene');
-   return { ssao: names.indexOf('ssao') >= 0, godrays: names.indexOf('godrays') >= 0, volfog: on('web aerial haze'),
+   var fx = { ssao: names.indexOf('ssao') >= 0, godrays: names.indexOf('godrays') >= 0, volfog: on('web aerial haze'),
      hdr: hdr, adapt: pp && on('web eye adaptation'), filmic: pp && on('web filmic'),
      caustics: on('web caustics'), foam: on('web shore foam'), uwcolor: /^web water colour = 2$/m.test(t),
      pbr: on('pbr lite'), gennormals: /^web generated normal maps = [12]$/m.test(t), bloom: names.indexOf('bloomlinear') >= 0,
      vd24k: +((/^viewing distance = (\d+)/m.exec(t) || [])[1] || 0) > 16384, grass: on('procedural') };
+   var looks = omwOutdoorLooks();
+   for (var name in looks) fx[name] = looks[name].cfg.test(t);
+   return fx;
  }
  // OT3-1731: the [telemetry] fields for the look: fx= the effects this session really runs
  // (ssao, godrays, volfog, hdr, adapt, filmic, caustics, foam, uwcolor, pbr, gennormals, bloom,
- // vd24k (view distance past 16384), igpucap when the iGPU cap
+ // vd24k (view distance past 16384), the outdoor looks (omwOutdoorLooks), igpucap when the iGPU cap
  // changed the tier; '-' for none), fxOff= the server's kill list when not empty, fam= the
  // browser family (omwBrowserFamily). `fx` is window.__omwFx, set by the settings writer.
  function omwFxTelemetry(fx, family){
@@ -4368,6 +4386,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            if (__capped.tier !== TIER) window.__omwFx.igpucap = true;
            TIER = __capped.tier; __gpuCap = __capped.cap;
          } catch(e){}
+         var __outdoor = function(name){ return omwOutdoorLook(name, __tier, !!(window.__omwFx && window.__omwFx.igpucap), __fxQ); };
+         // OT3-2065: distant land on high. The land past the first cell is one baked texture per chunk
+         // (a composite map); at the engine's 512 texels a cell it is magnified 1.8 times on a 1080p
+         // screen where it starts and looks like a blurred photo. 1024 texels, with the baked chunks
+         // starting a quarter further out (lod factor 1.25), keeps it as sharp as the screen. The
+         // smaller min size keeps far rocks and trees a few pixels wide that used to pop in.
+         // Counted from the quadtree and the retail cells: about 29 baked chunks to 24576 units, so
+         // +117 MB of GPU memory (none in the wasm heap); 22 more land chunks all round the player (6
+         // in view); 4 to 18% more far objects, 3 to 11% more far vertices. High only, never on a
+         // capped integrated GPU. ?compres=, ?lodfactor= (QA) still win over it.
+         var __distland = __outdoor('distland');
          // OT3-1157: generated normal (and gloss) maps. OFF BY DEFAULT until the maintainer's look call
          // on the s990 stills: TIER.genNormals is the level each tier gets once it is switched on
          // (low 0: phones and integrated GPUs; mid 1: half size, at most 128 px; high 2: at most
@@ -4501,7 +4530,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            'distant terrain = ' + (/[?&]dt=0/.test(location.search) ? 'false' : 'true') + '\n' +  // QuadTree LOD: radial terrain+statics to the view distance (else only the 3x3 active cells render = square boundary). ?dt=0 disables (QA)
            'object paging = true\n' +
            'object paging active grid = true\n' +
-           'object paging min size = ' + TIER.minSize + '\n' +   // render/merge the distant backdrop rocks + trees
+           'object paging min size = ' + (__distland ? '0.003' : TIER.minSize) + '\n' +   // render/merge the distant backdrop rocks + trees
            // Merge factor: how aggressively object paging batches statics into single merged
            // meshes. Profiling showed the frame is CPU-bound on GL draw submission (~1770
            // drawables, Draw 5-7ms), and distance rendering is the driver — more merging =
@@ -4515,7 +4544,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // range, and the far LOD is already behind distant fog from 12288 out, so there is
            // little there to see. Negative = fewer vertices. ?vlod=N / ?lodfactor=N to sweep (QA).
            'vertex lod mod = ' + ((/[?&]vlod=(-?\d+)/.exec(location.search)||[])[1] || '-1') + '\n' +
-           'lod factor = ' + ((/[?&]lodfactor=([0-9.]+)/.exec(location.search)||[])[1] || '1.0') + '\n' +
+           'lod factor = ' + ((/[?&]lodfactor=([0-9.]+)/.exec(location.search)||[])[1] || (__distland ? '1.25' : '1.0')) + '\n' +
            // OT3-917 A/B (QA only; nothing is written without the parameter, so the engine
            // defaults stand): a terrain chunk of 2^complevel cells or more draws one composite map
            // of compres x compres texels instead of its layer textures. At 0/512 the land from about
@@ -4523,7 +4552,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // layers nearer). ?complevel=1 keeps the one-cell chunks layered (more draw calls);
            // ?compres=1024 sharpens every composite map (4x its GPU memory).
            (/[?&]complevel=(-?\d+)/.test(location.search) ? 'composite map level = ' + RegExp.$1 + '\n' : '') +
-           (/[?&]compres=(\d+)/.test(location.search) ? 'composite map resolution = ' + RegExp.$1 + '\n' : '') +
+           (/[?&]compres=(\d+)/.test(location.search) ? 'composite map resolution = ' + RegExp.$1 + '\n'
+             : __distland ? 'composite map resolution = 1024\n' : '') +
            // OT3-811 (QA only; nothing is written without it, so the engine default, off, stands):
            // ?terraindiag=1 reads every finished composite map back and logs a black one ("[terrain]
            // composite map ... drew black") with what its passes sampled. Each read stalls on the GPU.

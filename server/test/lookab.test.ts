@@ -259,7 +259,8 @@ test('look-ab variants through the page: each switch writes its engine key, and 
   assert.equal(pageSettings('?stream&tier=high&objshadow=0').get('Shadows/object shadows'), 'false', '?objshadow=0 turns them off (QA)');
   assert.equal(pageSettings('?stream&tier=low&objshadow=1').get('Shadows/object shadows'), 'true', '?objshadow=1 turns them on (QA)');
   assert.equal(high.get('Terrain/composite map level'), undefined);
-  assert.equal(high.get('Terrain/composite map resolution'), undefined);
+  assert.equal(high.get('Terrain/composite map resolution'), '1024', 'OT3-2065: distant land on high');
+  assert.equal(pageSettings('?stream&tier=high&distland=0').get('Terrain/composite map resolution'), undefined, '?distland=0');
   assert.equal(high.get('Terrain/vertex lod mod'), '-1');
   assert.equal(pageSettings('?stream&tier=mid').get('Fog/distant land fog end'), '24576');
   assert.equal(low.get('Shadows/maximum shadow map distance'), '512');

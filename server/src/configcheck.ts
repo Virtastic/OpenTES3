@@ -13,7 +13,7 @@
 
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { DEFAULT_PEER_CLIENT_SCRIPTS, type Config } from './config';
+import { DEFAULT_PEER_CLIENT_SCRIPTS, FX_EFFECTS, type Config } from './config';
 import { PHASE_TABLE_FILES } from './core/content-table';
 import { checkSchema, checkStamp, describeProblem, readStamp } from './core/tables';
 import { isPrivateAddress, validateProxyTrust } from './net/http';
@@ -538,7 +538,7 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[setup] singlePlayer', value: cfg.setup.singlePlayer, ships: true, why: 'the front page offers single player' },
     { key: '[renderer] webgpu', value: cfg.renderer?.webgpu ?? 'opt-in', ships: 'opt-in', why: 'WebGL2 for everyone unless a player opts in to WebGPU; "default" + webgpuFor flips browser families, "off" (or a webgpu-off file) stops it (OT3-258)' },
     { key: '[renderer] webgpuFor', value: (cfg.renderer?.webgpuFor ?? []).join(','), ships: '', why: 'no browser family defaults to WebGPU for the playtest (OT3-258)' },
-    { key: '[fx] off', value: (cfg.fx?.off ?? []).join(','), ships: '', why: 'every look effect stays on per tier; listing one (ssao, godrays, volfog, hdr, adapt, filmic, caustics, foam, uwcolor, grass) turns it off for every browser at its next page load, like ?x=0, after a restart (OT3-1743)' },
+    { key: '[fx] off', value: (cfg.fx?.off ?? []).join(','), ships: '', why: `every look effect stays on per tier; listing one (${FX_EFFECTS.join(', ')}) turns it off for every browser at its next page load, like ?x=0, after a restart (OT3-1743)` },
     { key: '[phases] forkAssaultCrime', value: cfg.phases.forkAssaultCrime ?? true, ships: true, why: 'assaulting a peaceful NPC in a forked fight raises vanilla\'s assault bounty (OT3-540)' },
     { key: '[phases] forkAllies', value: cfg.phases.forkAllies ?? true, ships: true, why: 'a forked victim\'s followers and escorts join its fight, as vanilla\'s ally aid (OT3-553)' },
   ];

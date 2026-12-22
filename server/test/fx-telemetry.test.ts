@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
+import { OUTDOOR_FX } from '../src/config';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -26,7 +27,7 @@ const CFG_HIGH = '[Camera]\nviewing distance = 24576.0\n[Shaders]\npbr lite = tr
 test('omwFxFromSettings reads what the defaults layer turns on', opts, () => {
   const { omwFxFromSettings } = lib();
   assert.deepEqual(omwFxFromSettings(CFG_HIGH), { ssao: true, godrays: true, volfog: true, hdr: true, adapt: true, filmic: true, caustics: true, foam: true, uwcolor: true,
-    pbr: true, gennormals: true, bloom: true, vd24k: true, grass: false });
+    pbr: true, gennormals: true, bloom: true, vd24k: true, grass: false, ...Object.fromEntries(OUTDOOR_FX.map((n) => [n, false])) }, 'the outdoor looks (OT3-1065) write their own lines: outdoorlooks.test.ts');
   // Rows 33-36 one at a time: each reads only its own key.
   const one = (cfg: string) => Object.entries(omwFxFromSettings(cfg)).filter(([, v]) => v).map(([k]) => k);
   assert.deepEqual(one('[Shaders]\npbr lite = true\n'), ['pbr']);

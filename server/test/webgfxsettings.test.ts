@@ -236,7 +236,8 @@ test('the composite-map A/B knobs write nothing by default and the engine key wh
   for (const tier of ['low', 'mid', 'high']) {
     const t = pageSettings(`?tier=${tier}`, { mp: true }).get('Terrain')!;
     assert.equal(t.has('composite map level'), false, `${tier}: engine default composite map level`);
-    assert.equal(t.has('composite map resolution'), false, `${tier}: engine default composite map resolution`);
+    // OT3-2065: high's distant land writes 1024; the other tiers keep the engine's 512.
+    assert.equal(t.get('composite map resolution'), tier === 'high' ? '1024' : undefined, `${tier}: composite map resolution`);
   }
   const ab = pageSettings('?tier=high&complevel=1&compres=1024', { mp: true }).get('Terrain')!;
   assert.equal(ab.get('composite map level'), '1');
