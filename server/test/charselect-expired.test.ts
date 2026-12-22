@@ -100,8 +100,8 @@ test('583: Play with an expired sign-in goes to the sign-in page; a server that 
     const location = { protocol: 'https:', host: 'x', set href(u: string) { went.push(u.slice(0, 12)); } };
     const fetch = async (u: string) => u.endsWith('/auth/ticket')
       ? { ok: status < 400, status, json: async () => ({ ticket: 't' }) } : { ok: true, status: 200, json: async () => ({ wsPath: '/w/v' }) };
-    const bootGame = new Function('fetch', 'location', 'launcherError', 'signInEnded', 'CapacityError', `${boot}; return bootGame;`)(
-      fetch, location, (t: string) => said.push(t), () => went.push('sign-in'), class extends Error {}) as (...a: unknown[]) => Promise<void>;
+    const bootGame = new Function('window', 'fetch', 'location', 'launcherError', 'signInEnded', 'CapacityError', `${boot}; return bootGame;`)(
+      {}, fetch, location, (t: string) => said.push(t), () => went.push('sign-in'), class extends Error {}) as (...a: unknown[]) => Promise<void>;
     await bootGame({ gwHttp: '', gwUrl: 'wss://x/ws', lockerToken: 'tok', account: 'a' }, '', { id: 'c-1', name: 'n' });
     return { went, said };
   };

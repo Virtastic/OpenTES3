@@ -439,6 +439,17 @@
  // Every "back out" goes to the server's front door.
  function leaveDoor(){ location.href = '/'; }
 
+ /*BACKTODOOR*/
+ // Finding 1082: Back out of the game. The browser brings this page back exactly as it was left: on
+ // "Opening the world…" with Play greyed out, and the one answer the screen gives already given. So it
+ // starts again, the way Exit from the game arrives (#characters: a fresh list and a fresh ticket).
+ window.addEventListener('pageshow', function(e){
+   if (!e.persisted || !window.__omwLeftForGame) return;
+   history.replaceState(null, '', location.pathname + '#characters');
+   location.reload();
+ });
+ /*END BACKTODOOR*/
+
  // bootSingle(source): SINGLE PLAYER (OT3-293), beside bootGame(). Never a world, never a
  // ticket: the URL OmwChooser.singleUrl builds carries no mp, mphome or mpticket key.
  function bootSingle(source, opts){
@@ -817,6 +828,7 @@
      // reboot-once retry, so the restore's respawn fallback covers it (backlog 406).
      + (chosenChar.needsChargen ? '&mpnew=1' : '');
    // No query string at all: the address bar shows plain index.html.
+   window.__omwLeftForGame = true;
    location.href = 'index.html' + frag;
  }
 
