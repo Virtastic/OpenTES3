@@ -121,7 +121,7 @@
   "cl.drop.unowned": "That drop was refused: the world does not think you are carrying it.",
   "cl.fail.AUTH_FAILED": "sign-in was refused",
   "cl.fail.BAD_CONTENT": "your game data does not match the server",
-  "cl.fail.BAD_ENGINE": "your game build does not match the server",
+  "cl.fail.BAD_ENGINE": "The game was updated and this page still has the old version. Reload to get the new one. If this comes back, wait a few minutes and reload once more.",
   "cl.fail.BAD_PROTO": "protocol mismatch — update the game or the server",
   "cl.fail.BANNED": "you are banned from this server",
   "cl.fail.CLIENT_ERROR": "joining failed (a client error; it was logged)",

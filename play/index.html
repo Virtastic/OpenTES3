@@ -4095,6 +4095,24 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              // Reload button for the second time round.
              var BAD_CONTENT_REMEDY = T('page.mperr.bad_content_remedy');
              var BAD_CONTENT_RELOADED = 'opentes3-badcontent-reloaded';
+             // Finding 584: a tab open across an update dials in with its old engine and a pinned server
+             // refuses it (BAD_ENGINE), so the session never gets back to Joined and the engine watch
+             // below never runs. A reload fetches the new game: one is tried by itself for each refused
+             // version (the guard holds that version, so the next update works the same way).
+             var BAD_ENGINE_RELOADED = 'opentes3-badengine-reloaded';
+             function omwReloadForUpdate(ver){
+               try {
+                 if (sessionStorage.getItem(BAD_ENGINE_RELOADED) === ver) return false; // the reload brought the same version
+                 sessionStorage.setItem(BAD_ENGINE_RELOADED, ver);
+               } catch(e){ return false; } // no guard, no auto-reload
+               console.log('[mp] BAD_ENGINE -- the game was updated (this tab runs ' + ver + '); reloading once to fetch it');
+               try { if (window.__omwSync) window.__omwSync(); } catch(e){}
+               window.__omwAllowLeave = true; try { if (window.Module) Module.__omwRunning = false; } catch(e){}
+               var go = function(){ location.reload(); };
+               try { if (window.__omwSyncIdle) { window.__omwSyncIdle(3000).then(go, go); return true; } } catch(e){}
+               go();
+               return true;
+             }
              function mpErrorModal(title, msg, opts){
                killEngine(); // top-level: stop the WASM render loop + audio so it stops eating CPU
                if (document.getElementById('mp-error-modal') || document.getElementById('omw-fatal')) return;
@@ -4209,6 +4227,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    var code = mpErrorCode(window.omw.state.lastError);
                    var ended = code === 'KICKED' || code === 'SUPERSEDED' || code === 'BANNED' || code === 'SHUTDOWN';
                    var msg = netfailText(window.omw.state) || friendlyMpError(window.omw.state.lastError);
+                   if (code === 'BAD_ENGINE') {
+                     if (omwReloadForUpdate(String(__ENGINE_VER))) return;
+                     mpErrorModal(T('page.mperr.cant_join'), T('cl.fail.BAD_ENGINE'), { reload: true });
+                     return;
+                   }
                    if (code === 'BAD_CONTENT') {
                      var reloaded = false;
                      try { reloaded = sessionStorage.getItem(BAD_CONTENT_RELOADED) === '1'; } catch(e){}
