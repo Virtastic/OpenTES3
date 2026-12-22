@@ -86,5 +86,8 @@ test('finding 712: mp.cellWatch covers every field the object poll reads', src, 
   const poll = lua.slice(from, lua.indexOf('\n    end)\n', from)).replace(/--[^\n]*/g, '');
   const reads = new Set([...poll.matchAll(/obj[:.](\w+)|types\.(\w+\.\w+)\(obj|objects\.(\w+)[(,] ?obj/g)].map((m) => m[1] ?? m[2] ?? m[3]));
   assert.deepEqual([...reads].sort(), ['Door.isTeleport', 'Lockable.getLockLevel', 'Lockable.isLocked', 'Player.objectIsInstance',
-    'doorOpens', 'enabled', 'id', 'isValid', 'trapPoll']); // the doors' swing is the peer's, which reads every cell
+    'doorOpens', 'enabled', 'id', 'isShutToOthers', 'isValid', 'trapPoll']); // the doors' swing is the peer's, which reads every cell
+  // Finding 524: asked as a door swings, and answered from the lock and the trap, which the stamp has.
+  const shut = lua.slice(lua.indexOf('function objects.isShutToOthers(obj)'));
+  srcMatch(shut.slice(0, shut.indexOf('\nend\n')), /isLocked|getTrapSpell|getLockLevel/);
 });
