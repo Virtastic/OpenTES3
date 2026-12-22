@@ -200,12 +200,15 @@ fragment ao(target=RT_AO) {
 
     void main()
     {
-        float dist = omw_GetLinearDepth(omw_TexCoord);
+        // At half the picture's size omw_TexCoord lies on the edge between two pixels of the depth, and rounding would pick
+        // one of them in a pattern 15 pixels wide: from here on, the middle of a pixel.
+        vec2 at = (floor(omw_TexCoord * omw.resolution) + 0.5) * omw.rcpResolution;
+        float dist = omw_GetLinearDepth(at);
         // No early return: every texture read stays in uniform control flow (WGSL).
         bool skip = dist > omw.far * 0.999 || dist > uFadeEnd;
 
-        vec3 p = aoViewPos(omw_TexCoord);
-        vec3 n = aoNormal(omw_TexCoord, p);
+        vec3 p = aoViewPos(at);
+        vec3 n = aoNormal(at, p);
 
         // The radius in screen units (uv): game units over the view-space depth, times the
         // projection's vertical scale. Held between 3 pixels and an eighth of the screen.
@@ -220,7 +223,8 @@ fragment ao(target=RT_AO) {
             // A spiral: the golden angle apart, the radius growing with the square root.
             float a = turn + float(i) * 2.3999632;
             float r = sqrt((float(i) + 0.5) / float(AO_TAPS));
-            vec2 uv = clamp(omw_TexCoord + vec2(cos(a), sin(a)) * r * rUv * aspect, vec2(0.0), vec2(1.0));
+            vec2 uv = clamp(at + vec2(cos(a), sin(a)) * r * rUv * aspect, vec2(0.0), vec2(1.0));
+            uv = (floor(min(uv * omw.resolution, omw.resolution - 1.0)) + 0.5) * omw.rcpResolution;
             vec3 v = aoViewPos(uv) - p;
             float d2 = dot(v, v);
             float lenV = sqrt(max(d2, 1e-4));

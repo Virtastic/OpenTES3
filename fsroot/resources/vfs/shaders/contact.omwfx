@@ -159,12 +159,14 @@ fragment march(target=RT_Contact) {
         float shade = 0.0;
         if (csStrength() > 0.0)
         {
-            vec3 p = csViewPos(omw_TexCoord);
+            // The middle of a pixel: at half size omw_TexCoord lies on the edge of two (ssao.omwfx, its ao pass).
+            vec2 at = (floor(omw_TexCoord * omw.resolution) + 0.5) * omw.rcpResolution;
+            vec3 p = csViewPos(at);
             float dist = -p.z;
             if (dist < uFadeEnd)
             {
                 vec3 toSun = normalize((omw.viewMatrix * vec4(-omw.sunVec.xyz, 0.0)).xyz);
-                vec3 n = csNormal(omw_TexCoord, p);
+                vec3 n = csNormal(at, p);
                 float facing = smoothstep(0.05, 0.25, dot(n, toSun)) * sunReaches(p, n);
                 if (facing > 0.0)
                 {
