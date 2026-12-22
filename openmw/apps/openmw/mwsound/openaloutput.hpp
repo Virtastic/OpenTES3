@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "listenerthrottle.hpp"
+#include "sourcethrottle.hpp"
 
 #include <components/vfs/pathutil.hpp>
 
@@ -50,6 +51,7 @@ namespace MWSound
         osg::Vec3f mListenerVel;
         Environment mListenerEnv;
         ListenerParam<3> mSentPos, mSentVel;
+        SourceThrottle mSentSources; // finding 1323
         ListenerParam<6> mSentDir;
 
         ALuint mWaterFilter;
