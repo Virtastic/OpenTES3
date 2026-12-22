@@ -924,6 +924,7 @@ export class Connection implements Peer {
               const have = inv.find((i) => i.id === id);
               if (have) have.n += n; else inv.push({ id, n });
             }
+            credit.clear(); // finding 557: in the pack now; the write below adds what is still here
           }
           // OT3-1063 (finding 098): a server give (party-credited stage item) no declaration showed.
           // Only when something is owed: an unconditional `??= []` wrote inventory: [] onto every

@@ -439,6 +439,11 @@ export interface PlayerDoc {
   // take/put, a drop) since this character's last accepted inventory declaration. On a warm
   // resume the server's count wins for these, both ways; every other id is the client's.
   invSrv?: string[];
+  // OT3-1063 (finding 557): items reported gained (PlayerItemAcquired) and acknowledged that no pack
+  // declaration has counted yet. The live session holds them in memory (Player.pendingAcquired);
+  // every write puts them beside the pack, so a process that dies has them. ON DISK ONLY: folded
+  // into `inventory` when the row is read.
+  gains?: { id: string; n: number }[];
   // OT3-1076: a death this character is waiting out (core/deathwait.ts): when it died and when
   // the respawn is due, epoch ms. Written 'now' at the death, cleared at the respawn; a relog or a
   // restart resumes the time left from it.
@@ -718,6 +723,8 @@ export class PlayerStore {
   private sweepTimer: NodeJS.Timeout;
   // Supplies the freshest position for online players at flush time.
   private livePosition: (key: string) => LivePosition | undefined = () => undefined;
+  // Finding 557: the gains a live session holds that its record does not count yet.
+  private liveGains: (key: string) => ReadonlyMap<string, number> | undefined = () => undefined;
 
   private readonly worldId: string;
   private readonly db: DatabaseSync;
@@ -915,6 +922,9 @@ export class PlayerStore {
   setLivePositionProvider(fn: (key: string) => LivePosition | undefined): void {
     this.livePosition = fn;
   }
+  setLiveGainsProvider(fn: (key: string) => ReadonlyMap<string, number> | undefined): void {
+    this.liveGains = fn;
+  }
 
 
 
@@ -972,6 +982,17 @@ export class PlayerStore {
     }
     if (dyn) for (const d of [dyn.hp, dyn.mp, dyn.ft]) if (d && d.c > d.b) d.c = d.b;
     this.materializePosition(loaded);
+    // Finding 557: written by a process that died before the next declaration counted them.
+    if (loaded.gains) {
+      const inv = (loaded.inventory ??= []);
+      for (const g of loaded.gains) {
+        const have = inv.find((i) => i.id === g.id);
+        if (have) have.n += g.n; else inv.push({ id: g.id, n: g.n });
+      }
+      log('info', 'players.gains_folded', { player: key, items: loaded.gains });
+      delete loaded.gains;
+      this.dirty.add(key);
+    }
     // OT3-265: a row written under another list (an older snapshot restored, another process
     // that had not adopted yet) is brought into this world's key space before anyone reads it.
     if (this.content && loaded.keyspace && moveDocTo(loaded, this.content, undefined).touched) this.dirty.add(key);
@@ -1295,6 +1316,8 @@ export class PlayerStore {
     }
     this.factMarks.delete(key);
     const { facts: _facts, ...rest } = doc;
+    const gains = this.liveGains(key);
+    if (gains?.size) rest.gains = [...gains].map(([id, n]) => ({ id, n })); // finding 557
     const json = JSON.stringify(rest);
     const bytes = json.length + (full ? factBytes : 0);
     metrics.persistDocBytes.observe({ store: 'players' }, json.length);

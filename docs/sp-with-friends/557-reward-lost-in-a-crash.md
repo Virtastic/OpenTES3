@@ -1,0 +1,10 @@
+# 557: a quest reward from the last seconds before a server crash was lost, its quest stage was not
+
+- **Where:** server `persist/playerstore.ts`, `core/playerstate.ts` (handleItemAcquired), `net/connection.ts` (the acknowledgement).
+- **What:** when a quest gives an item, the client sends the new stage and the item. The stage is written to disk at once. The item was only noted in memory until the client's next pack report, about 2 seconds later. Both were acknowledged, so the client forgot them. If the server process died in between, the character came back with the stage done and without the item, and the quest does not give it twice. The same went for anything else a script or a conversation puts in the pack, and for a brewed potion or an enchanted item. Things picked up in the world or taken from a chest were safe: those are written together with the place they came from.
+- **Reproduce:** `server/test/gaincrash.test.ts`: send a stage and an item, wait for the acknowledgement, start a second server on a copy of the files as they are.
+- **Who:** every player online who was given something in the last 2 to 4 seconds before a crash. An ordinary restart was never affected: it writes everything first.
+- **Severity:** medium: permanent, but it needs a crash. Not seen live: no server crash in 13 days.
+- **Fix:** every write of a character now also holds the items that were reported and not yet counted. They go into the pack when the record is next read from disk. A logout, a pack report and a drop take them out again, so nothing is there twice.
+- **Left:** if a server is rolled back to an older build right after a crash, that build ignores the note, and the item appears only once the newer build is back.
+- **Proof:** the crash test failed first (0 daggers instead of 1). Two more tests hold what the fix could have broken, and did in a first version: a tab closed before the pack report, and a reward dropped at once, each leave exactly one item. Server rebuild only. OT3-2051.

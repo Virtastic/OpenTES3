@@ -552,6 +552,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const p = roster.activeForAccount(key) ?? roster.activeForChar(key);
     return p?.cellKey && p.pose ? { cellKey: p.cellKey, x: p.pose.x, y: p.pose.y, z: p.pose.z } : undefined;
   });
+  // OT3-1063 (finding 557): a reward acknowledged to the client is on disk with its acknowledgement.
+  playerStore.setLiveGainsProvider((key) => roster.activeForChar(key)?.pendingAcquired);
 
   // M7 needs the hook bus (map sharing policy) and the bus's api needs M7 (gui/world
   // actions), so the reference is closed over lazily — both are live before any hook or
@@ -1177,6 +1179,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (led && have > 0) {
       if (have - fromCredit > 0) led.set(recordId, have - fromCredit);
       else led.delete(recordId);
+      playerStore.update(player.charId, () => {}); // finding 557: the record on disk may hold this gain
     }
     // The rest came out of the DECLARED pack, so the doc says so now rather than at the next
     // 2 s inventory diff: a player who dropped a thing for a friend and lost their connection
