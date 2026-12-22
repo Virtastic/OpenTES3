@@ -65,7 +65,7 @@ export const SET_Y = [
 
 export default async function run(ctx) {
   await playTwo(ctx, {
-    tag: 'side', start: START,
+    tag: 'side', start: START, tough: 3, // plague rats beside Nerile, battle bots at Ignatius Flaccus's
     quests: ['ms_holyelf', 'ms_jobhunt', 'ms_bouncer', 'ms_estatesale', 'ms_matchmaker', 'ms_cluttercollector', 'ms_battlebots1', 'ms_crimsonplague', 'ms_scrollsales', 'bm_rumors'],
     globals: ['matchmakefons', 'plagueactivate'],
     rounds: [{ a: SET_X, b: SET_Y }, { a: SET_Y, b: SET_X }],
