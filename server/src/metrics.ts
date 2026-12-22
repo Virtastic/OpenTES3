@@ -880,6 +880,8 @@ export const metrics = {
   clientMemoryEvents: reg(new Counter('opentes3_client_memory_events_total', 'Client memory events: warn (past the tier budget), critical (1.5x or a failed growth), oom (growth failed or the engine aborted out of memory).', ['kind'])),
   // Finding 1211: how each page's last run ended, said at its next start (play/index.html LASTRUN).
   clientLastRuns: reg(new Counter('opentes3_client_last_runs_total', 'How a page\'s last run ended (end: killed, discarded, player, page, exit, gpu), what it was doing and whether it was hidden, told at the next start.', ['end', 'doing', 'hidden'])),
+  // Finding 1393: starts that stood still, told by the page (play/index.html BOOTWATCH).
+  clientBootStuck: reg(new Counter('opentes3_client_boot_stuck_total', 'Starts in which nothing moved any more, by stage (workers, files, compile, download) and what the page did: again (started again by itself), button (gave up and said so), replaced (one engine worker made again, the start went on).', ['stage', 'act'])),
   // Finding 1212: why the browser says a page died (its own crash reports on /clientlog; Chrome and Edge).
   clientCrashReports: reg(new Counter('opentes3_client_crash_reports_total', 'The browser\'s own crash reports: oom, unresponsive (the player closed a page that did not answer) or crash, and whether the page was hidden.', ['reason', 'hidden'])),
   // ---- OT3-275: the phase budget (phase/budget.ts). Collectors wired in server.ts.

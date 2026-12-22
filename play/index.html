@@ -4366,6 +4366,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      setTimeout(go, 100);
    },
    preRun: [function(){
+     try { if (window.__omwBootNames) window.__omwBootNames(); } catch (e) {} // finding 1393
      addRunDependency('ld-paint');
      try {
        ENV.HOME='/home/web_user'; ENV.USER='player'; ENV.LOGNAME='player';
@@ -7884,6 +7885,110 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
     if (r.memory) Module.wasmMemory = r.memory;
     append('[boot] memory start=' + r.mb + 'MB' + (r.refused.length ? ' refused=' + r.refused.join('/') + 'MB' : ''), r.memory ? undefined : 'err');
   }
+  /*BOOTWATCH*/
+  // Finding 1393: A START THAT STANDS STILL. openmw.js makes its eight workers and waits for all of them without a
+  // limit; Chrome sometimes cancels the script request of one (net::ERR_ABORTED), the engine only writes a line, and
+  // the bar stayed full for ever. Such a worker is replaced here, in the same start. Whatever else stops: after a time
+  // in which nothing moved the page starts again by itself, once in ten minutes, then it says so and offers the button.
+  // A healthy start is not touched. ?bootwatch=0: off (a comparison).
+  function omwBootWatch(){
+    if (/[?&]bootwatch=0\b/.test(location.search)) return;
+    var KEY = 'opentes3-boot-stuck', RETRY = [300, 1500, 4000], SILENT = 25, over = false, acted = false;
+    // Seconds without any progress. One slow worker, a big compile on an old machine and the store's own 180 s
+    // (finding 883) all have to fit.
+    var LIMIT = { workers: 45, files: 240, compile: 420, download: 600 };
+    var Native = window.Worker, pool = [], replaced = 0, held = {}, still = 0, was = '', last = Date.now(), t0 = last;
+    function secs(){ return Math.round((Date.now() - t0) / 1000); }
+    function ready(){ return pool.filter(function(r){ return r.ok; }).length; }
+    function failed(){ return pool.filter(function(r){ return r.dead; }).length; }
+    function count(){ return ' workers=' + ready() + '/' + pool.length + ' failed=' + failed() + ' replaced=' + replaced; }
+    function watch(w, tries){
+      var r = { w: w, tries: tries, ok: false, dead: false };
+      pool.push(r);
+      w.addEventListener('message', function(e){ if (e.data && e.data.cmd === 3) r.ok = true; }); // 3 = loaded
+      // Before the engine's own handler, which would only throw: a worker that never came up can be made again.
+      w.addEventListener('error', function(e){
+        if (over || r.ok || pool.indexOf(r) < 0) return;
+        e.stopImmediatePropagation(); e.preventDefault(); replace(r, 'error', e.message);
+      });
+      return r;
+    }
+    function replace(r, why, said){
+      if (r.tries >= RETRY.length) { r.dead = true; return; }
+      r.waits = true;
+      setTimeout(function(){
+        var P = window.PThread, at = P && P.unusedWorkers ? P.unusedWorkers.indexOf(r.w) : -1;
+        if (over || r.ok) return;
+        if (at < 0) { r.dead = true; return; }
+        P.unusedWorkers.splice(at, 1); pool.splice(pool.indexOf(r), 1); replaced++;
+        try { r.w.terminate(); } catch (e) {}
+        next = r.tries + 1;
+        var w; try { w = P.allocateUnusedWorker(); } finally { next = 0; }
+        append('[boot] worker replaced why=' + why + ' try=' + (r.tries + 1) + ' at=' + secs() + 's' + count() + (said ? ' said=' + String(said).slice(0, 80) : ''));
+        // The engine already waits for the old one: the new one answers in its place.
+        if (r.w.onmessage) P.loadWasmModuleToWorker(w).then(function(){ r.w.onmessage({ data: { cmd: 3 } }); });
+      }, why === 'silent' ? 0 : RETRY[r.tries]);
+    }
+    var next = 0;
+    window.Worker = new Proxy(Native, { construct: function(T, a){
+      var w = Reflect.construct(T, a);
+      try { if (!over && a[1] && a[1].name === 'em-pthread') watch(w, next); } catch (e) {}
+      return w;
+    } });
+    // Which conditions the engine's start still waits for, by name (openmw.js keeps only their number).
+    function names(){
+      ['addRunDependency', 'removeRunDependency'].forEach(function(n, off){
+        var f = window[n]; if (typeof f !== 'function' || f.omwNamed) return;
+        window[n] = function(id){ if (off) delete held[id]; else held[id] = 1; return f.apply(this, arguments); };
+        window[n].omwNamed = true;
+      });
+    }
+    window.__omwBootNames = names;
+    function text(id){ var e = document.getElementById(id); return e ? e.textContent : ''; }
+    function stage(){
+      if (held['mw-local']) return '';                                     // the player's own files: a click, a copy of any length
+      var others = Object.keys(held).filter(function(k){ return k !== 'ld-paint' && k !== 'loading-workers'; });
+      var B = window.__omwBoot || {}, missing = pool.length && ready() < pool.length;
+      if (B.wasmCompiled !== undefined) return missing && !others.length && !(window.__omwDepsLeft > 2) ? 'workers' : 'files';
+      var got = false; try { got = performance.getEntriesByType('resource').some(function(r){ return /openmw\.wasm/.test(r.name) && r.responseEnd > 0; }); } catch (e) {}
+      return got ? 'compile' : 'download';
+    }
+    function done(){ over = true; clearInterval(timer); window.Worker = Native; }
+    function act(st, waited){
+      acted = true;
+      var now = Date.now(), before = [];
+      try { before = JSON.parse(sessionStorage.getItem(KEY) || '[]').filter(function(t){ return now - t >= 0 && now - t < 600000; }); } catch (e) {}
+      var again = !before.length;
+      if (again) try { sessionStorage.setItem(KEY, JSON.stringify([now])); } catch (e) { again = false; } // no guard, no reload
+      append('[boot] stuck stage=' + st + ' act=' + (again ? 'again' : 'button') + ' secs=' + Math.round(waited) + count() + ' at=' + secs() + 's deps=' + window.__omwDepsLeft
+        + ' waiting=' + (Object.keys(held).join(',') || '-') + ' online=' + (window.__omwMPEnabled ? 1 : 0) + ' cores=' + (navigator.hardwareConcurrency || '-') + ' memGb=' + (navigator.deviceMemory || '-'), 'err');
+      done();
+      if (again) {
+        try { window.__omwLoading.show('Starting again', 'The game did not finish starting. What was downloaded is kept.'); } catch (e) {}
+        setTimeout(function(){ window.__omwAllowLeave = true; location.reload(); }, 3000);
+      } else fatalOverlay('The game did not finish starting',
+        'Your browser did not finish starting the game, twice in a row. Reload to try again. If it happens again, close the browser completely and open it once more.');
+    }
+    var timer = setInterval(function(){
+      var now = Date.now(), gap = now - last; last = now;
+      if (window.Module && Module.__omwRuntimeUp) { done(); return; }
+      if (acted || window.__omwStopped || document.getElementById('omw-fatal') || document.getElementById('mp-error-modal')) { done(); return; }
+      names();
+      var st = stage(), is = [st, window.__omwDepsLeft, ready(), replaced, Object.keys(held).join(), Object.keys(window.__omwBoot || {}).length, text('ld-status'), text('ld-detail')].join('|');
+      if (is !== was) { was = is; still = 0; return; }
+      // Only time in which this page itself had its turns counts: not a sleeping laptop, a hidden tab, a machine at its limit.
+      if (document.hidden || gap > 2500) return;
+      still += gap / 1000;
+      if (!st) return;
+      if (st === 'workers') {
+        var lost = pool.filter(function(r){ return !r.ok; });
+        if (lost.every(function(r){ return r.dead; })) { act(st, still); return; }
+        if (still >= SILENT) lost.forEach(function(r){ if (!r.dead && !r.waits && !r.tries) replace(r, 'silent'); });
+      }
+      if (still >= LIMIT[st]) act(st, still);
+    }, 1000);
+  }
+  /*END BOOTWATCH*/
   // Load the version-stamped engine loader from the versioned dir; its wasm/data follow via
   // Module.locateFile. (streamfs.js above is unversioned + loaded first — StreamFS is used in preRun.)
   (function(){
@@ -7919,6 +8024,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
     });
     function start(){
       try { omwGiveStartMemory(); } catch (e) {}
+      try { omwBootWatch(); } catch (e) {}
       document.body.appendChild(s); }
     function load(){ if (demo) demo.then(start); else start(); }
     // OT3-255: the renderer is chosen first. A WebGL2 boot (the default) gets its answer back

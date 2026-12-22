@@ -167,6 +167,20 @@ only. Both are recorded as follow-ups under OT3-389.
 | `omwmp_persist_flush_failed_total` | anything > 0: characters are not being saved |
 | `omwmp_event_loop_delay_max_seconds` | > 0.1 s again and again |
 
+## Did a start stand still? (finding 1393)
+
+The page watches its own start (`play/index.html` BOOTWATCH; log event `client.log`, metric
+`opentes3_client_boot_stuck_total{stage,act}`):
+
+`[boot] worker replaced why=error try=1 at=1s workers=7/8 failed=0 replaced=1`
+`[boot] stuck stage=workers act=again secs=45 workers=7/8 failed=1 replaced=3 at=60s deps=2 waiting=loading-workers,ld-paint online=1 cores=8 memGb=8`
+
+- `replaced`: one engine worker did not come up and was made again; the player noticed nothing.
+- `again`: nothing moved any more and the page started again by itself, once in ten minutes. `button`: the second time, the
+  player got the panel.
+- `stage`: `workers`, `files`, `compile` or `download`; `waiting` names the start conditions still open.
+- `button` growing: people cannot get in. Look at `stage` first. `?bootwatch=0` switches the watch off for one page.
+
 ## Was the tab closed, or killed? (finding 1211)
 
 A page says once, at its next start, how each of its runs ended, online and in single player
