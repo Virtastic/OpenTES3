@@ -9653,7 +9653,8 @@ do
     apply({ dynamic = { hp = { c = 60, b = 90, g = 15 } } })
     check('a restore still adds its gain on top of the peer\'s bar', bars.hp.current == 65)
     apply({ doc = true, dynamic = { mp = { b = 10 } } })
-    check('a lowered base still caps the bar', bars.mp.current == 10)
+    -- Finding 1129: 20 of 50 is 4 of 10, as on the owner's engine when Intelligence falls (it was cut to 10).
+    check('a lowered magicka maximum keeps the share of the bar', bars.mp.current == 4, tostring(bars.mp.current))
     local apply2, bars2 = fresh()
     apply2({ doc = true, level = 2 }) -- a doc with no bars yet (a fresh character)
     apply2({ doc = true, dynamic = { hp = { c = 33, b = 40 } } })
@@ -35058,6 +35059,65 @@ do
   check('limits.lua counts what a function uses and holds', #got == 2 and got[1].line == 0 and got[1].upvalues == 0 and got[1].locals == 4
     and got[2].line == 2 and got[2].last == 5 and got[2].upvalues == 2 and got[2].locals == 6,
     got[2] and string.format('%d %d %d', got[1].locals, got[2].upvalues, got[2].locals) or tostring(#got))
+end
+
+-- Finding 1129: Intelligence moves, and each engine scales its own magicka bar (creaturestats.cpp
+-- recalculateMagicka keeps the share of the maximum). The owner's engine claimed that as a gain or a
+-- spend as well, and the simulator's copy, which had scaled its own bar, added it. Both real scripts
+-- against a model of the two engines and of the server's rule (playerstate.ts spend, changeOf).
+print('a change of Intelligence moves the magicka once (finding 1129)')
+do
+  local MP = './openmw/files/data/scripts/mp/'
+  local id, av = io.open(MP .. 'identity.lua'):read('*a'), io.open(MP .. 'avatar.lua'):read('*a')
+  local a1 = id:find('local tracked = {', 1, true)
+  local b1 = select(2, id:find('\ntrackLocalChange = function()', a1, true)); b1 = select(2, id:find('\nend\n', b1, true))
+  local a2 = select(2, av:find('mpAvatarStats = function(stats)', 1, true))
+  local b2 = av:find('\n        end,\n', a2, true)
+  local none = { activeEffects = function() return { getEffect = function() return nil end } end, activeSpells = function() return {} end }
+  local function world()
+    local function bar(c, b) return { current = c, base = b, modifier = 0 } end
+    local own, his = { health = bar(60, 60), magicka = bar(50, 100), fatigue = bar(200, 200) }, { health = bar(60, 60), magicka = bar(50, 100), fatigue = bar(200, 200) }
+    local function actor(b)
+      return { activeEffects = none.activeEffects, activeSpells = none.activeSpells, stats = { level = function() return {} end, attributes = {}, dynamic = {
+        health = function() return b.health end, magicka = function() return b.magicka end, fatigue = function() return b.fatigue end } } }
+    end
+    local c1 = loadstring(id:sub(a1, b1) .. '\nreturn tracked, trackLocalChange')
+    setfenv(c1, setmetatable({ identity = {}, self = {}, mp = {}, shared = require('scripts.mp.shared'), I = { UI = { getMode = function() end } },
+      core = { getSimulationTime = function() return 0 end, getRealTime = function() return 0 end }, Actor = actor(own) }, { __index = SANDBOX_G }))
+    local tracked, tick = c1()
+    local c2 = loadstring('return function(stats)' .. av:sub(a2 + 1, b2) .. ' end')
+    setfenv(c2, setmetatable({ self = {}, print = function() end, shared = require('scripts.mp.shared'),
+      types = { NPC = { objectIsInstance = function() return false end }, Actor = actor(his) } }, { __index = SANDBOX_G }))
+    local apply = c2()
+    local W = { own = own.magicka, his = his.magicka }
+    function W.scale(b, to) b.current = b.base > 0 and b.current * to / b.base or 0; b.base = to end -- recalculateMagicka
+    function W.claim() -- identity.lua's claim, the server's answer to the avatar
+      tick()
+      local d = tracked.mp.delta; tracked.mp.delta = 0
+      local had, b = W.his.current, W.own.base
+      local c = math.max(0, math.min(had + d, b))
+      apply({ dynamic = { mp = { c = c, b = b, g = c - math.min(had, b) } } })
+    end
+    tick()
+    return W
+  end
+  local function at(W) return string.format('%g/%g', W.his.current, W.his.base) end
+  for _, first in ipairs({ 'the simulator', 'the owner' }) do
+    local W = world()
+    local function int(to)
+      if first == 'the simulator' then W.scale(W.his, to) end
+      W.scale(W.own, to); W.claim()
+      if first == 'the owner' then W.scale(W.his, to) end
+      W.own.current = W.his.current -- the report
+      W.claim()
+    end
+    int(200)
+    check('finding 1129: a Fortify Intelligence on half a bar is half a bar, ' .. first .. ' first', at(W) == '100/200', at(W))
+    W.own.current = W.own.current - 20; W.claim(); W.own.current = W.his.current; W.claim()
+    check('finding 1129: ...a cast under it costs its price, ' .. first .. ' first', at(W) == '80/200', at(W))
+    int(100)
+    check('finding 1129: ...and at its end the share stays, ' .. first .. ' first', at(W) == '40/100', at(W))
+  end
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

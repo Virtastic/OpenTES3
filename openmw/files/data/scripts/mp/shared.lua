@@ -759,6 +759,12 @@ function shared.barAfterEffects(cur, base, fort0, drain0, fort1, drain1)
     if drain1 < drain0 and cur < base then return math.min(base, cur + (drain0 - drain1)) end
     return cur
 end
+-- Magicka or fatigue at `cur` of `was` once the maximum is `base`: the same share of it (creaturestats.cpp
+-- setAttribute, recalculateMagicka; finding 1129).
+function shared.barScaled(cur, was, base)
+    if was == base then return cur end
+    return was > 0 and cur * base / was or 0
+end
 -- Finding 1126: a bar handed to a body has no effect's points in it (the server takes them out,
 -- playerstore.ts settledBar): this is where it stands on a body with what is running there now.
 function shared.barOnBody(Actor, obj, stat, c, base)

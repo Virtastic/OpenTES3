@@ -910,7 +910,13 @@ return guard.script({
                         -- it landed right after the doc's own attributes had re-derived the right
                         -- one (s446: the endgame attributes never became fatigue). Only a SEEDING
                         -- doc (a new body, a handover) writes it; everything else, never.
-                        if d.b and not (k == 'ft' and not (stats.doc and docSeeds)) then stat.base = d.b end
+                        if d.b and not (k == 'ft' and not (stats.doc and docSeeds)) then
+                            -- Finding 1129: a new magicka maximum keeps the share of the bar, as this engine's
+                            -- own change of it does (recalculateMagicka), whichever of the two comes first.
+                            local was = stat.base
+                            stat.base = d.b
+                            if k == 'mp' and was ~= d.b then stat.current = shared.barScaled(stat.current, was, d.b) end
+                        end
                         -- A restore carries its change (`g`, playerstate.ts): added to what the
                         -- body holds NOW, so a bite or a report in between is not undone (s165).
                         -- By the engine's rules (finding 1125): a Fortify's points stay on top.

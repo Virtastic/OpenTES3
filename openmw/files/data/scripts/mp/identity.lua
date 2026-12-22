@@ -535,7 +535,10 @@ trackLocalChange = function()
         local fort, drain
         if ok and cur and (resting or not t.restOnly) then fort, drain = shared.barEffects(Actor, self, t.stat) end
         if fort and t.prev then
-            local d = cur - shared.barAfterEffects(t.prev, base, t.fort or fort, t.drain or drain, fort, drain)
+            -- Finding 1129: nor is the scaling of magicka (or fatigue) to a new maximum, which the avatar's
+            -- engine does as well.
+            local was = t.stat == 'health' and t.prev or shared.barScaled(t.prev, t.base or base, base)
+            local d = cur - shared.barAfterEffects(was, base, t.fort or fort, t.drain or drain, fort, drain)
             if t.restoreId and t.at then
                 local r = equipRestoreRate(simNow)[t.restoreId]
                 if r and r > 0 then d = d - r * math.max(0, simNow - t.at) end
@@ -543,7 +546,7 @@ trackLocalChange = function()
             if d > 0 or not t.gainsOnly then t.delta = t.delta + d end
             if resting and d > 0 and t == tracked.hp then restHeal.n, restHeal.at = restHeal.n + d, core.getRealTime() end
         end
-        if ok and cur then t.prev = cur; t.fort = fort; t.drain = drain; t.at = simNow end
+        if ok and cur then t.prev = cur; t.base = base; t.fort = fort; t.drain = drain; t.at = simNow end
     end
 end
 
