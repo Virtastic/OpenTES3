@@ -309,6 +309,27 @@ test('credit rows ask only the writers that can run, not an abandoned twin (find
   assert.equal(both.spells, undefined); assert.equal(both.items, undefined);
 });
 
+// OT3-1063 finding 504: what a stage gives is judged by the lines a member already on the quest can get, and a stage
+// whose lines give different things (by answer, by skill) is the member's own to take.
+test('quest table: a gift only a stranger to the quest misses is handed on, one that differs is `pick` (finding 504)', () => {
+  const on = (q: string, cmp: number, value: number): [string, number] => [`04JX${cmp}${q}`, value];
+  const t = run([[
+    ...['Q_WRIT', 'Q_HAMMER', 'Q_SPELL', 'Q_SAME'].flatMap((q) => [dial(q, 4), info({ id: `${q}1`, index: 10 }), info({ id: `${q}2`, index: 50 })]),
+    dial('talk', 0), ...['Q_WRIT', 'Q_HAMMER', 'Q_SPELL', 'Q_SAME'].map((q) => info({ id: `s${q}`, result: `Journal ${q} 10` })),
+    info({ id: 'w0', conds: [on('Q_WRIT', 0, 0)], result: 'Journal Q_WRIT 50' }), // killed before he was asked to
+    info({ id: 'w1', conds: [on('Q_WRIT', 3, 10)], result: 'Journal Q_WRIT 50\nPlayer->AddItem "Gold_001" 500\nPlayer->AddItem deed 1' }),
+    info({ id: 'h1', conds: [on('Q_HAMMER', 3, 10)], result: 'Journal Q_HAMMER 50\nplayer->additem foe-grinder 1' }),
+    info({ id: 'h2', conds: [on('Q_HAMMER', 3, 10)], result: 'Journal Q_HAMMER 50\nplayer->additem foe-quern 1' }),
+    info({ id: 'p1', result: 'player->addspell "lucky"\nJournal Q_SPELL 50' }), info({ id: 'p2', result: 'player->addspell "quick"\nJournal Q_SPELL 50' }),
+    info({ id: 'a1', result: 'Journal Q_SAME 50\nplayer->additem ring 1' }), info({ id: 'a2', result: 'Journal Q_SAME 50\nplayer->additem ring 2' }),
+  ]]);
+  const q = Object.fromEntries(Object.entries(t.quests as Record<string, { items?: unknown; pick?: number[] }>).map(([k, v]) => [k.toLowerCase(), v]));
+  assert.deepEqual([q.q_writ!.items, q.q_writ!.pick], [{ 50: { deed: 1 } }, undefined], 'the line for somebody never on the quest is not one a member can get');
+  assert.deepEqual([q.q_hammer!.items, q.q_hammer!.pick], [undefined, [50]]);
+  assert.deepEqual(q.q_spell!.pick, [50]);
+  assert.deepEqual([q.q_same!.items, q.q_same!.pick], [{ 50: { ring: 1 } }, undefined], 'the same thing, more or less of it, is still handed on');
+});
+
 // OT3-1063 finding 503: the journal stages no line and no running script writes.
 test('quest table: `unwritten` lists the stages nothing that runs can write (finding 503)', () => {
   const t = run([[

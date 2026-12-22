@@ -268,6 +268,8 @@ export interface QuestCtx {
   journeyStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 503): is `idx` a journal stage nothing in the game ever writes (TT_Hassour 50)? */
   unwrittenStage?(questId: string, idx: number): boolean;
+  /** OT3-1063 (finding 504): do the lines that write `idx` give different items or spells (IC29_Crusher 50)? */
+  pickStage?(questId: string, idx: number): boolean;
   /** Finding 468: the global script whose own day counter alone writes this stage (Colony_update by ColonyTimer). */
   clockStage?(questId: string, idx: number): string | undefined;
   /** OT3-1063 (finding 094): are `a` and `b` different answers to one dialogue Choice of the quest
@@ -1682,6 +1684,14 @@ export class Quests {
         this.ctx.helperReward?.(player, m, questId, idx);
         continue;
       }
+      // OT3-1063 (finding 504): a stage whose lines give different things, by the answer or by the character
+      // (Foe-Grinder or Foe-Quern for IC29_Crusher 50, the spell of IC2_Muck 15). Credit can hand on neither,
+      // and past the stage the line is gone: the friend finished the quest with nothing. It stays theirs to take.
+      if (this.ctx.pickStage?.(ql, idx) === true) {
+        log('info', 'quest.party_credit_pick', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
       // Finding 468: a stage a day timer writes (ColonyTimer's Colony_update 20-70) comes from the member's own
       // timer when their character runs it. The friend's earlier day also carried its ColonyState along, past
       // the one their open Factor quest asks for (CO_3 starts only at 3), and closed the line for good.
@@ -1819,10 +1829,11 @@ export class Quests {
       && this.ctx.unwrittenStage?.(q, s) !== true);
   }
 
-  /** A stage no friend is ever handed: a dream (108), a body-state stage (110), a journey (111), an ending choice (093). */
+  /** A stage no friend is ever handed: a dream (108), a body-state stage (110), a journey (111), an ending choice (093),
+   *  a reward that differs by answer or by character (504). */
   private ownStage(q: string, s: number): boolean {
     return this.ctx.dreamStage?.(q, s) === true || this.ctx.bodyStage?.(q, s) === true
-      || this.ctx.journeyStage?.(q, s) === true || this.ctx.choiceStage?.(q, s) === true;
+      || this.ctx.journeyStage?.(q, s) === true || this.ctx.choiceStage?.(q, s) === true || this.ctx.pickStage?.(q, s) === true;
   }
 
   /** OT3-278: the stages strictly between `have` and `idx` the 'adjacent' rule would skip

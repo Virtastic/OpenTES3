@@ -147,8 +147,8 @@ test('a friend who stood where the writer stood is never told to catch up (findi
   const quests = new Quests({ roster: { inWorld: () => list, activeForAccount: (a: string) => list.find((p) => p.accountKey === a) } as unknown as Roster,
     cells, players, regressAllowed: () => false, partyMembers: () => ['a', 'b'], partyCreditRule: () => 'adjacent', questStages: (q: string) => t.questStages.get(q),
     alternativeStages: (q: string, x: number, y: number) => t.stageAlternatives.get(q)?.has(`${x}:${y}`) === true,
-    choiceStage: has(t.choiceStages), dreamStage: has(t.dreamStages), bodyStage: has(t.bodyStages), journeyStage: has(t.journeyStages) } as unknown as ConstructorParameters<typeof Quests>[0]);
-  const own = (q: string, i: number): boolean => [t.choiceStages, t.dreamStages, t.bodyStages, t.journeyStages].some((m) => has(m)(q, i));
+    choiceStage: has(t.choiceStages), dreamStage: has(t.dreamStages), bodyStage: has(t.bodyStages), journeyStage: has(t.journeyStages), pickStage: has(t.pickStages) } as unknown as ConstructorParameters<typeof Quests>[0]);
+  const own = (q: string, i: number): boolean => [t.choiceStages, t.dreamStages, t.bodyStages, t.journeyStages, t.pickStages].some((m) => has(m)(q, i));
   const bad: string[] = [];
   let steps = 0;
   for (const p of (await allPlans()).filter((x: any) => x.kind === 'quest' && t.questStages.has(x.id))) {

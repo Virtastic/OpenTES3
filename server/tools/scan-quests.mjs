@@ -2881,25 +2881,48 @@ export function scan(files, opts = {}) {
     if (Object.keys(set).length === 0 && Object.keys(add).length === 0) continue;
     (quests[quest].globals ??= {})[index] = { ...(Object.keys(set).length ? { set } : {}), ...(Object.keys(add).length ? { add } : {}) };
   }
+  // OT3-1063 (finding 504): can the line a stage is written by be said to a party member who is on the quest and
+  // behind the stage? Not when its own test of the quest fails at every stage below (TT_GalomDeus 100's
+  // `Journal TT_GalomDeus = 0`, the target killed before anybody asked). Such a line says nothing about what the
+  // member misses. When none can be said to one, all count.
+  const memberRows = (sources, quest, index, rows) => {
+    const at = [...written].filter((k) => k.startsWith(`${quest.toLowerCase()}:`)).map((k) => Number(k.slice(k.lastIndexOf(':') + 1))).filter((i) => i > 0 && i < index);
+    const holds = (c, i) => [i === c.value, i !== c.value, i > c.value, i >= c.value, i < c.value, i <= c.value][Number(c.cmp)] !== false;
+    const can = (s) => { const own = (s.conds ?? []).filter((c) => c.type === '4' && c.name === quest); return own.length === 0 || at.some((i) => own.every((c) => holds(c, i))); };
+    const kept = rows.filter((_, i) => can(sources[i]));
+    return kept.length > 0 ? kept : rows;
+  };
+  // (finding 504) quest -> the stages whose lines give different items or spells (IC29_Crusher 50's Foe-Grinder or
+  // Foe-Quern by skill, IC2_Muck 15's spell of the player's choice), phase-quests.json `pick`: party credit can
+  // hand on neither, and past the stage the line is gone, so it stays the member's own.
+  const picks = (quest, index, ids) => {
+    if (ids.every((r) => r.length === ids[0].length && r.every((id) => ids[0].includes(id)))) return;
+    const row = (quests[quest].pick ??= []);
+    if (!row.includes(Number(index))) row.push(Number(index));
+    row.sort((x, y) => x - y);
+  };
   // OT3-1063 (finding 095): stage -> the items its writer hands the player with it (phase-quests.json
   // `items`: { "<index>": { item: n } }). B8_MeetVivec 50's Wraithguard, A1_4_MuzgobInformant 55's
   // intervention scrolls: a member credited the stage was past the line that gives them, so a quest
   // item was lost for good. Only an item EVERY writer of the stage gives (the least count), so party
   // credit never hands on more than the stage itself always gave.
-  const itemRows = new Map();
+  const itemRows = new Map(), itemFrom = new Map();
   for (const s of liveSources) {
     for (const st of s.parsed.itemGives ?? []) {
       if (!quests[st.quest]) continue;
       const key = `${st.quest}:${st.index}`;
-      if (!itemRows.has(key)) itemRows.set(key, []);
+      if (!itemRows.has(key)) { itemRows.set(key, []); itemFrom.set(key, []); }
+      itemFrom.get(key).push(s);
       const m = new Map();
       for (const [id, n] of st.items) m.set(id, (m.get(id) ?? 0) + n);
       itemRows.get(key).push(m);
     }
   }
-  for (const [key, rows] of itemRows) {
+  for (const [key, all] of itemRows) {
     const at = key.lastIndexOf(':');
     const quest = key.slice(0, at), index = key.slice(at + 1);
+    const rows = memberRows(itemFrom.get(key), quest, Number(index), all);
+    picks(quest, index, rows.map((r) => [...r.keys()]));
     const items = {};
     for (const id of [...rows[0].keys()].sort()) {
       if (!rows.every((r) => r.has(id))) continue;
@@ -2913,19 +2936,22 @@ export function scan(files, opts = {}) {
   // past the only line that cures, and kept Corprus for good. Only a spell EVERY writer of the stage
   // adds (or removes), as for items, and never a disease or blight added (CorprusOnPC's Corprus
   // beside A2_2_6thHouse: a kill's disease is killeffects' business, OT3-616).
-  const spellRows = new Map();
+  const spellRows = new Map(), spellFrom = new Map();
   for (const s of liveSources) {
     for (const st of s.parsed.spellGives ?? []) {
       if (!quests[st.quest]) continue;
       const key = `${st.quest}:${st.index}`;
-      if (!spellRows.has(key)) spellRows.set(key, []);
+      if (!spellRows.has(key)) { spellRows.set(key, []); spellFrom.set(key, []); }
+      spellFrom.get(key).push(s);
       spellRows.get(key).push(st);
     }
   }
   const sick = (id) => { const t = db.spellTypes?.get(id); return t === 2 || t === 3; }; // SPEL type 2 disease, 3 blight
-  for (const [key, rows] of spellRows) {
+  for (const [key, all] of spellRows) {
     const at = key.lastIndexOf(':');
     const quest = key.slice(0, at), index = key.slice(at + 1);
+    const rows = memberRows(spellFrom.get(key), quest, Number(index), all);
+    picks(quest, index, rows.map((r) => [...new Set(r.add)].filter((id) => !sick(id))));
     const every = (k) => [...new Set(rows[0][k])].filter((id) => rows.every((r) => r[k].includes(id))).sort();
     const add = every('add').filter((id) => !sick(id)), remove = every('remove');
     if (add.length === 0 && remove.length === 0) continue;

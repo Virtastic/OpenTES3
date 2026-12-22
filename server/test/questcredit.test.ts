@@ -5,6 +5,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { Quests, presentForCredit, PARTY_CREDIT_AFK_MS } from '../src/core/quests';
 import { PlayerStore } from '../src/persist/playerstore';
 import { CellStore } from '../src/persist/cellstore';
@@ -16,7 +18,7 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; unwritten?: (q: string, i: number) => boolean; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; otherEnding?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; body?: (q: string, i: number) => boolean; journey?: (q: string, i: number) => boolean; clock?: (q: string, i: number) => string | undefined; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; unwritten?: (q: string, i: number) => boolean; pick?: (q: string, i: number) => boolean; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; otherEnding?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; body?: (q: string, i: number) => boolean; journey?: (q: string, i: number) => boolean; clock?: (q: string, i: number) => string | undefined; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -68,6 +70,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.body ? { bodyStage: opts.body } : {}),
     ...(opts.journey ? { journeyStage: opts.journey } : {}),
     ...(opts.unwritten ? { unwrittenStage: opts.unwritten } : {}),
+    ...(opts.pick ? { pickStage: opts.pick } : {}),
     ...(opts.clock ? { clockStage: opts.clock } : {}),
     ...(opts.between ? { choiceBetween: opts.between } : {}),
     ...(opts.otherEnding ? { otherEnding: opts.otherEnding } : {}),
@@ -946,6 +949,41 @@ test("party credit 'adjacent' does not count a stage nothing can write as skippe
   w.quests.handleEvent(writer, 'JournalEntry', entry('IL_X', 50));
   assert.equal(w.journalOf('friend').IL_X, 10, 'a stage that is really played (40) is still not skipped');
   await w.close();
+});
+
+// OT3-1063 (finding 504): Lalatia Varian gives Foe-Grinder or Foe-Quern by the speaker's Blunt Weapon skill, Chaplain
+// Ogrul the spell they ask for. The credited friend got neither, and their journal was past the line for good.
+test('party credit leaves a stage whose reward is picked to the friend (finding 504)', async () => {
+  const tables = buildEffectTables({}, { ic29_crusher: { stages: [15, 50], pick: [50] }, ic2_muck: { stages: [10, 15, 50], pick: [15] } });
+  for (const rule of ['adjacent', 'any'] as const) {
+    const w = harness({ party: ['pilgrim', 'friend'], rule, stages: { ic29_crusher: [15, 50], ic2_muck: [10, 15, 50] },
+      pick: (q, i) => tables.pickStages?.get(q)?.has(i) === true });
+    const writer = w.add('pilgrim');
+    (w.add('friend') as { lastInputAt?: number }).lastInputAt = Date.now();
+    for (const who of ['pilgrim', 'friend']) { w.setJournal(who, 'IC29_Crusher', 15); w.setJournal(who, 'IC2_Muck', 10); }
+    w.quests.handleEvent(writer, 'JournalEntry', entry('IC29_Crusher', 50));
+    assert.equal(w.journalOf('friend').IC29_Crusher, 15, `${rule}: they still hand in their own and get the hammer for their skill`);
+    w.quests.handleEvent(writer, 'JournalEntry', entry('IC2_Muck', 15));
+    w.quests.handleEvent(writer, 'JournalEntry', entry('IC2_Muck', 50));
+    assert.equal(w.journalOf('friend').IC2_Muck, 10, `${rule}: nor are they moved past the pick by the stage after it`);
+    w.setJournal('pilgrim', 'IC2_Muck', 10);
+    w.quests.handleEvent(writer, 'JournalEntry', entry('IC2_Muck', 50));
+    assert.equal(w.journalOf('friend').IC2_Muck, 10, `${rule}: also when the writer passed it by from where they both stood (471)`);
+    await w.close();
+  }
+});
+
+// OT3-1063: docs/sp-with-friends/party-credit-rules.md is what people read instead of creditParty. Its refusal table
+// names each refusal by its log line, in the order the code asks.
+const RULES = fileURLToPath(new URL('../../docs/sp-with-friends/party-credit-rules.md', import.meta.url));
+test("the rules table names every refusal in the code's order", { skip: existsSync(RULES) ? false : 'no docs (a server/ copy)' }, () => {
+  const src = readFileSync(fileURLToPath(new URL('../src/core/quests.ts', import.meta.url)), 'utf8');
+  const from = src.indexOf('private creditParty(');
+  const body = src.slice(from, src.indexOf('const topics = this.ctx.stageTopics', from));
+  const code = [...body.matchAll(/'quest\.party_credit_(\w+)'/g)].map((m) => m[1]!);
+  const doc = [...readFileSync(RULES, 'utf8').matchAll(/^\| \d+ \|[^|]*\| `(\w+)` \|/gm)].map((m) => m[1]!).filter((r, i, all) => r !== all[i - 1]);
+  assert.ok(code.length >= 9, `only ${code.length} refusals found in creditParty`);
+  assert.deepEqual(doc, code);
 });
 
 // OT3-1063 (finding 112): the consolidation audit of creditParty. The skips (dream 108, body 110,
