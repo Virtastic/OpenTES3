@@ -2608,7 +2608,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  function omwOutdoorLooks(){
    return {
      distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m },
-     seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sea state = [12]$/m }
+     seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sea state = [12]$/m },
+     shore:    { q: /[?&]shore=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web shore tint = true$/m }
    };
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
@@ -4762,6 +4763,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            'web caustics = ' + (/[?&]caustics=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.caustics ? 'true' : 'false')) + '\n' +
            'web water colour = ' + (/[?&]uwcolor=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? '2' : '0') : String(REALWATER_TIER_DEFAULTS ? TIER.waterColour : Math.min(TIER.waterColour, 1))) + '\n' +
            'web shore foam = ' + (/[?&]foam=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.foam ? 'true' : 'false')) + '\n' +
+           // OT3-2067: lighter shallows and a soft waterline, mid and high (low has no refraction colour to tint).
+           'web shore tint = ' + (__outdoor('shore') ? 'true' : 'false') + '\n' +
            // OT3-2066 (off until the maintainer's yes on the A/B pair; ?seastate=1): the waves follow the
            // weather's wind on every tier (arithmetic only); mid and high also
            // break up the far sea's repeat (one more read of the wave map a water pixel). No new shader.

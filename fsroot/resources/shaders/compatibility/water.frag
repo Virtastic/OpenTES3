@@ -105,7 +105,8 @@ uniform vec2 screenRes;
 #if @webWaterRealism
 #include "lib/water/caustics.glsl"
 // x caustic strength (setting x the water class's share; 0 = off), y colour (1 = absorption, region
-// colour, Snell's ring), z shore foam (0 = off). Set each frame by water.cpp (RainSettingsUpdater).
+// colour, Snell's ring), z shore foam (0 = off), w shore tint (OT3-2067, 0 = off). Set each frame by
+// water.cpp (RainSettingsUpdater).
 uniform vec4 waterLook;
 uniform vec3 waterAbsorb;      // Beer-Lambert k per unit, per channel (the class's k per metre / 70)
 uniform vec3 waterDeep;        // the class's deep (in-scattered) colour, linear
@@ -113,6 +114,11 @@ uniform vec3 underwaterColour; // U2's fog colour under water (the depths seen b
 const float CAUSTIC_SCALE = 1.0 / 180.0;
 const float CAUSTIC_FADE_DEPTH = 350.0; // caustics fade by e over 5 m of water above the floor
 const float FOAM_DEPTH = 28.0;          // the foam band: vertical water depth under 0.4 m
+// OT3-2067: the shallows' tint, by vertical water depth: from the waterline up to NEAR, full to FROM, gone at TO.
+const float SHORE_TINT_NEAR = 30.0;
+const float SHORE_TINT_FROM = 60.0;
+const float SHORE_TINT_TO = 220.0;      // about 3 m
+const float SHORE_SOFT_DEPTH = 6.0;     // the waterline fades into the floor over the first 8 cm
 #endif
 // ---- end OT3 realistic water ----
 
@@ -328,6 +334,15 @@ void main(void)
         // light the water itself scatters (its deep colour, lit by the sun).
         vec3 transmit = exp(-waterAbsorb * (waterDepthDistorted + omwFloorDepth));
         refraction = refraction * transmit + waterColor * (1.0 - transmit);
+        // OT3-2067: the shallows are lighter than the deep: the light that reaches the floor and back
+        // brings out the water's own colour (this place's class: turquoise coast, olive swamp, slate north).
+        if (waterLook.w > 0.0)
+        {
+            float shallow = smoothstep(0.0, SHORE_TINT_NEAR, omwFloorDepth) * (1.0 - smoothstep(SHORE_TINT_FROM, SHORE_TINT_TO, omwFloorDepth)) * waterLook.w;
+            vec3 shoreLight = sun.diffuse.rgb * max(sunWorldDir.z, 0.0) * shadow + sun.ambient.rgb;
+            vec3 shoreColour = min(waterDeep * 3.0 + vec3(0.03, 0.06, 0.05), vec3(1.0)) * shoreLight;
+            refraction = mix(refraction, shoreColour, shallow * 0.22);
+        }
         // ---- end OT3 realistic water ----
     }
 #endif
@@ -389,6 +404,9 @@ void main(void)
 
     // ---- OT3 realistic water: shore foam from the refraction depth (OT3-1147) ----
 #if @waterRefraction && @webWaterRealism
+    // OT3-2067: the last centimetres of water fade into the floor, so the sea does not end in a cut line
+    if (cameraPos.z >= 0.0 && waterLook.w > 0.0)
+        gl_FragData[0].rgb = mix(rawRefraction, gl_FragData[0].rgb, mix(1.0, smoothstep(0.0, SHORE_SOFT_DEPTH, omwFloorDepth), waterLook.w));
     if (cameraPos.z >= 0.0 && waterLook.z > 0.0)
     {
         // a band where the water is under FOAM_DEPTH deep, broken and moved by the wave normals

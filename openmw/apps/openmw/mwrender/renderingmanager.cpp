@@ -1103,7 +1103,8 @@ namespace MWRender
             mFog->setUnderwaterLook(1.f, osg::Vec3f(1.f, 1.f, 1.f));
 
         Water::Look look;
-        look.mLook = osg::Vec4f(caustics ? mWaterCaustics : 0.f, colour >= 2 ? 1.f : 0.f, foam ? 1.f : 0.f, 0.f);
+        look.mLook = osg::Vec4f(caustics ? mWaterCaustics : 0.f, colour >= 2 ? 1.f : 0.f, foam ? 1.f : 0.f,
+            Settings::water().mWebShoreTint && !interior ? 1.f : 0.f);
         look.mAbsorb = osg::Vec3f(mWaterK[0], mWaterK[1], mWaterK[2]) / WaterLook::sUnitsPerMetre;
         look.mDeep = osg::Vec3f(mWaterDeep[0], mWaterDeep[1], mWaterDeep[2]);
         const osg::Vec4f uw = mFog->getFogColor(true);
