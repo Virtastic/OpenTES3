@@ -17,7 +17,7 @@ the quest matrix. Ids and stage numbers only. The town, wilderness and Daedric s
 | Cut in the retail game: nothing starts or writes them | 4 |
 
 No known defect is open in these three lines. 25 plans carry finding 471 or 503 (a friend refused although they missed nothing),
-14 carry 505 (a friend credited the writer's failure), 4 carry 504 (a reward lost), 2 carry 480 (cures cast on an NPC), and one
+14 carry 505 (a friend credited the writer's failure), 4 carry 504 (a reward lost), 4 carry 480 (cures cast on an NPC or a creature), and one
 each 469, 500, 501 and 502; a plan can carry several.
 35 plans are in a scenario that is written and has never been run (s1410 to s1416, s1420, s1761).
 
@@ -52,7 +52,7 @@ each 469, 500, 501 and 502; a plan can carry several.
 | il_damsel (100, 200) | 1 private kill, escort | read | fixed 505 | test | test (414) | written, never run: s1410 (the offer) |
 | il_falseordinator (100) | 1 private kill | read | read | test | read | written, never run: s1412 |
 | il_giantnetch (100) | 2 hostile kills | read | read | test | read | both netches: a kill counts for its killers |
-| il_gnisisblight (100, 200) | 1 private kill | read | fixed 505 | test | read | cure or kill of the queen; 50 is written on the player's client. written, never run: s1411 |
+| il_gnisisblight (100, 200) | 1 private kill | fixed 480 | fixed 505 | test | read | cure or kill of the queen; she can be cured by a spell or scroll only, and until 480 the cure never reached the caster's own copy; 50 is written on the player's client. written, never run: s1762 (cured by a spell), s1411 |
 | il_grandmaster (100) | 1 private kill | played: s496 | read | test | read | the duel is private (arena rules); each member fights their own |
 | il_knightshield (100) | 1 private kill, 1 hostile kill, 2 items | played: s1145 | fixed 471 | test | read | 40 and 80 are optional; the artifacts are lootable per character (draramu hloran, furius acilius) |
 | il_maidentoken (100, 110, 120) | 1 private kill, 1 item | read | fixed 505 | test | read | written, never run: s1410 |
@@ -78,8 +78,8 @@ each 469, 500, 501 and 502; a plan can carry several.
 | tt_aldsotha (100) | talk only | read | read | test | read |  |
 | tt_assarnibibi (100, 110) | 1 item | played: s1161 | read | test | read | 100 hands the ebony mail on, so a credited friend has it too |
 | tt_balur (100) | talk only | read | fixed 502 | test | read | the shrine's spell is handed on with 100. The first stage's writer is the script on active_dae_molagbal2, not the abandoned shrinebalur |
-| tt_compassion (100, 200) | 1 private kill, 1 item | played: s484 | fixed 505 | test | read | bulfim_gra_shugarz: cured on each character's own copy, by potion too. Before 505, 200 (she died) reached only a friend already at 100 |
-| tt_curingtouch (100, 200) | 1 private kill | fixed 480 | fixed 505 | test | read | lette is cured on each character's own copy; a stranger's cure takes nothing away. 200 (she died) stays with the one who reports it. Written, never run: s1761 (she dies for one of two friends) |
+| tt_compassion (100, 200) | 1 private kill, 1 item | played: s484 | fixed 505 | test | read | bulfim_gra_shugarz: cured on each character's own copy, by the potion given in dialogue, or by a spell since 480. Before 505, 200 (she died) reached only a friend already at 100 |
+| tt_curingtouch (100, 200) | 1 private kill | fixed 480 | fixed 505 | test | read | lette is cured on each character's own copy; the potion given in dialogue always worked, a cure cast on her only since 480; a stranger's cure takes nothing away. 200 (she died) stays with the one who reports it. Written, never run: s1762 (cured by a spell), s1761 (she dies for one of two friends) |
 | tt_dagonfel (100) | 1 item | read | read | test | read |  |
 | tt_diseasecarrier (100, 110) | 1 private kill, 1 item | read | fixed 505 | test | fixed 469 | tanusea veloth is sent away by a script of the character's own (TeleportTanusea); finding 469 covers a relog in between |
 | tt_falseincarnate (100) | 1 private kill, 1 item | played: s1165 | fixed 471, 504 | test | read | three lines write 100 and one adds potions: each member reports for themselves |
@@ -93,7 +93,7 @@ each 469, 500, 501 and 502; a plan can carry several.
 | tt_maargan (100, 110) | 1 hostile kill | read | read | test | read | dremora_ttmg speaks, then fights: a private copy |
 | tt_maskvivec (100) | 1 item | played: s1160 s1573 | read | test | played: s1573 |  |
 | tt_mawia (100) | 1 hostile kill | read | fixed 471, 503 | test | read | stage 50 has only an abandoned writer |
-| tt_ministryheathen (100, 200) | 1 private kill | fixed 480 | fixed 505 | test | read | assantushansar: as TT_CuringTouch |
+| tt_ministryheathen (100, 200) | 1 private kill | fixed 480 | fixed 505 | test | read | assantushansar: as TT_CuringTouch, potion or spell |
 | tt_mountkand (100, 110) | talk only | read | read | test | read | the three riddle atronachs: a wrong answer's SetFight and StartCombat fork the one asked (189). Stages 11 to 13 have only abandoned writers |
 | tt_palacevivec (100) | talk only | played: s1160 | read | test | read |  |
 | tt_pilgrimspath | talk only | read | read | test | read |  |
