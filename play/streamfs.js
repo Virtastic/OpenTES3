@@ -627,7 +627,7 @@
       }
       async function prefetchFiles(m) {
         const urgent = !!m.urgent;
-        const chunk = m.chunk, jobs = [], keep = new Map(), had = new Set(), named = [];
+        const chunk = m.chunk, jobs = [], keep = new Map(), had = new Set(), named = [], lost = [];
         m.files.forEach((f, fi) => { for (const s of f.offs) { jobs.push({ f, k: fi + ':' + s, s }); had.add(f.pkey + ':' + s); } });
         // The models to scan for texture names, each as soon as the last of its chunks is in (left counts
         // them down); a chunk is let go once no model waits for it.
@@ -670,6 +670,7 @@
           } catch (err) {
             if (err && err.yielded) return one(j, k); // waits out the game's read, then this chunk again
             buf = undefined; /* the engine reads it itself on entry */
+            lost.push(j.f.key + ':' + j.s); // the page may name it again
           }
           if (buf && uses.has(j.k)) keep.set(j.k, buf);
           for (const x of waits.get(j.k) || []) if (!--x.left) await scan(x);
@@ -734,7 +735,7 @@
         const lanes = () => Promise.all(Array.from({ length: urgent ? LANES : 2 }, lane));
         await Promise.all([lanes(), (async () => { for (const x of here) await scan(x); })()]);
         while (next < jobs.length) await lanes(); // textures found after a lane had run out of work
-        postMessage({ prefetched: m.id, fetched, chunks: jobs.length, tex: [...tex], named });
+        postMessage({ prefetched: m.id, fetched, chunks: jobs.length, tex: [...tex], named, lost });
       }
       // size: what a folder file was mounted with (a Blob mount sends none: it cannot be re-opened).
       async function readLocalChunk(id, start, end, size) {
@@ -1108,6 +1109,7 @@
       S.preloads.delete(m.id);
       ST.pfFetched = (ST.pfFetched || 0) + (d.fetched || 0);
       S.pfBusy = false;
+      for (const k of d.lost || []) S.pfSeen.delete(k); // finding 668: not named for good
       if (d.tex && d.tex.length) window.StreamFS.prefetchPaths(texturePaths(d.tex), false);
       pfNext();
     });
@@ -1368,7 +1370,7 @@
       const files = [], at = new Map(), scan = [], mine = new Set();
       const add = (src, off, size, isMesh) => {
         let fi = at.get(src.key);
-        if (fi === undefined) { fi = files.length; at.set(src.key, fi); files.push({ url: src.url, pkey: src.pkey, size: src.size, offs: [] }); }
+        if (fi === undefined) { fi = files.length; at.set(src.key, fi); files.push({ url: src.url, pkey: src.pkey, key: src.key, size: src.size, offs: [] }); }
         for (let s = Math.floor(off / CHUNK) * CHUNK; s < off + size; s += CHUNK) {
           const k = src.key + ':' + s;
           if (S.cache.has(k) || mine.has(k) || (!urgent && S.pfSeen.has(k))) continue;
@@ -1393,11 +1395,14 @@
           S.preloads.delete(m.id);
           ST.pfFetched = (ST.pfFetched || 0) + (d.fetched || 0);
           for (const k of d.named || []) S.pfSeen.add(k);
+          for (const k of d.lost || []) S.pfSeen.delete(k);
         });
         if (scan.length) sendTexDir();
         S.worker.postMessage(m);
       } else {
-        S.pfQueue.push({ prefetch: 1, files, chunk: CHUNK, meshes: scan });
+        // Finding 668: the cells around the player before the area behind a door (up to 84 cells of it).
+        const area = tag === 'area', first = area ? -1 : S.pfQueue.findIndex((q) => q.area);
+        S.pfQueue.splice(first < 0 ? S.pfQueue.length : first, 0, { prefetch: 1, files, chunk: CHUNK, meshes: scan, area });
         pfNext();
       }
       return live.reduce((n, f) => n + f.offs.length, 0);

@@ -145,3 +145,28 @@ test('OT3-762: the engine names a grid load\'s area before its synchronous terra
   const near = body('prefetchNearbyFiles');
   srcMatch(near, /isExterior\(\)\)\s*\{[\s\S]*?prefetchGridArea\([\s\S]*?getDoorDest\(\)[\s\S]*?, 2\);/, 'a door out to an exterior names its landing\'s area (mode 2)');
 });
+
+// Finding 668, second part: the queue on a line that is slow or drops.
+test('finding 668: a piece that never arrived is named again by the next prefetch', { skip }, () => {
+  const p = page();
+  p.mount('meshes/x/a.nif', 2 * CHUNK);
+  assert.equal(p.SF.prefetchPaths(['meshes/x/a.nif'], undefined, false), 2);
+  assert.equal(p.SF.prefetchPaths(['meshes/x/a.nif'], false, false), 0, 'under way: not named twice');
+  const key = p.sent[0]!.files[0].key;
+  p.reply({ prefetched: p.sent[0]!.id, fetched: 1, chunks: 2, tex: [], lost: [`${key}:${CHUNK}`] });
+  assert.equal(p.SF.prefetchPaths(['meshes/x/a.nif'], false, false), 1, 'the lost piece, and only that');
+});
+
+test('finding 668: the cells around the player go before the area behind a door', { skip }, () => {
+  const p = page();
+  for (const n of ['a', 'b', 'c', 'near', 'near2']) p.mount(`meshes/x/${n}.nif`, 100);
+  for (const n of ['a', 'b', 'c']) p.SF.prefetchPaths([`meshes/x/${n}.nif`], false, false, 'area');
+  for (const n of ['near', 'near2']) p.SF.prefetchPaths([`meshes/x/${n}.nif`], false, false);
+  const order = [];
+  for (let i = 0; i < 5; i++) {
+    const m = p.sent[i]!;
+    order.push(/(\w+)\.nif/.exec(m.files[0].url)![1]);
+    p.reply({ prefetched: m.id, fetched: 1, chunks: 1, tex: [] });
+  }
+  assert.deepEqual(order, ['a', 'near', 'near2', 'b', 'c']);
+});

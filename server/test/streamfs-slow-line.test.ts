@@ -56,3 +56,10 @@ test('finding 668: the boot fetches its pieces on a slow line too, instead of fo
   const have = l.said.filter((m) => m.preload && m.buf).length;
   assert.equal(have, N, `${have} of ${N} pieces arrived`);
 });
+
+test('finding 668: the worker says which pieces it could not get', { skip }, async () => {
+  const l = line(0.05, []); // 2 MB in 5.6 minutes: past every budget
+  l.prefetch([0], false);
+  await l.wait(200_000);
+  assert.deepEqual(l.said.find((m) => m.prefetched)?.lost, ['m.bsa:0']);
+});

@@ -22,7 +22,7 @@ export type Req = { start: number; end: number; at: number; got: number; cut: bo
 export function line(mbit: number, stored?: number[]) {
   const tpl = /function workerSource\(\) \{\s*return `([\s\S]*?)`;\s*\}/.exec(readFileSync(SFS, 'utf8'));
   assert.ok(tpl, 'workerSource() template not found');
-  const FILE = { url: 'https://h/mwdata/m.bsa', pkey: 'm', size: 400 * CHUNK };
+  const FILE = { url: 'https://h/mwdata/m.bsa', pkey: 'm', key: 'm.bsa', size: 400 * CHUNK };
 
   let now = 1_000_000, n = 0;
   const timers: Timer[] = [];

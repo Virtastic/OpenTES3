@@ -22,5 +22,8 @@
 - **Fix:** the worker measures the line's speed over all its requests. It fetches beside the game's read only as
   many pieces as the line carries in 6 s, four at most, and none below about 3 Mbit/s. What arrived before a request
   was cut off is kept, and the next one asks for the rest; an answer that starts elsewhere is not joined on.
+- **Second part:** a piece the prefetch could not get was never named again in that session, so it was a blocking
+  read later; it may now be named again. The cells around the player waited in the queue behind the whole area of
+  a door they had passed (up to 84 cells); they now go first. `server/test/streamfs-area-prefetch.test.ts`.
 - **Proof:** `server/test/streamfs-slow-line.test.ts` and a case in `wasm-build/streamfs-retry.test.mjs`; the slow
   cases failed first. Not run in a browser or on a real line. Page only: no engine rebake. OT3-2021.
