@@ -20,6 +20,9 @@ import { BOOT, FARGOTH, PEACEFUL, RETAIL, SEYDA, STEP, pickShared } from './_pha
 import { storedDocs, toughen } from './_journey.mjs';
 import { focus, probeOf, swingUntil } from './_realfight.mjs';
 
+// Not Darvame Hleran, the first of PEACEFUL: she stands up on the silt strider's platform (s2014).
+const TOWNSFOLK = PEACEFUL.filter((r) => r !== 'darvame hleran');
+
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
@@ -57,7 +60,7 @@ export default async function run(ctx) {
   await b.cmd('setskill:handtohand:100');
   await b.cmd('stance:weapon');
   await b.waitFor('window.omw.state.stance === "weapon"', 10_000, 'the claws are out');
-  const X = await pickShared(ctx, [b], PEACEFUL);
+  const X = await pickShared(ctx, [b], TOWNSFOLK);
   const full = Number((await probeOf(b, X)).hp);
   assert.ok(full > 0, `no health to read for "${X}"`);
   const hurt = async () => { const r = await probeOf(b, X); return !!r && (r.dead === true || Number(r.hp) < full - 1); };

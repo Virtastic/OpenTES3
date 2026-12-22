@@ -5,13 +5,14 @@
 // the weather over its own parked player: every vampire of the world burned under that one sky.
 //
 // What it proves (two players with the vampires' "vampire sun damage" ability, outdoors by day, A in Balmora in
-// the West Gash, B in Seyda Neen on the Bitter Coast; the peer's one sky can match only one of them):
+// the West Gash, B in Pelagiad on the Ascadian Isles, the peer's own player parked in Seyda Neen):
 //   1. rain over A, clear sky over B: B loses clearly more health a second than A;
 //   2. the weathers swapped: A loses clearly more than B.
 // Before the fix both lose the same in both rounds, wherever the peer's player stands.
 // NOT PROVEN HERE: the change into a vampire (s728) and the rate during a weather's transition.
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: weather: files each region's weather through its holder within 20 s
-// (s175); nobody attacks either player while they burn; learnspell: puts the ability on the avatar.
+// B stood in Seyda Neen until 2026-12-22: the peer, first in the Bitter Coast, holds that region's weather, and
+// weather: on a client that does not hold its region changes its own screen only.
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: weather: reaches the peer from a region's holder within 20 s; nobody attacks either player while they burn; learnspell: puts the ability on the avatar.
 // RETAIL DATA + sim peer + TEST_HOOKS. Needs a peer with OT3-2076. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, SEYDA } from './_phase.mjs';
@@ -22,7 +23,7 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
 export const serverRules = '\n[time]\nscale = 0\n'; // a new world's 09:00 for the whole run (s728)
 
-const BALMORA = '-3,-2';
+const BALMORA = '-3,-2', PELAGIAD = '0,-7'; // both ?start= at the middle of the cell, on dry open ground
 const [CLEAR, RAIN] = [0, 4];
 const WINDOW_S = 12;
 
@@ -30,9 +31,10 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer(SEYDA)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const a = await ctx.launchClient('vs-a', '', { ...BOOT, startCell: BALMORA });
-  const b = await ctx.launchClient('vs-b', '', BOOT);
+  const b = await ctx.launchClient('vs-b', '', { ...BOOT, startCell: PELAGIAD });
   for (const c of [a, b]) {
     await c.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 300_000, `${c.name}: the cell has a holder`);
+    await c.waitFor('window.omw.state.isWeatherHolder === "true"', 60_000, `${c.name} holds the weather of its region (else weather: would change its own screen only)`);
     await toughen(ctx, c, 6);
   }
   const fill = async (c) => { const m = await barsOf(c); if (m) await c.cmd(`sethp:${Math.round(m.b)}`); };
@@ -41,6 +43,9 @@ export default async function run(ctx) {
   async function round(wa, wb, what) {
     await a.cmd(`weather:${wa}`);
     await b.cmd(`weather:${wb}`);
+    for (const [c, w] of [[a, wa], [b, wb]]) {
+      await c.waitFor(`(() => { const s = JSON.parse(window.omw.state.skyWeather||'null'); return !!s && (s.next ?? s.current) === ${w}; })()`, 30_000, `${c.name}: weather ${w} over its own head`);
+    }
     for (let i = 0; i < 5; i++) { await Promise.all([fill(a), fill(b)]); await ctx.sleep(4_000); }
     await Promise.all([fill(a), fill(b)]);
     await ctx.sleep(2_000);
