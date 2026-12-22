@@ -87,6 +87,12 @@ local DURABLE = { JournalEntry = true, JournalWritten = true, GlobalVarUpdate = 
     TopicsLearned = true, WorldMapExplored = true, MapShown = true, ItemGain = true,
     GlobalScriptsUpdate = true, GlobalScriptVars = true, -- finding 1156: the scripts a stage's line started
     DialogueMenu = true } -- finding 436: kept with the stage it belongs to
+-- Finding 1159: and the credit of what a SCRIPT put in the pack (a line's reward): its stage is stored and is never
+-- written twice, so nobody would give it again. Any other gain is not: the chest, the ground or the
+-- merchant it came from never heard of it either, and still has it.
+local function outlives(name, body)
+    return DURABLE[name] == true or (name == 'PlayerItemAcquired' and type(body) == 'table' and body.script == true)
+end
 
 -- OT3-1063 finding 406: ONE SLOT, MANY TABS. localStorage is per origin, so every tab of this
 -- character writes the same key. Opening the character in tab B supersedes tab A and B's first
@@ -122,7 +128,7 @@ local function persist(claim)
     end
     local entries = {}
     for _, e in ipairs(queue) do
-        if DURABLE[e.name] and plainValue(e.body, 0) then entries[#entries + 1] = { seq = e.seq, name = e.name, body = e.body } end
+        if outlives(e.name, e.body) and plainValue(e.body, 0) then entries[#entries + 1] = { seq = e.seq, name = e.name, body = e.body } end
     end
     -- OT3-1806 (finding 408): an EMPTY tail is still signed. Clearing the slot to '' erased the
     -- claim with it, and an older tab that had not written since the newer one took over (so it
@@ -145,7 +151,7 @@ local function restore(character, ackSeq)
     if not ok or type(j) ~= 'table' or j.v ~= 1 or j.char ~= character or type(j.entries) ~= 'table' then return end
     local n = 0
     for _, e in ipairs(j.entries) do
-        if type(e) == 'table' and type(e.seq) == 'number' and e.seq > ackSeq and DURABLE[e.name]
+        if type(e) == 'table' and type(e.seq) == 'number' and e.seq > ackSeq and outlives(e.name, e.body)
             and type(e.body) == 'table' and (#queue == 0 or e.seq > queue[#queue].seq) then
             e.body.oseq = e.seq
             queue[#queue + 1] = { seq = e.seq, name = e.name, body = e.body, bytes = estimate(e.body, 0) + #e.name, stored = true }

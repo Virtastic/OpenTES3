@@ -22602,6 +22602,20 @@ do
     and byId.bk_a1_1_caiuspackage and byId.iron_dagger == nil and byId.misc_key == nil)
   check('...named as the dialogue result of the speaker', byId.gold_001 and byId.gold_001.why == 'script'
     and byId.gold_001.script == '@dialogue:caius cosades')
+  -- Finding 1159: what a line took goes with it, and a gain that came from a script is known as one.
+  objects.onItemTransferred(me, 'silver_ring', 1, true, true)
+  objects.onItemTransferred(me, 'misc_dwrv_cube', 1, false, true)
+  objects.flushScriptItemOps(math.huge)
+  local took = gains()[2] and gains()[2].took or {}
+  check('finding 1159: what the line took from the pack is told with what it gave', #gains() == 2 and #gains()[2].items == 1
+    and took[1] and took[1].id == 'misc_dwrv_cube' and took[1].n == 1, tostring(took[1] and took[1].id))
+  objects.onItemTransferred(me, 'gold_001', 50, false, true)
+  objects.flushScriptItemOps(math.huge)
+  check('finding 1159: ...and a line that only takes', #gains() == 3 and #gains()[3].items == 0 and gains()[3].took and gains()[3].took[1].n == 50)
+  local by = objects.scriptGave or function() return -1 end
+  check('finding 1159: a script\'s gain is known as one, for as many as it gave, once', by('silver_ring', 3) == 1 and by('silver_ring', 1) == 0, tostring(by('silver_ring', 3)))
+  check('finding 1159: ...and what the engine moved is not', by('iron_dagger', 1) == 0)
+  for i = #env.calls.events, 1, -1 do if env.calls.events[i].name == 'ItemGain' and i > 1 and (#env.calls.events[i].body.items == 0 or env.calls.events[i].body.took) then table.remove(env.calls.events, i) end end
   objects.setUiMode(nil, nil)
   objects.onItemTransferred(me, 'ring', 1, true, true, 'GiveRingScript')
   objects.flushScriptItemOps(math.huge)
@@ -25222,6 +25236,28 @@ do
     q.applyStoredTail()
     q.restoreStanding({ factions = {} }, 5)
     check('finding 678: a record that lands after RestoreDone still brings the faction of the tail', facs.blades == 1, tostring(facs.blades))
+    -- Finding 1159: THE REWARD OF THE LAST LINE. The stage came back with the page, what the line had handed over
+    -- did not: the credit was not stored (ItemGain only says where a thing came from), and nobody gives it twice.
+    store = {}
+    s, q = boot()
+    s.net.onClose()
+    s.ob.send('JournalEntry', { questId = 'ms_test', index = 20 })
+    s.ob.send('ItemGain', { items = { { id = 'wraithguard', n = 1, why = 'script' } }, took = { { id = 'keening_note', n = 1 }, { id = 'gold_001', n = 30 } } })
+    s.ob.send('PlayerItemAcquired', { id = 'wraithguard', n = 1, script = true })
+    s.ob.send('PlayerItemAcquired', { id = 'gold_001', n = 200, script = true })
+    s.ob.send('PlayerItemAcquired', { id = 'chest_loot', n = 1 }) -- taken from a chest that still has it
+    s = boot() -- F5
+    local rc = require('scripts.mp.reconcile')
+    local fold = rc.withStoredPack or function(l) return l end
+    local function has(list) local m = {} for _, e in ipairs(list or {}) do m[e.id] = e.n end return m end
+    local pack = has(fold({ { id = 'Gold_001', n = 40 }, { id = 'keening_note', n = 1 } }, s.ob, 5))
+    check('finding 1159: the reloaded page has what the last line gave', pack.wraithguard == 1, tostring(pack.wraithguard))
+    check('finding 1159: ...counted on top of what the record holds, less what the line took', pack.Gold_001 == 210 and pack.keening_note == nil,
+      tostring(pack.Gold_001) .. '/' .. tostring(pack.keening_note))
+    check('finding 1159: ...and never what came out of a chest: the chest has it still', pack.chest_loot == nil)
+    local told = s.events('PlayerItemAcquired')
+    check('finding 1159: the server is told of the reward too', #told == 2 and told[1].id == 'wraithguard', tostring(#told))
+    check('finding 1159: a second drop does not give it again', has(fold({}, s.ob, 5)).wraithguard == nil)
     -- A dropped link on the SAME page: the engine is ahead of what it queued and nothing is put back.
     store = {}
     s, q = boot()
