@@ -23,3 +23,4 @@
   arithmetic; readmitted on the last. Four of the seven checks fail without the fix. Not played.
 - **Correction:** SESSION-LOG.md says the script "is attached to nothing". It is on `common_ring_01_mge`, placed four times.
 - **Needs:** an engine rebake. Plane OT3-2430.
+- **Scenario:** s2126 (`wasm-build/mp-scenarios/s2126-mages-guild-takes-you-back.mjs`), not run yet.
