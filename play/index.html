@@ -896,9 +896,38 @@ function omwBootResourceMarks(entries){
    ['AudioContext','webkitAudioContext'].forEach(function(k){
      const Orig = window[k];
      if (!Orig) return;
-     window[k] = function(){ const c = new Orig(...arguments); audioCtxs.push(c); return c; };
+     window[k] = function(){ const c = new Orig(...arguments); gate(c); audioCtxs.push(c); return c; };
      window[k].prototype = Orig.prototype;
    });
+   // Finding 580: NO GAME SOUND BEHIND THE LOADING SCREEN. The engine simulates (and shouts, and
+   // fights) before the page lets the player see it. One gain sits between everything the engine
+   // plays and the speakers; __omwLoading closes it exactly while its screen covers a game. A gain
+   // and not suspend(): a suspended context holds the audio clock still, so every sound started
+   // meanwhile is queued on that instant and they all play together when it resumes, and a voice
+   // line never ends. Open unless told otherwise, and any failure here leaves the context as it was.
+   var hushed = false, gates = [];
+   function gate(c){
+     try {
+       var g = c.createGain(), out = c.destination;
+       g.connect(out);
+       Object.defineProperty(c, 'destination', { configurable: true, get: function(){ return g; } });
+       if (hushed) g.gain.value = 0;
+       gates.push({ c: c, p: g.gain });
+     } catch (e) {}
+   }
+   window.__omwHush = function(on){
+     on = !!on;
+     if (on === hushed) return;
+     hushed = on;
+     gates.forEach(function(g){
+       try {
+         var t = g.c.currentTime;
+         g.p.cancelScheduledValues(0);
+         g.p.setValueAtTime(on ? 1 : 0, t);
+         g.p.linearRampToValueAtTime(on ? 0 : 1, t + (on ? 0.05 : 0.5)); // in with the screen's own fade
+       } catch (e) { try { g.p.value = on ? 0 : 1; } catch (x) {} }
+     });
+   };
    function resumeAll(){ audioCtxs.forEach(function(c){ if(c.state==='suspended') c.resume(); }); }
    window.__omwResumeAudio = resumeAll;
    ['pointerdown','keydown','touchstart','click','pointerup','keyup'].forEach(function(ev){
@@ -1547,6 +1576,7 @@ function omwBootResourceMarks(entries){
        if (v && window.__omwMark) window.__omwMark('videoStart');
        if (!v && window.__omwMark) window.__omwMark('videoEnd');
      }
+     hush();
      var s = (window.omw && window.omw.state) || {}, n = s.state || '';
      if (window.__omwMark && (n === 'Connecting' || n === 'Authing' || n === 'Joined')) window.__omwMark('net' + n);
      if (done || !OWNED.test(st.textContent)) return;
@@ -1554,6 +1584,15 @@ function omwBootResourceMarks(entries){
      else if (n === 'Joined' && window.__omwAwaitRestore && window.__omwAwaitRestore())
        set(null, 'Placing you where you left off', '');
    }, 250);
+   // Finding 580: the game is silent while this screen covers it. Asked again on every tick of the
+   // poll above and answered from what is on the page, never from who put it there: a screen that is
+   // missing, hidden or done covers nothing, so nothing here can leave a player without sound.
+   // Not for a door (the game goes on, its creak and the music with it), and not for a boot to the
+   // title menu, whose music is the only thing playing.
+   var quiet = true;
+   function hush(){
+     try { window.__omwHush(!done && quiet && !!E() && el.style.display !== 'none' && !(boot && window.__omwSkipMenu === false)); } catch (e) {}
+   }
    function finish(){
      if (done || !E()) return;
      // In multiplayer the engine spawns you at the DEFAULT start point and the server's saved
@@ -1566,6 +1605,7 @@ function omwBootResourceMarks(entries){
        return;
      }
      done=true;
+     hush();
      if (boot) {
        boot = false;
        // Where this player's boot went, once per page: ms from navigation start (see __omwMark).
@@ -1613,11 +1653,15 @@ function omwBootResourceMarks(entries){
    }
    // The SAME screen, reused for every later wait (world switch, reconnect, cell load) instead
    // of a second loading UI. Clears the `done` latch so it can come back after boot.
-   function show(label, detail){
+   function show(label, detail){ put(label, detail, true); }
+   // For a door: the same screen, but the game stays heard (unless a silent screen was already up).
+   function door(label, detail){ put(label, detail, !done && quiet); }
+   function put(label, detail, silent){
      if (!E()) return;
-     done = false;
+     done = false; quiet = silent;
      el.style.display = '';
      el.classList.remove('hide', 'pending'); // any other owner's screen is visible at once
+     hush();
      set(null, label || 'Loading', detail == null ? '' : detail);
    }
    // ONE OWNER. A world switch is a page navigation, but FOUR independent watchers hide this
@@ -1635,8 +1679,9 @@ function omwBootResourceMarks(entries){
      el.classList.remove('pending');
      if (locked) return;
      done = true; el.classList.add('hide'); el.style.display = 'none';
+     hush();
    }
-   return { set:set, fromLog:fromLog, done:finish, creep:creep, step:function(p){ if (boot) bootAt(p); }, show:show, withdraw:withdraw,
+   return { set:set, fromLog:fromLog, done:finish, creep:creep, step:function(p){ if (boot) bootAt(p); }, show:show, door:door, withdraw:withdraw,
             hide: function(){ if (!locked) finish(); },
             up: function(){ return !done; },
             lock:lock, unlock:unlock };
@@ -10347,7 +10392,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       if (gap > 300) bigGapAt = now;
       if (v && v !== seen) {
         seen = v;
-        window.__omwLoading.show('Loading', 'Entering a new area…');
+        window.__omwLoading.door('Loading', 'Entering a new area…');
         if (ldEl) ldEl.classList.add('pending');
         pendingFrom = now; fromCell = prevCell || String(st.cell || '');
         if (now - bigGapAt < 1000) gap = 301; // the load already happened: a real trip
@@ -10392,7 +10437,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
           // Say why the wait continues rather than leaving a stalled "Entering a new area".
           // Once only: this runs every frame.
           saidWaiting = true;
-          window.__omwLoading.show('Loading', 'Waiting for the world to be simulated…');
+          window.__omwLoading.door('Loading', 'Waiting for the world to be simulated…');
         }
       }
       requestAnimationFrame(tick);
