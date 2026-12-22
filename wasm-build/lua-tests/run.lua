@@ -36109,6 +36109,50 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- ============================================================ the pack goes behind what it counts (finding 1417)
+-- After a dropped link the queue goes out 30 at once and then 20 a second. The pack was declared meanwhile, with the items
+-- in it whose reports were still queued: the server took each report for one more, until the pack next changed.
+print('finding 1417: the pack is declared behind the reports it already counts')
+do
+  for _, m in ipairs({ 'world', 'outbox', 'net', 'quests' }) do package.loaded['scripts.mp.' .. m] = nil end
+  local env = stubs.install({})
+  local core = package.loaded['openmw.core']
+  local clock0, now, sent, asked = core.getRealTime, 100, {}, 0
+  core.getRealTime = function() return now end
+  env.mp.sendEvent = function(name, body) sent[#sent + 1] = { name = name, body = body }; return true end
+  local ob, worldmp = require('scripts.mp.outbox'), require('scripts.mp.world')
+  worldmp.init({ playerFn = function() return nil end, ownIdFn = function() return 1 end, declareNowFn = function() asked = asked + 1 end })
+  local h = excerpt('./openmw/files/data/scripts/mp/global.lua', 'mpInventoryOut = function(data)',
+    '\n    -- Same pending rule as the inventory', 'local h = {', '} return h', {
+      worldmp = worldmp, mp = env.mp, toPlayer = function() end, core = { getRealTime = function() return now end } })()
+  local function at(name) for i = #sent, 1, -1 do if sent[i].name == name then return i end end return 0 end
+  local function run(sec) for _ = 1, sec * 10 do now = now + 0.1; ob.tick(now); worldmp.tick(now) end end
+  ob._reset(); ob.onWelcome(5, 'c1'); ob.onReady()
+  h.mpInventoryOut({ items = { { id = 'gold_001', n = 5 } } })
+  check('finding 1417: with nothing queued the pack goes at once', at('PlayerInventory') == 1)
+  ob.onLost()
+  for i = 1, 60 do ob.send('GlobalVarUpdate', { name = 'g' .. i, value = 1, seq = i }) end
+  ob.send('PlayerItemAcquired', { id = 'ring_keley', n = 1 })
+  ob.onWelcome(5, 'c1'); ob.onReady()
+  local before = at('PlayerInventory')
+  h.mpInventoryOut({ items = { { id = 'ring_keley', n = 1 } } })
+  check('finding 1417: the pack waits while the report of what is in it is queued', at('PlayerItemAcquired') == 0 and at('PlayerInventory') == before,
+    tostring(at('PlayerInventory')))
+  run(3)
+  check('finding 1417: ...is asked for again, once, when the queue is out', at('PlayerItemAcquired') > 0 and asked == 1, tostring(asked))
+  h.mpInventoryOut({ items = { { id = 'ring_keley', n = 1 } } })
+  check('finding 1417: ...and goes behind it', at('PlayerInventory') > at('PlayerItemAcquired'))
+  -- A queue that never empties does not keep the pack for ever.
+  local n0, flood = at('PlayerInventory'), 0
+  local function busy(sec) for _ = 1, sec * 10 do now = now + 0.1; for _ = 1, 4 do flood = flood + 1; ob.send('GlobalVarUpdate', { name = 'f' .. flood, value = 1, seq = flood }) end worldmp.tick(now) end end
+  busy(3); h.mpInventoryOut({ items = { { id = 'ring_keley', n = 1 } } })
+  local held = at('PlayerInventory') == n0
+  busy(31); h.mpInventoryOut({ items = { { id = 'ring_keley', n = 1 } } })
+  check('finding 1417: a queue that never empties holds it for half a minute at most', held and at('PlayerInventory') > n0, tostring(held))
+  core.getRealTime = clock0
+  for _, m in ipairs({ 'world', 'outbox' }) do package.loaded['scripts.mp.' .. m] = nil end
+end
+
 print('finding 800: a respawn, a Follow or a staff move ordered in the first seconds after a login stands')
 do
   local GL = './openmw/files/data/scripts/mp/global.lua'

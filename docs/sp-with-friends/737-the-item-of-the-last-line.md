@@ -15,7 +15,7 @@
 - **Left:**
   - gold a line gives is not in the table;
   - a stage that never left the closed page and is sent by the next one: its item is safe only if the page had seen it (1159);
-  - the pack first, the stage after, and the page gone (or the server killed) within about five seconds of it: two copies.
+- The pack first, the stage after, and the page gone within five seconds: two copies. Closed with [1417](1417-pack-overtook-the-reports-it-counts.md).
 - The server killed outright in the same second: closed with [1161](1161-owed-item-lost-in-a-crash.md).
 - **Trust:** a forged stage and a closed page now give the stage's item. A forged pack report could do that before, and a
   forged stage already gives it to a friend.

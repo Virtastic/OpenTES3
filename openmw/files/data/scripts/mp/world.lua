@@ -145,6 +145,11 @@ local recordTemp = 0
 -- nothing to the next page; a credit before the declaration left both the product and what it was made of.
 local HOLD_PACK_S = 10 -- the longest a declaration waits for an id
 local holdSince, holdNudged = nil, false
+-- Finding 1417: THE PACK GOES BEHIND THE REPORTS IT ALREADY COUNTS. It is not in the outbox, whose replay is paced (20 a
+-- second): declared past a queued PlayerItemAcquired, the server took that report for one more item, and past a queued
+-- stage it owed the stage's item once more (finding 737).
+local HOLD_BEHIND_S = 30 -- a full outbox (400) is out in 20 s
+local behindSince, behindOwes = nil, false
 local noHold = {} -- local record id -> true: refused, or waited for long enough
 local readyCredits = {} -- { id = net id, n = }: acked, to go out with the declaration
 local readyAt = nil
@@ -704,6 +709,10 @@ end
 -- True while the pack must not be declared yet: something in it (or a made spell its gold paid for) is
 -- still waiting for its server id.
 function worldmp.holdPack(items, now)
+    if outbox.behind() then
+        behindSince = behindSince or now
+        if now - behindSince <= HOLD_BEHIND_S then behindOwes = true return true end
+    end
     local waits = {}
     for _, e in ipairs(items or {}) do
         local id = e.id
@@ -731,6 +740,11 @@ function worldmp.sendReadyCredits()
 end
 
 local function tickHold(now)
+    if not outbox.behind() then behindSince = nil end
+    if behindOwes and (behindSince == nil or now - behindSince > HOLD_BEHIND_S) then
+        behindOwes = false
+        if deps and deps.declareNowFn then deps.declareNowFn() end
+    end
     if holdSince and not holdNudged and now - holdSince > HOLD_PACK_S then
         holdNudged = true
         if deps and deps.declareNowFn then deps.declareNowFn() end
@@ -1467,6 +1481,7 @@ function worldmp.reset()
     pendingDeps = {}
     pendingSpellAdds = {}
     holdSince, holdNudged, noHold, readyCredits, readyAt = nil, false, {}, {}, nil
+    behindSince, behindOwes = nil, false
     recordsSynced = 0
     exploredPending = {}
     exploredSent = {}

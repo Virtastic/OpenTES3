@@ -233,6 +233,8 @@ end
 function M.enabled() return enabled end
 function M.depth() return #queue end
 function M.nextSeq() return nextSeq end
+-- Finding 1417: something is queued that has not gone out on this connection yet (the replay is paced).
+function M.behind() return enabled and live and cursor <= #queue end
 
 -- Send what the cursor has reached, paced. Returns how many went out.
 function M.pump(t)
