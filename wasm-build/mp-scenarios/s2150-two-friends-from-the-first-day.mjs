@@ -139,10 +139,14 @@ export default async function run(ctx) {
       await toughen(ctx, a, 2); // they strike on sight
       const rooms = () => Number(srvEvents(ctx, 'simpeer.anchors').at(-1)?.interiors ?? 0);
       const undead = async () => Object.fromEntries(Object.entries(await probeAll(a)).filter(([k, r]) => k !== 'player' && r && r.net));
+      // A who dies in there wakes up somewhere else, and every creature would count as missing.
+      const inTomb = async () => { if (String(await a.eval('window.omw.state.cell||""')).toLowerCase() !== TOMB.cell.toLowerCase()) throw new Error('A is no longer in the tomb: nothing was tested'); };
       await enterDoor(ctx, a, TOMB);
       await a.waitFor('Object.values(JSON.parse(window.omw.state.actorProbe||"{}")).some(function(r){ return r && r.net; })', 60_000, 'a creature in the tomb').catch(() => {});
       await ctx.sleep(3_000);
-      const first = await undead(), held = rooms(), n0 = srvEvents(ctx, 'simpeer.anchors').length;
+      const first = await undead();
+      await inTomb();
+      const held = rooms(), n0 = srvEvents(ctx, 'simpeer.anchors').length;
       await a.cmd('door:enter');
       await a.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(TOMB.outsideCell)}`, STEP, 'A is outside the tomb');
       let letGo = false;
@@ -151,7 +155,7 @@ export default async function run(ctx) {
       const followed = await undead();
       await enterDoor(ctx, a, TOMB);
       let gone = [];
-      for (const until = Date.now() + 45_000; ; await ctx.sleep(1_500)) { gone = missing(first, followed, await probeAll(a)); if (!gone.length || Date.now() > until) break; }
+      for (const until = Date.now() + 45_000; ; await ctx.sleep(1_500)) { gone = missing(first, followed, await probeAll(a)); await inTomb(); if (!gone.length || Date.now() > until) break; }
       ctx.log(`the tomb: first ${Object.keys(first).join(', ')}; rooms held ${held}, let go ${letGo}; came out with A: ${Object.keys(followed).join(', ') || 'none'}; missing ${gone.join(', ') || 'none'}`);
       JUDGE[445]({ first: Object.values(first).filter((r) => !r.dead).length, letGo, gone });
     }, { ms: 240_000 });
