@@ -10,7 +10,9 @@
 --     addNewStack copies the RefNum and registerPtr repoints it) is in the destination with its
 --     count back and a parentContainer. Gold always lands as a gold_001 stack (a new object);
 --   * a count of 0 (or asking for more than the count) throws "Can't remove", as the engine does;
---   * items stack when record and item data are equal (ContainerStore::stacks).
+--   * items stack when record and item data are equal (ContainerStore::stacks);
+--   * a record id is one id in any letter case: countOf and createObject take either spelling, and
+--     an object says its own in lower case (a minted `Generated:` id keeps its form).
 -- The old run.lua fake applied adds at once and removals never, so it could not see a single
 -- one of the same-frame bugs this exists to catch (backlog 507).
 local F = {}
@@ -20,6 +22,7 @@ local function copy(t)
     for k, v in pairs(t or {}) do o[k] = v end
     return o
 end
+local function norm(id) return id:match('^Generated:') and id or id:lower() end
 local function sameData(a, b)
     for _, k in ipairs({ 'condition', 'enchantmentCharge', 'soul' }) do
         if (a or {})[k] ~= (b or {})[k] then return false end
@@ -34,7 +37,7 @@ function F.new()
     local nextId = 0
     local function newObj(recordId, count, data)
         nextId = nextId + 1
-        return setmetatable({ recordId = recordId, count = count, data = copy(data), id = 'o' .. nextId }, Obj)
+        return setmetatable({ recordId = norm(recordId), count = count, data = copy(data), id = 'o' .. nextId }, Obj)
     end
     local function removeCheck(self, n)
         if n <= 0 or n > self.count then
@@ -68,10 +71,12 @@ function F.new()
     end
     function Inv:countOf(recordId)
         local n = 0
+        recordId = norm(recordId)
         for _, it in ipairs(self.items) do if it.recordId == recordId then n = n + it.count end end
         return n
     end
     function Inv:_add(recordId, n, data)
+        recordId = norm(recordId)
         for _, it in ipairs(self.items) do
             if it.recordId == recordId and it.count > 0 and sameData(it.data, data) then
                 it.count = it.count + n

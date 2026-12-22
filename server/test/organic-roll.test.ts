@@ -3,11 +3,11 @@
 // as vanilla rolls a plant at each regrowth. The shared row stays the peer's roll.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rollContainer, rollLevelled, parseOrganicLoot, type LevList } from '../src/core/organic-loot.js';
+import { restockLevelled, rollContainer, rollLevelled, parseOrganicLoot, type LevList } from '../src/core/organic-loot.js';
 import { containerView, expireOrganicViews, ORGANIC_REFILL_HOURS } from '../src/core/worldstate.js';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
-import type { CellDoc } from '../src/persist/cellstore.js';
+import { CellStore, lowerRowIds, type CellDoc } from '../src/persist/cellstore.js';
 
 const seq = (...v: number[]) => { let i = 0; return () => v[i++ % v.length]!; };
 const lists: Record<string, LevList> = {
@@ -106,4 +106,62 @@ test('ContentTable: organic-loot.json gives a placed plant ref its record\'s ent
   assert.deepEqual(t.organicEntries('bitter coast', 'c:1:0'), [[1, 'random_pearl']]);
   assert.equal(t.organicEntries('bitter coast', 'c:2:0'), undefined);
   assert.equal(t.organicRefCount, 1);
+});
+
+// OT3-1861 (finding 417): the content files write `Misc_SoulGem_Lesser` and `bk_BookOfDaedra`; the
+// engine names every item in lower case. The roll kept the file's spelling, so the character's copy
+// held rows no client could name: the chest refilled itself while its takes went unreported, and a
+// take that did arrive was refused as gone (the Mages Guild supply chest, live 2026-12-20 and -21).
+const MIXED = { lists: { Random_Book: { cn: 0, fl: 0, e: [['bk_BookOfDaedra', 1]] } },
+  conts: { supply: [[1, 'Random_Book'], [3, 'Misc_SoulGem_Lesser']] }, refs: { '0,0': { 'c:78:0': 'supply' } },
+  restock: { trader: [[-2, 'Random_Book']] }, restockRefs: { '0,0': { 'c:9:0': 'trader' } } };
+
+test('finding 417: a rolled item is in the engine\'s spelling, and its take is granted', async (t) => {
+  const { ContentTable } = await import('../src/core/content-table');
+  const table = ContentTable.defaults();
+  table.setOrganicLoot(MIXED);
+  const roll = () => rollContainer(table.organicEntries('0,0', 'c:78:0')!, table.organicLoot!.lists, 1, seq(0));
+  assert.deepEqual(roll(), [{ id: 'bk_bookofdaedra', n: 1 }, { id: 'misc_soulgem_lesser', n: 3 }]);
+  // A merchant's levelled restock comes from the same table.
+  const stock: { id: string; n: number }[] = [];
+  const lev = [{ l: 'random_book', n: 2, got: [] }];
+  assert.equal(restockLevelled(stock, undefined, lev, table.organicLoot!.lists, 1, seq(0)), 2);
+  assert.deepEqual(stock, [{ id: 'bk_bookofdaedra', n: 2 }]);
+
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60 } } });
+  t.after(() => server.close());
+  const SUPPLY = { __refnum: { index: 78, contentFile: 0 } };
+  server.world.contentOrganic = () => true;
+  server.world.organicRoll = roll;
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Picker');
+  c.sendCellChange('0,0', 0, 0, 0);
+  await c.waitEvent('PlayerCellChange');
+  c.sendEvent('ContainerOpen', { ref: SUPPLY, cellKey: '0,0', contents: [] });
+  await c.waitEvent('ContainerState');
+  c.sendEvent('ContainerOpRequest', { ref: SUPPLY, cellKey: '0,0', opId: 1, op: 'take', itemId: 'misc_soulgem_lesser', n: 3 });
+  const r = (await c.waitEvent('ContainerOpResult')).value as { ok: boolean; reason?: string };
+  assert.equal(r.ok, true, `the soul gems are the character's: ${r.reason}`);
+});
+
+test('finding 417: a row saved under the file\'s spelling is brought to the engine\'s when its cell loads', async () => {
+  const dir = tmpDataDir();
+  const a = new CellStore(dir);
+  const doc = await a.get('0,0');
+  doc.containers['c:78:0'] = { items: [{ id: 'gold_001', n: 5 }], stateSeq: 1, organic: true,
+    views: { c1: { items: [{ id: 'Misc_SoulGem_Lesser', n: 3 }, { id: 'misc_soulgem_lesser', n: 1 }, { id: 'Generated:0x1b', n: 1 }], stateSeq: 2,
+      roll: [{ id: 'Misc_SoulGem_Lesser', n: 3 }] } } };
+  doc.containers['c:9:0'] = { items: [{ id: 'bk_BookOfDaedra', n: 2 }], stateSeq: 1, gold: 100, origin: [{ id: 'bk_BookOfDaedra', n: 2 }],
+    levStock: [{ l: 'random_book', n: 2, got: [{ id: 'bk_BookOfDaedra', n: 2 }] }] };
+  a.markDirty('0,0');
+  await a.close();
+  const b = new CellStore(dir);
+  const got = (await b.get('0,0')).containers;
+  assert.deepEqual(got['c:78:0']!.views!.c1!.items, [{ id: 'misc_soulgem_lesser', n: 4 }, { id: 'Generated:0x1b', n: 1 }]);
+  assert.deepEqual(got['c:78:0']!.views!.c1!.roll, [{ id: 'misc_soulgem_lesser', n: 3 }]);
+  assert.deepEqual([got['c:9:0']!.items[0]!.id, got['c:9:0']!.origin![0]!.id, got['c:9:0']!.levStock![0]!.got[0]!.id], Array(3).fill('bk_bookofdaedra'));
+  assert.equal(lowerRowIds(await b.get('0,0')), 0, 'and once is enough');
+  await b.close();
 });

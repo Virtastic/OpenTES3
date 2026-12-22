@@ -463,7 +463,14 @@ function R.reconcileInventory(opts)
     local out = { added = 0, removed = 0, unresolved = {}, pending = false }
     local want = {}
     for _, e in ipairs(opts.items or {}) do
-        if e.id then want[e.id] = (want[e.id] or 0) + (e.n or 1) end
+        if e.id then
+            -- OT3-1861 (finding 417): ONE SPELLING, THE ENGINE'S. A list naming `Misc_SoulGem_Lesser`
+            -- was counted (countOf takes any letter case) and then shed (an object says its id in
+            -- lower case): the item was deleted, or made and shed for ever, and a container
+            -- refilled itself on every pass. A record this engine minted keeps its id.
+            local id = e.id:find('^Generated:') and e.id or e.id:lower()
+            want[id] = (want[id] or 0) + (e.n or 1)
+        end
     end
     -- OT3-1475: A SURPLUS IS SHED FROM THE UNITS THE DOC'S STATES DO NOT NAME. The first stacks
     -- went whatever they held, so an avatar holding a filled and an empty petty gem, its owner

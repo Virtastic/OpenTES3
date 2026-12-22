@@ -66,6 +66,13 @@ export function rollContainer(entries: readonly [number, string][], lists: Recor
   return [...out.values()];
 }
 
+/** Entries `[count, id]`, ids lower-cased. OT3-1861 (finding 417): the content files write
+ *  `Misc_SoulGem_Lesser`, the engine names every item in lower case, and a rolled row is what the
+ *  client brings its container to and takes from: one spelling, the engine's. */
+const entriesOf = (es: unknown[]): [number, string][] =>
+  es.filter((x): x is [number, string] => Array.isArray(x) && typeof x[0] === 'number' && typeof x[1] === 'string')
+    .map(([n, id]) => [n, id.toLowerCase()]);
+
 /** The table, read leniently (a bad row is dropped, never thrown). */
 export function parseOrganicLoot(raw: unknown): OrganicLoot | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -74,18 +81,18 @@ export function parseOrganicLoot(raw: unknown): OrganicLoot | undefined {
   for (const [id, l] of Object.entries((r.lists ?? {}) as Record<string, unknown>)) {
     const v = l as Partial<LevList>;
     if (!v || typeof v.cn !== 'number' || typeof v.fl !== 'number' || !Array.isArray(v.e)) continue;
-    lists[id.toLowerCase()] = { cn: v.cn, fl: v.fl, e: v.e.filter((x) => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'number') };
+    lists[id.toLowerCase()] = { cn: v.cn, fl: v.fl, e: v.e.filter((x) => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'number').map(([e, lv]) => [e.toLowerCase(), lv]) };
   }
   const conts: Record<string, [number, string][]> = {};
   for (const [id, es] of Object.entries((r.conts ?? {}) as Record<string, unknown>)) {
     if (!Array.isArray(es)) continue;
-    conts[id.toLowerCase()] = es.filter((x) => Array.isArray(x) && typeof x[0] === 'number' && typeof x[1] === 'string') as [number, string][];
+    conts[id.toLowerCase()] = entriesOf(es);
   }
   const refs = (r.refs && typeof r.refs === 'object' ? r.refs : {}) as Record<string, Record<string, string>>;
   const restock: Record<string, [number, string][]> = {};
   for (const [id, es] of Object.entries((r.restock ?? {}) as Record<string, unknown>)) {
     if (!Array.isArray(es)) continue;
-    restock[id.toLowerCase()] = es.filter((x) => Array.isArray(x) && typeof x[0] === 'number' && typeof x[1] === 'string') as [number, string][];
+    restock[id.toLowerCase()] = entriesOf(es);
   }
   const restockRefs = (r.restockRefs && typeof r.restockRefs === 'object' ? r.restockRefs : {}) as Record<string, Record<string, string>>;
   return { lists, conts, refs, restock, restockRefs };

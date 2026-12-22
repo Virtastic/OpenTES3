@@ -6882,6 +6882,29 @@ do
       string.format('gold=%d picks=%d dagger=%d', chest:countOf('gold_001'), chest:countOf('misc_lockpick'), chest:countOf('iron_dagger')))
   end
 
+  -- Finding 417: THE SERVER'S LIST MAY SPELL AN ID AS THE CONTENT FILE DOES (`Misc_SoulGem_Lesser`).
+  -- The engine counts either spelling and names its objects in lower case, so the shed pass dropped
+  -- what the count pass had just found: the item was deleted from the chest, or, when it had to be
+  -- created, created and shed for ever, refilling the chest and hiding every take (live, 2026-12-21).
+  do
+    local W, frame = world()
+    local chest = W.inventory()
+    chest:put('misc_soulgem_lesser', 3)
+    chest:put('p_restore_magicka_s', 10)
+    local list = { { id = 'Misc_SoulGem_Lesser', n = 3 }, { id = 'bk_BookOfDaedra', n = 1 }, { id = 'p_restore_magicka_s', n = 10 } }
+    local passes, pending = 0, true
+    while pending and passes < 20 do
+      passes = passes + 1
+      pending = R.reconcileInventory({ inventory = chest, items = list, createObject = W.createObject, key = 'c:supply', shed = true }).pending
+      frame()
+    end
+    check('finding 417: a list in the content file\'s spelling settles',
+      passes == 2, 'passes=' .. passes)
+    check('finding 417: ... and the chest holds all of it',
+      chest:countOf('misc_soulgem_lesser') == 3 and chest:countOf('bk_bookofdaedra') == 1 and chest:countOf('p_restore_magicka_s') == 10,
+      string.format('gems=%d book=%d potions=%d', chest:countOf('misc_soulgem_lesser'), chest:countOf('bk_bookofdaedra'), chest:countOf('p_restore_magicka_s')))
+  end
+
   -- #8 PHANTOM SPELLS. The template NPC's spells on a fresh body are not the player's.
   do
     local tmpl = { present = { ['ancestor guardian'] = true, ['fireball'] = true, ['common disease'] = true },

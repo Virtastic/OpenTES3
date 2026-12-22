@@ -818,6 +818,11 @@ export class CellStore {
       log('info', 'world.cell_pruned_idle', { cellKey, idleViews, orphanRows: orphans });
       this.markDirty(cellKey);
     }
+    const respelled = row ? lowerRowIds(doc) : 0; // before the compare below: both sides in one spelling
+    if (respelled > 0) {
+      log('info', 'world.cell_row_ids_lowered', { cellKey, entries: respelled });
+      this.markDirty(cellKey);
+    }
     const same = row ? pruneRedundantViews(doc) : 0;
     if (same > 0) {
       log('info', 'world.cell_pruned_same_views', { cellKey, views: same });
@@ -1200,6 +1205,34 @@ export function pruneOrphanNetRows(doc: CellDoc): number {
     if (!key.startsWith('n:') || key in doc.placed || doc.actorDeaths?.[key] !== undefined) continue;
     delete doc.containers[key];
     n++;
+  }
+  return n;
+}
+
+/** OT3-1861 (finding 417): a container row rolled by the server before this fix kept the content
+ *  file's spelling (`Misc_SoulGem_Lesser`). The engine names every item in lower case, so no take
+ *  ever matched that row, and it is kept for 30 game days (a merchant's levelled stock until sold).
+ *  Brought to the engine's spelling when the cell loads; the same item under both is one entry.
+ *  A minted record (`Generated:`) keeps its id. Returns how many entries changed. */
+export function lowerRowIds(doc: CellDoc): number {
+  let n = 0;
+  const lower = <T extends { id: string; n: number; st?: ItemStateDoc[] }>(items: T[] | undefined): void => {
+    if (!Array.isArray(items) || !items.some((i) => i.id !== i.id.toLowerCase() && !i.id.startsWith('Generated:'))) return;
+    const out = new Map<string, T>();
+    for (const i of items) {
+      const id = i.id.startsWith('Generated:') ? i.id : i.id.toLowerCase();
+      if (id !== i.id) { i.id = id; n++; }
+      const have = out.get(id);
+      if (!have) { out.set(id, i); continue; }
+      have.n += i.n;
+      if (i.st) have.st = [...(have.st ?? []), ...i.st];
+    }
+    items.splice(0, items.length, ...out.values());
+  };
+  for (const c of Object.values(doc.containers)) {
+    lower(c.items); lower(c.origin); lower(c.restock);
+    for (const e of c.levStock ?? []) lower(e.got);
+    for (const v of Object.values(c.views ?? {})) { lower(v.items); lower(v.roll); }
   }
   return n;
 }
