@@ -951,6 +951,15 @@ namespace MWMP
      *  name otherwise. */
     std::string cellKeyOf(const MWWorld::CellStore& cell);
 
+    /** Finding 1412 (awaitedrecord.hpp), sim peer only: a cell just loaded waits for the server's record of
+     *  it, and its scripts with it. Scene says when one is loaded and unloaded; the peer's Lua takes the
+     *  names (mp.takeLoadedCells), asks, and says when a record is applied (mp.cellRecorded). */
+    void peerCellLoaded(const MWWorld::CellStore& cell);
+    void peerCellUnloaded(const MWWorld::CellStore& cell);
+    std::vector<std::string> takePeerLoadedCells();
+    void peerCellRecorded(std::string_view cellKey);
+    bool awaitsRecord(const MWWorld::CellStore* cell);
+
     /** OT3-349 (CLIENT): a script moved the LOCAL PLAYER (Position, PositionCell, SetPos, Move,
      *  MoveWorld, SetAtStart). noteMoveEffect skips the player, so the server saw a same-cell jump
      *  with no cause and refused it as a cheat. The latest such move, with the script that made it

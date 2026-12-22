@@ -37242,6 +37242,39 @@ do
   check('...and both ends pass them on', g:find('rolls = data.rolls })', 1, true) ~= nil and g:find("equipment = { slots = data.slots or {}, rolls = data.rolls }", 1, true) ~= nil)
 end
 
+print('finding 1412 -- the sim peer asks for the record of every cell it loads, and its scripts wait for it')
+do
+  fresh()
+  package.loaded['scripts.mp.objects'] = nil
+  local env = stubs.install({ system = true })
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local loaded, order, state = { 'andrano ancestral tomb', '3,-4' }, {}, 10
+  env.mp.takeLoadedCells = function() local l = loaded; loaded = {}; return l end
+  env.mp.cellRecorded = function(key) order[#order + 1] = 'runs ' .. key end
+  local lever = { id = 'lever', isValid = function() return true end }
+  env.core.getFormId = function(_, index) return index end
+  package.loaded['openmw.world'].getObjectByFormId = function() return lever end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return 'x' end, noticeFn = function() end,
+    memberVarFn = function(d) order[#order + 1] = d.name .. '=' .. d.value end })
+  env.calls.events = {}
+  objects.tick(1); objects.tick(2)
+  local asked = {}
+  for _, e in ipairs(env.calls.events) do if e.name == 'ResyncRequest' then asked[#asked + 1] = e.body.cellKey end end
+  check('a tomb with nobody alive in it is asked for too, once', table.concat(asked, ' + ') == 'andrano ancestral tomb + 3,-4', table.concat(asked, ' + '))
+  objects.handlers.MP_WorldCellState({ cellKey = 'andrano ancestral tomb', memberVars = { ['c:7:1'] = { state = state } } })
+  check('the scripts run once their memory is back, not before', table.concat(order, ', ') == 'state=10, runs andrano ancestral tomb', table.concat(order, ', '))
+  env = stubs.install({ system = false })
+  local took = false
+  env.mp.takeLoadedCells = function() took = true; return { 'x' } end
+  objects.askRecords()
+  check('a player\'s engine asks for nothing', not took)
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  check('the engine has both calls', lb:find('api["takeLoadedCells"]', 1, true) ~= nil and lb:find('api["cellRecorded"]', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

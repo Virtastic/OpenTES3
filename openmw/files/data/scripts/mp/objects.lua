@@ -3289,6 +3289,18 @@ handlers.MP_WorldCellState = function(data)
     end
     if deps.cellStateFn then deps.cellStateFn(data.cellKey) end -- finding 1280
     noteCellStateApplied(data.cellKey) -- OT3-1676
+    -- Finding 1412: with all of it in place the cell's scripts may run (mwmp/awaitedrecord.hpp).
+    if mp.isSystem() and mp.cellRecorded and type(data.cellKey) == 'string' then mp.cellRecorded(data.cellKey) end
+end
+
+-- Finding 1412, sim peer only: THE RECORD OF EVERY CELL THIS ENGINE HAS JUST LOADED. SimAnchors only asks for
+-- a cell; the grant's own ResyncRequest is answered before a slow one is loaded, and what it says about refs that
+-- are not here is dropped. The first living actor of the cell asked again (actors.lua broadcastCell), so a crypt or a
+-- vault with nobody alive in it never got its locks, doors and script memories back. The engine holds the
+-- cell's scripts until the answer is applied.
+function objects.askRecords()
+    if not (mp.isSystem() and mp.takeLoadedCells) then return end
+    for _, cellKey in ipairs(mp.takeLoadedCells()) do mp.sendEvent('ResyncRequest', { cellKey = cellKey }) end
 end
 
 -- OT3-723: MIRROR THE CHARACTER'S VIEW INTO THIS ENGINE. World::enable records a script note
@@ -3788,6 +3800,7 @@ function objects.tick(now)
             end
         end
     end)
+    guard.step('objects.askRecords', objects.askRecords) -- finding 1412
     guard.step('objects.viewTick', objects.viewTick) -- OT3-723
     guard.step('objects.enablePoll', function()
         -- Phase 4: watch the player's cell for scripted enable/disable. Cheap (a boolean read

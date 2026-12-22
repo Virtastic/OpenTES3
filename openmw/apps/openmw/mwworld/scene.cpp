@@ -758,6 +758,7 @@ namespace MWWorld
         MWBase::Environment::get().getWindowManager()->removeCell(cell);
 
         mWorld.getLocalScripts().clearCell(cell);
+        MWMP::peerCellUnloaded(*cell); // finding 1412
 
         MWBase::Environment::get().getSoundManager()->stopSound(cell);
         mActiveCells.erase(cell);
@@ -841,6 +842,7 @@ namespace MWWorld
 
         assert(mActiveCells.find(&cell) == mActiveCells.end());
         mActiveCells.insert(&cell);
+        MWMP::peerCellLoaded(cell); // finding 1412: its scripts wait for the world's record of it
 
         // OT3-912: on the sim peer the one physics water plane belongs to the held exteriors
         // (waterplane.hpp), and it is set before insertCell so the door rays in addObject
@@ -1704,18 +1706,20 @@ namespace MWWorld
         mCellChanged = false;
         if (!MWMP::isSimPeer())
             return;
-        // Finding 729. A body can be in a room that is not loaded yet: the visit begins when it is, or
-        // the frame would pass before there is a script to see it.
-        std::set<ESM::RefId> occupied;
+        // Finding 729. A body can be in a room that is not loaded yet, or whose scripts still wait for the
+        // room's record (finding 1412): the visit begins when they run, or the frame would pass unseen.
+        std::vector<RoomEntry<ESM::RefId, ESM::RefNum>::Stands> bodies;
         for (const ESM::RefNum& ref : MWMP::avatarRefs())
         {
             const Ptr body = mWorld.getWorldModel().getPtr(ref);
-            if (body.isEmpty() || !body.isInCell() || body.getCell()->getCell()->isExterior())
+            if (body.isEmpty() || !body.isInCell())
                 continue;
-            if (mActiveCells.find(body.getCell()) != mActiveCells.end())
-                occupied.insert(body.getCell()->getCell()->getId());
+            CellStore* const cell = body.getCell();
+            bodies.push_back({ ref, cell->getCell()->getId(),
+                !cell->getCell()->isExterior() && mActiveCells.find(cell) != mActiveCells.end()
+                    && !MWMP::awaitsRecord(cell) });
         }
-        mRoomEntry.update(std::move(occupied));
+        mRoomEntry.update(bodies);
     }
 
     void Scene::insertCell(

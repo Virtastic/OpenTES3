@@ -3796,6 +3796,16 @@ namespace MWMP
             MWBase::Environment::get().getWorld()->setSimAnchors(out, rooms, idle);
         };
 
+        // Finding 1412, sim peer only: the cells loaded since the last call (their scripts wait), and the
+        // word that the server's record of one is applied (they run).
+        api["takeLoadedCells"] = [luaManager = context.mLuaManager](sol::this_state state) {
+            sol::table out(state, sol::create);
+            for (const std::string& key : takePeerLoadedCells())
+                out.add(key);
+            return out;
+        };
+        api["cellRecorded"] = [](std::string_view cellKey) { peerCellRecorded(cellKey); };
+
         // THE PAGE BRIDGE (PROTOCOL.md client contract). Three calls, all production:
         //   mp.set(key, value)      Lua -> page: one string in window.omw.state[key]; the page
         //                           polls and renders from it.

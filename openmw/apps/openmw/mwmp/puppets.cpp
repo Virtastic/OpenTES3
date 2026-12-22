@@ -1,5 +1,6 @@
 #include "puppets.hpp"
 #include "arrestprompt.hpp"
+#include "awaitedrecord.hpp" // finding 1412
 #include "chaserange.hpp"
 #include "deferredorders.hpp"
 #include "playersides.hpp"
@@ -2706,6 +2707,42 @@ namespace MWMP
         if (c->isExterior())
             return std::to_string(c->getGridX()) + "," + std::to_string(c->getGridY());
         return Misc::StringUtils::lowerCase(c->getNameId());
+    }
+
+    namespace
+    {
+        AwaitedRecords<const MWWorld::CellStore*>& awaitedRecords()
+        {
+            static AwaitedRecords<const MWWorld::CellStore*> sAwaited;
+            return sAwaited;
+        }
+    }
+
+    void peerCellLoaded(const MWWorld::CellStore& cell)
+    {
+        if (isSimPeer())
+            awaitedRecords().loaded(&cell, cellKeyOf(cell), std::chrono::steady_clock::now());
+    }
+
+    void peerCellUnloaded(const MWWorld::CellStore& cell)
+    {
+        if (isSimPeer())
+            awaitedRecords().gone(&cell);
+    }
+
+    std::vector<std::string> takePeerLoadedCells()
+    {
+        return awaitedRecords().take(std::chrono::steady_clock::now());
+    }
+
+    void peerCellRecorded(std::string_view cellKey)
+    {
+        awaitedRecords().arrived(cellKey);
+    }
+
+    bool awaitsRecord(const MWWorld::CellStore* cell)
+    {
+        return cell != nullptr && isSimPeer() && awaitedRecords().waits(cell, std::chrono::steady_clock::now());
     }
 
     namespace

@@ -295,6 +295,9 @@ void OMW::Engine::executeLocalScripts()
         // frame -- the same range that already freezes the actors there. False everywhere else.
         if (MWMechanics::skipSimScripts(script.second))
             continue;
+        // Finding 1412, sim peer only: nor before the world's record of its cell is here.
+        if (script.second.isInCell() && MWMP::awaitsRecord(script.second.getCell()))
+            continue;
         // OT3-718, clients only: a bystander of a fight others fought with this actor (the
         // server's ForcedGreeting {mine:false}, mp.blockForcedGreeting) does not run its local
         // script: a yield script's beaten state is the peer's health, the same on every screen,

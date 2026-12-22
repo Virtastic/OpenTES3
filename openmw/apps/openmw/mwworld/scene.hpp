@@ -109,7 +109,7 @@ namespace MWWorld
         CellStore* mCurrentCell; // the cell the player is in
         CellStoreCollection mActiveCells;
         bool mCellChanged;
-        RoomEntry<ESM::RefId> mRoomEntry; // sim peer only
+        RoomEntry<ESM::RefId, ESM::RefNum> mRoomEntry; // sim peer only
         bool mCellLoaded = false;
         MWWorld::World& mWorld;
         MWPhysics::PhysicsSystem* mPhysics;
