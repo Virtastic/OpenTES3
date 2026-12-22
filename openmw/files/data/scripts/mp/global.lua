@@ -1657,7 +1657,6 @@ local function start()
         -- by net id on the actor stream (actors.lua actorAddr / actorOf).
         netIdOf = objects.netIdOf,
         objOfNet = objects.objOfNet,
-        resolveInCellFn = objects.resolveInCell, -- finding 130 (OT3-1594): cross-cell member-write targets
         requestNetActor = function(obj, cellKey, phases) objects.requestSpawn(obj, nil, cellKey, false, true, phases) end, -- OT3-805
         phaseHomeFn = objects.phaseHomeOf, -- OT3-1165: the cell whose phase view tagged an actor
         anyPhaseHomeFn = objects.anyPhaseHome,
@@ -1742,6 +1741,7 @@ local function start()
         heldCellsFn = function() return actors.heldCells() end, -- #217: the peer watches scripted locals there
         ownCellKeyFn = function() return ownCellKeyCache end,
         ownIdFn = function() return net.state == 'Joined' and net.playerId or nil end,
+        resolveInCellFn = objects.resolveInCell, -- finding 130 (OT3-1594): cross-cell member-write targets (finding 499: given to actors.init before, so never used)
         noticeFn = notice,
         phaseRefusedFn = function(target) toPlayer('MP_PhaseRefused', { target = target }) end, -- OT3-273
         rosterNameFn = rosterName,

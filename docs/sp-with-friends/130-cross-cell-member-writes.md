@@ -61,3 +61,5 @@ Lua runner "finding 130 quests.lua". Needs a peer rebuild (tables, server) and a
 and puts it back, Edwinna's bookInBox reads 1 on A's engine and 0 on B's, the chest ending (INFO
 9005325072360828695, MG_ReturnBook 100) comes for A only, and A keeps it over a relog. Plan test
 s1559plan.test.ts. Unrun (needs the peer rebuild and engine rebake).
+
+The client half was never wired in the game until finding 499 (OT3-1883).

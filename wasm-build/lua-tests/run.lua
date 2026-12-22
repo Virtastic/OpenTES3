@@ -9308,6 +9308,26 @@ do
   check('an older replay never undoes it', vars.change == 1, tostring(vars.change))
 end
 
+-- Finding 499 (OT3-1883): the two tests above hand resolveInCellFn to quests.init themselves; global.lua handed
+-- it to actors.init, where nothing reads it, so in the game armCrossWatches returned at once and no cross-cell
+-- write was ever sent. Every dependency a module reads (deps.<name>) must be in global.lua's own init of it.
+print('finding 499 global.lua -- every deps.<name> a module reads is handed to that module\'s init')
+do
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  for _, mod in ipairs({ 'objects', 'actors', 'combat', 'quests', 'admin' }) do
+    local block = g:match('\n    ' .. mod .. '%.init%(%{\n(.-)\n    %}%)')
+    local given, missing, reads = {}, {}, 0
+    for k in ((block or ''):gsub('%-%-[^\n]*', '')):gmatch('([%w_]+)%s*=[^=]') do given[k] = true end
+    local src = io.open('./openmw/files/data/scripts/mp/' .. mod .. '.lua'):read('*a'):gsub('%-%-[^\n]*', '')
+    for k in src:gmatch('%f[%w_]deps%.([%w_]+)') do
+      reads = reads + 1
+      if not given[k] then given[k] = true; missing[#missing + 1] = k end
+    end
+    check('finding 499: ' .. mod .. '.init has every dependency the module reads', block ~= nil and reads > 0 and #missing == 0,
+      block and (reads .. ' reads, missing: ' .. table.concat(missing, ', ')) or 'no init block')
+  end
+end
+
 print("OT3-153 quests.lua -- with the class table off, OwnScripts names the rent scripts; nothing else is watched")
 do
   local e, q = questEnv()
