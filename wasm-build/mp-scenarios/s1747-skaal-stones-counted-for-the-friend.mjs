@@ -11,6 +11,7 @@
 // THE HOOKS (SEAMS): quest: for BM_Stones 50 and each errand, give: for the Waters of Life, Player->Position, activate: on the
 // stones, toughen. RETAIL DATA (Morrowind + Tribunal + Bloodmoon) + managed peer + TEST_HOOKS. Needs the tables of
 // OT3-1870 (peer rebuild). Unrun at commit time.
+import { noDeath } from './_bm2.mjs';
 import { BOOT, partyUp } from './_phase.mjs';
 import { LONG, give, relogFresh, toughen } from './_journey.mjs';
 import { activateAnswer } from './_hookanswer.mjs';
@@ -36,13 +37,15 @@ export default async function run(ctx) {
   if (!ctx.startSimPeer(SIX[0].cell)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   let [a, b] = await pairIn(ctx, HALL, 'sf', [1747, 1748]);
   await partyUp(ctx, a, [[b, 'sf-b']]);
-  await Promise.all([toughen(ctx, a, 3), toughen(ctx, b, 3)]);
+  const hp = new Map();
+  await Promise.all([a, b].map(async (c) => hp.set(c, await toughen(ctx, c, 3))));
   for (const c of [a, b]) await seamStage(ctx, c, 'bm_stones', 50, "Tharsten's and Korst's talks (s721)");
   let via = HALL_VIA;
   for (const [i, s] of SIX.entries()) {
     const [doer, friend] = i % 2 ? [b, a] : [a, b];
     for (const c of [a, b]) await goOut(ctx, c, via, c === a ? s.at : { ...s.at, y: s.at.y - 120 }, s.cell);
     via = s.stone;
+    for (const c of [a, b]) { await c.cmd(`sethp:${hp.get(c)}`); noDeath(ctx, c.name, `on the way to ${s.stone}: the wildlife, not the ritual (a death respawns in Seyda Neen)`); }
     // Each opens the stone with its own hand (the stone's doOnce is each character's own).
     for (const c of [a, b]) { await activateAnswer(ctx, c, s.stone); await stageIs(c, s.quest, 10, `the first hand on ${s.stone}`); await ctx.sleep(2_000); }
     for (const c of [a, b]) await seamStage(ctx, c, s.quest, s.ready, 'the errand (s721, s729 name them)');
