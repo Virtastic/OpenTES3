@@ -10,6 +10,7 @@
 #include "../mwworld/simanchorgrid.hpp"
 
 #include "actor.hpp"
+#include "avatarindex.hpp"
 
 namespace ESM
 {
@@ -142,6 +143,9 @@ namespace MWMechanics
 
         void getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& out) const;
 
+        /// The players' bodies in mActors, in its order (sim peer; empty elsewhere). Skip isInvalid().
+        const std::vector<const Actor*>& avatarBodies() const;
+
         bool isAnyObjectInRange(const osg::Vec3f& position, float radius) const;
 
         void cleanupSummonedCreature(ESM::RefNum creature) const;
@@ -191,6 +195,7 @@ namespace MWMechanics
     private:
         std::map<ESM::RefId, int> mDeathCount;
         std::list<Actor> mActors;
+        mutable AvatarIndex<Actor> mAvatarIndex; // listChanged() with every node added or erased
         std::map<const MWWorld::LiveCellRefBase*, std::list<Actor>::iterator> mIndex;
         // We should add a delay between summoned creature death and its corpse despawning
         float mTimerDisposeSummonsCorpses = 0.2f;

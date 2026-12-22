@@ -165,6 +165,7 @@ namespace MWMechanics
 
         void getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& objects) override;
         void getActorsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& objects) override;
+        void getAvatarBodies(std::vector<MWWorld::Ptr>& objects) override;
 
         /// Check if there are actors in selected range
         bool isAnyActorInRange(const osg::Vec3f& position, float radius) override;

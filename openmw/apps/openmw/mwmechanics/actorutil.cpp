@@ -161,8 +161,9 @@ namespace MWMechanics
         const MWWorld::CellStore* here = ptr.getCell();
         const osg::Vec3f pos = ptr.getRefData().getPosition().asVec3();
         std::vector<MWWorld::Ptr> actors;
-        // Every actor the peer processes (a radius no world reaches): avatars are a handful.
-        MWBase::Environment::get().getMechanicsManager()->getActorsInRange(pos, 1e7f, actors);
+        // Finding 613: the players' bodies only. This copied every actor of every held cell, for each
+        // script that asked for the player's distance, each frame.
+        MWBase::Environment::get().getMechanicsManager()->getAvatarBodies(actors);
         MWWorld::Ptr best;
         float bestDist2 = std::numeric_limits<float>::max();
         // OT3-341: a script run FOR a player (its causer: the activator, the killer, the hitter,
@@ -170,7 +171,7 @@ namespace MWMechanics
         const int causer = MWMP::currentCauser();
         for (const MWWorld::Ptr& body : actors)
         {
-            if (body == ptr || !MWMP::isAvatar(body.getCellRef().getRefNum()))
+            if (body == ptr)
                 continue;
             // Interior coordinates mean nothing across a door: same room, or both outdoors.
             const MWWorld::CellStore* there = body.getCell();
@@ -194,13 +195,10 @@ namespace MWMechanics
         const int causer = MWMP::currentCauser();
         if (!simPeer || causer <= 0)
             return MWWorld::Ptr();
-        const MWWorld::Ptr player = getPlayer();
         std::vector<MWWorld::Ptr> actors;
-        MWBase::Environment::get().getMechanicsManager()->getActorsInRange(
-            player.getRefData().getPosition().asVec3(), 1e7f, actors);
+        MWBase::Environment::get().getMechanicsManager()->getAvatarBodies(actors);
         for (const MWWorld::Ptr& body : actors)
-            if (body.getCell() != nullptr && MWMP::isAvatar(body.getCellRef().getRefNum())
-                && MWMP::avatarPlayer(body.getCellRef().getRefNum()) == causer)
+            if (body.getCell() != nullptr && MWMP::avatarPlayer(body.getCellRef().getRefNum()) == causer)
                 return body;
         return MWWorld::Ptr();
     }

@@ -248,6 +248,8 @@ namespace MWBase
         virtual void getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& objects)
             = 0;
         virtual void getActorsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& objects) = 0;
+        /// The players' bodies among the actors (sim peer; empty elsewhere), in the actors' order (finding 613)
+        virtual void getAvatarBodies(std::vector<MWWorld::Ptr>& objects) = 0;
 
         /// Check if there are actors in selected range
         virtual bool isAnyActorInRange(const osg::Vec3f& position, float radius) = 0;

@@ -78,6 +78,15 @@
 namespace
 {
 
+    /// Too far apart for one to start a fight with the other (engageCombat's own first test).
+    bool beyondEngageRange(const MWWorld::Ptr& actor1, const MWWorld::Ptr& actor2)
+    {
+        const osg::Vec3f actor1Pos(actor1.getRefData().getPosition().asVec3());
+        const osg::Vec3f actor2Pos(actor2.getRefData().getPosition().asVec3());
+        const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
+        return (actor1Pos - actor2Pos).length2() > actorsProcessingRange * actorsProcessingRange;
+    }
+
     bool isConscious(const MWWorld::Ptr& ptr)
     {
         const MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
@@ -736,12 +745,7 @@ namespace MWMechanics
         if (creatureStats2.isDead())
             return;
 
-        const osg::Vec3f actor1Pos(actor1.getRefData().getPosition().asVec3());
-        const osg::Vec3f actor2Pos(actor2.getRefData().getPosition().asVec3());
-        const float sqrDist = (actor1Pos - actor2Pos).length2();
-        const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
-
-        if (sqrDist > actorsProcessingRange * actorsProcessingRange)
+        if (beyondEngageRange(actor1, actor2))
             return;
 
         // If this is set to true, actor1 will start combat with actor2 if the awareness check at the end of the method
@@ -854,6 +858,8 @@ namespace MWMechanics
             // Check if the creature is too far
             static const float fAlarmRadius
                 = world->getStore().get<ESM::GameSetting>().find("fAlarmRadius")->mValue.getFloat();
+            const float sqrDist = (actor1.getRefData().getPosition().asVec3() - actor2.getRefData().getPosition().asVec3())
+                                      .length2();
             if (sqrDist > fAlarmRadius * fAlarmRadius)
                 return;
 
@@ -1376,13 +1382,14 @@ namespace MWMechanics
             // target, so the first match wins.
             if (!pursue(player, playerStats.getBounty()))
             {
-                for (const Actor& other : mActors)
+                const std::vector<const Actor*> bodies = avatarBodies(); // the players' bodies (finding 613)
+                for (const Actor* other : bodies)
                 {
-                    if (other.isInvalid())
+                    if (other->isInvalid())
                         continue;
-                    const MWWorld::Ptr& body = other.getPtr();
+                    const MWWorld::Ptr& body = other->getPtr();
                     const ESM::RefNum ref = body.getCellRef().getRefNum();
-                    if (!MWMP::isAvatar(ref) || body.getClass().getCreatureStats(body).isDead())
+                    if (body.getClass().getCreatureStats(body).isDead())
                         continue;
                     // OT3-294: just revived (protection window): no arrest, no attack until it ends.
                     if (MWMP::isAvatarUnharmed(ref))
@@ -1486,6 +1493,7 @@ namespace MWMechanics
         if (!anim)
             return;
         const auto it = mActors.emplace(mActors.end(), ptr, *anim);
+        mAvatarIndex.listChanged();
         mIndex.emplace(ptr.mRef, it);
 
         if (updateImmediately)
@@ -2189,6 +2197,10 @@ namespace MWMechanics
                                 // (mechanicsmanagerimp.cpp actorAttacked) had the same blind
                                 // spot and is fixed beside this. See mwmp/puppets.hpp.
                                 const MWWorld::Ptr& other = otherActor.getPtr();
+                                // Finding 613: engageCombat does nothing past this distance, and on
+                                // the peer nearly every pair is past it; asked before the lookups.
+                                if (beyondEngageRange(actor.getPtr(), other))
+                                    continue;
                                 // A protected avatar (a revive's window) is not picked as a fresh
                                 // target (a fight already running carries on). A player in a menu
                                 // is (OT3-535 decision 4: busy is social only).
@@ -2393,6 +2405,7 @@ namespace MWMechanics
                 if (it->isInvalid())
                 {
                     it = mActors.erase(it);
+                    mAvatarIndex.listChanged();
                     continue;
                 }
                 const Actor& actor = *it;
@@ -2852,6 +2865,12 @@ namespace MWMechanics
             iter->second->getCharacterController().clearAnimQueue(clearScripted);
     }
 
+    const std::vector<const Actor*>& Actors::avatarBodies() const
+    {
+        return mAvatarIndex.bodies(mActors, MWMP::avatarGeneration(),
+            [](const Actor& actor) { return MWMP::isAvatar(actor.getPtr().getCellRef().getRefNum()); });
+    }
+
     void Actors::getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& out) const
     {
         for (const Actor& actor : mActors)
@@ -3080,6 +3099,7 @@ namespace MWMechanics
     {
         mIndex.clear();
         mActors.clear();
+        mAvatarIndex.listChanged();
         mDeathCount.clear();
     }
 

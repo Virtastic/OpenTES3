@@ -2125,6 +2125,13 @@ namespace MWMechanics
         mActors.getObjectsInRange(position, radius, objects);
     }
 
+    void MechanicsManager::getAvatarBodies(std::vector<MWWorld::Ptr>& objects)
+    {
+        for (const Actor* body : mActors.avatarBodies())
+            if (!body->isInvalid())
+                objects.push_back(body->getPtr());
+    }
+
     bool MechanicsManager::isAnyActorInRange(const osg::Vec3f& position, float radius)
     {
         return mActors.isAnyObjectInRange(position, radius);

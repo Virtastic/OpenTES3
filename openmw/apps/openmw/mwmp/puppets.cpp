@@ -71,6 +71,7 @@ namespace
         static std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq> sAvatars;
         return sAvatars;
     }
+    std::uint64_t sAvatarGeneration = 1; // finding 613: moves with the KEYS of avatars()
 
     std::vector<MWMP::MagicHit>& pending()
     {
@@ -405,8 +406,14 @@ namespace MWMP
         return calm == it->second.end() ? std::nullopt : std::optional<int>(calm->second);
     }
 
+    std::uint64_t avatarGeneration()
+    {
+        return sAvatarGeneration;
+    }
+
     void setAvatar(ESM::RefNum ref, bool on)
     {
+        ++sAvatarGeneration;
         if (on)
             avatars().emplace(ref, 0);
         else
@@ -803,6 +810,7 @@ namespace MWMP
 
     void clearAvatars()
     {
+        ++sAvatarGeneration;
         avatars().clear();
         unharmedAvatars().clear();
         knownWerewolfAvatars().clear();

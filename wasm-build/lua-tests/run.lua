@@ -10275,7 +10275,7 @@ do
     a and au:find('static const bool simPeer = std::getenv("OPENMW_MP_SYSTEM") != nullptr;', a, true)
     and au:find('if (!simPeer || ptr.isEmpty() || ptr.getCell() == nullptr)\n            return MWWorld::Ptr();', a, true))
   check('...and only takes an avatar in the same room or outdoors with it',
-    a and au:find('!MWMP::isAvatar(body.getCellRef().getRefNum())', a, true)
+    a and au:find('getAvatarBodies(actors);', a, true) -- finding 613: the players\' bodies, not every actor
     and au:find('(there != here && !(there->isExterior() && here->isExterior()))', a, true))
   check('GetDetected and GetLOS resolve through it, falling back to searchPtr',
     ai:find('MWWorld::Ptr actor = searchActorOrAvatar(actorID, observer);', 1, true) ~= nil
