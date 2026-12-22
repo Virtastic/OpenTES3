@@ -11,6 +11,7 @@ namespace MWGui
         ConfirmationDialog();
         void askForConfirmation(const std::string& message);
         bool exit() override;
+        bool isQuestion() const override { return true; } // finding 914: goes with the window that asked
 
         typedef MyGUI::delegates::MultiDelegate<> EventHandle_Void;
 
