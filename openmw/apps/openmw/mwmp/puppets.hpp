@@ -507,6 +507,10 @@ namespace MWMP
     /** What the character's scripts read of a held ref: true = enabled. nullptr = not held. */
     const bool* viewHeldState(const MWWorld::Ptr& ptr);
 
+    /** Finding 813 (roomexit.hpp): `ptr` is the last door to the outside of the room the player stands in, in
+     *  their own world: their scripts do not hide it. Clients only. */
+    bool keepsWayOut(const MWWorld::Ptr& ptr);
+
     /** OT3-875: ONE ROOM, ONE WORLD, for the mechanics too (OT3-874 did physics: mwphysics/
      *  phasefilter.hpp sameRoom). The sim peer holds every occupied interior at once and interiors
      *  share coordinates, so a distance test alone let an NPC in one held room pick, detect or hear

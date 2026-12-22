@@ -6,6 +6,7 @@
 #include "itemscript.hpp"
 #include "openeddoors.hpp" // finding 524
 #include "personaldisposition.hpp"
+#include "roomexit.hpp"
 #include "viewhold.hpp"
 
 #include <algorithm>
@@ -16,6 +17,8 @@
 #include <map>
 
 #include <components/debug/debuglog.hpp>
+#include <components/esm/esm3exteriorcellrefid.hpp>
+#include <components/esm3/loaddoor.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/settings/values.hpp>
@@ -1431,6 +1434,30 @@ namespace MWMP
         if (!viewHolds().any() || ptr.isEmpty())
             return nullptr;
         return viewHolds().own(ptr.getCellRef().getRefNum());
+    }
+
+    bool keepsWayOut(const MWWorld::Ptr& ptr)
+    {
+        if (!isClient() || ptr.isEmpty() || !ptr.isInCell() || ptr.getType() != ESM::Door::sRecordId)
+            return false;
+        const MWWorld::CellStore* const cell = ptr.getCell();
+        const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        if (cell->isExterior() || !player.isInCell() || player.getCell() != cell)
+            return false;
+        std::vector<RoomDoor> doors;
+        std::size_t which = static_cast<std::size_t>(-1);
+        for (const MWWorld::LiveCellRef<ESM::Door>& door : cell->getReadOnlyDoors().mList)
+        {
+            if (!door.mRef.getTeleport() || door.isDeleted())
+                continue;
+            const ESM::RefNum ref = door.mRef.getRefNum();
+            if (ref == ptr.getCellRef().getRefNum())
+                which = doors.size();
+            const bool* const own = viewHolds().own(ref);
+            doors.push_back({ door.mRef.getDestCell().is<ESM::ESM3ExteriorCellRefId>(),
+                own != nullptr ? *own : door.mData.isEnabled() });
+        }
+        return lastWayOut(doors, which);
     }
 
     namespace
