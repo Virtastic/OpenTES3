@@ -92,7 +92,7 @@ import { metrics } from '../metrics';
 import { census } from '../metrics';
 import type { CellFacts, Fact } from './facts';
 import { layer, standsAsShared } from './layers';
-import { stands } from './relocate';
+import { placedHere, stands } from './relocate';
 import type { BlowOpts, ForeignOpts, VariantDeath, VariantStats, VariantWeaken } from './variants';
 
 /** OT3-363: said to a member when their private fight is dropped (they left, or the fighter was
@@ -688,7 +688,7 @@ export class PhaseForks {
         if (worldOf.has(c) || [...worldOf.values()].includes(c) || !this.holds(c, f)) continue;
         this.leave(f, c, 'walked_away');
       }
-      for (const [c, w] of worldOf) if (w !== c && f.members.includes(c) && !f.members.includes(w)) this.join(f, w);
+      for (const [c, w] of worldOf) if (w !== c && f.members.includes(c) && !f.members.includes(w)) this.join(f, w, true);
       for (const [c, w] of worldOf) if (w !== c && !f.members.includes(c) && f.members.includes(w) && this.holds(w, f)) this.join(f, c);
     }
   }
@@ -798,14 +798,38 @@ export class PhaseForks {
     }
   }
 
-  private join(f: Fork, charId: string): void {
-    const open = [...f.actors.values()].filter((a) => a.state === 'live' && standsAsShared(this.deps.facts(charId, f.cellKey)?.[a.refKey], f.cellKey));
+  /** Is the opponent the one `charId` has? Finding 778: not when a quest of theirs set him down elsewhere in the cell,
+   *  and the fight is with one who stands somewhere else. */
+  private shares(charId: string, f: Fork, a: ForkActor): boolean {
+    const x = this.deps.facts(charId, f.cellKey)?.[a.refKey];
+    if (!standsAsShared(x, f.cellKey)) return false;
+    return !placedHere(f.cellKey, x) || f.members.some((m) => layer(this.deps.facts(m, f.cellKey)?.[a.refKey], 'moved')?.pos.join() === x.pos.join());
+  }
+
+  private join(f: Fork, charId: string, theirs = false): void {
+    const live = [...f.actors.values()].filter((a) => a.state === 'live');
+    const open = live.filter((a) => this.shares(charId, f, a));
     if (open.length === 0) return; // a story of their own about the opponent: they keep it
+    if (theirs) for (const a of live) if (!open.includes(a)) this.stayBehind(f, a, charId);
     f.members.push(charId);
     (f.joined ??= new Set()).add(charId);
     for (const a of open) this.deps.writeFacts([charId], f.cellKey, a.refKey, { t: 'forked', id: f.id });
     metrics.phaseForks.inc({ result: 'gathered' });
     log('info', 'phase.fork_gathered', { id: f.id, cellKey: f.cellKey, charId, members: f.members.length });
+  }
+
+  /** Finding 778: THE FIGHT MOVES INTO `world`, AND ONE OF ITS OPPONENTS IS SOMEBODY ELSE THERE: set down by the leader's
+   *  quest, taken away or dead. His copy came along all the same, under the key the leader's own copy of him has: it took
+   *  that one's place, and killed in the fight he was dead for the leader too. That one fight is over, with his wounds
+   *  kept (OT3-363), unless somebody still stands in a world that has it. */
+  private stayBehind(f: Fork, a: ForkActor, world: string): void {
+    const mine = (c: string): boolean => { const x = this.deps.facts(c, f.cellKey)?.[a.refKey]; return x?.t === 'forked' && x.id === f.id; };
+    if (mine(world) || this.here(f).some((p) => { const w = this.deps.worldOf!(p.charId, f.cellKey); return w !== world && mine(w); })) return;
+    this.keepWounds(f, a);
+    this.deps.retireVariant(f.cellKey, a.refKey, f.phase, 'stays_behind');
+    a.state = 'gone';
+    this.release(f, a);
+    log('info', 'phase.fork_stays_behind', { id: f.id, cellKey: f.cellKey, refKey: a.refKey, world });
   }
 
   /** Keys moved in `cellKey`: its fights' copies are re-filed under the key their people have now.
