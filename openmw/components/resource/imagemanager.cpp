@@ -133,15 +133,17 @@ namespace Resource
         // OT3-1151: A GPU WITHOUT S3TC (Mali, Adreno) refuses every DXT upload and the texture draws
         // black. checkSupported() cannot see it: the OSG patch says S3TC is there on every WebGL2. The
         // page asked the context itself (index.html omwGlS3tc). WebGPU has its own answer and decoder.
-        bool webGlLacksS3tc()
+        // Finding 664: with S3TC, the sizes WebGL2 does not take still need decoding.
+        bool webGlRefusesS3tc(const osg::Image* image)
         {
             // clang-format off
-            return MAIN_THREAD_EM_ASM_INT({
+            const int webgl = MAIN_THREAD_EM_ASM_INT({
                 var r = globalThis.__omwRenderer;
                 if (r && r.chosen === 'webgpu') return 0;
-                return globalThis.__omwGlNoS3tc ? 1 : 0;
-            }) != 0;
+                return globalThis.__omwGlNoS3tc ? 2 : 1;
+            });
             // clang-format on
+            return webgl == 2 || (webgl == 1 && !s3tcUploads(image->s(), image->t()));
         }
 
         // The texture as RGB(A)8, one level: WebGL2 builds the chain (it can, on uncompressed data).
@@ -385,7 +387,7 @@ namespace Resource
             }
 
 #ifdef __EMSCRIPTEN__
-            if (isS3TC(image) && webGlLacksS3tc())
+            if (isS3TC(image) && webGlRefusesS3tc(image))
                 if (osg::ref_ptr<osg::Image> decoded = decodeWithoutS3tc(*image))
                     image = decoded;
 

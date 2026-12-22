@@ -164,6 +164,11 @@ namespace Resource
         return offset;
     }
 
+    bool s3tcUploads(int width, int height)
+    {
+        return width > 0 && height > 0 && (width & (width - 1)) == 0 && (height & (height - 1)) == 0;
+    }
+
     int s3tcDecodeLevel(int width, int height, int levels)
     {
         constexpr int maxSide = 1024;

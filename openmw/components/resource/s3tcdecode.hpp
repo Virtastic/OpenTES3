@@ -36,6 +36,11 @@ namespace Resource
     /// Bytes before mip `level` in a DDS that stores its chain (level 0 is width x height).
     std::size_t s3tcLevelOffset(S3tcFormat format, int width, int height, int level);
 
+    /// Finding 664: whether WebGL2 gets a compressed level 0 of this size as it is. OSG drops a compressed
+    /// image with a side that is no power of two (it would have to rescale it), and WebGL2 itself
+    /// refuses a side that is no multiple of 4.
+    bool s3tcUploads(int width, int height);
+
     /// OT3-1151: the stored level to decode where the GPU has no S3TC. RGB(A)8 takes 4 to 8 times the
     /// memory, and those GPUs are phones and small boards, so past 1024 texels a side it is the first
     /// stored level that fits. `levels`: how many the file stores (1: no chain).

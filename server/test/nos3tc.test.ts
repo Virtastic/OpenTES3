@@ -73,6 +73,11 @@ int main()
     CHECK(s3tcLevelOffset(S3tcFormat::Dxt1Rgb, 2048, 1024, 1) == 2048u * 1024 / 2);
     CHECK(s3tcLevelOffset(S3tcFormat::Dxt5, 8, 8, 2) == 64u + 16);
     CHECK(s3tcLevelOffset(S3tcFormat::Dxt5, 8, 8, 4) == 64u + 16 + 16 + 16);
+    // Finding 664: what the renderer uploads as it is. The free demo's scroll and book pages are not.
+    CHECK(s3tcUploads(256, 256));
+    CHECK(s3tcUploads(2048, 4));
+    CHECK(!s3tcUploads(600, 406));
+    CHECK(!s3tcUploads(500, 256));
     std::printf("%d checks, %d failed\\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }
@@ -99,4 +104,12 @@ test('OT3-1151: ImageManager decodes on the page\'s word, for WebGL2 only, befor
   const use = im.indexOf('decodeWithoutS3tc(*image)');
   assert.ok(use > 0 && use < im.indexOf('decodeForMips(*image'), 'every S3TC image, not only the ones without mips');
   assert.ok(use > im.indexOf('image->flipVertical()'), 'after the flip');
+});
+
+test('finding 664: a compressed texture with a side that is no power of two is decoded too, and the GUI shows it at its own size', engine, () => {
+  const im = readFileSync(join(RES, 'imagemanager.cpp'), 'utf8');
+  srcMatch(im, /!s3tcUploads\(image->s\(\), image->t\(\)\)/);
+  const gui = readFileSync(join(ROOT, 'openmw', 'components', 'myguiplatform', 'myguitexture.cpp'), 'utf8');
+  const load = gui.slice(gui.indexOf('void OSGTexture::loadFromFile('), gui.indexOf('void OSGTexture::saveToFile('));
+  srcMatch(load, /mTexture->setResizeNonPowerOfTwoHint\(false\);/);
 });
