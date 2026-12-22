@@ -224,3 +224,28 @@ test('finding 1286: a friend who has not begun the quest keeps its quarry when t
   }
   assert.equal(left.length, 0, `${left.length}: ${left.slice(0, 10).join('; ')}`);
 });
+
+test('finding 1288: a death that is somebody\'s failure stays with who caused it', { skip }, async () => {
+  const { t, table } = await data();
+  const spared = (who: string, mine: Record<string, number>, his: Record<string, number>): boolean => table.storyGoesOnWith(who, mine, [his]);
+  // Falco's man, sent to talk to Graring, beside Carnius's man, sent to kill him; and Falco's guard beside Carnius's assassin.
+  assert.equal(spared('graring', { co_8: 10 }, { co_8a: 10 }), true, 'Graring at CO_8 10');
+  assert.equal(spared('falco galenus', { co_12: 10 }, { co_12a: 30 }), true, 'Falco at CO_12 10');
+  // Every victim whose own script writes a bad end beside a better one, at every stage they still have a line ahead of them.
+  const bad: string[] = [];
+  let n = 0;
+  for (const [who, rows] of Object.entries(t.storyKills as Record<string, any[]>)) for (const k of rows) {
+    const q = k.quest && t.quests[k.quest];
+    if (!q || !k.source?.startsWith('script:') || !q.branches.includes(k.index)) continue;
+    if (!q.branches.some((o: number) => o < k.index && !rows.some((r) => r.quest === k.quest && r.index === o))) continue;
+    for (const at of q.stages) {
+      if (q.branches.includes(at) || at < (k.from ?? 0) || !(t.talk[who] ?? []).some((l: any) => l[0] === k.quest && l[2] >= at)) continue;
+      n++;
+      if (!spared(who, { [k.quest]: at }, {})) bad.push(`${who}: lost at ${k.quest} ${at} (${k.index})`);
+    }
+  }
+  assert.ok(n > 60, `only ${n} cases`);
+  assert.deepEqual(bad, []);
+  // Two on the same quest share it still: what one does there is done.
+  assert.equal(spared('graring', { co_8: 10 }, { co_8: 10 }), false);
+});

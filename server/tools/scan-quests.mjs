@@ -3935,6 +3935,12 @@ export function scan(files, opts = {}) {
     }
   }
   for (const list of Object.values(storyKills)) list.sort((a, b) => a.quest.localeCompare(b.quest) || a.index - b.index);
+  // Finding 1288: an end of the quest that a script writes at this death (Graring, CO_8 100 and 150), past an end that does not need
+  // it (60): the quest failed. `byDeath` has those a line of dialogue writes.
+  for (const list of Object.values(storyKills)) for (const k of list) {
+    const ends = quests[k.quest]?.branches ?? [];
+    if (k.source.startsWith('script:') && ends.includes(k.index) && ends.some((o) => o < k.index && !list.some((x) => x.quest === k.quest && x.index === o))) k.fails = true;
+  }
 
   const refTables = refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames, storyKills, report);
   // Finding 500: a kill that only a reward asks for (no stage), so that its death is a storied one too
