@@ -933,6 +933,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 for slot, item in pairs(eq) do
                     local okr, rid = pcall(function() return item.recordId end)
                     if okr and rid then
+                        rid = deps.toNet and deps.toNet(rid) or rid -- finding 905: a player-made piece
                         slots[slot] = rid
                         parts[#parts + 1] = tostring(slot) .. '=' .. rid
                     end
@@ -3151,7 +3152,9 @@ actors.handlers.MP_ActorEquip = function(data)
                 print(string.format('[mp] actor %s werewolf form from its holder: %s (here: %s)', tostring(obj.recordId), tostring(data.ww), tostring(was))) -- s1575
             end)
         end
-        pcall(function() obj:sendEvent('MP_Equip', { slots = data.slots or {} }) end)
+        local slots = {}
+        for slot, id in pairs(data.slots or {}) do slots[slot] = deps.toLocal and deps.toLocal(id) or id end -- finding 905
+        pcall(function() obj:sendEvent('MP_Equip', { slots = slots }) end)
     end
 end
 

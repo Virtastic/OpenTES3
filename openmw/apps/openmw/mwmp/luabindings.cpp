@@ -1755,6 +1755,23 @@ namespace MWMP
                 },
                 "MPSetWanderHome");
         };
+        // Finding 905: an NPC puts on the best of what it carries, as the engine does when the share window
+        // hands it armour or takes the piece it wears (InventoryStore::add / remove). Queued like Lua's own
+        // moveInto and remove, so what was moved a line earlier has landed.
+        api["dressActor"] = [luaManager = context.mLuaManager](const sol::object& obj) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            luaManager->addAction(
+                [object = obj.as<MWLua::Object>()] {
+                    const MWWorld::Ptr ptr = object.ptrOrEmpty();
+                    if (ptr.isEmpty() || !ptr.getClass().isNpc() || ptr == MWMechanics::getPlayer()
+                        || ptr.getClass().getCreatureStats(ptr).isDead()
+                        || ptr.getClass().getNpcStats(ptr).isWerewolf())
+                        return;
+                    ptr.getClass().getInventoryStore(ptr).autoEquip();
+                },
+                "MPDressActor");
+        };
         // Backlog 221: the holder's "top AI package finished", written onto a client's puppet
         // (AI off, so nothing there would ever set it) for the mwscript GetAiPackageDone pollers.
         api["setAiPackageDone"] = [luaManager = context.mLuaManager](const sol::object& obj) {

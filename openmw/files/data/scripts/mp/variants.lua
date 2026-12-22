@@ -326,7 +326,9 @@ end
 -- Alarm (mpSetStats, same), disposition (global-context call), and the fight it was forked for.
 local function copyState(v, now)
     local okEq, eq = pcall(function() return types.Actor.getEquipment(v.orig) end)
-    if okEq and eq then
+    if v.pack and mp.dressActor then
+        pcall(mp.dressActor, v.obj) -- finding 905: his own pack (740), the armour he was given in it
+    elseif okEq and eq then
         local slots = {}
         for slot, item in pairs(eq) do
             local okr, rid = pcall(function() return item.recordId end)
@@ -622,7 +624,7 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                         local slots, parts = {}, {}
                         for slot, item in pairs(eq) do
                             local okr, rid = pcall(function() return item.recordId end)
-                            if okr and rid then slots[slot] = rid; parts[#parts + 1] = tostring(slot) .. '=' .. rid end
+                            if okr and rid then rid = variants.toNet and variants.toNet(rid) or rid; slots[slot] = rid; parts[#parts + 1] = tostring(slot) .. '=' .. rid end
                         end
                         table.sort(parts)
                         local fp = table.concat(parts, ',')

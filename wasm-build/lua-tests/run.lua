@@ -2253,6 +2253,7 @@ do
   local actors = require('scripts.mp.actors')
   actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end,
     playerIdOf = function() return nil end, isMpPuppetFn = function() return false end,
+    toNet = function(x) return x == 'generated:0x5' and 'net:5' or x end,
     ownCellKeyFn = function() return '3,4' end })
   actors.handlers.MP_ActorAuthorityGrant({ cellKey = '3,4', epoch = 5 })
   local t, frameMax = 100, 0
@@ -2300,6 +2301,13 @@ do
   frameMax = 0
   run(40)
   check('finding 516: ...and the reads spread out again after it', frameMax <= 4, frameMax)
+  -- Finding 905: a player-made piece has another record id on every engine: the wire carries the server's.
+  env.calls.events = {}
+  worn.n5 = 'generated:0x5'
+  run(11)
+  local _, made = sent('ActorEquip', 'n5')
+  check('finding 905: a player-made piece an NPC wears is named by the server\'s id', made ~= nil and made.slots[16] == 'net:5',
+    tostring(made and made.slots[16]))
   table.unpack = hadUnpack
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
@@ -18073,6 +18081,18 @@ do
   local pc = have(pobj)
   check('finding 740: the copy has the pack, not the original\'s things', pc.dyn_blade == 1 and pc.gold_001 == 1 and pc.potion == 2
     and pc.iron_dagger == nil and pc.gift_key == nil, tostring(pc.dyn_blade) .. '/' .. tostring(pc.gold_001) .. '/' .. tostring(pc.potion))
+  -- Finding 905: that pack may hold armour he was given; he is dressed from it, not after the original.
+  do
+    local mpT, dressed, slotsSent = require('openmw.mp'), {}, 0
+    local was = mpT.dressActor
+    mpT.dressActor = function(o) dressed[#dressed + 1] = o end
+    local before = #sentTo
+    variants.tick(12)
+    for i = before + 1, #sentTo do if sentTo[i].id == pobj.id and sentTo[i].name == 'mpSetEquipment' then slotsSent = slotsSent + 1 end end
+    check('finding 905: a copy with its own pack puts on what is in it, not the original\'s clothes',
+      #dressed == 1 and dressed[1] == pobj and slotsSent == 0, #dressed .. '/' .. slotsSent)
+    mpT.dressActor = was
+  end
   check('finding 740: stocked: the body to change now', variants.packDelta({ ref = orig, vphase = 'P' }, 'potion', -1) == pobj)
   check('finding 740: another phase\'s name finds nobody, never the original', variants.packDelta({ ref = orig, vphase = 'Q' }, 'potion', 1) == nil)
   package.loaded['scripts.mp.variants'] = nil
@@ -27044,6 +27064,51 @@ do
   end
 end
 
+-- Finding 905: a mercenary given armour in the companion window carried it in his bag on the sim peer, whose
+-- body is the one that fights and the one everybody else sees.
+print('finding 905: an NPC who is given armour or clothes puts them on at the sim peer')
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local dressed, system, services, worn, dead, order = 0, true, {}, {}, false, {}
+  local names = {
+    frameNo = 0, containerWatch = {}, EXPECT_FRAMES = 3, CONTAINER_POLL = 0.25,
+    worldmp = { toLocal = function(x) return x == 'net:9' and 'dyn_cuirass' or x end },
+    world = { createObject = function() end },
+    mp = { isSystem = function() return system end, dressActor = function() dressed = dressed + 1; order[#order + 1] = 'dress' end },
+    lootStore = function() return {} end,
+    types = { Item = { itemData = function() return {} end }, Container = { objectIsInstance = function() return false end },
+      Actor = { isDead = function() return dead end, getEquipment = function() return worn end },
+      NPC = { objectIsInstance = function(o) return o.npc == true end, record = function() return { servicesOffered = services } end },
+      Armor = { records = { iron_cuirass = {}, dyn_cuirass = {} } }, Clothing = { records = { common_shirt = {} } } },
+    reconcile = { applyDelta = function() order[#order + 1] = 'items' end },
+    core = { getRealTime = function() return 1 end }, objects = {},
+  }
+  local ob = io.open(OB):read('*a')
+  local from = ob:find('function objects.dressAfter', 1, true) and 'function objects.dressAfter' or 'local function applyContainerDelta(obj, itemId, dn, st)'
+  local afn, aerr = excerpt(OB, from, 'local function sameCounts(a, b)', nil, 'return applyContainerDelta', names)
+  check('applyContainerDelta is where this test expects it', afn ~= nil, tostring(aerr))
+  if afn then
+    local apply = afn()
+    local calvus = { id = 'calvus', npc = true }
+    local function after(obj, id, dn) dressed = 0; apply(obj, id, dn); return dressed end
+    check('a cuirass given to him is put on', after(calvus, 'iron_cuirass', 1) == 1, tostring(dressed))
+    check('...after it has landed in his pack', order[1] == 'items' and order[2] == 'dress', table.concat(order, ','))
+    check('clothes and a player-made piece too', after(calvus, 'common_shirt', 1) == 1 and after(calvus, 'net:9', 1) == 1)
+    check('not for a potion', after(calvus, 'p_heal', 1) == 0)
+    check('a spare piece taken back changes nothing', after(calvus, 'iron_cuirass', -1) == 0)
+    worn = { [1] = { recordId = 'iron_cuirass' } }
+    check('the one he wears taken back: he puts on what he has left', after(calvus, 'iron_cuirass', -1) == 1)
+    services = { Barter = true }
+    check('a merchant does not wear what is sold to them', after(calvus, 'iron_cuirass', 1) == 0)
+    services, dead = {}, true
+    check('nor does a corpse', after(calvus, 'iron_cuirass', 1) == 0)
+    dead = false
+    check('nor the pack rat', after({ id = 'rat' }, 'iron_cuirass', 1) == 0)
+    system = false
+    check('a player\'s copy is dressed by what the sim peer says', after(calvus, 'iron_cuirass', 1) == 0)
+  end
+end
+
 -- OT3-617 (s442): TWO PLAYERS BUY THE SHOP'S ONLY ITEM; THE LOSER'S TAKE IS SENT AND REFUSED, NEVER
 -- ABSORBED. Sweep 4 ended with the only Dwemer coin in both packs: the loser's engine had already
 -- taken it when the winner's ContainerUpdate arrived, the -1 removed nothing, the expected store
@@ -31862,6 +31927,20 @@ do
   check('OT3-1652: ww=false (UndoWerewolf on the holder) turns it back', wolf[npc] == false and calls == 2)
   actors.handlers.MP_ActorEquip({ ref = npc, cellKey = 'skaal', slots = {}, ww = 'yes' })
   check('OT3-1652: a non-boolean ww is ignored', calls == 2)
+  do -- finding 905: the server's id of a player-made piece is this engine's own record here
+    local got
+    local n2 = { id = 'hw2', recordId = 'calvus horatius', isValid = npc.isValid, addScript = npc.addScript,
+      sendEvent = function(_, ev, d) if ev == 'MP_Equip' then got = d.slots end end }
+    actors.init({ ownIdFn = function() return 1 end, toLocal = function(x) return x == 'net:5' and 'generated:0x9' or x end,
+      toNet = function(x) return x end, netIdOf = function() return nil end, ownCellKeyFn = function() return nil end })
+    actors.puppetNetActor(n2, 'skaal')
+    actors.handlers.MP_ActorEquip({ ref = n2, cellKey = 'skaal', slots = { [1] = 'net:5', [2] = 'iron_boots' } })
+    check('finding 905: a viewer dresses the NPC in its own record of a player-made piece',
+      got ~= nil and got[1] == 'generated:0x9' and got[2] == 'iron_boots', tostring(got and got[1]))
+    local va = io.open('./openmw/files/data/scripts/mp/variants.lua'):read('*a')
+    check('finding 905: a private copy\'s equipment is named the same way',
+      va:find("if okr and rid then rid = variants.toNet and variants.toNet(rid) or rid; slots[slot] = rid;", 1, true) ~= nil)
+  end
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('OT3-1652: the holder puts the form in its equip fingerprint and sends ww (catchUpCell re-sends it)',
     ac:find("local fp = table.concat(parts, ',') .. (wolf and '|ww' or '')", 1, true) ~= nil
