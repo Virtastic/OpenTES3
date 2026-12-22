@@ -6,7 +6,7 @@
 // drinks: Player->Mod<best>, 20 and Mod<worst>, -20. The +20 is one step over the 15-point signal:
 // before the fix one `state.implausible_gain stat_raise`.
 //
-// What it proves, one player, sim peer in Ald Redaynia, Tower:
+// What it proves, one player (toughened in Seyda Neen, then through the tower's door):
 //   DRINK: activate:artifact_bittercup_01 (the engine's own activation: the server sees the
 //     ObjectActivated of that ref), then bot:msgbox:0 ("Drink from the Bitter Cup").
 //   VERDICT: some base attribute rises by exactly 20, and the server logs no
@@ -19,11 +19,15 @@
 import assert from 'node:assert/strict';
 import { RETAIL, BOOT, srvEvents } from './_phase.mjs';
 import { bot } from './_dialogue.mjs';
+import { toughen } from './_journey.mjs';
+import { snapTo, throughDoor } from './_dayone.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 10 * 60_000;
 export const START = 'Ald Redaynia, Tower';
+// The step in front of the tower's one outside door (cell -4,21; the ground there is at 2316).
+export const DOORSTEP = { x: -30600, y: 179200, z: 2330 };
 export const CUP = 'artifact_bittercup_01';
 export const RAISE = 20;
 export const ATTRS = ['strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck'];
@@ -53,9 +57,14 @@ async function attrs(c) { const o = {}; for (const k of ATTRS) o[k] = await attr
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer(START)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
-  const a = await ctx.launchClient('bittercup', '', { ...BOOT, startCell: START });
+  const a = await ctx.launchClient('bittercup', '', BOOT);
   await a.waitFor('String(window.omw.state.baselineReady||"") === "1"', 300_000, 'A is settled');
   await a.dismissTour(3_000).catch(() => {});
+  // A level 20 War-Wizard and a levelled skeleton stand within 400 u of the tower's entrance, two archers at the
+  // door outside: 40 health is dead before the cup is asked for. Health only: no attribute is touched.
+  await toughen(ctx, a, 4);
+  await snapTo(ctx, a, DOORSTEP, { cell: '-4,21', what: 'the door of the tower', timeoutMs: 120_000 });
+  await throughDoor(ctx, a, /^ald redaynia, tower$/i, START, 120_000);
   await ctx.sleep(3_000);
   const before = await attrs(a);
   const since = new Date().toISOString();
