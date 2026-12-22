@@ -16,7 +16,8 @@ const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const SEA = { x: -19264, y: -72128, z: -30 }; // -3,-9 (s149): the floor is 1136 u down
 const RISE = 600;
 const NEAR = 64;
-const MAX_STEP = 120; // between two 250 ms samples; a climb at <= 200 u/s covers 50, a snap >= 256
+const MAX_STEP = 200; // between two samples 250-500 ms apart; a climb at <= 240 u/s covers 60-120, a snap >= 256
+const LEVITATE_S = 60; // long enough for the climb and the hover, over before the swim (below)
 
 const pose = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
 
@@ -74,12 +75,12 @@ export default async function run(ctx) {
   const ground = (await pose(a)).z;
 
   // 1. LEVITATE STRAIGHT UP. Look almost vertically up (10 u of horizontal over 2000 up) and walk.
-  await castSelf(a, ctx, 'levitate', 40, 120);
+  const lev = await castSelf(a, ctx, 'levitate', 40, LEVITATE_S);
   const p0 = await pose(a);
   await a.cmd(`face:${p0.x},${p0.y + 10},${p0.z + 2000}`);
   await ctx.sleep(600);
   await a.cmd('walk:0,1,9000:run');
-  await track(ctx, a, b, rowOf, 'rising', 9_000);
+  await track(ctx, a, b, rowOf, 'rising', 11_000); // 2 s past the walk: the last sample is of a body at rest
   await a.waitFor(`JSON.parse(window.omw.state.pose||"{}").z > ${ground + RISE - 100}`, STEP, `A rose about ${RISE} u`);
   // 2. HOVER: the copy must stay up with A, not sink or pop.
   await track(ctx, a, b, rowOf, 'hovering', 6_000);
@@ -90,6 +91,14 @@ export default async function run(ctx) {
   await b.cmd(`snapto:${SEA.x + 400},${SEA.y},${SEA.z}`); // B treads water beside A (in range of the copy)
   await a.waitFor('JSON.parse(window.omw.state.pose||"{}").z < 50', STEP, 'A is in the sea');
   await b.waitFor(`${rowOf}.z !== undefined && ${rowOf}.z < 100`, STEP, "B's copy of A is in the sea");
+  // The spell must be over, or this is levitating under water and swimming is never looked at.
+  for (const until = Date.now() + (LEVITATE_S + 30) * 1000; ; await ctx.sleep(2_000)) {
+    await a.eval("window.omw.state.actives = null; 'c'");
+    await a.cmd('actives');
+    await a.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
+    if (!String(await a.eval('window.omw.state.actives')).split(',').includes(lev)) break;
+    assert.ok(Date.now() < until, 'Levitate never ran out');
+  }
   await ctx.sleep(3_000);
   const s0 = await pose(a);
   await a.cmd(`face:${s0.x},${s0.y + 200},${s0.z - 2000}`);
