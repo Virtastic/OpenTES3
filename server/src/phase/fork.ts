@@ -93,7 +93,7 @@ import { census } from '../metrics';
 import type { CellFacts, Fact } from './facts';
 import { layer, standsAsShared } from './layers';
 import { stands } from './relocate';
-import type { BlowOpts, VariantDeath, VariantStats, VariantWeaken } from './variants';
+import type { BlowOpts, ForeignOpts, VariantDeath, VariantStats, VariantWeaken } from './variants';
 
 /** OT3-363: said to a member when their private fight is dropped (they left, or the fighter was
  *  retired) and the NPC goes back to the world whole. */
@@ -195,7 +195,7 @@ export interface ForkDeps {
   rehomeVariant?(peerId: number, fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string): boolean;
   /** Is there a peer phase slot for a new key in this cell? Absent = always. */
   hasRoom?(cellKey: string): boolean;
-  requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number; seed?: VariantStats } & BlowOpts): { ok: boolean; reason?: string };
+  requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number; seed?: VariantStats } & BlowOpts & ForeignOpts): { ok: boolean; reason?: string };
   /** OT3-540: does the replayed first blow commit the assault crime ([phases] forkAssaultCrime)?
    *  Absent = true, vanilla: the victim (and anyone of its phase) reports it. */
   assaultCrime?(): boolean;
@@ -256,6 +256,8 @@ export class PhaseForks {
 
   get size(): number { return this.forks.size; }
   all(): Fork[] { return [...this.forks.values()]; }
+  /** Is this `forked` id a fight that runs? */
+  owns(id: string): boolean { return this.forks.has(id); }
 
   /** The fork fighting (cellKey, refKey) in phase `phase`. */
   find(cellKey: string, refKey: string, phase: string): Fork | undefined {
@@ -293,6 +295,12 @@ export class PhaseForks {
     const now = this.now();
     for (const [k, w] of this.wounds) if (w.until <= now) this.wounds.delete(k);
     for (const k of this.wounds.keys()) { if (this.wounds.size <= MAX_WOUNDS) break; this.wounds.delete(k); }
+  }
+
+  /** Finding 763: a copy of an NPC their quest placed in this cell starts where they see it. */
+  private poseOf(cur: Fact | undefined): ForeignOpts {
+    const at = layer(cur, 'moved');
+    return at?.here ? { pose: { x: at.pos[0], y: at.pos[1], z: at.pos[2], rotZ: at.rot[2] } } : {};
   }
 
   /** The peer withheld a player's blow on an original and asks for the fork. */
@@ -377,7 +385,7 @@ export class PhaseForks {
       }
       this.deps.beforeFight?.(p, actorId);
       const weaken = this.deps.weaken?.(actorId, running.members); // OT3-900
-      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}), ...(weaken ? { weaken } : {}) });
+      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...blow, ...this.poseOf(cur), ...(seed ? { seed } : {}), ...(weaken ? { weaken } : {}) });
       if (!v.ok) { this.rollback(join, req.cellKey, req.refKey, running.id); return this.capped(p, req, v.reason ?? 'variant_refused'); }
       running.actors.set(req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live' });
       count(req.allyOf !== undefined ? 'ally_joined' : 'joined');
@@ -410,7 +418,7 @@ export class PhaseForks {
     if (phase === undefined) { this.rollback(uniq, req.cellKey, req.refKey, id); return this.capped(p, req, 'not_admitted'); }
     this.deps.beforeFight?.(p, actorId);
     const weaken = this.deps.weaken?.(actorId, uniq); // OT3-900
-    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}), ...(weaken ? { weaken } : {}) });
+    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { combat: p.id, ...blow, ...this.poseOf(cur), ...(seed ? { seed } : {}), ...(weaken ? { weaken } : {}) });
     if (!v.ok) {
       this.rollback(uniq, req.cellKey, req.refKey, id);
       // A cell with MAX_VARIANTS_PER_CELL forks already is as full as a capped budget.
