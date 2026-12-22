@@ -41,7 +41,7 @@ const JOIN = 240_000;
 const DECISION = 'JSON.stringify(window.__omwRenderer || null)';
 
 export default async function run(ctx) {
-  if (!webgpuRun()) { ctx.log('NOTE: s1997 needs a WebGPU run (HARNESS_RENDERER=webgpu); nothing was tested'); return; }
+  if (!webgpuRun()) { ctx.log('SKIP: not a WebGPU run (HARNESS_RENDERER=webgpu)'); return; }
   const c = await ctx.launchClient('gpu-back', '', { joinTimeoutMs: JOIN, renderer: 'webgpu', newDocScript: GPU_SCRIPT + KEEP_PAGE_LINES });
   const before = JSON.parse(await c.eval(DECISION));
   assert.equal(before.chosen, 'webgpu', `the client did not boot on WebGPU (${JSON.stringify(before)})`);
