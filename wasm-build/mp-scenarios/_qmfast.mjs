@@ -326,12 +326,24 @@ export function measuredPace(plans, results, min = 10) {
 export const CLASSES = ['defect', 'company', 'runner', 'plan', 'original', 'open', 'pass'];
 const TITLE = { defect: 'Defects: blocked for a new character', company: 'Blocked only after other plans', runner: 'Runner faults (failed twice)',
   plan: 'Faults of the plan: the original game answers with that line too', original: 'Blocked in the original game too', open: 'Not finished', pass: 'Passed' };
+/** What drew the picture, how many browsers there were and how fast: the lines under the report's table. */
+export function playedOn(rows, { minFps = 8 } = {}) {
+  const last = rows.map((r) => ({ id: r.id, a: r.attempts.at(-1) })).filter((x) => x.a);
+  if (!last.length) return [];
+  const by = new Map();
+  for (const { a } of last) { const t = a.renderer ?? 'renderer not recorded'; by.set(t, (by.get(t) ?? 0) + 1); }
+  const fps = last.map((x) => x.a.fps).filter((n) => n > 0).sort((x, y) => x - y), slow = last.filter((x) => x.a.fps > 0 && x.a.fps < minFps).map((x) => x.id);
+  return [`Renderer: ${[...by].map(([t, n]) => `**${t}** (${n} plans)`).join(', ')}${by.size > 1 ? ' -- NOT ONE RENDERER: these results do not belong together' : ''}`,
+    ...(fps.length ? [`Browsers at once: at most ${Math.max(...last.map((x) => x.a.browsers ?? 0))}. Frames a second as each plan ended: lowest ${fps[0]}, middle ${fps[fps.length >> 1]}.`] : []),
+    ...(slow.length ? [`Under ${minFps} frames a second, so a blocked one proves nothing: ${slow.join(', ')}`] : [])];
+}
 /** The report of one mode: { totals, rows, text }. `results`: readResults; `models`: plan id -> row. */
 export function report(plans, results, { mode, models = new Map(), leaks = [] } = {}) {
   const rows = plans.map((p) => { const r = results.get(p.id); return { id: p.id, line: p.line, exp: p.exp, ...classOf(p, r?.attempts, models.get(p.id) ?? null), attempts: r?.attempts ?? [] }; });
   const totals = Object.fromEntries(CLASSES.map((c) => [c, rows.filter((r) => r.cls === c).length]));
   const all = [...leaks, ...rows.flatMap((r) => r.attempts.flatMap((a) => (a.leaks ?? []).map((l) => `${r.id}: ${l}`)))];
   const out = [`# Quest matrix, ${mode}: ${plans.length} plans`, '', '| class | plans |', '|---|---|', ...CLASSES.map((c) => `| ${TITLE[c]} | ${totals[c]} |`), `| Leaks (one character moved another's state) | ${all.length} |`, ''];
+  out.push(...playedOn(rows), '');
   for (const l of all) out.push(`- LEAK ${l}`);
   for (const c of CLASSES.filter((x) => x !== 'pass')) {
     const mine = rows.filter((r) => r.cls === c);

@@ -23,6 +23,8 @@
 //     [S2073_SIZE=10] plans to a character             [S2073_TIERS=1,2] only these tiers (_qmfast.mjs priorityOf)
 //     [S2073_PARAMS='&tier=low&noshadow=1'] the page's picture settings: this is not a graphics test
 //     [S2073_HEAD=<sha>] written into the results      [S2073_PRESETS="main guilds"] several slices at once
+//     [S2073_CLIENT_GB=2.5 (WebGPU), 1.5] memory another browser needs   [S2073_MIN_FPS=8] fewer browsers under it
+//     [S2073_SOFTWARE=1] allow a software renderer (else the run stops before the first plan)
 //     [S2073_FREE_GB=8] memory to leave alone          [S2073_MODEL=<dir>] questmodel's results, to
 //                                                      tell a defect from a fault of the plan
 // Unrun at commit time: no browser has played it yet.
@@ -30,6 +32,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../gpu-modes.mjs';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { runCrew } from './_qmcrew.mjs';
 import { estimateFast, pack, parseAudit, priorityOf, readResults, report } from './_qmfast.mjs';
@@ -86,6 +89,16 @@ export default async function run(ctx) {
   const est = estimateFast(pack(plans.filter((p) => p.steps.length), foot, { size, tierOf }), { seats, pair: MODE === 'pair' });
   ctx.log(`${plans.length} plans (${MODE}): about ${est.hours.toFixed(1)} h from nothing with ${seats} browsers, ${est.boots} browser starts`);
   Object.assign(PACE, { states: true, seam: 100, global: 500, poll: 150 });
+  // The renderer players have, on the box's GPU: 772 plans on a software one would take days and prove
+  // nothing. What is wrong for all of them stops the run and is told to run-quest-matrix.sh.
+  const gpu = webgpuMode(env.SMOKE_GL), stopFile = join(dir, 'STOPPED');
+  const halt = (why) => { fs.writeFileSync(stopFile, why + '\n'); throw new Error(`the run stops: ${why}`); };
+  if (!/^(1|true|on)$/i.test(env.S2073_SOFTWARE ?? '') && (!env.SMOKE_GL || /swiftshader/i.test(env.SMOKE_GL))) halt(`software GL (SMOKE_GL=${env.SMOKE_GL || 'unset'}): no GPU for the browsers (HARNESS_GPU; S2073_SOFTWARE=1 to play all the same)`);
+  const check = async (c) => {
+    let d = null;
+    try { d = JSON.parse(String(await c.eval(RENDERER_EXPR)) || 'null'); } catch { return null; }
+    return d ? rendererVerdict(gpu, d, { vendor: requiredVendor(env) }) : null;
+  };
   const params = env.S2073_PARAMS ?? '&tier=low&noshadow=1';
   const launch = async (label) => {
     const c = await ctx.launchClient(label, params, BOOT);
@@ -93,11 +106,12 @@ export default async function run(ctx) {
     await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name}: the peer holds the start cell`);
     return c;
   };
-  const got = await runCrew(ctx, { plans, cells, foot, mode: MODE, seats, size, minutes: MINUTES, dir, launch, tierOf, head: env.S2073_HEAD ?? '', freeGB: Number(env.S2073_FREE_GB ?? 8) });
+  const got = await runCrew(ctx, { plans, cells, foot, mode: MODE, seats, size, minutes: MINUTES, dir, launch, tierOf, head: env.S2073_HEAD ?? '', freeGB: Number(env.S2073_FREE_GB ?? 8), clientGB: Number(env.S2073_CLIENT_GB ?? (gpu ? 2.5 : 1.5)), minFps: Number(env.S2073_MIN_FPS ?? 8), check });
   const rep = report(plans, readResults(dir, MODE, { ...fs, join }), { mode: MODE, models: modelRows(env.S2073_MODEL ? inTree(env.S2073_MODEL) : null, MODE) });
   fs.writeFileSync(join(dir, `report-${MODE}.md`), rep.text);
   fs.writeFileSync(join(dir, `report-${MODE}.json`), JSON.stringify({ mode: MODE, totals: rep.totals, leaks: rep.leaks, rows: rep.rows.map(({ attempts, ...r }) => ({ ...r, tries: attempts.length })) }, null, 1) + '\n');
   ctx.log(`MATRIX TOTALS ${JSON.stringify(rep.totals)}; leaks ${rep.leaks.length}; ${got.played} attempts in ${Math.round(got.seconds / 60)} min; ${join(dir, `report-${MODE}.md`)}`);
+  if (got.halt) halt(got.halt);
   for (const l of got.leaks) ctx.log(`LEAK ${l}`);
   for (const f of got.failed) ctx.log(`RUNNER ${f}`);
   assert.ok(got.played > 0 || !plans.some((p) => p.steps.length) || rep.totals.open === 0, `nothing could be played: ${got.failed.join('; ') || 'no browser came up'}`);
