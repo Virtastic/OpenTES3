@@ -2610,7 +2610,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m },
      seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sea state = [12]$/m },
      shore:    { q: /[?&]shore=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web shore tint = true$/m },
-     stars:    { q: /[?&]stars=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web star field = true$/m }
+     stars:    { q: /[?&]stars=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web star field = true$/m },
+     grasstint: { q: /[?&]grasstint=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ground tint = true$/m }
    };
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
@@ -4740,6 +4741,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // composite map ... drew black") with what its passes sampled. Each read stalls on the GPU.
            (/[?&]terraindiag=1(?:&|$)/.test(location.search) ? 'web composite check = true\n' : '') +
            (/[?&]grass=1(?:&|$)/.test(__fxQ) ? '[Groundcover]\nprocedural = true\ndensity = ' + (+TIER.vd >= 16384 ? '0.6' : +TIER.vd >= 12288 ? '0.3' : '0.15') + '\n' : '') + // OT3-1065 row 45: procedural groundcover from vanilla flora, OFF by default; ?grass=1 tries it (density per tier; rendering distance stays 6144, the WGSL corpus value)
+           // OT3-2070 (off until the maintainer's yes on the A/B pair): grass as dark as the ground under it.
+           (__outdoor('grasstint') ? '[Groundcover]\nweb ground tint = true\n' : '') +
            '[Water]\n' +
            'shader = true\n' +                     // real water shader (reflections/refractions)
            // reflection detail: 0=sky only (no scene geometry re-rendered into the reflection),

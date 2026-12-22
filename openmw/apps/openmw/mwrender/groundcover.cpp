@@ -1,6 +1,9 @@
 #include "groundcover.hpp"
 
+#include <cmath>
+#include <map>
 #include <span>
+#include <utility>
 
 #include <osg/AlphaFunc>
 #include <osg/BlendFunc>
@@ -243,10 +246,11 @@ namespace MWRender
 
                 geom.setInitialBound(box);
 
-                osg::ref_ptr<osg::Vec3Array> rotations = new osg::Vec3Array(static_cast<unsigned>(mInstances.size()));
+                // xyz the rotation, w the land's packed colour (OT3-2070, groundtint.hpp; white = no tint)
+                osg::ref_ptr<osg::Vec4Array> rotations = new osg::Vec4Array(static_cast<unsigned>(mInstances.size()));
                 for (unsigned int i = 0; i < rotations->getNumElements(); i++)
                 {
-                    (*rotations)[i] = mInstances[i].mPos.asRotationVec3();
+                    (*rotations)[i] = osg::Vec4f(mInstances[i].mPos.asRotationVec3(), mInstances[i].mTint);
                 }
 
                 // Display lists do not support instancing in OSG 3.4
@@ -372,6 +376,8 @@ namespace MWRender
         {
             InstanceMap instances;
             collectInstances(instances, size, center);
+            if (mTintTerrain != nullptr)
+                applyLandTint(instances);
             osg::ref_ptr<osg::Node> node = createChunk(instances, center);
             mCache->addEntryToObjectCache(id, node.get());
             return node;
@@ -379,13 +385,15 @@ namespace MWRender
     }
 
     Groundcover::Groundcover(Resource::SceneManager* sceneManager, float density, float viewDistance,
-        const MWWorld::GroundcoverStore& store, ESMTerrain::Storage* proceduralTerrain)
+        const MWWorld::GroundcoverStore& store, ESMTerrain::Storage* proceduralTerrain,
+        ESMTerrain::Storage* tintTerrain)
         : GenericResourceManager<GroundcoverChunkId>(nullptr, Settings::cells().mCacheExpiryDelay)
         , mSceneManager(sceneManager)
         , mDensity(density)
         , mStateset(new osg::StateSet)
         , mGroundcoverStore(store)
         , mProceduralTerrain(proceduralTerrain)
+        , mTintTerrain(tintTerrain)
     {
         setViewDistance(viewDistance);
         // MGE uses default alpha settings for groundcover, so we can not rely on alpha properties
@@ -544,6 +552,30 @@ namespace MWRender
                 it = instances.emplace_hint(it, model, std::vector<GroundcoverEntry>());
             it->second.emplace_back(osg::Vec3f(p.mX, p.mY, p.mZ), p.mRotZ, p.mScale);
         }
+    }
+
+    // OT3-2070: every clump takes the land's vertex colour under it, so grass on dark or shaded ground is as
+    // dark as that ground. A cell without vertex colours leaves it untinted. One land lookup a cell and chunk.
+    void Groundcover::applyLandTint(InstanceMap& instances) const
+    {
+        std::map<std::pair<int, int>, osg::ref_ptr<const ESMTerrain::LandObject>> lands;
+        for (auto& [model, entries] : instances)
+            for (GroundcoverEntry& entry : entries)
+            {
+                const float x = entry.mPos.pos[0] / ESM::Land::REAL_SIZE;
+                const float y = entry.mPos.pos[1] / ESM::Land::REAL_SIZE;
+                const std::pair<int, int> cell(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
+                auto it = lands.find(cell);
+                if (it == lands.end())
+                    it = lands
+                             .emplace(cell,
+                                 mTintTerrain->getLand(
+                                     ESM::ExteriorCellLocation(cell.first, cell.second, ESM::Cell::sDefaultWorldspaceId)))
+                             .first;
+                const ESM::LandData* data = it->second ? it->second->getData(ESM::Land::DATA_VCLR) : nullptr;
+                if (data != nullptr && !data->isEsm4())
+                    entry.mTint = GroundTint::at(data->getColors(), data->getLandSize(), x - cell.first, y - cell.second);
+            }
     }
 
     osg::ref_ptr<osg::Node> Groundcover::createChunk(InstanceMap& instances, const osg::Vec2f& center)

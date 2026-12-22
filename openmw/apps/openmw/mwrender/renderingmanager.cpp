@@ -1671,7 +1671,8 @@ namespace MWRender
 
                 newChunkMgr.mGroundcover = std::make_unique<Groundcover>(
                     mResourceSystem->getSceneManager(), density, groundcoverDistance, mGroundCoverStore,
-                    proceduralGroundcover ? mTerrainStorage.get() : nullptr);
+                    proceduralGroundcover ? mTerrainStorage.get() : nullptr,
+                    Settings::groundcover().mWebGroundTint ? mTerrainStorage.get() : nullptr);
                 quadTreeWorld->addChunkManager(newChunkMgr.mGroundcover.get());
                 mResourceSystem->addResourceManager(newChunkMgr.mGroundcover.get());
             }

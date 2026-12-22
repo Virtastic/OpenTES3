@@ -27,6 +27,8 @@ namespace Settings
         SettingValue<bool> mPointLighting{ mIndex, "Groundcover", "point lighting" };
         // OT3-1065 row 45: procedural groundcover from the vanilla flora meshes (no plugin, no asset).
         SettingValue<bool> mProcedural{ mIndex, "Groundcover", "procedural" };
+        // OT3-2070: grass takes the land's vertex colour under it (groundtint.hpp).
+        SettingValue<bool> mWebGroundTint{ mIndex, "Groundcover", "web ground tint" };
     };
 }
 
