@@ -72,7 +72,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf, hasExpr } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, followerNote, followerReady, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, leaveAhead, matrixPath, offSpot, questFilter, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, viaFor } from './_qmrun.mjs';
+import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, followerNote, followerReady, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, leaveAhead, matrixPath, offSpot, questFilter, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, viaFor, questOf } from './_qmrun.mjs';
 import { localsOf } from './_mwread.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 import { toughen } from './_journey.mjs';
@@ -253,6 +253,15 @@ async function applySeam(ctx, c, cells, s, step) {
       break;
     case 'disposition': await c.cmd(`mwscript:${s.npc ?? step.npc}:ModDisposition ${s.value}`); break;
     case 'local': await c.cmd(`mvar:${s.npc ?? step.npc}:${s.name}:${s.value}`); break;
+    case 'clothes': { // hh_crassius wants nothing on, Neminda's door costly clothes
+      if (s.value > COSTLY.worth) break;
+      if (s.value > 0) await c.cmd(`equip:${COSTLY.id}:${COSTLY.slot}`);
+      else for (const id of await wornNow(c)) await runLine(`Player->RemoveItem ${JSON.stringify(id)} 1`);
+      const done = async () => { const w = await wornNow(c); return s.value > 0 ? w.map(lc).includes(COSTLY.id) : w.length === 0; };
+      for (const until = Date.now() + 20_000; Date.now() < until && !(await done());) await ctx.sleep(PACE.poll);
+      if (!(await done())) throw new Error(`timeout: ${c.name}: seam ${label}: it wears ${(await wornNow(c)).join(', ') || 'nothing'}`);
+      break;
+    }
     case 'level': await c.cmd(`setlevel:${s.value}`); break;
     case 'hour': {
       // OT3-888: a local the speaker's script sets from GameHour (sleeperScript's sleeperOn): rest
@@ -294,6 +303,8 @@ async function applySeam(ctx, c, cells, s, step) {
           const died0 = deathCount(ctx, c);
           try {
             if (spot.cell && spot.pos) await goTo(ctx, c, cells, spot.cell, spot.pos);
+            // A victim only a line of the game brings (the pack rats Rerlas Mon sells): brought the same way.
+            if (s.bring) for (let i = k; i < n; i++) await runLine(`PlaceAtPC ${JSON.stringify(s.npc)} 1 256 1`);
             // The probe keeps one row per record (the holder's first body), so only a cell's first kill
             // waits for a standing one; mpTestHit itself picks the nearest living body each time.
             // OT3-933: a body another character killed lies dead until the 2 h shared reset.
@@ -361,13 +372,21 @@ async function deadCount(c, rec) {
   return m && lc(m[1]) === lc(rec) ? Number(m[2]) : 0;
 }
 
+/** The worth of the clothes for a line that asks for costly ones (PcClothingModifier): the ring alone is 240. */
+const COSTLY = { id: 'exquisite_ring_01', slot: 12, worth: 240 };
+const wornNow = async (c) => String(await c.eval('window.omw.state.equippedIds||""')).split(',').map((x) => x.trim()).filter(Boolean);
+/** How often a line behind a roll of Random100 is asked for. */
+const ROLLS = 25;
+/** True when the wanted line answered, or one that writes the same stage (bm_morale 55: the guards'
+ *  thanks for a second bottle). */
+const heard = (r, step) => [step.expectInfo, ...(step.sameInfo ?? [])].some((id) => answered(r, id));
 const answered = (r, want) => [String(r.info), ...((r.responses ?? []).filter((x) => x && x.type !== 'voice').map((x) => String(x.info)))].includes(String(want));
 
 /** Wait for what a step must leave behind. */
 function doneExpr(plan, step) {
   if (step.expectRank) return `(function(){var f=JSON.parse(window.omw.state.factions||"{}");for(var k in f){if(k.toLowerCase()===${JSON.stringify(plan.faction)})return Number(String(f[k]).split("|")[0])>=${Number(step.expectRank)};}return false;})()`;
   if (step.expectReadmit) return `(function(){var f=JSON.parse(window.omw.state.factions||"{}");for(var k in f){if(k.toLowerCase()===${JSON.stringify(plan.faction)})return String(f[k]).split("|")[2]==="false";}return false;})()`;
-  return `(${stageExpr(plan.id, step.stage)}||(function(){var j=JSON.parse(window.omw.state.journalEngine||"{}");for(var k in j){if(k.toLowerCase()===${JSON.stringify(String(plan.id).toLowerCase())})return Number(j[k])>${Number(step.stage)};}return false;})())`;
+  return `(${stageExpr(questOf(plan), step.stage)}||(function(){var j=JSON.parse(window.omw.state.journalEngine||"{}");for(var k in j){if(k.toLowerCase()===${JSON.stringify(String(questOf(plan)).toLowerCase())})return Number(j[k])>${Number(step.stage)};}return false;})())`;
 }
 
 /** A speaker or victim the probe does not list once we stand at its spot (OT3-872,
@@ -476,16 +495,16 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
   await clearWindows(ctx, c, 'from the last step');
   // An earlier step's line set a later stage as well (OT3-865: b5_sarethihort 5 read 10): this
   // stage was passed through, not missed.
-  const at = await stageOf(c, plan.id);
+  const at = await stageOf(c, questOf(plan));
   if (stepPassed(at, step)) { ctx.log(`  (${c.name}: ${plan.id} already at ${at}: step ${step.act} ${step.stage} passed)`); return { seams }; }
   if (step.act === 'hook') {
     seams.push(`HOOK stage ${step.stage} (${step.why})`);
-    await c.cmd(`quest:${plan.id}:${step.stage}`);
-    await c.waitFor(stageExpr(plan.id, step.stage), 20_000, `${c.name}: hook ${plan.id} ${step.stage}`);
+    await c.cmd(`quest:${questOf(plan)}:${step.stage}`);
+    await c.waitFor(stageExpr(questOf(plan), step.stage), 20_000, `${c.name}: hook ${plan.id} ${step.stage}`);
     return { seams };
   }
   if (step.act === 'script') {
-    const done = () => c.eval(stageExpr(plan.id, step.stage));
+    const done = () => c.eval(stageExpr(questOf(plan), step.stage));
     for (const until = Date.now() + 8_000; Date.now() < until && !(await done());) await ctx.sleep(PACE.poll);
     if (!(await done())) {
       await changeCellAndBack(ctx, c, { settleMs: 2_000 }).catch((e) => ctx.log(`  (${c.name}: no cell change for ${step.script}: ${e.message})`));
@@ -493,8 +512,8 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     }
     if (!(await done())) {
       seams.push(`SCRIPT ${step.script} did not set ${step.stage}: set by quest:`);
-      await c.cmd(`quest:${plan.id}:${step.stage}`);
-      await c.waitFor(stageExpr(plan.id, step.stage), 20_000, `${c.name}: hook ${plan.id} ${step.stage}`);
+      await c.cmd(`quest:${questOf(plan)}:${step.stage}`);
+      await c.waitFor(stageExpr(questOf(plan), step.stage), 20_000, `${c.name}: hook ${plan.id} ${step.stage}`);
     }
     return { seams };
   }
@@ -505,8 +524,8 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     // One death with two endings (the Morag Tong contracts: bill_mt_writoran writes 80 when the
     // killing was seen and 90 when not): the plan lists both, the character can only have one.
     const other = plan.steps.slice(0, plan.steps.indexOf(step)).find((x) => x.act === 'kill' && x.npc === step.npc && x.script === step.script);
-    if (other && Number(await stageOf(c, plan.id)) >= other.stage) { // (killCountOf names only the last record killed)
-      seams.push(`OTHER ENDING of the death of ${step.npc}: ${step.script} wrote ${await stageOf(c, plan.id)}, not ${step.stage}`);
+    if (other && Number(await stageOf(c, questOf(plan))) >= other.stage) { // (killCountOf names only the last record killed)
+      seams.push(`OTHER ENDING of the death of ${step.npc}: ${step.script} wrote ${await stageOf(c, questOf(plan))}, not ${step.stage}`);
       return { seams };
     }
     for (let again = 0; ; again++) {
@@ -529,7 +548,7 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     // The stage or a later one (OT3-884): ulyneFollow's ForceGreeting plays Ulyne's greeting at once
     // and its line writes FG_Vas 80 over the 70 before we look (the 8f7a1778+2d2a7e16 runs read 80).
     // OT3-910: a block says what the follower's script saw (followNow), not only the journal.
-    await c.waitFor(doneExpr(plan, step), STAGE_MS, 'stage').catch(async () => fail(`the death of ${step.npc} did not set ${step.stage} (${step.script}; journal ${await stageOf(c, plan.id)}${step.follower ? `; follower ${step.follower}: ${followerNote(await followerLocals(c, step.follower))}` : ''})`));
+    await c.waitFor(doneExpr(plan, step), STAGE_MS, 'stage').catch(async () => fail(`the death of ${step.npc} did not set ${step.stage} (${step.script}; journal ${await stageOf(c, questOf(plan))}${step.follower ? `; follower ${step.follower}: ${followerNote(await followerLocals(c, step.follower))}` : ''})`));
     return { seams };
   }
   return playTalk(ctx, c, cells, plan, step, side, seams);
@@ -588,8 +607,9 @@ async function followerWait(ctx, c, rec, ms) {
 }
 
 /** A talk step (OT3-892: split out of playStepHere with the kill step). */
-async function playTalk(ctx, c, cells, plan, step, side, seams) {
+async function playTalk(ctx, c, cells, plan, step0, side, seams) {
   const fail = (why) => { throw new Blocked(why); };
+  let step = step0;
   // talk. The seams that travel (a `dead` seam walks to its victim) first, then the speaker's
   // cell, then the rest: the 349d6da7 run talked in the victim's cell ("not seen", OT3-865).
   const ordered = seamOrder(step.seams);
@@ -603,6 +623,13 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
   let died = deaths();
   let arrived = died; // OT3-911: the deaths counted when the character last stood by the speaker
   for (const s of trips) seams.push(await applySeam(ctx, c, cells, s, step));
+  // A speaker a script puts at one of several places (CO_9: Carnius Magius waits in one of three): each
+  // is looked at until he stands there; when he is at none, the last one's bringNpc says so or fetches him.
+  for (const spot of step.spots ?? []) {
+    step = { ...step0, cell: spot.cell, pos: spot.pos };
+    await goTo(ctx, c, cells, step.cell, step.pos, side);
+    if (await c.waitFor(standing(step.npc), 15_000, `${step.npc} at ${step.cell}`).then(() => true, () => false)) break;
+  }
   // OT3-871: a seam ON the speaker (ModDisposition, a local) runs on the nearest ref of its record,
   // so the speaker is brought here first (bringNpc: seen, enabled or fetched): 3 s after the cell
   // change it was not yet puppeted, and Enar Releth's +80 and Nar gro-Shagramph's +60 went nowhere.
@@ -663,7 +690,7 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
   for (let life = 0; ; life++) {
     const dLife = deathCount(ctx, c);
     try {
-      r = await converse(ctx, c, cells, plan, step, side, seams, taughtEarly);
+      r = await converseUntil(ctx, c, cells, plan, step, side, seams, taughtEarly);
       if (r === null) return { seams }; // the speaker's own ForceGreeting played the step
       break;
     } catch (e) {
@@ -671,13 +698,13 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
       if (!talkAgainAfterDeath(life, dLife, deathCount(ctx, c))) {
         const why = backToSpeaker({ retried: backed, arrived, now: deathCount(ctx, c), cell: await cellNow(c), stepCell: step.cell, why: e.message });
         if (!why) throw e;
-        if (stepPassed(await stageOf(c, plan.id), step)) { await closeAll(c).catch(() => {}); return { seams }; }
+        if (stepPassed(await stageOf(c, questOf(plan)), step)) { await closeAll(c).catch(() => {}); return { seams }; }
         await travelBack(why, `the talk failed, "${e.message.slice(0, 120)}"`);
         continue;
       }
       await closeAll(c).catch(() => {});
       await ctx.sleep(8_000); // the respawn teleport lands first
-      if (stepPassed(await stageOf(c, plan.id), step)) {
+      if (stepPassed(await stageOf(c, questOf(plan)), step)) {
         seams.push(`DIED (player.death after ${plan.id} read ${step.stage}, in the conversation with ${step.npc}: respawned in "${await cellNow(c)}")`);
         return { seams };
       }
@@ -688,8 +715,11 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
     }
   }
   const ok = await c.waitFor(doneExpr(plan, step), STAGE_MS, 'done').then(() => true, () => false);
+  // Nobody leaves an open menu in this game: what the plan does not answer later is declined now, or it
+  // would open every later talk with this speaker.
+  if (r.inChoice && step.leave !== undefined) await choose(c, step.leave, { allowFail: true });
   await goodbye(c).catch(() => closeAll(c));
-  if (!ok) fail(step.stage !== undefined ? `INFO ${r.info} answered but the journal reads ${await stageOf(c, plan.id)}, not ${step.stage}` : `the ${plan.kind} did not take: factions ${JSON.stringify(await factionOf(c, plan.faction))}`);
+  if (!ok) fail(step.stage !== undefined ? `INFO ${r.info} answered but the journal reads ${await stageOf(c, questOf(plan))}, not ${step.stage}` : `the ${plan.kind} did not take: factions ${JSON.stringify(await factionOf(c, plan.faction))}`);
   return { seams };
 }
 
@@ -732,6 +762,23 @@ async function teachIfUnknown(ctx, c, step, seams, when) {
   return true;
 }
 
+/** The conversation, held again while a roll of Random100 gives the word to another line (`again`:
+ *  Main rolls it every frame, "little advice" has a dozen lines on it): a player asks again too. */
+async function converseUntil(ctx, c, cells, plan, step, side, seams, taughtEarly) {
+  for (let n = 1; ; n++) {
+    try {
+      const r = await converse(ctx, c, cells, plan, step, side, seams, taughtEarly);
+      if (n > 1) ctx.log(`  (${c.name}: ${step.npc} gave the line at the ${n}th asking: it hangs on Random100)`);
+      return r;
+    } catch (e) {
+      if (!step.again || !e.otherLine) throw e;
+      if (n >= ROLLS) { e.message += ` (asked ${n} times)`; throw e; }
+      await goodbye(c).catch(() => closeAll(c));
+      await ctx.sleep(300); // a few frames of Main
+    }
+  }
+}
+
 /** One conversation of a talk step (OT3-898: split out so a death in it talks again): the talk,
  *  the topic and the choices. Resolves the last report, or null when the speaker's own
  *  ForceGreeting already played the step (OT3-888). Throws Blocked. */
@@ -748,6 +795,9 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
     taughtBefore = await teachIfUnknown(ctx, c, step, seams, 'before the first conversation (firstTalk)');
     lateTeach = open && taughtBefore;
   }
+  // A line asked in the talk of the one before it (`before`): what either needs is taught first, since a
+  // new talk would begin with another greeting.
+  for (const x of step.before ? [...step.before, step] : []) if (x.topic) await teachIfUnknown(ctx, c, { ...step, topic: x.topic }, seams, 'before a talk of several questions');
   let r;
   // OT3-889: a death at the talk (A in Ald Daedroth's antechamber: the window opened and a dead
   // player's client tore it down, "closed-again") travels again, twice at most; a speaker drawn on
@@ -779,7 +829,28 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
   // OT3-891: the greeting is the first response that is not a voice bark (2771453d named an Attack
   // voice line, said after the greeting, as the Grand Inquisitor's greeting).
   const greetSaid = () => ` (greeting INFO ${greetingInfo(greet) || '?'}${greet?.adopted ? ', a conversation it opened itself' : ''}${greet?.goodbye ? ', Goodbye only' : ''}${taughtBefore ? '; topic taught before the talk' : ''}${lateTeach ? ', after its window had opened: its list was built without it' : ''})`;
-  if (step.topic) {
+  // Finding 436: a menu this character left without an answer opens again in place of the greeting. When
+  // it is one of this step's own, the talk goes on from there: a topic cannot be asked over it.
+  const asks = [...(step.before ?? []), step];
+  let from = { ask: -1, choice: -1 };
+  if (r.inChoice) asks.forEach((x, ask) => [x.expectInfo, ...(x.choices ?? []).map((ch) => ch.expectInfo)].forEach((id, k) => { if ((k > 0 || asks[0].topic) && answered(r, id)) from = { ask, choice: k }; }));
+  const isPast = (ask, choice = 0) => ask < from.ask || (ask === from.ask && choice <= from.choice);
+  if (from.ask >= 0) ctx.log(`  (${c.name}: ${step.npc} asks again what was left unanswered (INFO ${r.info}): the talk goes on from there)`);
+  for (const [ask, x] of (step.before ?? []).entries()) {
+    if (x.topic && !isPast(ask)) {
+      r = await pickTopic(c, x.topic, { allowFail: true });
+      if (!r.ok) fail(`topic "${x.topic}" (stage ${x.stage}, in the same talk): ${r.result}${greetSaid()}`);
+    }
+    if (!isPast(ask) && !heard(r, x)) fail(`${x.topic ? `"${x.topic}"` : 'the greeting'} (stage ${x.stage}, in the same talk) was answered by INFO ${r.info}, the plan wants ${x.expectInfo}`);
+    for (const [k, ch] of (x.choices ?? []).entries()) {
+      if (isPast(ask, k + 1)) continue;
+      r = await choose(c, ch.n, { allowFail: true });
+      if (!r.ok || !answered(r, ch.expectInfo)) fail(`choice ${ch.n} (stage ${x.stage}, in the same talk): ${r.ok ? `answered by INFO ${r.info}, the plan wants ${ch.expectInfo}` : r.result}`);
+    }
+  }
+  const mine = asks.length - 1;
+  if (step.before && !isPast(mine) && step.topic && !(r.topics ?? []).includes(step.topic)) fail(`${step.npc} does not offer "${step.topic}" in the talk of stage ${step.before.at(-1).stage} (offered ${JSON.stringify(r.topics)})${greetSaid()}`);
+  if (step.topic && !isPast(mine)) {
     if (!(r.topics ?? []).includes(step.topic)) {
       if (unofferedTopic(step, taughtBefore || !!greet?.adopted) === 'fail') fail(`${step.npc} does not offer "${step.topic}" in the first conversation even taught before it (offered ${JSON.stringify(r.topics)})${greetSaid()}`);
       await goodbye(c).catch(() => closeAll(c));
@@ -798,15 +869,16 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
   // OT3-883: the disposition the filter read goes with the reason (a disposition seam that did
   // not hold was told apart from a planner miss only by rerunning).
   const disp = (x) => (x?.disposition === undefined ? '' : ` (disposition ${x.disposition})`);
-  if (!answered(r, step.expectInfo) && step.forced && stepPassed(await stageOf(c, plan.id), step)) {
+  if (!isPast(mine) && !heard(r, step) && step.forced && stepPassed(await stageOf(c, questOf(plan)), step)) {
     // OT3-888: the speaker's own ForceGreeting played the step before our Activate (sleeperScript
     // at night): its result has run, and our talk heard the next greeting.
     await goodbye(c).catch(() => closeAll(c));
     seams.push(`FORCED greeting: ${plan.id} read ${step.stage} before our Activate (INFO ${r.info} answered it)`);
     return null;
   }
-  if (!answered(r, step.expectInfo)) fail(`${step.topic ? `"${step.topic}"` : 'the greeting'} was answered by INFO ${r.info}, the plan wants ${step.expectInfo}${disp(r)}`);
-  for (const ch of step.choices ?? []) {
+  if (!isPast(mine) && !heard(r, step)) throw Object.assign(new Blocked(`${step.topic ? `"${step.topic}"` : 'the greeting'} was answered by INFO ${r.info}, the plan wants ${step.expectInfo}${disp(r)}`), { otherLine: true });
+  for (const [k, ch] of (step.choices ?? []).entries()) {
+    if (isPast(mine, k + 1)) continue;
     r = await choose(c, ch.n, { allowFail: true });
     if (!r.ok) fail(`choice ${ch.n}: ${r.result} (choices ${JSON.stringify(r.choices)})`);
     if (!answered(r, ch.expectInfo)) fail(`choice ${ch.n} was answered by INFO ${r.info}, the plan wants ${ch.expectInfo}${disp(r)}`);
@@ -860,13 +932,13 @@ export default async function run(ctx) {
     if (b) {
       // Carried in, not a leak: both characters play every plan in the same order, so earlier
       // plans' seams, greetings and topic lines may already have moved this quest for B (OT3-864).
-      const carried = await stageOf(b, plan.id);
+      const carried = await stageOf(b, questOf(plan));
       if (carried !== undefined && carried !== null) ctx.log(`  (${plan.id}: B starts at stage ${carried}, carried in from earlier plans)`);
     }
     for (const step of plan.steps) {
       const watchB = !!b && !rowB.blocked;
       // A's step must leave B alone: B's journal and purse across A's step only (_isolation.mjs).
-      const bBefore = watchB ? snap(await stageOf(b, plan.id), await countOf(b, 'gold_001')) : null;
+      const bBefore = watchB ? snap(await stageOf(b, questOf(plan)), await countOf(b, 'gold_001')) : null;
       if (!row.blocked) try {
         const got = await playStep(ctx, a, cells, plan, step, 0);
         row.seams.push(...got.seams);
@@ -884,9 +956,9 @@ export default async function run(ctx) {
         await closeAll(a).catch(() => {});
       }
       if (watchB) {
-        leaks.push(...stepLeaks(plan.id, step, 'A', 'B', bBefore, snap(await stageOf(b, plan.id), await countOf(b, 'gold_001'))));
+        leaks.push(...stepLeaks(questOf(plan), step, 'A', 'B', bBefore, snap(await stageOf(b, questOf(plan)), await countOf(b, 'gold_001'))));
         // ... and B, one stage behind and beside A, plays the same step, which must leave A alone.
-        const aBefore = snap(await stageOf(a, plan.id), await countOf(a, 'gold_001'));
+        const aBefore = snap(await stageOf(a, questOf(plan)), await countOf(a, 'gold_001'));
         try {
           const got = await playStep(ctx, b, cells, plan, step, Math.PI);
           rowB.seams.push(...got.seams);
@@ -897,7 +969,7 @@ export default async function run(ctx) {
           if (!(e instanceof Blocked)) rowB.why = `runner: ${rowB.why}`;
           await closeAll(b).catch(() => {});
         }
-        leaks.push(...stepLeaks(plan.id, step, 'B', 'A', aBefore, snap(await stageOf(a, plan.id), await countOf(a, 'gold_001'))));
+        leaks.push(...stepLeaks(questOf(plan), step, 'B', 'A', aBefore, snap(await stageOf(a, questOf(plan)), await countOf(a, 'gold_001'))));
       }
       if (row.blocked && (!b || rowB.blocked)) break;
       if (row.blocked && b) continue; // B goes on alone: how far a second character gets
