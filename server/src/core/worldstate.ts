@@ -361,7 +361,10 @@ function boundHitPos(out: Record<string, JsLike>): void {
   const t = h !== null && typeof h === 'object' && !Array.isArray(h) ? h as Record<string, JsLike> : undefined;
   const x = coord(t?.['x'] as LValue), y = coord(t?.['y'] as LValue), z = coord(t?.['z'] as LValue);
   if (x === undefined || y === undefined || z === undefined) delete out['hit'];
-  else out['hit'] = { x: Math.round(x), y: Math.round(y), z: Math.round(z) };
+  else {
+    const by = t?.['by']; // finding 633: the record id of what an NPC struck with
+    out['hit'] = { x: Math.round(x), y: Math.round(y), z: Math.round(z), ...(typeof by === 'string' && by.length > 0 && by.length <= 64 ? { by } : {}) };
+  }
 }
 
 // GOLD IS A STACK (see playerstate.ts): 10,001 gold dropped or stashed was silently invalid

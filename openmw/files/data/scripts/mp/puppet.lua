@@ -1264,6 +1264,11 @@ return guard.script({
                 end
                 return before ~= nil and v and v.c ~= nil and v.c < before
             end
+            -- Finding 633: another actor's blow landed there. A client-class script here asks HitOnMe and
+            -- compares the health in the same frame (ValbrandrDraugr), so it is noted before the bar falls.
+            if type(data.hit) == 'table' and type(data.hit.by) == 'string' then
+                pcall(mp.notePcHit, self.object, data.hit.by, true, true)
+            end
             local hpDrop = apply(d.health(self), data.hp)
             local resync = not statsSeen
             statsSeen = true

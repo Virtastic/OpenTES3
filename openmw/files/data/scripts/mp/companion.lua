@@ -414,7 +414,13 @@ return guard.script({
                     -- OT3-1220: WHERE IT LANDED, for the watchers' blood (the next bar report carries it).
                     if attack.successful and attack.hitPos and (d.health or 0) > 0 then
                         local p = attack.hitPos
-                        core.sendGlobalEvent('mpActorHitPos', { actor = self.object, x = p.x, y = p.y, z = p.z })
+                        -- Finding 633: and with what, when no player's body struck: the object the engine
+                        -- keeps for HitOnMe (the ammo, else the weapon), read by a script on the watcher.
+                        local by = nil
+                        if not (aid and avatars[aid]) and not (okn and tostring(who):lower():sub(1, 10) == 'generated:') then
+                            pcall(function() by = attack.ammo or (attack.weapon and attack.weapon.recordId) end)
+                        end
+                        core.sendGlobalEvent('mpActorHitPos', { actor = self.object, x = p.x, y = p.y, z = p.z, by = by })
                     end
                     -- KILL CREDIT (assists): who landed a blow, at most once a second per attacker.
                     -- global.lua resolves the attacker to a player (avatar, summon, follower).

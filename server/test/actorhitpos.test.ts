@@ -44,4 +44,12 @@ test('ActorStatsDynamic hit position: bounded, rounded, else stripped', async (t
 
   send({ x: 1, y: 2, z: 3, extra: 'x'.repeat(4000) }); // only x/y/z travel
   assert.deepEqual((await next())['hit'], { x: 1, y: 2, z: 3 });
+
+  // Finding 633: the weapon an NPC struck with rides along (the watcher's script may ask HitOnMe), bounded.
+  send({ x: 1, y: 2, z: 3, by: 'solvistapp' });
+  assert.deepEqual((await next())['hit'], { x: 1, y: 2, z: 3, by: 'solvistapp' });
+  for (const by of ['x'.repeat(200), 7, '', { a: 1 }]) {
+    send({ x: 1, y: 2, z: 3, by });
+    assert.deepEqual((await next())['hit'], { x: 1, y: 2, z: 3 }, `by ${JSON.stringify(by).slice(0, 20)} is dropped, the point kept`);
+  }
 });

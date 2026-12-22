@@ -4915,6 +4915,17 @@ do
     env.advance(0.6)
     actors._takeHitPos(mob, false)
     check('a stale point is dropped by a non-drop report', actors._takeHitPos(mob, true) == nil)
+    actors.noteHitPos(mob, 1, 2, 3, 'Solvistapp')
+    h = actors._takeHitPos(mob, true)
+    check('finding 633: the report names the weapon an NPC landed the blow with', h and h.by == 'solvistapp')
+    actors.noteHitPos(mob, 1, 2, 3, 'solvistapp')
+    actors.noteHitPos(mob, 1, 2, 3)
+    h = actors._takeHitPos(mob, true)
+    check('finding 633: ...but no weapon when a player struck in the same report', h and h.by == nil)
+    actors.noteHitPos(mob, 1, 2, 3)
+    actors.noteHitPos(mob, 1, 2, 3, 'solvistapp')
+    h = actors._takeHitPos(mob, true)
+    check('finding 633: ...in either order', h and h.by == nil)
     actors.noteHitPos(mob, 'x', 2, 3)
     check('a non-number point is ignored', actors._takeHitPos(mob, true) == nil)
   end
@@ -14865,7 +14876,7 @@ do
     spawnBloodEffect = function(p) bloods[#bloods + 1] = p end } }
   local notes = {} -- OT3-1167: mp.notePcHit calls (obj, id, successful, landedOnly)
   package.loaded['openmw.mp'] = mpStub({ set = function(k, v) mirrors[k] = v end,
-    notePcHit = function(o, id, ok, landedOnly) notes[#notes + 1] = { id = id, ok = ok, landedOnly = landedOnly } end,
+    notePcHit = function(o, id, ok, landedOnly) notes[#notes + 1] = { id = id, ok = ok, landedOnly = landedOnly, hpAt = hp and hp.current } end,
     refPhases = function(o) return tags[o] or {} end })
   package.loaded['openmw.animation'] = { PRIORITY = { Hit = 3 }, hasGroup = function() return true end,
     playBlended = function(_, g) flinches[#flinches + 1] = g end }
@@ -14982,6 +14993,17 @@ do
   notes = {}
   pup.eventHandlers.mpBlowMissed({})
   check('OT3-1167: a peer miss lands no HitOnMe', #notes == 0)
+  -- Finding 633: another ACTOR's blow (Ingmar's Solvistapp on the Valbrandr draugr) rides the bar report
+  -- that lowers the health, and is noted before the health falls: ValbrandrDraugr reads both in one frame.
+  notes = {}; hp.current = 100
+  pup.eventHandlers.MP_Stats({ hp = { c = 90, b = 100 }, ft = { c = 100, b = 100 }, hit = { x = 1, y = 2, z = 3, by = 'solvistapp' } })
+  check('finding 633: the weapon an NPC struck with is noted as a landed hit, not as our own blow',
+    #notes == 1 and notes[1].id == 'solvistapp' and notes[1].ok == true and notes[1].landedOnly == true, #notes)
+  check('finding 633: ...before the health it cost falls', #notes == 1 and notes[1].hpAt == 100 and hp.current == 90,
+    tostring(notes[1] and notes[1].hpAt))
+  notes = {}
+  pup.eventHandlers.MP_Stats({ hp = { c = 80, b = 100 }, ft = { c = 100, b = 100 }, hit = { x = 1, y = 2, z = 3 } })
+  check('finding 633: a player\'s blow names no weapon here (the peer\'s verdict does, for the one who swung)', #notes == 0)
   -- The peer's miss, routed here by combat.lua: vanilla's miss cue on this body.
   reset()
   pup.eventHandlers.mpBlowMissed({})
@@ -15652,7 +15674,8 @@ do
     readers[body.id] = { orig = original.id, players = table.concat(players or {}, ',') }
   end
   local mind = { cm = { fh = 0, att = true, al = false }, ap = { t = 1, tp = 5 } }
-  variants.init({ ownIdFn = function() return 9 end, isHolderOf = function() return held end,
+  local hitTaker -- finding 633
+  variants.init({ takeHitPos = function(o, dropped) return hitTaker and hitTaker(o, dropped) end, ownIdFn = function() return 9 end, isHolderOf = function() return held end,
     playerObjOf = function(id) return id == 5 and { id = 'avatar5', isValid = function() return true end } or nil end,
     aiSettings = function(o) return (o.id ~= 'orig' and mind.ai) or { fight = 90, flee = 0, alarm = 0 } end,
     combatMemory = function(o) return o.id ~= 'orig' and mind.cm or nil end,
@@ -15765,6 +15788,19 @@ do
   env.calls.events = {}
   variants.broadcast('3,4', 5, 7.0, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
   check('OT3-720: then nothing (agreeing values are the original\'s, not the copy\'s to state)', #mindsSent() == 0, #mindsSent())
+  -- Finding 633: a copy's bars carry where and with what it was struck, as the original's do.
+  do
+    env.calls.events = {}
+    local vh = package.loaded['openmw.types'].Actor.stats.dynamic.health(vobj)
+    vh.current = vh.current - 7
+    hitTaker = function(o, dropped) return o.id == vobj.id and dropped and { x = 1, y = 2, z = 3, by = 'solvistapp' } or nil end
+    variants.broadcast('3,4', 5, 8, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+    local b = nil
+    for _, e in ipairs(env.calls.events) do if e.name == 'ActorStatsDynamic' then b = e.body end end
+    check('finding 633: a copy\'s health drop says what struck it', b and b.vphase == 'K' and b.hit and b.hit.by == 'solvistapp')
+    hitTaker = nil
+    vh.current = vh.current + 7
+  end
   deadSet[vobj.id] = true
   env.calls.events = {}
   variants.broadcast('3,4', 5, 4, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
@@ -22677,6 +22713,48 @@ do
   check('a throw in the companion hit handler vetoes nothing (nil, the later handlers run) and is logged',
     okL and #handlers == 1 and ok and r == nil and saidLine(logged, '[mp] handler companion.onHit failed'),
     tostring(cs) .. ' handlers=' .. #handlers .. ' ' .. tostring(r))
+end
+
+-- Finding 633: the simulator says which weapon an NPC struck with, and never a player's.
+do
+  local env = stubs.install({ system = true })
+  local handlers, sent = {}, {}
+  local I = package.loaded['openmw.interfaces']
+  local savedCombat = I.Combat
+  I.Combat = { addOnHitHandler = function(f) handlers[#handlers + 1] = f end }
+  local mpm, cr = package.loaded['openmw.mp'], package.loaded['openmw.core']
+  local savedSys, savedSend = rawget(mpm, 'isSystem'), rawget(cr, 'sendGlobalEvent')
+  mpm.isSystem = function() return true end
+  cr.sendGlobalEvent = function(n, d) if n == 'mpActorHitPos' then sent[#sent + 1] = d end end
+  package.loaded['openmw.storage'] = { globalSection = function()
+    return { get = function(_, k) if k == 'avatars' then return { av1 = 7 } end return {} end } end }
+  package.loaded['scripts.mp.guard'] = nil
+  local me = package.loaded['openmw.self']
+  local savedObj = rawget(me, 'object')
+  rawset(me, 'object', { id = 'd1', recordId = 'draugr_valbrandr' })
+  local savedRule = package.loaded['scripts.mp.forkrule']
+  package.loaded['scripts.mp.forkrule'] = { actorInfo = function() return {} end, decide = function() return nil end,
+    friendlyBy = function() return nil end, partiesFrom = function() return {} end }
+  local okL, cs = pcall(dofile, './openmw/files/data/scripts/mp/companion.lua')
+  if okL then pcall(cs.engineHandlers.onUpdate) end
+  local function hit(id, rid, weapon, ammo)
+    if handlers[1] then handlers[1]({ attacker = { id = id, recordId = rid }, damage = { health = 5 }, successful = true, sourceType = 'melee',
+      hitPos = { x = 1, y = 2, z = 3 }, weapon = weapon and { recordId = weapon } or nil, ammo = ammo }) end
+    return sent[#sent]
+  end
+  local byIngmar = hit('n1', 'ingmar', 'Solvistapp')
+  local nIngmar = #sent
+  local byPlayer = hit('av1', 'Generated:0x7', 'iron dagger')
+  local byBow = hit('n1', 'ingmar', 'long bow', 'iron arrow')
+  local byFist = hit('n1', 'ingmar')
+  I.Combat = savedCombat; mpm.isSystem = savedSys; cr.sendGlobalEvent = savedSend; package.loaded['openmw.storage'] = nil
+  package.loaded['scripts.mp.forkrule'] = savedRule
+  rawset(me, 'object', savedObj)
+  check('finding 633: an NPC\'s landed blow says which weapon it was', okL and nIngmar == 1 and byIngmar.by == 'Solvistapp',
+    tostring(byIngmar and byIngmar.by))
+  check('finding 633: a player\'s blow is noted without one', byPlayer ~= nil and byPlayer ~= byIngmar and byPlayer.by == nil)
+  check('finding 633: an arrow is the object that hit, as the engine has it', byBow and byBow.by == 'iron arrow')
+  check('finding 633: a bare fist names nothing', byFist and byFist ~= byBow and byFist.by == nil)
 end
 
 -- Finding 29 / sweep (f): string.format('%d', x) THROWS under Lua 5.4 (the browser) for a

@@ -544,8 +544,11 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                         local fp = bars.hp.c .. '/' .. bars.mp.c .. '/' .. bars.ft.c
                         if fp ~= t.statsFp then
                             t.statsFp, t.nextStats = fp, now + STATS_MIN_INTERVAL
+                            -- Finding 633: where and with what the copy was struck, as the original's report says.
+                            local hit = deps.takeHitPos and deps.takeHitPos(v.obj, t.statsHp ~= nil and bars.hp.c < t.statsHp) or nil
+                            t.statsHp = bars.hp.c
                             mp.sendEvent('ActorStatsDynamic', { cellKey = cellKey, epoch = epoch, ref = v.orig,
-                                vphase = v.phase, hp = bars.hp, mp = bars.mp, ft = bars.ft })
+                                vphase = v.phase, hp = bars.hp, mp = bars.mp, ft = bars.ft, hit = hit })
                         end
                     end
                 end

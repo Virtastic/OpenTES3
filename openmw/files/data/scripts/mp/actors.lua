@@ -79,12 +79,18 @@ end
 -- carries it (`hit`) so the watchers' puppets bleed there. Consumed once, stale after 0.5 s.
 local hitPosOf, hitPosN = {}, 0
 local HIT_POS_S = 0.5
-function actors.noteHitPos(actor, x, y, z)
+-- Finding 633: `by` = the record id of what an NPC struck with (nil for a player's blow). Ingmar's
+-- quest asks the draugr `HitOnMe Solvistapp` on the player's own engine, where nobody strikes it.
+-- Two blows in one report name a weapon only when both were the same NPC weapon's.
+function actors.noteHitPos(actor, x, y, z, by)
     if not (actor and type(x) == 'number' and type(y) == 'number' and type(z) == 'number') then return end
     if hitPosN >= 2048 then hitPosOf, hitPosN = {}, 0 end
     local key = refKeyOf(actor)
     if not hitPosOf[key] then hitPosN = hitPosN + 1 end
-    hitPosOf[key] = { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5), t = core.getRealTime() }
+    by = type(by) == 'string' and by ~= '' and string.lower(string.sub(by, 1, 64)) or nil
+    local prev = hitPosOf[key]
+    if prev and prev.by ~= by and core.getRealTime() - prev.t <= HIT_POS_S then by = nil end
+    hitPosOf[key] = { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5), t = core.getRealTime(), by = by }
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     print(string.format('[mp] OT3-1220 hitpos %.0f,%.0f,%.0f', hitPosOf[key].x, hitPosOf[key].y, hitPosOf[key].z)) -- s1580's contact check
     -- @testhook end
@@ -96,7 +102,7 @@ local function takeHitPos(obj, hpDropped)
     if not hpDropped and core.getRealTime() - h.t <= HIT_POS_S then return nil end -- not this report's
     hitPosOf[key], hitPosN = nil, hitPosN - 1
     if not hpDropped then return nil end
-    return core.getRealTime() - h.t <= HIT_POS_S and { x = h.x, y = h.y, z = h.z } or nil
+    return core.getRealTime() - h.t <= HIT_POS_S and { x = h.x, y = h.y, z = h.z, by = h.by } or nil
 end
 actors._takeHitPos = takeHitPos -- the Lua runner's handle (OT3-1220)
 
@@ -4082,6 +4088,7 @@ function actors.init(d)
         combatMemory = actors.combatMemory, -- OT3-562: the fight's GetAttacked ...
         aiPackageState = actors.aiPackageState, -- ... and GetTarget, for the phase's clients
         follow = followVariant, -- OT3-271
+        takeHitPos = takeHitPos, -- finding 633
     })
     ghosts.init({ playerObjOf = function(id) return deps.playerObjOf and deps.playerObjOf(id) or nil end }) -- OT3-274
 end
