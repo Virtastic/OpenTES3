@@ -173,6 +173,15 @@ export const AB_SCENES = [
       { name: 'slope', spot: 'north', yaw: 26.6, pitch: 15, what: 'north-east up the grassy slope' },
     ],
   },
+  // OT3-1073: the ash ground, asked for by name (drawup.mjs PLACES ghostgate).
+  {
+    scene: 'Ghostgate', ref: 'assantushansar', regions: ['Ashlands Region'],
+    spots: { court: { x: 19715, y: 38795, z: 1369 } },
+    views: [
+      { name: 'south', spot: 'court', yaw: 180, pitch: 3, what: 'outside the Tower of Dusk, south through the gate court; Red Mountain behind' },
+      { name: 'ground', spot: 'court', yaw: 180, pitch: 20, what: 'the same way, down onto the ground' },
+    ],
+  },
   // OT3-1065 (low tier interiors): rooms, asked for by name. The client boots at `start`, walks in through the
   // door at the spot (_journey.mjs enterDoor; the doors are drawup.mjs PLACES', whose file imports this one), and every view is from where it arrives.
   {
@@ -219,6 +228,13 @@ export function abPlan(scenes, only = []) {
     if (!views.length) throw new Error(`MEASURE_SPOTS=${keep.join(',')} keeps no view of ${sc.scene} (${sc.views.map((v) => v.name).join(', ')})`);
     return { scene: sc.scene, ref: sc.ref, regions: [...sc.regions], views, ...(sc.interior ? { start: sc.start, interior: sc.interior } : {}) };
   });
+}
+
+/** OT3-1073: where a run goes to let the land around `spot` go: another scene's first spot, at least five cells off. */
+export function awayFrom(spot) {
+  const far = AB_SCENES.filter((s) => !s.interior).map((s) => Object.values(s.spots)[0]).find((p) => Math.hypot(p.x - spot.x, p.y - spot.y) > 5 * 8192);
+  if (!far) throw new Error('no spot far enough away');
+  return far;
 }
 
 /** Distance (world units) between two read-back poses; NaN when either is missing. */

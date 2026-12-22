@@ -258,6 +258,19 @@ test('s989 has rooms, asked for by name: entered through drawup.mjs\'s doors, th
 
 // OT3-1670 / OT3-1065 item 45: s989 takes MEASURE_AB_WEATHER (Clear by default) and logs one S989_WX line per
 // view, so hotfix 13's Clear / Overcast / Overcast ?wxlight=0 runs are read by machine (gfx-batch-read.mjs 45).
+test('OT3-1073: s989 measures the ground with its normal maps on: the land is let go of and built again', opts, async () => {
+  const r = await import(join(ROOT, 'wasm-build', 'renderer-ab.mjs'));
+  const [g] = r.abPlan(['ghostgate']);
+  assert.deepEqual([g.scene, g.ref, g.regions, g.views.map((v: Any) => v.name)], ['Ghostgate', 'assantushansar', ['Ashlands Region'], ['south', 'ground']]);
+  for (const sc of r.abPlan(['Seyda Neen', 'Balmora', 'Vivec', 'Ghostgate'])) for (const v of sc.views) {
+    const a = r.awayFrom(v);
+    assert.ok(Math.max(Math.abs(a.x - v.x), Math.abs(a.y - v.y)) > 3 * 8192, `${sc.scene}: outside the cells around the spot`);
+  }
+  const s = readFileSync(join(ROOT, 'wasm-build', 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
+  srcMatch(s, /if \(GENMAPS && firstAtSpot && !sc\.interior\) \{\n\s+await reachPose\(.*\n\s+await rebuildLand\(/);
+  srcMatch(s, /genMaps=\$\{gen\?\.maps \?\? 'none'\} genQueued=/);
+});
+
 test('OT3-1670 s989 weather knob: MEASURE_AB_WEATHER files the named weather and each view logs an S989_WX line', opts, () => {
   const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
   srcMatch(s, /process\.env\.MEASURE_AB_WEATHER \|\| 'clear'/);
