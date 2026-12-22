@@ -115,6 +115,16 @@
    "run": "both",
    "reason": "OT3-1063 finding 644: Tarhiel's fall outside Seyda Neen (agronian guy). The script reads the player's distance, so it was client class; the server refuses a client's Enable of him in a cell the sim peer holds (he is no phase ref), and Fall is not an effect it knows, so with script classes on nobody ever saw him fall. His platform is one shared static and the fall is one event for everybody near (finding 027): the peer drops its own copy, as it does with script classes off, and each client's copy of the script plays his cries.",
    "textHash": "b7f659c8e9d17781"
+  },
+  "gg_opengate1": {
+   "run": "world",
+   "reason": "OT3-1063 finding 526: the Ghostgate's switches keep 'the gate is moving' in GG_Gate1_State, a global only this script knows, so the rule took it for a character's story and the presser's client alone ran it: the portcullis stayed down on a friend's screen and on the sim peer, whose companions and escorts could not pass. It is a gate, like the Dwemer crank doors (world class): the peer raises it for everybody.",
+   "textHash": "21efb082c5951ee1"
+  },
+  "gg_opengate2": {
+   "run": "world",
+   "reason": "OT3-1063 finding 526: the Ghostgate's switches keep 'the gate is moving' in GG_Gate2_State, a global only this script knows, so the rule took it for a character's story and the presser's client alone ran it: the portcullis stayed down on a friend's screen and on the sim peer, whose companions and escorts could not pass. It is a gate, like the Dwemer crank doors (world class): the peer raises it for everybody.",
+   "textHash": "4f2f919325c96124"
   }
  }
 }
