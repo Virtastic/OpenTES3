@@ -495,6 +495,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.reachCheck = config.limits.reachCheck;
   world.acceptScriptOrders = config.sharing.scriptClasses === true; // OT3-561
   world.positionClaimCheck = config.limits.positionClaimCheck;
+  cellStore.setLeftoverHide((cellKey, refKey) => contentTable.hidesAfterTalk(cellKey, refKey)); // finding 941
   // OT3-278: the tables' c: keys index the scanner's files, the wire's the world's content list.
   world.onContentList = (names) => contentTable.adoptContentList(names);
   // OT3-322 (M5): a player's list may re-key the tables only if it is the scan's own plugin order.

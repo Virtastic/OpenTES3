@@ -785,6 +785,9 @@ export class CellStore {
 
   /** OT3-399: has this character been away for the configured days? (server.ts: PlayerStore.idleSince) */
   private charIdle?: (charId: string) => boolean;
+  /** Finding 941: refs whose SHARED hide can only be a leftover (ContentTable.hidesAfterTalk). */
+  private leftoverHide?: (cellKey: string, refKey: string) => boolean;
+  setLeftoverHide(fn: (cellKey: string, refKey: string) => boolean): void { this.leftoverHide = fn; }
   setCharacterIdle(fn: ((charId: string) => boolean) | undefined): void { this.charIdle = fn; }
 
   /** OT3-503 slice 7 (core/hubcells.ts): with hub overflow on, a hub cell loads from the shared
@@ -822,6 +825,16 @@ export class CellStore {
     if (idleViews + orphans > 0) {
       log('info', 'world.cell_pruned_idle', { cellKey, idleViews, orphanRows: orphans });
       this.markDirty(cellKey);
+    }
+    // Finding 941: a slave somebody freed on a build before finding 641 was hidden for everybody. The one
+    // who freed it hides it again as their own (their slaveStatus is still 3).
+    if (row && doc.enabled && this.leftoverHide) {
+      const freed = Object.keys(doc.enabled).filter((k) => doc.enabled![k] === false && this.leftoverHide!(cellKey, k));
+      if (freed.length > 0) {
+        for (const k of freed) delete doc.enabled[k];
+        log('info', 'world.freed_slaves_shown', { cellKey, refs: freed.length });
+        this.markDirty(cellKey);
+      }
     }
     const respelled = row ? lowerRowIds(doc) : 0; // before the compare below: both sides in one spelling
     if (respelled > 0) {
