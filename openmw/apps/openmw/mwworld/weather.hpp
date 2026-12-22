@@ -70,6 +70,8 @@ namespace MWWorld
         float mStarsPreSunriseFinish;
         float mStarsFadingDuration;
 
+        bool mEase = false; ///< OT3-1515: dawn and dusk as curves (timeofdaycurve.hpp)
+
         WeatherSetting getSetting(const std::string& type) const
         {
             std::map<std::string, WeatherSetting>::const_iterator it = mSunriseTransitions.find(type);

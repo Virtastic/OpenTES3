@@ -2725,7 +2725,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      stars:    { q: /[?&]stars=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web star field = true$/m },
      grasstint: { q: /[?&]grasstint=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ground tint = true$/m },
      wind: { q: /[?&]wind=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web wind sway = true$/m },
-     ownstage: { q: /[?&]ownstage=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^object paging script state = true$/m }
+     ownstage: { q: /[?&]ownstage=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^object paging script state = true$/m },
+     todease: { q: /[?&]todease=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ease time of day = true$/m }
    };
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
@@ -5065,6 +5066,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            '[Game]\n' +
            // MP: 7168 so a friend stays drawn across a cell (backlog 348); solo keeps 4096 on mid/high.
            'actors processing range = ' + (ENV.OPENMW_MP_URL ? TIER.actors : (TIER.actors === '7168' ? '4096' : TIER.actors)) + '\n' +
+           (__outdoor('todease') ? 'web ease time of day = true\n' : '') + // OT3-1515: dawn and dusk without bends (off until the maintainer's yes; ?todease=1)
            // 347: waitdialog.cpp:193 autosaves on every Rest/Wait and statemanagerimp refuses
            // in MP with a "Saving is disabled in multiplayer" message box. Off at the baseline
            // so the box never pops; singleplayer keeps the engine default.

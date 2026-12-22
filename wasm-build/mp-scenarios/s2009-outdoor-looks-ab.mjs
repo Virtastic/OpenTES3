@@ -4,9 +4,11 @@
 // not a gate: it SKIPS unless MEASURE_ON=1. Retail, the managed sim peer, one client at a time.
 //
 // The plan is wasm-build/outdoor-looks.mjs (exact places, views, hours, weathers), pinned by
-// server/test/outdoorplan.test.ts. The first three looks are off by default until the maintainer says yes:
+// server/test/outdoorplan.test.ts. The first four looks are off by default until the maintainer says yes:
 //   seastate (?seastate=)    the sea follows the wind
 //   grasstint (?grasstint=)  grass as dark as its ground (with ?grass=1)
+//   wind (?wind=)            plants bend in the wind
+//   todease (?todease=)      dawn and dusk without bends
 // then what ships on: shore, stars, distland, ownstage (and what the plan lists after them). Clients are shared:
 // one with every look of the run off takes all the before pictures (one more with ?grass=1 for grasstint), an
 // after client has one look on, or two that no scene of the other shows (SHARE in the plan): each row of the
@@ -78,6 +80,7 @@ async function enterGroup(ctx, c, g) {
     await snapToSpot(ctx, c, HOP);
     await awaitSky(ctx, c, want);
   }
+  g.clock = clock.hour; // a pair must stand at one hour: at dusk the colours turn fast
   ctx.log(`  ${c.name}: hour ${clock.h0} -> ${clock.hour} (want ${g.hour}), ${g.weather} filed in ${filed.length}/${regions.length} regions, view distance ${pin.pinned?.vd ?? 'NOT PINNED'}`);
   return problems;
 }
@@ -112,7 +115,7 @@ async function shootBoot(ctx, b, n) {
           if (sky.arrived && !held.arrived) out.problems.push(`${s.name}: the sky did not hold for the picture: ${held.reason}`);
           // a night sky is dark and of few colours by itself: there the frame only must not be empty
           if (!(s.sky ? scene.colours > 60 : scene.scene)) out.problems.push(`${s.name}: not a rendered scene (${scene.colours} colours, ${Math.round(scene.dominant * 100)}% one colour)`);
-          out.shots[s.name] = { files, file: files[0], pose: at.pose, settled: at.settled, scene, ...await cost(c) };
+          out.shots[s.name] = { files, file: files[0], clock: g.clock, pose: at.pose, settled: at.settled, scene, ...await cost(c) };
           const o = out.shots[s.name];
           ctx.log(`  ${b.side} ${b.tier} ${s.name}: ${o.p50} ms p50, ${o.p95} p95, engine ${o.engineMs} ms, draws ${o.draws ?? '?'}${at.settled ? '' : ` NOT SETTLED ${at.reason}`}, sky after ${sky.waitedS} s -> ${files.join(', ')}`);
         } catch (e) {
@@ -153,6 +156,7 @@ export default async function run(ctx) {
       for (const s of PLAN.find((x) => x.name === b.name && x.tier === b.tier).groups.flatMap((g) => g.scenes)) {
         const l = LOOKS[s.look], before = a?.shots[s.name] ?? null, after = b.shots[s.name] ?? null, diff = shotName({ ...b, look: s.look }, s).replace(/-after\.png$/, '-diff.png');
         const cmp = before && after ? comparePngs(join(OUT, before.file), join(OUT, after.file), join(OUT, diff)) : { error: 'a picture is missing' };
+        if (before && after && !(Math.abs(before.clock - after.clock) < 0.03)) cmp.error ??= `not one hour: ${before.clock} before, ${after.clock} after`;
         rows.push({ look: s.look, ticket: l.ticket, decides: l.decides ?? false, lookWhat: l.what, scene: s.name, what: s.what, tier: b.tier, hour: s.hour, weather: s.weather,
           before, after, diff: existsSync(join(OUT, diff)) ? diff : null, ssim: cmp.ssim ?? null, diffShare: cmp.diffShare ?? null, problem: cmp.error ?? null });
       }

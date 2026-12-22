@@ -29,6 +29,7 @@
 #include "esmstore.hpp"
 #include "nightlight.hpp"
 #include "player.hpp"
+#include "timeofdaycurve.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -48,6 +49,14 @@ namespace MWWorld
         osg::Vec4f lerp(const osg::Vec4f& x, const osg::Vec4f& y, float factor)
         {
             return x * (1 - factor) + y * factor;
+        }
+
+        osg::Vec4f timeOfDayCurve(const osg::Vec4f& before, const osg::Vec4f& middle, const osg::Vec4f& after, float t)
+        {
+            osg::Vec4f result;
+            for (int i = 0; i < 4; ++i)
+                result[i] = MWWorld::timeOfDayCurve(before[i], middle[i], after[i], t);
+            return result;
         }
 
         osg::Vec3f calculateStormDirection(const std::string& particleEffect)
@@ -86,6 +95,10 @@ namespace MWWorld
             float duration = timeSettings.mDayStart + postSunriseTime - timeSettings.mNightEnd + preSunriseTime;
             float middle = timeSettings.mNightEnd - preSunriseTime + duration / 2.f;
 
+            if (timeSettings.mEase && duration > 0)
+                return timeOfDayCurve(
+                    mNightValue, mSunriseValue, mDayValue, 1.f + (gameHour - middle) / duration * 2.f);
+
             if (gameHour <= middle)
             {
                 // fade in
@@ -114,6 +127,10 @@ namespace MWWorld
         {
             float duration = timeSettings.mNightStart + postSunsetTime - timeSettings.mDayEnd + preSunsetTime;
             float middle = timeSettings.mDayEnd - preSunsetTime + duration / 2.f;
+
+            if (timeSettings.mEase && duration > 0)
+                return timeOfDayCurve(
+                    mDayValue, mSunsetValue, mNightValue, 1.f + (gameHour - middle) / duration * 2.f);
 
             if (gameHour <= middle)
             {
@@ -644,6 +661,7 @@ namespace MWWorld
         mTimeSettings.mNightEnd = mSunriseTime;
         mTimeSettings.mDayStart = mSunriseTime + mSunriseDuration;
         mTimeSettings.mDayEnd = mSunsetTime;
+        mTimeSettings.mEase = Settings::game().mWebEaseTimeOfDay;
 
         mTimeSettings.addSetting("Sky");
         mTimeSettings.addSetting("Ambient");

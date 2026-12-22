@@ -75,6 +75,7 @@ namespace Settings
             "actor collision shape type" };
         SettingValue<bool> mPlayerMovementIgnoresAnimation{ mIndex, "Game", "player movement ignores animation" };
         SettingValue<bool> mTerrainObstructsFocus{ mIndex, "Game", "terrain obstructs focus" };
+        SettingValue<bool> mWebEaseTimeOfDay{ mIndex, "Game", "web ease time of day" }; // OT3-1515
     };
 }
 

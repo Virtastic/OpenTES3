@@ -48,6 +48,16 @@ export const LOOKS = {
       { name: 'wind-fog', ...from('bc-ferns'), hour: 12, weather: 'foggy', region: BC, frames: 2, what: 'the same place in fog: no wind, nothing moves' },
     ],
   },
+  todease: {
+    ticket: 'OT3-1515', decides: true, line: 'web ease time of day = true', what: 'dawn and dusk come and go gently: the same colours at the same hours, without the bends between them (the hours below are those that differ most)',
+    scenes: [
+      { name: 'dawn-first', ...from('hill-coast'), hour: 5.75, weather: 'clear', region: AI, what: 'from the hill over Seyda Neen and the coast at 5:45, a quarter of an hour into the dawn: it starts more slowly' },
+      { name: 'dawn-late', ...from('hill-coast'), hour: 6.75, weather: 'clear', region: AI, what: 'the same at 6:45, before the sunrise colours are full' },
+      { name: 'dusk-first', ...from('hill-coast'), hour: 17.25, weather: 'clear', region: AI, what: 'the same at 17:15: the day stays a little longer' },
+      { name: 'dusk-late', ...from('hill-coast'), hour: 19, weather: 'clear', region: AI, what: 'the same at 19:00: the red haze stays a little longer' },
+      { name: 'dusk-last', ...from('hill-coast'), hour: 20.25, weather: 'clear', region: AI, what: 'the same at 20:15, the last of the dusk' },
+    ],
+  },
   shore: {
     ticket: 'OT3-2067', line: 'web shore tint = true', what: 'shallow water turns light and sandy and the waterline is soft',
     scenes: [
@@ -157,17 +167,19 @@ export function mergeRows(old, fresh) {
 /** b: { look, tier, side }. */
 export const shotName = (b, scene, frame = 0) => `${b.look}-${b.tier}-${scene.name}-${b.side}${frame ? `-f${frame + 1}` : ''}.png`;
 
+const clock = (h) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 /** The page for the maintainer: a row a scene, before beside after, the difference, the cost. */
 export function outdoorSheet(rows, renderer) {
+  const all = (s) => (s?.files ?? [s?.file]).map(img).join(''); // every frame of a scene that moves
   const img = (f) => (f ? `<a href="${esc(f)}"><img src="${esc(f)}" alt="${esc(f)}"></a>` : '-');
   let last = '';
   const body = rows.map((r) => {
     const head = r.look === last ? '' : `<tr><th colspan="4" class="h">${esc(r.look)} (${esc(r.ticket)})${r.decides ? ': off until you say yes' : ''}<div class="w">${esc(r.lookWhat)}</div></th></tr>`;
     last = r.look;
     const cost = (s) => (s ? `${s.p50} ms a frame${s.draws ? `, ${s.draws} draws` : ''}` : 'no measure');
-    return `${head}<tr><th>${esc(r.scene)} (${esc(r.tier)})<div class="w">${esc(r.what)}</div><div class="w">${esc(r.hour)}:00, ${esc(r.weather)}. Before ${cost(r.before)}; after ${cost(r.after)}.${r.problem ? ` <b>${esc(r.problem)}</b>` : ''}</div></th>`
-      + `<td>${img(r.before?.file)}</td><td>${img(r.after?.file)}</td><td>${img(r.diff)}</td></tr>`;
+    return `${head}<tr><th>${esc(r.scene)} (${esc(r.tier)})<div class="w">${esc(r.what)}</div><div class="w">${esc(clock(r.hour))}, ${esc(r.weather)}. Before ${cost(r.before)}; after ${cost(r.after)}.${r.problem ? ` <b>${esc(r.problem)}</b>` : ''}</div></th>`
+      + `<td>${all(r.before)}</td><td>${all(r.after)}</td><td>${img(r.diff)}</td></tr>`;
   }).join('\n');
   return `<!doctype html><meta charset="utf-8"><title>Outdoor looks, before and after</title>
 <style>:root{color-scheme:light dark}body{font:14px system-ui,sans-serif;margin:16px;background:Canvas;color:CanvasText}
