@@ -163,6 +163,7 @@ local lastSend = 0
 local lastSentPos = nil
 local lastSentYaw = nil
 local lastSentFlags = nil
+local useLatches = { pose = false } -- the attack control on the last frame (movementTick)
 local wasMoving = false
 local forceUseUntil = 0 -- harness: attack:<ms> holds the use bit without a real keypress
 local jumpQueued = false
@@ -880,8 +881,13 @@ local function movementTick()
 
     -- Jump edge: send the same frame the jump control rises.
     local jumpCtl = self.controls.jump
+    -- OT3-1063 finding 432: AND THE FRAME AN ATTACK STARTS. Friends see our swing from this bit, and a quick
+    -- click between two poses never showed: the enemy lost health with nobody swinging at it.
+    local useCtl = (self.controls.use or 0) ~= 0 and not uiModeOpen()
     if jumpCtl and not prevJumpCtl then
         jumpQueued = true
+        sendPose(now)
+    elseif useCtl and not useLatches.pose then
         sendPose(now)
     elseif now - lastSend >= SEND_INTERVAL then
         local pos = self.position
@@ -895,6 +901,7 @@ local function movementTick()
         end
         wasMoving = moving
     end
+    useLatches.pose = useCtl
     prevJumpCtl = jumpCtl
 
     -- A CAST YOU CAN SEE (backlog 131): the use press in the spell stance is the cast. The

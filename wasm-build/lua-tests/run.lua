@@ -28335,6 +28335,57 @@ do
   check('finding 429: the engine tells the script the setting', lb:find('api["bestAttack"] = []() -> bool { return Settings::game().mBestAttack; };', 1, true) ~= nil)
 end
 
+-- ====================================== OT3-1063 finding 432: friends see a quick swing too
+print('player.lua -- finding 432: an attack shorter than the pose interval still reaches the friends\' screens')
+do
+  local src = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local a = src:find('\nlocal function poseFlags()', 1, true)
+  local b = a and src:find('\n-- Phase 3: the input tier.', a, true)
+  local c = src:find('\n    -- Jump edge: send the same frame the jump control rises.', 1, true)
+  local e = c and select(2, src:find('\n    prevJumpCtl = jumpCtl\n', c, true))
+  local chunk = a and b and c and e and loadstring(src:sub(a, b) .. '\nreturn function(now)' .. src:sub(c, e) .. '\nend')
+  check('finding 432: the pose sender is where this test expects it', chunk ~= nil)
+  local function run(fps, down, menu, still)
+    local out = {}
+    local vmt = {}
+    vmt.__sub = function() return setmetatable({}, vmt) end
+    vmt.__index = { length2 = function() return still and 0 or 9 end } -- moving, as in a fight
+    local me = { controls = { use = 0 }, position = setmetatable({}, vmt), rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    setfenv(chunk, setmetatable({ self = me, shared = require('scripts.mp.shared'), forceUseUntil = 0, lastSend = 0, wasMoving = false,
+      SEND_INTERVAL = tonumber((src:match('\nlocal SEND_INTERVAL = 1 / (%d+)'))) and 1 / tonumber((src:match('\nlocal SEND_INTERVAL = 1 / (%d+)'))),
+      uiModeOpen = function() return menu == true end, useLatches = {}, core = { getRealTime = function() return 100 end },
+      mp = { set = function() end, sendMove = function(p) out[#out + 1] = p.flags end },
+      types = { Actor = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }, getStance = function() return 1 end,
+        getWalkSpeed = function() return 100 end, getCurrentSpeed = function() return 0 end } } }, { __index = _G }))
+    local tick = chunk()
+    local now, seen, presses = 10, 0, 0
+    for i = 1, 60 do
+      local before = #out
+      for k = 1, down + 20 + i % 7 do
+        me.controls.use = k <= down and 1 or 0
+        tick(now); now = now + 1 / fps
+      end
+      presses = presses + 1
+      local on, off = false, false
+      for k = before + 1, #out do if math.floor(out[k] / 8) % 2 == 1 then on = true elseif on then off = true end end
+      if on and off then seen = seen + 1 end
+    end
+    return seen, presses, #out
+  end
+  if chunk then
+    for _, v in ipairs({ { 60, 2 }, { 60, 3 }, { 144, 5 } }) do
+      local seen, n = run(v[1], v[2])
+      check(string.format('finding 432: %d fps, a %.0f ms click on the move: friends get the press and the release', v[1], v[2] * 1000 / v[1]), seen == n, seen .. ' of ' .. n)
+    end
+    local seen, n = run(60, 2, false, true)
+    check('finding 432: control: standing still it always did', seen == n, seen .. ' of ' .. n)
+    local _, _, sent = run(60, 30) -- 60 presses of 30 frames, 20 to 26 frames apart: 53 s at 15 poses a second
+    check('finding 432: control: a held attack adds one pose a press, not one a frame', sent <= 53 * 15 + 60 + 5, sent .. ' poses')
+    seen = run(60, 3, true)
+    check('finding 432: control: a click in a menu is no swing (finding 381)', seen == 0, tostring(seen))
+  end
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
