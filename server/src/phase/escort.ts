@@ -204,6 +204,8 @@ export interface EscortDeps {
   /** Finding 496: the character's guest marks, and the write of one (undefined = drop it). */
   guests?(charId: string): Record<string, EscortGuest> | undefined;
   setGuest?(charId: string, refKey: string, g: EscortGuest | undefined): void;
+  /** Finding 1425: a guest left the body behind; the NPC is alive for them again. */
+  bodyLeft?(charId: string, refKey: string): void;
   tell?(playerId: number, m: Msg): void; // OT3-721: a coded server line
   now?(): number;
 }
@@ -603,10 +605,19 @@ export class EscortForks {
   }
 
   /** Finding 645: whose escort this copy is: the body is theirs to search (followerpack.ts bury, before
-   *  onDeath writes their `dead` fact). A guest's journal lacks the quest: not theirs. */
-  walkersOf(d: Pick<VariantDeath, 'cellKey' | 'refKey' | 'phase'>): { chars: string[]; owner: string; home: string } | undefined {
+   *  onDeath writes their `dead` fact). A guest's journal lacks the quest: not theirs. `beside` (finding 1425):
+   *  the guests who stood by when an NPC died that no quest names (a friend's hireling, 750). There is no quest
+   *  to keep from them, so they find its own gear, and it is alive at its place again once they leave. */
+  walkersOf(d: Pick<VariantDeath, 'cellKey' | 'refKey' | 'phase'>): { chars: string[]; beside?: string[]; owner: string; home: string } | undefined {
     const e = [...this.escorts.values()].find((x) => x.cellKey === d.cellKey && x.refKey === d.refKey && x.phase === d.phase);
-    return e && { chars: e.members.filter((c) => this.holds(c, e.home, e.refKey, e.id) && !this.guestOf(c, d.cellKey, d.refKey, d.phase)), owner: e.owner, home: e.home };
+    if (!e) return undefined;
+    const chars: string[] = [], beside: string[] = [];
+    for (const c of e.members) {
+      if (!this.holds(c, e.home, e.refKey, e.id)) continue;
+      if (!this.guestOf(c, d.cellKey, d.refKey, d.phase)) chars.push(c);
+      else if (this.deps.onQuest?.(c, e.home, e.refKey) === undefined && this.deps.near(c, e.cellKey)) beside.push(c);
+    }
+    return { chars, ...(beside.length ? { beside } : {}), owner: e.owner, home: e.home };
   }
 
   /** world.onVariantDeath: the escorted copy died: `dead` for the members. True = ours. */
@@ -824,6 +835,7 @@ export class EscortForks {
         if (this.deps.near(p.charId, at)) continue;
         this.mark(p.charId, refKey, undefined);
         this.deps.writeFacts([p.charId], g.home, refKey, 'home', false);
+        if (f!.t === 'dead') this.deps.bodyLeft?.(p.charId, refKey);
         this.count('guest_home');
         log('info', 'phase.escort_guest_home', { charId: p.charId, home: g.home, refKey, was: f!.t, at });
         n++;

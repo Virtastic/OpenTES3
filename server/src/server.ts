@@ -3941,6 +3941,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       delete doc.escortGuests[refKey];
       if (Object.keys(doc.escortGuests).length === 0) delete doc.escortGuests;
     }, 'soon'),
+    bodyLeft: (charId, refKey) => world.followerPacks?.leave(charId, refKey), // finding 1425
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
   });
   // OT3-1063 finding 740: what an NPC who walks with a character carries is that character's.
@@ -4038,11 +4039,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.onVariantDeath = (d) => {
     forkCorpse(d);
     const walked = escorts.walkersOf(d);
-    const walk = walked && { owner: walked.owner, home: walked.home, refKey: d.refKey, members: walked.chars };
+    const walk = walked && { owner: walked.owner, home: walked.home, refKey: d.refKey, members: [...walked.chars, ...(walked.beside ?? [])] }; // finding 1425
     const fell = world.variants.get(d.cellKey, d.refKey, d.phase)?.pose; // finding 1142
     if (walk && !world.followerPacks!.bury(walk, d.cellKey, undefined, fell)) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, walk.members, d.recordId, walk);
     if (forks.onDeath(d)) return;
-    if (escorts.onDeath(d)) questLoot.onDead(walk?.members ?? [], d.cellKey, d.refKey, d.recordId, 'fork', { hide: false }); // the body stays to be searched
+    if (escorts.onDeath(d)) questLoot.onDead(walked?.chars ?? [], d.cellKey, d.refKey, d.recordId, 'fork', { hide: false }); // the body stays to be searched
     else relocatedDeath(d);
   };
   world.onVariantRevive = (cellKey, refKey, phase) => { forks.noteRevive(cellKey, refKey, phase); }; // finding 630

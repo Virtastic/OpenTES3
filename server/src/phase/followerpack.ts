@@ -16,7 +16,8 @@
 // after the next load, at the NPC's own place (dead there in their world). Everybody else who walked
 // along finds the NPC's own gear on it, one copy each as on any body (OT3-82), less what the owner had
 // taken out: what the owner gave it is the owner's. A guest of the walk (finding 496) finds nothing: the
-// death is not theirs. The NPC's own quest items are not on it: questloot.ts pays them at the death, as
+// death is not theirs. Unless no quest names the NPC (a hireling, finding 1425): then a guest who stood by finds
+// its gear as well, until they leave and have it alive at its place again (750). The NPC's own quest items are not on it: questloot.ts pays them at the death, as
 // for a private fight's kill (finding 645). An item its death script adds is on it once (findings 482, 646).
 //
 // WHOSE PACK an open is about (`of`): the owner's of the walk the opener is on; else the pack of the
@@ -158,11 +159,19 @@ export class FollowerPacks {
     for (const i of body) left.set(i.id, (left.get(i.id) ?? 0) + i.n);
     const gear = own.filter((i) => !this.deps.questItem(i.id)).map((i) => ({ ...i, n: Math.min(i.n, left.get(i.id) ?? 0) })).filter((i) => i.n > 0);
     for (const c of new Set(e.members)) {
+      if (read && this.deps.doc(c)?.facts?.[e.home]?.[e.refKey]?.t !== 'dead') continue; // the answer came after a guest had left
       const mine = (c === e.owner ? body : gear).map((i) => ({ ...i }));
       this.deps.update(c, (doc) => { if (doc.followerPacks) delete doc.followerPacks[e.refKey]; });
       this.seed(c, e.refKey, { home: e.home, dead: at, ...(fell ? { fell: { ...fell } } : {}), items: mine, stateSeq: (had?.stateSeq ?? 0) + 1, origin: mine.map((i) => ({ ...i })), ...(read ? { read: true } : {}) });
     }
     return true;
+  }
+
+  /** Finding 1425: a guest of the walk went away from the body and has the NPC alive again. Left on record, this
+   *  body would be there once more when they killed that NPC themselves. */
+  leave(charId: string, refKey: string): void {
+    if (this.deps.doc(charId)?.followerPacks?.[refKey]?.dead === undefined) return;
+    this.deps.update(charId, (doc) => { delete doc.followerPacks![refKey]; });
   }
 
   /** The NPC's own death script puts `n` of `item` on the body this character finds (finding 482's rule). */
