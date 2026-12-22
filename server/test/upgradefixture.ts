@@ -274,6 +274,7 @@ export const NEW_SINCE_LIVE_PLAYERS = {
     creditedItems: ['script:rh_stone|global:rh_stones'],
     wornRolls: [{ s: 12, e: 0, m: 20 }], // finding 916
     openTakes: [{ c: SN, r: K(9410, 1), id: 'rh_pearl', n: 1, b: 0 }], // finding 915: only a killed server leaves one
+    calledOut: { [K(100, 1)]: { cell: EMPTY_CELL, script: 'rh_fight', stages: { rh_qa: 0 } } }, // finding 1378: a rollback only leaves the opponent calm
     movies: { 'mw_end.bik': { at: 0, n: 3 } }, // finding 1306
   },
   bram: { stats: { attributes: { strength: 125 }, skills: { sneak: 120 } } }, // vampire, Bittercup (finding 360)
