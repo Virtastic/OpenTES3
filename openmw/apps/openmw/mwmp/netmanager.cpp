@@ -8,6 +8,10 @@
 #include <cstring>
 #include <utility>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <components/debug/debuglog.hpp>
 
 #include "../mwlua/luaevents.hpp"
@@ -17,6 +21,16 @@ namespace MWMP
 {
     namespace
     {
+        // Finding 734: is a movie up (WindowManager::playVideo, the browser's cooperative playback)?
+        bool movieUp()
+        {
+#ifdef __EMSCRIPTEN__
+            return EM_ASM_INT({ return Module.__omwVideo === 1 ? 1 : 0; }) != 0;
+#else
+            return false;
+#endif
+        }
+
         template <typename T>
         T readLE(const uint8_t* p)
         {
@@ -453,6 +467,13 @@ namespace MWMP
     {
         if (!mSocket.isOpen())
             return; // keep frames queued until the socket opens (or clear on close)
+        // Finding 734: NOTHING OF THE FRAME THAT STARTED A MOVIE LEAVES BEFORE THE MOVIE IS OVER. A script
+        // plays it and does the rest in the same frame: the journal, the item, "I have done this". No Lua runs
+        // while it plays, and the stage goes out a frame after it is set, so a tab closed during the movie had
+        // told the server the script was done and not the stage it had set. Now it told nothing: the
+        // character is back before it and the scene plays again.
+        if (!mOutbound.empty() && movieUp())
+            return;
         while (!mOutbound.empty())
         {
             Outbound& frame = mOutbound.front();
