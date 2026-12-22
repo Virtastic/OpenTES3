@@ -29420,6 +29420,15 @@ do
   beats(env, actors, room.key, { a }, 1)
   local p = actors.voidheal.saved('o:a', a.position)
   check('while it falls the cell\'s record keeps the last good spot', p.x == 100 and p.z == 50, tostring(p.z))
+  -- Finding 520: Blatta Hateria, 240 under her deck in the harbour. types.Actor.isSwimming takes a local
+  -- script's own object only (sol refuses a global one); this is a global script.
+  local bh = body('bh', out, 100, 100, -154, { contentFile = 'morrowind.esm', startingPosition = { x = 100, y = 100, z = 86 } })
+  env, actors = world({ cell = out, live = { bh } })
+  env.types.Actor.isSwimming = function() error('expected userdata, received sol.GObject') end
+  env.footing.bh = { carried = true, swims = true }
+  beats(env, actors, out.key, { bh }, 2)
+  check('finding 520: a placed NPC swimming under its dry spot is put back on it', at(bh) == '100,100,86', at(bh))
+  check('...and the line says it swam', table.concat(env.calls.prints, '\n'):find('swimming, placed at', 1, true) ~= nil)
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('...in the snapshot the holder sends', src:find('local at = actors.voidheal.saved(', 1, true) ~= nil and src:find('x = at.x, y = at.y, z = at.z,', 1, true) ~= nil)
   -- The table does not grow with everything that ever walked by.

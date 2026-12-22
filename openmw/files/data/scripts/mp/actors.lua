@@ -3968,7 +3968,8 @@ function actors.placeHealOne(obj, cellKey, now)
         ph.judge(key, now, nil) -- mid-teleport, dead or fighting: nothing judged, the run restarts
         return
     end
-    local okS, swimming = pcall(types.Actor.isSwimming, obj)
+    -- Finding 520: types.Actor.isSwimming refuses a global script's object, and the refusal read as "dry".
+    local okS, _, swimming = pcall(mp.footing, obj)
     local okW, water = pcall(function() return obj.cell.waterLevel end)
     local verdict, drop = ph.judge(key, now, { x = body.x, y = body.y, z = body.z },
         { x = placed.x, y = placed.y, z = placed.z }, okS and swimming == true, okW and water or nil)
