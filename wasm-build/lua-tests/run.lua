@@ -3852,9 +3852,9 @@ do
     and g:find('tryTeleport(p.obj, dest, util.vector3(data.x, data.y, data.z), carryFollowers)', 1, true) ~= nil)
   -- #293: the revive edge and its applier.
   check('the holder sends ActorRevive on the revive edge and clients apply it with mp.resurrect(obj)',
-    ac:find("mp.sendEvent('ActorRevive', withAddr({ cellKey = cellKey, epoch = epoch }, obj))", 1, true) ~= nil
+    ac:find("mp.sendEvent('ActorRevive', withAddr({ cellKey = cellKey, epoch = epoch, script = actors.scriptRisen[rk] }, obj))", 1, true) ~= nil
     and ac:find('actors.handlers.MP_ActorRevive = function(data)', 1, true) ~= nil
-    and ac:find('pcall(mp.resurrect, obj, { locals = true })', 1, true) ~= nil -- OT3-833: a puppet's locals reset
+    and ac:find('pcall(mp.resurrect, obj, { locals = true })', 1, true) ~= nil -- OT3-833: a puppet's locals reset (not on a script's own rise)
     and ws:find("'ActorDeath', 'ActorRevive'", 1, true) ~= nil
     and ws:find("if (name === 'ActorRevive') {", 1, true) ~= nil
     and lb:find('api["resurrect"] = [luaManager = context.mLuaManager](\n                               sol::optional<sol::object> who, sol::optional<sol::table> opts)', 1, true) ~= nil)
@@ -15114,6 +15114,9 @@ do
   -- the variant object, through resolve (the only public way in)
   local vobj = variants.resolve({ ref = orig, vphase = 'K' })
   check('the original + K resolves to the copy once it is placed', vobj ~= nil and vobj.id == v.id)
+  check('finding 630: that copy is still being built (its items and bars are to come)',
+    variants.building({ ref = orig, vphase = 'K' }, 1) == true and variants.building({ ref = orig, vphase = 'J' }, 1) == false
+    and variants.building({ ref = orig }, 1) == false)
   check('OT3-562: the body is registered with its original and the players whose fight it is (combat, struck)',
     readers[vobj.id] ~= nil and readers[vobj.id].orig == 'orig' and readers[vobj.id].players == '5,5',
     readers[vobj.id] and readers[vobj.id].players)
@@ -16028,6 +16031,47 @@ do
     and selfEv[#selfEv].data.range == 256)
   H({ ref = 'R', cellKey = '0,0', kind = 'resurrect', args = {}, by = 7 })
   check('Resurrect stands the holder\'s actor up', #revived == 1 and revived[1] == actorObj)
+  -- Finding 630: a dead actor's rise is marked as its script's own (the revive edge says so); a
+  -- repeat on a living one marks nothing (the next forgotten death would carry the mark).
+  do
+    local ac630, ty630, risen = package.loaded['scripts.mp.actors'], package.loaded['openmw.types'], {}
+    ac630.scriptRise = function(o) risen[#risen + 1] = o end
+    local isDead0, dead630 = ty630.Actor.isDead, true
+    ty630.Actor.isDead = function() return dead630 end
+    H({ ref = 'R', cellKey = '0,0', kind = 'resurrect', args = {}, by = 7 })
+    check('finding 630: a script\'s Resurrect of a dead actor marks its rise', #risen == 1 and risen[1] == actorObj and #revived == 2)
+    dead630 = false
+    H({ ref = 'R', cellKey = '0,0', kind = 'resurrect', args = {}, by = 8 })
+    check('finding 630: ...a repeat on a living one marks nothing', #risen == 1)
+    ty630.Actor.isDead = isDead0
+    -- Orders to a copy still being built wait for it, in order; others go at once.
+    local V630, building, now630, core630 = package.loaded['scripts.mp.variants'], true, 100, package.loaded['openmw.core']
+    local rt0 = core630.getRealTime
+    core630.getRealTime = function() return now630 end
+    package.loaded['scripts.mp.variants'] = { building = function(d) return building and d.vphase == 'K' end }
+    local copyRef = { id = 'orig630' }
+    local copy = { id = 'copy630', recordId = 'wolfgiver_f_nord', position = { x = 0, y = 0, z = 0 },
+      sendEvent = function(_, name, data) selfEv[#selfEv + 1] = { name = name, data = data, to = 'copy' } end }
+    local of0 = ac630.actorOf
+    ac630.actorOf = function(d) if d.vphase == 'K' then return (not building) and copy or nil end return of0(d) end
+    local n630 = #selfEv
+    H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'fatigue', value = 250 }, by = 7 })
+    H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'health', value = 250 }, by = 7 })
+    H({ ref = 'R', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'health', value = 1 }, by = 7 })
+    check('finding 630: orders to a copy not built yet are held, others are not', so.heldCount() == 2 and #selfEv == n630 + 1)
+    ac630.heldOrdersTick()
+    check('finding 630: ...still held while it is being built', so.heldCount() == 2 and #selfEv == n630 + 1)
+    building = false
+    ac630.heldOrdersTick()
+    check('finding 630: ...and carried out in order once it stands', so.heldCount() == 0 and #selfEv == n630 + 3
+      and selfEv[n630 + 2].to == 'copy' and selfEv[n630 + 2].data.args.stat == 'fatigue' and selfEv[n630 + 3].data.args.stat == 'health')
+    building = true
+    H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'health', value = 250 }, by = 7 })
+    now630 = 111
+    ac630.heldOrdersTick()
+    check('finding 630: ...a copy that never stands keeps no order past 10 s', so.heldCount() == 0)
+    ac630.actorOf, core630.getRealTime, package.loaded['scripts.mp.variants'] = of0, rt0, V630
+  end
   -- OT3-1652 (finding 176): the holder's own actor takes the werewolf form (mp.setWerewolf, which
   -- applies only a change: a repeat leaves it as it is).
   local wolfCalls, wolf = 0, {}
@@ -18015,7 +18059,7 @@ do
     ok and npc.dead == false and npc.enabled == true and resurrected == 1, tostring(err))
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('...and the holder\'s revive edge (not dead after tracked.dead) sends ActorRevive to the server',
-    ac:find("if tracked.dead then\n                mp.sendEvent('ActorRevive'", 1, true) ~= nil)
+    ac:find("if tracked.dead then\n                local rk = refKeyOf(obj)\n                mp.sendEvent('ActorRevive'", 1, true) ~= nil)
   package.loaded['scripts.mp.objects'] = nil
 end
 
@@ -19427,6 +19471,18 @@ do
       check('OT3-833: ...but a puppet stood up gets its local script variables reset (mp.resurrect(obj, { locals = true }))',
         localsOf[p2] == true)
       check('OT3-833: ...and the holder actor is not asked for the locals-only reset (fresh covers it)', localsOf[melar] == false)
+      -- Finding 630: BM_spriggan dies three times, counted in her own script's `deathvar` on each
+      -- client. Her rise is her script's next step: the counter stays. A forgotten death's revive resets.
+      local p630 = pbody('0x1045163')
+      pcall(actorsD.handlers.MP_ActorHandoff, { ref = p630, cellKey = 'addamasartus' })
+      deadHere[p630] = true
+      pcall(actorsD.handlers.MP_ActorRevive, { ref = p630, cellKey = 'addamasartus', script = true })
+      check('finding 630: an actor its own script stands up keeps its script variables', resurrected[#resurrected] == p630 and localsOf[p630] == false)
+      deadHere[p630] = true
+      pcall(actorsD.handlers.MP_ActorRevive, { ref = p630, cellKey = 'addamasartus' })
+      check('finding 630: ...a revive of a forgotten death still resets them', resurrected[#resurrected] == p630 and localsOf[p630] == true)
+      resurrected[#resurrected], resurrected[#resurrected - 1] = nil, nil -- the checks below count from here
+      deadHere[p630] = nil
       -- The binding: fresh resets only a body that was dead when the action ran (a re-sent revive
       -- never wipes a living actor's next fight), from the record's mAiData, and zeroes the locals.
       local lb826 = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')

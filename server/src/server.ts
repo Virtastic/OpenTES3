@@ -987,6 +987,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.baseSelfDisable = (script) => contentTable.effectTables?.baseSelfDisablers.has(script) === true; // OT3-794
   world.onPhaseCopyDeath = (cellKey, refKey) => { quests.greetOwners.forget(cellKey, refKey); }; // OT3-803
   world.onDeathForgotten = (cellKey, refKey) => { quests.fightOver(cellKey, refKey); }; // OT3-815 (s716)
+  world.scriptRiseTarget = (cellKey, refKey) => contentTable.risesByScript(cellKey, refKey); // finding 630
   world.scriptEnableTarget = (cellKey, refKey) => contentTable.enableTargets().get(cellKey)?.has(refKey) === true; // OT3-817 (s718)
   world.onCapturedDeath = (chars, cellKey, refKey, recordId, hide) => questLoot.onDead(chars, cellKey, refKey, recordId, 'fork', { hide }); // OT3-799, OT3-807
   world.baseSelfDisabledRecord = (recordId) => contentTable.effectTables?.baseSelfDisabled.has(recordId) === true; // OT3-794 (s717)
@@ -3274,7 +3275,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     online: (acct) => roster.activeForAccount(acct),
     viewAs: (p, cellKey) => world.viewAs?.(p, cellKey),
     eligible: (from, m) => quests.creditEligible(from, m),
-    applies: (ev, charId) => effectCheck.applies(ev, charId),
+    // Finding 630: a script's Resurrect applies to the friends beside its causer who share that death.
+    applies: (ev, charId) => (ev.kind === 'resurrect' ? factsOf(charId)?.[ev.cellKey]?.[ev.refKey]?.t === 'dead' : effectCheck.applies(ev, charId)),
   });
   partyPhaseRef = partyPhase;
   world.partyWorld = (p, cellKey) => partyPhase.partyWorldOf(p, cellKey);
@@ -3726,6 +3728,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.variantGuest = (p, cellKey, refKey, phase) => escorts.guestOf(p.charId, cellKey, refKey, phase); // finding 496
   world.onVariantDeath = (d) => { forkCorpse(d); if (!forks.onDeath(d) && !escorts.onDeath(d)) relocatedDeath(d); };
+  world.onVariantRevive = (cellKey, refKey, phase) => { forks.noteRevive(cellKey, refKey, phase); }; // finding 630
   world.onSharedUniqueDeath = (cellKey, refKey, credited, recordId) => { forks.sharedDeath(cellKey, refKey, credited, recordId); }; // OT3-270
   world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);
   world.questItemTakenBefore = (p, cellKey, refKey, itemId) => questLoot.hasTaken(p.charId, cellKey, refKey, itemId); // OT3-386

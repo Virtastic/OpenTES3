@@ -455,6 +455,28 @@ function variants.struckCopy(orig, playerId, now)
     return nil
 end
 
+-- Finding 630: the copy an order names is still being built (its original not loaded yet, its items
+-- or its bars not copied): applied now, the order would name nobody or be overwritten by copyState.
+-- False: ready, unknown here, or refused for good.
+local READY_SETTLE = 0.25 -- copyState's own events (equipment, bars) land a frame later
+function variants.building(data, now)
+    if type(data) ~= 'table' or type(data.vphase) ~= 'string' or data.ref == nil then return false end
+    local okId, origId = pcall(function() return data.ref.id end)
+    if not okId then return false end
+    for _, cell in pairs(byCell) do
+        for _, v in pairs(cell) do
+            if v.phase == data.vphase and not v.refused then
+                local orig = v.orig or resolveContentRef(v.refKey)
+                if orig and valid(orig) and orig.id == origId then
+                    return v.state == 'pending' or v.state == 'placed' or v.state == 'stocked'
+                        or (v.state == 'ready' and v.readyAt ~= nil and now - v.readyAt < READY_SETTLE)
+                end
+            end
+        end
+    end
+    return false
+end
+
 function variants.count()
     local n = 0
     for _, cell in pairs(byCell) do for _ in pairs(cell) do n = n + 1 end end
@@ -585,7 +607,8 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                     print(string.format('[mp] variant %s|%s died', v.refKey, v.phase))
                 elseif not dead and v.state == 'dead' then
                     v.state = 'ready'
-                    mp.sendEvent('ActorRevive', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase })
+                    -- A copy only ever rises by a script's order (finding 630: `script`).
+                    mp.sendEvent('ActorRevive', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase, script = true })
                 end
             end
         end

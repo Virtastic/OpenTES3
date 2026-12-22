@@ -17,6 +17,8 @@
 -- goes to companion.lua as MP_ScriptOrderSelf. A cast uses mp.castSpell, a resurrect
 -- mp.resurrect, a werewolf mp.setWerewolf (OT3-1652), a drop mp.dropItem (OT3-1659),
 -- an arm mp.armItem (OT3-1665).
+local core = require('openmw.core')
+local types = require('openmw.types')
 local world = require('openmw.world')
 local mp = require('openmw.mp')
 
@@ -60,8 +62,43 @@ end
 -- What was done with the last order, for the scenarios (s-numbered harness checks read it).
 local function mirror(s) pcall(function() mp.set('scriptOrder', s) end) end
 
+-- Finding 630: ORDERS TO A COPY STILL BEING BUILT WAIT FOR IT. A fight a script orders makes the
+-- character's own copy (OT3-358), and the script's next lines in the same frame (ModHealth,
+-- BecomeWerewolf, SetFight) name that copy before it stands: they were dropped as `no-actor`, or
+-- undone when the copy took its original's bars. In order, at most HELD_S, bounded.
+local held, HELD_S, HELD_MAX = {}, 10, 64
+local function sameCopy(a, b)
+    local ok, same = pcall(function() return a.vphase == b.vphase and a.ref.id == b.ref.id end)
+    return ok and same
+end
+local function holdOrder(data)
+    if type(data.vphase) ~= 'string' or #held >= HELD_MAX then return false end
+    local wait = false
+    for _, h in ipairs(held) do if sameCopy(h.data, data) then wait = true; break end end
+    local now = core.getRealTime()
+    if not wait and not require('scripts.mp.variants').building(data, now) then return false end
+    held[#held + 1] = { data = data, untilT = now + HELD_S }
+    return true
+end
+scriptorders.heldCount = function() return #held end -- test handle
+local applyOrder
+actors.heldOrdersTick = function()
+    if not held[1] then return end
+    local now, keep, go = core.getRealTime(), {}, {}
+    local variants = require('scripts.mp.variants')
+    for _, h in ipairs(held) do
+        if now <= h.untilT and variants.building(h.data, now) then keep[#keep + 1] = h else go[#go + 1] = h end
+    end
+    held = keep
+    for _, h in ipairs(go) do pcall(applyOrder, h.data) end
+end
+
 scriptorders.handlers.MP_ScriptOrder = function(data)
     if not mp.isSystem() then return end -- only a holder (the peer) carries orders out
+    if holdOrder(data) then mirror(tostring(data.kind) .. ':held'); return end
+    applyOrder(data)
+end
+applyOrder = function(data)
     local obj = actors.actorOf(data)
     local kind, a, by = data.kind, type(data.args) == 'table' and data.args or {}, data.by
     if not obj then mirror(tostring(kind) .. ':no-actor'); return end
@@ -150,6 +187,9 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
         if type(a.spell) ~= 'string' or not mp.castSpell then return end
         pcall(mp.castSpell, obj, a.spell, target)
     elseif kind == 'resurrect' then
+        -- Finding 630: said on the revive edge, so the clients keep the script's variables.
+        local okD, isDead = pcall(types.Actor.isDead, obj)
+        if okD and isDead and data.vphase == nil and actors.scriptRise then actors.scriptRise(obj) end
         pcall(mp.resurrect, obj)
     elseif kind == 'werewolf' then
         -- OT3-1652 (finding 176): BecomeWerewolf / UndoWerewolf from a client-class script

@@ -548,6 +548,7 @@ export class ContentTable {
     this.phaseRefStages = new Map();
     this.phaseRefsById = new Map();
     this.phaseEnableRefs = new Map();
+    this.phaseRiseRefs = new Set();
     for (const [cell, refs] of Object.entries(table)) {
       if (!refs || typeof refs !== 'object') continue;
       const lc = cell.toLowerCase();
@@ -555,6 +556,7 @@ export class ContentTable {
       for (const [r, row] of Object.entries(refs)) {
         // OT3-723: a ref some script Enables (the client's engine must hold the character's view of it).
         const ops = (row as { ops?: unknown })?.ops;
+        if (Array.isArray(ops) && ops.includes('resurrect')) this.phaseRiseRefs.add(`${lc}|${r}`); // finding 630
         if (Array.isArray(ops) && ops.includes('enable')) {
           let set = this.phaseEnableRefs.get(cell);
           if (!set) this.phaseEnableRefs.set(cell, (set = new Set()));
@@ -579,6 +581,10 @@ export class ContentTable {
   private phaseRefIds = new Map<string, string>();
   /** OT3-723: cellKey (as written) -> the phase refs some script Enables (phase-refs.json ops). */
   private phaseEnableRefs = new Map<string, Set<string>>();
+  private phaseRiseRefs = new Set<string>();
+  /** Finding 630: does some script Resurrect this phase ref (phase-refs.json ops)? Retail: nine
+   *  (two of Raven Rock's spriggans, the seed grove's five, the Rite's innocent, Karrod). */
+  risesByScript(cellKey: string, refKey: string): boolean { return this.phaseRiseRefs.has(`${cellKey.toLowerCase()}|${refKey}`); }
   /** OT3-723: the phase refs some script Enables, per cell (phase/viewmirror.ts). */
   enableTargets(): ReadonlyMap<string, ReadonlySet<string>> { return this.phaseEnableRefs; }
   private phaseRefStages = new Map<string, string[]>();

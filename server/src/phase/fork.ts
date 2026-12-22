@@ -487,6 +487,17 @@ export class PhaseForks {
     return [...f.members, ...this.latecomers(f, d).filter((c) => this.deps.facts(c, d.cellKey)?.[d.refKey] === undefined)];
   }
 
+  /** Finding 630: a script's Resurrect stood a fork's copy up again while another fight of the same
+   *  fork still ran (its `dead` fact was held for that one): it is a running fight again, so the
+   *  fork's end does not write the death it rose from. */
+  noteRevive(cellKey: string, refKey: string, phase: string): boolean {
+    const a = this.find(cellKey, refKey, phase)?.actors.get(refKey);
+    if (!a || a.state !== 'dead') return false;
+    a.state = 'live';
+    delete a.witnesses;
+    return true;
+  }
+
   /** The fork ends: every actor that died in it is `dead` for the members, every other one goes
    *  back to the world (its `forked` fact cleared). */
   private finish(f: Fork, why: string): void {

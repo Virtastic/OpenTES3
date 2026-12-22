@@ -301,6 +301,9 @@ local pendingDeaths = {} -- refKey -> true: recorded dead by the world, not yet 
 -- so a list that repeats a death in the frames before its animation ends takes nothing from
 -- the witnesses.
 local sawDie = {} -- refKey -> true: its death was shown live here this session
+-- Finding 630 (holder): refKey -> true: a script's Resurrect order is what stands this body up, so
+-- its revive edge says `script` and the clients keep its script's variables (reviveLocal).
+actors.scriptRisen = {}
 -- OT3-781 (s595 on d28601ee): THE REVIVE THAT CAME TOO EARLY. A viewer's copy is only ever stood
 -- up by the relayed ActorRevive, and one that arrived while the cell was still loading (the
 -- server asks the holder from the viewer's own cell-entry state send) named a ref that did not
@@ -815,7 +818,9 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
             -- Revive edge (#293): a scripted Resurrect on the holder stands the actor up
             -- everywhere, and the server forgets the death so a cell entry stops re-killing it.
             if tracked.dead then
-                mp.sendEvent('ActorRevive', withAddr({ cellKey = cellKey, epoch = epoch }, obj))
+                local rk = refKeyOf(obj)
+                mp.sendEvent('ActorRevive', withAddr({ cellKey = cellKey, epoch = epoch, script = actors.scriptRisen[rk] }, obj))
+                actors.scriptRisen[rk] = nil
                 print(string.format('[mp] revive edge sent: %s in %s', tostring(obj.recordId), tostring(cellKey))) -- OT3-781
             end
             tracked.dead = false
@@ -3007,7 +3012,11 @@ end
 
 -- The inverse of ActorDeath (#293): the holder's copy came back to life (scripted
 -- Resurrect). mp.resurrect(obj) is the engine's own revive; the puppet drops its dead latch.
-function actors.reviveLocal(obj)
+-- `byScript` (finding 630): a script's own Resurrect is the next step of that script, not a new
+-- actor. BM_spriggan (Solstheim's forest) dies three times, counted in her script's `deathvar`,
+-- which runs on each client: zeroed at every rise she never reached 3 and could not be killed
+-- for good, by anyone.
+function actors.reviveLocal(obj, byScript)
     local key = refKeyOf(obj)
     -- OT3-1464: a resurrect at base health 0 stands the body up alive at 0 HP (CreatureStats::
     -- resurrect sets current = base): a born corpse (or a SetHealth 0 kill) stays the corpse.
@@ -3024,7 +3033,7 @@ function actors.reviveLocal(obj)
         -- B's greetOnce went to -1 while Barilzar lay dead on B's engine (startDialogue refuses a
         -- dead speaker, but the script still sets the latch), and after the reset he fought B and
         -- never greeted. Only the locals are reset, and only on a body dead when the action runs.
-        pcall(mp.resurrect, obj, { locals = true })
+        if byScript then pcall(mp.resurrect, obj) else pcall(mp.resurrect, obj, { locals = true }) end
     else
         -- OT3-826 (s718 on 780a3d98): the holder's own actor is only ever stood up here when the
         -- server forgot its death (flushRevives: a respawn, a reset unique, a phase copy's death),
@@ -3087,7 +3096,7 @@ actors.handlers.MP_ActorRevive = function(data)
     end
     if not trackReviveEdge(data, obj) then return end
     print('[mp] revive applied: ' .. tostring(obj.recordId))
-    actors.reviveLocal(obj)
+    actors.reviveLocal(obj, data.script == true)
 end
 function actors.reviveRetryTick()
     local now = core.getRealTime()
@@ -3097,7 +3106,7 @@ function actors.reviveRetryTick()
         if obj then
             if trackReviveEdge(p.data, obj) then
                 print('[mp] revive applied (queued): ' .. tostring(obj.recordId))
-                actors.reviveLocal(obj)
+                actors.reviveLocal(obj, p.data.script == true)
             end
             table.remove(pendingRevives, i)
         elseif now > p.untilT then
@@ -3353,6 +3362,7 @@ end
 -- OT3-291 (scriptorders.lua): the actor a relayed body names, and a player's body here (the
 -- avatar on the peer, the puppet or our own player on a client).
 actors.actorOf = function(data) return actorOf(data) end
+function actors.scriptRise(obj) actors.scriptRisen[refKeyOf(obj)] = true end -- finding 630
 function actors.playerObjOf(id)
     return deps and deps.playerObjOf and deps.playerObjOf(id) or nil
 end
@@ -3684,6 +3694,7 @@ function actors.tick(now)
     guard.step('actors.flushSettlingMoves', actors.flushSettlingMoves, now)
     if onDeathWatch[1] then guard.step('actors.onDeathWatchTick', onDeathWatchTick, now) end
     guard.step('actors.variants.tick', variants.tick, now) -- OT3-268
+    if actors.heldOrdersTick then guard.step('scriptorders.heldTick', actors.heldOrdersTick, now) end -- finding 630 (scriptorders.lua)
     guard.step('actors.ghosts.tick', ghosts.tick, now) -- OT3-274: ghost fades
     if pendingRevives[1] then guard.step('actors.reviveRetryTick', actors.reviveRetryTick) end -- OT3-781
     guard.step('actors.drainDisposed', actors.drainDisposed) -- finding 158: stamped when disposed
@@ -3945,6 +3956,7 @@ function actors.reset()
     movedTo = {}
     pendingDeaths = {}
     sawDie = {}
+    actors.scriptRisen = {}
     pendingRevives, killedAt, recordedDead = {}, {}, {} -- OT3-781
     netDeadAt, lastRecord = {}, {} -- OT3-839
 end

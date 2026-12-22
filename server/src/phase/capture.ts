@@ -64,7 +64,7 @@ import { census, metrics } from '../metrics';
 import { MAX_INV_DELTA_ITEMS, type CellFacts, type Fact } from './facts';
 
 export type CaptureKind = 'enable' | 'disable' | 'setdelete' | 'kill' | 'death' | 'move' | 'lock' | 'unlock'
-  | 'additem' | 'removeitem' | 'ai' | 'combat';
+  | 'additem' | 'removeitem' | 'ai' | 'combat' | 'resurrect';
 
 export interface CaptureEvent {
   kind: CaptureKind;
@@ -78,7 +78,8 @@ export interface CaptureEvent {
   causerCharId?: string;
   fromId: number;
   system: boolean;
-  /** The shared doc's explicit enabled row for the ref (undefined = content default). */
+  /** The shared doc's explicit enabled row for the ref (undefined = content default). For a
+   *  `resurrect`: false = the shared world does not show the ref (only a quest enabled it). */
   baseOn?: boolean;
   script?: string;
   /** OT3-676: the server's own derivation (phase/stageenable.ts: the stage this character's
@@ -123,10 +124,10 @@ export const WINDOW_MS = 3000;
 const MAX_INV_COUNT = 65535;
 const LEDGER_PRUNE_AT = 4096;
 
-type Slot = 'disabled' | 'enabled' | 'dead' | 'moved' | 'lock' | 'inv';
+type Slot = 'disabled' | 'enabled' | 'dead' | 'moved' | 'lock' | 'inv' | 'risen';
 const SLOT: Record<CaptureKind, Slot | undefined> = {
   enable: 'enabled', disable: 'disabled', setdelete: 'disabled', kill: 'dead', death: 'dead', move: 'moved',
-  lock: 'lock', unlock: 'lock', additem: 'inv', removeitem: 'inv', ai: undefined, combat: undefined,
+  lock: 'lock', unlock: 'lock', additem: 'inv', removeitem: 'inv', ai: undefined, combat: undefined, resurrect: 'risen',
 };
 const NONPHASE_CENSUS: ReadonlySet<CaptureKind> = new Set<CaptureKind>(['enable', 'disable', 'lock', 'unlock']);
 // OT3-269: `forked` is a fight in progress, outranked by every quest effect.
@@ -290,15 +291,19 @@ export class PhaseCapture {
     const next = this.nextFact(ev, charId, cur);
     if (next === 'conflict' || next === 'noop') return next;
     if (next === undefined && cur === undefined) return 'noop';
-    if (next !== undefined && cur !== undefined && cur.t !== next.t && RANK[next.t] < RANK[cur.t]) return 'conflict';
+    const rises = ev.kind === 'resurrect'; // finding 630: the one effect a `dead` fact gives way to
+    if (!rises && next !== undefined && cur !== undefined && cur.t !== next.t && RANK[next.t] < RANK[cur.t]) return 'conflict';
     // OT3-273: the causer first; a sharer whose own fact outranks this one keeps it.
     const chars = (this.deps.sharers?.(charId, ev) ?? [charId]).filter((c) => {
       if (c === charId) return true;
       const theirs = this.deps.facts(c, ev.cellKey)?.[ev.refKey];
-      if (next === undefined) return theirs !== undefined && theirs.t === cur?.t; // clear only the same fact
+      if (next === undefined || rises) return theirs !== undefined && theirs.t === cur?.t; // clear only the same fact
       return !(theirs && theirs.t !== next.t && RANK[next.t] < RANK[theirs.t]);
     });
-    const ok = this.deps.writeFacts(chars, ev.cellKey, ev.refKey, next, ev.system || ev.derived ? undefined : ev.fromId);
+    // A Resurrect is withheld on the reporter's client (it is an order): their screen needs the delta.
+    const ok = this.deps.writeFacts(chars, ev.cellKey, ev.refKey, next, ev.system || ev.derived || rises ? undefined : ev.fromId);
+    // Its next death is a new one, however soon: not the echo of the one just taken back.
+    if (ok && rises) this.ledger.delete(`${ev.cellKey.toLowerCase()}|${ev.refKey}|dead`);
     return ok ? 'written' : 'conflict';
   }
 
@@ -315,6 +320,10 @@ export class PhaseCapture {
         return { t: on ? 'enabled' : 'disabled' };
       }
       case 'kill': case 'death': return { t: 'dead' };
+      // Finding 630: a script stands its actor up again (Bloodmoon's spriggans die three times, the
+      // Rite's innocent twice). Only a `dead` fact is taken back: to the world's state of the ref, or
+      // to `enabled` where only this character's quest shows it.
+      case 'resurrect': return cur?.t !== 'dead' ? 'noop' : ev.baseOn === false ? { t: 'enabled' } : undefined;
       case 'move': {
         if (a.x === undefined || a.y === undefined || a.z === undefined) return 'noop';
         return { t: 'moved', cell: a.destCellKey || ev.cellKey, pos: [a.x, a.y, a.z], rot: [0, 0, a.rotZ ?? 0] };

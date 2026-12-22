@@ -515,6 +515,10 @@ export class ScriptOrders {
   forgetActor(refKey: string): void {
     const tag = `|${refKey}|`;
     for (const k of this.modNet.keys()) if (k.includes(tag)) this.modNet.delete(k);
+    // Finding 630: nor are its next life's orders the repeats of the last one's. A spriggan killed
+    // twice within ORDER_REPEAT_MS had its second Resurrect (the same bare order) dropped as a
+    // duplicate, and her script, which orders it once, waited for a third death for good.
+    for (const k of this.recent.keys()) if (k.includes(tag)) this.recent.delete(k);
     // OT3-1652: a respawned actor is a man again; its next BecomeWerewolf is a change.
     for (const k of this.werewolf.keys()) if (k.endsWith(`|${refKey}`)) this.werewolf.delete(k);
   }

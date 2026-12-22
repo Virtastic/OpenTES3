@@ -1409,6 +1409,8 @@ export class WorldState {
   /** OT3-817 (s718): is `refKey` a ref some script of the cell Enables (ContentTable.enableTargets)?
    *  Unset = none. */
   scriptEnableTarget?: (cellKey: string, refKey: string) => boolean;
+  /** Finding 630: is `refKey` a ref some script Resurrects (ContentTable.risesByScript)? Unset = none. */
+  scriptRiseTarget?: (cellKey: string, refKey: string) => boolean;
   /** OT3-1481: a viewer's `dead` fact on a ref some script of the cell Enables is sent as a corpse
    *  (phase/facts.ts applyViewerFacts), not a hide that script would undo. */
   private corpseIn(cellKey: string): ((refKey: string) => boolean) | undefined {
@@ -1546,11 +1548,26 @@ export class WorldState {
       for (const [name, body] of out) p.peer.sendEvent(name, body);
       return;
     }
+    const tk = `${k}|${p.id}`;
+    clearTimeout(this.hideTimers.get(tk));
     const timer = setTimeout(() => {
+      this.hideTimers.delete(tk);
       if (!p.inWorld || this.viewerFacts?.(charId, cellKey)?.[refKey]?.t !== 'dead') return;
       for (const [name, body] of out) p.peer.sendEvent(name, body);
     }, wait);
     timer.unref?.();
+    this.hideTimers.set(tk, timer);
+  }
+  /** `${charId}|${cellKey}|${refKey}|${session}` -> the hide still waiting for that death. */
+  private readonly hideTimers = new Map<string, NodeJS.Timeout>();
+  /** Finding 630: a script stood `refKey` up again: the hides of the death it rose from are off.
+   *  Kept, one fired on the body of its NEXT death, before that death's OnDeath could run. */
+  private dropDeadHides(cellKey: string, refKey: string): void {
+    const at = `|${cellKey}|${refKey}`;
+    // Another character's own death of it keeps its hide: their `dead` fact still stands.
+    const risen = (k: string): boolean => this.viewerFacts?.(k.slice(0, k.indexOf(at)), cellKey)?.[refKey]?.t !== 'dead';
+    for (const [k, t] of this.hideTimers) if (k.includes(`${at}|`) && risen(k)) { clearTimeout(t); this.hideTimers.delete(k); }
+    for (const k of this.deathShown.keys()) if (k.endsWith(at) && risen(k)) this.deathShown.delete(k);
   }
 
   /** OT3-265: run one object event or ScriptEffect through the capture. 'world' = go on as before. */
@@ -2069,8 +2086,7 @@ export class WorldState {
     variantRoute: (p, cellKey, refKey) => this.variantRouteFor(p, cellKey, refKey),
     escortOrderEnd: (p, refKey) => this.onEscortOrderEnd?.(p, refKey) === true,
     // OT3-358: only a phase-listed / story NPC forks on a scripted StartCombat.
-    forkForCombat: (p, ref, cellKey) => (this.storyRelevant?.(this.refHome(p, cellKey, ref.key) ?? cellKey, ref.key, undefined) === true
-      ? this.onCombatOrderFork?.(p, this.refHome(p, cellKey, ref.key) ?? cellKey, ref.key) : undefined) ?? 'not_forkable',
+    forkForCombat: (p, ref, cellKey) => this.forkForOrder(p, ref, cellKey),
     // OT3-357: travel / wander on a phase-listed NPC (scriptorders.ts).
     phaseRelevant: (p, cellKey, refKey) => this.phaseCapture?.relevant(this.refHome(p, cellKey, refKey) ?? cellKey, refKey) === true,
     relocateForOrder: (p, ref, cellKey, dest, script) => {
@@ -2387,6 +2403,8 @@ export class WorldState {
   onVariantDeath?: (death: VariantDeath) => void;
   /** OT3-1063 finding 496: does `p` only walk along with this escort copy (escort.ts guestOf)? */
   variantGuest?: (p: Player, cellKey: string, refKey: string, phase: string) => boolean;
+  /** Finding 630: a script stood a variant up again (forks.noteRevive). */
+  onVariantRevive?: (cellKey: string, refKey: string, phase: string) => void;
 
   /** The peer's view of a cell: every active phase side by side (OT3-206), then the variants
    *  (the original retagged "every phase but K", a `variants` row per live one). */
@@ -2474,7 +2492,7 @@ export class WorldState {
     switch (name) {
       case 'ActorDeath': this.variantDeath(player, cellKey, ref, body, vphase); return true;
       case 'ActorRevive':
-        this.variants.noteRevive(cellKey, ref.key, vphase);
+        if (this.variants.noteRevive(cellKey, ref.key, vphase)) this.onVariantRevive?.(cellKey, ref.key, vphase);
         this.relayActor(cellKey, player.id, name, out, ref.key);
         return true;
       case 'ActorCellChange': { // OT3-271: an escort walking its player through a door / border
@@ -6060,10 +6078,20 @@ export class WorldState {
     log(kind === 'move' || kind === 'ai' ? 'debug' : 'info', 'world.script_effect', {
       from: player.name, kind, cellKey, key: ref.key, script: script ?? null, causer: causerCharId ?? null,
     });
+    // Finding 630: is this a Resurrect of an actor that is dead in the causer's own world only?
+    // Only a ref the content's scripts do resurrect: a made-up order would stand any quest actor a
+    // player killed up again, to be looted again.
+    const mayRise = kind === 'resurrect' && args.order === true && !player.system && this.acceptScriptOrders
+      && this.scriptRiseTarget?.(cellKey, ref.key) === true;
+    const row = mayRise ? this.cells.getCached(cellKey) : undefined;
+    const rises = mayRise && causerCharId !== undefined && row?.actorDeaths?.[ref.key] === undefined
+      && this.viewerFacts?.(causerCharId, cellKey)?.[ref.key]?.t === 'dead';
+    const riseInBase = rises && row?.enabled?.[ref.key] !== false && this.refInBase(cellKey, ref.key);
     // OT3-265: an effect on a phase-relevant ref becomes the causer's fact.
-    const verdict = this.phaseCapture?.capture({
+    const verdict = kind === 'resurrect' && !rises ? undefined : this.phaseCapture?.capture({
       kind: kind as CaptureEvent['kind'], origin: 'effect', cellKey, refKey: ref.key, fromId: player.id, system: player.system === true,
       ...(causerCharId !== undefined ? { causerCharId } : {}), ...(script !== undefined ? { script } : {}),
+      ...(rises ? { baseOn: riseInBase } : {}),
       args: {
         ...(typeof args.level === 'number' ? { level: args.level } : {}), ...(typeof args.item === 'string' ? { item: args.item } : {}),
         ...(typeof args.count === 'number' ? { count: args.count } : {}), ...(typeof args.x === 'number' ? { x: args.x } : {}),
@@ -6108,6 +6136,20 @@ export class WorldState {
       if (rec !== undefined) this.payCapturedDeath(cellKey, ref.key, rec, 'kill', causerCharId);
     }
     this.onScriptEffect?.(effect);
+    // Finding 630: A SCRIPT STANDS UP AN ACTOR THIS CHARACTER KILLED IN THEIR OWN WORLD. Colony-
+    // Spriggan1-4 and treesprigScript die three times and RitualTransform's innocent twice: 1 s after
+    // the death the script orders Resurrect, then a fight and stronger stats. The death was the
+    // character's `dead` fact, so the order was refused (absent_in_phase) and the fact stood: she
+    // never rose, `deathvar` never reached 3, and CO_10, BM_Trees' seeds and the Rite's cure ended
+    // there. The capture above took the fact back. An actor the shared world shows too rises as
+    // this character's own copy (the fork StartCombat makes next, OT3-358), at once: the orders
+    // that follow (BecomeWerewolf, ModHealth) must not land on the body every other player sees.
+    if (rises && verdict === 'captured') {
+      this.dropDeadHides(cellKey, ref.key);
+      const forked = riseInBase ? this.forkForOrder(player, ref, cellKey) : undefined;
+      log('info', 'phase.risen', { cellKey, refKey: ref.key, name: player.name, script: script ?? null, inBase: riseInBase, fork: forked ?? null });
+      if (forked === 'forked' || forked === 'already') return; // the copy stands up alive
+    }
     // Finding 115: A SCRIPT'S SetDelete OF A PLACEMENT IT MADE ENDS THE PLACEMENT. Retail's
     // effect rings (glenmoril_ring_bm, hroldar_ring, ulfgar_ring, ritual_ring) are PlaceAtPC'd,
     // cast their visual, disable and SetDelete themselves 3 s later. The placement (OT3-75) was
@@ -6175,6 +6217,12 @@ export class WorldState {
       }
       this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
     }
+  }
+
+  /** OT3-358: this character's own copy of a story actor, for a fight their script orders. */
+  private forkForOrder(p: Player, ref: ObjRef, cellKey: string) {
+    const home = this.refHome(p, cellKey, ref.key) ?? cellKey;
+    return (this.storyRelevant?.(home, ref.key, undefined) === true ? this.onCombatOrderFork?.(p, home, ref.key) : undefined) ?? 'not_forkable' as const;
   }
 
   /** Finding 055: the actors this dialogue-result combat order may move (a fight the content's
