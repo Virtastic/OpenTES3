@@ -14,8 +14,9 @@
 - **Severity:** medium: the quest cannot be finished until the party breaks up or the owner logs off, and nothing says so.
 - **Fix:** a visitor with one of these quests under way (started, not finished) is in their own world in that stronghold,
   also when the party follows the owner's world. Before and after the quest they are a guest as before.
-- **Left as it is:** when the party leader is Redoran but has not started a stronghold, the visitor follows the leader's
-  world like anywhere else, and the lord is missing there too. The leader can sync the party to the visitor.
-- **Proof:** the test above fails before and passes after; strongholds, strongholddrops and partyphase tests pass. Found by
+- **Second part:** the lord's script reads the rank, not the stronghold. With a Redoran leader who never started one, the
+  visitor followed the leader's world and the lord was missing there too. A visitor with the quest under way is now in
+  their own world there in any party.
+- **Proof:** the test above fails before each part and passes after; strongholds, strongholddrops and partyphase tests pass. Found by
   reading; not seen live and not played. Needs a server rebuild.
 - **Ticket:** OT3-2027.

@@ -48,7 +48,10 @@ test('finding 624: a visitor sent to kill the rival lord is in their own world, 
   ] as const) {
     assert.deepEqual(view({ [quest]: 10 }, cell, { [owner]: 100 }), own, `${quest} under way`);
     assert.deepEqual(view({ [quest]: 100 }, cell, { [owner]: 100 }), guest, `${quest} done: a guest again`);
-    assert.equal(view({ [quest]: 10 }, cell, { [owner]: 100 }, []), undefined, `${quest}: no owner in the party, nothing to say`);
+    assert.equal(view({ [quest]: 10 }, cell, { [owner]: 100 }, []), undefined, `${quest}: no party, nothing to say`);
+    // The lord's script reads the RANK: a leader of the owner's house who never started the stronghold has no lord either.
+    assert.deepEqual(view({ [quest]: 10 }, cell, {}), own, `${quest} under way, a leader of that house with no stronghold`);
+    assert.equal(view({ [quest]: 100 }, cell, {}), undefined, `${quest} done, no stronghold in the party: the party's world as anywhere`);
   }
   assert.deepEqual(view({ HT_AttackRethan: 10 }, 'Indarys Manor', { hr_stronghold: 100 }), guest, 'another manor\'s rival changes nothing here');
 });

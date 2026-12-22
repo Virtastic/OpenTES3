@@ -51,7 +51,7 @@ behind "test" (private and shared kills, quest items, escorts) are explained in 
 | hh_buriedtreasure (100, 110) | gold | read | test | test | read |  |
 | hh_capturespy (100, 110, 120) | 1 quest item | read | test | test | read |  |
 | hh_crassius (100) | talk only | read | read | test | read | the end asks what the player wears; the player's own client answers |
-| hh_destroyindarysmanor (100) | 1 shared kill | played: s1184 | fixed 624 | played: s1184 | read | **finding 624**: no target while the Redoran owner of Indarys Manor is in the party |
+| hh_destroyindarysmanor (100) | 1 shared kill | played: s1184 | fixed 624 | played: s1184 | read | **finding 624**: no target in a party with the owner of Indarys Manor, or led by any Redoran |
 | hh_destroyteluvirith (100) | 1 shared kill | read | fixed 624 | test | read | **finding 624**, with the Telvanni owner of Tel Uvirith in the party. Only preset in s1180 |
 | hh_disguisedarmor (100, 150, 200) | talk only | fixed 622 | read | test | read | **finding 622**: Neminda's orders were never put on the guard in the other cell (10, 11) |
 | hh_ebonydelivery (100, 110) | talk only | read | read | test | read |  |
@@ -183,8 +183,6 @@ each character's own.
    stand hostile again for the next Redoran?
 2. **hr_guardsarethi:** if Athyn dies, he is dead for good for the quest's player and also for their party, as finding 054
    decided. The party loses his quests and his vote.
-3. **A party led by a Redoran with no stronghold:** the leader's world has no lord in Indarys Manor, so a member sent to
-   kill him has no target while the party follows that leader's world. Read only.
 
 ## What needs a run, in order of value
 
@@ -192,7 +190,7 @@ each character's own.
    Hlaalu queen (hh_stronghold 140) uses the same fix and has no scenario: s1441 kills her instead.
 2. **s1872**: hr_shishireport with a stranger present (finding 620). hh_odirniran, ht_shishi and ht_odirniran use the same
    fix. A Redoran and a Telvanni in one party at Shishi have no scenario.
-3. **The rival lords with the owner in the party** (finding 624).
+3. **The rival lords** with a member of the owner's House in the party (finding 624).
 4. **hh_twinlamps1 and hh_twinlamps3**, two players escorting at once (finding 623).
 5. **s1440, s1443 and s1703**, written earlier and never run.
 6. **The other escorts:** hh_escortmerchant, hr_arobarkidnap, hr_finddalobar, hr_koalcave, hr_ransommandas, hr_rescuesarethi.

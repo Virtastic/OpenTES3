@@ -25,7 +25,8 @@ import { serverLine } from '../../core/chat';
 // Finding 624: while a stronghold is not a character's own, the rival house's lord holds it, and the other two houses
 // each send their members to kill him (`rivals`). The owner's world has him disabled (his script reads the owner's
 // rank), so a guest never met him. A visitor with that quest under way is in their OWN world there, also when the
-// party follows the owner's; before it and after it they are a guest like any other.
+// party follows the owner's; before it and after it they are a guest like any other. The same holds when nobody in the
+// party has the stronghold: the lord's script reads the rank, so any leader of that house has him disabled too.
 
 export interface Stronghold { quest: string; name: string; cell: RegExp; rivals: string[] }
 
@@ -64,8 +65,8 @@ function onRivalBusiness(api: PluginApi, id: number, cellKey: string): boolean {
 export const strongholds: Plugin = {
   name: 'strongholds',
   onCellView(api, player, cellKey) {
+    if (onRivalBusiness(api, player.id, cellKey) && (api.partyOnline?.(player.id) ?? []).length > 0) return { hostId: player.id, readOnly: false };
     const host = hostIn(api, player.id, cellKey);
-    if (host !== undefined && onRivalBusiness(api, player.id, cellKey)) return { hostId: player.id, readOnly: false };
     return host === undefined ? undefined : { hostId: host, readOnly: true };
   },
   onPlayerCellChange(api, player: PluginPlayer, _from, to) {
