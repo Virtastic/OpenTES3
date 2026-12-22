@@ -838,7 +838,7 @@ test('the host corpus: every web permutation expands (engine ShaderManager), is 
     if (!flips) srcNoMatch(w, /gl_Position(\.y|\[1u?\])\s*=\s*-/, `${o.template} negates clip y`);
   }
   const cost = b.downloadCost(out, r.ok);
-  assert.ok(cost.wgslBrotli > 0 && cost.wgslBrotli < cost.wgsl / 3, JSON.stringify(cost));
+  assert.ok(cost.brotli > 0 && cost.brotli < cost.wgsl / 3 && cost.unique <= cost.files, JSON.stringify(cost));
 });
 
 // ---- OT3-923: the web terrain tiles its layers -----------------------------------------------------
@@ -1002,7 +1002,7 @@ test('OT3-250: the bake derives a hardware clip-distances variant from every ver
   assert.throws(() => p.clipDistancesVariant(v), /already writes clip_distances/);
   // the bake writes <hash>.vert.clip.wgsl + .reflect beside the base module, and counts them
   const bake = read('wasm-build', 'webgpu', 'wgsl-bake.mjs');
-  srcMatch(bake, /writeFileSync\(join\(outDir, `\$\{e\.hash\}\.\$\{e\.stage\}\.clip\.wgsl`\), r\.clip\.wgsl\);/);
+  srcMatch(bake, /writeFileSync\(join\(outDir, `\$\{e\.hash\}\.\$\{e\.stage\}\.clip\.wgsl`\), compactWgsl\(r\.clip\.wgsl\)\);/);
   srcMatch(bake, /writeFileSync\(join\(outDir, `\$\{e\.hash\}\.\$\{e\.stage\}\.clip\.wgsl\.reflect`\), r\.clip\.reflect\);/);
   srcMatch(bake, /if \(entry\.stage === 'vert'\) \{[\s\S]*?spawnSync\(tools\.naga, \[base \+ '\.clip\.wgsl'\]/);
   // ...under the name WG6 looks up first, and WG6 reads the directive
@@ -1160,6 +1160,16 @@ fn main_1() {
     }
 }`;
   assert.deepEqual(fxcLoopSamples(clean), []);
+});
+
+test('OT3-1865: a baked module carries no indentation, and nothing else of it changes', opts, async () => {
+  const { compactWgsl } = await load();
+  const w = 'diagnostic(off, derivative_uniformity);\n\nstruct A {\n    a: f32,\n\tb: f32,\n}\n\n@group(0) @binding(1) \nvar<uniform> u: A;\n    if (x - y) > 1f {\n        return;\n    }\n';
+  const c = compactWgsl(w);
+  assert.equal(c, 'diagnostic(off, derivative_uniformity);\nstruct A {\na: f32,\nb: f32,\n}\n@group(0) @binding(1) \nvar<uniform> u: A;\nif (x - y) > 1f {\nreturn;\n}\n');
+  assert.equal(c.replace(/\s+/g, ' '), w.replace(/\s+/g, ' '), 'the same tokens in the same order');
+  const src = read('wasm-build', 'webgpu', 'wgsl-bake.mjs');
+  assert.equal(src.match(/\.wgsl`\), compactWgsl\(/g)?.length, 2, 'the base and the clip module');
 });
 
 test('FX1 the bake fails on a hit unless OMW_WGSL_FXC_CHECK=warn', opts, async () => {

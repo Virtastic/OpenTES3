@@ -433,6 +433,9 @@ export function fxcLoopSamples(wgsl) {
 // OMW_WGSL_FXC_CHECK=warn prints the hits instead of failing the bake (the rollback for a false positive).
 export const fxcCheckMode = (env = process.env) => (env.OMW_WGSL_FXC_CHECK === 'warn' ? 'warn' : 'fail');
 
+// OT3-1865: naga's indentation is a seventh of the bytes the page keeps in memory, and means nothing to WGSL.
+export const compactWgsl = (wgsl) => wgsl.replace(/^[ \t]+/gm, '').replace(/\n{2,}/g, '\n');
+
 export function bake(corpus, tools, outDir) {
   const work = mkdtempSync(join(tmpdir(), 'omw-wgsl-'));
   const ok = [], failed = [];
@@ -457,10 +460,10 @@ export function bake(corpus, tools, outDir) {
       const r = translate(e, tools, work, { pre: pre.get(e.hash), locations: tables.get(e.hash) || null });
       if (r.wgsl === undefined) { failed.push({ hash: e.hash, stage: e.stage, step: r.step, error: r.error }); continue; }
       if (outDir) {
-        writeFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl`), r.wgsl);
+        writeFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl`), compactWgsl(r.wgsl));
         writeFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl.reflect`), r.reflect);
         if (r.clip) {
-          writeFileSync(join(outDir, `${e.hash}.${e.stage}.clip.wgsl`), r.clip.wgsl);
+          writeFileSync(join(outDir, `${e.hash}.${e.stage}.clip.wgsl`), compactWgsl(r.clip.wgsl));
           writeFileSync(join(outDir, `${e.hash}.${e.stage}.clip.wgsl.reflect`), r.clip.reflect);
         }
       }
@@ -483,18 +486,21 @@ export function bake(corpus, tools, outDir) {
   return { ok, failed };
 }
 
-// The download cost of a bake: raw and brotli (quality 11, as wasm-build/make_br.sh) of every
-// module and sidecar, each compressed on its own (each is fetched as its own file).
+// What a bake costs a player: raw bytes (held in the page's memory for the whole session) and the download.
+// The modules ride in openmw.data, compressed as ONE stream (link-openmw.sh, make_br.sh), and they share
+// nearly all their text: a sum of files compressed alone (what this used to print) is 15 times too much.
+// Quality 9 for speed; the shipped quality 11 is about a fifth smaller.
 export function downloadCost(outDir, ok) {
-  const sum = { wgsl: 0, wgslBrotli: 0, reflect: 0, reflectBrotli: 0 };
-  const br = (b) => brotliCompressSync(b, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 11 } }).length;
-  for (const e of ok) {
-    for (const name of [`${e.hash}.${e.stage}`, ...(e.clip ? [`${e.hash}.${e.stage}.clip`] : [])]) {
-      const w = readFileSync(join(outDir, `${name}.wgsl`));
-      const x = readFileSync(join(outDir, `${name}.wgsl.reflect`));
-      sum.wgsl += w.length; sum.wgslBrotli += br(w); sum.reflect += x.length; sum.reflectBrotli += br(x);
+  const sum = { files: 0, unique: 0, wgsl: 0, reflect: 0, brotli: 0 }, all = [], seen = new Set();
+  for (const name of ok.flatMap((e) => [`${e.hash}.${e.stage}`, ...(e.clip ? [`${e.hash}.${e.stage}.clip`] : [])]).sort()) {
+    for (const kind of ['wgsl', 'reflect']) {
+      const b = readFileSync(join(outDir, `${name}.wgsl${kind === 'reflect' ? '.reflect' : ''}`));
+      sum.files++; sum[kind] += b.length; all.push(b); seen.add(b.toString('latin1'));
     }
   }
+  sum.unique = seen.size;
+  const raw = Buffer.concat(all);
+  sum.brotli = brotliCompressSync(raw, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 9, [zlibConstants.BROTLI_PARAM_LGWIN]: 24, [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length } }).length;
   return sum;
 }
 
@@ -556,8 +562,8 @@ function main(argv) {
     writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 1) + '\n');
     writeFileSync(join(outDir, 'fallback.idx'), fallbackIndexText(corpus.keyIndex, r.ok));
     writeFileSync(join(outDir, 'content.hash'), `${contentHash([outDir, join(HERE, 'wgsl', 'templates')])}\n`);
-    console.log(`translated ${r.ok.length}/${corpus.sources.length} (+${r.ok.filter((o) => o.clip).length} clip-distances variants): ${size.wgsl} bytes of WGSL (${size.wgslBrotli} brotli), ` +
-      `${size.reflect} bytes of .reflect (${size.reflectBrotli} brotli), ${(corpus.programs || []).length} programs checked -> ${outDir}`);
+    console.log(`translated ${r.ok.length}/${corpus.sources.length} (+${r.ok.filter((o) => o.clip).length} clip-distances variants): ${size.files} files (${size.unique} different), ` +
+      `${size.wgsl} bytes of WGSL + ${size.reflect} of .reflect in memory, about ${size.brotli} to download, ${(corpus.programs || []).length} programs checked -> ${outDir}`);
   }
   return failed.length || cov.missingTemplates.length || cov.missingPasses.length ? 1 : 0;
 }
