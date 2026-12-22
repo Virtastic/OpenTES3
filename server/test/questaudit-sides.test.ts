@@ -201,3 +201,26 @@ test('finding 1005: nor from a friend whose own quest nobody can begin once they
   assert.equal(spared('rufinus alleius', {}, { fg_silencemagistrate: 10 }), false, 'Lorbumol takes the deed as done');
   assert.deepEqual(t.talk['ahnia'], [['ms_scrollsales', 0, 0]]);
 });
+
+// Finding 1286: the friend's quest has not begun. The victim's own OnDeath writes the stage only from a later one on, and no
+// line asks after the death before: who has it already when the quest begins has nobody left to kill.
+const NOT_BEGUN: [string, string, number][] = [
+  ['bm_udyrfrykte', 'bm_meadhall', 30], ['golden saint_staada', 'da_azura', 10], ['ano vando', 'va_vamphunter', 20], ['merta', 'va_vampcountess', 20],
+  ['corprus_stalker_danar', 'eb_deadmen', 30], ['grandfather frost', 'bm_moonsugar', 30], ['bm_bear_spr_unique', 'bm_bearhunt1', 60],
+];
+test('finding 1286: a friend who has not begun the quest keeps its quarry when they only stood by', { skip }, async () => {
+  const { t, table } = await data();
+  const lost = NOT_BEGUN.filter(([who, q, at]) => !table.storyGoesOnWith(who, {}, [{ [q]: at }])).map(([who, q]) => `${who}: lost to ${q}`);
+  assert.deepEqual(lost, []);
+  // as a stranger to the quest who helped nobody on it, and where the death is asked after later (a writ), it is shared as before
+  assert.equal(table.storyGoesOnWith('bm_udyrfrykte', {}, [{}]), false, 'nobody\'s quest asked for the kill');
+  assert.equal(table.storyGoesOnWith('mathyn bemis', {}, [{ mt_writbemis: 10 }]), false, 'a writ counts a man who is dead already');
+  assert.equal(table.storyGoesOnWith('bm_udyrfrykte', { bm_meadhall: 30 }, [{ bm_meadhall: 30 }]), false, 'friends on the quest share it');
+  // nobody else on the retail list is left out
+  const left: string[] = [];
+  for (const [who, kills] of Object.entries<any>(t.storyKills)) for (const k of kills) {
+    if (!(k.from > 0) || t.quests[k.quest]?.branches?.includes(k.index) || kills.some((r: any) => r.quest === k.quest && r.from === undefined && (r.asks ?? 0) < k.index)) continue;
+    if (!table.storyGoesOnWith(who, {}, [{ [k.quest]: k.from }])) left.push(`${who} ${k.quest}:${k.index}`);
+  }
+  assert.equal(left.length, 0, `${left.length}: ${left.slice(0, 10).join('; ')}`);
+});

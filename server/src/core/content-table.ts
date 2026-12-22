@@ -1148,7 +1148,8 @@ export class ContentTable {
    *  shared, as before, between friends on one quest with the actor, or on any quest when the body carries a quest item
    *  (it may be what they came for). Finding 1181: a friend may not be there yet. A line of a later step counts too, and a
    *  death that writes their stage only `from` a later one on (OnDeath is true once) is no use to them now; of a quest they
-   *  have not begun only when the kill was asked for. Finding 1273: nor does a quest want the death before anybody in it asks
+   *  have not begun only when the kill was asked for (1286: and no line asks after the death before that stage: Svenja sends
+   *  nobody after an Udyrfrykte who is dead already, a writ counts a dead man). Finding 1273: nor does a quest want the death before anybody in it asks
    *  after it (`asks`): Carnius wants Hroldar dead from CO_9a 50 on, and at 10 only Hroldar can move it. Finding 1284: `wanted`,
    *  a kill no stage names was asked for all the same (a fighter's own line began the fight, or it makes them a guild's head).
    *  Journals keyed lower case. */
@@ -1159,7 +1160,9 @@ export class ContentTable {
     const orders = (j: Readonly<Record<string, number>>) => kills.filter((k) => on(j, k.quest) && j[k.quest]! < k.index && j[k.quest]! >= (k.from ?? 0));
     const asked = wanted || fighters.some((f) => orders(f).length > 0);
     const lines = (this.storyTalkRows.get(id) ?? []).filter(([q, lo, hi]) => at(q) <= hi && (at(q) >= lo || on(journal, q) || (asked && journal[q] === undefined)));
-    const tooSoon = kills.some((k) => on(journal, k.quest) && at(k.quest) < (k.from ?? 0) && endings?.get(k.quest)?.has(k.index) !== true);
+    const asksLater = (q: string, i: number): boolean => kills.some((r) => r.quest === q && r.from === undefined && (r.asks ?? 0) < i);
+    const tooSoon = kills.some((k) => (on(journal, k.quest) || (asked && journal[k.quest] === undefined && !asksLater(k.quest, k.index)))
+      && at(k.quest) < (k.from ?? 0) && endings?.get(k.quest)?.has(k.index) !== true);
     if (lines.length === 0 && !tooSoon) return false;
     if (orders(journal).some((k) => journal[k.quest]! >= (k.asks ?? 0) && (fighters.some((f) => on(f, k.quest))
       || (endings?.get(k.quest)?.has(k.index) !== true && !lines.some(([q, lo]) => q === k.quest && at(q) >= lo))))) return false;

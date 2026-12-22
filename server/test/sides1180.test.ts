@@ -189,12 +189,27 @@ for (const who of ['boss', 'thug'] as const) {
     assert.equal(counted(a, who), true);
     assert.equal(counted(c, who), true, 'Cyra is as far as Avis');
     assert.equal(counted(b, who), false, 'Brannoc\'s quest is not there yet');
-    assert.equal(counted(d, who), who === 'thug', 'Dralas has still to meet the boss, and has no story with the thug');
+    assert.equal(counted(d, who), false, 'Dralas has still to meet the boss, and the thug\'s death would count for nothing once the hunt begins (finding 1286)');
     await w.walk(b, FAR);
     await until(() => fact(w, b) === undefined, 'he stands again in Brannoc\'s story');
     assert.deepEqual(fact(w, c), { t: 'dead' });
   });
 }
+
+test('finding 1286: a friend whose own hunt has not begun finds the quarry there when it does', async (t) => {
+  const w = await groupWorld(t, {}, {}, { ...TABLES,
+    'story-kills.json': { thug: [{ quest: 'hunt', index: 90, from: 40, source: 't' }] }, 'story-talk.json': {},
+    'phase-quests.json': { hunt: { name: 'h', kind: 'side', stages: [10, 30, 40, 90, 100], branches: [100] } } });
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.party(a, b);
+  await journal(a, 'hunt', 40);
+  await kill(w, a, 'thug');
+  assert.equal(counted(a, 'thug'), true);
+  assert.equal(counted(b, 'thug'), false, 'Brannoc only looked on, and has no such quest yet');
+  await w.walk(b, FAR);
+  await until(() => fact(w, b) === undefined, 'the quarry stands again in Brannoc\'s own story');
+  assert.deepEqual(fact(w, a), { t: 'dead' }, 'and stays dead in Avis\'s');
+});
 
 /** `f` loses the connection and is back at once, as a page reload is: the same character, a new session. */
 async function reload(t: test.TestContext, w: GroupWorld, f: Friend): Promise<Friend> {
