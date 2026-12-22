@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1895: s1741 and s1743 to s1746 are table-driven (_tribplay.mjs playTwo). Each table is replayed here, step by step, on
+// OT3-1895: s1741, s1743 to s1746, s1881 and s1882 are table-driven (_tribplay.mjs playTwo). Each table is replayed here, step by step, on
 // the retail dialogue (tools/dialogue-filter.mjs: the engine's INFO order and filters), with the journal, globals and items
 // the steps before it wrote: the line each click expects is the FIRST one that NPC would say, it writes the stage the step
 // waits for and pays the items it claims. Also: the speaker is placed in the step's cell (or a quest line moves it there),
@@ -13,13 +13,15 @@ import { pathToFileURL } from 'node:url';
 import { DIR, code, journeyRow, journeyText, MW, placesOf, retail, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
 type Step = { q?: string; stage?: number; npc?: string; kill?: string; use?: string; near?: boolean; movedHere?: boolean; cell?: string; at?: number[]; talk?: [string | number, string | string[]][];
-  pre?: { quest?: [string, number]; gvar?: [string, number]; item?: [string, number]; disp?: [string, number]; bring?: [string, string, number, number, number]; via?: string }[]; gets?: string[]; clear?: boolean };
+  sets?: Record<string, number>; pre?: { quest?: [string, number]; gvar?: [string, number]; item?: [string, number]; disp?: [string, number]; bring?: [string, string, number, number, number]; via?: string }[]; gets?: string[]; clear?: boolean };
 const IDS: Record<string, string[][]> = { // each inner list: the tables one character plays, in order
   s1741: [['BAMZ_A', 'PLOT_A'], ['BAMZ_B', 'PLOT_B']],
   s1743: [['SMUG_A'], ['SMUG_B']],
   s1744: [['GIANT']],
   s1745: [['TYMVAUL_A', 'GROVE_A', 'FALMER_A', 'DRAUGR'], ['TYMVAUL_B', 'GROVE_B', 'FALMER_B', 'STILL_HOME', 'DRAUGR']],
   s1746: [['HALL_A'], ['HALL_B']],
+  s1881: [['MORALE_A'], ['MORALE_B']],
+  s1882: [['FIRST_A'], ['FIRST_B']],
 };
 const gone = Object.keys(IDS).map((id) => skipWithout(scenarioFile(id))).find(Boolean) ?? false;
 const skip = gone || (MW && existsSync(join(MW, 'Bloodmoon.esm')) && existsSync(join(MW, 'Tribunal.esm')) ? false : 'no retail Tribunal.esm + Bloodmoon.esm');
@@ -45,12 +47,14 @@ for (const [id, players] of Object.entries(IDS)) {
     assert.ok(anch[String(m['START']).toLowerCase()], `${id}: no anchor for the start cell`);
     for (const tables of players) {
       const st = { journal: {} as Record<string, number>, globals: {} as Record<string, number>, items: {} as Record<string, number>, dead: {} as Record<string, number>, disposition: {} as Record<string, number>, funcs: { PCWerewolf: 0, PCVampire: 0, PCCorprus: 0, PCBlightDisease: 0, PCCommonDisease: 0, PCCrimeLevel: 0, SameSex: 1, 42: 100, 49: 0 } as Record<string, number> };
-      const apply = (result: string) => {
+      const apply = (result: string, speaker?: string) => {
         for (const l of code(result).split(/\r?\n/)) {
           let x = /^\s*journal\s*,?\s*"?(\w+)"?\s*,?\s*(\d+)/i.exec(l); if (x) st.journal[x[1]!.toLowerCase()] = Math.max(st.journal[x[1]!.toLowerCase()] ?? 0, Number(x[2]));
           x = /^\s*set\s+(\w+)\s+to\s+(-?\d+)\s*$/i.exec(l); if (x) st.globals[x[1]!.toLowerCase()] = Number(x[2]);
           x = /^\s*player\s*->\s*(add|remove)item\s*,?\s*"?([^",]+?)"?\s*,?\s*(\d+)\s*$/i.exec(l);
           if (x) { const k = x[2]!.toLowerCase(); st.items[k] = Math.max(0, (st.items[k] ?? 0) + (x[1]!.toLowerCase() === 'add' ? 1 : -1) * Number(x[3])); }
+          x = /^\s*moddisposition\s*,?\s*(-?\d+)\s*$/i.exec(l);
+          if (x && speaker) st.disposition[speaker] = Math.max(0, Math.min(100, (st.disposition[speaker] ?? 50) + Number(x[1])));
         }
       };
       for (const name of tables) for (const s of m[name] as Step[]) {
@@ -70,6 +74,10 @@ for (const [id, players] of Object.entries(IDS)) {
           const near = [...db.placed.values()].filter((p) => p.cell === s.cell && p.pos && Math.hypot(p.pos[0]! - s.at![0]!, p.pos[1]! - s.at![1]!) < 5).map((p) => p.id);
           const texts = (who ? [who] : near).map((r) => code(scriptOn(db, r).text));
           assert.ok(texts.some((t) => new RegExp(`journal\\s*,?\\s*"?${s.q}"?\\s*,?\\s*${s.stage}\\b`, 'i').test(t)), `${tag}: a script there writes the stage`);
+          for (const [g, v] of Object.entries(s.sets ?? {})) {
+            assert.ok(texts.some((t) => new RegExp(`set\\s+${g}\\s+to\\s+${v}\\b`, 'i').test(t)), `${tag}: the script sets ${g} to ${v}`);
+            st.globals[g] = v;
+          }
           st.journal[s.q!] = Math.max(st.journal[s.q!] ?? 0, s.stage!);
           if (s.kill) st.dead[s.kill] = 1;
           continue;
@@ -82,7 +90,7 @@ for (const [id, players] of Object.entries(IDS)) {
           assert.deepEqual(a.unsure, [], `${tag}: an earlier line of "${topic}" cannot be judged`);
           assert.ok([want].flat().includes(String(a.info)), `${tag}: ${typeof k === 'number' ? `choice ${k}` : `"${topic}"`} answers INFO ${a.info}, not ${want}`);
           results.push(a.result ?? '');
-          apply(a.result ?? '');
+          apply(a.result ?? '', s.npc);
         }
         const all = code(results.join('\n'));
         assert.match(all, new RegExp(`journal\\s*,?\\s*"?${s.q}"?\\s*,?\\s*${s.stage}\\b`, 'i'), `${tag}: a line writes the stage`);
