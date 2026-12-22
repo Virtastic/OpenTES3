@@ -456,7 +456,7 @@ export interface Config {
     // 'on' = every body collides, as before.
     playerCollision?: 'on' | 'off';
     // Party quest credit (core/quests.ts creditParty): 'adjacent' = only a member at the stage
-    // just before (or on the first stage) is moved up; 'any' = every member behind (pre-fix).
+    // just before, or where the writer stood (471), is moved up; 'any' = every member behind (pre-fix).
     partyCredit?: 'adjacent' | 'any';
     // OT3-294: downed, not dead (core/downed.ts). false = OT3-174 exactly as before.
     downed?: boolean;

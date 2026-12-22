@@ -236,6 +236,32 @@ test("party credit 'adjacent': a member one stage behind is moved up; two behind
   await w.close();
 });
 
+// Finding 471 (OT3-1960): the gap was read off the quest's whole stage list. TR_Bamz reports to the Palace (12) or to the
+// Temple (15, 17), then goes on to 50; TR_DBAttack lists a 40 nothing in the game writes. Two friends side by side at the
+// writer's stage were "two behind", told to catch up and never credited again. What the writer did not pass is no step.
+test("party credit 'adjacent': a member who stood where the writer stood skips nothing the writer did not (finding 471)", async () => {
+  const w = harness({ party: ['a', 'beside', 'past', 'behind', 'dreamer'], rule: 'adjacent', stages: { tr_bamz: [10, 12, 15, 17, 50, 100], dreamy: [1, 5, 10], late: [10, 20, 30] },
+    dream: (q, i) => q === 'dreamy' && i === 5 });
+  const a = w.add('a');
+  for (const n of ['beside', 'past', 'behind', 'dreamer']) (w.add(n) as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('a', 'TR_Bamz', 12); w.setJournal('beside', 'TR_Bamz', 12); w.setJournal('past', 'TR_Bamz', 15); w.setJournal('behind', 'TR_Bamz', 10);
+  w.quests.handleEvent(a, 'JournalEntry', entry('TR_Bamz', 50));
+  assert.equal(w.journalOf('beside').TR_Bamz, 50, 'at 12 like the writer: credited');
+  assert.equal(w.journalOf('past').TR_Bamz, 50, 'at 15, past where the writer stood: 17 was no step of the writer either');
+  assert.equal(w.journalOf('behind').TR_Bamz, 10, 'at 10 the writer\'s own 12 would be skipped: refused, as decided');
+  assert.equal(w.events('beside', 'ChatMessage').length, 0, 'nobody who stood beside the writer is told to catch up');
+  assert.ok(w.events('behind', 'ChatMessage').some((e) => String(e.body.text).includes('Catch up')));
+  // A stage that is always the member's own stays theirs, whoever jumped it.
+  w.setJournal('a', 'Dreamy', 1); w.setJournal('dreamer', 'Dreamy', 1);
+  w.quests.handleEvent(a, 'JournalEntry', entry('Dreamy', 10));
+  assert.equal(w.journalOf('dreamer').Dreamy, 1, 'the dream at 5 is not jumped for them');
+  // A writer who had no stage of the quest proves nothing about the steps between: the stage list decides.
+  w.setJournal('beside', 'Late', 10);
+  w.quests.handleEvent(a, 'JournalEntry', entry('Late', 30));
+  assert.equal(w.journalOf('beside').Late, 10, 'the writer never stood at 10: 20 is still a skipped step');
+  await w.close();
+});
+
 // OT3-1463 (s1162 on 2cdbf4ea, 91d737a5 x2): BILL_MT_WritSaren's OnDeath writes MT_WritSaren 80
 // (the kill was seen) OR 90 (unseen). A's unseen kill reached 90 and B, in the party at 10 holding
 // the same writ, was refused as "skipping 80" (quest.party_credit_gap), so B could never hand in

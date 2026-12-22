@@ -520,7 +520,7 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[rules] restClock', value: r.restClock ?? 'character', ships: 'character', why: 'a rest moves the resting character\'s own clock in full for their scripts and dialogue ("come back tomorrow", night-only quest steps) while the sky stays shared (OT3-1096); "sky" = the clock follows the sky' },
     { key: '[rules] duels', value: r.duels, ships: true, why: 'a duel both accepted is the only player damage' },
     { key: '[rules] playerCollision', value: r.playerCollision ?? 'off', ships: 'off', why: 'strangers do not block doorways' },
-    { key: '[rules] partyCredit', value: r.partyCredit ?? 'adjacent', ships: 'adjacent', why: 'party quest credit only for a member one stage behind (OT3-409)' },
+    { key: '[rules] partyCredit', value: r.partyCredit ?? 'adjacent', ships: 'adjacent', why: 'party quest credit only for a member one step behind the writer (OT3-409)' },
     { key: '[social] inspect', value: so?.inspect ?? 'party', ships: 'party', why: 'who may inspect a character (OT3-450)' },
     { key: '[mail] enabled', value: cfg.mail?.enabled ?? false, ships: false, why: 'letters with items and gold in escrow between characters (OT3-650); a new way for items to move, opened by the maintainer' },
     { key: '[presence] plateLevel', value: pr?.plateLevel ?? 'party', ships: 'party', why: 'who sees a player\'s level on the nameplate (OT3-504)' },

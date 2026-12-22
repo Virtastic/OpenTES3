@@ -1361,7 +1361,7 @@ export class Quests {
     // OT3-676: the enables this stage's result script makes are this character's, whether or not
     // its engine reports them (a ref it holds enabled already reports nothing).
     this.ctx.stageReached?.(player, questId, idx, this.talkingOrJustTalked(player.id) ? 'dialogue' : 'script');
-    if (!regressing) this.creditParty(player, questId, idx, speaker);
+    if (!regressing) this.creditParty(player, questId, idx, speaker, current);
   }
 
   // OT3-90: party credit. A member gets the stage the writer just reached when they are
@@ -1379,6 +1379,8 @@ export class Quests {
   // stage immediately before `idx` in the quest's scanned stage list (or below the first) is
   // moved up; anyone further behind is told to catch up, paid as a helper, and logged
   // (quest.party_credit_gap). Nothing can be skipped, so nothing can be missing.
+  // Finding 471: "behind" is measured from where the WRITER stood, not only on the stage list: a
+  // member at the writer's previous stage or past it skips nothing the writer did not (creditGap).
   // NOT DONE (the other option, for a decision): replay the skipped stages' per-character
   // consequences from the tables (phase-ref-effects.json by stage): facts (disable/enable,
   // move, lock) through the member's own fact writer, topics, and the globals those stages
@@ -1566,7 +1568,7 @@ export class Quests {
     if (live.length > 0) player.peer.sendEvent('DialogueMenus', { menus: live.map(([npc, m]) => ({ npc, ...m })) });
   }
 
-  private creditParty(player: Player, questId: string, idx: number, speaker?: string): void {
+  private creditParty(player: Player, questId: string, idx: number, speaker?: string, writerWas?: number): void {
     const members = this.ctx.partyMembers?.(player.accountKey) ?? [];
     const now = Date.now();
     // OT3-660: a stage the quest's content does not have (a modified client's made-up index) is
@@ -1643,7 +1645,7 @@ export class Quests {
         this.ctx.helperReward?.(player, m, questId, idx);
         continue;
       }
-      const gap = this.creditGap(questId, have, idx);
+      const gap = this.creditGap(questId, have, idx, writerWas);
       if (gap.length > 0) {
         log('info', 'quest.party_credit_gap', { questId, index: idx, have, skipped: gap, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
@@ -1742,23 +1744,33 @@ export class Quests {
    *  refuses any stage in between; this keeps the skips from being jumped under 'any'. */
   private ownStagesCrossed(q: string, have: number, idx: number): number[] {
     if ((this.ctx.partyCreditRule?.() ?? 'any') === 'adjacent') return []; // creditGap refuses it (and says why)
-    const stages = this.ctx.questStages?.(q);
-    if (!stages || stages.length === 0) return [];
-    return stages.filter((s) => s > have && s < idx && this.ctx.alternativeStages?.(q, s, idx) !== true
-      && (this.ctx.dreamStage?.(q, s) === true || this.ctx.bodyStage?.(q, s) === true
-        || this.ctx.journeyStage?.(q, s) === true || this.ctx.choiceStage?.(q, s) === true));
+    return this.stagesBetween(q, have, idx).filter((s) => this.ownStage(q, s));
+  }
+
+  /** The stages strictly between `have` and `idx`. OT3-1463: a stage the content writes INSTEAD of
+   *  idx (the other arm of the same if/else) is not between them: A's unseen kill (90) never passed
+   *  through the seen kill (80). */
+  private stagesBetween(q: string, have: number, idx: number): number[] {
+    return (this.ctx.questStages?.(q) ?? []).filter((s) => s > have && s < idx && this.ctx.alternativeStages?.(q, s, idx) !== true);
+  }
+
+  /** A stage no friend is ever handed: a dream (108), a body-state stage (110), a journey (111), an ending choice (093). */
+  private ownStage(q: string, s: number): boolean {
+    return this.ctx.dreamStage?.(q, s) === true || this.ctx.bodyStage?.(q, s) === true
+      || this.ctx.journeyStage?.(q, s) === true || this.ctx.choiceStage?.(q, s) === true;
   }
 
   /** OT3-278: the stages strictly between `have` and `idx` the 'adjacent' rule would skip
-   *  (empty = may be credited). 'any', or no stage table for the quest, skips nothing. */
-  private creditGap(questId: string, have: number, idx: number): number[] {
+   *  (empty = may be credited). 'any', or no stage table for the quest, skips nothing.
+   *  Finding 471 (OT3-1960): `writerWas` is the stage the writer stood at. A member there or past it
+   *  misses nothing the writer did: the stages between are the quest's other route (TR_Bamz 15/17 on
+   *  12 -> 50), an optional step, or one nothing in the game writes (TR_DBAttack 40). Only a stage
+   *  that is always the member's own still stops them. */
+  private creditGap(questId: string, have: number, idx: number, writerWas?: number): number[] {
     if ((this.ctx.partyCreditRule?.() ?? 'any') !== 'adjacent') return [];
-    const stages = this.ctx.questStages?.(questId.toLowerCase());
-    if (!stages || stages.length === 0) return [];
-    // OT3-1463: a stage the content writes INSTEAD of idx (the other arm of the same if/else) is
-    // not skipped: A's unseen kill (90) never passed through the seen kill (80).
     const q = questId.toLowerCase();
-    return stages.filter((s) => s > have && s < idx && this.ctx.alternativeStages?.(q, s, idx) !== true);
+    const between = this.stagesBetween(q, have, idx);
+    return writerWas !== undefined && have >= writerWas ? between.filter((s) => this.ownStage(q, s)) : between;
   }
 
   // The join-time replay window: JournalSync was sent this long ago at most. Echoes of its

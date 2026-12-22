@@ -23,7 +23,7 @@ Counts: `node tools/scan-quests.mjs --data-dir play/mwdata` (Morrowind + Tribuna
 | 8b | Own engine | **467** | a stage every writer of which starts a quest script credit cannot start for the friend (KarrodMovement), or one waiting on a local the writer's answer set (CO_Estate 40); in the same `journey` list | 14 |
 | 8c | Own day timer | **468** | a stage only a day timer writes, to a member whose character runs that timer | 27 |
 | 9 | Crossing an own stage (rule 'any') | **112** (OT3-1569) | a jump over a stage rules 4, 6, 7 or 8 keep the member's own | the stages after those 198 |
-| 10 | Gap (rule 'adjacent', the default) | OT3-278, OT3-1463 | any stage strictly between member and writer, except the other arm of the same if/else | 63 alternative pairs |
+| 10 | Gap (rule 'adjacent', the default) | OT3-278, OT3-1463, **471** | any stage strictly between member and writer, except the other arm of the same if/else; for a member at the writer's previous stage or past it, only a stage rules 4, 6, 7 or 8 keep their own | 63 alternative pairs |
 
 ## Pass-ons, applied only when the stage IS credited
 
@@ -44,7 +44,7 @@ Counts: `node tools/scan-quests.mjs --data-dir play/mwdata` (Morrowind + Tribuna
 - **A skipped stage's rewards** (items, standing, globals, topics, spells, scripts) are NOT handed. Right: the
   member plays that line themselves later and the engine gives them natively. Handing them early would double them.
 - **A later stage after a skipped one.** Under 'adjacent' (default, both example configs) rule 10 refuses it (the
-  skipped stage is in the gap). Under 'any' it was copied over: **finding 112**, fixed by rule 9.
+  skipped stage is in the gap), unless the writer passed that stage by too (471). Under 'any' it was copied over: **finding 112**, fixed by rule 9.
 - **Chains (094) across a skipped stage.** Rule 3 only decides ending-to-ending; each stage is still checked by
   rules 4-10 on its own, so a chain never carries a member over a dream, body or journey stage.
 - **One line writing several stages where only some are skipped.** 12 writers in retail write a skipped and a

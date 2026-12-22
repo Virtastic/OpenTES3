@@ -9,6 +9,11 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildEffectTables } from '../src/phase/effectcheck';
+import { Quests } from '../src/core/quests';
+import type { Player, Roster } from '../src/core/players';
+import { PlayerStore } from '../src/persist/playerstore';
+import { CellStore } from '../src/persist/cellstore';
+import { tmpDataDir } from './helpers';
 
 const mw = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))]
   .find((d): d is string => !!d && ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].every((f) => existsSync(join(d, f))));
@@ -129,6 +134,39 @@ test('a credited friend knows the topics the credited line gave, so the next ste
 // stranger's kill takes it from everyone for up to 72 h. Items need no row here: loose ones, chests and corpses
 // are each character's own (OT3-165, OT3-82). A script step must run on the player's own engine, and its placed
 // owner's locals must be kept with the character (finding 185).
+// Finding 471 (OT3-1960): two friends side by side play a plan, one of them takes every step. The rule 'adjacent' read the
+// step off the quest's whole stage list, so the other was "too far behind" wherever the plan passes a stage by.
+test('a friend who stood where the writer stood is never told to catch up (finding 471)', { skip }, async () => {
+  const { tables: t } = await data();
+  const dir = tmpDataDir(), players = new PlayerStore(dir, 'w1'), cells = new CellStore(dir);
+  let told = 0;
+  const who = (n: string): Player => ({ id: n === 'a' ? 1 : 2, name: n, accountKey: n, charId: n, rank: 0, inWorld: true, cellKey: '0,0', lastInputAt: Date.now(),
+    peer: { sendEvent: (e: string) => void (e === 'ChatMessage' && n === 'b' && told++) } }) as unknown as Player;
+  const list = [who('a'), who('b')];
+  const has = (m: Map<string, Set<number>> | undefined) => (q: string, i: number): boolean => m?.get(q)?.has(i) === true;
+  const quests = new Quests({ roster: { inWorld: () => list, activeForAccount: (a: string) => list.find((p) => p.accountKey === a) } as unknown as Roster,
+    cells, players, regressAllowed: () => false, partyMembers: () => ['a', 'b'], partyCreditRule: () => 'adjacent', questStages: (q: string) => t.questStages.get(q),
+    alternativeStages: (q: string, x: number, y: number) => t.stageAlternatives.get(q)?.has(`${x}:${y}`) === true,
+    choiceStage: has(t.choiceStages), dreamStage: has(t.dreamStages), bodyStage: has(t.bodyStages), journeyStage: has(t.journeyStages) } as unknown as ConstructorParameters<typeof Quests>[0]);
+  const own = (q: string, i: number): boolean => [t.choiceStages, t.dreamStages, t.bodyStages, t.journeyStages].some((m) => has(m)(q, i));
+  const bad: string[] = [];
+  let steps = 0;
+  for (const p of (await allPlans()).filter((x: any) => x.kind === 'quest' && t.questStages.has(x.id))) {
+    const at: number[] = p.steps.map((s: any) => s.stage).filter((s: any) => s !== undefined);
+    for (let k = 1; k < at.length; k++) {
+      const [was, now] = [at[k - 1]!, at[k]!];
+      if (now <= was || !t.questStages.get(p.id).includes(now) || t.questStages.get(p.id).some((s: number) => s > was && s < now && own(p.id, s))) continue;
+      for (const c of ['a', 'b']) players.update(c, (doc) => { doc.journal = { [p.id]: was }; doc.journalLog = []; }, 'debounced');
+      told = 0; steps++;
+      quests.handleEvent(list[0]!, 'JournalEntry', new Map<string, unknown>([['questId', p.id], ['index', now]]) as never);
+      if (told > 0) bad.push(`${p.id} ${was} -> ${now}`);
+    }
+  }
+  await players.close?.(); await cells.close?.();
+  assert.ok(steps > 1000, `only ${steps} steps checked`);
+  assert.equal(bad.length, 0, `friends in step told to catch up, ${first(bad)}`);
+});
+
 const RUNNER = fileURLToPath(new URL('../../wasm-build/mp-scenarios/_qmrun.mjs', import.meta.url));
 test('strangers and a relog cannot take a plan\'s people, kills or scripts away', { skip: skip || (existsSync(RUNNER) ? false : 'no wasm-build') }, async () => {
   const { t, db } = await data();
