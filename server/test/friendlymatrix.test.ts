@@ -20,6 +20,7 @@ import { Combat } from '../src/core/combat';
 import type { Player, Roster } from '../src/core/players';
 import { pvp } from '../src/plugins/builtin/pvp';
 import { OwnPairs } from '../src/core/pvp-pairs';
+import { log, recentLogs } from '../src/log';
 import type { PluginApi } from '../src/plugins/api';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -320,6 +321,13 @@ test('server: every kind of spell cast at a friend, a stranger and an opponent r
   for (const s of SPELLS) for (const t of ['friend', 'stranger', 'rival'] as Who[]) {
     assert.equal(castReaches(t, [s.index], { id: s.effect.toLowerCase(), beneficial: !s.flag }), reaches(s.reach, t), `my ${s.effect} at the ${t}`);
   }
+});
+
+test('finding 979: a refused blow is in the server log under its own name', () => {
+  const api = { config: { rules: { pvp: false, duels: true, pvpZone: 'all', safeCells: [] } }, log } as unknown as PluginApi;
+  assert.equal(pvp.onPlayerHit!(api, { id: 1, name: 'someone979' } as never, 3, 'CombatSpellHit'), false);
+  const said = recentLogs(200).filter((e) => (e as unknown as { attacker?: string }).attacker === 'someone979');
+  assert.deepEqual(said.map((e) => [e.event, (e as unknown as { name?: string }).name]), [['pvp.blocked', 'CombatSpellHit']]);
 });
 
 test('finding 965: what the spell is decides, not what the client says of it', () => {
