@@ -77,7 +77,7 @@
 
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
-  const S = { worker: null, ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, pfSeen: new Set(), soon: new Map() };
+  const S = { worker: null, ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, pfSeen: new Set(), soon: new Map(), waits: new Map() };
   const SOON_AGAIN_MS = 5000;
 
   // Streaming cost counters, exposed as window.__streamfsStats. Chunk misses block the main thread
@@ -1441,11 +1441,14 @@
     // worker fetches four at a time without standing aside. OT3-762: its textures are urgent too; and
     // a chunk two of its files share is named once. Finding 666: the worker finds those textures itself
     // (sendTexDir), since the page is blocked in the load.
-    // `tag` 'arrival' (finding 924): where the player is put next; arrived() says when all of it is here.
+    // `tag` 'arrival' (finding 924): where the player is put next; 'body:<who>' (finding 927): somebody about to
+    // be shown. arrived(tag) says when all of it is here.
     // `tag` 'area' (OT3-762): the surroundings of a nearby door's exterior landing (counted in
     // stats().pfArea, the chunks it named).
     prefetchPaths(paths, meshes, urgent, tag) {
       if (!S.worker || !paths || !paths.length) return 0;
+      const waited = tag === 'arrival' || String(tag).startsWith('body:');
+      S.waits.delete(tag); // the last request of a name is the one that counts
       const files = [], at = new Map(), scan = [], mine = new Set();
       const add = (src, off, size, isMesh) => {
         let fi = at.get(src.key);
@@ -1470,10 +1473,10 @@
       if (urgent) {
         const m = { prefetch: 1, urgent: 1, files, chunk: CHUNK, meshes: scan, id: ++S.nextId };
         ST.pfUrgent = (ST.pfUrgent || 0) + 1;
-        if (tag === 'arrival') S.arrival = m.id;
+        if (waited) S.waits.set(tag, m.id);
         S.preloads.set(m.id, (d) => {
           S.preloads.delete(m.id);
-          if (S.arrival === m.id) S.arrival = 0;
+          if (S.waits.get(tag) === m.id) S.waits.delete(tag);
           ST.pfFetched = (ST.pfFetched || 0) + (d.fetched || 0);
           for (const k of d.named || []) S.pfSeen.add(k);
           for (const k of d.lost || []) S.pfSeen.delete(k);
@@ -1490,10 +1493,10 @@
       return live.reduce((n, f) => n + f.offs.length, 0);
     },
 
-    /** Finding 924: is the place the player is about to be put in (tag 'arrival') here, its textures too? Yes when
-     *  none was named, and when this browser can keep nothing (no file store, the cache given up as too slow):
+    /** Finding 924: is the place the player is about to be put in (tag 'arrival'), or a body (finding 927), here,
+     *  its textures too? Yes when none was named, and when this browser can keep nothing (no file store, the cache given up as too slow):
      *  waiting would only fetch it all twice. */
-    arrived() { return S.arrival && !(ST.cacheSlow && ST.store !== 'file') ? 0 : 1; },
+    arrived(tag = 'arrival') { return S.waits.has(tag) && !(ST.cacheSlow && ST.store !== 'file') ? 0 : 1; },
 
     // Which chunks the engine read while recording, as [{path, offs}] -- the list preload() takes.
     // Recording starts at init and ends with record(false) (index.html: when the boot is released).

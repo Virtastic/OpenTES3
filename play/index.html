@@ -4086,18 +4086,23 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      if (/[?&]voicewait=0\b/.test(location.search) || !window.StreamFS || !StreamFS.soon) return 1;
      return StreamFS.soon(path);
    },
-   __omwPrefetch: function(text, mode){
+   __omwPrefetch: function(text, mode, who){
      try {
        if (mode === 2 && /[?&]pfarea=0\b/.test(location.search)) return;
        // OT3-1697: mode 3 = where a trip may take the player: the rows of the Travel window, the Recall mark, the
        // place a party leader went to (Scene::prefetchDestination). ?pftravel=0 drops them (A/B).
        if (mode === 3 && /[?&]pftravel=0\b/.test(location.search)) return;
-       if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, mode === 1 || mode === 4, mode === 2 ? 'area' : mode === 3 ? 'trip' : mode === 4 ? 'arrival' : undefined);
+       if (mode === 5 && /[?&]bodywait=0\b/.test(location.search)) return; // finding 927: as before, for a comparison
+       if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, mode === 1 || mode === 4 || mode === 5, mode === 2 ? 'area' : mode === 3 ? 'trip' : mode === 4 ? 'arrival' : mode === 5 ? 'body:' + who : undefined);
      } catch (e) {}
    },
    // Finding 924: mode 4 = the place a returning character is put in next; the engine waits for this (bootroom.lua).
    __omwArrived: function(){
      return window.StreamFS && StreamFS.arrived ? StreamFS.arrived() : 1;
+   },
+   // Finding 927: mode 5 = somebody about to be shown, or their new gear; the game shows it when it is here (bodywait.lua).
+   __omwBodyHere: function(who){
+     return window.StreamFS && StreamFS.arrived ? StreamFS.arrived('body:' + who) : 1;
    },
    monitorRunDependencies: function(left){
      window.__omwDepsLeft = left;

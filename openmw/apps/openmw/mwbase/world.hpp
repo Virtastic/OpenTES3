@@ -534,6 +534,13 @@ namespace MWBase
         /// that load reads to the page now, urgently. Module.__omwArrived says when it is here (browser build only).
         virtual void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos) = 0;
 
+        /// OT3-2279: actors no cell's list names: name to the page what these records (an NPC, a creature, a levelled
+        /// list) load, each wearing \a worn. With a \a key they are about to be shown: urgently, and
+        /// Module.__omwBodyHere(key) says when all of it is here; without one, in the background (browser build only).
+        virtual void prefetchBodies(
+            const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn, const std::string& key)
+            = 0;
+
         enum DetectionType
         {
             Detect_Enchantment,

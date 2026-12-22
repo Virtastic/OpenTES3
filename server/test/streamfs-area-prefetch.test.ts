@@ -104,8 +104,8 @@ test('OT3-762: an area prefetch is background (queued, one at a time) and counte
 /** index.html's Module.__omwPrefetch, run against a recording StreamFS. */
 function omwPrefetch(search: string) {
   const html = readFileSync(HTML, 'utf8');
-  const m = /__omwPrefetch: (function\(text, mode\)\{[\s\S]*?\n   \}),\n/.exec(html);
-  assert.ok(m, 'index.html: __omwPrefetch(text, mode) not found');
+  const m = /__omwPrefetch: (function\(text, mode, who\)\{[\s\S]*?\n   \}),\n/.exec(html);
+  assert.ok(m, 'index.html: __omwPrefetch(text, mode, who) not found');
   const calls: unknown[][] = [];
   const window = { StreamFS: { prefetchPaths: (...a: unknown[]) => { calls.push(a); return 1; } } };
   const fn = vm.runInNewContext(`(${m[1]!})`, { window, StreamFS: window.StreamFS, location: { search }, String });

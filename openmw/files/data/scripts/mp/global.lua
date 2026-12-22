@@ -628,6 +628,7 @@ local function pushEquipmentToPuppet(id)
     local p = puppets[id]
     local eq = remoteIdentity[id] and remoteIdentity[id].equipment
     if not p or not p.obj:isValid() or not eq then return end
+    if not kit.bodyHere(id, p.rec, 'gear') then return end -- finding 927: what they have on stays until then
     local inventory = types.Actor.inventory(p.obj)
     local effective = {}
     for slot, recordId in pairs(eq.slots or {}) do
@@ -836,6 +837,7 @@ local function spawnPuppet(id, pose)
     local name = rosterName(id) or string.format('player %d', math.floor(tonumber(id) or 0))
     local recordId = puppetRecordId(id, name)
     if not recordId then return end
+    if not kit.bodyHere(id, recordId, 'spawn') then return end -- finding 927: bodyTick spawns it
     local obj = world.createObject(recordId)
     -- OT3-278: THE CELL NAME CAME OFF THE WIRE. An unknown interior (or a malformed pose) threw
     -- here, before the row below existed: the rest of MP_MoveBatch was lost for every later
@@ -860,7 +862,7 @@ local function spawnPuppet(id, pose)
         retry.remove(obj)
         return
     end
-    puppets[id] = { obj = obj, name = name }
+    puppets[id] = { obj = obj, name = name, rec = recordId }
     puppetBodies[obj.id] = id
     plateState.dirty = true -- OT3-1066: the plate follows the NEW body (pushNameplates signs it)
     -- OT3-283: the engine maps this body to its player, so a kill or hit it lands hands that
@@ -897,6 +899,8 @@ end
 local function rebuildPuppet(id)
     local p = puppets[id]
     if not p or not p.obj:isValid() then return end
+    local look = not mp.isSystem() and puppetRecordId(id, rosterName(id) or p.name) -- as spawnPuppet names it
+    if look and not kit.bodyHere(id, look, 'look') then return end -- finding 927: the old body stands until then
     -- WHERE IT IS GOING, not where it stood: obj.position lags a teleport still in flight (or
     -- queued in retry.lua), and the owner's last pose is newer than the body. Read before the
     -- despawn, which drops the queued move.
@@ -922,6 +926,28 @@ local function rebuildPuppet(id)
         print(string.format('[mp] avatar #%s rebuilt: carried hp=%.0f mp=%.0f ft=%.0f damage=%s at %.0f,%.0f,%.0f', tostring(id),
             (d.hp and d.hp.c) or -1, (d.mp and d.mp.c) or -1, (d.ft and d.ft.c) or -1,
             #dmg > 0 and table.concat(dmg, ',') or 'none', pos.x, pos.y, pos.z))
+    end
+end
+
+-- finding 927 (bodywait.lua): may this player be shown so, wearing what they wear? The peer never waits: its
+-- avatar is the simulation, not a picture.
+kit.bodywait = require('scripts.mp.bodywait')
+function kit.bodyHere(id, look, what)
+    if mp.isSystem() or not mp.prefetchBody then return true end
+    local worn = {}
+    local eq = remoteIdentity[id] and remoteIdentity[id].equipment
+    for _, rec in pairs(eq and eq.slots or {}) do worn[#worn + 1] = tostring(worldmp.toLocal(rec)) end
+    return kit.bodywait.here(mp, core.getRealTime(), id, look, worn, what)
+end
+
+function kit.bodyTick()
+    for _, w in ipairs(kit.bodywait.due(mp, core.getRealTime())) do
+        print(string.format('[mp] player #%s: %s read ahead for %.1f s', guard.int(w.id), w.what, w.waited))
+        if puppets[w.id] then
+            if w.what == 'gear' then pushEquipmentToPuppet(w.id) else rebuildPuppet(w.id) end
+        elseif lastPose[w.id] then
+            spawnPuppet(w.id, lastPose[w.id])
+        end
     end
 end
 
@@ -4934,6 +4960,7 @@ return guard.script({
             tickStep('restoreTick', restoreTick)
             tickStep('restorePositionTick', function() restorePositionTick(core.getRealTime()) end)
             tickStep('bootRoomTick', kit.bootRoomTick) -- finding 924
+            tickStep('bodyTick', kit.bodyTick) -- finding 927
             tickStep('landingTick', kit.landingTick) -- finding 803
             tickStep('bootQuietTick', function() bootQuietTick(core.getRealTime()) end) -- finding 400
             tickStep('puppetTick', puppetTick)

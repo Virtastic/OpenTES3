@@ -3554,6 +3554,14 @@ namespace MWWorld
 #endif
     }
 
+    void World::prefetchBodies([[maybe_unused]] const std::vector<ESM::RefId>& records,
+        [[maybe_unused]] const std::vector<ESM::RefId>& worn, [[maybe_unused]] const std::string& key)
+    {
+#ifdef __EMSCRIPTEN__
+        mWorldScene->prefetchBodies(records, worn, key);
+#endif
+    }
+
     void World::updateWeather(float duration, bool paused)
     {
         bool isExterior = isCellExterior() || isCellQuasiExterior();

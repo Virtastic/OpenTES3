@@ -32892,6 +32892,68 @@ do
   package.loaded['scripts.mp.bootquiet'] = nil
 end
 
+print('finding 927: a friend comes into view, or changes their gear, when their files are here')
+do
+  package.loaded['scripts.mp.bodywait'] = nil
+  local okB, bw = pcall(require, 'scripts.mp.bodywait')
+  check('finding 927: bodywait.lua is there', okB, tostring(bw))
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local function cut(from)
+    local a = g:find(from, 1, true)
+    local b = a and g:find('\nend\n', a, true)
+    return a and b and g:sub(a, b + 4) or ''
+  end
+  local ask, tick = cut('function kit.bodyHere('), cut('function kit.bodyTick(')
+  check('finding 927: global.lua asks and comes back to it', ask ~= '' and tick ~= '')
+  local function order(fn, first, second)
+    local body = cut(fn)
+    local a, b = body:find(first, 1, true), body:find(second, 1, true)
+    return a ~= nil and b ~= nil and a < b
+  end
+  check('finding 927: no body is made before its files are here', order('local function spawnPuppet(', "kit.bodyHere(id, recordId, 'spawn')", 'world.createObject(recordId)'))
+  check('finding 927: the old gear stays on until the new is here', order('local function pushEquipmentToPuppet(', "kit.bodyHere(id, p.rec, 'gear')", "sendEvent('MP_Equip'"))
+  check('finding 927: the old look stays until the new is here', order('local function rebuildPuppet(', "'look')", 'despawnPuppet(id)'))
+  check('finding 927: it is asked again in the tick', g:find("tickStep('bodyTick', kit.bodyTick)", 1, true) ~= nil)
+  local fn = okB and ask ~= '' and tick ~= '' and loadstring('local kit = { bodywait = ... }\n' .. ask .. tick .. 'return kit\n')
+  check('finding 927: they compile', type(fn) == 'function')
+  if type(fn) == 'function' then
+    local now, peer, bytes, named, did = 50, false, false, {}, {}
+    local identity, puppets, pose = { [7] = { equipment = { slots = { [1] = 'srv:9', [2] = 'iron_helmet' } } } }, {}, { [7] = { x = 1, y = 2, z = 3 } }
+    setfenv(fn, setmetatable({
+      core = { getRealTime = function() return now end }, remoteIdentity = identity, puppets = puppets, lastPose = pose,
+      worldmp = { toLocal = function(r) return r == 'srv:9' and 'Generated:3' or r end }, guard = { int = tostring }, print = function() end,
+      mp = { isSystem = function() return peer end, bodyHere = function() return bytes end,
+        prefetchBody = function(key, look, worn) named[#named + 1] = { key = key, look = look, worn = table.concat(worn, ',') } end },
+      spawnPuppet = function(id) did[#did + 1] = 'spawn' .. id end, rebuildPuppet = function(id) did[#did + 1] = 'look' .. id end,
+      pushEquipmentToPuppet = function(id) did[#did + 1] = 'gear' .. id end,
+    }, { __index = SANDBOX_G }))
+    local kit = fn(bw)
+    check('finding 927: not here: they wait', kit.bodyHere(7, 'rec1', 'spawn') == false)
+    check('finding 927: the body is named once, with what it wears', #named == 1 and named[1].look == 'rec1' and named[1].worn == 'Generated:3,iron_helmet')
+    check('finding 927: each further pose only asks', kit.bodyHere(7, 'rec1', 'spawn') == false and #named == 1)
+    kit.bodyTick()
+    check('finding 927: nothing yet', #did == 0)
+    bytes = true; kit.bodyTick(); kit.bodyTick()
+    check('finding 927: here: the body comes without another pose, once', table.concat(did, ' ') == 'spawn7')
+    check('finding 927: and the spawn goes through', kit.bodyHere(7, 'rec1', 'spawn') == true and kit.bodyHere(7, 'rec1', 'gear') == true and #named == 1)
+    puppets[7] = { rec = 'rec1' }
+    bytes, did = false, {}
+    identity[7].equipment = { slots = { [1] = 'daedric_cuirass' } }
+    check('finding 927: new armour is named and waits', kit.bodyHere(7, 'rec1', 'gear') == false and #named == 2 and named[2].worn == 'daedric_cuirass')
+    check('finding 927: a new look meanwhile takes the gear along', kit.bodyHere(7, 'rec2', 'look') == false and #named == 3 and named[3].worn == 'daedric_cuirass')
+    check('finding 927: the old look asking for the gear does not start it again', kit.bodyHere(7, 'rec1', 'gear') == false and #named == 3)
+    now = now + bw.WAIT_S + 1
+    kit.bodyTick()
+    check('finding 927: a slow line does not hide a friend for long', table.concat(did, ' ') == 'look7' and kit.bodyHere(7, 'rec2', 'look') == true)
+    did = {}; pose[7] = nil; puppets[7] = nil
+    kit.bodyHere(8, 'rec1', 'spawn'); bytes = true; kit.bodyTick()
+    check('finding 927: somebody who left meanwhile does not come back', #did == 0)
+    peer = true
+    check('finding 927: the simulator never waits', kit.bodyHere(9, 'rec1', 'spawn') == true and #named == 4)
+  end
+  package.loaded['scripts.mp.bodywait'] = nil
+end
+
 print('finding 924: a returning character waits in the boot room until home is read ahead, and never stays there')
 do
   package.loaded['scripts.mp.bootroom'] = nil

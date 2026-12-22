@@ -618,6 +618,8 @@ namespace MWWorld
         void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole) override;
 
         void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos) override;
+        void prefetchBodies(const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn,
+            const std::string& key) override;
 
         /// List all references (filtered by \a type) detected by \a ptr. The range
         /// is determined by the current magnitude of the "Detect X" magic effect belonging to \a type.

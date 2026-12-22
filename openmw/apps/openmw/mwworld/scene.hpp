@@ -88,6 +88,8 @@ namespace MWWorld
         // OT3-1697: see MWBase::World::prefetchDestination.
         void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole);
         void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos);
+        void prefetchBodies(
+            const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn, const std::string& key);
         /// The player waits in MWMP::kBootRoom, until the next cell load: nothing around it is worth fetching.
         void setBootRoom() { mBootRoom = true; }
 #endif

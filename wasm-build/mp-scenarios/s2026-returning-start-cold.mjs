@@ -29,7 +29,7 @@ export const archiveReads = (rows, until) => rows.filter((m) => m[0] < until && 
   .reduce((o, m) => ({ n: o.n + 1, ms: Math.round(o.ms + m[1]) }), { n: 0, ms: 0 });
 
 /** The cells player `id` was recorded in, in order, from the server's log lines. */
-export const cellsOf = (lines, id) => lines.map((l) => { try { return JSON.parse(l); } catch { return null; } })
+export const cellsOf = (lines, id) => lines.map((l) => { try { return JSON.parse(l.slice(l.indexOf('{'))); } catch { return null; } })
   .filter((e) => e && e.event === 'player.cell_change' && Number(e.id) === id).map((e) => String(e.cellKey));
 
 /** null when the two passes are what they should be, else why not. */

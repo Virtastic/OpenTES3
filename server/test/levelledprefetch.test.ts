@@ -100,9 +100,7 @@ test('OT3-1089: every creature a levelled list can roll is named, sublists inclu
 
 test('OT3-1089: collectCellFiles names a levelled creature ref\'s creatures and an actor model\'s .kf', existsSync(SCENE) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
   const scene = readFileSync(SCENE, 'utf8');
-  const body = scene.slice(scene.indexOf('void Scene::collectCellFiles('));
-  const end = body.indexOf('#endif');
-  const fn = body.slice(0, end);
+  const fn = scene.slice(scene.indexOf('void collectRefModels('), scene.indexOf('bool removeFromSorted('));
   srcMatch(scene, /#include "\.\.\/mwmp\/levelledprefetch\.hpp"/);
   srcMatch(fn, /ptr\.getType\(\) == ESM::CreatureLevList::sRecordId/);
   srcMatch(fn, /MWMP::forEachLevelledLeaf\(/);
@@ -111,5 +109,5 @@ test('OT3-1089: collectCellFiles names a levelled creature ref\'s creatures and 
   srcMatch(fn, /kf \+= "\.kf"/);
   srcMatch(fn, /vfs->exists\(/);
   // The levelled expansion is after the paged-only return: a ring cell names no actors.
-  assert.ok(fn.indexOf('if (pagedOnly') < fn.indexOf('ESM::CreatureLevList::sRecordId'));
+  srcMatch(scene.slice(scene.indexOf('void Scene::collectCellFiles(')), /if \(pagedOnly[\s\S]{0,400}return true;\s*collectRefModels\(store, ptr, models\);[\s\S]{0,80}nameModels\(models, seen, out\);/);
 });

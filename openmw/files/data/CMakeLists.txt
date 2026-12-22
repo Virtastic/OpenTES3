@@ -159,6 +159,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/pickpocket.lua
     scripts/mp/restoregate.lua
     scripts/mp/bootquiet.lua
+    scripts/mp/bodywait.lua
     scripts/mp/bootroom.lua
     scripts/mp/chargenseal.lua
     scripts/mp/socialchan.lua

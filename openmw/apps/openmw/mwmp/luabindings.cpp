@@ -1306,6 +1306,22 @@ namespace MWMP
             return true;
 #endif
         };
+        // OT3-2279 (bodywait.lua): name the files of a player's body, or of new gear on it, to the page; bodyHere(key):
+        // are they here? Always, where no page streams the game files.
+        api["prefetchBody"] = [](const std::string& key, std::string_view look, const sol::table& worn) {
+            std::vector<ESM::RefId> items;
+            for (const auto& [_, v] : worn)
+                if (v.is<std::string>())
+                    items.push_back(ESM::RefId::deserializeText(v.as<std::string>()));
+            MWBase::Environment::get().getWorld()->prefetchBodies({ ESM::RefId::deserializeText(look) }, items, key);
+        };
+        api["bodyHere"] = []([[maybe_unused]] const std::string& key) {
+#ifdef __EMSCRIPTEN__
+            return EM_ASM_INT({ return Module.__omwBodyHere ? Module.__omwBodyHere(UTF8ToString($0)) : 1; }, key.c_str()) != 0;
+#else
+            return true;
+#endif
+        };
         // The skill books this character has read (OT3-16). NpcStats only, so every relog let
         // each book raise its skill again. usedIds hands out the set; markUsed puts one back.
         api["usedIds"] = [](sol::this_state state) {
