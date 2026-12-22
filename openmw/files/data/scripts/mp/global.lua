@@ -1396,11 +1396,22 @@ local function restoreTick()
     -- Creating the item before its record exists loses it. Wait for the registry, bounded:
     -- a record the server no longer has must not hold the whole restore hostage.
     local now = core.getRealTime()
+    -- Finding 627: every part of the record that names one, not only the pack: with nothing made in
+    -- the pack, a made spell in the book, on a quick key, readied or still running went out under an
+    -- id this engine did not know yet, and was dropped. MP_RestoreDone ends the wait early: the
+    -- server has sent every record it has by then (finding 609).
     restoreWaitUntil = restoreWaitUntil or (now + 8)
-    if now < restoreWaitUntil then
-        for _, entry in ipairs(pendingRestore.inventory or {}) do
-            local id = tostring(entry.id or '')
-            if id:sub(1, 3) == 'mp_' and not worldmp.isNetRecord(id) then return end
+    if now < restoreWaitUntil and not kit.restoreSetIn then
+        local function owed(v)
+            if type(v) == 'string' then return v:sub(1, 3) == 'mp_' and not worldmp.isNetRecord(v) end
+            if type(v) ~= 'table' then return false end
+            for _, x in pairs(v) do
+                if owed(x) then return true end
+            end
+            return false
+        end
+        for _, part in ipairs({ 'inventory', 'equipment', 'spells', 'quickKeys', 'selection', 'actives' }) do
+            if owed(pendingRestore[part]) then return end
         end
     end
     restoreWaitUntil = nil
@@ -1911,6 +1922,7 @@ local function start()
             wasJoined = true
             -- OT3-1063 (finding 022): our id in the engine's party table (PartyState may come first).
             if not mp.isSystem() then pcall(mp.setLocalPlayer, net.playerId or 0) end
+            kit.restoreSetIn = false -- finding 627: this session's records are still to come
             -- OT3-987: whether this welcome carried a record, for identity.lua (player context):
             -- its appearance waits for that record to be applied instead of sending the boot
             -- template's look. Written here, in the call that makes the session Joined, so the
@@ -2271,6 +2283,7 @@ local eventHandlers = {
     -- OT3-278 (state F9): the server has sent the whole restore set (after GlobalScriptsSync).
     MP_RestoreDone = function()
         quests.applyStoredTail() -- finding 1157: what this page's storage still held, before the scripts run
+        kit.restoreSetIn = true -- finding 627: no record the login waits for is still on its way
         quests.itemVarsReady() -- finding 594: what an item's script holds is filed from here on
         toPlayer('MP_ScriptGate', { done = true })
         av.holdPreRestoreToggles(false) -- OT3-1580: scripts run on the restored state from here

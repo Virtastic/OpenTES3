@@ -33494,6 +33494,63 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+print('OT3-1063 finding 627: the login restore waits for every self-made thing the record names, not only the pack\'s (global.lua)')
+do
+  local function rig(record)
+    package.loaded['scripts.mp.world'] = nil
+    stubs.install({})
+    local known, now, given = {}, 100, nil
+    local kit = {}
+    local names = {
+      playerScript = function() return { sendEvent = function(_, name, body) if name == 'MP_ApplyRecord' then given = body end end } end,
+      guard = freshGuard(), kit = kit, core = { getRealTime = function() return now end },
+      mp = { set = function() end, isSystem = function() return false end }, json = { encode = function() return '{}' end },
+      worldmp = { isNetRecord = function(id) return known[id] ~= nil end, toLocal = function(id) return known[id] or id end, handlers = { MP_WorldMapExplored = function() end } },
+      types = { Actor = { inventory = function() return { getAll = function() return {} end, countOf = function() return 0 end } end } },
+      reconcile = { reconcileInventory = function() return { added = 0, removed = 0 } end },
+      world = {}, cellExists = function() return true end, teleportPlayerTo = function() end, RESTORE_HOLD_SECONDS = 5,
+      quests = { restoreStanding = function() end }, notice = function() end, restoreWaitUntil = false,
+      net = { characterId = 'c1' }, restoreNames = false,
+    }
+    local fn, e = excerpt('./openmw/files/data/scripts/mp/global.lua', 'local function restoreTick()\n', '\n-- OT3-99: nameplates.', nil, 'return restoreTick', names)
+    if not fn then check('finding 627: restoreTick is where this test expects it', false, tostring(e)) return end
+    local tick = fn()
+    e.pendingRestore, e.restoreWaitUntil = record, nil
+    return { tick = function(at) now = at or now; captureLog(tick) end, given = function() return given end, know = function(id, l) known[id] = l end, kit = kit }
+  end
+  local function waits(what, record, read)
+    local r = rig(record)
+    if not r then return end
+    r.tick(100)
+    local early = r.given()
+    r.know('mp_spell_3', 'Generated:0x5')
+    r.tick(100.2)
+    check('finding 627: ' .. what .. ' waits for its record and gets it', early == nil and r.given() ~= nil and read(r.given()) == 'Generated:0x5',
+      (early and 'forwarded at once with ' .. tostring(read(early)) or 'waited') .. ', then ' .. tostring(r.given() and read(r.given())))
+  end
+  waits('a made spell in the book', { spells = { 'fireball', 'mp_spell_3' } }, function(r) return r.spells[2] end)
+  waits('a made spell on a quick key', { quickKeys = { { type = 3 }, { type = 1, id = 'mp_spell_3' } } }, function(r) return r.quickKeys[2].id end)
+  waits('a made spell that is readied', { selection = { spell = 'mp_spell_3' } }, function(r) return r.selection.spell end)
+  waits('a made spell still running', { actives = { { id = 'mp_spell_3', effects = { 0 } } } }, function(r) return r.actives[1].id end)
+  local r = rig({ spells = { 'fireball' }, quickKeys = { { type = 1, id = 'fireball' } } })
+  if r then
+    r.tick(100)
+    check('finding 627: a record with nothing made in it is not held up', r.given() ~= nil)
+    r = rig({ spells = { 'mp_spell_9' } }) -- a record the server no longer has
+    r.tick(100); r.tick(101)
+    local held = r.given() == nil
+    r.kit.restoreSetIn = true -- MP_RestoreDone: everything the server had was sent before it
+    r.tick(101.1)
+    check('finding 627: one the server no longer has holds the login up only until the server is done', held and r.given() ~= nil)
+    r = rig({ spells = { 'mp_spell_9' } })
+    r.tick(100); r.tick(108.5)
+    check('finding 627: ...and never longer than 8 s', r.given() ~= nil)
+  end
+  local g = globalSrc()
+  check('finding 627: MP_RestoreDone says so, and a new session starts over', g:find('MP_RestoreDone = function()\n        kit.restoreSetIn = true', 1, true) ~= nil
+    and g:find('kit.restoreSetIn = false', 1, true) ~= nil)
+end
+
 print('OT3-1063 finding 558: a place marked on the map (ShowMap) goes to the server and comes back at the next login (world.lua)')
 do
   local function fresh()
