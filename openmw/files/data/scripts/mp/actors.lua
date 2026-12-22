@@ -1697,6 +1697,13 @@ actors.handlers.MP_ActorAuthorityInfo = function(data)
     end
 end
 
+-- Finding 1406: a pose reaches its copy in the frame it came in. An event a global script sends is handled a
+-- frame later, and at 10 fps that is another tenth of a second before a copy hears that its NPC has stopped.
+-- A body that got its script just now (`known` false) takes the ordinary way: the engine attaches it first.
+function actors.sendPose(obj, e, known)
+    if not (known and mp.sendPose and mp.sendPose(obj, e)) then obj:sendEvent('MP_Pose', e) end
+end
+
 -- ActorMoveBatch arrives decoded (like MP_MoveBatch) as an array of {ref,x,y,z,yaw,pitch,
 -- flags,animVel}; route each to its ref-keyed puppet.
 actors.handlers.MP_ActorMoveBatch = function(batch)
@@ -1746,7 +1753,7 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
             -- OT3-903: the holder's z beside the drawn one, for the probe (row.hz): a copy drawn
             -- under its floor says whether the holder's body is there too.
             if puppetActors[key] and type(e.z) == 'number' then puppetActors[key].hz = e.z end
-            pcall(function() obj:sendEvent('MP_Pose', e) end)
+            pcall(actors.sendPose, obj, e, row ~= nil and puppetActors[key] == row)
         end
     end) end
 end

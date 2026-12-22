@@ -305,6 +305,7 @@ end
 function ghosts.pose(e, now)
     local g = actorsG[e.net]
     if not g or g.ending then return end
+    local known = g.obj ~= nil
     if not g.obj then
         local src = g.ref and resolveRef({ ref = g.ref })
         local cell = src and src.cell
@@ -317,6 +318,7 @@ function ghosts.pose(e, now)
     if not valid(g.obj) then return end
     e.t = now
     e.actorKey = string.format('g:%.0f', g.gid)
+    if known and mp.sendPose and mp.sendPose(g.obj, e) then return end -- in this frame (finding 1406, actors.sendPose)
     pcall(function() g.obj:sendEvent('MP_Pose', e) end)
 end
 

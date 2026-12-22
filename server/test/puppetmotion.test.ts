@@ -51,3 +51,54 @@ test('1405: the physics scheduler sets it and mp.puppetState hands it to the scr
   const puppet = readFileSync(join(APPS, '..', '..', 'files', 'data', 'scripts', 'mp', 'puppet.lua'), 'utf8');
   srcMatch(puppet, /flying, stance, magicHits, lag = mp\.puppetState\(self\)/, 'puppet.lua reads it');
 });
+
+// Finding 1406: a pose a global script passes on is there in this frame, and never before an event for the same
+// body that was sent earlier. The real LuaEvents::addLocalEventThisFrame, on a stand-in for its class.
+test('1406: a pose reaches its body in the frame it came in, and overtakes nothing meant for that body', opts, () => {
+  const src = readFileSync(join(APPS, 'mwlua', 'luaevents.cpp'), 'utf8');
+  const from = src.indexOf('    void LuaEvents::addLocalEventThisFrame(Local event)');
+  assert.ok(from > 0, 'luaevents.cpp has addLocalEventThisFrame');
+  const fn = src.slice(from, src.indexOf('\n    }\n', from) + 7);
+  srcMatch(src, /mHandlingGlobalEvents = true;\s+for \(const Global& e : mGlobalEventBatch\)[^;]+;[^\n]*\s+mHandlingGlobalEvents = false;/,
+    'only while the global events are handled');
+  const dir = tmpDir('luaevents-');
+  try {
+    writeFileSync(join(dir, 't.cpp'), `
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+struct LuaEvents
+{
+    struct Local { int mDest; const char* mEventName; };
+    std::vector<Local> mNewLocalEventBatch, mLocalEventBatch;
+    bool mHandlingGlobalEvents = false;
+    void addLocalEventThisFrame(Local event);
+};
+${fn}
+int main()
+{
+    LuaEvents e;
+    e.addLocalEventThisFrame({ 1, "outside" }); // not while global events are handled
+    e.mNewLocalEventBatch.clear();
+    e.mHandlingGlobalEvents = true;
+    e.mLocalEventBatch.push_back({ 1, "earlier" });
+    e.addLocalEventThisFrame({ 1, "pose" });
+    e.mNewLocalEventBatch.push_back({ 2, "detach" });
+    e.addLocalEventThisFrame({ 2, "pose2" });
+    e.addLocalEventThisFrame({ 3, "pose3" });
+    for (auto& x : e.mLocalEventBatch) std::printf("%s ", x.mEventName);
+    std::printf("| ");
+    for (auto& x : e.mNewLocalEventBatch) std::printf("%s ", x.mEventName);
+}
+`);
+    const exe = join(dir, 't');
+    const cc = spawnSync(CXX, ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-o', exe, join(dir, 't.cpp')], { encoding: 'utf8' });
+    assert.equal(cc.status, 0, String(cc.stderr).slice(0, 2000));
+    assert.equal(spawnSync(exe, { encoding: 'utf8' }).stdout, 'earlier pose pose3 | detach pose2 ');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const bind = readFileSync(join(MWMP, 'luabindings.cpp'), 'utf8');
+  srcMatch(bind, /api\["sendPose"\][\s\S]{0,300}addLocalEventThisFrame\(\{ dest\.id\(\), "MP_Pose"/, 'mp.sendPose uses it');
+});

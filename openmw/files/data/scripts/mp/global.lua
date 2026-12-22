@@ -2124,7 +2124,7 @@ end
 -- One pose of a batch, to its puppet (MP_MoveBatch below; it runs for every player in view at every
 -- batch, so it makes no closure of its own). kit.route: what the batch's poses share.
 kit.route = { now = 0, cutoff = 0, midR2 = 0, nearLeft = 0 }
-function kit.sendPose(obj, e) obj:sendEvent('MP_Pose', e) end
+kit.sendPose = actors.sendPose -- finding 1406: in this frame, unless the body is new
 function kit.routePose(e, d2)
     if e.id ~= net.playerId then
         lastPose[e.id] = { x = e.x, y = e.y, z = e.z }
@@ -2138,7 +2138,8 @@ function kit.routePose(e, d2)
         -- MP_PlayerCellChange checks visibility, a move batch does not. That is how a
         -- stranger materialises in your Imperial Prison Ship mid-character-creation,
         -- standing among the actors whose scripts drive the opening.
-        if not puppets[e.id] and not isChargenCell(ownCellKeyCache) then
+        local before = puppets[e.id]
+        if not before and not isChargenCell(ownCellKeyCache) then
             spawnPuppet(e.id, e)
         end
         local p = puppets[e.id]
@@ -2171,7 +2172,7 @@ function kit.routePose(e, d2)
             -- The throw took the whole MoveBatch handler down mid-batch, so every
             -- player after this one in the same batch stopped being routed poses at
             -- all. Drop the stale entry instead: the next batch respawns the puppet.
-            if not pcall(kit.sendPose, p.obj, e) then
+            if not pcall(kit.sendPose, p.obj, e, p == before) then
                 pcall(function() puppetBodies[p.obj.id] = nil end)
                 puppets[e.id] = nil
                 plateState.dirty = true -- OT3-1066: no plate left on the stale handle

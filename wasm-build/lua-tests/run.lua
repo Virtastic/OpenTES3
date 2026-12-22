@@ -10024,15 +10024,20 @@ do
   local r1 = r0 and select(2, g:find('\nend\n', g:find('function kit.routePose(', r0, true), true))
   local puppetsR, sent, spawned, tiersR = {}, {}, {}, {}
   local dirty = {}
-  local mkR = r0 and r1 and loadstring('local puppets, puppetBodies, lastPose, lastFlags, jumpEdges, tierSeen, plateState, spawnPuppet = ...\n'
-    .. "local kit, net, mp = {}, { playerId = 1, flags = {} }, { isSystem = function() return false end }\n"
+  local aR = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  local s0 = aR:find('function actors.sendPose(', 1, true)
+  local quick, inFrame = {}, false -- finding 1406: poses the engine took for this frame (mp.sendPose)
+  local mkR = r0 and r1 and s0 and loadstring('local puppets, puppetBodies, lastPose, lastFlags, jumpEdges, tierSeen, plateState, spawnPuppet, mpR = ...\n'
+    .. "local kit, net, mp, actors = {}, { playerId = 1, flags = {} }, mpR, {}\n"
+    .. aR:sub(s0, select(2, aR:find('\nend\n', s0, true)))
     .. "local isChargenCell, ownCellKeyCache = function() return false end, '0,0'\n"
     .. "local TIER_NEAR, TIER_MID, TIER_FAR = 0, 1, 2\nlocal TIER_NAME = { [0] = 'near', [1] = 'mid', [2] = 'far' }\n"
     .. g:sub(r0, r1) .. '\nreturn kit')
   check('MP_MoveBatch routes a pose where this test expects it', mkR ~= nil)
   local function bodyR(id) return { obj = { id = 'b' .. id, isValid = function() return true end,
     sendEvent = function(o, name, e) if o.stale then error('no script') end sent[id] = (name == 'MP_Pose') and e or nil end } } end
-  local kitR = mkR(puppetsR, {}, {}, {}, {}, tiersR, dirty, function(id) spawned[#spawned + 1] = id; puppetsR[id] = bodyR(id) end)
+  local kitR = mkR(puppetsR, {}, {}, {}, {}, tiersR, dirty, function(id) spawned[#spawned + 1] = id; puppetsR[id] = bodyR(id) end,
+    { isSystem = function() return false end, sendPose = function(o, e) if inFrame then quick[#quick + 1] = o.id; return true end end })
   local function batchR(n, cap, d2)
     kitR.route.now, kitR.route.cutoff, kitR.route.midR2, kitR.route.nearLeft = 12.5, 100, 400, cap
     for id = 1, n do kitR.routePose({ id = id, x = id, y = 0, z = 0, flags = 0 }, d2(id)) end
@@ -10046,6 +10051,12 @@ do
   puppetsR[4].obj.stale = true
   batchR(9, 3, function() return 1 end)
   check('...and a stale handle drops that player alone, its plate too', puppetsR[4] == nil and dirty.dirty == true and sent[9].tier == 1)
+  inFrame, sent[2], sent[4] = true, nil, nil
+  batchR(4, 9, function() return 1 end)
+  check('1406: a friend\'s pose reaches the copy in the frame it came in, a body made just now takes the ordinary way',
+    table.concat(quick, ' ') == 'b2 b3' and sent[2] == nil and sent[4] ~= nil, table.concat(quick, ' '))
+  check('1406: ...a ghost\'s too',
+    io.open('./openmw/files/data/scripts/mp/ghosts.lua'):read('*a'):find('if known and mp.sendPose and mp.sendPose(g.obj, e) then return end', 1, true) ~= nil)
   local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
   check('a placed avatar is not walked from inputs', av:find('\n                moveAxis, sideAxis = 0, 0\n', 1, true) ~= nil)
   check('a placed avatar does not jump from inputs', av:find("if placed then\n                if jumpDue or jumpLatch then placedFatigue.jump(bit(ctl.flags, 1)) end -- a jump the owner's engine made\n                self.controls.jump = false", 1, true) ~= nil)
@@ -25841,7 +25852,9 @@ do
     refKeyOf = function(o) return 'k:' .. o.id end, puppetActors = pa, guard = freshGuard(),
     actors = { handlers = {}, cellKeyFor = function() return '0,0' end, dropRelayedFx = function() end,
       isDisabled = function(o) local ok, en = pcall(function() return o.enabled end) return ok and en == false end } }
-  local mb = excerpt(AC, 'actors.handlers.MP_ActorMoveBatch = function(batch)\n', '\n-- The holder says an actor has LEFT', nil,
+  local quick = {}
+  names.mp = { sendPose = function(o) quick[#quick + 1] = o.id; return true end }
+  local mb = excerpt(AC, 'function actors.sendPose(obj, e, known)\n', '\n-- The holder says an actor has LEFT', nil,
     'return actors.handlers.MP_ActorMoveBatch', names)
   check('MP_ActorMoveBatch is where this test expects it', mb ~= nil)
   if mb then
@@ -25853,6 +25866,9 @@ do
         and saidLine(logged, '[mp] entry ActorMoveBatch failed'), table.concat(attached, ','))
     check('OT3-1165: ActorMoveBatch neither attaches a puppet to nor poses a body this world holds disabled',
       pa['k:c'] == nil and #posed == 2, table.concat(posed, ','))
+    mb()({ { o = A }, { o = B } })
+    check('1406: the first pose of a copy just made goes the ordinary way, the next ones in the frame they come',
+      #posed == 2 and table.concat(quick, ',') == 'a,b', table.concat(quick, ','))
   end
   local ac = io.open(AC):read('*a')
   check('ActorAuthorityGrant applies each snapshot entry isolated and skips one missing a coordinate',

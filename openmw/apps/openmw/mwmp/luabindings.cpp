@@ -95,6 +95,7 @@
 #include "../mwrender/animation.hpp" // OT3-1082: mp.gaitSpeedScale
 #include "../mwworld/worldmodel.hpp"
 
+#include "../mwlua/luaevents.hpp" // finding 1406: sendPose
 #include "../mwlua/context.hpp"
 #include "../mwlua/luamanagerimp.hpp"
 #include "../mwlua/object.hpp"
@@ -2060,6 +2061,13 @@ namespace MWMP
             if (sneak)
                 controls.mSneak = *sneak;
             controls.mChanged = true;
+        };
+        // Finding 1406: a pose passed on to its copy, there in this frame (LuaEvents::addLocalEventThisFrame).
+        // For global scripts, and for a body whose puppet script is already on it. True: sent.
+        api["sendPose"] = [events = context.mLuaEvents, serializer = context.mSerializer](
+                              const MWLua::GObject& dest, const sol::table& pose) {
+            events->addLocalEventThisFrame({ dest.id(), "MP_Pose", LuaUtil::serialize(pose, serializer) });
+            return true;
         };
         // A copy that parked: does it still stand exactly there, with no magic hit waiting?
         api["puppetAtRest"] = [](const MWLua::SelfObject& self, float x, float y, float z) {

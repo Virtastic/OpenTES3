@@ -94,7 +94,7 @@ function M.sim(o)
   package.loaded['openmw.animation'] = { PRIORITY = { Weapon = 5, WeaponLowerBody = 1 }, BONE_GROUP = {}, hasGroup = function() return false end }
   package.loaded['openmw.nearby'] = { actors = {}, players = {} }
   package.loaded['openmw.mp'] = setmetatable({
-    puppetState = function() return shown.x, shown.y, 0, yaw, 0, false, 0, false, 
+    puppetState = function() return shown.x, shown.y, 0, yaw, 0, false, 0, false,
       stage >= 1 and (o.told or physLag) or nil, stage >= 3 and frameReal or nil end,
     puppetAtRest = function(_, x, y) return shown.x == x and shown.y == y end,
     puppetControls = function(_, f, s, dyaw, _, _, run, _, gf, gs)
@@ -271,6 +271,11 @@ function M.checks(check)
   end
   local b, r = backOf('walk', { fps = 12, jitter = 0.3 }, { stage = 1, physLag = 0, told = 1 })
   check('1405: told of a lag that is not there it walks a little behind, and still not to and fro', b < 150 and r.p50 < 55, M.line(r))
+  -- Finding 1406: with a pose in the frame it came (mp.sendPose) it hears of a stop a frame earlier.
+  for _, c in ipairs({ { 8, 90, 50 }, { 12, 70, 38 }, { 30, 5, 25 }, { 60, 2, 21 } }) do
+    b, r = backOf('walk', { fps = c[1], jitter = 0.3 }, { stage = 2 })
+    check(string.format('1406: %d fps: poses in the frame they come: closer behind, less way back', c[1]), b < c[2] and r.p50 < c[3], M.line(r))
+  end
 end
 
 if arg and arg[0] and arg[0]:find('slowview.lua', 1, true) then
