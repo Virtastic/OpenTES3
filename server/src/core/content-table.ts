@@ -371,6 +371,11 @@ export class ContentTable {
    *  lowercased; 'any' from a table built before the scanner listed them (AddSpell + a player
    *  ref somewhere in the script: which spell is not known). */
   onDeathSpells = new Map<string, Set<string> | 'any'>();
+  /** Finding 691: the actors whose own OnDeath script IS what a character fights them for, though no
+   *  quest stage names them: a client-class script that writes a story global (the Grahl of Castle
+   *  Karstaag: trollsdead) or gives to / moves the player (Lord Dregas Volar: the Crescent and the
+   *  only way out of his room). Their shared death is a story death (server.ts storyRelevant). */
+  private deathStory = new Set<string>();
   /** OT3-265: lowercased cellKey -> the refKeys some quest can change (phase-refs.json). Empty =
    *  no table = no ref is phase-relevant, and every object event takes today's shared path. */
   private phaseRefs = new Map<string, Set<string>>();
@@ -423,6 +428,7 @@ export class ContentTable {
     this.onDeathGlobals = new Map();
     this.onDeathKinds = new Map();
     this.onDeathSpells = new Map();
+    this.deathStory = new Set();
     const onActivate: string[] = [];
     const story = new Set<string>();
     const worldWritten = new Set<string>();
@@ -479,6 +485,9 @@ export class ContentTable {
           for (const g of row.analysis.globalsWritten) if (typeof g === 'string') set.add(g.toLowerCase());
           if (set.size > 0) this.onDeathGlobals.set(a.toLowerCase(), set);
         }
+      }
+      if (run === 'client' && row?.analysis?.onDeath === true && Array.isArray(row.attachedTo) && deathIsStory(row.analysis)) {
+        for (const a of row.attachedTo) if (typeof a === 'string') this.deathStory.add(a.toLowerCase());
       }
       if (row?.analysis?.onDeath === true && Array.isArray(row.attachedTo)) {
         const kinds = onDeathKindsOf(row.analysis);
@@ -1105,6 +1114,12 @@ export class ContentTable {
     return (this.storyKills.get(actor.toLowerCase())?.length ?? 0) > 0;
   }
 
+  /** Finding 691: does `actor`'s own death script pay or move the character who killed it, or count
+   *  the kill in a story global? (false for everything without a script-classes table) */
+  hasDeathStory(actor: string): boolean {
+    return this.deathStory.has(actor.toLowerCase());
+  }
+
   /** OT3-292: is stage `quest:index` one the game data reaches through `actor`'s death? */
   isKillStage(actor: string, quest: string, index: number): boolean {
     const q = quest.toLowerCase();
@@ -1680,6 +1695,16 @@ function remapTableKeys<T>(table: Record<string, Record<string, T>>, map: Map<nu
     out[cell] = o;
   }
   return out;
+}
+
+/** Finding 691: an OnDeath script whose effect is the killer's own: a global written, or the player
+ *  given something, taught a topic, ranked or moved. A script that only arms or revives its own body
+ *  (rieklingsword, the colony's spriggans) is not one. */
+function deathIsStory(a: { readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; globalsWritten?: unknown }): boolean {
+  if (Array.isArray(a.globalsWritten) && a.globalsWritten.length > 0) return true;
+  if (onDeathKindsOf(a).size > 0) return true;
+  return Array.isArray(a.refWrites) && Array.isArray(a.readsPlayer) && a.readsPlayer.includes('player-ref')
+    && a.refWrites.some((w) => typeof w === 'string' && MOVE_OPS.has(w.toLowerCase()));
 }
 
 /** OT3-319: what an OnDeath script does to the player besides globals and journal stages. */
