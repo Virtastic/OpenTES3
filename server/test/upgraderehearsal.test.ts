@@ -556,7 +556,15 @@ const liveSpecOn = (root: string): Record<string, unknown> => liveSpec(root, liv
 const placedIn = (root: string, cell = SN): CellDoc['placed'] => cells(root).get(cell)!.placed;
 /** Sent on a server tick, so whether one falls inside the short visit is chance. */
 const ON_A_TICK = ['PlayerTitles', 'FactionChannels', 'PlayerBusyMarks', 'WorldTime'];
-const settledView = (s: Seen): Seen => ({ ...s, told: Object.fromEntries(Object.entries(s.told).filter(([k]) => !ON_A_TICK.includes(k))) });
+const settledView = (s: Seen): Seen => ({ ...s, record: noFights(s.record), told: Object.fromEntries(Object.entries(s.told).filter(([k]) => !ON_A_TICK.includes(k))) });
+/** A private fight ends with its server, on both builds: a sweep on a timer clears its mark, inside a short visit or after it. */
+function noFights(r: Seen['record']): Seen['record'] {
+  if (!r) return r;
+  const facts = Object.fromEntries(Object.entries((r['facts'] ?? {}) as NonNullable<PlayerDoc['facts']>)
+    .map(([c, refs]) => [c, Object.fromEntries(Object.entries(refs).filter(([, f]) => f.t !== 'forked'))] as const).filter(([, refs]) => Object.keys(refs).length > 0));
+  const { facts: _f, ...rest } = r;
+  return Object.keys(facts).length > 0 ? { ...rest, facts } : rest;
+}
 /** The files a graceful stop writes for the next start to read once (and what counts starts). */
 const HANDOVER = /(resume-tickets|departures|refusals|downed|dropped-talks)\.json$/;
 /** The data dir without those files, the sim peer's own login, and the world clock, which runs
@@ -637,6 +645,21 @@ test('live build -> this one: everybody is told exactly what the live build tell
   toldByLive = old.seen;
   for (const a of LIVE_ACCOUNTS) {
     assert.ok(old.seen[a]!.record, `${a} has a record`);
+    // What the release adds to the friend list, and what it says for somebody who set nothing (findings 1100, 1101).
+    const friends = now.seen[a]!.told['FriendList'] as Record<string, unknown> | undefined, before = old.seen[a]!.told['FriendList'] as Record<string, unknown> | undefined;
+    if (friends && before) {
+      const added = Object.keys(friends).filter((k) => !(k in before));
+      assert.deepEqual(Object.fromEntries(added.map((k) => [k, friends[k]])), { availability: 'online', partyInvites: [], presence: 'friends' }, `${a}: the friend list`);
+      for (const k of added) delete friends[k];
+    }
+    // Finding 1121: when the login works out the maximum again, magicka and fatigue keep their share of it. The live build kept the number.
+    const bars = (r: Seen['record']) => (r as unknown as PlayerDoc).stats?.dynamic as Record<string, { c: number; b: number }> | undefined;
+    const saved = bars(players(live.root).get(liveChar(a))! as unknown as Seen['record']), mine = bars(now.seen[a]!.record), theirs = bars(old.seen[a]!.record);
+    if (saved && mine && theirs) for (const k of ['mp', 'ft'] as const) {
+      if (!saved[k] || !mine[k] || !theirs[k] || saved[k].b <= 0 || mine[k].b === saved[k].b) continue;
+      assert.ok(Math.abs(mine[k].c / mine[k].b - Math.min(1, saved[k].c / saved[k].b)) < 1e-6, `${a}: ${k} ${saved[k].c}/${saved[k].b} -> ${mine[k].c}/${mine[k].b}`);
+      mine[k].c = theirs[k].c;
+    }
     sameBig(settledView(now.seen[a]!), settledView(old.seen[a]!), `${a}: the release tells this character something else`);
   }
   // Not an empty comparison: the parts that would hurt.
@@ -683,7 +706,7 @@ test('live build put back on what this one wrote (images-only rollback): what it
   const old = runLive<Look>(LIVE_COMMIT, 'look', { ...liveSpecOn(root),
     then: { bram: [['PlayerAttributes', { strength: 125, intelligence: 45 }], ['PlayerSkills', { longblade: 31, sneak: 120 }]] } });
   const known = (r: Record<string, unknown> | null): Record<string, unknown> => { // the record without what is new, the clock-stamped position and what was planted
-    const { positions: _p, creditedItems: _c, stats: _s, ...rest } = r!;
+    const { positions: _p, creditedItems: _c, stats: _s, ...rest } = noFights(r)!;
     for (const k of [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains']) if (k !== 'creditedItems') delete (rest as Record<string, unknown>)[k];
     return rest;
   };
