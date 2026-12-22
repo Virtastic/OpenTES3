@@ -4,6 +4,7 @@
 // minutes its wounds are kept: whoever strikes first, the opponent is as wounded as they left him.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { TestClient } from './helpers';
 import { groupWorld, settle, until, contentRef, GROUP_CELL as CELL, type Friend, type GroupWorld } from './partygroup';
 
 const X = 'c:50:1', Z = 'c:51:1', FAR = '6,6';
@@ -68,3 +69,35 @@ test('finding 689: a stranger to that fight still meets him whole', async (t) =>
   await until(() => live(w).length === 1, 'their own fight');
   assert.equal(hp(w), 70);
 });
+
+// Checked, no defect: one of three loses the connection in the middle of the fight and returns.
+for (const who of ['leader', 'follower'] as const) {
+  test(`a ${who} who loses the connection in the middle of the fight comes back into it`, async (t) => {
+    const w = await groupWorld(t);
+    const a = await w.join('Avis'), b = await w.join('Brannoc'), c = await w.join('Cyra');
+    w.party(a, b, c);
+    await settle(400);
+    w.blow(b, 50);
+    await until(() => w.server.forks.all().length === 1, 'the fight');
+    await settle(200);
+    const f = w.server.forks.all()[0]!, { id, phase } = f;
+    w.peer.sendEvent('ActorStatsDynamic', { cellKey: CELL, epoch: w.epoch, ref: contentRef(50), vphase: phase, hp: { c: 33, b: 100 } });
+    const out = who === 'leader' ? a : b;
+    out.c.close();
+    await settle(2600);
+    const back = await TestClient.connect(w.server.port);
+    t.after(() => back.close());
+    await back.joinExisting(out.name);
+    back.sendCellChange(CELL, 4096, 4096, 0);
+    const me = () => w.server.roster.inWorld().find((p) => p.name === out.name && p.cellKey === CELL);
+    await until(() => me() !== undefined, 'they are back');
+    await settle(2600);
+    assert.deepEqual(w.server.forks.all().map((x) => x.id), [id], 'the same fight');
+    const copy = w.server.world.variants.inCell(CELL).filter((v) => v.state === 'live');
+    assert.deepEqual(copy.map((v) => [v.phase, v.stats?.hp?.c]), [[phase, 33]], 'one opponent, with his wounds');
+    for (const p of [a, b, c]) {
+      const now = p === out ? me()! : p.me;
+      assert.equal(w.server.world.avatarPhaseKey(now, CELL), phase, `${p.name} stands in it`);
+    }
+  });
+}
