@@ -576,6 +576,26 @@ test('sim peer: a peer that outlived its start window resets the streak', () => 
   assert.equal(spawned.length, 3, 'a late crash goes back to the first backoff tier');
 });
 
+// Finding 867: the backoff is for a peer that dies while starting. One that had run for hours was made to wait
+// just as long, and the world stood still for everybody 15 s more than it takes to load.
+test('sim peer: one that had been running is started again at once; if it then dies while starting, it backs off', () => {
+  const { sup, spawned, advance } = harness();
+  sup.ensure('world');
+  sup.noteHello('world');
+  advance(SETTINGS.startTimeoutMs + 3_600_000);
+  spawned[0]!.child.emit('exit', null, 'SIGKILL'); // out of memory, say
+  advance(1_000);
+  sup.ensure('world');
+  assert.equal(spawned.length, 2, 'the world waits for the load, not for a timer');
+  spawned[1]!.child.emit('exit', 1, null);
+  advance(14_000);
+  sup.ensure('world');
+  assert.equal(spawned.length, 2, 'this one never came up: the first wait');
+  advance(1_001);
+  sup.ensure('world');
+  assert.equal(spawned.length, 3);
+});
+
 // A spawn that fails asynchronously (ENOENT on a configured binary) emits `error` and never
 // `exit`; the entry used to stay in `peers` with no helloAt and the supervisor wedged.
 test('sim peer: a child error drops the entry and backs off instead of wedging', () => {

@@ -162,6 +162,7 @@ export class SimPeerSupervisor {
   private crashStreak = new Map<string, number>();
   static readonly CRASH_BACKOFF_MS = [15_000, 30_000, 60_000, 120_000, 300_000];
   static readonly CRASH_LOOP_LIMIT = 5;
+  static readonly RAN_BACKOFF_MS = 1_000; // a peer that had been up past its start window (finding 867)
   private byAccount = new Map<string, string>(); // sanitised account name -> peer key
   // Set once a peer is refused at hello (bad content / engine / proto) or crash-loops. NOT
   // permanent any more (OT3-278): ensure() retries on a capped exponential backoff (slowly for a
@@ -568,10 +569,13 @@ export class SimPeerSupervisor {
     this.peers.delete(key);
     metrics.simPeerCrashed.inc({});
     const early = this.now() - peer.startedAt < this.deps.settings.startTimeoutMs + 60_000;
-    const streak = early ? (this.crashStreak.get(key) ?? 0) + 1 : 1;
+    // Finding 867: one that had been up and running is no loop, and every player is looking at a still world.
+    const ran = !early && peer.helloAt !== undefined;
+    const streak = early ? (this.crashStreak.get(key) ?? 0) + 1 : ran ? 0 : 1;
     this.crashStreak.set(key, streak);
     const table = SimPeerSupervisor.CRASH_BACKOFF_MS;
-    const backoff = Math.max(this.deps.settings.restartBackoffMs, table[Math.min(streak, table.length) - 1]!);
+    const backoff = ran ? SimPeerSupervisor.RAN_BACKOFF_MS
+      : Math.max(this.deps.settings.restartBackoffMs, table[Math.min(streak, table.length) - 1]!);
     this.blockedUntil.set(key, this.now() + backoff);
     log('error', 'simpeer.crashed', { key, streak, backoffMs: backoff, ...why });
     // OT3-862: the exit itself, so a kill from outside (OOM, operator) is not blamed on an input.
