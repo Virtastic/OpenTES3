@@ -14,6 +14,7 @@
 // follower's script that does not write its stage by itself is logged as a seam, not a finding, for the same reason.
 // NEEDS: retail Morrowind.esm, the managed peer, TEST_HOOKS=1. Unrun at commit time.
 import playLine, { goTo, view, viewUntil } from './_guildline.mjs';
+import { toughen } from './_journey.mjs';
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 90 * 60_000;
@@ -71,5 +72,5 @@ async function after(h) {
 }
 export default (ctx) => playLine(ctx, {
   tag: 'fe', what: "the Fighters Guild's two escorts for two players", steps: STEPS, cells: CELLS, watch: WATCH, members: [{ id: 'fighters guild', rank: 3 }], kills: KILLS,
-  before, after,
+  before, after, prepare: (ctx, c) => toughen(ctx, c, 3), // rats and Dreamers around Sondaale in Telasero
 });
