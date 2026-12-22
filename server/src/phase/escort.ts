@@ -63,6 +63,11 @@
 // takes the walk's fact when a member who walks it stands in their world (gather), as a guest when it
 // is not their quest, and is out of it when they part. A guest never leads the NPC on.
 //
+// GONE FOR A MOMENT (OT3-1063 finding 741). A logout or a dropped connection takes a member out of the
+// escort (their record is not loaded) while the copy walks on with a friend. Their record still names
+// the escort: back in the world they are a member again, with the NPC where it is now (rejoin), and
+// the copy follows its owner again once they are beside it (rebindFollow).
+//
 // RESTART. Variants are runtime state: on a restart every escort is gone. The fact sweep then
 //   - clears a `forked` fact no live fork owns (fork.ts sweep, ownsId): the NPC is home again;
 //   - drops the `id` from a `moved` fact no live escort owns: the NPC stays at the last
@@ -353,7 +358,7 @@ export class EscortForks {
     const fact = near.map((c) => this.deps.facts(c, e.home)?.[e.refKey]).find((f) => (f?.t === 'forked' || f?.t === 'moved') && f.id === e.id);
     if (!fact) return;
     for (const w of worlds) {
-      if (e.members.includes(w) || this.of(w, e.refKey)) continue;
+      if (e.members.includes(w) || this.of(w, e.refKey) || this.rejoin(e, w)) continue;
       const has = this.deps.facts(w, e.home)?.[e.refKey];
       if (has !== undefined && !this.holds(w, e.home, e.refKey, e.id)) continue; // a story of their own about the NPC
       e.members.push(w);
@@ -363,6 +368,27 @@ export class EscortForks {
       this.count('gathered');
       log('info', 'phase.escort_gathered', { id: e.id, refKey: e.refKey, cellKey, charId: w });
     }
+  }
+
+  /** Finding 741: a character just entered a cell (a login too): the escorts their record names have them
+   *  back at once, before the peer is told their key and the copy can cross without them. */
+  returned(charId: string): void {
+    for (const e of this.escorts.values()) if (!e.members.includes(charId)) this.rejoin(e, charId);
+  }
+
+  /** Finding 741: `c` is not in `e` while their record says so: they logged out of it, or lost the
+   *  connection. A member again, their record at the place the copy is now. False: the walk was never
+   *  theirs (finding 683's joined anchor, whose mark went with the logout), or not named at all. */
+  private rejoin(e: Escort, c: string): boolean {
+    if (!this.holds(c, e.home, e.refKey, e.id)) return false;
+    if (this.deps.waits && !this.deps.waits(c)?.[e.refKey] && !this.guest(c, e.refKey)) return false;
+    const fact = e.members.map((m) => this.deps.facts(m, e.home)?.[e.refKey]).find((f) => (f?.t === 'forked' || f?.t === 'moved') && f.id === e.id);
+    if (fact && !sameFact(this.deps.facts(c, e.home)?.[e.refKey], fact)) this.deps.writeFacts([c], e.home, e.refKey, fact, false);
+    if (c === e.owner) e.members.unshift(c); else e.members.push(c); // the first one's script re-orders the walk (start)
+    this.keepWait([c], e.home, e.refKey, e.cellKey, e.pose, e.escortTo);
+    this.count('rejoined');
+    log('info', 'phase.escort_rejoined', { id: e.id, refKey: e.refKey, cellKey: e.cellKey, charId: c });
+    return true;
   }
 
   /** Puts back `prior` wherever the escort's fact `id` was written. */
@@ -482,7 +508,11 @@ export class EscortForks {
    *  or beside its cell, else to another member's there (the party walks it on). */
   private rebindFollow(e: Escort): void {
     const cur = this.deps.player(e.playerId);
-    if (cur && cur.system !== true && e.members.includes(cur.charId)) {
+    const beside = (p: ForkPlayer): boolean => p.system !== true && p.bot !== true
+      && e.members.includes(p.charId) && this.walks(e, p.charId) && this.deps.near(p.charId, e.cellKey);
+    // Finding 741: a friend only had it while its owner was away: it goes on with the owner.
+    const owner = cur?.charId === e.owner ? undefined : [...this.deps.online()].find((p) => p.charId === e.owner && beside(p));
+    if (cur && !owner && cur.system !== true && e.members.includes(cur.charId)) {
       // OT3-1063 finding 296: a leader who died mid-escort and respawned far away (same session)
       // left the copy following them across the world while a member beside it stood with a
       // frozen escort that never counted as abandoned. Vanilla's escort follows "the player",
@@ -492,9 +522,8 @@ export class EscortForks {
       e.leadAwaySince ??= this.now();
       if (this.now() - e.leadAwaySince < LEAD_AWAY_MS) return;
     }
-    const live = [...this.deps.online()].filter((p) => p.system !== true && p.bot !== true
-      && e.members.includes(p.charId) && this.walks(e, p.charId) && this.deps.near(p.charId, e.cellKey));
-    const lead = live.find((p) => p.charId === e.members[0]) ?? live[0];
+    const live = [...this.deps.online()].filter(beside);
+    const lead = owner ?? live.find((p) => p.charId === e.members[0]) ?? live[0];
     if (!lead || lead.id === e.playerId) return;
     e.playerId = lead.id;
     e.leadAwaySince = undefined;
@@ -543,7 +572,17 @@ export class EscortForks {
       if (p.system === true || p.bot === true) continue;
       for (const [home, cell] of Object.entries(this.deps.allFacts(p.charId) ?? {})) {
         for (const [refKey, f] of Object.entries(cell)) {
-          if (f.t !== 'moved' || f.id === undefined || this.escorts.has(f.id)) continue;
+          const e = (f.t === 'moved' || f.t === 'forked') && f.id !== undefined ? this.escorts.get(f.id) : undefined;
+          if (e) {
+            // Finding 741: a running escort they are no longer in. Not theirs: the NPC is home for them.
+            if (e.members.includes(p.charId) || this.rejoin(e, p.charId)) continue;
+            this.deps.writeFacts([p.charId], home, refKey, undefined, false);
+            this.count('stale');
+            log('info', 'phase.escort_stale', { charId: p.charId, home, refKey, at: 'home' });
+            n++;
+            continue;
+          }
+          if (f.t !== 'moved' || f.id === undefined) continue;
           const { id: _drop, ...rest } = f;
           this.deps.writeFacts([p.charId], home, refKey, rest, false);
           this.count('stale');
