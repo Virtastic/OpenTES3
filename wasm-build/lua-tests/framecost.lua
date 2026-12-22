@@ -285,6 +285,72 @@ function M.checks(check)
     check('framecost: ...and those copies did rest', rested >= kind[2] / 2, rested .. ' of ' .. kind[2])
     if kind[3] then check('framecost: ...with their drift summaries, number for number', summaries > 100, summaries .. ' summaries') end
   end
+  M.interpChecks(check)
+end
+
+-- The stream's sums without a table for every answer (interp.lua sample, sampleXYZ) against the same sums
+-- written out with one. Every number must be the same to the last bit, and a frame must make no garbage.
+function M.interpChecks(check)
+  local Interp = dofile('./openmw/files/data/scripts/mp/interp.lua')
+  local EXTRAP_S, WINDOW = 0.09, 0.1
+  local function sample(buf, rt)
+    if rt <= buf[1].t then return buf[1] end
+    for i = #buf, 1, -1 do
+      if buf[i].t <= rt then
+        local a, b = buf[i], buf[i + 1]
+        local from, k, last = a, nil, b
+        if b then k = (rt - a.t) / math.max(b.t - a.t, 1e-6)
+        else
+          local p, h = buf[i - 1], math.min(rt - a.t, EXTRAP_S)
+          if not p or h <= 0 or a.t - p.t < 1e-3 then return a end
+          k, from, b, last = h / (a.t - p.t), p, a, a
+        end
+        return { t = rt, x = a.x + (b.x - from.x) * k, y = a.y + (b.y - from.y) * k, z = a.z + (b.z - from.z) * k,
+          yaw = last.yaw, pitch = last.pitch, flags = last.flags, animVel = last.animVel }
+      end
+    end
+    return buf[#buf]
+  end
+  local r = 4711
+  local function rnd(n) r = (r * 16807) % 2147483647; return r % n end
+  local frames, wrong = 0, nil
+  for life = 1, 60 do
+    local it, now, st = Interp.new(), 100 + rnd(1000) / 7, rnd(65536)
+    local stamped = life % 2 == 0
+    for _ = 1, 300 do
+      now = now + (rnd(40) == 0 and rnd(2000) / 1000 or rnd(60) / 1000)
+      st = (st + rnd(120)) % 65536
+      for _ = 1, rnd(3) do
+        it:push({ t = now, x = rnd(1e5) / 7, y = rnd(1e5) / 9, z = rnd(1e4) / 3, yaw = rnd(628) / 100, pitch = rnd(9),
+          flags = rnd(256), animVel = rnd(3) == 0 and rnd(50) or nil, st = stamped and rnd(9) > 0 and st or nil })
+      end
+      if rnd(150) == 0 then it:clear() end
+      local got = it:target(now)
+      if got then
+        frames = frames + 1
+        local want = sample(it.buf, now - it:delay())
+        for _, k in ipairs({ 't', 'x', 'y', 'z', 'yaw', 'pitch', 'flags', 'animVel' }) do
+          if got[k] ~= want[k] then wrong = wrong or 'target ' .. k end
+        end
+        local vx, vy, vz = it:velocity(now)
+        if #it.buf >= 2 then
+          local a, b = sample(it.buf, now - it:delay() - WINDOW / 2), sample(it.buf, now - it:delay() + WINDOW / 2)
+          if vx ~= (b.x - a.x) / WINDOW or vy ~= (b.y - a.y) / WINDOW or vz ~= (b.z - a.z) / WINDOW then wrong = wrong or 'velocity' end
+        elseif vx ~= 0 or vy ~= 0 or vz ~= 0 then wrong = wrong or 'velocity of one sample' end
+      end
+    end
+  end
+  check('interp: the same target and velocity to the last bit as with a table for each', wrong == nil and frames > 10000,
+    tostring(wrong or frames))
+  local it = Interp.new()
+  for i = 1, 16 do it:push({ t = i / 20, x = i, y = i, z = i, yaw = 0, pitch = 0, flags = 0 }) end
+  for i = 1, 10 do it:target(0.7 + i / 1000); it:velocity(0.7 + i / 1000) end
+  collectgarbage(); collectgarbage('stop')
+  local before = collectgarbage('count')
+  for i = 1, 1000 do it:target(0.71 + i / 1e5); it:velocity(0.71 + i / 1e5) end
+  local made = (collectgarbage('count') - before) * 1024 / 1000
+  collectgarbage('restart')
+  check('interp: ...and a frame makes no garbage', made < 1, string.format('%.1f bytes a frame', made))
 end
 
 -- Finding 713: the combat-music script on every NPC and creature (omw/music/actor.lua), against the one OpenMW

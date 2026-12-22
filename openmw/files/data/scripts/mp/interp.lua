@@ -32,7 +32,7 @@ local EXTRAP_S = 0.09
 local OFF_CREEP = 0.01
 
 function Interp.new()
-    return setmetatable({ buf = {}, mean = nil, dev = 0.01, cur = START_DELAY, lastNow = nil, off = 0 }, Interp)
+    return setmetatable({ buf = {}, mean = nil, dev = 0.01, cur = START_DELAY, lastNow = nil, off = 0, out = {} }, Interp)
 end
 
 -- s = {t=arrival realTime, x=, y=, z=, yaw=, pitch=, flags=, animVel=, st=sender ms mod 65536 (optional)}
@@ -112,8 +112,10 @@ end
 
 -- Pose at render time rt: linear position interpolation between the bracketing snapshots,
 -- extrapolated for at most EXTRAP_S past the newest. Angles/flags snap to the newer sample
--- (they are already low-rate discrete state). nil when the buffer is empty.
-local function sample(self, rt)
+-- (they are already low-rate discrete state). nil when the buffer is empty. A pose between two
+-- samples is written into `out`, the stream's own table: a new one a frame for every copy in a crowd
+-- was the largest garbage the scripts made.
+local function sample(self, rt, out)
     local buf = self.buf
     local n = #buf
     if n == 0 then return nil end
@@ -125,30 +127,50 @@ local function sample(self, rt)
                 local p, h = buf[i - 1], math.min(rt - a.t, EXTRAP_S)
                 if not p or h <= 0 or a.t - p.t < 1e-3 then return a end
                 local k = h / (a.t - p.t)
-                return { t = rt, x = a.x + (a.x - p.x) * k, y = a.y + (a.y - p.y) * k, z = a.z + (a.z - p.z) * k,
-                    yaw = a.yaw, pitch = a.pitch, flags = a.flags, animVel = a.animVel }
+                out.t = rt
+                out.x, out.y, out.z = a.x + (a.x - p.x) * k, a.y + (a.y - p.y) * k, a.z + (a.z - p.z) * k
+                out.yaw, out.pitch, out.flags, out.animVel = a.yaw, a.pitch, a.flags, a.animVel
+                return out
             end
             local k = (rt - a.t) / math.max(b.t - a.t, 1e-6)
-            return {
-                t = rt,
-                x = a.x + (b.x - a.x) * k,
-                y = a.y + (b.y - a.y) * k,
-                z = a.z + (b.z - a.z) * k,
-                yaw = b.yaw,
-                pitch = b.pitch,
-                flags = b.flags,
-                animVel = b.animVel,
-            }
+            out.t = rt
+            out.x, out.y, out.z = a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k
+            out.yaw, out.pitch, out.flags, out.animVel = b.yaw, b.pitch, b.flags, b.animVel
+            return out
         end
     end
     return buf[n]
 end
 
+-- The place alone, with the same sums: x, y, z.
+local function sampleXYZ(self, rt)
+    local buf = self.buf
+    local n = #buf
+    local first = buf[1]
+    if rt <= first.t then return first.x, first.y, first.z or 0 end
+    for i = n, 1, -1 do
+        local a = buf[i]
+        if a.t <= rt then
+            local b = buf[i + 1]
+            if not b then
+                local p, h = buf[i - 1], math.min(rt - a.t, EXTRAP_S)
+                if not p or h <= 0 or a.t - p.t < 1e-3 then return a.x, a.y, a.z or 0 end
+                local k = h / (a.t - p.t)
+                return a.x + (a.x - p.x) * k, a.y + (a.y - p.y) * k, a.z + (a.z - p.z) * k
+            end
+            local k = (rt - a.t) / math.max(b.t - a.t, 1e-6)
+            return a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k
+        end
+    end
+    return buf[n].x, buf[n].y, buf[n].z or 0
+end
+
 -- Target pose at (now - delay). Called once a frame by the puppet: it also moves the delay.
+-- THE TABLE IS THE STREAM'S OWN and is written again by the next call: copy what must outlive the frame.
 function Interp:target(now)
     if #self.buf == 0 then return nil end
     advance(self, now)
-    return sample(self, now - self.cur)
+    return sample(self, now - self.cur, self.out)
 end
 
 -- Has the target stopped changing until the next push? Render time is past the newest sample and its
@@ -163,9 +185,9 @@ end
 local SPEED_WINDOW = 0.1
 function Interp:speed(now)
     if #self.buf < 2 then return 0 end
-    local a, b = sample(self, now - self.cur - SPEED_WINDOW), sample(self, now - self.cur)
-    if not (a and b) then return 0 end
-    return math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2) / SPEED_WINDOW
+    local ax, ay = sampleXYZ(self, now - self.cur - SPEED_WINDOW)
+    local bx, by = sampleXYZ(self, now - self.cur)
+    return math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2) / SPEED_WINDOW
 end
 
 -- Ground velocity (u/s, x and y) of the rendered path at `now`. 0,0 with fewer than two samples.
@@ -176,11 +198,10 @@ end
 -- sample() carries the last step on when it is not).
 function Interp:velocity(now)
     if #self.buf < 2 then return 0, 0, 0 end
-    local a = sample(self, now - self.cur - SPEED_WINDOW / 2)
-    local b = sample(self, now - self.cur + SPEED_WINDOW / 2)
-    if not (a and b) then return 0, 0, 0 end
+    local ax, ay, az = sampleXYZ(self, now - self.cur - SPEED_WINDOW / 2)
+    local bx, by, bz = sampleXYZ(self, now - self.cur + SPEED_WINDOW / 2)
     -- third value: the vertical rate, for a flying or swimming copy (flyControls, finding 380)
-    return (b.x - a.x) / SPEED_WINDOW, (b.y - a.y) / SPEED_WINDOW, ((b.z or 0) - (a.z or 0)) / SPEED_WINDOW
+    return (bx - ax) / SPEED_WINDOW, (by - ay) / SPEED_WINDOW, (bz - az) / SPEED_WINDOW
 end
 
 -- The forward/side controls that move a body facing `yaw` along the world vector (cx, cy) u/s,

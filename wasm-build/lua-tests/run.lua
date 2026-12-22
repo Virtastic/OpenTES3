@@ -9980,7 +9980,34 @@ do
     .. g:sub(a0, b) .. '\nreturn kit.placeAvatar, kit')
   check('placeAvatar is where this test expects it', mk ~= nil)
   check('MP_MoveBatch places avatars only on the peer under clientAuthority',
-    g:find("mp.isSystem() and net.flags and net.flags.clientAuthority == true then\n                    kit.placeAvatar(p.obj, e.id, e)", 1, true) ~= nil)
+    g:find("mp%.isSystem%(%) and net%.flags and net%.flags%.clientAuthority == true then%s+kit%.placeAvatar%(p%.obj, e%.id, e%)") ~= nil)
+  -- OT3-2537: one pose of a batch, run for every player in view at every batch (kit.routePose).
+  local r0 = g:find('kit.route = { now', 1, true)
+  local r1 = r0 and select(2, g:find('\nend\n', g:find('function kit.routePose(', r0, true), true))
+  local puppetsR, sent, spawned, tiersR = {}, {}, {}, {}
+  local dirty = {}
+  local mkR = r0 and r1 and loadstring('local puppets, puppetBodies, lastPose, lastFlags, jumpEdges, tierSeen, plateState, spawnPuppet = ...\n'
+    .. "local kit, net, mp = {}, { playerId = 1, flags = {} }, { isSystem = function() return false end }\n"
+    .. "local isChargenCell, ownCellKeyCache = function() return false end, '0,0'\n"
+    .. "local TIER_NEAR, TIER_MID, TIER_FAR = 0, 1, 2\nlocal TIER_NAME = { [0] = 'near', [1] = 'mid', [2] = 'far' }\n"
+    .. g:sub(r0, r1) .. '\nreturn kit')
+  check('MP_MoveBatch routes a pose where this test expects it', mkR ~= nil)
+  local function bodyR(id) return { obj = { id = 'b' .. id, isValid = function() return true end,
+    sendEvent = function(o, name, e) if o.stale then error('no script') end sent[id] = (name == 'MP_Pose') and e or nil end } } end
+  local kitR = mkR(puppetsR, {}, {}, {}, {}, tiersR, dirty, function(id) spawned[#spawned + 1] = id; puppetsR[id] = bodyR(id) end)
+  local function batchR(n, cap, d2)
+    kitR.route.now, kitR.route.cutoff, kitR.route.midR2, kitR.route.nearLeft = 12.5, 100, 400, cap
+    for id = 1, n do kitR.routePose({ id = id, x = id, y = 0, z = 0, flags = 0 }, d2(id)) end
+  end
+  batchR(9, 3, function(id) return id == 9 and 500 or id == 8 and -1 or 100 end) -- six tied at the cutoff
+  local got = {}
+  for id = 1, 9 do got[id] = sent[id] and sent[id].tier or '-' end
+  check('...the near cap holds among ties, the rest are mid, past the radius far, no distance is near, our own pose goes nowhere',
+    table.concat(got, ' ') == '- 0 0 0 1 1 1 0 2' and #spawned == 8 and tiersR.near == 4 and tiersR.mid == 3 and tiersR.far == 1
+      and sent[2].t == 12.5, table.concat(got, ' '))
+  puppetsR[4].obj.stale = true
+  batchR(9, 3, function() return 1 end)
+  check('...and a stale handle drops that player alone, its plate too', puppetsR[4] == nil and dirty.dirty == true and sent[9].tier == 1)
   local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
   check('a placed avatar is not walked from inputs', av:find('\n                moveAxis, sideAxis = 0, 0\n', 1, true) ~= nil)
   check('a placed avatar does not jump from inputs', av:find("if placed then\n                if jumpDue or jumpLatch then placedFatigue.jump(bit(ctl.flags, 1)) end -- a jump the owner's engine made\n                self.controls.jump = false", 1, true) ~= nil)
@@ -25810,7 +25837,7 @@ do
   check('RecordsSync, JournalSync and MoveBatch apply each entry isolated',
     w:find("guard.entry('RecordsSync', applyRecord, entry)", 1, true) ~= nil
       and q:find("guard.entry('JournalSync.log', applyJournalEntry", 1, true) ~= nil
-      and g:find("guard.entry('MoveBatch', function()", 1, true) ~= nil)
+      and g:find("guard.entry('MoveBatch', kit.routePose, entryBuf[i], d2Buf[i])", 1, true) ~= nil)
   -- RecordsSync, executed: the record after a refused one still lands.
   local applied = {}
   local rs = excerpt(MP .. 'world.lua', 'handlers.MP_RecordsSync = function(data)\n', '\nhandlers.MP_WorldCellReset', 'local handlers = {}',
