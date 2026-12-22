@@ -102,7 +102,7 @@ test('OnDeath is the fighter\'s: a bystander in the same cell is not granted; no
 });
 
 // The vampire clans' cattle (docs/quest-audit/guilds.md): VA_VampHunter 110, VA_VampCountess 70 and VA_VampAmulet 50
-// are written by cattleScript's OnDeath, and cattle exist only as levelled spawns: a runtime body with a net id.
+// (the right to feed from them is lost) are written by cattleScript's OnDeath, and cattle exist only as levelled spawns: a runtime body with a net id.
 test('OnDeath of a levelled spawn is its fighter\'s too, named by its net id', async (t) => {
   const { server, peer, epoch, near } = await scene(t, true);
   const side = await TestClient.connect(server.port);

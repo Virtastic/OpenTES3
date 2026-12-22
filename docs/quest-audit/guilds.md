@@ -85,10 +85,10 @@ The rules behind "test", in words:
 | fg_sottilde (100) | talk only | read | read | test | read |  |
 | fg_suranbandits (100, 110) | 1 shared kill | read | test | test | read |  |
 | fg_telasero (100, 110) | escort, own script | read | test | test | test (414) | Sondaale is shown and follows per character (phase ref). Written, never run: s1754 |
-| fg_telvanni_agents (100) | 1 private kill, 3 shared kills | read | test | test | read | 4 deaths wanted; every one is a private fork |
+| fg_telvanni_agents (100) | 1 private kill, 3 shared kills | read | test | test | read | 4 deaths wanted; three of the four are hostile: shared bodies, back after 2 game hours |
 | fg_tenimbounty (100) | 1 shared kill | read | test | test | read |  |
 | fg_tonguetoad (100) | talk only | read | read | test | read |  |
-| fg_vas (100, 105) | 1 shared kill, escort, own script | read | test | test | test (414) | Ulyne Henim is shown, follows, is hidden per character; Daris Adram is a private fork. Written, never run: s1754 |
+| fg_vas (100, 105) | 1 shared kill, escort, own script | read | test | test | test (414) | Ulyne Henim is shown, follows, is hidden per character; Daris Adram is hostile: a shared body, back after 2 game hours. Written, never run: s1754 |
 | fg_verethigang (100) | 1 shared kill | read | test | test | read |  |
 
 ### Mages Guild (34)
@@ -226,15 +226,15 @@ The rules behind "test", in words:
 |---|---|---|---|---|---|---|
 | va_rimintil (100) | 1 private kill | read | test | test | read | private fork |
 | va_shashev (100) | 1 private kill, 1 quest item | read | test | test | read | private fork; the key is a quest item |
-| va_vampamulet (25, 30, 40, 50) | own script | needs a run | needs a run | needs a run | read | stage 50 as va_vamphunter 110 |
+| va_vampamulet (25, 30, 40, 50) | own script | needs a run | needs a run | needs a run | read | the line ends at 40 (the same count of twelve); 50 is the cattle penalty, as va_vamphunter 110 |
 | va_vampblood (40, 50) | 1 quest item | read | test | test | read | one potion, two buyers (va_vampblood2): each character finds one, so either quest but not both, as in the retail game |
 | va_vampblood2 (100) | 1 quest item | read | test | test | read | see va_vampblood |
 | va_vampchild (40, 120, 130) | 1 shared kill, 1 ordinary item | read | test | test | read | the ring and the potion are handed over in dialogue; Kjeld is hostile: shared fight, stands again after 2 game hours |
-| va_vampcountess (30, 50, 60, 70) | 1 shared kill, own script | needs a run | needs a run | needs a run | read | stage 70 as va_vamphunter 110. Merta is hostile: shared fight, stands again after 2 game hours |
+| va_vampcountess (30, 50, 60, 70) | 1 shared kill, own script | needs a run | needs a run | needs a run | read | the line ends at 60 (the same count of twelve); 70 is the cattle penalty, as va_vamphunter 110. Merta is hostile: shared fight, stands again after 2 game hours |
 | va_vampcult (30, 90, 120, 130) | 1 private kill, own script | read | test | test | read | Irarak is a private fork; the talk before the kill is the character's own |
 | va_vampcurse (50, 100) | talk only | needs a run | needs a run | needs a run | needs a run | Mastrius' duel: his stat orders reach the talker's own copy and never the shared Mastrius (new test in phasefork.test.ts, class table on). 100 is written by nothing in retail; the quest ends at 90 |
 | va_vampdust (100) | 1 ordinary item | read | test | test | read | 3 of an ordinary item with 9 loose copies and merchants |
-| va_vamphunter (30, 80, 90, 100, 110) | 1 private kill, own script | needs a run | needs a run | needs a run | read | stage 110 is the clan cattle's own OnDeath script. They are levelled spawns. The server gives the death to the killer alone (ondeathcredit.test.ts); whether the killer's client then runs the script needs s1751 (written, never run) |
+| va_vamphunter (30, 80, 90, 100, 110) | 1 private kill, own script | needs a run | needs a run | needs a run | read | the line ends at 100 (twelve rival vampires dead, VampKills, counted per character: finding 036); 110 is only the penalty for killing one of the clan's cattle, by the dead one's own OnDeath script. The cattle are levelled spawns. The server gives the death to the killer alone (ondeathcredit.test.ts); whether the killer's client then runs the script needs s1751 (written, never run) |
 | va_vampmarara (40, 100) | talk only | read | read | test | read | Marara is hostile and speaks: a phase ref and a story kill, back after 2 game hours |
 | va_vamprich (80, 90) | own script | needs a run | needs a run | needs a run | needs a run | stage 65 needs Sanvyn Llethri's own script to see the fight begin and end: GetTarget is mirrored (OT3-356) |
 
@@ -252,8 +252,10 @@ The rules behind "test", in words:
 
 ## What needs a run, in order of value
 
-1. **The clan cattle** (s1751): va_vamphunter 110, va_vampcountess 70 and va_vampamulet 50 are the only guild or clan
-   stages written by the death of a levelled spawn. If the player's client does not run its script, three clan lines have no end.
+1. **The end of the three clan lines** (s1751 plays the Aundae one for two vampires): va_vamphunter 100, va_vampcountess 60
+   and va_vampamulet 40 need twelve rival vampires counted by each dead vampire's own script, on the killer's client. The
+   same scenario kills one of the cattle (110), the only guild or clan stage written by the death of a levelled spawn. If
+   that script does not run, the character only keeps a right they should have lost; the lines still end.
 2. **mt_writnavil and tg_killienith** (s1752) with a logout between the two brothers (finding 481).
 3. **The Dark Brotherhood line** (s1753), seven quests that must follow one another.
 4. **The two clan duels** (va_vampcurse 90, va_vamprich 65), with the class table on. No scenario is written.

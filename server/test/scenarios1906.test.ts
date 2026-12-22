@@ -14,7 +14,7 @@ const DIR = join(ROOT, 'wasm-build', 'mp-scenarios');
 const skip = existsSync(join(DIR, '_guildline.mjs')) ? false : 'wasm-build/ is not in this build context';
 const MW = [process.env.OMW_MWDATA, join(ROOT, 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Bloodmoon.esm')));
 const retail = skip || (MW ? false : 'no retail masters under play/mwdata');
-const FILES = { s1751: 's1751-clan-cattle-two-vampires.mjs', s1752: 's1752-second-brother-waits-over-a-logout.mjs',
+const FILES = { s1751: 's1751-clan-war-count-and-cattle.mjs', s1752: 's1752-second-brother-waits-over-a-logout.mjs',
   s1753: 's1753-dark-brotherhood-line-to-its-end.mjs', s1754: 's1754-fighters-two-escorts.mjs' };
 
 type Seam = { k: string; npc?: string; cell?: string; pos?: number[] };
@@ -91,16 +91,37 @@ test('OT3-1906: MT_DB_Carecalmo is paid for the kill as well as for the talk', {
   assert.deepEqual(i!.conds!.map((c) => [c.type, c.name.toLowerCase()]), [['6', 'carecalmo']], 'one condition: he is dead');
 });
 
-test('OT3-1906: s1751\'s cattle are the Aundae list, all in the lair, each with the script that writes 110', { skip: retail }, async () => {
-  const { db, lists, scriptOf, placed } = (await data)!;
-  const m = await load<{ CATTLE: string[]; LIST: string; LAIR: string; VIA: string; QUEST: string }>('s1751');
+test('OT3-1906: s1751\'s rivals, reward and cattle', { skip: retail }, async () => {
+  const { db, lists, scriptOf, info, placed } = (await data)!;
+  const m = await load<{ CATTLE: string[]; LIST: string; LAIR: string; VIA: string; RIVAL_LAIR: string; RIVAL_VIA: string; RIVALS: Record<string, string>;
+    RIVAL_AT: Record<string, { x: number; y: number }>; HEAD: string; TOPIC: string; WANTED: number; INFO: Record<string, string> }>('s1751');
+  const flat = (id: string) => db.scripts.get(id)!.replace(/\s+/g, ' ');
+  const cells = (id: string) => [...new Set(placed.filter((p) => p.id === id).map((p) => p.cell))];
+  assert.match(flat('vampire_aundae_pc'), /set VampClan to 1/i);
+  // the count
+  for (const [who, r] of Object.entries(m.RIVALS)) {
+    const at = placed.filter((p) => p.id === r);
+    assert.deepEqual(at.map((p) => p.cell), [m.RIVAL_LAIR.toLowerCase()], r);
+    assert.ok(Math.hypot(at[0]!.pos[0]! - m.RIVAL_AT[who]!.x, at[0]!.pos[1]! - m.RIVAL_AT[who]!.y) < 200, `${r}: the player lands beside them`);
+    assert.equal(scriptOf.get(r), 'vampire_quarra', r);
+  }
+  assert.match(flat('vampire_quarra'), /GetJournalIndex "VA_VampHunter" == 90 \) if \( VampClan == 1 \) set VampKills to \( VampKills \+ 1 \)/i);
+  // the reward
+  assert.deepEqual(cells(m.HEAD), [m.LAIR.toLowerCase()]);
+  const reward = info(m.TOPIC, m.INFO['reward']!)!, notYet = info(m.TOPIC, m.INFO['notYet']!)!;
+  assert.match(reward.result!, /Journal "VA_VampHunter" 100/i);
+  assert.ok(!/journal/i.test(notYet.result ?? ''), 'turned away: no journal');
+  for (const i of [reward, notYet]) {
+    assert.equal(i.actor, m.HEAD);
+    assert.equal(Number(i.conds!.find((c) => c.name.toLowerCase() === 'vampkills')?.value), m.WANTED);
+  }
+  // the cattle
   assert.deepEqual([...lists.get(m.LIST)!].sort(), [...m.CATTLE].sort());
   for (const c of m.CATTLE) assert.equal(scriptOf.get(c), 'cattlescript', c);
-  assert.deepEqual([...new Set(placed.filter((p) => p.id === m.LIST).map((p) => p.cell))], [m.LAIR.toLowerCase()]);
+  assert.deepEqual(cells(m.LIST), [m.LAIR.toLowerCase()]);
   assert.ok(!placed.some((p) => m.CATTLE.includes(p.id)), 'no placed cattle: a levelled spawn is the only target');
-  assert.ok(placed.some((p) => p.id === m.VIA && p.cell === m.LAIR.toLowerCase()), 'the script line has a ref to run on');
-  assert.match(db.scripts.get('cattlescript')!.replace(/\s+/g, ' '), /OnDeath == 1 \) if \( GetJournalIndex "VA_VampHunter" == 100 \) Journal "VA_VampHunter" 110/i);
-  assert.match(db.scripts.get('vampire_aundae_pc')!, /set VampClan to 1/i);
+  assert.match(flat('cattlescript'), /OnDeath == 1 \) if \( GetJournalIndex "VA_VampHunter" == 100 \) Journal "VA_VampHunter" 110/i);
+  for (const [via, cell] of [[m.VIA, m.LAIR], [m.RIVAL_VIA, m.RIVAL_LAIR]]) assert.ok(placed.some((p) => p.id === via && p.cell === cell!.toLowerCase()), `${via} is in ${cell}: the script line has a ref to run on`);
 });
 
 test('OT3-1906: s1752\'s writ, its two brothers and its hand-ins', { skip: retail }, async () => {
