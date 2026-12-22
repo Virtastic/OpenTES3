@@ -10,6 +10,7 @@
 #include <map>
 #include <numeric>
 #include <sstream>
+#include <utility>
 
 #include <osg/Matrixf>
 
@@ -254,6 +255,9 @@ namespace MWSound
 
     void SoundManager::stopMusic()
     {
+#ifdef __EMSCRIPTEN__
+        mMusicOnItsWay = VFS::Path::Normalized();
+#endif
         if (mMusic)
         {
             mOutput->finishStream(mMusic.get());
@@ -295,6 +299,25 @@ namespace MWSound
 
     void SoundManager::advanceMusic(VFS::Path::NormalizedView filename, float fadeOut)
     {
+#ifdef __EMSCRIPTEN__
+        // OT3-1657: a track's first play froze the game until its first 2 MB came (live 2026-12-13..22: 20 reads
+        // inside a cell, 0.3 to 3.3 s, most of them battle music, as the fight began). What plays now goes on until
+        // the new track is here, and only then fades out for it. A track that cannot be fetched is skipped.
+        mMusicOnItsWay = VFS::Path::Normalized();
+        const int here = filename.value().empty() ? 1 : pageHas(filename);
+        if (here == 0)
+        {
+            mMusicOnItsWay = filename;
+            mMusicOnItsWayFade = fadeOut;
+            mNextMusic = VFS::Path::Normalized();
+            return;
+        }
+        if (here == 2)
+        {
+            mMusicType = MusicType::Normal; // a script's music is over, as when its file does not open
+            return;
+        }
+#endif
         if (!isMusicPlaying())
         {
             streamMusicFull(filename);
@@ -308,6 +331,10 @@ namespace MWSound
 
     bool SoundManager::isMusicPlaying()
     {
+#ifdef __EMSCRIPTEN__
+        if (!mMusicOnItsWay.value().empty())
+            return true; // the playlist script starts another track whenever this says no
+#endif
         return mMusic && mOutput->isStreamPlaying(mMusic.get());
     }
 
@@ -1262,13 +1289,23 @@ namespace MWSound
 
     void SoundManager::updateMusic(float duration)
     {
+#ifdef __EMSCRIPTEN__
+        if (!mMusicOnItsWay.value().empty()) // OT3-1657: here by now?
+            advanceMusic(VFS::Path::Normalized(mMusicOnItsWay), mMusicOnItsWayFade);
+        const VFS::Path::Normalized waiting = mMusicOnItsWay;
+#endif
         if (!mMusic || !mMusic->updateFade(duration) || !mOutput->isStreamPlaying(mMusic.get()))
         {
             stopMusic();
+#ifdef __EMSCRIPTEN__
+            mMusicOnItsWay = waiting; // the track that ended does not take it along
+            if (!waiting.value().empty())
+                return;
+#endif
             if (!mNextMusic.value().empty())
             {
-                streamMusicFull(mNextMusic);
-                mNextMusic = VFS::Path::Normalized();
+                const VFS::Path::Normalized next = std::exchange(mNextMusic, VFS::Path::Normalized());
+                advanceMusic(next);
             }
             else
                 mMusicType = MusicType::Normal;

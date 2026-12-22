@@ -52,6 +52,11 @@ test('OT3-1124: a line waits for its bytes, and is said, done, dropped or replac
   assert.equal(run(readFileSync(IMP, 'utf8'), [], []), 'ok\n');
 });
 
+test('OT3-1657: a music track waits the same way, over the one that plays; the fade, the playlist and a script\'s music are as ever', opts, () => {
+  const music = ['::stopMusic()', '::advanceMusic(', '::isMusicPlaying()', '::streamMusic(', '::updateMusic('];
+  assert.equal(run(readFileSync(IMP, 'utf8'), music, ['-DMUSIC']), 'ok\n');
+});
+
 test('OT3-1124: a new game or a loaded save forgets the waiting lines', opts, () => {
   assert.ok(cut(readFileSync(IMP, 'utf8'), 'SoundManager::clear()\n').includes('mPendingSays.clear();'));
 });

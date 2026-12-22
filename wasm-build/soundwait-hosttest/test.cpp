@@ -118,8 +118,13 @@ namespace MWSound
         std::string mFile;
         bool mPlaying = true;
         bool mFadingOut = false;
-        void setFadeout(float) { mFadingOut = true; }
-        bool updateFade(float) { return !mFadingOut; }
+        float mFade = 0.f;
+        void setFadeout(float t)
+        {
+            mFadingOut = true;
+            mFade = t;
+        }
+        bool updateFade(float duration) { return !mFadingOut || (mFade -= duration) > 0.f; }
     };
     using StreamPtr = std::shared_ptr<Stream>;
     using SoundBufferRefPair = std::pair<StreamPtr, int>;
@@ -162,6 +167,7 @@ namespace MWSound
         StreamPtr mMusic;
         MusicType mMusicType = MusicType::Normal;
         VFS::Path::Normalized mNextMusic, mMusicOnItsWay;
+        float mMusicOnItsWayFade = 1.f;
 
         // the page and the files
         std::map<std::string, int> mPage; // what pageHas answers; 1 when not listed
@@ -185,8 +191,11 @@ namespace MWSound
             mStarted.push_back(*d);
             return std::make_shared<Stream>(Stream{ *d });
         }
-        void startMusic(VFS::Path::NormalizedView f)
+        void streamMusicFull(VFS::Path::NormalizedView f) // the engine's opens the file and plays it
         {
+            stopMusic();
+            if (f.value().empty())
+                return;
             if (pageHas(f) != 1)
                 mFroze.push_back(f.value());
             mStarted.push_back(f.value());
@@ -211,10 +220,9 @@ namespace MWSound
         void stopSound(const MWWorld::CellStore* cell);
         void updatePtr(const MWWorld::ConstPtr& old, const MWWorld::ConstPtr& updated);
         void updateSounds(float duration); // its first part: the lines, up to the sound update's interval
-#ifdef MUSIC
         void stopMusic();
-        void streamMusicFull(VFS::Path::NormalizedView filename);
-        void advanceMusic(VFS::Path::NormalizedView filename, float fadeOut);
+#ifdef MUSIC
+        void advanceMusic(VFS::Path::NormalizedView filename, float fadeOut = 1.f);
         bool isMusicPlaying();
         void streamMusic(VFS::Path::NormalizedView filename, MusicType type, float fade);
         void updateMusic(float duration);
@@ -244,6 +252,10 @@ struct Npc : MWWorld::LiveCellRefBase
     MWWorld::ConstPtr in(const MWWorld::CellStore* cell = &sCell) const { return { this, cell }; }
 };
 constexpr float sFrame = 0.05f;
+
+#ifndef MUSIC
+void MWSound::SoundManager::stopMusic() {}
+#endif
 
 int main()
 {

@@ -140,6 +140,10 @@ namespace MWSound
         Sound* mNearWaterSound;
 
         VFS::Path::Normalized mNextMusic;
+#ifdef __EMSCRIPTEN__
+        VFS::Path::Normalized mMusicOnItsWay; // OT3-1657: plays when the page has it, after this fade of what plays now
+        float mMusicOnItsWayFade = 1.f;
+#endif
         bool mPlaybackPaused;
 
         RegionSoundSelector mRegionSoundSelector;
