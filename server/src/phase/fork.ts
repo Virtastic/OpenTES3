@@ -172,6 +172,9 @@ export interface ForkDeps {
   keyOf(charId: string, cellKey: string): string | undefined;
   /** The peer key the facts ask for, before the budget. */
   wantedKeyOf(charId: string, cellKey: string): string | undefined;
+  /** OT3-1063 finding 680: the character whose world `charId` sees and acts in here (the party
+   *  anchor they follow, partyphase.ts). Absent = their own. */
+  worldOf?(charId: string, cellKey: string): string;
   /** Is there a peer phase slot for a new key in this cell? Absent = always. */
   hasRoom?(cellKey: string): boolean;
   requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number; seed?: VariantStats } & BlowOpts): { ok: boolean; reason?: string };
@@ -291,7 +294,13 @@ export class PhaseForks {
     // (phase.fork refId), the fighter's peer story (OT3-670), the death weakening (OT3-900) and
     // the party sharers read it from the content tables. The story gate above is unchanged.
     const actorId = rid ?? this.deps.recordOf?.(req.cellKey, req.refKey)?.toLowerCase();
-    const cur = this.deps.facts(p.charId, req.cellKey)?.[req.refKey];
+    // OT3-1063 finding 680: a friend following the party's anchor fights in the ANCHOR's world: the
+    // actor stands there by the anchor's facts, and the copy must stand in the phase the anchor's
+    // key names. Read from the attacker's own facts, the fork was filed under a key nobody stood
+    // in as soon as the two differed (the leader had killed somebody in this town once): never
+    // admitted, so every blow was withheld and the friend was told too many stories unfold here.
+    const world = this.deps.worldOf?.(p.charId, req.cellKey) ?? p.charId;
+    const cur = this.deps.facts(world, req.cellKey)?.[req.refKey];
     if (cur?.t === 'forked') {
       if (this.deps.ownsId?.(cur.id) === true) { count('refused_has_fact'); return 'refused'; } // OT3-271: escorting it
       // A blow from a member whose variant is still standing: the peer's original did not see the
@@ -319,10 +328,13 @@ export class PhaseForks {
     // OT3-553: a sider of a victim only ever joins the attacker's running fight with that victim,
     // in the fork's own phase; it never starts a fork of its own (a capped or refused victim fork
     // leaves its friends in the shared world, where nothing was hit).
-    const running = this.forkOf(p.charId, req.cellKey);
+    // Finding 681: the running fight of the world they stand in, whether or not they were there at
+    // its first blow. A friend who came later opened a second fork, which moved everybody's key and
+    // dropped the fight the others were in.
+    const running = this.forkOf(world, req.cellKey);
     if (req.allyOf !== undefined) {
       if (this.deps.allies?.() === false) { count('refused_ally_off'); return 'refused'; }
-      if (!running || running.actors.get(req.allyOf)?.state !== 'live' || this.deps.keyOf(p.charId, req.cellKey) !== running.phase) {
+      if (!running || running.actors.get(req.allyOf)?.state !== 'live' || this.deps.keyOf(world, req.cellKey) !== running.phase) {
         count('refused_ally_no_fork');
         return 'refused';
       }
@@ -338,8 +350,8 @@ export class PhaseForks {
     // variant replays it, with the assault report unless [phases] forkAssaultCrime is off.
     const blow: BlowOpts = req.blow === true && req.allyOf === undefined ? { struck: p.id, crime: this.deps.assaultCrime?.() ?? true } : {};
     // OT3-270: already fighting in a fork here -> this actor joins it (same id, same key).
-    if (running && this.deps.keyOf(p.charId, req.cellKey) === running.phase) {
-      const join = running.members.filter((c) => this.deps.facts(c, req.cellKey)?.[req.refKey] === undefined || c === p.charId);
+    if (running && this.deps.keyOf(world, req.cellKey) === running.phase) {
+      const join = running.members.filter((c) => this.deps.facts(c, req.cellKey)?.[req.refKey] === undefined || c === world);
       if (!this.deps.writeFacts(join, req.cellKey, req.refKey, { t: 'forked', id: running.id })) {
         this.rollback(join, req.cellKey, req.refKey, running.id);
         count('refused_write');
@@ -357,13 +369,16 @@ export class PhaseForks {
       return 'forked';
     }
 
-    const wanted = (c: string) => this.deps.wantedKeyOf(c, req.cellKey);
+    const wanted = (c: string) => this.deps.wantedKeyOf(this.deps.worldOf?.(c, req.cellKey) ?? c, req.cellKey);
     const mine = wanted(p.charId);
     const listed = this.deps.sharers?.(p, { cellKey: req.cellKey, refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}) }) ?? [p.charId];
     // Only characters who stand in the attacker's phase of the cell now land in the fork's phase
-    // with them (same facts + the same fork id = the same key), and none who hold a fact on X.
-    const members = [p.charId, ...listed.filter((c) => c !== p.charId
-      && wanted(c) === mine && this.deps.facts(c, req.cellKey)?.[req.refKey] === undefined)];
+    // with them (same facts + the same fork id = the same key), and none who hold a fact on X. The
+    // character whose world it is always holds the fact (finding 680: it is their key everybody
+    // stands in); an attacker with a story of their own about X (they killed X long ago and now help
+    // a friend) fights beside them and keeps it.
+    const members = [p.charId, world, ...listed].filter((c) => c === world
+      || (wanted(c) === mine && this.deps.facts(c, req.cellKey)?.[req.refKey] === undefined));
     const uniq = [...new Set(members)];
 
     if (this.deps.hasRoom && !this.deps.hasRoom(req.cellKey)) return this.capped(p, req, 'budget');
@@ -373,7 +388,7 @@ export class PhaseForks {
       count('refused_write');
       return 'refused';
     }
-    const phase = this.deps.keyOf(p.charId, req.cellKey);
+    const phase = this.deps.keyOf(world, req.cellKey);
     if (phase === undefined) { this.rollback(uniq, req.cellKey, req.refKey, id); return this.capped(p, req, 'not_admitted'); }
     this.deps.beforeFight?.(p, actorId);
     const weaken = this.deps.weaken?.(actorId, uniq); // OT3-900
@@ -431,18 +446,34 @@ export class PhaseForks {
     // went to the members only, so the actor stood again in that friend's own world with their
     // GetDeadCount saying it was killed (finding 163's mismatch, through a fork). Every human
     // witness in the fork's phase takes the death with the members.
-    const extra: string[] = [];
-    for (const id of d.witnesses ?? []) {
-      const w = this.deps.player(id);
-      if (!w || w.system === true || w.bot === true || f.members.includes(w.charId) || extra.includes(w.charId)) continue;
-      extra.push(w.charId);
-    }
+    const extra = this.latecomers(f, d);
     if (extra.length) a.witnesses = extra;
     metrics.phaseForks.inc({ result: 'killed' });
     log('info', 'phase.fork_killed', { id: f.id, cellKey: f.cellKey, refKey: d.refKey, refId: a.recordId ?? d.recordId ?? null,
       held: [...f.actors.values()].some((x) => x.state === 'live') });
     if (![...f.actors.values()].some((x) => x.state === 'live')) this.finish(f, 'killed');
     return true;
+  }
+
+  /** The human witnesses of a copy's death who are not members of its fight (finding 196). */
+  private latecomers(f: Fork, d: VariantDeath): string[] {
+    const out: string[] = [];
+    for (const id of d.witnesses ?? []) {
+      const w = this.deps.player(id);
+      if (!w || w.system === true || w.bot === true || f.members.includes(w.charId) || out.includes(w.charId)) continue;
+      out.push(w.charId);
+    }
+    return out;
+  }
+
+  /** Finding 681: who loots the body of a copy that just died (called before onDeath): the fight's
+   *  members, and every friend who came after its first blow and stands in its phase, as they take
+   *  the death too (finding 196). One who already has a story of their own about the actor (they
+   *  killed it before) has had their loot: a body is looted once per character. */
+  corpseTakers(d: VariantDeath): string[] {
+    const f = this.find(d.cellKey, d.refKey, d.phase);
+    if (f?.actors.get(d.refKey)?.state !== 'live') return [];
+    return [...f.members, ...this.latecomers(f, d).filter((c) => this.deps.facts(c, d.cellKey)?.[d.refKey] === undefined)];
   }
 
   /** The fork ends: every actor that died in it is `dead` for the members, every other one goes

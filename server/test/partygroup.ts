@@ -1,0 +1,85 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1063 (findings 680 on): N FRIENDS IN ONE CELL. A test helper, not a test. Most wired
+// multiplayer tests join two players; a party of three to six is where members differ (whose
+// world, who is present, who came late), so this one joins as many as a test names, puts them
+// in one party and speaks for the sim peer that holds the cell.
+import type { TestContext } from 'node:test';
+import { writeFileSync } from 'node:fs';
+import { join as pathJoin } from 'node:path';
+import { startServer, type RunningServer } from '../src/server';
+import type { Player } from '../src/core/players';
+import { TestClient, tmpDataDir } from './helpers';
+
+export const GROUP_CELL = '0,0';
+const PEER_PASS = 'peer-secret-1';
+export type Body = Record<string, unknown>;
+export interface Friend { c: TestClient; id: number; name: string; charId: string; me: Player }
+
+/** Wire refs: Morrowind.esm is content file 1 (helpers.ts MANIFEST). */
+export const contentRef = (index: number) => ({ __refnum: { index, contentFile: 1 } });
+export const settle = (ms = 200) => new Promise<void>((r) => setTimeout(r, ms));
+export const eventsOf = (c: TestClient, name: string): Body[] => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
+
+export interface GroupWorld {
+  server: RunningServer;
+  peer: TestClient;
+  epoch: number;
+  join: (name: string) => Promise<Friend>;
+  /** The first friend leads; everyone else is invited and accepts. */
+  party: (leader: Friend, ...rest: Friend[]) => void;
+  /** Real keyboard input just now (party credit's presence rule); `awake(f, false)` = AFK. */
+  awake: (f: Friend, on?: boolean) => void;
+  /** The peer withheld `who`'s first blow on content actor `index` and asks for the fork. */
+  blow: (who: Friend, index?: number, recordId?: string) => void;
+  /** The copy of `index` fighting in `phase` died, `killer` struck last. */
+  copyDies: (phase: string, index: number, killer: Friend, recordId?: string) => void;
+}
+
+export async function groupWorld(t: TestContext, extraConfig: Record<string, unknown> = {}): Promise<GroupWorld> {
+  const dataDir = tmpDataDir();
+  writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: {} }));
+  const saved = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = pathJoin(dataDir, 'no-tables');
+  const server = await startServer({
+    requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { harness: true, maxConnsPerIp: 32 }, time: { scale: 0 }, ...extraConfig },
+  });
+  if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
+  t.after(async () => { await server.flush(); await server.close(); });
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'simpeer-world');
+  t.after(() => peer.close());
+  peer.sendCellChange(GROUP_CELL, 4096, 4096, 0);
+  const grant = await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === GROUP_CELL);
+  const epoch = (grant.value as { epoch: number }).epoch;
+  const awake = (f: Friend, on = true): void => {
+    f.me.lastInputAt = on ? Date.now() : Date.now() - 3_600_000;
+    f.me.lastActivityAt = f.me.lastInputAt;
+  };
+  let deaths = 0;
+  return {
+    server, peer, epoch, awake,
+    join: async (name) => {
+      const c = await TestClient.connect(server.port);
+      t.after(() => c.close());
+      await c.joinAsNew(name);
+      c.sendCellChange(GROUP_CELL, 4096, 4096, 0);
+      await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === GROUP_CELL), `${name} arrived`);
+      const me = server.roster.inWorld().find((p) => p.name === name)!;
+      const f = { c, id: me.id, name, charId: me.charId, me };
+      awake(f);
+      return f;
+    },
+    party: (leader, ...rest) => {
+      for (const f of rest) {
+        const i = server.social.partyInvite(leader.me, f.me.accountKey);
+        const a = server.social.partyAccept(f.me, leader.me.accountKey);
+        if (i !== 'ok' || a !== 'ok') throw new Error(`party ${f.name}: invite ${String(i)}, accept ${String(a)}`);
+      }
+    },
+    blow: (who, index = 50, recordId = 'townsman') => peer.sendEvent('ActorForkRequest',
+      { cellKey: GROUP_CELL, epoch, ref: contentRef(index), recordId, playerId: who.id, hp: { c: 70, b: 100 } }),
+    copyDies: (phase, index, killer, recordId = 'townsman') => peer.sendEvent('ActorDeath',
+      { cellKey: GROUP_CELL, epoch, ref: contentRef(index), vphase: phase, deathNo: ++deaths, killerPlayerId: killer.id, killedRecordId: recordId }),
+  };
+}

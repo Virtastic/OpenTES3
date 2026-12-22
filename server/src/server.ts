@@ -3276,6 +3276,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   partyPhaseRef = partyPhase;
   world.partyWorld = (p, cellKey) => partyPhase.partyWorldOf(p, cellKey);
   const worldCharOf = (p: Player, cellKey: string): string => partyPhase.worldOf(p, cellKey) ?? p.charId;
+  /** Finding 680: whose world a character's fights and escorts happen in: the party anchor they
+   *  follow, else their own. A stronghold guest's stay their own: the host's world is read-only. */
+  const actsAs = (charId: string, cellKey: string): string => {
+    const p = roster.activeForChar(charId);
+    if (!p?.inWorld || world.viewAs?.(p, cellKey)) return charId;
+    return partyPhase.partyWorldOf(p, cellKey) ?? charId;
+  };
   // OT3-271: each character's moved facts by DESTINATION cell (phase/relocate.ts), dropped per
   // character on any fact change of theirs (changeFact), rebuilt on the next read.
   const movedIndex = new MovedIndex(factsOf);
@@ -3559,11 +3566,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     player: (id) => roster.get(id),
     online: () => roster.inWorld(),
     facts: (charId, cellKey) => factsOf(charId)?.[cellKey],
-    allFacts: (charId) => playerStore.getCached(charId)?.facts,
+    // {} for a loaded character with no fact anywhere yet (a new player): undefined means not loaded,
+    // and finding 196's late friend was skipped as such (finding 681).
+    allFacts: (charId) => { const doc = playerStore.getCached(charId); return doc ? doc.facts ?? {} : undefined; },
     writeFacts: (charIds, cellKey, refKey, fact) => charIds.map((c) => changeFact(c, cellKey, refKey,
       fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey))).every(Boolean),
     keyOf: (charId, cellKey) => phases.keyOf(charId, cellKey),
     wantedKeyOf: (charId, cellKey) => phases.wantedKeyOf(charId, cellKey),
+    worldOf: actsAs, // finding 680
     hasRoom: (cellKey) => phaseBudget.hasRoom(cellKey),
     requestVariant: (cellKey, refKey, phase, opts) => world.requestVariant(cellKey, refKey, phase, opts),
     recordOf: (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey) ?? contentTable.speakerRef(refKey)?.id, // OT3-1476: a script fight names its actor
@@ -3701,8 +3711,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // `dead` fact (the cell state that follows takes the copy off the holder): the killers loot it.
   const forkCorpse = (d: VariantDeath): void => {
     if (d.from !== undefined) return; // a relocated copy: relocatedDeath's own ask
-    const f = forks.find(d.cellKey, d.refKey, d.phase);
-    if (f?.actors.get(d.refKey)?.state === 'live') world.seedForkCorpse(d.cellKey, d.refKey, d.phase, f.members, d.recordId);
+    const takers = forks.corpseTakers(d);
+    if (takers.length) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, takers, d.recordId);
   };
   world.variantGuest = (p, cellKey, refKey, phase) => escorts.guestOf(p.charId, cellKey, refKey, phase); // finding 496
   world.onVariantDeath = (d) => { forkCorpse(d); if (!forks.onDeath(d) && !escorts.onDeath(d)) relocatedDeath(d); };
