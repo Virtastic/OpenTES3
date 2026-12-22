@@ -79,6 +79,8 @@ export interface KillEffectsCtx {
    *  killerPlayerId is the reporting HOLDER (actors.lua ownIdFn), so a peer-held NPC's death
    *  names the peer: that is no killer at all. Unset (tests) = every id is a human. */
   isHuman?(id: number): boolean;
+  /** Finding 569: the id the character of session `id` has now (players.ts sameCharacter). */
+  idNow?(id: number): number;
   /** OT3-616: the online player with this id (a death's owners are kept by character). Unset
    *  (tests) = owners are known by player id only, and no death is remembered past the window. */
   playerOf?(id: number): Player | undefined;
@@ -171,6 +173,9 @@ export class KillEffects {
     }
   }
 
+  /** Finding 569: a blow is the character's, not the session's. */
+  private idNow(id: number): number { return this.ctx.idNow?.(id) ?? id; }
+
   /** The humans credited with fighting this death (see Death.fighters): those who dealt it
    *  damage; the ones it merely targeted only when nobody is known to have (OT3-616). */
   fightersOf(kill: KillInfo, now = Date.now()): number[] {
@@ -178,20 +183,21 @@ export class KillEffects {
     const human = (id: number | undefined): id is number => id !== undefined && (this.ctx.isHuman?.(id) ?? true);
     const recent = (map: Recent) => {
       for (const [id, at] of (kill.refKey !== undefined ? map.get(kill.refKey) : undefined) ?? []) {
-        if (now - at <= KillEffects.ASSIST_MS) out.add(id);
+        if (now - at <= KillEffects.ASSIST_MS) out.add(this.idNow(id));
       }
     };
-    if (human(kill.killerId)) out.add(kill.killerId);
-    for (const id of kill.hitters ?? []) if (human(id)) out.add(id);
+    const struck = [kill.killerId, ...(kill.hitters ?? [])].map((id) => (id === undefined ? id : this.idNow(id)));
+    for (const id of struck) if (human(id)) out.add(id);
     recent(this.fights);
     // Finding 054: a fight a character's quest script ordered is theirs (noteOrderedFight).
     for (const key of [kill.refKey, `rec:${kill.recordId.toLowerCase()}`]) {
       for (const [id, at] of (key !== undefined ? this.ordered.get(key) : undefined) ?? []) {
-        if (now - at <= KillEffects.ORDER_MS && human(id)) out.add(id);
+        if (now - at <= KillEffects.ORDER_MS && human(this.idNow(id))) out.add(this.idNow(id));
       }
     }
     if (out.size > 0) return [...out];
-    if (human(kill.foe)) out.add(kill.foe);
+    const foe = kill.foe === undefined ? undefined : this.idNow(kill.foe);
+    if (human(foe)) out.add(foe);
     recent(this.targets);
     return [...out];
   }
@@ -216,7 +222,9 @@ export class KillEffects {
   private soloOf(kill: KillInfo, fighters: number[], now: number): number[] {
     if (this.ctx.ownDeath?.(kill.recordId.toLowerCase()) !== true) return [];
     const hit = kill.refKey !== undefined ? this.fights.get(kill.refKey) : undefined;
-    return fighters.filter((f) => f !== kill.killerId && !kill.hitters?.includes(f) && now - (hit?.get(f) ?? -Infinity) > KillEffects.ASSIST_MS);
+    const struck = new Set([kill.killerId, ...(kill.hitters ?? []), ...[...(hit ?? [])].flatMap(([id, at]) => (now - at <= KillEffects.ASSIST_MS ? [id] : []))]
+      .flatMap((id) => (id === undefined ? [] : [this.idNow(id)])));
+    return fighters.filter((f) => !struck.has(f));
   }
 
   constructor(private readonly ctx: KillEffectsCtx) {}

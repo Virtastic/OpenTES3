@@ -1084,6 +1084,8 @@ namespace MWMP
                 return;
             setAvatarKey(obj.as<MWLua::Object>().id(), std::string(character));
         };
+        // Finding 1131, client: the character played here, for the size of its diseases (steadyroll.hpp).
+        api["setOwnCharacter"] = [](std::string_view character) { setOwnCharacter(std::string(character)); };
         // Finding 524: this avatar's character has opened a door that is locked or trapped here.
         api["noteDoorOpened"] = [](const sol::object& door, const sol::object& avatar) {
             if (!door.is<MWLua::Object>() || !avatar.is<MWLua::Object>())
@@ -2190,6 +2192,11 @@ namespace MWMP
                 e["recordId"] = p.mRecordId;
                 e["count"] = p.mCount;
                 e["cellKey"] = p.mCellKey;
+                if (!p.mOwner.empty())
+                {
+                    e["owner"] = p.mOwner;
+                    e["ownerFaction"] = p.mOwnerFaction;
+                }
                 out[i++] = e;
             }
             return out;
@@ -2272,6 +2279,14 @@ namespace MWMP
         // DateTimeManager::getSkyTimeStamp. skyHour is what the sky shows (scenario evidence).
         api["setSkyLagHours"] = [](double hours) {
             MWBase::Environment::get().getWorld()->getTimeManager()->setSkyLagHours(hours);
+        };
+        // Finding 1291: the weather regions this engine rolls itself (mwmp/puppets.hpp setRolledRegions).
+        api["setRolledRegions"] = [](sol::table regions) {
+            std::vector<ESM::RefId> v;
+            for (std::size_t i = 1; i <= regions.size(); ++i)
+                if (const sol::optional<std::string> r = regions[i])
+                    v.push_back(ESM::RefId::stringRefId(*r));
+            MWMP::setRolledRegions(std::move(v));
         };
         api["skyLagHours"] = []() { return MWBase::Environment::get().getWorld()->getTimeManager()->getSkyLagHours(); };
         api["skyHour"] = []() {
@@ -2866,7 +2881,23 @@ namespace MWMP
         };
         // Phase B SSO: a one-time login ticket the boot JS lifted out of the URL fragment
         // after the provider round trip. Empty when signing in with a password.
-        api["getLoginTicket"] = []() { return getEnvString("OPENMW_MP_TICKET"); };
+        // OT3-1063 finding 1259: the page may have a newer one than the environment, which is fixed once the
+        // engine has started: the first ran out while the game downloaded or the player stood in line.
+        api["getLoginTicket"] = []() -> std::string {
+#ifdef __EMSCRIPTEN__
+            char* fresh = static_cast<char*>(EM_ASM_PTR({
+                var t = globalThis.__omwLoginTicket;
+                return t ? stringToNewUTF8(String(t)) : 0;
+            }));
+            if (fresh)
+            {
+                std::string out(fresh);
+                std::free(fresh);
+                return out;
+            }
+#endif
+            return getEnvString("OPENMW_MP_TICKET");
+        };
         // The character slot chosen on the HTML pre-boot tile screen (index.html sets
         // OPENMW_MP_CHARACTER from the #mpchar fragment). Empty = last-played default.
         api["getBootCharacter"] = []() { return getEnvString("OPENMW_MP_CHARACTER"); };

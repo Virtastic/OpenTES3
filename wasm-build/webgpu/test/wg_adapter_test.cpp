@@ -72,8 +72,21 @@ static void startRetry()
     CHECK(startAgain(0).again); // nothing failed yet: never "give up"
 }
 
+// Finding 1316: the engine never destroys the device it runs on, so "destroyed" about that one is a loss too
+// (WebKit says it for a device that was lost before anybody listened). Not about one given back at a refused start.
+static void lossCounts()
+{
+    CHECK(lossIsReal(Loss::Unknown, true, true));
+    CHECK(lossIsReal(Loss::Unknown, false, true)); // before the first frame: startAgain or the page
+    CHECK(lossIsReal(Loss::Destroyed, true, true));
+    CHECK(!lossIsReal(Loss::Destroyed, false, true)); // asking for the next one
+    CHECK(!lossIsReal(Loss::Destroyed, true, false)); // the next one runs already
+    CHECK(!lossIsReal(Loss::Teardown, true, true));
+}
+
 int main()
 {
+    lossCounts();
     startRetry();
     textureLimit();
     hardware();

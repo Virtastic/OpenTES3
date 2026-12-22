@@ -309,6 +309,13 @@ namespace MWRender
             new osg::Uniform("screenRes", osg::Vec2f{ static_cast<float>(sizeX), static_cast<float>(sizeY) }));
 
         stateset->addUniform(new osg::Uniform("emissiveMult", 1.f));
+        // OT3-2450: as the world's scene root (renderingmanager.cpp), or a draw here keeps the last one's.
+        stateset->addUniform(new osg::Uniform("specStrength", 1.f));
+        stateset->addUniform(new osg::Uniform("skinAmount", 0.f));
+        stateset->addUniform(new osg::Uniform("distortionStrength", 0.f));
+        // The weather's, on the engine's root above: this light is the figure's own.
+        stateset->addUniform(new osg::Uniform("sunDirectness", 1.f));
+        stateset->addUniform(new osg::Uniform("webDayCap", 0.f));
         stateset->addUniform(new osg::Uniform("viewmodelDepth", osg::Vec2f(0.f, 0.f))); // OT3-1185: not the arms' value
 
         osg::ref_ptr<osg::Texture2D> dummyTexture = new osg::Texture2D();

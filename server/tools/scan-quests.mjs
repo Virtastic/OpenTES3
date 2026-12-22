@@ -95,6 +95,9 @@ const WORLD_GLOBALS = new Set(['weather', 'nextweather', 'weatherregion', 'curre
 // that sky too (finding 1003): it is handed on (finding 1000), and MournWeather says which sky it is.
 const NOT_CREDITED_GLOBALS = new Set(['pcvampire', 'vampclan', 'vampkills', 'pcwerewolf', 'pcknownwerewolf', 'pcknownreset',
   'werewolfclawmult', 'chargenstate', 'random100', 'mournweather']);
+// Finding 1271: nor what a line asks about the speaker as they stand there: race, purse, the glove or the helm they
+// wear (a script sets both to 0 again), and RedoranMurdered, a charge the councillors lay on the one who killed.
+const ASKER_GLOBALS = new Set(['pcrace', 'pcgold', 'tgglove', 'wearinghelmhhda', 'redoranmurdered']);
 
 // Functions that read or act on the player without naming it. Lowercase. Anything starting
 // pc / getpc / setpc / modpc / onpc is matched by pattern as well (PCRaiseRank, GetPCRank,
@@ -1881,6 +1884,37 @@ export function bodyGatedWrites(text) {
   return out;
 }
 
+/** Finding 1271: the story globals a stage RESTS on (phase-quests.json `globals`: { "<index>": { need: { g: n } } }).
+ *  Helseth's line for TR_Champion 80 asks for KarrodBeaten > 0; it sets nothing, so a friend credited 80 who had not
+ *  seen the end of the duel kept 0, and with KarrodFightStart 3 that bars both doors of the throne room. Named when
+ *  every line that writes the stage asks for at least some value above 0 (the least any asks), and only a global no
+ *  stage hands on: one that a stage does (ColonySide, HelAss) has its own moment, and may be a choice.
+ *  `quests` already holds the `globals` rows (finding 087); `ok` says which globals are a character's story. */
+export function stageNeeds(sources, quests, ok) {
+  const handed = new Set();
+  for (const q of Object.values(quests)) for (const r of Object.values(q.globals ?? {})) for (const g of [...Object.keys(r.set ?? {}), ...Object.keys(r.add ?? {})]) handed.add(g);
+  const rows = new Map();
+  for (const s of sources) {
+    const least = new Map();
+    for (const c of s.conds ?? []) {
+      const g = c.name?.toLowerCase();
+      if (c.type !== '2' || !g || !ok(g) || handed.has(g)) continue;
+      const n = c.cmp === '0' || c.cmp === '3' ? c.value : c.cmp === '2' ? c.value + 1 : 0; // = n, >= n, > n
+      if (n > 0) least.set(g, Math.max(n, least.get(g) ?? 0));
+    }
+    for (const x of new Set(s.parsed.stagesSet.map((y) => `${y.quest}:${y.index}`))) (rows.get(x) ?? rows.set(x, []).get(x)).push(least);
+  }
+  const out = [];
+  for (const [key, all] of rows) {
+    const at = key.lastIndexOf(':'), quest = key.slice(0, at);
+    if (!quests[quest]) continue;
+    const need = {};
+    for (const g of [...all[0].keys()].sort()) if (all.every((r) => r.has(g))) need[g] = Math.min(...all.map((r) => r.get(g)));
+    if (Object.keys(need).length > 0) out.push({ quest, index: key.slice(at + 1), need });
+  }
+  return out;
+}
+
 /** OT3-1063 (finding 110): is a dialogue condition (load()'s INFO `conds`) a test that the player is
  *  in a body state: the PCVampire/PCWerewolf globals (type 2) or the PC Vampire function (type 1, 60)?
  *  Function 72 (Werewolf) tests the speaker, not the player. */
@@ -1978,14 +2012,18 @@ export function teleportStages(writers, scripts, infoOf = () => undefined) {
  *  ColonyTimer's Colony_update 20-70, the stronghold builders, MatchMakerTimer's 118. A member whose
  *  own character runs that script gets the stage from their own calendar; a friend's early one also
  *  set their ColonyState past the state their open Factor quest asks for, and closed it for good.
- *  Returns quest (lowercase) -> { index: script id }. */
-export function clockStages(writers, scripts, attached = new Map()) {
+ *  Finding 1290: a started script that counts seconds is a clock too (ColonyReportTimer's CO_9 100, five hours or
+ *  ten minutes). And an ENDING an NPC's own script writes at an hour (rolfScript's BM_BearHunt1 105, the Ristaag has
+ *  failed: it is morning) is a deadline every engine keeps for its own character: '*'. An hour that only starts
+ *  something (the assassins of TR_Assassins 85) is no deadline and is shared as before.
+ *  `finishing(quest, index)`: is it an ending. Returns quest (lowercase) -> { index: script id or '*' }. */
+export function clockStages(writers, scripts, attached = new Map(), finishing = () => false) {
   const parsed = new Map();
-  const clockWrites = (id) => {
+  const clockWrites = (id, onNpc) => {
     if (parsed.has(id)) return parsed.get(id);
     const lines = String(scripts.get(id) ?? '').split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean);
     const words = (t) => t.toLowerCase().replace(/"[^"]*"/g, ' ').match(/[a-z_][\w']*/g) ?? [];
-    const clock = new Set(['day', 'month', 'gamehour', 'dayspassed']);
+    const clock = new Set(['day', 'month', 'gamehour', 'dayspassed', ...(onNpc ? [] : ['getsecondspassed'])]); // seconds in an NPC's script pace a scene (MS_Performers 150)
     let writes;
     for (let grew = true; grew;) { // a local set from the calendar, or counted up under it, follows the clock
       grew = false;
@@ -2016,10 +2054,12 @@ export function clockStages(writers, scripts, attached = new Map()) {
   for (const [k, ws] of Object.entries(writers ?? {})) {
     const at = k.lastIndexOf(':');
     const quest = k.slice(0, at).toLowerCase(), index = Number(k.slice(at + 1));
-    if (!quest || !Number.isFinite(index) || !Array.isArray(ws) || ws.length !== 1 || !String(ws[0]).startsWith('script:')) continue;
-    const id = ws[0].slice(7).toLowerCase();
-    if ((attached.get(id) ?? []).length > 0 || clockWrites(id).get(`${quest}:${index}`) !== true) continue;
-    (out[quest] ??= {})[index] = id;
+    if (!quest || !Number.isFinite(index) || !Array.isArray(ws) || ws.length === 0) continue;
+    const ids = ws.filter((w) => String(w).startsWith('script:')).map((w) => w.slice(7).toLowerCase());
+    const onNpcs = ids.every((id) => (attached.get(id) ?? []).length > 0);
+    if (ids.length === 0 || !ids.every((id) => clockWrites(id, onNpcs).get(`${quest}:${index}`) === true)) continue;
+    if (onNpcs ? !finishing(quest, index) : ws.length !== 1) continue;
+    (out[quest] ??= {})[index] = onNpcs ? '*' : ids[0];
   }
   return out;
 }
@@ -3261,6 +3301,9 @@ export function scan(files, opts = {}) {
     if (Object.keys(set).length === 0 && Object.keys(add).length === 0) continue;
     (quests[quest].globals ??= {})[index] = { ...(Object.keys(set).length ? { set } : {}), ...(Object.keys(add).length ? { add } : {}) };
   }
+  for (const { quest, index, need } of stageNeeds(liveSources, quests, (g) => db.globals.has(g) && !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g) && !NOT_CREDITED_GLOBALS.has(g) && !ASKER_GLOBALS.has(g))) {
+    ((quests[quest].globals ??= {})[index] ??= {}).need = need;
+  }
   // OT3-1063 (finding 504): can the line a stage is written by be said to a party member who is on the quest and
   // behind the stage? Not when its own test of the quest fails at every stage below (TT_GalomDeus 100's
   // `Journal TT_GalomDeus = 0`, the target killed before anybody asked). Such a line says nothing about what the
@@ -3614,8 +3657,9 @@ export function scan(files, opts = {}) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.journey = [...new Set([...(row.journey ?? []), ...list])].sort((a, b) => a - b);
   }
-  // Finding 468: the stages a character's own running day timer writes (`clock`: { "<index>": script }).
-  const clock = clockStages(refTables.effects?.writers, db.scripts, db.attached);
+  // Finding 468: the stages a character's own running day timer writes (`clock`: { "<index>": script }; '*': finding 1290).
+  const endsAt = new Set(Object.values(stages).filter((s) => s.finished).map((s) => `${s.quest.toLowerCase()}:${s.index}`));
+  const clock = clockStages(refTables.effects?.writers, db.scripts, db.attached, (q, i) => endsAt.has(`${q}:${i}`));
   for (const [q, rows] of Object.entries(clock)) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.clock = rows;

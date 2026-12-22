@@ -1814,6 +1814,7 @@ local function start()
         netActorHeldFn = function(obj, netId, cellKey) actors.trackNamed(obj, netId, cellKey) end, -- finding 445
         heldCellsFn = function() return actors.heldCells() end,
         memberVarFn = function(data) quests.handlers.MP_MemberVarUpdate(data) end,
+        cellStateFn = function(cellKey) quests.cellStateHere(cellKey) end, -- finding 1280
         avatarOfFn = function(id) -- finding 524
             local p = puppets[id]
             return p and p.obj and p.obj:isValid() and p.obj or nil
@@ -1891,6 +1892,7 @@ local function start()
             end
             return nil
         end,
+        sneakingFn = function(id) return (av.lastInputFlags[id] or 0) % 4 >= 2 end, -- finding 1303 (peer)
         playerObjOf = function(id)
             if id == nil then return nil end
             if net.state == 'Joined' and id == net.playerId then
@@ -1920,13 +1922,15 @@ local function start()
         -- PvP is a server rule (SessionWelcome.flags.pvp); default OFF until told otherwise.
         isPvpEnabled = function() return net.flags and net.flags.pvp == true end,
         duelsEnabled = function() return net.flags and net.flags.duels ~= false end, -- absent (older server): on
+        mayHurt = function(id) return av.ownMay[string.format('%.0f', id)] ~= nil end, -- finding 978
     })
     -- M6 quest layer (see scripts/mp/quests.lua): journal, MWScript globals/locals,
     -- factions, crime, dialogue locks. Global context because every writable end of it is
     -- global-gated in 0.52 (setCrimeLevel, world.mwscript).
     quests.init({
         playerFn = playerScript,
-        dispositionOutFn = function(obj, d, ai, before) actors.noteDisposition(obj, d, ai, before) end,
+        dispositionOutFn = function(obj, d, ai, before, mc) actors.noteDisposition(obj, d, ai, before, mc) end,
+        mercantileFn = actors.mercantileOf, -- finding 732
         aiSettingsFn = actors.aiSettings, -- #229: Fight/Flee/Alarm snapshot at lock grant
         netIdOf = objects.netIdOf, -- a script-placed quest NPC is a net actor; lock it like any other
         objOfNet = objects.objOfNet,
@@ -2072,6 +2076,7 @@ local function start()
             if not mp.isSystem() then
                 pcall(mp.setPlayerParties, {})
                 pcall(mp.setPvpPairs, {}) -- finding 977
+                av.ownMay = {}
                 pcall(mp.setLocalPlayer, 0)
             end
             -- OT3-278: the server ended our trade, released our locks and closed our barter
@@ -4507,22 +4512,35 @@ local eventHandlers = {
         end
         mp.sendEvent('PlayerQuickKeys', { list = list })
     end,
+    -- Finding 1242: an effect of a thing made a moment ago (a brew drunk at once) has no net id until the
+    -- server's answer. Sent under the local id it was refused, held against the player and never said again:
+    -- the avatar ran without it to its end, and the record for 10 s. It is said with the answer.
     mpActivesSaveOut = function(data)
-        local out = {}
-        for i, e in ipairs(data.list or {}) do
-            out[i] = { id = worldmp.toNet(e.id), effects = e.effects, mags = e.mags, elapsed = e.elapsed }
+        kit.activesToSave = data.list or {}
+        local function save()
+            local out = {}
+            for _, e in ipairs(kit.activesToSave) do
+                if not worldmp.whenRegistered(e.id, 'save', save) then
+                    out[#out + 1] = { id = worldmp.toNet(e.id), effects = e.effects, mags = e.mags, elapsed = e.elapsed }
+                end
+            end
+            mp.sendEvent('PlayerActivesSave', { list = out })
         end
-        mp.sendEvent('PlayerActivesSave', { list = out })
+        save()
     end,
     mpActiveSpellsOut = function(data)
-        local function mapped(list)
-            local out = {}
-            for i, e in ipairs(list or {}) do
-                out[i] = { key = e.key, id = worldmp.toNet(e.id), effects = e.effects, mags = e.mags }
-            end
-            return out
+        local add, remove = {}, {}
+        local function op(e) return { key = e.key, id = worldmp.toNet(e.id), effects = e.effects, mags = e.mags } end
+        for _, e in ipairs(data.add or {}) do
+            local held = worldmp.whenRegistered(e.id, 'effect ' .. tostring(e.key), function()
+                mp.sendEvent('PlayerActiveSpells', { add = { op(e) }, remove = {} })
+            end)
+            if not held then add[#add + 1] = op(e) end
         end
-        mp.sendEvent('PlayerActiveSpells', { add = mapped(data.add), remove = mapped(data.remove) })
+        for _, e in ipairs(data.remove or {}) do
+            if not worldmp.cancelWaiting(e.id, 'effect ' .. tostring(e.key)) then remove[#remove + 1] = op(e) end
+        end
+        if #add > 0 or #remove > 0 then mp.sendEvent('PlayerActiveSpells', { add = add, remove = remove }) end
     end,
     -- A spell made at the spellmaker's is a dynamic record still registering on the tick its
     -- add is diffed: toNet answers with the LOCAL id, and that is what the doc kept -- on

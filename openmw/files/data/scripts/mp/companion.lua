@@ -665,6 +665,7 @@ return guard.script({
             for k, v in pairs(type(dyn.ai) == 'table' and dyn.ai or {}) do
                 pcall(function() types.Actor.stats.ai[k](self).base = v end)
             end
+            if dyn.mc then pcall(function() types.NPC.stats.skills.mercantile(self).base = dyn.mc end) end -- finding 732
         end,
         -- OT3-291: the parts of a client-class script's order (scriptorders.lua) that only the
         -- actor's own script may write: AI settings, dynamic stats and spells are Self-gated,
@@ -688,6 +689,8 @@ return guard.script({
                     for _, t in ipairs(I.AI.getTargets('Combat')) do if t == data.target then return end end
                     I.AI.startPackage({ type = 'Combat', target = data.target })
                 end)
+            elseif data.kind == 'fightover' then -- finding 1304: it ended while this player was away
+                pcall(function() if #I.AI.getTargets('Combat') > 0 then I.AI.removePackages('Combat') end end)
             elseif data.kind == 'chaseagain' then -- finding 863: a guard's way to an arrest, said to a new engine
                 pcall(function()
                     local p = I.AI.getActivePackage()

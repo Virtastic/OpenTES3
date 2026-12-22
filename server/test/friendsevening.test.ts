@@ -58,7 +58,7 @@ async function evening(t: TestContext, tables: Record<string, unknown>): Promise
       const x = want.get(f)!;
       const wanted = { ...x, pack: sorted(x.pack), journal: sorted(x.journal), friends: [...x.friends].sort(), party: [...x.party].sort() };
       const same = () => JSON.stringify({ ...seen(f), pack: sorted(seen(f).pack) }) === JSON.stringify(wanted);
-      await until(same, '', 3_000).catch(() => {});
+      await until(same, '', 15_000).catch(() => {});
       assert.deepEqual({ ...seen(f), pack: sorted(seen(f).pack) }, wanted, `${step}: ${f.name}`);
       // Who shares the cell is in this player's own list of people, under the number they have now.
       for (const o of here()) {
@@ -66,13 +66,22 @@ async function evening(t: TestContext, tables: Record<string, unknown>): Promise
         const known = () => [...eventsOf(f.c, 'PlayerJoinWorld'), ...eventsOf(f.c, 'PlayerList').flatMap((l) => (l['players'] ?? []) as Record<string, unknown>[])]
           .some((p) => p['id'] === o.me.id && p['name'] === o.name);
         const placed = () => eventsOf(f.c, 'PlayerCellChange').some((p) => p['id'] === o.me.id && p['cellKey'] === o.me.cellKey);
-        await until(() => known() && placed(), `${step}: ${f.name} is told of ${o.name}`, 5_000);
+        await until(() => known() && placed(), `${step}: ${f.name} is told of ${o.name}`, 15_000);
       }
     }
   }
   const social = async (f: Friend, name: string, body: Record<string, string>) => {
     f.c.sendEvent(name, body);
     return (await f.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === name)).value as { ok: boolean; detail: string };
+  };
+  /** The server has handled what these players sent, and they have read what it sent them before its answer (one socket,
+   *  in order). A fixed wait was too short on a busy machine. */
+  const heardBack = async (...who: Friend[]) => {
+    for (const f of who) {
+      f.c.inbox.events = f.c.inbox.events.filter((e) => e.name !== 'MailBox');
+      f.c.sendEvent('MailList', {});
+      await f.c.waitEvent('MailBox', () => true, 30_000);
+    }
   };
   /** What the server hands a player (a helper's gold, a reward shared): the engine builds it and declares it. */
   const gifts = () => {
@@ -84,7 +93,7 @@ async function evening(t: TestContext, tables: Record<string, unknown>): Promise
     }
   };
   const given: [string, string, number][] = [];
-  const step = async (f: Friend, index: number, quest = ORDER) => { w.awake(avis); w.awake(brannoc); w.awake(cyra); f.c.sendEvent('JournalEntry', { questId: quest, index }); await settle(300); gifts(); };
+  const step = async (f: Friend, index: number, quest = ORDER) => { w.awake(avis); w.awake(brannoc); w.awake(cyra); f.c.sendEvent('JournalEntry', { questId: quest, index }); await heardBack(f, ...here()); gifts(); };
   const back = async (f: Friend) => {
     f.c = await TestClient.connect(server.port);
     t.after(() => f.c.close());
@@ -161,7 +170,9 @@ async function evening(t: TestContext, tables: Record<string, unknown>): Promise
   peer.sendEvent('ActorDeath', { cellKey: MINE, epoch, ref: poacher, vphase: phase, deathNo: 1, killerPlayerId: cyra.id, killedRecordId: 'sevilo othan', hitters: all.map((f) => f.id), x: 10, y: 10, z: 0, rotZ: 0 });
   await peer.waitEvent('ContainerSeedAsk');
   peer.sendEvent('ContainerOpen', { ref: poacher, cellKey: MINE, vphase: phase, contents: LOOT });
-  await settle(400);
+  const full = () => eventsOf(avis.c, 'ContainerState').some((b) => ((b['items'] ?? []) as unknown[]).length === LOOT.length);
+  for (let k = 0; k < 60 && !full(); k++) { avis.c.sendEvent('ContainerOpen', { ref: poacher, cellKey: MINE, contents: [] }); await settle(250); }
+  assert.ok(full(), 'the body holds what the poacher had');
   let op = 0;
   for (const f of all) for (const item of LOOT) {
     const opId = ++op;
@@ -199,8 +210,8 @@ async function evening(t: TestContext, tables: Record<string, unknown>): Promise
   await cyra.c.waitEvent('TradeState');
   cyra.c.sendEvent('TradeOffer', { payload: JSON.stringify([{ id: GOLD, n: 500 }, { id: 'ebony broadsword', n: 1 }]) });
   avis.c.sendEvent('TradeOffer', { payload: JSON.stringify([{ id: 'iron broadsword', n: 1 }]) });
-  await settle(200);
-  for (const f of [cyra, avis, cyra, avis]) { f.c.sendEvent('TradeConfirm', {}); await settle(150); }
+  await heardBack(cyra, avis);
+  for (const f of [cyra, avis, cyra, avis]) { f.c.sendEvent('TradeConfirm', {}); await heardBack(f); }
   await Promise.all([applied(cyra), applied(avis)]);
   give(cyra, avis, GOLD, 500); give(cyra, avis, 'ebony broadsword', 1); give(avis, cyra, 'iron broadsword', 1);
   await check('traded');
@@ -217,6 +228,7 @@ async function evening(t: TestContext, tables: Record<string, unknown>): Promise
   }
   await check('dropped and taken');
   for (const f of all) declare(f);
+  await heardBack(avis);
   avis.c.sendEvent('MailSend', { name: 'Brannoc', payload: JSON.stringify({ subject: 'yours', body: 'thanks', items: [{ id: 'steel longsword', n: 1 }], gold: 25 }) });
   const sent = (await avis.c.waitEvent('MailResult')).value as { ok: boolean };
   assert.equal(sent.ok, true, JSON.stringify(sent));

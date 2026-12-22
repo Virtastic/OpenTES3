@@ -76,6 +76,8 @@ test('a question goes when the window that asked it goes', { skip: engine }, () 
   for (const head of ['void WindowManager::popGuiMode(bool', 'void WindowManager::removeGuiMode(', 'void WindowManager::pushGuiMode(GuiMode mode, const MWWorld::Ptr& arg, bool force)'])
     assert.ok(fn(wm, head).includes('withdrawQuestions();'), `${head} leaves the question on the screen`);
   const questions: Array<[string, string]> = [['countdialog.hpp', 'CountDialog'], ['itemselection.hpp', 'ItemSelectionDialog'], ['mapwindow.hpp', 'EditNoteDialog'], ['spellcreationdialog.hpp', 'EditEffectDialog']];
+  // finding 914: persuasion over a conversation somebody else ended, "delete this spell?" over a closed spell window
+  questions.push(['dialogue.hpp', 'PersuasionDialog'], ['confirmationdialog.hpp', 'ConfirmationDialog']);
   for (const [file, cls] of questions) {
     const src = read(file);
     const decl = src.slice(src.indexOf(`class ${cls} :`));

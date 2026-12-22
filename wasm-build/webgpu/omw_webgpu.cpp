@@ -95,7 +95,6 @@ namespace
         int width = 0;
         int height = 0;
         std::uint64_t frames = 0;
-        bool destroying = false;
         // Bit i set: kFeatures[i] was requested on the device (omw::wg::hasFeature).
         std::uint32_t features = 0;
         std::uint64_t maxBufferSize = 0; // OT3-1821
@@ -345,14 +344,17 @@ namespace
             static_cast<int>(type), msg.c_str());
     }
 
-    void onDeviceLost(WGPUDevice const* /*device*/, WGPUDeviceLostReason reason, WGPUStringView message,
+    void onDeviceLost(WGPUDevice const* device, WGPUDeviceLostReason reason, WGPUStringView message,
         void* /*u1*/, void* /*u2*/)
     {
-        // A deliberate destroy, or teardown of the instance, is not a loss the player must hear about.
-        if (g.destroying || reason == WGPUDeviceLostReason_Destroyed || reason == WGPUDeviceLostReason_CallbackCancelled)
+        // FailedCreation: onDevice hears of it too, and tries again.
+        const omw::wg::adapter::Loss kind = reason == WGPUDeviceLostReason_Destroyed ? omw::wg::adapter::Loss::Destroyed
+            : reason == WGPUDeviceLostReason_CallbackCancelled || reason == WGPUDeviceLostReason_FailedCreation
+            ? omw::wg::adapter::Loss::Teardown
+            : omw::wg::adapter::Loss::Unknown;
+        const bool ours = device == nullptr || *device == nullptr || *device == g.device;
+        if (!omw::wg::adapter::lossIsReal(kind, g.state == State::Running, ours))
             return;
-        if (reason == WGPUDeviceLostReason_FailedCreation)
-            return; // onDevice hears of it too, and tries again
         const std::string msg = str(message);
         // Dead on arrival (Chrome fulfils requestDevice with a lost device when the GPU process is gone).
         if (g.state == State::Running && !g.taken && startAgain("device lost", msg))
@@ -665,6 +667,10 @@ namespace omw::wg
 
     void runAfterSubmitHooks()
     {
+        // Finding 1315: a hidden tab has no animation frames (drawFrame), and a game reloaded there filled the
+        // hidden GL context until it was looked at. Here every camera of the frame has drawn.
+        if (!hiddenGlQuiet())
+            quietHiddenGl();
         for (const FrameHooks& hk : gHooks)
             if (hk.owner != nullptr && hk.after != nullptr)
                 hk.after();

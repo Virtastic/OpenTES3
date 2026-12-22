@@ -185,6 +185,19 @@ export function isoTableFromPhaseDir(dir: string, cellKeys: readonly string[], c
   return { source: 'phase-tables', quests, refs: picked.flatMap((q) => byQuest.get(q)!).filter(keep), ...meta };
 }
 
+/** More quests for the bots whose cell has no quest refs: journal and story global only, at the first four stages of
+ *  phase-quests.json. Most guild and house quests change nothing outdoors, so the tables alone never pick them. */
+export function withJournalQuests(t: IsoTable, dir: string, ids: readonly string[]): IsoTable {
+  if (!ids.length) return t;
+  const all = new Map(Object.entries(JSON.parse(readFileSync(join(dir, 'phase-quests.json'), 'utf8')) as Record<string, { stages?: number[] }>).map(([q, v]) => [q.toLowerCase(), v.stages ?? []]));
+  const more = ids.map((q) => q.toLowerCase()).filter((q) => !t.quests.some((have) => have.id === q)).map((id) => {
+    const stages = [...new Set((all.get(id) ?? []).filter((s) => s > 0))].sort((a, b) => a - b).slice(0, 4);
+    if (!stages.length) throw new Error(`--iso-journal: ${dir}/phase-quests.json has no quest ${id} with stages`);
+    return { id, stages };
+  });
+  return { ...t, quests: [...t.quests, ...more] };
+}
+
 // ---------------------------------------------------------------- one bot's plan
 
 export interface IsoPlan {

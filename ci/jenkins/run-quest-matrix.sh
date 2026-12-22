@@ -122,8 +122,10 @@ if [ -n "$FAST" ]; then
   fi
   if [ -n "$MODEL" ] && [ -z "$MERGE_ONLY" ]; then
     [ -x server/node_modules/.bin/tsx ] || { echo "run-quest-matrix.sh: --model needs npm ci --include=dev in server/" >&2; exit 2; }
-    cmd="ci/capped.sh 4 -- server/node_modules/.bin/tsx server/bots/questmodel.ts --data-dir $DATA --tables $SRC/$OUT/tables --plans $OUT/plans.json --foot $OUT/foot.json --modes '$MODES' --out $OUT/model"
-    if [ -n "$DRY" ]; then echo "MODEL $cmd"; else
+    todo=""
+    for mode in $MODES; do [ -s "$OUT/model/model-$mode.txt" ] || todo="${todo:+$todo }$mode"; done
+    cmd="ci/capped.sh 4 -- server/node_modules/.bin/tsx server/bots/questmodel.ts --data-dir $DATA --tables $SRC/$OUT/tables --plans $OUT/plans.json --foot $OUT/foot.json --modes '$todo' --out $OUT/model"
+    if [ -z "$todo" ]; then echo "==> the model has played [$MODES] here"; elif [ -n "$DRY" ]; then echo "MODEL $cmd"; else
       [ -s "$OUT/tables/tables-stamp.json" ] || sh server/tools/build-tables.sh "$DATA" "$SRC/$OUT/tables" >/dev/null
       eval "$cmd" > "$OUT/model.log" 2>&1 || { echo "run-quest-matrix.sh: the model failed: $OUT/model.log" >&2; exit 1; }
       grep '^MODEL ' "$OUT/model.log"

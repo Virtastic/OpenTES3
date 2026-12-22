@@ -50,6 +50,7 @@
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwinput/actions.hpp"
 #include "../mwlua/luamanagerimp.hpp"
 #include "../mwmp/puppets.hpp"
 
@@ -990,7 +991,8 @@ namespace MWGui
         for (const int& action : actions)
         {
             std::string desc{ inputManager->getActionDescription(action) };
-            if (desc.empty())
+            // Finding 1095: the Social hub is the online game's; single player has none.
+            if (desc.empty() || (action == MWInput::A_Social && !MWMP::isClient()))
                 continue;
 
             std::string binding;

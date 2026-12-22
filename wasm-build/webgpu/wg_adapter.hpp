@@ -104,4 +104,19 @@ namespace omw::wg::adapter
         const int n = failed < 1 ? 1 : failed;
         return { true, 250 * n * n, n == kStartTries - 1 }; // 250, 1000, 2250 ms
     }
+
+    // Finding 1316: does a lost device end the picture? The engine never destroys the device it runs on, so
+    // "destroyed" about that one is a loss like any other: WebKit gives this reason for a device that was lost
+    // before anybody listened (Device.mm resolveDeviceLostPromise). Ignoring it left the last picture standing.
+    // running: a device draws; ours: the loss is about that one (a refused start gives its device back).
+    enum class Loss
+    {
+        Unknown,
+        Destroyed,
+        Teardown, // the instance goes, or no device came to be
+    };
+    inline bool lossIsReal(Loss reason, bool running, bool ours)
+    {
+        return reason == Loss::Unknown || (reason == Loss::Destroyed && running && ours);
+    }
 }

@@ -14,5 +14,6 @@
   double any item).
 - **Fix (OT3-2364):** each window looks at the count first. What has left the pack empties its slot, and the game's own
   message asks for an item or a gem.
-- **Proof:** read in the code, not played. The Lua runner reads the four places (seen failing before); the C++ passes the
-  syntax gate. Engine rebake.
+- **Proof:** `leftpack911.test.ts`: the rule (`mwmechanics/leftpack.hpp`) is compiled and run against a pack that changes:
+  a thing given away, a part of a stack, an empty slot. That the windows ask before they use or take anything is read
+  from the sources. The C++ passes the syntax gate. Not played. Engine rebake.

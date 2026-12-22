@@ -110,6 +110,8 @@ namespace omw::wg::gputime
         // The queries to resolve, or 0: nothing to read.
         std::uint32_t endFrame()
         {
+            if (!mTiming) // finding 831: a frame between leaves the one in flight alone
+                return 0;
             const bool any = mTiming && !mTooMany && mPasses > 0;
             mTiming = false;
             mInFlight = any;

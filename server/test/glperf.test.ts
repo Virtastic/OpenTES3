@@ -233,6 +233,25 @@ test('the page wires it: the game canvas only, around the pump, into the telemet
 
 const atlasLib = (): Any => new Function(`${block('GLPERF')}; return { omwAtlasTelemetry };`)();
 
+// OT3-2405: whether finding 826's wait (OSG asking the hidden WebGL2 context for its links) is gone was inferred, never seen.
+test('OT3-2405: on WebGPU the hidden context counts its program links, and nothing else', opts, () => {
+  const L = lib();
+  let t = 0;
+  const ctx: Any = { drawElements() {}, useProgram() {}, bindTexture() {}, linkProgram() { t += 2; }, getProgramParameter() { t += 30; return true; } };
+  const draw = ctx.drawElements;
+  const P = L.omwGlPerf(5000, () => t);
+  P.installLinks(ctx);
+  assert.equal(ctx.drawElements, draw, 'its draws are not wrapped');
+  P.frameEnd(0);
+  const p = {};
+  ctx.linkProgram(p); ctx.getProgramParameter(p, 0x8B82);
+  const w = P.frameEnd(6000);
+  assert.equal(L.omwGlPerfTelemetry(w, { draws: 900 }, 'webgpu'), ' draws=900 gpuMs=- glLinks=1 glLinkMs=32.0 glLinkMaxMs=32.0');
+  assert.equal(L.omwGlPerfTelemetry(P.frameEnd(12000), { draws: 900 }, 'webgpu'), ' draws=900 gpuMs=-', 'none: no fields');
+  srcMatch(html, /this\.id === 'canvas-gl-bringup'\) window\.__omwGlCount\.installLinks\(ctx\)/);
+  srcMatch(html, /gl\.id = 'canvas-gl-bringup'/);
+});
+
 // OT3-1065 pass 184 (parallel to OT3-1649): WebGL2 program links. OSG links and asks LINK_STATUS at
 // once, so the main thread blocks in those two calls; the counter names how many links a window made
 // and the ms spent blocked in them.

@@ -130,6 +130,7 @@ namespace MWRender
             osg::Vec4f mSea; // OT3-2066: x the sea state, y the wind's added wave travel, z the far octave on
         };
         void setLook(const Look& look);
+        void setSceneFog(float start, float end, const osg::Vec4f& color);
 
         void update(float dt, bool paused);
 

@@ -247,6 +247,8 @@ local memberApplied = {} -- "<recordId>.<var>" -> value (inbound MemberVarUpdate
 -- again). ownReplayed: obj.id -> {name} whose cell-state replay this session already applied once.
 local ownKnown = {}
 local ownReplayed = {}
+local ownStage = {} -- finding 1282: lower-case quest -> the last stage THIS engine's own dialogue or script wrote
+local cellStateAt = {} -- finding 1280: lower-case cell key -> when this session applied the server's state for it
 -- Finding 130 (OT3-1594): member-writes.json rows from the server (MP_MemberWrites): a client-class
 -- script on a ref in `from` sets `vars` of `ref` in `cellKey`. While we stand in `from`, each target
 -- is watched and its changes filed under ITS cell (armCrossWatches). crossSent[obj.id][name]: a
@@ -415,6 +417,7 @@ function quests.onQuestUpdate(questId, stage, by)
     if at and core.getRealTime() - at <= APPLIED_ECHO_S then return end
     -- The local player moved this quest DOWN (a restart): its old echo set is stale.
     if journal[questId] ~= nil and stage < journal[questId] then applied[questId] = nil end
+    ownStage[string.lower(questId)] = stage -- finding 1282
     journal[questId] = stage
     if not journalSynced then
         -- Broadcasting before the join-time sync would race the server's stored state.
@@ -1044,12 +1047,18 @@ local function armOwnCellWatches(now)
         if armed >= OWN_WATCH_MAX then break end
         local oks, script = pcall(world.mwscript.getLocalScript, obj)
         local okr, rid = pcall(function() return script and script.recordId end)
-        if oks and script and okr and isOwnScript(rid) and npcAddr(obj) then
+        -- Finding 1280: an object the server's cell state named no locals for holds none there: every local
+        -- a script has starts at 0, so what its first frames set (the ring that counts the days of an
+        -- expulsion from the Mages Guild: myDay) is news. Read as the baseline it was never filed. Not
+        -- before the state is here: ours would go out over the older value it brings.
+        local own = oks and script and ownKnown[obj.id]
+        local told = cellStateAt[string.lower(cellKey or '')]
+        if oks and script and okr and isOwnScript(rid) and npcAddr(obj) and (own or (told and now >= told + 1)) then
             armed = armed + 1
             local watch = memberWatch[obj.id]
-            local own = ownKnown[obj.id]
             if not own then
                 own = safeSnapshot(script)
+                for k in pairs(own) do own[k] = 0 end
                 ownKnown[obj.id] = own
             end
             if not watch then
@@ -1066,6 +1075,14 @@ local function armOwnCellWatches(now)
                 end
             end
         end
+    end
+end
+
+-- Finding 1280: objects.lua, once a WorldCellState (its locals included) is applied.
+function quests.cellStateHere(cellKey)
+    if type(cellKey) == 'string' then
+        local key = string.lower(cellKey)
+        cellStateAt[key] = cellStateAt[key] or core.getRealTime()
     end
 end
 
@@ -1206,6 +1223,7 @@ end
 
 local lockDisposition = nil -- the NPC's disposition when the conversation began
 local lockAi = nil -- and its Fight/Flee/Alarm (#229), read the same way
+local lockMc = nil -- and its Mercantile (finding 732)
 
 -- Is this client in conversation with `obj` (holding the server's dialogue lock on it)? The
 -- server admits a non-holder's combat/travel claim about an actor on exactly this condition
@@ -1242,12 +1260,14 @@ function quests.releaseLock(why)
         local ai = deps.aiSettingsFn and obj:isValid() and deps.aiSettingsFn(obj) or nil
         local aiChanged = ai ~= nil and lockAi ~= nil
             and (ai.fight ~= lockAi.fight or ai.flee ~= lockAi.flee or ai.alarm ~= lockAi.alarm)
-        if okd and type(now) == 'number' and (now ~= lockDisposition or aiChanged) then
-            deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition)
+        local mc = lockMc and deps.mercantileFn and obj:isValid() and deps.mercantileFn(obj) or nil
+        if mc == lockMc then mc = nil end
+        if okd and type(now) == 'number' and (now ~= lockDisposition or aiChanged or mc) then
+            deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition, mc)
         end
     end
     lockDisposition = nil
-    lockAi = nil
+    lockAi, lockMc = nil, nil
     -- Their script locals too: the last diff, then the watch runs out like any other.
     local watch = memberWatch[obj.id]
     if watch then
@@ -2185,6 +2205,19 @@ handlers.MP_FactionUpdate = function(data)
     local expelled = data.expelled == true
     -- Cache first (echo guard) so the next diff sees no change.
     factions[id] = factionFingerprint(rank, reputation, expelled)
+    -- Finding 1282: a friend's step gave us this. The server's numbers may lack what we earned ourselves within the
+    -- last second, so the gift is laid on what we have; if that is not what the server holds, the next diff says so.
+    local live = type(data.add) == 'table' and types.NPC.getFactionRank(player, id) or 0
+    if type(data.add) == 'table' and (live > 0 or data.add.join == true) then
+        -- We were thrown out before the gift came, or took that step ourselves (a duel both fight), and our own
+        -- engine gave its reward: nothing is added, and what we have is said again if the server holds less.
+        if types.NPC.isExpelled(player, id) == true
+            or (type(data.add.q) == 'string' and (ownStage[data.add.q] or -1) >= (asInt(data.add.i) or 0)) then return end
+        local up = math.max(live, 1) + (asInt(data.add.rank) or 0)
+        rank = math.max(live, math.min(up, asInt(data.add.max) or up))
+        reputation = (types.NPC.getFactionReputation(player, id) or 0) + (asInt(data.add.reputation) or 0)
+        data = { reputation = reputation }
+    end
     -- joinFaction/setFactionRank/setFactionReputation/expel are all writable from a global
     -- script (mwlua/types/npc.cpp:333/406/443/473 gate on "local scripts may modify only
     -- self"); setFactionRank additionally REQUIRES membership and a 1..ranksCount value.
@@ -2364,6 +2397,7 @@ handlers.MP_DialogueLockResult = function(data)
         local okd, d = pcall(function() return player and types.NPC.getBaseDisposition(obj, player) or nil end)
         lockDisposition = (okd and type(d) == 'number') and d or nil
         lockAi = deps.aiSettingsFn and deps.aiSettingsFn(obj) or nil
+        lockMc = deps.mercantileFn and deps.mercantileFn(obj) or nil
         armLockWatch(obj)
         mirrorLock({ ref = obj.recordId, granted = true })
         -- Re-run the activation we cancelled; this time the handler lets it through. A forced
@@ -2759,6 +2793,8 @@ function quests.reset()
     memberWatch = {}
     memberApplied = {}
     ownKnown = {}
+    cellStateAt = {}
+    ownStage = {}
     ownReplayed = {}
     namedOwnScripts = {}
     ownScanAt = 0

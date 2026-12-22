@@ -193,6 +193,22 @@
 		stream_close_delay 24h
 	}
 
+	# Finding 1094: /play is the gateway's sign-in page. While the gateway restarts, the proxy has nobody to ask, and
+	# the browser showed its own bare 502. This page says so and asks again every 10 s. 503, not 502: the CDN puts
+	# its own error page over an origin's 502 and 504. Every other path keeps the plain error it had.
+	handle_errors {
+		@playdown {
+			path /play
+			expression `{err.status_code} in [502, 503, 504]`
+		}
+		handle @playdown {
+			header Content-Type "text/html; charset=utf-8"
+			header Cache-Control "no-store"
+			header Retry-After "10"
+			respond `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="10"><title>OpenTES3</title><link rel="stylesheet" href="/ui/omw-theme.css"><body class="mw" style="text-align:center;padding:20vh 1em"><h1>Morrowind Online is restarting</h1><p>This page tries again by itself every few seconds.</p><p><a href="/">Back to the front page</a></p></body></html>` 503
+		}
+	}
+
 	# file_server handles Range natively (on the raw file) and, with `precompressed br`, serves
 	# <file>.br as Content-Encoding: br + the base file's Content-Type when the client accepts br.
 	file_server {

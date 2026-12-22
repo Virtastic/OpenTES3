@@ -42,19 +42,47 @@ Solstheim 5, Tribunal 5, Mages Guild and Telvanni 4, Raven Rock 4. A further sca
 | Redoran / Telvanni / Hlaalu, orders against each other | Brerama Selas, Faves Andas, Milyn Faram, Remasa Othril, Neminda, Odral Helvi | fixed 1180 | rule |
 | A Hortator's duel / the House's own line | Bolvyn Venim, the councillors | fixed 1180; a friend also after his death shares it | rule |
 | Strongholds | the visitor's view | fixed earlier (624) | read |
-| Camonna Tong / those who deal with it | Orvas Dren | fixed 1180 | tables only, not a named test row |
+| Camonna Tong / those who deal with it | Orvas Dren | fixed 1180 | rule (four rows by name) |
 | Twin Lamps / slavers | Im-Kilaya, Ilmeni Dren | fixed 1180, 1181 | rule |
 | Freed slaves / their guard | the slaves | fine: per character (641, 651, 941) | read |
 | Temple / Imperial Cult | no shared victim; the Temple and the vampire clans share Raxle Berne | fixed 1180 | rule |
 | Ashlanders / Houses, main quest | the camps' ashkhans and wise women | fixed 1180 | rule (Sonummu Zabamat by name) |
 | Raven Rock: Falco / Carnius | Falco Galenus, Carnius Magius | fixed 1180 | rule |
-| Raven Rock: the colony itself | buildings and settlers of co_choice, co_estate | decision B (the leader's colony); co_estate's last stages not judged | read |
+| Raven Rock: the colony itself | buildings and settlers of co_choice, co_estate | decision B (the leader's colony); co_estate: fine, each has their own estate and colony state (467) | read; unrun s1460 |
 | Werewolf / human, Castle Karstaag | Krish | fixed 1180, 1181: the human keeps him | rule; unrun s1885 |
 | Werewolf / human, the hunts | the hunters count only for whose script placed them, whoever strikes (636, 637); the spirit bear for both, if each has it in their own world (631) and is far enough (else 1181) | fine | rule (the bear); wire (`bloodmoon-hunttogether.test.ts`: who placed them decides, not the quest) |
+| Werewolf / human, the bear to Hircine | the spirit bear and the frost giant count for both; each one's aspect of Hircine for them alone (066) | fine; a friend who chose another aspect meets it without the leader beside them (decision B) | wire (`bloodmoon-wolfandhuman.test.ts`, either one leading) |
 | Friends on one quest, one a step behind | Draramu Hloran, Velyna Seran, Erna, Uncle Sweetshare, 43 in all | fixed 1181 | rule, wire |
 | One finished with the opposite ending (killed, spared or gave the item elsewhere) | anybody dead or gone in the leader's world | decision B | read |
 | Killed without an order | Caius, Fargoth, Vivec and other speakers, two friends on one quest | decision C | wire (the present rule) |
-| Vivec | he carries Wraithguard | not judged | - |
+| Main quest: one kills Vivec, the other needs him | Vivec, who carries Wraithguard | fine: on one main quest both lose him and both are given what he carried, so both can take the back path (CX_BackPath); a friend on neither keeps him | wire (`sides1182.test.ts`) |
+
+## Moved, hidden, freed or made hostile
+
+The same question for people who live but are no longer where a friend needs them. From the retail files, people who speak in a quest:
+
+| what a quest does to them | people | who gets it in a party | verdict |
+|---|---|---|---|
+| sent away, and changed again at a later stage of the same quest | 26 | the quest's player and friends at the same step | fixed 1182, 1183 (twelve people by name) |
+| hidden, moved or killed by a quest's stage or script, and speak in another quest | 48 | the same; a friend not on that quest gets nothing | fine in their own world; beside the leader: decision B |
+| told to follow (escorts, bought and freed slaves) | 65 people and creatures | friends on the walk; a guest gets the NPC back (496) | fixed 1184 |
+| set fighting by a line or script | 84 people and creatures | a private copy for the party present (358, 625, 189); if they die in it, 1180 and 1181 decide | fine |
+| hidden or moved with no stage the tables can name | disable 66, move 3 | only the player whose script it is | fine |
+
+Evidence: the first and third row by the rule and on the wire, the others read. Against the earlier findings: 566 (what a quest gave them goes along), 708 and 709
+(a gift or a placing, then a walk), 763 (placed within a cell) and 767 (after a short disconnect) are about one player's own NPC being whole; none
+of them chose *which friends* get the change, and none is touched.
+
+**Characters who lost somebody before these fixes.** What the login repair (942) could prove, proposed only:
+
+| record | proof | repair |
+|---|---|---|
+| hidden, and every stage that hides them lies ahead of the character's journal (1183) | no way of playing hides them so early, if no script without a stage hides them too | drop the fact |
+| hidden by TG_LootAldruhnMG with that quest at 100 (1182) | the line of 100 shows all nine again | drop the fact |
+| Mehra Milo in the cells with A2_4_MiloGone at 20 or later (1182) | to be checked: what a healthy record holds there | - |
+| dead (1180, 1181), or lost on a friend's walk (1184) | none: the bystander's record is the same as the killer's, tally included | staff, on request |
+
+*Recommendation:* the first two as new rules, in `report` first; after Christmas.
 
 ## Decisions for the maintainer (nothing changed)
 
@@ -75,4 +103,5 @@ needs a new column in the tables: some deaths count in ways they do not list (Go
   attached to nothing in the retail files.
 - **Ingmar's duel after a reload:** it did write 40; fixed 639. Scenario s1884, unrun.
 - **BM_FrostGiant2:** scenario s1885, unrun.
-- **The hunt with a wolf and a human:** no defect found; the bear by the rule, the hunters by the test of 637. No scenario.
+- **The hunt with a wolf and a human:** no defect found, from the bear to Hircine (`bloodmoon-wolfandhuman.test.ts`). No scenario: the wire test
+  shows it. Not covered: the engines' own part (Falx Carius and Tharsten Heart-Fang greet a wolf and a human differently), which was only read.

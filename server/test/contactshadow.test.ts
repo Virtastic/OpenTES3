@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { srcMatch } from './srcassert';
-import { boxScene, effectDefaults, project, renderEffect, unit, type Camera, type Vec } from './fxrender';
+import { boxScene, effectDefaults, noSunMap, project, renderEffect, sunMap, unit, type Camera, type Vec } from './fxrender';
 
 const root = join(import.meta.dirname, '..', '..');
 const file = join(root, 'openmw', 'files', 'data', 'shaders', 'contact.omwfx');
@@ -36,8 +36,8 @@ const spots: Record<string, Vec> = {
 
 async function shade(toSun: Vec, sunVis = 1, png?: string): Promise<Record<string, number> | null> {
   const shot = await renderEffect('contact.omwfx', passes, camera, boxScene([post, block, farPost], toSun),
-    { ...effectDefaults(readFileSync(file, 'utf8')), omw_sunVec: [-toSun[0], -toSun[1], -toSun[2], 0], omw_sunVis: sunVis },
-    Object.values(spots).map((p) => project(camera, p)), png);
+    { ...effectDefaults(readFileSync(file, 'utf8')), omw_sunVec: [-toSun[0], -toSun[1], -toSun[2], 0], omw_sunVis: sunVis, ...noSunMap.uniforms },
+    Object.values(spots).map((p) => project(camera, p)), png, noSunMap.shadows);
   return shot && Object.fromEntries(Object.keys(spots).map((k, i) => [k, shot.after[i]![0]! / shot.before[i]![0]!]));
 }
 
@@ -60,6 +60,30 @@ test('OT3-1133: with no direct sun (overcast, night) nothing is shaded, and it c
   const dawn = (await shade(sun, 0.1))![foot]!, day = (await shade(sun, 0.4))![foot]!, noon = (await shade(sun, 1))![foot]!;
   assert.ok(dawn < 0.97 && dawn > day + 0.05, `dawn ${dawn}, day ${day}`);
   assert.ok(Math.abs(day - noon) < 0.002, 'the same from mid-morning to late afternoon');
+});
+
+// OT3-2420. The wall stands between the sun and the post, off to the side of the picture; `caught` is how much of it the
+// shadow map holds: a thing the map is too coarse for is what contact shade is there to draw.
+test('OT3-2420: ground the shadow map has shaded gets no contact shade on top, sunlit ground keeps all of it', engine, async (t) => {
+  const sun = unit([-0.6, -0.3, 0.9]), wall: [Vec, Vec] = [[-130, 200, 0], [-110, 600, 400]];
+  const foot = spots['the ground at the foot of the post, away from the sun']!, probes = [foot, spots['open ground near by']!].map((p) => project(camera, p));
+  const run = async (inMap: [Vec, Vec][], reach: number[]): Promise<number[] | null> => {
+    const near = sunMap(inMap, sun, [0, 400, 0], 300, camera), far = sunMap(inMap, sun, [0, 400, 0], 1500, camera);
+    const shot = await renderEffect('contact.omwfx', passes, camera, boxScene([post], sun),
+      { ...effectDefaults(readFileSync(file, 'utf8')), omw_sunVec: [-sun[0], -sun[1], -sun[2], 0], omw_sunVis: 1, omwSunSpace0: near.space, omwSunSpace1: far.space, omwSunReach: reach },
+      probes, undefined, { omwSunMap0: near.map, omwSunMap1: far.map });
+    return shot && probes.map((_, i) => shot.after[i]![0]! / shot.before[i]![0]!);
+  };
+  const lit = await run([], [2, 2700, 3072, 1]);
+  if (!lit) return t.skip('no software GLES here');
+  assert.ok(lit[0]! < 0.8, `in the sun: ${lit[0]}`);
+  assert.ok(Math.abs(lit[1]! - 1) < 0.01, `open ground: ${lit[1]}`);
+  const shaded = await run([wall], [2, 2700, 3072, 1]);
+  assert.ok(shaded![0]! > 0.99, `in the wall's shade: ${shaded![0]} of its light left`);
+  const off = await run([wall], [0, 0, 0, 1]);
+  assert.ok(Math.abs(off![0]! - lit[0]!) < 0.002, 'no shadow map: as before');
+  const past = await run([wall], [2, 100, 200, 1]);
+  assert.ok(Math.abs(past![0]! - lit[0]!) < 0.002, 'past the end of the shadow map: as before');
 });
 
 test('OT3-1133: contact.omwfx ships in both trees, is not drawn indoors or under water, and reads level 0 in its loop', engine, () => {

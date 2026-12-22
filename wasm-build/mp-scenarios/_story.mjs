@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// OT3-1063: A MAIN QUEST PLAYED BY TWO FRIENDS IN ONE PARTY, FROM A TABLE. Shared by s2057 to s2061.
+// OT3-1063: A MAIN QUEST PLAYED BY TWO FRIENDS IN ONE PARTY, FROM A TABLE. Shared by s2057 to s2064.
 // Library, not a scenario (leading underscore).
 //
 // _tribplay.mjs plays a table for two STRANGERS, so every beat is played twice. Here the two are in a
@@ -121,6 +121,16 @@ class Story {
   /** The room's other hostiles, one after the other; one that is not here or will not fall is only logged. */
   async clear(c, recs) {
     for (const rec of recs) await this.sees(c, rec, 15_000).then(() => this.kill(c, rec, { dmg: 900, budgetMs: 40_000 })).catch((e) => this.log(`  (${rec}: not cleared: ${first(e).slice(0, 160)})`));
+  }
+  /** Every living body of `recs` in the cell, blow by blow at the nearest, until the hook finds no more (or `done()`). */
+  async fell(c, recs, { dmg = 600, budgetMs = 180_000, done = async () => false } = {}) {
+    await this.guarded(`${c.name}'s fight with ${recs.join(', ')}`, async () => {
+      const until = Date.now() + budgetMs, none = (rec) => c.logMatches(new RegExp(`mpTestHit: no victim for .*"${rec}"`)).length;
+      for (const rec of recs) for (const n0 = none(rec); none(rec) === n0 && !(await done()); await this.ctx.sleep(1_000)) {
+        if (Date.now() > until) throw new Error(`${c.name}: ${rec} still stands after ${budgetMs / 1000} s of blows`);
+        await c.cmd(`hitn:${rec}:${dmg}`);
+      }
+    });
   }
   /** `c` through the load door beside `at`, into a cell whose name fits `re`. */
   async door(c, at, re, what) { await this.stand(c, at); await throughDoor(this.ctx, c, re, what); }

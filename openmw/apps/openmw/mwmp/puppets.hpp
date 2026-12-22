@@ -233,6 +233,11 @@ namespace MWMP
      *  every session, so marks keyed by the body were orphaned by a relog and the witnesses never
      *  calmed. The server's character id is the key; a body with none uses its own RefNum. */
     void setAvatarKey(ESM::RefNum avatar, const std::string& character);
+    /** Finding 1131, client: the server's id of the character played here (empty: none). */
+    void setOwnCharacter(const std::string& character);
+    /** The server's id of the character this body is: an avatar's on the sim peer, our own for the
+     *  local player; empty for everybody else, and before the server named one. */
+    std::string characterOf(ESM::RefNum actor, bool localPlayer);
     /** The current body of that character, unset when none. */
     ESM::RefNum avatarBodyOf(const std::string& character);
     /** A CRIME MAKES THE WITNESS HOSTILE TO THE CRIMINAL ONLY. Vanilla raises the witness's base
@@ -545,6 +550,13 @@ namespace MWMP
     void noteSleptHours(double hours);
     double takeSleptHours();
 
+    /** Finding 1291: the weather regions THIS engine rolls while it plays in a shared world: those it holds, and
+     *  those its character's own ModRegion changed (world.lua says which). Every other region the world has told
+     *  this client keeps its weather until the next word: WeatherManager expires all of them by the character's
+     *  own clock, so whoever had rested rolled a sky of their own over the friend beside them. */
+    void setRolledRegions(std::vector<ESM::RefId> regions);
+    bool keepsToldWeather(const ESM::RefId& region);
+
     /** A SCRIPT DID SOMETHING ONLY THIS ENGINE SAW (backlog 213/214/216). Player-gated mwscripts
      *  -- dialogue results, OnActivate, GetPCSleep, Startup -- run on the client that triggered
      *  them and nowhere else: an Enable/Disable of a ref in a far cell, a PlaceAtPC actor the
@@ -788,6 +800,8 @@ namespace MWMP
         std::string mRecordId; // the world object's record (Lua's object.recordId form)
         int mCount = 1; // the world stack's count
         std::string mCellKey; // the wire key of the cell it lay in
+        std::string mOwner; // whose it was (finding 1301): a refusal takes the stolen mark back
+        bool mOwnerFaction = false; // mOwner is a faction
     };
     void recordWindowPickup(WindowPickup pickup);
     std::vector<WindowPickup> takeWindowPickups();

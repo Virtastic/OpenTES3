@@ -85,7 +85,7 @@ webgpuFor = []
 # browser without it at its next page load, as ?x=0 would: ssao, godrays, volfog, hdr, adapt,
 # filmic, caustics, foam, uwcolor, pbr, gennormals, bloom, vd24k, grass. Edit, then restart opentes3-mp; no rebake. Empty = all on per tier.
 # Lamps, moon and shadows (OT3-1065): lampamb, lampshadow, moonlight, contact.
-# The outdoor looks (OT3-1065): distland, seastate, shore, stars, grasstint, wind, ownstage, todease, blizzard.
+# The outdoor looks (OT3-1065): distland, seastate, shore, stars, grasstint, wind, ownstage, todease, blizzard, mirror, farlamps.
 # WebGPU's off switches, not looks (docs/WEBGPU.md): wgappear (new things wait off the main thread),
 # wgfadehold (the black after a door waits for a whole picture),
 # wgshipped (a browser without a list of its own prepares the shipped pipelines).
@@ -126,9 +126,11 @@ dashboardToken = ""
 # requireTotp = false            # = default
 
 [server]
-# OT3-308 (docs/CAPACITY-2026-11-16.md; DECISIONS-V2 OT3-535 decision 9): 30 is the largest
-# population measured with the sim peer. Cap at the invite list so a leaked link cannot crowd it.
-maxPlayers = 30
+# 256: the maintainer's decision for the release (2026-12-22; 30 before). It counts heads; what keeps the world
+# at real speed is the admission valve below: when the sim peer is full, somebody who would open a NEW area waits
+# in the queue, entries into areas already held and reconnects always get in. Measured so far
+# (docs/CAPACITY-2026-11-16.md): 100 players in shared towns ran at full speed on one peer; 256 is not measured yet.
+maxPlayers = 256
 
 [simPeer]
 # OT3-308 admission valve (decision 9): a peer at 72 held cells or under 0.9 sim/real takes no NEW
@@ -148,7 +150,7 @@ admitMinSimReal = 0.9
 # at sim/real 0.61 (docs/CAPACITY-2026-11-16.md). 100 players need several peers.
 # Turn it on ONLY after the cluster soak passed (docs/PEER-CLUSTER-RUNBOOK.md section 2, run with
 # --cluster 5:1) and with the maintainer's go-ahead for that deploy. Then, in place:
-#   1. [server] maxPlayers = 100 (above); leave measuredCapacityPerRegion unset (it would be
+#   1. [server] maxPlayers (above) stays the head count; leave measuredCapacityPerRegion unset (it would be
 #      multiplied by the 5 slots, and nothing has measured it yet);
 #   2. uncomment the lines below (they stay in this [simPeer] table, then open its sub-table);
 #   3. deploy with --config-profile production: the playtest profile refuses simpeer.cluster

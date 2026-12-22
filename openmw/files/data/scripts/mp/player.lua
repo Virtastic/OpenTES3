@@ -1517,7 +1517,9 @@ local function dispatch(cmd)
             -- it spans the LOADED cells rather than only the one the player stands in, so a
             -- merchant one cell over is still found.
             for _, obj in ipairs(nearby.actors) do
-                if types.NPC.objectIsInstance(obj) and not types.Player.objectIsInstance(obj)
+                -- OT3-2375 (s2033): a creature too when it is NAMED (Rerlas Mon's pack rat has a share).
+                if (types.NPC.objectIsInstance(obj) or (wantMerchant and types.Creature.objectIsInstance(obj)))
+                    and not types.Player.objectIsInstance(obj)
                     and (not wantMerchant or obj.recordId == wantMerchant) then
                     local okd, dead = pcall(function() return types.Actor.isDead(obj) end)
                     if okd and not dead then
@@ -1669,6 +1671,18 @@ local function dispatch(cmd)
             pendingTestEquip = { id = grantId, slot = tonumber(grantSlot), until_ = core.getRealTime() + 5 }
         end
         -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+        -- bars: health, magicka and fatigue on THIS engine, in hundredths, a running Fortify in `c` (s2085: the
+        -- mirrors selfStats/selfFt/selfMagicka are the peer's word, and whole numbers).
+        if cmd == 'bars' then
+            local ok, v = pcall(function()
+                local d, out = types.Actor.stats.dynamic, {}
+                for k, f in pairs({ hp = d.health, mp = d.magicka, ft = d.fatigue }) do
+                    out[k] = { c = math.floor(f(self).current * 100 + 0.5) / 100, b = math.floor(f(self).base * 100 + 0.5) / 100 }
+                end
+                return json.encode(out)
+            end)
+            mp.set('bars', ok and v or ('err:' .. tostring(v)))
+        end
         -- unequip:<slot>: take off what a slot holds, the rest stays on (OT3-1085, s1313: the same
         -- character fights with its fists, then with a dagger, then with its fists again).
         local unSlot = cmd:match('^unequip:(%d+)$')
@@ -2712,7 +2726,8 @@ local script = {
             identity.applyRecord(record)
         end,
         MP_SelfTalkedTo = function(data) identity.applyTalkedTo(data.list) end, -- backlog 230
-        MP_SelfStolen = function(data) identity.applyStolen(data.list) end, -- OT3-505 (a trade moved marks)
+        MP_SelfStolen = function(data) identity.moveStolen(data.list) end, -- OT3-505 (a trade moved marks), finding 1302
+        MP_StolenUndo = function(data) identity.unmarkStolen(data) end, -- finding 1301 (a refused take)
         -- Chargen finished on a BRAND NEW character (global.lua watches chargenstate hit -1).
         -- There is no record to restore for one of these, so this is the only signal that the
         -- player has stopped being the engine's template and its stats are worth persisting.

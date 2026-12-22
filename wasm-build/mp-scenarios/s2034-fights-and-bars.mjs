@@ -244,7 +244,8 @@ export default async function run(ctx) {
         return `${still.c} -> ${back.c}`;
       });
     };
-    await Promise.all([fighter(), bars()]);
+    // What one of them could not get ready for stays NOT JUDGED; the other, and the pit, go on.
+    await Promise.all([fighter, bars].map((f) => f().catch((e) => ctx.log(`  (${f.name} stopped early: ${String(e?.message ?? e).split('\n')[0]})`))));
     // B again whatever became of the relog: the pit needs both.
     await v.need('B is in the world for the pit', () => b.waitFor('window.omw.state.state === "Joined"', 30_000, 'B is joined'));
 

@@ -95,6 +95,7 @@ Look first (`/quest <player> <questId>`, `/facts <player>`), then act. `/quest s
 | Things handed to Calvus or the bear are gone (740); made gear lost after a dropped connection (554) | `/restoreitem <player> <recordId> <count> live <reason>` |
 | Skills or attributes dropped after they became a vampire or were cured (989) | `/restore` to before the logout, within 7 days. Else search the log for `state.stat_deferred` with their name: the last line before the logout holds the numbers they had. Give back only the difference, once: `/console <player> Player->ModMysticism 35` (a base stops at 100). They stay in the game two minutes: the record takes big rises slowly |
 | Cured by Molag Bal in the journal, MS_VampireCure 50, and still a vampire (110, 987) | first a new login. No change: `/quest set <player> MS_VampireCure 40`, then activate Molag Bal's statue in Bal Ur again |
+| A companion died before the release, with everything they had been given (743, 1142) | the record does not say who gave what, so go by the player's own list. `/facts <player>`: the companion must stand there as `dead`. Then `/restoreitem <player> <recordId> <count> live <reason>` for each thing. Do not clear the `dead` fact for this: the companion would live again |
 | Still a wolf after the Ring of Hircine (594); half the health since then (595); a stat above 110 cut (360) | `/restore` to before it, within 7 days. After that nothing puts it back |
 | The colony moved past an open job (468); a creature merchant was led away (881) | no command. Write it down for the maintainer |
 

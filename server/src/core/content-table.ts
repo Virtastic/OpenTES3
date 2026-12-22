@@ -376,6 +376,9 @@ export class ContentTable {
    *  (vivecArenaScript, artoriaScript). Their Fight raise on a shared actor is carried by the
    *  StartCombat's per-player fork instead. Empty with no table. */
   combatScripts: ReadonlySet<string> = new Set();
+  /** Finding 1281: client-run scripts that readmit to a faction with nobody talking (PCClearExpelled:
+   *  expelledMG, on a ring in each hall of the Mages Guild), lowercased. */
+  forgivingScripts: ReadonlySet<string> = new Set();
   /** OT3-292: actor record id -> the globals an OnDeath-reading local script attached to it
    *  writes (script-classes.json analysis.onDeath / globalsWritten / attachedTo). */
   onDeathGlobals = new Map<string, Set<string>>();
@@ -472,6 +475,7 @@ export class ContentTable {
     const selfKept = new Set<string>();
     const dayCounters = new Set<string>();
     this.onceHidden = new Map();
+    const forgiving = new Set<string>(); // finding 1281
     this.talkGated = new Set();
     for (const [id, row] of Object.entries(table)) {
       const gates = (row?.analysis as { readsPlayer?: unknown } | undefined)?.readsPlayer;
@@ -503,6 +507,7 @@ export class ContentTable {
         if (typeof a === 'string') this.scriptFighters.add(a.toLowerCase());
       }
       if (run === 'client' && Array.isArray(rw) && rw.some((w) => typeof w === 'string' && w.toLowerCase() === 'startcombat')) combats.add(id.toLowerCase());
+      if (run === 'client' && Array.isArray(rw) && rw.some((w) => typeof w === 'string' && w.toLowerCase() === 'pcclearexpelled')) forgiving.add(id.toLowerCase());
       if (run === 'client') {
         const mine: string[] = [];
         for (const list of [row?.analysis?.globalsRead, row?.analysis?.globalsWritten]) {
@@ -569,6 +574,7 @@ export class ContentTable {
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
     this.moveScripts = this.scriptClasses ? moves : undefined;
     this.combatScripts = this.scriptClasses ? combats : new Set();
+    this.forgivingScripts = forgiving;
     this.rolledPlaceScripts = this.scriptClasses ? rolledPlaces : new Set();
     this.localScripts = local;
     this.scriptCarriers = carriers;
@@ -848,14 +854,23 @@ export class ContentTable {
    *  attached script is client class (tools/scan-quests.mjs clientLocalRefs). Unset = no table. */
   private rawClientLocalRefs: Record<string, Record<string, unknown>> | undefined = undefined;
   private clientLocalScripts = new Map<string, string>();
+  private scriptsInCell = new Map<string, Set<string>>(); // finding 1281: cell key -> the scripts of clientLocalScripts there
   setClientLocalRefs(table: Record<string, Record<string, unknown>>): void {
     this.rawClientLocalRefs = table;
     const out = new Map<string, string>();
-    for (const refs of Object.values(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+    this.scriptsInCell = new Map();
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
       if (!refs || typeof refs !== 'object') continue;
-      for (const [r, v] of Object.entries(refs)) if (typeof v === 'string' && v.length > 0 && v.length <= 64) out.set(r, v.toLowerCase());
+      const here = new Set<string>();
+      for (const [r, v] of Object.entries(refs)) if (typeof v === 'string' && v.length > 0 && v.length <= 64) { out.set(r, v.toLowerCase()); here.add(v.toLowerCase()); }
+      this.scriptsInCell.set(cell.toLowerCase(), here);
     }
     this.clientLocalScripts = out;
+  }
+  /** Finding 1281: does a script stand in this cell that readmits an expelled member by itself? */
+  forgivesIn(cellKey: string): boolean {
+    for (const s of this.scriptsInCell.get(cellKey.toLowerCase()) ?? []) if (this.forgivingScripts.has(s)) return true;
+    return false;
   }
   /** The attached script of `refKey` when the table lists it (a client-class or day-counter script). */
   clientLocalScriptOf(refKey: string): string | undefined { return this.clientLocalScripts.get(refKey); }

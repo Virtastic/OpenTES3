@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Finding 830: where s2096 goes to record the WebGPU pipelines a release ships (play/gpu-pipelines.txt), and with which
 // settings. Pure, checked by server/test/webgpu-shippedlist.test.ts. The order matters: what is drawn first is prepared
-// first, and only 256 of a variant are kept, so the tour follows a new player: Seyda Neen, Balmora, then further out.
+// first, and only 256 of a variant are kept, so the tour follows a new player: the prison ship, creation, Seyda Neen, Balmora,
+// then further out.
 import { HOURS, placeNamed } from './drawup.mjs';
 import { SPOTS, WEATHER } from './look-ab.mjs';
 import { PLACES as WALK_PLACES } from './webgpu-walk.mjs';
 
-/** One client each, with an empty storage. `name` is what the page works out (index.html omwGpuListVariant). */
+/** `name` is what the page works out (index.html omwGpuListVariant). */
 export const VARIANTS = [
   { id: 'high-hdr', name: 'maps=2 pbr=1 hdr=1', query: '&tier=high&hdr=1' },
   { id: 'high', name: 'maps=2 pbr=1 hdr=0', query: '&tier=high&hdr=0' },
@@ -30,37 +31,71 @@ const STREET = at('seyda-street');
 const ARRILLE = { cell: "Seyda Neen, Arrille's Tradehouse", outsideCell: '-2,-9', outside: { x: -12415, y: -70046, z: 427 } };
 const { noon, dusk, night } = HOURS;
 
+const OFFICE = { cell: 'Seyda Neen, Census and Excise Office', outsideCell: '-2,-9', outside: { x: -10199, y: -71534, z: 300 } };
+
 /**
- * The stops, in order. `sky` forces a region's weather; that needs somebody to run the line on, so only stops in Seyda Neen
- * have one (the override stays for the regions further out). `weather`: wait until this sky is there. `acts`: see s2096.
+ * The legs, one client each, with an empty storage of its own; pipeline-list.mjs puts their files together in this order.
+ * A stop: where (`spot`, `interior` through its door, `here`: where the player stands, `drive`: s2096 DRIVES does it),
+ * `yaw` to look round from, `hour`, `full`: left out of the short form.
+ * `sky` forces a region's weather; that needs somebody to run the line on, so only stops in Seyda Neen have one (the
+ * override stays for the regions further out). `weather`: wait until this sky is there. `acts`: s2096 ACTS.
  */
-export const STOPS = [
-  { ...STREET, name: 'seyda-noon', hour: noon, weather: WEATHER.clear, acts: ['windows', 'torch', 'weapon', 'spell'],
-    sky: [['Bitter Coast Region', WEATHER.clear], ['Ascadian Isles Region', WEATHER.clear], ['West Gash Region', WEATHER.clear],
-      ['Ashlands Region', WEATHER.ash], ['Hirstaang Forest Region', WEATHER.snow], ['Moesring Mountains Region', WEATHER.blizzard], ['Felsaad Coast Region', WEATHER.clear]] },
-  { name: 'arrille', interior: ARRILLE },
-  at('seyda-docks'),
-  { name: 'under-water', spot: SPOTS.harbourdive },
-  { ...STREET, name: 'seyda-dusk', hour: dusk },
-  { ...STREET, name: 'seyda-night', hour: night },
-  ...['foggy', 'overcast', 'rain', 'thunder'].map((w) => ({ ...STREET, name: `seyda-${w}`, hour: noon, weather: WEATHER[w], sky: [['Bitter Coast Region', WEATHER[w]]] })),
-  { name: 'balmora-port', spot: { x: -21319, y: -18232, z: 1300 } },
-  at('balmora-street'),
-  { name: 'caius-house', interior: WALK_PLACES.house },
-  at('balmora-mages'),
-  { ...at('balmora-street'), name: 'balmora-night', hour: night },
-  { ...at('isles-fields'), hour: noon },
-  at('vivec-canton'),
-  at('vivec-waistworks'),
-  at('arkngthand'),
-  { ...at('ghostgate'), weather: WEATHER.ash },
-  { ...STREET, name: 'seyda-again', sky: [['Ashlands Region', WEATHER.blight]] },
-  { ...at('ghostgate'), name: 'ghostgate-blight', weather: WEATHER.blight },
-  { ...at('solstheim-ravenrock-shore'), weather: WEATHER.snow },
-  { ...at('solstheim-moesring-blizzard'), weather: WEATHER.blizzard },
-  { ...at('solstheim-skaal'), hour: night },
+export const LEGS = [
+  { id: '1-new', newGame: true, stops: [
+    { name: 'ship', here: true },
+    { name: 'creation', drive: 'creation' },
+    // Where chargen_shipdoor puts a new character (Morrowind.esm): live, 39 to 60 pipelines were made in one frame there.
+    { name: 'ship-door', drive: 'offShip', yaw: 45 },
+  ] },
+  { id: '2-tour', camera: 'fargoth', stops: [
+    { ...STREET, name: 'seyda-noon', hour: noon, weather: WEATHER.clear, acts: ['windows', 'torch', 'weapon', 'spell'],
+      sky: [['Bitter Coast Region', WEATHER.clear], ['Ascadian Isles Region', WEATHER.clear], ['West Gash Region', WEATHER.clear],
+        ['Ashlands Region', WEATHER.ash], ['Hirstaang Forest Region', WEATHER.snow], ['Moesring Mountains Region', WEATHER.blizzard], ['Felsaad Coast Region', WEATHER.clear]] },
+    { name: 'arrille', interior: ARRILLE },
+    { name: 'census-office', interior: OFFICE },
+    { ...at('seyda-docks'), full: true },
+    { name: 'under-water', spot: SPOTS.harbourdive },
+    { ...STREET, name: 'seyda-dusk', hour: dusk, full: true },
+    { ...STREET, name: 'seyda-night', hour: night },
+    { ...STREET, name: 'seyda-rain', hour: noon, weather: WEATHER.rain, sky: [['Bitter Coast Region', WEATHER.rain]] },
+    ...['foggy', 'overcast', 'thunder'].map((w) => ({ ...STREET, name: `seyda-${w}`, full: true, weather: WEATHER[w], sky: [['Bitter Coast Region', WEATHER[w]]] })),
+    { name: 'balmora-port', spot: { x: -21319, y: -18232, z: 1300 } },
+    at('balmora-street'),
+    { name: 'caius-house', interior: WALK_PLACES.house },
+    at('balmora-mages'),
+    { ...at('balmora-street'), name: 'balmora-night', hour: night, full: true },
+    { ...at('isles-fields'), hour: noon },
+    at('vivec-canton'),
+    at('vivec-waistworks'),
+    { ...at('ghostgate'), weather: WEATHER.ash },
+    at('arkngthand'),
+    ...[
+      { ...STREET, name: 'seyda-again', sky: [['Ashlands Region', WEATHER.blight]] },
+      { ...at('ghostgate'), name: 'ghostgate-blight', weather: WEATHER.blight },
+      { ...at('solstheim-ravenrock-shore'), weather: WEATHER.snow },
+      { ...at('solstheim-moesring-blizzard'), weather: WEATHER.blizzard },
+      { ...at('solstheim-skaal'), hour: night },
+    ].map((s) => ({ ...s, full: true })),
+  ] },
+  { id: '3-mournhold', startCell: 'Mournhold, Great Bazaar', stops: [
+    { name: 'great-bazaar', here: true, full: true },
+    { name: 'great-bazaar-night', here: true, hour: night, full: true },
+  ] },
 ];
-/** Four headings round, a little down, and one look up at the sky. */
+export const stopsOf = (leg, form) => leg.stops.filter((s) => form === 'full' || !s.full);
+
+/** Minutes for one variant, boots included. The short form starts no stop after that and says which it left out; both end
+ *  when the list is full: more is never read. */
+export const BUDGET_MIN = { short: 25, full: 90 };
+export function formOf(name) {
+  const form = name || 'short';
+  if (!(form in BUDGET_MIN)) throw new Error(`no form ${form} (${Object.keys(BUDGET_MIN).join(', ')})`);
+  return form;
+}
+/** What each stop was worth: [{ name, added, s }] with new pipelines per minute, the best first. */
+export const worth = (rows) => rows.map((r) => ({ ...r, perMin: Math.round((r.added * 600) / Math.max(1, r.s)) / 10 })).sort((a, b) => b.perMin - a.perMin);
+
+/** Four headings round from the stop's `yaw` (0 without one), a little down, and one look up at the sky. */
 export const LOOKS = [[0, 5], [90, 5], [180, 5], [270, 5], [270, -35]];
 /** Fewer than this from a whole tour: something was not drawn, or not on WebGPU. */
 export const MIN_RECORDS = 40;

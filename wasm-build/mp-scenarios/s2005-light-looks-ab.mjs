@@ -15,9 +15,10 @@
 // And no jump: a 6 s walk in the waistworks with the lamp shadows on; the shadow light may not turn more than S2005_TURN
 // (20) degrees between two readings (8 frames apart). How good it looks is for the eye.
 //
-//   MEASURE_ON=1 HARNESS_LANES=1 HARNESS_RETRY=0 HARNESS_RENDERER=both [S2005_LOOKS=moonlight,indoorshadow] \
+//   MEASURE_ON=1 HARNESS_LANES=1 HARNESS_RETRY=0 HARNESS_RENDERER=both [S2005_LOOKS=moonlight,indoorshadow] [S2005_QUERY=gputime=0] \
 //     SCENARIOS=s2005 ENGINE_TAG=... PEER_TAG=... bash ci/jenkins/run-harness.sh
 //
+// S2005_QUERY=gputime=0 on an engine without finding 831 (OT3-2457): there the reading of the GPU's time breaks WebGPU frames.
 // RETAIL DATA REQUIRED; a TEST_HOOKS engine baked with this branch (contact shadows need its WGSL bake too).
 // WRITTEN, NOT RUN (2026-12-22).
 import assert from 'node:assert/strict';
@@ -45,6 +46,8 @@ export const timeoutMs = (PLAN ? lightMinutes(PLAN) : 10) * 60_000;
 export const serverRules = SERVER_RULES; // frozen clock, personal rest sky
 
 const MAX_TURN = envNum('S2005_TURN', 20);
+const EXTRA = (process.env.S2005_QUERY ?? '').trim().replace(/^[?&]+/, '');
+const EXTRA_QUERY = EXTRA ? `&${EXTRA}` : ''; // more page switches for every boot
 const READ_CFG = "(function(){try{var fs=(typeof FS!=='undefined')?FS:(window.Module&&Module.FS);return fs?fs.readFile('/settings.cfg',{encoding:'utf8'}):''}catch(e){return ''}})()";
 const OUTDOORS = '/^-?\\d+,-?\\d+$/.test(String(window.omw.state.cell||""))';
 const STATS = 'JSON.stringify(globalThis.__omwShadowStats||null)';
@@ -61,7 +64,7 @@ export default async function run(ctx) {
   const pass = openPass(ctx, { dir: 's2005', title: 's2005 light looks: WebGL2 beside WebGPU', ticket: 'OT3-2060', sampleS: 5,
     intro: 'The same boot and view on both renderers. The before and after pairs are on light-looks.html.' });
   const { failures, out: OUT, renderer: R } = pass;
-  ctx.log(`pass ${R}: ${PLAN.looks.map((l) => l.name).join(', ')}; ${PLAN.boots.length} boots; budget ${Math.round(timeoutMs / 60_000)} min`);
+  ctx.log(`pass ${R}: ${PLAN.looks.map((l) => l.name).join(', ')}; ${PLAN.boots.length} boots; budget ${Math.round(timeoutMs / 60_000)} min${EXTRA ? `; every page with ${EXTRA_QUERY}` : ''}`);
   const got = {}; // got[boot][view] = { file, casts, stats }
 
   async function toOutdoors(c) {
@@ -73,7 +76,7 @@ export default async function run(ctx) {
 
   async function bootOnce(boot) {
     const fail = (m) => { failures.push(`${boot.name}: ${m}`); ctx.log(`  ${boot.name}: FAIL ${m}`); };
-    const c = await ctx.launchClient(`look${boot.name}`, boot.query, { ...BOOT, chromeArgs: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] });
+    const c = await ctx.launchClient(`look${boot.name}`, boot.query + EXTRA_QUERY, { ...BOOT, chromeArgs: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] });
     try {
       pass.client(c);
       await c.dismissTour().catch(() => {});

@@ -63,6 +63,8 @@ export interface CheckOptions {
 /** The soak that IS measured (server/README.md "Measured capacity"): 24 protocol-level bots, no
  *  sim peer. Nothing with the peer in the loop has been measured on an idle machine yet. */
 export const SOAK_TESTED_PLAYERS = 24;
+/** The maintainer's player limit for the live world (2026-12-22). */
+const DECIDED_PLAYERS = 256;
 
 /** Environment switches config.ts honours that weaken production checks (same list as
  *  deploy/deploy-compose.sh TEST_ONLY_ENV). */
@@ -373,9 +375,16 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
 
   // ---- capacity (config.ts effectiveMaxPlayers) -----------------------------------------------
   const measured = cfg.server.measuredCapacityPerRegion ?? 0;
-  if (measured === 0 && cfg.server.maxPlayers > SOAK_TESTED_PLAYERS * 2) add('server.capacity', '[server] maxPlayers', 'WARN',
-    `${cfg.server.maxPlayers}, and no capacity is measured with the sim peer (measuredCapacityPerRegion = 0; the soak ran ${SOAK_TESTED_PLAYERS} bots without a peer, server/README.md "Measured capacity")`,
-    pt ? 'maxPlayers = <number of invited testers> (30)' : 'measure (OT3-209) and set measuredCapacityPerRegion');
+  // The maintainer's number is 256 (2026-12-22, DECISIONS-V2 OT3-535 decision 9). It was raised to 100 on
+  // 2026-11-16 and the live file was back at 30 a month later without anybody deciding that, so a lower one is said.
+  if (cfg.server.maxPlayers < DECIDED_PLAYERS && measured === 0) add('server.capacity', '[server] maxPlayers', 'WARN',
+    `${cfg.server.maxPlayers}: the decided number is ${DECIDED_PLAYERS} (DECISIONS-V2 OT3-535 decision 9), so the world turns people away early`,
+    `maxPlayers = ${DECIDED_PLAYERS}`);
+  else if (measured === 0 && admitCells === 0 && admitSim === 0) add('server.capacity', '[server] maxPlayers', 'WARN',
+    `${cfg.server.maxPlayers}, no capacity is measured with the sim peer and the admission valve is off: nothing keeps the world at real speed when it fills`,
+    'admitHeldCellsPerPeer = 72 and admitMinSimReal = 0.9, or measure (OT3-209) and set measuredCapacityPerRegion');
+  else if (measured === 0) add('server.capacity', '[server] maxPlayers', 'INFO',
+    `${cfg.server.maxPlayers} heads, not measured with the sim peer; the admission valve queues whoever would open a new area when it is full (docs/CAPACITY-2026-11-16.md)`);
   else add('server.capacity', '[server] maxPlayers', 'OK', `${cfg.server.maxPlayers}${measured ? ` (measured ${measured}/region)` : ''}`);
 
   // ---- content / rules ------------------------------------------------------------------------

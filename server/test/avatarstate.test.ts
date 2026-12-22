@@ -291,6 +291,39 @@ test('a PlayerSkills skill damage is stored whole (a drain, never budgeted) and 
   assert.equal(rec.longblade, 31);
 });
 
+// OT3-1063: a term in jail takes a point of a skill for each day. The lower skill must be the one the body fights with, now
+// and after the next login, and one earned back afterwards must count.
+test('skills lost in jail reach the peer and the record, and can be earned back', async (t) => {
+  const { server, a: first } = await bootWithCharacter(t);
+  let a = first;
+  t.after(() => a.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  await peer.waitEvent('AvatarState', (v) => (v as { id?: number }).id === a.playerId, 8000);
+  type S = { stats?: { skills?: Record<string, number> } };
+  const reaches = async (longblade: number, security: number) => {
+    peer.inbox.events.length = 0;
+    a.sendEvent('PlayerSkills', { longblade, security });
+    await peer.waitEvent('AvatarState', (v) => {
+      const s = (v as S).stats?.skills;
+      return s?.longblade === longblade && s?.security === security;
+    }, 8000);
+  };
+  a.sendEvent('PlayerAppearance', { race: 'dark elf', head: 'b_n_dark elf_m_head_01', hair: 'b_n_dark elf_m_hair_02', isMale: true, class: 'nightblade', name: 'Hera' });
+  await reaches(30, 20);
+  await reaches(22, 25); // thirteen days: Security rises instead
+  await reaches(23, 25);
+  a.close();
+  await a.closed;
+  a = await TestClient.connect(server.port);
+  a.hello();
+  await a.waitJson('SessionHelloOk');
+  a.login('Hera', 'hunter22');
+  const rec = ((await a.waitJson('SessionWelcome'))['playerRecord'] as S).stats!.skills!;
+  assert.equal(rec.longblade, 23);
+  assert.equal(rec.security, 25);
+});
+
 test('a PlayerAttributes change mid-session reaches the peer without the stale damage', async (t) => {
   const { server, a } = await bootWithCharacter(t);
   t.after(() => a.close());

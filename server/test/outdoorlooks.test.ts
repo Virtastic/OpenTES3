@@ -19,13 +19,15 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   contact: { key: 'Post Processing/web contact shadows', on: 'true', tiers: ['mid', 'high'], igpu: false },
   distland: { key: 'Terrain/composite map resolution', on: '1024', tiers: ['high'], igpu: false },
   seastate: { key: 'Water/web sea state', on: { low: '1', mid: '2', high: '2' }, tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
-  shore: { key: 'Water/web shore tint', on: 'true', tiers: ['mid', 'high'], igpu: true },
+  shore: { key: 'Water/web shore tint', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   stars: { key: 'Shaders/web star field', on: 'true', tiers: ['mid', 'high'], igpu: true },
   grasstint: { key: 'Groundcover/web ground tint', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes
   wind: { key: 'Shaders/web wind sway', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   ownstage: { key: 'Terrain/object paging script state', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
   todease: { key: 'Game/web ease time of day', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   blizzard: { key: 'Game/web blizzard anchor', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  mirror: { key: 'Water/web reflection distance', on: '8192', tiers: [], igpu: false }, // off until the maintainer's yes (A/B first)
+  farlamps: { key: 'Terrain/object paging lamps', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
 };
 
 test('the page and this file name the same looks, and the server can switch each off', opts, () => {
@@ -50,6 +52,11 @@ for (const [name, l] of Object.entries(LOOKS)) {
     assert.match(lib().omwFxTelemetry({ [name]: true }, 'chrome'), new RegExp(` fx=${name} `));
   });
 }
+
+test('mirror (OT3-2417): land and buildings come into the reflection with the distance, and ?refldetail= still wins', opts, () => {
+  const v = (q: string) => boot(q).cfg.get('Water/reflection detail');
+  assert.deepEqual([v('?stream&tier=high'), v('?stream&tier=high&mirror=1'), v('?stream&tier=high&mirror=1&norefl=1'), v('?stream&tier=high&mirror=1&refldetail=1')], ['0', '2', '0', '1']);
+});
 
 test('distland (OT3-2065): the three values move together, the QA switches win, the other tiers keep theirs', opts, () => {
   const v = (q: string) => { const c = boot(q).cfg; return [c.get('Terrain/composite map resolution'), c.get('Terrain/lod factor'), c.get('Terrain/object paging min size')]; };

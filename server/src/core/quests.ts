@@ -43,6 +43,7 @@ import { fanOut } from '../proto/fanout';
 // OT3-278 (wire audit): bounds for client-declared standing. Vanilla faction reputation stays in
 // the hundreds; a bounty past ten million is no crime spree a player can commit.
 const MAX_FACTION_REP = 100_000;
+const RANK_GIVEN_MS = 30_000; // finding 1282: how long a rank party credit gave needs no other cause
 const MAX_BOUNTY = 10_000_000;
 
 // 5000 (backlog 321): 2000 dropped the BEGINNING of a long campaign (Tamriel Rebuilt passes it).
@@ -284,7 +285,8 @@ export interface QuestCtx {
   unwrittenStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 504): do the lines that write `idx` give different items or spells (IC29_Crusher 50)? */
   pickStage?(questId: string, idx: number): boolean;
-  /** Finding 468: the global script whose own day counter alone writes this stage (Colony_update by ColonyTimer). */
+  /** Finding 468: the global script whose own day counter alone writes this stage (Colony_update by ColonyTimer);
+   *  '*' for a deadline an NPC's own script keeps (finding 1290: BM_BearHunt1 105). */
   clockStage?(questId: string, idx: number): string | undefined;
   /** OT3-1063 (finding 094): are `a` and `b` different answers to one dialogue Choice of the quest
    *  (phase-quests.json `choices`)? / does finishing stage `a` go on to finishing stage `b` by its own
@@ -293,7 +295,7 @@ export interface QuestCtx {
   /** Finding 473: are `a` and `b` two different endings the answers to one question lead to (nested questions included)? */
   otherEnding?(questId: string, a: number, b: number): boolean;
   endingContinues?(questId: string, a: number, b: number): boolean;
-  stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>> } | undefined;
+  stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>>; need?: Readonly<Record<string, number>> } | undefined;
   /** OT3-1063 (finding 095): the items (record id -> count) the stage's writer hands the player with it. */
   stageItems?(questId: string, idx: number): Readonly<Record<string, number>> | undefined;
   /** OT3-1063 (finding 109): the spells the stage's writer adds to / removes from the player beside it
@@ -332,6 +334,10 @@ export interface QuestCtx {
   factionRanks?(id: string): number | undefined | 'unchecked';
   /** Finding 621: the most ranks one dialogue result gives in the faction (content table factionSteps). */
   factionSteps?: (factionId: string) => number;
+  /** Finding 1281: a script in this cell readmits an expelled member with nobody talking (expelledMG). */
+  forgivesIn?: (cellKey: string) => boolean;
+  /** Finding 1283: this player's rank or good standing in a faction changed: their body on the simulator is told. */
+  standingMoved?: (player: Player) => void;
   factionCheck?: 'observe' | 'enforce';
   // [limits] harness: the scenarios set ranks directly (setFactionRank test hooks).
   harness?: boolean;
@@ -842,7 +848,7 @@ export class Quests {
   readonly greetOwners = new GreetOwners();
   /** OT3-900: told after every fighter is noted (server.ts: core/deathweakens.ts weakens the shared
    *  Dagoth Ur to the fight's fighters' ash vampire kills). */
-  onFought?: (cellKey: string, ref: ObjRef, vphase: string | undefined) => void;
+  onFought?: (cellKey: string, ref: ObjRef, vphase: string | undefined, fighter: Player, script: string | undefined) => void;
   private actorFought(player: Player, body: LTable, now = Date.now()): void {
     if (this.notPeer(player)) { this.drop(player, 'ActorFought', 'not a peer'); return; }
     const ref = parseObjRef(body);
@@ -851,16 +857,16 @@ export class Quests {
     const c = countedCauserOf(player, body, this.ctx.roster, 'ActorFought');
     const fighter = c.causerId === undefined ? undefined : this.ctx.roster.get(c.causerId);
     if (!fighter || !fighter.charId) return; // a player gone, a bot, the peer's own dummy: nobody's
-    this.noteFought(fighter, cellKey, ref, str(body.get('vphase'), 64), now);
+    this.noteFought(fighter, cellKey, ref, str(body.get('vphase'), 64), now, str(body.get('script'), 64));
   }
 
   /** OT3-715: `fighter` landed a blow on actor `ref` in `cellKey` (the peer's report, a relayed spell). */
-  noteFought(fighter: Player, cellKey: string, ref: ObjRef, vphase?: string, now = Date.now()): void {
+  noteFought(fighter: Player, cellKey: string, ref: ObjRef, vphase?: string, now = Date.now(), script?: string): void {
     if (fighter.system === true || fighter.bot === true || !fighter.charId) return;
     const { row, changed } = this.greetOwners.note(cellKey, ref, vphase, fighter.charId, now);
     // OT3-803: the phase the fight is in (the first fighter's key; later fighters share the row).
     if (row.phaseKey === undefined) { const k = this.ctx.viewerPhaseKey?.(fighter, cellKey); if (k !== undefined) row.phaseKey = k; }
-    this.onFought?.(cellKey, ref, vphase); // OT3-900
+    this.onFought?.(cellKey, ref, vphase, fighter, script); // OT3-900
     if (!changed) return;
     log('info', 'quest.forced_greeting_owners', { cellKey, ref: ref.key, ...(vphase !== undefined ? { vphase } : {}),
       owners: row.owners.size, by: fighter.name });
@@ -1526,13 +1532,17 @@ export class Quests {
    *  quest was lost for good. Only a member in good standing in that faction gets it (the dialogue
    *  that gives it is filtered to members); a rank never goes past the faction's last. The server
    *  writes the doc and sends the member's client the new state (its applier caches it, so the
-   *  client's next diff echoes nothing). */
+   *  client's next diff echoes nothing).
+   *  Finding 1282: and the credit alone (`add`), which the client lays on what it has: both hand something in to
+   *  the same guild master, and our numbers do not hold what they earned within the last second. */
   private creditStanding(m: Player, questId: string, idx: number): void {
     const st = this.ctx.stageStanding?.(questId.toLowerCase(), idx);
     if (!st) return;
     const changed: Array<{ factionId: string; rank: number; reputation?: number; expelled?: boolean }> = [];
     const join = st.join ?? [];
+    const before = new Map<string, FactionState | undefined>();
     this.ctx.players.update(m.charId, (doc) => {
+      for (const f of [...join, ...Object.keys(st.rep), ...st.raise]) before.set(f, doc.factions?.[f]);
       // OT3-1063 (finding 088): the faction the stage's dialogue joins (A1_1_FindSpymaster 14's
       // PCJoinFaction "Blades", A2_1_MeetSulMatuul 45's Ashlanders). The member's journal is past
       // the line that joins, so without this they could never join: no Blades trainers, and every
@@ -1562,15 +1572,22 @@ export class Quests {
       }
     }, 'now');
     for (const c of changed) {
-      m.peer.sendEvent('FactionUpdate', c);
+      const had = before.get(c.factionId);
+      const joined = (had?.rank ?? 0) < 1;
+      const max = this.ctx.factionRanks?.(c.factionId);
+      m.peer.sendEvent('FactionUpdate', { ...c, add: { q: questId.toLowerCase(), i: idx, rank: c.rank - (joined ? 1 : had!.rank), reputation: (c.reputation ?? 0) - (had?.reputation ?? 0),
+        ...(joined ? { join: true } : {}), ...(typeof max === 'number' ? { max } : {}) } });
+      const given = this.rankGiven.get(m) ?? new Map<string, { rank: number; at: number }>();
+      this.rankGiven.set(m, given.set(c.factionId, { rank: c.rank, at: Date.now() }));
       log('info', 'quest.party_credit_standing', { questId, index: idx, to: m.name, faction: c.factionId, rank: c.rank, reputation: c.reputation });
     }
+    if (changed.some((c) => c.rank !== before.get(c.factionId)?.rank)) this.ctx.standingMoved?.(m);
   }
 
   /** OT3-1063 (finding 087): the [name, value] pairs a credited stage sets in member `m`'s story
    *  globals. Never a time, client, body (CHARACTER_GLOBALS) or world global; an increment counts
    *  from the member's own value (stored, else the content's default, else 0). */
-  private creditGlobals(m: Player, questId: string, idx: number): Array<[string, number]> {
+  private creditGlobals(writer: Player, m: Player, questId: string, idx: number): Array<[string, number]> {
     const st = this.ctx.stageGlobals?.(questId.toLowerCase(), idx);
     if (!st) return [];
     const out: Array<[string, number]> = [];
@@ -1588,6 +1605,13 @@ export class Quests {
         doc.creditedItems = [...(doc.creditedItems ?? []), ...keys].slice(-MAX_CREDITED_ITEMS);
       }, 'now');
       out.push([g, (this.storedGlobal(m.charId, g) ?? this.ctx.globalDefault?.(g) ?? 0) + n]);
+    }
+    // Finding 1271: what the stage RESTS on. Helseth writes TR_Champion 80 only to somebody who beat Karrod; a friend who
+    // was away for the end of the duel kept KarrodBeaten 0, and the throne room's doors stayed barred for them. They take
+    // the writer's own value (KarrodBeaten 2: Karrod has said his piece), never one below what the line asks for.
+    for (const [g, least] of Object.entries(st.need ?? {})) {
+      if (!ok(g) || (this.storedGlobal(m.charId, g) ?? this.ctx.globalDefault?.(g) ?? 0) >= least) continue;
+      out.push([g, Math.max(least, this.storedGlobal(writer.charId, g) ?? 0)]);
     }
     return out;
   }
@@ -1769,7 +1793,8 @@ export class Quests {
       // timer when their character runs it. The friend's earlier day also carried its ColonyState along, past
       // the one their open Factor quest asks for (CO_3 starts only at 3), and closed the line for good.
       const timer = this.ctx.clockStage?.(ql, idx);
-      if (timer !== undefined && (this.ctx.players.getCached(m.charId)?.scripts ?? []).includes(timer)) {
+      // Finding 1290: '*' is a deadline an NPC's own script keeps (the Ristaag's morning), which every engine runs.
+      if (timer !== undefined && (timer === '*' || (this.ctx.players.getCached(m.charId)?.scripts ?? []).includes(timer))) {
         log('info', 'quest.party_credit_clock', { questId, index: idx, have, script: timer, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
         continue;
@@ -1805,7 +1830,7 @@ export class Quests {
       const topics = this.ctx.stageTopics?.(questId.toLowerCase(), idx) ?? [];
       // OT3-1063 (finding 087): the story globals the stage's writer sets with it (BM_Smugglers
       // 30's LuciusChosen, TR_Blade 60's BladeFix): the dialogue after the stage filters on them.
-      const globals = this.creditGlobals(m, questId, idx);
+      const globals = this.creditGlobals(player, m, questId, idx);
       // Finding 558: the places the line marks on the map: the member stood beside it, and is not told again.
       const maps = this.ctx.stageMaps?.(ql, idx) ?? [];
       this.ctx.players.update(m.charId, (doc) => {
@@ -2032,38 +2057,44 @@ export class Quests {
   private humanMemberWrite = new Map<string, { id: number; at: number; value: number }>();
   // OT3-1063 (finding 096): a human's recent writes of NPC locals, and the credited members waiting
   // for the writer's write of a gating local (the result's Set may come before or after its Journal).
-  private recentOwnLocals = new Map<number, Array<{ cellKey: string; ref: ObjRef; name: string; lower: string; value: number; body: JsLike; at: number }>>();
-  private pendingLocalCredit = new Map<number, Array<{ names: Set<string>; charId: string; until: number }>>();
+  // Both by character: a writer whose page closed on the message box comes back on a new connection (finding 1270).
+  private recentOwnLocals = new Map<string, Array<{ cellKey: string; ref: ObjRef; name: string; lower: string; value: number; body: JsLike; at: number }>>();
+  private pendingLocalCredit = new Map<string, Array<{ names: Set<string>; charId: string; until: number }>>();
 
   private noteOwnLocal(player: Player, cellKey: string, ref: ObjRef, name: string, value: number, body: JsLike, now: number): void {
     const lower = name.toLowerCase();
-    const list = (this.recentOwnLocals.get(player.id) ?? []).filter((w) => now - w.at <= LOCAL_CREDIT_MS);
+    const list = (this.recentOwnLocals.get(player.charId) ?? []).filter((w) => now - w.at <= LOCAL_CREDIT_MS);
     list.push({ cellKey, ref, name, lower, value, body, at: now });
-    this.recentOwnLocals.set(player.id, list.slice(-32));
-    const pend = (this.pendingLocalCredit.get(player.id) ?? []).filter((p) => p.until >= now);
-    if (pend.length === 0) { this.pendingLocalCredit.delete(player.id); return; }
-    this.pendingLocalCredit.set(player.id, pend);
+    this.recentOwnLocals.set(player.charId, list.slice(-32));
+    const pend = (this.pendingLocalCredit.get(player.charId) ?? []).filter((p) => p.until >= now);
+    if (pend.length === 0) { this.pendingLocalCredit.delete(player.charId); return; }
+    this.pendingLocalCredit.set(player.charId, pend);
     for (const p of pend) {
       if (!creditWants(p.names, lower, ref.key)) continue;
       const m = this.ctx.roster.inWorld().find((h) => h.system !== true && h.charId === p.charId);
       if (m) this.mirrorLocal(m, cellKey, ref, name, value, body);
+      else { // finding 1270: their page closed meanwhile; it waits for them on their character
+        this.storeCharMemberVar(p.charId, cellKey, ref, name, value, player.name);
+        log('info', 'quest.party_credit_local', { to: p.charId, away: true, cellKey, ref: ref.key, name, value });
+      }
       p.until = Math.min(p.until, now + LOCAL_CREDIT_MS); // finding 885: it came; what the writer does with the object later is theirs
     }
   }
 
   private creditLocals(writer: Player, m: Player, names: readonly string[]): void {
+    if (m.bot === true) return;
     const now = Date.now();
     const want = new Set(names.map((n) => n.toLowerCase()));
     const came = new Set<string>();
-    for (const w of this.recentOwnLocals.get(writer.id) ?? []) {
+    for (const w of this.recentOwnLocals.get(writer.charId) ?? []) {
       if (now - w.at > LOCAL_CREDIT_MS || !creditWants(want, w.lower, w.ref.key)) continue;
       this.mirrorLocal(m, w.cellKey, w.ref, w.name, w.value, w.body);
       came.add(`${w.lower}@${w.ref.key.toLowerCase()}`);
     }
-    const pend = (this.pendingLocalCredit.get(writer.id) ?? []).filter((p) => p.until >= now);
+    const pend = (this.pendingLocalCredit.get(writer.charId) ?? []).filter((p) => p.until >= now);
     // One wait per name, so that one object's write ends its own wait only (finding 885).
     for (const n of want) pend.push({ names: new Set([n]), charId: m.charId, until: now + (n.includes('@') && !came.has(n) ? LOCAL_CREDIT_BOX_MS : LOCAL_CREDIT_MS) });
-    this.pendingLocalCredit.set(writer.id, pend.slice(-32));
+    this.pendingLocalCredit.set(writer.charId, pend.slice(-32));
     if (this.pendingLocalCredit.size > 1024) for (const [k, v] of this.pendingLocalCredit) if (v.every((p) => p.until < now)) this.pendingLocalCredit.delete(k);
     if (this.recentOwnLocals.size > 1024) for (const [k, v] of this.recentOwnLocals) if (v.every((x) => now - x.at > LOCAL_CREDIT_MS)) this.recentOwnLocals.delete(k);
   }
@@ -2839,8 +2870,12 @@ export class Quests {
       // (sjoringScript, enoHlaaluScript: two PCRaiseRank, no dialogue, no journal) is the cause,
       // and its two steps are honest.
       const killCause = rises && this.ctx.killEffects?.ownKillEffect(player, 'faction') === true;
-      if (rank - hadRank > (killCause ? Math.max(2, steps) : steps)) why.push('multi_step');
-      if ((rises || reinstated) && !killCause && !this.factionCause(player)) why.push('no_cause');
+      if (rank - hadRank > (killCause ? Math.max(2, steps) : steps) && !this.givenRank(player, factionId, rank)) why.push('multi_step');
+      // Finding 1281: the Mages Guild readmits by the script on a ring in its halls, not by a conversation.
+      const forgiven = reinstated && !rises && this.ctx.forgivesIn?.(player.cellKey ?? '') === true;
+      // Finding 1282: a rank we gave them ourselves, said again after a report from before it had arrived.
+      const ours = !reinstated && this.givenRank(player, factionId, rank);
+      if ((rises || reinstated) && !killCause && !forgiven && !ours && !this.factionCause(player)) why.push('no_cause');
       if (why.length > 0) {
         const enforce = this.ctx.factionCheck === 'enforce';
         // Enforce: a multi-step rise WITH a cause is clamped to what one result gives; anything else refused.
@@ -2857,6 +2892,8 @@ export class Quests {
       }
     }
     const state = { rank: rankOut, ...(reputation !== undefined ? { reputation } : {}), ...(expelled !== undefined ? { expelled } : {}) };
+    const was = this.ctx.players.getCached(player.charId)?.factions?.[factionId];
+    const moved = Math.max(was?.rank ?? 0, 0) !== Math.max(state.rank, 0) || (was?.expelled === true) !== (state.expelled === true);
     // The character's own standing (OT3-51): nobody else's rank moves with it.
     this.ctx.players.update(player.charId, (doc) => {
       const hadRank = doc.factions?.[factionId]?.rank ?? 0;
@@ -2871,6 +2908,7 @@ export class Quests {
         if (Object.keys(marks).length === 0) delete doc.factionsUnverified;
       }
     });
+    if (moved) this.ctx.standingMoved?.(player);
   }
 
   // OT3-278: a dialogue (held now or just released), or a journal/dialogue cause in the curecheck
@@ -2879,6 +2917,11 @@ export class Quests {
     if (this.talkingOrJustTalked(player.id)) return true;
     const causes = cureCheck.causes(player);
     return causes.includes('quest') || causes.includes('dialogue');
+  }
+  private readonly rankGiven = new WeakMap<Player, Map<string, { rank: number; at: number }>>();
+  private givenRank(player: Player, factionId: string, rank: number): boolean {
+    const g = this.rankGiven.get(player)?.get(factionId);
+    return g !== undefined && rank <= g.rank && Date.now() - g.at <= RANK_GIVEN_MS;
   }
   private readonly factionLogAt = new WeakMap<Player, number>();
   private factionLogBudget(player: Player): boolean {
@@ -3463,16 +3506,18 @@ export class Quests {
   /** A conversation changed how an NPC feels about THIS character. Kept on their doc, keyed
    *  by the content ref; runtime (net-id) actors do not outlive the session, so not kept.
    *  OT3-278: `mod` is the character's MODIFIER over the shared base (`d`, the absolute value,
-   *  stays for older clients). The holder hears the modifier too, for its AI about this avatar. */
-  notePersonalDisposition(player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number): void {
+   *  stays for older clients). The holder hears the modifier too, for its AI about this avatar.
+   *  Finding 732: `mercantile` is the merchant's own skill as a line left it (absent = this talk said nothing of it). */
+  notePersonalDisposition(player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number, mercantile?: number): void {
     if (player.system) return;
     const m = mod ?? this.modOf(ref.key, disposition);
     if (m !== undefined) this.tellHolderPersonal(player, ref, cellKey, m);
     if (ref.kind !== 'ref') return;
     this.ctx.players.update(player.charId, (doc) => {
       const all = (doc.dispositions ??= {});
+      const mc = mercantile ?? all[ref.key]?.mc;
       delete all[ref.key]; // re-inserted last: the cap drops the least recently changed
-      all[ref.key] = { cellKey, d: disposition, ...(m !== undefined ? { m } : {}) };
+      all[ref.key] = { cellKey, d: disposition, ...(m !== undefined ? { m } : {}), ...(mc !== undefined ? { mc } : {}) };
       const keys = Object.keys(all);
       for (const k of keys.slice(0, Math.max(0, keys.length - MAX_DISPOSITIONS))) delete all[k];
     });
@@ -3516,7 +3561,7 @@ export class Quests {
       if (!ref) continue;
       const m = e.m ?? this.modOf(key, e.d);
       player.peer.sendEvent('ActorDisposition', { ...objRefToJs(ref), cellKey, epoch: 0, disposition: e.d, own: e.d,
-        ...(m !== undefined ? { personal: m } : {}) });
+        ...(m !== undefined ? { personal: m } : {}), ...(e.mc !== undefined ? { mc: e.mc } : {}) });
       if (m !== undefined) this.tellHolderPersonal(player, ref, cellKey, m);
     }
   }

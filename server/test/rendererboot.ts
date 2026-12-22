@@ -56,7 +56,7 @@ export function boot(search: string, opt: { stored?: string | null; gpu?: unknow
     append: (t: string, c?: string) => logs.push([t, c]),
     fatalOverlay: (t: string) => overlays.push(t),
     omwGpuOverlay: (t: string) => overlays.push(t),
-    setTimeout: (f: () => void) => f(),
+    setTimeout: (f: () => void, ms?: number) => { if (ms !== 15000) f(); }, // 15000: the probe's patience (finding 1314)
     __omwSync: () => { synced++; },
   };
   if (opt.worlds) {

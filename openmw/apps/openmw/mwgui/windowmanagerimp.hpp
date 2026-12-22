@@ -35,6 +35,7 @@
 #include "textcolours.hpp"
 #include "tooltips.hpp"
 #include "windowbase.hpp"
+#include "videostall.hpp"
 
 #include <MyGUI_Gui.h>
 #include <MyGUI_KeyCode.h>
@@ -506,6 +507,7 @@ namespace MWGui
         bool mVideoPlaying = false;
         MyGUI::Widget* mVideoOldKeyFocus = nullptr;
         bool mVideoCursorWasVisible = false;
+        VideoStall mVideoStall;
 #endif
         ScreenFader* mWerewolfFader;
         ScreenFader* mBlindnessFader;

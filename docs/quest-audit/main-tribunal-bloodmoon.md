@@ -23,8 +23,10 @@ column = stages every member plays alone, by design (an answer, a sleep, the bod
 the stages where findings 470 and 471 stopped a friend before the fix.
 
 **The takeover replay** (main and tribunal: the 161 of 163 plans that have steps; 537 steps). A friend, credited everything before it, takes over each talk step on the
-retail dialogue. 267 steps were judged. 25 were not: the replay of the first player already left the plan there, so it says nothing about the
-friend. The other 245 steps are first talks (138, never credited) or no talk steps (107: scripts, places, hooks). Before the fix of 470 the friend lacked the topic at 28 steps, at 11 of them for
+retail dialogue. 267 steps were judged. 25 were not: the replay of the first player already left the plan there, so it said nothing about the
+friend. They are judged since (OT3-2180): each is played alone by the friend who stayed, in `server/test/storytakeover.test.ts` or in s2057,
+s2058 and s2060. No defect among them. Several ask for something of the friend's own, as in the original: standing with the speaker, a level,
+gold, the item in hand. The other 245 steps are first talks (138, never credited) or no talk steps (107: scripts, places, hooks). Before the fix of 470 the friend lacked the topic at 28 steps, at 11 of them for
 good; after it at 2, both offered by a greeting. This replays filters and results, not the engine.
 
 ## Counts
@@ -36,9 +38,26 @@ good; after it at 2, both offered by a greeting. This replays filters and result
 | strangers | ok by test: 221, needs a run: 6, ok by reading: 2, not playable: 1 |
 | relog | ok by test: 224, defect 469, fixed: 4, not playable: 1, ok by reading: 1 |
 
+## The stories by two friends (s2057 to s2064, none has run yet)
+
+Two friends in one party play the three main quests in order. What an engine does (fights, doors, placed or moved people, items, sleep, the
+teleports) is done, plain talk in between is set by a hook. `server/test/storyplan.test.ts` replays every step for both on the retail
+dialogue and the server's own party credit.
+
+| scenario | what |
+|---|---|
+| s2057 | acts 1 and 2: the package for Caius to Moon-and-Star |
+| s2058 | act 3: the Hortator and Nerevarine votes to Wraithguard |
+| s2059 | Red Mountain, Dagoth Ur, the Heart, Azura |
+| s2060 | Tribunal from the first assassin to the fabricants in the plaza |
+| s2061 | Tribunal from Bamz-Amschend to Almalexia's death and Azura |
+| s2062 | Bloodmoon from Fort Frostmoth to Korst's three signs |
+| s2063 | the night of the Hunt, the maze, Hircine, the last gate |
+| s2064 | Ignatius's robots (findings 472 and 473) |
+
 ## Open
 
-- `co_9` (party) and `ms_battlebots1` (strangers: how long the robots fight): read, and only a run can settle them.
+- `co_9` (party): read, and only a run can settle it. `ms_battlebots1` (how long the robots fight; findings 472 and 473): s2064 measures it, never run.
 - Seven main plans with a stopped run on 11-23: `b6_uleshort` (solo), `b6_omanihort` (first player of the pair), and the second player of the pair in
   `a1_6_addhiranirrinformant`, `a2_1_kurapli_zallay`, `a2_4_miloprisonsafe`, `a1_sleepers_neldris`, `b3_zainabbride`.
   The causes found lie in the runner or in a kill waited for too briefly, not in a lost step; no run has confirmed the corrections.

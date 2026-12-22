@@ -93,12 +93,15 @@ test('the day timers party credit hands on write their stages themselves (findin
   for (const [key, id] of tables.clockStages ?? []) {
     const [q, i] = [key.slice(0, key.lastIndexOf(':')), Number(key.slice(key.lastIndexOf(':') + 1))];
     if (!t.quests[q]) bad.push(`${key} is no quest`);
+    else if (id === '*') continue; // finding 1290: a deadline in an NPC's own script, which every engine runs for itself
     // Started by a creditable stage it must be handed on, or by a first stage every character writes alone.
     else if (!handed.has(id) && !['nibaniwaitoneday', 'gaenortimer'].includes(id)) bad.push(`${key} by ${id}, never handed on (${i})`);
   }
   assert.equal(bad.length, 0, first(bad));
   assert.equal(tables.clockStages?.get('colony_update:30'), 'colonytimer');
   assert.equal(tables.clockStages?.has('tr_mhattack:30'), false, 'a kill count is not a clock (finding 163)');
+  assert.equal(tables.clockStages?.get('co_9:100'), 'colonyreporttimer', 'finding 1290: the five hours of the report');
+  assert.deepEqual([...(tables.clockStages ?? [])].filter(([, id]) => id === '*').map(([k]) => k), ['bm_bearhunt1:105'], 'finding 1290: the only deadline an NPC keeps');
 });
 
 // Finding 470. A friend takes over at any step: the topic the step is asked by must be one they were credited with, whenever

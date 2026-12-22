@@ -303,3 +303,67 @@ test('finding 567: who only saw him fall takes nothing from the body: he stands 
   assert.equal((await take(b, 1, RING)).ok, false, 'B took the ring from A\'s kill');
   assert.equal((await take(a, 1, RING)).ok, true);
 });
+
+// Finding 1143: HIS BODY LIES WHERE IT FELL. The loot was kept with the cell, but no game was told of a body: at the
+// next load of the cell he was nowhere, neither here (dead) nor at home (hidden).
+const FELL = { x: 91, y: 104, z: 140, rotZ: 2 };
+type World = Awaited<ReturnType<typeof world>>;
+type Player = Awaited<ReturnType<World['join']>>;
+async function slay(w: World, who: Player, deathNo = 1): Promise<void> {
+  const { epoch } = await w.enter(who, DEST);
+  const copy = () => w.server.world.variants.inCell(DEST).find((v) => v.refKey === BRALLION && v.state === 'live'
+    && v.phase === w.server.world.avatarPhaseKey(w.server.roster.get(who.id)!, DEST));
+  await w.peer.waitUntil(() => copy() !== undefined, `the copy ${who.name} meets`);
+  const phase = copy()!.phase;
+  w.peer.inbox.events.length = 0;
+  w.peer.sendEvent('ActorDeath', { ref: R(INDEX), cellKey: DEST, epoch, vphase: phase, deathNo, killedRecordId: 'brallion', killerPlayerId: who.id, ...FELL });
+  await w.peer.waitEvent('ContainerSeedAsk');
+  w.peer.sendEvent('ContainerOpen', { ref: R(INDEX), cellKey: DEST, vphase: phase, contents: [{ id: RING, n: 1 }, { id: SHIRT, n: 1 }] });
+  await settle(300);
+}
+async function sees(w: World, who: Player, cellKey: string): Promise<{ body: Body | undefined; dead: boolean; hidden: boolean }> {
+  let s: Body = {};
+  for (const to of [cellKey === DEST ? HOME : DEST, cellKey]) { // the peer holds both already
+    who.c.inbox.events.length = 0;
+    who.c.sendCellChange(to, 100, 100, 0);
+    s = (await who.c.waitEvent('WorldCellState', (v) => (v as Body)['cellKey'] === to)).value as Body;
+  }
+  return { body: (s['foreign'] as Record<string, Body> | undefined)?.[BRALLION], dead: ((s['deaths'] ?? []) as string[]).includes(BRALLION), hidden: ((s['disabled'] ?? []) as string[]).includes(BRALLION) };
+}
+
+test('finding 1143: the body of an NPC a quest had moved lies where it fell when the killer comes back, with what is left on it', async (t) => {
+  const w = await world(t);
+  const a = await w.join('gs-a'), b = await w.join('gs-b');
+  await w.relocate(a);
+  await slay(w, a);
+  assert.equal((await w.take(a, 1, RING)).ok, true);
+  assert.deepEqual(await sees(w, a, DEST), { body: { from: HOME, ...FELL }, dead: true, hidden: false });
+  assert.equal((await w.take(a, 2, SHIRT)).ok, true, 'and it can still be searched');
+  assert.equal((await w.take(a, 3, RING)).ok, false, 'but not twice');
+  assert.deepEqual(await sees(w, a, HOME), { body: undefined, dead: false, hidden: true }, 'he does not lie at home as well');
+  assert.deepEqual(await sees(w, b, DEST), { body: undefined, dead: false, hidden: false }, 'a stranger sees no body');
+  assert.deepEqual(await sees(w, b, HOME), { body: undefined, dead: false, hidden: false }, 'and has him at home');
+});
+
+test('finding 1143: who kills him later has their own body, and the first killer keeps theirs', async (t) => {
+  const w = await world(t);
+  const a = await w.join('gs-a'), b = await w.join('gs-b');
+  await w.relocate(a);
+  await slay(w, a);
+  await sees(w, a, HOME);
+  await w.relocate(b);
+  await slay(w, b, 2);
+  for (const p of [a, b]) assert.equal((await sees(w, p, DEST)).dead, true, `${p.name}'s body`);
+});
+
+for (const how of ['Disable', 'SetDelete'] as const) test(`finding 1143: a body a quest's script clears away (${how}) stays away`, async (t) => {
+  const w = await world(t);
+  const a = await w.join('gs-a');
+  await w.relocate(a);
+  await slay(w, a);
+  assert.equal((await sees(w, a, DEST)).dead, true);
+  if (how === 'Disable') a.c.sendEvent('ObjectEnabled', { ref: R(INDEX), cellKey: DEST, enabled: false, script: 'brallionscript' });
+  else a.c.sendEvent('ScriptEffect', { ref: R(INDEX), cellKey: DEST, kind: 'setdelete', args: { deleted: true }, script: 'brallionscript' });
+  await settle(300);
+  assert.equal((await sees(w, a, DEST)).body, undefined);
+});

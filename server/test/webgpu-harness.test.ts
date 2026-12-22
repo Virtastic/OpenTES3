@@ -247,3 +247,36 @@ test('OT3-960: run-harness hands HARNESS_GPU=intel|nvidia to the clients as the 
   assert.equal(run('0', ''), 'ARGS=--device /dev/dri', 'no GPU: nothing to require');
   assert.ok(r.indexOf('# OT3-960: an explicit HARNESS_GPU') > r.indexOf('GPU_KIND=dri ;;'), 'after GPU_KIND is decided');
 });
+
+// OT3-2467: s2005 was the only scenario of its run that looked for WebGPU validation errors; s1997,
+// s98 and s80 had the same lines in their logs and passed without a word. The count is a note on
+// every verdict line, not a verdict.
+test('OT3-2467: a verdict line counts each WebGPU client\'s validation errors, the known one apart', opts, async () => {
+  const m: Any = await import(MODES);
+  const known = '[log] [gpu] error type=2: [Buffer "omw-gpu-time-read"] used in submit while mapped.';
+  const other = '[log] [gpu] error type=2: [Invalid BindGroup (unlabeled)] is invalid due to a previous error.';
+  const gpu = { asked: 'webgpu', chosen: 'webgpu' };
+  const client = (name: string, logs: string[], renderer: Any = gpu) => ({ name, renderer, logs });
+
+  assert.equal(m.gpuErrorNote([]), '');
+  assert.equal(m.gpuErrorNote([client('A', ['[log] hello']), client('B', [])]), ' [WebGPU errors: A 0; B 0]', 'zero is said, so silence never reads as clean');
+  assert.equal(m.gpuErrorNote([client('A', [known, 'x', known])]), ' [WebGPU errors: A 0 + 2 known (OT3-2457)]');
+  assert.equal(m.gpuErrorNote([client('A', [known, other, known, other, other])]),
+    ' [WebGPU errors: A 3 + 2 known (OT3-2457), first: [Invalid BindGroup (unlabeled)] is invalid due to a previous error.]',
+    'every line is counted, and the text is the first one that is NOT known');
+  // Another fault of the same buffer is not the known one.
+  assert.match(m.gpuErrorNote([client('A', ['[log] [gpu] error type=2: [Buffer "omw-gpu-time-read"] used in submit while destroyed.'])]), /A 1, first: \[Buffer "omw-gpu-time-read"\] used in submit while destroyed\./);
+  // A WebGL2 client has nothing to count; one that fell back after errors, or died before it named a renderer, has.
+  assert.equal(m.gpuErrorNote([client('A', [], { asked: 'webgl2', chosen: 'webgl2' })]), '');
+  assert.match(m.gpuErrorNote([client('A', [other], { asked: 'webgl2', chosen: 'webgl2' })]), /A 1, first: /);
+  assert.match(m.gpuErrorNote([client('A', [other], null)]), /A 1, first: /);
+  // One line, and short: the proof scripts cut a verdict line at 400 characters.
+  const long = m.gpuErrorNote([client('A', [`[log] [gpu] error type=2: a\nb${'x'.repeat(900)}`])]);
+  assert.ok(!long.includes('\n') && long.length < 220, `${long.length} characters`);
+
+  const h = readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8');
+  srcMatch(h, /scenarioConsoles\.push\(\{ handle, logs \}\)/, 'every browser is counted from its first line, also one whose boot failed');
+  srcMatch(h, /scenarioRenderers\.clear\(\);\s*scenarioConsoles\.length = 0;/, 'a scenario never reports the one before it');
+  for (const v of ['FAIL', 'DIAG', 'PASS']) srcMatch(h, new RegExp(`\`${v} \\$\\{file\\} \\(\\$\\{secs\\}s\\)\\$\\{rendererNote\\(\\)\\}`));
+  srcMatch(h, /const rendererNote = \(\) =>[\s\S]{0,300}gpuErrorNote\(/);
+});

@@ -38,3 +38,9 @@ test('finding 1092: a water command moves the water of the cell the player is in
   srcMatch(body('mwscript/cellextensions.cpp', 'static MWWorld::CellStore* waterScriptCell('),
     /MWWorld::CellStore\* players = [^;]*;\s*if \(!MWMP::isSimPeer\(\) && !MWMP::isClient\(\)\)\s*return players;/);
 });
+
+// Finding 1095: the online game's Social hub has a key (O). In single player there is no hub: no row in Options > Controls.
+test('finding 1095: single player has no Social key among its controls', src, () => {
+  srcMatch(body('mwgui/settingswindow.cpp', 'void SettingsWindow::updateControlsBox('),
+    /if \(desc\.empty\(\) \|\| \(action == MWInput::A_Social && !MWMP::isClient\(\)\)\)\s*continue;/);
+});

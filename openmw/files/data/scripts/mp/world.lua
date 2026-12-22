@@ -134,6 +134,7 @@ local MAX_PENDING_ACQUIRED = 64
 -- Finding 092: a just-made spell added to the book before its record had a net id. Its add goes
 -- out in the ack handler itself, not a spellbook diff (1 s) later.
 local pendingSpellAdds = {} -- local record id -> true
+local waiting = {} -- finding 1242: local record id -> { { key, fn } ... }
 -- localId -> {dep=<local id it references>, until_=} : a record whose RecordCreate must
 -- WAIT for another record's ack (see registerRecord).
 local pendingDeps = {}
@@ -424,6 +425,20 @@ end
 
 local function isHolderOf(region)
     return region ~= nil and regionHolder[region] ~= nil and regionHolder[region] == deps.ownIdFn()
+end
+
+-- Finding 1291: the engine forgets every region's weather each 20 hours of the character's OWN clock and
+-- rolls anew. Only the regions we hold, and those our own ModRegion changed, are ours to roll; the rest
+-- keep what the world told us. Said to the engine whenever that set changes.
+local function tellRolledRegions()
+    if not mp.setRolledRegions then return end -- an engine baked before the binding
+    local out = {}
+    for region in pairs(regionHolder) do
+        if isHolderOf(region) then out[#out + 1] = region end
+    end
+    for low in pairs(personalChances) do out[#out + 1] = low end
+    local ok, err = pcall(mp.setRolledRegions, out)
+    if not ok then print('[mp] setRolledRegions failed: ' .. tostring(err)) end
 end
 
 local lastWeatherSaidAt = nil
@@ -724,6 +739,31 @@ local function tickHold(now)
     if readyAt and not holdSince and now - readyAt > 1 then worldmp.sendReadyCredits() end
 end
 
+
+-- Finding 1242: WHAT CANNOT BE SAID WITHOUT THE NET ID WAITS FOR IT. `fn` runs once in the ack handler, after
+-- the credits; a later call with the same `key` takes the place of the first. A refused record, or a new
+-- session, forgets it. False: no wait needed (the record has its net id, or is not ours).
+function worldmp.whenRegistered(localId, key, fn)
+    if type(localId) ~= 'string' or not isDynamicId(localId) or worldmp.toNet(localId) ~= localId then return false end
+    local list = waiting[localId]
+    if not list then list = {}; waiting[localId] = list end
+    for _, w in ipairs(list) do if w.key == key then w.fn = fn; return true end end
+    list[#list + 1] = { key = key, fn = fn }
+    return true
+end
+-- True when it was still waiting (and now never runs).
+function worldmp.cancelWaiting(localId, key)
+    local list = waiting[localId]
+    for i, w in ipairs(list or {}) do
+        if w.key == key then
+            table.remove(list, i)
+            if #list == 0 then waiting[localId] = nil end
+            return true
+        end
+    end
+    return false
+end
+
 function worldmp.toNet(localId)
     if localToNet[localId] then return localToNet[localId] end
     if isDynamicId(localId) then
@@ -908,6 +948,7 @@ handlers.MP_WorldWeatherAuthority = function(data)
     if regionHolder[data.region] == nil then
         lastWeatherSent = nil -- lost it: re-announce from scratch if we get it back
     end
+    tellRolledRegions()
 end
 
 handlers.MP_WorldWeather = function(data)
@@ -1018,6 +1059,7 @@ handlers.MP_WeatherOverrides = function(data)
         end
     end
     personalChances, personalWeather = nextChances, nextWeather
+    tellRolledRegions()
     weatherOverrideCount = weatherOverrideCount + 1
 end
 
@@ -1041,6 +1083,9 @@ handlers.MP_RecordCreateAck = function(data)
         outbox.send('PlayerSpellbook', { add = { data.recordNetId }, remove = {} })
     end
     if (gained or holdSince) and deps and deps.declareNowFn then deps.declareNowFn() end
+    local list = waiting[localId]
+    waiting[localId] = nil
+    for _, w in ipairs(list or {}) do guard.step('worldmp.whenRegistered', w.fn) end
 end
 
 -- The server would not mint the record (caps or ceiling, backlog 323): forget the pending
@@ -1048,7 +1093,7 @@ end
 handlers.MP_RecordCreateRefused = function(data)
     if data.tempId ~= nil then
         local localId = pendingRecords[data.tempId]
-        if localId then pendingAcquired[localId] = nil; pendingSpellAdds[localId] = nil; noHold[localId] = true end
+        if localId then pendingAcquired[localId] = nil; pendingSpellAdds[localId] = nil; noHold[localId] = true; waiting[localId] = nil end
         pendingRecords[data.tempId] = nil
         if holdSince and deps and deps.declareNowFn then deps.declareNowFn() end -- finding 913
     end
@@ -1406,6 +1451,7 @@ function worldmp.reset()
     personalMode = false
     personalChances = {}
     personalWeather = {}
+    tellRolledRegions()
     lastShared = {}
     lastSaidTarget = {}
     personalReasserts = 0
@@ -1417,6 +1463,7 @@ function worldmp.reset()
     -- made spells and potions pointed at nothing, and the first declaration dropped the items.
     pendingRecords = {}
     pendingAcquired = {}
+    waiting = {}
     pendingDeps = {}
     pendingSpellAdds = {}
     holdSince, holdNudged, noHold, readyCredits, readyAt = nil, false, {}, {}, nil
@@ -1666,6 +1713,7 @@ function worldmp.noteModRegion(n)
     -- server never shares it); only the report is made, for the count.
     if personalMode and not (mp.isSystem and mp.isSystem() == true) then
         personalChances[string.lower(n.region)] = n.chances
+        tellRolledRegions()
     end
     outbox.send('WorldModRegion', { region = canonRegion(n.region), chances = n.chances }) -- OT3-278: a world fact, one-shot
 end

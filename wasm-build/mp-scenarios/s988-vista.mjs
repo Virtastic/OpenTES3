@@ -6,6 +6,9 @@
 // composite-mapped terrain chunks, seen at a grazing angle), and west along the Bitter Coast --
 // and keeps a PNG of each: harness-out/s988/<tier>-<view>.png.
 //
+// OT3-2453: the view distance is held at the tier's own. A slow machine draws less far (viewdistctl.lua), and the
+// low pictures of 8093645c, taken on a busy one, show no land past some 4,100 units of low's 8,192.
+//
 // Asserted: each frame is a rendered scene (notScene: some colours, none dominating, neither
 // black nor white) and the GL layer raised no framebuffer error. NOT asserted: whether the land
 // looks right. Each view also logs the mean luminance of the band below the horizon
@@ -30,6 +33,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SOFTWARE_ADAPTER } from '../gpu-modes.mjs';
+import { pinViewDistance } from './_fixedpose.mjs';
 import { KEEP_PAGE_LINES, notScene, pageLines } from './_wgproof.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -74,6 +78,9 @@ export default async function run(ctx) {
         ctx.log(`${tier}: WebGPU is on the ${vendor} GPU: ${r.adapter}${ai.description ? ` (${ai.description})` : ''}`);
       }
     }
+    const vd = await pinViewDistance(ctx, c);
+    assert.ok(vd.ok, `${tier}: ${vd.problem}`);
+    ctx.log(`${tier}: view distance held at ${vd.pinned.raw ?? vd.pinned} (it was ${vd.free.raw ?? vd.free})`);
     await ctx.sleep(8000); // let the distant chunks and their composite maps build
     const onWebGpu = c.renderer?.chosen === 'webgpu';
     if (onWebGpu) await c.eval('(window.Module && Module._omw_wgpu_mark_warm) ? (Module._omw_wgpu_mark_warm(), 1) : 0');

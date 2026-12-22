@@ -48,6 +48,7 @@
 //                        written to a temp dir and handed to the spawned server. REQUIRED with
 //                        --attach (a server without the table shares the refs).
 //   --iso-quests a,b     quest ids to use from --iso-tables (default: the 3 with most refs here).
+//   --iso-journal a,b    more quests, journal and story global only, for bots whose cell has no quest refs.
 //   --admin-token <t>    admin API bearer token for the facts listing under --attach
 //                        (standalone creates the first-run owner itself).
 //   --layout with --cellkeys/--mixed: cluster = every bot within 1800 of its cell centre,
@@ -92,7 +93,7 @@ import { containerCycle, dropOp, pickOp } from './soak-ops';
 import { assignGroups, detectLeaks, inBatches, liveLeak, mixedShape, parseFraction, parseGroups, peerRegions, questPlan, SOAK_MEMBER_VAR,
   type PlacementGroup, type QuestPlan, type RegionSample } from './soak-plan';
 import { MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH } from '../src/proto/envelope';
-import { formatViolation, IsoSession, isoTableFromPhaseDir, syntheticIsoTable, writeIsoTableDir, type IsoTable } from './isolation';
+import { formatViolation, IsoSession, withJournalQuests, isoTableFromPhaseDir, syntheticIsoTable, writeIsoTableDir, type IsoTable } from './isolation';
 import { unpackActorMoveBatch, unpackMoveBatch, type ActorEntry } from '../src/proto/movement';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -289,6 +290,7 @@ const QUEST_NPC_KEY = `c:${QUEST_NPC.index}:${QUEST_NPC.contentFile}`;
 const JOIN_BATCH = Math.max(1, Math.floor(arg('join-batch', 8)));
 const ISOLATION = flag('isolation');
 const ISO_TABLES = strArg('iso-tables');
+const ISO_JOURNAL = strArg('iso-journal') ? strArg('iso-journal').split(',').map((q) => q.trim()).filter(Boolean) : [];
 const ISO_QUESTS = strArg('iso-quests') ? strArg('iso-quests').split(',').map((q) => q.trim()).filter(Boolean) : [];
 const ADMIN_TOKEN = strArg('admin-token');
 const CELLS = ONECELL ? 1 : CELL_KEYS.length || arg('cells', 4);
@@ -674,6 +676,7 @@ async function main(): Promise<void> {
       isoTable = isoTableFromPhaseDir(ISO_TABLES, [...keys], isoContent, ISO_QUESTS);
       if (!isoTable) throw new Error(`--iso-tables ${ISO_TABLES}: no phase-refs.json / phase-ref-effects.json there`);
       if (!isoTable.refs.length) throw new Error(`--iso-tables: no single-stage quest ref with a supported op in the bots' cells (${[...keys].slice(0, 6).join('; ')}...); pick other --cellkeys or --iso-quests`);
+      isoTable = withJournalQuests(isoTable, ISO_TABLES, ISO_JOURNAL);
       isoTableDir = ISO_TABLES;
     } else if (ATTACH) {
       throw new Error('--isolation with --attach needs --iso-tables <the dir the server loaded as OMW_PHASE_TABLES>: a server without the table treats the refs as shared world');

@@ -181,17 +181,30 @@ test('830: the recording tour: every part of the list, places and weathers that 
   assert.deepEqual(t.variantsOf('low, igpu').map((v: Any) => v.id), ['igpu', 'low']);
   assert.equal(t.variantsOf('').length, 4);
   assert.throws(() => t.variantsOf('lwo'), /no variant lwo/);
-  assert.equal(t.STOPS[0].name, 'seyda-noon'); assert.equal(t.STOPS[1].name, 'arrille');
-  assert.equal(new Set(t.STOPS.map((s: Any) => s.name)).size, t.STOPS.length, 'one name each');
+  // What a new player sees first is recorded first: the ship, creation, the step off it, then the town.
+  assert.deepEqual(t.LEGS.map((l: Any) => l.id), ['1-new', '2-tour', '3-mournhold'], 'pipeline-list.mjs reads the files in this order');
+  const stops = (form: string) => t.LEGS.flatMap((l: Any) => t.stopsOf(l, form).map((x: Any) => x.name));
+  const short = stops('short'), full = stops('full');
+  assert.deepEqual(short.slice(0, 6), ['ship', 'creation', 'ship-door', 'seyda-noon', 'arrille', 'census-office']);
+  assert.deepEqual(short, full.filter((n: string) => short.includes(n)), 'the short form is the full one with stops left out');
+  assert.ok(short.length < full.length && full.includes('great-bazaar') && !short.includes('great-bazaar'));
+  assert.equal(t.BUDGET_MIN.short, 25);
+  assert.throws(() => t.formOf('shrot'), /no form shrot/); assert.equal(t.formOf(undefined), 'short');
+  // The ranking a run prints: new pipelines per minute, the best first; a stop that gave nothing last.
+  assert.deepEqual(t.worth([{ name: 'a', added: 4, s: 120 }, { name: 'b', added: 0, s: 30 }, { name: 'c', added: 30, s: 60 }]).map((r: Any) => [r.name, r.perMin]),
+    [['c', 30], ['a', 2], ['b', 0]]);
+  const STOPS = t.LEGS.flatMap((l: Any) => t.stopsOf(l, 'full'));
+  assert.equal(new Set(STOPS.map((s: Any) => s.name)).size, STOPS.length, 'one name each');
   const forced = new Map<string, number>();
-  for (const s of t.STOPS) {
-    assert.ok(s.interior ? s.interior.cell && s.interior.outside : Number.isFinite(s.spot?.x), s.name);
+  for (const s of STOPS) {
+    assert.ok(s.interior ? s.interior.cell && s.interior.outside : s.here || s.drive || Number.isFinite(s.spot?.x), s.name);
     // A weather is forced through somebody standing near: in Seyda Neen, before the stop that waits for it.
     for (const [region, w] of s.sky ?? []) { assert.match(s.name, /^seyda-/); assert.ok(Number.isInteger(w)); forced.set(region, w); }
     if (s.weather !== undefined) assert.equal(forced.get(s.region), s.weather, `${s.name} waits for a sky somebody has forced`);
   }
   const src = read('wasm-build', 'mp-scenarios', 's2096-pipeline-list-tour.mjs');
-  for (const a of t.STOPS.flatMap((s: Any) => s.acts ?? [])) srcMatch(src, new RegExp(`^  ${a}: async \\(ctx, c\\) =>`, 'm'));
+  for (const a of STOPS.flatMap((s: Any) => s.acts ?? [])) srcMatch(src, new RegExp(`^  ${a}: async \\(ctx, c\\) =>`, 'm'));
+  for (const a of STOPS.map((x: Any) => x.drive).filter(Boolean)) srcMatch(src, new RegExp(`^  ${a}: async \\(ctx, c\\) =>`, 'm'));
   srcMatch(src, /&wgprewarm=0/);
   const one = parseList(t.recordedFile('maps=1 pbr=0 hdr=0', `#1\n${rec({ fnv1a64: (await import(TOOL) as Any).fnv1a64 }, 'a.vert.wgsl', 'a.frag.wgsl')}\n`));
   assert.equal(one.variants.get('maps=1 pbr=0 hdr=0').length, 1);

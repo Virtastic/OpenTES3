@@ -14,7 +14,9 @@
 - **Read, not tried:** in the same session the client could also stand such a companion up again. It does that with an actor who is dead on its
   screen but not in the cell's record (OT3-839). The record names them now.
 - **Not covered:**
-  - Companions who fell before this fix have no place recorded: their bodies stay hidden.
-  - The body of an NPC a quest had moved to another cell (Bolvyn Venim in the Arena, OT3-678) is still gone at the next load.
+  - Companions who fell on the live build (8093645c) cannot be repaired from the stored data. That build has no pack on the character: what a
+    companion was given stayed in the container rows of the cells it stood in, and a row does not say who put a thing there. Another player's
+    copy of the same NPC used the same row. Staff steps: `docs/PLAYTEST-OPS.md`. The live log up to 2026-12-22 shows no companion's death.
+  - The body of an NPC a quest had moved to another cell (Bolvyn Venim in the Arena, OT3-678): see 1143.
 - **Proof:** three tests on a real server, two fail before the fix. Lua runner: the login beside a body fails without the client part. Not played in a
   browser. Server and peer rebuild, engine rebake for the login. OT3-2306. Follows 743 and 1140.

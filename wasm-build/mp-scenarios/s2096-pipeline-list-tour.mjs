@@ -1,34 +1,44 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s2096 (OT3-2302, finding 830): RECORDS THE WEBGPU PIPELINES A RELEASE SHIPS FOR FIRST VISITS. Per variant
-// (wasm-build/pipeline-tour.mjs VARIANTS: which baked shaders and targets the settings choose) one retail client with an
-// empty storage and nothing prepared (?wgprewarm=0) walks the tour (STOPS): places, hours, weathers, windows, a torch, a
-// drawn weapon, a spell. What it drew with is in its localStorage, first drawn first, and goes to
-// wasm-build/harness-out/gpu-pipelines/<variant>.txt after every stop. Then, in the worktree the run came from:
+// (wasm-build/pipeline-tour.mjs VARIANTS: which baked shaders and targets the settings choose) one retail client per leg
+// (LEGS), each with an empty storage and nothing prepared (?wgprewarm=0): a new character on the prison ship, through
+// creation and off the ship; the tour of places, hours, weathers, windows, a torch, a drawn weapon, a spell; Mournhold.
+// What it drew with is in its localStorage, first drawn first, and goes to
+// wasm-build/harness-out/gpu-pipelines/<variant>-<leg>.txt after every stop. Then, in the worktree the run came from:
 //   node wasm-build/webgpu/pipeline-list.mjs write      (-> play/gpu-pipelines.txt, to be committed)
 //
+// TWO FORMS: S2096_FORM=short (the default) takes the stops a new player meets first and starts none after 25 minutes a
+// variant; full takes every stop. Both end a variant once 256 are recorded. At the end the stops are ranked by new pipelines
+// per minute: that ranking, not a guess, decides what the short form should hold.
+//
 // FAILS: the page chose another variant than asked for, a WebGPU error, a stop not reached (what was recorded is kept, but
-// the list then lacks that place), fewer than MIN_RECORDS pipelines. The list goes by shader content, not by engine: a
-// recording from the test images is good for the production build of the same shaders.
+// the list then lacks that place), fewer than MIN_RECORDS pipelines. Stops left out for time are said, not failed. The list
+// goes by shader content, not by engine: a recording from the test images is good for the production build of the same
+// shaders.
 //
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS=s2096 \
-//     [HARNESS_DOCKER_ARGS='-e S2096_VARIANTS=low,igpu'] ... bash ci/jenkins/run-harness.sh
+//     [HARNESS_DOCKER_ARGS='-e S2096_VARIANTS=low,igpu -e S2096_FORM=full'] ... bash ci/jenkins/run-harness.sh
 // RETAIL DATA + managed peer + TEST_HOOKS. WRITTEN, NOT RUN (2026-12-22).
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { acceptSkip, bootClient, errMsg } from './_abrun.mjs';
-import { closeWindows } from './_dayone.mjs';
+import { chargenNameOwn, chargenPicks, closeWindows, escapeWindows, leaveShip } from './_dayone.mjs';
 import { forceWeather, pinHour, poseNow, setupCamera, settleScene, snapToSpot } from './_fixedpose.mjs';
 import { enterDoor } from './_journey.mjs';
 import { ROOT, awaitSky } from './_webgpuab.mjs';
-import { gpuErrors } from './_wgproof.mjs';
+import { RETAIL, gpuErrors } from './_wgproof.mjs';
 import { SERVER_RULES, faceCommand } from '../look-ab.mjs';
-import { LOOKS, MIN_RECORDS, STOPS, recordedFile, recordsIn, variantsOf } from '../pipeline-tour.mjs';
+import { BUDGET_MIN, LEGS, LOOKS, MIN_RECORDS, formOf, recordedFile, stopsOf, variantsOf, worth } from '../pipeline-tour.mjs';
+import { MAX_ENTRIES, mergeRecorded } from '../webgpu/pipeline-list.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = variantsOf(process.env.S2096_VARIANTS).length * 75 * 60_000;
+const FORM = formOf(process.env.S2096_FORM);
+/** A leg begun just before the budget ends still boots and finishes its stop. */
+export const timeoutMs = variantsOf(process.env.S2096_VARIANTS).length * (BUDGET_MIN[FORM] + 15) * 60_000;
 export const serverRules = SERVER_RULES;
 export const windowSize = '1280,720';
 
@@ -56,8 +66,20 @@ const ACTS = {
   },
 };
 
+/** The parts of a new game that are no place to go to. */
+const DRIVES = {
+  creation: async (ctx, c) => { // the name, the race with its turning figure, class, birthsign
+    await escapeWindows(ctx, c);
+    await chargenNameOwn(ctx, c, 'Tavia', 60_000);
+    await chargenPicks(ctx, c);
+  },
+  offShip: async (ctx, c) => { await leaveShip(ctx, c); },
+};
+
 async function visit(ctx, c, stop) {
-  if (stop.interior) await enterDoor(ctx, c, stop.interior);
+  if (stop.drive) await DRIVES[stop.drive](ctx, c);
+  else if (stop.here) { /* where this client began */ }
+  else if (stop.interior) await enterDoor(ctx, c, stop.interior);
   else {
     if (!await c.eval(OUTDOORS)) { await c.cmd('door:enter'); await c.waitFor(OUTDOORS, 60_000, 'back outdoors'); await ctx.sleep(1_500); }
     await snapToSpot(ctx, c, stop.spot);
@@ -74,29 +96,46 @@ async function visit(ctx, c, stop) {
   const p = await poseNow(c);
   if (!p) throw new Error('no pose mirror');
   if (stop.spot && Math.hypot(p.x - stop.spot.x, p.y - stop.spot.y) > 1_500) problems.push(`stands at ${Math.round(p.x)},${Math.round(p.y)}, not at the stop`);
-  for (const [yaw, pitch] of LOOKS) { await c.cmd(faceCommand(p, yaw, pitch)); await ctx.sleep(2_500); }
+  for (const [yaw, pitch] of LOOKS) { await c.cmd(faceCommand(p, (stop.yaw ?? 0) + yaw, pitch)); await ctx.sleep(2_500); }
   for (const act of stop.acts ?? []) await ACTS[act](ctx, c).catch((e) => problems.push(`${act}: ${errMsg(e)}`));
   if (problems.length) throw new Error(problems.join('; '));
 }
 
-async function tour(ctx, variant, dir) {
-  const missed = [];
-  let c = null, stored = '';
-  try {
-    c = await bootClient(ctx, 'webgpu', `list-${variant.id}`, `${variant.query}&wgprewarm=0`);
-    assert.equal(await c.eval('(globalThis.__omwGpuList||{}).variant || ""'), variant.name, `${variant.id}: the page works out this variant from the settings`);
-    await setupCamera(ctx, c);
-    for (const stop of STOPS) {
-      const before = recordsIn(stored);
-      try { await visit(ctx, c, stop); } catch (e) { missed.push(`${variant.id} ${stop.name}: ${errMsg(e)}`); }
-      await ctx.sleep(3_000); // the engine saves what is new at most every 2 s
-      stored = String(await c.eval(STORED));
-      writeFileSync(join(dir, `${variant.id}.txt`), recordedFile(variant.name, stored));
-      ctx.log(`S2096 ${variant.id} ${stop.name}: ${recordsIn(stored)} pipelines (+${recordsIn(stored) - before})`);
-    }
-    for (const l of gpuErrors(c).slice(0, 3)) missed.push(`${variant.id}: ${l.slice(0, 300)}`);
-  } catch (e) { missed.push(`${variant.id}: ${errMsg(e)}`); } finally { await c?.close?.(); }
-  if (recordsIn(stored) < MIN_RECORDS) missed.push(`${variant.id}: ${recordsIn(stored)} pipelines recorded, expected ${MIN_RECORDS} or more`);
+/** One variant: its legs in order. Returns what went wrong; `rows` gets what each stop was worth. */
+async function record(ctx, variant, dir, rows) {
+  const missed = [], left = [], texts = new Map();
+  const count = () => mergeRecorded([...texts.values()]).variants.get(variant.name)?.length ?? 0;
+  const over = (t0) => Date.now() - t0 > BUDGET_MIN[FORM] * 60_000 || count() >= MAX_ENTRIES;
+  const t0 = Date.now();
+  for (const leg of LEGS) {
+    const stops = stopsOf(leg, FORM);
+    if (!stops.length) continue;
+    if (over(t0)) { left.push(...stops.map((s) => s.name)); continue; }
+    let c = null;
+    try {
+      const query = `${variant.query}&wgprewarm=0`, name = `list-${variant.id}-${leg.id}`;
+      c = leg.newGame ? await ctx.launchClient(name, query, { ...RETAIL, newGame: true, renderer: 'webgpu', charId: `c${randomBytes(12).toString('hex')}` })
+        : await bootClient(ctx, 'webgpu', name, query, leg.startCell ? { startCell: leg.startCell } : {});
+      if (leg.newGame) await c.dismissTour(15_000).catch(() => {});
+      assert.equal(await c.eval('(globalThis.__omwGpuList||{}).variant || ""'), variant.name, 'the page works out this variant from the settings');
+      if (leg.camera) await setupCamera(ctx, c, leg.camera);
+      for (const stop of stops) {
+        if (over(t0)) { left.push(stop.name); continue; }
+        const before = count(), at = Date.now();
+        try { await visit(ctx, c, stop); } catch (e) { missed.push(`${variant.id} ${stop.name}: ${errMsg(e)}`); }
+        await ctx.sleep(3_000); // the engine saves what is new at most every 2 s
+        const text = recordedFile(variant.name, String(await c.eval(STORED)));
+        texts.set(leg.id, text);
+        writeFileSync(join(dir, `${variant.id}-${leg.id}.txt`), text);
+        const row = { name: `${variant.id} ${stop.name}`, added: count() - before, s: Math.round((Date.now() - at) / 1000) };
+        rows.push(row);
+        ctx.log(`S2096 ${row.name}: +${row.added} in ${row.s} s, ${count()} in all, ${Math.round((Date.now() - t0) / 60_000)} min`);
+      }
+      for (const l of gpuErrors(c).slice(0, 3)) missed.push(`${variant.id} ${leg.id}: ${l.slice(0, 300)}`);
+    } catch (e) { missed.push(`${variant.id} ${leg.id}: ${errMsg(e)}`); } finally { await c?.close?.(); }
+  }
+  if (left.length) ctx.log(`NOTE ${variant.id}: ${count() >= MAX_ENTRIES ? 'the list is full' : `${BUDGET_MIN[FORM]} minutes are over`}, not visited: ${left.join(', ')}`);
+  if (count() < MIN_RECORDS) missed.push(`${variant.id}: ${count()} pipelines recorded, expected ${MIN_RECORDS} or more`);
   return missed;
 }
 
@@ -105,9 +144,13 @@ export default async function run(ctx) {
   if (skip) { ctx.log(`SKIP: ${skip}`); return; }
   const dir = join(ROOT, 'wasm-build', 'harness-out', 'gpu-pipelines');
   mkdirSync(dir, { recursive: true });
-  const missed = [];
-  for (const v of variantsOf(process.env.S2096_VARIANTS)) missed.push(...await tour(ctx, v, dir));
+  const missed = [], rows = [];
+  for (const v of variantsOf(process.env.S2096_VARIANTS)) {
+    for (const leg of LEGS) rmSync(join(dir, `${v.id}-${leg.id}.txt`), { force: true }); // an older run's
+    missed.push(...await record(ctx, v, dir, rows));
+  }
+  for (const r of worth(rows)) ctx.log(`S2096 WORTH ${r.perMin} a minute: ${r.name} (+${r.added} in ${r.s} s)`);
   for (const m of missed) ctx.log(`MISSED ${m}`);
   assert.equal(missed.length, 0, `${missed.length} problem(s), the first: ${missed[0]}`);
-  ctx.log(`PASS: recorded in ${dir}; next: node wasm-build/webgpu/pipeline-list.mjs write`);
+  ctx.log(`PASS: ${FORM} form recorded in ${dir}; next: node wasm-build/webgpu/pipeline-list.mjs write`);
 }

@@ -19,7 +19,7 @@ const L = (): Any => new Function(`${rendererBlock('RENDERER')}; return { omwGpu
 const MIN = 60_000, NOW = 1_800_000_000_000;
 const MISMATCH = 'Requested allocation size (16035840) is smaller than the image requires (17104896).';
 
-test('the plan: once per half hour and three times per tab; lighter after a hang, an early loss or a failed target', opts, () => {
+test('the plan: once per half hour, and three times when nobody was looking; lighter after a hang, an early loss or a failed target', opts, () => {
   const l = L();
   const plan = (o: Any) => l.omwGpuLostPlan({ message: 'reason=1 GPU process was lost', runMs: 20 * MIN, rtMs: -1, rec: null, now: NOW, ...o });
   assert.deepEqual(plan({}), { retry: true, lighter: false, snap: false, why: 'device-lost' });
@@ -30,7 +30,13 @@ test('the plan: once per half hour and three times per tab; lighter after a hang
   assert.equal(plan({ message: MISMATCH, runMs: 900 }).snap, true);
   assert.equal(plan({ rec: { n: 1, at: NOW - 2 * MIN } }).retry, false, 'it came back and was lost again');
   assert.equal(plan({ rec: { n: 1, at: NOW - l.OMW_GPU_RETRY_GAP_MS } }).retry, true, 'a loss an hour apart is another event');
-  assert.equal(plan({ rec: { n: 3, at: NOW - 60 * MIN } }).retry, false);
+  // Finding 1310: a tab open for days sees a fourth loss; it is as separate as the second was.
+  assert.equal(plan({ rec: { n: 3, at: NOW - 60 * MIN } }).retry, true);
+  // The computer slept or the tab was hidden, and the game had run well: not the card's fault, but not without end.
+  const away = (o: Any) => plan({ hidden: true, rec: { n: 1, at: NOW - 5 * MIN }, ...o }).retry;
+  assert.equal(away({}), true);
+  assert.equal(away({ rec: { n: 3, at: NOW - 5 * MIN } }), false, 'three within the gap of one another');
+  assert.equal(away({ runMs: 3000 }), false, 'it dies as soon as it starts, seen or not');
   // A second loss straight after an out-of-memory is that, not a broken GPU: never kept.
   assert.equal(plan({ rec: { n: 1, at: NOW - MIN }, rtMs: 9000 }).why, 'rt-oom-lost');
   assert.equal(plan({ rec: { n: 1, at: NOW - MIN }, rtMs: 60_000 }).why, 'device-lost');

@@ -30,7 +30,7 @@ writeFileSync(join(tables, 'weather-regions.json'), JSON.stringify({ regions: { 
 // Placeholder values only (documentation ranges, example domains).
 const CLEAN = `
 [server]
-maxPlayers = 30
+maxPlayers = 256
 [engine]
 pin = "0123456789ab"
 enforce = "refuse"
@@ -188,8 +188,12 @@ test('OT3-308: the admission valve off is a WARN; either knob on is OK (release 
   assert.deepEqual(sev(run({ simPeer: { admitHeldCellsPerPeer: '0' } }).findings, 'simpeer.admit'), ['OK']);
 });
 
-test('maxPlayers far above the soak-tested number: WARN', () => {
-  assert.deepEqual(sev(run({ server: { maxPlayers: '256' } }).findings, 'server.capacity'), ['WARN']);
+test('maxPlayers: 256 is the decided number; less is said, and so is 256 without the admission valve', () => {
+  const cap = (t: Parameters<typeof run>[0], profile?: 'production') => sev(run(t, profile).findings, 'server.capacity');
+  assert.deepEqual(cap({ server: { maxPlayers: '256' } }), ['INFO']);
+  assert.deepEqual(cap({ server: { maxPlayers: '30' } }), ['WARN']);
+  assert.deepEqual(cap({ server: { maxPlayers: '30' } }, 'production'), ['WARN']);
+  assert.deepEqual(cap({ simPeer: { admitHeldCellsPerPeer: '0', admitMinSimReal: '0' } }), ['WARN']);
 });
 
 test('phase tables missing or empty: ERROR; not visible: INFO', () => {

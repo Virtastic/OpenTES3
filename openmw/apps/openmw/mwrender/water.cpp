@@ -89,8 +89,10 @@ namespace MWRender
         {
         public:
             /// @param cullPlane The culling plane (in world space).
-            PlaneCullCallback(const osg::Plane* cullPlane)
+            /// @param maxDistance Cull what is farther than this in front of the eye (0 = no limit).
+            PlaneCullCallback(const osg::Plane* cullPlane, const float* maxDistance)
                 : mCullPlane(cullPlane)
+                , mMaxDistance(maxDistance)
             {
             }
 
@@ -107,6 +109,8 @@ namespace MWRender
                     plane.flip();
 
                 cv->getProjectionCullingStack().back().getFrustum().add(plane);
+                if (*mMaxDistance > 0.f) // in eye space; the sky takes only the frustum's own planes
+                    cv->getProjectionCullingStack().back().getFrustum().add(osg::Plane(0.0, 0.0, 1.0, *mMaxDistance));
 
                 traverse(node, cv);
 
@@ -116,6 +120,7 @@ namespace MWRender
 
         private:
             const osg::Plane* mCullPlane;
+            const float* mMaxDistance;
         };
 
         class FlipCallback : public SceneUtil::NodeCallback<FlipCallback, osg::Node*, osgUtil::CullVisitor*>
@@ -183,7 +188,7 @@ namespace MWRender
     public:
         ClipCullNode()
         {
-            addCullCallback(new PlaneCullCallback(&mPlane));
+            addCullCallback(new PlaneCullCallback(&mPlane, &mMaxDistance));
 
             mClipNodeTransform = new osg::Group;
             mClipNodeTransform->addCullCallback(new FlipCallback(&mPlane, &mPublishWebClip));
@@ -211,12 +216,15 @@ namespace MWRender
         /// `clipPlane` uniform each cull (webShaderClipPlane). No effect on desktop.
         void setPublishWebClip(bool publish) { mPublishWebClip = publish; }
 
+        void setMaxDistance(float distance) { mMaxDistance = distance; }
+
     private:
         osg::ref_ptr<osg::Group> mClipNodeTransform;
         osg::ref_ptr<osg::ClipNode> mClipNode;
 
         osg::Plane mPlane;
         bool mPublishWebClip = false;
+        float mMaxDistance = 0.f;
     };
 
     /// This callback on the Camera has the effect of a RELATIVE_RF_INHERIT_VIEWPOINT transform mode (which does not
@@ -410,9 +418,9 @@ namespace MWRender
             // is instead smoothed in water.frag with a small multi-tap blur on the reflection sample.
             : RTTNode(rttSize, rttSize, 0, false, 0, StereoAwareness::Aware, shouldAddMSAAIntermediateTarget())
         {
+            mClipCullNode = new ClipCullNode;
             setInterior(isInterior);
             setDepthBufferInternalFormat(GL_DEPTH24_STENCIL8);
-            mClipCullNode = new ClipCullNode;
 #ifdef __EMSCRIPTEN__
             // OT3-1016: the shader clip follows the clip node, as the refraction's does (OT3-1014). The
             // shaders clip in the frame of the camera's mirrored view, so the old world-space plane
@@ -446,6 +454,10 @@ namespace MWRender
 #endif
 
             SceneUtil::ShadowManager::instance().disableShadowsForStateSet(*camera->getOrCreateStateSet());
+
+            if (mDistance > 0.f)
+                camera->getOrCreateStateSet()->setAttributeAndModes(
+                    mFog, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
         }
 
         void apply(osg::Camera* camera) override
@@ -454,9 +466,23 @@ namespace MWRender
             camera->setCullMask(mNodeMask);
         }
 
+        /// OT3-2417: the scene's fog, closer in the mirror, so that what the distance limit leaves out is
+        /// already haze. Every frame; without the limit the mirror has the scene's own.
+        void setSceneFog(float start, float end, const osg::Vec4f& color)
+        {
+            if (mDistance <= 0.f)
+                return;
+            if (!mInterior)
+                WaterLook::mirrorFog(start, end, mDistance);
+            mFog->setStart(start);
+            mFog->setEnd(end);
+            mFog->setColor(color);
+        }
+
         void setInterior(bool isInterior)
         {
             mInterior = isInterior;
+            mClipCullNode->setMaxDistance(mInterior ? 0.f : mDistance);
             mNodeMask = calcNodeMask();
         }
 
@@ -507,6 +533,8 @@ namespace MWRender
         osg::Node::NodeMask mNodeMask;
         osg::Matrix mViewMatrix{ osg::Matrix::identity() };
         bool mInterior;
+        float mDistance = Settings::water().mWebReflectionDistance; // OT3-2417: 0 = no limit
+        osg::ref_ptr<osg::Fog> mFog{ new osg::Fog };
     };
 
     /// DepthClampCallback enables GL_DEPTH_CLAMP for the current draw, if supported.
@@ -1093,6 +1121,12 @@ namespace MWRender
     void Water::clearRipples()
     {
         mSimulation->clear();
+    }
+
+    void Water::setSceneFog(float start, float end, const osg::Vec4f& color)
+    {
+        if (mReflection)
+            mReflection->setSceneFog(start, end, color);
     }
 
     void Water::showWorld(bool show)

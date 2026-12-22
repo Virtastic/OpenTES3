@@ -27,7 +27,7 @@ export const pvp: Plugin = {
     const block = (why: string): false => {
       // The peers' pair table asks every pair every 2 s (pvp-pairs.ts): no line per pair.
       if (name === PVP_POLICY_EVENT) return false;
-      api.log('info', 'pvp.blocked', { attacker: attacker.name, victimId, event: name, why });
+      api.log('info', 'pvp.blocked', { attacker: attacker.name, victimId, name, why });
       return false;
     };
     const consent = api.pvpConsent?.(attacker.id, victimId);

@@ -100,7 +100,7 @@ Config (`/opt/opentes3-mp/data/config.toml`, owner-only, edit through `sudo -n`)
 
 ```toml
 [server]
-maxPlayers = 30                 # unchanged for the first night with the cluster
+maxPlayers = 256                # decided 2026-12-22, with or without the cluster
 
 [simPeer]
 admitHeldCellsPerPeer = 72      # keep the valve: per SLOT now (3 slots = 216 cells)

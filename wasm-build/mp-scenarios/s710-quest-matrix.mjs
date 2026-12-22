@@ -70,7 +70,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
-import { countOf, factionOf } from './_journey.mjs';
+import { countOf, factionOf, hasExpr } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
 import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, followerNote, followerReady, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, leaveAhead, matrixPath, offSpot, questFilter, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, viaFor } from './_qmrun.mjs';
 import { localsOf } from './_mwread.mjs';
@@ -227,6 +227,12 @@ async function applySeam(ctx, c, cells, s, step) {
       break;
     }
     case 'global': await c.cmd(`gvar:${s.name}:${s.value}`); await ctx.sleep(PACE.global); break;
+    case 'vampire': { // OT3-2378: the script the game itself ends the disease with (_vampclan.mjs turnInto)
+      const script = `Vampire_${s.clan[0].toUpperCase()}${s.clan.slice(1)}_PC`;
+      await runLine(`StartScript ${script}`);
+      await c.waitFor(hasExpr('globalVars', 'pcvampire', 1), 20_000, `${c.name}: seam ${label}: ${script} made no vampire`);
+      break;
+    }
     case 'item': {
       const had = await countOf(c, s.id);
       if (s.n <= 3 && s.id !== 'gold_001') for (let i = 0; i < s.n; i++) await c.cmd(`give:${s.id}`);
@@ -500,7 +506,7 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     // One death with two endings (the Morag Tong contracts: bill_mt_writoran writes 80 when the
     // killing was seen and 90 when not): the plan lists both, the character can only have one.
     const other = plan.steps.slice(0, plan.steps.indexOf(step)).find((x) => x.act === 'kill' && x.npc === step.npc && x.script === step.script);
-    if (other && (await deadCount(c, step.npc)) > 0 && Number(await stageOf(c, plan.id)) >= other.stage) {
+    if (other && Number(await stageOf(c, plan.id)) >= other.stage) { // (killCountOf names only the last record killed)
       seams.push(`OTHER ENDING of the death of ${step.npc}: ${step.script} wrote ${await stageOf(c, plan.id)}, not ${step.stage}`);
       return { seams };
     }

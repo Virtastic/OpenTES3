@@ -13,5 +13,7 @@
   not spent by waiting; one that runs out meanwhile is finding 1259.
 - **Not changed:** the number itself (the maintainer's). A party is not let in together: each member has a place in
   line of their own. A tab in the background may be slowed down by the browser and then counts as away.
-- **Proof:** `worldline.test.ts`, Lua runner, `ticketinplace.test.ts` (all failed before). The page and client part is
-  not seen in a real browser yet: it needs the engine bake. Server rebuild and engine rebake; each helps alone.
+- **Proof:** `worldline.test.ts`, Lua runner, `ticketinplace.test.ts` (all failed before). Seen in Chromium with the
+  real game (an engine of 2026-12-22 with the new scripts put in): a world for one, 26 dials in line over 150 s, the
+  screen says which number, and let in on the first dial after the place was free, on the same page. s2120 is written
+  and not run. Server rebuild and engine rebake; each helps alone.

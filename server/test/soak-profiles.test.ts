@@ -307,7 +307,7 @@ test('scale100 config: maxPlayers 100 and the valve at 72 cells / 0.8 win over t
   assert.equal(cfg.login.allowHarnessAuth, true);
   // Without the profile's keys the fleet cap applies, as before.
   assert.equal(load(soakConfig(base, { token: 'tok' }).toml).server.maxPlayers, FLEET.maxPlayers);
-  for (const name of Object.keys(PROFILES)) if (!['scale100', 'scale200', 'questcrowd'].includes(name)) assert.equal(getProfile(name).overrides, undefined, name);
+  for (const name of Object.keys(PROFILES)) if (!['scale100', 'scale200', 'questcrowd', 'xmas'].includes(name)) assert.equal(getProfile(name).overrides, undefined, name);
 });
 
 test('scale200: the places of scale100 with twice the players, the same valve and verdict', () => {
@@ -456,4 +456,20 @@ test('run-playtest-soak.sh --dry-run --profile scale100 --cpus 6.5 --cpuset auto
   for (const c of set.split(',')) assert.ok(!bots.split(',').includes(c), `cpu ${c} is the server's and the bots'`);
   srcMatch(pt, /peers = 4/);
   srcMatch(pt, /=== step 1\/1: spread100/);
+});
+
+test('xmas (OT3-2245): the groups add up, the live cap and valve, a quest of every faction', () => {
+  const steps = profileSteps('xmas');
+  assert.deepEqual(steps.map((s) => [s.name, s.bots]), [['t100', 100], ['t200', 200], ['t256', 256], ['e100', 100], ['e200', 200], ['e256', 256], ['eq256', 256]]);
+  for (const s of steps) assert.equal(parseGroups(s.args[s.args.indexOf('--groups') + 1]!).reduce((a, g) => a + g.count, 0), s.bots, s.name);
+  for (const s of steps.filter((x) => x.kind === 'isolation')) assert.equal(s.args[s.args.indexOf('--iso-journal') + 1]!.split(',').length, 19, s.name);
+  assert.ok(steps.at(-1)!.args.includes('--admit-retry'));
+  const c = getProfile('xmas').overrides!;
+  assert.deepEqual([c['server']!['maxPlayers'], c['simPeer']!['admitHeldCellsPerPeer'], c['simPeer']!['admitMinSimReal']], [256, 72, 0.9]);
+});
+
+test('OT3-2245: the soak gives the world the heap the gateway gives it, which is no flag', () => {
+  const at = (f: string) => readFileSync(join(import.meta.dirname, '..', f), 'utf8');
+  assert.doesNotMatch(at('src/gateway/worlds.ts'), /max-old-space-size/);
+  assert.doesNotMatch(at('bots/run-playtest-soak.sh'), /max-old-space-size/);
 });

@@ -223,6 +223,10 @@ namespace MWGui
                         note.mRecordId = object.getCellRef().getRefId().serializeText();
                         note.mCount = count;
                         note.mCellKey = MWMP::cellKeyOf(*object.getCell());
+                        const ESM::RefId owner = object.getCellRef().getOwner();
+                        note.mOwnerFaction = owner.empty();
+                        note.mOwner
+                            = (owner.empty() ? object.getCellRef().getFaction() : owner).serializeText();
                     }
                     winMgr->getInventoryWindow()->pickUpObject(object);
                     if (note.mRef.isSet() && object.getCellRef().getCount() == 0)

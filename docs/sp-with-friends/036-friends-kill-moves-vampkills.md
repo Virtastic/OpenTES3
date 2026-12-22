@@ -37,10 +37,7 @@ vampire state. In single player every death is the player's own.
 ## Not changed
 
 - PCVampire and VampClan writes from cures and dialogue: no OnDeath writes them, so nothing changes for them.
-- The peer never holds a character's PCVampire, so `cattleScript`'s "submit to your feeding" branch (OnPCHitMe on
-  the peer) never runs. This was found by the same read but is not fixed here: the fix would hand the fighter's
-  vampire state to the peer for the fight (as `peerStoryForFight` does for story globals). Proposed for a later
-  pass.
+- `cattleScript`'s "submit to your feeding" branch, which this read found as well: fixed as finding 1262.
 
 ## Proof
 

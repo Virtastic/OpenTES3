@@ -1594,6 +1594,9 @@ namespace MWMechanics
         {
             if (neighbor == actor)
                 continue;
+            // Finding 1300: a figure from somebody else's story sees nothing (canReportCrime).
+            if (!MWMP::phasesMeet(neighbor.getCellRef().getRefNum(), actor.getCellRef().getRefNum()))
+                continue;
 
             const bool result = MWBase::Environment::get().getWorld()->getLOS(neighbor, actor)
                 && MWBase::Environment::get().getMechanicsManager()->awarenessCheck(actor, neighbor);
@@ -2738,6 +2741,9 @@ namespace MWMechanics
                 const ESM::RefNum observerRef = observer.getCellRef().getRefNum();
                 if (MWMP::isAvatar(observerRef) || MWMP::isPlayerPuppet(observerRef))
                     continue;
+                // Finding 1300: nor is a figure from somebody else's story (canReportCrime).
+                if (!MWMP::phasesMeet(observerRef, player.getCellRef().getRefNum()))
+                    continue;
 
                 if (world->getLOS(player, observer))
                 {
@@ -3051,6 +3057,25 @@ namespace MWMechanics
         return list;
     }
 
+    // Finding 1292: on a multiplayer client, does this body serve another player (their summon, companion or
+    // commanded creature)? The game knows one player whose followers are no enemies; a friend's summoned bear
+    // (Fight 90) follows somebody else. One that has turned on its own master serves nobody.
+    static bool servesAnotherPlayer(const MWWorld::Ptr& neighbor)
+    {
+        if (!MWMP::isClient())
+            return false;
+        const AiSequence& ai = neighbor.getClass().getCreatureStats(neighbor).getAiSequence();
+        for (const auto& package : ai)
+        {
+            if (!package->sideWithTarget())
+                continue;
+            const MWWorld::Ptr master = package->getTarget();
+            if (!master.isEmpty() && MWMP::isPlayerPuppet(master.getCellRef().getRefNum()) && !ai.isInCombat(master))
+                return true;
+        }
+        return false;
+    }
+
     std::vector<MWWorld::Ptr> Actors::getEnemiesNearby(const MWWorld::Ptr& actor) const
     {
         std::vector<MWWorld::Ptr> list;
@@ -3069,7 +3094,7 @@ namespace MWMechanics
             if (!MWMP::roomsMeet(actor, neighbor))
                 continue;
 
-            const bool isFollower = followers.find(neighbor) != followers.end();
+            const bool isFollower = followers.find(neighbor) != followers.end() || servesAnotherPlayer(neighbor);
 
             if (stats.getAiSequence().isInCombat(actor) || (MWMechanics::isAggressive(neighbor, actor) && !isFollower))
                 list.push_back(neighbor);

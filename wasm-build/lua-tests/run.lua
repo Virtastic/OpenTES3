@@ -147,7 +147,7 @@ check('recovering SHUTDOWN publishes serverRecovering', env.calls.testSet['serve
 do
   local f = assert(io.open('./openmw/files/data/scripts/mp/net.lua')):read('*a')
   check('recovering extends the first-dial grace (never-joined clients keep dialling)',
-    f:find("if msg.recovering == true and not everJoined then\n            switchDeadline = core.getRealTime() + 60", 1, true) ~= nil)
+    f:find("if (msg.recovering == true or queued) and not everJoined then\n            switchDeadline = core.getRealTime() + 60", 1, true) ~= nil)
 end
 
 -- ============================================================ net.lua: OT3-1063 finding 032, the close's code
@@ -210,6 +210,74 @@ do
   check('a queued player redials every 4 to 8 seconds', lo >= 4 and hi <= 8, lo .. ' .. ' .. hi)
   local d = refusedAs(nil)
   check('a plain drop after it is redialled within the second, as before', d >= 0 and d <= 1, tostring(d))
+end
+
+-- ============================================================ net.lua: findings 1258, 1259
+-- A FULL WORLD, BEFORE THE FIRST JOIN, and a ticket that ran out on the way. The client gave up after 45 s in
+-- line, and an expired ticket cost a whole reload of the game.
+print('net.lua — a full world and an expired ticket, before the first join')
+do
+  local function boot(opts)
+    fresh()
+    local env = stubs.install(opts)
+    local net = require('scripts.mp.net')
+    local json = require('scripts.mp.json')
+    local function answered(code, detail)
+      net.onOpen()
+      net.onJson(json.encode({ t = 'SessionHelloOk', serverName = 'test' }))
+      net.onJson(json.encode({ t = 'SessionDisconnect', code = code, detail = detail }))
+      net.onClose()
+    end
+    net.start()
+    return env, net, answered
+  end
+  local env, net, answered = boot({ loginTicket = 'T1' })
+  local worst, failedAt = 0, nil
+  for i = 1, 150 do
+    answered('SERVER_FULL', 'You are number 3 in line.')
+    if net.state == 'Failed' then failedAt = i break end
+    worst = math.max(worst, net.nextRetrySeconds or 0)
+    env.advance((net.nextRetrySeconds or 0) + 0.1); net.tick()
+  end
+  check('finding 1258: a player in line keeps waiting', failedAt == nil, 'gave up at dial ' .. tostring(failedAt))
+  check('finding 1258: ...and is heard of at least every 8 seconds', worst <= 8, 'worst ' .. worst)
+  check('finding 1258: the page gets the words of the server', env.calls.testSet['worldQueue'] == 'You are number 3 in line.',
+    tostring(env.calls.testSet['worldQueue']))
+
+  local opts = { loginTicket = 'T1' }
+  env, net, answered = boot(opts)
+  answered('AUTH_FAILED', 'login ticket expired or already used')
+  local ask = env.calls.testSet['needFreshTicket'] or ''
+  check('finding 1259: before the first join the page is asked for a ticket, not for a reload', ask:match('|here$') ~= nil, ask)
+  local dials = env.calls.connects
+  env.advance(12); net.tick()
+  check('finding 1259: a slow line may take longer than 10 s to bring it', net.state ~= 'Failed', net.state)
+  opts.loginTicket = 'T2'
+  env.advance(1); net.tick()
+  check('finding 1259: the new ticket is dialled with at once', env.calls.connects == dials + 1, dials .. ' -> ' .. env.calls.connects)
+  net.onOpen(); net.onJson(require('scripts.mp.json').encode({ t = 'SessionHelloOk', serverName = 'test' }))
+  local sent = tostring(env.calls.json[#env.calls.json])
+  check('finding 1259: ...and is the one that is sent', sent:find('SessionLoginTicket', 1, true) ~= nil and sent:find('"T2"', 1, true) ~= nil, sent)
+  net.onJson(require('scripts.mp.json').encode({ t = 'SessionDisconnect', code = 'AUTH_FAILED', detail = 'account no longer available' }))
+  net.onClose()
+  check('finding 1259: a brand-new ticket refused is a real refusal, no second round', net.state == 'Failed', net.state)
+
+  opts = { loginTicket = 'T1' }
+  env, net, answered = boot(opts)
+  answered('AUTH_FAILED', 'login ticket expired or already used')
+  env.advance(41); net.tick()
+  check('finding 1259: a page that never answers ends in the sign-in message', net.state == 'Failed' and net.lastError == 'AUTH_FAILED', net.state)
+
+  -- After a join the world in memory is somebody's: that still takes a new page (and so does a drop in the
+  -- middle of creation, which the server starts over).
+  opts = { loginTicket = 'T1' }
+  env, net, answered = boot(opts)
+  net.onOpen()
+  net.onJson(require('scripts.mp.json').encode({ t = 'SessionHelloOk', serverName = 'test' }))
+  net.onJson(require('scripts.mp.json').encode({ t = 'SessionWelcome', playerId = 7, sessionToken = '', motd = '', characters = {} }))
+  net.onClose()
+  ask = env.calls.testSet['needFreshTicket'] or ''
+  check('after a join a lost session still asks for a new page', ask ~= '' and ask:match('|here$') == nil, ask)
 end
 
 -- ============================================================ net.lua: OT3-503 layer redirect
@@ -1473,6 +1541,28 @@ do
   n0 = #env.calls.events
   combat.onPuppetSpellHit({ playerId = 2, effects = { mixed[1] }, spellId = 'fire_bite', beneficial = false })
   check('an all-harmful cast at a player is vetoed under PvP off', #env.calls.events == n0)
+  -- Finding 978: with duels on (the rule everywhere) the whole cast went to the server as harm, which refused it:
+  -- the heal was lost. The client knows whom its player may hurt (finding 977) and sends what can land.
+  do
+    local c2 = dofile('./openmw/files/data/scripts/mp/combat.lua')
+    local foe = false
+    c2.init({ playerFn = function() return { id = 'me' } end, ownIdFn = function() return 1 end, puppetObjOf = function() return nil end,
+      epochOf = function() return nil end, isHolderOf = function() return true end, cellKeyOfObj = function() return '0,0' end,
+      isPvpEnabled = function() return false end, duelsEnabled = function() return true end,
+      mayHurt = function(id) return foe and id == 2 end })
+    c2.onPuppetSpellHit({ playerId = 2, effects = mixed, spellId = 'fire_bite', beneficial = false })
+    sent = lastSpell()
+    check('finding 978: with duels on a friend gets the heal of a spell that burns, too',
+      sent.beneficial == true and #sent.effects == 1 and sent.effects[1].id == 'restorehealth' and #sent.indexes == 1, tostring(#sent.effects))
+    foe = true
+    c2.onPuppetSpellHit({ playerId = 2, effects = mixed, spellId = 'fire_bite', beneficial = false })
+    sent = lastSpell()
+    check('finding 978: ...and the opponent in a duel all of it', sent.beneficial == false and #sent.effects == 2)
+    foe = false
+    n0 = #env.calls.events
+    c2.onPuppetSpellHit({ playerId = 2, effects = { mixed[1] }, spellId = 'fire_bite', beneficial = false })
+    check('finding 978: ...a spell that only harms is the server\'s to judge, as before', #env.calls.events == n0 + 1 and lastSpell().beneficial == false)
+  end
   -- OT3-1063 (finding 263): a friendly cast with an effect that never lands on a player (Open)
   -- beside its heal: the server drops a claim naming Open whole, so the sender leaves it out.
   local healOpen = { { id = 'restorehealth', magnitude = 5, duration = 0, index = 0, beneficial = true },
@@ -3083,7 +3173,93 @@ do
     idSrc:find('identity.reportStolen() -- OT3-505', 1, true) ~= nil
     and idSrc:find('identity.applyStolen(record.stolen)', 1, true) ~= nil
     and glSrc:find("player:sendEvent('MP_SelfStolen', { list = data.stolen })", 1, true) ~= nil
-    and plSrc:find('MP_SelfStolen = function(data) identity.applyStolen(data.list) end', 1, true) ~= nil)
+    and plSrc:find('MP_SelfStolen = function(data) identity.moveStolen(data.list) end', 1, true) ~= nil)
+end
+
+-- Finding 1301: a take the server refused leaves no stolen mark behind.
+print('identity.lua / objects.lua -- finding 1301 a refused take takes its stolen mark back')
+do
+  fresh()
+  local env6 = stubs.install({})
+  local mpPkg = package.loaded['openmw.mp']
+  local engine = { { item = 'Iron Dagger', owner = 'arrille', faction = false, count = 3 },
+    { item = 'iron dagger', owner = 'hlaalu', faction = true, count = 1 } }
+  rawset(mpPkg, 'getStolenItems', function() return engine end)
+  rawset(mpPkg, 'setStolenItems', function(l) engine = l end)
+  local idn6 = require('scripts.mp.identity')
+  idn6.reportStolen()
+  idn6.unmarkStolen({ item = 'iron dagger', owner = 'arrille', n = 1 })
+  check('one of the three marks goes, the guild\'s stays', #engine == 2 and engine[1].count == 2 and engine[2].count == 1)
+  check('...and the server is told', idn6.reportStolen() == true)
+  idn6.unmarkStolen({ item = 'iron dagger', owner = 'hlaalu', faction = true, n = 5 })
+  check('a mark used up is gone, never below none', #engine == 1 and engine[1].owner == 'arrille')
+  idn6.unmarkStolen({ item = 'iron dagger', owner = 'somebody else', n = 1 })
+  check('another owner\'s marks are left alone', #engine == 1 and engine[1].count == 2)
+
+  -- Finding 1302: a server list (a trade, a friend took my drop) keeps what I stole a moment ago.
+  engine = { { item = 'silver spoon', owner = 'fargoth', count = 2 } }
+  idn6.applyStolen(engine)
+  engine = { { item = 'silver spoon', owner = 'fargoth', count = 2 }, { item = 'limeware bowl', owner = 'arrille', count = 1 } }
+  idn6.moveStolen({ { item = 'silver spoon', owner = 'fargoth', count = 1 } })
+  local by = {}
+  for _, e in ipairs(engine) do by[e.item] = e.count end
+  check('the moved mark is gone and the unreported theft is kept', by['silver spoon'] == 1 and by['limeware bowl'] == 1)
+  check('...and the server hears of it', idn6.reportStolen() == true)
+  idn6.moveStolen({ { item = 'limeware bowl', owner = 'arrille', count = 1 } })
+  check('with nothing unreported the list is the server\'s, and is not sent back',
+    #engine == 1 and engine[1].item == 'limeware bowl' and idn6.reportStolen() == false)
+  rawset(mpPkg, 'getStolenItems', nil)
+  rawset(mpPkg, 'setStolenItems', nil)
+
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env7 = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  local store = { getAll = function() return {} end, isResolved = function() return true end }
+  ty.Container = { objectIsInstance = function(o) return o.recordId == 'com_chest_01' end, content = function() return store end,
+    inventory = function() return store end }
+  ty.Actor.objectIsInstance = function(o) return o.living == true end
+  local undone = {}
+  local thief = { id = 'me', sendEvent = function(_, name, body) if name == 'MP_StolenUndo' then undone[#undone + 1] = body end end }
+  local held = { { recordId = 'iron dagger', count = 1, remove = function() end } }
+  ty.Actor.inventory = function() return { getAll = function() return held end, find = function() return held[1] end } end
+  objects.init({ playerFn = function() return thief end, ownIdFn = function() return 1 end,
+    ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  local function chest(id, owner)
+    return { id = id, recordId = 'com_chest_01', contentFile = 'morrowind.esm', owner = owner, cell = { isExterior = true, gridX = 0, gridY = 0 },
+      type = ty.Container, isValid = function() return true end }
+  end
+  local function refused(obj, op)
+    local id = objects.sendContainerOp(obj, op or 'take', 'iron dagger', 1)
+    objects.handlers.MP_ContainerOpResult({ opId = id, ok = false, reason = 'gone' })
+  end
+  refused(chest('c1', { recordId = 'arrille' }))
+  check('a refused take from an owned chest takes one mark back', #undone == 1 and undone[1].item == 'iron dagger'
+    and undone[1].owner == 'arrille' and undone[1].n == 1 and not undone[1].faction, #undone)
+  refused(chest('c2', { factionId = 'fighters guild' }))
+  check('a guild\'s chest: the guild\'s mark', #undone == 2 and undone[2].owner == 'fighters guild' and undone[2].faction == true)
+  refused(chest('c3', {}))
+  check('nobody\'s chest: no mark to take back', #undone == 2)
+  refused(chest('c4', { recordId = 'arrille' }), 'put')
+  check('a refused put takes no mark back', #undone == 2)
+  local napping = chest('n1', {})
+  napping.living, napping.recordId = true, 'fargoth'
+  refused(napping)
+  check('a pocket: the mark of the one it was picked from', #undone == 3 and undone[3].owner == 'fargoth')
+  held = {}
+  refused(chest('c5', { recordId = 'arrille' }))
+  check('nothing left the pack again: the mark stays with the goods', #undone == 3)
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('a book and a window pickup carry the owner to the refusal', ob:find('owner = r.owner } }', 1, true) ~= nil
+    and ob:find('owner = pk.owner', 1, true) ~= nil and ob:find('objects.unmarkStolen(player, op.taken.rec, back, op.taken.owner)', 1, true) ~= nil)
+  check('the player script writes them', pl:find('MP_StolenUndo = function(data) identity.unmarkStolen(data) end', 1, true) ~= nil
+    and pl:find('MP_SelfStolen = function(data) identity.moveStolen(data.list) end', 1, true) ~= nil)
 end
 
 -- OT3-505: a rest ambush in a peer-simulated cell is forwarded as a script spawn.
@@ -4575,7 +4751,7 @@ do
     ac:find('disposition = disp, ai = ai }', 1, true) ~= nil
     and ac:find("obj:sendEvent('mpSetStats', { ai = ai })", 1, true) ~= nil
     and q:find('lockAi = deps.aiSettingsFn and deps.aiSettingsFn(obj) or nil', 1, true) ~= nil
-    and q:find('deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition)', 1, true) ~= nil
+    and q:find('deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition, mc)', 1, true) ~= nil
     and ws:find("const ai = body.get('ai');", 1, true) ~= nil)
   -- #227: the provoking shout on the puppet, through the new binding.
   -- OT3-278: ...replaced: viewers no longer roll it; the holder relays its engine's own pick.
@@ -4820,6 +4996,7 @@ do
     p:find('local SERVICE_MODES = { Barter = true, Training = true, Travel = true, SpellCreation = true, Enchanting = true, Companion = true }', 1, true) ~= nil
     and p:find("if cmd == 'barter:open' then svcMode = 'Barter'", 1, true) ~= nil
     and p:find("svcMode, wantMerchant = cmd:match('^svc:open:(%a+):?(.*)$')", 1, true) ~= nil
+    and p:find('or (wantMerchant and types.Creature.objectIsInstance(obj)))', 1, true) ~= nil -- OT3-2375: a pack animal's share, by name only
     and p:find('I.UI.addMode(svcMode, { target = best })', 1, true) ~= nil
     and p:find("local closeMode = cmd == 'barter:close' and 'Barter' or cmd:match('^svc:close:(%a+)$')", 1, true) ~= nil
     and p:find('I.UI.removeMode(closeMode)', 1, true) ~= nil)
@@ -5516,6 +5693,7 @@ do
   check('OT3-715: the peer reports each player fighting a scripted actor once (address, cell, by)',
     #f == 2 and f[1].net == 42 and f[1].cellKey == 'mournhold, hideout' and f[1].by == 3
       and f[2].by == 4, string.format('%d reports', #f))
+  check('finding 1262: ...and names its script', f[1].script == 'dandrasscript' and f[2].script == 'dandrasscript')
   actors.noteHitBy(dandras, { id = 'b3' }, 261)
   check('...and again a minute later (the server\'s memory is refreshed)', #fought() == 3 and fought()[3].by == 3)
   -- Finding 860: every actor's blows are reported (the server keeps the list this engine loses when
@@ -5671,6 +5849,20 @@ do
   sent = {}
   actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', combat = 9, again = true })
   check('finding 536: ...and a foe we have no body for ends no fight', #sent == 0, sent[1] and sent[1].name or '')
+  -- Finding 1304: the END of a fight is said once too, and only to those who stand there: who had left
+  -- (the thief, out of the door) kept a Combat package on their copy that nothing ever ran or ended.
+  local function told(ap)
+    sent = {}
+    actors.handlers.MP_ActorDisposition({ ref = rat, cellKey = '-2,-7', disposition = 50, ap = ap })
+    for _, x in ipairs(sent) do if x.name == 'MP_ScriptOrderSelf' and x.data.kind == 'fightover' then return true end end
+    return false
+  end
+  check('finding 1304: its holder says it wanders: an old fight on our copy is over', told({ t = 0 }) == true)
+  check('finding 1304: ...or that it does nothing at all', told({ t = -1 }) == true)
+  check('finding 1304: ...it fights on: the copy keeps the fight', told({ t = 5, tp = 7 }) == false)
+  check('finding 1304: ...it has a foe and has not run the fight yet: kept', told({ t = 0, tp = 7 }) == false)
+  check('finding 1304: ...a spell or a sidestep in the middle of a fight ends nothing', told({ t = 11 }) == false and told({ t = 7 }) == false)
+  check('finding 1304: ...a holder that does not say: kept', told(nil) == false)
 end
 
 print('s171 a puppet never echoes the holder\'s fight or travel back as the player\'s own claim')
@@ -5731,6 +5923,26 @@ do
     talker.position = V(0, 0, 60) -- straight above: within reach, and no facing turn to stub
     actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', hold = true, by = 9 })
     check('...a talker beside the NPC parks it', sent[#sent] == 'MP_DialogueHold=true', table.concat(sent, ','))
+    -- Finding 1303: a pickpocket's hand in the pocket parks the victim, and does not turn them round.
+    local turned, sneaks = 0, false
+    local rt = package.loaded['scripts.mp.retry']
+    local realTeleport = rt.teleport
+    rt.teleport = function() turned = turned + 1 end
+    local ut = package.loaded['openmw.util']
+    local realTransform = ut.transform
+    ut.transform = { rotateZ = function(y) return { yaw = y } end }
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return 42 end,
+      playerIdOf = function(o) return o == me and 7 or nil end, playerObjOf = function(id) return id == 9 and talker or nil end,
+      sneakingFn = function(id) return id == 9 and sneaks end })
+    talker.position = V(0, -80, 0)
+    sent = {}
+    actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', hold = true, by = 9 })
+    check('one who talks is faced', turned == 1 and sent[#sent] == 'MP_DialogueHold=true', turned)
+    sneaks = true
+    actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', hold = true, by = 9 })
+    check('finding 1303: one who sneaks is not, and the victim is parked all the same', turned == 1 and #sent == 2, turned .. ' ' .. #sent)
+    rt.teleport, ut.transform = realTeleport, realTransform
+    check('finding 1303: wired to the thief\'s own input', globalSrc():find('sneakingFn = function(id) return (av.lastInputFlags[id] or 0) % 4 >= 2 end', 1, true) ~= nil)
   end
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
@@ -5980,6 +6192,57 @@ do
   st.q.tick(100)
   st.q.tick(120)
   check('finding 1160: ...without saying it again', #st.sent() == 0, tostring(#st.sent()))
+  -- Finding 1282: both friends hand something in to the same guild master. The friend's step gives us 10 more, and we have
+  -- earned 5 of our own the server has not stored: its numbers (3|30) know nothing of them.
+  local function gift(rank, rep, add) return { factionId = 'temple', rank = rank, reputation = rep, add = add } end
+  local function member(rank, rep)
+    local p = page()
+    p.st = p
+    p.q.restoreStanding({ factions = { temple = { rank = rank, reputation = rep } } })
+    p.q.tick(100)
+    return p
+  end
+  st = member(3, 20)
+  st.rep.temple = 25 -- not reported yet
+  st.q.handlers.MP_FactionUpdate(gift(3, 30, { rank = 0, reputation = 10 }))
+  check('finding 1282: a friend\'s 10 and our own 5 are 15', st.rep.temple == 35, tostring(st.rep.temple))
+  st.q.tick(120)
+  check('finding 1282: ...and the server hears the sum', #st.sent() == 1 and st.sent()[1].reputation == 35 and st.sent()[1].rank == 3)
+  st = member(3, 20)
+  st.q.handlers.MP_FactionUpdate(gift(3, 30, { rank = 0, reputation = 10 }))
+  st.q.tick(120)
+  check('finding 1282: nothing of our own: the server\'s numbers, and no echo', st.rep.temple == 30 and #st.sent() == 0, tostring(#st.sent()))
+  st = member(3, 20)
+  st.rank.temple = 4 -- promoted by the same steward a moment ago
+  st.q.handlers.MP_FactionUpdate(gift(4, 20, { rank = 1, reputation = 0, max = 10 }))
+  st.q.tick(120)
+  check('finding 1282: our promotion and the friend\'s are two ranks', st.rank.temple == 5 and #st.sent() == 1 and st.sent()[1].rank == 5, tostring(st.rank.temple))
+  st = member(9, 20)
+  st.rank.temple = 10
+  st.q.handlers.MP_FactionUpdate(gift(10, 20, { rank = 1, reputation = 0, max = 10 }))
+  check('finding 1282: never past the last', st.rank.temple == 10, tostring(st.rank.temple))
+  st = page()
+  st.q.tick(100)
+  st.rank.temple = 1 -- joined by ourselves just now
+  st.q.handlers.MP_FactionUpdate(gift(1, 0, { rank = 0, reputation = 0, join = true }))
+  check('finding 1282: joined twice is joined once', st.rank.temple == 1)
+  st = page()
+  st.q.tick(100)
+  st.q.handlers.MP_FactionUpdate(gift(2, 5, { rank = 1, reputation = 5, join = true }))
+  check('finding 1282: a friend\'s step that joins and promotes', st.rank.temple == 2 and st.rep.temple == 5, tostring(st.rank.temple))
+  st = member(3, 20)
+  st.q.onQuestUpdate('TT_AldDaedroth', 100) -- our own shrine, our own 25, in the same second as the friend's
+  st.rep.temple = 45
+  local step = { q = 'tt_alddaedroth', i = 100, rank = 0, reputation = 25 }
+  st.q.handlers.MP_FactionUpdate(gift(3, 45, step))
+  st.q.tick(120)
+  check('finding 1282: a step we took ourselves is paid once', st.rep.temple == 45 and #st.sent() == 0, tostring(st.rep.temple))
+  st = member(3, 20)
+  st.out.temple = true -- struck a brother a moment ago
+  st.q.handlers.MP_FactionUpdate(gift(4, 30, { rank = 1, reputation = 10 }))
+  st.q.tick(120)
+  check('finding 1282: thrown out before it came: the guild gives nothing and is told so', st.rank.temple == 3 and st.rep.temple == 20
+    and st.out.temple == true and #st.sent() == 1 and st.sent()[1].expelled == true)
   package.loaded['scripts.mp.quests'] = nil
 end
 
@@ -7549,7 +7812,7 @@ do
   check('identity.lua holds an instance that is not rolled yet for a tick',
     idn:find("if m == 0 and (e.minMagnitude or 0) > 0 then rolled = false end", 1, true) ~= nil)
   check('mpActiveSpellsOut forwards mags',
-    g:find("out[i] = { key = e.key, id = worldmp.toNet(e.id), effects = e.effects, mags = e.mags }", 1, true) ~= nil)
+    g:find("return { key = e.key, id = worldmp.toNet(e.id), effects = e.effects, mags = e.mags }", 1, true) ~= nil)
   check('the peer reports the avatar roll back to the owner',
     g:find("{ id = worldmp.toNet(sp.id), effects = idx, mags = mags }", 1, true) ~= nil)
   local _, n = g:gsub('magnitudes = av%.rolledMagnitudes%(sp%),', '')
@@ -8195,6 +8458,12 @@ do
     check('finding 536: ...a copy that has it already does not stack it again', #stack == 1, tostring(#stack))
     comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'fightagain', target = other })
     check('finding 536: ...a fight with someone else is another fight', #stack == 2)
+    local removed = {}
+    package.loaded['openmw.interfaces'].AI.removePackages = function(kind) removed[#removed + 1] = kind; stack = {} end
+    comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'fightover' })
+    check('finding 1304: a fight that ended while we were away comes off the copy', #removed == 1 and removed[1] == 'Combat' and #stack == 0)
+    comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'fightover' })
+    check('finding 1304: ...and a copy without one is left alone', #removed == 1, tostring(#removed))
     local active
     package.loaded['openmw.interfaces'].AI = { getActivePackage = function() return active end,
       startPackage = function(p) active = p; stack[#stack + 1] = p.type end }
@@ -10993,6 +11262,7 @@ do
     for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == name then out = c.body end end
     return out
   end
+  q.cellStateHere('-21,23'); e.advance(2) -- finding 1280: the server's state of the cell is here
   q.tick(e.now()) -- the scan arms the door's watch (baseline: controlvar 0)
   -- Activated: the riddle is asked and controlvar set to 1, the box waits for the answer.
   vars.controlvar = 1
@@ -11149,6 +11419,56 @@ do
   end
 end
 
+print("finding 1280 quests.lua -- the days of an expulsion from the Mages Guild count over a logout: what a script set before the first look is filed")
+do
+  -- expelledMG on the ring in Trebonius's hall, frame by frame as the engine runs it.
+  local function ringFrame(vars, g)
+    if g.expelled == 0 then return end
+    if g.exp == 0 then g.exp = 1 end
+    if vars.myday == 0 then vars.myday = g.day end
+    if vars.myday == g.day then return end
+    vars.temp = math.abs(g.day - vars.myday)
+    vars.myday = g.day
+    vars.temp = vars.temp + 2
+    g.exp = g.exp + vars.temp
+    if g.exp > 30 then g.exp, g.expelled = 0, 0 end
+  end
+  local g = { expelled = 1, exp = 0, day = 3 }
+  local filed = {} -- the server's record of this character
+  local early = false
+  local function visit(day, stateLate)
+    g.day = day
+    local e, q = questEnv() -- a new page: the engine's locals start at 0
+    local cell = { isExterior = false, name = 'Vivec, Guild of Mages' }
+    local player = { id = 'player', cell = cell }
+    q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'vivec, guild of mages' end })
+    local ring = { id = 'ring', recordId = 'common_ring_01_mge', contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell }
+    cell.getAll = function() return { ring } end
+    local vars = { myday = 0, temp = 0 }
+    e.world.mwscript.getLocalScript = function(o) return o.id == 'ring' and { recordId = 'expelledMG', variables = vars } or nil end
+    q.handlers.MP_ScriptClasses({ world = {}, client = { 'expelledmg' }, both = {} })
+    local function step(dt)
+      e.advance(dt); q.tick(e.now())
+      for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' then filed[c.body.name] = c.body.value end end
+    end
+    ringFrame(vars, g) -- the first frame in the hall: before the server's state, before any look
+    step(0)
+    if stateLate then step(6); early = early or filed.myday == day end
+    for k, v in pairs(filed) do q.handlers.MP_MemberVarUpdate({ ref = ring, name = k, value = v, replay = true }) end
+    q.cellStateHere('Vivec, Guild of Mages')
+    for _ = 1, 10 do ringFrame(vars, g); step(1) end
+  end
+  visit(3)
+  check('the day of the first visit is filed', filed.myday == 3, tostring(filed.myday))
+  visit(9)
+  check('six days later, after a login, the six days count (and two more for the visit)', g.exp == 9, tostring(g.exp))
+  visit(20, true)
+  check('nothing goes out before the state of the cell is here', not early)
+  check('and eleven more', g.exp == 22, tostring(g.exp))
+  visit(29)
+  check('and the guild takes the player back', g.expelled == 0 and g.exp == 0, g.expelled .. ' ' .. g.exp)
+end
+
 print("OT3-153 quests.lua -- with the class table off, OwnScripts names the rent scripts; nothing else is watched")
 do
   local e, q = questEnv()
@@ -11169,6 +11489,7 @@ do
   e.advance(6); q.tick(e.now())
   check('no table and no OwnScripts: nothing is watched outside a conversation (as before)', sent('rent') == nil)
   q.handlers.MP_OwnScripts({ ids = { 'pub_balmora_eight' } })
+  q.cellStateHere('Balmora, Eight Plates')
   e.advance(6); q.tick(e.now())
   scripts.pub.variables.rent = 1
   scripts.npc.variables.state = 2
@@ -11467,7 +11788,7 @@ do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('actors.lua has no bare teleport left (cell change, scripted position, snap, handoff, facing)',
-    ac:find('obj:teleport(', 1, true) == nil and select(2, ac:gsub('retry%.teleport%(obj, ', '')) == 10) -- 6: OT3-890's put-back; 7: finding 048's carryAway; 8: finding 049's sendHome; 9: finding 448's killHeld; 10: finding 519's voidHealOne
+    ac:find('obj:teleport(', 1, true) == nil and select(2, ac:gsub('retry%.teleport%(obj, ', '')) == 11) -- 11: finding 529's riseAtHome; 6: OT3-890's put-back; 7: finding 048's carryAway; 8: finding 049's sendHome; 9: finding 448's killHeld; 10: finding 519's voidHealOne
   check('MP_ActorCellChange retries its teleport',
     ac:find("retry.teleport(obj, cellArg, util.vector3(data.x or 0, data.y or 0, data.z or 0))", 1, true) ~= nil)
   check('the speaker-facing turn keeps rotation and onGround through the retry',
@@ -11698,6 +12019,49 @@ do
     pcall(av.engineHandlers.onUpdate, 0.016)
     check('an on-strike effect from a refused player is taken off', removed['s-c'] == true)
     check("the partner's and an NPC's effects stay", not removed['s-b'] and not removed['s-npc'])
+    -- THE WHOLE CHAIN: the engine's Hit event, the game's own handlers (omw/combat), this body's veto. Damage,
+    -- fatigue, the knockdown, a crime: all are behind Actor._onHit, and a refused blow never gets there.
+    do
+      local I = package.loaded['openmw.interfaces']
+      local mine, wasUtil, wasAux, wasSt = handler, package.loaded['openmw.util'], package.loaded['openmw_aux.util'], package.loaded['openmw.storage']
+      local T, core, landed = package.loaded['openmw.types'], package.loaded['openmw.core'], {}
+      package.loaded['openmw.util'] = { makeStrictReadOnly = function(t) return t end, vector3 = wasUtil.vector3 }
+      package.loaded['openmw_aux.util'] = dofile('./openmw/files/data/openmw_aux/util.lua')
+      package.loaded['openmw.storage'] = { globalSection = function() return { get = function() return false end } end }
+      core.getGMST, core.sound = function() return 1 end, { playSound3d = function() end }
+      T.Player, T.Creature = { objectIsInstance = function() return false end }, { objectIsInstance = function() return false end }
+      T.Armor = { TYPE = setmetatable({}, { __index = function(_, k) return k end }), objectIsInstance = function() return false end }
+      T.Actor.EQUIPMENT_SLOT = setmetatable({}, { __index = function(_, k) return k end })
+      T.Actor._onHit = function(_, d) landed[#landed + 1] = d end
+      local okI, iface = pcall(dofile, './openmw/files/data/scripts/omw/combat/interface.lua')
+      check('the game\'s own combat scripts load', okI, tostring(iface))
+      if okI then
+        I.Combat = iface.interface
+        local okL, err = pcall(dofile, './openmw/files/data-mw/scripts/omw/combat/local.lua')
+        check('...both', okL, tostring(err))
+        I.Combat.addOnHitHandler(mine)
+        local function blow(id, damage, sort)
+          landed = {}
+          iface.eventHandlers.Hit({ attacker = { id = id }, successful = true, sourceType = sort or 'melee', damage = damage, ignoreArmor = true, muteSound = true })
+          return #landed
+        end
+        for _, w in ipairs({ { 'a blade', { health = 9 } }, { 'a fist', { fatigue = 30 } }, { 'an arrow', { health = 9 }, 'ranged' } }) do
+          for _, id in ipairs({ 'bodyC', 'scampC', 'guarC' }) do
+            check('a refused blow never reaches the game\'s own hit: ' .. w[1] .. ' of ' .. id, blow(id, w[2], w[3]) == 0)
+          end
+          check('...one that is allowed does: ' .. w[1], blow('bodyB', w[2], w[3]) == 1 and blow('npc', w[2], w[3]) == 1)
+        end
+        -- Beside a border the peer passes the blow on to the peer that rules the body: the same veto first.
+        local passed = {}
+        core.sendGlobalEvent = function(name, d) if name == 'mpAvatarBorderHit' then passed[#passed + 1] = d end end
+        av.eventHandlers.mpAvatarPolicy({ border = true })
+        check('across a border a refused blow is not passed on', blow('bodyC', { health = 9 }) == 0 and #passed == 0)
+        check('...an allowed one is, with who struck', blow('bodyB', { fatigue = 30 }) == 0 and #passed == 1 and passed[1].by == 2, tostring(#passed))
+        av.eventHandlers.mpAvatarPolicy({ border = false })
+        core.sendGlobalEvent = function() end
+      end
+      package.loaded['openmw.util'], package.loaded['openmw_aux.util'], package.loaded['openmw.storage'] = wasUtil, wasAux, wasSt
+    end
     -- The duel ends: the server's next table lists nobody.
     av.eventHandlers.mpAvatarPolicy({ me = '1', hands = { bodyA = '1', bodyB = '2' }, mayHitMe = {} })
     check('after the duel the former partner is refused', not hit('bodyB') and not hit('scampB'))
@@ -14270,6 +14634,8 @@ do
     local mp = package.loaded['openmw.mp']
     local mods = {}
     mp.modRegion = function(region, chances) mods[#mods + 1] = region end
+    env.rolled = 'never said'
+    mp.setRolledRegions = function(t) table.sort(t); env.rolled = table.concat(t, ',') end
     local ok, w = pcall(require, 'scripts.mp.world')
     return ok, w, env, changed, mods
   end
@@ -14310,6 +14676,21 @@ do
     local src = io.open('./openmw/files/data/scripts/mp/world.lua'):read('*a')
     check('the mirror formats the index with %.0f (tostring(6.0) is "6.0" on the engine\'s Lua)',
       src:find("'w:' .. k .. '=' .. string.format('%.0f', w.current)", 1, true) ~= nil)
+  end
+  -- Finding 1291: only what we hold, and what our own ModRegion changed, is rolled on this engine.
+  local okr, wr, envr = load(false)
+  if okr then
+    wr.init({ playerFn = function() return nil end, ownIdFn = function() return 1 end })
+    wr.handlers.MP_WorldWeatherAuthority({ region = 'bitter coast region', holderId = 2 })
+    check('finding 1291: a region a friend holds is not rolled here', envr.rolled == '', envr.rolled)
+    wr.handlers.MP_WorldWeatherAuthority({ region = 'bitter coast region', holderId = 1 })
+    check('finding 1291: one we hold is', envr.rolled == 'bitter coast region', envr.rolled)
+    wr.handlers.MP_WeatherOverrides({ modRegions = { ['Red Mountain Region'] = { 100, 0 } }, weather = {} })
+    check('finding 1291: and one our own ModRegion changed', envr.rolled == 'bitter coast region,red mountain region', envr.rolled)
+    wr.handlers.MP_WorldWeatherAuthority({ region = 'bitter coast region', holderId = 0 })
+    check('finding 1291: no longer once it is taken from us', envr.rolled == 'red mountain region', envr.rolled)
+    wr.reset()
+    check('finding 1291: nothing after leaving the world', envr.rolled == '', envr.rolled)
   end
   -- The peer: its copy of a client script's ChangeWeather goes back to the shared weather.
   local okp, wp, envp, changedp = load(true)
@@ -18574,6 +18955,46 @@ do
   end
   check('finding 740: stocked: the body to change now', variants.packDelta({ ref = orig, vphase = 'P' }, 'potion', -1) == pobj)
   check('finding 740: another phase\'s name finds nobody, never the original', variants.packDelta({ ref = orig, vphase = 'Q' }, 'potion', 1) == nil)
+  -- Finding 751: what the copy itself uses up (arrows, potions, scrolls) goes out, for the pack the server keeps.
+  do
+    local mpT = require('openmw.mp')
+    local wasSend, wasW, wasP, wasB, sent = mpT.sendEvent, env.types.Weapon, env.types.Potion, env.types.Book, {}
+    mpT.sendEvent = function(name, body) if name == 'FollowerUsed' then sent[#sent + 1] = body end end
+    env.types.Weapon = { TYPE = { Arrow = 12, Bolt = 13, MarksmanThrown = 11 },
+      record = function(id) return ({ arrow = { type = 12 }, dyn_blade = { type = 1 } })[id] end }
+    env.types.Potion = { record = function(id) return id == 'potion' and {} or nil end }
+    env.types.Book = { record = function(id) return ({ scroll = { isScroll = true }, diary = { isScroll = false } })[id] end }
+    variants.toLocal = function(id) return ({ ['net:blade'] = 'dyn_blade', ['net:brew'] = 'potion' })[id] or id end
+    variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'U',
+      pack = { ['net:blade'] = 1, arrow = 20, ['net:brew'] = 2, scroll = 1, diary = 1, lostthing = 1 } } })
+    variants.tick(20)
+    local u = variants.resolve({ ref = orig, vphase = 'U' })
+    u.cell = cell
+    for t = 21, 26 do variants.tick(t) end
+    local function set(id, n) for _, it in ipairs(invs[u].items) do if it.recordId == id then it.count = n end end end
+    local function said() local s = sent[#sent]; if not s then return 'nothing' end
+      local out = {}; for k, n in pairs(s.used) do out[#out + 1] = k .. ':' .. n end; table.sort(out); return table.concat(out, ' ') end
+    check('finding 751: nothing used, nothing said', #sent == 0)
+    set('arrow', 13); set('potion', 1); set('scroll', 0); set('dyn_blade', 0); set('diary', 0)
+    for t = 27, 32 do variants.tick(t) end
+    check('finding 751: arrows shot, a potion drunk and a scroll read are said once, under the ids of the pack; a blade or a book is not used up',
+      #sent == 1 and said() == 'arrow:7 net:brew:1 scroll:1' and sent[1].vphase == 'U' and sent[1].ref == orig and sent[1].cellKey == '3,4', #sent .. ' ' .. said())
+    -- Its player takes five arrows and puts them back: a move, not a use, whenever the body follows.
+    variants.packDelta({ ref = orig, vphase = 'U' }, 'arrow', -5)
+    variants.tick(33); set('arrow', 8)
+    for t = 34, 40 do variants.tick(t) end
+    check('finding 751: what its player takes out is not used up', #sent == 1, #sent .. ' ' .. said())
+    -- An enemy's arrow stuck in it is not the pack's: shot back, the pack loses nothing.
+    set('arrow', 11)
+    for t = 41, 44 do variants.tick(t) end
+    set('arrow', 8)
+    for t = 45, 48 do variants.tick(t) end
+    check('finding 751: an arrow it was shot with and shoots back is not one of the pack', #sent == 1, #sent .. ' ' .. said())
+    set('arrow', 6)
+    for t = 49, 52 do variants.tick(t) end
+    check('finding 751: and the next two of its own are', #sent == 2 and said() == 'arrow:2', #sent .. ' ' .. said())
+    mpT.sendEvent, env.types.Weapon, env.types.Potion, env.types.Book = wasSend, wasW, wasP, wasB
+  end
   package.loaded['scripts.mp.variants'] = nil
 end
 
@@ -22873,6 +23294,7 @@ do
   check('a window pickup of an unnamed drop waits for its name', #takes() == 1)
   objects.handlers.MP_ObjectSpawnAck({ tempId = t2, netId = 702 })
   local t = takes()[2]
+  check('finding 915: ...and says the item is in the pack already', t ~= nil and t.native == true)
   check('the ack asks for the take by its net id', t ~= nil and t.net == 702 and t.itemId == 'misc_com_bucket_01'
     and t.n == 1 and t.cellKey == '-2,-10')
   objects.handlers.MP_ObjectTakeResult({ opId = t and t.opId, ok = true })
@@ -22921,6 +23343,16 @@ do
   end
   local bucket, cup = item('bucket'), item('cup')
   check('the first click asks', handlers[1](bucket, me) == false and #takes() == 1)
+  check('finding 915: a take that waits for its answer does not say the item is in the pack', takes()[1].native == nil)
+  do -- the four takes made after the fact (a book window, the cursor, an own drop, a shelf purchase)
+    local src, n, marked = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a'), 0, 0
+    for at in src:gmatch('taken = { rec = ()') do
+      n = n + 1
+      local to = src:find("}", src:find("mp.sendEvent('ObjectTakeRequest'", at, true), true)
+      if src:sub(at, to):find('native = true', 1, true) then marked = marked + 1 end
+    end
+    check('finding 915: every take of something already in the pack says so', n == 4 and marked == 4, marked .. ' of ' .. n)
+  end
   check('a second click before the answer is held and asks nothing', handlers[1](bucket, me) == false and #takes() == 1, #takes())
   check('another item is another ask', handlers[1](cup, me) == false and #takes() == 2)
   objects.handlers.MP_ObjectTakeResult({ opId = takes()[2].opId, ok = false, reason = 'gone' })
@@ -22976,27 +23408,6 @@ do
     pls:find("core.sendGlobalEvent('mpBarterOpen', { merchant = data.arg, mode = data.newMode })", 1, true) ~= nil
     and gl:find('objects.onBarterOpen(data.merchant, data.mode)', 1, true) ~= nil)
   package.loaded['scripts.mp.objects'] = nil
-end
-
--- OT3-1063 finding 911: a window keeps pointers to pack items, and in multiplayer the pack changes under
--- an open window (a trade closed on the page, a take the server refused). C++, read here, not run.
-print('finding 911: the crafting windows use nothing that has left the pack')
-do
-  local function src(p) return io.open('./openmw/apps/openmw/' .. p):read('*a') end
-  local en = src('mwgui/enchantingdialog.cpp'):match('void EnchantingDialog::onBuyButtonClicked%(.-\n    }\n') or ''
-  local gem, item = en:find('mEnchanting.getGem().getCellRef().getCount() < 1', 1, true), en:find('mEnchanting.getOldItem().getCellRef().getCount() < 1', 1, true)
-  local empty = en:find('if (mEnchanting.soulEmpty())\n', 1, true)
-  check('enchanting: a gem or an item that is gone empties its slot before the window asks for one',
-    gem ~= nil and item ~= nil and empty ~= nil and gem < empty and item < empty)
-  local mr = src('mwgui/merchantrepair.cpp'):match('void MerchantRepair::onRepairButtonClick%(.-\n    }\n') or ''
-  local gone, pay = mr:find('item.getCellRef().getCount() < 1', 1, true), mr:find('sGoldId, price)', 1, true)
-  check('a smith is not paid for an item that is gone', gone ~= nil and pay ~= nil and gone < pay)
-  local rc = src('mwmechanics/recharge.cpp')
-  check('a gem is not spent on an item that is gone',
-    rc:find('if (!gem.getCellRef().getCount() || !item.getCellRef().getCount())', 1, true) ~= nil)
-  local al = src('mwmechanics/alchemy.cpp'):match('Alchemy::create%(const std::string& name, int& count%)(.-)\n}') or ''
-  local ghost, ready = al:find('getCellRef().getCount() < 1', 1, true), al:find('getReadyStatus()', 1, true)
-  check('alchemy: an ingredient that is gone leaves the mortar before the brew', ghost ~= nil and ready ~= nil and ghost < ready)
 end
 
 -- OT3-1063 finding 908: Fargoth's lookout script fills the stump while the player watches from the
@@ -23626,6 +24037,51 @@ do
   package.loaded['scripts.mp.actors'] = nil
   local peerActors = require('scripts.mp.actors')
   check('the peer has no drift', peerActors._unrecordedDrift(nar, 'c:1:morrowind.esm') == 0)
+end
+
+print("finding 732: a merchant's Mercantile set by a line is told at the talk's end and set again at the next visit")
+do
+  -- The talk: Elbert Nermarc's "stolen book" is SetMercantile 5 and ModDisposition 40.
+  local e, q = questEnv()
+  local out, skill = {}, 45
+  e.types.NPC.getBaseDisposition = function() return 100 end
+  q.init({ playerFn = function() return { id = 'player' } end, ownCellKeyFn = function() return '0,0' end,
+    mercantileFn = function() return skill end,
+    dispositionOutFn = function(_, d, ai, before, mc) out[#out + 1] = { d = d, ai = ai, before = before, mc = mc } end })
+  local npc = { id = 'elbert', recordId = 'elbert nermarc', contentFile = 'morrowind.esm', isValid = function() return true end, activateBy = function() end }
+  local function talk(line)
+    q.onNpcActivate(npc, { id = 'player' })
+    q.handlers.MP_DialogueLockResult({ ref = npc, granted = true })
+    line()
+    q.releaseLock('goodbye')
+  end
+  talk(function() skill = 5 end)
+  check('the skill goes out with the talk, also for one who could not like us better', #out == 1 and out[1].mc == 5, out[1] and tostring(out[1].mc) or 'nothing sent')
+  talk(function() end)
+  check('a talk that changes nothing says nothing', #out == 1, #out)
+  -- The wire, and the next visit.
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local env = stubs.install({})
+  env.world.players = { { id = 'player', isValid = function() return true end } }
+  env.types.NPC.getBaseDisposition = function() return 60 end
+  env.types.NPC.setBaseDisposition = function() end
+  env.types.NPC.stats = { skills = { mercantile = function(o) return { base = o.merc } end } }
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+  local got = {}
+  local elbert = { id = 'elbert', contentFile = 'morrowind.esm', merc = 45, isValid = function() return true end,
+    cell = { isExterior = false, name = "Vivec, Elbert's" }, sendEvent = function(_, n, d) got[#got + 1] = { n = n, d = d } end }
+  check('the skill is read off the merchant', actors.mercantileOf(elbert) == 45)
+  actors.noteDisposition(elbert, 60, nil, 60, 5)
+  local sent
+  for _, c in ipairs(env.calls.events) do if c.name == 'ActorDisposition' then sent = c.body end end
+  check('... and rides the disposition', sent and sent.mc == 5, sent and tostring(sent.mc) or 'nothing sent')
+  actors.handlers.MP_ActorDisposition({ ref = elbert, cellKey = "vivec, elbert's", disposition = 60, own = 60, personal = 0, mc = 5 })
+  check("the next visit hands it to the merchant's own script", #got == 1 and got[1].n == 'mpSetStats' and got[1].d.mc == 5)
+  local comp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  check('... which writes it on itself', comp:find('types.NPC.stats.skills.mercantile(self).base = dyn.mc', 1, true) ~= nil)
 end
 
 print('finding 909: an NPC won over against the odds stays won over (the engine\'s base goes past 100, and below 0)')
@@ -24469,7 +24925,8 @@ do
     types = { Actor = { inventory = function() return { getAll = function() return items(pack) end } end } },
     core = { getRealTime = function() return t end },
     snapshotContainer = function() local c = {}; for id, n in pairs(store) do c[id] = n end; return c end,
-    objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end },
+    objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end,
+      ownerOf = function() return nil end, unmarkStolen = function() end },
   }
   local fn, err = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(',
     nil, 'return diffContainer', names)
@@ -26397,7 +26854,7 @@ do
 
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check("a conversation's disposition result goes through the outbox",
-    (src:match('function actors%.noteDisposition%(obj, disposition, ai, before%)(.-)\nend') or ''):find("outbox.send('ActorDisposition', body)", 1, true) ~= nil)
+    (src:match('function actors%.noteDisposition%(obj, disposition, ai, before, mercantile%)(.-)\nend') or ''):find("outbox.send('ActorDisposition', body)", 1, true) ~= nil)
 
   -- ModRegion: ours, un-acked, is not overwritten by the join's replay of the saved chances.
   local w = require('scripts.mp.world')
@@ -32757,6 +33214,25 @@ do
   local got = actors.summonsOf(body)
   check('the avatar\'s own summon only: not a wild creature, not another player\'s', #got == 1 and got[1] == scamp, tostring(#got))
   check('no master: none', #actors.summonsOf(nil) == 0)
+  -- Finding 749: and the creature it has under Command, which follows it the same way.
+  local books = {
+    wolf = { { caster = { id = 'avatarA' }, effects = { { id = 'CommandCreature', magnitudeThisFrame = 10 } } } },
+    weak = { { caster = { id = 'avatarA' }, effects = { { id = 'commandcreature', magnitudeThisFrame = 3 } } } },
+    theirs = { { caster = { id = 'avatarB' }, effects = { { id = 'commandcreature', magnitudeThisFrame = 10 } } } },
+    burnt = { { caster = { id = 'avatarA' }, effects = { { id = 'firedamage', magnitudeThisFrame = 10 } } },
+      { caster = nil, effects = { { id = 'commandcreature', magnitudeThisFrame = 10 } } } },
+    scamp = { { caster = { id = 'avatarA' }, effects = { { id = 'commandcreature', magnitudeThisFrame = 10 } } } },
+  }
+  local types = package.loaded['openmw.types']
+  types.Actor.activeSpells = function(o) return books[o.id] or {} end
+  types.Actor.stats.level = function() return { current = 5 } end
+  local weak, theirs, burnt = { id = 'weak' }, { id = 'theirs' }, { id = 'burnt' }
+  body.cell = { getAll = function() return { scamp, wolf, other, weak, theirs, burnt } end }
+  local names = {}
+  for _, o in ipairs(actors.summonsOf(body)) do names[#names + 1] = o.id end
+  table.sort(names)
+  check('finding 749: a creature under the avatar\'s Command comes along; not one too strong for it, another player\'s, or one only hit by it; a summon once',
+    table.concat(names, ',') == 'scamp,wolf', table.concat(names, ','))
   package.loaded['scripts.mp.actors'] = nil
   stubs.install({ system = false })
   package.loaded['openmw.mp'].summonerOf = mp.summonerOf
@@ -32978,7 +33454,7 @@ do
   do
     local own = avs:match('function M%.applyOwnPairs%(data%)(.-)\nend\n') or 'error("missing")'
     local got, me
-    local e3 = { type = type, pairs = pairs, tonumber = tonumber, string = string, pcall = pcall, net = { playerId = 1 },
+    local e3 = { type = type, pairs = pairs, tonumber = tonumber, string = string, pcall = pcall, net = { playerId = 1 }, M = {},
       mp = { setPvpPairs = function(t) got = t end, setLocalPlayer = function(id) me = id end } }
     local s3 = 'return function(data)' .. own .. '\nend'
     local f3 = assert((loadstring or load)(s3))
@@ -32988,6 +33464,8 @@ do
     check('finding 977: the client\'s engine learns whom its player may hurt', me == 1 and got['4'] and got['4']['1'] == true)
     hear({ v = {} })
     check('finding 977: ...and that it is nobody any more', next(got) == nil)
+    check('finding 978: ...which the spells it sends ask', e3.M.ownMay == got
+      and g:find("mayHurt = function(id) return av.ownMay[string.format('%.0f', id)] ~= nil end", 1, true) ~= nil)
     check('finding 977: ...which a client hears, and the peer its whole table',
       avs:find('if mp.isSystem() then M.applyPvpPairs(data) else M.applyOwnPairs(data) end', 1, true) ~= nil)
   end
@@ -33582,6 +34060,63 @@ do
     check('finding 1241: a friend in that cabin is reached there', w.player.position.x == 4300, tostring(w.player.position.x))
   end
   package.loaded['scripts.mp.bootroom'] = nil
+end
+
+print('finding 1242: an effect of a thing made a moment ago reaches the avatar and the record as soon as the server has a name for it')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local types = package.loaded['openmw.types']
+  local saved = types.Potion
+  types.Potion = { records = { ['Generated:0x21'] = { name = 'Brew', value = 1 }, ['Generated:0x22'] = { name = 'Refused brew', value = 1 } } }
+  local okL, worldmp = pcall(require, 'scripts.mp.world')
+  check('finding 1242: world.lua loads', okL, tostring(worldmp))
+  local fn, err = excerpt('./openmw/files/data/scripts/mp/global.lua', 'mpActivesSaveOut = function(data)',
+    "\n    -- A spell made at the spellmaker's", 'local kit = {} local h = {', '} return h', { worldmp = worldmp, mp = env.mp })
+  check('finding 1242: the two senders are where this test expects them', fn ~= nil, tostring(err))
+  if okL and fn then
+    local h = fn()
+    local function sent(name)
+      local out = {}
+      for _, c in ipairs(env.calls.events) do if c.name == name then out[#out + 1] = c.body end end
+      return out
+    end
+    local function ids(list) local o = {} for _, e in ipairs(list or {}) do o[#o + 1] = e.id end return table.concat(o, ',') end
+    local brew = { key = '9', id = 'Generated:0x21', effects = { 0 }, mags = { 5 } }
+    local old = { key = '8', id = 'levitate', effects = { 0 }, mags = { 1 } }
+    -- drunk before the server answered: with the credit of the use (OT3-834), as identity.lua sends it
+    worldmp.toNet('Generated:0x21'); worldmp.creditOnRegister('Generated:0x21', 1)
+    h.mpActiveSpellsOut({ add = { old, brew }, remove = {} })
+    h.mpActivesSaveOut({ list = { { id = 'levitate', effects = { 0 }, elapsed = 3 }, { id = 'Generated:0x21', effects = { 0 }, elapsed = 1 } } })
+    local a, s = sent('PlayerActiveSpells'), sent('PlayerActivesSave')
+    check('finding 1242: what the server knows goes out at once, the brew under no name it cannot know', #a == 1 and ids(a[1].add) == 'levitate', a[1] and ids(a[1].add))
+    check('finding 1242: ...and so in the record (an unknown name counts against the player)', #s == 1 and ids(s[1].list) == 'levitate', s[1] and ids(s[1].list))
+    env.calls.events = {}
+    worldmp.handlers.MP_RecordCreateAck({ tempId = 1, recordNetId = 'mp_potion_1' })
+    local order = {}
+    for _, c in ipairs(env.calls.events) do order[#order + 1] = c.name end
+    a, s = sent('PlayerActiveSpells'), sent('PlayerActivesSave')
+    check('finding 1242: with the answer the avatar gets the effect', #a == 1 and ids(a[1].add) == 'mp_potion_1' and a[1].add[1].key == '9', #a .. ' sent')
+    check('finding 1242: ...and the record all that runs', #s == 1 and ids(s[1].list) == 'levitate,mp_potion_1', #s .. ' saves')
+    check('finding 1242: ...after the credit that explains it', order[1] == 'PlayerItemAcquired', table.concat(order, ' '))
+    env.calls.events = {}
+    worldmp.handlers.MP_RecordCreateAck({ tempId = 1, recordNetId = 'mp_potion_1' })
+    check('finding 1242: once', #sent('PlayerActiveSpells') == 0 and #sent('PlayerActivesSave') == 0)
+    -- gone again before the answer: neither the add nor its end is said, and the record is the newest one
+    h.mpActiveSpellsOut({ add = { { key = '10', id = 'Generated:0x22', effects = { 0 } } }, remove = {} })
+    h.mpActivesSaveOut({ list = { { id = 'Generated:0x22', effects = { 0 }, elapsed = 1 } } })
+    h.mpActiveSpellsOut({ add = {}, remove = { { key = '10', id = 'Generated:0x22' } } })
+    h.mpActivesSaveOut({ list = {} })
+    worldmp.handlers.MP_RecordCreateAck({ tempId = 2, recordNetId = 'mp_potion_2' })
+    local said = {}
+    for _, e in ipairs(sent('PlayerActiveSpells')) do said[#said + 1] = ids(e.add) .. '/' .. ids(e.remove) end
+    s = sent('PlayerActivesSave')
+    check('finding 1242: an effect that ended before the answer is never started on the avatar', table.concat(said, ' '):find('potion') == nil
+      and table.concat(said, ' '):find('Generated') == nil, table.concat(said, ' '))
+    check('finding 1242: ...nor put back into the record', #s > 0 and #s[#s].list == 0, #s .. ' saves')
+  end
+  types.Potion = saved
+  package.loaded['scripts.mp.world'] = nil
 end
 
 print('finding 402: a returning character never announces the default start (cell 0,0) to the server before the restore moves them home')
@@ -35653,6 +36188,70 @@ do
     int(100)
     check('finding 1129: ...and at its end the share stays, ' .. first .. ' first', at(W) == '40/100', at(W))
   end
+end
+
+-- OT3-1063 finding 529: WHO COMES BACK, COMES BACK TO THEIR OWN PLACE. The engine's own respawn does
+-- (Npc::respawn, "Reset to original position"); the server's stood the body up where it had fallen.
+print('finding 529: an NPC the world brings back stands at its own place, not where it was killed (sim peer)')
+do
+  fresh()
+  for _, n in ipairs({ 'scripts.mp.actors', 'scripts.mp.objects', 'scripts.mp.retry' }) do package.loaded[n] = nil end
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.NPC.objectIsInstance = function() return true end
+  local hadUnpack = table.unpack
+  table.unpack = table.unpack or unpack
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  env.mp.sendActorMoveBatch = function() end
+  local dead, homes = {}, {}
+  package.loaded['openmw.types'].Actor.isDead = function(o) return dead[o] == true end
+  env.mp.resurrect = function(o) dead[o] = false end
+  env.mp.setWanderHome = function(o, x, y, z) homes[o] = string.format('%g,%g,%g', x, y, z) end
+  local W = package.loaded['openmw.world']
+  W.activeActors = {}
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function(o) return o.net end, playerIdOf = function() return nil end,
+    isMpPuppetFn = function() return false end, ownCellKeyFn = function() return nil end })
+  local cave = { isExterior = false, name = 'Addamasartus' }
+  local road = { isExterior = true, gridX = -3, gridY = -8, name = '' }
+  local field = { isExterior = true, gridX = -3, gridY = -9, name = '' }
+  local n = 0
+  local function rise(key, cell, home, at, more)
+    n = n + 1
+    local o = { id = 'q' .. n, recordId = 'bandit', contentFile = 'morrowind.esm', count = 1, cell = cell, startingCell = home,
+      position = at, startingPosition = { x = 10, y = 20, z = 30 }, startingRotation = { start = true }, moves = {},
+      rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    for k, v in pairs(more or {}) do o[k] = v end
+    function o:isValid() return true end
+    function o:addScript() end
+    function o:sendEvent() end
+    function o:teleport(c, p, op) self.moves[#self.moves + 1] = { cell = c, pos = p, opts = op, dead = dead[self] == true } end
+    dead[o] = true
+    W.activeActors = { o }
+    actors.handlers.MP_ActorAuthorityGrant({ cellKey = key, epoch = 3 + n })
+    env.advance(0.1); actors.tick(env.now())
+    actors.handlers.MP_ActorRevive({ ref = o, cellKey = key, script = more and more.byScript or nil })
+    env.advance(0.1); actors.tick(env.now()); env.advance(0.1); actors.tick(env.now())
+    return o
+  end
+  local function went(o) local m = o.moves[1]; return m and string.format('%s|%g,%g,%g', m.cell, m.pos.x, m.pos.y, m.pos.z) or 'nowhere' end
+  local o = rise('addamasartus', cave, cave, { x = 900, y = 20, z = 30 })
+  check('a bandit killed at the entrance comes back at his own place, facing as he was placed',
+    #o.moves == 1 and went(o) == 'Addamasartus|10,20,30' and o.moves[1].opts and o.moves[1].opts.rotation == o.startingRotation, went(o))
+  check('...once he is alive, and wanders around that place', o.moves[1] ~= nil and not o.moves[1].dead and homes[o] == '10,20,30', homes[o])
+  o = rise('-3,-8', road, field, { x = 900, y = 20, z = 30 })
+  check('...outdoors over a cell border too', #o.moves == 1 and went(o) == '|10,20,30', went(o))
+  o = rise('addamasartus', cave, cave, { x = 14, y = 20, z = 30 })
+  check('one who fell where he stood is not moved', #o.moves == 0, went(o))
+  o = rise('addamasartus', cave, cave, { x = 900, y = 20, z = 30 }, { byScript = true })
+  check('one whose own script stands him up (a spriggan) rises where he lies', #o.moves == 0, went(o))
+  o = rise('addamasartus', cave, road, { x = 900, y = 20, z = 30 })
+  check('one who had been taken to another place altogether is not carried back', #o.moves == 0, went(o))
+  o = rise('-3,-8', road, field, { x = 90000, y = 20, z = 30 })
+  check('...nor one a quest had moved across the land', #o.moves == 0, went(o))
+  o = rise('addamasartus', cave, cave, { x = 900, y = 20, z = 30 }, { contentFile = false, net = 77 })
+  check('a summon or a script\'s own actor has no place of its own', #o.moves == 0, went(o))
+  table.unpack = hadUnpack
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

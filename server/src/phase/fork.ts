@@ -147,6 +147,8 @@ export interface Fork {
   cellKey: string;
   phase: string;
   members: string[];
+  /** Who began it: the character, whatever session they are on (finding 569). */
+  begunBy: string;
   attacker: number;
   /** The actors fought in this fork (refKey -> state). The first is the one that started it. */
   actors: Map<string, ForkActor>;
@@ -432,7 +434,7 @@ export class PhaseForks {
       // A cell with MAX_VARIANTS_PER_CELL forks already is as full as a capped budget.
       return this.capped(p, req, v.reason ?? 'variant_refused');
     }
-    this.forks.set(id, { id, cellKey: req.cellKey, phase, members: uniq, attacker: p.id, since: this.now(),
+    this.forks.set(id, { id, cellKey: req.cellKey, phase, members: uniq, attacker: p.id, begunBy: p.charId, since: this.now(),
       actors: new Map([[req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live' }]]),
       // Finding 685: an anchor who is not in the fight (away from the keyboard, or just gone) only lends
       // it their world: out of it when they leave (gather), or the others' kill was theirs too.

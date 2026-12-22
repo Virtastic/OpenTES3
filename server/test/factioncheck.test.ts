@@ -105,6 +105,66 @@ test('finding 621 scan: the most ranks one dialogue result gives, by faction (th
   assert.deepEqual(rankRaisesOf('PCRaiseRank', ''), {});
 });
 
+// Finding 1281: expelledMG, on a ring in each hall of the Mages Guild, readmits after 30 days. Nobody talks.
+test('finding 1281: enforce: the Mages Guild takes a player back in its own hall, and nowhere else', async (t) => {
+  const dataDir = tmpDataDir(), phaseDir = tmpDataDir();
+  writeFileSync(join(dataDir, 'content-table.json'), JSON.stringify({ factions: { 'mages guild': 10 } }));
+  writeFileSync(join(phaseDir, 'script-classes.json'), JSON.stringify({
+    expelledmg: { run: 'client', why: ['reads-player'], attachedTo: ['common_ring_01_mge'], analysis: { refWrites: ['pcclearexpelled'] } } }));
+  writeFileSync(join(phaseDir, 'client-local-refs.json'), JSON.stringify({ 'vivec, guild of mages': { 'c:391126:0': 'expelledmg' } }));
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = phaseDir;
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { limits: { factionCheck: 'enforce' } } as never })
+    .finally(() => { if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev; });
+  t.after(() => server.close());
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  const { welcome } = await c.joinAsNew('Outcast');
+  const charId = String(welcome['characterId']);
+  await c.waitEvent('PlayerList');
+  c.sendCellChange('0,0', 0, 0, 0);
+  await settle();
+  await talk(c);
+  c.sendEvent('FactionUpdate', { factionId: 'mages guild', rank: 1, reputation: 4 });
+  c.sendEvent('FactionUpdate', { factionId: 'mages guild', rank: 1, reputation: 4, expelled: true });
+  c.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: false });
+  await settle();
+  const q = (server as unknown as { quests: { factionCause(p: unknown): boolean } }).quests;
+  q.factionCause = () => false; // the conversation is long over
+  const expelled = async () => { await settle(); await server.flush(); return (readPlayerDoc(dataDir, charId) as Doc).factions?.['mages guild']; };
+  c.sendEvent('FactionUpdate', { factionId: 'mages guild', rank: 1, reputation: 4, expelled: false });
+  assert.equal((await expelled())?.expelled, true, 'taken back in the open, by nobody');
+  c.sendCellChange('Vivec, Guild of Mages', 0, 0, 0);
+  await settle();
+  c.sendEvent('FactionUpdate', { factionId: 'mages guild', rank: 2, reputation: 4, expelled: false });
+  assert.equal((await expelled())?.rank, 1, 'the ring gives no rank');
+  c.sendEvent('FactionUpdate', { factionId: 'mages guild', rank: 1, reputation: 4, expelled: false });
+  assert.deepEqual(await expelled(), { rank: 1, reputation: 4, expelled: false }, 'the guild took the player back and the server refused it');
+});
+
+// Finding 1282: a rank a friend's step gave, then the member's own report from a moment before it, then the sum.
+test('finding 1282: enforce: a rank party credit gave is not refused when the member says it again', async (t) => {
+  const { server, dataDir, c, charId } = await boot(t, 'enforce');
+  await talk(c);
+  c.sendEvent('FactionUpdate', { factionId: 'fighters guild', rank: 1, reputation: 20 });
+  await settle();
+  const quests = (server as unknown as { quests: Record<string, unknown> }).quests;
+  const ctx = quests['ctx'] as Record<string, unknown>;
+  ctx['stageStanding'] = () => ({ rep: { 'fighters guild': 10 }, raise: ['fighters guild'] });
+  const me = server.roster.inWorld().find((p) => p.charId === charId);
+  assert.ok(me, 'the member is not in the world');
+  (quests['creditStanding'] as (m: unknown, q: string, i: number) => void).call(quests, me, 'fg_x', 100);
+  (quests as { factionCause: () => boolean }).factionCause = () => false; // nobody is talking to them
+  c.sendEvent('FactionUpdate', { factionId: 'fighters guild', rank: 1, reputation: 25 }); // sent before the credit reached them
+  c.sendEvent('FactionUpdate', { factionId: 'fighters guild', rank: 2, reputation: 35 });
+  await settle();
+  c.sendEvent('FactionUpdate', { factionId: 'fighters guild', rank: 3, reputation: 35 }); // one more is a claim again
+  await settle();
+  await server.flush();
+  assert.deepEqual((readPlayerDoc(dataDir, charId) as Doc).factions?.['fighters guild'], { rank: 2, reputation: 35 });
+});
+
 test('topFaction caps a marked faction at its verified rank', () => {
   assert.deepEqual(topFaction({ a: { rank: 9 }, b: { rank: 4 } }, { a: 3 }), { faction: 'b', rank: 4 });
   assert.deepEqual(topFaction({ a: { rank: 9 }, b: { rank: 2 } }, { a: 3 }), { faction: 'a', rank: 3 });

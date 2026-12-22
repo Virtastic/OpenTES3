@@ -53,6 +53,7 @@ void SceneUtil::setWebShadowNight(bool night)
 
 #include "glextensions.hpp"
 #include "noshadowuniforms.hpp"
+#include "postsunshadow.hpp"
 #include "shadowcasteruniforms.hpp"
 #include "shadowsbin.hpp"
 
@@ -893,6 +894,11 @@ void MWShadowTechnique::disableShadows(bool setDummyState)
     mSetDummyStateWhenDisabled = setDummyState;
 }
 
+void MWShadowTechnique::setPostSunShadow(PostSunShadow* post)
+{
+    mPostSunShadow = post;
+}
+
 void SceneUtil::MWShadowTechnique::enableDebugHUD()
 {
     _debugHud = new DebugHUD(getShadowedScene()->getShadowSettings()->getNumShadowMapsPerLight());
@@ -1078,9 +1084,16 @@ static double webCascadeSplit(double maxDistance, double i, double m, double rat
 #endif
 void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
 {
+    // OT3-2420: the effects draw over the scene camera's picture; every other camera's maps are its own.
+    PostSunShadow* const post = mPostSunShadow.valid() && cv.getCurrentCamera()
+            && cv.getCurrentCamera()->getName() == Constants::SceneCamera
+        ? mPostSunShadow.get()
+        : nullptr;
 
     if (!_enableShadows)
     {
+        if (post)
+            post->setReach(0, 0.f, 0.f);
         if (mSetDummyStateWhenDisabled)
         {
             // OT3-1670: one placeholder, built once and pushed every cull (rebuilt only if the shadow
@@ -1721,6 +1734,15 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     if (numValidShadows>0)
     {
         prepareStateSetForRenderingShadow(*vdd, cv.getTraversalNumber());
+    }
+
+    if (post)
+    {
+        for (const auto& sd : sdl)
+            for (const auto& uniform : vddUniforms)
+                if (osg::Matrixf space; uniform->getName() == "shadowSpaceMatrix" + std::to_string(sd->_sm_i) && uniform->get(space))
+                    post->setMap(sd->_sm_i, sd->_texture.get(), space);
+        post->setReach(numValidShadows, _shadowFadeStart, static_cast<float>(settings->getMaximumShadowMapDistance()));
     }
 
     // OSG_NOTICE<<"End of shadow setup Projection matrix "<<*cv.getProjectionMatrix()<<std::endl;

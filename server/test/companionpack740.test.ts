@@ -162,3 +162,38 @@ test('finding 740: told to wait and hired again, the companion still has what it
   await settle(300);
   assert.deepEqual(await share(a, NEXT), { ...bag(GEAR), potion_heal: 5 });
 });
+
+for (const when of ['walking with its player', 'told to wait'] as const) {
+  test(`finding 751: what a companion ${when} shot or drank is gone from the pack, for its player only`, async (t) => {
+    const w = await groupWorld(t, {}, REFS);
+    answerSeeds(w);
+    const a = await w.join('Avis'), b = await w.join('Brannoc');
+    for (const f of [a, b]) {
+      holds(w, f, [{ id: 'iron arrow', n: 20 }, { id: 'potion_heal', n: 1 }]);
+      await hire(w, f);
+      await share(f, CELL);
+      for (const [id, n] of [['iron arrow', 20], ['potion_heal', 1]] as const) assert.equal((await move(f, CELL, 'put', id, n))['ok'], true);
+    }
+    if (when === 'told to wait') {
+      await cross(w, a, CELL, NEXT);
+      assert.equal(w.server.world.onEscortOrderEnd?.(a.me, X, true), true);
+      w.peer.sendEvent('ResyncRequest', { cellKey: NEXT }); // the peer reads the cell again: the copy at rest stands up
+      await until(() => copyOf(w, a, NEXT)?.kind === 'rest', 'it waits there');
+    }
+    const at = when === 'told to wait' ? NEXT : CELL;
+    if (!epochs.has(at)) { w.peer.sendCellChange(at, 4096, 12288, 0); await until(() => epochs.has(at), `the peer holds ${at}`); }
+    const vphase = copyOf(w, a, at)!.phase;
+    const pack = (f: Friend) => bag(w.server.playerStore.getCached(f.charId)?.followerPacks?.[X]?.items as Item[]);
+    a.c.inbox.events.length = 0; told.length = 0;
+    // A player cannot say it for the peer.
+    b.c.sendEvent('FollowerUsed', { cellKey: at, ref, vphase, used: { 'iron arrow': 20 } });
+    w.peer.sendEvent('FollowerUsed', { cellKey: at, ref, vphase, used: { 'iron arrow': 6, potion_heal: 3, 'daedric katana': 1 } });
+    await until(() => pack(a)['iron arrow'] === 14, 'six arrows fewer');
+    assert.deepEqual(pack(a), { ...bag(GEAR), 'iron arrow': 14 }, 'and the potion is drunk; nothing it never had');
+    assert.deepEqual(pack(b), { ...bag(GEAR), 'iron arrow': 20, potion_heal: 1 }, 'Brannoc\'s companion shot nothing');
+    await settle(200);
+    assert.deepEqual(eventsOf(a.c, 'ContainerUpdate').map((u) => u['delta']), [{ itemId: 'iron arrow', dn: -6 }, { itemId: 'potion_heal', dn: -1 }], 'an open share shows it');
+    assert.deepEqual(told.filter((u) => u['name'] === 'ContainerUpdate' && (u['delta'] as { dn: number }).dn < 0).map((u) => u['delta']), [], 'the body on the peer has used them already: not taken off it again');
+    assert.equal((await move(a, at, 'take', 'potion_heal', 1))['ok'], false, 'a drunk potion cannot be taken back');
+  });
+}

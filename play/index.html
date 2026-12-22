@@ -497,6 +497,11 @@ function omwBootResourceMarks(entries){
        ctx[name] = function(){ C[kind]++; return fn.apply(this, arguments); };
      });
    });
+   omwGlCountLinks(ctx, C, now);
+   return true;
+ }
+ function omwGlCountLinks(ctx, C, now){
+   now = now || function(){ return performance.now(); };
    var link = ctx.linkProgram, getp = ctx.getProgramParameter;
    if (typeof link === 'function' && typeof getp === 'function') {
      var pending = typeof WeakMap === 'function' ? new WeakMap() : null;
@@ -516,7 +521,6 @@ function omwBootResourceMarks(entries){
        return r;
      };
    }
-   return true;
  }
  // The GPU timer: null without EXT_disjoint_timer_query_webgl2. begin()/end() bracket one engine
  // frame; poll() reads the finished queries, oldest first, without waiting. At most `max` queries in
@@ -660,6 +664,7 @@ function omwBootResourceMarks(entries){
      + (typeof wgpu.gpuMs === 'number' ? ' gpuMaxMs=' + r(wgpu.gpuMaxMs, 1) + ' gpuParts=' + ['Shadow', 'Before', 'Scene', 'Post', 'Canvas'].map(function(p){ return p.toLowerCase() + ':' + r(wgpu['gpu' + p], 1); }).join(',')
        : typeof wgpu.gpuEstMs === 'number' ? ' gpuEstMs=' + r(wgpu.gpuEstMs, 1) : '')
      + (typeof wgpu.pipelinesNew === 'number' ? ' pipelinesNew=' + r(wgpu.pipelinesNew, 0) + ' pipelineMs=' + r(wgpu.pipelineMs, 1) : '')
+     + (gl && gl.programsNew > 0 ? ' glLinks=' + r(gl.programsNew, 0) + ' glLinkMs=' + r(gl.linkMs, 1) + ' glLinkMaxMs=' + r(gl.linkMaxMs, 1) : '')
      + omwWgpuHealthTelemetry(wgpu) : '';
    if (!gl || !gl.frames) return '';
    return ' draws=' + r(gl.draws, 0) + ' progs=' + r(gl.progs, 0) + ' texb=' + r(gl.texb, 0)
@@ -691,22 +696,29 @@ function omwBootResourceMarks(entries){
  // globalThis.__omwCross (scene.cpp CrossingTimer, one write per crossing): n, ms (wall time of
  // changeCellGrid / changeToInteriorCell), sfs (StreamFS stall waited inside it; part of the others,
  // not on top), nif / tex / phys (exclusive ms of NIF template misses, image read+decode misses,
- // physics + navmesh inserts). objects.lua publishes state.crossState = 'n:ms' (cell change -> the
+ // physics + navmesh inserts), and since OT3-2405 land / page / obj / act / out (the ground, merging the statics,
+ // things and people put into the scene, the place left) and scr (the frames of the engine's loading screen, which the
+ // browser never shows), each printed only when it took time. objects.lua publishes state.crossState = 'n:ms' (cell change -> the
  // server's state for that cell applied). Snap one window, then the delta against the last one:
  // '' in a window with no crossing (and in the first one, which holds the boot load).
  function omwCrossSnap(c, st){
    var num = function(v){ v = +v; return isFinite(v) && v > 0 ? v : 0; };
    var p = String(st || '').split(':');
    return { n: num(c && c.n), ms: num(c && c.ms), sfs: num(c && c.sfs), nif: num(c && c.nif), tex: num(c && c.tex),
-     phys: num(c && c.phys), sn: num(p[0]), sms: num(p[1]) };
+     phys: num(c && c.phys), land: num(c && c.land), page: num(c && c.page), obj: num(c && c.obj),
+     act: num(c && c.act), out: num(c && c.out), scr: num(c && c.scr), sn: num(p[0]), sms: num(p[1]) };
  }
  function omwCrossTelemetry(a, b){
    if (!a || !b) return '';
    var d = function(k){ return Math.max(0, Math.round(b[k] - a[k])); };
    var out = '';
-   if (b.n > a.n)
+   if (b.n > a.n) {
      out += ' crossN=' + d('n') + ' crossMs=' + d('ms') + ' crossSfs=' + d('sfs') + ' crossNif=' + d('nif')
        + ' crossTex=' + d('tex') + ' crossPhys=' + d('phys');
+     [['Land', 'land'], ['Page', 'page'], ['Obj', 'obj'], ['Act', 'act'], ['Out', 'out'], ['Scr', 'scr']].forEach(function(p){
+       if (d(p[1])) out += ' cross' + p[0] + '=' + d(p[1]);
+     });
+   }
    if (b.sn > a.sn) out += ' crossState=' + d('sms');
    return out;
  }
@@ -759,6 +771,8 @@ function omwBootResourceMarks(entries){
      P.timer = omwGlTimer(ctx);
      return true;
    };
+   // OT3-2405: a WebGPU page's hidden context: its links only, the wait finding 826 is about (no cost per frame).
+   P.installLinks = function(ctx){ omwGlCountLinks(ctx, C, now); };
    P.frameBegin = function(timed){
      var T = P.timer;
      if (!T) return;
@@ -889,6 +903,7 @@ function omwBootResourceMarks(entries){
        // OT3-1074: count the GAME's context only (#canvas; the preflight's throwaway canvas and a
        // WebGPU boot's hidden GL canvas are not it).
        try { if (window.__omwGlCount && this.id === 'canvas') window.__omwGlCount.install(ctx); } catch (e) {}
+       try { if (window.__omwGlCount && this.id === 'canvas-gl-bringup') window.__omwGlCount.installLinks(ctx); } catch (e) {}
        try { ctx.getExtension('EXT_texture_filter_anisotropic'); } catch (e) {}
        // EXT_color_buffer_float: makes RGBA16F/RGBA32F color-renderable so post-processing float
        // render targets (e.g. bloom) are FBO-complete instead of rendering black.
@@ -2197,7 +2212,23 @@ function omwBootResourceMarks(entries){
  // dead canvas), and it waits (bounded) for the IndexedDB save flush started a moment earlier.
  // Finding 823: and for the network. A laptop that wakes has often lost its GPU and has no network yet; a
  // reload then ends on the browser's own error page. A server that answers with an error gets 30 s.
+ // Finding 1313: OMW_GPU_RELOADS of them in OMW_GPU_RELOADS_MS and the next one waits for the player: a card that
+ // is lost again after every load had the page reload itself for ever. Once per page (one crash of the GPU
+ // process loses the WebGPU device and the hidden WebGL context).
+ var OMW_GPU_RELOADS = 4, OMW_GPU_RELOADS_MS = 10 * 60 * 1000, omwGpuLeaving = false;
  window.__omwGpuReload = function(){
+   if (omwGpuLeaving) return;
+   omwGpuLeaving = true;
+   var now = Date.now(), times = [];
+   try { times = JSON.parse(sessionStorage.getItem('opentes3.gpuReloads') || '[]').filter(function(t){ return now - t >= 0 && now - t < OMW_GPU_RELOADS_MS; }); } catch (e) { times = []; }
+   if (times.length >= OMW_GPU_RELOADS) {
+     append('[gpu] lost again after ' + times.length + ' reloads in 10 minutes -- waiting for the player', 'err');
+     var d = document.getElementById('omw-fatal-d');
+     if (d) d.textContent = d.textContent.replace(/\s*Reloading[^.]*$/, '') + ' It was lost ' + (times.length + 1)
+       + ' times in a few minutes, so the game waits here. Close other games and tabs that use the graphics card, then press Reload.';
+     return;
+   }
+   try { sessionStorage.setItem('opentes3.gpuReloads', JSON.stringify(times.concat(now))); } catch (e) {}
    window.__omwAllowLeave = true; window.__omwLeaveWhy = 'gpu'; // finding 1211
    try { sessionStorage.setItem('opentes3.gpuReloadAt', String(Date.now())); } catch (e) {} // omwGlRefused
    var errors = 0;
@@ -2388,6 +2419,34 @@ function omwBootResourceMarks(entries){
 // OT3-1548 (QA, OFF by default): ?cacheexpiry=N writes [Cells] cache expiry delay = N seconds
 // (1..600) for a page-only A/B of the 5 s engine default, which with preloading off reloads meshes at
 // crossings. No query (or a bad value) = no line, so the engine default stands.
+function omwReadableSettings(txt, defaults){
+  // Finding 1093: the engine ends at the first line of settings.cfg it cannot read (parser.cpp: a cut line, a section
+  // without its ']', a setting before any section or twice; settings.cpp: a word where a number belongs, told by `defaults`, the
+  // text of defaults.bin), and a browser player has no file to delete. Such lines go.
+  var section = '', seen = {}, dropped = 0, number = {}, cat = '';
+  String(defaults || '').split('\n').forEach(function(line){
+    var h = /^\s*\[([^\]]+)\]/.exec(line), kv = /^\s*([^=#]+?)\s*=\s*-?\d+(?:\.\d+)?\s*$/.exec(line);
+    if (h) cat = h[1].trim(); else if (kv) number[cat + '\n' + kv[1]] = true;
+  });
+  function fits(v){ var n = Math.abs(parseFloat(v)); return /^-?\.?\d/.test(v) && (n === 0 || (n > 1e-30 && n < 1e30)); }
+  var out = String(txt || '').split('\n').filter(function(line){
+    var rest = line.trim(), ok = true;
+    if (!rest || rest[0] === '#') return true;
+    if (rest[0] === '[') {
+      var end = rest.indexOf(']');
+      section = end > 0 ? rest.slice(1, end).trim() : '';
+      ok = !!section; rest = ok ? rest.slice(end + 1).trim() : '';
+    }
+    if (ok && rest) {
+      var eq = rest.indexOf('='), key = section + '\n' + rest.slice(0, eq).trim();
+      ok = !!section && eq > 0 && !seen[key] && !(number[key] && !fits(rest.slice(eq + 1).trim()));
+      if (ok) seen[key] = true;
+    }
+    if (!ok) dropped++;
+    return ok;
+  });
+  return { txt: out.join('\n'), dropped: dropped };
+}
 function omwPinnedUserSettings(txt, webgpu){
   // OT3-1794: Options controls whose value becomes a shader define (openmw/apps/openmw/mwgui/webgpupins.hpp).
   // The WebGPU bundle carries only the page's value of each, so a saved other value left the whole world
@@ -2439,12 +2498,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // (omwWebGpuEngineAdapter); this one is only for the decision.
  // needDevice: make a device too and give it back (omwWebGpuProbeBack); reason 'no-device' when it is refused
  // or lost already (Chrome fulfils requestDevice with a dead device rather than rejecting).
+ // Finding 1314: neither request has to answer (a GPU process that hangs): after OMW_GPU_ASK_MS the reason is
+ // request-adapter-timeout or request-device-timeout, and the game starts on WebGL2 instead of never.
+ var OMW_GPU_ASK_MS = 15000;
  function omwWebGpuProbe(gpu, features, allowSoftware, needDevice){
-   var done = function(r){ return Promise.resolve(r); };
+   var done = function(r){ return Promise.resolve(r); }, LATE = {};
+   var soon = function(p){ return Promise.race([p, new Promise(function(no){ setTimeout(function(){ no(LATE); }, OMW_GPU_ASK_MS); })]); };
    if (!gpu || typeof gpu.requestAdapter !== 'function') return done({ ok: false, reason: 'no-navigator-gpu' });
    var p;
    try { p = gpu.requestAdapter({ powerPreference: 'high-performance' }); } catch (e) { return done({ ok: false, reason: 'request-adapter-threw' }); }
-   return Promise.resolve(p).then(function(adapter){
+   return soon(p).then(function(adapter){
+     if (adapter === LATE) return { ok: false, reason: 'request-adapter-timeout' };
      if (!adapter) return { ok: false, reason: 'no-adapter' };
      var i = adapter.info || {};
      var info = { vendor: String(i.vendor || ''), architecture: String(i.architecture || ''),
@@ -2464,14 +2528,15 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      else if (missingWgsl.length) { r.ok = false; r.reason = 'missing-wgsl:' + missingWgsl.join(','); }
      else if (software && !allowSoftware) { r.ok = false; r.reason = 'software-adapter'; }
      if (!r.ok || !needDevice) return r;
-     return Promise.resolve().then(function(){ return adapter.requestDevice(); }).then(function(d){
+     return soon(Promise.resolve().then(function(){ return adapter.requestDevice(); })).then(function(d){
+       if (d === LATE) return 'request-device-timeout';
        return Promise.race([d.lost.then(function(){ return false; }),
          new Promise(function(done){ setTimeout(function(){ done(true); }, 100); })]).then(function(alive){
          try { d.destroy(); } catch (e) {}
          return alive;
        });
      }).catch(function(){ return false; }).then(function(alive){
-       if (!alive) { r.ok = false; r.reason = 'no-device'; }
+       if (alive !== true) { r.ok = false; r.reason = alive || 'no-device'; }
        return r;
      });
    }, function(){ return { ok: false, reason: 'request-adapter-failed' }; });
@@ -2480,11 +2545,19 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // requestAdapter answers null, or the device is refused or dead on arrival. A load that soon after a loss
  // (OMW_GPU_BACK_MS; also after a start that killed the tab) asks until a device really works, 7.5 s at most,
  // instead of taking the first answer for "this browser has no WebGPU". Every other load asks once.
+ // Finding 1315: a tab nobody looks at has time: it goes on asking, and only the asking in sight counts.
  var OMW_GPU_BACK_MS = 2 * 60 * 1000, OMW_GPU_BACK_WAITS = [500, 1000, 2000, 4000];
  function omwWebGpuProbeBack(gpu, features, allowSoftware, say){
+   var away = function(){ try { return document.visibilityState === 'hidden'; } catch (e) { return false; } }, told = false;
    var turn = function(i){
      return omwWebGpuProbe(gpu, features, allowSoftware, true).then(function(r){
-       if (r.ok || i >= OMW_GPU_BACK_WAITS.length || !/^(no-adapter|no-device|request-adapter-)/.test(r.reason)) return r;
+       if (r.ok || !/^(no-adapter|no-device|request-adapter-(threw|failed))/.test(r.reason)) return r;
+       if (away()) {
+         if (!told) say('[renderer] the GPU is not back yet (' + r.reason + ') and the tab is hidden: asking until it is');
+         told = true;
+         return new Promise(function(go){ setTimeout(go, 4000); }).then(function(){ return turn(i); });
+       }
+       if (i >= OMW_GPU_BACK_WAITS.length) return r;
        say('[renderer] the GPU is not back yet (' + r.reason + '): asking again in ' + OMW_GPU_BACK_WAITS[i] + ' ms');
        return new Promise(function(go){ setTimeout(go, OMW_GPU_BACK_WAITS[i]); }).then(function(){ return turn(i + 1); });
      });
@@ -2493,7 +2566,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  }
  // The decision. tabFailed: why WebGPU already failed in this tab while running (device-lost,
  // gpu-errors, start-failed, start-refused; sessionStorage, set by omwWebGpuFail), or ''. Any
- // such failure keeps the tab on WebGL2 until it is closed or the player picks a renderer again
+ // such failure keeps the tab on WebGL2 for this visit (finding 1312) or until the player picks a renderer again
  // (OT3-255: a reload onto the renderer that just failed would risk a second interruption).
  // probe is null when WebGPU was never wanted, or when tabFailed made probing pointless.
  function omwRendererDecide(req, probe, tabFailed){
@@ -2528,11 +2601,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // browser reclaiming a backgrounded tab's GPU all lose the device ONCE, and remembering that for
  // 14 days stranded a player whose GPU is fine on WebGL2 for two weeks (and every friend's tab in
  // the same browser profile). So a device loss is remembered only when it looks like the hang
- // OT3-1499 was made for: its message names a hang, it came within OMW_GPU_LOST_EARLY_MS of
- // WebGPU starting (the Windows iGPU hung 3 s after its first frame), or it is the second loss
- // inside the keep window (opentes3.gpuLostStrike). A loss while the tab is hidden is never held
+ // OT3-1499 was made for: its message names a hang (the Windows iGPU hung 3 s after its first frame),
+ // or it is the second time inside the keep window (opentes3.gpuLostStrike). A loss while the tab is hidden is never held
  // against the GPU. An unbuildable pipeline is always the machine (it fails the same way next time).
- // ctx: { message, runMs, hidden, strikeAt, now }. Returns 'remember', 'strike' or ''.
+ // Finding 1310: an early loss without the word is a strike too: a driver being installed resets the card twice.
+ // ctx: { message, runMs, hidden (or just woken), strikeAt, now }. Returns 'remember', 'strike' or ''.
  var OMW_GPU_LOST_EARLY_MS = 120 * 1000;
  function omwGpuFailVerdict(why, ctx){
    ctx = ctx || {};
@@ -2540,25 +2613,27 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    if (why !== 'device-lost') return 'remember';
    if (ctx.hidden) return '';
    if (/hung|hang\b|timeout detection/i.test(String(ctx.message || ''))) return 'remember';
-   if (typeof ctx.runMs === 'number' && ctx.runMs >= 0 && ctx.runMs < OMW_GPU_LOST_EARLY_MS) return 'remember';
    var s = Number(ctx.strikeAt), now = Number(ctx.now);
    if (s > 0 && now - s >= 0 && now - s < OMW_GPU_FAIL_KEEP_MS) return 'remember';
    return 'strike';
  }
  // OT3-1823: A LOST DEVICE COMES BACK ON WEBGPU FIRST. The engine cannot be given a new device, so
- // the page reloads: into WebGPU again, once per OMW_GPU_RETRY_GAP_MS and OMW_GPU_RETRY_MAX times per
- // tab, and with lighter graphics (R2 + R4) when the loss looks like the GPU was asked for too much: a
+ // the page reloads: into WebGPU again, once per OMW_GPU_RETRY_GAP_MS, and with lighter graphics (R2 + R4) when the loss looks like the GPU was asked for too much: a
  // hang by name, a loss soon after the start, or one right after a target that did not fit. Only a loss
  // the retry did not cure takes omwWebGpuFail (WebGL2, and the 14 days when the verdict says so).
- // ctx: { message, runMs, hidden, rtMs (since the last rt-oom, -1 none), rec ({ n, at }: this tab's
- // retries so far), now }. snap: the driver could not import the canvas's texture (omwCanvasSnap).
+ // Finding 1310: losses further apart than that are separate events however many the tab has seen, and one
+ // that came with the tab hidden or the computer just awake, after the game ran well, is not the card's
+ // fault: it may come OMW_GPU_RETRY_MAX times within the gap.
+ // ctx: { message, runMs, hidden (or just woken), rtMs (since the last rt-oom, -1 none), rec ({ n, at }:
+ // this tab's retries, each within the gap of the one before), now }. snap: the driver could not import the canvas's texture (omwCanvasSnap).
  var OMW_GPU_RETRY_GAP_MS = 30 * 60 * 1000, OMW_GPU_RETRY_MAX = 3;
+ function omwGpuRetryRec(rec, now){ return rec && rec.n > 0 && now - rec.at >= 0 && now - rec.at < OMW_GPU_RETRY_GAP_MS ? rec : null; }
  function omwGpuLostPlan(ctx){
-   var msg = String(ctx.message || ''), rec = ctx.rec && ctx.rec.n > 0 ? ctx.rec : null;
+   var msg = String(ctx.message || ''), rec = omwGpuRetryRec(ctx.rec, ctx.now);
    var early = typeof ctx.runMs === 'number' && ctx.runMs >= 0 && ctx.runMs < OMW_GPU_LOST_EARLY_MS;
    var full = ctx.rtMs >= 0 && ctx.rtMs < 10000;
    return {
-     retry: !rec || (rec.n < OMW_GPU_RETRY_MAX && ctx.now - rec.at >= OMW_GPU_RETRY_GAP_MS),
+     retry: !rec || (!!ctx.hidden && ctx.runMs >= OMW_GPU_LOST_EARLY_MS && rec.n < OMW_GPU_RETRY_MAX),
      lighter: !ctx.hidden && (/hung|hang\b|timeout detection/i.test(msg) || early || full),
      snap: /allocation size \(\d+\) is smaller than the image requires/i.test(msg),
      why: full ? 'rt-oom-lost' : 'device-lost'
@@ -2722,13 +2797,15 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      contact:    { q: /[?&]contact=([01])(?:&|#|$)/, tiers: 'mid high', igpu: false, cfg: /^web contact shadows = true$/m },
      distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m },
      seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sea state = [12]$/m },
-     shore:    { q: /[?&]shore=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web shore tint = true$/m },
+     shore:    { q: /[?&]shore=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web shore tint = true$/m },
      stars:    { q: /[?&]stars=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web star field = true$/m },
      grasstint: { q: /[?&]grasstint=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ground tint = true$/m },
      wind: { q: /[?&]wind=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web wind sway = true$/m },
      ownstage: { q: /[?&]ownstage=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^object paging script state = true$/m },
      todease: { q: /[?&]todease=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ease time of day = true$/m },
-     blizzard: { q: /[?&]blizzard=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web blizzard anchor = true$/m }
+     blizzard: { q: /[?&]blizzard=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web blizzard anchor = true$/m },
+     mirror: { q: /[?&]mirror=([01])(?:&|#|$)/, tiers: '', igpu: false, cfg: /^web reflection distance = [1-9]/m },
+     farlamps: { q: /[?&]farlamps=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^object paging lamps = true$/m }
    };
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
@@ -2995,6 +3072,30 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  (function(){
    var store = function(op, k, v){ try { return op === 'get' ? localStorage.getItem(k) : op === 'set' ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) { return null; } };
    var sess = function(op, k, v){ try { return op === 'get' ? sessionStorage.getItem(k) : op === 'set' ? sessionStorage.setItem(k, v) : sessionStorage.removeItem(k); } catch (e) { return null; } };
+   var markTab = function(why){ sess('set', 'opentes3.gpuFallback', why); sess('set', 'opentes3.gpuFallbackAt', String(Date.now())); };
+   var retryRead = function(){ try { return JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null'); } catch (e) { return null; } };
+   var retryCount = function(now){ var r = omwGpuRetryRec(retryRead(), now); sess('set', 'opentes3.gpuRetry', JSON.stringify({ n: (r ? r.n : 0) + 1, at: now })); };
+   // Nobody was looking, or the computer slept until a moment ago: what is lost then is not the card's fault.
+   var beatAt = 0, wokeAt = 0;
+   var gpuAway = function(now){
+     try { if (document.visibilityState === 'hidden') return true; } catch (e) {}
+     return beatAt > 0 && (now - beatAt >= 20000 || (wokeAt > 0 && now - wokeAt < 60000));
+   };
+   // One timer while WebGPU runs: notices a sleep (a second that took 20), and a start nobody answers
+   // (finding 1314; seconds the page was free, so a long load does not count).
+   var gpuWatch = function(M){
+     if (typeof setInterval !== 'function') return;
+     var waiting = 0;
+     beatAt = Date.now();
+     setInterval(function(){
+       var now = Date.now();
+       if (now - beatAt >= 20000) wokeAt = now;
+       beatAt = now;
+       if (waiting < 0 || typeof M._omw_webgpu_state !== 'function') return;
+       waiting = M._omw_webgpu_state() === 1 ? waiting + 1 : -1;
+       if (waiting >= 30) { waiting = -1; window.omwWebGpuFail('start-failed', 'the graphics card did not answer in 30 s'); }
+     }, 1000);
+   };
    var lostCount = function(){ return Number(sess('get', 'opentes3.gpuLost')) || 0; };
    var engineVer = function(){ return typeof __ENGINE_VER === 'string' ? __ENGINE_VER : ''; }; // finding 821
    window.__omwRendererTelemetry = function(){ return omwRendererTelemetry(window.__omwRenderer); };
@@ -3003,7 +3104,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // player saying "try it", so this tab's failure record goes too.
    window.omwSetRenderer = function(r){
      if (r === 'webgpu' || r === 'webgl2') store('set', 'opentes3.renderer', r); else store('del', 'opentes3.renderer');
-     sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); store('del', 'opentes3.gpuFailed'); store('del', 'opentes3.gpuLostStrike'); store('del', 'opentes3.gpuRtRung');
+     sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt'); store('del', 'opentes3.gpuFailed'); store('del', 'opentes3.gpuLostStrike'); store('del', 'opentes3.gpuRtRung');
      sess('del', 'opentes3.gpuRetry'); store('del', 'opentes3.canvasSnap'); store('del', LIST_KEY);
      pendingClear(); store('del', PENDING_KEY);
      try { if (window.__omwSync) window.__omwSync(); } catch (e) {}
@@ -3100,8 +3201,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var policy = cachedPolicy();
      var req = omwRendererRequest(location.search, stored, policy, family);
      if ((sess('get', 'opentes3.gpuTabVer') || '') !== engineVer()) { // the tab runs another version now
-       sess('del', 'opentes3.gpuFallback');
+       sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt');
        sess('set', 'opentes3.gpuTabVer', engineVer());
+     }
+     // Finding 1312: a tab, and a browser that restores its tabs, lives for days: the mark is for this visit.
+     var markedAt = Number(sess('get', 'opentes3.gpuFallbackAt'));
+     if (markedAt > 0 && !(Date.now() - markedAt >= 0 && Date.now() - markedAt < OMW_GPU_RETRY_GAP_MS)) {
+       append('[renderer] webgpu failed in this tab ' + Math.round((Date.now() - markedAt) / 60000) + ' min ago (' + sess('get', 'opentes3.gpuFallback') + '): trying it again');
+       sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt');
      }
      var tabFailed = sess('get', 'opentes3.gpuFallback') || '';
      if (!tabFailed && req.want === 'webgpu' && req.source === 'policy') {
@@ -3116,7 +3223,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      pendingDeaths = !tabFailed && req.want === 'webgpu' ? omwBootPending(store('get', PENDING_KEY), Date.now(), tabId()) : 0;
      if (pendingDeaths >= 2) {
        tabFailed = 'boot-killed';
-       sess('set', 'opentes3.gpuFallback', tabFailed);
+       markTab(tabFailed);
        store('del', PENDING_KEY);
      }
      var finish = function(req, dec, probe){
@@ -3197,15 +3304,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      failing = true;
      pendingClear();
      r.failed = why;
-     sess('set', 'opentes3.gpuFallback', why);
+     markTab(why);
      if (r.source === 'policy') {
        // OT3-1063 finding 267: only a hang-like or repeated loss is the machine's (omwGpuFailVerdict).
-       var nowMs = Date.now(), strike = null, hidden = false;
+       var nowMs = Date.now(), strike = null;
        try { strike = JSON.parse(store('get', 'opentes3.gpuLostStrike') || 'null'); } catch (e) { strike = null; }
        if (strike && String(strike.ver || '') !== engineVer()) strike = null;
-       try { hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden'; } catch (e) { hidden = false; }
        var verdict = omwGpuFailVerdict(why, { message: detail, runMs: typeof r.at === 'number' ? nowMs - r.at : -1,
-         hidden: hidden, strikeAt: strike && strike.at, now: nowMs });
+         hidden: gpuAway(nowMs), strikeAt: strike && strike.at, now: nowMs });
        if (verdict === 'remember') { store('set', 'opentes3.gpuFailed', JSON.stringify({ why: why, at: nowMs, ver: engineVer() })); store('del', 'opentes3.gpuLostStrike'); }
        else if (verdict === 'strike') store('set', 'opentes3.gpuLostStrike', JSON.stringify({ at: nowMs, ver: engineVer() }));
      }
@@ -3347,6 +3453,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      try { ok = M._omw_webgpu_start(); } catch (e) { append('[gpu] start threw: ' + e, 'err'); }
      // #canvas now belongs to WebGPU, so a refusal would leave the player a black screen.
      if (!ok) window.omwWebGpuFail('start-refused', 'see [gpu] lines above');
+     else gpuWatch(M);
    };
    // The engine calls this from its device-lost callback (not for a deliberate destroy). Same
    // overlay as a lost WebGL context; the reload lands on WebGPU again, or on WebGL2 when that was
@@ -3358,15 +3465,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      if (window.__omwRenderer) window.__omwRenderer.lost = n;
      append('[gpu] device lost (WebGPU context lost) reason=' + reason + ' n=' + n + ' ' + String(message || '').slice(0, 200), 'err');
      listLost();
-     var r = window.__omwRenderer, rt = window.__omwRt, now = Date.now(), rec = null, hidden = false;
+     var r = window.__omwRenderer, rt = window.__omwRt, now = Date.now(), away = gpuAway(now);
      if (failing || !r || r.chosen !== 'webgpu') return;
-     try { rec = JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null'); } catch (e) { rec = null; }
-     try { hidden = document.visibilityState === 'hidden'; } catch (e) {}
-     var detail = 'reason=' + reason + ' ' + String(message || '').slice(0, 160);
-     var plan = omwGpuLostPlan({ message: message, runMs: typeof r.at === 'number' ? now - r.at : -1, hidden: hidden,
-       rtMs: rt && rt.at ? now - rt.at : -1, rec: rec, now: now });
+     var detail = 'reason=' + reason + (away ? ' away' : '') + ' ' + String(message || '').slice(0, 160);
+     var plan = omwGpuLostPlan({ message: message, runMs: typeof r.at === 'number' ? now - r.at : -1, hidden: away,
+       rtMs: rt && rt.at ? now - rt.at : -1, rec: retryRead(), now: now });
      if (!plan.retry) return window.omwWebGpuFail(plan.why, detail, 'Graphics context lost');
-     sess('set', 'opentes3.gpuRetry', JSON.stringify({ n: (rec && rec.n > 0 ? rec.n : 0) + 1, at: now }));
+     retryCount(now);
      if (plan.snap) store('set', 'opentes3.canvasSnap', String(now));
      var mask = (rt ? rt.mask : 0) | (plan.lighter ? OMW_RT_LIGHTER : 0);
      if (plan.lighter) rtKeep(mask);
@@ -3382,15 +3487,26 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    function gpuFull(detail){
      if (failing) return;
      listLost();
-     var rt = window.__omwRt, now = Date.now(), rec = null;
-     try { rec = JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null'); } catch (e) { rec = null; }
-     var plan = omwGpuLostPlan({ message: detail, runMs: -1, hidden: false, rtMs: 0, rec: rec, now: now });
+     var rt = window.__omwRt, now = Date.now();
+     var plan = omwGpuLostPlan({ message: detail, runMs: -1, hidden: false, rtMs: 0, rec: retryRead(), now: now });
      if (!plan.retry) { window.omwWebGpuFail('gpu-oom', detail); return; }
-     sess('set', 'opentes3.gpuRetry', JSON.stringify({ n: (rec && rec.n > 0 ? rec.n : 0) + 1, at: now }));
+     retryCount(now);
      var mask = (rt ? rt.mask : 0) | OMW_RT_LIGHTER;
      rtKeep(mask);
      append('[renderer] webgpu out of memory (' + detail + ') -- reloading on webgpu, lighter (R' + omwRtRung(mask) + ')', 'err');
      gpuReloadSame('Adjusting graphics', 'Your graphics card is short of memory. Your game is safe. Reloading with lighter graphics…');
+   }
+   // Finding 1311: a pipeline that could not be built or a burst of refused frames is no failure of the card,
+   // and often a moment's: WebGPU starts anew once, like after a lost device; only when it comes again within
+   // OMW_GPU_RETRY_GAP_MS does this tab go on with WebGL2.
+   function gpuBroken(why, detail){
+     if (failing) return;
+     listLost();
+     var now = Date.now();
+     if (!omwGpuLostPlan({ message: '', runMs: -1, hidden: false, rtMs: -1, rec: retryRead(), now: now }).retry) { window.omwWebGpuFail(why, detail); return; }
+     retryCount(now);
+     append('[renderer] webgpu failed: ' + why + ' (' + detail.slice(0, 200) + ') -- reloading on webgpu', 'err');
+     gpuReloadSame('Restarting the graphics', 'The graphics stopped working for a moment. Your game is safe. Reloading…');
    }
    // The engine's uncaptured-error callback (omw_webgpu.cpp onUncapturedError); the engine has
    // already printed the error itself as a [gpu] error line.
@@ -3401,9 +3517,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      r.gpuErr = (r.gpuErr | 0) + 1;
      if (type === 3) gpuFull(String(message || '').slice(0, 160));
      else if (omwGpuErrorFatal(type, message))
-       window.omwWebGpuFail('gpu-errors-pipeline', 'type=' + type + ': ' + String(message || '').slice(0, 160));
+       gpuBroken('gpu-errors-pipeline', 'type=' + type + ': ' + String(message || '').slice(0, 160));
      else if (omwGpuErrorTrip(errTimes, Date.now(), OMW_GPU_ERROR_LIMIT))
-       window.omwWebGpuFail('gpu-errors', errTimes.length + ' in ' + (OMW_GPU_ERROR_LIMIT.windowMs / 1000) + ' s, last type='
+       gpuBroken('gpu-errors', errTimes.length + ' in ' + (OMW_GPU_ERROR_LIMIT.windowMs / 1000) + ' s, last type='
          + type + ': ' + String(message || '').slice(0, 160));
    };
    // The engine asked for an adapter/device/surface after the page chose WebGPU and did not get
@@ -4911,6 +5027,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            'distant terrain = ' + (/[?&]dt=0/.test(location.search) ? 'false' : 'true') + '\n' +  // QuadTree LOD: radial terrain+statics to the view distance (else only the 3x3 active cells render = square boundary). ?dt=0 disables (QA)
            'object paging = true\n' +
            (__outdoor('ownstage') ? 'object paging script state = true\n' : '') + // OT3-2064: far buildings of the player's own quest stage only
+           (__outdoor('farlamps') ? 'object paging lamps = true\n' : '') + // OT3-1406 (off until the maintainer's yes): a town's lamp posts from afar
            'object paging active grid = true\n' +
            'object paging min size = ' + (__distland ? '0.003' : TIER.minSize) + '\n' +   // render/merge the distant backdrop rocks + trees
            // Merge factor: how aggressively object paging batches statics into single merged
@@ -4947,10 +5064,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            'shader = true\n' +                     // real water shader (reflections/refractions)
            // reflection detail: 0=sky only (no scene geometry re-rendered into the reflection),
            // 2=statics+terrain, 3=World, 4=Objects, 5=Groundcover. Higher = more draw calls in the
-           // reflection pass (CPU cost). DEFAULT 0 for now: reflecting the dark near-shore bank produced
-           // an ugly dark band at the waterline, so we reflect only the sky (clean, vanilla-like) until
-           // that's tuned. ?refldetail=N to opt geometry reflections back in (e.g. 3 = World).
-           'reflection detail = ' + ((/[?&]refldetail=(\d+)/.exec(location.search)||[])[1] || (/[?&]norefl=1\b/.test(location.search) ? '0' : '0')) + '\n' +
+           // reflection pass (CPU cost). DEFAULT 0 for that cost; the dark band at the waterline that
+           // first cut it to the sky was a wrong clip plane (OT3-1016, fixed). ?mirror=1 below turns 2 on. ?refldetail=N to opt geometry reflections back in (e.g. 3 = World).
+           'reflection detail = ' + ((/[?&]refldetail=(\d+)/.exec(location.search)||[])[1] || (__outdoor('mirror') && !/[?&]norefl=1\b/.test(location.search) ? '2' : '0')) + '\n' +
+           // OT3-2417 (off until the maintainer's yes on the A/B pair; ?mirror=1): the banks, houses and trees within
+           // 8192 units in the water, instead of the pale sky where they stand. The land and buildings nearby are drawn twice.
+           (__outdoor('mirror') ? 'web reflection distance = 8192\n' : '') +
            'refraction = ' + (/[?&]norefr=1\b/.test(location.search) ? 'false' : 'true') + '\n' +   // ?norefr=1 disables refraction (QA isolation).
            // rtt size 1024 (was 512): sharper reflection/refraction (max-fidelity default). GPU cost
            // only (we're CPU-bound), and water.frag's reflectionBlur is rtt-aware (~3 texels) so the
@@ -4967,7 +5086,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            'web caustics = ' + (/[?&]caustics=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.caustics ? 'true' : 'false')) + '\n' +
            'web water colour = ' + (/[?&]uwcolor=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? '2' : '0') : String(REALWATER_TIER_DEFAULTS ? TIER.waterColour : Math.min(TIER.waterColour, 1))) + '\n' +
            'web shore foam = ' + (/[?&]foam=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.foam ? 'true' : 'false')) + '\n' +
-           // OT3-2067: lighter shallows and a soft waterline, mid and high (low has no refraction colour to tint).
+           // OT3-2067: lighter shallows and a soft waterline (low has no refraction colour to tint). Off until the maintainer's
+           // yes on the A/B pair: it lays a fifth of the water's colour over the floor, which makes clear shallows paler. ?shore=1.
            'web shore tint = ' + (__outdoor('shore') ? 'true' : 'false') + '\n' +
            // OT3-2066 (off until the maintainer's yes on the A/B pair; ?seastate=1): the waves follow the
            // weather's wind on every tier (arithmetic only); mid and high also
@@ -7365,6 +7485,16 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
     // OT3-1549: wasmFetched/dataEnd (+ wasmKB/dataKB) from resource timing, before the [boot] line.
     try { var RM = omwBootResourceMarks(performance.getEntriesByType ? performance.getEntriesByType('resource') : []);
       Object.keys(RM).forEach(function(k){ if (window.__omwBoot && window.__omwBoot[k] === undefined) window.__omwBoot[k] = RM[k]; }); } catch (e) {}
+     // Finding 1093: stored settings the engine can read. Here, because defaults.bin is in the file system by now and
+     // main() has not begun. Decoded from the bytes: FS's own utf8 reader stops at a NUL, the engine's does not.
+     try {
+       var ucfgR = String(ENV.XDG_CONFIG_HOME || '') + '/openmw/settings.cfg';
+       if (FS.analyzePath(ucfgR).exists) {
+         var dflt = ''; try { dflt = atob(FS.readFile('/defaults.bin', {encoding:'utf8'})); } catch (e) {}
+         var rd = omwReadableSettings(new TextDecoder().decode(FS.readFile(ucfgR)), dflt);
+         if (rd.dropped) { FS.writeFile(ucfgR, rd.txt); append('[cfg] ' + rd.dropped + ' unreadable line(s) of the stored settings dropped', 'err'); }
+       }
+     } catch (e) { append('[cfg read err] ' + e, 'err'); }
      // OT3-255: an opted-in WebGPU boot starts the engine's WebGPU device here, before main()
      // creates the GL context (no-op for WebGL2, the default).
      try { if (window.omwRendererEngineReady) window.omwRendererEngineReady(Module); } catch (e) { append('[gpu] ' + e, 'err'); }
@@ -8524,14 +8654,33 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // BOUNDED: three rescues per ten minutes, per tab. A server refusing every fresh ticket
   // is a real refusal (ban, dead session) and must surface as the Failed modal — which it
   // does, because an unanswered ask times out in Lua (net.tick) and fails the old way.
+  //
+  // Finding 1259: 'here' = the game has not joined yet and only its ticket is too old (a download or a wait in
+  // line longer than 15 minutes). The running game takes the new one (mp.getLoginTicket): no reload, which on a
+  // slow line was a second start of minutes, and for a player in line the loss of the place they had waited for.
   (function watchTicketRescue(){
     var seen = '';
+    async function ticketHere(target, why){
+      mpLog('[mp] ' + why + ' — minting a fresh ticket for the running game');
+      for (var i = 0; i < 3; i++) {
+        if (i) await new Promise(function(res){ setTimeout(res, 1500); });
+        try {
+          var u = new URL(target);
+          var r = await fetch((u.protocol === 'wss:' ? 'https:' : 'http:') + '//' + u.host + '/auth/ticket', { method: 'POST',
+            headers: { authorization: 'Bearer ' + window.__omwLockerToken }, signal: AbortSignal.timeout(10000) });
+          if (r.ok) { window.__omwLoginTicket = (await r.json()).ticket || ''; return; }
+          if (r.status < 500) break; // a session that ran out: net.lua's deadline says "sign in again"
+        } catch (e) { /* timed out or unreachable: once more */ }
+      }
+      mpLog('[mp] no fresh ticket for the running game', 'err');
+    }
     setInterval(function(){
       var want = String(window.omw.state.needFreshTicket || '');
       if (!want || want === seen) return;
       seen = want;
       var target = want.split('|')[1] || '';
       var why = want.split('|')[2] || 'auth dead-end';
+      if (want.split('|')[3] === 'here') { ticketHere(target, why); return; }
       if (!target) { mpLog('[mp] auth rescue asked with no target — ignoring', 'err'); return; }
       var RKEY = 'opentes3-sso-rescues';
       var now = Date.now(), hist = [];
@@ -9268,6 +9417,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // Set by the chargen gate below; chat exists only once the character does.
   var chatReady = false;
   var netHold = false;
+  // Finding 1258: a wait for a place can last many minutes with nothing to play meanwhile, so it has the screen
+  // to itself. It said "The server is restarting", and after 45 s "Could not join the world".
+  var lineShown = '';
+  function showInLine(words){ window.__omwLoading.show('Waiting for a place in the world', words); }
   var sEl = document.getElementById('omw-social'), sBody = document.getElementById('omw-social-body');
   var sNav = document.getElementById('omw-nav'), sAvail = document.getElementById('omw-avail');
   var sStatus = document.getElementById('omw-social-status');
@@ -11150,6 +11303,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // While a restart/recovery is flagged, anything short of 'Joined' still holds the screen.
     var mpSt = (m.state || '');
     var restartFlagged = String(window.omw.state.serverRestarting || '') === '1' || String(window.omw.state.serverRecovering || '') === '1';
+    // Finding 1258: in line for a place, in the server's own words (which place in line), renewed with every dial.
+    var inLine = mpSt === 'Joined' ? '' : String(window.omw.state.worldQueue || '');
+    if (inLine && netHold && (inLine !== lineShown || !window.__omwLoading.up())) { lineShown = inLine; showInLine(inLine); }
+    if (!inLine) lineShown = '';
     var wantHold = mpSt === 'Reconnecting' || (restartFlagged && mpSt !== 'Joined' && mpSt !== '');
     if (wantHold !== netHold) {
       netHold = wantHold;
@@ -11169,6 +11326,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         if (String(window.omw.state.serverRecovering || '') === '1') {
           if (everJoinedOnce || window.__omwLoading.up()) window.__omwLoading.show('The world is recovering', 'Its simulation is restarting. You will be let in automatically…');
           else setStatus('The world is recovering. You will be let in automatically…');
+        } else if (inLine) { lineShown = inLine; showInLine(inLine);
         } else if (String(window.omw.state.serverRestarting || '') === '1') {
           window.__omwLoading.show('The server is restarting', 'Putting you back in…');
         } else if (everJoinedOnce) { /* OT3-1034: a plain drop is quiet; netLostWatch puts the screen up after NET_QUIET_MS */ }
@@ -11190,7 +11348,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         if (!window.__omwMPSettling) window.__omwLoading.hide(); // OT3-1034: and no "Reconnected." line
         // Back in. Consume the restart flag so an ordinary drop later is not still blamed on a
         // restart that finished minutes ago.
-        if (mpSt === 'Joined') { try { window.omw.state.serverRestarting = ''; window.omw.state.serverRecovering = ''; } catch (e) {} }
+        if (mpSt === 'Joined') { try { window.omw.state.serverRestarting = ''; window.omw.state.serverRecovering = ''; window.omw.state.worldQueue = ''; } catch (e) {} }
       }
     }
     // A request or invite that arrived through the 10 s snapshot (the sender is in another

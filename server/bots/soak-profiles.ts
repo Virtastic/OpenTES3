@@ -100,7 +100,32 @@ const QUEST_IDS = 'ms_fargothring,da_boethiah,bm_smugglers,c3_destroydagoth';
 const quests = (name: string, spec: string, n: number, m: number): SoakStep =>
   ({ name, kind: 'isolation', bots: n, args: ['--isolation', '--iso-quests', QUEST_IDS, '--groups', spec, '--layout', 'cluster', '--bots', String(n), '--minutes', String(m), '--no-join-probe', '--admin-token', 'auto'] });
 
+/** The Christmas release (OT3-2245): 256 players. `t`: everybody in the towns new players come to. `e`: an evening, as assumed
+ *  and not measured: 30 % where everybody arrives, 28 % in two towns and at quest places, 42 % over 25 separate areas. */
+export const XMAS_TOWNS: Readonly<Record<number, string>> = { 100: 'seyda:40,balmora:32,vivecfq:22,questcells:6', 200: 'seyda:80,balmora:64,vivecfq:44,questcells:12', 256: 'seyda:104,balmora:82,vivecfq:55,questcells:15' };
+export const XMAS_EVENING: Readonly<Record<number, string>> = { 100: 'seyda:30,balmora:15,vivecfq:8,questcells:5,spread25:42', 200: 'seyda:60,balmora:30,vivecfq:16,questcells:10,spread25:84', 256: 'seyda:77,balmora:38,vivecfq:21,questcells:12,spread25:108' };
+/** One quest of the main story, each guild, house, temple and cult, the writs, the vampires, both expansions and the colony. */
+export const FACTION_QUESTS = ['a1_6_addhiranirrinformant', 'b1_unifyurshilaku', 'fg_khajiitbounty', 'mg_stopcompetition', 'tg_ss_greedyslaver', 'il_gnisisblight',
+  'tt_falseincarnate', 'ic15_missing_limeware', 'eb_shipment', 'hh_disguisedarmor', 'hr_calderacorrupt', 'ht_theranaclothes', 'mt_writyasalmibaal',
+  'va_vampcountess', 'ms_hatandskirt', 'da_sheogorath', 'tr_killgoblins', 'bm_retribution', 'co_12a'] as const;
+const factions = (s: SoakStep): SoakStep => ({ ...s, args: [...s.args, '--iso-journal', FACTION_QUESTS.join(',')] });
+
 export const PROFILES: Record<string, SoakProfile> = {
+  xmas: {
+    name: 'xmas',
+    about: '100, 200 and 256 players with quests of every faction, the live cap and valve (256, 72/0.9): t = the towns, e = an evening over 28 areas, eq = the same with the queue and no quests (for one peer)',
+    config: 'playtest',
+    minutes: 6,
+    gates: GATES,
+    isolation: false,
+    overrides: { server: { maxPlayers: 256 }, simPeer: { admitHeldCellsPerPeer: 72, admitMinSimReal: 0.9 } },
+    scale: SCALE_GATES,
+    capacity: (m) => [
+      ...[100, 200, 256].map((n) => factions(quests(`t${n}`, XMAS_TOWNS[n]!, n, m))),
+      ...[100, 200, 256].map((n) => factions(quests(`e${n}`, XMAS_EVENING[n]!, n, m))),
+      queued(groups('eq256', XMAS_EVENING[256]!, 256, m)),
+    ],
+  },
   // Section 4.3 of the audit: "ten testers in one town" is the unmeasured case. town10 is that;
   // town30 is the whole invite list ([server] maxPlayers = 30) in the same cell; the other two
   // are the list spread over the map and split half and half.

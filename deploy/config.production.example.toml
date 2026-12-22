@@ -67,9 +67,10 @@ dashboardToken = ""              # sign in to the dashboard with an account
 # requireTotp = false            # = default
 
 [server]
-# OT3-308 (docs/CAPACITY-2026-11-16.md): 30 is the largest population measured with the sim peer
-# (30 in one town: sim/real 1.0; 30 spread over 20 cells: 0.61). The checker WARNs above 48.
-maxPlayers = 30
+# 256: the maintainer's decision for the release (2026-12-22; DECISIONS-V2 OT3-535 decision 9). Heads only: the
+# admission valve below keeps the world at real speed, so it must stay on. Measured so far: 100 in shared towns at
+# full speed on one peer (docs/CAPACITY-2026-11-16.md). The checker WARNs below 256.
+maxPlayers = 256
 
 [simPeer]
 # OT3-308 admission valve: a peer at 72 held cells (8 separate 3x3 grids) or under 0.9 sim/real

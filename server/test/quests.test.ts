@@ -13,6 +13,7 @@ import type { DeepPartial, Config } from '../src/config';
 import { TestClient, tmpDataDir } from './helpers';
 import { daysPassed } from '../src/core/worldtime';
 import { recentLogs } from '../src/log';
+import type { JsLike } from '../src/proto/lser';
 
 const NPC_REF = { __refnum: { index: 300, contentFile: 0 } };
 const NPC2_REF = { __refnum: { index: 301, contentFile: 0 } };
@@ -278,6 +279,42 @@ test('a persuasion claim moves the modifier a bounded step from the conversation
   assert.ok(back.personal >= 50 && back.personal < 60, `an instant +100 is kept as one step (kept ${back.personal})`);
   assert.equal(back.disposition, back.personal, 'the absolute value moves with the modifier (base 0 here)');
   assert.ok(recentLogs(500, 'actor.disposition_bounded').length > 0, 'the clamp is logged');
+});
+
+// OT3-1063 finding 732: a line can change how well the merchant himself trades (Elbert Nermarc after MS_ScrollSales:
+// SetMercantile 5; Gadayn Andarys: +50, -50, -30). Every price is worked out on the player's own page, and nothing kept it.
+test("732: a merchant's Mercantile changed by a line is the talker's own, and is there again at the next visit", async (t) => {
+  const { server } = await boot(t);
+  const { a, b } = await twoInCell(server);
+  const talk = async (body: Record<string, JsLike>) => {
+    a.inbox.events.length = 0;
+    a.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: true });
+    await a.waitEvent('DialogueLockResult');
+    a.sendEvent('ActorDisposition', { ref: NPC_REF, cellKey: '0,0', epoch: 0, ...body });
+    a.inbox.events.length = 0;
+    a.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: false });
+    await a.waitEvent('DialogueLockResult');
+  };
+  const visit = async (c: TestClient) => {
+    c.sendCellChange('5,5', 0, 0, 0);
+    await c.waitEvent('PlayerCellChange');
+    c.inbox.events.length = 0;
+    c.sendCellChange('0,0', 0, 0, 0);
+    return (await c.waitEvent('ActorDisposition', (v) => (v as { own?: number }).own !== undefined)).value as { mc?: number; personal?: number };
+  };
+  await talk({ disposition: 40, mod: 40, mc: 5 });
+  assert.equal((await visit(a)).mc, 5, 'the discount is there at the next visit');
+  await talk({ disposition: 50, mod: 50 }); // a bribe says nothing of the skill
+  const later = await visit(a);
+  assert.deepEqual([later.mc, later.personal], [5, 50], 'a later bribe does not take the discount back');
+  for (const bad of [-1, 101, 'x', 5.5]) await talk({ disposition: 60, mod: 60, mc: bad });
+  assert.equal((await visit(a)).mc, 5, 'a skill no line can set is refused');
+  b.sendCellChange('5,5', 0, 0, 0);
+  await b.waitEvent('PlayerCellChange');
+  b.inbox.events.length = 0;
+  b.sendCellChange('0,0', 0, 0, 0);
+  await b.waitEvent('PlayerCellChange');
+  assert.equal(b.inbox.events.filter((e) => e.name === 'ActorDisposition').length, 0, "a friend's prices stay their own");
 });
 
 test('dialogue lock', async (t) => {

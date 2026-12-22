@@ -131,6 +131,7 @@ export class Data {
       case 46: return mine && mine.rank > 0 ? 1 : 0;
       case 47: return (mine?.rank ?? 0) - 1 - (npc.rank ?? 0);
       case 48: return 1;
+      case 60: return c.globals['pcvampire'] === 1 ? 1 : 0;
       case 61: return 10;
       case 63: return c.talked.has(npc.id) ? 1 : 0;
       case 67: return this.fights.get(npc.id) ?? 30;
@@ -436,6 +437,7 @@ export class ModelClient {
   private setGlobal(name: string, value: number): void {
     if (this.me.globals[lc(name)] === value) return;
     this.me.globals[lc(name)] = value;
+    this.state['globalVars'] = JSON.stringify(this.me.globals);
     this.tc.sendEvent('GlobalVarUpdate', { name: lc(name), value });
   }
   private setLocal(npc: string, name: string, value: number): void {
@@ -561,6 +563,13 @@ export class ModelClient {
       case 'setreputation': if (ref === 'player') me.reputation = num(0); return;
       case 'setpccrimelevel': me.crime = num(0); return;
       case 'modpccrimelevel': me.crime = Math.max(0, me.crime + num(0)); return;
+      case 'startscript': { // the game's Vampire_<Clan>_PC; other scripts are the plan's to report
+        const clan = /^vampire_(aundae|berne|quarra)_pc$/.exec(lc(a[0]))?.[1];
+        if (!clan) { this.note('not done by the model: startscript'); return; }
+        this.setGlobal('PCVampire', 1);
+        this.setGlobal('VampClan', ['aundae', 'berne', 'quarra'].indexOf(clan) + 1);
+        return;
+      }
       case 'enable': case 'disable': if (who) this.show(who, op === 'enable', self); return;
       case 'positioncell': { const cell = lc(a.slice(4).join(' ')), p = [num(0), num(1), num(2)]; if (ref === 'player') await this.go(cell, p); else if (who) { this.movedTo.set(who, { cell, pos: p }); this.version++; } return; }
       case 'position': { const p = [num(0), num(1), num(2)], cell = cellAt(p[0]!, p[1]!); if (ref === 'player') await this.go(cell, p); else if (who) { this.movedTo.set(who, { cell, pos: p }); this.version++; } return; }

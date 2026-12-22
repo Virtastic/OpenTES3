@@ -198,6 +198,10 @@ NPC_, FACT and CELL records, per journal:
    `advancement` INFO with PCRaiseRank under RankRequirement 3; the FACT table's attributes,
    skills and reputation are the seams); per faction with a PCClearExpelled line, a
    **readmission** (PCExpell is the seam, the paid line is played).
+   Since OT3-2308 and OT3-2378 the planner also meets three things a player meets by playing: another
+   quest's line that would answer first is moved past by a journal seam; a speaker whose own script hides
+   them until another quest's stage is met at that stage (Constans Atrius, CO_9 10); and a line for
+   vampires only is asked as one (`vampire`: the game's own Vampire_<Clan>_PC script).
 6. Per cell a step stands in, a content ref to run a script line on (a door first): the
    runner travels with `mwscript:<that ref>:Player->PositionCell` (or `Position` outdoors).
 
@@ -592,9 +596,9 @@ the data before a run (`_qmestimate.mjs`; pair = `PAIR_FACTOR` x solo, the f8a77
 | `houses` | 133 | 130 | 450 | 2.0 h | 4.1 h |
 | `imperial` | 144 | 139 | 294 | 1.5 h | 3.1 h |
 | `tribunal` | 59 | 57 | 264 | 1.1 h | 2.2 h |
-| `bloodmoon` | 67 | 67 | 395 | 1.6 h | 3.2 h |
-| `misc` | 105 | 102 | 381 | 1.7 h | 3.4 h |
-| **total** | 772 | 755 | 2473 | 11.2 h | 22.8 h |
+| `bloodmoon` | 67 | 67 | 398 | 1.6 h | 3.2 h |
+| `misc` | 105 | 102 | 380 | 1.7 h | 3.4 h |
+| **total** | 772 | 755 | 2475 | 11.2 h | 22.9 h |
 
 The full-game coverage map, with the commands for the coordinator, is docs/FULLGAME-COVERAGE.md.
 
@@ -628,6 +632,83 @@ cat quest-matrix/full-<head>/summary.txt quest-matrix/full-<head>-classes/summar
 - The exit status is 0 only when every slice wrote its JSON and no slice leaked.
 
 Then persuasion and message boxes in the bot, which turn some `unsupported` seams into steps.
+
+### The fast matrix (OT3-2185 to OT3-2188): the same plans in hours, not days
+
+The slices above give every plan a new character and a new browser: about 34 h for both modes. In the
+kept f8a771dc runs a third of the time was browser starts and about half of the rest fixed waits.
+`s2073-quest-matrix-fast.mjs` plays the same plans with the same steps (it calls s710's `playStep`):
+
+- **About ten plans to a character.** `server/tools/quest-foot.mjs` reads from the game data what each plan
+  changes (journal, globals, ranks, items, deaths, topics) and what each plan's lines ask for. Two plans
+  that can feel each other are never on one character. A plan that moves the clock, takes a follower or
+  makes a vampire is the last on its character. 755 plans fit 137 characters.
+- **Six browsers in one world**, each on its own quests, as players are; three pairs in `pair`. In a pair
+  each leads one plan while it follows the other's one step behind.
+- **Waits end on what the page says**, not on time. s710 keeps the times its kept runs were measured with.
+- **A block in company is not a verdict.** The plan is played again by a new character, and that counts. A
+  plan whose browser died is played once more. Nothing else is repeated.
+- **One file per plan** (`<out>/<mode>/<plan>.json`), so a run stops at its time and the next goes on.
+- After every step: nobody else's journal or purse moved. One leak fails the run.
+
+```
+cd <pinned sweep worktree>                     # npm ci --include=dev in server/ first (CLAUDE.md "Sweeps")
+export ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2
+bash ci/jenkins/run-quest-matrix.sh --fast --estimate                       # the hours of what is left
+bash ci/jenkins/run-quest-matrix.sh --fast --merge-only                     # the reports of what is there, nothing is played
+QUEST_LIMIT=12 bash ci/jenkins/run-quest-matrix.sh --fast --modes solo --minutes 20 --slices 1   # does it run at all
+bash ci/jenkins/run-quest-matrix.sh --fast --model --modes solo             # the CPU model first, then all solo
+bash ci/jenkins/run-quest-matrix.sh --fast --modes pair --tiers "1 2"       # never played by the matrix
+bash ci/jenkins/run-quest-matrix.sh --fast --modes pair                     # the rest
+```
+
+The same command goes on where it stopped; `--slices n` stops after n slices of `--minutes` (110).
+Output: `quest-matrix/fast-<head>/`, `report-<mode>.md` and `summary.txt` there. A new head is a new folder.
+
+**Order.** Tier 1: never played by a kept matrix run, and its code changed since 2026-12-04 (the audits in
+`docs/quest-audit/` that name a fix, and plans with deaths, escorts or quest scripts). Tier 2: never
+played. Tier 3: played, changed since. Tier 4: the rest. Inside a tier, plans sorted by place.
+
+**Time.** `--estimate` uses assumed step times until ten plans were played in that folder, then their own
+pace. Assumed: 1.0 h solo, 2.2 h pair. If no step gets faster than in f8a771dc: 1.4 h and 3.1 h. Not in
+either: plans played again alone, the wait for a shared victim to stand up again (2 game hours, about 4
+minutes), and what six browsers on one GPU cost. No fast run had been made when this was written.
+
+**The report** sorts every plan:
+
+| class | meaning |
+|---|---|
+| defect | a new character was stopped, alone. The last server lines are under it. Read these first |
+| company | stopped after other plans, passed alone: `quest-foot.mjs` missed a clash, or the server did |
+| runner | the browser, the machine or the runner failed twice |
+| plan | the plan's fault: without an engine the same step stops at the same line, so the original game answers so too |
+| original | nothing in the game data sets a stage (17 plans) |
+| open | not finished |
+
+**What the fast matrix cannot show that s710 can:** a fault that needs a character with nothing else in the
+journal (the plan alone is only played after a block); how a plan looks (480x270, low tier, no shadows);
+frame rates; the time a plan takes. What neither shows: walking there, finding the NPC, the fight at its
+real length, prices, and any stage a hook sets (`seams` in each result).
+
+### The matrix without an engine: `server/bots/questmodel.ts` (OT3-2187)
+
+All 772 plans against the real server with the retail phase tables, no Docker and no GPU: about 3 minutes
+solo and 6 in pairs. A connection speaks the client's protocol and answers a click with the line the
+retail rules give that character; a stand-in for the sim peer reports the deaths. `--model` above runs it.
+
+```
+cd server && sh tools/build-tables.sh ../play/mwdata /tmp/tables
+../ci/capped.sh 4 -- npx tsx bots/questmodel.ts --data-dir ../play/mwdata --tables /tmp/tables --out /tmp/model [--real-checks]
+```
+
+- **A pass proves** that the server takes, keeps and gives back every stage, global, rank and kill of the plan
+  for that character and no other (checked after each step and at a new login), and that the plan asks for
+  the lines the game's rules give. `--real-checks` runs the production anti-cheat instead of the harness
+  settings: a refusal there is an honest player refused.
+- **It proves nothing** about the engine, the client's Lua, the game's own scripts (their stages are written as
+  the plan says), walking, or fights. A pass here is never a pass of the matrix.
+- Of the 128 plans of f8a771dc solo, model and browser agreed on 123. Three stopped only in the browser, in
+  a fight or a script; two stopped only in the model.
 
 ## The original plan (kept for the reasoning)
 

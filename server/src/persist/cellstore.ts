@@ -190,6 +190,7 @@ interface PlacedObject {
    *  (them and party members following them); never on the wire. */
   owner?: { charId: string; at: number; by?: string; // by (finding 637): the character whose script asked, when it is not charId
     summon?: true; // finding 903: conjured by a private spawn; ends with the engine that ran the spell
+    owed?: true; // finding 890: a counted spawn killed while its character was away stands again for them
     pet?: true }; // finding 746: it follows, or has followed, the character it was made for
   /** OT3-805: a sim peer's summon of a phase-tagged actor: the summoner's phase keys. Listed and
    *  relayed only to viewers in one of them; never on the wire. Absent = every phase. */
@@ -344,6 +345,9 @@ export interface CellDoc {
   // `gifts` (finding 482): the items the actor's own death script put on each member's copy.
   // `fell` (finding 1140): where it fell; the body lies there whenever a member loads the cell.
   forkCorpses?: Record<string, CellDoc['containers'][string] & { chars: string[]; at: number; gifts?: Record<string, string[]>; fell?: { x: number; y: number; z: number; rotZ: number } }>;
+  // OT3-1063 (finding 1143): who killed here an NPC their quest had brought from another cell (`from`), and where
+  // it fell. What is on the body is the `containers` row of the same ref.
+  farBodies?: Record<string, Record<string, { from: string; x: number; y: number; z: number; rotZ: number; at: number }>>;
   // OT3-503 slice 7 (hub overflow, off by default): the cell lease epoch this world's own row of
   // a HUB cell was written under (core/hubcells.ts load: an own row stamped at or after the shared
   // doc's epoch is newer than it -- its publish failed).
@@ -466,6 +470,7 @@ function remapCellDoc(doc: CellDoc, idxMap: Map<number, number>): { changed: num
   rekey(doc.taken); rekey(doc.unlocked); rekey(doc.disarmed);
   rekey(doc.awayActors); rekey(doc.visitors); // OT3-1063 (finding 048)
   rekey(doc.forkCorpses); // OT3-1063 (finding 069)
+  rekey(doc.farBodies); // finding 1143
   rekey(doc.stuckArrows); // OT3-1063 (finding 295)
   const deleted: string[] = [];
   for (const k of doc.deleted) {
@@ -1185,6 +1190,10 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
   }
   if (doc.follows) {
     for (const [ref, f] of Object.entries(doc.follows)) if (gone(f.charId)) { delete doc.follows[ref]; n++; }
+  }
+  for (const [key, by] of Object.entries(doc.farBodies ?? {})) { // finding 1143
+    for (const id of Object.keys(by)) if (gone(id)) { delete by[id]; n++; }
+    if (Object.keys(by).length === 0) delete doc.farBodies![key];
   }
   for (const [key, fc] of Object.entries(doc.forkCorpses ?? {})) { // OT3-1063 (finding 069)
     const keep = fc.chars.filter((id) => !gone(id));

@@ -1320,10 +1320,10 @@ namespace MWMechanics
         bool murderHeardOutsidePhase = false;
         for (const MWWorld::Ptr& neighbor : neighbors)
         {
-            if (!canReportCrime(neighbor, victim, notWitnesses))
+            if (!canReportCrime(neighbor, victim, notWitnesses, player))
             {
                 if (type == OT_Murder && !victim.isEmpty() && neighbor != victim
-                    && canReportCrime(neighbor, victim, notWitnesses, true))
+                    && canReportCrime(neighbor, victim, notWitnesses, player, true))
                     murderHeardOutsidePhase = true;
                 continue;
             }
@@ -1375,7 +1375,7 @@ namespace MWMechanics
     }
 
     bool MechanicsManager::canReportCrime(const MWWorld::Ptr& actor, const MWWorld::Ptr& victim,
-        std::set<MWWorld::Ptr>& playerFollowers, bool ignorePhases)
+        std::set<MWWorld::Ptr>& playerFollowers, const MWWorld::Ptr& criminal, bool ignorePhases)
     {
         if (actor == getPlayer() || !actor.getClass().isNpc() || actor.getClass().getCreatureStats(actor).isDead())
             return false;
@@ -1385,6 +1385,12 @@ namespace MWMechanics
         // puppets are players; a runtime-spawned NPC puppet has no content file either).
         const ESM::RefNum actorRef = actor.getCellRef().getRefNum();
         if (MWMP::isAvatar(actorRef) || MWMP::isPlayerPuppet(actorRef))
+            return false;
+
+        // Finding 1300: nor is a figure from somebody else's story. A private copy (a ghost on this
+        // client, another phase's copy on the sim peer) shares no phase with the criminal: neither
+        // sees the other, whoever the victim is.
+        if (!ignorePhases && actor != victim && !MWMP::phasesMeet(actorRef, criminal.getCellRef().getRefNum()))
             return false;
 
         // OT3-270: a crime against an actor in one phase (a fork's variant) is seen and reported
@@ -1528,7 +1534,7 @@ namespace MWMechanics
         // Tell everyone (including the original reporter) in alarm range
         for (const MWWorld::Ptr& actor : neighbors)
         {
-            if (!canReportCrime(actor, victim, notWitnesses))
+            if (!canReportCrime(actor, victim, notWitnesses, player))
                 continue;
 
             // Will the witness report the crime?
@@ -1543,7 +1549,7 @@ namespace MWMechanics
 
         for (const MWWorld::Ptr& actor : neighbors)
         {
-            if (!canReportCrime(actor, victim, notWitnesses))
+            if (!canReportCrime(actor, victim, notWitnesses, player))
                 continue;
 
             NpcStats& observerStats = actor.getClass().getNpcStats(actor);
@@ -2345,6 +2351,9 @@ namespace MWMechanics
                 {
                     const ESM::RefNum neighborRef = neighbor.getCellRef().getRefNum();
                     if (MWMP::isAvatar(neighborRef) || MWMP::isPlayerPuppet(neighborRef))
+                        continue;
+                    // Finding 1300: nor is a figure from somebody else's story (canReportCrime).
+                    if (!MWMP::phasesMeet(neighborRef, actor.getCellRef().getRefNum()))
                         continue;
                 }
 

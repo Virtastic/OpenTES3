@@ -36,6 +36,10 @@
 #                quest200   70 Seyda Neen, 60 Balmora, 40 Vivec, 30 quest cells (54 held cells)
 #              Passes only with zero isolation violations, zero players capped to the base phase and scale100's
 #              per-slot gates. These bots cannot queue: one refused at entry fails the step.
+#   xmas       the Christmas release: maxPlayers 256, valve 72/0.9, 6 minutes each, container memory 6g (the live limit):
+#                t100 t200 t256   the towns and the quest cells, quests of every faction   (54 held cells: one peer)
+#                e100 e200 e256   an evening over 28 areas, the same quests                (about 260: --cluster only)
+#                eq256            the evening without quests, refused bots queue: one peer with --expect-queue
 #   Every profile's isolation step is iso24: --isolation, the image's (or PHASE_TABLES') real tables, 24 bots, 5 min.
 #
 # The playtest config: --config <config.toml>, default deploy/config.playtest.example.toml for the
@@ -161,6 +165,8 @@ fi
 # OT3-699 scale100: up to 5 slots + a spare at 100 players; the verdict's peer RSS gate (16 GB) must be what
 # fails a step, not the container's OOM killer.
 if [ "$PROFILE" = scale100 ] || [ "$PROFILE" = scale200 ] || [ "$PROFILE" = questcrowd ]; then SOAK_MEM="${SOAK_MEM:-18g}"; MIN_FREE_GB="${MIN_FREE_GB:-26}"; fi
+# The live container's own limit: a run that needs more has failed.
+if [ "$PROFILE" = xmas ]; then SOAK_MEM="${SOAK_MEM:-6g}"; MIN_FREE_GB="${MIN_FREE_GB:-14}"; fi
 if [ "$STAGE1" = 1 ] || [ "$STAGE2" = 1 ] || [ -n "$CLUSTER" ]; then SOAK_MEM="${SOAK_MEM:-6g}"; else SOAK_MEM="${SOAK_MEM:-3g}"; fi
 READY_TIMEOUT="${READY_TIMEOUT:-600}"
 if [ -n "$NETEM" ] && ! [[ "$NETEM" =~ ^[a-z0-9\ .%:/-]+$ ]]; then echo "--netem looks wrong: $NETEM" >&2; exit 2; fi
@@ -451,11 +457,12 @@ for s in "${STEPS[@]}"; do
   # The world server alone (dist/server.mjs, no gateway): the bots attach to its port and scrape
   # its /metrics directly. Passed as an explicit command, which the entrypoint runs verbatim after
   # its ownership repair and privilege drop; the image's own start is the gateway only (OT3-299).
-  # Same program, arguments and heap as the removed "single" mode ran.
+  # No heap flag: OMW_HEAP_MB is the GATEWAY's. The gateway starts a world without one (gateway/worlds.ts), so live a world
+  # has Node's own limit (about 2 GB in a 6 GB container), and a soak at 512 MB could die where the live world would not.
   CUR_C="$C"; run docker create --name "$C" --memory "$SOAK_MEM" --memory-swap "$SOAK_MEM" "${CPUARGS[@]}" \
     "${ENVARGS[@]}" -p "127.0.0.1:$PORT:8080" \
     -v "$V:/data" -v "$MWDATA_DIR:/data/gamedata:ro" "${PT[@]}" "$IMAGE" \
-    sh -c 'exec node --max-old-space-size="${OMW_HEAP_MB:-512}" dist/server.mjs --data /data --port 8080' >/dev/null
+    node dist/server.mjs --data /data --port 8080 >/dev/null
   run docker cp "$CFG" "$C:/data/config.toml"
   run docker start "$C" >/dev/null
   WANT_UP=1; case "$SPROF" in cluster4*|clusterN) WANT_UP="$REGIONS" ;; esac # OT3-501: every cluster slot, before a bot attaches

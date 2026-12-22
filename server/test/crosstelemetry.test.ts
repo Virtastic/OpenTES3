@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpDir } from './tmpdirs';
@@ -46,6 +46,59 @@ test('page: a window with crossings prints the delta split, and crossState when 
   assert.equal(tel(b, c), ' crossState=160');
   const d = snap({ n: 4, ms: 10500, sfs: 4650, nif: 2400.6, tex: 1700, phys: 380 }, '4:700');
   assert.equal(tel(c, d), ' crossN=1 crossMs=200 crossSfs=0 crossNif=0 crossTex=0 crossPhys=0');
+});
+
+// OT3-2405: at the first step off the prison ship 1.3 to 3.2 s of the longest frame had no name (live, 10 sessions).
+test('OT3-2405 page: the land, paging, objects, bodies and the place left are named when they took time', pageOpts, () => {
+  const { snap, tel } = lib();
+  const old = { n: 1, ms: 100, sfs: 0, nif: 10, tex: 5, phys: 3 };
+  const a = snap({ ...old, land: 10, page: 20, obj: 30, act: 40, out: 50, scr: 60 }, '');
+  const b = snap({ n: 2, ms: 2500, sfs: 0, nif: 410, tex: 105, phys: 203, land: 310, page: 620.4, obj: 230, act: 340, out: 50.2, scr: 160 }, '');
+  assert.equal(tel(a, b), ' crossN=1 crossMs=2400 crossSfs=0 crossNif=400 crossTex=100 crossPhys=200 crossLand=300 crossPage=600 crossObj=200 crossAct=300 crossScr=100');
+});
+
+const CPP = `
+#include <components/misc/crosstiming.hpp>
+#include <cstdio>
+using namespace Misc::CrossTiming;
+static void wait(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+int main() {
+  { Scope outside(Land); wait(5); } // no crossing: counts nothing
+  begin();
+  const Clock::time_point start = Clock::now();
+  { Scope land(Land); wait(20); { Scope page(Page); wait(30); { Scope nif(Nif); wait(40); } } }
+  { Scope act(Act); wait(10); }
+  end();
+  const double whole = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+  const double* ms = state().mMs;
+  double sum = 0; // counted twice, it would be over the whole
+  for (int i = 0; i < PhaseCount; ++i) sum += ms[i];
+  std::printf("%d%d%d%d %d%d%d\\n", ms[Land] >= 20, ms[Page] >= 30, ms[Nif] >= 40, ms[Act] >= 10, sum <= whole, ms[Obj] == 0.0, ms[Screen] == 0.0);
+}`;
+const header = join(ROOT, 'openmw', 'components', 'misc', 'crosstiming.hpp');
+const host = { skip: !existsSync(header) ? 'openmw/ is not part of the server image' : spawnSync('g++', ['--version'], { stdio: 'ignore' }).status !== 0 ? 'no host g++' : false };
+test('OT3-2405 engine: each part counts its own time only, a model read for the distant land as a model', host, () => {
+  const dir = tmpDir('crosstiming-');
+  writeFileSync(join(dir, 't.cpp'), CPP);
+  execFileSync('g++', ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', join(ROOT, 'openmw'), join(dir, 't.cpp'), '-o', join(dir, 't')], { stdio: ['ignore', 'pipe', 'pipe'] });
+  assert.equal(execFileSync(join(dir, 't'), { encoding: 'utf8' }).trim(), '1111 111');
+});
+
+test('OT3-2405 engine: the parts are timed where the work is, and sent', () => {
+  if (!existsSync(header)) return;
+  const app = join(ROOT, 'openmw', 'apps', 'openmw');
+  const sc = readFileSync(join(app, 'mwworld', 'scene.cpp'), 'utf8');
+  const grid = sc.slice(sc.indexOf('void Scene::changeCellGrid('), sc.indexOf('void Scene::addPostponedPhysicsObjects('));
+  const land = grid.indexOf('Misc::CrossTiming::Scope crossLand('), load = grid.indexOf('preloadTerrain(pos,'), paged = grid.indexOf('getPagedRefnums(');
+  assert.ok(land > 0 && land < load && load < paged, 'the land of the arrival is timed');
+  srcMatch(sc, /Misc::CrossTiming::Scope crossOut\(Misc::CrossTiming::Out\)/);
+  srcMatch(sc, /Scope crossBody\(\s*ptr\.getClass\(\)\.isActor\(\) \? Misc::CrossTiming::Act : Misc::CrossTiming::Obj\)/);
+  const paging = readFileSync(join(app, 'mwrender', 'objectpaging.cpp'), 'utf8');
+  srcMatch(paging, /Misc::CrossTiming::Scope crossPage\(Misc::CrossTiming::Page\)/);
+  // The engine's loading screen draws whole frames inside the load, and the browser shows none of them (finding 923).
+  const screen = readFileSync(join(app, 'mwgui', 'loadingscreen.cpp'), 'utf8');
+  srcMatch(screen, /if \(!needToDrawLoadingScreen\(\)\)\s*return;\s*const Misc::CrossTiming::Scope crossScreen\(Misc::CrossTiming::Screen\)/);
+  for (const k of ['land', 'page', 'obj', 'act', 'out', 'scr']) assert.ok(sc.includes(`c.${k} = (c.${k} || 0) + $`), `c.${k} is not sent`);
 });
 
 test('page: the telemetry line appends the crossing fields from __omwCross and state.crossState', pageOpts, () => {

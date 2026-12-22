@@ -642,6 +642,28 @@ namespace MWMP
         return !openedDoors().empty() && isAvatar(actor) && openedDoors().opened(door, keyOf(actor), lockLevel);
     }
 
+    namespace
+    {
+        std::string& ownCharacter()
+        {
+            static std::string sCharacter;
+            return sCharacter;
+        }
+    }
+
+    void setOwnCharacter(const std::string& character)
+    {
+        ownCharacter() = character;
+    }
+
+    std::string characterOf(ESM::RefNum actor, bool localPlayer)
+    {
+        if (localPlayer)
+            return ownCharacter();
+        const auto it = avatarKeys().find(actor);
+        return it == avatarKeys().end() ? std::string() : it->second;
+    }
+
     void setAvatarKey(ESM::RefNum avatar, const std::string& character)
     {
         if (character.empty())
@@ -1545,6 +1567,19 @@ namespace MWMP
     {
         return std::exchange(sSleptHours, 0.0);
     }
+
+    static std::vector<ESM::RefId> sRolledRegions;
+
+    void setRolledRegions(std::vector<ESM::RefId> regions)
+    {
+        sRolledRegions = std::move(regions);
+    }
+
+    bool keepsToldWeather(const ESM::RefId& region)
+    {
+        return isClient() && std::find(sRolledRegions.begin(), sRolledRegions.end(), region) == sRolledRegions.end();
+    }
+    // end rolled regions
 
     namespace
     {

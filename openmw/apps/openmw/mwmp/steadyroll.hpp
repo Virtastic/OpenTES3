@@ -1,0 +1,47 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+#ifndef OPENMW_MWMP_STEADYROLL_H
+#define OPENMW_MWMP_STEADYROLL_H
+
+#include <cstdint>
+#include <string_view>
+
+// Finding 1131: ONE ROLL FOR TWO ENGINES, pure (no engine headers), so the host compiler tests it
+// (server/test/diseaseroll1131.test.ts).
+//
+// Most diseases drain a rolled amount (Dampworm 10 to 30 Speed). A player's disease is on the owner's engine and on the
+// sim peer, which rolled apart: the sheet showed 12, the body that walks and fights had 28, and a login rolled both
+// again. The amount is taken from the character's id, the spell's and the effect's place in it instead: the same on
+// both engines and at every login, as spread over the range as a die, and different from one character to the next.
+
+namespace MWMP
+{
+    /// A whole number from `min` to `max`, both included. The case of the spell's id does not matter.
+    inline float steadyRoll(std::string_view character, std::string_view spell, int effect, float min, float max)
+    {
+        const int span = static_cast<int>(max - min + 1);
+        if (span <= 1)
+            return min;
+        std::uint64_t hash = 14695981039346656037ull; // FNV-1a
+        const auto take = [&hash](unsigned char c) {
+            hash ^= c;
+            hash *= 1099511628211ull;
+        };
+        for (const char c : character)
+            take(static_cast<unsigned char>(c));
+        take(0);
+        for (const char c : spell)
+            take(static_cast<unsigned char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+        take(0);
+        take(static_cast<unsigned char>(effect));
+        // The last characters of a key move only some bits of the sum: mix them over all of it.
+        hash ^= hash >> 33;
+        hash *= 0xff51afd7ed558ccdull;
+        hash ^= hash >> 33;
+        hash *= 0xc4ceb9fe1a85ec53ull;
+        hash ^= hash >> 33;
+        return min + static_cast<float>(hash % static_cast<std::uint64_t>(span));
+    }
+}
+
+#endif

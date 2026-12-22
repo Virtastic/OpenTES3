@@ -21,7 +21,10 @@
 //     target's by `melee` (in melee range of the actor, default 110%) or `ranged` (130%);
 //   - decay: out of `leash` range or invisible, an entry decays by `decay` per second, cannot be
 //     picked, and is dropped after `forget` seconds; death, another room or phase (a fork the
-//     player left) and a disconnect drop it at once. An empty table = the vanilla reset.
+//     player left) and a disconnect drop it at once. An empty table = the vanilla reset;
+//   - reach (finding 1144): the most hated player is no target while the actor cannot get at them and
+//     can at somebody else in the table. Without it an archer over a drop, or a healer behind the
+//     fighter in a corridor, held an enemy that never struck anybody.
 // The table only ranks the targets the actor already fights (a Combat package): it never starts
 // a fight, so vanilla's own rules about who fights back (OnPCHitMe peace, friendly hits) stand.
 
@@ -83,6 +86,9 @@ namespace MWMP::Aggro
         bool sameSpace = true; // same room (interior) and a phase the actor copy meets
         bool visible = true; // not invisible
         float distance = 0.f;
+        bool probed = false; // the two below were asked this time (Table::probeDue)
+        bool fightable = true; // vanilla's canFight: not out of its element (water, air, straight overhead)
+        bool inReach = true; // its weapon reaches them from where it stands
     };
 
     enum class Drop
@@ -102,7 +108,13 @@ namespace MWMP::Aggro
         float distance = 0.f; // last known
         bool pickable = true; // in range and visible
         bool supportOnly = false; // entered by healing or buffing an ally, never hit the actor
+        bool fightable = true, inReach = true; // the last probe's
+        float heldOff = 0.f; // seconds it is passed over: the actor could not get at it
     };
+
+    constexpr float kProbeEvery = 0.25f; // canFight casts a ray: not every frame
+    constexpr float kStuckAfter = 3.f; // no blow for this long with somebody else in reach
+    constexpr float kHoldOff = 5.f; // then who is out of reach is passed over for this long
 
     class Table
     {
@@ -117,6 +129,11 @@ namespace MWMP::Aggro
         /** Raw threat (support credit). Adds the entry when absent. */
         void add(Key who, float threat);
         void remove(Key who);
+
+        /** Finding 1144: more than one player fights the actor, and it is time to ask whom it can fight. */
+        bool probeDue(float dt);
+        /** It swings, shoots or casts, or cannot act at all (knocked down, paralysed): it is not stuck. */
+        void noteActs() { mIdleFor = 0.f; }
 
         /** Decay and removal. Returns the dropped keys and why. */
         std::vector<std::pair<Key, Drop>> tick(float dt, const std::function<Presence(Key)>& presenceOf, const Tunables& t);
@@ -142,6 +159,7 @@ namespace MWMP::Aggro
             mEntries.clear();
             mCurrent = 0;
             mFought = false;
+            mIdleFor = mProbeIn = 0.f;
         }
         const std::unordered_map<Key, Entry>& entries() const { return mEntries; }
 
@@ -151,6 +169,8 @@ namespace MWMP::Aggro
         std::unordered_map<Key, Entry> mEntries;
         Key mCurrent = 0;
         bool mFought = false;
+        float mIdleFor = 0.f; // since its last blow
+        float mProbeIn = 0.f;
     };
 
     /** One table per actor copy. */

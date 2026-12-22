@@ -46,7 +46,7 @@ function harness(opts: { worldGlobals?: string[]; maps?: (q: string, i: number) 
   };
 
   const roster = {
-    inWorld: () => list,
+    inWorld: () => list.filter((p) => p.inWorld),
     activeForAccount: (a: string) => list.find((p) => p.accountKey === a),
   } as unknown as Roster;
   const quests = new Quests({
@@ -451,7 +451,7 @@ test('party credit hands on the faction standing the stage gives (finding 086)',
   w.quests.handleEvent(lead, 'JournalEntry', entry('FG_SilenceMagistrate', 100));
   assert.equal(w.journalOf('mate').FG_SilenceMagistrate, 100);
   assert.deepEqual(w.players.getCached('mate')?.factions?.['fighters guild'], { rank: 3, reputation: 30 });
-  assert.deepEqual(w.events('mate', 'FactionUpdate').map((e) => e.body), [{ factionId: 'fighters guild', rank: 3, reputation: 30 }]);
+  assert.deepEqual(w.events('mate', 'FactionUpdate').map((e) => e.body), [{ factionId: 'fighters guild', rank: 3, reputation: 30, add: { q: 'fg_silencemagistrate', i: 100, rank: 0, reputation: 10, max: 10 } }]);
   assert.equal(w.events('out', 'FactionUpdate').length, 0, 'an expelled member gets no standing');
   assert.equal(w.players.getCached('out')?.factions?.['fighters guild']?.reputation, 5);
   assert.equal(w.events('lead', 'FactionUpdate').length, 0, 'the writer had it from their own dialogue');
@@ -501,7 +501,7 @@ test('party credit joins the member to the faction the stage joins (finding 088)
   w.quests.handleEvent(lead, 'JournalEntry', entry('A1_1_FindSpymaster', 14));
   assert.equal(w.journalOf('mate').A1_1_FindSpymaster, 14);
   assert.deepEqual(w.players.getCached('mate')?.factions?.blades, { rank: 1, reputation: 0 });
-  assert.deepEqual(w.events('mate', 'FactionUpdate').map((e) => e.body), [{ factionId: 'blades', rank: 1, reputation: 0 }]);
+  assert.deepEqual(w.events('mate', 'FactionUpdate').map((e) => e.body), [{ factionId: 'blades', rank: 1, reputation: 0, add: { q: 'a1_1_findspymaster', i: 14, rank: 0, reputation: 0, join: true, max: 9 } }]);
   assert.equal(w.events('out', 'FactionUpdate').length, 0, 'an expelled member is not rejoined');
   assert.equal(w.players.getCached('out')?.factions?.blades?.expelled, true);
   assert.equal(w.events('old', 'FactionUpdate').length, 0, 'a member keeps their rank');
@@ -1130,6 +1130,37 @@ test('a credited object local that came with the stage is not waited for (findin
   } finally { Date.now = real; }
 });
 
+// Finding 1270: the box may stay open for minutes, and the friend's page may close in them (or the writer's own: they
+// come back and click again). The wait looked for the friend among those in the world, and was kept under the writer's
+// connection: the value was dropped, and the friend's own copy never learned what the credited stage had already done.
+test('a credited object local reaches a friend whose page closed while the writer read the message box (finding 1270)', async () => {
+  let now = 1_800_000_000_000;
+  const real = Date.now; Date.now = () => now;
+  try {
+    const at = (index: number, name: string, value: number) =>
+      new Map<string, unknown>([['ref', { __refnum: { index, contentFile: 0 } }], ['cellKey', '0,0'], ['name', name], ['value', value]]) as never;
+    const play = async (between: (w: ReturnType<typeof harness>, lead: Player, mate: Player) => void): Promise<Sent[]> => {
+      const w = harness({ party: ['lead', 'mate'], rule: 'any', stages: { TR_SothaSil: [20, 50] }, locals: (q, i) => (`${q}:${i}` === 'tr_sothasil:50' ? ['state@c:4242:0'] : undefined) });
+      const lead = w.add('lead'), mate = w.add('mate');
+      (mate as { lastInputAt?: number }).lastInputAt = now;
+      w.setJournal('lead', 'TR_SothaSil', 20); w.setJournal('mate', 'TR_SothaSil', 20);
+      w.quests.handleEvent(lead, 'JournalEntry', entry('TR_SothaSil', 50));
+      between(w, lead, mate);
+      now += 40_000;
+      w.quests.handleEvent(lead, 'MemberVarUpdate', at(9999, 'state', 3));
+      w.quests.handleEvent(lead, 'MemberVarUpdate', at(4242, 'state', 1));
+      const vars = w.players.getCached('mate')?.memberVars?.['0,0'];
+      assert.equal(vars?.['c:4242:0']?.state, 1, 'on their character, for the next time the cell loads');
+      assert.equal(vars?.['c:9999:0'], undefined, 'and nothing else');
+      const told = w.events('mate', 'MemberVarUpdate');
+      await w.close();
+      return told;
+    };
+    assert.equal((await play((_w, _lead, mate) => { (mate as { inWorld: boolean }).inWorld = false; })).length, 0, 'nobody is there to be told');
+    assert.equal((await play((_w, lead) => { (lead as { id: number }).id = 77; })).length, 1, 'the writer came back on a new connection');
+  } finally { Date.now = real; }
+});
+
 // Finding 466: Raven Rock's ColonyTimer counts the colony's days AND moves its settlers about, so the
 // "keeps its own state only" rule (097) never started it for a friend credited CO_1 50: their colony
 // stayed at its first day. An order to a named NPC on the friend's own engine is safe; one with no ref
@@ -1190,5 +1221,39 @@ test('a stage the member\'s own running day timer writes is left to it (finding 
   w.quests.handleEvent(lead, 'JournalEntry', entry('Colony_update', 30));
   assert.equal(w.journalOf('own').Colony_update, 20, 'their own timer writes it on their own fifth day');
   assert.equal(w.journalOf('none').Colony_update, 30, 'a member with no timer of their own is credited as before');
+  await w.close();
+});
+
+// Finding 1290: a deadline is the character's own. Race Against the Clock (CO_9): friend A's five hours were over
+// (they rested, or took the report earlier), and friend B, whose report was delivered on time (50), got A's 100
+// "I have failed": Falco dismisses them and expels them from the company. The Ristaag (BM_BearHunt1 105): it was
+// morning for A, and still night for B beside them.
+test('a deadline that ran out on a friend\'s clock fails nobody else (finding 1290)', async () => {
+  const scripts = new Map([
+    ['report', 'float starthour\nfloat timepassed\nfloat timer\nshort initialized\nif ( initialized == 1 )\nset timepassed to ( gamehour - starthour )\nif ( timepassed > 5 )\nif ( GetJournalIndex "CO_9" < 50 )\nJournal CO_9 100\nendif\nendif\n'
+      + 'set timer to ( timer + GetSecondsPassed )\nif ( timer >= 600 )\nif ( GetJournalIndex "CO_9" < 50 )\nJournal CO_9 100\nendif\nendif\nendif'],
+    ['rolf', 'short rolftime\nif ( rolftime == 1 )\nif ( GetJournalIndex BM_BearHunt1 < 100 )\nif ( GameHour > 6 )\nJournal BM_BearHunt1 105\nendif\nendif\nendif'],
+    ['night', 'if ( GameHour >= 20 )\nJournal TR_Assassins 85\nendif'],
+    ['deed', 'if ( OnDeath == 1 )\nJournal D 90\nendif'],
+    ['scene', 'float timer\nset timer to ( timer + GetSecondsPassed )\nif ( timer > 5 )\nJournal P 150\nendif'],
+  ]);
+  const writers = { 'p:150': ['script:scene'], 'co_9:100': ['script:report'], 'bm_bearhunt1:105': ['info:ristaag:1', 'script:rolf'], 'tr_assassins:85': ['script:night'], 'd:90': ['script:deed'] };
+  const ends = new Set(['bm_bearhunt1:105', 'd:90', 'p:150']);
+  const rows = clockStages(writers, scripts, new Map([['rolf', ['rolf long-tooth']], ['night', ['king hlaalu helseth']], ['deed', ['x']], ['scene', ['y']]]), (q: string, i: number) => ends.has(`${q}:${i}`));
+  assert.deepEqual(rows, { co_9: { 100: 'report' }, bm_bearhunt1: { 105: '*' } }, 'an hour that only starts something (the assassins of the night) is shared as before; so is a death, and a scene an NPC plays by seconds');
+  const tables = buildEffectTables({}, { co_9: { stages: [10, 20, 50, 60, 100, 110], clock: rows.co_9 }, bm_bearhunt1: { stages: [25, 45, 60, 80, 100, 105], clock: rows.bm_bearhunt1 } });
+  const w = harness({ party: ['lead', 'beside'], rule: 'adjacent', stages: { co_9: [10, 20, 50, 60, 100, 110], bm_bearhunt1: [25, 45, 60, 80, 100, 105] },
+    clock: (q, i) => tables.clockStages?.get(`${q}:${i}`) });
+  const lead = w.add('lead');
+  (w.add('beside') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.players.update('beside', (d) => { d.scripts = ['report']; }, 'now');
+  w.setJournal('lead', 'CO_9', 20); w.setJournal('beside', 'CO_9', 50);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('CO_9', 100));
+  assert.equal(w.journalOf('beside').CO_9, 50, 'their report was on time');
+  w.setJournal('lead', 'BM_BearHunt1', 45); w.setJournal('beside', 'BM_BearHunt1', 45);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('BM_BearHunt1', 60));
+  assert.equal(w.journalOf('beside').BM_BearHunt1, 60, 'the hunt itself is shared');
+  w.quests.handleEvent(lead, 'JournalEntry', entry('BM_BearHunt1', 105));
+  assert.equal(w.journalOf('beside').BM_BearHunt1, 60, 'it is still night for them');
   await w.close();
 });

@@ -6,6 +6,7 @@
 // uses below stay inside their __EMSCRIPTEN__ blocks.
 #include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/steadyroll.hpp"
 #include "threat.hpp" // OT3-1077: the sim peer's threat table
 
 #include <algorithm>
@@ -59,6 +60,24 @@ namespace
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
         return effect.mMinMagnitude
             + Misc::Rng::rollDice(static_cast<int>(effect.mMaxMagnitude - effect.mMinMagnitude + 1), prng);
+    }
+
+    // Finding 1131: a disease of a player is on two engines, the owner's and the sim peer's. Each rolled its own drain,
+    // and again at every login; the character and the disease make the roll now. Nobody else's roll changes: outside a
+    // multiplayer session the player has no key, and an NPC never has one.
+    float rollFor(const MWWorld::Ptr& target, const MWMechanics::ActiveSpells::ActiveSpellParams& spellParams,
+        const ESM::ActiveEffect& effect, const ESM::MagicEffect& magicEffect)
+    {
+        if (effect.mMinMagnitude != effect.mMaxMagnitude && spellParams.hasFlag(ESM::ActiveSpells::Flag_SpellStore)
+            && (magicEffect.mData.mFlags & ESM::MagicEffect::AppliedOnce))
+        {
+            const std::string character
+                = MWMP::characterOf(target.getCellRef().getRefNum(), target == MWMechanics::getPlayer());
+            if (!character.empty())
+                return MWMP::steadyRoll(character, spellParams.getSourceSpellId().toString(), effect.mEffectIndex,
+                    effect.mMinMagnitude, effect.mMaxMagnitude);
+        }
+        return roll(effect);
     }
 
     ESM::ActiveEffect::Flags modifyAiSetting(const MWWorld::Ptr& target, const ESM::ActiveEffect& effect,
@@ -1586,7 +1605,7 @@ namespace MWMechanics
                     && target.get<ESM::Creature>()->mBase->mData.mSoul == 0 && caster == getPlayer())
                     MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicInvalidTarget}");
             }
-            float magnitude = roll(effect);
+            float magnitude = rollFor(target, spellParams, effect, *magicEffect);
             // Note that there's an early out for Flag_Applied AppliedOnce effects so we don't have to exclude them here
             effect.mMagnitude = magnitude;
             if (!(magicEffect->mData.mFlags

@@ -172,6 +172,12 @@ function actors.aiSettings(obj)
     end)
     return ok and out or nil
 end
+-- Finding 732: the Mercantile a line may set on the merchant it is about (Elbert Nermarc's discount, Gadayn
+-- Andarys): every price is worked out on this page from it (tradewindow.cpp, getBarterOffer).
+function actors.mercantileOf(obj)
+    local ok, v = pcall(function() return types.NPC.stats.skills.mercantile(obj).base end)
+    return ok and type(v) == 'number' and v or nil
+end
 local function aiFp(ai)
     return ai and (tostring(ai.fight) .. '/' .. tostring(ai.flee) .. '/' .. tostring(ai.alarm)) or ''
 end
@@ -263,6 +269,12 @@ end
 local function apFp(ap)
     return ap and (tostring(ap.t) .. '>' .. tostring(ap.tr or '') .. '#' .. tostring(ap.tp or '')) or ''
 end
+-- Does the holder's `ap` say the actor fights nobody? None, Wander, Travel, Escort, Follow, Activate and the
+-- way back after a fight (10) all wait for a Combat package to end; the rest can run in the middle of one.
+function actors.apIsCalm(ap)
+    if type(ap) ~= 'table' or type(ap.t) ~= 'number' or ap.tp ~= nil or ap.tr ~= nil then return false end
+    return (ap.t >= -1 and ap.t <= 4) or ap.t == 10
+end
 -- The receiving half: onto our puppet; an avatar target is "player" when it is our own body.
 function actors.applyAiPackage(obj, ap, ownId)
     if type(ap) ~= 'table' or not mp.setPuppetAiState then return false end
@@ -315,6 +327,7 @@ local sawDie = {} -- refKey -> true: its death was shown live here this session
 -- Finding 630 (holder): refKey -> true: a script's Resurrect order is what stands this body up, so
 -- its revive edge says `script` and the clients keep its script's variables (reviveLocal).
 actors.scriptRisen = {}
+actors.risen = {} -- finding 529: refKey -> true: the server brings it back, its place is still to be given
 -- OT3-781 (s595 on d28601ee): THE REVIVE THAT CAME TOO EARLY. A viewer's copy is only ever stood
 -- up by the relayed ActorRevive, and one that arrived while the cell was still loading (the
 -- server asks the holder from the viewer's own cell-entry state send) named a ref that did not
@@ -896,6 +909,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 local rk = refKeyOf(obj)
                 mp.sendEvent('ActorRevive', withAddr({ cellKey = cellKey, epoch = epoch, script = actors.scriptRisen[rk] }, obj))
                 actors.scriptRisen[rk] = nil
+                if actors.risen[rk] then actors.risen[rk] = nil; actors.riseAtHome(obj, rk) end
                 print(string.format('[mp] revive edge sent: %s in %s', tostring(obj.recordId), tostring(cellKey))) -- OT3-781
             end
             tracked.dead = false
@@ -2017,6 +2031,13 @@ actors.handlers.MP_ActorDisposition = function(data)
     end
     actors.applyCombatMemory(obj, data.cm, deps.ownIdFn and deps.ownIdFn()) -- OT3-505: only a holder's beat carries it
     actors.applyAiPackage(obj, data.ap, deps.ownIdFn and deps.ownIdFn()) -- OT3-356: likewise
+    -- Finding 1304: a fight's end is said once, to those who stand there. Whoever had left (a thief, out of
+    -- the door) kept a Combat package on their copy, which runs no AI and so never ended it: back in the
+    -- shop the owner was "in combat" with them, sold nothing and kept them from resting. The holder says
+    -- what the actor does to everybody who comes in; an ordinary package and no foe is no fight.
+    if actors.apIsCalm(data.ap) and not mp.isSystem() and not held[data.cellKey or ''] then
+        pcall(function() obj:sendEvent('MP_ScriptOrderSelf', { kind = 'fightover' }) end)
+    end
     local ownPlayer = world.players[1]
     if not (ownPlayer and ownPlayer:isValid()) then return end
     -- OT3-155/OT3-278: three kinds of body. `personal` is OUR character's modifier (the server
@@ -2041,6 +2062,8 @@ actors.handlers.MP_ActorDisposition = function(data)
         dispBase[key] = data.disposition
         applyPersonal(obj)
     end
+    -- Finding 732: the merchant's Mercantile as a line of ours left it, told on entering. Self-gated too.
+    if type(data.mc) == 'number' and not mp.isSystem() then pcall(function() obj:sendEvent('mpSetStats', { mc = clampDisp(data.mc) }) end) end
     -- FIGHT/FLEE/ALARM ON THE ACTOR. Stat setters are Self-gated (mwlua/stats.cpp), unlike
     -- setBaseDisposition: written from here they threw inside the pcall and no AI setting
     -- ever reached another client. companion.lua (on every NPC and creature) writes them.
@@ -2117,7 +2140,7 @@ end
 -- PERSUASION, the sending half. Called by quests.lua when a conversation ends and the NPC's
 -- disposition is not what it was when it began. The server admits it from the player who
 -- held that NPC's dialogue lock (worldstate.ts), so this is sent BEFORE the lock is released.
-function actors.noteDisposition(obj, disposition, ai, before)
+function actors.noteDisposition(obj, disposition, ai, before, mercantile)
     if not (obj and obj:isValid()) or type(disposition) ~= 'number' then return end
     local cellKey = actors.cellKeyOfObj(obj)
     if not cellKey then return end
@@ -2140,6 +2163,7 @@ function actors.noteDisposition(obj, disposition, ai, before)
         disposition = clampDisp(disposition), -- absolute: what an older server stores
         mod = mod, -- OT3-278: this character's modifier over the shared base
         ai = ai, -- #229: Fight/Flee/Alarm the conversation changed (nil = unchanged)
+        mc = mercantile and clampDisp(mercantile), -- finding 732: the merchant's skill (nil = unchanged)
     }, obj)
     -- OT3-278: through the outbox. Replayed after a reconnect, the server admits it once for the
     -- conversation the dropped session was in (quests.ts noteDroppedTalks).
@@ -2848,6 +2872,7 @@ function actors.reportFought(actor, key, pid, now)
     local body = struckAddr(actor)
     if not (body and body.cellKey) then return end
     body.by = pid
+    body.script = script.recordId -- finding 1262: the server answers some scripts' OnPCHitMe
     if not last then
         if foughtSent.n >= 4096 then foughtSent.at, foughtSent.n = {}, 0 end
         foughtSent.n = foughtSent.n + 1
@@ -2935,6 +2960,22 @@ end
 -- summoned Scamp or Atronach stayed at the door outside, its owner arrived alone. The summons of
 -- `master` are the creatures in its cell the engine noted it summoning (mp.summonerOf). Peer
 -- only; read BEFORE the master moves (its cell is the one they stand in).
+-- OT3-1063 finding 749: and the creatures under its Command, whose package (AiFollow, commanded) follows
+-- through doors as a summon's does. The spell names its caster; it holds the creature while its magnitude
+-- reaches the creature's level (engine actors.cpp isCommanded). Humanoids are never commanded here (OT3-169).
+function actors.commandedBy(creature, masterId)
+    local ok, held = pcall(function()
+        for _, spell in pairs(types.Actor.activeSpells(creature)) do
+            if spell.caster and spell.caster.id == masterId then
+                for _, e in ipairs(spell.effects) do
+                    if string.lower(tostring(e.id)) == 'commandcreature' and (e.magnitudeThisFrame or 0) >= types.Actor.stats.level(creature).current then return true end
+                end
+            end
+        end
+        return false
+    end)
+    return ok and held
+end
 function actors.summonsOf(master)
     local out = {}
     if not (master and mp.isSystem() and mp.summonerOf) then return out end
@@ -2959,7 +3000,7 @@ function actors.summonsOf(master)
         local okL, list = pcall(function() return cell:getAll(types.Creature) end)
         for _, c in ipairs(okL and list or {}) do
             local okm, m = pcall(mp.summonerOf, c)
-            if okm and m and m.id == mid then out[#out + 1] = c end
+            if okm and m and m.id == mid or actors.commandedBy(c, mid) then out[#out + 1] = c end
         end
     end
     return out
@@ -3082,8 +3123,9 @@ actors.handlers.MP_ActorAI = function(data)
             -- FACE THE ONE TALKING. In single player the engine turns an NPC to the player on its
             -- greeting (actors.cpp updateGreetingState); here its "player" is the peer's dummy,
             -- so it kept its back to whoever spoke to it. Turned once, in place, toward their body.
+            -- Finding 1303: not toward one who sneaks: that is a hand in the pocket, not a talk (Npc::activate).
             local body = data.hold == true and data.again ~= true and data.by ~= nil and deps.playerObjOf and deps.playerObjOf(data.by) or nil
-            if body and body:isValid() then
+            if body and body:isValid() and not (deps.sneakingFn and deps.sneakingFn(data.by)) then
                 local okT, cellArg, pos, yaw = pcall(function()
                     local d = body.position - obj.position
                     local len = math.sqrt(d.x * d.x + d.y * d.y)
@@ -3404,6 +3446,28 @@ end
 -- actor. BM_spriggan (Solstheim's forest) dies three times, counted in her script's `deathvar`,
 -- which runs on each client: zeroed at every rise she never reached 3 and could not be killed
 -- for good, by anyone.
+-- OT3-1063 finding 529: WHO THE WORLD BRINGS BACK STANDS AT ITS OWN PLACE, as the engine's own respawn
+-- has it (Npc::respawn, "Reset to original position"). It stood up where it had been killed: a cave's
+-- bandits at the entrance they were drawn to, a guard down the road, one on the bed of a harbour, and
+-- Tarhiel at the foot of his fall. Not one a quest had taken elsewhere, nor a body without a place.
+local HOME_NEAR, HOME_FAR = 64, 8192
+function actors.riseAtHome(obj, key)
+    if actors.phaseMoved[key] then return end
+    local ok, cell, home, at, to, rot = pcall(function()
+        if not obj.contentFile then return nil end
+        return obj.cell, obj.startingCell, obj.position, obj.startingPosition, obj.startingRotation
+    end)
+    if not (ok and cell and home and at and to) then return end
+    if cell ~= home and not (cell.isExterior and home.isExterior) then return end
+    local dx, dy, dz = at.x - to.x, at.y - to.y, at.z - to.z
+    local far = dx * dx + dy * dy
+    if far + dz * dz <= HOME_NEAR * HOME_NEAR or (cell ~= home and far > HOME_FAR * HOME_FAR) then return end
+    actors.noteNpcMove(obj, 'back home', to, cell.isExterior and '' or cell.name)
+    retry.teleport(obj, cell.isExterior and '' or cell.name, to, nil, { rotation = rot })
+    if mp.setWanderHome then pcall(mp.setWanderHome, obj, to.x, to.y, to.z) end
+    print(string.format('[mp] %s (%s) comes back at its own place (%.0f,%.0f,%.0f), not where it fell (%.0f,%.0f,%.0f)',
+        tostring(obj.recordId), key, to.x, to.y, to.z, at.x, at.y, at.z))
+end
 function actors.reviveLocal(obj, byScript)
     local key = refKeyOf(obj)
     -- OT3-1464: a resurrect at base health 0 stands the body up alive at 0 HP (CreatureStats::
@@ -3429,6 +3493,7 @@ function actors.reviveLocal(obj, byScript)
         -- script's locals at 0 (luabindings.cpp resetToRecord). Without it the peer's one
         -- Almalexia stood up for B's phase with Fight 100 and Sotha_Alma at -1 from A's fight.
         pcall(mp.resurrect, obj, { fresh = true })
+        if not byScript then actors.risen[key] = true end -- finding 529: moved once it lives
     end
     sawDie[key] = nil -- OT3-616: alive again: its next death is a new one
     recordedDead[key] = nil
@@ -4427,6 +4492,7 @@ function actors.reset()
     pendingDeaths = {}
     sawDie = {}
     actors.scriptRisen = {}
+actors.risen = {} -- finding 529: refKey -> true: the server brings it back, its place is still to be given
     pendingRevives, killedAt, recordedDead = {}, {}, {} -- OT3-781
     netDeadAt, lastRecord = {}, {} -- OT3-839
 end

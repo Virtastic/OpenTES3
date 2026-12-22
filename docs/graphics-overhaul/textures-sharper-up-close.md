@@ -30,6 +30,7 @@ files as stored, without generated maps). Memory does not forbid sharper ones.
 >   and the shares of 60-72% below are too high; they were not worked out again. Tool: `grain/grain-scan.mjs`. About 8 of the 184 were looked at, enlarged six times: docks, grass, two cobblestones, Dwemer wall, cave rock, stucco, thatch. All good.
 > - **The ground near the player is drawn by `terrain_layers.frag`, not `terrain.frag`:** up to four layers in one pass, so up to 8 more reads there, not 2. The cost on the ground is therefore above the estimate below. Measure it with `gpuMs` before it goes on for low.
 > - Pieces merged into a texture atlas have no name of their own and get no grain.
+> - Checked: with the draft in, every shader the web build can ask for expands and translates to WebGPU. Not baked, not seen in the game.
 
 
 Close up, multiply the surface by the texture's own fine structure at four times the frequency: itself at `uv * 4` divided by its own mip two levels

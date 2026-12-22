@@ -25,7 +25,7 @@ order" keeps the Log column and the order true.
 | 6 | Body state | `body` | 110 | a stage written only behind the writer's own PCVampire/PCWerewolf | 58 |
 | 7 | Journey, vow, own engine | `journey` | 111, 501, 467 | a stage every writer of which moves the player; a vow the greeting of any NPC breaks (TT_SanctusShrine 20); one that starts a quest script credit cannot start for the friend (KarrodMovement) or waits on a local the writer's answer set (CO_Estate 40) | 23 |
 | 8 | Differing reward | `pick` | 504 | a stage whose lines, of those a member can hear, give different items or spells, by answer or by character (IC29_Crusher 50, IC2_Muck 15) | 65 |
-| 9 | Own day timer | `clock` | 468 | a stage only a day timer writes, to a member whose character runs that timer | 27 |
+| 9 | Own day timer | `clock` | 468, 1290 | a stage only a timer (days or seconds) writes, to a member whose character runs that timer; an ending an NPC's script writes at an hour (BM_BearHunt1 105), to anybody | 29 |
 | 10 | Crossing an own stage (rule 'any') | `crosses_own` | 112 (OT3-1569) | a jump over a stage rules 4 to 8 keep the member's own | the stages after those |
 | 11 | Jump to the writer's own ending | `choice` | 473 | a member in step, when the jump passes a finishing stage that another answer of the same speaker leads to (MS_BattleBots1: 90 for a friend still at 20); paid as a helper, not told to catch up | 21 quests; only MS_BattleBots1 is not already held by rule 4 |
 | 12 | Gap (rule 'adjacent', the default) | `gap` | OT3-278, OT3-1463, 471, 503 | see below | - |

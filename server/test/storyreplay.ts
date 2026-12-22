@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1063: a story table of _story.mjs (s2057 to s2061) replayed without a browser, for both friends: every click on
+// OT3-1063: a story table of _story.mjs (s2057 to s2064) replayed without a browser, for both friends: every click on
 // the retail dialogue (tools/dialogue-filter.mjs, the engine's INFO order and filters), every journal write through the
 // server's own Quests with the tables scanned from the retail files, so the friend's credit (stage, topics, globals, items,
 // ranks) is the server's, not a copy of its rules. What the replay cannot see is what the browser run is for: the
@@ -43,7 +43,7 @@ const data = () => (cached ??= (async () => {
 export function effectsOf(result: string): { journal: [string, number][]; globals: Num; items: [string, number][]; join: string[]; raise: string[]; scripts: string[] } {
   const out = { journal: [] as [string, number][], globals: {} as Num, items: [] as [string, number][], join: [] as string[], raise: [] as string[], scripts: [] as string[] };
   for (const l of code(result).split(/\r?\n/)) {
-    let x = /^\s*journal\s*,?\s*"?([\w']+)"?\s*,?\s*(\d+)/i.exec(l); if (x) out.journal.push([low(x[1]!), Number(x[2])]);
+    let x = /^\s*journal\s*,?\s*"?([\w'-]+)"?\s*,?\s*(\d+)/i.exec(l); if (x) out.journal.push([low(x[1]!), Number(x[2])]);
     x = /^\s*set\s+"?(\w+)"?\s+to\s+\(?\s*(-?\d+)\s*\)?\s*$/i.exec(l); if (x) out.globals[low(x[1]!)] = Number(x[2]);
     x = /^\s*"?player"?\s*->\s*(add|remove)item\s*,?\s*(?:"([^"]+)"|([^\s",]+))\s*,?\s*(\d+)/i.exec(l); if (x) out.items.push([low(x[2] ?? x[3]!).trim(), (low(x[1]!) === 'add' ? 1 : -1) * Number(x[4])]);
     x = /^\s*startscript\s*,?\s*"?([\w']+)"?/i.exec(l); if (x) out.scripts.push(low(x[1]!));
@@ -73,6 +73,7 @@ export async function rig() {
     creditItem: (m: Player, item: string, n: number) => { const i = st[m.charId]!.items; i[low(item)] = (i[low(item)] ?? 0) + n; },
     finishingStage: has(t.questFinishing), choiceStage: has(t.choiceStages), dreamStage: has(t.dreamStages), bodyStage: has(t.bodyStages), journeyStage: has(t.journeyStages),
     unwrittenStage: has(t.unwrittenStages), pickStage: has(t.pickStages), otherEnding: grouped(t.endingGroups), choiceBetween: grouped(t.choiceGroups),
+    endingContinues: (q: string, x: number, y: number) => { for (const todo = [x], seen = new Set<number>(); todo.length > 0;) { const s = todo.pop()!; if (seen.has(s)) continue; seen.add(s); for (const n of t.finishChains.get(q)?.get(s) ?? []) { if (n === y) return true; todo.push(n); } } return false; },
     globalDefault: (g: string) => D.globals.get(low(g)) } as unknown as ConstructorParameters<typeof Quests>[0]);
   const doc = (n: string): any => players.getCached(n)!;
   const stage = (n: string, q: string): number | undefined => doc(n).journal?.[q];
@@ -108,13 +109,14 @@ export async function rig() {
     for (const [q, i] of e.journal) if (alone) players.update(n, (d) => { (d.journal ??= {})[q] = Math.max(d.journal?.[q] ?? 0, i); }, 'debounced'); else write(n, q, i);
     return e;
   };
-  /** The line `npc` says to `n` (disposition: the record's, 10 lower for a plain newcomer, unless a pre raised it). */
-  const ask = (n: string, npc: string, topic: string, cell: string, choice?: number): Ans => {
+  /** The line `npc` says to `n` (`funcs`: what the engine would say of them, a level say; disposition: the record's,
+   *  10 lower for a plain newcomer, unless a pre raised it). */
+  const ask = (n: string, npc: string, topic: string, cell: string, choice?: number, funcs: Record<string, number> = {}): Ans => {
     const d = doc(n), s = st[n]!;
     return answer(D, { npc, topic, cell, state: { journal: d.journal ?? {}, globals: d.globals ?? {}, items: s.items, dead: s.dead, locals: { nolore: 0, ...localsOf(n, npc) },
       disposition: { [npc]: s.disposition[npc] ?? Math.max(0, (D.npcs.get(npc)?.disposition ?? 50) - 10) },
       factions: Object.fromEntries(Object.entries(d.factions ?? {}).map(([f, r]: [string, any]) => [f, r.rank - 1])),
-      funcs: { PCWerewolf: 0, PCVampire: 0, PCCorprus: 0, PCBlightDisease: 0, PCCommonDisease: 0, PCCrimeLevel: 0, SameSex: 1, PCLevel: 1, PCReputation: 0, 5: 0, 6: 1, 42: 100, 49: 0, 58: 0, TalkedToPC: s.talked.has(npc) ? 1 : 0 },
+      funcs: { PCWerewolf: 0, PCVampire: 0, PCCorprus: 0, PCBlightDisease: 0, PCCommonDisease: 0, PCCrimeLevel: 0, SameSex: 1, PCLevel: 1, PCReputation: 0, 5: 0, 6: 1, 42: 100, 49: 0, 58: 0, TalkedToPC: s.talked.has(npc) ? 1 : 0, ...funcs },
       ...(choice === undefined ? {} : { choice }) } });
   };
   return { db, D, tables: t, st, doc, stage, write, apply, ask, setLocal, localsOf, close: async () => { await (players as any).close?.(); await (cells as any).close?.(); } };
@@ -129,6 +131,8 @@ export async function replayStory(spec: Spec): Promise<string[]> {
   let cell = low(spec.start);
   const places = (id: string) => [...r.db.placed.values()].filter((p) => p.id === low(id));
   const moved = (npc: string, to: string): boolean => { // a line or script sends them there
+    const walk = new RegExp(`"?${npc.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}"?\\s*->\\s*position\\s+(-?\\d+)[\\s,]+(-?\\d+)`, 'gi'); // into the open: the cell of the coordinates
+    for (const x of r.db.scripts.values()) for (const [, px, py] of String(x).matchAll(walk)) if (`${Math.floor(Number(px) / 8192)},${Math.floor(Number(py) / 8192)}` === to) return true;
     const re = new RegExp(`"?${npc.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}"?\\s*->\\s*positioncell[^\\n]*"${to.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}"`, 'i');
     return [...r.db.scripts.values()].some((x) => re.test(String(x))) || [...r.db.dials.values()].some((d) => [...d.infos.values()].some((i) => re.test(i.result)
       || (i.actor === npc && new RegExp(`(aifollowcell|aiescortcell|positioncell)[^\\n]*"${to.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}"`, 'i').test(i.result))));

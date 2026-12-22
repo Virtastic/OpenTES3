@@ -1,0 +1,168 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s2132: TWO THIEVES IN ONE HOUSE. Findings 1303 (OT3-2444) and 1302 (OT3-2432), in Arrille's Tradehouse.
+// What it proves (two players, not in a party):
+//   1303: A sneaks beside or behind Arrille and activates him. The pocket opens, and for as long as it is open he looks
+//         where he looked before, on A's screen and on B's; he used to turn round to A in the same moment.
+//   1302: A steals three things one after another and drops each one for B; B picks a drop up while A is taking the
+//         next. After every round each stored mark is where the goods are: the drop's with B, the new one with A.
+//         B took nothing off a shelf and is not wanted; A is wanted for more than after the pocket.
+// SEAMS (logged): A stands where snapto: puts them; the sneak is held by walk:0,0,<ms>:sneak; things leave the shelf by
+// takeref: (the hand's own activation), the floor by takenet:. setskill:sneak:100 makes it likely (about 3 in 4), not
+// certain, that closing the pocket is not noticed; Arrille (Alarm 100, Fight 30) attacks over a theft he sees, so
+// sethp: refills both. The peer has to see A sneaking when it grants the talk: the 2 s before activate: are for that.
+// LIMITS: whether a round meets 1302's gap (a theft not yet reported when the server's list comes) is a matter of
+// timing; three rounds with three delays try for it. The check is true whatever the timing. The takes out of the pocket
+// itself are clicks in the engine's window and are not played (finding 1301 is the Lua runner's).
+// NEEDS: retail data, the managed peer, TEST_HOOKS=1, engine and peer with OT3-2432 and OT3-2444. Unrun at commit time.
+import assert from 'node:assert/strict';
+import { countOf } from './_journey.mjs';
+import { BOOT, RETAIL, SEYDA, STEP } from './_phase.mjs';
+import { keepAliveHp } from './_qmrun.mjs';
+import { markAs, nameOf, noiseFor, recordUntil } from './_systems.mjs';
+import { seam } from './_trib.mjs';
+import { verdicts } from './_verdicts.mjs';
+
+export const managedPeer = true;
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 10 * 60_000;
+
+export const SHOP = "Seyda Neen, Arrille's Tradehouse";
+export const VICTIM = 'arrille';
+/** Where the thief may stand, as offsets from the victim, who looks along +y: behind, right, left. */
+export const SPOTS = [{ x: 0, y: -70 }, { x: 70, y: -20 }, { x: -70, y: -20 }];
+export const SIDE = Math.PI / 3; // a thief this far off his line of sight is not in front of him
+const TURNED = Math.PI / 9;
+/** Four different things with an owner: three on the counter beside him, one on his shelf. One is taken before the rounds. */
+export const GOODS = ['misc_com_metal_goblet_01', 'misc_com_pitcher_metal_01', 'misc_com_bottle_14', 'potion_local_liquor_01'];
+const DELAYS = [0, 300, 700]; // ms between B's pick and A's next theft, one a round
+const MA = 2132, MB = 2133;
+const lc = (s) => String(s).toLowerCase();
+
+/** The angle between two directions, 0..pi. */
+export const apart = (p, q) => Math.abs(Math.atan2(Math.sin(p - q), Math.cos(p - q)));
+/** The yaw (from +y toward +x) at which someone at `from` looks at `to`. */
+export const bearing = (from, to) => Math.atan2(to.x - from.x, to.y - from.y);
+
+/** {x, y, z, yaw} of the victim on c's screen. */
+async function poseOf(c) {
+  await c.eval('delete window.omw.state.objPose');
+  await c.cmd(`objpose:${VICTIM}`);
+  await c.waitFor('String(window.omw.state.objPose||"") !== ""', STEP, `${c.name} reads where ${VICTIM} looks`);
+  const f = String(await c.eval('window.omw.state.objPose')).split('|');
+  assert.equal(f.length, 7, `no pose: ${f.join('|')}`);
+  return { yaw: Number(f[3]), x: Number(f[4]), y: Number(f[5]), z: Number(f[6]) };
+}
+const netsOf = (item) => `Object.entries(JSON.parse(window.omw.state.netObjects||"{}")).filter(([,r])=>String(r).toLowerCase()===${JSON.stringify(lc(item))}).map(([k])=>k)`;
+const marks = (doc, item) => (doc?.stolen ?? []).filter((e) => lc(e.item) === lc(item)).reduce((s, e) => s + Number(e.count || 0), 0);
+async function markIs(ctx, marker, item, want, what) {
+  const doc = await recordUntil(ctx, marker, (d) => marks(d, item) === want, 20_000);
+  assert.equal(marks(doc, item), want, `${what}: stored marks of ${item} (${JSON.stringify(doc?.stolen ?? []).slice(0, 300)})`);
+}
+async function steal(c, item) {
+  await c.eval('delete window.omw.state.takeRef');
+  await c.cmd(`takeref:${item}`);
+  await c.waitFor('String(window.omw.state.takeRef||"") !== ""', STEP, `${c.name} reaches for ${item}`);
+  const t = JSON.parse(String(await c.eval('window.omw.state.takeRef')));
+  assert.ok(!t.none && t.owned === true, `${item}: not there, or nobody's: ${JSON.stringify(t)}`);
+}
+
+export default async function run(ctx) {
+  if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  if (!ctx.startSimPeer(SEYDA)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
+  const v = verdicts(ctx, {
+    1303: 'the victim of a pickpocket keeps looking where they looked',
+    1302: 'every stolen mark is where the goods are, also when two things change hands at once',
+  });
+  await v.play(async () => {
+    const boot = { ...BOOT, startCell: SHOP };
+    const [a, b] = await v.need('both in the shop', async () => {
+      const two = await Promise.all([ctx.launchClient('tt-a', '', boot), ctx.launchClient('tt-b', '', boot)]);
+      for (const c of two) await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppets the shop`);
+      for (const [i, m] of [MA, MB].entries()) await markAs(two[i], m);
+      return two;
+    });
+    const wanted = async (c) => Number(await c.eval('window.omw.state.bounty||"0"') || 0);
+    const mode = async (c) => String(await c.eval('window.omw.state.uiMode||""'));
+
+    let on = true, refills = 0;
+    const alive = (async () => {
+      while (on) {
+        for (const c of [a, b]) {
+          try {
+            const hp = keepAliveHp(String(await c.eval('window.omw.state.selfStats||""')));
+            if (hp) { await c.cmd(`sethp:${hp}`); refills++; }
+          } catch { /* the page is going */ }
+        }
+        await ctx.sleep(1_000);
+      }
+    })();
+    try {
+      await a.cmd('setskill:sneak:100');
+
+      await v.beat([1303], 'the pocket', async () => {
+        seam(ctx, a, 'snapto: beside the victim, walk:0,0,<ms>:sneak to hold the sneak');
+        let open = null;
+        for (const s of SPOTS) {
+          const before = await poseOf(b);
+          const at = { x: before.x + s.x, y: before.y + s.y };
+          if (apart(before.yaw, bearing(before, at)) < SIDE) { ctx.log(`${VICTIM} looks at that spot already (yaw ${before.yaw.toFixed(2)})`); continue; }
+          await a.cmd('walk:0,0,25000:sneak');
+          await a.cmd(`snapto:${at.x.toFixed(1)},${at.y.toFixed(1)},${(before.z + 5).toFixed(1)}`);
+          await ctx.sleep(2_000); // the peer sees the body there, and sneaking
+          await a.cmd(`activate:${VICTIM}`);
+          for (const end = Date.now() + 8_000; Date.now() < end && await mode(a) !== 'Container';) await ctx.sleep(200);
+          if (await mode(a) === 'Container') { open = { before, at }; break; }
+          const other = await mode(a);
+          ctx.log(`no pocket from ${at.x.toFixed(0)},${at.y.toFixed(0)}: the window is "${other}"`);
+          if (other) await a.cmd(`svc:close:${other}`); // it closes the one it is given, no other
+          await ctx.sleep(1_000);
+        }
+        assert.ok(open, 'the pocket opened from no side: nothing was proved about the turn');
+        await ctx.sleep(4_000); // a turn on the peer reaches both screens
+        assert.equal(await mode(a), 'Container', 'the pocket closed by itself');
+        for (const c of [a, b]) {
+          const now = await poseOf(c);
+          const off = apart(now.yaw, open.before.yaw), toThief = apart(now.yaw, bearing(now, open.at));
+          ctx.log(`${c.name}: ${VICTIM} turned ${(off * 57.3).toFixed(0)} deg, the thief is ${(toThief * 57.3).toFixed(0)} deg off his eyes`);
+          assert.ok(off < TURNED, `on ${c.name}'s screen ${VICTIM} turned ${(off * 57.3).toFixed(0)} degrees, to ${(toThief * 57.3).toFixed(0)} from the thief`);
+        }
+      }, { ms: 150_000 });
+      const left = await mode(a);
+      if (left) await a.cmd(`svc:close:${left}`);
+      await ctx.sleep(4_000); // closing it is one more chance to be caught
+      const before = await wanted(a);
+
+      await v.beat([1302], 'the goods', async () => {
+        let held = GOODS[0];
+        await steal(a, held);
+        await markIs(ctx, MA, held, 1, 'after the first theft, A');
+        for (const [i, wait] of DELAYS.entries()) {
+          await a.cmd(`drop:${held}`);
+          await b.waitFor(`${netsOf(held)}.length === 1`, STEP, `B sees ${held} on the floor`);
+          const net = await b.eval(`${netsOf(held)}[0]`);
+          await b.cmd(`takenet:${net}`);
+          await ctx.sleep(wait);
+          const next = GOODS[i + 1];
+          await steal(a, next);
+          await b.waitFor(`${netsOf(held)}.length === 0`, STEP, `B picked ${held} up`);
+          await ctx.sleep(3_000);
+          assert.ok(await countOf(b, held) >= 1, `B does not hold ${held}`);
+          await markIs(ctx, MB, held, 1, `round ${i + 1}, B holds the drop`);
+          await markIs(ctx, MA, held, 0, `round ${i + 1}, A gave it away`);
+          await markIs(ctx, MA, next, 1, `round ${i + 1}, A took this meanwhile`);
+          ctx.log(`ok: round ${i + 1}, ${held} is B's, ${next} is A's`);
+          held = next;
+        }
+        ctx.log(`bounties: A ${await wanted(a)} (${before} after the pocket), B ${await wanted(b)}; ${refills} health refills`);
+        assert.equal(await wanted(b), 0, 'B took nothing off a shelf and is wanted');
+        assert.ok(await wanted(a) > before, `A stole four things beside ${VICTIM} and is wanted for no more than before (${before})`);
+      }, { ms: 240_000 });
+    } finally { on = false; await alive; }
+
+    const noise = noiseFor(ctx, [nameOf(ctx, 'tt-a'), nameOf(ctx, 'tt-b')]);
+    assert.deepEqual(noise.map((e) => e.event), [], `the server objected: ${JSON.stringify(noise).slice(0, 800)}`);
+    const errs = a.luaErrors().concat(b.luaErrors());
+    assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
+  });
+}

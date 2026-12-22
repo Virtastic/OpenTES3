@@ -1012,7 +1012,7 @@ local function onItemActivate(object, actor)
     local okB, isBook = pcall(function() return types.Book ~= nil and types.Book.objectIsInstance(object) end)
     if okB and isBook then
         bookReads[object.id] = { obj = object, ck = ck, addr = addr, rec = object.recordId,
-            before = packSnapshot()[object.recordId] or 0, at = core.getRealTime() }
+            before = packSnapshot()[object.recordId] or 0, at = core.getRealTime(), owner = objects.ownerOf(object) }
         return nil
     end
     -- Finding 912: a second click while the answer is on its way. Asked again, the server says "gone"
@@ -1025,6 +1025,27 @@ local function onItemActivate(object, actor)
     local body = objects.takeBody(object, opCounter, ck, addr)
     mp.sendEvent('ObjectTakeRequest', body)
     return false -- hold the native take until the server answers
+end
+
+-- Finding 1301: whose goods the engine marks a take from `obj` as (MechanicsManager::itemTaken): a
+-- living actor's own, else the owner or the faction of the container or loose item. Nil: nobody's.
+function objects.ownerOf(obj)
+    local ok, owner = pcall(function()
+        if types.Actor.objectIsInstance(obj) then
+            return not types.Actor.isDead(obj) and { id = obj.recordId } or nil
+        end
+        if obj.owner.recordId then return { id = obj.owner.recordId } end
+        return obj.owner.factionId and { id = obj.owner.factionId, faction = true } or nil
+    end)
+    return ok and owner or nil
+end
+
+-- Finding 1301: `n` copies the server refused have left the pack again: their stolen marks go too.
+function objects.unmarkStolen(player, rec, n, owner)
+    if not (owner and player) or n < 1 then return end
+    pcall(function()
+        player:sendEvent('MP_StolenUndo', { item = rec, n = n, owner = owner.id, faction = owner.faction })
+    end)
 end
 
 -- OT3-600: the half of a book read that ends in its window's Take. The book is gone from the
@@ -1049,8 +1070,8 @@ function objects.pollBookReads(now)
             local gained = (packSnapshot()[r.rec] or 0) - r.before
             if gained > 0 then
                 opCounter = opCounter + 1
-                pendingTakes[opCounter] = { obj = r.obj, at = now, taken = { rec = r.rec, n = gained } }
-                local body = { opId = opCounter, cellKey = r.ck }
+                pendingTakes[opCounter] = { obj = r.obj, at = now, taken = { rec = r.rec, n = gained, owner = r.owner } }
+                local body = { opId = opCounter, cellKey = r.ck, native = true } -- finding 915: in the pack already
                 for k, v in pairs(r.addr) do body[k] = v end
                 body.itemId = worldmp.toNet(r.rec)
                 body.n = math.floor(gained)
@@ -1089,8 +1110,9 @@ function objects.pollWindowPickups(now)
             elseif addr then
                 local n = math.max(1, math.floor(tonumber(pk.count) or 1))
                 opCounter = opCounter + 1
-                pendingTakes[opCounter] = { obj = obj, at = now, taken = { rec = pk.recordId, n = n } }
-                local body = { opId = opCounter, cellKey = pk.cellKey }
+                pendingTakes[opCounter] = { obj = obj, at = now, taken = { rec = pk.recordId, n = n,
+                    owner = pk.owner and { id = pk.owner, faction = pk.ownerFaction or nil } } }
+                local body = { opId = opCounter, cellKey = pk.cellKey, native = true } -- finding 915
                 for k, v in pairs(addr) do body[k] = v end
                 body.itemId = worldmp.toNet(pk.recordId)
                 body.n = n
@@ -1115,7 +1137,7 @@ end
 local function askUnackedTake(u, netId)
     opCounter = opCounter + 1
     pendingTakes[opCounter] = { obj = u.obj, at = core.getRealTime(), taken = { rec = u.rec, n = u.n } }
-    mp.sendEvent('ObjectTakeRequest', { opId = opCounter, cellKey = u.ck, net = netId,
+    mp.sendEvent('ObjectTakeRequest', { opId = opCounter, cellKey = u.ck, net = netId, native = true, -- finding 915
         itemId = worldmp.toNet(u.rec), n = u.n })
 end
 
@@ -1560,7 +1582,7 @@ function objects.reportOwnedSources(session, packNow, linkWatch)
                 linkWatch.takes = linkWatch.takes or {}
                 linkWatch.takes[#linkWatch.takes + 1] = opCounter
             end
-            local body = { opId = opCounter, cellKey = s.ck, itemId = worldmp.toNet(s.rec), n = tk.n }
+            local body = { opId = opCounter, cellKey = s.ck, itemId = worldmp.toNet(s.rec), n = tk.n, native = true } -- finding 915
             for k, v in pairs(s.addr) do body[k] = v end
             mp.sendEvent('ObjectTakeRequest', body)
         end
@@ -2390,10 +2412,15 @@ handlers.MP_ObjectTakeResult = function(data)
         -- the pack (the world copy returns with the cell's next load; a net one was someone else's).
         if op.taken then
             local player = deps.playerFn()
+            local back = 0
             local okR, err = pcall(function()
                 local item = types.Actor.inventory(player):find(op.taken.rec)
-                if item then item:remove(math.min(op.taken.n, item.count)) end
+                if item then
+                    back = math.min(op.taken.n, item.count)
+                    item:remove(back)
+                end
             end)
+            objects.unmarkStolen(player, op.taken.rec, back, op.taken.owner)
             print(string.format('[mp] native take refused (%s): %s x %s %s', tostring(data.reason), tostring(op.taken.rec),
                 guard.int(op.taken.n), okR and 'removed from the pack' or ('NOT removed: ' .. tostring(err))))
         end
@@ -2873,6 +2900,7 @@ handlers.MP_ContainerOpResult = function(data)
                     end
                 end
             end)
+            if not op.barter then objects.unmarkStolen(player, localId, removed, objects.ownerOf(op.obj)) end
             -- The pack's baseline still holds the +n this take was reported from, and a rebase
             -- keeps the pack's (OT3-529): without this the undo books p=-n, a retake inside
             -- MATCH_WINDOW_S nets against it, no take is sent, and the item sits in our pack while
@@ -3207,6 +3235,7 @@ handlers.MP_WorldCellState = function(data)
             end)
         end
     end
+    if deps.cellStateFn then deps.cellStateFn(data.cellKey) end -- finding 1280
     noteCellStateApplied(data.cellKey) -- OT3-1676
 end
 

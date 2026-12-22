@@ -68,8 +68,27 @@ export const LOOKS = {
       { name: 'bliz-into', ...SNOW, yaw: 180, pitch: 0, hour: 12, weather: 'blizzard', region: IP, frames: 3, run: 6000, what: 'running south, into the wind' },
     ],
   },
+  mirror: {
+    ticket: 'OT3-2417', decides: true, line: 'web reflection distance = 8192', what: 'the banks, houses and trees stand in the water; before, it mirrors the pale sky where they are',
+    scenes: [
+      { name: 'mirror-street', ...from('street'), hour: 12, weather: 'clear', region: BC, what: 'Seyda Neen, the channel seen from the start, the place of the picture with the milky water' },
+      { name: 'mirror-bank', ...BANK, yaw: 330, pitch: 8, hour: 12, weather: 'clear', region: BC, what: 'from the bank east of the docks back over the water to the town' },
+      { name: 'mirror-bay', ...from('bay'), hour: 12, weather: 'clear', region: BC, what: 'from the Seyda Neen street south onto the bay' },
+      { name: 'mirror-dusk', ...BANK, yaw: 330, pitch: 8, hour: 18, weather: 'clear', region: BC, what: 'the bank again at 18:00: no dark band along the waterline' },
+      { name: 'mirror-pond', ...from('bc-pond'), hour: 12, weather: 'clear', region: BC, what: 'a pond in the Bitter Coast swamp under trees' },
+    ],
+  },
+  farlamps: {
+    ticket: 'OT3-1406', decides: true, line: 'object paging lamps = true', what: 'the lamp posts and lanterns of a town are there from afar; before, they appear one cell at a time as you come near. They give no light until then',
+    scenes: [
+      { name: 'lamps-balmora', x: -21632, y: -25008, z: 1700, yaw: 0, pitch: 6, hour: 12, weather: 'clear', region: AI, what: 'from the hill south of Balmora, 9,000 units: the street lamps' },
+      { name: 'lamps-balmora-night', x: -21632, y: -25008, z: 1700, yaw: 0, pitch: 6, hour: 22, weather: 'clear', region: AI, what: 'the same at 22:00: their paper glows' },
+      { name: 'lamps-vivec', x: 30592, y: -73136, z: 800, yaw: 180, pitch: 0, hour: 22, weather: 'clear', region: AI, what: 'Vivec from the north shore at 22:00, 8,900 units: the lanterns of the Redoran canton' },
+      { name: 'lamps-vos', x: 88960, y: 115280, z: 3100, yaw: 100, pitch: 15, hour: 12, weather: 'clear', region: GL, what: 'from the slope west of Vos, 9,600 units' },
+    ],
+  },
   shore: {
-    ticket: 'OT3-2067', line: 'web shore tint = true', what: 'shallow water turns light and sandy and the waterline is soft',
+    ticket: 'OT3-2067', decides: true, line: 'web shore tint = true', what: 'shallow water turns light and sandy and the waterline is soft',
     scenes: [
       { name: 'shore-point', ...POINT, yaw: 240, pitch: 24, hour: 12, weather: 'clear', region: BC, what: 'Seyda Neen, the point past the docks: down at the waterline' },
       { name: 'shore-bank', ...BANK, yaw: 210, pitch: 16, hour: 12, weather: 'clear', region: BC, what: 'the bank east of the docks, a long shallow shelf' },

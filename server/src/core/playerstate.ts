@@ -23,6 +23,7 @@ import { metrics } from '../metrics';
 import { countInventory, spendPursePaid, noteBrewFell, spendBrewFell } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
 import { settleOwedGives } from './owedgives';
+import { takeArrived, takesDeclared } from './opentakes'; // OT3-1063 finding 915
 import { takePickedSoul } from './pickedsouls';
 import { parkLeftStates, parkedStates, spendParked } from './leftstates';
 import { alignToRecord, judgeStaleStates, soulStaysInPack, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
@@ -2323,6 +2324,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   const seenRaw = finite(body.get('statesSeen'));
   const statesSeen = seenRaw !== undefined && Number.isInteger(seenRaw) && seenRaw >= 0 ? seenRaw : undefined;
   observeItemRestore(player, ctx.store.getCached(player.charId)?.itemStates, states, before, out, Date.now(), statesSeen); // OT3-322 M1, OT3-328
+  takesDeclared(player, out, !player.invDeclared); // finding 915
   player.invDeclared = true; // OT3-673: this session has declared its pack (handleItemAcquired)
   ctx.store.update(player.charId, (doc) => {
     const storedStates = doc.itemStates ?? {};
@@ -2432,6 +2434,7 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
   // OT3-629: a conjured bound item is no acquisition. Credited, it was folded into the doc by a
   // logout before the next snapshot: a permanent Bound Dagger on relog.
   if (isConjuredBound(id)) return true;
+  takeArrived(player, id, n); // finding 915
   // OT3-278: what the server already credited into the doc is not credited twice.
   // (OT3-673: a trade's ids are the offer's, lowercase; a report may spell the record its own way.)
   const sid = player.serverCredited?.has(id) ? id : id.toLowerCase();
@@ -2498,7 +2501,7 @@ const RESTORE_BUDGET_MULT = 4; // x the player's max health per window: a level-
 // that peer's actors are rolled THERE, with that body's weapon and skills: the join-time ones (a
 // sword picked up since was not in its hands). It is also the body that becomes canonical when
 // the player steps across. Bases and counts only (MID_SESSION), so no body's own bars move.
-function sendAvatarRefresh(ctx: StateCtx, player: Player, doc: PlayerDoc | undefined = ctx.store.getCached(player.charId)): void {
+export function sendAvatarRefresh(ctx: StateCtx, player: Player, doc: PlayerDoc | undefined = ctx.store.getCached(player.charId)): void {
   if (!doc) return;
   const owner = ctx.peerFor(player.cellKey);
   const peers = ctx.peersNear?.(player.cellKey) ?? (owner ? [owner] : []);

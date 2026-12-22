@@ -77,6 +77,37 @@ static void whichFrames()
     CHECK(s.beginFrame(10516.0)); // and the next one is timed
 }
 
+// Finding 831: the read-back buffer belongs to the reading until its callback has run. `latencyMs` is how long that takes
+// (three frames of the GPU's queue and more on a slow card); frames in between are not timed, and must not free it.
+static void slowReadback()
+{
+    for (const double frameMs : { 8.0, 60.0, 112.0, 250.0, 900.0 })
+        for (const double latencyMs : { 20.0, 480.0, 750.0, 3000.0 })
+        {
+            Sampler s;
+            double mappedAt = -1.0;
+            int overlaps = 0, readings = 0;
+            for (double now = 0.0; now < 60000.0; now += frameMs)
+            {
+                if (mappedAt >= 0.0 && now >= mappedAt)
+                {
+                    s.mapped(nullptr);
+                    mappedAt = -1.0;
+                }
+                s.beginFrame(now);
+                s.pass(Part::Scene);
+                if (s.endFrame() > 0)
+                {
+                    overlaps += mappedAt >= 0.0; // "used in submit while mapped"
+                    mappedAt = now + latencyMs;
+                    ++readings;
+                }
+            }
+            CHECK(overlaps == 0);
+            CHECK(readings > 10);
+        }
+}
+
 static void window()
 {
     Window w;
@@ -107,6 +138,7 @@ int main()
     oneFrame();
     badClocks();
     whichFrames();
+    slowReadback();
     window();
     return CHECK_DONE();
 }

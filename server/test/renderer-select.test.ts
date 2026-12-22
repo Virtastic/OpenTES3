@@ -253,7 +253,7 @@ test('OT3-255 an error burst falls back; scattered errors do not', opts, async (
   const slow: number[] = [];
   for (let i = 0; i < 200; i++) assert.equal(L.omwGpuErrorTrip(slow, i * 400, lim), false, 'one error every 0.4 s never reaches 30 in 10 s');
 
-  const b = boot('', { stored: 'webgpu', gpu: HW() });
+  const b = boot('', { stored: 'webgpu', gpu: HW(), ss: retried() }); // finding 1311: the second time
   await b.g.omwSelectRenderer();
   for (let i = 0; i < 29; i++) b.g.omwWebGpuError(2, 'Invalid BindGroup');
   assert.equal(b.reloaded(), 0); assert.equal(b.g.__omwRenderer.gpuErr, 29);
@@ -278,7 +278,7 @@ test('OT3-1498 a shader or pipeline that cannot be built falls back on the FIRST
   assert.equal(L.omwGpuErrorFatal(2, "In a pass, caused by: ComputePipeline with 'ripples' label is invalid"), true);
   assert.equal(L.omwGpuErrorFatal(2, "Shader 'x' validation error. Concrete error is available via `get_compilation_info`"), true);
   assert.equal(L.omwGpuErrorFatal(2, "BindGroup with 'x' label is invalid"), false);
-  const b = boot('', { stored: 'webgpu', gpu: HW() });
+  const b = boot('', { stored: 'webgpu', gpu: HW(), ss: retried() }); // finding 1311: the second time
   await b.g.omwSelectRenderer();
   b.g.omwWebGpuError(2, 'FXC compile failed with error: E_FAIL.');
   assert.equal(b.reloaded(), 1, 'one compile failure is enough');
@@ -364,7 +364,7 @@ test('OT3-1063 finding 267: a one-off device loss (driver reset, GPU process res
   assert.equal(L.omwGpuFailVerdict('gpu-errors-pipeline', {}), 'remember');
   assert.equal(L.omwGpuFailVerdict('gpu-errors', {}), '');
   assert.equal(L.omwGpuFailVerdict('device-lost', { message: 'reason=1 DXGI_ERROR_DEVICE_HUNG', runMs: late, now }), 'remember', 'a hang by name');
-  assert.equal(L.omwGpuFailVerdict('device-lost', { message: 'reason=1', runMs: 3000, now }), 'remember', 'early: OT3-1499');
+  assert.equal(L.omwGpuFailVerdict('device-lost', { message: 'reason=1', runMs: 3000, now }), 'strike', 'early but not named a hang: a driver being installed resets twice (finding 1310)');
   assert.equal(L.omwGpuFailVerdict('device-lost', { message: 'reason=1 GPU process restarted', runMs: late, now }), 'strike', 'a one-off late loss');
   assert.equal(L.omwGpuFailVerdict('device-lost', { message: 'reason=1', runMs: late, strikeAt: now - 86_400_000, now }), 'remember', 'the second loss');
   assert.equal(L.omwGpuFailVerdict('device-lost', { message: 'reason=1', runMs: late, strikeAt: now - L.OMW_GPU_FAIL_KEEP_MS, now }), 'strike', 'an old strike expired');

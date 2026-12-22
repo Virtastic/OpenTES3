@@ -734,6 +734,7 @@ test('live build put back on what this one wrote (images-only rollback): what it
   assert.equal(sql<{ n: number }>('SELECT count(*) n FROM map_tiles').n, 1, 'the painted map waits');
   const sn = cells(root).get(SN)!, was = writtenCells.get(SN)!;
   assert.deepEqual(sn.stuckArrows, was.stuckArrows);
+  assert.deepEqual(sn.farBodies, was.farBodies); // finding 1143
   assert.deepEqual(sn.forkCorpses, was.forkCorpses);
   assert.deepEqual(sn.placed['n:5003'], was.placed['n:5003']);
 

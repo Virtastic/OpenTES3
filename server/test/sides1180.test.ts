@@ -4,6 +4,7 @@
 // Brannoc (Fighters Guild against Thieves Guild, a house that wipes out an Ashlander camp). Brannoc only stands by.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { TestClient } from './helpers';
 import { groupWorld, settle, until, eventsOf, contentRef, GROUP_CELL as CELL, type Friend, type GroupWorld } from './partygroup';
 
 const X = 'c:50:1', FAR = '40,40';
@@ -176,3 +177,64 @@ for (const who of ['boss', 'thug'] as const) {
     assert.deepEqual(fact(w, c), { t: 'dead' });
   });
 }
+
+/** `f` loses the connection and is back at once, as a page reload is: the same character, a new session. */
+async function reload(t: test.TestContext, w: GroupWorld, f: Friend): Promise<Friend> {
+  f.c.close();
+  await until(() => w.server.roster.get(f.id) === undefined, 'gone');
+  const c = await TestClient.connect(w.server.port);
+  t.after(() => c.close());
+  await c.joinExisting(f.name);
+  c.sendCellChange(CELL, 4096, 4096, 0);
+  await until(() => w.server.roster.inWorld().some((p) => p.charId === f.charId && p.cellKey === CELL), 'back');
+  const me = w.server.roster.inWorld().find((p) => p.charId === f.charId)!;
+  assert.notEqual(me.id, f.id);
+  const back = { ...f, c, id: me.id, me };
+  w.awake(back);
+  return back;
+}
+const falls = (w: GroupWorld, hitters: number[]) => w.peer.sendEvent('ActorDeath', { cellKey: CELL, epoch: w.epoch, ref: contentRef(50), vphase: w.server.forks.all()[0]!.phase, deathNo: 1,
+  killerPlayerId: w.server.roster.inWorld().find((p) => p.system === true)!.id, killedRecordId: 'boss', hitters });
+
+test('finding 569: who began the fight and reloaded in the middle of it has begun it still', async (t) => {
+  const w = await groupWorld(t, {}, {}, TABLES);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.party(a, b);
+  await journal(a, 'fg_kill', 10);
+  await journal(b, 'tg_job', 10);
+  w.blow(b, 50, 'boss'); // Brannoc strikes him first, against their own quest
+  await until(() => w.server.forks.size === 1, 'the fight started');
+  const back = await reload(t, w, b);
+  falls(w, [a.id]); // Brannoc's blow is long ago: the peer names Avis alone
+  await until(() => w.server.forks.size === 0, 'the fight is over');
+  await w.walk(back, FAR);
+  await settle(4500);
+  assert.deepEqual(fact(w, back), { t: 'dead' }, 'he stood again for who had begun it');
+});
+
+test('finding 569: a blow struck before a reload is still theirs', async (t) => {
+  const w = await groupWorld(t, {}, {}, TABLES);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.party(a, b);
+  await journal(a, 'fg_kill', 10);
+  await journal(b, 'tg_job', 10);
+  w.blow(a, 50, 'boss');
+  await until(() => w.server.forks.size === 1, 'the fight started');
+  const back = await reload(t, w, b);
+  falls(w, [a.id, b.id]); // the peer names the session that struck
+  await until(() => w.server.forks.size === 0, 'the fight is over');
+  assert.equal(counted(back), true, 'they struck him: the kill is theirs too');
+  await w.walk(back, FAR);
+  await settle(4500);
+  assert.deepEqual(fact(w, back), { t: 'dead' });
+});
+
+test('finding 569: two strangers struck him in the shared world, one of them reloaded: the kill is both\'s', async (t) => {
+  const w = await groupWorld(t, {}, { [CELL]: { [X]: { id: 'boss' } } }, TABLES);
+  const a = await w.join('Avis'), c = await w.join('Cyra');
+  const back = await reload(t, w, c);
+  w.peer.sendEvent('ActorDeath', { cellKey: CELL, epoch: w.epoch, ref: contentRef(50), deathNo: 1, killerPlayerId: w.server.roster.inWorld().find((p) => p.system === true)!.id, killedRecordId: 'boss', hitters: [a.id, c.id] });
+  await settle(400);
+  assert.equal(counted(a), true);
+  assert.equal(counted(back), true, 'their blow was forgotten');
+});
