@@ -1,6 +1,12 @@
 #include "util.hpp"
 
+#include <algorithm>
+
+#include <osg/Image>
 #include <osg/Node>
+#include <osg/StateSet>
+#include <osg/Texture2D>
+#include <osg/Uniform>
 #include <osg/ValueObject>
 
 #include <components/misc/resourcehelpers.hpp>
@@ -10,6 +16,7 @@
 #include <components/sceneutil/texturetype.hpp>
 #include <components/sceneutil/visitor.hpp>
 #include <components/settings/values.hpp>
+#include <components/shader/shadermanager.hpp>
 
 namespace MWRender
 {
@@ -70,6 +77,22 @@ namespace MWRender
         stateset->setTextureAttribute(0, new SceneUtil::TextureType("diffuseMap"), osg::StateAttribute::OVERRIDE);
 
         node.setStateSet(stateset);
+    }
+
+    void bindNoSky(osg::StateSet& stateset, Shader::ShaderManager& shaderManager)
+    {
+        const Shader::ShaderManager::DefineMap defines = shaderManager.getGlobalDefines();
+        const auto blending = defines.find("skyBlending");
+        if (blending == defines.end() || blending->second != "1")
+            return;
+        osg::ref_ptr<osg::Image> image = new osg::Image;
+        image->allocateImage(1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE);
+        std::fill_n(image->data(), 4, static_cast<unsigned char>(255));
+        osg::ref_ptr<osg::Texture2D> texture = new osg::Texture2D(image);
+        texture->setName("omw-no-sky");
+        const int unit = shaderManager.reserveGlobalTextureUnits(Shader::ShaderManager::Slot::SkyTexture); // the root's
+        stateset.setTextureAttribute(unit, texture);
+        stateset.addUniform(new osg::Uniform("sky", unit));
     }
 
     bool shouldAddMSAAIntermediateTarget()

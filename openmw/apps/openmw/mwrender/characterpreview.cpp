@@ -305,6 +305,7 @@ namespace MWRender
         stateset->addUniform(new osg::Uniform("far", 10000000.0f));
         stateset->addUniform(new osg::Uniform("near", CharacterPreviewRTTNode::znear));
         stateset->addUniform(new osg::Uniform("skyBlendingStart", 8000000.0f));
+        bindNoSky(*stateset, resourceSystem->getSceneManager()->getShaderManager());
         stateset->addUniform(
             new osg::Uniform("screenRes", osg::Vec2f{ static_cast<float>(sizeX), static_cast<float>(sizeY) }));
 

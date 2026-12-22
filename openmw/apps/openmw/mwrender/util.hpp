@@ -8,6 +8,12 @@
 namespace osg
 {
     class Node;
+    class StateSet;
+}
+
+namespace Shader
+{
+    class ShaderManager;
 }
 
 namespace Resource
@@ -24,6 +30,12 @@ namespace MWRender
         VFS::Path::NormalizedView texture, Resource::ResourceSystem* resourceSystem, osg::Node& node);
 
     void overrideTexture(VFS::Path::NormalizedView texture, Resource::ResourceSystem* resourceSystem, osg::Node& node);
+
+    // For a camera that is not under the engine's root group (the local map, the inventory and race figures: they hang from
+    // the post-processor above it). The root binds the sky every scene shader samples; without it these draws have
+    // nothing on that unit. The sky has no weight there, so nothing looks different, but WebGPU counts each such draw as
+    // one that misses a texture (finding 1352).
+    void bindNoSky(osg::StateSet& stateset, Shader::ShaderManager& shaderManager);
 
     // Node callback to entirely skip the traversal.
     class NoTraverseCallback : public osg::NodeCallback
