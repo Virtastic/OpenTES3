@@ -101,8 +101,8 @@ export default async function run(ctx) {
   ctx.log('ok 3: Bolvyn Venim set A the duel (B5_VenimHort 30); B was not challenged');
 
   // --- 4. The duel in the Arena Pit.
-  await both(PIT, 'the road to the Arena is not played', VENIM);
-  await toughenFor(ctx, a, 2);
+  await toughenFor(ctx, a, 5); // before the pit: Bolvyn (level 20) attacks on arrival (s496)
+  await both(PIT, 'the road to the Arena is not played', 'in_r_s_door_01'); // a door: vivecArenaScript takes Bolvyn away as A arrives
   await a.waitFor(standingExpr(VENIM), 120_000, `A sees Bolvyn Venim brought into the pit by vivecArenaScript (cell "${await a.eval('window.omw.state.cell||""')}")`);
   const forks0 = forkCount(ctx);
   const hits = await killThrough(ctx, a, VENIM, 1, { budgetMs: 120_000 });

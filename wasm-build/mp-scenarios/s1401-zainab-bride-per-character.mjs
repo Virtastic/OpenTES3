@@ -101,9 +101,9 @@ export default async function run(ctx) {
   ctx.log('ok 1: A is at B3_ZainabBride 5 (task set), B, beside A, at 1');
 
   // --- 2. Calvario dies for A only.
+  for (const c of [a, b]) await toughenFor(ctx, c, 3); // the tomb's vampires attack both on arrival
   await both(TOMB, 'the road to the Nerano tomb is not played', KAUSHAD);
   for (const c of [a, b]) await sees(c, CALVARIO, 'in the Nerano tomb');
-  await toughenFor(ctx, a, 2);
   const forks0 = forkCount(ctx);
   const hits = await killThrough(ctx, a, CALVARIO, 1, { budgetMs: 90_000 });
   const fork = await privateKill(ctx, a, [b], CALVARIO, forks0);
@@ -126,7 +126,7 @@ export default async function run(ctx) {
   for (const c of [a, b]) await sees(c, SAVILE, 'on 15,5');
   await converse(ctx, a, SAVILE, [{ topic: 'something special', expectInfo: INFO.special30 }]);
   await reach(a, Q, 30, "Savile's \"something special\"");
-  for (const item of ['exquisite_shirt_01', 'exquisite_skirt_01']) await handOver(ctx, a, item, 1, "the clothes Savile asks for are not bought");
+  for (const item of ['exquisite_shirt_01', 'exquisite_skirt_01', 'exquisite_shoes_01']) await handOver(ctx, a, item, 1, "the clothes Savile asks for are not bought");
   await converse(ctx, a, SAVILE, [{ topic: 'something special', expectInfo: INFO.special35 }]);
   await reach(a, Q, 35, 'the clothes');
   await handOver(ctx, a, 'potion_t_bug_musk_01', 1, 'the bug musk is not brewed');

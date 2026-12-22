@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, STEP, killMarks, srvEvents, standingExpr } from './_phase.mjs';
 import { hasExpr, pick, toughen } from './_journey.mjs';
-import { stageExpr, stageOf } from './_dialogue.mjs';
+import { closeAll, stageOf } from './_dialogue.mjs';
 import { MARK, converse, scriptMove } from './_contract.mjs';
 import { journalOf, room, sees, seam, stageByHook } from './_mq.mjs';
 import { afterHit, killHit } from './_qmrun.mjs';
@@ -47,18 +47,29 @@ export async function startPair(ctx, tag, marks) {
   return { a, b, boot };
 }
 
-/** Wait until the stage of `quest` in c's engine reads at least `n`; the error says what it reads. */
+const atLeastExpr = (quest, n) => `(function(){var j=JSON.parse(window.omw.state.journalEngine||"{}");for(var k in j){if(k.toLowerCase()===${JSON.stringify(lc(quest))})return Number(j[k])>=${Number(n)};}return false;})()`;
+/** Wait until the stage of `quest` in c's engine reads at least `n` (the index keeps the highest of
+ *  several Journal lines in one result); the error says what it reads. */
 export async function reach(c, quest, n, what) {
-  await c.waitFor(stageExpr(quest, n), STEP, `${c.name}: ${what} did not write ${quest} ${n} (engine journal ${JSON.stringify(await stageOf(c, quest))})`);
+  await c.waitFor(atLeastExpr(quest, n), STEP, `${c.name}: ${what} did not write ${quest} ${n} (engine journal ${JSON.stringify(await stageOf(c, quest))})`);
 }
 
 /** The INFO ids that answered the last report: its own and every non-voice response's. */
 export const answeredBy = (r) => [String(r?.info), ...(Array.isArray(r?.responses) ? r.responses.filter((x) => x && x.type !== 'voice').map((x) => String(x.info)) : [])];
 
 /** `c` asks `npc` about `topic` and is NOT answered by any INFO in `forbidden` (the line the other
- *  player just earned); returns the report so a caller may pin what answered instead. */
+ *  player just earned); returns the report so a caller may pin what answered instead. A topic the
+ *  NPC has no line for (never offered, even once taught) is not that line either: a report with no INFO. */
 export async function askNot(ctx, c, npc, topic, forbidden, { side = Math.PI, steps = [] } = {}) {
-  const r = await converse(ctx, c, npc, [{ topic }, ...steps], { side });
+  let r;
+  try {
+    r = await converse(ctx, c, npc, [{ topic }, ...steps], { side });
+  } catch (e) {
+    if (!/not-offered/.test(String(e.message))) throw e;
+    ctx.log(`  (${c.name}: ${npc} has no answer to "${topic}")`);
+    await closeAll(c).catch(() => {});
+    return { info: null, responses: [] };
+  }
   const got = answeredBy(r);
   for (const f of forbidden) assert.ok(!got.includes(String(f)), `${c.name}: ${npc}'s "${topic}" was answered by INFO ${f}, the line the other player earned (answered ${JSON.stringify(got)})`);
   return r;
