@@ -25,6 +25,7 @@
 import assert from 'node:assert/strict';
 import { num, writeResult } from './_measure.mjs';
 import { BOOT, RETAIL } from './_phase.mjs';
+import { draftMissing } from './_draft.mjs';
 import { cellOf, dist, poseOf } from './_journey.mjs';
 
 export const CARAVANER = 'darvame hleran'; // Seyda Neen's silt strider
@@ -106,6 +107,7 @@ async function onePass(ctx, pass) {
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  if (draftMissing(ctx, 'openmw/apps/openmw/mwworld/scene.cpp', '[cell] load to=', 'T0-T2, the travel prefetch (OT3-1697, t012-travel-prefetch-r2.diff),')) return;
   const passes = [];
   for (const pass of PASSES) passes.push(await onePass(ctx, pass));
   const file = writeResult('measure-travel-prefetch', { measure: 'strider-seyda-balmora', ticket: 'OT3-1697', dwellS: DWELL_S, passes });
