@@ -218,6 +218,11 @@ into `_omw_wg_glq_plan` resolve (it is `EMSCRIPTEN_KEEPALIVE`; with `OMW_CLOSURE
   or a new game the black does not lift while the last frame left something out (`mwgui/fadehold.hpp`, at most 1 s).
   Pictures that are drawn once are drawn again until they are whole (OT3-2084).
 - **What is not hidden:** something of a new kind met on foot appears a moment late, once per browser and shader bake.
+- **Off switches, to compare** (the address wins over the flag; `[gpu] new things: ...` says which 827 runs):
+  `?wgappear=0` / `globalThis.__omwWgpuAppear = false`: the first two new pipelines of a frame on the spot, whatever they
+  are for, as before finding 827. `?wgfadehold=0` / `globalThis.__omwFadeHold = false`: the black lifts at once, as before
+  finding 829. The server's live kill list turns either off for every browser at its next page load:
+  `[fx] off = ["wgappear"]`, `["wgfadehold"]`, then a restart of the server.
 - **To look at it:** `Module._omw_wgpu_picture_waiting()` is 1 when the last frame left something out;
   `_omw_wgpu_pipelines_async(0..3)`: pending, started, draws left out, failed. Scenarios s2093, s2094.
 - **A hidden tab** draws one frame a second (`misc/hiddendraw.hpp`); `globalThis.__omwDrawHidden = true` draws them all.

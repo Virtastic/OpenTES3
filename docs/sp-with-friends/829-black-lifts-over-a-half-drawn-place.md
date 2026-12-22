@@ -14,4 +14,5 @@
   do not wait. Behind a loading screen that waits for the prepared pipelines the fade does not run at all; it was over
   before that screen went. A place already prepared is as quick as before.
 - **Not covered:** a load so short (under 50 ms) that the screen never went black; a cell border crossed on foot.
+- **Off switch:** `?wgfadehold=0` or `globalThis.__omwFadeHold = false`, or `wgfadehold` on the server's `[fx] off` list: the black lifts at once, as before.
 - **Proof:** `fadehold.test.ts` (failed first). Scenario s2094 looks at the picture behind a door; it has not run yet.
