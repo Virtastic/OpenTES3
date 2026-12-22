@@ -416,7 +416,7 @@ test('run classes: every script has exactly one of world/client/both, and the re
     counts[t.classes[id].run] = (counts[t.classes[id].run] ?? 0) + 1;
   }
   assert.deepEqual(t.report.scriptRun.counts, counts);
-  assert.equal(t.report.scriptRun.reasons.unreferenced + (t.report.scriptRun.reasons.ambient ?? 0) + (t.report.scriptRun.reasons.hazard ?? 0), counts.both);
+  assert.equal(t.report.scriptRun.reasons.unreferenced + (t.report.scriptRun.reasons.ambient ?? 0) + (t.report.scriptRun.reasons.hazard ?? 0) + (t.report.scriptRun.reasons.swing ?? 0), counts.both);
   srcMatch(t.stdout, /Run classes: world \d+, client \d+, both \d+; reasons: /);
 });
 

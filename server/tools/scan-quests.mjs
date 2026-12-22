@@ -141,6 +141,10 @@ const AMBIENT_WORDS = new Set([...COSMETIC_OPS, 'if', 'elseif', 'else', 'endif',
  *  otherwise only what an ambient one may, runs on both sides without hurting anybody twice. */
 const HAZARD_OPS = new Set(['hurtstandingactor', 'hurtcollidingactor']);
 
+/** Finding 702: what a script may add to an ambient one's words and still only SWING its own object: it turns
+ *  it and puts it back at its start (`float`: every crate and boat that bobs in the water). */
+const SWING_OPS = new Set(['rotate', 'setatstart']);
+
 /*
  * Finding 053 (OT3-1577): A DEATH-GATED SELF-DISABLE. The six Telvanni Mouths
  * (araraUvulasScript and its five siblings) read nothing but `CellChanged` and
@@ -573,6 +577,7 @@ export function analyzeScript(text, globalNames) {
   const cosmetic = new Set();
   let onActivate = false, onDeath = false, addsTopic = false, other = false; // other: a word no ambient script uses
   let hazard = false; // finding 701
+  let more = false; // finding 702: `other`, for a reason a swing (SWING_OPS and its axis) does not give
   let otherRef = false; // OT3-777: a command on, or a write to, another object (`x->Cmd`, `Set x.var`)
   const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean);
   for (const line of lines) {
@@ -602,13 +607,14 @@ export function analyzeScript(text, globalNames) {
     if (cmd && REF_WRITES.has(cmd)) writes.add(cmd);
     // OT3-307: a command on another ref (`x->Cmd`): the peer's copy of that ref is the one
     // that counts, so the script is not one each engine can run alone.
-    if (line.includes('->')) { other = true; otherRef = true; }
+    if (line.includes('->')) { other = true; more = true; otherRef = true; }
     if (/^set\s+("[^"]*"|[^\s"]+)\.[^\s]/i.test(body)) otherRef = true; // `Set x.var` / `Set "x y".var`
     if (cmd && COSMETIC_OPS.has(cmd)) cosmetic.add(cmd);
     if (cmd && HAZARD_OPS.has(cmd)) hazard = true; // finding 701
     for (const x of toks) {
       if (x.w === undefined || locals.has(x.w) || /^[0-9.]+$/.test(x.w) || AMBIENT_WORDS.has(x.w) || HAZARD_OPS.has(x.w)) continue;
       other = true; // a ref.var read, a global, any other function or command
+      if (!SWING_OPS.has(x.w) && !(cmd === 'rotate' && /^[xyz]$/.test(x.w))) more = true; // finding 702
     }
     if (cmd === 'addtopic') addsTopic = true; // OT3-319: an OnDeath AddTopic is the killer's
     const arg1 = toks[head + 1];
@@ -636,7 +642,8 @@ export function analyzeScript(text, globalNames) {
   if (deathGatedSelfDisable(text)) player.add('dead-count');
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
-    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}), ...(hazard ? { hazard: true } : {}) };
+    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}), ...(hazard ? { hazard: true } : {}),
+    ...(writes.has('setatstart') && !more ? { swing: true } : {}) };
 }
 
 /** OT3-307: a world-only script that each engine may run for itself: it uses a sound or an
@@ -647,6 +654,15 @@ export function analyzeScript(text, globalNames) {
 export function isAmbient(a, onActor) {
   return (a.cosmetic.length > 0 || a.hazard === true) && a.selfOnly && !onActor && !a.onActivate && !a.onDeath
     && a.refWrites.length === 0 && a.globalsWritten.length === 0 && a.starts.length === 0;
+}
+
+/** Finding 702 (OT3-1063): a script that does nothing but swing its own object about its start (Rotate, and a
+ *  SetAtStart that ends every drift) on its own clock. Run by the peer alone it never comes to rest, so its pose
+ *  went out every 2 s for ever and a cell's floaters used up the cell's budget. Nobody can tell one engine's swing
+ *  from another's: each runs its own. Not on an actor, not on an activation (a gate somebody opened is shared). */
+export function isSwing(a, onActor) {
+  return a.swing === true && !onActor && !a.onActivate && !a.onDeath && a.readsPlayer.length === 0
+    && a.globalsRead.length === 0 && a.globalsWritten.length === 0 && a.starts.length === 0;
 }
 
 /** OT3-1063 finding 129 (OT3-1593): a script carried by a CONTAINER that counts its own contents
@@ -2079,6 +2095,7 @@ function classifyScripts(db, classes, overrides, analysis) {
       if (e.attachedTo.length && !db.actorAttached.has(id) && watchesWater(db.scripts.get(id) ?? '')) why.push('own-water');
       if (why.length) run = 'client';
       else if (isAmbient(a, db.actorAttached.has(id))) { run = 'both'; why = [a.hazard ? 'hazard' : 'ambient']; }
+      else if (isSwing(a, db.actorAttached.has(id))) { run = 'both'; why = ['swing']; } // finding 702
       else {
         run = 'world'; why = ['world-only'];
         if (a.onActivate) why.push('on-activate');

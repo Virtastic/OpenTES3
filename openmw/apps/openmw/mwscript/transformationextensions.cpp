@@ -92,6 +92,18 @@ namespace MWScript
                 MWMP::recordScriptNote(std::move(note));
             }
 
+            // Finding 702 (OT3-1063): `float` puts every bobbing crate back at its start each 4 s, which
+            // moves it nowhere. 80 of them (a Vivec Underworks) filled the 20/s script-note queue with moves
+            // that were none. An actor's always counts: a position claim waits for its cause.
+            bool sameRestingPlace(const ESM::Position& before, const MWWorld::Ptr& moved)
+            {
+                if (!moved.isInCell() || moved.getClass().isActor())
+                    return false;
+                const ESM::Position& now = moved.getRefData().getPosition();
+                return before.pos[0] == now.pos[0] && before.pos[1] == now.pos[1] && before.pos[2] == now.pos[2]
+                    && before.rot[2] == now.rot[2];
+            }
+
             // OT3-349: a script moved the local player (noteMoveEffect skips the player). Kept for
             // player.lua, which names the script on the same-cell jump it declares.
             void noteSelfMove(const MWWorld::Ptr& moved)
@@ -921,6 +933,7 @@ namespace MWScript
                 const bool note = notesScriptMove(ptr);
                 const std::string noteCell = note ? MWMP::cellKeyOf(*ptr.getCell()) : std::string();
                 const std::string effectCell = moveEffectCell(ptr);
+                const ESM::Position before = ptr.getRefData().getPosition(); // a copy: finding 702
 
                 MWBase::Environment::get().getWorld()->rotateObject(
                     ptr, ptr.getCellRef().getPosition().asRotationVec3());
@@ -930,7 +943,8 @@ namespace MWScript
                 dynamic_cast<MWScript::InterpreterContext&>(runtime.getContext()).updatePtr(ptr, moved);
                 if (note)
                     noteScriptMove(moved, noteCell, false);
-                noteMoveEffect(moved, effectCell);
+                if (!sameRestingPlace(before, moved))
+                    noteMoveEffect(moved, effectCell);
                 noteSelfMove(moved); // OT3-349
                 notePose(moved, effectCell); // OT3-307
             }
