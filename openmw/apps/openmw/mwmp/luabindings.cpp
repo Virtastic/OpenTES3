@@ -519,6 +519,26 @@ namespace MWMP
             return value ? value : "";
         }
 
+        // The engine's own revive; true when the body was dead. OT3-1063 (finding 882): THE BODY MAY BE
+        // GONE. A cell load deletes a corpse 72 hours old by this engine's clock (CellStore::clearCorpse),
+        // and a rest moves that clock for one player alone (OT3-1096). Resurrected only, the deleted
+        // reference was alive and fighting on its holder and drawn nowhere here until the page was
+        // reloaded. Alive first, then back into the world, so its new physics and animation are a
+        // living actor's. `cleared`: deleted already when the revive was asked for; count 0 is also a
+        // Lua teleport under way (objectbindings.cpp), which gives the count back itself.
+        bool reviveBody(const MWWorld::Ptr& ptr, bool cleared)
+        {
+            const bool wasDead = ptr.getClass().getCreatureStats(ptr).isDead();
+            MWBase::Environment::get().getMechanicsManager()->resurrect(ptr);
+            if (wasDead && cleared && ptr.mRef->isDeleted())
+            {
+                MWBase::Environment::get().getWorld()->undeleteObject(ptr);
+                Log(Debug::Info) << "[mp] revive: the engine had cleared the body of "
+                                 << ptr.getCellRef().getRefId().serializeText();
+            }
+            return wasDead;
+        }
+
         // OT3-826: mp.resurrect(obj, { fresh = true }). The revived actor's AI settings back to its
         // record (as Npc/Creature::ensureCustomData set them), its fight state dropped, and its
         // local script's variables zeroed (what Locals::configure gives a new instance).
@@ -3004,12 +3024,12 @@ namespace MWMP
             }
             const bool fresh = opts && opts->get_or("fresh", false);
             const bool locals = opts && opts->get_or("locals", false);
+            const bool cleared = !target.isEmpty() && target.mRef->isDeleted();
             luaManager->addAction(
-                [target, fresh, locals] {
+                [target, fresh, locals, cleared] {
                     if (!target.isEmpty())
                     {
-                        const bool wasDead = target.getClass().getCreatureStats(target).isDead();
-                        MWBase::Environment::get().getMechanicsManager()->resurrect(target);
+                        const bool wasDead = reviveBody(target, cleared);
                         if (fresh && wasDead)
                             resetToRecord(target);
                         else if (locals && wasDead)

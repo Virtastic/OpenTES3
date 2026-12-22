@@ -20859,7 +20859,8 @@ do
         and rt:find('resetLocals(ptr);', 1, true) ~= nil
         and (lb826:match('std::size_t resetLocals%(const MWWorld::Ptr& ptr%)(.-)\n        }\n') or ''):find('std::fill(locals.mShorts.begin(), locals.mShorts.end(), 0);', 1, true) ~= nil)
       check('OT3-826: ...applied only when the body was dead before the resurrect',
-        lb826:find('const bool wasDead = target.getClass().getCreatureStats(target).isDead();\n                        MWBase::Environment::get().getMechanicsManager()->resurrect(target);\n                        if (fresh && wasDead)\n                            resetToRecord(target);', 1, true) ~= nil)
+        lb826:find('const bool wasDead = reviveBody(target, cleared);\n                        if (fresh && wasDead)\n                            resetToRecord(target);', 1, true) ~= nil
+        and lb826:find('const bool wasDead = ptr.getClass().getCreatureStats(ptr).isDead();\n            MWBase::Environment::get().getMechanicsManager()->resurrect(ptr);', 1, true) ~= nil)
       -- A death the world RECORDED for us is undone only by its revive, never by a bar.
       local p3 = pbody('0x1045152')
       pcall(actorsD.handlers.MP_ActorHandoff, { ref = p3, cellKey = 'addamasartus' })
@@ -20914,6 +20915,29 @@ do
         deadHere[p7] == true and resurrected[#resurrected] ~= p7)
       check('OT3-839: ...while the guarded one stands up on the next record past the guard',
         resurrected[#resurrected] == p6 and #resurrected == 6)
+      -- OT3-1063 (finding 882): THE ENGINE CLEARED THE BODY (72 hours by this player's own clock, which
+      -- a rest moves). A deleted body is in no list the attach sweep reads, so when its puppet row
+      -- went too (the simulator started again), the first pose is what finds it: stood up there.
+      local p882 = pbody('0x1045164')
+      pcall(actorsD.handlers.MP_ActorHandoff, { ref = p882, cellKey = 'addamasartus' })
+      pcall(actorsD.handlers.MP_ActorDeath, { ref = p882, cellKey = 'addamasartus' }); deadHere[p882] = true
+      p882.cell = { isExterior = false, name = 'Addamasartus' }
+      p882.count = 0
+      now = now + 60
+      pcall(actorsD.handlers.MP_ActorAuthorityInfo, { cellKey = 'addamasartus' }) -- holder lost: every row goes
+      actorsD.noteCellDeaths('addamasartus', {})
+      check('finding 882: with no puppet row the record alone cannot stand the cleared body up', deadHere[p882] == true)
+      local n882 = #resurrected
+      local types882 = package.loaded['openmw.types']
+      local player882 = types882.Player
+      types882.Player = { objectIsInstance = function() return false end }
+      pcall(actorsD.handlers.MP_ActorMoveBatch, { { ref = p882, x = 0, y = 0, z = 0 } })
+      check('finding 882: the first pose of an actor whose death the record forgot stands its cleared body up',
+        #resurrected == n882 + 1 and resurrected[#resurrected] == p882 and localsOf[p882] == true, tostring(#resurrected - n882))
+      pcall(actorsD.handlers.MP_ActorMoveBatch, { { ref = p882, x = 0, y = 0, z = 0 } })
+      check('finding 882: ...once', #resurrected == n882 + 1)
+      types882.Player = player882
+      while #resurrected > 6 do resurrected[#resurrected] = nil end -- the checks below count from here
       local ac839 = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
       local att839 = ac839:match('local function attachActorPuppets%(cellKey%)(.-)\nend') or ''
       check('OT3-839: a puppet attached after the record (a cached cell walked back into) is checked too',

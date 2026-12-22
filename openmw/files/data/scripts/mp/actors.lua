@@ -1686,6 +1686,9 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
                     if pendingDeaths[key] then
                         pendingDeaths[key] = nil
                         killRecorded1(obj, key)
+                    else
+                        -- Finding 882: a body the engine cleared is in no list the attach sweep reads.
+                        standIfForgotten(puppetActors[key].cellKey, key, obj)
                     end
                 end
             end
