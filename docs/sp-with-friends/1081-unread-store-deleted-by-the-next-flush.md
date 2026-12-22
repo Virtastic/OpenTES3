@@ -34,3 +34,6 @@
   | the store does not open once | 3, none | 0, 3 |
   | one save unreadable | 3, 2 | 0, 3, and the note was shown |
   | a write while the read runs | 3, 3 (written back later) | 0, 3 |
+
+**Game proof:** s2146 (not run by the harness yet). Its steps ran on 2026-12-22 in headless Chromium with the free demo and the engine of e737b7183: the store that
+did not open once, and one save that could not be read, cost no save, and the player was told about the one.

@@ -21,3 +21,6 @@
   `QuotaExceededError` and the save was never stored; now the 80 MB file gave 64 MB and the save was stored.
 - **Left:** not run in Firefox or Safari. An import on the front page into a full storage still fails with the browser's
   own text; starting the game and saving once makes the room.
+
+**Game proof:** s2146 (not run by the harness yet). Its steps ran on 2026-12-22 in headless Chromium with the free demo and the engine of e737b7183: in a storage full
+of 100 MB of game files the next quicksave was stored.
