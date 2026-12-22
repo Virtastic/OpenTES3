@@ -59,7 +59,7 @@ export const PLOT_B = PLOT_HEAD;
 
 export default async function run(ctx) {
   await playTwo(ctx, {
-    tag: 'bamz', start: START, anchors: ANCHORS,
+    tag: 'bamz', start: START, anchors: ANCHORS, tough: 3, // the machines of the Hearthfire Hall
     quests: ['tr_bamz', 'tr_assassins', 'tr_champion', 'tr_killgoblins'], globals: ['helass'],
     rounds: [{ a: BAMZ_A, b: BAMZ_B }, { a: PLOT_A, b: PLOT_B }],
     expect: { a: { globals: { helass: 2 } }, b: { globals: { helass: 1 } } },

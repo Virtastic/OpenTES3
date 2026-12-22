@@ -21,12 +21,12 @@
 // WRITTEN WITHOUT A RUN (no harness in the authoring session).
 import assert from 'node:assert/strict';
 import { standingExpr } from './_phase.mjs';
-import { countOf, give } from './_journey.mjs';
+import { countOf, give, toughen } from './_journey.mjs';
 import { activateAnswer } from './_hookanswer.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { converse } from './_contract.mjs';
-import { go, slay } from './_daedric.mjs';
-import { MARKS, findings, globalByHook, pair, relogBoth, sameAs, seam, skipped, snapshotOf, stageByHook, stageNow, stageWithin, stored, storedGlobal, storedHas, storedStage } from './_trib.mjs';
+import { clearFoes, go, slay } from './_daedric.mjs';
+import { MARKS, findings, globalByHook, pair, relogBoth, sameAs, seam, skipped, runLine, snapshotOf, stageByHook, stageNow, stageWithin, stored, storedGlobal, storedHas, storedStage } from './_trib.mjs';
 
 export { findings, seam, skipped };
 
@@ -80,6 +80,11 @@ async function applyPre(ctx, c, p) {
     seam(ctx, c, `${p.disp[0]}'s disposition +${p.disp[1]} by ModDisposition on it (${p.why ?? "the planner's seam"})`);
     await c.cmd(`mwscript:${p.disp[0]}:ModDisposition ${p.disp[1]}`);
     await ctx.sleep(2_000);
+  } else if (p.bring) { // a companion the game walks here: fetched, so his script finds him in reach
+    const [rec, cell, x, y, z] = p.bring;
+    seam(ctx, c, `${rec} put at ${x}, ${y}, ${z} in "${cell}" (${p.why ?? 'the walk with the companion is not played'})`);
+    await runLine(ctx, c, p.via, `${JSON.stringify(rec)}->PositionCell ${x} ${y} ${z} 0 ${JSON.stringify(cell)}`);
+    await ctx.sleep(5_000);
   } else throw new Error(`unknown pre ${JSON.stringify(p)}`);
 }
 
@@ -91,6 +96,8 @@ const talkSteps = (talk) => talk.map(([k, info]) => (typeof k === 'number' ? { c
  *      or { kill: rec, cell, at, pre? }   or { pre: [...] } (hooks only)
  *      or { near: true, q, stage, cell, at } (a script that writes the stage when the player stands there)
  *      or { use: rec, q, stage, cell, at } (a script that writes it when the player activates `rec`: the activate: hook)
+ *   A step may say `clear: true`: the hostiles around its place are killed first (clearFoes), never its own actor.
+ *   tough: steps of toughen() for both characters before the first step (a level 1 character has about 40 health).
  *   anchors: more ANCH rows; skip(ctx): the skip guard of another land (_solsplay.mjs); both optional.
  *   expect.<who>: { globals: { name: value }, items: [id] } checked live and in players.db at the end.
  */
@@ -99,6 +106,7 @@ export async function playTwo(ctx, spec) {
   const anch = { ...ANCH, ...(spec.anchors ?? {}) };
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, spec.tag, spec.start);
+  if (spec.tough) await Promise.all([toughen(ctx, a, spec.tough), toughen(ctx, b, spec.tough)]);
   const who = { a, b };
   const watch = { quests: spec.quests, globals: spec.globals };
   const last = {}; // the stage each character's own plays ended each quest on
@@ -119,6 +127,8 @@ export async function playTwo(ctx, spec) {
     ctx.log(`-- ${label}`);
     const items = Object.fromEntries(await Promise.all((st.gets ?? []).map(async (i) => [i, await countOf(other, i)])));
     if (st.cell) await walk(c, st, st.at);
+    // Twice: clearFoes takes each record id once, and two bodies of one record may stand there.
+    if (st.clear) for (let i = 0; i < 2 && await clearFoes(ctx, c, { keep: [st.npc ?? st.kill ?? ''] }); i++) await ctx.sleep(1_000);
     for (const p of st.pre ?? []) {
       await applyPre(ctx, c, p);
       if (p.quest) { last[key] ??= {}; last[key][low(p.quest[0])] = Math.max(last[key][low(p.quest[0])] ?? 0, p.quest[1]); }
@@ -129,7 +139,7 @@ export async function playTwo(ctx, spec) {
       if (!stands) find(`${c.name} does not see ${who_} standing in "${st.cell}" before ${st.q ?? 'the kill'} ${st.stage ?? ''}: the other character's turn changed an actor this one has not met`);
     }
     let played = true;
-    if (st.kill) await slay(ctx, c, st.kill);
+    if (st.kill) { await closeAll(c).catch(() => {}); await slay(ctx, c, st.kill); } // a ForceGreeting may have opened on the way (Krish)
     else if (st.use) {
       const hit = await activateAnswer(ctx, c, st.use);
       if (hit.missed) find(`${c.name} finds no ${st.use} in "${st.cell}" to activate`);

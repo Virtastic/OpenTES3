@@ -39,7 +39,7 @@ export const HALL_B = [OPEN, HUNT, ...REST];
 
 export default async function run(ctx) {
   await playTwo(ctx, {
-    tag: 'thirsk', start: START, anchors: ANCHORS, skip: solSkip('-19,23'),
+    tag: 'thirsk', start: START, anchors: ANCHORS, tough: 6, skip: solSkip('-19,23'),
     quests: [Q, 'bm_meadhall_a', 'bm_meadhall_b', 'bm_trial'], globals: ['stones'],
     rounds: [{ a: HALL_A, b: [] }, { a: [], b: HALL_B }],
     what: 'the mead hall for two players',

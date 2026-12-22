@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { DIR, code, journeyRow, journeyText, MW, placesOf, retail, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
 type Step = { q?: string; stage?: number; npc?: string; kill?: string; use?: string; near?: boolean; movedHere?: boolean; cell?: string; at?: number[]; talk?: [string | number, string | string[]][];
-  pre?: { quest?: [string, number]; gvar?: [string, number]; item?: [string, number]; disp?: [string, number] }[]; gets?: string[] };
+  pre?: { quest?: [string, number]; gvar?: [string, number]; item?: [string, number]; disp?: [string, number]; bring?: [string, string, number, number, number]; via?: string }[]; gets?: string[]; clear?: boolean };
 const IDS: Record<string, string[][]> = { // each inner list: the tables one character plays, in order
   s1741: [['BAMZ_A', 'PLOT_A'], ['BAMZ_B', 'PLOT_B']],
   s1743: [['SMUG_A'], ['SMUG_B']],
@@ -91,6 +91,44 @@ for (const [id, players] of Object.entries(IDS)) {
     }
   });
 }
+
+/** record id -> AI Fight of every NPC and creature (AIDT: hello u16, fight u8), the last master's record. */
+async function fights(): Promise<Map<string, number>> {
+  const E = await import(pathToFileURL(join(DIR, '../../server/tools/esm-reader.mjs')).href) as { readRecords: (p: string) => Iterable<{ type: string; subs: [string, Buffer][] }>; sub: (r: unknown, n: string) => Buffer | undefined; zstr: (b?: Buffer) => string };
+  const out = new Map<string, number>();
+  for (const m of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of E.readRecords(join(MW!, m))) {
+    if (r.type !== 'NPC_' && r.type !== 'CREA') continue;
+    const ai = E.sub(r, 'AIDT');
+    if (ai) out.set(E.zstr(E.sub(r, 'NAME')).toLowerCase(), ai[2]!);
+  }
+  return out;
+}
+
+// OT3-1934: a ?start= character has about 40 health, and a speaker who fights (AI Fight 80 or more) refuses to talk.
+test('s1741, s1743-s1746: nobody is sent among hostiles as a level 1 character, or to talk to one', { skip }, async () => {
+  const { db } = await retail();
+  const fight = await fights(), hostile = (id: string) => (fight.get(id.toLowerCase()) ?? 0) >= 80;
+  for (const [id, players] of Object.entries(IDS)) {
+    const m = await scenarioExports(scenarioFile(id)!), tough = /playTwo\(ctx, \{[^\n]*\n[^\n]*\btough: \d/.test(readFileSync(scenarioFile(id)!, 'utf8'));
+    for (const name of new Set(players.flat())) for (const [i, s] of (m[name] as Step[]).entries()) {
+      if (!s.cell || !s.at) continue;
+      const tag = `${id} ${name} ${s.q ?? ''} ${s.stage ?? ''} ${s.npc ?? s.kill ?? s.use ?? 'near'}`, own = s.npc ?? s.kill;
+      const foes = [...db.placed.values()].filter((p) => p.cell === s.cell && p.pos && p.id !== own && hostile(p.id)).map((p) => Math.hypot(p.pos![0]! - s.at![0]!, p.pos![1]! - s.at![1]!, p.pos![2]! - s.at![2]!));
+      if (foes.some((d) => d < 3000) || (own && hostile(own))) assert.ok(tough, `${tag}: hostiles near, and playTwo gets no tough:`);
+      if (foes.some((d) => d < 600)) assert.equal(s.clear, true, `${tag}: a hostile stands ${Math.round(Math.min(...foes))} units from the spot`);
+      const calmed = (m[name] as Step[]).slice(0, i + 1).some((x) => x.npc === s.npc && x.pre?.some((p) => p.bring));
+      if (s.talk && hostile(s.npc!)) assert.ok(calmed, `${tag}: ${s.npc} attacks who comes alone`);
+    }
+  }
+  // s1743: what calms Gualtierus Spurius is Saenus within 512 of him, for the player who chose Saenus; nothing does for Gaea's.
+  const S = await scenarioExports(scenarioFile('s1743')!) as Record<string, Step[]>;
+  assert.match(code(scriptOn(db, 'gualtierus spurius').text), /GetDistance "saenus lusius" +<= 512 \)\s*if \( luciuschosen >= 1 \)[\s\S]*StopCombat Player\s*SetFight 30/i);
+  const deal = S['SMUG_A']!.find((s) => s.q === 'bm_smugglers' && s.stage === 90)!, with_ = deal.pre!.find((p) => p.bring)!;
+  assert.equal(with_.bring![0], 'saenus lusius');
+  assert.ok(Math.hypot(with_.bring![2] - deal.at![0]!, with_.bring![3] - deal.at![1]!, with_.bring![4] - deal.at![2]!) < 512);
+  assert.equal(placesOf(db, with_.via!).filter((p) => p.cell === deal.cell).length, 1, 'the ref the line runs on');
+  assert.ok(!S['SMUG_B']!.some((s) => s.npc === 'gualtierus spurius' && s.talk), 'B, who chose Gaea, is offered no deal');
+});
 
 const near = (p: number[] | undefined, q: { x: number; y: number }, d: number) => !!p && Math.hypot(p[0]! - q.x, p[1]! - q.y) < d;
 test('s1742: the ambush script, its trigger, the three assassins and the King\'s thanks are what the scenario waits for', { skip: skip || skipWithout(scenarioFile('s1742')) }, async () => {

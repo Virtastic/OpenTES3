@@ -23,7 +23,7 @@ export const timeoutMs = 75 * 60_000;
 export const START = 'Skaal Village, The Greathall';
 export const ANCHORS = SOL_ANCH;
 const LASSNR = { npc: 'lassnr', cell: "skaal village, lassnr's house", at: [-128, -192, -220] };
-const TYMVAUL = { cell: 'solstheim, rimhull', at: [1378, 2593, -136] };
+const TYMVAUL = { cell: 'solstheim, rimhull', at: [1378, 2593, -136], clear: true }; // two skeletons (Fight 90) stand within 300 of him
 const ULFGAR = { npc: 'ulfgar the unending', cell: "solstheim, ulfgar the unending's dwelling", at: [-56, -1101, -205] };
 const ATHELLOR = { npc: 'athellor', cell: 'raven rock, bar', at: [129, -221, 63] };
 const THARSTEN = { npc: 'tharsten heart-fang', cell: 'skaal village, the greathall', at: [-27, -149, -244] };
@@ -68,7 +68,7 @@ export const STILL_HOME = [
 
 export default async function run(ctx) {
   await playTwo(ctx, {
-    tag: 'skaal', start: START, anchors: ANCHORS, skip: solSkip('-22,23'),
+    tag: 'skaal', start: START, anchors: ANCHORS, tough: 6, skip: solSkip('-22,23'),
     quests: ['bm_tymvaul', 'bm_brodirgrove', 'bm_falmer', 'bm_draugr', 'bm_trial'], globals: ['stones'],
     rounds: [{ a: TYMVAUL_A, b: TYMVAUL_B }, { a: GROVE_A, b: GROVE_B }, { a: FALMER_A, b: FALMER_B }, { a: DRAUGR, b: STILL_HOME }, { a: [], b: DRAUGR }],
     expect: { b: { items: ['mantle of woe'] } },

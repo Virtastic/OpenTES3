@@ -34,7 +34,7 @@ export const GIANT = [
 
 export default async function run(ctx) {
   await playTwo(ctx, {
-    tag: 'karst', start: START, anchors: ANCHORS, skip: solSkip('-22,23'),
+    tag: 'karst', start: START, anchors: ANCHORS, tough: 6, skip: solSkip('-22,23'),
     quests: [Q, 'bm_frostgiant2', 'bm_cariusgone', 'bm_bearhunt1'], globals: ['trollsdead', 'krishcount'],
     rounds: [{ a: GIANT, b: GIANT }],
     expect: { a: { items: [SWORD] }, b: { items: [SWORD] } },
