@@ -19,7 +19,7 @@ Counts: `node tools/scan-quests.mjs --data-dir play/mwdata` (Morrowind + Tribuna
 | 5 | Choice between | 094 | member on one answer of a Choice group, stage is another answer | 136 quests, 407 stages in groups |
 | 6 | Dream | 108 | a stage written only by a sleep (GetPCSleep) script | 6 |
 | 7 | Body state | 110 | a stage written only behind the writer's own PCVampire/PCWerewolf | 58 |
-| 8 | Journey | 111 | a stage every writer of which moves the player (PositionCell, directly or by StartScript) | 10 |
+| 8 | Journey | 111, 501 | a stage every writer of which moves the player (PositionCell, directly or by StartScript); a vow that the greeting of any NPC breaks (TT_SanctusShrine 20) | 10 |
 | 8b | Own engine | **467** | a stage every writer of which starts a quest script credit cannot start for the friend (KarrodMovement), or one waiting on a local the writer's answer set (CO_Estate 40); in the same `journey` list | 14 |
 | 8c | Own day timer | **468** | a stage only a day timer writes, to a member whose character runs that timer | 27 |
 | 9 | Crossing an own stage (rule 'any') | **112** (OT3-1569) | a jump over a stage rules 4, 6, 7 or 8 keep the member's own | the stages after those 198 |

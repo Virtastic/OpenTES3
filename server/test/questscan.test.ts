@@ -272,6 +272,23 @@ test('story kills: a GetDeadCount that gates an item for the player is a row wit
   assert.equal(k.guard, undefined, 'the script\'s own object is given the item, not the player');
 });
 
+// OT3-1063 finding 501: the Temple's vow of silence. TT_SanctusShrine 20 is a promise the pilgrim makes, and
+// from it to 50 the greeting of anybody at all writes the failure (70). Credited to a friend beside them, the
+// friend was under a vow they had not made, and lost the quest with their next word to anyone.
+test('journey: a stage that makes anybody\'s greeting write a failure is the member\'s own to take (finding 501)', () => {
+  const t = run([[
+    dial('TT_Vow', 4), ...[10, 20, 50, 70, 100].map((n) => info({ id: `j${n}`, index: n })),
+    dial('greeting 1', 1),
+    info({ id: 'broken', result: 'Journal TT_Vow 70\nGoodbye', conds: [['14JX3tt_vow', 20], ['24JX4tt_vow', 50]] }),
+    info({ id: 'guard', actor: 'endryn', result: 'Journal TT_Vow 71', conds: [['14JX3tt_vow', 10], ['24JX4tt_vow', 20]] }),
+    dial('sanctus shrine', 0),
+    info({ id: 'vow', actor: 'endryn', result: 'Journal TT_Vow 20', conds: [['01500', 1]] }),
+    info({ id: 'ask', actor: 'endryn', result: 'Journal TT_Vow 10\nChoice "Take vow of silence" 1 "Wait" 2' }),
+  ]]);
+  const row = Object.entries(t.quests as Record<string, { journey?: number[] }>).find(([q]) => q.toLowerCase() === 'tt_vow')?.[1];
+  assert.deepEqual(row?.journey, [20]);
+});
+
 // OT3-279: every script gets one engine run class (world / client / both) with a reason.
 const glob = (id: string, v = 0) => record('GLOB', [['NAME', z(id)], ['FNAM', raw('s')], ['FLTV', Buffer.from(new Float32Array([v]).buffer)]]);
 const npc = (id: string, script: string) => record('NPC_', [['NAME', z(id)], ['SCRI', z(script)]]);

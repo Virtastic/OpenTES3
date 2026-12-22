@@ -1645,6 +1645,33 @@ export function clockStages(writers, scripts, attached = new Map()) {
   return out;
 }
 
+/** OT3-1063 (finding 501): stages that put the WRITER under a vow anybody can make them break. A greeting
+ *  with no speaker filter at all (no actor, class, faction or cell), gated on the quest's own journal and
+ *  nothing else, that writes another stage of that quest: every stage its gate holds at is such a one.
+ *  Retail has one: TT_SanctusShrine 20, the vow of silence, and the first greeting of anybody before 50
+ *  writes 70, the failure. Taking the vow is an answer to the giver's Choice; credited 20, a friend who
+ *  had answered "wait" (or had yet to answer) lost the quest with their next word to anyone, the giver
+ *  included. `quests`: quest id -> { stages }. Returns quest (lowercase) -> sorted stage indices. */
+export function vowStages(dials, quests) {
+  const holds = (c, v) => ({ 0: v === c.value, 1: v !== c.value, 2: v > c.value, 3: v >= c.value, 4: v < c.value, 5: v <= c.value })[c.cmp] === true;
+  const stagesOf = new Map(Object.entries(quests).map(([id, q]) => [id.toLowerCase(), q.stages ?? []]));
+  const out = {};
+  for (const dial of dials.values()) {
+    if (!/^greeting /i.test(dial.id)) continue;
+    for (const i of dial.infos.values()) {
+      if (!i.result || i.actor || i.cls || i.faction || i.cell || i.pcFaction || i.conds.length === 0) continue;
+      const q = i.conds[0].name;
+      if (!q || i.conds.some((c) => c.type !== '4' || c.name !== q || typeof c.value !== 'number')) continue;
+      for (const w of parseScript(i.result).stagesSet) {
+        if (w.quest !== q) continue;
+        const held = (stagesOf.get(q) ?? []).filter((s) => s !== w.index && s > 0 && i.conds.every((c) => holds(c, s)));
+        if (held.length) out[q] = [...new Set([...(out[q] ?? []), ...held])].sort((x, y) => x - y);
+      }
+    }
+  }
+  return out;
+}
+
 /** OT3-945: blessing-refs.json -- cellKey -> refKey -> [spell ids] for every placed object a
  *  player can activate (an interactable kind: no NPC or creature) whose local script casts at the
  *  player: the temple shrines, Imperial altars, Tribunal and daedric shrines, Bloodmoon's standing
@@ -2948,6 +2975,11 @@ export function scan(files, opts = {}) {
   }
   report.clockStages = Object.values(clock).reduce((n, r) => n + Object.keys(r).length, 0);
   report.ownEngineStages = Object.fromEntries(Object.entries(engine));
+  // Finding 501: and a vow the next greeting of anybody breaks, in the same `journey` list.
+  for (const [q, list] of Object.entries(vowStages(db.dials, quests))) {
+    const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
+    if (row) row.journey = [...new Set([...(row.journey ?? []), ...list])].sort((a, b) => a - b);
+  }
   report.journeyStages = Object.values(journey).reduce((n, l) => n + l.length, 0);
   // OT3-359: the blind spots, as counts (docs/KNOWN-LIMITS-V2.md lists what each one means in play).
   report.blindSpots = blindSpots(db, sources, report, quests);
