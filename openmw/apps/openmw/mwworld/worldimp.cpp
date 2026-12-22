@@ -1403,18 +1403,20 @@ namespace MWWorld
     {
         const ESM::Position& pos = reference.getRefData().getPosition();
         const bool multiplayer = MWMP::isClient() || MWMP::isSimPeer();
-        // OT3-875: tested in the reference object's room (PhysicsSystem::castRay).
+        // OT3-875: tested in the reference object's room (PhysicsSystem::castRay). Finding 1092: in single player
+        // the object itself is a wall like any other, as in the original.
+        const std::vector<ConstPtr> own = multiplayer ? std::vector<ConstPtr>{ reference } : std::vector<ConstPtr>{};
         const auto wall = [&](const MWMP::SpotPoint& at, const MWMP::SpotPoint& to) {
             const osg::Vec3f from(at.x, at.y, at.z);
             if (mPhysics
-                    ->castRay(from, osg::Vec3f(to.x, to.y, to.z), { reference }, {},
+                    ->castRay(from, osg::Vec3f(to.x, to.y, to.z), own, {},
                         MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door)
                     .mHit)
                 return true;
             // Past a gap between two wall pieces the way is free and there is nothing to stand on.
             return multiplayer
                 && !mPhysics
-                        ->castRay(from, from - osg::Vec3f(0.f, 0.f, 8192.f), { reference }, {},
+                        ->castRay(from, from - osg::Vec3f(0.f, 0.f, 8192.f), own, {},
                             MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap)
                         .mHit;
         };

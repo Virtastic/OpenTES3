@@ -64,7 +64,7 @@ int main() {
 
 test('finding 518: the placement and every named spot go by the rule', { skip: skipEngine }, () => {
   const w = read('mwworld/worldimp.cpp');
-  srcMatch(w, /osg::Vec3f World::spotBeside\([^)]*\) const\s*\{[\s\S]{0,120}?multiplayer = MWMP::isClient\(\) \|\| MWMP::isSimPeer\(\);[\s\S]{0,700}?return multiplayer\s*&& !mPhysics[\s\S]{0,700}?MWMP::actorSpotBeside\([^;]*?wall, multiplayer\);/);
+  srcMatch(w, /osg::Vec3f World::spotBeside\([^)]*\) const\s*\{[\s\S]{0,120}?multiplayer = MWMP::isClient\(\) \|\| MWMP::isSimPeer\(\);[\s\S]{0,1000}?return multiplayer\s*&& !mPhysics[\s\S]{0,700}?MWMP::actorSpotBeside\([^;]*?wall, multiplayer\);/);
   srcMatch(w, /MWWorld::Ptr World::safePlaceObject\([\s\S]{0,900}?spotBeside\(referenceObject, direction, distance\)/);
   const t = read('mwscript/transformationextensions.cpp');
   const at = t.slice(t.indexOf('class OpPlaceAt '), t.indexOf('class OpRotate '));

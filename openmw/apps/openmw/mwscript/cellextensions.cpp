@@ -197,6 +197,9 @@ namespace MWScript
             MWWorld::CellStore* own = (!self.isEmpty() && self.isInCell()) ? self.getCell() : nullptr;
             const MWWorld::Ptr player = MWMechanics::getPlayer();
             MWWorld::CellStore* players = player.isInCell() ? player.getCell() : nullptr;
+            // Finding 1092: a script may run on in a cell the player has left; the original moves the player's.
+            if (!MWMP::isSimPeer() && !MWMP::isClient())
+                return players;
             return MWWorld::scriptWaterCell(own, players);
         }
 

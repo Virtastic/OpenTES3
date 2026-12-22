@@ -13,6 +13,7 @@
 #include <components/esm3/weatherstate.hpp>
 
 #include "../mwbase/environment.hpp"
+#include "../mwmp/puppets.hpp"
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/world.hpp"
 
@@ -1057,6 +1058,9 @@ namespace MWWorld
 
     float WeatherManager::getSunVisibilityIn(const ESM::RefId& region) const
     {
+        // Finding 1092: single player has one sky, and a region told a weather once has long moved on.
+        if (!MWMP::isSimPeer() && !MWMP::isClient())
+            return getSunVisibility();
         const auto it = mToldWeather.find(region);
         if (it == mToldWeather.end() || it->second < 0 || static_cast<size_t>(it->second) >= mWeatherSettings.size())
             return getSunVisibility();
