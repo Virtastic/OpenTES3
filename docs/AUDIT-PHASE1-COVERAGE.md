@@ -63,9 +63,9 @@ s445 passes. s446 has been FLAKY since the 12-04 runs (Gaps).
 | Imperial Cult | IC1_marshmerrow (Synnolian Tunifus) | s483; also s977 (a personal day counter) | both PASS 12-04 | not in the old filter |
 | Tribunal Temple | TT_Compassion (Tuls Valen) | s484 | PASS 12-04 | not in the old filter |
 | Morag Tong | MT_WritOran (Eno Hlaalu) | s485; also s430 (a writ kill with a bystander); **s1162** (the writ in a party) | s485, s430 PASS 12-04; s1162 PASS 12-04 (f694ab05) | not in the old filter |
-| House Hlaalu | HH_IndEsp1 (Nileno Dorvayn) | s488; s457 (one member, one outsider); s635 (strongholds per character) | all three PASS 12-04 | not in the old filter |
-| House Redoran | HR_MudcrabNest (Neminda) | s486 | PASS 12-04 | not in the old filter |
-| House Telvanni | HT_Muck (Raven Omayn) | s487 | PASS 12-04 | not in the old filter |
+| House Hlaalu | HH_IndEsp1 (Nileno Dorvayn) | s488; s457 (one member, one outsider); s635 (strongholds per character) | all three PASS 12-04 | not in the old filter; the rest of the line: audit only ([houses.md](quest-audit/houses.md)) |
+| House Redoran | HR_MudcrabNest (Neminda) | s486 | PASS 12-04 | not in the old filter; the rest of the line: audit only ([houses.md](quest-audit/houses.md)) |
+| House Telvanni | HT_Muck (Raven Omayn) | s487 | PASS 12-04 | not in the old filter; the rest of the line: audit only ([houses.md](quest-audit/houses.md)) |
 | Blades | A1_2_AntabolisInformant (Caius) | **s493** (new); s444 (the join) | both PASS 12-04 | a1_*: see the main quest |
 | East Empire Company (Bloodmoon) | CO_1 (Carnius Magius) | s987 (OT3-851; the hand-in moves ColonyState for its player only); **s1142** | both PASS 12-04 | **not in the old filter** (it read `ee_`, which matches no plan; the Company's ids are `co_*`) |
 | East Empire Company (Morrowind) | EB_Express (Llaalam Dredil, Ebonheart) | **s1147** (the two letters and the pay are each character's own) | PASS 12-04 | not in the old filter |

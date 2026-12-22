@@ -1,5 +1,8 @@
 # House quest audit: what is known on 2026-12-22 (handover to q-houses)
 
+**Continued in [houses.md](houses.md):** one row per quest, and the answers to the points below. Kept as the record of the
+handover.
+
 Hlaalu 31 plans, Redoran 39, Telvanni 32. Ids and stage numbers only; the retail text stays out of the repo.
 
 **How far this went.** Every plan passes the eight rules of `server/test/guildhouseplans.test.ts` (generated from the
