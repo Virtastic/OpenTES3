@@ -52,9 +52,22 @@ test('OT3-1822 the frame scope covers every use of a texture that may be poisone
   const order = ['rtguard::halted()', 'acquireSurfaceTexture(', 'rtguard::frameOpened()', 'wgpuTextureCreateView(I.surfaceTexture', 'wgpuDeviceCreateCommandEncoder('];
   order.reduce((at, s) => { const i = begin.indexOf(s); assert.ok(i > at, s); return i; }, -1);
   srcMatch(between(scene, 'void Scene::endFrame()', 'void Scene::beginPass('), /wgpuQueueSubmit\([^;]*;\s*omw::wg::rtguard::frameSubmitted\(\)/);
-  const acquire = between(read('omw_webgpu.cpp'), 'bool acquireSurfaceTexture(', 'void runBeforeSubmitHooks(');
+  const bringUp = read('omw_webgpu.cpp');
+  const acquire = between(bringUp, 'bool currentTexture(', 'void drawFrame()');
   const inner = ['rtguard::beginSurface()', 'configure(w, h)', 'wgpuSurfaceGetCurrentTexture(', 'rtguard::endSurface(', 'st.status !='];
-  inner.reduce((at, s) => { const i = acquire.indexOf(s); assert.ok(i > at, s); return i; }, -1);
+  inner.reduce((at, s) => { const k = acquire.indexOf(s); assert.ok(k > at, s); return k; }, -1);
+  // The bring-up configures the canvas before the scene draws, so the scene's first texture is not a
+  // resize: it is guarded all the same, or a canvas too big for the GPU at boot fails unseen.
+  srcMatch(bringUp, /int guardedAcquires = 2;/);
+  // One way to the canvas: the loading screen's frames fail like the scene's, 60 times a second, and
+  // used to reach the 30 errors that mean WebGL2 before the scene had drawn at all.
+  assert.equal(bringUp.split('wgpuSurfaceGetCurrentTexture(').length - 1, 1);
+  const loading = between(bringUp, 'void drawFrame()', '\n    }\n');
+  const steps = ['surfaceHeldUntil', 'currentTexture(w, h, st)', 'rtguard::frameOpened()', 'wgpuTextureCreateView(st.texture', 'wgpuQueueSubmit(', 'rtguard::frameSubmitted()'];
+  steps.reduce((at, s) => { const k = loading.indexOf(s); assert.ok(k > at, s); return k; }, -1);
+  srcMatch(between(bringUp, 'bool acquireSurfaceTexture(', 'void runBeforeSubmitHooks('), /currentTexture\(w, h, st\)/);
+  // The hold does not wait for a scene to be there.
+  srcMatch(read('wg_rtguard.cpp'), /c\.target == Target::Surface\)\s*omw::wg::holdSurface\(\);/);
 });
 
 test('OT3-1822 the page and the engine mean the same targets and the same steps', { skip: existsSync(DIR) && existsSync(join(ROOT, 'play/index.html')) ? false : 'play/ or wasm-build/ absent' }, () => {

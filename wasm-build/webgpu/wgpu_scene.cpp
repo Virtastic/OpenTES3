@@ -2374,9 +2374,6 @@ namespace OmwWgpu
             Impl& I = *static_cast<Impl*>(user);
             switch (target)
             {
-                case Target::Surface:
-                    omw::wg::holdSurface();
-                    break;
                 case Target::Shadow:
                     I.dropShadowArrays();
                     break;
@@ -2404,6 +2401,7 @@ namespace OmwWgpu
                         I.ownedDepth.erase(it);
                     }
                     break;
+                case Target::Surface: // omw_webgpu.cpp's
                 case Target::None:
                     break;
             }

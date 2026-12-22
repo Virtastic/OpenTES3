@@ -173,6 +173,11 @@ test('a canvas the browser cannot give a texture for is made smaller, once per s
   assert.equal(oom(b.g, 'Surface'), 0, 'the caps stay; the page resizes the canvas');
   assert.equal(resized.length, 1);
   assert.ok(resized[0]! < 5.5e6 * 0.61 && resized[0]! >= 1920 * 1080, String(resized[0]));
+  // The resize is debounced, and waits for the engine while the game loads: the frames in between fail
+  // at the old size and are the same failure.
+  for (let i = 0; i < 5; i++) assert.equal(oom(b.g, 'Surface'), 0);
+  assert.equal(resized.length, 1, 'one resize for one size');
+  assert.notEqual(oom(b.g, 'Surface'), 0, 'a canvas that never changes does not wait for ever');
   assert.equal(b.reloaded(), 0);
   b.main.width = 1920; b.main.height = 1080;
   assert.notEqual(oom(b.g, 'Surface'), 0, 'already at 1080p: the ladder');

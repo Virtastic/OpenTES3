@@ -2831,8 +2831,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      rt.n++; rt.last = target; rt.at = Date.now();
      errTimes.length = 0; // the frames drawn with the poisoned target are this event, not an error burst
      var head = '[gpu] rt-oom target=' + target + ' bytes=' + bytes + (kind === 'oom' ? '' : ' kind=' + kind) + ' -> ';
-     var cut = target === 'Surface' ? omwRtCanvasCut(canvasPx()) : 0;
+     // A smaller canvas was asked for and is not there yet (the resize is debounced, and waits for the
+     // engine while the game loads): the same failure, a few times over.
+     if (target === 'Surface' && rt.cutFrom === canvasPx() && ++rt.cutWait <= 5) return rt.mask;
+     var cut = target === 'Surface' && rt.cutFrom !== canvasPx() ? omwRtCanvasCut(canvasPx()) : 0;
      if (cut) {
+       rt.cutFrom = canvasPx(); rt.cutWait = 0;
        append(head + 'canvas budget ' + cut + ' px (was ' + canvasPx() + ')', 'err');
        window.__maxPixels = Math.min(window.__maxPixels || cut, cut); window.__maxRenderPixels = cut;
        window.dispatchEvent(new Event('resize'));

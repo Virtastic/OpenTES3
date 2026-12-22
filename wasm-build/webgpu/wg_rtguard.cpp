@@ -79,7 +79,9 @@ namespace omw::wg::rtguard
             const Ledger::Outcome outcome = gLedger.settled(c.ticket, c.kind != nullptr);
             if (outcome == Ledger::Outcome::Ok)
                 return;
-            if (gOwner.drop)
+            if (c.target == Target::Surface)
+                omw::wg::holdSurface();
+            else if (gOwner.drop)
                 gOwner.drop(gOwner.user, c.target, c.key);
             if (outcome != Ledger::Outcome::Step)
                 return;

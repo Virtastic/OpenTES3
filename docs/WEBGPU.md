@@ -251,7 +251,7 @@ out-of-memory gives an invalid texture and every frame that binds it is lost, wh
 the `gpu-errors` limit and WebGL2. `rtguard::createTarget` (wg_rtguard.cpp) makes every render target
 (shadow arrays, the post targets, opaque depth, RTTs and owned depths of 1 MiB and up) inside a
 validation and an out-of-memory error scope, and the canvas texture for the first two frames after a
-configure. A failure calls `window.omwWebGpuRtOom`, whose pure `omwRtChoose` takes the next step:
+configure (the loading screen's included). A failure calls `window.omwWebGpuRtOom`, whose pure `omwRtChoose` takes the next step:
 R1 MSAA off, R2 shadow maps halved, R4 scene scale x0.75, R5 water textures halved, R6 SSAO and god
 rays off, R7 scene scale x0.5, R8 HDR off (a reload, back into WebGPU), R9 shadows off, then WebGL2 for
 this tab (`rt-oom`, never remembered). What the failed target is made of goes first, and further steps
