@@ -14,6 +14,8 @@
 //   cast     prepareCast() raises the skill its caller names; the wrong school leaves the cast to fizzle (s1608; OMW_MWDATA);
 //   event    srvEvents()/srvMatching() read the EVENT NAME of a server line, not its text: a name or pattern no event has is
 //            never found, and "none was found" then passes on anything (s2041 asked for the peer's printed words);
+//   state    a window.omw.state field that nothing writes is undefined for good: a wait on it can only time out (s1942 and
+//            the first draft of s2158 waited for state.health);
 //   content  an INFO id or a content ref key that is not in the retail data (with OMW_MWDATA only).
 // Skips when the wasm-build tree is absent (the peer image's server/-only copy).
 import test from 'node:test';
@@ -80,6 +82,20 @@ export function castsOf(src: string, lib = ''): [string, string][] {
     return id ? [[id.toLowerCase(), m[2]!]] : [];
   });
 }
+/** The window.omw.state fields a scenario reads by name: directly, through mirror() / hasExpr() (_journey.mjs), or through
+ *  a reader of its own, `const st = (c, k) => ... window.omw.state[${...}]`. */
+export function stateReadsOf(src: string): string[] {
+  const s = codeOf(src);
+  const own = [...s.matchAll(/\bconst (\w+) = (?:async )?\(c, (\w+)\) =>[^\n]*omw\.state\[\$\{JSON\.stringify\(\2\)\}\]/g)].map((m) => m[1]!);
+  return [...new Set([...s.matchAll(/\bomw\.state\.(\w+)/g), ...s.matchAll(/\bomw\.state\[['"](\w+)['"]\]/g), ...s.matchAll(/\bhasExpr\('(\w+)'/g),
+    ...s.matchAll(new RegExp(`\\b(?:${['mirror', ...own].join('|')})\\([\\w.]+, '(\\w+)'`, 'g'))].map((m) => m[1]!))];
+}
+/** The fields Lua files: mp.set('x', ...), pcall(mp.set, 'x', ...), set(a and 'x' or 'y', ...), a module's own tell('x', ...). */
+export const luaStateOf = (lua: string): string[] => [...lua.replace(/--[^\n]*/g, '').matchAll(/\b(?:set|tell|mirror)\s*[(,]([^\n]{0,120})/g)]
+  .flatMap((m) => [...m[1]!.matchAll(/'(\w+)'/g)].map((k) => k[1]!));
+/** The fields the page, the engine's inline JavaScript or a scenario itself assigns. */
+export const jsStateOf = (src: string): string[] =>
+  [...codeOf(src).matchAll(/\bstate(?:\.(\w+)|\[['"](\w+)['"]\])\s*=(?!=)/g)].map((m) => (m[1] ?? m[2])!);
 /** The heads of literal commands: c.cmd('head:...'), c.cmd(`head:${x}`). */
 export const headsOf = (src: string): string[] => [...codeOf(src).matchAll(/\.cmd\(\s*['"`]([A-Za-z0-9_]+)/g)].map((m) => m[1]!);
 
@@ -105,6 +121,10 @@ test('the rules flag the old mistakes and pass the fixed forms', () => {
   assert.deepEqual(castsOf("const SPELL = 'Absorb Health';\nawait prepareCast(a, ctx, SPELL, 'destruction'); prepareCast(b, ctx, BITE, 'x');", "export const BITE = 'fire bite';"),
     [['absorb health', 'destruction'], ['fire bite', 'x']]);
   assert.deepEqual(headsOf('a.cmd(`quest:${q}:10`); b.cmd("stuck"); // c.cmd("no")'), ['quest', 'stuck']);
+  assert.deepEqual(stateReadsOf("const st = (c, k) => c.eval(`String(window.omw.state[${JSON.stringify(k)}]||\"\")`);\nawait a.waitFor('Number(window.omw.state.health ?? 0) > 0');\n"
+    + "await mirror(a, 'party'); hasExpr('globalVars', 'x', 1); await st(b, 'cell'); // window.omw.state.nothing"), ['health', 'globalVars', 'party', 'cell']);
+  assert.deepEqual(luaStateOf("mp.set('selfStats', s) -- mp.set('health', 1)\npcall(mp.set, 'projSent', n)\nmp.set(all and 'itemStates' or 'itemState', x)"), ['selfStats', 'projSent', 'itemStates', 'itemState']);
+  assert.deepEqual(jsStateOf("w.omw.state.wgframes = n; if (window.omw.state.health === 3) x(); window.omw.state['booted'] = 1; // state.no = 1"), ['wgframes', 'booted']);
   const names = new Set(eventNamesOf("log('info', 'state.peer_effects', {}); log(level, 'simpeer.output', { key })"));
   assert.deepEqual(eventBugsOf("srvMatching(ctx, /fell out of the world/); srvEvents(ctx, 'state.gone'); srvMatching(ctx, /^state\\./); srvEvents(ctx, 'simpeer.output')", names),
     ['state.gone', '/fell out of the world/']);
@@ -161,6 +181,22 @@ test('command: every cmd() head is handled by a client script', { skip: skip || 
   ]);
   assert.ok(known.has('snapto') && known.has('quest'));
   assert.deepEqual(flagged((s) => headsOf(s).filter((h) => !known.has(h))), []);
+});
+
+test('state: every window.omw.state field a scenario reads has a writer', { skip: skip || !existsSync(LUA) || !existsSync(join(ROOT, 'play', 'index.html')) }, () => {
+  const written = new Set(readdirSync(LUA).filter((f) => f.endsWith('.lua')).flatMap((f) => luaStateOf(readFileSync(join(LUA, f), 'utf8'))));
+  const under = (dir: string, ext: RegExp) => (existsSync(join(ROOT, dir)) ? readdirSync(join(ROOT, dir), { recursive: true }).map(String).filter((f) => ext.test(f)).map((f) => join(dir, f)) : []);
+  const js = [...readdirSync(join(ROOT, 'play')).filter((f) => /\.(?:html|js)$/.test(f) && !/^openmw\./.test(f)).map((f) => join('play', f)),
+    ...readdirSync(join(ROOT, 'wasm-build')).filter((f) => /\.m?js$/.test(f)).map((f) => join('wasm-build', f)),
+    ...under('openmw/apps/openmw', /\.[ch]pp$/), ...files.map((f) => join('wasm-build', 'mp-scenarios', f))];
+  for (const f of js) for (const k of jsStateOf(read(f))) written.add(k);
+  assert.ok(written.has('selfStats') && written.has('actorProbe') && written.has('state'), `${written.size} fields`);
+  assert.ok(!written.has('health'));
+  for (const k of ['party', 'compass', 'revive', 'giveup']) written.add(`hud_${k}`); // player.lua: mp.set('hud_' .. w, ...)
+  // Read for a log line only, or with another field to fall back on: nothing waits for it. "<scenario>:<field>".
+  const harmless = new Set(['s22:dead', 's782:dead', 's782:selfDead', 's932:fps', 's93:name', 's99:openChat', 's340:phase', 's446:weather', 's446:weatherNow',
+    's743:playerName', 's871:selfName', 's740:netview', 's740:hud_net']); // s740 asks that they are absent
+  assert.deepEqual(files.flatMap((f) => stateReadsOf(src.get(f)!).filter((k) => !written.has(k) && !harmless.has(`${f.split('-')[0]}:${k}`)).map((k) => `${f}: ${k}`)), []);
 });
 
 // INFO ids (17-21 digits, exact as strings) and content ref keys "c:<refnum>:<file>" of the vanilla order.
