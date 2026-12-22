@@ -20,4 +20,4 @@ time it is heard. Mid and high are unchanged.
 sizes; neither the size held in a real session nor the cost of decoding a sound again was measured.
 
 **Left out of OT3-1654.** Its coarser far ground (composite maps of 256) changes the picture, so it stays a proposal. Its
-smaller preload cache was not judged here.
+smaller preload cache would do nothing: the page turns preloading of doors, the outdoor grid and fast travel off.
