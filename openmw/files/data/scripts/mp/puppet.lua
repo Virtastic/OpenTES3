@@ -906,6 +906,18 @@ local function onUpdate(dt)
     local farGapD, floorGap = Interp.farGap(dx, dy, dz, FAR_GAP)
     local farOff = actorKey ~= nil and farGapD > FAR_GAP
 
+    -- ONE velocity read a frame, off the target already sampled above: speed and velocity
+    -- each re-sampled the same two points (5 buffer scans + 5 tables a frame per puppet, 2 now).
+    local vx, vy, vz = interp:velocity(now, target)
+
+    -- Finding 458 (friend.offFloor). Not for a body that flies or swims: it is steered in 3D (380).
+    -- BEFORE THE PARKING (finding 572): a friend who stands still sends no poses, so a copy straight under
+    -- or over them parked as "arrived" and nothing ever looked at the floor.
+    if actorKey == nil and not flying and friend.offFloor(now, dz, vz) then
+        print(string.format('[mp] puppet off its friend\'s floor: dz %.0f, flat %.0f (%s)', dz, dist2d, tostring(playerId)))
+        requestSnap(target, 'floor')
+    end
+
     -- Arrived, and nothing new is coming: park. (Still approaching on an idle stream falls
     -- through to the steering below -- see the IDLE note above.)
     if idle and dist2d <= STEER_STOP and not farOff then
@@ -925,9 +937,6 @@ local function onUpdate(dt)
     -- a stop-start every ~170 ms at a walk, 14 u behind on average, and a visible stutter (s172
     -- #172: a friend 75 u behind at p50 while the wire was 27). Standing targets keep the
     -- hysteresis, so the overshoot-and-spin it cured stays cured.
-    -- ONE velocity read a frame, off the target already sampled above: speed and velocity
-    -- each re-sampled the same two points (5 buffer scans + 5 tables a frame per puppet, 2 now).
-    local vx, vy, vz = interp:velocity(now, target)
     local tgtV = math.sqrt(vx * vx + vy * vy)
     if steering and dist2d <= STEER_STOP and tgtV < 20 then steering = false end
     if not steering and (dist2d >= STEER_START or (tgtV >= 20 and dist2d > STEER_STOP)) then steering = true end
@@ -951,12 +960,6 @@ local function onUpdate(dt)
         end
     else
         farSince = nil
-    end
-
-    -- Finding 458 (friend.offFloor). Not for a body that flies or swims: it is steered in 3D (380).
-    if actorKey == nil and not flying and friend.offFloor(now, dz, vz) then
-        print(string.format('[mp] puppet off its friend\'s floor: dz %.0f, flat %.0f (%s)', dz, dist2d, tostring(playerId)))
-        requestSnap(target, 'floor')
     end
 
     -- Stuck: steering toward a moving target without progressing (wedged on geometry). Only

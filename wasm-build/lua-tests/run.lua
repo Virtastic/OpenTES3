@@ -5769,12 +5769,17 @@ do
     fr.engineHandlers.onInit({ playerId = 7 })
     local dt, secs, every = 1 / (o.fps or 60), o.secs or 30, o.every or 0.066
     local made, statsAt, gaps, seed = 0, 0, {}, 7
-    local pending = {}
+    local pending, lastY, lastZ, stopSaid = {}, nil, nil, false
     while now < secs do
       while made <= now do
         seed = (seed * 1103515245 + 12345) % 2147483648
         local y, z = o.path(made)
-        pending[#pending + 1] = { at = made + 0.06 + 0.03 * (seed / 2147483648), y = y, z = z or 0 }
+        -- hush: as player.lua sends -- a pose that has not changed goes out once more (the stop edge), then none
+        local same = lastY == y and lastZ == z
+        if not (o.hush and same and stopSaid) then
+          pending[#pending + 1] = { at = made + 0.06 + 0.03 * (seed / 2147483648), y = y, z = z or 0 }
+        end
+        lastY, lastZ, stopSaid = y, z, same
         made = made + every
       end
       while pending[1] and pending[1].at <= now do
@@ -5861,6 +5866,13 @@ do
   check('458: a copy that fell off the bridge its friend is on is put back on it', bridge.last < 100, said(bridge))
   local still = sim({ secs = 12, path = function() return 0, 150 end, flags = 0, groundZ = function(_, z, t) return t < 3 and 0 or z end })
   check('458: ...and a friend standing on a ledge above their copy', still.last < 24, said(still))
+  -- Finding 572: a pose is sent when it CHANGES, so a friend who stands still sends none. The copy parked
+  -- under them ("arrived, nothing new is coming") before anything had looked at the floor.
+  for _, c in ipairs({ { 200, 'on the balcony above' }, { 90, 'on the deck above' }, { 55, 'on the table' }, { -180, 'in the cellar below' } }) do
+    local quiet = sim({ secs = 12, flags = 0, hush = 1, path = function(t) return 0, c[1] * math.min(1, t * 2) end,
+      groundZ = function(_, z, t) return t < 1.5 and 0 or z end })
+    check('finding 572: a friend who went ' .. c[2] .. ' and stands still is drawn there', quiet.last < 24 and quiet.snaps.floor == 1, said(quiet))
+  end
   local hop = sim({ secs = 12, flags = 0, path = function(t) local k = t % 2; return 0, k < 1.6 and 400 * k * (1.6 - k) or 0 end,
     groundZ = function() return 0 end })
   check('458: a friend who jumps on the spot is not chased into the air', not hop.snaps.floor, said(hop))
