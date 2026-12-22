@@ -282,7 +282,7 @@ export class Soul {
       d['factions'] = Object.fromEntries([...b.factions].filter(([, f]) => f.rank > 0 || f.rep !== 0 || f.out).map(([k, f]) => [k, { rank: f.rank, reputation: f.rep, expelled: f.out }]));
       d['stats'] = { ...((d['stats'] ?? {}) as Json), reputation: b.stats.get('reputation') ?? 0 };
       delete d['openMenus'];
-      d['creditedItems'] = [...new Set([...lineGives.values()].flatMap((g) => g.lines.filter((l) => b.lines.has(l)).flatMap((l) => [...g.items.map(([id]) => `${l}|${id}`), ...(g.reputation ? [`${l}|raise`] : [])])))].slice(-512);
+      d['creditedItems'] = [...new Set([...lineGives.values()].flatMap((g) => g.lines.filter((l) => b.lines.has(l)).flatMap((l) => [...g.items.map(([id]) => `${l}|${id}`), ...(g.reputation ? [`${l}|raise`] : [])])))].slice(-2000);
     });
     const facts = this.w.server.phaseFacts;
     for (const [cell, m] of Object.entries((this.w.server.playerStore.getCached(this.charId) as unknown as { facts?: Record<string, Record<string, unknown>> }).facts ?? {})) for (const k of Object.keys(m)) facts.clear(this.charId, cell, k);

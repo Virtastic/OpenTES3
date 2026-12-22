@@ -17,8 +17,14 @@
 //              wants five of) stays an ordinary item, or every chest of it would be bottomless.
 //              Finding 484: more copies count as unique when a quest wants EVERY one of them and
 //              only bodies hold them, one each (HR_LostBanner's four tagged shields).
+// Finding 1163: beside them HANDED OUT, `handedOut` (not bound: that is OT3-2360's question): a line or a script gives it to the player and there is no copy anywhere, so the
+//              bound above, which wants at least one, left it off: the writs, the letters, the pieces of Trueflame. It
+//              counts when somebody else asks for it: a filter, a GetItemCount or RemoveItem (with a journal beside it
+//              or not), the lock of a door. Not when only its own script knows it (the vampire clans' amulets), when
+//              the script that asks is the one that gives (Trueflame's glow), or when a levelled list has it.
 // Plus the vanilla defaults (content-table.ts DEFAULT_QUEST_ITEMS) and anything an existing
 // table already lists. Also written, for the per-character loot paths:
+//   handedOut       - what a merchant never throws away when it was sold to them (finding 1163)
 //   questCarriers   - actor record id -> the quest items it carries (corpse loot);
 //   respawnQuestActors - peaceful Respawn-flagged quest speakers placed once (finding 497);
 //   questContainers - container record id -> the quest items it holds (container seeding);
@@ -46,6 +52,7 @@ const subOf = (rec, name) => rec.subs.find(([k]) => k === name)?.[1];
 const ITEM_CALL = /(?:getitemcount|removeitem)\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/gi;
 const REWARD_CALL = /\bplayer\s*->\s*additem\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/gi;
 const ARTIFACT_TYPES = new Set(['WEAP', 'ARMO', 'CLOT']);
+const ITEM_TYPES = new Set(['WEAP', 'ARMO', 'CLOT', 'MISC', 'BOOK', 'ALCH', 'INGR', 'APPA', 'LOCK', 'PROB', 'REPA', 'LIGH']);
 const DEAD_CALL = /\bgetdeadcount\s*,?\s*(?:"([^"]+)"|([^\s,"()=<>!]+))\s*\)?\s*(==|>=|>)\s*(\d+)/gi;
 const PLACE_CALL = /\bplaceat(?:pc|me)\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/gi;
 const RAISE_CALL = /(?:"([^"\r\n]+)"|([^\s,"]+))\s*->\s*resurrect\b/gi;
@@ -54,6 +61,8 @@ const HOSTILE_FIGHT = 80; // forkrule.lua HOSTILE_FIGHT: such an actor fights in
 export function newState() {
   return {
     checked: new Set(),
+    giving: new Map(), asking: new Map(), // OT3-2360: item -> who gives it to the player, who asks for it ('line', or the script's id)
+    itemScript: new Map(), // OT3-2360: item -> its own script
     wanted: new Map(), // finding 484: item -> the most of it one INFO filter asks for
     placedRefs: new Map(), // object id -> placed reference count
     inventories: new Map(), // NPC_/CREA/CONT id -> Map(item -> count)
@@ -85,6 +94,16 @@ function noteDeadAsked(state, id, n, exact) {
   if (exact && n === 1) state.exactlyOne.add(id);
 }
 
+/** OT3-2360: what this text (`who`: a script's id, or 'line') gives the player and asks for, comments left out. */
+function handsIn(text, who, state) {
+  const code = text.replace(/;[^\r\n]*/g, '');
+  for (const [re, into] of [[REWARD_CALL, state.giving], [ITEM_CALL, state.asking]]) for (const m of code.matchAll(re)) note(into, m[1] ?? m[2], who);
+}
+function note(into, item, who) {
+  const id = String(item ?? '').trim().toLowerCase();
+  if (id) into.set(id, (into.get(id) ?? new Set()).add(who));
+}
+
 function itemsCalledIn(text, into, rewarded) {
   if (!/\bjournal\b/i.test(text)) return;
   for (const m of text.matchAll(ITEM_CALL)) {
@@ -108,6 +127,7 @@ export function collect(state, rec) {
   if (t === 'INFO') {
     const result = zs(subOf(rec, 'BNAM'));
     itemsCalledIn(result, state.checked, state.rewarded);
+    handsIn(result, 'line', state);
     deathsIn(result, state);
     const speaker = zs(subOf(rec, 'ONAM')).toLowerCase();
     if (speaker && /\bjournal\b/i.test(result)) state.speakers.add(speaker);
@@ -128,19 +148,22 @@ export function collect(state, rec) {
       filter = undefined;
       const s = zs(v);
       dead = s[1] === '6' ? { id: s.slice(5), cmp: s[4] } : undefined;
-      if (s[1] === '5') { const id = s.slice(5).toLowerCase(); if (id) { state.checked.add(id); filter = { id, cmp: s[4] }; } }
+      if (s[1] === '5') { const id = s.slice(5).toLowerCase(); if (id) { state.checked.add(id); note(state.asking, id, 'line'); filter = { id, cmp: s[4] }; } }
     }
     return;
   }
   state.dialType = undefined;
   if (t === 'SCPT') { const text = zs(subOf(rec, 'SCTX')); itemsCalledIn(text, state.checked, state.rewarded); deathsIn(text, state);
-    if (/^\s*resurrect\b/im.test(text)) state.raising.add(zs(subOf(rec, 'SCHD')?.subarray(0, 32)).toLowerCase());
+    const own = zs(subOf(rec, 'SCHD')?.subarray(0, 32)).toLowerCase();
+    handsIn(text, own, state);
+    if (/^\s*resurrect\b/im.test(text)) state.raising.add(own);
     return;
   }
   if (t === 'LEVC') {
     for (const [k, v] of rec.subs) if (k === 'CNAM') state.diesAgain.add(zs(v).toLowerCase());
     return;
   }
+  if (ITEM_TYPES.has(t)) state.itemScript.set(zs(subOf(rec, 'NAME')).toLowerCase(), zs(subOf(rec, 'SCRI')).toLowerCase());
   if (ARTIFACT_TYPES.has(t)) {
     const id = zs(subOf(rec, 'NAME')).toLowerCase();
     if (id && zs(subOf(rec, 'ENAM'))) state.enchanted.add(id); else if (id) state.enchanted.delete(id);
@@ -200,6 +223,11 @@ export function finish(state, keep = []) {
     && [...state.inventories].every(([o, inv]) => !inv.has(id) || !state.placedRefs.has(o) || (state.actorTypes.has(o) && inv.get(id) === 1));
   const derived = [...state.checked].filter((id) => !/^gold_/.test(id) && (copies.get(id) ?? 0) > 0
     && (copies.get(id) <= MAX_PLACED || lastCopies(id)));
+  const rewardArtifacts = [...state.rewarded].filter((id) => state.enchanted.has(id) && !state.levelled.has(id)
+    && (copies.get(id) ?? 0) <= MAX_PLACED).sort();
+  // OT3-2360: no copy anywhere, so the bound of `derived` leaves it off. An artifact is bound already (binding.ts).
+  const handedOut = [...state.giving].filter(([id, givers]) => !/^gold_/.test(id) && !(copies.get(id) > 0) && !state.levelled.has(id) && !rewardArtifacts.includes(id)
+    && (state.keys.has(id) || [...(state.asking.get(id) ?? [])].some((who) => who === 'line' || (who !== state.itemScript.get(id) && !givers.has(who))))).map(([id]) => id).sort();
   const questItems = [...new Set([...DEFAULT_QUEST_ITEMS, ...keep.map((s) => s.toLowerCase()), ...derived])].sort();
   const set = new Set(questItems);
   const questCarriers = {}, questContainers = {};
@@ -209,8 +237,6 @@ export function finish(state, keep = []) {
     if (held.length === 0) continue;
     (state.actorTypes.has(owner) ? questCarriers : questContainers)[owner] = held;
   }
-  const rewardArtifacts = [...state.rewarded].filter((id) => state.enchanted.has(id) && !state.levelled.has(id)
-    && (copies.get(id) ?? 0) <= MAX_PLACED).sort();
   // Finding 497 (OT3-1063): peaceful Respawn-flagged actors that speak a journal stage and stand once in the
   // world. The peer lets a blow on a Respawn-flagged actor land in the shared world (forkrule.lua); these
   // fork instead (content-table.ts storyActors), or one player's kill takes them from every other.
@@ -223,5 +249,5 @@ export function finish(state, keep = []) {
     if (state.actorTypes.has(owner) && (state.placedRefs.get(owner) ?? 0) > 0) for (const item of inv.keys()) carried.add(item);
   }
   const keyItems = [...state.keys].filter((id) => carried.has(id) && !set.has(id)).sort();
-  return { questItems, questCarriers, questContainers, respawnQuestActors, killedOnce, rewardArtifacts, keyItems, derived: derived.length };
+  return { questItems, handedOut, questCarriers, questContainers, respawnQuestActors, killedOnce, rewardArtifacts, keyItems, derived: derived.length };
 }

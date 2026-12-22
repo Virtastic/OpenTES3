@@ -1156,13 +1156,16 @@ export class WorldState {
   /** A quest item (questloot.ts pays it at its carrier's death). */
   isQuestItem(id: string): boolean { return this.questItems.has(id.toLowerCase()); }
 
-  setQuestItems(ids: Iterable<string>, keys: Iterable<string> = []): void {
+  setQuestItems(ids: Iterable<string>, keys: Iterable<string> = [], handedOut: Iterable<string> = []): void {
     this.questItems = new Set([...ids].map((s) => s.toLowerCase()));
     this.keptItems = new Set([...this.questItems, ...[...keys].map((s) => s.toLowerCase())]);
+    this.soldKept = new Set([...this.questItems, ...[...handedOut].map((s) => s.toLowerCase())]);
   }
   /** What a shared row (a living NPC's pocket, a merchant) keeps for the next character: the quest
    *  items, and the keys actors carry (finding 783). A key is not bound: only `questItems` are. */
   private keptItems: ReadonlySet<string> = new Set();
+  /** Finding 1163: what a merchant's clear-out (expireSoldStock) leaves: the one copy there is, sold by mistake. */
+  private soldKept: ReadonlySet<string> = new Set();
 
   // OT3-51: each character's own GetDeadCount tally, kept on its doc. Absent (tests) = humans
   // get the world tally like the peer.
@@ -8135,7 +8138,7 @@ export class WorldState {
         }
         // OT3-367: what players sold in, still there a restock later, goes (stock stays bounded).
         if (cont.origin) {
-          const exp = expireSoldStock(cont.items, cont.origin, cont.soldOver, (k) => this.questItems.has(k));
+          const exp = expireSoldStock(cont.items, cont.origin, cont.soldOver, (k) => this.soldKept.has(k));
           if (Object.keys(exp.seen).length) cont.soldOver = exp.seen; else delete cont.soldOver;
           delete cont.soldSeen; // the list an older build left
           this.cells.markDirty(cellKey);
