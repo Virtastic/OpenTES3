@@ -114,7 +114,7 @@ and were not re-read in this pass.
   Morrowind all forbid uploads; prior note).
 - **Upscaling ourselves:** every upscale is a derivative of Bethesda's textures. Two licence-clean
   routes on our side, both a maintainer and `docs/LEGAL.md` decision:
-  1. **Upscale on the server and serve to verified owners only**, through the same ownership gate
+  1. *(Closed, pass 323: `docs/LEGAL.md` keeps upscaled textures bring-your-own for good; see `../textures-sharper-up-close.md`.)* **Upscale on the server and serve to verified owners only**, through the same ownership gate
      as the retail files (`mayServe`). Tools with clean licences: Real-ESRGAN's code and its own
      released models (BSD-3-Clause); avoid community models with non-commercial licences (several
      popular "4x" models are CC BY-NC-SA). Download: 4x the pixels is about 16x the bytes per

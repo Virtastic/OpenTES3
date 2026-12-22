@@ -14,6 +14,30 @@ Pass 61 corrected the archive note with a per-issue table: #9252, #9357, #9398, 
 Every link is `https://gitlab.com/OpenMW/openmw/-/merge_requests/<n>`. Effort: S < half a day, M 1-2 days, L more.
 All are engine rebakes (C++ and/or shaders in `openmw.data`); none touches multiplayer state.
 
+## Autumn 2026, second look (pass 323, 2026-12-22)
+
+GitLab API, 290 merges from 2026-09-01 to 2026-12-21 read by title, 15 descriptions and 12 diffs read. New against the table below. "Hunks that do not
+apply" is `git apply --check` on our tree. Speed figures are **upstream's own**, not measured by us.
+
+| MR | merged | what players get | hunks that do not apply | P |
+|---|---|---|---|---|
+| **!5506** Lua frame time | 09-16 | one cached Lua object per game object instead of a new one at every read; no walk of every script for statistics each frame. Upstream aims it at "heavy script loads", and ours is one: 4.8 to 5.4 ms of a town frame is Lua (finding 710) | 4 of 4 files' worth is trivial; **drafted: `up-5506-lua.diff`** | **P1**, for the main-thread lane |
+| **!5790** Bullet | 12-13 | physics 20-40% less, more where many people push against each other: towns with friends, and the sim peer | 9 files (we changed the actor callbacks and the line-of-sight cache) | **P1**, main-thread lane; by hand |
+| !5772 people's clothes loaded ahead | 11-21 | `loadCells` 20-30% less where many NPCs stand. Our network prefetch names the clothes already (OT3-1922); this also **parses** them on the preload thread. `Npc::getModelsToPreload` (`npc.cpp:478`) still skips everyone without an inventory, which is every NPC not met yet | small | **P2** |
+| !5809 cell references | 11-25 | a cell's references looked up in O(n log n), not O(n^2) | 2 | P2 |
+| !5903 Intel Gen8 driver | 12-21 | everything black on Intel HD 5500 with Windows GL: the driver returns zeros when a uniform struct is read whole | 6 | P3: a browser goes through Direct3D there, so we should not see it. Remember it if a report says "black world, right sky" |
+| !5899 camera switch | 12-21 | each switch between first and third person leaves one more callback on the player's root bone, about 16 kB and a little work every frame | 0 | P3 |
+| !5874 repeated glow | 12-16 | a glow played again and again uses up texture units. Ours has the same flaw (`GlowUpdater::removeTexture` leaves the `TextureType`), but only doors and containers are lit that way here | 2 | P3 |
+| !5891 NIF lighting modes | 12-20 | one unused file of the original game is affected | 2 | P3 |
+| !5650 day/night switches | 10-14 | lit windows by day until the first evening | 0 | P3, mods only |
+| !5500, !5551 sounds ahead | 09-05, 09-19 | first plays without a stall; up to 1 MB held whole | 17, 20 | our V1 and V2 cover voices and music another way; loose `.wav` effects stay open (7 reads, 3.9 s live) |
+
+Not for us: !5887 (other worldspaces), !5855, !5840, !5774 (ESM4). !5532, !5554, !5636, !5608, !5689, !5470, !5401 are in the table below (OT3-1530).
+
+**`up-5506-lua.diff`** (`~/opentes3-work/gfx-diffs-combined/`, base `d433dc5d4`): upstream's change with our two loops (the sim peer's skipped scripts, OT3-288) kept.
+Checked: the cache keys a cell by its address, and ours frees cells only when the world is cleared, which also clears the cache; no script of ours
+compares objects by identity. SYNRESULT Not run. Proof: `lua` in the new `phases=` telemetry (OT3-1825) in a town, before and after.
+
 ## Ranked
 
 | # | MR | what | web | effort | risk | P |

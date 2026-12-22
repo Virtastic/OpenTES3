@@ -1,5 +1,10 @@
 # Live hitches are streamed reads, and voice lines lead (passes 321, 322)
 
+> **Pass 323 corrects the counts below.** The page names at most **30 slow reads a page**, and only those over 300 ms; 11 sessions hit
+> that limit, mostly while loading. The rankings are therefore cut short and the totals too low. Telemetry without that limit: the game
+> stood still **448 s in 9.7 visible hours**, in 6,859 reads; the named ones explain about 170 s of it. The "unexplained 0.4 s" is not a sleeping connection
+> (checked). V1 and V2 have landed (`50cbf9048`, `99acc249a`). What removes the rest: [`loading-archive-order.md`](loading-archive-order.md).
+
 OT3-1065, notes only. Live telemetry 2026-12-13..22, hotfix 13: 6346 five-second windows, 24 sessions, 8.8 hours, tab
 visible, more than 2 minutes after load. A hitch is a window whose worst frame is >= 100 ms: 947 windows (15%).
 

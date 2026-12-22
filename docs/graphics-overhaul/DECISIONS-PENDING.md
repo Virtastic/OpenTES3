@@ -14,6 +14,20 @@ rays > water; mid SSAO > HDR > water > haze. Watch after ship: `hotfix15-watch.m
 `hotfix15-proof-window.md` (~6 h 45 min, 1 lane). **Pass 298:** hotfix 15 now carries round 2 in full (rows 4, 5, 22/37, 25, 33, 34, 36, 38, bloom) and procedural grass OFF.
 **Next ask:** hotfix 16 = round-3 stack + rows 46/47 + grass default (`hotfix16-plan.md`); still open: 7 localmap, 24 travel prefetch.
 
+## Waiting for the maintainer now (pass 323, 2026-12-22), in plain words
+
+Every look here is in code, off, behind a switch, and has a scenario that takes its before and after pictures. Nothing below stops the release.
+
+| row | question | what a player gets | recommendation |
+|---|---|---|---|
+| **66** | May we re-order the files inside the hosted Morrowind archives? Every file stays the same, byte for byte; only its place in the container changes. `docs/LEGAL.md` speaks of "repacked textures", so it is your call | a new player's first loads take a quarter of the time or less: 246 s becomes 61 s on 10 Mbit/s, 52 becomes 13 on 50 ([`loading-archive-order.md`](loading-archive-order.md)) | **yes**, with the next engine release after Christmas; our own asset pack can go first without the question |
+| 63 | No people's shadows indoors on the **low** tier? | rooms run a little faster; people lose the soft shadow that falls the wrong way there | yes, after the pictures of s2005 |
+| 65 | Light from the big moon at night? | shadows and the path on the sea agree with the moon; nights without a moon have no shadows | yes, after the pictures of s2005 |
+| 60, 61 | A sea that follows the wind? | rough in storms, calm when clear | yes, after the pictures of s2009 |
+| 62 | Grass (only with `?grass=1`) as dark as the ground under it? | no bright tufts in the shade | yes, after the pictures of s2009 |
+| 67 | Walls, floors and ground with their own grain up close? | no blur at arm's length; new, not in code yet ([`textures-sharper-up-close.md`](textures-sharper-up-close.md)) | yes to a trial behind a switch |
+| 68 | May the **low** tier spend up to 3 ms of graphics time, never main-thread time? The rule today is "nothing at all" | low gets haze, grain, stars and a shore, and still holds 30 fps ([`low-tier-looks.md`](low-tier-looks.md)) | yes, once the build measures graphics time |
+
 ## A. Decided and shipping (or live)
 
 | row | item | where | state |
@@ -290,3 +304,6 @@ Verified pass 216: #20 (b) = the written diff (default `whole`, bands reported, 
 | 63 | Pass 321, low tier interiors ([`low-tier-looks.md`](low-tier-looks.md) 1): lamp ambient 0.08, skin wrap + rim, no indoor shadow pass (= row 17) | warmer rooms and faces; NPCs and the player cast no shadow indoors on low | est. 0 ms + < 0.02 ms - 0.2-0.4 ms CPU; page only once r5-50 is baked | the player loses their indoor shadow | yes/no after the s989 low pair; recommend yes; pass 322: drafted, `low-interiors.diff` |
 | 64 | Pass 321, low tier outdoors (same note, 2 and 3): aerial haze with anisotropy 16 -> 8; actor shadows to 768 | depth in the distance; people keep a shadow to 11 m | est. haze 0.3-0.8 ms on an iGPU, shadows 0.05-0.15 ms CPU, each against a saving | textures slightly softer at grazing angles | not yet: haze needs GPU time on WebGPU first |
 | 65 | Pass 322, night light from Masser ([`night-light-from-masser.md`](night-light-from-masser.md)): light, shadows and the sea's glint come from the moon, every tier, `?moonlight=`, `[fx] off moonlight` | shadows agree with the moon in the sky; a silver path on the sea; no flat smeared shadows at 20:00 and 06:00 | 0 ms with a moon, **saves the shadow pass** about half of the night; 0 keys, 0 MB; engine rebake | nights without a moon have no shadows; brightness is unchanged | yes/no after the s1280 pair; recommend yes (draft `r7-moon-light.diff`) |
+| 66 | Pass 323: hosted archives in play order ([`loading-archive-order.md`](loading-archive-order.md)) | ship 58 -> 7 pieces of 2 MB, ship and Seyda Neen 127 -> 27 | 0 ms, 0 MB; one new download for returning players; half a day and a boot recording | the swap needs an engine release; upload hashes must stay those of the genuine files; Seyda Neen straight to Vivec 4.3 -> 7.7 s | yes/no (licence wording); recommend yes |
+| 67 | Pass 323: the texture's own grain up close ([`textures-sharper-up-close.md`](textures-sharper-up-close.md)) | 60-70% of town and room surfaces and all ground, `?grain=` | est. < 0.1 ms Arc, 0.3-0.5 ms iGPU; 0 keys, 0 MB; engine rebake | ghosts on pictures and trims if the list is wrong | yes/no to a trial |
+| 68 | Pass 323: low tier may spend 3 ms GPU, 0 ms main thread ([`low-tier-looks.md`](low-tier-looks.md)) | haze, grain, stars, shore on low | est. 1.1-2.6 ms GPU on a UHD 620 | no GPU time measured on any integrated GPU yet | yes/no after `g1-gpu-time.diff` |
