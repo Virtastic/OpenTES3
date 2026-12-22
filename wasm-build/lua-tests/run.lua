@@ -8873,7 +8873,7 @@ do
       and body:find('cl.crime.reported', 1, true) == nil)
   end
   check('crime-law F6: a phased victim is witnessed only by actors tagged into its phase',
-    mm:find('if (victimMask != 0 && (MWMP::phaseMaskOf(actorRef) & victimMask) == 0)', 1, true) ~= nil)
+    mm:find('if (victimMask.any() && !MWMP::phaseMaskOf(actorRef).intersects(victimMask))\n                return false;', 1, true) ~= nil)
   do -- crime-law F1/F2/F7: the engine keeps crime hostility per CHARACTER (source checks; C++)
     local cb = src(ENG .. 'mwmechanics/combat.cpp')
     check('getFightTerm adds the per-character grudge toward that avatar only',
@@ -12897,7 +12897,13 @@ do
     and io.open('./openmw/apps/openmw/mwphysics/projectileconvexcallback.hpp'):read('*a'):find('phasesCollide(mCaster, proxy)', 1, true) ~= nil
     and ps:find('actor->setAvatarBody(MWMP::isAvatar(ptr.getCellRef().getRefNum())); // OT3-505', 1, true) ~= nil
     and ps:find('foundActor->second->setAvatarBody(MWMP::isAvatar(ptr.getCellRef().getRefNum()));', 1, true) ~= nil)
-  check('an untagged mover collides with everything', pf:find('if (mine == 0)\n            return true;', 1, true) ~= nil)
+  -- OT3-1858: the mask is wider than one word, so "untagged" is a null phasedHolderOf (no holder, or
+  -- a holder with no tag), not mask 0.
+  check('an untagged mover collides with everything',
+    pf:find('const PtrHolder* mine = phasedHolderOf(me);\n        if (mine == nullptr)\n            return true;', 1, true) ~= nil
+    and pf:find('return holder != nullptr && holder->isPhased() ? holder : nullptr;', 1, true) ~= nil)
+  check('...and with an untagged body, or one sharing a phase, when it is tagged itself',
+    pf:find('return theirs == nullptr || MWMP::phaseMasksMeet(mine->getPhaseMask(), theirs->getPhaseMask());', 1, true) ~= nil)
   check('objects and actors read their tag when added',
     select(2, ps:gsub('setPhaseMask%(MWMP::phaseMaskOf%(ptr%.getCellRef%(%)%.getRefNum%(%)%)%)', '')) == 2)
   check('a live retag reaches physics', lb:find('getWorld()->phaseTagChanged(ptr, mask)', 1, true) ~= nil)
@@ -12917,11 +12923,13 @@ do
   local x = ai:find('if (!MWMP::phasesMeet(actor.getCellRef().getRefNum(), target.getCellRef().getRefNum()))', 1, true)
   check('a running fight ends when the target leaves the phase', x ~= nil and x < (ai:find('No actions for totally static creatures', 1, true) or 0))
   check('phase-only objects stay out of the shared navmesh on load',
-    sc:find('&& MWMP::phaseMaskOf(ptr.getCellRef().getRefNum()) == 0', 1, true) ~= nil)
+    sc:find('&& !MWMP::phaseMaskOf(ptr.getCellRef().getRefNum()).any())', 1, true) ~= nil)
   local fn = wi:match('void World::phaseTagChanged%(.-\n    }') or ''
   check('a retag moves the object out of / back into the navmesh',
     fn:find('mNavigator->removeObject(id, nullptr)', 1, true) ~= nil and fn:find('mNavigator->addObject(id,', 1, true) ~= nil
-    and fn:find('wasTagged == (mask != 0)', 1, true) ~= nil)
+    and fn:find('wasTagged = object != nullptr && object->isPhased();', 1, true) ~= nil
+    and fn:find('wasTagged == mask.any()', 1, true) ~= nil
+    and fn:find('if (mask.any())\n            mNavigator->removeObject(id, nullptr);\n        else\n            mNavigator->addObject(id,', 1, true) ~= nil)
   check('shots fly in their caster\'s phase', pc:find('phasesCollide(mCaster, proxy)', 1, true) ~= nil)
 end
 
@@ -15386,10 +15394,11 @@ do
     and pv:find('want = MWMP::variantInPhaseOf(original, reader.getCellRef().getRefNum());', 1, true) ~= nil)
   local vi = ph:match('ESM::RefNum variantInPhaseOf%(ESM::RefNum original, ESM::RefNum reader%)(.-)\n    }\n') or ''
   check('OT3-562: variantInPhaseOf: an untagged reader or original, or a reader whose phase holds the original, reads the original',
-    vi:find('if (rm == 0 || om == 0 || (rm & om) != 0)', 1, true) ~= nil
+    vi:find('if (phaseMasksMeet(rm, om))\n            return ESM::RefNum();', 1, true) ~= nil
+    and phh:find('return !a.any() || !b.any() || a.intersects(b);', 1, true) ~= nil
     and phh:find('ESM::RefNum variantInPhaseOf(ESM::RefNum original, ESM::RefNum reader);', 1, true) ~= nil)
   check('OT3-562: ...else the registered copy of THAT original sharing a phase with the reader',
-    vi:find('if (!(entry.mOriginal == original))', 1, true) ~= nil and vi:find('if (vm != 0 && (vm & rm) != 0)', 1, true) ~= nil)
+    vi:find('if (!(entry.mOriginal == original))', 1, true) ~= nil and vi:find('if (vm.intersects(rm))\n                return variant;', 1, true) ~= nil)
   check('the registry is declared, filled per player and cleared with the tags',
     phh:find('void setVariantOf(ESM::RefNum variant, ESM::RefNum original, const std::vector<int>& players);', 1, true) ~= nil
     and ph:find('if (playerId <= 0)', 1, true) ~= nil and ph:find('variantRegistry().clear();', 1, true) ~= nil)
@@ -23804,7 +23813,7 @@ do
     cpp:find('if (R::implicit && peerPhaseGated(ptr))', 1, true) ~= nil
       and cpp:find('ptr = R()(runtime);\n                    if (peerPhaseGated(ptr))', 1, true) ~= nil
       and gate:find('if (ptr.isEmpty() || !MWMP::isSimPeer() || !ptr.isInCell())\n                return false;', 1, true) ~= nil)
-  check('...of a phase-tagged ref', gate:find('if (MWMP::phaseMaskOf(ref) != 0)\n                return true;', 1, true) ~= nil)
+  check('...of a phase-tagged ref', gate:find('if (MWMP::phaseMaskOf(ref).any())\n                return true;', 1, true) ~= nil)
   -- Release sweep 5 (bake fa334381, the tag rule alone): the peer still answered 21 hits with
   -- "dropped: body disabled". A and B both reached EB_Pest 20, their `disabled` facts cleared, no
   -- overlay named the rats any more, the tags went and the peer's eb_pestScript ran again.

@@ -53,7 +53,8 @@ test('two physics bodies meet only in the same room, before any phase rule', { s
   const pc = block(f, 'inline bool phasesCollide(const btCollisionObject* me, const btCollisionObject* other)');
   const room = pc.indexOf('if (!sameRoom(me, other))');
   assert.ok(room > 0, 'phasesCollide refuses bodies of two rooms');
-  assert.ok(room < pc.indexOf('phaseMaskOf(me)'), 'the room test comes before the untagged fast path (mask 0 meets everything)');
+  const untagged = pc.indexOf('phasedHolderOf(me)'); // OT3-1858: null = no phase tag, which meets everything
+  assert.ok(untagged > 0 && room < untagged, 'the room test comes before the untagged fast path');
   // Every filter that asked about phases now asks about rooms too.
   srcMatch(block(f, 'inline bool bodiesCollide('), /phasesCollide\(me, other\)/, 'bodiesCollide goes through phasesCollide');
   srcMatch(src('actorconvexcallback.hpp'), /bodiesCollide\(mMe, proxy\)/, 'actor sweeps (movement, step, findGround)');
