@@ -629,3 +629,26 @@ test('OT3-1516: a lower peer charge on a ring does not roll the record back; a w
   assert.equal(doc.itemStates?.ring_keley?.[0]?.charge, 16);
   assert.equal(doc.itemStates?.['iron flamesword']?.[0]?.charge, 40, 'a cast-on-strike drain on a weapon still lands');
 });
+
+// Finding 1283: the simulator judges how a guild and its rivals look at the player by the avatar's own
+// memberships. A rank or an expulsion reached it only with the next change of the pack or the stats.
+test('finding 1283: a join, a promotion and an expulsion reach the avatar at once; reputation alone sends nothing', async (t) => {
+  const { peer, a } = await world(t);
+  await new Promise((r) => setTimeout(r, 300)); // the join's own AvatarState
+  const says = async (u: { rank: number; reputation: number; expelled?: boolean }) => {
+    peer.inbox.events.length = 0;
+    a.sendEvent('FactionUpdate', { factionId: 'morag tong', ...u });
+    const st = await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId);
+    return (st.value as { factions?: Record<string, { rank: number; expelled?: boolean }> }).factions?.['morag tong'];
+  };
+  assert.equal((await says({ rank: 1, reputation: 0 }))?.rank, 1);
+  assert.equal((await says({ rank: 2, reputation: 5 }))?.rank, 2);
+  assert.equal((await says({ rank: 2, reputation: 5, expelled: true }))?.expelled, true);
+  assert.equal((await says({ rank: 2, reputation: 5, expelled: false }))?.expelled, false);
+  peer.inbox.events.length = 0;
+  a.sendEvent('FactionUpdate', { factionId: 'morag tong', rank: 2, reputation: 15, expelled: false });
+  a.sendEvent('FactionUpdate', { factionId: 'morag tong', rank: 3, reputation: 15, expelled: false });
+  await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'AvatarState').length, 0, 'reputation alone, or one promotion twice, was sent as well');
+});

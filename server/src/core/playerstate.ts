@@ -2501,7 +2501,7 @@ const RESTORE_BUDGET_MULT = 4; // x the player's max health per window: a level-
 // that peer's actors are rolled THERE, with that body's weapon and skills: the join-time ones (a
 // sword picked up since was not in its hands). It is also the body that becomes canonical when
 // the player steps across. Bases and counts only (MID_SESSION), so no body's own bars move.
-function sendAvatarRefresh(ctx: StateCtx, player: Player, doc: PlayerDoc | undefined = ctx.store.getCached(player.charId)): void {
+export function sendAvatarRefresh(ctx: StateCtx, player: Player, doc: PlayerDoc | undefined = ctx.store.getCached(player.charId)): void {
   if (!doc) return;
   const owner = ctx.peerFor(player.cellKey);
   const peers = ctx.peersNear?.(player.cellKey) ?? (owner ? [owner] : []);

@@ -51,7 +51,7 @@ export type LayerTrigger = 'party' | 'operator' | 'gateway' | 'drain' | 'api';
 import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
-import { avatarStateBody, dropRaiseCauses, pushAvatarsToPeer, setRepairTalkProbe, recentlyLeft, sendEffectsToPeer, spendLeft, stampItemStates, vampireChanged } from './core/playerstate';
+import { avatarStateBody, dropRaiseCauses, pushAvatarsToPeer, sendAvatarRefresh, setRepairTalkProbe, recentlyLeft, sendEffectsToPeer, spendLeft, stampItemStates, vampireChanged } from './core/playerstate';
 import { UNSTOLEN_GRACE_MS, type StolenEntry } from './core/stolen';
 import type { StateCtx } from './core/playerstate';
 import { WorldState, absGameHours } from './core/worldstate';
@@ -1940,6 +1940,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     factionRanks: (id) => contentTable.factionRanks(id), // OT3-278
     factionSteps: (id) => contentTable.factionSteps(id), // finding 621
     forgivesIn: (cellKey) => contentTable.forgivesIn(cellKey), // finding 1281
+    standingMoved: (p) => sendAvatarRefresh(stateCtx, p), // finding 1283
     factionCheck: config.limits.factionCheck,
     harness: config.limits.harness,
     storyGlobals: () => (config.sharing.scriptClasses || config.sharing.peerWorldSeedOnly ? contentTable.storyGlobals : undefined),

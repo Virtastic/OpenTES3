@@ -336,6 +336,8 @@ export interface QuestCtx {
   factionSteps?: (factionId: string) => number;
   /** Finding 1281: a script in this cell readmits an expelled member with nobody talking (expelledMG). */
   forgivesIn?: (cellKey: string) => boolean;
+  /** Finding 1283: this player's rank or good standing in a faction changed: their body on the simulator is told. */
+  standingMoved?: (player: Player) => void;
   factionCheck?: 'observe' | 'enforce';
   // [limits] harness: the scenarios set ranks directly (setFactionRank test hooks).
   harness?: boolean;
@@ -1579,6 +1581,7 @@ export class Quests {
       this.rankGiven.set(m, given.set(c.factionId, { rank: c.rank, at: Date.now() }));
       log('info', 'quest.party_credit_standing', { questId, index: idx, to: m.name, faction: c.factionId, rank: c.rank, reputation: c.reputation });
     }
+    if (changed.some((c) => c.rank !== before.get(c.factionId)?.rank)) this.ctx.standingMoved?.(m);
   }
 
   /** OT3-1063 (finding 087): the [name, value] pairs a credited stage sets in member `m`'s story
@@ -2889,6 +2892,8 @@ export class Quests {
       }
     }
     const state = { rank: rankOut, ...(reputation !== undefined ? { reputation } : {}), ...(expelled !== undefined ? { expelled } : {}) };
+    const was = this.ctx.players.getCached(player.charId)?.factions?.[factionId];
+    const moved = Math.max(was?.rank ?? 0, 0) !== Math.max(state.rank, 0) || (was?.expelled === true) !== (state.expelled === true);
     // The character's own standing (OT3-51): nobody else's rank moves with it.
     this.ctx.players.update(player.charId, (doc) => {
       const hadRank = doc.factions?.[factionId]?.rank ?? 0;
@@ -2903,6 +2908,7 @@ export class Quests {
         if (Object.keys(marks).length === 0) delete doc.factionsUnverified;
       }
     });
+    if (moved) this.ctx.standingMoved?.(player);
   }
 
   // OT3-278: a dialogue (held now or just released), or a journal/dialogue cause in the curecheck
