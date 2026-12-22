@@ -17,6 +17,6 @@
   party, none from a blocked player), and the client rebuilds its cards from it. An invite sent when none stood is marked
   `fresh`, so it is told even in the seconds before the old card has gone. A refused Accept sends the snapshot at once.
   One that still stands is not told twice.
-- **Proof:** `partyinvitelive.test.ts` (4 tests) and the Lua runner (9 checks, 6 failing before). Not run in a browser.
+- **Proof:** `partyinvitelive.test.ts` (4 tests) and the Lua runner (9 checks, 6 failing before). In a browser: s2081, not run yet.
 - **Ships with:** both halves: the server image and an engine rebake. An old client ignores the new fields; a new client
   on an old server behaves as before.

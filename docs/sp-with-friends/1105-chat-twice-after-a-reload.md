@@ -14,6 +14,6 @@
   and the replay is marked. The game's log and the page drop a replayed line that is not newer than the newest they
   hold. What was said while the player was away still arrives; a new tab still gets everything.
 - **Proof:** `chatreplaytwice.test.ts` (2 tests) and the Lua runner (5 checks, 4 failing before: "one, two" became
-  "one, two, one, two"). Not run in a browser.
+  "one, two, one, two"). In a browser: s2081, not run yet.
 - **Ships with:** the server image, an engine rebake and the page. Any one of them without the others behaves as before.
   Lines a tab kept from the release before carry no time, so the first reload after the release can still repeat them.

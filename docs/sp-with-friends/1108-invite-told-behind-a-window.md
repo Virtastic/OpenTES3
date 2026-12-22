@@ -12,6 +12,6 @@
 - **Fix (OT3-2227):** the ten seconds stand still while the feed is off screen (a game window over the closed chat, the
   loading screen, another tab), and what came with the join starts its time when the chat appears. A notice that was
   read already does not come back. Nothing was added to the HUD: the same lines, on screen for the time they were meant to be.
-- **Proof:** `noticehold.test.ts` (4 tests, all failing before; one runs the page's feed code). Not run in a browser:
-  s2081 does.
+- **Proof:** `noticehold.test.ts` (4 tests, all failing before; one runs the page's feed code). In a browser:
+  s2081, not run yet.
 - **Ships with:** the page only.

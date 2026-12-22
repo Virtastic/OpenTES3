@@ -12,6 +12,6 @@
 - **Root cause:** an offer names items, not stacks; the list was made of stacks.
 - **Fix (OT3-2201):** one row per item with the total, made by one function for both lists, and no cut. An offer still
   holds 12 different items at most (the server's rule).
-- **Proof:** the Lua runner (4 checks, 2 failing before) and `tradelockoffer.test.ts` (the 1102 test). Not run in a browser.
+- **Proof:** the Lua runner (4 checks, 2 failing before) and `tradelockoffer.test.ts` (the 1102 test). In a browser: s2082, not run yet.
 - **Ships with:** an engine rebake (the rows) and the page (the cut). No server change.
 - **Still open:** which of the two daggers goes, the worn one or the spare, is finding 393's open point.
