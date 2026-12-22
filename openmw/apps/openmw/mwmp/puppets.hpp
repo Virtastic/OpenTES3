@@ -349,6 +349,13 @@ namespace MWMP
     void noteBlock(ESM::RefNum blocker, std::string sound);
     std::string takeBlockFor(ESM::RefNum blocker);
 
+    /** Finding 1373, on the peer: a spell that one actor cast at another was FULLY RESISTED. The engine
+     *  tells its own player (sMagicPCResisted, sMagicTargetResisted), whose body here is an avatar. Kept until
+     *  the avatar's stats report drains it: '' = nothing, 'self' = they resisted one, 'target' = their
+     *  target did, 'both'. */
+    void noteResisted(ESM::RefNum target, ESM::RefNum caster);
+    std::string takeResistedFor(ESM::RefNum avatar);
+
     /** A guard REACHED a wanted avatar (AiPursue). On the local player this opens the arrest
      *  dialogue; an avatar's owner is on another machine, so it is recorded here for the
      *  peer's scripts to forward. Rate-limited per avatar: the pursuit package re-stacks

@@ -2703,9 +2703,10 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     // 'MP_SelfStats' made the client look for a handler named MP_MP_SelfStats and the bars
     // never reached a real player. The unit tests read raw wire names, so they passed.
     // Backlog 73: knocked down on the peer -> the owner holds still (player.lua MP_SelfStats).
+    const rs = e.get('rs'); // finding 1373: a spell of theirs, or one cast at them, was fully resisted on the peer
     p.peer.sendEvent('SelfStats', { hp, mp, ft, kd: e.get('kd') === true,
       ...(wkOut !== undefined && wkOut > 0 ? { wk: wkOut } : {}),
-      ...blk });
+      ...blk, ...(rs === 'self' || rs === 'target' || rs === 'both' ? { rs } : {}) });
   }
 }
 

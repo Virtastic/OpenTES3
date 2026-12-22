@@ -1457,6 +1457,16 @@ namespace MWMP
                 return {};
             return takeBlockFor(ptr.getCellRef().getRefNum());
         };
+        // Finding 1373: a spell fully resisted since the last call, by this avatar ('self'), by what it cast
+        // at ('target') or 'both'; '' = none. Drained with the same report.
+        api["takeResisted"] = [](const sol::object& obj) -> std::string {
+            if (!obj.is<MWLua::Object>())
+                return {};
+            const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty())
+                return {};
+            return takeResistedFor(ptr.getCellRef().getRefNum());
+        };
         // NPC voice lines (#227): DialogueManager::say(actor, topic) -- the "attack"/"flee"/
         // "hit" barks the engine plays from AiCombat and the death path, which a puppet with
         // its AI off never reaches. Queued like every other state-changing MP call.

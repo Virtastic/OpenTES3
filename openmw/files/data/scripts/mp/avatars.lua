@@ -888,7 +888,9 @@ local function avatarStatsTick(now)
                         return okw and type(n) == 'number' and n > 0 and n or nil
                     end)(),
                     -- Backlog 312: a block since the last report; the owner plays its sound.
-                    blk = (function() local s = mp.takeBlock(p.obj); return s ~= '' and s or nil end)() }
+                    blk = (function() local s = mp.takeBlock(p.obj); return s ~= '' and s or nil end)(),
+                    -- Finding 1373: a spell fully resisted since the last report; the owner is told.
+                    rs = (function() local s = mp.takeResisted and mp.takeResisted(p.obj) or ''; return s ~= '' and s or nil end)() }
             end)
             if ok and entry then
                 local key = string.format('%d:%.1f/%.1f %.1f/%.1f %.1f/%.1f %s', entry.id,
@@ -896,8 +898,8 @@ local function avatarStatsTick(now)
                 -- Diff for cadence, REFRESH for correctness: the server may drop a report
                 -- (the owner's input tier not warmed up yet, a teleport race), and a dropped
                 -- report the diff never retries is a player whose bars freeze forever.
-                -- A block is an event, not a state: it always goes out.
-                if entry.blk or avatarStatsLast[id] ~= key
+                -- A block is an event, not a state: it always goes out. So is a resisted spell.
+                if entry.blk or entry.rs or avatarStatsLast[id] ~= key
                     or now - (avatarStatsSentAt[id] or 0) >= AVATAR_STATS_REFRESH_S then
                     avatarStatsLast[id] = key
                     avatarStatsSentAt[id] = now

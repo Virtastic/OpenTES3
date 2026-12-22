@@ -4845,7 +4845,7 @@ do
   -- #312: a block on the peer reaches the owner as a sound.
   check('the stats report drains mp.takeBlock and the owner plays it',
     g:find('local s = mp.takeBlock(p.obj)', 1, true) ~= nil
-    and g:find('if entry.blk or avatarStatsLast[id] ~= key', 1, true) ~= nil
+    and g:find('if entry.blk or entry.rs or avatarStatsLast[id] ~= key', 1, true) ~= nil
     and p:find("if type(data.blk) == 'string' then pcall(core.sound.playSound3d, data.blk, self) end", 1, true) ~= nil
     and lb:find('return takeBlockFor(ptr.getCellRef().getRefNum());', 1, true) ~= nil)
   -- #404: no MP_ChargenDone while a restore is still pending; the local is declared above it.
@@ -9288,6 +9288,17 @@ do
       hasGroup = function() return true end, cancel = function() end,
       playBlended = function(_, group, o) raised[#raised + 1] = group .. ':' .. tostring(o.startKey) .. '>' .. tostring(o.stopKey) .. ' arm ' .. tostring(type(o.priority) == 'table' and o.priority[2]) end }
     hpBar.current = 30; script.eventHandlers.MP_SelfStats({ hp = { c = 30, b = 60 }, blk = 'Heavy Armor Hit' })
+    -- Finding 1373: the original's own two lines for a spell fully resisted.
+    do
+      local said, uiWas, gmstWas = {}, package.loaded['openmw.ui'].showMessage, package.loaded['openmw.core'].getGMST
+      package.loaded['openmw.ui'].showMessage = function(t) said[#said + 1] = t end
+      package.loaded['openmw.core'].getGMST = function(id) return id end
+      for _, rs in ipairs({ 'target', 'self', 'both' }) do script.eventHandlers.MP_SelfStats({ hp = { c = 30, b = 60 }, rs = rs }) end
+      script.eventHandlers.MP_SelfStats({ hp = { c = 30, b = 60 } })
+      package.loaded['openmw.ui'].showMessage, package.loaded['openmw.core'].getGMST = uiWas, gmstWas
+      check('finding 1373: a resisted spell is said to its caster and to who resisted it, as in the original',
+        table.concat(said, ' ') == 'sMagicTargetResisted sMagicPCResisted sMagicPCResisted sMagicTargetResisted', table.concat(said, ' '))
+    end
     check('finding 575: a block raises the player\'s own shield', #raised == 1 and raised[1] == 'shield:block start>block stop arm 6', table.concat(raised, ', '))
     selfC.movement = mvWas
     package.loaded['openmw.animation'] = animWas
@@ -34600,6 +34611,14 @@ do
     check('finding 427: control: paralysis stops the owner and lays nobody down', r.kd == true and r.kdb == nil)
     r = report({})
     check('finding 427: control: a standing body reports neither', r.kd == nil and r.kdb == nil and r.hp ~= nil)
+    -- Finding 1373: a spell fully resisted here is known here only; its player is told, once, at once.
+    env.mp.takeResisted = function() local w = body.resisted or ''; body.resisted = nil; return w end
+    r = report({ resisted = 'target' })
+    check('finding 1373: a spell the target resisted goes to its caster with the bars', r.rs == 'target', tostring(r.rs))
+    now = now + 0.3; sent = {}; body.resisted = 'self'; tick(now)
+    check('finding 1373: at once, though the bars stand still', #sent == 1 and sent[1].rs == 'self', #sent .. '')
+    now = now + 0.3; sent = {}; tick(now)
+    check('finding 1373: control: and once', #sent == 0, #sent .. '')
   end
   local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
   local fl = lb:match('api%["isFloored"%](.-)\n        };')

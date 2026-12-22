@@ -2662,6 +2662,9 @@ local script = {
             -- Backlog 312: the block happened on the peer; this is its sound.
             if type(data.blk) == 'string' then pcall(core.sound.playSound3d, data.blk, self) end
             if type(data.blk) == 'string' then pcall(useLatches.flinch.block) end -- finding 575: and the shield goes up
+            -- Finding 1373: so was the resistance rolled; the original's own words for it.
+            if data.rs == 'self' or data.rs == 'both' then pcall(function() ui.showMessage(core.getGMST('sMagicPCResisted')) end) end
+            if data.rs == 'target' or data.rs == 'both' then pcall(function() ui.showMessage(core.getGMST('sMagicTargetResisted')) end) end
             pcall(function()
                 local d = types.Actor.stats.dynamic
                 -- The blow landed on the peer, so this engine never ran its hit chain: the

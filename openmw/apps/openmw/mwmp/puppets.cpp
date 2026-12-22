@@ -2725,6 +2725,33 @@ namespace MWMP
         return out;
     }
 
+    namespace
+    {
+        std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq>& resisted()
+        {
+            static std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq> sResisted; // 1 = self, 2 = target
+            return sResisted;
+        }
+    }
+
+    void noteResisted(ESM::RefNum target, ESM::RefNum caster)
+    {
+        if (isAvatar(target))
+            resisted()[target] |= 1;
+        if (isAvatar(caster))
+            resisted()[caster] |= 2;
+    }
+
+    std::string takeResistedFor(ESM::RefNum avatar)
+    {
+        auto it = resisted().find(avatar);
+        if (it == resisted().end())
+            return {};
+        const int what = it->second;
+        resisted().erase(it);
+        return what == 3 ? "both" : what == 2 ? "target" : "self";
+    }
+
     bool hasMagicHitsFor(ESM::RefNum target)
     {
         for (const MagicHit& hit : pending())

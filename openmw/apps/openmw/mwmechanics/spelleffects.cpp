@@ -428,6 +428,8 @@ namespace
                     MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicPCResisted}");
                 else if (caster == MWMechanics::getPlayer())
                     MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicTargetResisted}");
+                else if (MWMP::isSimPeer() && target != caster && !caster.isEmpty())
+                    MWMP::noteResisted(target.getCellRef().getRefNum(), caster.getCellRef().getRefNum()); // finding 1373
                 return MWMechanics::MagicApplicationResult::Type::REMOVED;
             }
             else if (!(magicEffect->mData.mFlags & ESM::MagicEffect::NoMagnitude))
@@ -1465,6 +1467,11 @@ namespace MWMechanics
                     else if (effect.mEffectId == ESM::MagicEffect::CureBlightDisease)
                         purgePermanent(target, &Spells::purgeBlightDisease, ESM::Spell::ST_Blight);
                 }
+                // Finding 1373: said here, as the desktop path below does: the peer's engine has another player.
+                if (effect.mEffectId == ESM::MagicEffect::Soultrap && caster == getPlayer()
+                    && target.getType() == ESM::Creature::sRecordId
+                    && target.get<ESM::Creature>()->mBase->mData.mSoul == 0)
+                    MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicInvalidTarget}");
                 // THE WEARER'S OWN CONSTANT-EFFECT GEAR IS NOT A HIT. Nobody cast it: the owner's
                 // copy wears the same item and applies it natively. Forwarded, every instance
                 // became a CombatSpellHit the server refused ("spell not known to the caster",
