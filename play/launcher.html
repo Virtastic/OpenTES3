@@ -578,9 +578,12 @@
        creating = true;
        note.textContent = 'Creating…'; note.className = 'note muted';
        let r;
-       try { r = await (await fetch(gwHttp + '/auth/characters', { method:'POST',
-         headers:{ ...auth, 'content-type':'application/json' }, body: JSON.stringify({}) })).json(); }
-       catch(e){ note.textContent = 'Could not create the character.'; note.className = 'note err'; creating = false; return; }
+       try {
+         const res = await fetch(gwHttp + '/auth/characters', { method:'POST',
+           headers:{ ...auth, 'content-type':'application/json' }, body: JSON.stringify({}) });
+         if (res.status === 401) return signInEnded();
+         r = await res.json();
+       } catch(e){ note.textContent = 'Could not create the character. Try again in a moment.'; note.className = 'note err'; creating = false; return; }
        if (!r.ok){ note.textContent = r.error || 'Could not create the character.'; note.className = 'note err'; creating = false; return; }
        done(r.character); // straight into the game; the fresh slot runs chargen there
      }
@@ -611,9 +614,19 @@
        clearCreate(); note.textContent = '';
        select(null, null, 'Play');
        grid.innerHTML = '<div class="note muted">Loading…</div>';
+       // Finding 583: ONLY A LIST IS A LIST. An answer without one (a sign-in older than its 24
+       // hours, a busy server) used to count as "no characters": the screen showed none and went
+       // on to make a new one.
        let data;
-       try { data = await (await fetch(gwHttp + '/auth/characters', { headers: auth })).json(); }
-       catch(e){ grid.innerHTML = ''; note.textContent = 'Could not load your characters.'; note.className = 'note err'; return; }
+       try {
+         const res = await fetch(gwHttp + '/auth/characters', { headers: auth });
+         if (res.status === 401) return signInEnded();
+         data = await res.json();
+         if (!res.ok || !Array.isArray(data.characters)) throw new Error('http ' + res.status);
+       } catch(e){
+         grid.innerHTML = ''; note.textContent = 'Could not load your characters. Try again in a moment.'; note.className = 'note err';
+         select(null, load, 'Try again'); return;
+       }
        max = data.max || 8;
        const chars = data.characters || [];
        grid.innerHTML = '';
@@ -708,6 +721,13 @@
    });
  }
 
+ // The sign-in behind this page ran out: to the sign-in page, whose own words say so. The dead
+ // session goes first, or the chooser's Online card would lead straight back here.
+ function signInEnded(){
+   try { sessionStorage.removeItem('opentes3-mp-session'); } catch(_){}
+   location.replace('/play#mperror=not_signed_in');
+ }
+
  // Distinguishes "the platform is full / you are at your limit" from every other failure, so
  // the catch below can say which it was instead of guessing "unreachable".
  class CapacityError extends Error {}
@@ -773,17 +793,14 @@
    // who idled on the character tiles that long booted the game with a dead one: AUTH_FAILED,
    // then the expensive rescue reload. Every boot path ends here, so this is the one place a
    // fresh ticket is minted right before navigating. The ticket we were handed is only the
-   // fallback for a mint that fails (server down, older server); a 401 means the session died.
+   // fallback for a mint that fails (server down, older server); a 401 means the sign-in ran out.
    try {
      const r = await fetch(sess.gwHttp + '/auth/ticket', { method: 'POST',
        headers: { authorization: 'Bearer ' + sess.lockerToken } });
-     if (r.status === 401) ticket = '';
-     else ticket = (r.ok && (await r.json()).ticket) || ticket;
+     if (r.status === 401) return signInEnded();
+     ticket = (r.ok && (await r.json()).ticket) || ticket;
    } catch(e){}
-   if (!ticket){
-     try { sessionStorage.removeItem('opentes3-mp-session'); } catch(_){}
-     launcherError('Session expired', 'Please sign in again to keep playing.'); return;
-   }
+   if (!ticket) { launcherError('Could not open the world', 'The server did not answer. Try again in a moment.'); return; }
    const frag = (hosted ? '#mwdata=1&mphome=' : '#mphome=') + encodeURIComponent(worldWs)
      + '&mp=' + encodeURIComponent(worldWs)
      + '&locker=' + encodeURIComponent(sess.gwHttp)
