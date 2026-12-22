@@ -774,6 +774,37 @@ test('fetch-shader-tools.sh: every download is pinned by sha256 and checked befo
   srcNoMatch(sh, /curl[^\n]*\| *(ba)?sh/);
 });
 
+// OT3-2081: live, 199 of ~230 WebGPU sessions logged these two hashes with an empty template name: OSG's
+// own program, which draws a cell you enter into the world map's overlay. The world map stayed blank.
+test('OT3-2081: the bake carries the program OSG gives a drawable without one (the world map overlay)', opts, async (t) => {
+  const m = await loadPerms();
+  const b = await load();
+  assert.ok(m.osgDefaultSources, "permutations.mjs lists OSG's default program");
+  const src = m.osgDefaultSources();
+  assert.deepEqual(src.map((s: Any) => [s.stage, s.hash]), [['vert', 'e99c0390334dd4ab'], ['frag', '089591c421cc5b5a']], 'the hashes the live clients miss');
+  // OSG's own text, where its source is on this machine
+  const osg = [join(ROOT, 'deps'), join(ROOT, '..', '..', '..', 'deps')].map((d) => join(d, 'src', 'osg', 'src', 'osg', 'StateSet.cpp')).find((p) => existsSync(p));
+  if (osg) {
+    const cpp = readFileSync(osg, 'utf8');
+    for (const [stage, name] of [['vert', 'gl3_VertexShader'], ['frag', 'gl3_FragmentShader']] as const) {
+      const body = new RegExp(`static const char\\* ${name} = \\{([\\s\\S]*?)\\n\\};`).exec(cpp)![1]!;
+      const text = [...body.replaceAll('GLSL_VERSION_STR', '"300 es"').matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((x) => x[1]).join('').replaceAll('\\n', '\n');
+      assert.equal(m.OSG_DEFAULT_PROGRAM[stage], text, `${name} as ${osg} has it`);
+    }
+  }
+  // the world map draws with it: nothing in globalmap.cpp names a program
+  srcNoMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'globalmap.cpp'), /osg::Program|getProgram\(|ShaderVisitor/, 'the overlay quad has a program of its own now: this test needs its permutation');
+  srcMatch(readFileSync(PERMS, 'utf8'), /sources\.push\(\.\.\.osg\);/);
+  const tl = b.findTools();
+  if (!tl.glslang || !tl.naga) { t.diagnostic('glslang/naga not built: not translated here'); return; }
+  const out = tmpDir('wgsl-osg-');
+  const corpus = b.loadCorpus(JSON.stringify(m.toCorpus({ keys: [], sources: src, programs: [src.map((s: Any) => s.hash)] })));
+  const r = b.bake(corpus, tl, out);
+  assert.deepEqual([r.failed, r.ok.length], [[], 2]);
+  srcMatch(readFileSync(join(out, 'e99c0390334dd4ab.vert.wgsl.reflect'), 'utf8'), /osg_ModelViewProjectionMatrix/);
+  srcMatch(readFileSync(join(out, '089591c421cc5b5a.frag.wgsl.reflect'), 'utf8'), /baseTexture/);
+});
+
 // ---- with the pinned tools: the host corpus end to end -------------------------------------------
 // Known: bloomlinear.omwfx names a variable `sample`, a word GLSL ES 3.00 reserves, so WebGL2
 // should reject those three passes today (OT3-918); the bake renames it and translates them.

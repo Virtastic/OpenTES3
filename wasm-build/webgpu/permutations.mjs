@@ -558,6 +558,51 @@ const CAPTURED_HEADER = `# ShaderManager permutation keys seen in browser captur
 # Expanded on the host with GLOBAL_DEFINES like every other permutation; vert+frag pairs = programs.
 `;
 
+// ---- OSG's own program ---------------------------------------------------------------------------
+// OT3-2081: osg::StateSet::setGlobalDefaults (deps/src/osg/src/osg/StateSet.cpp, gl3_VertexShader and
+// gl3_FragmentShader for GLSL ES 3.00) gives every drawable without a program these two. They carry no
+// name, so the bridge logs a miss with an empty template. In the game: the quad that copies a cell's
+// local map into the world map's overlay, and a save's overlay at load (globalmap.cpp). Byte for byte as
+// OSG has them: the module is found by the hash of the source.
+export const OSG_DEFAULT_PROGRAM = {
+  vert: `#version 300 es
+// gl3_VertexShader
+#ifdef GL_ES
+    precision highp float;
+#endif
+in vec4 osg_Vertex;
+in vec4 osg_Color;
+in vec4 osg_MultiTexCoord0;
+uniform mat4 osg_ModelViewProjectionMatrix;
+out vec2 texCoord;
+out vec4 vertexColor;
+void main(void)
+{
+    gl_Position = osg_ModelViewProjectionMatrix * osg_Vertex;
+    texCoord = osg_MultiTexCoord0.xy;
+    vertexColor = osg_Color;${' '}
+}
+`,
+  frag: `#version 300 es
+// gl3_FragmentShader
+#ifdef GL_ES
+    precision highp float;
+#endif
+uniform sampler2D baseTexture;
+in vec2 texCoord;
+in vec4 vertexColor;
+out vec4 color;
+void main(void)
+{
+    color = vertexColor * texture(baseTexture, texCoord);
+}
+`,
+};
+export function osgDefaultSources() {
+  return Object.entries(OSG_DEFAULT_PROGRAM).map(([stage, source]) => ({ hash: hashSource(source), stage, source,
+    template: `osg/default.${stage}`, key: `osg/default.${stage}`, labels: ['a drawable without a program (OSG)'] }));
+}
+
 // ---- omwfx post-processing passes ----------------------------------------------------------------
 // fx/pass.cpp getPassHeader + Pass::compile, re-assembled for the web build (its __EMSCRIPTEN__
 // branches): the header template and the default vertex shader are read from pass.cpp itself, the
@@ -789,7 +834,8 @@ export function expandAll(perms = permutations(), globals = GLOBAL_DEFINE_SETS, 
     keyIndex: parts.flatMap((x) => x.keyIndex) };
 }
 
-// One global define set (expandAll); the omwfx passes (globals-independent) only with `withFx`.
+// One global define set (expandAll); the omwfx passes and OSG's own program (globals-independent) only
+// with `withFx`.
 function expandWith(perms, globals, work, withFx, set = 0) {
   const bin = buildExpander();
   const spec = join(work, 'permutations.spec'), out = join(work, 'permutations.out');
@@ -835,6 +881,11 @@ function expandWith(perms, globals, work, withFx, set = 0) {
       }
       ends.set(fxId--, ends1);
     }
+  }
+  if (withFx) { // OSG's own program: no defines either
+    const osg = osgDefaultSources();
+    sources.push(...osg);
+    ends.set(fxId--, Object.fromEntries(osg.map((e) => [e.stage, e.hash])));
   }
   const programs = [...new Set([...ends.values()].filter((p) => p.vert && p.frag).map((p) => `${p.vert}:${p.frag}`))].map((s) => s.split(':'));
   return { keys, sources, programs, failed, log: r.stderr, keyIndex };
