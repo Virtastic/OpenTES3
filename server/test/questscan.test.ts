@@ -239,6 +239,20 @@ test('story kills: from which stage on an OnDeath block writes', () => {
   assert.deepEqual(rows('wolf'), [[90, undefined]], 'a dead count is still there later');
 });
 
+// Finding 567: treboniusScript asks the other way round: below MG_Guildmaster 50 it returns, before anything else.
+test('story kills: a stage below which the script returns at its top', () => {
+  const t = run([[
+    dial('Q_Hunt', 4), info({ id: 'j10', index: 10 }), info({ id: 'j40', index: 40 }), info({ id: 'j90', index: 90 }),
+    scpt('masterscript', 'begin masterscript\nshort doOnce\nif ( doOnce == 1 )\n  Return\nendif\nif ( GetJournalIndex Q_Hunt < 40 )\n  Return\nendif\nif ( OnDeath == 1 )\n  Journal Q_Hunt 90\nendif\nend'),
+    record('CREA', [['NAME', z('master')], ['SCRI', z('masterscript')]]),
+    scpt('gladiatorscript', 'begin gladiatorscript\nif ( GetPCCell "Pit" == 0 )\n  if ( GetJournalIndex Q_Hunt <= 10 )\n    Return\n  endif\n  if ( GetJournalIndex Q_Hunt < 40 )\n    set x to 1\n  endif\nendif\nif ( OnDeath == 1 )\n  Journal Q_Hunt 90\nendif\nend'),
+    record('CREA', [['NAME', z('gladiator')], ['SCRI', z('gladiatorscript')]]),
+  ]]);
+  const k = t.storyKills as Record<string, { quest: string; index: number; from?: number }[]>;
+  assert.deepEqual(k['master']?.map((x) => [x.index, x.from]), [[90, 40]]);
+  assert.deepEqual(k['gladiator']?.map((x) => [x.index, x.from]), [[90, undefined]], 'only for as long as the test it stands in holds');
+});
+
 // OT3-1063 finding 1273: Carnius asks after Hroldar's death from CO_9a 50 on. The row says so (`asks`), apart from `from`: the
 // death itself is still there later. The easiest line counts.
 test('story kills: from which stage on somebody asks after the death', () => {

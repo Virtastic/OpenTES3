@@ -1296,7 +1296,8 @@ export class ContentTable {
 
   /** Finding 567: is `actor`'s death still to come in a quest this character has begun (story-kills.json)? Journal keyed lower case. */
   killAhead(actor: string, journal: Readonly<Record<string, number>>): boolean {
-    return (this.storyKills.get(actor.toLowerCase()) ?? []).some((k) => journal[k.quest] !== undefined && journal[k.quest]! < k.index);
+    return (this.storyKills.get(actor.toLowerCase()) ?? []).some((k) => journal[k.quest] !== undefined && journal[k.quest]! < k.index
+      && journal[k.quest]! >= Math.max(k.from ?? 0, k.asks ?? 0)); // a death that writes nothing yet is of no use to them
   }
 
   /** OT3-164: the game data's kill stages (tools/scan-quests.mjs story-kills.json). */

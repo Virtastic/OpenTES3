@@ -1311,11 +1311,13 @@ export function parseScript(text) {
  * character though it writes no stage (shrineKoalCave: the Dreugh Warlord's cuirass). `rewards`
  * asks for those rows; the stages alone otherwise. Finding 1181: OnDeath is true once, so a stage its block writes only from
  * a stage of the same quest on (`GetJournalIndex Q >= 40`) carries `from: 40`: the death of an actor who falls earlier is lost.
+ * So does one behind `if ( GetJournalIndex Q < 40 ) Return endif` (treboniusScript; finding 567).
  */
 export function killStages(text, ownActor, rewards = false) {
   const out = [];
   const stack = [[]]; // per if-frame: the actors whose death the current branch requires
   const froms = [{}]; // per if-frame: quest -> the lowest stage the branch asks for
+  const early = [undefined]; // per if-frame: what holds after it when its first branch returns
   const lines = text.split(/\r?\n/);
   const fromIn = (line) => {
     const lows = {};
@@ -1342,10 +1344,22 @@ export function killStages(text, ownActor, rewards = false) {
     if (!line) continue;
     const head = line.toLowerCase().match(/^(if|elseif|else|endif)\b/)?.[1];
     const outer = () => stack[stack.length - 2] ?? [];
-    if (head === 'if') { stack.push([...stack[stack.length - 1], ...deadIn(line)]); froms.push(merge(froms[froms.length - 1], fromIn(line))); continue; }
-    if (head === 'elseif') { stack[stack.length - 1] = [...outer(), ...deadIn(line)]; froms[froms.length - 1] = merge(froms[froms.length - 2] ?? {}, fromIn(line)); continue; }
-    if (head === 'else') { stack[stack.length - 1] = [...outer()]; froms[froms.length - 1] = { ...froms[froms.length - 2] }; continue; }
-    if (head === 'endif') { if (stack.length > 1) { stack.pop(); froms.pop(); } continue; }
+    if (head === 'if') {
+      stack.push([...stack[stack.length - 1], ...deadIn(line)]); froms.push(merge(froms[froms.length - 1], fromIn(line)));
+      const m = line.match(/^if\s*\(?\s*getjournalindex\s*,?\s*"?(\w+)"?\s*\)?\s*(<=?)\s*(\d+)\s*\)?$/i);
+      early.push(m ? { below: { [m[1].toLowerCase()]: Number(m[3]) + (m[2] === '<=' ? 1 : 0) }, returns: false } : undefined);
+      continue;
+    }
+    if (head === 'elseif') { stack[stack.length - 1] = [...outer(), ...deadIn(line)]; froms[froms.length - 1] = merge(froms[froms.length - 2] ?? {}, fromIn(line)); if (early.at(-1)) early.at(-1).past = true; continue; }
+    if (head === 'else') { stack[stack.length - 1] = [...outer()]; froms[froms.length - 1] = { ...froms[froms.length - 2] }; if (early.at(-1)) early.at(-1).past = true; continue; }
+    if (head === 'endif') {
+      if (stack.length === 1) continue;
+      stack.pop(); froms.pop();
+      const e = early.pop();
+      if (e?.returns) froms[froms.length - 1] = merge(froms[froms.length - 1], e.below);
+      continue;
+    }
+    if (/^return\b/i.test(line) && early.at(-1) && !early.at(-1).past) early.at(-1).returns = true;
     const need = stack[stack.length - 1];
     if (!need.length) continue;
     const w = words(line.replace(/^("[^"]*"|[^\s"]+?)\s*->\s*/, ''));
