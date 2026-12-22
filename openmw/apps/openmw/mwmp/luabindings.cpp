@@ -1277,6 +1277,23 @@ namespace MWMP
                 MWBase::Environment::get().getWorld()->prefetchDestination(
                     store->getCell()->getId(), osg::Vec3f(x, y, z), true);
         };
+        // OT3-2220: a returning character is about to be put there: name it all to the page, urgently
+        // (`cell` as above); arrived(): are its bytes here? Always, where no page streams the game files.
+        api["prefetchArrival"] = [](std::string_view cell, float x, float y, float z) {
+            MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
+            const MWWorld::CellStore* store = cell.empty()
+                ? &model.getExterior(ESM::positionToExteriorCellLocation(x, y))
+                : model.findCell(cell, false);
+            if (store != nullptr)
+                MWBase::Environment::get().getWorld()->prefetchArrival(store->getCell()->getId(), osg::Vec3f(x, y, z));
+        };
+        api["arrived"] = [] {
+#ifdef __EMSCRIPTEN__
+            return EM_ASM_INT({ return Module.__omwArrived ? Module.__omwArrived() : 1; }) != 0;
+#else
+            return true;
+#endif
+        };
         // The skill books this character has read (OT3-16). NpcStats only, so every relog let
         // each book raise its skill again. usedIds hands out the set; markUsed puts one back.
         api["usedIds"] = [](sol::this_state state) {

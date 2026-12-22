@@ -1441,6 +1441,7 @@
           if (S.cache.has(k) || mine.has(k) || (!urgent && S.pfSeen.has(k))) continue;
           mine.add(k);
           S.pfSeen.add(k);
+    // `tag` 'arrival' (finding 924): where the player is put next; arrived() says when all of it is here.
           files[fi].offs.push(s);
         }
         if (isMesh) scan.push([fi, off, size]);
@@ -1469,8 +1470,10 @@
         // OT3-1697: and between the two, where a trip may take them (a Travel window is open, or a Follow card).
         const rank = tag === 'area' ? 2 : tag === 'trip' ? 1 : 0, first = S.pfQueue.findIndex((q) => q.rank > rank);
         S.pfQueue.splice(first < 0 ? S.pfQueue.length : first, 0, { prefetch: 1, files, chunk: CHUNK, meshes: scan, rank });
+        if (tag === 'arrival') S.arrival = m.id;
         pfNext();
       }
+          if (S.arrival === m.id) S.arrival = 0;
       return live.reduce((n, f) => n + f.offs.length, 0);
     },
 
@@ -1487,6 +1490,11 @@
     },
     record(on) { if (on) S.rec = S.rec || new Set(); else if (S.rec) { S.recDone = S.rec; S.rec = null; } },
     bootSet() {
+    /** Finding 924: is the place the player is about to be put in (tag 'arrival') here, its textures too? Yes when
+     *  none was named, and when this browser can keep nothing (no file store, the cache given up as too slow):
+     *  waiting would only fetch it all twice. */
+    arrived() { return S.arrival && !(ST.cacheSlow && ST.store !== 'file') ? 0 : 1; },
+
       const byUrl = new Map();
       for (const [path, src] of S.urlSrcs) byUrl.set(new URL(src.url).origin + new URL(src.url).pathname, path);
       const out = new Map();

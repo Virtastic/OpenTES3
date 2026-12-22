@@ -530,6 +530,10 @@ namespace MWBase
         /// (browser build only). \a whole: the distant land too, not only the cells around the landing.
         virtual void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole) = 0;
 
+        /// OT3-2220: the player is about to be moved there and waits behind the loading screen: name everything
+        /// that load reads to the page now, urgently. Module.__omwArrived says when it is here (browser build only).
+        virtual void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos) = 0;
+
         enum DetectionType
         {
             Detect_Enchantment,

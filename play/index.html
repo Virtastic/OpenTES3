@@ -3938,8 +3938,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            window.__omwNewGame = true;
            return ['--skip-menu', '--new-game'];
          }
-         // Returning character: the default start, behind __omwAwaitRestore's held loading
-         // screen until the server's record has teleported us (no --start: backlog 406).
+         // Returning character: behind __omwAwaitRestore's held loading screen until the server's record
+         // has teleported us (no --start: backlog 406). Finding 924: they wait in a small room, not at the
+         // default start, whose surroundings (162 MB) nobody sees; World::startCellName asks for this flag,
+         // because translated game files may not have that room. ?bootroom=0: the default start (A/B).
+         window.__omwBootRoom = !/[?&]bootroom=0\b/.test(location.search);
          return ['--skip-menu'];
        }
      } catch (e) {}
@@ -3968,8 +3971,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        // OT3-1697: mode 3 = where a trip may take the player: the rows of the Travel window, the Recall mark, the
        // place a party leader went to (Scene::prefetchDestination). ?pftravel=0 drops them (A/B).
        if (mode === 3 && /[?&]pftravel=0\b/.test(location.search)) return;
-       if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, mode === 1, mode === 2 ? 'area' : mode === 3 ? 'trip' : undefined);
+       if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, mode === 1 || mode === 4, mode === 2 ? 'area' : mode === 3 ? 'trip' : mode === 4 ? 'arrival' : undefined);
      } catch (e) {}
+   },
+   // Finding 924: mode 4 = the place a returning character is put in next; the engine waits for this (bootroom.lua).
+   __omwArrived: function(){
+     return window.StreamFS && StreamFS.arrived ? StreamFS.arrived() : 1;
    },
    monitorRunDependencies: function(left){
      window.__omwDepsLeft = left;
@@ -6940,6 +6947,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    ['/mwdata/Sound/Fx/envrn/boat_waves.wav', [0]],
                    ['/mwdata/Sound/Vo/Misc/chargenname1.mp3', [0]]
                  ].forEach(function(f){ pre.push({ path: f[0], offs: f[1].map(function(i){ return i * StreamFS.chunk; }) }); });
+                 // Finding 924: A RETURNING PLAYER'S START, TOO. These pieces were fetched ahead for a new character
+                 // only; on a device that did not hold them the start read each one with the page frozen (first
+                 // frame after 32 to 75 s, live 2026-12). The archives' directories, the sky, water, weather,
+                 // menus and the body, as the slow reads of live returning starts named them, and the room the
+                 // player waits in (mwmp/bootroom.hpp). returningstart.test.ts checks it against the archives.
+                 if (window.__omwBootRoom) [
+                   ['/mwdata/Morrowind.bsa', [0,2,3,7,11,12,13,89,91,98,101,105,106,107,109,112,118,119,122,123,124,129,130,132,141,144]],
+                   ['/mwdata/Tribunal.bsa', [0,26,30]],
+                   ['/mwdata/Bloodmoon.bsa', [0,41,46,49,53,56]],
+                   ['/mods/openmw-web-assets.bsa', [0,5,7,12,13,34,38,48]]
+                 ].forEach(function(f){ pre.push({ path: f[0], offs: f[1].map(function(i){ return i * StreamFS.chunk; }) }); });
                  // ...and every line the chargen guide speaks on the boat, the dock and in the census
                  // office: 35 files, 1.9 MB, each a 0.4-0.6 s stall when it played cold (prod
                  // 2026-10-21, [sfs] slow read CharGen Class2.mp3, chargenboat1.mp3, ...).
@@ -8277,6 +8295,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // whole ceiling (s196-server-down waited 300 s behind it, #105).
       if ((st.state || '') === 'Failed') { settled(); return; }
       if ((st.state || '') === 'Joined') { if (!joinedAt) joinedAt = Date.now(); } else joinedAt = 0;
+      // Finding 924: nothing settles while the player waits for home to be fetched: the clocks start there.
+      if (st.homeWait === '1') { readyAt = 0; until = Date.now() + (ceilingMs || 30000); if (window.__omwMark) window.__omwMark('homeWait'); setTimeout(poll, 250); return; }
       if (!ready) {
         readyAt = 0;   // lost it again (a redial, a peer restart): the grace starts over
         warm = false;
@@ -10937,6 +10957,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // ends (Jiub speaks one second later). Held for a record that never comes, the screen covered
     // his first words for 3 to 6 s in 8 of 9 live boots.
     if (window.__omwNewGame && window.__omwBoot && window.__omwBoot.videoEnd !== undefined) return false;
+    // Finding 924: the player is still in the room they wait in; home is being fetched (bootroom.lua ends it).
+    if (window.omw.state.homeWait === '1') { restoreDeadline = Date.now() + 20000; return true; }
     if (restoreDeadline === 0) restoreDeadline = Date.now() + 20000;
     if (Date.now() > restoreDeadline) return false;           // never strand the player
     var mp = window.omw.state;

@@ -1171,6 +1171,7 @@ end
 -- for a short window and stop as soon as it sticks, rather than trusting a single apply.
 local restoreTarget = nil -- {cellKey=, x=, y=, z=, deadline=}
 local RESTORE_HOLD_SECONDS = 8
+local bootRoom = require('scripts.mp.bootroom') -- finding 924
 local RESTORE_EPSILON = 25 -- units; well inside the ~300u error this exists to catch
 
 local function dist3(a, b)
@@ -1216,7 +1217,31 @@ local function placeDone(why)
     end)
 end
 
+-- finding 924: a returning character waits in the boot room (bootroom.lua). Home is named to the page, and the
+-- teleport the hold below owes is made when its files are here.
+function kit.readHomeAhead(t)
+    mp.prefetchArrival(parseExteriorKey(t.cellKey) and '' or t.cellKey, t.x, t.y, t.z)
+    t.homeSince = core.getRealTime()
+    mp.set('homeWait', '1') -- the page's loading screen waits with us (index.html awaitRestore)
+end
+
+function kit.homeHere(t, now)
+    local here, waited = mp.arrived(), now - t.homeSince
+    if not here and waited < bootRoom.HOME_WAIT_S then return false end
+    t.homeSince = nil
+    t.deadline = now + RESTORE_HOLD_SECONDS
+    mp.set('homeWait', '0')
+    print(string.format('[mp] home %s after %.1f s', here and 'read ahead' or 'still on its way', waited))
+    return true
+end
+
 local function releaseRestoreHold(why)
+    if restoreTarget and restoreTarget.homeSince then
+        -- finding 924: a key pressed behind the loading screen, or a correction of the pose in this room, is no
+        -- reason to stay in it.
+        if why == 'controls' or why == 'snap' then return end
+        mp.set('homeWait', '0')
+    end
     placeDone('hold released: ' .. tostring(why))
     if restoreTarget then
         restoreTarget = nil
@@ -1319,6 +1344,7 @@ local function restorePositionTick(now)
     if not restoreTarget then return end
     local player = playerScript()
     if not player then return end
+    if restoreTarget.homeSince and not kit.homeHere(restoreTarget, now) then return end
     if now > restoreTarget.deadline then
         if dist3(player.position, restoreTarget) > RESTORE_EPSILON then
             print('[mp] restore position never took hold')
@@ -1358,6 +1384,22 @@ local function bootQuietTick(now)
     elseif (bootQuietState.held or 0) > 0 then
         print('[mp] default start released (' .. tostring(bootQuietState.why) .. '): held ' .. bootQuietState.held .. ' actor(s), AI back on ' .. n)
         bootQuietState.held = nil
+    end
+end
+
+-- finding 924: joined with no place to go (nothing saved, or the cell is gone): out to the default start.
+local bootRoomState = {}
+function kit.bootRoomTick()
+    local player = playerScript()
+    if not player then return end
+    local what = bootRoom.step(bootRoomState, { system = mp.isSystem(), cellKey = shared.cellKeyOf(player.cell), now = core.getRealTime(),
+        joined = net.state == 'Joined', recordPending = pendingRestore ~= nil, positionPending = restoreTarget ~= nil })
+    if what == 'leave' then
+        mp.set('homeWait', '1')
+        player:teleport('', util.vector3(bootRoom.DEFAULT_START.x, bootRoom.DEFAULT_START.y, 0), { onGround = true })
+    elseif what == 'left' then
+        mp.set('homeWait', '0')
+        placeDone('default start')
     end
 end
 
@@ -1559,14 +1601,14 @@ local function restoreTick()
         if keepLive then print('[mp] restore: warm resume keeps the live position (' .. tostring(keepWhy) .. ')') end
     end
     if record.position and not keepLive then
-        teleportPlayerTo(record.position)
         restoreTarget = {
             cellKey = record.position.cellKey,
             x = record.position.x, y = record.position.y, z = record.position.z,
             deadline = core.getRealTime() + RESTORE_HOLD_SECONDS,
         }
         mp.set('restoreHold', '1')
-    else
+        if bootRoom.here(player) then kit.readHomeAhead(restoreTarget) else teleportPlayerTo(record.position) end
+    elseif keepLive or not bootRoom.here(player) then -- finding 924: else still owed, bootRoomTick
         placeDone(keepLive and 'kept the live spot' or 'no saved spot')
     end
     end)
@@ -1931,7 +1973,7 @@ local function start()
                 require('openmw.storage').globalSection('mpSession'):set('recordPending',
                     net.playerRecord ~= nil and not mp.isSystem())
                 -- finding 402: and its placement is owed (placeDone clears it)
-                require('openmw.storage').globalSection('mpSession'):set('placePending', net.playerRecord ~= nil and not mp.isSystem())
+                require('openmw.storage').globalSection('mpSession'):set('placePending', (net.playerRecord ~= nil or bootRoom.here(playerScript())) and not mp.isSystem())
             end)
             -- OT3-278: a fresh character is built in THIS engine; a later resume is warm.
             if not net.playerRecord then net.restoredChar = net.characterId end
@@ -4869,6 +4911,7 @@ return guard.script({
             tickStep('bootPackTick', kit.bootPackTick) -- finding 540
             tickStep('restoreTick', restoreTick)
             tickStep('restorePositionTick', function() restorePositionTick(core.getRealTime()) end)
+            tickStep('bootRoomTick', kit.bootRoomTick) -- finding 924
             tickStep('landingTick', kit.landingTick) -- finding 803
             tickStep('bootQuietTick', function() bootQuietTick(core.getRealTime()) end) -- finding 400
             tickStep('puppetTick', puppetTick)

@@ -120,6 +120,8 @@ namespace MWWorld
         int mActivationDistanceOverride;
 
         std::string mStartCell;
+        /// Where a start past the character creation goes; empty: the game's default start.
+        std::string startCellName();
 
         float mSwimHeightScale;
 
@@ -614,6 +616,8 @@ namespace MWWorld
         void teleportToClosestMarker(const MWWorld::Ptr& ptr, const ESM::RefId& id) override;
 
         void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole) override;
+
+        void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos) override;
 
         /// List all references (filtered by \a type) detected by \a ptr. The range
         /// is determined by the current magnitude of the "Detect X" magic effect belonging to \a type.

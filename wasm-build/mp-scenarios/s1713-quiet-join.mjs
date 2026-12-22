@@ -25,6 +25,8 @@
 // s1711plan.test.ts reads the ESMs), and an online client does not roll those (mwmp/puppets.cpp
 // localSummons, off from the first frame). A content file that puts somebody there prints it.
 //   HARNESS_LANES=1 SCENARIOS=s1713 ... bash ci/jenkins/run-harness.sh   (either renderer)
+// Since OT3-2220 (finding 924) a returning character waits in an empty room; ?bootroom=0 brings the default start
+// back, which a data set without that room (a translated game) still uses. s2026 is the start as it ships.
 // 2026-12-22 on 0bc4bf81: failed for the release line only; s1831 measured no sound under the same loading screen.
 import assert from 'node:assert/strict';
 import { RETAIL, lines, reloadJoined } from './_wgproof.mjs';
@@ -54,7 +56,7 @@ export default async function run(ctx) {
   ctx.log(`saved spot ${JSON.stringify(saved)}`);
 
   const before = lines(c).length;
-  const ms = await reloadJoined(ctx, c, { search: { start: null }, what: 'rejoined after a reload without ?start' });
+  const ms = await reloadJoined(ctx, c, { search: { start: null, bootroom: '0' }, what: 'rejoined after a reload without ?start' });
   ctx.log(`rejoined in ${ms} ms without ?start`);
   await c.waitFor('(window.omw.state.pose||"") !== ""', 60_000, 'pose mirror live again');
   const since = () => lines(c).slice(before);

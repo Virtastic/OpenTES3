@@ -92,6 +92,7 @@
 
 #include "../mwclass/door.hpp"
 
+#include "../mwmp/bootroom.hpp"
 #include "../mwmp/hazard.hpp"
 #include "../mwmp/placespot.hpp"
 #include "../mwmp/onewayroom.hpp"
@@ -296,6 +297,21 @@ namespace MWWorld
         mTimeManager->setup(mGlobalVariables);
     }
 
+    std::string World::startCellName()
+    {
+#ifdef __EMSCRIPTEN__
+        // OT3-2220: a returning online character waits for the server's record in a small room, not in the open at
+        // the default start (mwmp/bootroom.hpp). Asked for first: translated game files name their cells in their
+        // own language, and a start in a cell that is not there ends the game.
+        ESM::Position pos;
+        if (mStartCell.empty()
+            && EM_ASM_INT({ return (typeof window !== 'undefined' && window.__omwBootRoom) ? 1 : 0; }) != 0
+            && !findInteriorPosition(MWMP::kBootRoom, pos).empty())
+            return std::string(MWMP::kBootRoom);
+#endif
+        return mStartCell;
+    }
+
     void World::startNewGame(bool bypass)
     {
         mGoToJail = false;
@@ -327,10 +343,11 @@ namespace MWWorld
 
         MWBase::Environment::get().getLuaManager()->newGameStarted();
 
-        if (bypass && !mStartCell.empty())
+        const std::string startCell = bypass ? startCellName() : std::string();
+        if (!startCell.empty())
         {
             ESM::Position pos;
-            ESM::RefId cellId = findExteriorPosition(mStartCell, pos);
+            ESM::RefId cellId = findExteriorPosition(startCell, pos);
             if (!cellId.empty())
             {
                 changeToCell(cellId, pos, true);
@@ -338,8 +355,12 @@ namespace MWWorld
             }
             else
             {
-                findInteriorPosition(mStartCell, pos);
-                changeToInteriorCell(mStartCell, pos, true);
+                findInteriorPosition(startCell, pos);
+                changeToInteriorCell(startCell, pos, true);
+#ifdef __EMSCRIPTEN__
+                if (mStartCell.empty())
+                    mWorldScene->setBootRoom();
+#endif
             }
         }
         else
@@ -3505,6 +3526,13 @@ namespace MWWorld
     {
 #ifdef __EMSCRIPTEN__
         mWorldScene->prefetchDestination(cellId, pos, whole);
+#endif
+    }
+
+    void World::prefetchArrival([[maybe_unused]] const ESM::RefId& cellId, [[maybe_unused]] const osg::Vec3f& pos)
+    {
+#ifdef __EMSCRIPTEN__
+        mWorldScene->prefetchArrival(cellId, pos);
 #endif
     }
 

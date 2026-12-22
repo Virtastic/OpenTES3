@@ -32338,6 +32338,88 @@ do
   package.loaded['scripts.mp.bootquiet'] = nil
 end
 
+print('finding 924: a returning character waits in the boot room until home is read ahead, and never stays there')
+do
+  package.loaded['scripts.mp.bootroom'] = nil
+  local okR, room = pcall(require, 'scripts.mp.bootroom')
+  check('finding 924: bootroom.lua is there', okR, tostring(room))
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local function cut(from) -- one top-level function, as written
+    local a = g:find(from, 1, true)
+    local b = a and g:find('\nend\n', a, true)
+    return a and b and g:sub(a, b + 4) or ''
+  end
+  local ahead, here, leave = cut('function kit.readHomeAhead('), cut('function kit.homeHere('), cut('function kit.bootRoomTick(')
+  check('finding 924: global.lua reads home ahead, waits for it and leaves the room', ahead ~= '' and here ~= '' and leave ~= '')
+  local fn = okR and ahead ~= '' and loadstring('local kit, restoreTarget, pendingRestore = {}, nil, nil\nlocal RESTORE_EPSILON, RESTORE_HOLD_SECONDS = 25, 8\n'
+    .. cut('local function dist3(') .. cut('local function teleportPlayerTo(') .. cut('local function placeDone(') .. ahead .. here
+    .. cut('local function releaseRestoreHold(') .. cut('local function restorePositionTick(') .. leave
+    .. 'return kit, restorePositionTick, releaseRestoreHold, function(t) restoreTarget = t end, function() return restoreTarget end\n')
+  check('finding 924: they compile', type(fn) == 'function')
+  if type(fn) == 'function' then
+    local now, arrived, state, moves, named, pending = 100, false, {}, {}, {}, true
+    local player = { cell = { isExterior = false, name = 'Unknown Shipwreck, Cabin' }, position = { x = 4203, y = 4225, z = 15525 } }
+    function player:teleport(cell, pos, opt) moves[#moves + 1] = { cell = cell, pos = pos, ground = opt and opt.onGround } end
+    local function land(cell) player.cell = cell; local m = moves[#moves]; player.position = { x = m.pos.x, y = m.pos.y, z = m.pos.z } end
+    local net = { state = 'Joined' }
+    setfenv(fn, setmetatable({
+      playerScript = function() return player end, print = function() end, net = net, bootRoom = room, shared = require('scripts.mp.shared'),
+      core = { getRealTime = function() return now end }, util = { vector3 = function(x, y, z) return { x = x, y = y, z = z } end },
+      parseExteriorKey = function(k) local a, b = tostring(k):match('^(-?%d+),(-?%d+)$'); return tonumber(a), tonumber(b) end,
+      mp = { set = function(k, v) state[k] = v end, isSystem = function() return false end, arrived = function() return arrived end,
+        prefetchArrival = function(cell, x, y, z) named[#named + 1] = { cell = cell, x = x, y = y, z = z } end },
+      require = function(n) return n == 'openmw.storage' and { globalSection = function() return { get = function() return pending end, set = function(_, _, v) pending = v end } end } or require(n) end,
+    }, { __index = SANDBOX_G }))
+    local kit, tick, release, arm, target = fn()
+    local function home(key) return { cellKey = key, x = -10000, y = -70000, z = 300, deadline = now + 8 } end
+    arm(home('-2,-9')); kit.readHomeAhead(target())
+    check('finding 924: home is named to the page by its place (an exterior has no name)', #named == 1 and named[1].cell == '' and named[1].x == -10000)
+    check('finding 924: the page is told, so its loading screen stays', state.homeWait == '1')
+    now = now + 3; tick(now)
+    check('finding 924: its bytes are not here: no move yet', #moves == 0)
+    release('controls'); release('snap')
+    check('finding 924: a key pressed behind the loading screen does not cancel the way home', target() ~= nil and #moves == 0)
+    arrived = true; tick(now)
+    check('finding 924: here: moved, and the hold has its full time from now', #moves == 1 and moves[1].pos.x == -10000 and target() ~= nil and target().deadline == now + 8 and state.homeWait == '0')
+    land({ isExterior = true, gridX = -2, gridY = -9 }); tick(now)
+    check('finding 924: the cell may be announced once home', pending == false)
+    -- a line too slow for it: the wait ends by itself
+    arrived, moves, pending = false, {}, true
+    player.cell, player.position = { isExterior = false, name = 'Unknown Shipwreck, Cabin' }, { x = 4203, y = 4225, z = 15525 }
+    arm(home('balmora, guild of mages')); kit.readHomeAhead(target())
+    check('finding 924: an interior is named by its name', named[2].cell == 'balmora, guild of mages')
+    now = now + room.HOME_WAIT_S - 1; tick(now)
+    check('finding 924: still waiting just before the limit', #moves == 0)
+    now = now + 1.5; tick(now)
+    check('finding 924: never past the limit: the load reads the rest itself', #moves == 1 and state.homeWait == '0')
+    -- the announce rule gives up 30 s after Joined; the records' wait (8 s) and this one must fit in it
+    package.loaded['scripts.mp.bootquiet'] = nil
+    check('finding 924: the wait ends before the cell would be announced from the boot room', 8 + room.HOME_WAIT_S + 5 <= require('scripts.mp.bootquiet').DEADLINE_S)
+    -- an ordered move (a respawn, a Follow) in the middle of the wait: the page's screen is let go with the hold
+    moves = {}; arm(home('-2,-9')); kit.readHomeAhead(target()); release('respawn')
+    check('finding 924: a move the server orders ends the wait', target() == nil and state.homeWait == '0')
+  end
+  if okR then
+    local K = room.KEY
+    check('finding 924: the key is the cell key of the room the engine starts in', K == 'unknown shipwreck, cabin')
+    local function run(steps) local r, out = {}, {}; for i, s in ipairs(steps) do s.now = s.now or i; out[#out + 1] = tostring(room.step(r, s)) end return table.concat(out, ' ') end
+    check('finding 924: nobody leaves before the join, nor while a record is owed', run({ { cellKey = K }, { cellKey = K, joined = true, recordPending = true } }) == 'nil nil')
+    check('finding 924: joined with nothing saved: out to the default start, once, then the cell may be announced',
+      run({ { cellKey = K, joined = true }, { cellKey = K, joined = true }, { cellKey = '0,0', joined = true }, { cellKey = K, joined = true } }) == 'leave nil left nil')
+    check('finding 924: a restore with a place to go does it itself, and a later visit to that cabin is an ordinary one',
+      run({ { cellKey = K, joined = true, recordPending = true }, { cellKey = K, joined = true, positionPending = true }, { cellKey = K, joined = true } }) == 'nil nil nil')
+    check('finding 924: a start anywhere else is left alone', run({ { cellKey = '0,0', joined = true }, { cellKey = K, joined = true } }) == 'nil nil')
+    check('finding 924: the sim peer never', run({ { cellKey = K, joined = true, system = true } }) == 'nil')
+    check('finding 924: a move that never lands lets go', run({ { cellKey = K, joined = true, now = 1 }, { cellKey = K, joined = true, now = 20 } }) == 'leave left')
+  end
+  check('finding 924: the restore waits only in the boot room', g:find('if bootRoom.here(player) then kit.readHomeAhead(restoreTarget) else teleportPlayerTo(record.position) end', 1, true) ~= nil)
+  check('finding 924: with nothing saved the placement stays owed until the room is left', g:find('elseif keepLive or not bootRoom.here(player) then', 1, true) ~= nil)
+  check('finding 924: the tick runs', g:find("tickStep('bootRoomTick', kit.bootRoomTick)", 1, true) ~= nil)
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  check('finding 924: bootroom.lua is installed', cm:find('scripts/mp/bootroom.lua', 1, true) ~= nil)
+  package.loaded['scripts.mp.bootroom'], package.loaded['scripts.mp.bootquiet'] = nil, nil
+end
+
 print('finding 402: a returning character never announces the default start (cell 0,0) to the server before the restore moves them home')
 do
   package.loaded['scripts.mp.bootquiet'] = nil
@@ -32350,7 +32432,7 @@ do
     check('finding 402: the sim peer never waits', bq.holdAnnounce({ placePending = true, joinedFor = 1, system = true }) == false)
   end
   local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
-  check('finding 402: global.lua arms placePending in the call that makes the session Joined', g:find("set('placePending', net.playerRecord ~= nil and not mp.isSystem())", 1, true) ~= nil)
+  check('finding 402: global.lua arms placePending in the call that makes the session Joined', g:find("set('placePending', (net.playerRecord ~= nil or bootRoom.here(playerScript())) and not mp.isSystem())", 1, true) ~= nil)
   local _, clears = g:gsub("placeDone%(", '')
   check('finding 402: global.lua clears it on arrival, the hold\'s end, the deadline and a restore with no teleport', clears >= 5, tostring(clears))
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')

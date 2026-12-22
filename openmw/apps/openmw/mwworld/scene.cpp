@@ -405,7 +405,8 @@ namespace
     // cell the player may enter); 1: urgent (the load that is starting now, OT3-482); 2:
     // background, the surroundings of a nearby door's exterior destination (OT3-762; the page
     // drops these under ?pfarea=0, for an A/B on one bake); 3: background, where a trip or a Recall
-    // may take the player (OT3-1697; ?pftravel=0 drops these).
+    // may take the player (OT3-1697; ?pftravel=0 drops these); 4: urgent, the place a returning
+    // character is about to be put in (OT3-2220; Module.__omwArrived says when all of it is here).
     void postPrefetch(const std::string& files, int mode)
     {
         if (!files.empty())
@@ -1095,6 +1096,7 @@ namespace MWWorld
         // cells within the viewing distance is named too (the same load reads its statics). One
         // message, the grid first, so the nearest cells' chunks lead.
         mAreaPrefetch.clear(); // the area behind a door not taken, or this one, named in full now
+        mBootRoom = false;
         try
         {
             prefetchGridArea(pos, playerCellIndex, halfGridSize, 1);
@@ -1471,6 +1473,7 @@ namespace MWWorld
 
 #ifdef __EMSCRIPTEN__
         // OT3-482: the room's files, named to the page before its blocking reads (see changeCellGrid).
+        mBootRoom = false;
         try
         {
             prefetchCellFiles(cell, true);
@@ -1651,6 +1654,11 @@ namespace MWWorld
     {
         if (dt <= 1e-06)
             return;
+#ifdef __EMSCRIPTEN__
+        // OT3-2220: the door of the boot room leads out to an area nobody goes to, up to 80 cells of it.
+        if (mBootRoom)
+            return;
+#endif
         std::vector<PositionCellGrid> exteriorPositions;
 
         const MWWorld::ConstPtr player = mWorld.getPlayerPtr();
@@ -1826,6 +1834,27 @@ namespace MWWorld
                 cellId, whole);
     }
 
+    // OT3-2220: HOME, WHILE A RETURNING PLAYER WAITS FOR IT. The restore's teleport named home as its own load
+    // began, so nearly all of it was read a piece at a time with the page frozen. The same list, a little earlier:
+    // bootroom.lua holds the teleport until the page has it all, or for a few seconds at most.
+    void Scene::prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos)
+    {
+        CellStore* cell = mWorld.getWorldModel().findCell(cellId, false);
+        if (cell == nullptr)
+            return;
+        const MWWorld::Cell& record = *cell->getCell();
+        if (!record.isExterior())
+        {
+            std::set<std::string> seen;
+            std::string out;
+            collectCellFiles(*cell, false, seen, out);
+            postPrefetch(out, 4);
+        }
+        else
+            prefetchGridArea(pos, record.getExteriorCellLocation(),
+                ESM::isEsm4Ext(record.getWorldSpace()) ? Constants::ESM4CellGridRadius : Constants::CellGridRadius, 4);
+    }
+
     void Scene::prefetchRecallMark()
     {
         const Ptr player = mWorld.getPlayerPtr();
@@ -1867,7 +1896,8 @@ namespace MWWorld
         // Finding 661: every cell the terrain reads, by its own rule (mwmp/gridloadcells.hpp). A door's
         // area is wanted later, when a lowered viewing distance (viewdist.lua) may be back at the
         // setting's; the load that starts now reads at the distance of now.
-        const float distance = mode == 1
+        const bool now = mode == 1 || mode == 4;
+        const float distance = now
             ? mRendering.getViewDistance()
             : std::max(mRendering.getViewDistance(), Settings::camera().mViewingDistance.get());
         const std::vector<MWMP::GridLoadCell> cells
@@ -1875,7 +1905,7 @@ namespace MWWorld
                 ESM::getCellSize(centre.mWorldspace), mRendering.getTerrainReach(centre.mWorldspace, distance));
         // In the background a few cells a tick: listing a cell loads its references, and an area is
         // up to 84 cells at the high tier's distance, all in one frame beside a door otherwise.
-        if (mode != 1)
+        if (!now)
         {
             for (const MWMP::GridLoadCell& c : cells)
                 if (whole || !c.mRing)

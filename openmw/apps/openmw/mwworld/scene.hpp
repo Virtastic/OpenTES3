@@ -87,6 +87,9 @@ namespace MWWorld
 #ifdef __EMSCRIPTEN__
         // OT3-1697: see MWBase::World::prefetchDestination.
         void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole);
+        void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos);
+        /// The player waits in MWMP::kBootRoom, until the next cell load: nothing around it is worth fetching.
+        void setBootRoom() { mBootRoom = true; }
 #endif
 
     private:
@@ -210,6 +213,7 @@ namespace MWWorld
         // OT3-1697: Recall takes the player to the mark at once; its area is read ahead, once a session.
         void prefetchRecallMark();
         float mRecallTimer = 0.f;
+        bool mBootRoom = false;
         void prefetchQueuedCells();
         void collectAreaCell(
             const AreaCell& location, bool ring, bool remember, std::set<std::string>& seen, std::string& out);
