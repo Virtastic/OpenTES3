@@ -24,6 +24,7 @@
 #include <components/debug/debuglog.hpp>
 
 #include <components/resource/animblendrulesmanager.hpp>
+#include <components/resource/imagemanager.hpp>
 #include <components/resource/keyframemanager.hpp>
 #include <components/resource/scenemanager.hpp>
 
@@ -1603,6 +1604,9 @@ namespace MWRender
             Cache::iterator found = cache.find(model);
             if (found == cache.end())
             {
+                // Finding 665: a read cut off here gives the error marker (SceneManager::getTemplate), which
+                // must not stand in for this skeleton until the page is reloaded.
+                const unsigned failures = Resource::transientLoadFailures();
                 osg::ref_ptr<osg::Node> created = sceneMgr->getInstance(VFS::Path::toNormalized(model));
 
                 if (inject)
@@ -1615,7 +1619,8 @@ namespace MWRender
                 created->accept(removeDrawableVisitor);
                 removeDrawableVisitor.remove();
 
-                cache.insert(std::make_pair(model, created));
+                if (Resource::transientLoadFailures() == failures)
+                    cache.insert(std::make_pair(model, created));
 
                 return sceneMgr->getInstance(created);
             }
