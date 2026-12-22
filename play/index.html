@@ -8524,14 +8524,25 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var t = Number(at) || 0;
     return !(t > 0 && now - t >= 0 && now - t < OMW_NOTICE_MS);
   }
+  // Finding 1108: the 10 s are for reading. While the feed is not on screen they stand still (the stamp moves on
+  // with the clock), or an invite that came in a dialogue was over before the dialogue was. last = the sweep before.
+  function omwNoticeHold(at, last, now, unseen){
+    var t = Number(at) || 0;
+    return (unseen && t > 0 && last - t < OMW_NOTICE_MS) ? Math.min(now, t + (now - last)) : t;
+  }
   /*END NOTICELIFE*/
+  var noticeSwept = Date.now(), feedWaiting = 0; // feedWaiting: lines that came before the chat was there
   // Stamps a feed element with when it was first shown; a rebuild keeps the stamp of the line
   // with the same text (prev: text -> at), anything else counts as old.
   function noticeStamp(el, at){ if (el && el.classList && el.classList.contains('c-server')) el.setAttribute('data-at', String(at || 0)); }
   function noticeSweep(){
-    var now = Date.now(), ls = feed.querySelectorAll('.ln.c-server');
+    var now = Date.now(), ls = feed.querySelectorAll('.ln.c-server'), last = noticeSwept;
+    // Off screen: an engine window over it, the loading screen, another browser tab.
+    var unseen = document.hidden || !!window.__omwMPSettling || (!chatOpen && document.body.classList.contains('omw-engine-window'));
+    noticeSwept = now;
     for (var i = 0; i < ls.length; i++){
       var e = ls[i];
+      if (unseen) noticeStamp(e, omwNoticeHold(e.getAttribute('data-at'), last, now, true));
       if (!omwNoticeGone(true, e.getAttribute('data-at'), now, chatOpen)){ e.classList.remove('gone', 'shut'); continue; }
       if (!e.classList.contains('gone')){ e.classList.add('gone'); e.setAttribute('data-gone', String(now)); }
       else if (now - (Number(e.getAttribute('data-gone')) || 0) >= 1200) e.classList.add('shut'); // after the 1.2 s fade
@@ -8568,13 +8579,24 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   }
   // OT3-124: a new message appends its own line(s) instead of rebuilding the whole feed.
   function appendFeed(n){
-    if (!chatReady){ renderFeed(); applyChatVisibility(); return; }
+    if (!chatReady){ feedWaiting += n; renderFeed(); applyChatVisibility(); return; }
     var raw = pj(mpState().chatLog) || [], keep = chatOpen ? chatLines().length : IDLE_LINES;
     var fresh = omwChatNew(chatPrior, raw.slice(-Math.min(n, raw.length))), now = Date.now(); // the n newest, less what a reload kept (1105)
     feed.insertAdjacentHTML('beforeend', fresh.map(lineHtml).join(''));
-    for (var c = feed.lastElementChild, k = 0; c && k < fresh.length; c = c.previousElementSibling, k++) noticeStamp(c, now); // OT3-976
+    stampNewest(fresh.length, now);
     while (feed.childElementCount > keep) feed.removeChild(feed.firstElementChild);
     feed.scrollTop = feed.scrollHeight;
+  }
+  function stampNewest(n, now){
+    for (var c = feed.lastElementChild, k = 0; c && k < n; c = c.previousElementSibling, k++) noticeStamp(c, now); // OT3-976
+  }
+  // Finding 1108: the chat appears once the character is there, some seconds after the join. What came with the
+  // join (an invite sent meanwhile) counted as old by then and was never on screen: its time starts here.
+  function feedReady(){
+    renderFeed();
+    if (feedWaiting) stampNewest(omwChatNew(chatPrior, (pj(mpState().chatLog) || []).slice(-feedWaiting)).length, Date.now());
+    feedWaiting = 0;
+    noticeSweep();
   }
   // Persisted once on the way out (a world switch is a navigation), not re-encoded per line.
   window.addEventListener('pagehide', persistChat);
@@ -10533,7 +10555,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       chatReady = ready;
       applyChatVisibility();
       // The lines carried across a world switch are on screen before anyone speaks.
-      if (ready && chatPrior.length) renderFeed();
+      if (ready && (chatPrior.length || feedWaiting)) feedReady();
       if (ready) cmd('plates:' + (platesOn() ? 'on' : 'off')); // OT3-99: the saved choice reaches the engine
       // The moment multiplayer unlocks, walk a first-timer through what just appeared.
       if (ready && !tourSeen('unlocked')) openTour('unlocked');
