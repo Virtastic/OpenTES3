@@ -1978,14 +1978,18 @@ export function teleportStages(writers, scripts, infoOf = () => undefined) {
  *  ColonyTimer's Colony_update 20-70, the stronghold builders, MatchMakerTimer's 118. A member whose
  *  own character runs that script gets the stage from their own calendar; a friend's early one also
  *  set their ColonyState past the state their open Factor quest asks for, and closed it for good.
- *  Returns quest (lowercase) -> { index: script id }. */
-export function clockStages(writers, scripts, attached = new Map()) {
+ *  Finding 1290: a started script that counts seconds is a clock too (ColonyReportTimer's CO_9 100, five hours or
+ *  ten minutes). And an ENDING an NPC's own script writes at an hour (rolfScript's BM_BearHunt1 105, the Ristaag has
+ *  failed: it is morning) is a deadline every engine keeps for its own character: '*'. An hour that only starts
+ *  something (the assassins of TR_Assassins 85) is no deadline and is shared as before.
+ *  `finishing(quest, index)`: is it an ending. Returns quest (lowercase) -> { index: script id or '*' }. */
+export function clockStages(writers, scripts, attached = new Map(), finishing = () => false) {
   const parsed = new Map();
-  const clockWrites = (id) => {
+  const clockWrites = (id, onNpc) => {
     if (parsed.has(id)) return parsed.get(id);
     const lines = String(scripts.get(id) ?? '').split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean);
     const words = (t) => t.toLowerCase().replace(/"[^"]*"/g, ' ').match(/[a-z_][\w']*/g) ?? [];
-    const clock = new Set(['day', 'month', 'gamehour', 'dayspassed']);
+    const clock = new Set(['day', 'month', 'gamehour', 'dayspassed', ...(onNpc ? [] : ['getsecondspassed'])]); // seconds in an NPC's script pace a scene (MS_Performers 150)
     let writes;
     for (let grew = true; grew;) { // a local set from the calendar, or counted up under it, follows the clock
       grew = false;
@@ -2016,10 +2020,12 @@ export function clockStages(writers, scripts, attached = new Map()) {
   for (const [k, ws] of Object.entries(writers ?? {})) {
     const at = k.lastIndexOf(':');
     const quest = k.slice(0, at).toLowerCase(), index = Number(k.slice(at + 1));
-    if (!quest || !Number.isFinite(index) || !Array.isArray(ws) || ws.length !== 1 || !String(ws[0]).startsWith('script:')) continue;
-    const id = ws[0].slice(7).toLowerCase();
-    if ((attached.get(id) ?? []).length > 0 || clockWrites(id).get(`${quest}:${index}`) !== true) continue;
-    (out[quest] ??= {})[index] = id;
+    if (!quest || !Number.isFinite(index) || !Array.isArray(ws) || ws.length === 0) continue;
+    const ids = ws.filter((w) => String(w).startsWith('script:')).map((w) => w.slice(7).toLowerCase());
+    const onNpcs = ids.every((id) => (attached.get(id) ?? []).length > 0);
+    if (ids.length === 0 || !ids.every((id) => clockWrites(id, onNpcs).get(`${quest}:${index}`) === true)) continue;
+    if (onNpcs ? !finishing(quest, index) : ws.length !== 1) continue;
+    (out[quest] ??= {})[index] = onNpcs ? '*' : ids[0];
   }
   return out;
 }
@@ -3614,8 +3620,9 @@ export function scan(files, opts = {}) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.journey = [...new Set([...(row.journey ?? []), ...list])].sort((a, b) => a - b);
   }
-  // Finding 468: the stages a character's own running day timer writes (`clock`: { "<index>": script }).
-  const clock = clockStages(refTables.effects?.writers, db.scripts, db.attached);
+  // Finding 468: the stages a character's own running day timer writes (`clock`: { "<index>": script }; '*': finding 1290).
+  const endsAt = new Set(Object.values(stages).filter((s) => s.finished).map((s) => `${s.quest.toLowerCase()}:${s.index}`));
+  const clock = clockStages(refTables.effects?.writers, db.scripts, db.attached, (q, i) => endsAt.has(`${q}:${i}`));
   for (const [q, rows] of Object.entries(clock)) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.clock = rows;

@@ -1223,3 +1223,37 @@ test('a stage the member\'s own running day timer writes is left to it (finding 
   assert.equal(w.journalOf('none').Colony_update, 30, 'a member with no timer of their own is credited as before');
   await w.close();
 });
+
+// Finding 1290: a deadline is the character's own. Race Against the Clock (CO_9): friend A's five hours were over
+// (they rested, or took the report earlier), and friend B, whose report was delivered on time (50), got A's 100
+// "I have failed": Falco dismisses them and expels them from the company. The Ristaag (BM_BearHunt1 105): it was
+// morning for A, and still night for B beside them.
+test('a deadline that ran out on a friend\'s clock fails nobody else (finding 1290)', async () => {
+  const scripts = new Map([
+    ['report', 'float starthour\nfloat timepassed\nfloat timer\nshort initialized\nif ( initialized == 1 )\nset timepassed to ( gamehour - starthour )\nif ( timepassed > 5 )\nif ( GetJournalIndex "CO_9" < 50 )\nJournal CO_9 100\nendif\nendif\n'
+      + 'set timer to ( timer + GetSecondsPassed )\nif ( timer >= 600 )\nif ( GetJournalIndex "CO_9" < 50 )\nJournal CO_9 100\nendif\nendif\nendif'],
+    ['rolf', 'short rolftime\nif ( rolftime == 1 )\nif ( GetJournalIndex BM_BearHunt1 < 100 )\nif ( GameHour > 6 )\nJournal BM_BearHunt1 105\nendif\nendif\nendif'],
+    ['night', 'if ( GameHour >= 20 )\nJournal TR_Assassins 85\nendif'],
+    ['deed', 'if ( OnDeath == 1 )\nJournal D 90\nendif'],
+    ['scene', 'float timer\nset timer to ( timer + GetSecondsPassed )\nif ( timer > 5 )\nJournal P 150\nendif'],
+  ]);
+  const writers = { 'p:150': ['script:scene'], 'co_9:100': ['script:report'], 'bm_bearhunt1:105': ['info:ristaag:1', 'script:rolf'], 'tr_assassins:85': ['script:night'], 'd:90': ['script:deed'] };
+  const ends = new Set(['bm_bearhunt1:105', 'd:90', 'p:150']);
+  const rows = clockStages(writers, scripts, new Map([['rolf', ['rolf long-tooth']], ['night', ['king hlaalu helseth']], ['deed', ['x']], ['scene', ['y']]]), (q: string, i: number) => ends.has(`${q}:${i}`));
+  assert.deepEqual(rows, { co_9: { 100: 'report' }, bm_bearhunt1: { 105: '*' } }, 'an hour that only starts something (the assassins of the night) is shared as before; so is a death, and a scene an NPC plays by seconds');
+  const tables = buildEffectTables({}, { co_9: { stages: [10, 20, 50, 60, 100, 110], clock: rows.co_9 }, bm_bearhunt1: { stages: [25, 45, 60, 80, 100, 105], clock: rows.bm_bearhunt1 } });
+  const w = harness({ party: ['lead', 'beside'], rule: 'adjacent', stages: { co_9: [10, 20, 50, 60, 100, 110], bm_bearhunt1: [25, 45, 60, 80, 100, 105] },
+    clock: (q, i) => tables.clockStages?.get(`${q}:${i}`) });
+  const lead = w.add('lead');
+  (w.add('beside') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.players.update('beside', (d) => { d.scripts = ['report']; }, 'now');
+  w.setJournal('lead', 'CO_9', 20); w.setJournal('beside', 'CO_9', 50);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('CO_9', 100));
+  assert.equal(w.journalOf('beside').CO_9, 50, 'their report was on time');
+  w.setJournal('lead', 'BM_BearHunt1', 45); w.setJournal('beside', 'BM_BearHunt1', 45);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('BM_BearHunt1', 60));
+  assert.equal(w.journalOf('beside').BM_BearHunt1, 60, 'the hunt itself is shared');
+  w.quests.handleEvent(lead, 'JournalEntry', entry('BM_BearHunt1', 105));
+  assert.equal(w.journalOf('beside').BM_BearHunt1, 60, 'it is still night for them');
+  await w.close();
+});

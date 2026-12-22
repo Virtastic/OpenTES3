@@ -549,7 +549,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     }
     if (row?.clock && typeof row.clock === 'object' && !Array.isArray(row.clock)) { // finding 468
       for (const [i, id] of Object.entries(row.clock as Record<string, unknown>)) {
-        if (/^-?\d+$/.test(i) && typeof id === 'string' && /^[a-z0-9_]{1,32}$/i.test(id)) clockStages.set(`${q.toLowerCase()}:${Number(i)}`, id.toLowerCase());
+        if (/^-?\d+$/.test(i) && typeof id === 'string' && /^([a-z0-9_]{1,32}|\*)$/i.test(id)) clockStages.set(`${q.toLowerCase()}:${Number(i)}`, id.toLowerCase());
       }
     }
     if (Array.isArray(row?.endings)) { // finding 473

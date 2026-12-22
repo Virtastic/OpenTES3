@@ -284,7 +284,8 @@ export interface QuestCtx {
   unwrittenStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 504): do the lines that write `idx` give different items or spells (IC29_Crusher 50)? */
   pickStage?(questId: string, idx: number): boolean;
-  /** Finding 468: the global script whose own day counter alone writes this stage (Colony_update by ColonyTimer). */
+  /** Finding 468: the global script whose own day counter alone writes this stage (Colony_update by ColonyTimer);
+   *  '*' for a deadline an NPC's own script keeps (finding 1290: BM_BearHunt1 105). */
   clockStage?(questId: string, idx: number): string | undefined;
   /** OT3-1063 (finding 094): are `a` and `b` different answers to one dialogue Choice of the quest
    *  (phase-quests.json `choices`)? / does finishing stage `a` go on to finishing stage `b` by its own
@@ -1771,7 +1772,8 @@ export class Quests {
       // timer when their character runs it. The friend's earlier day also carried its ColonyState along, past
       // the one their open Factor quest asks for (CO_3 starts only at 3), and closed the line for good.
       const timer = this.ctx.clockStage?.(ql, idx);
-      if (timer !== undefined && (this.ctx.players.getCached(m.charId)?.scripts ?? []).includes(timer)) {
+      // Finding 1290: '*' is a deadline an NPC's own script keeps (the Ristaag's morning), which every engine runs.
+      if (timer !== undefined && (timer === '*' || (this.ctx.players.getCached(m.charId)?.scripts ?? []).includes(timer))) {
         log('info', 'quest.party_credit_clock', { questId, index: idx, have, script: timer, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
         continue;
