@@ -30,6 +30,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { Player } from './players';
 import { cellsVisible } from './movement';
 import { log } from '../log';
+import { Protection } from './protection';
 
 export type ReviveBy = 'anyone' | 'party';
 export type RefuseReason = 'too_far' | 'busy' | 'already' | 'not_downed' | 'not_allowed' | 'self' | 'not_facing' | 'cooldown';
@@ -121,6 +122,8 @@ export interface DownedDeps {
    *  turned false with no event, so the peers' PvpPairs table (pvp-pairs.ts) must be pushed now.
    *  The 2 s pass alone left a blow the server accepts refused on the peer for up to 2 s. */
   protectionEnded?(id: number): void;
+  /** The world's one set of protected players (finding 1306: a story movie is the other reason); absent = its own. */
+  protection?: Protection;
 }
 
 interface Hold { byId: number; timer: Timer; at: number; paused: boolean }
@@ -153,8 +156,6 @@ export class Downed {
   private readonly downed = new Map<number, Down>();
   private readonly reviving = new Map<number, number>(); // reviverId -> downedId
   private readonly history = new Map<string, number[]>(); // charId -> down times (in memory only)
-  private readonly protectUntil = new Map<number, number>();
-  private readonly protectTimer = new Map<number, Timer>(); // OT3-904: fires protectionEnded at the window's end
   private readonly ended = new Map<number, number>(); // id -> when they last respawned out of downed
   private readonly takenSeq = new Map<number, number>(); // id -> the client's number of the last death taken (OT3-707)
   private readonly away = new Map<string, Down>(); // charId -> a down whose owner is offline (clock running)
@@ -162,48 +163,22 @@ export class Downed {
   private readonly arrivedDead = new Map<number, { until: number; owed: boolean; timer?: Timer }>(); // id -> joined with a dead body
   private readonly help = new Map<number, { tokens: number; at: number }>();
 
-  constructor(private readonly rules: DownedRules, private readonly d: DownedDeps) {}
+  private readonly protection: Protection;
+  constructor(private readonly rules: DownedRules, private readonly d: DownedDeps) {
+    this.protection = d.protection ?? new Protection({ now: () => d.now(), setTimer: (fn, ms) => d.setTimer(fn, ms),
+      clearTimer: (t) => d.clearTimer(t), ended: (id) => d.protectionEnded?.(id) });
+  }
 
   // ---------------------------------------------------------------- queries
 
   isDowned(id: number): boolean { return this.downed.has(id); }
-  isProtected(id: number): boolean {
-    const t = this.protectUntil.get(id);
-    return t !== undefined && this.d.now() < t;
-  }
+  isProtected(id: number): boolean { return this.protection.is(id); }
   /** No harmful hit lands: downed, or inside the post-revive protection window. */
   untouchable(id: number): boolean { return this.isDowned(id) || this.isProtected(id); }
 
-  /** The post-revive protection window starts now. OT3-904: a timer says when it ends, because
-   *  nothing else does: the peers' PvpPairs table keeps refusing every blow on this player until it
-   *  is pushed again, and the 2 s pass (the only push before) runs just before the end whenever the
-   *  revive landed just after a pass (s204 on f8a771dc: the blow 1.1 s past the window refused). */
-  private protect(id: number): void {
-    const until = this.d.now() + this.rules.protectMs;
-    this.protectUntil.set(id, until);
-    this.armProtectEnd(id, until);
-  }
-  private armProtectEnd(id: number, until: number): void {
-    const old = this.protectTimer.get(id);
-    if (old !== undefined) this.d.clearTimer(old);
-    this.protectTimer.set(id, this.d.setTimer(() => {
-      this.protectTimer.delete(id);
-      if (this.protectUntil.get(id) !== until) return; // replaced or lifted meanwhile
-      // A timer may fire a hair before the clock reaches the end: wait out the rest.
-      if (this.isProtected(id)) { this.armProtectEnd(id, until); return; }
-      this.protectUntil.delete(id);
-      this.d.protectionEnded?.(id);
-    }, Math.max(1, until - this.d.now())));
-  }
+  private protect(id: number): void { this.protection.protect(id, this.rules.protectMs); }
   /** Protection lifted early (staff, a respawn, a disconnect). True = a window was running. */
-  private unprotect(id: number, tell: boolean): boolean {
-    const had = this.isProtected(id);
-    this.protectUntil.delete(id);
-    const t = this.protectTimer.get(id);
-    if (t !== undefined) { this.d.clearTimer(t); this.protectTimer.delete(id); }
-    if (had && tell) this.d.protectionEnded?.(id);
-    return had;
-  }
+  private unprotect(id: number, tell: boolean): boolean { return this.protection.lift(id, tell); }
   reviverOf(id: number): number | undefined { return this.downed.get(id)?.hold?.byId; }
   /** A PlayerDeath that is not a new death: the client re-sends it every 5 s while its engine
    *  holds the body dead (identity.lua), and a downed player's engine does for the whole down;
@@ -443,7 +418,7 @@ export class Downed {
         ...(s.hold ? { reviver: s.hold.byId } : {}) })),
       parked: [...this.away.values()].map((s) => ({ charId: s.charId, name: s.name, bleedMs: this.leftParked(s) })),
       owed: [...this.owed.keys()],
-      protectedIds: [...this.protectUntil].filter(([, t]) => t > now).map(([id]) => id),
+      protectedIds: this.protection.ids(),
     };
   }
 

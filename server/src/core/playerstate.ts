@@ -4078,12 +4078,12 @@ export function pushAvatarsToPeer(ctx: StateCtx, peer: Player): void {
 const MID_SESSION = { bars: false } as const;
 const JOIN_SEED = { bars: true } as const;
 /** A character global by name, any case (doc.globals keeps the script's spelling). */
-function charGlobal(doc: PlayerDoc | undefined, name: string): number | undefined {
+export function charGlobal(doc: PlayerDoc | undefined, name: string): number | undefined {
   for (const [k, v] of Object.entries(doc?.globals ?? {})) if (k.toLowerCase() === name) return typeof v === 'number' ? v : undefined;
   return undefined;
 }
 /** A character's stage of a quest, any case; -1 for none. */
-function charStage(doc: PlayerDoc | undefined, quest: string): number {
+export function charStage(doc: PlayerDoc | undefined, quest: string): number {
   let at = -1;
   for (const [k, v] of Object.entries(doc?.journal ?? {})) if (typeof v === 'number' && k.toLowerCase() === quest) at = Math.max(at, v);
   return at;

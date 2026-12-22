@@ -76,6 +76,8 @@ import { StoryLicenceRows } from './core/storylicence';
 import { PvpConsent } from './core/pvp-consent';
 import { BusyFlags } from './core/busy';
 import { Downed, discardDownedFile } from './core/downed';
+import { Protection } from './core/protection';
+import { StoryMovies } from './core/storymovie';
 import { DeathWait, RESPAWN_DELAY_DEFAULT_SEC } from './core/deathwait';
 import { Stuck } from './core/stuck';
 import { questPlaceEntry } from './core/questplace';
@@ -944,6 +946,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     leftMs: (id) => deathWait.leftMs(id),
     onDisconnect: (id) => deathWait.onDisconnect(id),
   };
+  // Who may not be hurt just now: a revive's window (downed.ts) and a story movie (finding 1306).
+  const protection = new Protection({
+    now: () => Date.now(),
+    setTimer: (fn, ms) => { const t = guardedTimeout('protection', fn, ms); t.unref?.(); return t; },
+    clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+    ended: () => pushPvpPairs(), // OT3-904: the peers may hurt them again from now, not from the next 2 s pass
+  });
+  const untouchable = (id: number): boolean => protection.is(id) || downed?.isDowned(id) === true;
   // OT3-294: downed, not dead. Built only when on, so [rules] downed = false is OT3-174 untouched.
   const dr = config.rules;
   const downed = dr.downed === true ? new Downed({
@@ -969,7 +979,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     peers: () => allPeersImpl(), // part 4: the peers enforce it on the avatars
     bodyDead: (p) => (playerStore.getCached(p.charId)?.stats?.dynamic?.hp?.c ?? 1) <= 0, // OT3-294 resume: the engine restores this body dead
     sameView: (a, b, cellKey) => world.avatarPhaseKey(a, cellKey) === world.avatarPhaseKey(b, cellKey), // OT3-322 L3
-    protectionEnded: () => pushPvpPairs(), // OT3-904: the peers may hurt them again from now, not from the next 2 s pass
+    protection,
   }) : undefined;
   // OT3-294 follow-up: downs survive a GRACEFUL restart (saved in close() next to the resume
   // tickets). No file = a crash or a first boot: the arrived-dead fallback (one plain respawn).
@@ -1575,6 +1585,20 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     release: (charId) => void playerStore.releaseCached(charId),
     online: (charId) => roster.inWorld().some((p) => p.charId === charId),
   });
+  // Finding 1306: nobody is hurt while a story movie plays for them.
+  const storyMovies = new StoryMovies({
+    setTimer: (fn, ms) => { const t = guardedTimeout('story_movie', fn, ms); t.unref?.(); return t; },
+    clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+    protection,
+    doc: (charId) => playerStore.getCached(charId),
+    save: (charId, seen) => { playerStore.update(charId, (doc) => { doc.movies = seen; }, 'now'); },
+    fighting: (p) => busy.inCombat(p.id) || combatLinger.inCombat(p),
+    down: (id) => downed?.isDowned(id) === true || deathWait.isWaiting(id),
+    time: () => cellStore.worldM7().time,
+    rested: (doc) => clockOffsetHours(doc.timeOffsetHours ?? 0, config.rules.restSky, config.rules.restClock ?? 'character'),
+    toPeers: (body) => { for (const pr of allPeersImpl()) pr.peer.sendEvent('AvatarProtect', body); },
+    changed: () => pushPvpPairs(),
+  });
   const peerQuarantine = new PeerQuarantine({
     enabled: config.limits.peerCrashQuarantine, ringSize: 64, inflightMs: 10_000,
     windowMs: config.limits.peerCrashWindowMin * 60_000, strikes: 2,
@@ -1717,7 +1741,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     effectsOf: (id) => (cureCheck.effectsOf?.(id) ?? customEffects(recordStore.get(id)?.data))?.map((e) => e[0]),
     sameParty: (a, b) => { const party = api.partyIdOf!(a); return party !== undefined && party === api.partyIdOf!(b); }, // finding 965
     isDowned: (id) => downed?.isDowned(id) ?? false, // OT3-294
-    untouchable: (id) => downed?.untouchable(id) ?? false,
+    untouchable,
     pvpShielded: (id) => busy.pvpShielded(id), // OT3-278: busy/away/arriving
     onAttack: (p) => busy.acted(p), // OT3-278: your own attack ends arrival grace and busy
     spellBounds: (id) => {
@@ -2529,6 +2553,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     pvpConsent,
     busy,
     downed, // OT3-294
+    storyMovies, untouchable, // finding 1306
     stuck, // OT3-647
     ownWater, // OT3-943
     combatLinger, // OT3-278
@@ -4545,7 +4570,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const ap = roster.get(a);
       return ap !== undefined && hooks.playerHit({ id: ap.id, name: ap.name, rank: ap.rank }, v, PVP_POLICY_EVENT);
     },
-    untouchable: (id) => downed?.untouchable(id) === true,
+    untouchable,
     // A busy edge pushes the table at once (BusyFlags.notify above).
     shielded: (id) => busy.pvpShielded(id),
     // Exactly what the pvp builtin reads through the PluginApi.

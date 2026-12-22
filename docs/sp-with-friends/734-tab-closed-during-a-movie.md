@@ -21,10 +21,8 @@
 
 ## The rest of the movie question (pass 204)
 
-- **The world goes on** around the character while a movie plays; the original stops it. Nothing protects them from NPCs:
-  that is OT3-535 decision 4 (a window is no protection), but a movie is not a window the player opened. Cavern of the Incarnate,
-  Akulakhan's Chamber after the Heart and the gate out of Hircine's maze are quiet. The werewolf's change is not: it
-  comes at nightfall, wherever they are, in a fight too. Any key or click ends the movie. A question for the maintainer.
+- **The world goes on** around the character while a movie plays; the original stops it. Decided by the maintainer on
+  2026-12-22: nothing hurts them meanwhile. That is finding 1306.
 - **Friends** see the character stand still.
 - **Back in step:** what came in meanwhile waits in the page's queue; above its cap only positions are dropped, which the next
   message corrects (`NetManager::onMessage`). The browser answers the server's pings by itself.

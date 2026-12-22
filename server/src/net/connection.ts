@@ -185,6 +185,7 @@ import { handleAvatarBlow, handleAvatarEffectsBatch, handleAvatarItemStatesBatch
 import type { WorldState } from '../core/worldstate';
 import type { Combat } from '../core/combat';
 import type { Downed } from '../core/downed';
+import type { StoryMovies } from '../core/storymovie';
 import { noteArrival, type Stuck } from '../core/stuck';
 import type { OwnWater } from '../core/ownwater'; // OT3-943
 import type { Quests } from '../core/quests';
@@ -334,6 +335,8 @@ export interface ServerCtx {
   pvpConsent?: PvpConsent; // OT3-163
   busy?: BusyFlags; // OT3-105
   downed?: Downed; // OT3-294
+  storyMovies?: StoryMovies; // finding 1306
+  untouchable?(id: number): boolean; // downed, or protected (a revive, a story movie)
   stuck?: Stuck; // OT3-647
   ownWater?: OwnWater; // OT3-943
   combatLinger?: CombatLinger; // OT3-278
@@ -1056,6 +1059,7 @@ export class Connection implements Peer {
       // trade's item ops to be answered) is settled by the server, on the merchant's cell lane.
       if (player.system !== true) step('barter', () => this.ctx.world.settleDroppedBarter(player));
       step('busy', () => { this.ctx.busy?.forget(player); this.ctx.stuck?.forget(player); this.ctx.ownWater?.forget(player); }); // OT3-943
+      step('movie', () => this.ctx.storyMovies?.left(player.id)); // finding 1306
       // OT3-278: hurt by the peer in the last few seconds = the body stays a while (combatlinger.ts).
       let linger = false;
       step('linger', () => { linger = !superseded && (this.ctx.combatLinger?.begin(player) ?? false); });
@@ -1103,6 +1107,7 @@ export class Connection implements Peer {
 
   private onMessage(data: Buffer, isBinary: boolean): void {
     if (this.state === 'CLOSED') return;
+    if (this.player && this.player.system !== true) this.ctx.storyMovies?.heard(this.player); // finding 1306: before anything it says is done
     // PlayerMove and ActorMoveBatch frames bypass the general msg bucket, and draw from two
     // SEPARATE movement budgets (bytes still count against bytesPerSec).
     const binType = isBinary && data.byteLength >= 2 ? data.readUInt16LE(0) : -1;
@@ -1186,6 +1191,9 @@ export class Connection implements Peer {
     switch (msg.t) {
       case 'SessionPing': // allowed in any state (RTT/clock display)
         this.sendText(pong(msg.clientTime, Date.now()));
+        return;
+      case 'MovieStart': // finding 1306
+        if (this.player) this.ctx.storyMovies?.start(this.player, msg.video);
         return;
       case 'SessionHello':
         this.requireState('CONNECTED', msg.t);
@@ -1550,7 +1558,7 @@ export class Connection implements Peer {
       // OT3-294: nobody is arrested while downed or inside a revive's protection window. The
       // peer's guard keeps its pursuit (the engine skips a protected avatar for a NEW pursuit,
       // actors.cpp) and reaches them again once the window is over: normal rules from there.
-      if (this.ctx.downed?.untouchable(target.id)) {
+      if (this.ctx.untouchable?.(target.id)) {
         log('info', 'conn.arrest_dropped_downed', { id: target.id });
         return;
       }

@@ -221,5 +221,6 @@ test('protectionEnded: a window lifted early by staff says so once; a disconnect
 
 test('OT3-904 wiring: server.ts pushes the PvpPairs table when a protection window ends', () => {
   const src = readFileSync(join(process.cwd(), 'src', 'server.ts'), 'utf8');
-  srcMatch(src, /protectionEnded: \(\) => pushPvpPairs\(\)/);
+  srcMatch(src, /const protection = new Protection\(\{[\s\S]*?ended: \(\) => pushPvpPairs\(\)/);
+  srcMatch(src, /new Downed\([\s\S]*?\n    protection,\n  \}\) : undefined;/);
 });
