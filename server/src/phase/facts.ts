@@ -42,7 +42,7 @@ import type { PhaseOverlay } from './peertags';
 import { rankOfOverlay, type PhaseBudget, type Demand } from './budget';
 import { withInvDelta, type Item } from './inventory';
 import { DEATH_POSES } from './deathposes';
-import { arrivalViewerFacts, crossCell, foreignOf, type ArrivalRow, placedHere } from './relocate';
+import { arrivalViewerFacts, crossCell, foreignOf, type ArrivalRow } from './relocate';
 import { LEVEL, layer, layersOf } from './layers';
 
 /** One fact about one ref, as THIS character's world has it. A tagged union: extend by `t`.
@@ -55,9 +55,7 @@ export type Fact =
   // OT3-271: `id` = the escort fork (phase/escort.ts) still walking the NPC: while it is set the
   // destination side is unique to that fork (two escorts of one NPC never share a copy); it is
   // dropped when the escort ends, and the NPC then lives at `cell`/`pos` for the character.
-  // Finding 763: `here` = an actor placed within its own cell: the peer runs a copy of it at that place
-  // for this character (overlayOf). Absent on a door or a crate, and on the one a shared fight goes on with.
-  | { t: 'moved'; cell: string; pos: [number, number, number]; rot: [number, number, number]; id?: string; here?: true; under?: Fact }
+  | { t: 'moved'; cell: string; pos: [number, number, number]; rot: [number, number, number]; id?: string; under?: Fact }
   | { t: 'invDelta'; items: Record<string, number> } // recordId -> count added (+) / removed (-)
   // OT3-1458: `items` = the invDelta the character's world also holds for that ref. A ref has one
   // fact per character, and a lock and a quest gift are the same rank: a quest's AddItem into a
@@ -99,7 +97,6 @@ export function validFact(f: unknown): f is Fact {
   switch (o['t']) {
     case 'dead': case 'disabled': case 'enabled': return true;
     case 'moved': return typeof o['cell'] === 'string' && o['cell'].length <= MAX_KEY_LEN && vec3(o['pos']) && vec3(o['rot'])
-      && (o['here'] === undefined || o['here'] === true)
       && (o['id'] === undefined || (typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64));
     case 'invDelta': return validItems(o['items']);
     case 'lock': return Number.isInteger(o['level']) && (o['level'] as number) >= 0 && (o['items'] === undefined || validItems(o['items']));
@@ -139,33 +136,25 @@ export function overlayOf(facts: CellFacts | undefined, cellKey?: string, arriva
   const enabled: string[] = [];
   const disabled: string[] = [];
   let forked: Set<string> | undefined;
-  let arrived: string[] | undefined, at: string[] | undefined;
-  const stand = (r: string, pos: readonly number[], rot: readonly number[]): void => {
-    (arrived ??= []).push(r);
-    // Finding 763: and WHERE, or two characters at two stages share one copy, at one of the two places.
-    (at ??= []).push(`${r}@${pos.map((n) => Math.round(n)).join(',')},${Math.round((rot[2] ?? 0) * 100)}`);
-  };
   for (const r of Object.keys(facts ?? {}).sort()) {
     const f = facts![r]!;
     if (f.t === 'dead' || f.t === 'disabled') { disabled.push(r); continue; }
     if (f.t === 'moved' && cellKey !== undefined && f.cell !== cellKey) { disabled.push(r); continue; }
     if (layer(f, 'enabled')) enabled.push(r);
     if (f.t === 'forked') (forked ??= new Set()).add(f.id);
-    if (cellKey !== undefined && placedHere(cellKey, f)) stand(r, f.pos, f.rot);
   }
   // OT3-271: refs of other cells moved INTO this one (relocate.ts): the key says "R stands here",
   // and an escort still walking R makes it unique to that escort (its fork id).
+  let arrived: string[] | undefined;
   for (const a of arrivals ?? []) {
-    if (a.id === undefined) { stand(a.refKey, a.pos, a.rot); continue; }
-    (arrived ??= []).push(a.refKey); // its place changes as it walks: the id tells it apart
-    (forked ??= new Set()).add(a.id);
+    (arrived ??= []).push(a.refKey);
+    if (a.id !== undefined) (forked ??= new Set()).add(a.id);
   }
   const o: PhaseOverlay = {};
   if (enabled.length) o.enabled = enabled;
   if (disabled.length) o.disabled = disabled;
   if (forked) o.forked = [...forked].sort();
-  if (arrived) o.arrived = [...new Set(arrived as string[])].sort();
-  if (at) o.at = [...new Set(at as string[])].sort();
+  if (arrived) o.arrived = [...new Set(arrived)].sort();
   return o;
 }
 

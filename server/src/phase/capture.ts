@@ -111,11 +111,6 @@ export interface CaptureDeps {
   correctPeer?(peerId: number, cellKey: string, refKey: string, on: boolean, baseOn: boolean | undefined): void;
   /** OT3-287 (S7): may this HUMAN's effect be written? 'refuse' = enforce mode said no. */
   check?(ev: CaptureEvent, charId: string): 'ok' | 'refuse';
-  /** Finding 763: does an actor placed within its own cell get a copy of its own there (an actor, and not
-   *  the one a shared fight goes on with)? Absent = no. */
-  placedApart?(charId: string, cellKey: string, refKey: string): boolean;
-  /** Finding 763: is this `forked` id a private fight (not an escort's walk)? */
-  fightId?(id: string): boolean;
   /** A refused effect: correct the client from what it claims (`claimed`) back to its view. */
   refused?(ev: CaptureEvent, charId: string, claimed: Fact | undefined): void;
   now?(): number;
@@ -372,12 +367,8 @@ export class PhaseCapture {
       case 'move': {
         if (a.x === undefined || a.y === undefined || a.z === undefined) return 'noop';
         if (cur?.t === 'dead') return 'conflict';
-        const cell = a.destCellKey || ev.cellKey, inCell = cell === ev.cellKey;
-        // A placing ends the walk it interrupts, and a fight when it takes the NPC to another cell; within
-        // the cell the fight goes on at the new place (finding 763). A hidden one is placed out of sight.
-        const fights = inCell && cur?.t === 'forked' && this.deps.fightId?.(cur.id) === true;
-        const here = inCell && (fights || this.deps.placedApart?.(charId, ev.cellKey, ev.refKey) === true);
-        const at = put(fights ? cur : without(cur, 'forked'), { t: 'moved', cell, pos: [a.x, a.y, a.z], rot: [0, 0, a.rotZ ?? 0], ...(here ? { here: true as const } : {}) });
+        // A placing ends the fight or the walk it interrupts; a hidden one is placed out of sight.
+        const at = put(without(cur, 'forked'), { t: 'moved', cell: a.destCellKey || ev.cellKey, pos: [a.x, a.y, a.z], rot: [0, 0, a.rotZ ?? 0] });
         return ev.baseOn === false && !layer(cur, 'enabled') ? put(at, { t: 'disabled' }) : at;
       }
       case 'lock': case 'unlock': {

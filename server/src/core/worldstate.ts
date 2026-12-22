@@ -2587,16 +2587,6 @@ export class WorldState {
     return variantInvDelta(deltas);
   }
 
-  /** Finding 763: does a quest that places the actor `refKey` within `cellKey` for `p` leave the running
-   *  one alone and give them a copy at the place? Not in a fight: a private one's copy, or the shared
-   *  one while it fights (Dagoth Ur goes to the Heart in the middle of his), is moved itself. */
-  placedApart(p: Player, cellKey: string, refKey: string): boolean {
-    if (this.contentActorCell?.(refKey) === undefined) return false; // a door, a crate: no copy of those
-    const phase = this.variantRouteFor(p, cellKey, refKey);
-    const kind = phase === undefined ? undefined : this.variants.get(cellKey, refKey, phase)?.kind;
-    return phase === undefined ? !this.combatOf.has(refKey) : kind !== undefined;
-  }
-
   /** The variant a human's request about `refKey` is routed to: its phase, or undefined (the
    *  original, phase-checked as before). */
   variantRouteFor(p: Player, cellKey: string, refKey: string): string | undefined {
@@ -4128,12 +4118,9 @@ export class WorldState {
         if (!this.claimWithinRate(player, name, cellKey, 'position_claim')) return;
         // OT3-271: a phase-relevant NPC moved by a quest is the CAUSER's move (the ScriptEffect
         // `move` capture writes their fact); the shared actor stays where it is for everyone else.
-        // Finding 763: one within the cell too (their own copy stands there, facts.ts overlayOf), but
-        // the one a fight goes on with is moved in the fight. The engine names an interior in the
-        // content's own letters, the cell key is lower case.
-        const inCell = typeof cell !== 'string' || cell === '' || cell.toLowerCase() === cellKey.toLowerCase();
-        if (this.phaseCapture?.relevant(this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)
-          && (!inCell || this.placedApart(player, cellKey, ref.key))) {
+        // Same-cell moves still reach the holder (a same-cell `moved` fact does not project to the peer).
+        if (typeof cell === 'string' && cell !== '' && cell !== cellKey
+          && this.phaseCapture?.relevant(this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)) {
           log('info', 'actor.dropped', { from: player.name, name, cellKey, why: 'position claim on a phase ref (a fact)', key: ref.key });
           return;
         }

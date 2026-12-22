@@ -9,7 +9,6 @@ import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
 export const CELL = '0,0';
-const EXTERIOR = CELL;
 export const PEER_PASS = 'peer-secret-1';
 // Wire refs: Morrowind.esm is content file 1 (helpers.ts MANIFEST); the tables below key it as the
 // scanner does (file 0).
@@ -22,8 +21,7 @@ export const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 /** `actors`: ref index -> record id of the cell's quest actors (phase-refs.json). */
 export async function questWorld(t: test.TestContext, actors: Record<number, string>, opts: {
   storyKills?: Record<string, { quest: string; index: number }[]>; tables?: Record<string, unknown>;
-  content?: Body; config?: Record<string, unknown>; dataDir?: string; cell?: string } = {}) {
-  const CELL = opts.cell ?? EXTERIOR;
+  content?: Body; config?: Record<string, unknown>; dataDir?: string } = {}) {
   const dataDir = opts.dataDir ?? tmpDataDir();
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify(opts.content ?? {}));
   writeFileSync(pathJoin(dataDir, 'phase-refs.json'), JSON.stringify({ [CELL]: Object.fromEntries(Object.entries(actors).map(([i, id]) => [`c:${i}:0`, { id }])) }));
@@ -61,13 +59,11 @@ export async function questWorld(t: test.TestContext, actors: Record<number, str
   const fact = (p: Who, index: number, cellKey = CELL) => server.playerStore.getCached(p.charId)?.facts?.[cellKey]?.[K(index)];
   /** What the peer was last sent for the cell. */
   const peerState = (): Body | undefined => evs(peer, 'WorldCellState').filter((b) => b['cellKey'] === CELL).at(-1);
-  /** The peer reads the cell again (the live one is sent it by server.ts retagCell). */
-  const reread = async (): Promise<Body | undefined> => { peer.sendEvent('ResyncRequest', { cellKey: CELL }); await settle(300); return peerState(); };
   const party = async (a: Who, b: Who): Promise<void> => {
     const of = (w: Who) => server.roster.get(w.id)!;
     server.social.partyInvite(of(a), of(b).accountKey);
     server.social.partyAccept(of(b), of(a).accountKey);
     await settle(200);
   };
-  return { server, peer, epoch, dataDir, join, blow, fact, peerState, reread, party };
+  return { server, peer, epoch, dataDir, join, blow, fact, peerState, party };
 }
