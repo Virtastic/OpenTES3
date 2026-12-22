@@ -982,7 +982,7 @@ export class Connection implements Peer {
           // OT3-1063 (finding 098): a server give (party-credited stage item) no declaration showed.
           // Only when something is owed: an unconditional `??= []` wrote inventory: [] onto every
           // doc that had none at each logout (OT3-1587, caught by the upgrade rehearsal).
-          const owed = this.player!.owedGives?.length ? foldOwedGives(this.player!, (doc.inventory ??= [])) : [];
+          const owed = this.player!.owedGives?.length ? foldOwedGives(this.player!, (doc.inventory ??= []), this.lastInAt) : [];
           delete this.player!.owedGives;
           if (owed.length > 0) {
             markServerInv(doc, owed);

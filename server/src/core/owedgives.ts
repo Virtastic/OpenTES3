@@ -24,13 +24,13 @@ import type { Player } from './players';
 export const SETTLE_MS = 5_000;
 const MAX_OWED = 64;
 
-export type OwedGive = { id: string; n: number; base: number; at: number };
+export type OwedGive = { id: string; n: number; base: number; at: number; line?: true };
 
 /** Notes a give sent to `p` now: `base` = how many of `id` the doc (plus pending credits) held. */
-export function oweGive(p: Player, id: string, n: number, base: number, now = Date.now()): void {
+export function oweGive(p: Player, id: string, n: number, base: number, now = Date.now(), line = false): void {
   const list = (p.owedGives ??= []);
   if (list.length >= MAX_OWED) return;
-  list.push({ id, n, base, at: now });
+  list.push({ id, n, base, at: now, ...(line ? { line } : {}) });
 }
 
 /** How many of `id` the record holds, with what the page reported since. */
@@ -55,7 +55,7 @@ export function giveItem(p: Player, doc: { inventory?: { id: string; n: number }
 export function oweLineItem(p: Player, doc: { inventory?: { id: string; n: number }[] } | undefined, id: string, n: number, now = Date.now()): number {
   const came = p.gainedLately?.get(id.toLowerCase());
   const left = n - (came && now - came.at < SETTLE_MS ? came.n : 0);
-  if (left > 0) oweGive(p, id, left, heldOf(p, doc, id), now);
+  if (left > 0) oweGive(p, id, left, heldOf(p, doc, id), now, true);
   return Math.max(0, left);
 }
 
@@ -87,13 +87,16 @@ export function settleOwedGives(p: Player, declared: ReadonlyMap<string, number>
   if (p.owedGives.length === 0) delete p.owedGives;
 }
 
-/** The logout flush: what is still owed goes into `inv`; returns the ids it changed. */
-export function foldOwedGives(p: Player, inv: { id: string; n: number }[]): string[] {
+/** The logout flush: what is still owed goes into `inv`; returns the ids it changed. `heardAt`: when the page last said
+ *  anything. A line's item (finding 737) is on the page from the start, so a page heard SETTLE_MS after the line without a
+ *  word of it had shown it before (a line that dropped: the pack first, the replayed stage after), and it is not added twice. */
+export function foldOwedGives(p: Player, inv: { id: string; n: number }[], heardAt = Date.now()): string[] {
   const list = p.owedGives;
   delete p.owedGives;
   if (!list || list.length === 0) return [];
   const ids: string[] = [];
   for (const g of list) {
+    if (g.line && heardAt - g.at >= SETTLE_MS) continue;
     const lc = g.id.toLowerCase();
     const have = inv.find((i) => i.id.toLowerCase() === lc);
     if (have) have.n += g.n; else inv.push({ id: g.id, n: g.n });

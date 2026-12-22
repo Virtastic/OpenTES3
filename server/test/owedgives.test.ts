@@ -46,7 +46,7 @@ test('finding 098: the wiring: the credit owes, a declaration settles, the logou
   const src = (f: string) => readFileSync(join(process.cwd(), 'src', f), 'utf8');
   srcMatch(src('server.ts'), /giveItem\(m, playerStore\.getCached\(m\.charId\), item, count\)/); // finding 735: the one helper
   srcMatch(src('core/playerstate.ts'), /settleOwedGives\(player, sum\)/);
-  srcMatch(src('net/connection.ts'), /const owed = this\.player!\.owedGives\?\.length \? foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)\) : \[\];\s+delete this\.player!\.owedGives;\s+if \(owed\.length > 0\) \{\s+markServerInv\(doc, owed\);/);
+  srcMatch(src('net/connection.ts'), /const owed = this\.player!\.owedGives\?\.length \? foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\), this\.lastInAt\) : \[\];\s+delete this\.player!\.owedGives;\s+if \(owed\.length > 0\) \{\s+markServerInv\(doc, owed\);/);
   // OT3-1587: a logout that owes nothing must not create inventory: [] on a doc without one.
-  srcNoMatch(src('net/connection.ts'), /const owed = foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)\)/);
+  srcNoMatch(src('net/connection.ts'), /const owed = foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)/);
 });
