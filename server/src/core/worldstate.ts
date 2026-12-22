@@ -55,7 +55,7 @@ import { ScriptFx, SCRIPT_FX_EVENTS } from './scriptfx';
 import { isWorldSetupScript } from './worldsetup';
 import { takeSent, takeDone } from './takesinflight';
 import { moveStolen, type StolenEntry } from './stolen';
-import { itemsOf, layer, withLock } from '../phase/layers';
+import { itemsOf, layer, withLock, laid } from '../phase/layers';
 import { guardedTimeout } from './beat';
 import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, lockedByFact, lockRefused, privateSwing, doorOpenRelayed,
   refHiddenFor, variantInvDelta, negateDelta, type ContentLock } from '../phase/inventory';
@@ -2078,7 +2078,10 @@ export class WorldState {
         if (this.sendMoveShift(p, cellKey, r, before?.[r], after?.[r])) continue;
         const own = rows !== undefined && doc.unlocked?.[r]?.includes(rows) === true;
         const to = own && foreign ? withLock(after?.[r], undefined) : after?.[r];
-        for (const [name, body] of this.refDeltaEvents(doc, cellKey, r, before?.[r], to, own)) this.sendDelta(p, doc, cellKey, r, name, body);
+        // Finding 779: a fight or a walk of the world they leave, and dead in the one they see now. Only a copy that
+        // died on this screen needs no word more (factDelta); this one stood there alive.
+        const was = to?.t === 'dead' ? laid(before?.[r], undefined) : before?.[r];
+        for (const [name, body] of this.refDeltaEvents(doc, cellKey, r, was, to, own)) this.sendDelta(p, doc, cellKey, r, name, body);
       }
       sent = 'deltas';
     }).then(() => sent);
