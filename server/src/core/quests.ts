@@ -3658,7 +3658,7 @@ export class Quests {
 }
 
 const MAX_DISPOSITIONS = 500;
-const MAX_CHAR_MEMBER_VARS = 4000; // OT3-113: NPC locals one character may keep
+export const MAX_CHAR_MEMBER_VARS = 4000; // OT3-113: NPC locals one character may keep
 const recentKey = (refKey: string, playerId: number): string => `${refKey}#${playerId}`;
 
 function refBody(ref: ObjRef): JsLike {

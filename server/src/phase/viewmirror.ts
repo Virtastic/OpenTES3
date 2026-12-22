@@ -103,7 +103,9 @@ export function mirrorDelta(deps: ViewMirrorDeps, cellKey: string, refKey: strin
  *  (`members`): cellKey -> refKey -> local -> value; the client loads the cell's store and sets them
  *  as a replay (objects.lua). `reads(refKey)`: the locals read across objects (undefined = none).
  *  `skip(cellKey)`: a cell whose state the player gets anyway (shown now, chargen). Bounded. */
-export const MAX_MEMBER_REPLAY = 1024; // finding 1390: some 730 objects can have a memory to restore
+// Finding 1415: more than one character may keep (quests.ts MAX_CHAR_MEMBER_VARS, 4000), or whatever they did last starts
+// from zero again and one object gets half a memory. The retail files: 723 objects, 2,024 values, 47 KB if all were filed.
+export const MAX_MEMBER_REPLAY = 4096;
 export function memberReplay(own: Readonly<Record<string, Record<string, Record<string, number>>>> | undefined,
   reads: (refKey: string) => ReadonlySet<string> | undefined, skip: (cellKey: string) => boolean,
   menuWait?: (cellKey: string, refKey: string, name: string, value: number) => boolean): Record<string, Record<string, Record<string, number>>> {

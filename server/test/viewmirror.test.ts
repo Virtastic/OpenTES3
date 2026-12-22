@@ -9,6 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
 import { CellStore } from '../src/persist/cellstore';
+import { MAX_CHAR_MEMBER_VARS } from '../src/core/quests';
 import { MAX_MEMBER_REPLAY, memberReplay, mirrorDelta, mirrorFor, viewOf, type ViewMirrorDeps } from '../src/phase/viewmirror';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -225,6 +226,16 @@ test('finding 117: memberReplay sends only the character\'s own locals that some
   const many = { c: Object.fromEntries(Array.from({ length: MAX_MEMBER_REPLAY + 50 }, (_, i) => [`c:${i}:1`, { change: 1 }])) };
   const n = Object.keys(memberReplay(many, () => new Set(['change']), () => false).c ?? {}).length;
   assert.equal(n, MAX_MEMBER_REPLAY, 'bounded');
+});
+
+test('finding 1415: a long history comes back whole: as much as a character may have filed, and no object with half its memory', () => {
+  const vars = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`v${i}`, 1]));
+  const own = { ...Object.fromEntries(Array.from({ length: 499 }, (_, i) => [`cell ${i}`, { [`c:${i}:1`]: vars(8) }])), [TAVERN]: { [THERDON]: { change: 1 } } };
+  const all = new Set([...Object.keys(vars(8)), 'change']);
+  const got = memberReplay(own, () => all, () => false);
+  assert.equal(Object.values(got).filter((c) => Object.values(c).some((v) => Object.keys(v).length < 8 && !('change' in v))).length, 0, 'cut in half');
+  assert.deepEqual([Object.keys(got).length, got[TAVERN]], [500, { [THERDON]: { change: 1 } }], 'what was filed last is there too');
+  assert.ok(MAX_MEMBER_REPLAY >= MAX_CHAR_MEMBER_VARS);
 });
 
 test('finding 117 wired: after a relog the full view restores Therdon\'s `change` (filed under the tavern) for its character only', async (t) => {
