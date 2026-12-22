@@ -31,7 +31,7 @@ import { hintGold, notePursePaid } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
 import { addStates, takeStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
-import type { ItemStateDoc } from '../persist/playerstore';
+import type { ItemStateDoc, OwedSpawn } from '../persist/playerstore';
 import { notePickedSoul } from './pickedsouls';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
@@ -2977,6 +2977,7 @@ export class WorldState {
       if ((p as { actor?: boolean }).actor !== true) continue;
       delete doc.placed[key];
       delete doc.moved[key];
+      this.privateSpawns.delete(key); // finding 481: a purged body is not a live one
       n++;
       this.relayCell(cellKey, 'ObjectDelete', { net: p.netId, cellKey, byId: 0 });
     }
@@ -3155,7 +3156,62 @@ export class WorldState {
   /** How long a private spawn (alive or a corpse not looted) outlives its request. */
   static PRIVATE_SPAWN_TTL_MS = 15 * 60_000;
   /** OT3-278: net refKey -> the private spawn's owner. */
-  private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number }>();
+  private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number; recordId: string }>();
+  /** OT3-1063 finding 481: A SCRIPT-PLACED KILL TARGET IS OWED UNTIL IT IS KILLED. Navil Ienith's
+   *  script places Ranes Ienith once (its doOnce persists) and Ranes stands nowhere in the content, so
+   *  a private spawn that went (15 min, the owner's logout, a released cell, a restart) left
+   *  MT_WritNavil 75..100 and TG_KillIenith 100 out of reach for good. `needed` = a quest stage needs
+   *  this record dead (story-kills.json); `killed` = this character's own tally has it. */
+  owedSpawns?: {
+    needed(recordId: string): boolean;
+    killed(charId: string, recordId: string): boolean;
+    all(charId: string): Record<string, OwedSpawn> | undefined;
+    set(charId: string, recordId: string, at: OwedSpawn | undefined): void;
+  };
+  static readonly MAX_OWED_SPAWNS = 16; // per character; retail has seven such records in all
+  private spawnOwed(charId: string, recordId: string): boolean {
+    return this.owedSpawns?.all(charId)?.[recordId] !== undefined && !this.owedSpawns.killed(charId, recordId);
+  }
+  private noteOwedSpawn(charId: string, recordId: string, at: OwedSpawn): void {
+    const o = this.owedSpawns;
+    if (!o || !o.needed(recordId) || o.killed(charId, recordId)) return;
+    const all = o.all(charId) ?? {};
+    if (all[recordId] || Object.keys(all).length >= WorldState.MAX_OWED_SPAWNS) return; // the first place it stood is where it waits
+    o.set(charId, recordId, at);
+  }
+  /** Finding 481, every sim-peer pass: a character back at the spot of a target they still have to
+   *  kill, whose body is gone, gets it placed again as their script placed it: private, by the holder. */
+  private restoreOwedSpawns(): void {
+    const o = this.owedSpawns;
+    if (!o || !this.privateScriptSpawns) return;
+    for (const p of this.roster.inWorld()) {
+      if (p.system === true || p.bot || p.inChargen === true) continue;
+      const all = o.all(p.charId);
+      if (!all) continue;
+      for (const [recordId, at] of Object.entries(all)) {
+        if (o.killed(p.charId, recordId)) { o.set(p.charId, recordId, undefined); continue; }
+        if (!cellsVisible(p.cellKey, at.cellKey) || this.viewerOf(p, at.cellKey) !== p.charId) continue;
+        this.enqueue(async () => {
+          const doc = await this.cells.get(at.cellKey);
+          for (const [k, pl] of Object.entries(doc.placed)) { // still standing since before a restart
+            if (pl.owner?.charId === p.charId && pl.recordId.toLowerCase() === recordId && !this.privateSpawns.has(k)) {
+              this.privateSpawns.set(k, { cellKey: at.cellKey, charId: p.charId, ownerId: p.id, at: pl.owner.at, recordId });
+            }
+          }
+          if ([...this.privateSpawns.values()].some((s) => s.charId === p.charId && s.recordId === recordId)) return;
+          const now = Date.now();
+          const asked = this.privateAsks.get(`${at.cellKey}|${recordId}`)?.some((a) => a.charId === p.charId && now - a.at < 60_000);
+          const holder = this.authority.holderOf(at.cellKey);
+          const to = holder === undefined ? undefined : this.roster.get(holder);
+          if (asked || to?.system !== true || p.inWorld !== true) return;
+          this.notePrivateAsk(p, at.cellKey, recordId, 1);
+          to.peer.sendEvent('QuestSpawn', { recordId, cellKey: at.cellKey, x: at.x, y: at.y, z: at.z, count: 1, forId: p.id,
+            private: true, phase: WorldState.ownKey(p.charId) });
+          log('info', 'world.owed_spawn_restored', { recordId, cellKey: at.cellKey, by: p.name });
+        }, at.cellKey);
+      }
+    }
+  }
   /** OT3-278: the private asks forwarded to a holder and not named yet: cellKey|recordId -> asks. */
   private privateAsks = new Map<string, { id: number; charId: string; left: number; at: number }[]>();
   /** Finding 120 (OT3-1584): the peer tag a private spawn of `world` stands under; the avatars
@@ -3211,6 +3267,7 @@ export class WorldState {
    *  that just left; called on the sim-peer pass with none. */
   sweepPrivateSpawns(gone?: string): number {
     const n = this.sweepPrivateSpawnsOnly(gone);
+    if (gone === undefined) this.restoreOwedSpawns(); // finding 481
     this.reconcileOwnTags(); // finding 120: also follows party and cell changes, within a pass
     return n;
   }
@@ -3222,6 +3279,9 @@ export class WorldState {
     for (const [key, s] of [...this.privateSpawns]) {
       const why = privateSpawnSweep(s, gone, online, now, WorldState.PRIVATE_SPAWN_TTL_MS, this.followedBy.get(key)?.charId);
       if (!why) continue;
+      // Finding 481: a target they still have to kill is not taken away under their eyes.
+      if (why === 'timeout' && this.spawnOwed(s.charId, s.recordId)
+        && this.roster.inWorld().some((p) => p.charId === s.charId && cellsVisible(p.cellKey, s.cellKey))) continue;
       this.privateSpawns.delete(key);
       n++;
       metrics.privateSpawns.inc({ result: why });
@@ -5000,7 +5060,8 @@ export class WorldState {
     doc.placed[netRefKey(netId)] = placed;
     this.cells.markDirty(cellKey);
     if (owner) {
-      this.privateSpawns.set(netRefKey(netId), { cellKey, charId: owner.charId, ownerId: owner.id, at: Date.now() });
+      this.privateSpawns.set(netRefKey(netId), { cellKey, charId: owner.charId, ownerId: owner.id, at: Date.now(), recordId: recordId.toLowerCase() });
+      if (ownKey === undefined) this.noteOwedSpawn(owner.charId, recordId.toLowerCase(), { cellKey, x, y, z }); // finding 481; not its summons
       metrics.privateSpawns.inc({ result: 'placed' });
       this.reconcileOwnTags(); // finding 120: its world's avatars meet it from now
     }
@@ -7415,7 +7476,7 @@ export class WorldState {
       const viewer = this.viewerOf(player, cellKey);
       // OT3-278: private spawns standing from before a server restart are swept like new ones.
       for (const [k, pl] of Object.entries(doc.placed)) {
-        if (pl.owner && !this.privateSpawns.has(k)) this.privateSpawns.set(k, { cellKey, charId: pl.owner.charId, ownerId: 0, at: pl.owner.at });
+        if (pl.owner && !this.privateSpawns.has(k)) this.privateSpawns.set(k, { cellKey, charId: pl.owner.charId, ownerId: 0, at: pl.owner.at, recordId: pl.recordId.toLowerCase() });
       }
       const withMv = player.inChargen !== true;
       const ownMv = player.system ? undefined : this.charMemberVars?.(player.charId, cellKey);

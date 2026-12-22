@@ -515,6 +515,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     all: (charId) => Object.entries(playerStore.getCached(charId)?.kills ?? {}),
   });
+  world.owedSpawns = { // OT3-1063 finding 481
+    needed: (recordId) => contentTable.hasKillStage(recordId),
+    killed: (charId, recordId) => Object.entries(playerStore.getCached(charId)?.kills ?? {}).some(([k, n]) => n > 0 && k.toLowerCase() === recordId),
+    all: (charId) => playerStore.getCached(charId)?.owedSpawns,
+    set: (charId, recordId, at) => playerStore.update(charId, (doc) => {
+      if (at) { (doc.owedSpawns ??= {})[recordId] = at; return; }
+      if (!doc.owedSpawns) return;
+      delete doc.owedSpawns[recordId];
+      if (Object.keys(doc.owedSpawns).length === 0) delete doc.owedSpawns;
+    }, 'soon'),
+  };
   world.setEconomyRules({
     uniqueActors: contentTable.uniqueActors,
     noDrop: config.economy.noDrop,

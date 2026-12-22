@@ -1,0 +1,178 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1063 finding 481: A SCRIPT-PLACED KILL TARGET WAS LOST FOR GOOD. Navil Ienith's script places
+// Ranes Ienith (PlaceAtPC) once, when Navil is hit or dies; Ranes stands nowhere in the game files.
+// MT_WritNavil 75..100 and TG_KillIenith 100 need Ranes dead. The spawn is private (OT3-278) and went
+// away after 15 min, at the owner's logout, when the cell was released and at a peer or server
+// restart, while the script's doOnce and Navil's death stayed. In vanilla Ranes waits in the save.
+// A spawn whose record a quest stage needs dead is now owed to its character until they killed it.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join as pathJoin } from 'node:path';
+import { startServer } from '../src/server';
+import { WorldState } from '../src/core/worldstate';
+import { TestClient, tmpDataDir } from './helpers';
+
+const PEER_PASS = 'peer-secret-481';
+const CELL = '0,0';
+const AWAY = '20,20';
+type Body = Record<string, unknown>;
+const settle = (ms = 250) => new Promise((r) => setTimeout(r, ms));
+const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
+
+async function rig(t: test.TestContext, dataDir = tmpDataDir()) {
+  writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: {} }));
+  writeFileSync(pathJoin(dataDir, 'phase-refs.json'), '{}');
+  writeFileSync(pathJoin(dataDir, 'story-kills.json'), JSON.stringify({ target_spawned: [{ quest: 'q_writ', index: 100 }] }));
+  const saved = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = dataDir;
+  const server = await startServer({
+    requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { harness: true } },
+  });
+  if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
+  let closed = false;
+  const close = async () => { if (!closed) { closed = true; await server.flush(); await server.close(); } };
+  t.after(close);
+  const peerIn = async (peerName?: string) => {
+    const peer = await TestClient.simPeer(server.port, PEER_PASS, peerName);
+    t.after(() => peer.close());
+    peer.sendCellChange(CELL, 0, 0, 0);
+    const grant = await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === CELL);
+    return { peer, epoch: (grant.value as { epoch: number }).epoch };
+  };
+  const enter = async (c: TestClient, name: string, cell = CELL) => {
+    c.sendCellChange(cell, 0, 0, 0);
+    await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === cell), `${name} in ${cell}`);
+    return server.roster.inWorld().find((p) => p.name === name)!.id;
+  };
+  const join = async (name: string, existing = false) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    if (existing) await c.joinExisting(name); else await c.joinAsNew(name);
+    const id = await enter(c, name);
+    // The test character never went through creation; a relog would count as still in it.
+    server.roster.inWorld().find((p) => p.name === name)!.inChargen = false;
+    return { c, id };
+  };
+  return { server, close, dataDir, peerIn, enter, join };
+}
+
+const target = { tempId: 0, actor: true, recordId: 'target_spawned', cellKey: CELL, x: 10, y: 20, z: 30, rotZ: 0, count: 1 };
+const asksFor = (peer: TestClient, recordId = target.recordId) => evs(peer, 'QuestSpawn').filter((v) => v['recordId'] === recordId);
+let temp = 1000;
+/** The script asks, the peer places it and names it: its net id. */
+async function place(who: { c: TestClient; id: number }, peer: TestClient, spawn: Body = target): Promise<number> {
+  who.c.sendEvent('ObjectSpawnRequest', spawn as never);
+  await peer.waitUntil(() => asksFor(peer, String(spawn['recordId'])).length > 0, 'the script\'s ask');
+  return name(who.id, peer, spawn);
+}
+async function name(forId: number, peer: TestClient, spawn: Body = target): Promise<number> {
+  const tempId = ++temp;
+  peer.sendEvent('ObjectSpawnRequest', { ...spawn, tempId, forId } as never);
+  return ((await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === tempId)).value as { netId: number }).netId;
+}
+const again = async (peer: TestClient, why: string) => {
+  await peer.waitUntil(() => asksFor(peer).length > 0, why, 15_000);
+  return asksFor(peer)[0]!;
+};
+
+test('the kill target a script placed once stands again when its character logs back in', async (t) => {
+  const r = await rig(t);
+  const { peer } = await r.peerIn();
+  const a = await r.join('Ann');
+  await place(a, peer);
+  peer.inbox.events.length = 0;
+  a.c.close();
+  await peer.waitEvent('ObjectDelete');
+  peer.inbox.events.length = 0;
+  const back = await r.join('Ann', true);
+  const ask = await again(peer, 'the target is asked for again');
+  assert.deepEqual([ask['forId'], ask['private'], ask['x'], ask['y'], ask['z'], ask['count']], [back.id, true, 10, 20, 30, 1]);
+  await name(back.id, peer);
+  peer.inbox.events.length = 0;
+  await settle(6000);
+  assert.equal(asksFor(peer).length, 0, 'one body, not one per pass');
+});
+
+test('it stands again after a server restart, and nobody else is given it', async (t) => {
+  const r = await rig(t);
+  const { peer } = await r.peerIn();
+  const a = await r.join('Ann');
+  await place(a, peer);
+  a.c.close(); peer.close();
+  await r.close();
+  const r2 = await rig(t, r.dataDir);
+  const second = await r2.peerIn('simpeer-second'); // a peer registers its name once
+  await r2.join('Ben');
+  await settle(6000);
+  assert.equal(asksFor(second.peer).length, 0, 'a stranger in the cell calls nothing up');
+  const back = await r2.join('Ann', true);
+  assert.equal((await again(second.peer, 'asked for again after the restart'))['forId'], back.id);
+});
+
+test('killed: it is owed no more', async (t) => {
+  const r = await rig(t);
+  const { peer, epoch } = await r.peerIn();
+  const a = await r.join('Ann');
+  const net = await place(a, peer);
+  peer.sendEvent('ActorDeath', { net, cellKey: CELL, epoch, deathNo: 1, killerPlayerId: a.id, killedRecordId: target.recordId } as never);
+  await a.c.waitEvent('WorldKillCount', (v) => (v as { refId: string }).refId === target.recordId);
+  peer.inbox.events.length = 0;
+  a.c.close();
+  await peer.waitEvent('ObjectDelete');
+  peer.inbox.events.length = 0;
+  await r.join('Ann', true);
+  await settle(6000);
+  assert.equal(asksFor(peer).length, 0);
+});
+
+test('an ambusher no quest needs dead still goes for good', async (t) => {
+  const r = await rig(t);
+  const { peer } = await r.peerIn();
+  const a = await r.join('Ann');
+  const other = { ...target, recordId: 'ambusher' };
+  await place(a, peer, other);
+  peer.inbox.events.length = 0;
+  a.c.close();
+  await peer.waitEvent('ObjectDelete');
+  peer.inbox.events.length = 0;
+  await r.join('Ann', true);
+  await settle(6000);
+  assert.equal(asksFor(peer, 'ambusher').length, 0);
+});
+
+test('the TTL does not take a living target away from the character standing there', async (t) => {
+  const r = await rig(t);
+  const { peer } = await r.peerIn();
+  const a = await r.join('Ann');
+  const ttl = WorldState.PRIVATE_SPAWN_TTL_MS;
+  t.after(() => { WorldState.PRIVATE_SPAWN_TTL_MS = ttl; });
+  await place(a, peer);
+  const other = { ...target, recordId: 'ambusher' };
+  const netOther = await place(a, peer, other);
+  peer.inbox.events.length = 0;
+  WorldState.PRIVATE_SPAWN_TTL_MS = 100;
+  await peer.waitEvent('ObjectDelete', (v) => (v as { net: number }).net === netOther, 15_000);
+  await settle(2500);
+  assert.deepEqual(evs(peer, 'ObjectDelete').map((v) => v['net']), [], 'only the ambusher timed out');
+  assert.equal(asksFor(peer).length, 0);
+});
+
+test('its cell was released while its character was away: it stands again on their return', async (t) => {
+  const r = await rig(t);
+  const { peer } = await r.peerIn();
+  const a = await r.join('Ann');
+  await place(a, peer);
+  await r.enter(a.c, 'Ann', AWAY);
+  peer.sendCellChange(AWAY, 0, 0, 0); // the peer lets the cell go: its named actors are purged
+  await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === AWAY);
+  await settle();
+  peer.inbox.events.length = 0;
+  peer.sendCellChange(CELL, 0, 0, 0);
+  await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === CELL);
+  await r.enter(a.c, 'Ann');
+  assert.equal((await again(peer, 'asked for again after the release'))['forId'], a.id);
+});

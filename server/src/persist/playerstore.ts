@@ -242,6 +242,9 @@ import type { RespawnDue } from '../phase/respawndead';
  *  whose line took an item from the player (Caius's package) has no stage: quest and stage are absent. */
 export type OpenMenu = { topic: string; info: string; quest?: string; stage?: number };
 
+/** Finding 481: where a script placed a kill target (PlayerDoc.owedSpawns). */
+export interface OwedSpawn { cellKey: string; x: number; y: number; z: number }
+
 export interface PlayerDoc {
   appearance?: PlayerAppearanceDoc;
   equipment?: Record<number, string>; // slot -> recordId (keys stringify in JSON; normalized on load)
@@ -410,6 +413,10 @@ export interface PlayerDoc {
   // OT3-1063 finding 496: escorts this character only walked along with (phase/escort.ts THE GUEST),
   // by content-ref key: the NPC goes home in their world once they have left it.
   escortGuests?: Record<string, EscortGuest>;
+  // OT3-1063 finding 481: the actors this character's scripts placed that a quest stage needs dead
+  // and that they have not killed yet, by record id: where to stand each one up again when its
+  // private spawn went (logout, TTL, a released cell, a restart). Capped (MAX_OWED_SPAWNS).
+  owedSpawns?: Record<string, OwedSpawn>;
   // OT3-265: the content list (file names, load order) every c:<index>:<contentFile> key in
   // THIS doc (facts, memberVars, dispositions, talkedTo) is written against. Stamped on every
   // flush once the world's list is known; a doc stamped under another list is remapped by
