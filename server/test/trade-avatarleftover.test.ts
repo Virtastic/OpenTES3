@@ -90,7 +90,9 @@ async function acceptBoth(server: RunningServer, g: TestClient, r: TestClient): 
   g.sendEvent('TradeConfirm', {});
   await r.waitEvent('TradeState', (v) => (v as { theirStage: number }).theirStage === 2);
   r.sendEvent('TradeConfirm', {});
-  const apply = (await r.waitEvent('TradeApply')).value as { add: unknown[]; states?: States };
+  const apply = (await r.waitEvent('TradeApply')).value as { id: number; add: unknown[]; states?: States };
+  for (const c of [g, r]) c.sendEvent('TradeApplied', { id: apply.id, short: [] }); // finding 652: what was handed over is free again
+  await new Promise((res) => setTimeout(res, 100));
   // Both clients applied it (their declarations are held until then).
   for (const c of [g, r]) server.roster.get(c.playerId)!.tradeHoldUntil = undefined;
   return apply;
