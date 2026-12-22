@@ -649,6 +649,16 @@ export function memberGatedSelfToggle(text) {
   return toggles && gates.size ? [...gates].sort() : null;
 }
 
+/** OT3-1052: the named objects a script both Disables and Enables, when it also Disables its own object and
+ *  never Enables that again: a way that opens once (puzzlecanal's bridges). Lower case; [] for any other script. */
+export function opensWayOnce(text) {
+  const code = text.replace(/;.*$/gm, '');
+  if (!/^[ \t]*disable\b/im.test(code) || /^[ \t]*enable\b/im.test(code)) return [];
+  const named = (op) => new Set([...code.matchAll(new RegExp(`^[ \\t]*(?:"([^"\\r\\n]+)"|([a-z_][\\w']*))[ \\t]*->[ \\t]*${op}\\b`, 'gim'))].map((m) => (m[1] ?? m[2]).toLowerCase()));
+  const shown = named('enable');
+  return [...named('disable')].filter((o) => shown.has(o));
+}
+
 /** Finding 641: the own locals that gate a script's toggle of its OWN object (a bare Enable/Disable/SetDelete
  *  inside `if ( <local> ... )` blocks), whatever else the script does: slaveScript's `if ( slaveStatus == 3 )
  *  ... if ( CellChanged == 1 ) Disable`. [] when it has none. */
@@ -2429,6 +2439,16 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
       .filter((o) => db.actorIds?.has(o));
     if (shown.some((o) => fightsPlayer(id) || (scriptsOf.get(o) ?? []).some(fightsPlayer))) a.readsPlayer = [...new Set([...a.readsPlayer, 'ambush'])].sort();
   }
+  // OT3-1052: A WAY ONE CHARACTER OPENS. puzzlecanal (Vivec, Puzzle Canal, Center) hides two bridges, shows
+  // them when its player drowns, takes the glow and the force field away and then its own object, for good. It
+  // runs on the character's client and its local is kept for them, but the sim peer holds the room, so the
+  // server refused each toggle (worldstate.ts enabled): after the next login the force field stood again and
+  // the script, long done, never took it away. What such a script toggles is that character's (phase refs).
+  for (const [id, text] of db.scripts) {
+    const a = analysis.get(id);
+    if (!(classes[id]?.attachedTo ?? []).length || !a?.readsPlayer.length) continue;
+    if (opensWayOnce(text).some((o) => !db.actorIds?.has(o))) a.readsPlayer = [...new Set([...a.readsPlayer, 'own-way'])].sort();
+  }
   // Finding 162 (OT3-1636): a self-toggle mirroring refs that a client-class script toggles.
   const clientToggled = (obj) => Object.entries(classes).some(([sid, e]) => (e.attachedTo ?? []).includes(obj)
     && mine(sid) && (analysis.get(sid)?.refWrites ?? []).some((w) => w === 'enable' || w === 'disable'));
@@ -3672,7 +3692,7 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
   // ref, and the first toggle (a Redoran's) became the shared row, so a Telvanni friend found
   // Indarys Manor's lord gone. Faction reads count as quest state for the effects of that script.
   const FACTION_READS = new Set(['pc-func:getpcrank', 'pc-func:pcexpelled', 'pc-func:getpcfacrep', 'pc-func:pcjoinfaction',
-    'dead-count', 'member-gate', 'mirror-gate', 'talk-gate', 'ambush']); // talk-gate: finding 641 (a freed slave leaves); mirror-gate: finding 162 (OT3-1636): a self-toggle mirroring a phase ref (Baro's ship) // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
+    'dead-count', 'member-gate', 'mirror-gate', 'talk-gate', 'ambush', 'own-way']); // talk-gate: finding 641 (a freed slave leaves); mirror-gate: finding 162 (OT3-1636): a self-toggle mirroring a phase ref (Baro's ship) // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
   const factionScripts = [...analysis].filter(([, a]) => a.readsPlayer.some((r) => FACTION_READS.has(r))).map(([id]) => id);
   reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g)), ...factionScripts]);
   // Finding 632: A REF ANOTHER QUEST REF'S LOCAL SHOWS. Raven Rock's second and third spriggan read

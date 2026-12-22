@@ -1169,6 +1169,22 @@ test('finding 643: an actor a script shows to fight the player is a phase ref, w
   assert.equal(t.refs.tomb?.['c:5:0'], undefined, 'no fight, no ambush');
 });
 
+// OT3-1052: the Puzzle Canal. One character's drowning shows the bridges and takes the force field and the
+// script's own stairs away; the peer-held room refused all of it, and after a relog the field was back for good.
+test('OT3-1052: what a script opens once for its player (bridges shown, force field and its own object gone) is a phase ref', () => {
+  const t = run([[
+    glob('gamehour'),
+    scpt('canal', 'Begin canal\nshort state\nif ( state == 0 )\n\t"bridge a"->disable\n\tset state to 10\nelseif ( state == 10 )\n\tif ( Player->GetHealth <= 10 )\n\t\t"bridge a"->enable\n\t\t"field"->disable\n\t\tset state to 100\n\t\tdisable\t;the stairs\n\tendif\nendif\nEnd'),
+    scpt('steam', 'Begin steam\nif ( Player->GetHealth <= 10 )\n\t"jet"->Enable\nelse\n\t"jet"->Disable\nendif\nEnd'),
+    acti('stairs', 'canal'), acti('bridge a', 'none'), acti('field', 'none'), acti('valve', 'steam'), acti('jet', 'none'),
+    cellRefs('Canal', [[1, 'stairs'], [2, 'bridge a'], [3, 'field'], [4, 'valve'], [5, 'jet']]),
+  ]]);
+  const ops = (n: number) => [...(t.refs.canal?.[`c:${n}:0`]?.ops ?? [])].sort();
+  assert.equal(t.classes.canal.run, 'client');
+  assert.deepEqual([ops(1), ops(2), ops(3)], [['disable'], ['disable', 'enable'], ['disable']]);
+  assert.equal(t.refs.canal?.['c:5:0'], undefined, 'a jet that comes and goes stays as it was');
+});
+
 // OT3-1882 (finding 498): a chest a client-class script counts from ANOTHER cell (boneScript, a
 // dialogue-started global, wherever the player is; staceyScript in Vivec for a chest in Ghostgate).
 // The character's own copy of it reaches their engine only with that cell's state, so after a relog
