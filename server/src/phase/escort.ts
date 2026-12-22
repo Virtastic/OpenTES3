@@ -306,10 +306,11 @@ export class EscortForks {
       if (cellKey !== home) { this.count('refused'); return 'refused'; } // nothing stands there for them
       fact = { t: 'forked', id };
       if (last) pose = { x: last.x, y: last.y, z: last.z, rotZ: last.rotZ };
-    } else if (cur.t === 'moved' && cur.id === undefined && cur.cell === cellKey && cur.cell !== home) {
+    } else if (cur.t === 'moved' && cur.id === undefined && cur.cell === cellKey) {
       // Relocated earlier (or left there by an abandoned escort / a restart): it walks on from there.
+      // Finding 709: within its own cell too (a slave bought from Savile Imayn: PositionCell, AiFollow).
       pose = last ? { x: last.x, y: last.y, z: last.z, rotZ: last.rotZ } : { x: cur.pos[0], y: cur.pos[1], z: cur.pos[2], rotZ: cur.rot[2] };
-      fact = { ...cur, pos: [pose.x, pose.y, pose.z], rot: [0, 0, pose.rotZ], id };
+      fact = cellKey === home ? { t: 'forked', id } : { ...cur, pos: [pose.x, pose.y, pose.z], rot: [0, 0, pose.rotZ], id };
     } else {
       this.count('refused'); // dead, disabled, in a fight, or escorted by another fork of theirs
       log('info', 'phase.escort_refused', { charId: p.charId, home, refKey, has: cur.t });
