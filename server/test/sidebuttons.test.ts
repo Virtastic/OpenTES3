@@ -36,7 +36,7 @@ test('a side button reaches the game, pressed and released, and never the browse
   assert.deepEqual(got, [], 'the other buttons stay with SDL');
   assert.equal(fire('mousedown', 3, panel), true, 'over a page panel the browser does not leave either');
   fire('mouseup', 3, panel);
-  assert.deepEqual(got.splice(0).filter((x) => x.endsWith(':1')), [], 'but the game does not hear a press on the panel');
+  assert.deepEqual((got.splice(0) as string[]).filter((x) => x.endsWith(':1')), [], 'but the game does not hear a press on the panel');
   Module.__omwRunning = false; Module.__omwRuntimeUp = false;
   assert.equal(fire('mousedown', 3), false, 'before the game runs the browser keeps its Back');
   assert.deepEqual(got, []);
