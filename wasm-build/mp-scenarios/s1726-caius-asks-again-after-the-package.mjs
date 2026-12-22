@@ -5,6 +5,9 @@
 // "Yes" 3 / "No" 4. Closed there, the package was gone and his only line for a player without it is a Goodbye
 // (15425327421904220202): no Blades, no main quest, no save to load. He must open with the second question instead:
 // choice 3 = 1987530856903725209 (A1_1_FindSpymaster 14, the Blades).
+// The first run (0bc4bf81, 2026-12-22) stopped on "the package came back": quests.lua repairChargenExit gives it again
+// 2 s after a login at stage 1 without it. That says nothing about the menu: with or without the package Caius's own
+// lines at stage 1 open with a greeting, and only the kept menu opens with the second question.
 // The ids are pinned by server/test/openmenu436.test.ts. SEAMS (logged): journal 1 and the package by hook (the captain's
 // half is s444). RETAIL DATA + managed peer + TEST_HOOKS (bot:, topic:, quest:, give:). Needs the engine bake and the
 // server build of finding 436. Unrun at commit time.
@@ -37,12 +40,13 @@ export default async function run(ctx) {
   // --- 1. he takes the package and asks; the page closes on the question.
   const r = await converse(ctx, a, CAIUS, [{ topic: TOPIC, expectInfo: INFO.first }, { choice: 1, expectInfo: INFO.takes }], { keepOpen: true });
   assert.equal((r.choices ?? []).length, 2, `Caius asked no second question: ${JSON.stringify(r.choices)}`);
-  await countUntil(ctx, a, PACKAGE, (n) => n === 0);
+  assert.equal(await countUntil(ctx, a, PACKAGE, (n) => n === 0), 0, 'Caius did not take the package');
   await ctx.sleep(3_000); // the pack and the menu reach the server
   a = await relogFresh(ctx, a, 'pkg-a', boot);
   await a.waitFor(standingExpr(CAIUS), 180_000, `A sees ${CAIUS} after the relog`);
   assert.equal(await stageNow(a, QUEST), 1, "A's stage after the relog");
-  assert.equal(await countOf(a, PACKAGE), 0, 'the package came back: this run does not test the cut');
+  await ctx.sleep(4_000); // the login repair (2 s after the restore) has run
+  ctx.log(`  packages after the relog: ${await countOf(a, PACKAGE)} (1 = the login repair gave it again)`);
 
   // --- 2. he asks again, and the answer is the vanilla one.
   await converse(ctx, a, CAIUS, [{ greets: INFO.takes }, { choice: 3, expectInfo: INFO.joins }]);
