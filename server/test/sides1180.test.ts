@@ -108,3 +108,16 @@ test('finding 1180: a death nobody fought is still for everybody who saw it', as
   await settle(400);
   for (const f of [a, b]) assert.equal(counted(f), true, f.name);
 });
+
+test('finding 1180: a kill no quest asked for: a body with a quest item is shared by friends on a quest together, not by strangers to each other\'s', async (t) => {
+  const w = await groupWorld(t, {}, {}, { ...TABLES, 'content-table.json': { questItems: ['boss_key'], questCarriers: { boss: ['boss_key'] } },
+    'phase-quests.json': { ...TABLES['phase-quests.json'], errand: { name: 'e', kind: 'side', stages: [10, 100], branches: [100] } } });
+  const a = await w.join('Avis'), b = await w.join('Brannoc'), c = await w.join('Cyra');
+  w.party(a, b, c);
+  await journal(a, 'errand', 10); // no quest of Avis's wants him dead
+  await journal(b, 'tg_job', 10);
+  await journal(c, 'errand', 10); // the same errand: it may be for what he carries
+  await kill(w, a);
+  assert.equal(counted(b), false, 'Brannoc still works for him');
+  assert.equal(counted(c), true, 'Cyra came for the same thing');
+});

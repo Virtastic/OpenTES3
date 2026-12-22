@@ -17,17 +17,19 @@
 - **Fix (OT3-2240):** a member is *spared* the death when all of this holds:
   - they struck no blow and did not begin the fight;
   - the dead still has a line that moves a quest of theirs on, begun or not (`story-talk.json`);
-  - no quest of theirs under way wants this death. An ending that is there only because somebody died (505's list)
-    counts as wanted only when a fighter is on that same quest;
+  - no quest of theirs under way wants this death. It does when a fighter is on that same quest. On another quest it does only
+    if the dead had nothing left to say to them in it: a stage written by somebody's death is as often the failure
+    (Krish, a pilgrim on the road) as the goal. A friend spared by mistake can still kill them; one who takes the death by mistake
+    has lost the quest;
   - a quest of a fighter asked for the kill. A kill no quest asked for stays shared, as before, between friends who are
-    on one quest with the dead, and when the body carries a quest item.
+    on one quest with the dead, and between friends on any quest together when the body carries a quest item.
 
   Who is spared sees the NPC die and lie there: no count, no OnDeath, no credit, no quest loot. They hold the death only for as
   long as they stay in or beside that cell, because the party may be standing in their world; then the NPC is alive for
   them again. In a shared fight (an enemy by nature, Fight 80 or more) the death is simply not theirs. Party credit for stages is untouched.
-- **Proof:** `sides1180.test.ts`, seven cases on the real server with two to four clients (the first two failed before);
-  `questaudit-sides.test.ts` holds 24 named pairs of the retail files to the rule, that friends on one quest still
-  share all its kills, and that somebody both sides want dead is dead for both; `questscan.test.ts` "story talk".
+- **Proof:** `sides1180.test.ts`, eight cases on the real server with two to four clients (the first two failed before);
+  `questaudit-sides.test.ts` holds 26 named pairs of the retail files to the rule, that friends on one quest still
+  share all its kills, that somebody both sides want dead is dead for both, and Krish of Castle Karstaag; `questscan.test.ts` "story talk".
   Not seen on a real peer yet.
 - **Limits:** who strikes a blow owns the kill, whatever they stood to lose, as in the original. While the party stands in the
   spared friend's world (they lead), the killer sees the NPC alive there again after they have left once; in the killer's

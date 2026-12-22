@@ -1016,19 +1016,23 @@ export class ContentTable {
 
   /** Finding 1180: a party member stood by while a friend killed `actor`: does their own story with the dead go on? True when
    *  the actor still has a line that moves a quest of theirs on (begun or not: the guild boss a rival guild wants dead)
-   *  and the kill was not for them too. It was when a quest of theirs under way wants this death; an ending that is
-   *  only there because somebody died (`deathEndings`) wants it when a fighter is on that quest as well. A kill no
-   *  quest of the fighters asked for stays shared, as before, between friends on one quest with the actor and when the
-   *  body carries a quest item (it may be what they came for). Journals keyed lower case. */
+   *  and the kill was not for them too. It was when a quest of theirs under way wants this death and a fighter is on
+   *  that quest as well; on another quest, only when the dead had nothing left to say in theirs. A stage somebody's
+   *  death writes is as often the failure (Krish, a pilgrim, `deathEndings`) as the goal: a friend spared by mistake can still
+   *  kill them, one who took the death by mistake has lost the quest. A kill no quest of the fighters asked for stays
+   *  shared, as before, between friends on one quest with the actor, or on any quest when the body carries a quest item
+   *  (it may be what they came for). Journals keyed lower case. */
   storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[]): boolean {
     const id = actor.toLowerCase();
     const lines = (this.storyTalkRows.get(id) ?? []).filter(([q, lo, hi]) => { const at = journal[q] ?? 0; return at >= lo && at <= hi; });
     if (lines.length === 0) return false;
     const on = (j: Readonly<Record<string, number>>, q: string): boolean => j[q] !== undefined && this.effectTables?.questFinishing?.get(q)?.has(j[q]!) !== true;
     const orders = (j: Readonly<Record<string, number>>) => (this.storyKills.get(id) ?? []).filter((k) => on(j, k.quest) && j[k.quest]! < k.index);
-    if (orders(journal).some((k) => this.effectTables?.deathEndings?.get(k.quest)?.has(k.index) !== true || fighters.some((f) => on(f, k.quest)))) return false;
+    if (orders(journal).some((k) => fighters.some((f) => on(f, k.quest))
+      || (this.effectTables?.deathEndings?.get(k.quest)?.has(k.index) !== true && !lines.some(([q]) => q === k.quest)))) return false;
     if (fighters.some((f) => orders(f).length > 0)) return true;
-    return this.questItemsCarriedBy(id).length === 0 && !lines.some(([q]) => on(journal, q) && fighters.some((f) => on(f, q)));
+    const together = (q: string): boolean => on(journal, q) && fighters.some((f) => on(f, q));
+    return !lines.some(([q]) => together(q)) && !(this.questItemsCarriedBy(id).length > 0 && Object.keys(journal).some(together));
   }
 
   /** OT3-951: speaker-refs.json -- cellKey -> refKey -> record id of every placed NPC whose own

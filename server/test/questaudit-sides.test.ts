@@ -38,9 +38,9 @@ const OPPOSITE: Row[] = [
   // Mages Guild against House Telvanni, the Morag Tong's writs, the Hortator's duels
   ['aryon', 'mg_killtelvanni', 10, 'ht_monopoly', 10], ['therana', 'mg_killtelvanni', 10, 'ht_aurielbow', 10], ['baladas demnevanni', 'mt_writbaladas', 10, 'ht_spybaladas', 10],
   ['dram bero', 'mt_writbero', 10, 'hh_berosupport', 0], ['larrius varro', 'mt_writvarro', 10, 'mv_bastard', 10], ['toris saren', 'mt_writsaren', 10, 'hr_oldflame', 10],
-  ['bolvyn venim', 'b5_venimhort', 30, 'hr_archmaster', 0], ['trebonius artorius', 'mg_guildmaster', 50, 'mg_killtelvanni', 10],
+  ['bolvyn venim', 'b5_venimhort', 30, 'hr_archmaster', 10], ['trebonius artorius', 'mg_guildmaster', 50, 'mg_killtelvanni', 10],
   // the Great Houses against each other
-  ['brerama selas', 'ht_shishi', 10, 'hr_shishireport', 10], ['remasa othril', 'ht_odirniran', 10, 'hh_odirniran', 10],
+  ['brerama selas', 'ht_shishi', 10, 'hr_shishireport', 10], ['faves andas', 'hr_shishireport', 10, 'ht_shishi', 10], ['milyn faram', 'hh_odirniran', 10, 'ht_odirniran', 10], ['remasa othril', 'ht_odirniran', 10, 'hh_odirniran', 10],
   ['neminda', 'hh_disguisedarmor', 10, 'hr_guardsarethi', 50], ['odral helvi', 'hr_calderadisrupt', 10, 'hh_capturespy', 10],
   // Raven Rock: one works for Falco, one for Carnius
   ['carnius magius', 'co_13', 20, 'co_12a', 0],
@@ -71,9 +71,16 @@ test('finding 1180: friends on the same quest still share its kill', { skip }, a
   assert.equal(bad.length, 0, `${bad.length}: ${bad.slice(0, 8).join('; ')}`);
 });
 
-test('finding 1180: somebody both sides want dead is dead for both', { skip }, async () => {
+test('finding 1180: somebody both sides want dead is dead for both, once they have nothing left to say', { skip }, async () => {
   const { table } = await data();
-  for (const [who, kq, fq] of [['faves andas', 'hr_shishireport', 'ht_shishi'], ['milyn faram', 'hh_odirniran', 'ht_odirniran'], ['bolvyn venim', 'b5_venimhort', 'hr_archmaster']] as const) {
-    assert.equal(table.storyGoesOnWith(who, { [fq]: 50 }, [{ [kq]: 10 }]), false, who);
+  for (const [who, kq, fq, at] of [['sjoring hard-heart', 'tg_killhardheart', 'fg_killhardheart', 10], ['bolvyn venim', 'b5_venimhort', 'hr_archmaster', 50]] as const) {
+    assert.equal(table.storyGoesOnWith(who, { [fq]: at }, [{ [kq]: 10 }]), false, who);
   }
+});
+
+test('finding 1180: Krish, whom one hunts for Karstaag and the other needs to open the door', { skip }, async () => {
+  const { table } = await data();
+  const krish = 'bm_riekling_krish_uniqu', wolf = { bm_frostgiant2: 50 };
+  assert.equal(table.storyGoesOnWith(krish, { bm_frostgiant1: 50 }, [wolf]), true, 'the human keeps him, though his death writes a stage of theirs (85, the failure)');
+  assert.equal(table.storyGoesOnWith(krish, { bm_frostgiant2: 50 }, [wolf]), false, 'a second wolf shares him: his death is counted');
 });
