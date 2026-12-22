@@ -29,7 +29,7 @@ Order: what everybody sees first, then faults in some weather or place, then wha
 | 9 | **Windows that glow at night** (OT3-1245) | towns that look lived in | not estimated | designed; the window list exists. The windows agent does light through windows by day (OT3-2476), not this | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 5 |
 | 10 | **Clouds sharp at the horizon** (OT3-1292), then without a pattern (OT3-1303) | a calmer sky | an hour for the first part | first part **draft, tested**; rebake | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 5 |
 
-**Just below the list:** a dry seabed in rain (OT3-2556, found this pass by reading).
+**Just below the list:** a dry seabed in rain (OT3-2556, found this pass by reading; landed 2026-12-22, rebake).
 
 ## 1a. Live / shipping (no decision left)
 

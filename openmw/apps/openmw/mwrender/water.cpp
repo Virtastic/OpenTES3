@@ -362,6 +362,12 @@ namespace MWRender
             camera->getOrCreateStateSet()->setAttributeAndModes(
                 fog, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
 
+            // OT3-2556: everything in this picture lies under the surface, where no rain falls: dry, and else as
+            // RenderingManager::updatePbrLite tells the scene.
+            camera->getOrCreateStateSet()->addUniform(new osg::Uniform("pbrState",
+                osg::Vec4f(Settings::shaders().mPbrAmbientSpecular ? 1.f : 0.f, 0.f,
+                    Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f)));
+
             camera->addChild(mClipCullNode);
             camera->setNodeMask(Mask_RenderToTexture);
 
