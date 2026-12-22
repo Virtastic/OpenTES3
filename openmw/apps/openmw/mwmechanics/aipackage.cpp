@@ -119,6 +119,9 @@ namespace
     // cliff (mwmp/ledgeguard.hpp); `from` itself when not one step is safe.
     osg::Vec3f clampWalk(const osg::Vec3f& from, const osg::Vec3f& to, float& drop)
     {
+        // Finding 1091: on the server's simulator only. In single player the original walks on.
+        if (!MWMP::isSimPeer())
+            return to;
         MWBase::World* world = MWBase::Environment::get().getWorld();
         const auto ground = [world](float x, float y, float zTop, float depth) -> float {
             const float d = world->getDistToNearestRayHit(osg::Vec3f(x, y, zTop), -osg::Z_AXIS, depth, true);

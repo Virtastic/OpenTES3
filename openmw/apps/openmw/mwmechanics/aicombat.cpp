@@ -660,6 +660,9 @@ namespace MWMechanics
     // feet means a drop there. Walkers only: a flyer or swimmer side-steps freely.
     static bool isCliffToSide(const MWWorld::Ptr& actor, float side)
     {
+        // Finding 1091: on the server's simulator only. In single player the original side-steps as it likes.
+        if (!MWMP::isSimPeer())
+            return false;
         MWBase::World* world = MWBase::Environment::get().getWorld();
         if (world->isFlying(actor) || world->isSwimming(MWWorld::ConstPtr(actor)))
             return false;

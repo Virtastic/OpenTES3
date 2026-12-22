@@ -110,3 +110,20 @@ test('OT3-1611 give-up: a walker stood at a cut edge gets the vanilla leg back, 
   const g = readFileSync(HDR, 'utf8');
   srcMatch(g, /bool mayYield\(float drop\) const \{ return drop >= 0\.f && drop <= maxYieldDrop; \}/);
 });
+
+// Finding 1091: the guard and its wait also ran in the browser's single-player game, where the original walks on.
+// Both probes are the server's simulator's only: elsewhere a leg comes back whole and a side is never a cliff.
+test('finding 1091: single player walks as on the desktop: neither probe runs outside the sim peer', src, () => {
+  const clamp = readFileSync(PKG, 'utf8').split('osg::Vec3f clampWalk(')[1]!.split('LedgeGuard::clampLeg(')[0]!;
+  srcMatch(clamp, /^[^{]*\{(\s*\/\/[^\n]*)*\s*if \(!MWMP::isSimPeer\(\)\)\s*return to;/);
+  const side = readFileSync(COMBAT, 'utf8').split('static bool isCliffToSide(const MWWorld::Ptr& actor, float side)\n')[1]!.split('castRay(')[0]!;
+  srcMatch(side, /^\s*\{(\s*\/\/[^\n]*)*\s*if \(!MWMP::isSimPeer\(\)\)\s*return false;/);
+});
+
+// The straight line for a spot the navmesh has no way to (upstream has it only where there is no navmesh at all) was
+// for the seconds in which the browser still builds the tiles. A wanderer took it at any time: through a wall, off a ledge.
+test('finding 1091: a single-player wanderer with no way to its spot takes no straight line there', src, () => {
+  const nav = readFileSync(join(ROOT, 'openmw/apps/openmw/mwmechanics/pathfinding.cpp'), 'utf8')
+    .split('void PathFinder::buildPathByNavMesh(')[1]!.split('void PathFinder::buildPath(')[0]!.replace(/\/\/[^\n]*/g, '');
+  srcMatch(nav, /case DetourNavigator::Status::FindPathOverPolygonsFailed:\s*if \(!MWMP::isSimPeer\(\)\s*&& !MWBase::Environment::get\(\)\.getWorld\(\)->getNavigator\(\)->hasPendingTiles\(\s*agentBounds, startPoint, endPoint\)\)\s*break;\s*\[\[fallthrough\]\];\s*case DetourNavigator::Status::NavMeshNotFound:\s*mPath\.push_back\(endPoint\);/);
+});

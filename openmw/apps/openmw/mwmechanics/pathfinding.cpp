@@ -17,6 +17,8 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "../mwphysics/raycasting.hpp"
 
 #include "../mwworld/cellstore.hpp"
@@ -402,10 +404,17 @@ namespace MWMechanics
         // existing NavMeshNotFound handling (buildPath keeps a pathgrid fallback, but buildPathByNavMesh does not).
         switch (status)
         {
-            case DetourNavigator::Status::NavMeshNotFound:
             case DetourNavigator::Status::StartPolygonNotFound:
             case DetourNavigator::Status::EndPolygonNotFound:
             case DetourNavigator::Status::FindPathOverPolygonsFailed:
+                // Finding 1091: in single player only while those tiles are still being built. With the navmesh
+                // there, no way means no way: the original stays where it is and picks another spot later.
+                if (!MWMP::isSimPeer()
+                    && !MWBase::Environment::get().getWorld()->getNavigator()->hasPendingTiles(
+                        agentBounds, startPoint, endPoint))
+                    break;
+                [[fallthrough]];
+            case DetourNavigator::Status::NavMeshNotFound:
                 mPath.push_back(endPoint);
                 mLastSource = "straight";
                 break;
