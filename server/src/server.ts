@@ -49,7 +49,7 @@ export type LayerTrigger = 'party' | 'operator' | 'gateway' | 'drain' | 'api';
 import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
-import { avatarStateBody, dropRaiseCauses, pushAvatarsToPeer, setRepairTalkProbe, recentlyLeft, spendLeft, stampItemStates } from './core/playerstate';
+import { avatarStateBody, dropRaiseCauses, pushAvatarsToPeer, setRepairTalkProbe, recentlyLeft, sendEffectsToPeer, spendLeft, stampItemStates } from './core/playerstate';
 import { UNSTOLEN_GRACE_MS, type StolenEntry } from './core/stolen';
 import type { StateCtx } from './core/playerstate';
 import { WorldState, absGameHours } from './core/worldstate';
@@ -3247,7 +3247,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   //  * both get the avatar's phase tag (a retag since the player's last cell change went to the
   //    then-owner only).
   // Equipment and downs already reach every peer; a revive stands the body up on all (above).
-  // Not handed over: active spell effects (the owner's client re-sends them on SimReady only).
+  // The player's own spell effects reach every peer as they begin and end, too; what the WORLD put on them
+  // goes along here (finding 865).
   const avatarSeen = new Map<number, { canonical: number | undefined; near: Set<number> }>();
   const syncAvatarPeers = (players: readonly Player[]): void => {
     const here = new Set<number>();
@@ -3268,6 +3269,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
               ...(handover ? { handover: true } : {}) });
           }
           peer.peer.sendEvent(...avatarPhaseEvent(p.id, world.avatarPhaseKey(p, p.cellKey)));
+          sendEffectsToPeer(p, peer); // what the world put on them (finding 865)
           if (handover) {
             metrics.avatarHandovers.inc({});
             log('info', 'region.avatar_handover', { id: p.id, name: p.name, cellKey: p.cellKey, to: peer.name, doc: doc !== undefined });

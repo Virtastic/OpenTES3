@@ -8427,6 +8427,68 @@ do
     check('an invite ahead of the Joined transition strips the queued record position (s154)',
       okI and netm.playerRecord ~= nil and netm.playerRecord.position == nil and netm.playerRecord.inventory ~= nil, tostring(errI))
     netm.playerRecord = nil
+    -- Finding 865: what a player is under reaches a body the sim peer builds, or only starts to simulate, after the
+    -- op was heard. An op for no body was dropped; one for a body in a cell not loaded sat in the engine's queue and
+    -- began at full length when the player got there, even if it had ended on the owner's side long before.
+    do
+      local mpm, corem, worldm = package.loaded['openmw.mp'], package.loaded['openmw.core'], package.loaded['openmw.world']
+      local saved = { isSystem = rawget(mpm, 'isSystem'), clock = rawget(corem, 'getRealTime'), create = rawget(worldm, 'createObject'),
+        active = rawget(worldm, 'activeActors'), spells = rawget(env.types.Actor, 'activeSpells') }
+      local now = 1000
+      mpm.isSystem = function() return true end
+      corem.getRealTime = function() return now end
+      local on, made = {}, 0 -- what the engine was handed: 'record@elapsed'
+      local function body()
+        made = made + 1
+        local b = { id = '@body865-' .. made, count = 1, cell = { isExterior = true, gridX = 0, gridY = 0 }, position = env.util and env.util.vector3 and env.util.vector3(0, 0, 0) or {} }
+        function b:isValid() return true end
+        function b:teleport() end
+        function b:addScript() end
+        function b:hasScript() return true end
+        function b:sendEvent() end
+        function b:remove() end
+        return b
+      end
+      worldm.createObject = function() return body() end
+      worldm.activeActors = {}
+      env.types.Actor.activeSpells = function(o)
+        return setmetatable({ add = function(_, opt) on[#on + 1] = string.format('%s:%s@%.0f', o.id:sub(10), tostring(opt.id), opt.elapsed or 0) end, remove = function() end },
+          { __pairs = function() return function() return nil end end })
+      end
+      local av = require('scripts.mp.avatars')
+      local spawned
+      worldm.createObject = function() spawned = body(); return spawned end
+      local function tick(s) for _ = 1, math.max(1, math.floor((s or 1) * 2)) do now = now + 0.5; pcall(script.engineHandlers.onUpdate, 0.5) end end
+      local function op(add, remove) return pcall(script.eventHandlers.MP_AvatarActiveSpells, { id = 865, add = add or {}, remove = remove or {} }) end
+      -- 1. Heard before there is a body.
+      op({ { key = '1', id = 'own_levitate', effects = { 0 } }, { key = 'w:1', id = 'friend_shield', effects = { 0 }, elapsed = 12 }, { key = '2', id = 'over_already', effects = { 0 } } })
+      op(nil, { { key = '2', id = 'over_already' } })
+      tick(3)
+      pcall(script.eventHandlers.MP_PlayerCellChange, { id = 865, cellKey = '0,0', x = 1, y = 2, z = 3 })
+      check('finding 865: the peer builds the body (test setup)', spawned ~= nil and #on == 0, tostring(#on))
+      tick(5)
+      check('finding 865: nothing goes on a body in a cell the peer has not loaded', #on == 0, table.concat(on, ' '))
+      -- 2. Heard while the body is parked: one stays, one ends.
+      op({ { key = '3', id = 'own_shield', effects = { 0 } }, { key = '4', id = 'came_and_went', effects = { 0 } } })
+      tick(2)
+      op(nil, { { key = '4', id = 'came_and_went' } })
+      tick(2)
+      worldm.activeActors = { spawned }
+      tick(1)
+      table.sort(on)
+      local got = table.concat(on, ' ')
+      check('finding 865: once it is simulated it has all that still runs, each with the time it has run', got:match('^1:friend_shield@2[4-7] 1:own_levitate@1[2-5] 1:own_shield@[4-6]$') ~= nil, got)
+      on = {}
+      tick(3)
+      check('finding 865: ...once', #on == 0, table.concat(on, ' '))
+      -- 3. A body already simulated takes an op at once, as before.
+      op({ { key = '5', id = 'own_light', effects = { 0 } } })
+      check('finding 865: control: a simulated body takes a new effect at once, at full length', #on == 1 and on[1]:match('own_light@0$') ~= nil, table.concat(on, ' '))
+      pcall(script.eventHandlers.MP_PlayerLeaveWorld, { id = 865 })
+      check('finding 865: a player who left is forgotten', av.observedActives[865] == nil and av.activesReplay[865] == nil)
+      mpm.isSystem, corem.getRealTime, worldm.createObject, worldm.activeActors = saved.isSystem, saved.clock, saved.create, saved.active
+      env.types.Actor.activeSpells = saved.spells
+    end
   end
 end
 
@@ -30715,7 +30777,7 @@ do
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   local pp = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
   local h = gl:sub(gl:find('MP_AvatarActiveSpells = function(data)', 1, true) or 1, (gl:find('MP_AvatarRestore = function(data)', 1, true) or 2) - 1)
-  local iMirror = h:find('if observer and not data.replay then', 1, true)
+  local iMirror = h:find('if not data.replay then', 1, true)
   local iBody = h:find('if not (p and p.obj and p.obj:isValid()) then return end', 1, true)
   check('an observer keeps what each player is under BEFORE asking for the body (an op for no body was lost)',
     iMirror ~= nil and iBody ~= nil and iMirror < iBody
@@ -30727,7 +30789,7 @@ do
     and h:find("p.obj:sendEvent('MP_EffectFx', { reset = true })", 1, true) ~= nil
     and pp:find('if data.reset == true then glowBook = EffectFx.newBook() end', 1, true) ~= nil)
   check('a spawned or rebuilt body queues the replay, and the tick hands it the set as a resync once it stands in a cell',
-    gl:find('if not mp.isSystem() and av.observedActives[id] and next(av.observedActives[id]) then av.activesReplay[id] = true end', 1, true) ~= nil
+    gl:find('if av.observedActives[id] and next(av.observedActives[id]) then av.activesReplay[id] = true end', 1, true) ~= nil
     and gl:find("eventHandlers.MP_AvatarActiveSpells({ id = id, add = add, remove = {}, resync = true, replay = true })", 1, true) ~= nil
     and gl:find("tickStep('activesReplayTick', activesReplayTick)", 1, true) ~= nil)
   check('a player who leaves the world is forgotten', gl:find('av.observedActives[data.id] = nil -- OT3-1063', 1, true) ~= nil)

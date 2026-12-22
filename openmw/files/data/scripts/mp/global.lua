@@ -880,7 +880,7 @@ local function spawnPuppet(id, pose)
     av.pushAvatarPolicy()
     av.applyAvatarDoc(id) -- Phase 2b: a doc that arrived before the body existed lands now
     -- OT3-1063 (finding 013): what this player is under goes on the new body (once it is placed).
-    if not mp.isSystem() and av.observedActives[id] and next(av.observedActives[id]) then av.activesReplay[id] = true end
+    if av.observedActives[id] and next(av.observedActives[id]) then av.activesReplay[id] = true end
     print('[mp] puppet spawned for ' .. name .. ' (#' .. tostring(id) .. ')')
     -- Identity that arrived before the spawn applies now, so the first visible frame
     -- already has the right look/equipment/health.
@@ -2434,7 +2434,9 @@ local eventHandlers = {
         -- body. The catch-up (a resync: the server hands it over whenever that player comes into
         -- view) often lands before the body exists or just before a look rebuilds it, and a
         -- rebuilt body starts bare; spawnPuppet then queues the replay (activesReplayTick).
-        if observer and not data.replay then
+        -- Finding 865: so does the peer, with the moment each one began (`from`).
+        local now = core.getRealTime()
+        if not data.replay then
             local seen = av.observedActives[data.id]
             if data.resync or not seen then seen = {}; av.observedActives[data.id] = seen end
             -- The owner's instance key (a string on the wire; a number keyed as '%.0f').
@@ -2444,7 +2446,10 @@ local eventHandlers = {
                 return type(k) == 'number' and string.format('%.0f', k) or tostring(k)
             end
             for i, sp in ipairs(data.add or {}) do
-                if type(sp) == 'table' then local k = opKey(sp, i); seen[k] = sp end
+                if type(sp) == 'table' then
+                    seen[opKey(sp, i)] = observer and sp
+                        or { key = sp.key, id = sp.id, effects = sp.effects, mags = sp.mags, from = now - (tonumber(sp.elapsed) or 0) }
+                end
             end
             for _, sp in ipairs(data.remove or {}) do
                 if type(sp) == 'table' then
@@ -2466,6 +2471,12 @@ local eventHandlers = {
         end
         local spells = types.Actor.activeSpells(p.obj)
         av.ownerActive[data.id] = av.ownerActive[data.id] or {}
+        -- Finding 865: A BODY THE PEER DOES NOT SIMULATE TAKES NOTHING YET. In a cell it has not loaded the
+        -- engine only queues the spell: it began, at full length, when the player got there, and one that had
+        -- ended meanwhile could not be taken off (a queued spell is not listed). The replay hands it over then.
+        local waits = not observer and not data.replay and not av.simulated(p.obj)
+        if waits and data.add and #data.add > 0 then av.activesReplay[data.id] = true end
+        if not observer and data.replay then av.ownerActive[data.id] = {} end
         -- A RESYNC IS THE WHOLE SET: what the body carries from before goes first (its glows too),
         -- so a set handed over twice is applied once.
         if observer and data.resync then
@@ -2479,7 +2490,7 @@ local eventHandlers = {
             end)
             pcall(function() p.obj:sendEvent('MP_EffectFx', { reset = true }) end)
         end
-        for _, sp in ipairs(data.add or {}) do
+        for _, sp in ipairs(waits and {} or data.add or {}) do
             local localId = sp.id and worldmp.toLocal(sp.id)
             local effects = sp.effects or {}
             if observer and localId then effects = av.visibleEffectIndexes(localId, effects) end
@@ -2490,10 +2501,10 @@ local eventHandlers = {
                 -- #359: the SAME record from the same owner never stacks (a second add refreshes
                 -- the instance): eight "Fortify Health 100" adds of one custom spell were eight
                 -- times the effect. Distinct records still stack (two different potions).
-                local stack = (av.ownerActive[data.id][localId] or 0) <= 1
+                local stack = (av.ownerActive[data.id][localId] or 0) <= 1 and (observer or not data.replay)
                 local ok, err = pcall(function()
                     spells:add({ id = localId, effects = effects, caster = p.obj, stackable = stack,
-                        magnitudes = av.rolledMagnitudes(sp),
+                        magnitudes = av.rolledMagnitudes(sp), elapsed = not observer and tonumber(sp.elapsed) or nil,
                         ignoreResistances = true, ignoreSpellAbsorption = true, ignoreReflect = true, quiet = true })
                 end)
                 if not ok then print('[mp] avatar active effect add failed: ' .. tostring(err)) end
@@ -2814,7 +2825,7 @@ local eventHandlers = {
         end
         despawnPuppet(data.id)
         av.observedActives[data.id] = nil -- OT3-1063: gone for good, and a rejoin is caught up afresh
-        av.activesReplay[data.id] = nil
+        av.activesReplay[data.id], av.effectsSay[data.id] = nil, nil
         actors.forgetFollowers(data.id) -- gone for good: their companions stop being theirs
         actors.forgetPersonals(data.id) -- finding 564
         remoteCell[data.id] = nil
@@ -4780,18 +4791,27 @@ guard.handlers(eventHandlers, { mpBody = true })
 -- OT3-1063 (finding 013): a body that was spawned or rebuilt, or one the catch-up reached before
 -- it was placed, is given what its player is under as soon as it stands in a cell: the whole set,
 -- as a resync (no landing burst; what it carried goes first, so a second replay changes nothing).
+-- On the peer (finding 865) as soon as the peer simulates it, each effect with the time it has run.
 local function activesReplayTick()
+    if next(av.activesReplay) == nil then return end
+    local now, system = core.getRealTime(), mp.isSystem()
+    if system and now < (av.activesReplayAt or 0) then return end
+    av.activesReplayAt = now + 0.25 -- a far body can wait for minutes: not every frame
     for id in pairs(av.activesReplay) do
         local p = puppets[id]
         local okV, valid = pcall(function() return p and p.obj:isValid() end)
         if not (okV and valid) then
             av.activesReplay[id] = nil
-        elseif p.obj.cell then
+        elseif (system and av.simulated(p.obj)) or (not system and p.obj.cell) then
             av.activesReplay[id] = nil
             local add = {}
-            for _, sp in pairs(av.observedActives[id] or {}) do add[#add + 1] = sp end
+            for _, sp in pairs(av.observedActives[id] or {}) do
+                if system then sp.elapsed = math.max(0, now - sp.from) end
+                add[#add + 1] = sp
+            end
             if #add > 0 then
                 eventHandlers.MP_AvatarActiveSpells({ id = id, add = add, remove = {}, resync = true, replay = true })
+                if system then av.effectsSay[id] = {} end
             end
         end
     end

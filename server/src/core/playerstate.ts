@@ -3400,7 +3400,10 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   // OT3-322: relayed to the peer below; the cause carries the record's effects at the indexes.
   if (add.length > 0) cureCheck.noteCause(player, 'effect', activeEffects(add));
   player.actives ??= new Map();
-  for (const op of remove) { player.actives.delete(op.key); cureCheck.dropActive(player, op.key); }
+  for (const op of remove) {
+    if (!player.actives.delete(op.key)) dropWorldEffect(player, op.id); // the world's, over on the owner's body (865)
+    cureCheck.dropActive(player, op.key);
+  }
   // OT3-569: an add never removed stayed for the session, and every joiner got the whole map of
   // every player: invented keys grew it without bound. Past MAX_LIVE_ACTIVES a NEW key is dropped
   // (not relayed either); an honest character is under a few dozen effects.
@@ -3411,6 +3414,7 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
       add.splice(k--, 1);
       continue;
     }
+    castAt.set(op, nowMs);
     player.actives.set(op.key, op);
     cureCheck.noteActive(player, op.key, activeEffects([op])); // OT3-328: a cause while it runs
   }
@@ -3464,6 +3468,45 @@ export function absorbReportOf(v: LValue | undefined): { lv?: true; levels?: { s
     if (dyn.length > 0) out.dyn = dyn;
   }
   return out.lv || out.dyn ? out : undefined;
+}
+
+// Finding 865: WHAT RUNS ON A PLAYER IS KNOWN HERE, NOT ONLY ON ONE PEER'S BODY OF THEM. The world's effects were
+// told to the owner's screen and to nobody else: after a restart of the peer, or on the next peer's ground, the
+// player saw a friend's Shield or an enemy's Paralyze running that the body in the fight did not have.
+const castAt = new WeakMap<ActiveOp, number>(); // the owner's own (player.actives), for a peer that joins later
+const agedOp = (op: ActiveOp, at: number, now: number) => ({ ...op, elapsed: Math.max(0, Math.round((now - at) / 100) / 10) });
+/** What `p` is under that `peer`'s body of them lacks. `own`: the player's own effects too (a peer that just joined;
+ *  every other one heard them as they began). */
+export function sendEffectsToPeer(p: Player, peer: Player, own = false): void {
+  const now = Date.now();
+  const add = own ? [...(p.actives?.values() ?? [])].map((op) => agedOp(op, castAt.get(op) ?? now, now)) : [];
+  for (const w of p.worldEffects ?? []) {
+    if (w.on.has(peer.id)) continue;
+    w.on.add(peer.id);
+    add.push(agedOp(w.op, w.at, now));
+  }
+  if (add.length > 0) peer.peer.sendEvent('AvatarActiveSpells', { id: p.id, add, remove: [] });
+}
+function noteWorldEffects(ctx: StateCtx, p: Player, from: Player, add: readonly ActiveOp[], remove: readonly ActiveOp[]): void {
+  const list = (p.worldEffects ??= []);
+  for (const op of remove) {
+    const w = dropWorldEffect(p, op.id);
+    for (const id of w?.on ?? []) {
+      const peer = id === from.id ? undefined : ctx.roster.get(id);
+      if (peer?.system === true) peer.peer.sendEvent('AvatarActiveSpells', { id: p.id, add: [], remove: [{ key: w!.op.key, id: op.id }] });
+    }
+  }
+  for (const op of add) {
+    if (list.length >= MAX_LIVE_ACTIVES) list.shift();
+    p.worldEffectNo = (p.worldEffectNo ?? 0) + 1;
+    list.push({ op: { ...op, key: `w:${p.worldEffectNo}` }, at: Date.now(), on: new Set([from.id]) });
+  }
+  if (add.length > 0) for (const peer of ctx.peersNear?.(p.cellKey) ?? []) sendEffectsToPeer(p, peer);
+}
+/** One instance of `id` that the world put on `p` is over; the oldest, as the bodies drop them. */
+function dropWorldEffect(p: Player, id: string): NonNullable<Player['worldEffects']>[number] | undefined {
+  const i = p.worldEffects?.findIndex((w) => w.op.id === id) ?? -1;
+  return i < 0 ? undefined : p.worldEffects!.splice(i, 1)[0];
 }
 
 // WHAT THE WORLD DID TO THE AVATAR, from the peer (global.lua avatarEffectsTick): spells the
@@ -3563,6 +3606,7 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
     // never stored (a stat modifier is not saved; a relog starts at zero and the peer reports again).
     const absorb = absorbReportOf(e.get('absorb'));
     if (absorb) p.peer.sendEvent('SelfAbsorb', absorb);
+    noteWorldEffects(ctx, p, sender, add, remove);
     if (add.length > 0) { p.peerActiveIds ??= new Set(); for (const op of add) if (p.peerActiveIds.size < 256) p.peerActiveIds.add(op.id); }
     if (add.length > 0 || remove.length > 0) p.peer.sendEvent('SelfActiveSpells', { add, remove });
   }

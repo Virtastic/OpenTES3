@@ -178,7 +178,7 @@ export function mergeLossy(older: Buffer, newer: Buffer, tally?: { superseded: n
   if (edges) for (const [at, flags, anim] of edges) { out[at + MOVE_FLAGS_AT] = flags; out[at + MOVE_ANIM_AT] = anim; }
   return out;
 }
-import { handleAvatarBlow, handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory, settleHeldReputation, judgeHeldStatRaises } from '../core/playerstate';
+import { handleAvatarBlow, handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendEffectsToPeer, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory, settleHeldReputation, judgeHeldStatRaises } from '../core/playerstate';
 import type { WorldState } from '../core/worldstate';
 import type { Combat } from '../core/combat';
 import type { Downed } from '../core/downed';
@@ -3392,6 +3392,7 @@ export class Connection implements Peer {
       this.ctx.peerQuarantine?.wrap(peerRegion ?? 'world', this.player.peer); // OT3-278
       // OT3-391: outermost, so an id it leaves out never counts as a message in flight.
       this.ctx.peerGuard?.wrap(this.player.peer);
+      for (const p of this.ctx.roster.inWorld()) if (p.system !== true) sendEffectsToPeer(p, this.player, true); // finding 865
       // Put it to work NOW rather than on the next 5s tick: until it has been given anchors
       // it holds nothing, and every player already here is watching a loading screen until
       // it does. That pass is also what announces readiness — server.ts owns the signal,

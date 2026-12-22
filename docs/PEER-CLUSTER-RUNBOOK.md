@@ -253,12 +253,12 @@ nothing):
 4. **A body on every peer.** Each engine keeps an avatar of every player, parked in cells it has
    not loaded. Cost per slot and the behaviour of an avatar teleported into an unloaded cell at a
    handover are engine questions.
-5. **Active spell effects are not handed over.** The owner's client re-sends them on SimReady
-   only; a Fortify or Shield cast before a crossing may be missing on the new peer's body until
-   recast. Position is unaffected (the client owns it).
-6. **Hit credit across a boundary.** A creature chased onto another slot's cell is handed over
-   with its fight (`ActorHandoff`), but the list of who hit it lives on the old engine: a kill on
-   the new one credits the hitters seen there (the server's own fight record still counts).
+5. **Active spell effects: handed over since finding 865, not run.** Every slot hears the player's own effects as they
+   begin and end. What others put on a player (a friend's Shield, an enemy's Drain) is told to each slot that starts
+   to drive the body, with the time it has run. A body parked in a cell the slot has not loaded takes them once the
+   cell is loaded. s2015 reads the engine's own list after a restart; a crossing needs a harness with two slots.
+6. **Hit credit across a boundary: closed by finding 860, not run.** The server keeps who struck an NPC, and the
+   kill counts them on whichever slot it dies.
 7. **World-class scripts run on every slot.** The new-game scripts run once (tested); global
    scripts in the world's list run on each engine, and a world global written by two engines is
    settled by per-name sequence (last accepted wins). No case is known to diverge; none was run.
@@ -288,9 +288,11 @@ cost are the maintainer's decisions.
 | area | state |
 |---|---|
 | **Borders: companions and fights** | Fixed in code (finding 615), never run on a real engine: whom an NPC follows or fights goes with it |
-| **Borders: spell effects on a player** | Section 6 point 5 is wrong on the wire: every slot hears each effect when it starts and when it ends, wherever the player stands (`peercluster.test.ts`). **Unchecked:** whether a real engine applies it to a body parked in a cell that slot has not loaded |
-| **Borders: who hit an NPC** | **Open.** The list stays on the old slot, so a kill just after a crossing can credit fewer players. The server's own fight record still counts |
-| **Borders: a guard's arrest** | **Open, by reading only.** A running fight is repeated to the new slot, a pursuit to arrest is not: the guard may give up at the border |
+| **Borders: spell effects on a player** | Fixed in code (finding 865), never run on a real engine: section 6 point 5 |
+| **Borders: who hit an NPC** | Fixed in code (finding 860), never run on a real engine |
+| **Borders: a guard's arrest** | Fixed in code (finding 863), never run on a real engine: a chase to arrest is repeated to the new slot like a fight |
+| **Borders: private copies** | Fixed in code (finding 864), never run on a real engine: place, fight, mood and effects of a quest fight's copy go with it |
+| **Borders: a spell or arrow in the air** | By reading only: the real one flies in the engine that fired it. If that engine dies it is a miss. What it does to somebody who crosses meanwhile was not looked at |
 | **Borders: doors, locks, the dead** | No defect: a slot asks for the cell's record when it is granted the cell (`actors.lua`), and that answer carries the private quest copies |
 | **Parties split over slots** | Works by design: members in one patch share a slot, members in different patches do not need to. Companions follow since finding 615. Not run |
 | **World scripts** | Low risk in the retail game. Of 116 global scripts, 114 belong to a character and are not run by the peer when script classes are on; the other two are new-game scripts and run once (tested). A script started on one slot is stored but not told to slots already running; they get it at their next restart. With script classes off this matters more: turn them on first |
@@ -303,7 +305,7 @@ cost are the maintainer's decisions.
 
 | stage | what | brings | needs |
 |---|---|---|---|
-| 0 | Close the open border row that changes a kill: who hit an NPC. Look at the arrest and at effects on a parked body | a crossing nobody notices | code and tests, no go-ahead |
+| 0 | Done in code on 2026-12-22 (findings 860, 863, 864, 865) | a crossing nobody notices | the peer image, then stage 1 |
 | 1 | The bot runs of `CAPACITY-2026-11-16.md` section 8, then `--stage2` (a slot killed on purpose) | the numbers for every stage below | an idle laptop, one peer image |
 | 2 | A browser run with 3 slots: walk a companion over a border, fight over it, cross under a Shield, kill a slot with a player in it, and the journey scenarios | proof that players do not see it | a harness switch for `[simPeer.cluster]` (does not exist) |
 | 3 | Live, 3 slots and no spare, `maxPlayers` unchanged | about 24 separate areas at full speed instead of 8 | the maintainer's yes, about 3 GB for the container, one core a slot |

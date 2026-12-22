@@ -1169,6 +1169,10 @@ local function avatarEffectsTick(now)
                     local own = reconcile.ownerInstance(known[sp.id], cid, p.obj.id)
                     if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil and own then
                         ownerSeen[sp.activeSpellId] = sp.id
+                        if M.effectsSay[id] then
+                            local e = (sp.effects or {})[1]
+                            M.effectsSay[id][#M.effectsSay[id] + 1] = tostring(sp.id) .. ' ' .. guard.int(e and e.durationLeft) .. 's'
+                        end
                     end
                     if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil
                         and not own then
@@ -1213,6 +1217,13 @@ local function avatarEffectsTick(now)
                     end
                 end
                 avatarOwnerEffectsSeen[id] = ownerSeen
+                -- One line per new body (finding 865): what the ENGINE has running on it, and for how long yet.
+                local say = M.effectsSay[id]
+                if say and #say > 0 then
+                    table.sort(say)
+                    print('[mp] avatar #' .. guard.int(id) .. ' carries on under: ' .. table.concat(say, ', '))
+                    M.effectsSay[id] = nil
+                end
             end
             -- OT3-1063 (finding 264): the caster's half of this player's Absorb hits (combat.lua).
             if M.absorbReport then
@@ -2062,10 +2073,16 @@ M.avatarItemStatesTick = avatarItemStatesTick
 M.ownerActive = ownerActive
 M.visibleEffectIndexes = visibleEffectIndexes
 M.effectFxOf = effectFxOf
--- OT3-1063 (finding 013): on an observer, what each player is under as the server last said
--- (id -> { op key -> op }), and the puppets that must be given it again (a body spawned or rebuilt).
+-- OT3-1063 (finding 013): what each player is under as the server last said (id -> { op key -> op }),
+-- and the bodies that must be given it again (spawned, rebuilt; on the peer: not simulated yet, finding 865).
 M.observedActives = {}
 M.activesReplay = {}
+M.effectsSay = {} -- id -> list: say what runs on this body at the next effects beat
+--- True while this engine runs the body's effects: it stands in a loaded cell.
+function M.simulated(obj)
+    for _, a in ipairs(world.activeActors) do if a.id == obj.id then return true end end
+    return false
+end
 M.withoutBarCarried = withoutBarCarried
 M.rolledMagnitudes = rolledMagnitudes
 M.avatarSpellsReported = avatarSpellsReported

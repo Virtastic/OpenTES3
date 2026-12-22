@@ -224,6 +224,10 @@ export interface Player {
   // OT3-278 (state F1): record ids the PEER put on this avatar this session (AvatarEffectsBatch),
   // so the persisted copy (PlayerActivesSave) may name an NPC's curse the player never owned.
   peerActiveIds?: Set<string>;
+  // Finding 865: the effects the WORLD has running on this avatar (a friend's Shield, an enemy's Drain), since
+  // when, and the peers (player ids) whose body of this player has them: a peer that takes over is told.
+  worldEffects?: { op: { key: string; id: string; effects?: number[]; mags?: number[] }; at: number; on: Set<number> }[];
+  worldEffectNo?: number;
   // Sliding-window budget for CLIENT-asserted restoration while the peer owns this player's
   // bars (potions, rest, self-heal -- all still client-side until the intent tier). Without a
   // bound, "a raise is a restoration" is an immortality exploit: a modified client claims full
