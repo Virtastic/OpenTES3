@@ -584,6 +584,16 @@ export function withoutPrivateSpawns(body: Record<string, JsLike>, doc: CellDoc,
   return { ...body, placed: (body['placed'] as { netId: number }[]).filter((p) => !gone.has(p.netId)) as unknown as JsLike };
 }
 
+/** OT3-1063 finding 705: the sim peer builds a private spawn it has no body of from this row, and it has
+ *  to stand under its world's key there, as the first one did (QuestSpawn `phase`): untagged, everybody's
+ *  avatar met it, and it attacked players who cannot see it. */
+export function withOwnKeys(body: Record<string, JsLike>, doc: CellDoc): void {
+  const rows = Object.values(doc.placed).filter((p) => p.actor === true && p.owner !== undefined);
+  if (rows.length === 0) return;
+  const keys = new Map(rows.map((p) => [p.netId, WorldState.ownKey(p.owner!.charId)]));
+  body['placed'] = (body['placed'] as { netId: number }[]).map((p) => { const k = keys.get(p.netId); return k === undefined ? p : { ...p, phase: k }; }) as unknown as JsLike;
+}
+
 /** OT3-805: the phase keys a sim peer's summon inherited from its summoner (ObjectSpawnRequest
  *  `phases`), bounded; undefined = none (it is in every phase, as before). */
 const MAX_SPAWN_PHASES = 32;
@@ -3142,6 +3152,7 @@ export class WorldState {
       // A private spawn from before a restart is built again by the new engine from its row, and
       // swept by its own rule (OT3-278, sendCellState).
       if (keep !== undefined && p.owner) { p.engine = keep; continue; }
+      if (this.waitsForOwner(key, p, doc)) { delete p.engine; continue; } // finding 705
       delete doc.placed[key];
       delete doc.moved[key];
       this.privateSpawns.delete(key); // finding 481: a purged body is not a live one
@@ -3156,6 +3167,15 @@ export class WorldState {
       this.cells.markDirty(cellKey);
       log('info', 'world.named_actors_purged', { cellKey, n });
     }
+  }
+
+  /** OT3-1063 finding 705: a private spawn that waits for its owner (a living hunter their quest counts,
+   *  636; the pet that follows them, 270) also waits for the next engine. Its row went with the peer's
+   *  connection: at a crash, and at every clean stop of the server, whose peers leave before the save. */
+  private waitsForOwner(key: string, p: CellDoc['placed'][string], doc: CellDoc): boolean {
+    if (!p.owner || doc.actorDeaths?.[key] !== undefined) return false;
+    return this.countsForCharacter?.(p.recordId.toLowerCase()) === true
+      || ownPrivateSpawnClaim(p.owner, this.followedBy.get(key)?.charId ?? doc.follows?.[key]?.charId ?? '');
   }
 
   /** A named runtime actor is gone from the record: every viewer's copy goes, and the body on every
@@ -8136,7 +8156,7 @@ export class WorldState {
       const body = !player.system && this.shareCellBase && viewerFree(doc, rows, withMv ? ownMv : undefined, facts, arrivals)
         ? this.sharedCellBase(cellKey, doc, deaths, withMv)
         : cellStateBody(cellKey, doc, deaths, withMv, rows, ownMv, facts, arrivals, player.system ? undefined : this.corpseIn(cellKey), rows !== viewer, this.staleSharedLocal);
-      if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
+      if (player.system) { this.withPeerView(cellKey, body); withOwnKeys(body, doc); } // OT3-206 phases, OT3-268 variants, finding 705
       player.peer.sendEvent('WorldCellState', player.system ? body
         : withoutPrivateSpawns(this.followerPacks?.inCellState(player, cellKey, body) ?? body, doc, viewer, this.avatarPhaseKey(player, cellKey)));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
@@ -8383,7 +8403,7 @@ export class WorldState {
         const overlays = this.phaseOverlays?.(cellKey);
         if (!overlays && !this.variants.hasAny(cellKey)) return body;
         let b = groups.get('\0peer');
-        if (!b) { b = cellStateBody(cellKey, doc, deaths, false); this.withPeerView(cellKey, b, overlays); groups.set('\0peer', b); }
+        if (!b) { b = cellStateBody(cellKey, doc, deaths, false); this.withPeerView(cellKey, b, overlays); withOwnKeys(b, doc); groups.set('\0peer', b); }
         return b;
       }
       const facts = this.factsFor(p, cellKey);

@@ -15,8 +15,8 @@
   and past the 15 minutes. It is dropped after 60 days. A dead one, and any other script's spawn (an
   assassin, a summoned guard), goes as before. In the retail files this is `skaal_hunter`,
   `skaal_tracker`, `skaal_tracker2`, `skaal_tracker3` and `werewolf_bearhunt`.
-- **Not fixed:** a party follower's spawns stand in the leader's world. When the leader leaves in the
+- **Fixed later (finding 704):** a party follower's spawns stand in the leader's world. When the leader leaves in the
   middle of the hunt, the follower no longer sees the ones their own script placed (Plane ticket, see
   `docs/quest-audit/bloodmoon.md`).
 - **Proof:** `server/test/bloodmoon-huntsurvives.test.ts` (wired; seen failing: the living hunter was
-  deleted). The restart was read, not tested. Needs a peer rebuild (server). Not played. Plane OT3-2090.
+  deleted). The restart was read, not tested, and was wrong: finding 705. Needs a peer rebuild (server). Not played. Plane OT3-2090.

@@ -2212,6 +2212,8 @@ handlers.MP_ObjectPlace = function(data)
             print('[mp] net actor unresolvable: ' .. tostring(data.recordId))
             return
         end
+        -- Finding 705: a private spawn the peer builds from the record stands in its world's phase, as the first did.
+        if mp.isSystem() and type(data.phase) == 'string' and mp.setRefPhases then pcall(mp.setRefPhases, obj, { data.phase }) end
         local cellArg = data.cellKey and (data.cellKey:match('^%-?%d+,%-?%d+$') and '' or data.cellKey)
         if not cellArg then
             local player = deps.playerFn()
