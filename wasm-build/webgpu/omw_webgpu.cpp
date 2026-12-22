@@ -37,6 +37,7 @@
 #include <webgpu/webgpu.h>
 
 #include "wg_adapter.hpp"
+#include "wg_losttrail.hpp"
 #include "wg_api.hpp"
 #include "wg_device.hpp"
 #include "wg_rtscope.hpp"
@@ -359,6 +360,7 @@ namespace
         g.state = State::Lost;
         omw::wg::hiddenGlLoud();
         std::printf("[gpu] device lost reason=%d: %s\n", static_cast<int>(reason), msg.c_str());
+        std::printf("[gpu] at the loss: %s\n", omw::wg::lost::gTrail.describe(emscripten_get_now()).c_str());
         notifyPageLost(static_cast<int>(reason), msg);
     }
 

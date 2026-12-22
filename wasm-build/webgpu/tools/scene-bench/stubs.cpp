@@ -83,6 +83,7 @@ H(WGPUShaderModule, wgpuDeviceCreateShaderModule, WGPUDevice, const WGPUShaderMo
 H(WGPUTexture, wgpuDeviceCreateTexture, WGPUDevice, const WGPUTextureDescriptor*)
 V(wgpuPipelineLayoutRelease, WGPUPipelineLayout)
 V(wgpuQueueSubmit, WGPUQueue, size_t, const WGPUCommandBuffer*)
+WGPUFuture wgpuQueueOnSubmittedWorkDone(WGPUQueue, WGPUQueueWorkDoneCallbackInfo) { return {}; }
 // OT3-1025: every byte written to a buffer (the uniform ring, geometry, indices) folded into one
 // checksum, printed at exit: two builds of the scene that must write the same uniform bytes
 // (bench A/B) print the same number.

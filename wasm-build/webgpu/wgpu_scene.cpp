@@ -19,6 +19,7 @@
 #include "wg_api.hpp"
 #include "wg_arena.hpp"
 #include "wg_gui.hpp"
+#include "wg_losttrail.hpp"
 #include "wg_perf.hpp"
 #include "wg_rtscope.hpp"
 #include "wg_uniforms.hpp"
@@ -4313,6 +4314,17 @@ namespace OmwWgpu
         WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(I.encoder, nullptr);
         wgpuQueueSubmit(omw::wg::queue(), 1, &cmd);
         omw::wg::rtguard::frameSubmitted(); // OT3-1822
+        if (omw::wg::lost::gTrail.submitted({ I.frameSerial, emscripten_get_now(), I.stats.draws, I.stats.passes,
+                I.pipelineStats.created - I.createdAtFrameStart }))
+        {
+            WGPUQueueWorkDoneCallbackInfo done = {};
+            done.mode = WGPUCallbackMode_AllowSpontaneous;
+            done.callback = [](WGPUQueueWorkDoneStatus status, WGPUStringView, void*, void*) {
+                if (status == WGPUQueueWorkDoneStatus_Success)
+                    omw::wg::lost::gTrail.finished(emscripten_get_now());
+            };
+            wgpuQueueOnSubmittedWorkDone(omw::wg::queue(), done);
+        }
         if (const int slot = I.occlusion.submitted(); slot >= 0)
         {
             WGPUBufferMapCallbackInfo cb = {};
