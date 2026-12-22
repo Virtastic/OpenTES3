@@ -4457,7 +4457,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     casts: () => { for (const p of roster.humansInWorld()) castCheck.sweep(p); },
     progress: () => { for (const p of roster.humansInWorld()) progressCheck.sweep(p); },
     awayLeads: () => { social.sweepAwayLeads(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
-    busy: () => { busy.sweep((id) => roster.get(id)); }, variants: () => { world.sweepVariants(); }, privateSpawns: () => { world.sweepPrivateSpawns(); },
+    busy: () => { busy.sweep((id) => roster.get(id)); }, variants: () => { forks.readHealth(); world.sweepVariants(); }, privateSpawns: () => { world.sweepPrivateSpawns(); },
     escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); }, respawnDead: () => { respawnDead.sweep(); },
   }), 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —

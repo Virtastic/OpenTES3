@@ -273,13 +273,21 @@ export class PhaseForks {
 
   get woundCount(): number { return this.wounds.size; }
 
-  /** OT3-363: the kept wounds of this attacker's opponent, if the fight is resumed in time. */
-  private takeWound(charId: string, cellKey: string, refKey: string): { c: number; b: number } | undefined {
-    const k = `${charId}|${cellKey}|${refKey}`;
-    const w = this.wounds.get(k);
-    if (!w) return undefined;
-    this.wounds.delete(k);
-    return w.until > this.now() ? w.hp : undefined;
+  /** OT3-363: a fight dropped a few minutes ago resumes with the wounds it left: the health the copy is
+   *  stood up with, the lower of those and `req.hp` (the withheld blow is already in it). Finding 689:
+   *  the wounds of everybody who goes into the fight, not only of who strikes first: a friend who came
+   *  back with them and struck before they did met the opponent whole. */
+  private seeded(who: string[], req: ForkRequest): { seed?: VariantStats } {
+    let kept: { c: number; b: number } | undefined;
+    for (const c of new Set(who)) {
+      const k = `${c}|${req.cellKey}|${req.refKey}`;
+      const w = this.wounds.get(k);
+      this.wounds.delete(k);
+      if (w && w.until > this.now() && !(kept && kept.c <= w.hp.c)) kept = w.hp;
+    }
+    const hp = kept ? { c: Math.min(kept.c, req.hp?.c ?? kept.c), b: req.hp?.b ?? kept.b } : req.hp;
+    if (kept) log('info', 'phase.fork_wounds_kept', { charId: who[0], cellKey: req.cellKey, refKey: req.refKey, hp });
+    return hp ? { seed: { hp } } : {};
   }
 
   private keepWounds(f: Fork, a: ForkActor): boolean {
@@ -366,12 +374,6 @@ export class PhaseForks {
       }
     }
 
-    // OT3-363: a fight dropped a few minutes ago resumes with the wounds it left: the opponent starts
-    // at the lower of the two healths (the withheld blow is already in req.hp).
-    const kept = this.takeWound(p.charId, req.cellKey, req.refKey);
-    const hp = kept ? { c: Math.min(kept.c, req.hp?.c ?? kept.c), b: req.hp?.b ?? kept.b } : req.hp;
-    if (kept) log('info', 'phase.fork_wounds_kept', { charId: p.charId, cellKey: req.cellKey, refKey: req.refKey, hp });
-    const seed: VariantStats | undefined = hp ? { hp } : undefined;
     // OT3-540/547: a blow (not a script's StartCombat) is the player striking first; the new
     // variant replays it, with the assault report unless [phases] forkAssaultCrime is off.
     const blow: BlowOpts = req.blow === true && req.allyOf === undefined ? { struck: p.id, crime: this.deps.assaultCrime?.() ?? true } : {};
@@ -385,7 +387,7 @@ export class PhaseForks {
       }
       this.deps.beforeFight?.(p, actorId);
       const weaken = this.deps.weaken?.(actorId, running.members); // OT3-900
-      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...blow, ...this.poseOf(cur), ...(seed ? { seed } : {}), ...(weaken ? { weaken } : {}) });
+      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...blow, ...this.poseOf(cur), ...this.seeded([p.charId, ...running.members], req), ...(weaken ? { weaken } : {}) });
       if (!v.ok) { this.rollback(join, req.cellKey, req.refKey, running.id); return this.capped(p, req, v.reason ?? 'variant_refused'); }
       running.actors.set(req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live' });
       count(req.allyOf !== undefined ? 'ally_joined' : 'joined');
@@ -418,7 +420,7 @@ export class PhaseForks {
     if (phase === undefined) { this.rollback(uniq, req.cellKey, req.refKey, id); return this.capped(p, req, 'not_admitted'); }
     this.deps.beforeFight?.(p, actorId);
     const weaken = this.deps.weaken?.(actorId, uniq); // OT3-900
-    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { combat: p.id, ...blow, ...this.poseOf(cur), ...(seed ? { seed } : {}), ...(weaken ? { weaken } : {}) });
+    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { combat: p.id, ...blow, ...this.poseOf(cur), ...this.seeded([p.charId, ...uniq], req), ...(weaken ? { weaken } : {}) });
     if (!v.ok) {
       this.rollback(uniq, req.cellKey, req.refKey, id);
       // A cell with MAX_VARIANTS_PER_CELL forks already is as full as a capped budget.
@@ -742,6 +744,14 @@ export class PhaseForks {
     log('info', 'phase.fork_rekeyed', { id: f.id, cellKey: f.cellKey, phase: from, toPhase: to });
   }
 
+  /** OT3-363: what each opponent has left, for a fight that is dropped. Before world.sweepVariants takes the
+   *  copies nobody stands beside: read after it, the last two seconds of blows were lost (finding 689). */
+  readHealth(): void {
+    for (const f of this.forks.values()) for (const a of f.actors.values()) {
+      if (a.state === 'live') a.hp = this.deps.variantHp?.(f.cellKey, a.refKey, f.phase) ?? a.hp;
+    }
+  }
+
   /** The 2 s pass, after world.sweepVariants: a fight whose variant is gone is abandoned (that
    *  actor goes back to the world: its fact cleared, the original whole), a fork with no fight
    *  left ends, and a `forked` fact no live fork owns (a restart, a write that outlived its
@@ -749,13 +759,13 @@ export class PhaseForks {
   sweep(): number {
     let n = 0;
     this.gather();
+    this.readHealth();
     for (const f of [...this.forks.values()]) {
       let changed = false;
       for (const a of f.actors.values()) {
         if (a.state !== 'live') continue;
         const st = this.deps.variantState(f.cellKey, a.refKey, f.phase);
         if (st === 'live' || st === 'dead') { // a 'dead' report is on its way to onDeath
-          if (st === 'live') a.hp = this.deps.variantHp?.(f.cellKey, a.refKey, f.phase) ?? a.hp; // OT3-363
           continue;
         }
         a.state = 'gone';
