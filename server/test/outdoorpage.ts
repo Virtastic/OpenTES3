@@ -17,7 +17,7 @@ const block = (): string => {
 };
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
-export const pageLib = (): Any => new Function(`${block()}; return { omwOutdoorLooks, omwFxFromSettings, omwFxTelemetry };`)();
+export const pageLib = (): Any => new Function(`${block()}; return { omwOutdoorLooks, omwFxFromSettings, omwFxTelemetry, omwMegapixels };`)();
 export const outdoorLooksOf = (): Record<string, { tiers: string }> => pageLib().omwOutdoorLooks();
 
 /** The settings.cfg the page writes: its text, "Section/key" -> value, and fx = what telemetry would name. */

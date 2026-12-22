@@ -1606,7 +1606,7 @@ function omwBootResourceMarks(entries){
      var jsMb = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : '-';
      var mouse = window.__omwMouse; // the pointer-lock filter's counters (see mouseFilter)
      var line = '[telemetry] fps=' + (frames / secs).toFixed(1) + ' worstFrameMs=' + Math.round(worstGap)
-       + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + ' cores=' + ((window.__omwTier && window.__omwTier.cores) || '-') + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
+       + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + ' cores=' + ((window.__omwTier && window.__omwTier.cores) || '-') + ' mpix=' + omwMegapixels(window.__renderW, window.__renderH) + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
        + omwUsedHeapTelemetry(window.Module) // OT3-1547: MB below the allocator's break ('' on an older engine)
        + omwGpuMemTelemetry(window.__omwRenderer && window.__omwRenderer.chosen) // OT3-1137: '' on WebGL2
        + (window.__omwRendererTelemetry ? window.__omwRendererTelemetry() : '') // OT3-258: '' unless the renderer was opted into
@@ -2867,6 +2867,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    if (ctx.troubled) return 'this tab has lost the graphics card';
    return ctx.mark && ctx.mark === ctx.version ? 'it was not finished here last time' : '';
  }
+ // OT3-2488: the size of the picture in megapixels, one digit (1080p = 2.1), '-' before there is one: a frame rate
+ // says little without it. Rounded, so it does not tell one player's window from another's.
+ function omwMegapixels(w, h){ var mp = (w * h / 1e6).toFixed(1); return +mp > 0 ? mp : '-'; }
  // OT3-1731: the [telemetry] fields for the look: fx= the effects this session really runs
  // (ssao, godrays, volfog, hdr, adapt, filmic, caustics, foam, uwcolor, pbr, gennormals, bloom,
  // vd24k (view distance past 16384), the overhaul's looks (omwOutdoorLooks), igpucap when the iGPU cap
