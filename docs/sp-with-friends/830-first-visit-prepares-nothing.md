@@ -18,8 +18,12 @@
   - WebGL2 because of an old entry: a shader this build lacks is skipped, one that needs clip distances is replaced by its
     plain twin on a card without them, and errors stay in a scope of their own.
 - **Not covered:** the file in the repository is still empty: until s2096 has run and its list is committed, a first visit is as
-  before. Mournhold, the inside of the prison ship and the census office are not on the tour (the
-  step off the ship is). Whether 256 entries hold the whole tour, and how
-  long the preparation takes on a small card, is not measured.
+  before. Whether 256 entries hold the whole tour, and how long the preparation takes on a small card, is not measured.
+  Mournhold is on the full form of the tour only.
+- **What is left without a list** (live version 8093645c, 9 days to 2026-12-22, telemetry lines of 5 s; the first 90 s of play
+  after the first line outdoors, WebGPU, 29 sessions at most): 61 lines have a frame over 250 ms. In 45 of them the game stood
+  still for files for more than half as long as that frame (median frame 0.6 s, the longest 8.5 s with 7.8 s of files); in 6 it
+  made five or more pipelines instead (0.5 to 1.0 s). That version made every pipeline on the spot. This one makes on the spot
+  only the interface and pictures drawn once, and two a frame for the ground and for things already in the picture.
 - **Off switch:** `?wgshipped=0`, or `wgshipped` on the server's `[fx] off` list.
 - **Proof:** `webgpu-shippedlist.test.ts` and the "830" checks of `scene_logic_test.cpp`. Not run in a browser.
