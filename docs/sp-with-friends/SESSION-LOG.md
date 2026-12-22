@@ -2191,3 +2191,18 @@ Next finding 414.
 - **Per-NPC check:** 66 speakers order a follow of the player; 38 can always order it again, 28 have at least one start that cannot (list and limits in the finding). All the NPCs ordered are phase-relevant except Rerlas's rats, which are restartable.
 - Not yet checked: the resumed copy on a real peer (no harness scenario; s1708 is free for it).
 Next finding 415.
+
+## Pass 200 (2026-12-22): finding 414's open items, then the least covered single-player systems; findings 415-419
+
+- **Finding 415 (OT3-1824), fixed:** a staff quest reset now also drops an escort's saved wait in its home cell. factadmin.test.ts (failed first).
+- **s1708 (OT3-1816), written, unrun:** two players, an escort is left behind, waits, and follows again.
+- **Finding 416 (OT3-1855), fixed:** the Exit sends the script notes still behind the 20/s meter; a flood of notes is named in the server log. Lua runner (failed first). Needs finding 435.
+- **Finding 417 (OT3-1861), fixed:** the Mages Guild supply chest (and 356 placed plants, 13 merchants) kept the content file's spelling in the server's rolls. The chest refilled itself while it was looted and nothing was recorded, or items vanished, or takes were refused. Live on 2026-12-20 and -21. organic-roll.test.ts and the Lua runner (failed first). s1709 written, unrun.
+- **Finding 418 (OT3-1880), fixed:** curing a sapped Intelligence at a Temple altar was refused by the magicka restore budget. Live on 2026-12-17. avatarstats.test.ts (failed first).
+- **Finding 419 (OT3-1885), fixed:** each item granted from Lua queued a useless script note. With 417's loop this fits the late story notes of 2026-12-21, the source finding 435 left open. Lua runner (failed first).
+- **Scenarios s1630 and s1682, corrected, unrun:** they looked for a record name in a `c:N:N` key and could not pass.
+- **Read only, no defect found:** the repair of maximum fatigue and magicka at login (a worn or innate Fortify is taken off the saved maximum and the engine puts it back); a refused sale of a quest item (the merchant takes the gold back); the causes accepted for repair, recharge and Disintegrate; the speed limits for Icarian Flight, which has a test. Nine days of live logs hold no movement refusal.
+- **By design, worth a decision:** quest items cannot be dropped, and that includes the Addamasartus slave key. One player tried four times (2026-12-20).
+- **Open, not proven:** common_shoes_01 +1 with no source 15 s after a login (2026-12-21). A refused sale's returned item is logged as `item.unexplained_increase`: the refused drop has a `returned` credit, the refused put has none (observe only).
+- Not reached: alchemy apparatus quality, Slowfall, prison and vampirism beside a friend (earlier passes cover the last two alone), Tribunal/Bloodmoon arrivals.
+Findings 415-419 are used; 420-464 were handed to other agents on this date.
