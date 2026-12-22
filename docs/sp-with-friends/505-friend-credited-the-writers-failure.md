@@ -8,7 +8,8 @@
   between. Since 471 a friend who stood where the writer stood skips nothing, so they were credited the failure, with
   their own patient or escort alive, and the quest was over for them.
 - **Reproduce:** `server/test/questcredit.test.ts` "finding 505". With the retail tables, eight of the nine Legion, Cult
-  and Temple endings tried moved the friend (TT_Compassion 200 did not: it was a choice already).
+  and Temple endings tried moved the friend (TT_Compassion 200 did not: 100, a choice, lies
+  between; only a friend already at 100 got it).
 - **Who:** a party member on the same stage, near the writer. **Severity:** high (the quest fails for good for somebody
   who did nothing). 471 is not live yet, so no player has met it in this form.
 - **Fix:** the scanner lists the endings every line of which needs somebody dead whom a lower ending does not need

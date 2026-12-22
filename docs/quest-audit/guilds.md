@@ -2,7 +2,8 @@
 
 Every quest of the Fighters Guild (32), Mages Guild (34), Thieves Guild (31), Morag Tong (49) and the vampire clans
 (13): 159 quests, plus the 4 guild rank-ups and 3 readmissions the planner generates. Ids and stage numbers only. The
-Great Houses are in [houses-handover.md](houses-handover.md); the Temple (tt_, 31) has no per-quest audit yet.
+Great Houses are in [houses-handover.md](houses-handover.md); the Legion, Cult and Temple are in
+[imperial-misc.md](imperial-misc.md).
 
 ## Result
 
