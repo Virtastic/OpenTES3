@@ -8,8 +8,7 @@
 //     fine left the purse once, and the guard, spoken to again, offers no jail-or-resist menu.
 // RETAIL DATA + sim peer + TEST_HOOKS. Unrun at commit time (node --check only).
 import assert from 'node:assert/strict';
-import { bot, choose } from './_dialogue.mjs';
-import { snapBeside } from './_realfight.mjs';
+import { bot, choose, talkTo } from './_dialogue.mjs';
 
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 10 * 60_000;
@@ -38,12 +37,12 @@ export default async function run(ctx) {
   assert.equal(await bounty(), String(2 * THEFT), 'two thefts of 35 are a bounty of 70 (finding 560: the first was counted twice)');
 
   const probe = JSON.parse(await a.eval('window.omw.state.actorProbe||"{}"'));
-  const rid = Object.keys(probe).find((r) => probe[r].guard && !probe[r].dead);
+  const posted = (r) => probe[r]?.guard && !probe[r].dead; // a guard of the town, not one of character creation
+  const rid = ['imperial guard', ...Object.keys(probe).filter((r) => !/^chargen/.test(r))].find(posted);
   assert.ok(rid, 'no living guard in -2,-9');
   await a.cmd(`mwscript:${rid}:Player->AddItem gold_001 500`);
-  await snapBeside(ctx, a, probe[rid], 0);
   await ctx.sleep(2_000);
-  const greet = await bot(a, `talk:${rid}`, { timeoutMs: 45_000, what: 'the wanted player talks to the guard' });
+  const greet = await talkTo(ctx, a, rid); // he walks his round: talkTo goes after him
   assert.ok(Array.isArray(greet.choices) && greet.choices.includes(PAY), `no "Pay Gold." in the greeting (choices ${JSON.stringify(greet.choices)})`);
   await choose(a, PAY);
   await a.waitFor('window.omw.state.bounty === "0"', 30_000, 'the fine clears the bounty');
@@ -51,7 +50,7 @@ export default async function run(ctx) {
   assert.equal(await bounty(), '0', 'the paid bounty came back from the server (finding 560)');
   await bot(a, 'bye', { allowFail: true });
   await ctx.sleep(2_000);
-  const again = await bot(a, `talk:${rid}`, { timeoutMs: 45_000, what: 'the same guard, after the fine' });
+  const again = await talkTo(ctx, a, rid);
   assert.ok(!(Array.isArray(again.choices) && again.choices.includes(JAIL)), `the guard still arrests after the fine (choices ${JSON.stringify(again.choices)})`);
   assert.deepEqual(a.luaErrors(), [], 'no Lua error along the way');
   ctx.log('ok: two thefts add up once, and one fine clears them');
