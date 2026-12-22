@@ -1239,6 +1239,7 @@ end
 -- mpSession.placePending is armed with recordPending (Joined with a record) and cleared here once
 -- the record's placement is done: arrived, applied in place, the hold let go, or no spot to go to.
 local function placeDone(why)
+    if kit.ordered then return end -- finding 1241: the server's own move has not landed yet; bootRoomTick says when
     pcall(function()
         local sec = require('openmw.storage').globalSection('mpSession')
         if sec:get('placePending') == true then
@@ -1269,8 +1270,8 @@ end
 local function releaseRestoreHold(why)
     if restoreTarget and restoreTarget.homeSince then
         -- finding 924: a key pressed behind the loading screen, or a correction of the pose in this room, is no
-        -- reason to stay in it.
-        if why == 'controls' or why == 'snap' then return end
+        -- reason to stay in it. Finding 1241: nor is its own door (finding 811), which leads nowhere they know.
+        if why == 'controls' or why == 'snap' or why == 'door' then return end
         mp.set('homeWait', '0')
     end
     placeDone('hold released: ' .. tostring(why))
@@ -1303,6 +1304,7 @@ end
 -- 2026-12-22). A Follow took the fare and brought them back; so did a staff move and /stuck. Every
 -- ordered move calls this first.
 function kit.orderedMove(why)
+    kit.ordered = true -- finding 1241
     releaseRestoreHold(why)
     if pendingRestore then pendingRestore.position = nil end
     if net.playerRecord then net.playerRecord.position = nil end
@@ -1424,13 +1426,14 @@ function kit.bootRoomTick()
     local player = playerScript()
     if not player then return end
     local what = bootRoom.step(bootRoomState, { system = mp.isSystem(), cellKey = shared.cellKeyOf(player.cell), now = core.getRealTime(),
-        joined = net.state == 'Joined', recordPending = pendingRestore ~= nil, positionPending = restoreTarget ~= nil })
+        joined = net.state == 'Joined', recordPending = pendingRestore ~= nil, positionPending = restoreTarget ~= nil, ordered = kit.ordered })
+    kit.ordered = nil
     if what == 'leave' then
         mp.set('homeWait', '1')
         player:teleport('', util.vector3(bootRoom.DEFAULT_START.x, bootRoom.DEFAULT_START.y, 0), { onGround = true })
     elseif what == 'left' then
         mp.set('homeWait', '0')
-        placeDone('default start')
+        placeDone('out of the boot room')
     end
 end
 

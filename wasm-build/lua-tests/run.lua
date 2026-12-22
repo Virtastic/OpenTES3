@@ -28491,7 +28491,7 @@ do
     local e = s and g:find('\nend\n', s, true)
     return s and e and g:sub(s, e + 4) or ''
   end
-  local src = 'local mp, print, playerScript, shared, teleportPlayerTo, RESTORE_EPSILON = ...\nlocal restoreTarget\n'
+  local src = 'local mp, print, playerScript, shared, teleportPlayerTo, RESTORE_EPSILON = ...\nlocal restoreTarget\nlocal kit = {}\n'
     .. cut('dist3') .. cut('placeDone') .. cut('releaseRestoreHold') .. cut('newGameScriptMove') .. cut('releaseHoldForScriptMove')
     .. 'return releaseHoldForScriptMove, function(t) restoreTarget = t end, function() return restoreTarget end\n'
   local chunk = loadstring(src)
@@ -33238,6 +33238,88 @@ do
   package.loaded['scripts.mp.bootroom'], package.loaded['scripts.mp.bootquiet'] = nil, nil
 end
 
+print('finding 1241: a respawn, a Follow or an invite that reaches a player still in the boot room stands')
+do
+  package.loaded['scripts.mp.bootroom'] = nil
+  local room = require('scripts.mp.bootroom')
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local function cut(from)
+    local a = g:find(from, 1, true)
+    local b = a and g:find('\nend\n', a, true)
+    return a and b and g:sub(a, b + 4) or ''
+  end
+  local fn, err = loadstring('local kit, restoreTarget, pendingRestore, bootRoomState = { amuletAgain = function() end }, nil, nil, {}\nlocal RESTORE_EPSILON, RESTORE_HOLD_SECONDS = 25, 8\n'
+    .. cut('local function dist3(') .. cut('local function teleportPlayerTo(') .. cut('local function placeDone(') .. cut('function kit.readHomeAhead(')
+    .. cut('function kit.homeHere(') .. cut('local function releaseRestoreHold(') .. cut('function kit.orderedMove(')
+    .. cut('local function restorePositionTick(') .. cut('function kit.bootRoomTick(')
+    .. 'return kit, teleportPlayerTo, restorePositionTick, function(t) restoreTarget = t end, function(r) pendingRestore = r end, releaseRestoreHold, function() return restoreTarget end\n')
+  check('finding 1241: the ordered move and the boot room cut out of global.lua compile', fn ~= nil, tostring(err))
+  local ROOM = { isExterior = false, name = 'Unknown Shipwreck, Cabin' }
+  local function world()
+    local w = { now = 100, state = {}, owed = true }
+    local player = { cell = ROOM, position = { x = 4203, y = 4225, z = 15525 } }
+    function player:teleport(cell, pos) w.move = { cell = cell, pos = pos } end -- the engine keeps the last one asked for
+    local names = {
+      playerScript = function() return player end, print = function() end, net = { state = 'Joined' }, bootRoom = room, toPlayer = function() end,
+      shared = require('scripts.mp.shared'), core = { getRealTime = function() return w.now end },
+      util = { vector3 = function(x, y, z) return { x = x, y = y, z = z } end },
+      parseExteriorKey = function(k) local a, b = tostring(k):match('^(-?%d+),(-?%d+)$'); return tonumber(a), tonumber(b) end,
+      mp = { set = function(k, v) w.state[k] = v end, isSystem = function() return false end, arrived = function() return false end, prefetchArrival = function() end },
+      require = function(n) return n == 'openmw.storage' and { globalSection = function() return { get = function() return w.owed end, set = function(_, _, v) w.owed = v end } end } or require(n) end,
+    }
+    setfenv(fn, setmetatable(names, { __index = SANDBOX_G }))
+    w.kit, w.teleport, w.hold, w.arm, w.queue, w.release, w.target = fn()
+    w.player = player
+    function w.tick() w.now = w.now + 0.1; w.hold(w.now); w.kit.bootRoomTick() end
+    function w.frameEnds() -- the teleport lands
+      if not w.move then return end
+      local m = w.move; w.move = nil
+      player.cell = m.cell == '' and { isExterior = true, gridX = math.floor(m.pos.x / 8192), gridY = math.floor(m.pos.y / 8192) } or { isExterior = false, name = m.cell }
+      player.position = m.pos
+    end
+    return w
+  end
+  local TO = { cellKey = 'balmora, temple', x = 900, y = 800, z = 700 }
+  if fn then
+    -- A long frame: the last of the login's records and the respawn come together. The restore ends with no
+    -- place to go (the ordered move took its spot out), in a room nobody may stay in.
+    local w = world()
+    local record = { position = { cellKey = '-2,-9', x = -10000, y = -70000, z = 300 } }
+    w.queue(record); w.tick(); w.frameEnds()
+    w.kit.orderedMove('respawn'); w.teleport(TO)
+    check('finding 1241: the login record gave up its spot', record.position == nil)
+    w.queue(nil)
+    w.tick(); w.frameEnds()
+    check('finding 1241: the player stands where the server sent them, not at the default start', w.player.position.x == 900, tostring(w.player.position.x))
+    w.tick(); w.frameEnds(); w.tick(); w.frameEnds()
+    check('finding 1241: ...and stays there', w.player.position.x == 900, tostring(w.player.position.x))
+    check('finding 1241: ...and the cell may be announced', w.owed == false)
+
+    -- The usual one: home is still being read when the respawn comes. player.lua announces the cell as soon
+    -- as the placement is no longer owed, and it runs before the move lands.
+    w = world()
+    w.arm({ cellKey = '-2,-9', x = -10000, y = -70000, z = 300, deadline = w.now + 8 }); w.kit.readHomeAhead({ cellKey = '-2,-9', x = -10000, y = -70000, z = 300 })
+    w.target().homeSince = w.now
+    w.tick(); w.frameEnds()
+    w.release('door')
+    check('finding 1241: the cabin door, used behind the loading screen, does not cancel the way home (finding 811)', w.target() ~= nil and w.owed == true)
+    w.kit.orderedMove('respawn'); w.teleport(TO)
+    check('finding 1241: the boot room is not announced while the move is on its way', w.owed == true)
+    w.tick()
+    check('finding 1241: ...nor in the rest of that frame', w.owed == true)
+    w.frameEnds(); w.tick(); w.frameEnds()
+    check('finding 1241: landed: announced from there', w.owed == false and w.player.position.x == 900, tostring(w.owed) .. ' ' .. tostring(w.player.position.x))
+    check('finding 1241: the loading screen is let go', w.state.homeWait == '0')
+
+    -- To a friend who stands in that very cabin, and later in play: nobody is thrown out of it.
+    w = world()
+    w.kit.orderedMove('invite'); w.teleport({ cellKey = 'unknown shipwreck, cabin', x = 4300, y = 4300, z = 15525 })
+    for _ = 1, 3 do w.tick(); w.frameEnds() end
+    check('finding 1241: a friend in that cabin is reached there', w.player.position.x == 4300, tostring(w.player.position.x))
+  end
+  package.loaded['scripts.mp.bootroom'] = nil
+end
+
 print('finding 402: a returning character never announces the default start (cell 0,0) to the server before the restore moves them home')
 do
   package.loaded['scripts.mp.bootquiet'] = nil
@@ -34567,7 +34649,7 @@ do
     local b = a and g:find(to, a + 1, true)
     return a and b and g:sub(a, b - 1) .. to or ''
   end
-  local src = 'local restoreTarget\nlocal RESTORE_EPSILON = 25\nlocal function signalCellLoad() signals.n = signals.n + 1 end\n'
+  local src = 'local restoreTarget\nlocal kit = {}\nlocal RESTORE_EPSILON = 25\nlocal function signalCellLoad() signals.n = signals.n + 1 end\n'
     .. cut('local function dist3(', '\nend\n') .. cut('local function teleportPlayerTo(', '\nend\n') .. cut('local function placeDone(', '\nend\n')
     .. cut('local function releaseRestoreHold(', '\nend\n') .. cut('local function restorePositionTick(', '\nend\n')
     .. cut("\nI.Activation.addHandlerForType(types.Door, guard.hook('global.doorCellLoad'", '\nend))\n')

@@ -25,8 +25,15 @@ end
 -- s = { system, cellKey, now, joined, recordPending, positionPending }. 'leave' once: go to the default start.
 -- 'left' once: gone from there (or it never took hold), so the cell may be announced. Else nil. A player who
 -- walks into that cabin later is a visitor: r is done with after the start.
+--
+-- Finding 1241: s.ordered = the server moved the player this frame (a respawn, a Follow, an invite, staff:
+-- finding 800). The move lands at the frame's end and the last one asked for wins, so 'leave' in that frame
+-- took its place. It is the way out itself: 'left' on the next frame, when the player stands there.
 function M.step(r, s)
-    if r.done or s.system or s.cellKey == nil then return nil end
+    if s.system or s.cellKey == nil then return nil end
+    if s.ordered then r.ordered = true; return nil end
+    if r.ordered then r.ordered, r.done = nil, true; return 'left' end
+    if r.done then return nil end
     if r.leaving then
         if s.cellKey == M.KEY and s.now - r.leaving < M.LEAVE_S then return nil end
         r.done = true
