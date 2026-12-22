@@ -803,7 +803,7 @@ async function main(): Promise<void> {
     // own account until it is let in or the run ends.
     const REDIAL_MS = [5_000, 10_000, 20_000, 30_000];
     const watchClose = (bot: Bot, client: TestClient): void => {
-      void client.closed.then(() => {
+      void client.whenClosed.then(() => {
         if (bot.client !== client) return; // a superseded session
         bot.disconnected = true;
         if (ADMIT_RETRY && !stopping && /SessionDisconnect SERVER_FULL/.test(client.closeInfo)) {
