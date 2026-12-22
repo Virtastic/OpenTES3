@@ -35,7 +35,7 @@ int main()
 {
     MWMP::SpeakerFacts f;
     f.name = "Ajira"; f.race = "Khajiit"; f.cls = "Alchemist"; f.faction = "Mages Guild";
-    f.rank = "Journeyman"; f.nextPcRank = "Apprentice";
+    f.rank = "Journeyman"; f.nextPcRank = "Apprentice"; f.pcRank = "Associate";
     // Retail topic responses (the masters' own capitalisation).
     CHECK(MWMP::fillSpeakerDefines("I'm %Rank rank in %Faction, and I'd think twice", f)
         == "I'm Journeyman rank in Mages Guild, and I'd think twice");
@@ -46,9 +46,13 @@ int main()
     CHECK(MWMP::fillSpeakerDefines("You are now a %NextPCRank in the Imperial Legion. Welcome, %PCName.", f)
         == "You are now a Apprentice in the Imperial Legion. Welcome, %PCName.");
     CHECK(MWMP::fillSpeakerDefines("%PCNextRank", f) == "Apprentice");
+    // Finding 421: %PCRank is the player's rank in the SPEAKER's faction, so the speaker's too
+    // (286 retail topic responses; Trebonius on the disappearance of the Dwarves).
+    CHECK(MWMP::fillSpeakerDefines("Oh? Let me see these books, %PCRank. Oh, yes, of course.", f)
+        == "Oh? Let me see these books, Associate. Oh, yes, of course.");
     // The player's own escapes and the globals are left for the engine's pass.
-    CHECK(MWMP::fillSpeakerDefines("%PCRank %PCName %PCClass %PCCrimeLevel %Cell", f)
-        == "%PCRank %PCName %PCClass %PCCrimeLevel %Cell");
+    CHECK(MWMP::fillSpeakerDefines("%PCName %PCClass %PCRace %PCCrimeLevel %Cell", f)
+        == "%PCName %PCClass %PCRace %PCCrimeLevel %Cell");
     // A fact the record does not give is left as it was.
     MWMP::SpeakerFacts nameOnly; nameOnly.name = "Fargoth";
     CHECK(MWMP::fillSpeakerDefines("%Name of the %Faction", nameOnly) == "Fargoth of the %Faction");
@@ -84,4 +88,18 @@ test('OT3-1088: Journal::addTopicEntry fills the speaker first and builds no act
   srcMatch(body, /Interpreter::fixDefinesDialog\(MWMP::fillSpeakerDefines/);
   // The old path: an entry built with an empty Ptr runs fixDefinesDialog with no actor first.
   srcNoMatch(body, /JournalEntry entry\(topicId, infoId, MWWorld::Ptr\(\)\)/);
+});
+
+// Finding 421: single player answers "%" for a speaker with no faction (InterpreterContext::
+// getPCRank and the rest) and the first rank for a player who is not a member; the response's own
+// faction filter names the faction when the NPC record does not.
+test('finding 421: the speaker facts give the player their rank in the speaker faction', existsSync(JOURNAL) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
+  const src = readFileSync(JOURNAL, 'utf8');
+  const at = src.indexOf('static MWMP::SpeakerFacts speakerFacts(');
+  const body = src.slice(at, src.indexOf('\n    }\n', at));
+  srcMatch(body, /factionId = npc != nullptr && !npc->mFaction\.empty\(\) \? npc->mFaction : info\.mFaction;/);
+  srcMatch(body, /const int current = it == ranks\.end\(\) \? -1 : it->second;/);
+  srcMatch(body, /facts\.pcRank = faction->mRanks\[std::clamp\(current, 0, 9\)\];/);
+  srcMatch(body, /facts\.nextPcRank = faction->mRanks\[std::clamp\(current \+ 1, 0, 9\)\];/);
+  srcMatch(body, /facts\.faction = facts\.rank = facts\.pcRank = facts\.nextPcRank = "%";/);
 });
