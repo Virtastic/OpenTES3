@@ -15695,6 +15695,71 @@ do
   package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.world'] = savedObjects, savedWorld
 end
 
+-- Finding 671: A CONTAINER REWRITE THAT CANNOT SETTLE ENDS. A pass that is not finished runs again
+-- next frame, and one whose list the engine can never hold ran every frame until the page closed,
+-- in every later cell too: an object made and a zero-count item left in the store per frame
+-- (finding 417's chest, live 2026-12-20 and -21: 8 -> 55 ms a frame in 40 minutes). The real
+-- objects.tick, for a minute at 30 fps, on a list with a gold pile (gold always lands as gold_001).
+print('finding 671 objects.lua -- a container rewrite that never settles stops')
+do
+  local savedObjects, savedWorld = package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.world']
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local W = dofile('./wasm-build/lua-tests/frameworld.lua').new()
+  local stores, made = {}, 0
+  local function chestObj(id)
+    local inv = W.inventory()
+    inv.resolve = function() end
+    local obj = { id = id, recordId = 'com_chest_02', contentFile = 'morrowind.esm', isValid = function() return true end,
+      cell = { name = 'Balmora, Guild of Mages', isExterior = false } }
+    stores[obj] = inv
+    return obj, inv
+  end
+  env.types.Weapon = env.types.Weapon or {}
+  env.types.Weapon.TYPE = env.types.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  env.types.Container = env.types.Container or {}
+  env.types.Container.objectIsInstance = function(o) return stores[o] ~= nil end
+  env.types.Container.content = function(o) return stores[o] end
+  env.types.Container.inventory = env.types.Container.content
+  env.types.Actor.objectIsInstance = function() return false end
+  env.world.createObject = function(id, n) made = made + 1; return W.createObject(id, n) end
+  local objects = require('scripts.mp.objects')
+  local R = require('scripts.mp.reconcile')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, ownIdFn = function() return 1 end })
+  local t = 0
+  local function frames(n) for _ = 1, n do t = t + 1 / 30; pcall(objects.tick, t); W.endFrame(); R.nextFrame() end end
+
+  local good, goodInv = chestObj('good')
+  objects.handlers.MP_ContainerState({ ref = good, items = { { id = 'p_restore_magicka_s', n = 5 }, { id = 'misc_soulgem_lesser', n = 3 } } })
+  W.endFrame(); R.nextFrame()
+  frames(60)
+  check('a list the store can hold settles, all of it there', made == 2 and goodInv:countOf('p_restore_magicka_s') == 5
+    and goodInv:countOf('misc_soulgem_lesser') == 3, made)
+
+  made = 0
+  local bad, badInv = chestObj('bad')
+  local list = { { id = 'gold_005', n = 1 }, { id = 'iron_dagger', n = 1 } }
+  objects.handlers.MP_ContainerState({ ref = bad, items = list })
+  W.endFrame(); R.nextFrame()
+  frames(30 * 60)
+  check('a list it cannot hold stops making objects (a minute of frames)', made <= 40, 'objects made: ' .. made)
+  check('... and leaves no pile of dead items in the store', #badInv.items <= 42, 'items in the store: ' .. #badInv.items)
+  check('... with what it could place in it', badInv:countOf('iron_dagger') == 1, badInv:countOf('iron_dagger'))
+  local said = 0
+  for _, line in ipairs(env.mp._calls.prints) do if line:find('container rewrite', 1, true) then said = said + 1 end end
+  check('... said once', said == 1, said)
+
+  -- The server's next word on the same chest starts afresh: a good list after a bad one lands.
+  made = 0
+  objects.handlers.MP_ContainerState({ ref = bad, items = { { id = 'misc_lockpick', n = 2 } } })
+  W.endFrame(); R.nextFrame()
+  frames(60)
+  check('a later list for the same chest is written in full', badInv:countOf('misc_lockpick') == 2 and badInv:countOf('iron_dagger') == 0
+    and badInv:countOf('gold_001') == 0 and made == 1, made)
+  package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.world'] = savedObjects, savedWorld
+end
+
 -- OT3-562: an explicit "X"-> read on the sim peer resolves to the copy of X whose fight the
 -- running script's causer is in, and to the original for everyone else (never a stranger's copy).
 print('OT3-562 explicit references read the reader\'s fork')

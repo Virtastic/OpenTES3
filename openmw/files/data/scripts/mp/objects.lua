@@ -102,6 +102,11 @@ local openRetries = {} -- obj.id -> attempts so far
 local equipPending = {}
 -- Containers whose rewrite is not finished (adds in flight): rerun next frame (backlog R5).
 local containerRedo = {}
+-- Finding 671: a rewrite settles in two or three passes (the adds of one frame are read in the
+-- next). One still not settled after this many has a list this engine can never hold, and ran every
+-- frame until the page closed, wherever the player went: each pass makes an object and leaves a
+-- zero-count item in the store, which every later pass walks (live: 8 -> 55 ms a frame).
+local REWRITE_PASSES = 30
 local reconcile = require('scripts.mp.reconcile') -- global context only (see run.lua)
 -- OT3-278: one-shots that change saved state wait in the outbox until acknowledged.
 local outbox = require('scripts.mp.outbox')
@@ -628,7 +633,16 @@ local function setContainerContents(obj, items)
             inventory = content, items = list, key = 'c:' .. tostring(obj.id), shed = true,
             createObject = function(rid, n) return world.createObject(rid, n) end,
         })
-        if r.pending then containerRedo[obj.id] = { obj = obj, items = items, gen = reconcile.generation() }
+        -- `again`: this call is the tick's next pass of the same list, not a new word from the server.
+        local before = containerRedo[obj.id]
+        local pass = (before and before.again) and before.pass + 1 or 1
+        local settled = not r.pending
+        if not settled and pass >= REWRITE_PASSES then
+            settled = true
+            print('[mp] container rewrite of ' .. guard.rid(obj) .. ' did not settle in ' .. guard.int(pass)
+                .. ' passes; left as it is')
+        end
+        if not settled then containerRedo[obj.id] = { obj = obj, items = items, gen = reconcile.generation(), pass = pass }
         else
             containerRedo[obj.id] = nil
             -- OT3-972: THE ROW'S STATES, ONCE THE COUNTS HAVE LANDED. The objects the reconcile
@@ -3530,8 +3544,9 @@ function objects.tick(now)
         -- Finish container rewrites whose adds have landed since (setContainerContents).
         for id, redo in pairs(containerRedo) do
             if redo.gen < reconcile.generation() then
-                containerRedo[id] = nil
+                redo.again = true
                 if redo.obj:isValid() then setContainerContents(redo.obj, redo.items) end
+                if containerRedo[id] == redo then containerRedo[id] = nil end -- nothing was applied: gone
             end
         end
     end)
