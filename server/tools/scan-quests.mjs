@@ -273,7 +273,8 @@ export function deadCountTally(text) {
  *  numbers or to `( <local> + GetSecondsPassed )`, conditions on `MenuMode`, its own locals,
  *  `"X"->GetCurrentAiPackage` or `GetDistance "X"`; no other statement. Returns the watched ids
  *  (lowercased, sorted, non-empty), or null. The caller requires each to be ordered to follow or
- *  escort the player by dialogue or by a character's own script. */
+ *  escort the player, or moved with Position / PositionCell (finding 495), by dialogue or by a
+ *  character's own script. */
 export function followWatch(text) {
   const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
   const locals = new Set(), watched = new Set();
@@ -1916,8 +1917,10 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
   }
   // Finding 165 (OT3-1639): a watch of a follower that dialogue or the character's own script orders to follow the player.
   const followOrder = (obj) => new RegExp(`(^|\\n)\\s*(?:"${esc(obj)}"|${/\s/.test(obj) ? '(?!)' : esc(obj)})\\s*->\\s*ai(?:follow|escort)(?:cell)?\\b[^\\n]*\\bplayer\\b`, 'i');
-  const ordered = (obj) => results.some((r) => followOrder(obj).test(r.text))
-    || [...db.scripts].some(([sid, st]) => mine(sid) && followOrder(obj).test(st));
+  // Finding 495: ...or that they PositionCell (gadaynScript: the suitor a dialogue-started script stands in the shop).
+  const placeOrder = (obj) => new RegExp(`(^|\\n)\\s*(?:"${esc(obj)}"|${/\s/.test(obj) ? '(?!)' : esc(obj)})\\s*->\\s*position(?:cell)?\\b`, 'i');
+  const ordered = (obj) => [followOrder(obj), placeOrder(obj)].some((re) => results.some((r) => re.test(r.text))
+    || [...db.scripts].some(([sid, st]) => mine(sid) && re.test(st)));
   for (const [id, text] of db.scripts) {
     const a = analysis.get(id);
     if (!(classes[id]?.attachedTo ?? []).length || !a || a.readsPlayer.length) continue;

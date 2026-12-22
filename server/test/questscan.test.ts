@@ -999,3 +999,33 @@ test('finding 165: a watch of a follower dialogue orders to follow the player (d
   assert.deepEqual([c.drulenescript.run, c.drulenescript.analysis.readsPlayer], ['client', ['follow-watch']]);
   assert.equal(c.twinwatch.run, 'world', 'a watch of a guar that follows an NPC, not the player, stays world');
 });
+
+// OT3-1063 (finding 495): EB_Unrequited's gadaynScript sets Gadayn's own eraldilhere / glathelhere
+// once the love interest stands within 512 units, and his last greeting (95 -> 100) reads that local.
+// eraldilScript / glathelScript, started from dialogue, PositionCell them into his shop after ten days:
+// a per-character `moved` fact. The peer's world-class copy measured to the untouched originals, so
+// the local never came and nobody could end the quest. The watch is the character's: client class.
+// A twin watching an NPC only a world script moves, or one nobody moves, stays world.
+test('finding 495: a watch of an NPC a dialogue-started script PositionCells (gadaynScript) is client class', () => {
+  const watch = (name: string, who: string) => `Begin ${name}\nshort here\nshort doonce\nif ( doonce == -1 )\n\treturn\nendif\nif ( GetDistance ${who} <= 512 )\n\tset here to 1\n\tset doonce to -1\nendif\nEnd`;
+  const move = (name: string, who: string) => `Begin ${name}\nshort n\nif ( n == 0 )\n\t"${who}"->PositionCell, 175, -134, -157, 270, "Shop"\n\tset n to 1\nendif\nEnd`;
+  const t = run([[
+    scpt('suitorscript', move('SuitorScript', 'suitor')),
+    scpt('shopwatch', watch('ShopWatch', 'suitor')), npc('shopkeeper', 'ShopWatch'),
+    scpt('resultwatch', watch('ResultWatch', 'placed_npc')), npc('waiter', 'ResultWatch'),
+    scpt('worldmover', move('WorldMover', 'wanderer')), npc('mover', 'WorldMover'),
+    scpt('twinwatch', watch('TwinWatch', 'wanderer')), npc('twin_npc', 'TwinWatch'),
+    scpt('stillwatch', watch('StillWatch', 'stayer')), npc('still_npc', 'StillWatch'),
+    npc('suitor', ''), npc('placed_npc', ''), npc('wanderer', ''), npc('stayer', ''),
+    dial('backup plan', 0), info({ id: '1', actor: 'suitor', text: 'I will come.', result: 'StartScript suitorScript' }),
+    info({ id: '2', actor: 'waiter', text: 'Over here.', result: '"placed_npc"->Position 1 2 3 0' }),
+    cellRefs('Shop', ['shopkeeper', 'waiter', 'mover', 'twin_npc', 'still_npc', 'suitor', 'placed_npc', 'wanderer', 'stayer'].map((id, k): [number, string] => [k + 1, id])),
+  ]]);
+  const c = t.classes;
+  assert.equal(c.suitorscript.run, 'client', 'the mover is dialogue-started');
+  assert.deepEqual([c.shopwatch.run, c.shopwatch.analysis.readsPlayer], ['client', ['follow-watch']]);
+  assert.equal(c.resultwatch.run, 'client', 'moved straight from a dialogue result');
+  assert.equal(c.worldmover.run, 'world');
+  assert.equal(c.twinwatch.run, 'world', 'a watch of an NPC only a world script moves stays world');
+  assert.equal(c.stillwatch.run, 'world', 'a watch of an NPC nobody moves stays world');
+});
