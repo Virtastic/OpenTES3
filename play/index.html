@@ -9491,6 +9491,13 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       window.__omwLoading.show('Reconnecting', 'Putting you back in the world…');
     }
   }
+  // Finding 588: noticeWatch waits for the character, but a connection lost during creation needs its screen
+  // just as much: input is held from the first instant (the hold in the mirror poll).
+  function creationNetWatch(m){
+    var ns = m.netstate == null ? '' : String(m.netstate);
+    if (ns === 'Joined') everJoinedOnce = true;
+    netLostWatch(ns);
+  }
   function noticeWatch(m){
     var ns = m.netstate == null ? '' : String(m.netstate);
     netLostWatch(ns);
@@ -10323,7 +10330,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       settleStarted = true;
       holdUntilSimulated(window.__omwSettleCeilingMs || 300000, { fresh: true, banner: true });
     }
-    if (ready) noticeWatch(m);
+    if (ready) noticeWatch(m); else creationNetWatch(m);
     profileWatch(m);
     // THE PICKER MUST NOT BE BURIED. Holding the boot screen until the world settles assumes
     // the session reaches Joined — but a player who still has to choose a public handle is
