@@ -1,0 +1,89 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1063 finding 461: a friend's "Follow" on the leader's strider, boat or guide trip was refused while the
+// leader talked to somebody at the far end, and any refusal used the offer up: the friend was left behind.
+
+import { unwire } from './helpers';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { FOLLOW_TTL_MS, Social } from '../src/core/social';
+import { SocialStore } from '../src/core/socialstore';
+import type { Player, Roster } from '../src/core/players';
+
+const HOME = '-2,-9', FAR = '2,-7';
+
+function trip() {
+  const store = new SocialStore(':memory:');
+  const players = new Map<string, Player>();
+  const talking = new Set<string>(), fighting = new Set<string>();
+  const sent: { to: string; name: string; body: Record<string, unknown> }[] = [];
+  const clock = { now: 1_700_000_000_000 };
+  const purse = { gold: 1000 };
+  const add = (acct: string): Player => {
+    const p = {
+      id: players.size + 1, name: acct, accountKey: acct, inWorld: true, cellKey: HOME, pose: { x: 0, y: 0, z: 0 },
+      peer: { sendEvent: (name: string, b: Record<string, unknown>) => { sent.push({ to: acct, name, body: unwire(social, b) as Record<string, unknown> }); } },
+    } as unknown as Player;
+    players.set(acct, p);
+    return p;
+  };
+  const roster = {
+    activeForAccount: (a: string) => players.get(a),
+    inWorld: () => [...players.values()],
+    findByName: (n: string) => players.get(n),
+  } as unknown as Roster;
+  const social = new Social({
+    store, roster, displayName: (a) => a, resolveName: (n) => (players.has(n) ? n : undefined),
+    now: () => clock.now,
+    summon: { enabled: false, fareGold: 0, cooldownMs: 0, denyCells: [] },
+    talking: (p) => talking.has(p.accountKey), inCombat: (p) => fighting.has(p.accountKey),
+    chargeGold: (_p, n) => (purse.gold >= n ? ((purse.gold -= n), true) : false),
+  });
+  const lead = add('lead'), friend = add('friend');
+  social.partyInvite(lead, 'friend');
+  assert.equal(social.partyAccept(friend, 'lead'), 'ok');
+  Object.assign(lead, { prevCellKey: HOME, cellKey: FAR, cellChangedAt: clock.now, pose: { x: 10, y: 20, z: 30 } });
+  social.partyTravel(lead, HOME, 14);
+  const go = () => sent.filter((e) => e.to === 'friend' && e.name === 'PartyFollowGo').map((e) => e.body);
+  return { social, lead, friend, talking, fighting, clock, purse, go, done: () => { social.stop(); store.close(); } };
+}
+
+for (const what of ['talking', 'fighting'] as const) {
+  test(`finding 461: the leader ${what} at the far end does not leave the friend behind: they land where the trip ended`, () => {
+    const w = trip();
+    w.lead.pose = { ...w.lead.pose!, x: 900, y: 900, z: 30 }; // walked on, same cell
+    w[what].add('lead');
+    assert.equal(w.social.partyFollow(w.friend, 'lead'), 'ok');
+    const [g] = w.go();
+    assert.deepEqual([g?.cellKey, g?.x, g?.y, g?.z, g?.paid], [FAR, 10, 20, 30, 14]);
+    w.done();
+  });
+}
+
+test('finding 461: a friend refused for a passing reason can say yes again while the offer lasts, and pays once', () => {
+  const w = trip();
+  w.talking.add('friend');
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'not_allowed', 'never out of a conversation (finding 302)');
+  w.talking.delete('friend');
+  w.fighting.add('friend');
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'in_combat');
+  w.fighting.delete('friend');
+  w.purse.gold = 5;
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'cannot_afford');
+  w.purse.gold = 100;
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'ok');
+  assert.equal(w.purse.gold, 86);
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'no_request', 'one offer, one ride');
+  assert.equal(w.go().length, 1);
+  w.done();
+});
+
+test('finding 461: the kept offer still runs out', () => {
+  const w = trip();
+  w.talking.add('friend');
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'not_allowed');
+  w.talking.delete('friend');
+  w.clock.now += FOLLOW_TTL_MS + 1;
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'no_request');
+  w.done();
+});

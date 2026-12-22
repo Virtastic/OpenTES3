@@ -164,6 +164,7 @@ return {
         ["cl.social.fail.PartyFollow.jailed"] = "Not while either of you is in jail.",
         ["cl.social.fail.PartyFollow.no_request"] = "That travel offer has expired.",
         ["cl.social.fail.PartyFollow.no_teleport"] = "You cannot be brought there.",
+        ["cl.social.fail.PartyFollow.not_allowed"] = "Not right now: finish what you are doing first.",
         ["cl.social.fail.PartyFollow.not_online"] = "Your leader is offline.",
         ["cl.social.fail.PartyLeave.not_in_party"] = "You are not in a party.",
         ["cl.social.fail.ReportPlayer.no_reason"] = "Say what happened: a report needs a reason.",

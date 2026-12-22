@@ -62,6 +62,10 @@ local fellowshipInvitesSaid = {} -- fellowship id -> true once toasted
 local factionChannels = {} -- OT3-650: socialchan.factionChannels of the server's FactionChannels
 local finderSeq = 0 -- OT3-73: bumped per PartyFinder so the overlay sees a fresh nudge
 local followSeq = 0 -- OT3-79: bumped per follow prompt
+local lastFollow = nil -- finding 461: the prompt whose card is up
+-- OT3-1063 finding 461: refusals that pass. The server keeps the offer (social.ts partyFollow), so its card
+-- comes back: the page takes a card away as soon as it is clicked.
+local FOLLOW_LATER = { in_combat = true, not_allowed = true, cannot_afford = true }
 local inspectSeq = 0 -- OT3-450: bumped per inspect answer
 local requestsSaid = {} -- same, for friend requests (the snapshot is their only cross-world path)
 local presence = 'friends'
@@ -139,6 +143,7 @@ local SOCIAL_FAIL_BY_OP = {
     PartyFollow = {
         no_request = 'cl.social.fail.PartyFollow.no_request',
         not_online = 'cl.social.fail.PartyFollow.not_online',
+        not_allowed = 'cl.social.fail.PartyFollow.not_allowed',
         cannot_afford = 'cl.social.fail.PartyFollow.cannot_afford',
         in_combat = 'cl.social.fail.PartyFollow.in_combat',
         jailed = 'cl.social.fail.PartyFollow.jailed',
@@ -588,10 +593,11 @@ return guard.script({
         -- OT3-79: the party leader took a strider/boat/guide from here.
         MP_PartyFollowPrompt = function(data)
             followSeq = followSeq + 1
-            mp.set('partyFollow', json.encode({
+            lastFollow = {
                 seq = followSeq, acct = data.leaderAcct, name = data.leaderName, fare = data.fare or 0,
                 summon = data.summon == true, -- OT3-450: they asked us to come to them
-            }))
+            }
+            mp.set('partyFollow', json.encode(lastFollow))
             if data.summon == true then
                 notice(l10n.msg('cl.party.summon_ask', { name = tostring(data.leaderName) }))
             else
@@ -731,6 +737,11 @@ return guard.script({
             -- player's language (its own English table missed most codes and said "Op: code").
             mp.set('socialResult', json.encode({ op = data.op, ok = data.ok, detail = data.detail,
                 text = (not SOCIAL_SILENT[data.op]) and l10n.render(status) or nil }))
+            if data.op == 'PartyFollow' and data.ok ~= true and lastFollow and FOLLOW_LATER[data.detail] then
+                followSeq = followSeq + 1
+                lastFollow.seq, lastFollow.again = followSeq, true
+                mp.set('partyFollow', json.encode(lastFollow))
+            end
             mirror()
             render()
         end,

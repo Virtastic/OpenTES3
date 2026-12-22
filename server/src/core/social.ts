@@ -1612,7 +1612,11 @@ export class Social {
     const me = player.accountKey;
     const offer = this.follows.get(me);
     if (!offer || offer.leader !== leaderAcct || offer.expires < this.d.now()) return 'no_request';
+    // OT3-1063 finding 461: AN OFFER IS USED UP BY THE RIDE, not by a refusal that passes. A yes said in the
+    // middle of a talk or a fight, or a few coins short, used to spend it, and nothing offered the trip again.
+    // Those refusals (below) keep it for the rest of its minute; every other answer ends it here.
     this.follows.delete(me);
+    const later = (why: SocialFailure): SocialFailure => { this.follows.set(me, offer); return why; };
     if (!this.d.store.partyOf(me)?.members.includes(leaderAcct)) return 'not_in_party';
     const leader = this.onlinePlayer(leaderAcct);
     if (!leader?.cellKey || !leader.pose) return 'not_online';
@@ -1625,14 +1629,17 @@ export class Social {
     // gone on -- a second strider or guide, a door into a dungeon or a house locked for the
     // member, a Recall -- the member lands where the TRIP ended, as the member's own ticket would
     // have put them, not wherever the leader went next for the first trip's fare.
-    const moved = offer.dest !== undefined && leader.cellKey.toLowerCase() !== offer.dest.cellKey.toLowerCase();
+    // Finding 461: the same when the leader is still there but talking, fighting or down. That refused the
+    // member's ride because the leader had greeted somebody; their own ticket would have taken them.
+    const moved = offer.dest !== undefined && (leader.cellKey.toLowerCase() !== offer.dest.cellKey.toLowerCase()
+      || this.summonBlocked(leader) !== undefined);
     const land = moved ? offer.dest! : { cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z };
     const why = (moved ? undefined : this.summonBlocked(leader)) ?? this.summonBlocked(player);
-    if (why) return why;
+    if (why) return later(why);
     if (this.summonDenied(land.cellKey)) return 'no_teleport';
     let fare = offer.fare, paid = 0;
     if (fare > 0 && this.d.chargeGold) {
-      if (!this.d.chargeGold(player, fare, offer.summon ? 'summon_fare' : 'party_fare')) return 'cannot_afford';
+      if (!this.d.chargeGold(player, fare, offer.summon ? 'summon_fare' : 'party_fare')) return later('cannot_afford');
       paid = fare; fare = 0;
     }
     // The teleport this asks for is explained (#361), only as a landing on that spot.

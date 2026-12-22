@@ -243,6 +243,7 @@
   "cl.social.fail.PartyFollow.cannot_afford": "You cannot afford the fare.",
   "cl.social.fail.PartyFollow.in_combat": "Not while either of you is fighting or down.",
   "cl.social.fail.PartyFollow.jailed": "Not while either of you is in jail.",
+  "cl.social.fail.PartyFollow.not_allowed": "Not right now: finish what you are doing first.",
   "cl.social.fail.PartyFollow.no_teleport": "You cannot be brought there.",
   "cl.social.fail.PartyFollow.disabled": "Summoning is turned off on this server.",
   "cl.social.fail.SummonRequest.not_in_party": "You can only summon members of your party.",

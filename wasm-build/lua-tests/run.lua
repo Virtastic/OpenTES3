@@ -25235,6 +25235,55 @@ do
   check('the name/letter split keeps every colon in the letter', n == 'Fargoth' and letter == '{"body":"a:b"}')
 end
 
+print('social.lua -- OT3-1063 finding 461: a "Follow" refused for a passing reason brings its card back')
+do
+  local SO = './openmw/files/data/scripts/mp/social.lua'
+  local set, notes = {}, {}
+  local names = {
+    mp = { set = function(k, v) set[k] = v end }, json = { encode = function(t) return t end },
+    notice = function(t) notes[#notes + 1] = t end, l10n = require('scripts.mp.l10n'),
+    followSeq = 0, lastFollow = nil, SOCIAL_SILENT = {}, partyInvites = {}, mirror = function() end, render = function() end,
+    socialText = function(op, ok, d) return tostring(op) .. ':' .. tostring(ok) .. ':' .. tostring(d) end,
+    presence = '', availability = '', status = '',
+  }
+  names.l10n = { msg = names.l10n.msg, render = function(t) return t end }
+  -- both handlers share the module's locals here through one environment
+  local src = io.open(SO):read('*a'):gsub('\r\n', '\n')
+  local function body(from, to)
+    local a = src:find(from, 1, true); local b = a and src:find(to, a, true)
+    return a and b and src:sub(a, b - 1) or ''
+  end
+  local tabs = src:match('(local FOLLOW_LATER = %b{})') or 'local FOLLOW_LATER = {}'
+  local text = tabs .. '\nreturn {\n' .. body('        MP_PartyFollowPrompt = function(data)', '        -- OT3-450: what the server let us see')
+    .. body('        MP_SocialResult = function(data)', '    },\n})') .. '}'
+  local env = setmetatable(names, { __index = _G })
+  local chunk, err = (loadstring or load)(text, 'follow', 't', env)
+  check('finding 461: both handlers are where this test expects them', chunk ~= nil, err)
+  if chunk then
+    if setfenv then setfenv(chunk, env) end
+    local h = chunk()
+    h.MP_PartyFollowPrompt({ leaderAcct = 'p1', leaderName = 'Alice', fare = 14 })
+    check('the first card is a new one', set.partyFollow.seq == 1 and set.partyFollow.again ~= true and #notes == 1)
+    for i, why in ipairs({ 'in_combat', 'in_combat', 'not_allowed', 'cannot_afford' }) do
+      h.MP_SocialResult({ op = 'PartyFollow', ok = false, detail = why })
+      check('refused (' .. why .. '): the same card is up again, marked as a repeat',
+        set.partyFollow.seq == 1 + i and set.partyFollow.again == true and set.partyFollow.acct == 'p1'
+          and set.partyFollow.name == 'Alice' and set.partyFollow.fare == 14, 'seq ' .. tostring(set.partyFollow.seq))
+    end
+    check('...and only the refusals themselves were said', #notes == 5, tostring(#notes))
+    local at = set.partyFollow.seq
+    h.MP_SocialResult({ op = 'PartyFollow', ok = false, detail = 'no_request' })
+    h.MP_SocialResult({ op = 'PartyInvite', ok = false, detail = 'in_combat' })
+    check('an expired offer, or another action refused, brings no card back', set.partyFollow.seq == at)
+  end
+  local pf = io.open('./play/index.html')
+  if pf then
+    local page = pf:read('*a'); pf:close()
+    check('the page shows no second toast for a repeated card',
+      page:find("if (!pfw.again) omwPromptShow({ kind: 'info', text: pageT('page.prompt.follow') });", 1, true) ~= nil)
+  end
+end
+
 print('OT3-650: fellowships -- the client mirrors the roster and invites, and the ops reach the server (socialchan.lua)')
 do
   package.loaded['scripts.mp.socialchan'] = nil

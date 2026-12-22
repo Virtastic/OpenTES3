@@ -10086,7 +10086,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // lock. Now each is a toast (omwPrompt): Y accepts a trade, N dismisses, O opens Social.
       if (pfs && pfs.nudge && pfs.seq > seenFinderSeq){ seenFinderSeq = pfs.seq; sTab = 'friends'; omwPromptShow({ kind: 'info', text: pageT('page.prompt.finder') }); }
       var pfw = pj(m.partyFollow);
-      if (pfw && pfw.seq > seenFollowSeq){ seenFollowSeq = pfw.seq; sTab = 'friends'; omwPromptShow({ kind: 'info', text: pageT('page.prompt.follow') }); }
+      if (pfw && pfw.seq > seenFollowSeq){ seenFollowSeq = pfw.seq; sTab = 'friends';
+        // Finding 461: a card back after a passing refusal is no news: no second toast.
+        if (!pfw.again) omwPromptShow({ kind: 'info', text: pageT('page.prompt.follow') }); }
       // OT3-177: a trade ask is a toast; the trade OPENING (you accepted) brings the card up.
       var tro = pj(m.trade);
       // OT3-952: the trade's end closes the panel the trade opened (omwTradeCardStep).
