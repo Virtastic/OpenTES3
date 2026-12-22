@@ -16,7 +16,7 @@ head, hair and name are the stored ones; a different value is logged as `state.a
 
 ## What happened live
 
-`state.appearance_frozen` `fields:"class"` for SaintVeloth at 11:05, 11:21 and 11:22 UTC on 2026-12-01: each of
+`state.appearance_frozen` `fields:"class"` for Player V at 11:05, 11:21 and 11:22 UTC on 2026-12-01: each of
 that character's joins, and nobody else's in the last 30 hours. Only the class differed, never the race, head or
 hair.
 

@@ -455,7 +455,7 @@ test('OT3-314 harvest / alchemy: an ItemGain credits exactly; a different id sta
 
 test('finding 058: loot taken in a chargen cell (reported nowhere) is likely, never unexplained -- inside, and in the declarations just past the door', () => {
   const s = fresh();
-  // Live, release 6 (2026-12-01 16:24): SaintJiub took the census office's silverware and Firmament
+  // Live, release 6 (2026-12-01 16:24): Player J took the census office's silverware and Firmament
   // book after character creation; declared outside the door, both were unexplained.
   s.observe(P('c3', { cellKey: 'Seyda Neen, Census and Excise Office' }), before(BASE), inv({ ...BASE, misc_imp_silverware_bowl: 2 }), 1000);
   const out = P('c3', { cellKey: '-2,-9', chargenCellLeftAt: 5000 });

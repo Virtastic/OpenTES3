@@ -20,7 +20,7 @@
 
 ## What happened live (release 3c, 2026-12-01, `docker logs opentes3-mp`)
 
-- SaintVeloth (account `outlander-eca886`, a new account with 4 gold) was refused 26 puts in about 40 minutes:
+- Player V (a new account with 4 gold) was refused 26 puts in about 40 minutes:
   - 11:06-11:07 in Seyda Neen (Arrille's): a silverware cup, a book, a candle;
   - 11:39-11:42: a scroll of Divine Intervention three times at the Balmora Mages Guild, then Almsivi
     Intervention, a panacea and Icarian Flight, then Divine Intervention again at Ra'Virr's;

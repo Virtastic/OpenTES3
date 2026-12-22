@@ -19,7 +19,7 @@
 
 ## What happened live (release 6, 2026-12-01, `docker logs opentes3-mp`)
 
-SaintJiub (account outlander-67b21b, invited 16:17) finished creation at 16:24:47 (`character.created`). At 16:24:47.670
+Player J (invited 16:17) finished creation at 16:24:47 (`character.created`). At 16:24:47.670
 `item.unexplained_increase misc_imp_silverware_bowl delta 2` and at 16:24:58 `bk_firmament delta 1`, both declared at
 -2,-9 (just outside the office), the only recent credits the census officer's gold grant and the Directions to Caius
 Cosades. Later the same player's 13-item sale at Arrille's was refused (`contain.put_refused`: probation, finding

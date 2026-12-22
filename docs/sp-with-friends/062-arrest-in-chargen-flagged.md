@@ -19,7 +19,7 @@
 
 ## What happened live (release 6, 2026-12-01, `docker logs opentes3-mp`, read in pass 26)
 
-Vibe (account outlander-ed940c, a new character still in creation: `character.created` came at 17:13:08) took the
+Player B (a new character still in creation: `character.created` came at 17:13:08) took the
 office's goods (bread, eggs, jerky, silverware, bottles, a basket ...), was caught (`quest.crime_client_report` theft
 650, `quest.thief_shout` 17:10:17) and the arrest confiscated them at 17:10:18: 21 `world.confiscated_refused` with
 `reason: not_stolen`, each with a moderation note on the account.

@@ -6,7 +6,7 @@
 -- player.lua sent ClientVisibility at once. A new session starts visible on the server
 -- (connection.ts hidden = false), so a tab that went to the background while the session was
 -- down (a redial, a boot still connecting: the server drops it, conn.binary_before_in_world) or
--- that redialled while hidden (live, 2026-12-01 11:21 and 11:22 UTC: SaintVeloth's background tab
+-- that redialled while hidden (live, 2026-12-01 11:21 and 11:22 UTC: Player V's background tab
 -- dropped and rejoined twice) was judged visible for the whole session: its last pose kept the
 -- run bit, so every friend saw the avatar run on the spot, and it was neither busy nor away.
 -- Now the page's word is kept, and each Joined session is told once that the tab is hidden.

@@ -16,7 +16,7 @@ out the refund for the refused ones and the purse delta to send.
 ## What the live log shows (2026-12-01, Ra'Virr's in Balmora)
 
 ```
-11:45:17.909-.931  contain.put_refused x14 (SaintVeloth, outlander-eca886: plates, cups, the chargen dagger, ...)
+11:45:17.909-.931  contain.put_refused x14 (Player V: plates, cups, the chargen dagger, ...)
 11:45:18.212       world.merchant_gold_refused goldDelta -1 why exceeds_sold mode enforce
 ```
 
