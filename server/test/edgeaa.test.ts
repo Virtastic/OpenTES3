@@ -100,15 +100,15 @@ test('OT3-1068: loadChain appends the pass after the user chain, internal, kept 
   const user = load.indexOf('Settings::postProcessing().mChain.get()');
   const aa = load.indexOf('if (Settings::postProcessing().mEdgeAntialiasing)');
   assert.ok(user > 0 && aa > user, 'after the user chain');
-  srcMatch(load, /std::erase\(mTechniques, edgeAA\);\s*mTechniques\.push_back\(std::move\(edgeAA\)\);/, 'once, last');
+  srcMatch(load, /std::erase_if\(mTechniques, \[\]\(const auto& t\) \{ return isEdgeAntialiasing\(t->getName\(\)\); \}\);[\s\S]*mTechniques\.push_back\(std::move\(edgeAA\)\);/, 'once, last');
   assert.ok(load.indexOf('dirtyTechniques();') > aa, 'before the chain is built');
   srcMatch(load, /\[pp\] edge antialiasing /, 'the line s1068 reads');
   // Internal: not in Lua's getChain or the HUD's list, never saved into 'chain'.
-  srcMatch(body(pp, 'std::shared_ptr<Fx::Technique> PostProcessor::edgeAntialiasingTechnique()'), /loadTechnique\(sEdgeAntialiasingTechnique\);\s*technique->setInternal\(true\);/);
+  srcMatch(body(pp, 'std::shared_ptr<Fx::Technique> PostProcessor::edgeAntialiasingTechnique()'), /loadTechnique\([\s\S]*: sEdgeAntialiasingTechnique\);\s*technique->setInternal\(true\);/);
   srcMatch(body(pp, 'void PostProcessor::saveChain()'), /technique->getDynamic\(\) \|\| technique->getInternal\(\)/);
   // A technique the HUD or Lua enables goes before it.
   const en = body(pp, 'PostProcessor::Status PostProcessor::enableTechnique(');
-  srcMatch(en, /mTechniques\.back\(\)->getName\(\) == sEdgeAntialiasingTechnique[\s\S]*--pos;[\s\S]*mTechniques\.insert\(mTechniques\.begin\(\) \+ pos, technique\);/);
+  srcMatch(en, /isEdgeAntialiasing\(mTechniques\.back\(\)->getName\(\)\) && !isEdgeAntialiasing\(technique->getName\(\)\)\)\s*--pos;[\s\S]*mTechniques\.insert\(mTechniques\.begin\(\) \+ pos, technique\);/);
   const live = body(pp, 'void PostProcessor::setEdgeAntialiasing(bool enabled)');
   srcMatch(live, /enableTechnique\(technique\)/);
   srcMatch(live, /disableTechnique\(technique\)/);
@@ -266,8 +266,10 @@ test('s1068 plan: six fixed views of Seyda Neen and Balmora (+ three extra on hi
   assert.throws(() => m.edgeAaPlan({ views: ['vivec-canton'] }), /unknown view/);
   assert.throws(() => m.edgeAaPlan({ tiers: ['high', 'high'] }), /twice/);
   assert.equal(m.shotName('high', 'seyda-street', 'on'), 'high-seyda-street-on');
-  assert.equal(m.PP_OFF, 'pp:off:edgeaa');
-  assert.equal(m.PP_ON, 'pp:on:edgeaa');
+  // OT3-2069: the pass is toggled by the name the engine gave it.
+  assert.equal(m.techniqueOf([]), 'edgeaa');
+  assert.equal(m.techniqueOf(['[pp] anti-aliasing pass edgeaa', 'x', '[pp] anti-aliasing pass smaa']), 'smaa');
+  assert.deepEqual(m.ppToggle('smaa'), { off: 'pp:off:smaa', on: 'pp:on:smaa' });
   assert.ok(m.runMinutes(p.runs[0]) > m.runMinutes(p.runs[1]));
 });
 
@@ -481,8 +483,8 @@ test('s1068 scenario: toggles the pass live through pp:, checks the HUD with Tog
   const s = readFileSync(join(dir, 's1068-edge-aa.mjs'), 'utf8');
   srcMatch(s, /if \(!measuring\(\)\)/);
   srcMatch(s, /openPass\(ctx, \{ dir: 'edge-aa'/);
-  srcMatch(s, /await toggle\(c, PP_OFF\)/);
-  srcMatch(s, /await toggle\(c, PP_ON\)/);
+  srcMatch(s, /await toggle\(c, PP\.off\)/);
+  srcMatch(s, /await toggle\(c, PP\.on\)/);
   srcMatch(s, /runLine\(ctx, c, 'fargoth', 'ToggleMenus'\)/);
   srcMatch(s, /edgeChange\(b\.img, a\.img, \{ back \}\)/, 'OT3-1283: still pixels only');
   srcMatch(s, /hudCheck\(\{ hudOn, hudOff, bareOn, bareOff, hudOff2, bareOff2 \}\)/, 'OT3-1289');

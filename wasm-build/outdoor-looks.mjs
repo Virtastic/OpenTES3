@@ -132,6 +132,17 @@ export const LOOKS = {
       { name: 'far-street', ...from('inland'), hour: 12, weather: 'clear', region: BC, what: 'from the Seyda Neen street inland to the horizon' },
     ],
   },
+  smaa: {
+    ticket: 'OT3-2069', line: 'web smaa = true', what: 'roof lines, posts, branches and hair without stairs (high tier; before = the pass the game has today). Open the pictures at full size and look along the edges',
+    scenes: [
+      { name: 'edge-roofs', x: -21319, y: -18232, z: 1300, yaw: -5, pitch: 14, hour: 12, weather: 'clear', region: WG, what: 'Balmora from the strider port: the long roof lines and the canal walls' },
+      { name: 'edge-trees', ...from('isles-trees'), hour: 12, weather: 'clear', region: AI, what: 'the hillside north of the saltrice paddy: branches and leaves against the sky' },
+      { name: 'edge-fence', ...from('street'), hour: 12, weather: 'clear', region: BC, what: 'Seyda Neen down the street: the fence, the lamp posts and the eaves against the sky' },
+      { name: 'edge-leaves', ...from('bctree-near'), hour: 12, weather: 'clear', region: BC, what: 'up into a Bitter Coast tree: leaves against the sky' },
+      { name: 'edge-hair', ...from('coast'), npc: { rec: 'fargoth', distance: 110 }, hour: 12, weather: 'clear', region: BC, what: 'Fargoth from close by: his hair and ears against the sky and the water (he may look another way in the second picture)' },
+      { name: 'edge-night', ...from('street'), hour: 23, weather: 'clear', region: BC, what: 'the street again at 23:00: dark roofs against a dark sky' },
+    ],
+  },
   ownstage: {
     ticket: 'OT3-2064', line: 'object paging script state = true', what: 'a stronghold or Raven Rock is seen from afar only as far as this character has built it (a new character: bare ground, not every stage at once)',
     scenes: [

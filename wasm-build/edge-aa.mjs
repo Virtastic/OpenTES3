@@ -15,10 +15,10 @@
 import { AB_HOUR, AB_SCENES, frameSummary, quantile } from './renderer-ab.mjs';
 import { placeNamed } from './drawup.mjs';
 
-/** The technique and the live toggle (pptoggle.lua). */
-export const TECHNIQUE = 'edgeaa';
-export const PP_OFF = `pp:off:${TECHNIQUE}`;
-export const PP_ON = `pp:on:${TECHNIQUE}`;
+/** The live toggle (pptoggle.lua) of the technique the engine said it loaded: edgeaa, or smaa on the high tier (OT3-2069). */
+export const PASS_LINE_RE = /\[pp\] anti-aliasing pass (edgeaa|smaa)\b/;
+export const techniqueOf = (lines) => (lines ?? []).map((l) => PASS_LINE_RE.exec(String(l))?.[1]).filter(Boolean).pop() ?? 'edgeaa';
+export const ppToggle = (technique) => ({ off: `pp:off:${technique}`, on: `pp:on:${technique}` });
 
 /** The engine's line at every chain load (postprocessor.cpp loadChain, web only). */
 export const BOOT_LINE_RE = /\[pp\] edge antialiasing (on|off) \((\d+) techniques\)/;

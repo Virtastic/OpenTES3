@@ -25,6 +25,8 @@ namespace Settings
         SettingValue<bool> mTransparentPostpass{ mIndex, "Post Processing", "transparent postpass" };
         // OT3-1068: shaders/edgeaa.omwfx appended after the chain (PostProcessor::loadChain).
         SettingValue<bool> mEdgeAntialiasing{ mIndex, "Post Processing", "edge antialiasing" };
+        // OT3-2069 (web build): shaders/smaa.omwfx in edgeaa's place (the switch above turns off either).
+        SettingValue<bool> mWebSmaa{ mIndex, "Post Processing", "web smaa" };
         // OT3-1133 (web build): contact shadows of the sun (shaders/contact.omwfx). Read when the chain loads.
         SettingValue<bool> mWebContactShadows{ mIndex, "Post Processing", "web contact shadows" };
         // OT3-1110 (web build): an RGBA16F scene target, and the white point of adjustments' shoulder.

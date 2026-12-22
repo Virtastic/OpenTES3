@@ -19,6 +19,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   suncap: { key: 'Shaders/web sun cap', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   daycolour: { key: 'Post Processing/web day colour', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   contact: { key: 'Post Processing/web contact shadows', on: 'true', tiers: ['mid', 'high'], igpu: false },
+  smaa: { key: 'Post Processing/web smaa', on: 'true', tiers: ['high'], igpu: false },
   distland: { key: 'Terrain/composite map resolution', on: '1024', tiers: ['high'], igpu: false },
   seastate: { key: 'Water/web sea state', on: { low: '1', mid: '2', high: '2' }, tiers: ['low', 'mid', 'high'], igpu: true }, // the maintainer's yes of 2026-12-22
   shore: { key: 'Water/web shore tint', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
