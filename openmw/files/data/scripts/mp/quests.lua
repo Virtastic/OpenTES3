@@ -1648,7 +1648,7 @@ quests.restoreScriptVars = restoreScriptVars -- (tests)
 -- scripted item in the pack go out whole when one changed, and come back with GlobalScriptsSync
 -- (`items`), set the tick the item is in the pack: MWScript is still held then (restoregate.lua).
 do
-    -- Set by the engine from the player's own hands, not by the script: true now or not at all.
+    -- Set by the engine from the player's own hands, not by the script: true now or not at all (but read()).
     local ENGINE_SET = { onpcequip = true, onpcadd = true, onpcdrop = true, onpchitme = true, onpcrepair = true, onpcsoulgemuse = true }
     local ready = false -- the server's restore set is here: only now is a zero the item's own
     local last = {}     -- record id -> { var -> value } as last filed / restored
@@ -1672,17 +1672,32 @@ do
         return out
     end
 
-    local function read(script)
-        local vars = readScriptVars(script)
+    -- Finding 981: the clan amulets, the Mazed Band and the Ring of Hircine set OnPCEquip to 0 once
+    -- they have asked, still worn, and a save game keeps it. That 0 is the script's and is filed. The
+    -- item goes back into the pack with CLEARED, which the equip that follows turns into 0 and not
+    -- into 1 (mwlua/types/actor.cpp): the question came again at every login.
+    local CLEARED = -1
+    local function worn(it)
+        local ok, on = pcall(function() return types.Actor.hasEquipped(playerObj(), it.obj) end)
+        return ok and on == true
+    end
+
+    local function read(it)
+        local vars = readScriptVars(it.script)
+        local equip = vars.onpcequip
         for name in pairs(ENGINE_SET) do vars[name] = nil end
+        if equip == CLEARED or (equip == 0 and worn(it)) then vars.onpcequip = 0 end
         return vars
     end
 
-    local function write(script, vars)
+    local function write(it, vars)
         for k, v in pairs(vars) do
             if type(k) == 'string' and type(v) == 'number' and not ENGINE_SET[k] then
-                pcall(function() script.variables[k] = v end)
+                pcall(function() it.script.variables[k] = v end)
             end
+        end
+        if vars.onpcequip == 0 then
+            pcall(function() it.script.variables.onpcequip = worn(it) and 0 or CLEARED end)
         end
     end
 
@@ -1707,9 +1722,9 @@ do
                     -- newer, and what differs from the server's copy goes out below.
                     last[id] = vars
                 else
-                    write(it.script, vars)
+                    write(it, vars)
                     holder[it.obj.id] = me
-                    last[id] = read(it.script)
+                    last[id] = read(it)
                     print('[mp] restore: script locals of ' .. id)
                 end
                 pending[id] = nil
@@ -1727,12 +1742,13 @@ do
             if it and not pending[id] then
                 local own = holder[it.obj.id]
                 if own ~= nil and own ~= me then -- another character's, on this same page
-                    local zero = read(it.script)
+                    local zero = read(it)
                     for k in pairs(zero) do zero[k] = 0 end
-                    write(it.script, zero)
+                    zero.onpcequip = nil
+                    write(it, zero)
                 end
                 holder[it.obj.id] = me
-                local vars = read(it.script)
+                local vars = read(it)
                 if next(vars) and not (last[id] and same(vars, last[id])) then
                     last[id] = vars
                     mp.sendEvent('ItemScriptVars', { id = id, vars = vars })

@@ -121,7 +121,10 @@ namespace MWLua
                 if (!script.empty())
                 {
                     MWScript::Locals& locals = itemPtr.getRefData().getLocals();
-                    locals.setVarByInt(script, "onpcequip", 1);
+                    // OT3-2135 (finding 981): -1 = the login restore puts back an item whose script had
+                    // cleared OnPCEquip while worn (scripts/mp/quests.lua). As a save game, it stays 0.
+                    const bool cleared = locals.getIntVar(script, "onpcequip") == -1;
+                    locals.setVarByInt(script, "onpcequip", cleared ? 0 : 1);
                     skipEquip = locals.getIntVar(script, "pcskipequip") == 1;
                 }
             }

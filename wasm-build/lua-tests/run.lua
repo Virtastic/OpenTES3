@@ -14006,6 +14006,61 @@ do
   q.tick(25)
   check('another character on the same page does not inherit them', ring.usering == 0 and ring.hourcheck == 0)
 
+  -- OT3-2135 finding 981: A WORN ITEM WHOSE SCRIPT CLEARED OnPCEquip STAYS CLEARED. The clan amulets set it
+  -- to 0 when they ask "Would you like to return to ...?"; the login's equip made it 1 and they asked again.
+  local worn = {}
+  local function wear() e.types.Actor.hasEquipped = function(_, o) return worn[o.id] == true end end
+  e, q, sent, item, me = boot('char-v')
+  wear()
+  local amulet = { button = 0, messageon = 0, reset = 0, onpcequip = 1 }
+  local spare = { reset = 0, onpcequip = 0 }
+  e.setInventory({ item('a1', 'amulet_aundae', amulet), item('a2', 'amulet_quarra', spare) })
+  worn.a1 = true
+  q.itemVarsReady()
+  q.tick(0)
+  check('worn and not asked yet: OnPCEquip is the engine\'s and is not filed', #sent() == 2
+    and sent()[1].vars.onpcequip == nil and sent()[2].vars.onpcequip == nil)
+  amulet.onpcequip = 0
+  q.tick(5)
+  check('worn, and the script cleared it: filed', #sent() == 3 and sent()[3].id == 'amulet_aundae' and sent()[3].vars.onpcequip == 0)
+  q.tick(10)
+  check('an item in the pack has a 0 that says nothing', #sent() == 3)
+
+  e, q, sent, item, me = boot('char-v')
+  worn = {}
+  wear()
+  amulet = { button = 0, messageon = 0, reset = 0, onpcequip = 0 }
+  q.handlers.MP_GlobalScriptsSync({ running = {}, items = { amulet_aundae = { button = 0, messageon = 0, reset = 0, onpcequip = 0 } } })
+  e.setInventory({ item('a7', 'amulet_aundae', amulet) })
+  q.itemVarsReady()
+  q.tick(0)
+  check('before the restore equips it, the item carries the mark the engine\'s equip reads', amulet.onpcequip == -1, tostring(amulet.onpcequip))
+  worn.a7, amulet.onpcequip = true, 0 -- setEquipment (mwlua/types/actor.cpp)
+  q.tick(5)
+  check('and nothing is echoed', #sent() == 0, tostring(#sent()))
+  worn.a7 = nil
+  q.tick(10)
+  check('taken off: the next equip is a new one', #sent() == 1 and sent()[1].vars.onpcequip == nil)
+
+  e, q, sent, item, me = boot('char-v')
+  worn = { a8 = true }
+  wear()
+  amulet = { reset = 0, onpcequip = 1 }
+  q.handlers.MP_GlobalScriptsSync({ running = {}, items = { amulet_aundae = { reset = 0, onpcequip = 0 } } })
+  e.setInventory({ item('a8', 'amulet_aundae', amulet) })
+  q.itemVarsReady()
+  q.tick(0)
+  check('equipped before the stored locals came: cleared at once', amulet.onpcequip == 0, tostring(amulet.onpcequip))
+  me.char = 'char-w'
+  q.reset()
+  q.itemVarsReady()
+  q.tick(5)
+  check('another character on this page gets no mark on a worn item', amulet.onpcequip == 0, tostring(amulet.onpcequip))
+  local ac = io.open('./openmw/apps/openmw/mwlua/types/actor.cpp'):read('*a')
+  check('the engine\'s equip turns the mark into 0, anything else into 1',
+    ac:find('const bool cleared = locals.getIntVar(script, "onpcequip") == -1;', 1, true) ~= nil
+    and ac:find('locals.setVarByInt(script, "onpcequip", cleared ? 0 : 1);', 1, true) ~= nil)
+
   -- The sim peer keeps none.
   fresh()
   package.loaded['scripts.mp.quests'] = nil
