@@ -40,6 +40,8 @@ namespace MWMP
     {
         if (!playersCollide && servesAnother(me, other))
             return true;
+        if (me.mHeldUp && other.mMaster != 0) // finding 1146: a summon in the doorway is as much in the way
+            return true;
         if (!other.mPlayer && !other.mCompanion)
             return false;
         return me.mHeldUp || (me.mPlayer && !playersCollide);

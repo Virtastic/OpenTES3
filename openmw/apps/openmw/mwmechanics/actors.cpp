@@ -1759,7 +1759,9 @@ namespace MWMechanics
                 const MWWorld::Ptr& otherPtr = otherCached.mPtr;
                 if (otherPtr == ptr || otherPtr == currentTarget)
                     return;
-                if (heldUp && (MWMP::isAvatar(otherPtr.getCellRef().getRefNum()) || walksWithPlayer(otherPtr)))
+                if (heldUp
+                    && (MWMP::isAvatar(otherPtr.getCellRef().getRefNum()) || walksWithPlayer(otherPtr)
+                        || playerSide(otherPtr) != 0))
                     return;
 
                 const osg::Vec3f& otherHalfExtents = otherCached.mHalfExtents;

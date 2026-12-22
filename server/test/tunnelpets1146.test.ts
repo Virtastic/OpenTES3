@@ -31,9 +31,9 @@ const HOLDER = `#pragma once
 #include <cstdint>
 #include "../mwmp/bodypass.hpp"
 namespace MWMP { struct PhaseMask { int m = 0; }; inline bool phaseMasksMeet(PhaseMask a, PhaseMask b) { return (a.m & b.m) != 0; } inline bool solid = false; inline bool playerCollision() { return solid; } }
-namespace MWPhysics { struct PtrHolder { bool player = false; int side = 0; MWMP::PhaseMask mask; std::uint32_t room = 0;
+namespace MWPhysics { struct PtrHolder { bool player = false; int side = 0; bool up = false; MWMP::PhaseMask mask; std::uint32_t room = 0;
   bool isPhased() const { return mask.m != 0; } MWMP::PhaseMask getPhaseMask() const { return mask; } std::uint32_t getRoom() const { return room; }
-  MWMP::BodySide getSide() const { return { player, false, false, side }; } }; }
+  MWMP::BodySide getSide() const { return { player, false, up, side }; } }; }
 `;
 const MAIN = `#include "mwphysics/phasefilter.hpp"
 #include <cstdio>
@@ -59,6 +59,12 @@ int main() {
   check("the sixth reaches the fight", walls != 0, false);
   MWMP::solid = true; // [rules] playerCollision, or pvp everywhere
   check("the rule on: solid", meet(me, hers), true);
+  MWMP::solid = false;
+  // finding 1232's rule for whoever has got nowhere for some seconds, with a summon in the way instead of a person
+  PtrHolder held = hers, escort = bandit; held.up = escort.up = true;
+  check("a summon left behind another one gets past it", meet(held, his), false);
+  check("so does an escort on its way", meet(escort, hers), false);
+  check("but nobody through an enemy", meet(held, bandit), true);
   std::printf("%d failure(s)\\n", bad);
   return bad != 0;
 }
