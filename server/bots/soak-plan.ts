@@ -172,6 +172,9 @@ export const GROUP_PRESETS: Readonly<Record<string, readonly string[]>> = Object
   seyda: ['-2,-9'], // Seyda Neen
   balmora: ['-3,-2'], // Balmora (the same cell as the hub steps)
   vivecfq: ['3,-10'], // Vivec, Foreign Quarter
+  // The exteriors whose quest refs the isolation bots can act on (retail tables: 16, 8 and 7 refs of
+  // Boethiah's shrine, the East Empire smugglers and the road to Dagoth Ur). Seyda Neen has 3.
+  questcells: ['-9,4', '-22,17', '2,4'],
   spread25: [
     '-2,6', // Ald-ruhn
     '17,4', // Sadrith Mora

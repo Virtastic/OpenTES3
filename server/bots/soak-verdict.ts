@@ -211,6 +211,9 @@ export interface StepBudget {
 export const STEP_BUDGETS: Record<string, StepBudget> = {
   s1_phased100: { peerRssMaxMb: 512 },
   ravenrock: { cappedPlayersMax: 0 },
+  quest30: { cappedPlayersMax: 0 },
+  quest100: { cappedPlayersMax: 0 },
+  quest200: { cappedPlayersMax: 0 },
 };
 
 export interface StepMeta {

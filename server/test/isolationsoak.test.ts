@@ -52,6 +52,18 @@ test('OT3-306: a disable on a ref the world already has disabled expects no fact
   assert.equal(ownFact(p, { ...r, quest: 'other' }, { hidden: false, lock: null, inv: 0 }), undefined);
 });
 
+test('a bot starts on a quest it can act on in its cell, and every such cell has every cohort', () => {
+  const t = syntheticIsoTable(['0,0', '1,0', '9,9'], NAMES);
+  t.refs = t.refs.filter((r) => (r.cellKey === '0,0' && r.quest === t.quests[0]!.id) || (r.cellKey === '1,0' && r.quest === t.quests[1]!.id));
+  for (const [cellKey, q] of [['0,0', t.quests[0]!], ['1,0', t.quests[1]!]] as const) {
+    const plans = Array.from({ length: q.stages.length + 1 }, (_, nth) => isoPlan(50 + 2 * nth, t, { cellKey, nth }));
+    assert.deepEqual([...new Set(plans.map((p) => p.quest))], [q.id], cellKey);
+    assert.deepEqual(plans.map((p) => p.cohort), [0, ...q.stages.map((_, k) => k + 1)], cellKey);
+    assert.equal(plans[1]!.globalValue, 10052, 'the value still names the bot');
+  }
+  assert.deepEqual(isoPlan(7, t, { cellKey: '9,9', nth: 0 }), isoPlan(7, t), 'no quest ref in the cell: by bot number, as before');
+});
+
 test('retail-shaped tables: single-stage refs with one supported op, re-keyed into the world list', () => {
   const dir = join(tmpDataDir(), 'pt');
   mkdirSync(dir, { recursive: true });

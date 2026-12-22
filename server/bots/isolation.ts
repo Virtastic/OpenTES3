@@ -10,8 +10,9 @@
 //
 //   COHORTS. A small table of quests (synthetic built-in, or picked from the scanner's phase
 //   tables, server/phase-tables/) names, per cell, phase-relevant refs and the stage whose quest
-//   script changes each one (disable / kill / lock / unlock / additem). Bot i is on quest
-//   floor(i / C) % Q at cohort i % C, where cohort 0 has NOT started the quest and cohort k has
+//   script changes each one (disable / kill / lock / unlock / additem). The n-th bot to start in a
+//   cell is on quest floor(n / C) % Q of the quests with refs there, at cohort n % C (in a cell with
+//   none: of all quests, by bot number), where cohort 0 has NOT started the quest and cohort k has
 //   reached its k-th stage. So every cell holds characters who must see the ref, characters who
 //   must not, and characters with their own lock level / item count on it.
 //
@@ -198,10 +199,15 @@ export interface IsoPlan {
   itemCount: number;
 }
 
-export function isoPlan(i: number, t: IsoTable): IsoPlan {
-  const q = t.quests[Math.floor(i / (t.quests[0]!.stages.length + 1)) % t.quests.length]!;
+/** Bot i's plan. `home`: the cell it starts in and how many bots started there before it. A bot whose
+ *  cell has quest refs gets a quest it can act on there, and every such cell gets every cohort; by the
+ *  bot number alone, 100 bots over towns and quest cells sent 12 effects between them. */
+export function isoPlan(i: number, t: IsoTable, home?: { cellKey: string; nth: number }): IsoPlan {
+  const here = home ? t.quests.filter((q) => t.refs.some((r) => r.quest === q.id && r.cellKey.toLowerCase() === home.cellKey.toLowerCase())) : [];
+  const [quests, n] = here.length ? [here, home!.nth] : [t.quests, i];
+  const q = quests[Math.floor(n / (quests[0]!.stages.length + 1)) % quests.length]!;
   const cohorts = q.stages.length + 1;
-  const cohort = i % cohorts;
+  const cohort = n % cohorts;
   const journal = q.stages.slice(0, cohort);
   return {
     index: i, quest: q.id, cohort, stage: journal[journal.length - 1] ?? 0, journal,
@@ -321,6 +327,7 @@ export class IsoSession {
   private refAt = new Map<string, IsoRef>(); // "cell|ref"
   private isoQuests: Set<string>;
   private isoGlobals: Set<string>;
+  private startedIn = new Map<string, number>(); // lowercased cell -> bots that started there
   private t0 = Date.now();
   private seen = new Set<string>(); // dedupe identical violations
   private m0: Record<string, number> | null = null;
@@ -363,7 +370,10 @@ export class IsoSession {
   }
 
   add(index: number, name: string, client: TestClient, cellKey: () => string, playerId?: number): IsoBot {
-    const b: IsoBot = { index, name, playerId, plan: isoPlan(index, this.o.table), client, cellKey, actedIn: new Set(), addedItem: new Set(), busy: false };
+    const cell = cellKey();
+    const nth = this.startedIn.get(cell.toLowerCase()) ?? 0;
+    this.startedIn.set(cell.toLowerCase(), nth + 1);
+    const b: IsoBot = { index, name, playerId, plan: isoPlan(index, this.o.table, { cellKey: cell, nth }), client, cellKey, actedIn: new Set(), addedItem: new Set(), busy: false };
     this.bots[index] = b;
     this.listen(b, client);
     return b;

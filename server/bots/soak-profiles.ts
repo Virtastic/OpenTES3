@@ -87,6 +87,15 @@ const queued = (s: SoakStep): SoakStep => ({ ...s, args: [...s.args, ...QUEUE_AR
  *  Vivec's Foreign Quarter, and 60 there in the same proportion plus 40 over 25 separate areas. */
 export const TOWNS100 = 'seyda:40,balmora:35,vivecfq:25';
 export const SPREAD100 = 'seyda:24,balmora:21,vivecfq:15,spread25:40';
+/** OT3-1063 part A (quests with hundreds of strangers): the crowded towns with the isolation bots,
+ *  so quests at different stages run inside the crowd, plus the three cells with the most quest refs. */
+export const QUEST30 = 'seyda:15,questcells:15';
+export const QUEST100 = 'seyda:40,balmora:30,questcells:30';
+export const QUEST200 = 'seyda:70,balmora:60,vivecfq:40,questcells:30';
+/** The quests with refs in Seyda Neen and the quest cells: left to itself soak.ts picks three, and one cell has none. */
+const QUEST_IDS = 'ms_fargothring,da_boethiah,bm_smugglers,c3_destroydagoth';
+const quests = (name: string, spec: string, n: number, m: number): SoakStep =>
+  ({ name, kind: 'isolation', bots: n, args: ['--isolation', '--iso-quests', QUEST_IDS, '--groups', spec, '--layout', 'cluster', '--bots', String(n), '--minutes', String(m), '--no-join-probe', '--admin-token', 'auto'] });
 
 export const PROFILES: Record<string, SoakProfile> = {
   // Section 4.3 of the audit: "ten testers in one town" is the unmeasured case. town10 is that;
@@ -160,6 +169,20 @@ export const PROFILES: Record<string, SoakProfile> = {
     overrides: { server: { maxPlayers: 100 }, simPeer: { admitHeldCellsPerPeer: 72, admitMinSimReal: 0.8 } },
     scale: SCALE_GATES,
     capacity: (m) => [hub(100, m, 'hub100'), groups('towns100', TOWNS100, 100, m), groups('spread100', SPREAD100, 100, m)].map(queued),
+  },
+  // Quests in the loop at 30, 100 and 200 players. 36, 45 and 54 held cells, so one peer is inside
+  // the valve's 72 and any slowdown is players, not map. A bot the valve or maxPlayers refuses fails
+  // the step (the isolation bots cannot queue). Run it alone and once more with --cluster 5:1.
+  questcrowd: {
+    name: 'questcrowd',
+    about: 'quests at different stages inside a crowd: 30, 100 and 200 players over the towns and the cells with the most quest refs',
+    config: 'playtest',
+    minutes: 10,
+    gates: GATES,
+    isolation: false,
+    overrides: { server: { maxPlayers: 220 }, simPeer: { admitHeldCellsPerPeer: 72, admitMinSimReal: 0.8 } },
+    scale: SCALE_GATES,
+    capacity: (m) => [quests('quest30', QUEST30, 30, m), quests('quest100', QUEST100, 100, m), quests('quest200', QUEST200, 200, m)],
   },
   default: {
     name: 'default',

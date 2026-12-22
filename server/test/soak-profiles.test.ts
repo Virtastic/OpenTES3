@@ -307,7 +307,29 @@ test('scale100 config: maxPlayers 100 and the valve at 72 cells / 0.8 win over t
   assert.equal(cfg.login.allowHarnessAuth, true);
   // Without the profile's keys the fleet cap applies, as before.
   assert.equal(load(soakConfig(base, { token: 'tok' }).toml).server.maxPlayers, FLEET.maxPlayers);
-  for (const name of Object.keys(PROFILES)) if (name !== 'scale100') assert.equal(getProfile(name).overrides, undefined, name);
+  for (const name of Object.keys(PROFILES)) if (name !== 'scale100' && name !== 'questcrowd') assert.equal(getProfile(name).overrides, undefined, name);
+});
+
+test('questcrowd: 30, 100 and 200 isolation bots over the towns and the quest cells, inside one peer\'s 72 cells', () => {
+  const steps = profileSteps('questcrowd');
+  assert.deepEqual(steps.map((s) => `${s.name}:${s.kind}:${s.bots}`), ['quest30:isolation:30', 'quest100:isolation:100', 'quest200:isolation:200']);
+  for (const s of steps) {
+    const at = (flag: string) => s.args[s.args.indexOf(flag) + 1]!;
+    const groups = parseGroups(at('--groups'));
+    assert.equal(assignGroups(groups).length, s.bots, `${s.name}: the groups add up to the bots`);
+    assert.equal(at('--bots'), String(s.bots));
+    assert.ok(s.args.includes('--isolation') && !s.args.includes('--admit-retry'), `${s.name}: soak.ts refuses --isolation with --admit-retry`);
+    const held = new Set(groups.flatMap((g) => g.keys.slice(0, g.count)).flatMap((k) => {
+      const [x, y] = k.split(',').map(Number) as [number, number];
+      return [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => `${x + dx},${y + dy}`));
+    }));
+    assert.ok(held.size < 72, `${s.name}: ${held.size} held cells must stay under the valve`);
+  }
+  const p = getProfile('questcrowd');
+  assert.equal(p.scale, SCALE_GATES);
+  const c = load(soakConfig(null, { token: 'tok', overrides: p.overrides }).toml);
+  assert.equal(c.server.maxPlayers, 220);
+  assert.equal(c.simPeer.admitHeldCellsPerPeer, 72);
 });
 
 test('scale100 meta: profile.json carries the 100-player thresholds and readRunInfo returns them', () => {

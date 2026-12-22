@@ -25,6 +25,13 @@
 #              --cluster 4:1, --cluster 5:1, each with --cpus 6.5 --cpuset auto (the VPS's share).
 #              Alone (one peer, the shipped config) spread100 needs more areas than the valve's 72 cells:
 #              judge it with --expect-queue (OT3-704), which proves the overflow is queued, not slowing the world.
+#   questcrowd quests in the loop (kind isolation: real tables, bots at different stages of the same quests), config and
+#              memory as scale100 but maxPlayers 220, 10 min each:
+#                quest30    15 in Seyda Neen, 15 over the 3 exteriors with the most quest refs
+#                quest100   40 Seyda Neen, 30 Balmora, 30 quest cells          (45 held cells)
+#                quest200   70 Seyda Neen, 60 Balmora, 40 Vivec, 30 quest cells (54 held cells)
+#              Passes only with zero isolation violations, zero players capped to the base phase and scale100's
+#              per-slot gates. These bots cannot queue: one refused at entry fails the step.
 #   Every profile's isolation step is iso24: --isolation, the image's (or PHASE_TABLES') real tables, 24 bots, 5 min.
 #
 # The playtest config: --config <config.toml>, default deploy/config.playtest.example.toml for the
@@ -149,7 +156,7 @@ fi
 # --stage1 runs up to 4 region peers + the spare (~0.5 GB each) beside Node.
 # OT3-699 scale100: up to 5 slots + a spare at 100 players; the verdict's peer RSS gate (16 GB) must be what
 # fails a step, not the container's OOM killer.
-if [ "$PROFILE" = scale100 ]; then SOAK_MEM="${SOAK_MEM:-18g}"; MIN_FREE_GB="${MIN_FREE_GB:-26}"; fi
+if [ "$PROFILE" = scale100 ] || [ "$PROFILE" = questcrowd ]; then SOAK_MEM="${SOAK_MEM:-18g}"; MIN_FREE_GB="${MIN_FREE_GB:-26}"; fi
 if [ "$STAGE1" = 1 ] || [ "$STAGE2" = 1 ] || [ -n "$CLUSTER" ]; then SOAK_MEM="${SOAK_MEM:-6g}"; else SOAK_MEM="${SOAK_MEM:-3g}"; fi
 READY_TIMEOUT="${READY_TIMEOUT:-600}"
 if [ -n "$NETEM" ] && ! [[ "$NETEM" =~ ^[a-z0-9\ .%:/-]+$ ]]; then echo "--netem looks wrong: $NETEM" >&2; exit 2; fi
