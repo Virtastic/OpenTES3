@@ -1314,6 +1314,40 @@ namespace OmwWgpu
             return &timeWrites;
         }
 
+        // Finding 831: after the frame's submit, in one of its own and in an error scope: a submit with one bad command
+        // is refused as a whole, and an error the page hears of counts towards WebGL2 (index.html omwGpuErrorTrip).
+        void readGpuTime(std::uint32_t queries)
+        {
+            const std::uint64_t bytes = std::uint64_t(queries) * 8;
+            wgpuDevicePushErrorScope(omw::wg::device(), WGPUErrorFilter_Validation);
+            WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
+            wgpuCommandEncoderResolveQuerySet(enc, timeSet, 0, queries, timeResolve, 0);
+            wgpuCommandEncoderCopyBufferToBuffer(enc, timeResolve, 0, timeRead, 0, bytes);
+            WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+            wgpuQueueSubmit(omw::wg::queue(), 1, &cmd);
+            wgpuCommandBufferRelease(cmd);
+            wgpuCommandEncoderRelease(enc);
+            WGPUBufferMapCallbackInfo cb = {};
+            cb.mode = WGPUCallbackMode_AllowSpontaneous;
+            cb.callback = onTimeMapped;
+            cb.userdata1 = this;
+            cb.userdata2 = reinterpret_cast<void*>(static_cast<std::uintptr_t>(bytes));
+            wgpuBufferMapAsync(timeRead, WGPUMapMode_Read, 0, static_cast<std::size_t>(bytes), cb);
+            WGPUPopErrorScopeCallbackInfo pop = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+            pop.mode = WGPUCallbackMode_AllowSpontaneous;
+            pop.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView message, void* u1, void*) {
+                if (status != WGPUPopErrorScopeStatus_Success || type == WGPUErrorType_NoError)
+                    return;
+                Impl& I = *static_cast<Impl*>(u1);
+                I.gpuTiming = GpuTiming::Estimate; // no more queries; the submit-to-done estimate goes on
+                I.logOnce("gpu-time-refused", "[gpu] frame time: not measured any more, refused: "
+                        + std::string(message.data ? message.data : "",
+                            message.data ? (message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length) : 0));
+            };
+            pop.userdata1 = this;
+            wgpuDevicePopErrorScope(omw::wg::device(), pop);
+        }
+
         static void onTimeMapped(WGPUMapAsyncStatus status, WGPUStringView, void* u1, void* u2)
         {
             Impl& I = *static_cast<Impl*>(u1);
@@ -4594,12 +4628,6 @@ namespace OmwWgpu
         }
         const bool timedFrame = I.gpuTime.timing(); // OT3-1893
         const std::uint32_t timeQueries = I.gpuTime.endFrame();
-        if (timeQueries)
-        {
-            wgpuCommandEncoderResolveQuerySet(I.encoder, I.timeSet, 0, timeQueries, I.timeResolve, 0);
-            wgpuCommandEncoderCopyBufferToBuffer(
-                I.encoder, I.timeResolve, 0, I.timeRead, 0, std::uint64_t(timeQueries) * 8);
-        }
         // WG9-WG12 hooks (readback of the surface, ...) with this frame's encoder and surface.
         omw::wg::runBeforeSubmitHooks(I.encoder, I.surfaceTexture, static_cast<int>(I.surfaceWidth),
             static_cast<int>(I.surfaceHeight));
@@ -4627,14 +4655,7 @@ namespace OmwWgpu
             wgpuBufferMapAsync(I.occlusionRead[slot], WGPUMapMode_Read, 0, std::size_t(Impl::kOcclusionQueries) * 8, cb);
         }
         if (timeQueries)
-        {
-            WGPUBufferMapCallbackInfo cb = {};
-            cb.mode = WGPUCallbackMode_AllowSpontaneous;
-            cb.callback = Impl::onTimeMapped;
-            cb.userdata1 = &I;
-            cb.userdata2 = reinterpret_cast<void*>(std::uintptr_t(timeQueries) * 8);
-            wgpuBufferMapAsync(I.timeRead, WGPUMapMode_Read, 0, std::size_t(timeQueries) * 8, cb);
-        }
+            I.readGpuTime(timeQueries);
         if (timedFrame && !I.gpuDonePending)
         {
             I.gpuDonePending = true;
