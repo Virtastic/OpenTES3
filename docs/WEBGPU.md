@@ -221,7 +221,9 @@ one within 10 s of a render target that did not fit, the reload starts at R2 + R
 days; the ladder is below). `Requested allocation size ... is smaller than the image requires` also
 makes the canvas height a multiple of 128 for that browser (`localStorage opentes3.canvasSnap`). Only a
 loss the retry did not cure goes on to `omwWebGpuFail`, and only that one can be remembered for 14 days;
-one that follows an out-of-memory (`rt-oom-lost`) never is.
+one that follows an out-of-memory (`rt-oom-lost`) never is. The records (`opentes3.gpuFailed`,
+`opentes3.gpuLostStrike`, and the tab's `opentes3.gpuFallback` through `opentes3.gpuTabVer`) count for the engine
+version that failed only (OT3-2079, finding 821): after an update the browser tries WebGPU again.
 
 **The GPU needs a moment after a loss (OT3-2078, finding 820).** While the browser restarts its GPU process,
 `requestAdapter` answers null and `requestDevice` is refused or gives a device that is lost already. A page load

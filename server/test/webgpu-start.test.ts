@@ -114,3 +114,28 @@ test('s1997: the injected answers reach the page, and its lines are what the pag
   assert.match('[gpu] start refused (requestDevice: s1997 refused), asking again in 250 ms', ENGINE_WAITS);
   assert.ok(readFileSync(engineUrl, 'utf8').includes('"[gpu] start refused (%s: %s), asking again in %d ms%s\\n"'));
 });
+
+test('a GPU remembered as failing is tried again by a new version of the game', opts, async () => {
+  // Two hangs in a row on version A: this browser is on WebGL2 there, in every tab.
+  const A = { __ENGINE_VER: 'aaaaaaaaaaaa' }, B = { __ENGINE_VER: 'bbbbbbbbbbbb' };
+  const s = await lose({ globals: A });
+  const second = await start({ ...s, gpu: HW(), globals: A });
+  second.g.omwWebGpuDeviceLost(1, HUNG);
+  const ls = second.ls;
+  assert.equal((await start({ ls, gpu: HW(), globals: A })).r.reason, 'failed-this-browser:device-lost');
+  assert.equal((await start({ ls, gpu: HW(), globals: B })).r.chosen, 'webgpu', 'the update may be the fix');
+  // What the versions before this rule wrote down (one hang was enough then) names no version.
+  const old = new Map([['opentes3.gpuFailed', JSON.stringify({ why: 'device-lost', at: Date.now() - 3600_000 })],
+    ['opentes3.gpuLostStrike', JSON.stringify({ at: Date.now() - 3600_000 })]]);
+  const b = await start({ ls: old, gpu: HW(), globals: B });
+  assert.equal(b.r.chosen, 'webgpu');
+  // ... nor does an old strike make the next single loss a verdict.
+  b.g.__omwRenderer.at = Date.now() - 3600_000;
+  b.ss.set('opentes3.gpuRetry', JSON.stringify({ n: 1, at: Date.now() }));
+  b.g.omwWebGpuDeviceLost(1, 'GPU process was lost');
+  assert.equal(JSON.parse(b.ls.get('opentes3.gpuFailed')!).at < Date.now() - 60_000, true, 'no new verdict');
+  assert.equal(JSON.parse(b.ls.get('opentes3.gpuLostStrike')!).ver, 'bbbbbbbbbbbb');
+  // The tab that failed: on WebGL2 across its reloads, and back on WebGPU when a reload brings the new version.
+  assert.equal((await start({ ls, ss: second.ss, gpu: HW(), globals: A })).r.reason, 'failed-this-tab:device-lost');
+  assert.equal((await start({ ls, ss: second.ss, gpu: HW(), globals: B })).r.chosen, 'webgpu');
+});

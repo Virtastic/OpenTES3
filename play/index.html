@@ -2308,12 +2308,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // and a policy boot inside that window stays on WebGL2 with reason failed-this-browser:<why>.
  // A saved choice or ?renderer=webgpu still tries (the player or support asked), and picking a
  // renderer in Settings clears it. raw: the stored string; '' when nothing applies.
+ // Finding 821: it counts for the engine version that failed only (ver): the next one may be the fix.
  var OMW_GPU_FAIL_KEEP_MS = 14 * 24 * 3600 * 1000;
- function omwGpuFailRemembered(raw, now){
+ function omwGpuFailRemembered(raw, now, ver){
    var r = null;
    try { r = JSON.parse(String(raw || 'null')); } catch (e) { r = null; }
    if (!r || typeof r.why !== 'string' || !r.why || typeof r.at !== 'number') return '';
    if (!(now - r.at >= 0 && now - r.at < OMW_GPU_FAIL_KEEP_MS)) return '';
+   if (String(r.ver || '') !== String(ver || '')) return '';
    return r.why;
  }
  // Which running failures CAN be the machine's (remembered), not a one-off.
@@ -2755,6 +2757,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var store = function(op, k, v){ try { return op === 'get' ? localStorage.getItem(k) : op === 'set' ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) { return null; } };
    var sess = function(op, k, v){ try { return op === 'get' ? sessionStorage.getItem(k) : op === 'set' ? sessionStorage.setItem(k, v) : sessionStorage.removeItem(k); } catch (e) { return null; } };
    var lostCount = function(){ return Number(sess('get', 'opentes3.gpuLost')) || 0; };
+   var engineVer = function(){ return typeof __ENGINE_VER === 'string' ? __ENGINE_VER : ''; }; // finding 821
    window.__omwRendererTelemetry = function(){ return omwRendererTelemetry(window.__omwRenderer); };
    // The settings switch (WG16): 'webgpu', 'webgl2', or null for the browser's default. Persists
    // and reloads, because the renderer is fixed for the life of the engine. Picking again is the
@@ -2834,9 +2837,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var family = omwBrowserFamily(navigator.userAgent), stored = store('get', 'opentes3.renderer');
      var policy = cachedPolicy();
      var req = omwRendererRequest(location.search, stored, policy, family);
+     if ((sess('get', 'opentes3.gpuTabVer') || '') !== engineVer()) { // the tab runs another version now
+       sess('del', 'opentes3.gpuFallback');
+       sess('set', 'opentes3.gpuTabVer', engineVer());
+     }
      var tabFailed = sess('get', 'opentes3.gpuFallback') || '';
      if (!tabFailed && req.want === 'webgpu' && req.source === 'policy') {
-       var remembered = omwGpuFailRemembered(store('get', 'opentes3.gpuFailed'), Date.now());
+       var remembered = omwGpuFailRemembered(store('get', 'opentes3.gpuFailed'), Date.now(), engineVer());
        if (remembered) tabFailed = 'browser:' + remembered;
      }
      // OT3-960: a software adapter only with ?gpufallback=1 (tests, support); the engine reads the
@@ -2932,11 +2939,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        // OT3-1063 finding 267: only a hang-like or repeated loss is the machine's (omwGpuFailVerdict).
        var nowMs = Date.now(), strike = null, hidden = false;
        try { strike = JSON.parse(store('get', 'opentes3.gpuLostStrike') || 'null'); } catch (e) { strike = null; }
+       if (strike && String(strike.ver || '') !== engineVer()) strike = null;
        try { hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden'; } catch (e) { hidden = false; }
        var verdict = omwGpuFailVerdict(why, { message: detail, runMs: typeof r.at === 'number' ? nowMs - r.at : -1,
          hidden: hidden, strikeAt: strike && strike.at, now: nowMs });
-       if (verdict === 'remember') { store('set', 'opentes3.gpuFailed', JSON.stringify({ why: why, at: nowMs })); store('del', 'opentes3.gpuLostStrike'); }
-       else if (verdict === 'strike') store('set', 'opentes3.gpuLostStrike', JSON.stringify({ at: nowMs }));
+       if (verdict === 'remember') { store('set', 'opentes3.gpuFailed', JSON.stringify({ why: why, at: nowMs, ver: engineVer() })); store('del', 'opentes3.gpuLostStrike'); }
+       else if (verdict === 'strike') store('set', 'opentes3.gpuLostStrike', JSON.stringify({ at: nowMs, ver: engineVer() }));
      }
      try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
      append('[renderer] webgpu failed: ' + why + (detail ? ' (' + String(detail).slice(0, 200) + ')' : '')
