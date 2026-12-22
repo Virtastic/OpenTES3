@@ -1,0 +1,66 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s1743: FORT FROSTMOTH BEFORE THE ATTACK, FOR TWO PLAYERS (OT3-1895; FULLGAME-COVERAGE: BM_Smugglers before 93 and
+// BM_Morale had no scenario; s720 plays 93 to 100). Table-driven (_tribplay.mjs playTwo on _solsplay.mjs):
+//   - BM_Smugglers BRANCHING: both hear Carius (10 enables Saenus Lusius and Gaea Artoria: each player's own fact). A takes
+//     Saenus (30: LuciusChosen, Gaea goes from A's world and Saenus follows A). B, afterwards, must still find BOTH standing
+//     and takes Gaea (35: ArtoriaChosen, Saenus goes from B's world). Then each asks its own partner and Zeno Faustus.
+//   - The deal in Gandrung Caverns: smugcheckscript writes 80 when the player stands by its marker, Gualtierus Spurius 90;
+//     A makes the deal (93, the silver axe), B's Gualtierus must still be there for B at 90.
+//   - BM_Morale 10 and 20 for both.
+// Every step is pinned to the retail masters by server/test/s1741plan.test.ts. After every step the idle character's
+// journal, the two partner globals and weather are unchanged; both relog; players.db agrees.
+// THE HOOKS (SEAMS): PositionCell between cells, Zeno's disposition. NOT PLAYED: the walk with the partner, the fights with
+// the smugglers (they are hostile until 93: a hurt or dead character here is the caverns', not the dialogue's), BM_Morale's
+// drinks and Antonius Nuncius's desk.
+// RETAIL DATA (Morrowind + Tribunal + Bloodmoon) + managed peer + TEST_HOOKS. Unrun at commit time.
+import { SOL_ANCH, solSkip, tablesEnv } from './_solsplay.mjs';
+import { playTwo } from './_tribplay.mjs';
+
+export const managedPeer = true;
+export const serverEnv = tablesEnv;
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 60 * 60_000;
+export const START = "Fort Frostmoth, Carius' Chambers";
+export const ANCHORS = SOL_ANCH;
+const CARIUS = { npc: 'falx carius', cell: "fort frostmoth, carius' chambers", at: [4095, 3943, 15124] };
+const SAENUS = { npc: 'saenus lusius', cell: 'fort frostmoth, general quarters', at: [-1451, 37, -111] };
+const GAEA = { npc: 'gaea artoria', cell: 'fort frostmoth, general quarters, upper level', at: [5286, 4306, 12791] };
+const ZENO = { npc: 'zeno faustus', cell: 'fort frostmoth, armory', at: [-237, 519, -106] };
+const SPURIUS = { npc: 'gualtierus spurius', cell: 'solstheim, gandrung caverns', at: [10103, 9273, 13331] };
+const MARKER = { near: true, cell: 'solstheim, gandrung caverns', at: [3972, 5178, 14334], q: 'bm_smugglers', stage: 80 };
+const SMUG = 'weapons being smuggled', AXE = 'bm nordic silver axe_spurius';
+const HEAD = [
+  { ...CARIUS, q: 'bm_morale', stage: 10, talk: [['edgy', '2110454261754829984']] },
+  { ...CARIUS, q: 'bm_smugglers', stage: 10, talk: [[SMUG, '14175157721824729733']] },
+  { ...CARIUS, q: 'bm_smugglers', stage: 20, talk: [['bit of help', '1231127201388311321']] },
+  { ...CARIUS, q: 'bm_morale', stage: 20, talk: [['morale has been low', '167471798754637703']] },
+];
+export const SMUG_A = [
+  ...HEAD,
+  { ...SAENUS, q: 'bm_smugglers', stage: 30, talk: [['assist you', '29269206844150370'], [1, '1379215723152159737']] },
+  { ...SAENUS, q: 'bm_smugglers', stage: 40, talk: [[SMUG, '6351719912543269']] },
+  { ...ZENO, q: 'bm_smugglers', stage: 70, talk: [[SMUG, '4216202492227512446']], pre: [{ disp: ['zeno faustus', 60], why: 'the line asks for it' }] },
+  MARKER,
+  { ...SPURIUS, q: 'bm_smugglers', stage: 90, talk: [['make a deal', '14337273261010026742']] },
+  { ...SPURIUS, q: 'bm_smugglers', stage: 93, talk: [['make a deal', '143901736224822775'], [1, '1016716040111612897']], gets: [AXE] },
+];
+export const SMUG_B = [
+  ...HEAD,
+  { ...GAEA, q: 'bm_smugglers', stage: 35, talk: [['assist you', '484311056140511865'], [3, '250507164541925610']] },
+  { ...GAEA, q: 'bm_smugglers', stage: 45, talk: [[SMUG, '1611129920402023395']] },
+  { ...ZENO, q: 'bm_smugglers', stage: 65, talk: [[SMUG, '3253516254219556980']] },
+  MARKER,
+  { ...SPURIUS, q: 'bm_smugglers', stage: 90, talk: [['make a deal', '14337273261010026742']] },
+];
+
+export default async function run(ctx) {
+  await playTwo(ctx, {
+    tag: 'frost', start: START, anchors: ANCHORS, skip: solSkip('-22,17'),
+    quests: ['bm_smugglers', 'bm_morale'], globals: ['luciuschosen', 'artoriachosen'],
+    rounds: [{ a: SMUG_A, b: SMUG_B }],
+    expect: { a: { globals: { luciuschosen: 1, artoriachosen: 0 }, items: [AXE] }, b: { globals: { luciuschosen: 0, artoriachosen: 1 } } },
+    what: 'Fort Frostmoth before the attack for two players',
+    pass: 'each character chose its own partner, still found both standing first, and dealt with its own Gualtierus Spurius; the other never moved; both kept their stages across a relog',
+  });
+}

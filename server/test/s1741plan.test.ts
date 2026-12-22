@@ -1,0 +1,135 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1895: s1741 and s1743 to s1746 are table-driven (_tribplay.mjs playTwo). Each table is replayed here, step by step, on
+// the retail dialogue (tools/dialogue-filter.mjs: the engine's INFO order and filters), with the journal, globals and items
+// the steps before it wrote: the line each click expects is the FIRST one that NPC would say, it writes the stage the step
+// waits for and pays the items it claims. Also: the speaker is placed in the step's cell (or a quest line moves it there),
+// each cell has a once-placed anchor, a script that writes a stage hangs on the ref the step stands by, uses or kills.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { DIR, code, journeyRow, journeyText, MW, placesOf, retail, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
+
+type Step = { q?: string; stage?: number; npc?: string; kill?: string; use?: string; near?: boolean; movedHere?: boolean; cell?: string; at?: number[]; talk?: [string | number, string | string[]][];
+  pre?: { quest?: [string, number]; gvar?: [string, number]; item?: [string, number]; disp?: [string, number] }[]; gets?: string[] };
+const IDS: Record<string, string[][]> = { // each inner list: the tables one character plays, in order
+  s1741: [['BAMZ_A', 'PLOT_A'], ['BAMZ_B', 'PLOT_B']],
+  s1743: [['SMUG_A'], ['SMUG_B']],
+  s1744: [['GIANT']],
+  s1745: [['TYMVAUL_A', 'GROVE_A', 'FALMER_A', 'DRAUGR'], ['TYMVAUL_B', 'GROVE_B', 'FALMER_B', 'STILL_HOME', 'DRAUGR']],
+  s1746: [['HALL_A'], ['HALL_B']],
+};
+const gone = Object.keys(IDS).map((id) => skipWithout(scenarioFile(id))).find(Boolean) ?? false;
+const skip = gone || (MW && existsSync(join(MW, 'Bloodmoon.esm')) && existsSync(join(MW, 'Tribunal.esm')) ? false : 'no retail Tribunal.esm + Bloodmoon.esm');
+
+test('s1741, s1743-s1746: one scenario each, on _tribplay, documented in JOURNEY.md', { skip: gone }, () => {
+  for (const id of Object.keys(IDS)) {
+    const s = readFileSync(scenarioFile(id)!, 'utf8');
+    assert.match(s, /playTwo\(ctx, \{/, id);
+    assert.match(s, /export const managedPeer = true/, id);
+    assert.match(journeyText(), journeyRow(id), `JOURNEY.md has the ${id} row`);
+  }
+});
+
+interface Ans { info: string | null; result?: string; unsure: { id: string; why: string }[] }
+for (const [id, players] of Object.entries(IDS)) {
+  test(`${id}: every step replayed on the retail masters`, { skip }, async () => {
+    const { db } = await retail();
+    const f = await import('../tools/dialogue-filter.mjs' as string) as { loadDialogue: (f: string[]) => unknown; answer: (db: unknown, q: object) => Ans };
+    const D = f.loadDialogue(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((x) => join(MW!, x)));
+    const m = await scenarioExports(scenarioFile(id)!);
+    const { ANCH } = await import(pathToFileURL(join(DIR, '_tribplay.mjs')).href) as { ANCH: Record<string, string> };
+    const anch = { ...ANCH, ...(m['ANCHORS'] as Record<string, string>) };
+    assert.ok(anch[String(m['START']).toLowerCase()], `${id}: no anchor for the start cell`);
+    for (const tables of players) {
+      const st = { journal: {} as Record<string, number>, globals: {} as Record<string, number>, items: {} as Record<string, number>, dead: {} as Record<string, number>, disposition: {} as Record<string, number>, funcs: { PCWerewolf: 0, PCVampire: 0, PCCorprus: 0, PCBlightDisease: 0, PCCommonDisease: 0, PCCrimeLevel: 0, SameSex: 1, 42: 100, 49: 0 } as Record<string, number> };
+      const apply = (result: string) => {
+        for (const l of code(result).split(/\r?\n/)) {
+          let x = /^\s*journal\s*,?\s*"?(\w+)"?\s*,?\s*(\d+)/i.exec(l); if (x) st.journal[x[1]!.toLowerCase()] = Math.max(st.journal[x[1]!.toLowerCase()] ?? 0, Number(x[2]));
+          x = /^\s*set\s+(\w+)\s+to\s+(-?\d+)\s*$/i.exec(l); if (x) st.globals[x[1]!.toLowerCase()] = Number(x[2]);
+          x = /^\s*player\s*->\s*(add|remove)item\s*,?\s*"?([^",]+?)"?\s*,?\s*(\d+)\s*$/i.exec(l);
+          if (x) { const k = x[2]!.toLowerCase(); st.items[k] = Math.max(0, (st.items[k] ?? 0) + (x[1]!.toLowerCase() === 'add' ? 1 : -1) * Number(x[3])); }
+        }
+      };
+      for (const name of tables) for (const s of m[name] as Step[]) {
+        const tag = `${id} ${name} ${s.q} ${s.stage} ${s.npc ?? s.kill ?? s.use ?? 'near'}`;
+        for (const p of s.pre ?? []) {
+          if (p.quest) st.journal[p.quest[0]] = Math.max(st.journal[p.quest[0]] ?? 0, p.quest[1]);
+          if (p.gvar) st.globals[p.gvar[0].toLowerCase()] = p.gvar[1];
+          if (p.item) st.items[p.item[0]] = (st.items[p.item[0]] ?? 0) + p.item[1];
+          if (p.disp) st.disposition[p.disp[0]] = 100;
+        }
+        assert.equal(placesOf(db, anch[s.cell!] ?? '?').filter((p) => p.cell === s.cell).length, 1, `${tag}: the anchor ${anch[s.cell!]} is placed once in "${s.cell}"`);
+        const who = s.npc ?? s.kill ?? s.use;
+        if (who && !s.movedHere) assert.ok(placesOf(db, who).some((p) => p.cell === s.cell && Math.hypot(p.pos![0]! - s.at![0]!, p.pos![1]! - s.at![1]!) < 5), `${tag}: ${who} stands there`);
+        if (s.movedHere) assert.ok([...db.dials.values()].some((d) => [...d.infos.values()].some((i) => new RegExp(`"${who}"\\s*->\\s*PositionCell\\s+${s.at!.join('\\s+')}\\b`, 'i').test(i.result))), `${tag}: a line moves ${who} there`);
+        if (!s.q) continue; // only the standing check
+        if (!s.talk) { // a script's stage: on the ref stood by, used or killed
+          const near = [...db.placed.values()].filter((p) => p.cell === s.cell && p.pos && Math.hypot(p.pos[0]! - s.at![0]!, p.pos[1]! - s.at![1]!) < 5).map((p) => p.id);
+          const texts = (who ? [who] : near).map((r) => code(scriptOn(db, r).text));
+          assert.ok(texts.some((t) => new RegExp(`journal\\s*,?\\s*"?${s.q}"?\\s*,?\\s*${s.stage}\\b`, 'i').test(t)), `${tag}: a script there writes the stage`);
+          st.journal[s.q!] = Math.max(st.journal[s.q!] ?? 0, s.stage!);
+          if (s.kill) st.dead[s.kill] = 1;
+          continue;
+        }
+        const results: string[] = [];
+        let topic = '';
+        for (const [k, want] of s.talk) {
+          if (typeof k === 'string') topic = k === 'greets' ? 'greeting' : k;
+          const a = f.answer(D, { npc: s.npc, topic, cell: s.cell, state: { ...st, ...(typeof k === 'number' ? { choice: k } : {}) } });
+          assert.deepEqual(a.unsure, [], `${tag}: an earlier line of "${topic}" cannot be judged`);
+          assert.ok([want].flat().includes(String(a.info)), `${tag}: ${typeof k === 'number' ? `choice ${k}` : `"${topic}"`} answers INFO ${a.info}, not ${want}`);
+          results.push(a.result ?? '');
+          apply(a.result ?? '');
+        }
+        const all = code(results.join('\n'));
+        assert.match(all, new RegExp(`journal\\s*,?\\s*"?${s.q}"?\\s*,?\\s*${s.stage}\\b`, 'i'), `${tag}: a line writes the stage`);
+        for (const g of s.gets ?? []) assert.match(all, new RegExp(`additem\\s*,?\\s*"?${g}"?`, 'i'), `${tag}: a line pays ${g}`);
+      }
+    }
+  });
+}
+
+const near = (p: number[] | undefined, q: { x: number; y: number }, d: number) => !!p && Math.hypot(p[0]! - q.x, p[1]! - q.y) < d;
+test('s1742: the ambush script, its trigger, the three assassins and the King\'s thanks are what the scenario waits for', { skip: skip || skipWithout(scenarioFile('s1742')) }, async () => {
+  const { db } = await retail();
+  const m = await scenarioExports(scenarioFile('s1742')!) as { ROOM: string; THRONE: string; ANCHORS: Record<string, string>; TRIGGER: { rec: string; at: { x: number; y: number } }; THREE: string[]; KING: { npc: string; topic: string; info: string; item: string } };
+  assert.match(journeyText(), journeyRow('s1742'));
+  for (const [cell, rec] of Object.entries(m.ANCHORS)) assert.equal(placesOf(db, rec).filter((p) => p.cell === cell).length, 1, `${rec} once in ${cell}`);
+  const room = m.ROOM.toLowerCase();
+  assert.ok(placesOf(db, m.TRIGGER.rec).some((p) => p.cell === room && near(p.pos, m.TRIGGER.at, 192)), 'A stands within 192 of the trigger');
+  for (const r of m.THREE) assert.deepEqual(placesOf(db, r).map((p) => p.cell), [room], `${r} is one ref in the room`);
+  const bar = code(scriptOn(db, m.TRIGGER.rec).text), hel = code(scriptOn(db, m.THREE[0]!).text);
+  assert.match(bar, /TR_Assassins < 80 \)\s*return[\s\S]*GetDistance Player > 192[\s\S]*DaysPassed > "King Hlaalu Helseth"\.FightDay[\s\S]*GameHour < 20[\s\S]*Journal TR_Assassins 85/i);
+  assert.match(hel, /helsassdead == 3[\s\S]*Journal TR_Assassins 90[\s\S]*TR_Assassins < 85[\s\S]*Disable[\s\S]*TR_Assassins == 85[\s\S]*Enable/i);
+  const i = db.dials.get(m.KING.topic)?.infos.get(m.KING.info);
+  assert.equal(i?.actor, m.KING.npc);
+  assert.match(i!.result, new RegExp(`additem\\s*,?\\s*"?${m.KING.item}"?[\\s\\S]*TR_Assassins"? 100|TR_Assassins"? 100[\\s\\S]*additem\\s*,?\\s*"?${m.KING.item}"?`, 'i'));
+});
+
+test('s1747: each stone counts once in its script, and the tables hand that count on with both of its stages', { skip: skip || skipWithout(scenarioFile('s1747')) }, async () => {
+  const { db, files } = await retail();
+  const { scan } = await import('../tools/scan-quests.mjs' as string) as { scan: (f: string[]) => { quests: Record<string, { globals?: Record<string, { add?: Record<string, number> }> }> } };
+  const T = scan(files).quests;
+  const m = await scenarioExports(scenarioFile('s1747')!) as { SIX: { stone: string; cell: string; at: { x: number; y: number }; quest: string; ready: number; gift: number }[] };
+  assert.match(journeyText(), journeyRow('s1747'));
+  assert.equal(m.SIX.length, 6);
+  for (const s of m.SIX) {
+    assert.ok(placesOf(db, s.stone).some((p) => p.cell === s.cell && near(p.pos, s.at, 400)), `${s.stone} stands in ${s.cell} by the spot`);
+    assert.match(code(scriptOn(db, s.stone).text), new RegExp(`${s.quest} ={1,2} ${s.ready} [\\s\\S]*Journal ${s.quest} 100\\s+Journal BM_Stones ${s.gift}\\s+set stones to \\( stones \\+ 1 \\)`, 'i'), s.stone);
+    for (const [q, i] of [[s.quest, 100], ['bm_stones', s.gift]] as const) assert.equal(T[q]?.globals?.[String(i)]?.add?.['stones'], 1, `${q}:${i} hands on the count`);
+  }
+});
+
+test('s1748: KarrodMovement is started by the King\'s line and has an order that means him', { skip: skip || skipWithout(scenarioFile('s1748')) }, async () => {
+  const { db } = await retail();
+  const m = await scenarioExports(scenarioFile('s1748')!) as { KING: string; SCRIPT: string; INFO: { ask: string; duel: string } };
+  assert.match(journeyText(), journeyRow('s1748'));
+  const line = (id: string) => db.dials.get('fight my champion')?.infos.get(id);
+  assert.equal(line(m.INFO.ask)?.actor, m.KING);
+  assert.match(line(m.INFO.ask)!.result, new RegExp(`Journal TR_Champion 20[\\s\\S]*StartScript ${m.SCRIPT}`, 'i'));
+  assert.match(line(m.INFO.duel)!.result, /KarrodFightStart to 3[\s\S]*TR_Champion 70/i);
+  assert.match(code(db.scripts.get(m.SCRIPT) ?? ''), /\n\s*AiWander 0 0 0[^\n]*\n\s*karrod->StartCombat Player/i, 'the order without a ref stands right before the fight');
+});

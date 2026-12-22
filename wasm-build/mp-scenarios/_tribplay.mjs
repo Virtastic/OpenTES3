@@ -22,6 +22,7 @@
 import assert from 'node:assert/strict';
 import { standingExpr } from './_phase.mjs';
 import { countOf, give } from './_journey.mjs';
+import { activateAnswer } from './_hookanswer.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { converse } from './_contract.mjs';
 import { go, slay } from './_daedric.mjs';
@@ -88,10 +89,14 @@ const talkSteps = (talk) => talk.map(([k, info]) => (typeof k === 'number' ? { c
  * @param spec { tag, start, quests: string[], globals: string[], rounds: [{ a: Step[], b: Step[] }], expect?: { a?, b? } }
  *   Step: { q, stage, npc, cell, at: [x,y,z], talk: [[topic|choiceNumber, infoId]...], pre?: [], gets?: [item], soft?: true, why? }
  *      or { kill: rec, cell, at, pre? }   or { pre: [...] } (hooks only)
+ *      or { near: true, q, stage, cell, at } (a script that writes the stage when the player stands there)
+ *      or { use: rec, q, stage, cell, at } (a script that writes it when the player activates `rec`: the activate: hook)
+ *   anchors: more ANCH rows; skip(ctx): the skip guard of another land (_solsplay.mjs); both optional.
  *   expect.<who>: { globals: { name: value }, items: [id] } checked live and in players.db at the end.
  */
 export async function playTwo(ctx, spec) {
-  if (skipped(ctx)) return;
+  if ((spec.skip ?? skipped)(ctx)) return;
+  const anch = { ...ANCH, ...(spec.anchors ?? {}) };
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, spec.tag, spec.start);
   const who = { a, b };
@@ -104,12 +109,13 @@ export async function playTwo(ctx, spec) {
 
   const walk = async (c, st, at) => {
     const cell = low(await c.eval('window.omw.state.cell||""'));
-    if (cell !== low(st.cell)) await go(ctx, c, ANCH, st.cell, { x: at[0] + 120, y: at[1], z: at[2] + 10 }, `the walk to ${st.npc ?? st.kill}`);
+    if (st.near) await go(ctx, c, anch, st.cell, { x: at[0], y: at[1], z: at[2] + 10 }, `the walk to where ${st.q} ${st.stage} is written`);
+    else if (cell !== low(st.cell)) await go(ctx, c, anch, st.cell, { x: at[0] + 120, y: at[1], z: at[2] + 10 }, `the walk to ${st.npc ?? st.kill ?? st.use}`);
   };
 
   const play = async (key, st) => {
     const c = who[key], other = who[key === 'a' ? 'b' : 'a'], ok = key === 'a' ? 'b' : 'a';
-    const label = `${c.name}${st.q ? ` ${st.q} ${st.stage}` : ''} ${st.npc ?? st.kill ?? 'hooks'}`;
+    const label = `${c.name}${st.q ? ` ${st.q} ${st.stage}` : ''} ${st.npc ?? st.kill ?? st.use ?? (st.near ? 'the walk' : 'hooks')}`;
     ctx.log(`-- ${label}`);
     const items = Object.fromEntries(await Promise.all((st.gets ?? []).map(async (i) => [i, await countOf(other, i)])));
     if (st.cell) await walk(c, st, st.at);
@@ -124,6 +130,10 @@ export async function playTwo(ctx, spec) {
     }
     let played = true;
     if (st.kill) await slay(ctx, c, st.kill);
+    else if (st.use) {
+      const hit = await activateAnswer(ctx, c, st.use);
+      if (hit.missed) find(`${c.name} finds no ${st.use} in "${st.cell}" to activate`);
+    }
     else if (st.talk) {
       try {
         await converse(ctx, c, st.npc, talkSteps(st.talk), { side: key === 'a' ? 0 : Math.PI });

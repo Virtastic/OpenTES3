@@ -21,6 +21,11 @@ owns it.
 | Systems | 17 | 14 | 0 | 3 |
 | **All** | **81** | **48** | **3** | **30** |
 
+**2026-12-22 (OT3-1895):** each of the 5 Tribunal and 4 Bloodmoon beats counted "not covered" above now has at least one
+written two-player scenario (new: s1741 to s1748). **None of those beats has a passing run** (most never ran; s1569 failed
+on 12-05 and was corrected since; s1221 passed, for its part of the Skaal side quests only), so the counts stand. The
+per-plan audit of the `main`, `tribunal` and `bloodmoon` presets is `docs/quest-audit/main-tribunal-bloodmoon.md`.
+
 How the rows are counted:
 - A **whole faction line** counts as covered only when its first step, its middle and its end are
   each proven for two players. No faction line meets that yet:
@@ -142,28 +147,28 @@ door refs and the planner's matching steps on the retail masters.
 | The Mazed Band (TR_MazedBand) | s716 | PASS | |
 | The weather machine (TR_ShowPower) | s717 | PASS | |
 | Sotha Sil and Almalexia (TR_SothaSil) | s718, s719 (the ash storm after) | PASS, PASS | |
-| Bamz-Amschend (TR_Bamz) | none (s714 sets it with quest:) | | → Tribunal (s1200-1219) |
-| Helseth's plot, Barenziah (TR_Assassins) | none: 10 dialogue stages in the Royal Palace, the night ambush (barAssScript, helsAssScript) | | → s1200-1219 |
-| The Plaza Brindisi Dorom attack (TR_MHAttack) | none | | → s1200-1219 |
-| Trueflame (TR_Blade) | none (the plan is unplayable: Almalexia and a Dwemer ghost speak as creatures) | | → s1200-1219 |
-| Mournhold side quests (ms_* of Tribunal: Crimson Plague, the museum, the Battlebots, Black Dart; TR05 to TR09; Calvus) | s661 (MS_Adulterer's ref gate, classes on); s943, s916 (Old Mournhold water) | PASS, PASS (0ed2), PASS | the 59-plan tribunal slice has never run → s1200-1219 |
+| Bamz-Amschend (TR_Bamz) | **s1741** (both orders of the report) | never | a run |
+| Helseth's plot, Barenziah (TR_Assassins) | **s1741** (10 to 80), **s1742** (the night ambush, 80 to 100) | never | a run |
+| The Plaza Brindisi Dorom attack (TR_MHAttack) | **s1569** (10 to 30, two friends without a party) | FAIL (12-05; the scenario was wrong, finding 163; corrected, not run since) | a run |
+| Trueflame (TR_Blade) | **s1450** | never | a run |
+| Mournhold side quests (ms_* of Tribunal: Crimson Plague, the museum, the Battlebots, Black Dart; TR05 to TR09; Calvus) | s661 (MS_Adulterer's ref gate, classes on); s943, s916 (Old Mournhold water) | PASS, PASS (0ed2), PASS | **s1452** to **s1454** (never run); the 59-plan tribunal slice has never run |
 
 ## Bloodmoon
 
 | Beat | Two-player proof | Last result | Gap → owner |
 |---|---|---|---|
 | The boat to Solstheim, alone and as a party | s456, s465 | PASS, PASS | |
-| Fort Frostmoth's attack (BM_Smugglers 93 to 100, BM_CariusGone) | s720 | PASS | the smugglers line before 93 (BM_Smugglers 13 plans steps, the Ingmar / Rumors openers) → Bloodmoon (s1220-1239) |
+| Fort Frostmoth's attack (BM_Smugglers 93 to 100, BM_CariusGone) | s720 | PASS | before 93: **s1743** (never); the Ingmar and Rumors openers have none |
 | The Skaal's trust and the stones (BM_Stones, BM_Water, the six rituals) | s721, s729 | PASS, PASS (0ed2) | |
 | The Test of Wisdom (BM_Trial) | s722 | PASS | |
 | The werewolf siege of the village (BM_SkaalAttack) | s723 | PASS | |
 | Lycanthropy, stay or be cured (BM_LycanthropyCure) | s724 | FLAKY (OT3-1028) | |
 | Hircine's Hunt: the abduction and the aspect (BM_WildHunt) | s725, s726 | PASS, PASS (0ed2) | |
 | Raven Rock, the colony stages (CO_*, ColonyState) | s987, s462 | PASS (0ed2), PASS | the co_ line past CO_1 → Legion, Cult, EEC, Blades (s1140-1159) |
-| The fort's morale (BM_Morale) and Carius's people | none | | → s1220-1239 |
-| Karstaag, the frost giant (BM_FrostGiant1/2) | none | | → s1220-1239 |
-| The draugr, the Falmer, the Bloodskal blade, Brodir Grove, Tymvaul | none | | → s1220-1239 |
-| Skaal side quests (the bear hunt, the wolf-giver, the mead hall, the ceremony) | none | | → s1220-1239 |
+| The fort's morale (BM_Morale) and Carius's people | **s1743** (10, 20 and the two partners) | never | the drinks and Antonius Nuncius's desk (30 to 200) |
+| Karstaag, the frost giant (BM_FrostGiant1/2) | **s1744** (1: 10, 30, 40, 85, 100) | never | the trolls, the creatures' talk, BM_FrostGiant2 (the werewolf's siege) |
+| The draugr, the Falmer, the Bloodskal blade, Brodir Grove, Tymvaul | **s1745** (all but the Bloodskal blade) | never | Aesliip (a creature speaks), the Bloodskal blade (one script, stage 10) |
+| Skaal side quests (the bear hunt, the wolf-giver, the mead hall, the ceremony) | **s1462**, **s1463**, **s1465**, **s1746**, s1221 | never; s1221 PASS | a run |
 
 The 67 plans of the `bloodmoon` slice have never run in the matrix (the coordinator's run below).
 
@@ -275,8 +280,8 @@ cat quest-matrix/full-<head>/summary.txt quest-matrix/full-<head>-classes/summar
 | Legion, Cult, EEC, Blades (s1140-1159) | the Legion middle; the Imperial Cult's middle and end (IC29_Crusher); Morrowind's EEC line (eb_); Bloodmoon's EEC past CO_1 to CO_13 and CO_Estate; the 14 Blades trainer quests. s496 (the Legion half) is written, never run. |
 | Temple, Morag Tong, Ashlanders (s1160-1179) | the Temple's middle (the pilgrimages) and end; the Morag Tong's middle (writs, Sanguine items, Dark Brotherhood contacts); the Ahemmusa, Zainab and Erabenimsun side lines. s494 is written, never run. |
 | Hlaalu, Redoran, Telvanni (s1180-1199) | each House's middle and end: HH Grandmaster (and HH_BeroSupport's Garding duel); HR_Archmaster (Bolvyn's arena duel: s496's machinery); HT_Archmagister (Gothren). |
-| Tribunal (s1200-1219) | TR_Bamz, TR_Assassins (Helseth's plot and the night ambush), TR_MHAttack, TR_Blade (Trueflame); the Mournhold side quests. |
-| Bloodmoon (s1220-1239) | BM_Smugglers before 93, BM_Morale, Karstaag (BM_FrostGiant), the draugr, Falmer, Bloodskal and Tymvaul lines; the Skaal side quests. |
+| Tribunal (s1200-1219) | a passing run of s1741, s1742 (TR_Bamz, TR_Assassins), s1748 (Karrod after a relog), s1569 (TR_MHAttack), s1450 (TR_Blade) and s1452 to s1454 (the Mournhold side quests): all are written. |
+| Bloodmoon (s1220-1239) | a first run of s1743 to s1747, s1462, s1463 and s1465: all are written. Without a scenario: BM_Morale past 20, BM_FrostGiant2, the Bloodskal blade, the Ingmar and Rumors openers. |
 | Systems (s1240-1259) | Mages Guild guide travel; Propylon chambers and the Vivec gondolas; the vampire clans' quests (VA_*); spellmaking, enchanting and repair for two players. Covered but FLAKY: s724 (OT3-1028). |
 | Unassigned (no domain listed) | the Daedric shrine quests (DA_*), Ahnassi, Umbra and other misc side quests, the travelling encounters (MV_*), the town quests (town_*). The misc slice holds all their plans: run it in pair. |
 
