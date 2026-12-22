@@ -19,7 +19,8 @@ const src = () => readFileSync(FILE, 'utf8');
 test('s1872: one scenario of that id, the stranger as the control, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1872-/.test(f)), [NAME]);
   srcMatch(src(), /if \(hurtB <= 0\) f\.add/, 'a stranger nobody attacks is a finding: without it an empty room would pass');
-  srcMatch(src(), /relogFresh\(ctx, a[\s\S]*hurtA3 > 0/, 'the calm is checked again after a relog');
+  srcMatch(src(), /relogFresh\(ctx, a[\s\S]*judged\(ctx, f, a, hurtA3/, 'the calm is checked again after a relog');
+  srcMatch(src(), /const who = await sideFights\(c\);\s*if \(who\.length\) f\.add/, "a wound beside an ally who fights is a finding, somebody else's blow is not");
   srcMatch(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1872 \| s1872-redoran-at-shishi-with-a-stranger\.mjs \|/m, 'JOURNEY.md has the row');
 });
 
