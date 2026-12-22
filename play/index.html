@@ -3214,6 +3214,23 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        + (plan.lighter ? ', lighter (R' + omwRtRung(mask) + ')' : '') + (plan.snap ? ', canvas height in 128s' : ''), 'err');
      gpuReloadSame('Graphics context lost', 'The browser lost the graphics card for a moment. Your game is safe. Reloading…');
    };
+   // Finding 1043: no room on the graphics card for an ordinary texture or buffer (type 3,
+   // WGPUErrorType_OutOfMemory; a render target steps down in place, omwWebGpuRtOom). What was made is
+   // invalid, every frame that names it is refused and the picture stands still, so this does not wait for
+   // a burst: the reload gives all of the memory back, and WebGPU starts again lighter, as after a lost
+   // device. Only when that did not cure it does this tab go on with WebGL2; it is never remembered.
+   function gpuFull(detail){
+     if (failing) return;
+     var rt = window.__omwRt, now = Date.now(), rec = null;
+     try { rec = JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null'); } catch (e) { rec = null; }
+     var plan = omwGpuLostPlan({ message: detail, runMs: -1, hidden: false, rtMs: 0, rec: rec, now: now });
+     if (!plan.retry) { window.omwWebGpuFail('gpu-oom', detail); return; }
+     sess('set', 'opentes3.gpuRetry', JSON.stringify({ n: (rec && rec.n > 0 ? rec.n : 0) + 1, at: now }));
+     var mask = (rt ? rt.mask : 0) | OMW_RT_LIGHTER;
+     rtKeep(mask);
+     append('[renderer] webgpu out of memory (' + detail + ') -- reloading on webgpu, lighter (R' + omwRtRung(mask) + ')', 'err');
+     gpuReloadSame('Adjusting graphics', 'Your graphics card is short of memory. Your game is safe. Reloading with lighter graphics…');
+   }
    // The engine's uncaptured-error callback (omw_webgpu.cpp onUncapturedError); the engine has
    // already printed the error itself as a [gpu] error line.
    var errTimes = [];
@@ -3221,7 +3238,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var r = window.__omwRenderer;
      if (!r || r.chosen !== 'webgpu') return;
      r.gpuErr = (r.gpuErr | 0) + 1;
-     if (omwGpuErrorFatal(type, message))
+     if (type === 3) gpuFull(String(message || '').slice(0, 160));
+     else if (omwGpuErrorFatal(type, message))
        window.omwWebGpuFail('gpu-errors-pipeline', 'type=' + type + ': ' + String(message || '').slice(0, 160));
      else if (omwGpuErrorTrip(errTimes, Date.now(), OMW_GPU_ERROR_LIMIT))
        window.omwWebGpuFail('gpu-errors', errTimes.length + ' in ' + (OMW_GPU_ERROR_LIMIT.windowMs / 1000) + ' s, last type='

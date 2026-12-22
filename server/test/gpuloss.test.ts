@@ -94,3 +94,22 @@ test('a canvas texture the driver cannot import: the next canvas has a height bo
   assert.equal(html.split('omwCanvasSnap(').length - 1 - 1, 3, 'boot, window resize, antialiasing switch');
   srcMatch(html, /window\.__canvasSnap = omwCanvasSnapOn\(/);
 });
+
+test('finding 1043: no room for an ordinary texture or buffer: one lighter reload on WebGPU, at once; WebGL2 only when that did not cure it', opts, async () => {
+  const FULL = 'Failed to allocate memory for texture (E_OUTOFMEMORY)';
+  const a = await gpuBoot();
+  a.g.__omwRenderer.at = Date.now() - 40 * MIN; // well into the evening
+  a.g.omwWebGpuError(3, FULL); // WGPUErrorType_OutOfMemory
+  assert.deepEqual([a.reloaded(), a.synced()], [1, 1], 'at once: every frame that names it is refused, so the picture stands still');
+  assert.deepEqual(a.overlays, ['Adjusting graphics']);
+  for (let i = 0; i < 40; i++) a.g.omwWebGpuError(2, '[Invalid CommandBuffer] is invalid due to a previous error.');
+  assert.equal(a.reloaded(), 1, 'what follows is the same event');
+  assert.equal(a.ss.has('opentes3.gpuFallback'), false, 'not WebGL2');
+  assert.ok(a.logs.some(([t, c]) => /^\[renderer\] webgpu out of memory \(Failed to allocate.*\) -- reloading on webgpu, lighter \(R4\)/.test(t) && c === 'err'), a.logs.map((x) => x[0]).join('\n'));
+
+  const b = await gpuBoot({ ls: a.ls, ss: a.ss });
+  assert.deepEqual([b.g.__omwRenderer.chosen, b.g.__omwRt.mask], ['webgpu', bits(2, 4)]);
+  b.g.omwWebGpuError(3, FULL);
+  assert.equal(b.ss.get('opentes3.gpuFallback'), 'gpu-oom', 'it did not help: this tab goes on with WebGL2');
+  assert.equal(b.ls.has('opentes3.gpuFailed'), false, 'and nothing is held against the GPU');
+});
