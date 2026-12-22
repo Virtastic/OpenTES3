@@ -33,6 +33,10 @@ import { checkInvite, inviteRequired, inviteWaitSec } from './invite';
 import { setMwdataCookie } from '../data/locker-routes';
 
 const STATE_COOKIE = 'omwmp_oauth';
+// Finding 1254: ONE COOKIE PER ROUND TRIP, named after its state. With a single one, a second tab's sign-in wrote
+// over the first's: whichever came back first was refused and cleared the other's cookie, so both failed. The value
+// is still the whole state and still compared with the callback's (oidc.ts claim); the name only finds it.
+const stateCookie = (state: string): string | undefined => (/^[\w-]{12,128}$/.test(state) ? `${STATE_COOKIE}_${state.slice(0, 12)}` : undefined);
 const COOKIE_PATH = '/auth'; // sent on the callback, on nothing else
 const STATE_COOKIE_MAX_AGE = 600;
 
@@ -175,7 +179,7 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
         if (url.searchParams.get('second') === '1') pending.second = true;
       }
     }
-    setCookie(res, STATE_COOKIE, started.state, {
+    setCookie(res, stateCookie(started.state)!, started.state, {
       maxAgeSec: STATE_COOKIE_MAX_AGE,
       path: COOKIE_PATH,
       secure: isSecureRequest(req),
@@ -186,14 +190,15 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
 
   const callback = async (req: IncomingMessage, res: ServerResponse, url: URL, provider: ProviderId): Promise<boolean> => {
     const ip = clientIp(req);
-    const cookieState = readCookie(req, STATE_COOKIE);
+    const state = url.searchParams.get('state') ?? '';
+    const cookieName = stateCookie(state);
+    const cookieState = cookieName ? readCookie(req, cookieName) : '';
     // Clear it whatever happens: a state cookie outliving its round trip is only useful
     // to an attacker replaying the callback.
-    setCookie(res, STATE_COOKIE, '', { maxAgeSec: 0, path: COOKIE_PATH, secure: isSecureRequest(req) });
+    if (cookieName) setCookie(res, cookieName, '', { maxAgeSec: 0, path: COOKIE_PATH, secure: isSecureRequest(req) });
 
     const providerError = url.searchParams.get('error');
     if (providerError !== null) return fail(req, res, 'provider_refused', providerError.slice(0, 200), ip);
-    const state = url.searchParams.get('state') ?? '';
     const code = url.searchParams.get('code') ?? '';
     if (state === '' || code === '') return fail(req, res, 'bad_callback', 'callback is missing state or code', ip);
     if (cookieState === '') return fail(req, res, 'state', 'callback carried no state cookie', ip);

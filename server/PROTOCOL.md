@@ -1323,13 +1323,15 @@ HTTP routes (all `GET`):
   inviteHelpUrl, hostedFiles}` (public, CORS, so a client can render login buttons).
   `hostedFiles` (OT3-1011) says who plays from the server's own game files with no upload:
   `"all"` (`[content] serveToAll`), `"invited"` (`[content] serveToInvited`) or `"none"`.
-- `/auth/:provider/start[?invite=…]` → `302` to the provider. PKCE verifier, `state` and
+- `/auth/:provider/start[?invite=…][&second=1]` → `302` to the provider. PKCE verifier, `state` and
   `nonce` are minted server-side; `state` is mirrored into an `httpOnly; SameSite=Lax;
-  Path=/auth` cookie (`omwmp_oauth`) and the callback requires both.
+  Path=/auth` cookie (`omwmp_oauth_<first 12 characters of the state>`, one per round trip) and the callback requires both.
 - `/auth/:provider/callback` → server-side code exchange, ID-token verification (RS256 only,
   against the provider JWKS, checking `iss`/`aud`/`exp`/`nbf`/`nonce`), then `302` back to
   `[auth] returnUrl` with the result in the **URL fragment**:
-  `#mpticket=…` (success) · `#mperror=<code>` · `#mplink=<provider>`.
+  `#mpticket=…` (success) · `#mperror=<code>` · `#mplink=<provider>`. `invite_locked` adds
+  `&mpwait=<seconds>`; `other_provider` (this verified e-mail has an account made with another
+  provider; `second=1` asks for a second one all the same) adds `&mpwith=<theirs>&mpfor=<this>`.
   A fragment is never logged, cached or sent in a `Referer`; a `return` parameter from the
   caller is ignored, so this is not an open redirector.
 - `/auth/link/:provider?session=<sessionToken>` → same round trip, but binds the identity to
