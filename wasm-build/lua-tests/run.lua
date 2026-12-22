@@ -14685,6 +14685,28 @@ do
   parties = { ['3'] = 7, ['4'] = 8 }
   check('413: another party\'s fight is still refused', combat.mindRefusal(fought, 3, 'calmcreature') == 'fights another player')
   package.loaded['openmw.storage'] = savedStorage
+  -- OT3-1063 finding 881: A PEACEFUL CREATURE THE GAME PLACED IS EVERYBODY'S. Creeper, the mudcrab
+  -- merchant, Yagrum Bagarn, Krazzt in the Puzzle Canal and Vivec himself are creatures: a stranger's
+  -- Command Creature walked the shared one away for good, and a Frenzy made him fair game (Fight 80).
+  local savedAi, savedMp = T.Actor.stats.ai, package.loaded['openmw.mp'].refPhases
+  T.Actor.stats.ai = { fight = function(o) return { base = o.fight or 0, modified = o.fightNow or o.fight or 0 } end }
+  package.loaded['openmw.mp'].refPhases = function(o) return o.tags end
+  bodies[4].position = at(5000) -- nobody else near
+  local creeper = { recordId = 'scamp_creeper', contentFile = 'morrowind.esm', fight = 0, position = at(100) }
+  check('881: Command Creature never leads a peaceful placed creature away', combat.mindRefusal(creeper, 3, 'commandcreature') ~= nil)
+  check('881: Frenzy Creature never makes one an enemy to kill', combat.mindRefusal(creeper, 3, 'frenzycreature') ~= nil)
+  creeper.fightNow = 100
+  check('881: his own Fight counts, not one a spell gave him', combat.mindRefusal(creeper, 3, 'commandcreature') ~= nil)
+  check('881: a Calm still lands on him', combat.mindRefusal(creeper, 3, 'calmcreature') == nil)
+  local boss = { recordId = 'kagouti', contentFile = 'morrowind.esm', fight = 90, position = at(100) }
+  check('881: a hostile creature the game placed is still commanded', combat.mindRefusal(boss, 3, 'commandcreature') == nil)
+  local guar = { recordId = 'guar', contentFile = '', fight = 70, position = at(100) }
+  check('881: and a wild one from a levelled list', combat.mindRefusal(guar, 3, 'commandcreature') == nil)
+  local mineCopy = { recordId = 'scamp_creeper', contentFile = 'morrowind.esm', fight = 0, variant = true, position = at(100) }
+  check('881: and the caster\'s own copy', combat.mindRefusal(mineCopy, 3, 'commandcreature') == nil)
+  local questCopy = { recordId = 'bm_bear_be_unique', contentFile = 'bloodmoon.esm', fight = 30, tags = { 'kA' }, position = at(100) }
+  check('881: and a copy only the caster\'s quest shows', combat.mindRefusal(questCopy, 3, 'commandcreature') == nil)
+  T.Actor.stats.ai, package.loaded['openmw.mp'].refPhases = savedAi, savedMp
   package.loaded['scripts.mp.variants'] = nil
   package.loaded['scripts.mp.actors'] = nil
 end

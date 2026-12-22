@@ -47,7 +47,8 @@ local lastHitTaken = nil -- diagnostic mirror for the scenarios
 -- conservative rule: on a SHARED actor a mind effect lands only when the actor fights nobody
 -- else -- it is not in combat with another player (its foe is the caster, or no player);
 -- Frenzy also never lands while another player stands within MIND_CLEAR_RANGE (the creature
--- would turn on them), and never on a guard. A private copy (a forked fight's variant) is the
+-- would turn on them), and never on a guard. Frenzy and Command never land on a peaceful creature the
+-- game placed (finding 881). A private copy (a forked fight's variant) is the
 -- caster's own: everything lands there. Returns the refusal reason, or nil.
 local MIND_GATED = { calmhumanoid = true, calmcreature = true, demoralizehumanoid = true, demoralizecreature = true,
     rallyhumanoid = true, rallycreature = true, frenzycreature = true, commandcreature = true }
@@ -76,6 +77,20 @@ function combat.mindRefusal(victim, attackerId, effectId)
             return types.NPC.objectIsInstance(victim) and string.lower(types.NPC.record(victim).class or '') == 'guard'
         end)
         if okG and guard then return 'a guard' end
+    end
+    -- OT3-1063 finding 881: A PEACEFUL CREATURE THE GAME PLACED IS EVERYBODY'S, as every humanoid is.
+    -- Creeper, the mudcrab merchant, Yagrum Bagarn, Krazzt and Vivec are creatures to the engine. A
+    -- Command made the shared one follow the caster and forget his own spot (AiFollow resets the
+    -- wander home), so he stayed where he was left, for everybody, through restarts; a Frenzy put
+    -- his Fight over 80 for a while and the next blow killed the shared one instead of a private
+    -- copy. Judged by his own (base) Fight. Hostile and levelled creatures are commanded as before,
+    -- and so is a copy only the caster's world has.
+    if id == 'frenzycreature' or id == 'commandcreature' then
+        local info = forkrule.actorInfo(victim, types)
+        local okF, own = pcall(function() return types.Actor.stats.ai.fight(victim).base end)
+        if info.content and not info.phaseOnly and (okF and tonumber(own) or 0) < forkrule.HOSTILE_FIGHT then
+            return 'a peaceful creature of the world'
+        end
     end
     if id == 'frenzycreature' then
         local caster = deps and deps.puppetObjOf(tonumber(attackerId))
