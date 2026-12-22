@@ -33336,7 +33336,8 @@ do
   identity.tick(21.5)
   env.skills.longblade.base = 33 -- the skill's own event ran a frame after the gold
   identity.tick(21.65)
-  check('finding 738: ...or a frame later', (sent('PlayerSkills')) == 1, tostring((sent('PlayerSkills'))))
+  local _, late = sent('PlayerSkills')
+  check('finding 738: ...or a frame later', late and late.longblade == 33, tostring(late and late.longblade))
 end
 
 -- OT3-1063 finding 556: A RECONNECT TOOK BACK WHAT THE PLAYER HAD JUST LEARNED. The link dies silently
