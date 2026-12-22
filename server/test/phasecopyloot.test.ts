@@ -132,3 +132,26 @@ test('finding 780 wired: a body a script enables lies there at every return, and
   doc.forkCorpses![X]!.at -= 86_400_000;
   assert.deepEqual((await w.open(a))?.map((i) => i.id).sort(), [BAND, SWORD]);
 });
+
+/** A killed her, the peer stood her up again, and B's own quest brings her in a moment later. */
+async function secondKill(t: test.TestContext) {
+  const w = await world(t);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  assert.equal(w.server.phaseFacts.set(b.me.charId, CELL, X, { t: 'disabled' }), true); // B's quest has not brought her in yet
+  await w.kill(a, 1);
+  await w.answer(BODY);
+  assert.equal((await w.take(a, BAND))['ok'], true);
+  w.revived();
+  w.enable(b);
+  await settle();
+  await w.kill(b, 2);
+  await w.answer(BODY);
+  return { ...w, a, b };
+}
+
+test('finding 781 wired: the next character\'s kill of an actor that has just stood up again is a new death, not the echo of the first', async (t) => {
+  const w = await secondKill(t);
+  assert.equal(w.server.world.viewerFacts?.(w.b.me.charId, CELL)?.[X]?.t, 'dead', 'B holds the death');
+  assert.equal(w.evs(w.b.c, 'ActorDeath').length, 1, 'and saw her die');
+  assert.deepEqual((await w.open(w.b))?.map((i) => i.id).sort(), [BAND, SWORD], 'B\'s own fight, B\'s own body');
+});

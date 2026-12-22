@@ -4190,6 +4190,7 @@ export class WorldState {
       log('info', 'world.revive_done', { cellKey, refKey: ref.key, from: player.name });
       this.reviveDone(cellKey, ref.key); // OT3-634
       this.blows.forget(ref.key, undefined);
+      this.phaseCapture?.risen(cellKey, ref.key); // finding 781
       const doc = await this.cells.get(cellKey);
       if (doc.actorDeaths?.[ref.key] !== undefined) {
         delete doc.actorDeaths[ref.key];

@@ -159,6 +159,11 @@ export class PhaseCapture {
     return e !== undefined && this.now() - e.at <= this.windowMs && (charId === undefined || e.charId === charId);
   }
 
+  /** Finding 781: the holder says the actor stands again: its next death is a new one, however soon.
+   *  Two characters who each killed their own copy of it within the window: the second death read as
+   *  the echo of the first, and its killer took neither the death nor the body. */
+  risen(cellKey: string, refKey: string): void { this.ledger.delete(`${cellKey.toLowerCase()}|${refKey}|dead`); }
+
   /** OT3-1063 finding 651: a human's enable/disable of a ref no quest table lists, taken as THEIR fact
    *  (worldstate.enabled asks this only where it would otherwise become the shared row). With no
    *  quest tables loaded nothing says whose a toggle is: 'world', as before. */
