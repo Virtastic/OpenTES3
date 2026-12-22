@@ -126,6 +126,15 @@ function shared.newFlinch(self)
         anim.playBlended(self, group, { priority = anim.PRIORITY.Hit, blendMask = upper and anim.BLEND_MASK.UpperBody or nil })
         legs = not holds and not upper and group or nil
     end
+    -- Finding 575: a shield block, as character.cpp refreshHitRecoilAnims plays it: the shield arm over all,
+    -- the legs under the walk.
+    function M.block()
+        local okA, anim = pcall(require, 'openmw.animation')
+        if not okA or not anim.hasGroup(self, 'shield') then return end
+        local P, G = anim.PRIORITY, anim.BONE_GROUP
+        anim.playBlended(self, 'shield', { startKey = 'block start', stopKey = 'block stop',
+            priority = { [G.LowerBody] = P.WeaponLowerBody, [G.Torso] = P.Hit, [G.LeftArm] = P.Block, [G.RightArm] = P.Hit } })
+    end
     function M.tick() -- every frame, after the controls are set
         if legs and moving() then
             local group = legs

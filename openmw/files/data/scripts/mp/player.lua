@@ -2603,6 +2603,7 @@ local script = {
             if data.kd == true then knockedUntil = core.getRealTime() + 0.5 end
             -- Backlog 312: the block happened on the peer; this is its sound.
             if type(data.blk) == 'string' then pcall(core.sound.playSound3d, data.blk, self) end
+            if type(data.blk) == 'string' then pcall(useLatches.flinch.block) end -- finding 575: and the shield goes up
             pcall(function()
                 local d = types.Actor.stats.dynamic
                 -- The blow landed on the peer, so this engine never ran its hit chain: the

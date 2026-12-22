@@ -833,7 +833,12 @@ test('backlog 134: PlayerStatsDynamic carries the owner\'s base Speed from the d
 // Backlog 312 -- pins playerstate.ts's `/^(Light|Medium|Heavy) Armor Hit$/` whitelist on
 // SelfStats.blk (commit cfb2a83f): one shield sound name passes, anything else is dropped.
 test('backlog 312: SelfStats.blk relays a whitelisted armor hit sound and drops anything else', async (t) => {
-  const { peer, a } = await world(t);
+  const { server, peer, a } = await world(t);
+  const b = await TestClient.connect(server.port);
+  t.after(() => b.close());
+  await b.joinAsNew('Watcher312');
+  await b.waitEvent('PlayerList');
+  b.sendCellChange('0,0', 0, 0, 0);
   let seq = 0;
   const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
   t.after(() => clearInterval(timer));
@@ -842,6 +847,10 @@ test('backlog 312: SelfStats.blk relays a whitelisted armor hit sound and drops 
   t.after(() => clearInterval(reporter));
   const ok = await a.waitEvent('SelfStats', (v) => (v as { blk?: unknown })?.blk !== undefined);
   assert.equal((ok.value as { blk: string }).blk, 'Medium Armor Hit');
+
+  // OT3-1063 finding 575: and whoever stands near sees and hears the block, on the blocker's copy.
+  const seen = await b.waitEvent('PlayerStatsDynamic', (v) => (v as { id?: number; blk?: unknown })?.id === a.playerId && (v as { blk?: unknown }).blk !== undefined, 3000);
+  assert.equal((seen.value as { blk: string }).blk, 'Medium Armor Hit');
 
   blk = 'Foo Hit'; // not a shield sound: the client would play whatever name it is handed
   await new Promise((r) => setTimeout(r, 250));

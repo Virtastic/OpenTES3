@@ -2564,18 +2564,20 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     const wkOut = wolfDoc?.appearance?.isWerewolf === true ? wolfDoc.stats?.werewolfKills : undefined;
     // OT3-1063 finding 382: the body's knockdown (`kdb`, not the paralysis `kd` also covers) goes to
     // the watchers too, or a friend floored by a blow stood upright on every other screen.
-    const msg = { id: p.id, hp, mp, ft, speed: baseSpeed(ctx, p), ...(e.get('kdb') === true ? { kd: true } : {}) };
+    // Backlog 312: the shield sound of a block made on the peer, played by the owner -- and finding 575:
+    // by everyone near, on the blocker's copy, which raises its shield for it.
+    const blkRaw = e.get('blk');
+    const blk = typeof blkRaw === 'string' && /^(Light|Medium|Heavy) Armor Hit$/.test(blkRaw) ? { blk: blkRaw } : {};
+    const msg = { id: p.id, hp, mp, ft, speed: baseSpeed(ctx, p), ...(e.get('kdb') === true ? { kd: true } : {}), ...blk };
     // OT3-509: per player per peer report (N reports a second): the 3x3 from the interest index.
     if (p.cellKey !== undefined) { const ck = p.cellKey; fanOut(msg, (m) => ctx.roster.interest.near(ck, (other) => { if (other.id !== p.id) other.peer.sendEvent('PlayerStatsDynamic', m); })); }
     // BARE NAME: the engine prefixes MP_ on arrival (mwmp/netmanager.cpp), so sending
     // 'MP_SelfStats' made the client look for a handler named MP_MP_SelfStats and the bars
     // never reached a real player. The unit tests read raw wire names, so they passed.
     // Backlog 73: knocked down on the peer -> the owner holds still (player.lua MP_SelfStats).
-    // Backlog 312: the shield sound of a block made on the peer, played by the owner.
-    const blk = e.get('blk');
     p.peer.sendEvent('SelfStats', { hp, mp, ft, kd: e.get('kd') === true,
       ...(wkOut !== undefined && wkOut > 0 ? { wk: wkOut } : {}),
-      ...(typeof blk === 'string' && /^(Light|Medium|Heavy) Armor Hit$/.test(blk) ? { blk } : {}) });
+      ...blk });
   }
 }
 

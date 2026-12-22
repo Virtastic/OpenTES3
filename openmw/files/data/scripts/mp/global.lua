@@ -3059,6 +3059,10 @@ local eventHandlers = {
         -- OT3-1063 finding 382: the friend's body was knocked down on the peer (a blow, a fall):
         -- the copy lies down too, rather than standing while its owner lies on the floor.
         if data.kd == true and puppets[data.id] then pcall(mp.setKnockedDown, puppets[data.id].obj) end
+        -- Finding 575: they blocked a blow on the peer. Not on the peer itself: its own body did it.
+        if type(data.blk) == 'string' and puppets[data.id] and not mp.isSystem() then
+            pcall(function() puppets[data.id].obj:sendEvent('MP_Blocked', { snd = data.blk }) end)
+        end
         -- DEATH IS ONE-WAY FOR A BODY. hp 0 killed this puppet (MP_Stats zeroes health and
         -- the engine plays the death), and a later hp > 0 written onto a dead actor is the
         -- corpse-with-healthy-bars MP_AvatarResurrect describes: the friend respawned, but on

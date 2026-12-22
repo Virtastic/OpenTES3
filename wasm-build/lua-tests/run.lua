@@ -5766,6 +5766,18 @@ do
     check('finding 573: a friend who sets off during the flinch is not held to its end', n == 0 and worst < 110 and how:sub(1, 10) == 'all cancel', string.format('%d snaps, worst %.0f u behind (%s)', n, worst, how))
     n, worst, how = fight({ actorKey = 'o:guard' }, 200, 0)
     check('finding 573: control: an NPC still stops for it, as it does on its holder', how:find('upper', 1, true) == nil and how:find('all', 1, true) ~= nil, how)
+    -- Finding 575: and a friend's block raises the shield on their copy, with its sound.
+    do
+      package.loaded['scripts.mp.interp'] = nil
+      local fr, raised, heard = dofile('./openmw/files/data/scripts/mp/puppet.lua'), {}, {}
+      fr.engineHandlers.onInit({ playerId = 14 })
+      A.playBlended = function(_, group, o) raised[#raised + 1] = group .. ':' .. tostring(o.startKey) .. '>' .. tostring(o.stopKey) end
+      local sndWas = package.loaded['openmw.core'].sound
+      package.loaded['openmw.core'].sound = { playSound3d = function(n) heard[#heard + 1] = n end }
+      local ok = fr.eventHandlers.MP_Blocked ~= nil and pcall(fr.eventHandlers.MP_Blocked, { snd = 'Medium Armor Hit' })
+      package.loaded['openmw.core'].sound = sndWas
+      check('finding 575: a friend\'s block is seen and heard', ok and raised[1] == 'shield:block start>block stop' and heard[1] == 'Medium Armor Hit', table.concat(raised, ',') .. ' / ' .. table.concat(heard, ','))
+    end
     T.Actor.stats, A.playBlended, A.BLEND_MASK, A.cancel = savedD, savedB, savedM, savedC
   end
   -- and one that closes the gap in time is left alone (after a settle on the mark, which resets the timer)
@@ -8000,6 +8012,13 @@ do
     check('finding 573: control: a knockdown is the engine\'s own', #staggers == 0, table.concat(staggers, ', '))
     staggers = {}; report(0)
     check('finding 573: control: nor does the killing blow', #staggers == 0, table.concat(staggers, ', '))
+    -- Finding 575: a block the peer's body made raises the shield here too (it was a sound and nothing else).
+    local raised = {}
+    package.loaded['openmw.animation'] = { PRIORITY = { Hit = 4, Block = 6, WeaponLowerBody = 1 }, BONE_GROUP = { LowerBody = 0, Torso = 1, LeftArm = 2, RightArm = 3 }, BLEND_MASK = { UpperBody = 14 },
+      hasGroup = function() return true end, cancel = function() end,
+      playBlended = function(_, group, o) raised[#raised + 1] = group .. ':' .. tostring(o.startKey) .. '>' .. tostring(o.stopKey) .. ' arm ' .. tostring(type(o.priority) == 'table' and o.priority[2]) end }
+    hpBar.current = 30; script.eventHandlers.MP_SelfStats({ hp = { c = 30, b = 60 }, blk = 'Heavy Armor Hit' })
+    check('finding 575: a block raises the player\'s own shield', #raised == 1 and raised[1] == 'shield:block start>block stop arm 6', table.concat(raised, ', '))
     selfC.movement = mvWas
     package.loaded['openmw.animation'] = animWas
     report(60, 60)
@@ -30389,6 +30408,25 @@ do
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
   local cb = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
   check('finding 534: the relay says whether it was a spell or an item', cb:find("kind = data.kind })", 1, true) ~= nil)
+end
+
+print('global.lua -- finding 575: a friend\'s block is handed to their copy, once')
+do
+  local src = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local c = src:find('\n    MP_PlayerStatsDynamic = function(data)', 1, true)
+  local d = c and src:find('\n    end,\n', c, true)
+  local chunk = d and loadstring('return { ' .. src:sub(c, d) .. '\n    end }')
+  check('finding 575: the bars handler is where this test expects it', chunk ~= nil)
+  if chunk then
+    local sent, pushed, rid = {}, 0, {}
+    setfenv(chunk, setmetatable({ net = { playerId = 1 }, remoteIdentity = rid, puppets = { [2] = { obj = { sendEvent = function(_, n, e) sent[#sent + 1] = n .. ' ' .. tostring(e and e.snd) end } } },
+      pushStatsToPuppet = function() pushed = pushed + 1 end, mp = { isSystem = function() return false end }, kit = { idKey = tostring }, puppetDeaths = {}, json = { encode = tostring } }, { __index = _G }))
+    local h = chunk()
+    h.MP_PlayerStatsDynamic({ id = 2, hp = { c = 5, b = 9 }, blk = 'Light Armor Hit' })
+    check('finding 575: the block goes to the copy beside its bars', sent[1] == 'MP_Blocked Light Armor Hit' and pushed == 1, table.concat(sent, ','))
+    h.MP_PlayerStatsDynamic({ id = 2, hp = { c = 5, b = 9 } })
+    check('finding 575: control: the next bars are no block, and none is kept for a new body', #sent == 1 and rid[2].dynamic.blk == nil, #sent .. '')
+  end
 end
 
 -- ============================================================ cutmenu.lua (finding 436, OT3-1849)

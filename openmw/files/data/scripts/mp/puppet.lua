@@ -1339,6 +1339,12 @@ return guard.script({
         end,
         -- M5 cosmetic: mirror a remote caster's spell animation (best effort — a missing
         -- animation group must never break the puppet).
+        -- Finding 575: this friend's shield stopped a blow on the peer: seen and heard here too.
+        MP_Blocked = function(data)
+            if dead or not data then return end
+            pcall(flinch.block)
+            if type(data.snd) == 'string' then pcall(core.sound.playSound3d, data.snd, self) end
+        end,
         MP_CastFx = function(data)
             local anim = require('openmw.animation')
             -- Finding 534: the gesture the caster makes: on self, touch or target, by the first effect
