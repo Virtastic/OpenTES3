@@ -97,7 +97,7 @@ test('the engine tries a refused start again before the page hears of it', exist
   for (const what of ['requestAdapter', 'requestDevice'])
     srcMatch(cpp, new RegExp(String.raw`if \(!startAgain\("${what}", str\(message\)\)\)\s*fail\("${what}"`));
   const lost = cpp.slice(cpp.indexOf('void onDeviceLost('), cpp.indexOf('void onDevice('));
-  srcMatch(lost, /DeviceLostReason_FailedCreation\)\s*return;[\s\S]*!g\.taken && startAgain\("device lost", msg\)\)\s*return;[\s\S]*notifyPageLost/);
+  srcMatch(lost, /DeviceLostReason_FailedCreation\s*\? omw::wg::adapter::Loss::Teardown[\s\S]*lossIsReal\([^;]*\)\)\s*return;[\s\S]*!g\.taken && startAgain\("device lost", msg\)\)\s*return;[\s\S]*notifyPageLost/);
 });
 
 // s1997 plays all of this in a browser: its stand-in for navigator.gpu answers as the scenario says.
