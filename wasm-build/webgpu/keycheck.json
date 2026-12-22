@@ -105,6 +105,7 @@
   },
   "neutral": [
    "autochargen",
+   "bootroom",
    "cacheexpiry",
    "clientlog",
    "complevel",
