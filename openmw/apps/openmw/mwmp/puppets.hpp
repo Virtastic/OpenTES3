@@ -550,6 +550,13 @@ namespace MWMP
     void noteSleptHours(double hours);
     double takeSleptHours();
 
+    /** Finding 1291: the weather regions THIS engine rolls while it plays in a shared world: those it holds, and
+     *  those its character's own ModRegion changed (world.lua says which). Every other region the world has told
+     *  this client keeps its weather until the next word: WeatherManager expires all of them by the character's
+     *  own clock, so whoever had rested rolled a sky of their own over the friend beside them. */
+    void setRolledRegions(std::vector<ESM::RefId> regions);
+    bool keepsToldWeather(const ESM::RefId& region);
+
     /** A SCRIPT DID SOMETHING ONLY THIS ENGINE SAW (backlog 213/214/216). Player-gated mwscripts
      *  -- dialogue results, OnActivate, GetPCSleep, Startup -- run on the client that triggered
      *  them and nowhere else: an Enable/Disable of a ref in a far cell, a PlaceAtPC actor the

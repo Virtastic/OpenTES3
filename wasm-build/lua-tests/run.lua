@@ -14495,6 +14495,8 @@ do
     local mp = package.loaded['openmw.mp']
     local mods = {}
     mp.modRegion = function(region, chances) mods[#mods + 1] = region end
+    env.rolled = 'never said'
+    mp.setRolledRegions = function(t) table.sort(t); env.rolled = table.concat(t, ',') end
     local ok, w = pcall(require, 'scripts.mp.world')
     return ok, w, env, changed, mods
   end
@@ -14535,6 +14537,21 @@ do
     local src = io.open('./openmw/files/data/scripts/mp/world.lua'):read('*a')
     check('the mirror formats the index with %.0f (tostring(6.0) is "6.0" on the engine\'s Lua)',
       src:find("'w:' .. k .. '=' .. string.format('%.0f', w.current)", 1, true) ~= nil)
+  end
+  -- Finding 1291: only what we hold, and what our own ModRegion changed, is rolled on this engine.
+  local okr, wr, envr = load(false)
+  if okr then
+    wr.init({ playerFn = function() return nil end, ownIdFn = function() return 1 end })
+    wr.handlers.MP_WorldWeatherAuthority({ region = 'bitter coast region', holderId = 2 })
+    check('finding 1291: a region a friend holds is not rolled here', envr.rolled == '', envr.rolled)
+    wr.handlers.MP_WorldWeatherAuthority({ region = 'bitter coast region', holderId = 1 })
+    check('finding 1291: one we hold is', envr.rolled == 'bitter coast region', envr.rolled)
+    wr.handlers.MP_WeatherOverrides({ modRegions = { ['Red Mountain Region'] = { 100, 0 } }, weather = {} })
+    check('finding 1291: and one our own ModRegion changed', envr.rolled == 'bitter coast region,red mountain region', envr.rolled)
+    wr.handlers.MP_WorldWeatherAuthority({ region = 'bitter coast region', holderId = 0 })
+    check('finding 1291: no longer once it is taken from us', envr.rolled == 'red mountain region', envr.rolled)
+    wr.reset()
+    check('finding 1291: nothing after leaving the world', envr.rolled == '', envr.rolled)
   end
   -- The peer: its copy of a client script's ChangeWeather goes back to the shared weather.
   local okp, wp, envp, changedp = load(true)

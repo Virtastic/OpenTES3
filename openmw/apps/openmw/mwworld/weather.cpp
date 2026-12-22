@@ -1197,6 +1197,9 @@ namespace MWWorld
             auto it = mRegions.begin();
             for (; it != mRegions.end(); ++it)
             {
+                // Finding 1291: what a shared world told this client stays until it says the next.
+                if (mToldWeather.contains(it->first) && MWMP::keepsToldWeather(it->first))
+                    continue;
                 it->second.setWeather(invalidWeatherID);
             }
 

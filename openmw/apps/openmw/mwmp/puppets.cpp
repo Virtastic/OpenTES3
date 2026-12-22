@@ -1568,6 +1568,19 @@ namespace MWMP
         return std::exchange(sSleptHours, 0.0);
     }
 
+    static std::vector<ESM::RefId> sRolledRegions;
+
+    void setRolledRegions(std::vector<ESM::RefId> regions)
+    {
+        sRolledRegions = std::move(regions);
+    }
+
+    bool keepsToldWeather(const ESM::RefId& region)
+    {
+        return isClient() && std::find(sRolledRegions.begin(), sRolledRegions.end(), region) == sRolledRegions.end();
+    }
+    // end rolled regions
+
     namespace
     {
         std::vector<ScriptNote>& scriptNotes()

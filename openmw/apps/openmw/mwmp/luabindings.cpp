@@ -2280,6 +2280,14 @@ namespace MWMP
         api["setSkyLagHours"] = [](double hours) {
             MWBase::Environment::get().getWorld()->getTimeManager()->setSkyLagHours(hours);
         };
+        // Finding 1291: the weather regions this engine rolls itself (mwmp/puppets.hpp setRolledRegions).
+        api["setRolledRegions"] = [](sol::table regions) {
+            std::vector<ESM::RefId> v;
+            for (std::size_t i = 1; i <= regions.size(); ++i)
+                if (const sol::optional<std::string> r = regions[i])
+                    v.push_back(ESM::RefId::stringRefId(*r));
+            MWMP::setRolledRegions(std::move(v));
+        };
         api["skyLagHours"] = []() { return MWBase::Environment::get().getWorld()->getTimeManager()->getSkyLagHours(); };
         api["skyHour"] = []() {
             return static_cast<double>(MWBase::Environment::get().getWorld()->getTimeManager()->getSkyTimeStamp().getHour());

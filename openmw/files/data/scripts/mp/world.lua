@@ -427,6 +427,20 @@ local function isHolderOf(region)
     return region ~= nil and regionHolder[region] ~= nil and regionHolder[region] == deps.ownIdFn()
 end
 
+-- Finding 1291: the engine forgets every region's weather each 20 hours of the character's OWN clock and
+-- rolls anew. Only the regions we hold, and those our own ModRegion changed, are ours to roll; the rest
+-- keep what the world told us. Said to the engine whenever that set changes.
+local function tellRolledRegions()
+    if not mp.setRolledRegions then return end -- an engine baked before the binding
+    local out = {}
+    for region in pairs(regionHolder) do
+        if isHolderOf(region) then out[#out + 1] = region end
+    end
+    for low in pairs(personalChances) do out[#out + 1] = low end
+    local ok, err = pcall(mp.setRolledRegions, out)
+    if not ok then print('[mp] setRolledRegions failed: ' .. tostring(err)) end
+end
+
 local lastWeatherSaidAt = nil
 local lastSkyLogged = nil -- region|current|next of the last 'weather said' line
 local WEATHER_RESAY = 60 -- seconds
@@ -934,6 +948,7 @@ handlers.MP_WorldWeatherAuthority = function(data)
     if regionHolder[data.region] == nil then
         lastWeatherSent = nil -- lost it: re-announce from scratch if we get it back
     end
+    tellRolledRegions()
 end
 
 handlers.MP_WorldWeather = function(data)
@@ -1044,6 +1059,7 @@ handlers.MP_WeatherOverrides = function(data)
         end
     end
     personalChances, personalWeather = nextChances, nextWeather
+    tellRolledRegions()
     weatherOverrideCount = weatherOverrideCount + 1
 end
 
@@ -1435,6 +1451,7 @@ function worldmp.reset()
     personalMode = false
     personalChances = {}
     personalWeather = {}
+    tellRolledRegions()
     lastShared = {}
     lastSaidTarget = {}
     personalReasserts = 0
@@ -1696,6 +1713,7 @@ function worldmp.noteModRegion(n)
     -- server never shares it); only the report is made, for the count.
     if personalMode and not (mp.isSystem and mp.isSystem() == true) then
         personalChances[string.lower(n.region)] = n.chances
+        tellRolledRegions()
     end
     outbox.send('WorldModRegion', { region = canonRegion(n.region), chances = n.chances }) -- OT3-278: a world fact, one-shot
 end
