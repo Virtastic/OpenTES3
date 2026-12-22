@@ -282,7 +282,28 @@
       const cacheRead = (key) => cacheDead ? Promise.resolve(undefined)
         : inTime(store().then((c) => c.match(key)).then((r) => r ? r.arrayBuffer().then((b) => cacheOk(new Uint8Array(b))) : cacheOk(undefined)),
           () => {});
-      const cachePut = (key, buf) => cacheDead ? Promise.resolve()
+      // Finding 1088: THE PLAYER'S SAVES LIVE IN THE SAME STORAGE. The browser gives a site one amount of it, and
+      // this store took all of it: no save and no setting could be stored any more. It leaves KEEP_FREE now (a
+      // tenth of a small amount), and gives back what a save needs (giveRoom). spare: the bytes it may still add,
+      // asked again when they are used up; null = not known yet. New Chromes answer "10 GB more than you use"
+      // whatever the disk holds: there only a save that did not fit tells, and then the page stores no more.
+      const KEEP_FREE = 128 * 1048576;
+      let spare = null, sparing = false, gaveRoom = false;
+      function askSpare() {
+        if (sparing) return;
+        if (typeof navigator === 'undefined' || !navigator.storage || !navigator.storage.estimate) { spare = Infinity; return; }
+        sparing = true;
+        navigator.storage.estimate().then((e) => { spare = e.quota ? e.quota - (e.usage || 0) - Math.min(KEEP_FREE, e.quota / 10) : Infinity; },
+          () => { spare = Infinity; }).then(() => { sparing = false; });
+      }
+      const mayStore = (n) => {
+        if (gaveRoom) return false;
+        if (spare === null) { askSpare(); return true; }
+        if (spare < n) { askSpare(); return false; }
+        spare -= n;
+        return true;
+      };
+      const cachePut = (key, buf) => cacheDead || !mayStore(buf.length) ? Promise.resolve()
         : Promise.race([store().then((c) => c.put(key, new Response(buf))), nap(CACHE_MS)]);
       // THE CHUNK STORE IS A FILE, NOT A CACHE. The Cache API keeps every chunk as its own HTTP
       // response, and on mid-tier machines reading one back cost about what the network did:
@@ -385,6 +406,7 @@
       }
       // True when stored here (the caller then skips the Cache API put).
       async function opfsPut(pkey, start, buf, chunk) {
+        if (!mayStore(buf.length)) return false;
         const f = await opfsFile(pkey);
         if (!f) return false;
         try {
@@ -401,6 +423,50 @@
       // A chunk read from the Cache API moves to the file store and out of the cache.
       const opfsAdopt = (pkey, ckey, start, buf, chunk) => opfsPut(pkey, start, buf, chunk)
         .then((ok) => { if (ok && !cacheDead) store().then((c) => c.delete(ckey)).catch(() => {}); return ok; });
+      // The biggest files give the end of what they hold (the pieces are downloaded again when they are next
+      // read), then the whole of the Cache API store. A file another tab holds is passed over.
+      async function giveRoom(bytes, chunk) {
+        let got = 0;
+        gaveRoom = true;
+        try {
+          const dir = opfsRoot || await (await navigator.storage.getDirectory()).getDirectoryHandle('sfs-chunks-v1');
+          const open = new Map(), list = [];
+          for (const [pkey, f] of opfsFiles) if (f.answered) open.set(opfsName(pkey) + '.dat', f);
+          for await (const [name, fh] of dir.entries()) {
+            if (!name.endsWith('.dat')) continue;
+            try { const o = await open.get(name); list.push({ name, size: o ? o.h.getSize() : (await fh.getFile()).size }); } catch (err) { /* gone, or held */ }
+          }
+          list.sort((a, b) => b.size - a.size);
+          for (const { name, size } of list) {
+            if (got >= bytes || !size) break;
+            let o = await open.get(name), mine = null;
+            try {
+              if (!o) {
+                const map = name.slice(0, -4) + '.map';
+                mine = { h: await (await dir.getFileHandle(name)).createSyncAccessHandle() };
+                mine.m = await (await dir.getFileHandle(map, { create: true })).createSyncAccessHandle();
+                o = mine;
+              }
+              const keep = Math.max(0, Math.floor((size - (bytes - got)) / chunk) * chunk), from = keep / chunk;
+              // The flags first: a page that dies in between reads "absent", never wrong bytes.
+              o.m.write(new Uint8Array(Math.max(0, o.m.getSize() - from)), { at: from });
+              o.m.flush();
+              if (o.flags) o.flags.fill(0, from);
+              o.h.truncate(keep);
+              o.h.flush();
+              got += size - keep;
+            } catch (err) { /* held by another tab: the next one */ }
+            if (mine) { mine.h.close(); if (mine.m) mine.m.close(); }
+          }
+        } catch (err) { /* no file store */ }
+        try {
+          if (got < bytes) {
+            const was = (await navigator.storage.estimate()).usage;
+            if (await caches.delete('mwdata-chunks-v1')) got += Math.max(0, was - (await navigator.storage.estimate()).usage);
+          }
+        } catch (err) { /* no Cache API */ }
+        return got;
+      }
       // share: the most of the link the warm-up may hold, 0..1. After each chunk it rests for the
       // fetch time scaled to fit, so a link that slows down (an operator's upload carrying every
       // player's warm-up and the game reads) is backed off in proportion. Undefined = full speed.
@@ -452,6 +518,7 @@
               }
               fetchFails = 0;
               if (buf.length > left) { stop = 'budget'; break outer; }
+              if (!mayStore(buf.length)) { stop = 'store: room kept for saves'; break outer; }
               try { await c.put(ckey, new Response(buf)); }
               catch (err) { stop = 'store: ' + String(err && err.name || err).slice(0, 60); break outer; }
               left -= buf.length;
@@ -842,6 +909,7 @@
         if (m.preload) { preload(m.preload, m.chunk, m.id); return; }
         if (m.init) { ctrl = new Int32Array(m.ctrl); data = new Uint8Array(m.data); pageT0 = m.t0; return; }
         if (m.warm) { warm(m.warm, m.chunk, m.budget, m.share); return; }
+        if (m.giveRoom) { giveRoom(m.bytes, m.chunk).then((bytes) => postMessage({ gave: m.giveRoom, bytes })); return; }
         if (m.mountLocal) { handles.set(m.mountLocal.id, m.mountLocal.handle); return; }
         // A Blob (BSA from the Cache API) reads exactly like a File (slice + arrayBuffer), so it
         // goes straight into the files map and the m.id read path below slices it locally.
@@ -1211,7 +1279,7 @@
       S.data = new Uint8Array(dataBuf);
       S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
       S.worker.postMessage({ init: 1, ctrl: ctrlBuf, data: dataBuf, t0: S.t0 });
-      S.worker.onmessage = (e) => { if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && (e.data.preload !== undefined || e.data.soon !== undefined)) { const p = S.preloads.get(e.data.preload || e.data.soon); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
+      S.worker.onmessage = (e) => { if (e.data && e.data.gave) { const p = S.preloads.get(e.data.gave); if (p) p(e.data); return; } if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && (e.data.preload !== undefined || e.data.soon !== undefined)) { const p = S.preloads.get(e.data.preload || e.data.soon); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
       // OT3-683: a worker that died says why (the stall's next report carries it).
       S.worker.onerror = (e) => { ST.workerErr = String((e && e.message) || 'error').slice(0, 200); };
       S.worker.onmessageerror = () => { ST.workerErr = 'messageerror'; };
@@ -1397,6 +1465,18 @@
           delete d.buf;
           if (onProgress) try { onProgress(d); } catch (e) {} if (d.end) { clearTimeout(timer); end(d); } });
         S.worker.postMessage({ preload: files.map(({ url, pkey, size, offs, whole }) => ({ url, pkey, size, offs, whole })), chunk: CHUNK, id });
+      });
+    },
+    // Finding 1088: a save did not fit into the browser's storage. The stored pieces of the game's files, which
+    // can be downloaded again, give up twice its size, 64 MB at least. Resolves with the bytes freed, 0 when there
+    // are none. A game that streams nothing itself can sit beside the store of an online session: init() then.
+    giveRoom(bytes) {
+      return new Promise((resolve) => {
+        try { this.init(); } catch (e) { return resolve(0); }
+        const id = ++S.nextId, end = (n) => { clearTimeout(timer); S.preloads.delete(id); resolve(n); };
+        const timer = setTimeout(() => end(0), 10000);
+        S.preloads.set(id, (d) => end(d.bytes || 0));
+        S.worker.postMessage({ giveRoom: id, bytes: Math.max(bytes * 2, 64 * 1048576), chunk: CHUNK });
       });
     },
     /** OT3-1124: can `path` be read now without blocking the game? 1 = yes: in memory, or not a file this page
