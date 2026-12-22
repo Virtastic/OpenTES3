@@ -331,9 +331,17 @@ export class Player {
     const l = this.link, on = l.on;
     on['json:Ack'] = (m) => { this.unacked = this.unacked.filter((e) => e.seq > Number(m['seq'])); };
     on['JournalEntry'] = (v) => this.ledger.heardStage(String(v['questId']), Number(v['index']));
+    on['AdminGive'] = (v) => { // the client puts it in the pack and says so
+      if (String(v['recordId']) !== 'gold_001') return;
+      const n = Number(v['count']);
+      this.helped += n; this.gold += n; if (this.ledger.gold !== undefined) this.ledger.gold += n;
+      this.once('PlayerItemAcquired', { id: 'gold_001', n });
+      this.link.event('PlayerInventory', this.inventory());
+    };
     on['GlobalVarUpdate'] = (v) => this.ledger.heardGlobal(String(v['name']), Number(v['value']));
     on['WorldKillCount'] = (v) => { if (!this.replaying) this.ledger.heardKill(String(v['refId']), Number(v['count'])); if (String(v['refId']).toLowerCase() === this.foe) { this.foe = ''; this.busy = false; } };
   }
+  helped = 0; // gold the server paid for helping a friend's quest along (core/helperrewards.ts): not from anybody's purse
   replaying = false; // a login is given the whole tally
   /** Back after the connection was lost: log in, take the record, say again what was not acknowledged. */
   async rejoin(port: number, totals: Totals): Promise<void> {
@@ -554,6 +562,7 @@ async function runBots(): Promise<void> {
       const deaths = new Set(m['deaths'] as string[]), late = new Set(m['late'] as string[]);
       const faults: string[] = [];
       let gold = 0, kills = 0, stages = 0;
+      const helped = players.reduce((n, p) => n + p.helped, 0);
       for (let s = 0; s < players.length; s += 8) await Promise.all(players.slice(s, s + 8).map(async (p) => {
         const l = await Link.open(m['port'] as number, totals);
         const held: Held = { journal: {}, log: [], globals: {}, kills: {}, gold: undefined };
@@ -570,7 +579,7 @@ async function runBots(): Promise<void> {
         gold += held.gold ?? 0; stages += Object.keys(held.journal).length; kills += Object.keys(held.kills).filter((k) => k.startsWith(FOE_PREFIX)).length;
         faults.push(...p.ledger.check(held, deaths, late));
       }));
-      process.send!({ t: 'verified', faults, gold, stages, kills });
+      process.send!({ t: 'verified', faults, gold, helped, stages, kills });
     }
     if (m['t'] === 'parties') { // two of five groups of four play together
       let made = 0;
@@ -700,6 +709,7 @@ async function soundness(o: Check): Promise<Child> {
   const up = performance.now() - t0;
   const p = await o.peer.ask({ t: 'connect', port: o.port }, 'peer-in');
   if (p['error']) throw new Error(String(p['error']));
+  const peerBack = Date.now();
   await host.ask({ t: 'mark' }, 'mark');
   const back = (await Promise.all(o.kids.map((k) => k.ask({ t: 'rejoin', port: o.port }, 'rejoined', 600_000)))).flatMap((r) => r['took'] as number[]);
   const z = await host.ask({ t: 'unmark' }, 'unmark');
@@ -712,14 +722,15 @@ async function soundness(o: Check): Promise<Child> {
   const rest = await Promise.all(o.kids.map((k) => k.ask({ t: 'rest' }, 'resting', 300_000)));
   const waiting = rest.flatMap((r) => r['waiting'] as string[]);
   await sleep(3000);
-  // A death told just before the crash may be gone with it ([persist] progressFlushMs, 1.5 s): nothing makes the peer say it again.
-  const late = o.deaths.filter((d) => d.at <= at && d.at > at - 2500).map((d) => d.foe);
+  // A death told just before the crash may be gone with it ([persist] progressFlushMs, 1.5 s), body and credit (killcrash.test.ts);
+  // one the stand-in peer told between the kill and its own return reached nobody.
+  const late = o.deaths.filter((d) => d.at > at - 2500 && d.at < peerBack).map((d) => d.foe);
   const seen = await Promise.all(o.kids.map((k) => k.ask({ t: 'verify', port: o.port, deaths: o.deaths.map((d) => d.foe), late }, 'verified', 600_000)));
   const faults = [...waiting.map((w) => `UNACKNOWLEDGED ${w}`), ...seen.flatMap((r) => r['faults'] as string[])];
   const sum = (k: string): number => seen.reduce((n, r) => n + (r[k] as number), 0);
-  const gold = sum('gold');
-  if (gold !== o.bots * 5000) faults.push(`GOLD in all: ${gold}, there were ${o.bots * 5000}`);
-  console.log(`  read back      ${o.bots} characters: ${sum('stages')} journal stages, ${sum('kills')} kill credits of ${o.deaths.length} deaths (${late.length} within 2.5 s of the crash), ${gold} gold: ${faults.length === 0 ? 'nothing lost, doubled or given to a stranger' : `${faults.length} FAULTS`}`);
+  const gold = sum('gold'), helped = sum('helped');
+  if (gold !== o.bots * 5000 + helped) faults.push(`GOLD in all: ${gold}, there were ${o.bots * 5000} and ${helped} for helpers`);
+  console.log(`  read back      ${o.bots} characters: ${sum('stages')} journal stages, ${sum('kills')} kill credits of ${o.deaths.length} deaths (${late.length} from 2.5 s before the crash until the peer was back), ${gold} gold (${helped} of it for helpers): ${faults.length === 0 ? 'nothing lost, doubled or given to a stranger' : `${faults.length} FAULTS`}`);
   const when = new Map(o.deaths.map((d) => [d.foe, ((d.at - at) / 1000).toFixed(1)]));
   for (const f of faults.slice(0, 40)) { const foe = /swarm_foe_\d+/.exec(f)?.[0]; console.log(`    ${f}${foe ? `; it died ${when.get(foe) ?? '?'} s from the crash` : ''}`); }
   const thr = socketsThrottled() - o.throttled;
