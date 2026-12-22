@@ -557,7 +557,17 @@ const placedIn = (root: string, cell = SN): CellDoc['placed'] => cells(root).get
 /** Sent on a server tick, so whether one falls inside the short visit is chance. */
 const ON_A_TICK = ['PlayerTitles', 'FactionChannels', 'PlayerBusyMarks', 'WorldTime'];
 const settledView = (s: Seen): Seen => ({ ...s, record: noFights(s.record), told: Object.fromEntries(Object.entries(s.told)
-  .filter(([k, v]) => !ON_A_TICK.includes(k) && !(k === 'ObjectEnabled' && JSON.stringify(v).includes('"index":9401'))) ) }); // 9401: noFights
+  .filter(([k, v]) => !ON_A_TICK.includes(k) && !(k === 'ObjectRelocate' && saysAgain(s.record, v as Record<string, unknown>)) && !(k === 'ObjectEnabled' && JSON.stringify(v).includes('"index":9401'))) ) }); // 9401: noFights
+type Facts = NonNullable<PlayerDoc['facts']>;
+/** The first pass after a start takes the mark of a walk that is over off an NPC, on both builds. The live build then
+ *  sends the order to stand where the record they logged in with has it already; the release does not (finding 760). */
+function saysAgain(r: Seen['record'], v: Record<string, unknown>): boolean {
+  const f = ((r?.['facts'] ?? {}) as Facts)[v['from'] as string]?.[v['refKey'] as string];
+  return f?.t === 'moved' && f.cell === v['cellKey'] && [f.pos[0], f.pos[1], f.pos[2], f.rot[2]].every((n, i) => n === v[['x', 'y', 'z', 'rotZ'][i]!]);
+}
+/** The record without those marks: whether the pass has been there is the visit's pace, not the build. */
+const walksOver = (r: Record<string, unknown>): Record<string, unknown> => (r['facts'] === undefined ? r : { ...r, facts: Object.fromEntries(Object.entries(r['facts'] as Facts)
+  .map(([c, refs]) => [c, Object.fromEntries(Object.entries(refs).map(([k, f]) => { if (f.t !== 'moved') return [k, f]; const { id: _i, ...rest } = f; return [k, rest]; }))])) });
 /** A private fight ends with its server, on both builds: a sweep on a timer clears its mark and
  *  tells the player that the original stands there again, inside a short visit or after it. */
 function noFights(r: Seen['record']): Seen['record'] {
@@ -645,6 +655,21 @@ test('live build -> this one: everybody is told exactly what the live build tell
   const old = runLive<Look>(LIVE_COMMIT, 'look', liveSpecOn(copyDir(live.root)));
   const now = runLive<Look>('current', 'look', liveSpecOn(copyDir(live.root)));
   toldByLive = old.seen;
+  // Finding 752: they come in one after the other, so nobody's friend is there. The release says so, however long a
+  // login takes; the live build could still call the one who had just left online, or not, by the pace of the machine.
+  const slow = runLive<Look>('current', 'look', { ...liveSpecOn(copyDir(live.root)), slowMs: 1_100 });
+  type Row = { name: string; online: boolean; playerId?: number; cellKey?: string };
+  const rows = (s: Seen, e: 'FriendList' | 'PartyState'): Row[] => ((s.told[e] as Record<string, unknown> | undefined)?.[e === 'FriendList' ? 'friends' : 'members'] ?? []) as Row[];
+  const there = (s: Seen) => [...rows(s, 'FriendList'), ...rows(s, 'PartyState')].filter((r) => r.online).map((r) => r.name);
+  assert.deepEqual(['ava', 'bram'].map((a) => [rows(now.seen[a]!, 'FriendList').length, rows(now.seen[a]!, 'PartyState').length]), [[1, 2], [1, 2]], 'a friend and a party to say it of');
+  for (const a of LIVE_ACCOUNTS) {
+    const me = rows(now.seen[a]!, 'PartyState').length > 0 ? 1 : 0;
+    for (const s of [now.seen[a]!, slow.seen[a]!]) assert.equal(there(s).length, me, `${a} is told who is here: ${there(s).join()}`);
+    for (const e of ['FriendList', 'PartyState'] as const) sameBig(slow.seen[a]!.told[e], now.seen[a]!.told[e], `${a}: a slow login is told another ${e}`);
+    for (const e of ['FriendList', 'PartyState'] as const) for (const [i, r] of rows(old.seen[a]!, e).entries()) {
+      if (r.online && rows(now.seen[a]!, e)[i]?.name === r.name && !rows(now.seen[a]!, e)[i]!.online) { r.online = false; delete r.cellKey; }
+    }
+  }
   for (const a of LIVE_ACCOUNTS) {
     assert.ok(old.seen[a]!.record, `${a} has a record`);
     // What the release adds to the friend list, and what it says for somebody who set nothing (findings 1100, 1101).
@@ -716,7 +741,7 @@ test('live build put back on what this one wrote (images-only rollback): what it
   const known = (r: Record<string, unknown> | null): Record<string, unknown> => { // the record without what is new, the clock-stamped position and what was planted
     const { positions: _p, creditedItems: _c, stats: _s, ...rest } = noFights(r)!;
     for (const k of [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains']) if (k !== 'creditedItems') delete (rest as Record<string, unknown>)[k];
-    return rest;
+    return walksOver(rest);
   };
   for (const a of LIVE_ACCOUNTS) sameBig(known(old.seen[a]!.record), known(toldByLive[a]!.record), `${a} back on the live build`);
   for (const a of LIVE_ACCOUNTS) for (const e of ['JournalSync', 'GlobalVarSync', 'GlobalScriptsSync', 'SelfTalkedTo', 'MailBox', 'WeatherOverrides']) {

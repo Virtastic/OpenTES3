@@ -30,11 +30,18 @@ const manifest = spec.list.map((name, idx) => ({ name, idx, size: 1000 + idx }))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ref = (index, contentFile = 1) => ({ __refnum: { index, contentFile } });
 
-const boot = () => startServer({
-  requireGameData: false, dataDir: worldDir, sharedDir: spec.root, worldId: spec.worldId, port: 0, host: '127.0.0.1',
-  configOverride: { server: { password: spec.peerPassword }, simPeer: { enabled: false }, limits: { loginPerMinPerIp: 100000, maxConnsPerIp: 1000 },
-    login: { resumeWindowSec: 600 }, mail: { enabled: true } },
-});
+/** How often the server's two-second pass has pushed the party frame: PartyUpdate and the like go out on it. */
+let beats = 0;
+async function boot() {
+  const server = await startServer({
+    requireGameData: false, dataDir: worldDir, sharedDir: spec.root, worldId: spec.worldId, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: spec.peerPassword }, simPeer: { enabled: false }, limits: { loginPerMinPerIp: 100000, maxConnsPerIp: 1000 },
+      login: { resumeWindowSec: 600 }, mail: { enabled: true } },
+  });
+  const push = server.social.pushPartyUpdates;
+  server.social.pushPartyUpdates = function () { push.call(this); beats++; };
+  return server;
+}
 
 async function peerJoin(port, again) {
   const c = await TestClient.connect(port);
@@ -54,6 +61,24 @@ async function settled(c) {
   c.sendJson({ t: 'SessionPing', clientTime: id });
   await c.waitJson('SessionPong').catch(() => sleep(300));
   await sleep(60);
+}
+
+/** Until `pred`, however busy the machine is; it throws when that never comes. */
+async function until(pred, what, ms = 60_000) {
+  for (const end = Date.now() + ms; !pred(); await sleep(20)) if (Date.now() > end) throw new Error(`${what}: not in ${ms / 1000} s`);
+}
+/** The server has let them go. A fixed pause here once read as a difference between two builds. */
+async function leave(server, c, id) {
+  c.close();
+  await until(() => server.roster.get(id) === undefined, `player ${id} has left`);
+}
+/** Until the server has nothing more to say to this client: two rounds in a row brought nothing. */
+async function quiet(c) {
+  for (let still = 0, round = 0; still < 2 && round < 100; round++) {
+    const n = c.inbox.events.length;
+    await settled(c); await sleep(100);
+    still = c.inbox.events.length === n ? still + 1 : 0;
+  }
 }
 
 /** What takes hours of play, through this build's own stores. */
@@ -200,8 +225,7 @@ async function play() {
   // cleo walks indoors and leaves; the others are still playing when the server is stopped for the update.
   send(cleo, 'PlayerCellChange', { cellKey: IN, x: 5, y: 6, z: 7 });
   await settled(cleo.c);
-  cleo.c.close();
-  await sleep(200);
+  await leave(server, cleo.c, cleo.id);
   await server.close();
   peer.close();
 
@@ -219,15 +243,19 @@ async function comeIn(server, account, cellKey, auth) {
   c.sendJson({ t: 'SessionReady' });
   const at = w.playerRecord?.position ?? { cellKey, x: 0, y: 0, z: 0 };
   await c.waitEvent('PlayerList');
+  if (spec.slowMs) await sleep(spec.slowMs); // a login that takes long: a busy machine, a slow line
   c.sendCellChange(at.cellKey, at.x, at.y, at.z);
   const cell = (await c.waitEvent('WorldCellState', (v) => v.cellKey === at.cellKey)).value;
   c.sendEvent('MailList', {});
-  await settled(c); await sleep(250);
+  await until(() => c.inbox.events.some((e) => e.name === 'MailBox'), `${account}'s letters`);
+  const seen = beats; // every visit sees one whole pass, or what it was told hangs on the moment it began
+  await until(() => beats > seen, 'the two-second pass');
+  await quiet(c);
   const told = {};
   for (const e of c.inbox.events) told[e.name] = e.value;
   for (const m of c.inbox.json) if (m.t !== 'SessionPong') told[`json:${m.t}`] = m;
   const p = server.roster.get(w.playerId);
-  return { c, seen: { charId: p?.charId, record: w.playerRecord ?? null, cell, told } };
+  return { c, id: w.playerId, seen: { charId: p?.charId, record: w.playerRecord ?? null, cell, told } };
 }
 
 async function look() {
@@ -238,11 +266,10 @@ async function look() {
   const peer = await peerJoin(server.port, true);
   out.helloMs = Math.round(performance.now() - t0) - out.startMs;
   for (const a of spec.accounts) {
-    const { c, seen } = await comeIn(server, a, spec.cells.outdoors, (x, acc) => x.login(acc, spec.password));
+    const { c, id, seen } = await comeIn(server, a, spec.cells.outdoors, (x, acc) => x.login(acc, spec.password));
     out.seen[a] = seen;
     if (spec.then) for (const [name, body] of spec.then[a] ?? []) { c.sendEvent(name, body); await settled(c); }
-    c.close();
-    await sleep(150);
+    await leave(server, c, id);
   }
   peer.close();
   await server.close();
@@ -260,8 +287,7 @@ async function resume() {
     c.sendJson({ t: 'SessionResume', token });
     const w = await Promise.race([c.waitJson('SessionWelcome'), c.waitJson('SessionDisconnect')]).catch((e) => ({ t: String(e) }));
     out.resumed[a] = w.t === 'SessionWelcome' ? (server.roster.get(w.playerId)?.charId ?? true) : `${w.t} ${w.code ?? ''}`;
-    c.close();
-    await sleep(100);
+    if (w.t === 'SessionWelcome') await leave(server, c, w.playerId); else c.close();
   }
   peer.close();
   await server.close();

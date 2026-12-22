@@ -388,13 +388,15 @@ export class Social {
     return row ? { online: true, cellKey: row.cellKey, world: row.world } : { online: false };
   }
 
-  /** Cached for one tick of calls: a friend list of N asks N times, and this is a table scan. */
+  /** Cached for one tick of calls: a friend list of N asks N times, and this is a table scan.
+   *  Finding 752: a row that names THIS world counts only while the roster has them in it. Who had just
+   *  left stood in the cached rows for up to a second, and whoever logged in then was told they were
+   *  online until the next beat; so did, for 30 s, everybody a crash had thrown out of this world. */
   private presentRows(): PresenceRow[] {
     const now = this.d.now();
-    if (this.presenceCache && now - this.presenceCache.at < 1000) return this.presenceCache.rows;
-    const rows = this.d.store.presentEverywhere(now, PRESENCE_TTL_MS);
-    this.presenceCache = { at: now, rows };
-    return rows;
+    if (!this.presenceCache || now - this.presenceCache.at >= 1000) this.presenceCache = { at: now, rows: this.d.store.presentEverywhere(now, PRESENCE_TTL_MS) };
+    const here = this.d.worldId;
+    return this.presenceCache.rows.filter((r) => here === undefined || r.world !== here || this.onlinePlayer(r.account) !== undefined);
   }
 
   /** How the VIEWER stands with this person: already friends, or a request pending in either
