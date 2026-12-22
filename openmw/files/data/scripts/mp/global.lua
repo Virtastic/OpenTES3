@@ -4748,6 +4748,9 @@ I.Activation.addHandlerForType(types.Door, guard.hook('global.doorCellLoad', fun
         return types.Lockable.objectIsInstance(door) and types.Lockable.isLocked(door)
     end)
     if lockOk and locked then return end
+    -- OT3-1063 finding 811: A DOOR IS THE PLAYER'S OWN ACT too. Activate is no movement key, so the
+    -- login's hold (restorePositionTick) stood them back in the room they had just left.
+    if restoreTarget then releaseRestoreHold('door') end
     signalCellLoad()
 end))
 

@@ -33177,6 +33177,60 @@ do
   end
 end
 
+print('finding 811: a door used in the first seconds after a login leads where it leads')
+do
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local function cut(from, to)
+    local a = g:find(from, 1, true)
+    local b = a and g:find(to, a + 1, true)
+    return a and b and g:sub(a, b - 1) .. to or ''
+  end
+  local src = 'local restoreTarget\nlocal RESTORE_EPSILON = 25\nlocal function signalCellLoad() signals.n = signals.n + 1 end\n'
+    .. cut('local function dist3(', '\nend\n') .. cut('local function teleportPlayerTo(', '\nend\n') .. cut('local function placeDone(', '\nend\n')
+    .. cut('local function releaseRestoreHold(', '\nend\n') .. cut('local function restorePositionTick(', '\nend\n')
+    .. cut("\nI.Activation.addHandlerForType(types.Door, guard.hook('global.doorCellLoad'", '\nend))\n')
+    .. 'return restorePositionTick, function(t) restoreTarget = t end\n'
+  local fn, err = loadstring(src)
+  check('finding 811: the hold and the door handler cut out of global.lua compile', fn ~= nil, tostring(err))
+  if fn then
+    local handler, signals = nil, { n = 0 }
+    local player = {}
+    function player:teleport(cell, pos) self.cell = cell; self.position = { x = pos.x, y = pos.y, z = pos.z } end
+    local names = { signals = signals, playerScript = function() return player end, print = function() end,
+      mp = { set = function() end }, world = { players = { player } },
+      guard = { hook = function(_, f) return f end }, I = { Activation = { addHandlerForType = function(_, f) handler = f end } },
+      types = { Door = { isTeleport = function(d) return d.dest ~= nil end },
+        Lockable = { objectIsInstance = function() return true end, isLocked = function(d) return d.locked == true end } },
+      util = { vector3 = function(x, y, z) return { x = x, y = y, z = z } end },
+      parseExteriorKey = function() return nil end, inviteCellArg = function(k) return k end,
+      require = function(n) return n == 'openmw.storage' and { globalSection = function() return { get = function() end, set = function() end } end } or require(n) end,
+    }
+    setfenv(fn, setmetatable({}, { __index = function(_, k)
+      if names[k] ~= nil then return names[k] end
+      return SANDBOX_G[k]
+    end }))
+    local tick, arm = fn()
+    local function use(door, actor)
+      player.cell, player.position = 'login room', { x = 10, y = 20, z = 30 }
+      arm({ cellKey = 'login room', x = 10, y = 20, z = 30, deadline = 100 })
+      handler(door, actor or player)
+      if door.dest and not door.locked and not actor then player.cell, player.position = door.dest, { x = 900, y = 0, z = 0 } end -- the engine's own
+      tick(50)
+      return player
+    end
+    check('finding 811: the street outside, not the room they logged in to', use({ dest = 'street' }).cell == 'street', tostring(player.cell))
+    check('finding 811: ...with the loading screen as before', signals.n == 1, signals.n)
+    -- The engine's own late placement is still undone when nobody went anywhere.
+    for what, d in pairs({ ['a locked door'] = { { dest = 'street', locked = true } }, ['a door that only swings'] = { {} },
+      ['an NPC at a door'] = { { dest = 'street' }, {} } }) do
+      use(d[1], d[2])
+      player.cell, player.position = 'default start', { x = 5000, y = 0, z = 0 }
+      tick(50)
+      check('finding 811: ' .. what .. ' leaves the login hold on', player.cell == 'login room', tostring(player.cell))
+    end
+  end
+end
+
 print('finding 809: the amulet of Magas Volar takes a player who died there back in')
 do
   local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
