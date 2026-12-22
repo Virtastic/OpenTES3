@@ -77,7 +77,9 @@ export default async function run(ctx) {
   await a.waitFor('/^sent:/.test(window.omw.state.followClaim||"")', 30_000, 'A: the escort claim went out');
   await a.cmd('dlg:release');
   await ctx.sleep(3_000);
-  const started = srvEvents(ctx, 'phase.escort', 1e9).filter((e) => e.refKey && String(e.refKey).toLowerCase().includes(rec.toLowerCase()));
+  // By the player who asked: the event's refKey is the content key (c:N:N), never the record's name.
+  const claimant = String(await a.eval('window.omw.state.playerId||""'));
+  const started = srvEvents(ctx, 'phase.escort', 1e9).filter((e) => String(e.player) === claimant);
   assert.ok(started.length, `"${rec}" got no phase.escort fork: pick a phase-relevant NPC`);
   const escId = started[started.length - 1].id;
   const rebinds = () => srvEvents(ctx, 'phase.escort_rebound', 1e9).filter((e) => e.id === escId);
