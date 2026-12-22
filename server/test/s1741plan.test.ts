@@ -133,3 +133,17 @@ test('s1748: KarrodMovement is started by the King\'s line and has an order that
   assert.match(line(m.INFO.duel)!.result, /KarrodFightStart to 3[\s\S]*TR_Champion 70/i);
   assert.match(code(db.scripts.get(m.SCRIPT) ?? ''), /\n\s*AiWander 0 0 0[^\n]*\n\s*karrod->StartCombat Player/i, 'the order without a ref stands right before the fight');
 });
+
+test('s1749: only the line that writes TR_KillGoblins 20 links the next topics at that stage, and the tables hand them on', { skip: skip || skipWithout(scenarioFile('s1749')) }, async () => {
+  const { db, files } = await retail();
+  const { scan, topicLinks } = await import('../tools/scan-quests.mjs' as string) as { scan: (f: string[]) => { quests: Record<string, { topics?: Record<string, string[]> }> }; topicLinks: (db: unknown, i: unknown) => string[] };
+  const m = await scenarioExports(scenarioFile('s1749')!) as { ROOM: string; FEDRIS: string; Q: string; ASK: { topic: string; info: string; stage: number }[] };
+  assert.match(journeyText(), journeyRow('s1749'));
+  assert.ok(placesOf(db, m.FEDRIS).some((p) => p.cell === m.ROOM.toLowerCase()), 'Fedris stands in the start cell');
+  const lines = m.ASK.map((a) => ({ ...a, line: db.dials.get(a.topic)?.infos.get(a.info) }));
+  for (const a of lines) assert.match(a.line!.result, new RegExp(`Journal TR_KillGoblins ${a.stage}\\b`, 'i'), a.topic);
+  const given = topicLinks(db, lines[1]!.line);
+  for (const a of lines.slice(2)) assert.ok(given.includes(a.topic), `the 20 line links "${a.topic}"`);
+  const T = scan(files).quests[m.Q]?.topics?.['20'] ?? [];
+  for (const a of lines.slice(2)) assert.ok(T.includes(a.topic), `the tables hand "${a.topic}" on with 20`);
+});

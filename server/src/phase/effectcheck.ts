@@ -327,7 +327,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
       for (const [i, list] of Object.entries(row.topics as Record<string, unknown>)) {
         if (!/^-?\d+$/.test(i) || !Array.isArray(list)) continue;
         const ts = list.filter((t): t is string => typeof t === 'string' && t.length > 0 && t.length <= 64).map((t) => t.toLowerCase());
-        if (ts.length > 0) stageTopics.set(`${q.toLowerCase()}:${Number(i)}`, ts.slice(0, 16));
+        if (ts.length > 0) stageTopics.set(`${q.toLowerCase()}:${Number(i)}`, ts.slice(0, 64)); // finding 470: retail's longest is 39 (IC_Guide 2)
       }
     }
     if (row?.standing && typeof row.standing === 'object' && !Array.isArray(row.standing)) {

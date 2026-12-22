@@ -37,6 +37,11 @@ const data = (): Promise<any> => (loaded ??= (async () => {
   }
   return { ...scanner, t, db, tables, textOf, rows, refused };
 })());
+let planned: Promise<any[]> | undefined; // the matrix plans, built once for the tests below
+const allPlans = (): Promise<any[]> => (planned ??= (async () => {
+  // @ts-ignore -- plain .mjs tools, no types
+  return (await import('../tools/quest-plans.mjs')).buildPlans(files()).plans as any[];
+})());
 const first = (bad: string[]): string => `${bad.length}: ${bad.slice(0, 8).join('; ')}`;
 
 test('a credited stage never leaves behind the quest engine its line starts (findings 466, 467)', { skip }, async () => {
@@ -91,6 +96,34 @@ test('the day timers party credit hands on write their stages themselves (findin
   assert.equal(tables.clockStages?.has('tr_mhattack:30'), false, 'a kill count is not a clock (finding 163)');
 });
 
+// Finding 470. A friend takes over at any step: the topic the step is asked by must be one they were credited with, whenever
+// it is the credited line's own topic or one its text links. Every plan of the presets, every pair of steps.
+test('a credited friend knows the topics the credited line gave, so the next step can be asked (finding 470)', { skip }, async () => {
+  const { t, tables, db, refused, topicLinks } = await data();
+  const bad: string[] = [];
+  let asked = 0;
+  for (const p of (await allPlans()).filter((x: any) => x.kind === 'quest' && t.quests[x.id])) {
+    const steps = (p.steps ?? []) as any[];
+    const first = Math.min(...(t.quests[p.id].stages ?? []).filter((s: number) => s > 0));
+    for (let k = 1; k < steps.length; k++) {
+      const topic = steps[k].topic;
+      if (steps[k].act !== 'talk' || !topic) continue;
+      for (const s of steps.slice(0, k)) {
+        if (s.act !== 'talk' || !(s.stage > first) || refused(p.id, s.stage)) continue;
+        const line = db.dials.get(s.topic ?? '')?.infos.get(String((s.choices ?? []).at(-1)?.expectInfo ?? s.expectInfo));
+        if (!line || (s.topic !== topic && !topicLinks(db, line).includes(topic))) continue;
+        asked++;
+        if (!tables.stageTopics?.get(`${p.id}:${s.stage}`)?.includes(topic)) bad.push(`${p.id}:${s.stage} -> ${steps[k].stage} "${topic}"`);
+      }
+    }
+  }
+  assert.ok(asked > 100, `only ${asked} pairs judged`);
+  assert.equal(bad.length, 0, `${bad.length}: ${bad.slice(0, 8).join('; ')}`);
+  assert.ok(tables.stageTopics?.get('tr_blade:45')?.includes('dwemer battle shield'), 'TR_Blade 50 is asked by it');
+  // The server keeps every topic the scanner lists (its cap is above the longest list).
+  for (const [q, row] of Object.entries(t.quests as Record<string, { topics?: Record<string, string[]> }>)) for (const [i, l] of Object.entries(row.topics ?? {})) assert.equal(tables.stageTopics?.get(`${q}:${i}`)?.length, l.length, `${q}:${i} keeps its ${l.length} topics`);
+});
+
 // (c) and (d): what a step needs must survive strangers and a relog. An NPC below Fight 80 is fought in the
 // attacker's own copy (OT3-270); a hostile one only when it is phase-relevant or a quest's kill target, else a
 // stranger's kill takes it from everyone for up to 72 h. Items need no row here: loose ones, chests and corpses
@@ -100,7 +133,7 @@ const RUNNER = fileURLToPath(new URL('../../wasm-build/mp-scenarios/_qmrun.mjs',
 test('strangers and a relog cannot take a plan\'s people, kills or scripts away', { skip: skip || (existsSync(RUNNER) ? false : 'no wasm-build') }, async () => {
   const { t, db } = await data();
   // @ts-ignore -- plain .mjs tools, no types
-  const [{ buildPlans }, { presetsOf }, { readRecords, zstr, sub }] = await Promise.all([import('../tools/quest-plans.mjs'), import(RUNNER), import('../tools/esm-reader.mjs')]);
+  const [{ presetsOf }, { readRecords, zstr, sub }] = await Promise.all([import(RUNNER), import('../tools/esm-reader.mjs')]);
   const actors = new Map<string, { fight: number; respawns: boolean }>();
   for (const f of files()) for (const r of readRecords(f)) {
     if (r.type !== 'NPC_' && r.type !== 'CREA') continue;
@@ -110,7 +143,7 @@ test('strangers and a relog cannot take a plan\'s people, kills or scripts away'
   const kept = new Set(Object.values(t.clientLocals as Record<string, Record<string, string>>).flatMap((c) => Object.keys(c)));
   const placed = new Map<string, string[]>();
   for (const [k, p] of db.placed) placed.set(String(p.id).toLowerCase(), [...(placed.get(String(p.id).toLowerCase()) ?? []), k]);
-  const plans = (buildPlans(files()).plans as any[]).filter((p) => ['main', 'tribunal', 'bloodmoon'].includes(presetsOf(p)[0]));
+  const plans = (await allPlans()).filter((p) => ['main', 'tribunal', 'bloodmoon'].includes(presetsOf(p)[0]));
   assert.ok(plans.length > 200, `only ${plans.length} plans`);
   const mortal: string[] = [], shared: string[] = [], wrongEngine: string[] = [], lost: string[] = [];
   for (const p of plans) for (const s of p.steps ?? []) {

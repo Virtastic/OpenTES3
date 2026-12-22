@@ -833,8 +833,41 @@ test('finding 097: a writer\'s statements after a nested if keep its stage; the 
     scpt('all_count', 'Begin All_Count\nif ( GetJournalIndex q_star >= 50 )\n\tif ( GetJournalIndex q_star >= 29 )\n\t\tJournal q_named 50\n\t\tStopScript All_Count\n\tendif\nendif\nEnd'),
     scpt('mover', 'Begin Mover\nif ( GetJournalIndex q_star >= 50 )\n\tPlayer->PositionCell 0 0 0 0 "Somewhere"\n\tStopScript Mover\nendif\nEnd'),
   ]]);
-  assert.deepEqual(t.quests.q_star.topics?.['50'], ['house hortator'], 'the AddTopic after the nested if is the stage\'s');
+  assert.deepEqual(t.quests.q_star.topics?.['50'], ['house hortator', 'the ring'], 'the AddTopic after the nested if is the stage\'s (and the line\'s own topic, finding 470)');
   assert.deepEqual(t.quests.q_star.scripts?.['50'], ['all_count'],  'the journal-only driver is listed; a script that moves the player never is');
+});
+
+// OT3-1911 (finding 470): the engine teaches a player every topic the line's TEXT links and its speaker can answer
+// (DialogueManager::addTopicsFromText), and they already know the topic it stands under. TR_Blade 45's line is the only one
+// in the game that links the topic TR_Blade 50 is asked by: a friend credited 45 could never ask it.
+test('finding 470: a stage lists the topic its line stands under and the topics its text links, by the engine\'s rule', () => {
+  const t = run([[
+    dial('q_blade', 4),
+    info({ id: 'n', name: true, text: 'The Blade' }),
+    info({ id: 's40', index: 40, text: 'Asked.' }),
+    info({ id: 's45', index: 45, text: 'Got it.' }),
+    info({ id: 's50', index: 50, text: 'Done.', finished: true }),
+    dial('thief', 1), // a voice topic: it can match, it is never learned
+    info({ id: 'v1', text: 'Stop!' }),
+    dial('shield', 0),
+    info({ id: 'sh', text: 'A shield.' }),
+    dial('battle shield', 0),
+    info({ id: 'bs', actor: 'smith', text: 'I know that work.' }),
+    info({ id: 'bs2', actor: 'curator', text: 'It is old.' }),
+    dial('smith guild', 0),
+    info({ id: 'sg', actor: 'smith', text: 'We forge.' }), // the curator has nothing to say about it
+    dial('forge', 0),
+    info({ id: 'fo', text: 'Hot.' }),
+    dial('old tale', 0),
+    info({ id: 'ot', text: 'Long ago.' }),
+    dial('payment', 0),
+    info({ id: 'p1', actor: 'curator', text: 'Will you hear the old tale first?', result: 'Choice "Yes" 1 "No" 2' }),
+    info({ id: 'p2', actor: 'curator', conds: [['01500', 1]], text: 'Take this Battle Shields-maker\'s work, thief. The smith guild (forge it) and the reforge know more.', result: 'Journal q_blade 45' }),
+    info({ id: 'p3', actor: 'curator', conds: [['01500', 2]], text: 'Then no.', result: 'Journal q_blade 40' }),
+  ]]);
+  // "battle shield" beats "shield" (the longest overlap) and needs no word end; "forge" starts after "(", not inside "reforge".
+  assert.deepEqual(t.quests.q_blade.topics?.['45'], ['battle shield', 'forge', 'old tale', 'payment']);
+  assert.deepEqual(t.quests.q_blade.topics?.['40'], ['old tale', 'payment'], 'the question before the choice was read too');
 });
 
 // OT3-1593 (finding 129): a container's script that counts its own contents runs on the character's

@@ -2326,6 +2326,57 @@ export function choicesAndChains(db, quests, stages) {
   }
 }
 
+const topicIndex = new WeakMap(); // db -> the dialogue ids by their first character
+/** Finding 470: the topics an INFO's text teaches the player who reads it, by the engine's rule (KeywordSearch::
+ *  highlightKeywords + DialogueManager::addTopicsFromText): an id starts at a word start and needs no word end, the
+ *  longest of the overlapping ones wins, `@topic#` links one outright, and only a topic the speaker has a line for is
+ *  learned. Race, class and faction filters of that line are not judged (a topic too many: the speaker never lists it). */
+export function topicLinks(db, info) {
+  let index = topicIndex.get(db);
+  if (!index) {
+    topicIndex.set(db, index = new Map());
+    for (const id of db.dials.keys()) if (id) (index.get(id[0]) ?? index.set(id[0], []).get(id[0])).push(id);
+  }
+  const text = (info.text ?? '').toLowerCase();
+  const found = [];
+  const plain = text.replace(/@([^@#]*)#/g, (m, id) => { found.push(id.replace(/\x7f/g, '')); return '\0'.repeat(m.length); });
+  let hits = [];
+  for (let i = 0; i < plain.length; i++) {
+    if (i > 0 && !'\n\r \t\'"(['.includes(plain[i - 1])) continue;
+    for (const id of index.get(plain[i]) ?? []) if (plain.startsWith(id, i)) hits.push({ id, at: i, end: i + id.length });
+  }
+  hits.sort((a, b) => (b.end - b.at) - (a.end - a.at) || a.at - b.at);
+  while (hits.length > 0) {
+    const h = hits[0];
+    found.push(h.id);
+    hits = hits.filter((x) => x.at >= h.end || x.end <= h.at);
+  }
+  return [...new Set(found)].filter((id) => {
+    const d = db.dials.get(id);
+    return d?.type === 0 && [...d.infos.values()].some((i) => !i.actor || !info.actor || i.actor === info.actor);
+  });
+}
+/** Finding 470: what whoever hears `info` under `dial` knows by then: the topic it was asked by, the topics its text
+ *  links, and those of the lines whose Choice led to it (the same speaker, up to the question). */
+export function topicsHeard(db, dial, info) {
+  const out = new Set(dial.type === 0 ? [dial.id] : []);
+  const seen = new Set();
+  const read = (line) => {
+    if (seen.has(line)) return;
+    seen.add(line);
+    for (const t of topicLinks(db, line)) out.add(t);
+    const n = line.conds.find((c) => c.type === '1' && c.fn === '50' && c.cmp === '0')?.value;
+    if (!(n > 0)) return;
+    for (const q of dial.infos.values()) {
+      if (q.actor !== line.actor) continue;
+      const offers = [...String(q.result ?? '').matchAll(/^\s*choice\b(.*)$/gim)].some((m) => m[1].replace(/;.*$/, '').replace(/"[^"]*"/g, ' ').split(/[\s,]+/).includes(String(n)));
+      if (offers) read(q);
+    }
+  };
+  read(info);
+  return [...out];
+}
+
 export function scan(files, opts = {}) {
   const db = load(files);
   const report = { files, startScriptCalls: 0, startScriptTargets: 0, resolved: 0, unresolved: [], cycles: [] };
@@ -2458,6 +2509,20 @@ export function scan(files, opts = {}) {
       if (!q) continue;
       const v = ((q.topics ??= {})[t.index] ??= []);
       if (!v.includes(t.topic)) v.push(t.topic);
+    }
+  }
+  // Finding 470: and the topics whoever heard that line knows: its own, and those its text links.
+  for (const dial of db.dials.values()) {
+    if (dial.type === 4) continue;
+    for (const info of dial.infos.values()) {
+      const to = info.result ? parseScript(info.result).stagesSet.filter((st) => quests[st.quest]) : [];
+      if (to.length === 0) continue;
+      const heard = topicsHeard(db, dial, info);
+      for (const st of to) {
+        const v = ((quests[st.quest].topics ??= {})[st.index] ??= []);
+        for (const t of heard) if (!v.includes(t)) v.push(t);
+        if (v.length === 0) delete quests[st.quest].topics[st.index];
+      }
     }
   }
   for (const q of Object.values(quests)) if (q.topics) for (const v of Object.values(q.topics)) v.sort();
