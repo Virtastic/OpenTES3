@@ -2442,22 +2442,35 @@ function objects.reviveBody(obj)
     return true
 end
 
+-- Finding 452: IS THE DOOR OPEN, OR ON ITS WAY? types.Door.isOpen is false for as long as it swings,
+-- so a "shut" that arrived inside the one-second swing found nothing to do and the door opened on.
+function objects.doorOpens(obj)
+    local st = types.Door.getDoorState(obj)
+    if st == types.Door.STATE.Opening then return true end
+    return st ~= types.Door.STATE.Closing and types.Door.isOpen(obj)
+end
+
 handlers.MP_DoorState = function(data)
-    if isOwnEcho(data) then return end
     local obj = resolveBody(data)
+    if isOwnEcho(data) then
+        -- Finding 452: the server has our touch: whatever it says next about this door is newer.
+        local mine = obj and doorPending[obj.id]
+        if mine and mine.sent == data.open then mine.heard = true end
+        return
+    end
     local okI, isDoor = pcall(function() return obj and types.Door.objectIsInstance(obj) end) -- OT3-278: as ObjectLock
     if not (okI and isDoor) then return end
     -- Network wins over a pending local read -- except the stale-open race: a DoorState
     -- for a door WE just activated that contradicts what we already sent is the other
     -- side's echo of the state before our touch (#199); keep ours.
     local pending = doorPending[obj.id]
-    if pending and pending.sent ~= nil and pending.sent ~= data.open
+    if pending and pending.sent ~= nil and pending.sent ~= data.open and not pending.heard
         and core.getRealTime() - (pending.activatedAt or 0) < 1.5 then
         return
     end
     doorPending[obj.id] = nil
     if type(data.open) == 'boolean' then doorStateWatch[obj.id] = data.open end -- the poll must not re-report this
-    local okO, isOpen = pcall(types.Door.isOpen, obj)
+    local okO, isOpen = pcall(objects.doorOpens, obj)
     if type(data.open) == 'boolean' and okO and isOpen ~= data.open then
         pcall(function() types.Door.activateDoor(obj, data.open) end)
         -- activateDoor swings it silently (the sound lives in Door::activate): backlog 135.
@@ -2973,8 +2986,10 @@ handlers.MP_WorldCellState = function(data)
     for refKey, open in pairs(sectionOf(data.doors)) do
         guard.entry('WorldCellState.doors', function()
             local obj = resolveRefKey(refKey)
+            local mine = obj and doorPending[obj.id]
+            if mine and mine.sent ~= nil and not mine.heard then return end -- finding 452: older than our touch
             if obj and obj:isValid() and types.Door.objectIsInstance(obj)
-                and type(open) == 'boolean' and types.Door.isOpen(obj) ~= open then
+                and type(open) == 'boolean' and objects.doorOpens(obj) ~= open then
                 pcall(function() types.Door.activateDoor(obj, open) end)
             end
         end)
@@ -3693,7 +3708,8 @@ function objects.tick(now)
                         pending.at = now + 0.3
                         doorPending[id] = pending
                     else
-                        local open = not types.Door.isClosed(obj)
+                        -- Finding 452: one still held by somebody in its way is where it is going.
+                        local open = objects.doorOpens(obj)
                         if pending.sent ~= open then sendAddressed('DoorState', obj, { open = open }) end
                     end
                 end

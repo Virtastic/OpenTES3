@@ -20874,6 +20874,7 @@ do
   local shown = { id = 'shown', enabled = false, isValid = function() return true end }
   local savedDoor = ty.Door
   ty.Door = { objectIsInstance = function(o) return o.type == 'Door' end, isOpen = function() return false end,
+    STATE = { Idle = 0, Opening = 1, Closing = 2 }, getDoorState = function() return 0 end,
     activateDoor = function(o, open) opened[#opened + 1] = o.id .. '=' .. tostring(open) end }
   rawset(unloaded, 'isValid', function() return true end)
   env.core.getFormId = function(_, index) return index end
@@ -21457,7 +21458,8 @@ do
   local unloaded = sandbox.staleObject('far')
   rawset(unloaded, 'isValid', function() return true end)
   local T = { Lockable = { objectIsInstance = function(o) return o.type == 'L' end, lock = function() end, unlock = function() end },
-    Door = { objectIsInstance = function(o) return o.type == 'D' end, isOpen = function(o) return o.recordId == nil end } }
+    Door = { objectIsInstance = function(o) return o.type == 'D' end, isOpen = function(o) return o.recordId == nil end,
+      STATE = { Idle = 0, Opening = 1, Closing = 2 }, getDoorState = function(o) return o.recordId == nil and 0 or 1 end } }
   local names = { isOwnEcho = function() return false end, resolveBody = function() return unloaded end, types = T,
     lockWatch = {}, scriptLockWatch = {}, doorPending = {}, doorStateWatch = {} }
   local lk = excerpt(OB, 'handlers.MP_ObjectLock = function(data)\n', '\n-- Phase 4: a script enabled', 'local handlers = {}',
@@ -29263,6 +29265,126 @@ do
   table.unpack = hadUnpack
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.objects'] = nil
+end
+
+-- OT3-1063 (finding 452): A DOOR SHUT WHILE IT STILL SWINGS OPEN IS SHUT FOR EVERYONE. types.Door.isOpen
+-- is false for as long as a door turns (mwlua/types/door.cpp), so a close that arrived inside the
+-- one-second swing read as "already shut" and was dropped: the friend's door and the sim peer's went
+-- on opening, and the peer's 1 Hz poll then told the server "open", which opened it again for all.
+print('objects.lua -- a door opened and shut inside its swing ends the same for everyone (finding 452)')
+do
+  local STATE = { Idle = 0, Opening = 1, Closing = 2 }
+  local now, wire, server, engines = 1000, {}, false, {}
+  local function settled(d) return d.state == STATE.Idle end
+  local Door = { STATE = STATE, objectIsInstance = function(o) return o.isDoor == true end,
+    isTeleport = function() return false end, getDoorState = function(o) return o.state end,
+    isOpen = function(o) return settled(o) and o.angle > 0 end, isClosed = function(o) return settled(o) and o.angle == 0 end,
+    record = function() return {} end,
+    activateDoor = function(o, open) o.state = open and STATE.Opening or STATE.Closing end }
+  local function engine(id, system)
+    package.loaded['scripts.mp.objects'] = nil
+    local env = stubs.install({ system = system })
+    local ty, C, W = package.loaded['openmw.types'], package.loaded['openmw.core'], package.loaded['openmw.world']
+    ty.Weapon = ty.Weapon or {}
+    ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+    ty.Door = Door
+    ty.Lockable = { objectIsInstance = function() return false end, isLocked = function() return false end }
+    ty.Container = ty.Container or {}
+    ty.Container.objectIsInstance = function() return false end
+    ty.Item.objectIsInstance = function() return false end
+    ty.Player.objectIsInstance = function() return false end
+    ty.Actor.objectIsInstance = function() return false end
+    C.getRealTime = function() return now end
+    C.contentFiles = { list = { 'morrowind.esm' } }
+    C.getFormId = function(_, i) return i end
+    local door = { id = 'door', recordId = 'in_c_door_wood_square', contentFile = 'morrowind.esm', isDoor = true, enabled = true,
+      state = STATE.Idle, angle = 0, isValid = function() return true end, type = Door }
+    local cell = { isExterior = false, name = 'an inn', getAll = function(_, kind) return (kind == nil or kind == Door) and { door } or {} end }
+    door.cell = cell
+    W.getObjectByFormId = function() return door end
+    local me = { id = 'me' .. id, cell = cell, isValid = function() return true end }
+    local objects = require('scripts.mp.objects')
+    objects.init({ playerFn = function() return me end, ownCellKeyFn = function() return 'an inn' end, noticeFn = function() end,
+      ownIdFn = function() return id end, placeholderItemFn = function() return nil end, heldCellsFn = function() return {} end })
+    local e = { id = id, env = env, objects = objects, door = door, me = me, seen = #env.calls.events }
+    engines[#engines + 1] = e
+    return e
+  end
+  local a, b, peer = engine(1), engine(2), engine(9, true)
+  local LAG = 0.1
+  local function run(seconds)
+    for _ = 1, math.floor(seconds / 0.05 + 0.5) do
+      now = now + 0.05
+      for _, e in ipairs(engines) do
+        local d = e.door
+        if e.blocked then -- somebody stands in it: the engine undoes the turn and keeps trying
+        elseif d.state == STATE.Opening then d.angle = d.angle + 4.5 elseif d.state == STATE.Closing then d.angle = d.angle - 4.5 end
+        if d.angle >= 90 and d.state == STATE.Opening then d.angle, d.state = 90, STATE.Idle elseif d.angle <= 0 and d.state == STATE.Closing then d.angle, d.state = 0, STATE.Idle end
+        e.objects.tick(now)
+        local ev = e.env.calls.events
+        for i = e.seen + 1, #ev do
+          if ev[i].name == 'DoorState' then wire[#wire + 1] = { at = now + LAG, from = e.id, open = ev[i].body.open } end
+        end
+        e.seen = #ev
+      end
+      -- The server: the last word in arrival order, told to everyone in the cell, the sender too.
+      while wire[1] and (wire[1].at <= now or wire[1].out) do
+        local m = table.remove(wire, 1)
+        server = m.open
+        for _, e in ipairs(engines) do e.inbox = e.inbox or {}; e.inbox[#e.inbox + 1] = { at = now + LAG, byId = m.from, open = m.open } end
+      end
+      for _, e in ipairs(engines) do
+        while e.inbox and e.inbox[1] and e.inbox[1].at <= now do
+          local m = table.remove(e.inbox, 1)
+          e.objects.handlers.MP_DoorState({ ref = e.door, cellKey = 'an inn', open = m.open, byId = m.byId })
+        end
+      end
+    end
+  end
+  local function use(e) -- World::activateDoor(door), then the script's onActivate
+    local d = e.door
+    if d.state == STATE.Idle then d.state = d.angle == 0 and STATE.Opening or STATE.Closing
+    else d.state = d.state == STATE.Opening and STATE.Closing or STATE.Opening end
+    e.objects.onActivate(d, e.me)
+  end
+  local function all()
+    local s = {}
+    for _, e in ipairs(engines) do s[#s + 1] = (e.door.angle == 0 and 'shut' or 'open') end
+    return table.concat(s, ' ') .. ' ' .. (server and 'open' or 'shut')
+  end
+  run(3) -- the peer's poll has its baseline
+  use(a); run(5)
+  check('finding 452: control: a door opened is open for the friend, the peer and the server', all() == 'open open open open', all())
+  use(b); run(5)
+  check('finding 452: control: shut by the friend, it is shut for all', all() == 'shut shut shut shut', all())
+  use(a); run(0.5); use(a); run(6)
+  check('finding 452: opened and shut again inside the swing: shut for everyone, and it stays shut', all() == 'shut shut shut shut', all())
+  for _, e in ipairs(engines) do e.door.angle, e.door.state = 0, STATE.Idle end
+  server = false; run(3)
+  use(a); run(0.5); use(b); run(6)
+  check('finding 452: opened by one, shut by the friend inside the swing: shut for both', all() == 'shut shut shut shut', all())
+  -- #199, kept: the other side's older word, sent before our touch reached the server, does not undo it.
+  for _, e in ipairs(engines) do e.door.angle, e.door.state = 90, STATE.Idle end
+  server = true; run(3)
+  use(b); run(0.05); use(a); run(6)
+  check('finding 452: both touch an open door at once: they end the same', all() == 'open open open open' or all() == 'shut shut shut shut', all())
+  for _, e in ipairs(engines) do e.door.angle, e.door.state = 90, STATE.Idle end
+  server = true; run(3)
+  a.blocked = true
+  use(a); run(4)
+  a.blocked = nil; run(6)
+  check('finding 452: shut while somebody stood in it on one screen: shut for everyone once it can', all() == 'shut shut shut shut', all())
+  -- A cell state that left the server before our touch reached it is older than the touch.
+  for _, open in ipairs({ false, true }) do
+    for _, e in ipairs(engines) do e.door.angle, e.door.state = open and 90 or 0, STATE.Idle end
+    server = open; run(3)
+    use(a); run(0.1)
+    a.objects.handlers.MP_WorldCellState({ cellKey = 'an inn', doors = { ['c:1:0'] = open } })
+    run(6)
+    local want = open and 'shut shut shut shut' or 'open open open open'
+    check('finding 452: a cell state older than our touch does not undo it (' .. (open and 'shutting' or 'opening') .. ')', all() == want, all())
+  end
   package.loaded['scripts.mp.objects'] = nil
 end
 
