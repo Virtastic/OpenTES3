@@ -5,6 +5,7 @@
 // counted, stood there again.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { factDelta } from '../src/phase/facts';
 import { CELL, K, R, evs, questWorld, settle, type Body } from './questmpworld';
 
 const FIRST = 80, SECOND = 81;
@@ -93,4 +94,26 @@ test('finding 772: a fight the restart ended is off their record as they come in
   await settle(3000);
   const rows = ((await w2.reread())!['variants'] as Body[] | undefined) ?? [];
   assert.equal(rows.find((v) => v['ref'] === K(FIRST))?.['follow'], back.id);
+});
+
+test('finding 771: a friend who comes to them while the other still fights does not see the dead one standing', async (t) => {
+  const w = await start(t);
+  const a = await w.join('Ada'), b = await w.join('Bo');
+  await killFirst(w, a);
+  const told = (p: Who, enabled: boolean): number => evs(p.c, 'ObjectEnabled').filter((e) => e['enabled'] === enabled
+    && (e['ref'] as { __refnum?: { index: number } }).__refnum?.index === FIRST).length;
+  await w.party(a, b); // Ada leads: Bo stands in her world
+  await b.c.waitUntil(() => told(b, false) === 1, 'the dead one is taken off his screen');
+  assert.equal(told(a, false), 0, 'she sees the body lie where it fell');
+  assert.equal(w.fact(b, FIRST), undefined, 'it is not his kill');
+});
+
+test('finding 771 pure: only who was not in that fight has the fallen one taken away', () => {
+  const base = { dead: false }, fell = { t: 'forked', id: 'x', fell: true } as const;
+  const off = [{ name: 'ObjectEnabled', enabled: false }];
+  assert.deepEqual(factDelta(CELL, base, undefined, fell).events, off);
+  assert.deepEqual(factDelta(CELL, base, { t: 'forked', id: 'other' }, fell).events, off, 'their own fight with him is another');
+  assert.deepEqual(factDelta(CELL, base, { t: 'forked', id: 'x' }, fell).events, [], 'the copy fell on their screen');
+  assert.deepEqual(factDelta(CELL, base, fell, { t: 'dead' }).events, []);
+  assert.deepEqual(factDelta(CELL, base, fell, undefined).events, [{ name: 'ObjectEnabled', enabled: true, revive: true }], 'back in their own world he stands');
 });

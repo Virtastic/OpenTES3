@@ -593,6 +593,9 @@ export function factDelta(cellKey: string, base: RefBase, before: Fact | undefin
   // OT3-269: the fork's copy just died on this viewer's screen (ActorDeath reached them). Its
   // corpse stays where it fell until their next load of the cell, which hides it (dead).
   if (before?.t === 'forked' && after?.t === 'dead') return { events: [], unrestorable: [] };
+  // Finding 771: their copy is dead and the fight goes on with somebody else. Who was in it saw him fall; for a friend who
+  // comes into their world now he is dead, as the cell state says it (applyViewerFacts): he stood there, out of reach.
+  if (after?.t === 'forked' && after.fell && !(before?.t === 'forked' && before.id === after.id)) after = { t: 'dead' };
   const a = viewOf(cellKey, base, before);
   const b = viewOf(cellKey, base, after);
   const events: FactDeltaEvent[] = [];

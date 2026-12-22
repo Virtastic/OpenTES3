@@ -15,3 +15,8 @@
 - **Not covered:** a friend who came late and is no member of the fight, and leaves before it ends (finding 196's witness), still loses it.
 - **Proof:** `server/test/questmpheld771.test.ts` (real server: logout, restart, a friend who fights on; all three fail without the
   fix). Found by the randomized test, seed 765. Server rebuild only. Not run in a browser.
+- **Second part (found 2026-12-22 while the merged code was read again):** a friend who joined their party after the first had fallen, while the
+  second still fought, was told nothing: on that screen the dead one stood, out of reach, until the cell was loaded again. (With the
+  whole fight over they were told.) The cell state knew the mark, the live change of world (`factDelta`) did not. Now it counts as a
+  death for everybody who was not in that fight; who was in it keeps the body where it fell. Same test file, two more tests; both fail
+  without the fix.
