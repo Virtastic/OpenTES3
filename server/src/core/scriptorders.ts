@@ -390,6 +390,8 @@ export class ScriptOrders {
         { from: player.name, kind, cellKey, key: ref.key, why: result, script: o.script ?? null, ...extra });
       return this.count(kind, result);
     };
+    // Finding 1378: their script called him off. Finding 1419: whether or not anybody can carry the order out just now.
+    if (kind === 'combat' && args.on === false && (typeof args.target !== 'string' || args.target.toLowerCase() === 'player')) this.deps.fightOver?.(player, ref.key);
     // OT3-900: ashvampire's ModHealth on Dagoth Ur is the server's, from the character's facts.
     if (o.script !== undefined && this.deps.serverComputed?.(o.script) === true) return drop('server_computed');
     if (!cellsVisible(player.cellKey, cellKey)) return drop('out_of_reach');
@@ -412,7 +414,6 @@ export class ScriptOrders {
       // target the player). Aimed at another NPC it would be a remote kill of anything nearby.
       return drop('target', { target });
     }
-    if (kind === 'combat' && args.on === false && (target === undefined || toPlayer)) this.deps.fightOver?.(player, ref.key); // finding 1378
     // OT3-902: the shared actor's own condition follows the story of the character fighting it.
     if (SELF_KINDS.has(kind) && vphase === undefined && o.script !== undefined) {
       // Finding 698: a bar the script SETS (Almalexia's SetHealth 3000 through her speech) goes by the

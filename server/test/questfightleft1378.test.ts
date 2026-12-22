@@ -131,6 +131,18 @@ test('finding 1378: a fight the player began is still over when they break it of
   assert.equal(live(w).length, 0);
 });
 
+test('finding 1419: called off while the world simulation is starting again: he does not fight them when they return', async (t) => {
+  const w = await world(t);
+  const a = await w.join('Avis');
+  await duel(w, a);
+  assert.ok(w.server.playerStore.getCached(a.charId)?.calledOut?.[X], 'the fight is kept');
+  w.peer.close();
+  await until(() => !w.server.roster.inWorld().some((p) => p.system), 'nobody simulates the cell');
+  order(a, 'combat', { on: false });
+  await settle(300);
+  assert.equal(w.server.playerStore.getCached(a.charId)?.calledOut?.[X], undefined, 'their script ended it');
+});
+
 // almaScript (Almalexia), helsethScript, GaminScript: `if ( OnPCHitMe == 1 ) StartCombat Player`. The player began it. Kept, one
 // stray blow made her an enemy on every return, and an online character has no earlier save to go back to.
 test('finding 1418: a script that orders the fight because the player struck: over when they break it off, too', async (t) => {
