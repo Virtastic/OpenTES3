@@ -367,7 +367,20 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
     smoothTurn(actor, mPathFinder.getXAngleToNext(position.x(), position.y(), position.z()), 0);
 
     const auto destination = getNextPathPoint(dest);
-    mObstacleCheck.update(actor, destination, duration, supportedMovementDirections);
+    mObstacleCheck.update(actor, destination, duration, supportedMovementDirections,
+        [&](const osg::Vec3f& to) { return mayStepAsideTo(position, to); });
+
+    // Finding 523: it has stepped aside, or has stood before something for as long: from here on a new plan (on the
+    // next reaction tick), not a straight line to the next point of the old one, which may lead over an edge. A
+    // wanderer makes its own plans, and gives this one up while it steps aside (AiWander::evadeObstacles).
+    if (mObstacleCheck.takeSteppedAside() && getTypeId() != AiPackageTypeId::Wander)
+    {
+        mPathFinder.clearPath();
+        mLegCut = false;
+        actor.getClass().getMovementSettings(actor).mPosition[0] = 0;
+        actor.getClass().getMovementSettings(actor).mPosition[1] = 0;
+        return false;
+    }
 
     if (smoothMovement)
     {
@@ -395,25 +408,6 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
     return false;
 }
 
-void MWMechanics::AiPackage::evadeObstacles(const MWWorld::Ptr& actor)
-{
-    // check if stuck due to obstacles
-    if (!mObstacleCheck.isEvading())
-        return;
-
-    // first check if obstacle is a door
-    float distance = MWBase::Environment::get().getWorld()->getMaxActivationDistance();
-    const MWWorld::Ptr door = getNearbyDoor(actor, distance);
-    if (!door.isEmpty() && canOpenDoors(actor))
-    {
-        openDoors(actor);
-    }
-    else
-    {
-        mObstacleCheck.takeEvasiveAction(actor.getClass().getMovementSettings(actor));
-    }
-}
-
 namespace
 {
     bool isDoorOnTheWay(const MWWorld::Ptr& actor, const MWWorld::Ptr& door, const osg::Vec3f& nextPathPoint)
@@ -424,6 +418,35 @@ namespace
         const auto destination = nextPathPoint + osg::Vec3f(0, 0, halfExtents.z());
 
         return world->hasCollisionWithDoor(door, position, destination);
+    }
+
+    // Finding 523: the closed swinging door between the actor and its next path point. The first door of the
+    // cell's list within reach was taken for it: next to a second door (100 of the game's 1,128) the one in the
+    // way was never opened, and beside a house door nobody who was blocked ever stepped aside.
+    MWWorld::Ptr getDoorOnTheWay(const MWWorld::Ptr& actor, const osg::Vec3f& nextPathPoint)
+    {
+        const float distance = MWBase::Environment::get().getWorld()->getMaxActivationDistance();
+        return MWMechanics::getNearbyDoor(actor, distance, [&](const MWWorld::Ptr& door) {
+            return !door.getCellRef().getTeleport() && isDoorOnTheWay(actor, door, nextPathPoint);
+        });
+    }
+}
+
+void MWMechanics::AiPackage::evadeObstacles(const MWWorld::Ptr& actor)
+{
+    // check if stuck due to obstacles
+    if (!mObstacleCheck.isEvading())
+        return;
+
+    // first check if obstacle is a door
+    if (canOpenDoors(actor) && mPathFinder.getPathSize() != 0
+        && !getDoorOnTheWay(actor, mPathFinder.getPath().front()).isEmpty())
+    {
+        openDoors(actor);
+    }
+    else
+    {
+        mObstacleCheck.takeEvasiveAction(actor, actor.getClass().getMovementSettings(actor));
     }
 }
 
@@ -436,32 +459,25 @@ void MWMechanics::AiPackage::openDoors(const MWWorld::Ptr& actor)
     if (mPathFinder.getPathSize() == 0)
         return;
 
-    float distance = MWBase::Environment::get().getWorld()->getMaxActivationDistance();
-    const MWWorld::Ptr door = getNearbyDoor(actor, distance);
-    if (door == MWWorld::Ptr())
+    const MWWorld::Ptr door = getDoorOnTheWay(actor, mPathFinder.getPath().front());
+    if (door.isEmpty())
         return;
 
-    if (!door.getCellRef().getTeleport() && door.getClass().getDoorState(door) == MWWorld::DoorState::Idle)
+    if (door.getCellRef().getTrap().empty() && !door.getCellRef().isLocked())
     {
-        if (!isDoorOnTheWay(actor, door, mPathFinder.getPath().front()))
-            return;
-
-        if (door.getCellRef().getTrap().empty() && !door.getCellRef().isLocked())
-        {
-            MWBase::Environment::get().getLuaManager()->objectActivated(door, actor);
-            return;
-        }
-
-        const ESM::RefId& keyId = door.getCellRef().getKey();
-        if (keyId.empty())
-            return;
-
-        MWWorld::ContainerStore& invStore = actor.getClass().getContainerStore(actor);
-        MWWorld::Ptr keyPtr = invStore.search(keyId);
-
-        if (!keyPtr.isEmpty())
-            MWBase::Environment::get().getLuaManager()->objectActivated(door, actor);
+        MWBase::Environment::get().getLuaManager()->objectActivated(door, actor);
+        return;
     }
+
+    const ESM::RefId& keyId = door.getCellRef().getKey();
+    if (keyId.empty())
+        return;
+
+    MWWorld::ContainerStore& invStore = actor.getClass().getContainerStore(actor);
+    MWWorld::Ptr keyPtr = invStore.search(keyId);
+
+    if (!keyPtr.isEmpty())
+        MWBase::Environment::get().getLuaManager()->objectActivated(door, actor);
 }
 
 const MWMechanics::PathgridGraph& MWMechanics::AiPackage::getPathGridGraph(const ESM::Pathgrid* pathgrid) const

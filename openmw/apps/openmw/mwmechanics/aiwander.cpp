@@ -20,6 +20,8 @@
 #include "../mwworld/datetimemanager.hpp"
 #include "../mwworld/esmstore.hpp"
 
+#include "../mwmp/blockedwalk.hpp"
+
 #include "../mwphysics/raycasting.hpp"
 
 #include "actorutil.hpp"
@@ -632,6 +634,13 @@ namespace MWMechanics
             storage.setState(AiWanderStorage::Wander_ChooseAction);
             storage.mStuckCount = 0;
         }
+    }
+
+    bool AiWander::mayStepAsideTo(const osg::Vec3f& from, const osg::Vec3f& to) const
+    {
+        return !mStoredInitialActorPosition
+            || MWMP::staysNearHome((from - mInitialActorPosition).length(), (to - mInitialActorPosition).length(),
+                static_cast<float>(mDistance));
     }
 
     void AiWander::setPathToAnAllowedPosition(
