@@ -13,7 +13,8 @@
 //
 // The set is the realistic one, not the full cross product: every template the web build
 // requests, with the material/texture combinations retail Morrowind meshes and the web settings
-// produce. A real walk can only add to it (wgsl-bake --corpus <capture> on the union).
+// produce. keycheck.mjs (OT3-1833) derives those combinations from the retail mesh scan, the engine's rules
+// and the page, and server/test/webgpu-keycheck.test.ts fails when one is missing here.
 //
 // Usage: node wasm-build/webgpu/permutations.mjs [--out F]   (default wgsl/corpus.host.json)
 // Needs g++ and the GLES headers fetch-shader-tools.sh puts in .tools/gles. Never part of a build.
@@ -166,7 +167,34 @@ function STATIONARY_UNIT_MATERIALS() {
   return out;
 }
 
-// OT3-1800: every material tuple a retail NIF produces (nif-materials.json, from the pass 306 BSA scan:
+// OT3-1834: the enchantment glow over a generated map. Worn gear is where the two meet: an enchanted item's
+// instance keeps the template's maps and the glow goes on the unit after them. 'late' is an instance dressed
+// after its maps were ready from a template built before: ShaderVisitor may not write the shared stateset
+// there, both added maps get the same unit and the gloss map replaces the normal map (keycheck.mjs
+// generatedMaps, `again`). [base label, material] of retail gear (nif-materials.json `item`).
+const GEAR_MATERIALS = {
+  'diffuse': { maps: { diffuseMap: 0 } },
+  'alpha-tested greater': { maps: { diffuseMap: 0 }, alphaFunc: GL.GREATER }, // meshfixes.yaml `alpha: test`
+  'alpha-blended': { maps: { diffuseMap: 0 }, alphaBlend: true },
+  'alpha-blended+tested': { maps: { diffuseMap: 0 }, alphaBlend: true, alphaFunc: GL.GREATER },
+  'diffuse+env3': { maps: { diffuseMap: 0, envMap: 3 } }, // the ebony gear
+};
+// Held items with particles (a torch, a lantern, the ice mace): on the character preview only.
+const HELD_PARTICLES = {
+  'particle': { maps: { diffuseMap: 0 }, particle: true, alphaBlend: true, soft: true },
+  'particle additive': { maps: { diffuseMap: 0 }, particle: true, alphaBlend: true, additive: true, soft: true },
+  'particle+glow1': { maps: { diffuseMap: 0, emissiveMap: 1 }, particle: true, alphaBlend: true, soft: true },
+};
+// { 'generated': m, 'generated+gloss': m, 'late': m } of a material, and with the glow.
+export function generatedVariants(m) {
+  const n = Object.values(m.maps).filter((u, i) => Object.keys(m.maps)[i] !== 'envMap').length;
+  const with_ = (maps) => ({ ...m, maps: { ...m.maps, ...maps }, reconstructNormalZ: true });
+  const out = { 'generated': with_({ normalMap: n }), 'generated+gloss': with_({ normalMap: n, specularMap: n + 1 }), 'late generated': with_({ specularMap: n }) };
+  for (const [k, v] of Object.entries(out)) out[`${k}+enchant`] = { ...v, maps: { ...v.maps, glowMap: Math.max(...Object.values(v.maps)) + 1 } };
+  return out;
+}
+
+// OT3-1800: every material tuple a retail NIF produces (nif-materials.json, tools/nif-scan.mjs:
 // texture slots on their units, NiAlphaProperty blend/additive/test function, particle, NiUVController
 // units). permutations() emits each one the hand list below lacks, so a rescan (or a mod pack's scan) is
 // a regeneration of that file, not a hand edit. Particles get the soft effect (soft particles = true).
@@ -184,39 +212,33 @@ export function readNifMaterials(path = NIF_MATERIALS) {
 export const OBJECT_MATERIALS = {
   'diffuse': {},
   'untextured': { maps: {} },
-  'diffuse+normal': { maps: { diffuseMap: 0, normalMap: 0 } },
-  'diffuse+normal+specular': { maps: { diffuseMap: 0, normalMap: 0, specularMap: 0 } },
-  'diffuse+normal(parallax)': { maps: { diffuseMap: 0, normalMap: 0 }, parallax: true },
-  'diffuse+normal(rg)': { maps: { diffuseMap: 0, normalMap: 0 }, reconstructNormalZ: true },
-  // OT3-1157: the generated maps are RG8 (reconstructNormalZ); level 2 adds an RGBA8 gloss map, and
-  // an alpha-tested diffuse of a generatable class (a grate, a fence) gets one too.
-  'diffuse+normal(rg)+specular': { maps: { diffuseMap: 0, normalMap: 0, specularMap: 0 }, reconstructNormalZ: true },
-  'alpha-tested+normal(rg)': { maps: { diffuseMap: 0, normalMap: 0 }, alphaFunc: GL.GEQUAL, reconstructNormalZ: true },
-  'diffuse+specular': { maps: { diffuseMap: 0, specularMap: 0 } },
+  // OT3-1834: xxxMapUV is the texture's unit and a unit holds one map, so an added _n/_nh/_spec map is on
+  // unit 1 or higher ('diffuse+normal1' and STATIONARY_UNIT_MATERIALS below). The entries that had two maps
+  // on unit 0 named keys no material can produce; keycheck.mjs refuses them now.
+  'diffuse+normal1(parallax)': { maps: { diffuseMap: 0, normalMap: 1 }, parallax: true },
   'diffuse+dark': { maps: { diffuseMap: 0, darkMap: 1 } },
   'diffuse+detail': { maps: { diffuseMap: 0, detailMap: 1 } },
-  'diffuse+decal': { maps: { diffuseMap: 0, decalMap: 0 } },
   // OT3-1800: xxxMapUV is the texture unit (shadervisitor.cpp createProgram): a NIF glow slot is on unit 1
   // or higher, a NiTextureEffect env map on unit 3 (nifloader.cpp handleEffect's 3-slot dummy list).
   'diffuse+glow': { maps: { diffuseMap: 0, emissiveMap: 1 } },
   'diffuse+env': { maps: { diffuseMap: 0, envMap: 3 } },
   'diffuse+env+bump': { maps: { diffuseMap: 0, bumpMap: 1, envMap: 3 } },
-  'diffuse+gloss': { maps: { diffuseMap: 0, glossMap: 0 } },
+  'diffuse+gloss': { maps: { diffuseMap: 0, glossMap: 1 } },
   // OT3-1170 (G1): the enchantment glow (SceneUtil::addEnchantedGlow) on the lowest unused unit:
   // enchanted gear and items, the spell-cast flash on an actor, enchanted projectiles; with a
   // normal map (a replacer), and beside a NIF's own env-map shine (enviro 01: Fireblade, the
   // staves, the silver claymores) where the two used to share the envMap slot.
   'diffuse+enchant': { maps: { diffuseMap: 0, glowMap: 1 } },
   'untextured+enchant': { maps: { glowMap: 0 } },
-  'diffuse+normal+enchant': { maps: { diffuseMap: 0, normalMap: 0, glowMap: 1 } },
-  'diffuse+env+enchant': { maps: { diffuseMap: 0, glowMap: 1, envMap: 3 } }, // OT3-1800: the glow takes the lowest free unit
+  'diffuse+normal1+enchant': { maps: { diffuseMap: 0, normalMap: 1, glowMap: 2 } },
+  'diffuse+env+enchant': { maps: { diffuseMap: 0, envMap: 3, glowMap: 4 } }, // OT3-1834: after the longest texture list (util.cpp FindLowestUnusedTexUnitVisitor), so past the env map
   'alpha-tested+enchant': { maps: { diffuseMap: 0, glowMap: 1 }, alphaFunc: GL.GEQUAL },
+  'alpha-tested greater+enchant': { maps: { diffuseMap: 0, glowMap: 1 }, alphaFunc: GL.GREATER },
   'alpha-blended+enchant': { maps: { diffuseMap: 0, glowMap: 1 }, alphaBlend: true },
-  'diffuse+dark+detail+decal': { maps: { diffuseMap: 0, darkMap: 1, detailMap: 2, decalMap: 0 } },
+  'alpha-blended+tested+enchant': { maps: { diffuseMap: 0, glowMap: 1 }, alphaBlend: true, alphaFunc: GL.GREATER }, // OT3-1834: live miss 78ef62b4218a676a
   'alpha-tested': { alphaFunc: GL.GEQUAL },
   'alpha-tested+a2c': { alphaFunc: GL.GEQUAL, a2c: true },
   'alpha-tested greater': { alphaFunc: GL.GREATER },
-  'alpha-tested+normal': { maps: { diffuseMap: 0, normalMap: 0 }, alphaFunc: GL.GEQUAL },
   'alpha-blended': { alphaBlend: true },
   'alpha-blended+tested': { alphaBlend: true, alphaFunc: GL.GREATER },
   // OT3-1800 (pass 306 row 1): dead trees and flora (1,007 drawables in 72 retail meshes) blend AND test GEQUAL.
@@ -236,6 +258,9 @@ export const OBJECT_MATERIALS = {
   // is built in code without a soft effect; the NIF effects get one from the loader (soft particles =
   // true on the page). The old entry (particleOcclusion=1, no simpleLighting) matched no system, so
   // rain and weather effects had no module on WebGPU.
+  // OT3-1834: a glow on the Bloodmoon rock slide (its only slot is a dark map): the nearest-key chain ends on
+  // an untextured particle, which is not baked, so this one has no fallback.
+  'particle dark0+enchant': { maps: { darkMap: 0, glowMap: 1 }, particle: true, alphaBlend: true, soft: true },
   'weather particle (rain)': { particle: true, alphaBlend: true, simpleLighting: true },
   'weather particle': { particle: true, alphaBlend: true, simpleLighting: true, soft: true },
   'weather particle additive': { particle: true, alphaBlend: true, additive: true, simpleLighting: true, soft: true },
@@ -272,7 +297,7 @@ export const OBJECT_FOLLOW_MATERIALS = {
   'diffuse+generated normal': { maps: { diffuseMap: 0, normalMap: 1 }, reconstructNormalZ: true, normalFollows: true },
   'diffuse+generated normal+gloss': { maps: { diffuseMap: 0, normalMap: 1, specularMap: 2 }, reconstructNormalZ: true, normalFollows: true, specularFollows: true },
 };
-export const OBJECT_TEXMAT_MATERIALS = ['diffuse', 'diffuse+glow', 'alpha-tested', 'alpha-blended', 'alpha-blended+tested', 'additive', 'diffuse+normal', 'additive+dark'];
+export const OBJECT_TEXMAT_MATERIALS = ['diffuse', 'diffuse+glow', 'alpha-tested', 'alpha-blended', 'alpha-blended+tested', 'additive', 'additive+dark'];
 export function texMatUnits(defines) {
   const units = new Set();
   for (const t of TEXTURES) if (defines[t] === '1') units.add(Number(defines[t + 'UV']));
@@ -296,23 +321,38 @@ const WATER = (refraction, realism = false, ripple = RIPPLE_LAYOUTS[1024], blur 
   sunlightScattering: '1', wobblyShores: '1', webWaterRealism: realism ? '1' : '0', reflectionBlurEnabled: blur ? '1' : '0', reflectionBlur: '0.006', ...STEREO,
 });
 
-// Every permutation: [template, defines, label, programIds]. A program pairs one vertex and one
+// OT3-1834: generated maps (OT3-1157) exist only where the tier makes them, mid and high, and those write two
+// shadow maps (play/index.html TIER.genNormals, .shadowMaps; keycheck.mjs pageDefineSets holds the two
+// together). So the keys that carry one are baked for the two-map sets only. ?gennormals= on the low tier is a
+// debugging switch: the world then draws with the nearest key (OT3-1801).
+export const generatesMaps = (globals) => globals.shadow_texture_unit_list !== '0';
+
+// Every permutation: [template, defines, label, programIds, StateSet defines, when]. `when` (globals ->
+// bool), if present, says which global define sets it is expanded under. A program pairs one vertex and one
 // fragment permutation (the bake gives a program's two modules matching varying locations); a
 // shader several programs share (fullscreen_tri.vert, shadowcasting.vert) lists them all.
 export function permutations() {
   const out = [];
   let nextId = 0;
   const program = (name, defines, label) => { const id = nextId++; out.push([`${name}.vert`, defines, label, [id]], [`${name}.frag`, defines, label, [id]]); };
-  for (const [label, m] of Object.entries(OBJECT_MATERIALS)) program('objects', materialDefines(m), `objects ${label}`);
+  const have = new Set(); // objects.vert keys: the same material from two lists is one program
+  const object = (m, label) => {
+    const d = materialDefines(m), k = permutationKey('objects.vert', d);
+    if (have.has(k)) return;
+    have.add(k);
+    program('objects', d, label);
+  };
+  for (const [label, m] of Object.entries(OBJECT_MATERIALS)) object(m, `objects ${label}`);
+  for (const [base, m] of Object.entries(GEAR_MATERIALS)) for (const [v, g] of Object.entries(generatedVariants(m))) object(g, `objects ${base}+${v}`);
   // OT3-1800 (pass 307): the Alteration ring's NiUVController scrolls uvSet 0 only, so only unit 0 (the diffuse)
   // has a TexMat, not the env map's unit 3 (texMatUnits would list both).
   program('objects', { ...materialDefines(OBJECT_MATERIALS['additive+env']), textureMatrixUniforms: '0' }, 'objects additive+env (UV animated diffuse)');
   { // OT3-1800: the retail NIF tuples the hand list lacks
-    const have = new Set(out.map(([t, d]) => permutationKey(t, d)));
+    const listed = new Set(out.map(([t, d]) => permutationKey(t, d)));
     for (const t of readNifMaterials()) {
       const d = nifMaterialDefines(t);
-      if (have.has(permutationKey('objects.vert', d))) continue;
-      have.add(permutationKey('objects.vert', d));
+      if (listed.has(permutationKey('objects.vert', d))) continue;
+      listed.add(permutationKey('objects.vert', d));
       program('objects', d, `objects nif ${JSON.stringify(t.maps)} func=${t.alphaFunc}${t.blend ? ' blend' : ''}${t.additive ? ' add' : ''}${t.particle ? ' particle' : ''}${t.texmat ? ` tm[${t.texmat}] (UV animated diffuse)` : ''} (${t.example})`);
     }
   }
@@ -328,18 +368,23 @@ export function permutations() {
   // FORCE_OPAQUE 1 on its root and 0 on blended parts (characterpreview.cpp:141, :252). The
   // vertex shader imports nothing, so these programs share the material's vertex source.
   // DISTORTION (postprocessor.cpp:170) needs a NIF distortion property retail meshes lack (below).
-  for (const [label, force] of [['diffuse', '1'], ['untextured', '1'], ['diffuse+normal', '1'], ['diffuse+normal+specular', '1'],
-    ['diffuse+env', '1'], ['diffuse+glow', '1'], ['alpha-tested', '1'], ['alpha-tested+a2c', '1'], ['alpha-tested+normal', '1'],
-    ['alpha-blended', '0'], ['alpha-blended+tested', '0'], ['additive', '0'],
-    // OT3-1800 (coverage gap 4): the doll draws the player's equipped items: enchanted ones, and once
-    // the generated maps are ready, their generated normal (+ gloss) maps; NIF slots on unit 1.
-    ['diffuse+enchant', '1'], ['diffuse+env+enchant', '1'], ['alpha-tested+enchant', '1'], ['alpha-blended+enchant', '0'],
-    ['diffuse+generated normal1', '1'], ['diffuse+generated normal1+gloss2', '1'], ['alpha-tested+generated normal1', '1'],
-    ['alpha-tested+generated normal1+gloss2', '1'], ['alpha-tested greater+generated normal1', '1'], ['alpha-tested greater+generated normal1+gloss2', '1'], ['diffuse+glow1+generated normal2', '1'],
-    ['diffuse+normal1', '1'], ['alpha-blended+tested geq', '0']]) {
-    const d = materialDefines(OBJECT_MATERIALS[label]), id = nextId++, l = `objects ${label} (character preview FORCE_OPAQUE ${force})`;
+  // OT3-1834: a preview key has no nearest-key fallback (the bridge knows no permutation key for a
+  // shader with StateSet defines), so a missing one takes the whole page to WebGL2. Every item, body part
+  // and carried light of the retail files is here (keycheck.mjs, rules 'preview ...'), plus mods' GEQUAL test.
+  const preview = (m, label) => {
+    const force = m.alphaBlend ? '0' : '1';
+    const d = materialDefines(m), id = nextId++, l = `objects ${label} (character preview FORCE_OPAQUE ${force})`;
     out.push(['objects.vert', d, l, [id]], ['objects.frag', d, l, [id], `#define FORCE_OPAQUE ${force}\n`]);
+  };
+  for (const label of ['diffuse', 'untextured', 'untextured+enchant', 'diffuse+normal1', 'diffuse+normal1+specular2', 'diffuse+env', 'diffuse+glow',
+    'alpha-tested', 'alpha-tested+a2c', 'alpha-tested+normal1', 'alpha-tested greater', 'alpha-blended', 'alpha-blended+tested', 'alpha-blended+tested geq', 'additive',
+    'diffuse+enchant', 'diffuse+env+enchant', 'alpha-tested+enchant', 'alpha-tested greater+enchant', 'alpha-blended+enchant', 'alpha-blended+tested+enchant',
+    'alpha-tested+generated normal1', 'alpha-tested+generated normal1+gloss2', 'diffuse+glow1+generated normal2']) preview(OBJECT_MATERIALS[label], label);
+  for (const [base, m] of Object.entries(HELD_PARTICLES)) {
+    preview(m, base);
+    preview({ ...m, maps: { ...m.maps, glowMap: Object.keys(m.maps).length } }, `${base}+enchant`);
   }
+  for (const [base, m] of Object.entries({ ...GEAR_MATERIALS, 'particle+glow1': HELD_PARTICLES['particle+glow1'] })) for (const [v, g] of Object.entries(generatedVariants(m))) preview(g, `${base}+${v}`);
   // OT3-963: the distortion bin's own variant (DISTORTION 1 from the bin prototype's stateset,
   // postprocessor.cpp:170), for the materials a mod's distortion mesh takes: 'diffuse' is s1020's
   // fixture (_distort.mjs), the others are the usual glass / haze / heat shimmer setups. Without
@@ -350,7 +395,7 @@ export function permutations() {
   }
   // groundcover: ShaderVisitor with the "groundcover" prefix (mwrender/groundcover.cpp), alpha-tested grass
   for (const [label, m] of Object.entries({ 'grass': { alphaFunc: GL.GEQUAL }, 'grass+a2c': { alphaFunc: GL.GEQUAL, a2c: true },
-    'grass+normal': { maps: { diffuseMap: 0, normalMap: 0 }, alphaFunc: GL.GEQUAL }, 'grass opaque': {} })) {
+    'grass+normal': { maps: { diffuseMap: 0, normalMap: 1 }, alphaFunc: GL.GEQUAL }, 'grass opaque': {} })) {
     program('groundcover', materialDefines(m), `groundcover ${label}`);
   }
   for (const [label, t] of Object.entries({
@@ -427,6 +472,7 @@ export function permutations() {
   // every material a mesh produces (a normal map on UV set 1, a particle system without the soft
   // effect, ...), a ?shaderlog=1 run lists exactly what the engine asked for.
   out.push(...capturedPermutations(readCapturedKeys(), out, nextId));
+  for (const e of out) if (e[1].reconstructNormalZ === '1') { e[4] ??= ''; e[5] = generatesMaps; } // OT3-1834: RG8 = a generated map
   return out;
 }
 
@@ -728,7 +774,7 @@ export const GLOBAL_DEFINE_SETS = SHADOW_MAP_COUNTS.flatMap((n) => PBR_LITE_VALU
 // { keys, sources: [{hash, stage, source, template, key, labels}], programs, failed, log }.
 export function expandAll(perms = permutations(), globals = GLOBAL_DEFINE_SETS, work = join(TOOLS_DIR, 'build')) {
   const sets = Array.isArray(globals) ? globals : [globals];
-  const parts = sets.map((g, k) => expandWith(perms, g, work, k === 0, k));
+  const parts = sets.map((g, k) => expandWith(perms.filter((p) => !p[5] || p[5](g)), g, work, k === 0, k));
   if (parts.length === 1) return parts[0];
   const keys = [...new Set(parts.flatMap((x) => x.keys))];
   const byHash = new Map();

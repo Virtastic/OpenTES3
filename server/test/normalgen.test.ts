@@ -153,8 +153,9 @@ test('OT3-1157 CM3: the terrain normal map fades out before the composite border
 
 test('OT3-1157: the WebGPU corpus has the RG normal map permutations a generated map makes', engine, async () => {
   const m = await import(join(ROOT, 'wasm-build', 'webgpu', 'permutations.mjs'));
-  assert.deepEqual(m.OBJECT_MATERIALS['diffuse+normal(rg)+specular'], { maps: { diffuseMap: 0, normalMap: 0, specularMap: 0 }, reconstructNormalZ: true });
-  assert.equal(m.OBJECT_MATERIALS['alpha-tested+normal(rg)'].reconstructNormalZ, true);
+  // OT3-1834: the added maps are on the units after the diffuse (one unit holds one map)
+  assert.deepEqual(m.OBJECT_MATERIALS['diffuse+generated normal1+gloss2'], { maps: { diffuseMap: 0, normalMap: 1, specularMap: 2 }, reconstructNormalZ: true });
+  assert.equal(m.OBJECT_MATERIALS['alpha-tested+generated normal1'].reconstructNormalZ, true);
   const keys = new Set(m.permutations().map(([t, d]: [string, Record<string, string>]) => m.permutationKey(t, d)));
   const terrain = (d: Record<string, boolean>) => m.permutationKey('terrain.frag', m.terrainDefines(d));
   assert.ok(keys.has(terrain({ normalMap: true, reconstructNormalZ: true })), 'one-layer terrain chunk with a generated map');
