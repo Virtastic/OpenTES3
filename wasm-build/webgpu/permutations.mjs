@@ -20,7 +20,7 @@
 // Needs g++ and the GLES headers fetch-shader-tools.sh puts in .tools/gles. Never part of a build.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_HOST_CORPUS, NOT_ON_WEB, OMWFX_DIR, SHADER_DIR, ROOT, TOOLS_DIR, hashSource, templateOfKey } from './wgsl-bake.mjs';
@@ -838,11 +838,13 @@ export function expandAll(perms = permutations(), globals = GLOBAL_DEFINE_SETS, 
 // with `withFx`.
 function expandWith(perms, globals, work, withFx, set = 0) {
   const bin = buildExpander();
-  const spec = join(work, 'permutations.spec'), out = join(work, 'permutations.out');
+  // names of this process's own: two runs sharing one tools folder would read each other's
+  const spec = join(work, `permutations.${process.pid}.spec`), out = join(work, `permutations.${process.pid}.out`);
   writeFileSync(spec, specText(globals, perms));
   const r = spawnSync(bin, [SHADER_DIR + '/', spec, out], { encoding: 'utf8' });
   if (r.status !== 0 && r.status !== 1) throw new Error(`shader_expand: ${r.stderr}`);
   const blocks = parseExpandOutput(readFileSync(out));
+  for (const f of [spec, out]) rmSync(f, { force: true });
   // OT3-1801: [set, hash, key] of every ShaderManager source (no StateSet defines), for the bridge's
   // nearest-key fallback (wgsl-bake.mjs writes the translated ones to wgsl/out/fallback.idx).
   const failed = [], sources = [], seen = new Map(), keys = [], ends = new Map(), keyIndex = [];

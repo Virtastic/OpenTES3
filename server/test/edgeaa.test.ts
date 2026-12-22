@@ -214,7 +214,7 @@ test('OT3-1068: with the pinned tools, the pass translates to WGSL and validates
   try {
     for (const [stage, source] of [['vert', tech.passes[0].vert], ['frag', tech.passes[0].frag]]) {
       const entry = { hash: b.hashSource(source), stage, source, template: `omwfx/edgeaa.omwfx:main.${stage}` };
-      const r = b.translate(entry, tools, work);
+      const r = await b.translate(entry, tools, work);
       assert.ok(r.wgsl, `${stage}: ${r.step}: ${String(r.error).slice(0, 600)}`);
       if (stage === 'frag') {
         srcMatch(r.wgsl, /omw_SamplerLastShader/);

@@ -175,7 +175,7 @@ test('translate: a fixture shaped like the engine output goes GLSL ES -> SPIR-V 
   const work = tmpDir('wgsl-test-');
   try {
     for (const [stage, source] of [['vert', VERT], ['frag', FRAG]] as const) {
-      const r = b.translate({ hash: b.hashSource(source), stage, source }, tl, work);
+      const r = await b.translate({ hash: b.hashSource(source), stage, source }, tl, work);
       assert.equal(r.error, undefined, `${stage}: ${r.step}: ${r.error}`);
       srcMatch(r.wgsl, stage === 'vert' ? /@vertex/ : /@fragment/);
       // OT3-921: GL GLSL's clip space is WebGPU's (y up). naga's SPIR-V reader negates
@@ -187,6 +187,20 @@ test('translate: a fixture shaped like the engine output goes GLSL ES -> SPIR-V 
   } finally { rmSync(work, { recursive: true, force: true }); }
 });
 
+test('the bake runs several translators at once, keeps the order, and gives up on a tool that hangs, not on a slow machine', opts, async () => {
+  const b = await load();
+  let now = 0, most = 0;
+  const out = await b.inParallel([30, 1, 20, 1, 10, 1], async (ms: number) => { most = Math.max(most, ++now); await new Promise((r) => setTimeout(r, ms)); now--; return ms * 2; }, 3);
+  assert.deepEqual([out, most], [[60, 2, 40, 2, 20, 2], 3]);
+  assert.deepEqual(await b.inParallel([], async () => 1), []);
+  assert.deepEqual([b.bakeJobs({ OMW_WGSL_JOBS: '5' }), b.bakeJobs({}) >= 1, b.bakeJobs({}) <= 16], [5, true, true]);
+  const ok = await b.runTool(process.execPath, ['-e', 'console.log(1);console.error(2);process.exit(3)']);
+  assert.deepEqual([ok.status, ok.stdout.trim(), ok.stderr.trim()], [3, '1', '2']);
+  const hung = await b.runTool(process.execPath, ['-e', 'setInterval(()=>{},1000)'], 500);
+  assert.ok(hung.status !== 0 && /no answer in 0\.5 s/.test(hung.stderr), JSON.stringify(hung));
+  assert.notEqual((await b.runTool('/nonexistent-tool', [])).status, 0);
+});
+
 test('the captured corpus: every scene shader and omwfx pass translates (lists every one that does not)', opts, async (t) => {
   const b = await load();
   if (!existsSync(b.DEFAULT_CORPUS)) { t.skip('no capture yet: ?shaderlog=1 walk, omwShaderDump() -> wasm-build/webgpu/wgsl/corpus.json (docs/WEBGPU.md WG5)'); return; }
@@ -194,7 +208,7 @@ test('the captured corpus: every scene shader and omwfx pass translates (lists e
   if (!tl.glslang || !tl.naga) { t.skip('glslang/naga not built: wasm-build/webgpu/fetch-shader-tools.sh'); return; }
   const corpus = b.loadCorpus(readFileSync(b.DEFAULT_CORPUS, 'utf8'));
   const cov = b.coverage(corpus);
-  const r = b.bake(corpus, tl, null);
+  const r = await b.bake(corpus, tl, null);
   const lines = [
     ...cov.missingTemplates.map((x: string) => `uncovered template ${x}`),
     ...cov.missingPasses.map((x: string) => `uncovered omwfx pass ${x}`),
@@ -722,7 +736,7 @@ test('OT3-248: fragment modules turn WGSL derivative uniformity off (Tint reject
   assert.equal(b.withDerivativeUniformityOff(w, 'frag'), 'diagnostic(off, derivative_uniformity);\n' + w);
   assert.equal(b.withDerivativeUniformityOff(b.withDerivativeUniformityOff(w, 'frag'), 'frag'), 'diagnostic(off, derivative_uniformity);\n' + w);
   assert.equal(b.withDerivativeUniformityOff(w, 'vert'), w);
-  srcMatch(read('wasm-build', 'webgpu', 'wgsl-bake.mjs'), /writeFileSync\(base \+ '\.wgsl', withDerivativeUniformityOff\(readFileSync\(base \+ '\.wgsl', 'utf8'\), entry\.stage\)\);\n\s+const v = spawnSync\(tools\.naga, \[base \+ '\.wgsl'\]/);
+  srcMatch(read('wasm-build', 'webgpu', 'wgsl-bake.mjs'), /writeFileSync\(base \+ '\.wgsl', withDerivativeUniformityOff\(readFileSync\(base \+ '\.wgsl', 'utf8'\), entry\.stage\)\);\n\s+const v = await runTool\(tools\.naga, \[base \+ '\.wgsl'\]/);
 });
 
 test('OT3-248 retail: terrain middle layers (blendmap, no normals written), pre-OT3-923 keys at head, depth-stencil sampled by depth, harness capture', opts, async () => {
@@ -799,7 +813,7 @@ test('OT3-2081: the bake carries the program OSG gives a drawable without one (t
   if (!tl.glslang || !tl.naga) { t.diagnostic('glslang/naga not built: not translated here'); return; }
   const out = tmpDir('wgsl-osg-');
   const corpus = b.loadCorpus(JSON.stringify(m.toCorpus({ keys: [], sources: src, programs: [src.map((s: Any) => s.hash)] })));
-  const r = b.bake(corpus, tl, out);
+  const r = await b.bake(corpus, tl, out);
   assert.deepEqual([r.failed, r.ok.length], [[], 2]);
   srcMatch(readFileSync(join(out, 'e99c0390334dd4ab.vert.wgsl.reflect'), 'utf8'), /osg_ModelViewProjectionMatrix/);
   srcMatch(readFileSync(join(out, '089591c421cc5b5a.frag.wgsl.reflect'), 'utf8'), /baseTexture/);
@@ -810,7 +824,7 @@ test('OT3-2081: the bake carries the program OSG gives a drawable without one (t
 // should reject those three passes today (OT3-918); the bake renames it and translates them.
 const NOT_ES300 = new Set(['omwfx/bloomlinear.omwfx:nomipmap.frag', 'omwfx/bloomlinear.omwfx:horizontal.frag', 'omwfx/bloomlinear.omwfx:vertical.frag']);
 
-test('the host corpus: every web permutation expands (engine ShaderManager), is GLSL ES 3.00, translates, validates and parses as WG6 reads it', { ...opts, timeout: 600_000 }, async (t) => {
+test('the host corpus: every web permutation expands (engine ShaderManager), is GLSL ES 3.00, translates, validates and parses as WG6 reads it', opts, async (t) => {
   if (Object.keys(opts).length) return;
   const b = await load();
   const m = await loadPerms();
@@ -823,18 +837,19 @@ test('the host corpus: every web permutation expands (engine ShaderManager), is 
   const corpus = b.loadCorpus(JSON.stringify(m.toCorpus(x)));
   assert.ok(corpus.sources.length >= 100 && corpus.programs.length >= 60, `${corpus.sources.length} sources, ${corpus.programs.length} programs`);
   const work = tmpDir('wgsl-host-');
-  const notEs: string[] = [];
-  for (const e of corpus.sources) {
-    const f = join(work, `es.${e.stage}`);
+  // no limit on the whole: a loaded machine took 25 minutes for it. Each tool run has its own (TOOL_TIMEOUT_MS).
+  const bad = await b.inParallel(corpus.sources, async (e: Any) => {
+    const f = join(work, `es-${e.hash}.${e.stage}`);
     writeFileSync(f, e.source);
-    if (spawnSync(tl.glslang, [f], { encoding: 'utf8' }).status !== 0 && !NOT_ES300.has(e.template)) notEs.push(e.template);
-  }
+    return (await b.runTool(tl.glslang, [f])).status !== 0;
+  });
+  const notEs = corpus.sources.filter((e: Any, i: number) => bad[i] && !NOT_ES300.has(e.template)).map((e: Any) => e.template);
   assert.deepEqual(notEs, [], 'the host expansion is valid GLSL ES 3.00 (what WebGL2 compiles)');
   const cov = b.coverage(corpus);
   assert.deepEqual([cov.missingTemplates, cov.missingPasses], [[], []]);
   const out = join(work, 'out');
   mkdirSync(out);
-  const r = b.bake(corpus, tl, out);
+  const r = await b.bake(corpus, tl, out);
   assert.deepEqual(r.failed.map((f: Any) => `${f.hash}.${f.stage} ${f.step}: ${f.error.split('\n')[0]}`), []);
   assert.equal(r.ok.length, corpus.sources.length);
   assert.ok(r.ok.filter((o: Any) => !o.paired).length === 0, 'every module belongs to a program');
@@ -1036,7 +1051,7 @@ test('OT3-250: the bake derives a hardware clip-distances variant from every ver
   const bake = read('wasm-build', 'webgpu', 'wgsl-bake.mjs');
   srcMatch(bake, /writeFileSync\(join\(outDir, `\$\{e\.hash\}\.\$\{e\.stage\}\.clip\.wgsl`\), compactWgsl\(r\.clip\.wgsl\)\);/);
   srcMatch(bake, /writeFileSync\(join\(outDir, `\$\{e\.hash\}\.\$\{e\.stage\}\.clip\.wgsl\.reflect`\), r\.clip\.reflect\);/);
-  srcMatch(bake, /if \(entry\.stage === 'vert'\) \{[\s\S]*?spawnSync\(tools\.naga, \[base \+ '\.clip\.wgsl'\]/);
+  srcMatch(bake, /if \(entry\.stage === 'vert'\) \{[\s\S]*?await runTool\(tools\.naga, \[base \+ '\.clip\.wgsl'\]/);
   // ...under the name WG6 looks up first, and WG6 reads the directive
   const logic = read('wasm-build', 'webgpu', 'scene_logic.cpp');
   srcMatch(logic, /if \(clipDistances\)\n\s+out\.push_back\(base \+ "\.clip\.wgsl"\);\n\s+out\.push_back\(base \+ "\.wgsl"\);/);
@@ -1210,7 +1225,7 @@ test('FX1 the bake fails on a hit unless OMW_WGSL_FXC_CHECK=warn', opts, async (
   assert.equal(fxcCheckMode({ OMW_WGSL_FXC_CHECK: 'warn' }), 'warn');
   assert.equal(fxcCheckMode({ OMW_WGSL_FXC_CHECK: '1' }), 'fail');
   const src = read('wasm-build', 'webgpu', 'wgsl-bake.mjs');
-  const bakeFn = src.slice(src.indexOf('export function bake('), src.indexOf('export function downloadCost('));
+  const bakeFn = src.slice(src.indexOf('export async function bake('), src.indexOf('export function downloadCost('));
   srcMatch(bakeFn, /if \(e\.stage === 'frag'\) \{ \/\/ OT3-1500 FX1\s+for \(const h of fxcLoopSamples\(r\.wgsl\)\)/, 'every translated fragment module is checked');
   srcMatch(bakeFn, /failed\.push\(\{ hash: e\.hash, stage: e\.stage, step: 'fxc loop sample', error \}\)/, 'a hit is a bake failure (main() exits 1)');
 });
