@@ -1545,6 +1545,9 @@ export class WorldState {
   /** OT3-272: a ref's lock in the content files (content-table.ts phaseLock, phase-locks.json).
    *  Unset/undefined = unknown: only a lock FACT is enforced on it, as before. */
   contentLock?: (cellKey: string, refKey: string) => ContentLock | undefined;
+  /** Finding 1185: the lock a quest's ref has in the content files as a screen shows it: a level, null = it is
+   *  not locked. undefined = not known (no table, or a ref no quest touches). */
+  contentLockLevel?: (cellKey: string, refKey: string) => number | null | undefined;
   /** OT3-314: a content ref's record id where the server knows it (phase-refs.json: the refs a
    *  quest touches). Unset/undefined = unknown. */
   contentRefId?: (cellKey: string, refKey: string) => string | undefined;
@@ -2022,7 +2025,7 @@ export class WorldState {
     const ref = parseRefKey(refKey);
     if (!ref) return [];
     const placed = doc.placed[refKey];
-    const lock = ownUnlocked ? null : doc.locks[refKey]; // OT3-1619: opened by hand for this recipient
+    const lock = ownUnlocked ? null : doc.locks[refKey] === undefined ? this.contentLockLevel?.(cellKey, refKey) : doc.locks[refKey]; // OT3-1619: opened by hand for this recipient; finding 1185
     const { events, unrestorable } = factDelta(cellKey, {
       enabled: doc.enabled?.[refKey],
       dead: doc.actorDeaths?.[refKey] !== undefined,
@@ -2057,7 +2060,7 @@ export class WorldState {
         const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, after, undefined, corpse,
           rows !== this.viewerOf(p, cellKey));
         this.holdView(p, cellKey, doc, body); // finding 812
-        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, body)), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
+        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, this.withShownLocks(p, cellKey, body))), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
         this.noteViewFrame(p, cellKey); // OT3-993
         sent = 'snapshot';
         return;
@@ -2108,7 +2111,37 @@ export class WorldState {
   }
 
   /** One live event of a fact delta, with `own` on an ObjectEnabled `p` is to hold. */
+  // OT3-1063 finding 1185: A LOCK STAYS ON THE ENGINE THAT WAS SHOWN IT. A cell state names the locks that differ from
+  // the content files, so a door locked in the leader's story stayed locked on a friend's screen after they had left
+  // the party somewhere else: their own cell state said nothing about it. Each lock a session was shown is kept here,
+  // and a later state that does not name it says how the content files have it.
+  private readonly shownLocks = new WeakMap<Player, Map<string, Set<string>>>();
+  private noteLocks(p: Player, cellKey: string, refs: string[]): void {
+    if (p.system || refs.length === 0) return;
+    let cells = this.shownLocks.get(p);
+    if (!cells) this.shownLocks.set(p, cells = new Map());
+    const set = cells.get(cellKey);
+    if (set) for (const r of refs) set.add(r); else cells.set(cellKey, new Set(refs));
+  }
+  /** `body` (a cell state or snapshot for `p`), with the locks this session was shown and it does not name. */
+  private withShownLocks(p: Player, cellKey: string, body: Record<string, JsLike>): Record<string, JsLike> {
+    if (p.system) return body;
+    const locks = body['locks'] as Record<string, JsLike>, shown = this.shownLocks.get(p)?.get(cellKey);
+    let out = body;
+    for (const r of shown ?? []) {
+      if (locks[r] !== undefined) continue;
+      const level = this.contentLockLevel?.(cellKey, r);
+      if (level === undefined) continue;
+      if (out === body) out = { ...body, locks: { ...locks } };
+      (out['locks'] as Record<string, JsLike>)[r] = level === null ? {} : { lockLevel: level };
+      shown!.delete(r);
+    }
+    this.noteLocks(p, cellKey, Object.keys(locks).filter((r) => this.phaseCapture?.relevant(cellKey, r) === true));
+    return out;
+  }
+
   private sendDelta(p: Player, doc: CellDoc, cellKey: string, refKey: string, name: string, body: JsLike): void {
+    if (name === 'ObjectLock') this.noteLocks(p, cellKey, [refKey]);
     const own = name === 'ObjectEnabled' ? this.heldFor(p, doc, cellKey, refKey) : undefined;
     p.peer.sendEvent(name, own === undefined ? body : { ...(body as Record<string, JsLike>), own });
   }
@@ -8900,6 +8933,7 @@ export class WorldState {
         const off = withMv && ownMv ? Object.keys(ownMv).filter((r) => this.hidByOwnScript?.(cellKey, r, ownMv[r]!) === true
           && !(body['disabled'] as string[]).includes(r)) : [];
         if (off.length > 0) body = { ...body, disabled: [...(body['disabled'] as string[]), ...off] };
+        body = this.withShownLocks(player, cellKey, body); // finding 1185
       }
       player.peer.sendEvent('WorldCellState', player.system ? body
         : withoutPrivateSpawns(this.withFallenCopies(player, cellKey, layBodies(this.followerPacks?.inCellState(player, cellKey, body) ?? body, this.farBodiesOf(player, doc, cellKey))), doc, viewer, this.avatarPhaseKey(player, cellKey), (n) => this.spawnShown(player, cellKey, netRefKey(n))));
@@ -9171,7 +9205,7 @@ export class WorldState {
     };
     // hears, not cellsVisible: the far holder keeps stale litter otherwise (346)
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
-      const f = p.system ? frameFor(p) : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, frameFor(p))), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))); // OT3-278
+      const f = p.system ? frameFor(p) : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, this.withShownLocks(p, cellKey, frameFor(p)))), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))); // OT3-278
       p.peer.sendEvent('CellSnapshotReplace', f);
       if (p.system) this.notePeerPhases(p, cellKey, f); // OT3-267
       else this.noteViewFrame(p, cellKey); // OT3-993

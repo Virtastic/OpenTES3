@@ -451,6 +451,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-716: a guild member stash takes puts from the faction's members (content rank or above).
     (p, cellKey, refKey) => guildStashMember(contentTable.guildStash(cellKey, refKey), playerStore.getCached(p.charId)?.factions));
   world.contentLock = (cellKey, refKey) => contentTable.phaseLock(cellKey, refKey); // OT3-272
+  world.contentLockLevel = (cellKey, refKey) => contentTable.phaseLockLevel(cellKey, refKey); // finding 1185
   world.contentRefId = (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey); // OT3-314
   world.contentRefSoul = (refKey) => contentTable.refSoul(refKey); // OT3-974
   // ECONOMY FIX 4: a player-made item is named by its server record id (mp_<kind>_<n>), which no

@@ -709,6 +709,13 @@ export class ContentTable {
   phaseLock(cellKey: string, refKey: string): ContentLock | undefined {
     return this.phaseLocks.get(`${cellKey.toLowerCase()}|${refKey}`);
   }
+  /** Finding 1185: the same as a lock level, null = the content files have it unlocked. undefined = no table, a ref no
+   *  quest touches, or one that only names a key. */
+  phaseLockLevel(cellKey: string, refKey: string): number | null | undefined {
+    if (this.phaseLocks.size === 0 || !this.isPhaseRef(cellKey, refKey)) return undefined;
+    const lock = this.phaseLock(cellKey, refKey);
+    return lock === undefined ? null : lock.level > 0 ? lock.level : undefined;
+  }
   get phaseLockCount(): number { return this.phaseLocks.size; }
 
   /** OT3-278 (wire F3): ref-positions.json -- where the content files put each interactable ref
