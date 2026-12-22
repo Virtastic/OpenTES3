@@ -1244,6 +1244,17 @@ namespace MWMP
             const MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
             return stats.getKnockedDown() || stats.getHitRecovery();
         };
+        // OT3-1063 finding 427: on the floor, WITHOUT hit recovery. Every damaging blow sets hit recovery
+        // (npc.cpp onHit), and in the engine it never stops the feet (Npc::getMaxSpeed: paralysed, knocked
+        // down or dead). Whether a player may walk, and whether a friend is drawn lying down, ask this one.
+        api["isFloored"] = [](const sol::object& obj) -> bool {
+            if (!obj.is<MWLua::Object>())
+                return false;
+            const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return false;
+            return ptr.getClass().getCreatureStats(ptr).getKnockedDown();
+        };
         // Backlog 288: an NPC/creature's attack is not in the Lua stats API either. The holder
         // samples this into bit 3 of the actor pose (the player's use bit), and puppets swing
         // on its edges. True from AiCombat's wind-up to its release, like a held mouse button.

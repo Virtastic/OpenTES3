@@ -66,6 +66,6 @@ test('finding 382: a paralysed (standing) body is not laid down on observers', a
 
 const MP = '../openmw/files/data/scripts/mp/';
 test('finding 382: the peer reports kdb and the watcher lays the copy down', { skip: !existsSync(MP + 'avatars.lua') }, () => {
-  srcMatch(readFileSync(MP + 'avatars.lua', 'utf8'), /kdb = mp\.isKnockedDown\(p\.obj\) == true or nil/);
+  srcMatch(readFileSync(MP + 'avatars.lua', 'utf8'), /kdb = mp\.isFloored\(p\.obj\) == true or nil/);
   srcMatch(readFileSync(MP + 'global.lua', 'utf8'), /if data\.kd == true and puppets\[data\.id\] then pcall\(mp\.setKnockedDown, puppets\[data\.id\]\.obj\) end/);
 });

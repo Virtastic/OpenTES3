@@ -824,13 +824,15 @@ local function avatarStatsTick(now)
                     -- Backlog 73: knocked down here = the owner must stop walking (player.lua).
                     -- ...or PARALYZED: a placed avatar no longer freezes its owner by refusing to
                     -- move, so the owner walked on (and dragged it) until the 1 Hz effect relay.
-                    kd = ((mp.isKnockedDown(p.obj)) == true or (function()
+                    -- Finding 427: isFloored, not isKnockedDown, which counts the stagger of every blow:
+                    -- the owner's feet stopped for most of a fight, as they never do in the game.
+                    kd = ((mp.isFloored(p.obj)) == true or (function()
                         local ok, e = pcall(function() return types.Actor.activeEffects(p.obj):getEffect('paralyze') end)
                         return ok and e ~= nil and (e.magnitude or 0) > 0
                     end)()) or nil,
                     -- OT3-1063 finding 382: the body's own knockdown, without the paralysis above:
                     -- the server hands it to the friends watching, whose copy lies down too.
-                    kdb = mp.isKnockedDown(p.obj) == true or nil,
+                    kdb = mp.isFloored(p.obj) == true or nil,
                     -- #314: a werewolf's kills land on the avatar's NpcStats here, on the peer;
                     -- report the count so the doc keeps it and the owner's dialogue sees it.
                     wk = (function()

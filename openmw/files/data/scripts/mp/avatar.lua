@@ -123,7 +123,7 @@ end
 -- flying, over-encumbered or on the floor -- the key alone is not a jump.
 function placedFatigue.jump(sneak)
     local okw, swim = pcall(types.Actor.isSwimming, self)
-    local okk, down = pcall(function() return mp.isKnockedDown(self.object) end)
+    local okk, down = pcall(function() return mp.isFloored(self.object) end)
     local enc, over = placedFatigue.encumbrance()
     if sneak or (okw and swim) or placedFatigue.flying() or over or (okk and down) then return end
     placedFatigue.spend(core.getGMST('fFatigueJumpBase') + enc * core.getGMST('fFatigueJumpMult'))

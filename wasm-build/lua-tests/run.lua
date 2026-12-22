@@ -8183,7 +8183,7 @@ do
     local ft = { current = 100 }
     local env = setmetatable({
       core = { getGMST = function(k) return GM[k] end }, self = { object = {} },
-      mp = { isKnockedDown = function() return o.down == true end },
+      mp = { isFloored = function() return o.down == true end },
       types = { Actor = {
         stats = { dynamic = { fatigue = function() return ft end } },
         getEncumbrance = function() return o.enc or 50 end, getCapacity = function() return 100 end,
@@ -28128,6 +28128,51 @@ do
     check('finding 426: control: a refused death stands up at the peer\'s health, nothing refilled', got == '12/2/7', got)
   end
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+end
+
+-- ====================================== OT3-1063 finding 427: a blow staggers, it does not stop your feet
+print('avatars.lua -- finding 427: an ordinary blow (hit recovery) is not reported as a knockdown')
+do
+  local src = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  local a = src:find('\nlocal avatarStatsAt = 0', 1, true)
+  local f = a and src:find('\nlocal function avatarStatsTick(now)', a, true)
+  local b = f and src:find('\nend\n', f, true)
+  local now, body, sent = 100, {}, {}
+  local bar = function() return { current = 50, base = 100, modifier = 0 } end
+  local env = setmetatable({ M = { clearDeadLatch = function() end }, core = { getRealTime = function() return now end },
+    puppets = { [7] = { obj = { isValid = function() return true end } } },
+    types = { Actor = { isDead = function() return false end, stats = { dynamic = { health = bar, magicka = bar, fatigue = bar } },
+      activeEffects = function() return { getEffect = function(_, id) return id == 'paralyze' and { magnitude = body.paralysed and 1 or 0 } or nil end } end },
+      NPC = { getWerewolfKills = function() return 0 end } },
+    -- the engine's two answers (luabindings.cpp): isKnockedDown counts hit recovery, isFloored does not
+    mp = { isSystem = function() return true end, takeBlock = function() return '' end,
+      isKnockedDown = function() return body.floored == true or body.recovering == true end,
+      isFloored = function() return body.floored == true end,
+      sendEvent = function(n, d) if n == 'AvatarStatsBatch' then sent[#sent + 1] = d.entries[1] end end },
+    print = function() end }, { __index = _G })
+  local chunk = a and b and loadstring(src:sub(a, b + 4) .. '\nreturn avatarStatsTick')
+  check('finding 427: avatarStatsTick is where this test expects it', chunk ~= nil)
+  if chunk then
+    setfenv(chunk, env)
+    local tick = chunk()
+    local function report(state) body = state; now = now + 5; sent = {}; tick(now); return sent[1] or {} end
+    local r = report({ recovering = true })
+    check('finding 427: a blow that only staggers does not stop the owner walking (kd)', r.kd == nil, tostring(r.kd))
+    check('finding 427: ...and does not lay the friend down on other screens (kdb, finding 382)', r.kdb == nil, tostring(r.kdb))
+    r = report({ floored = true })
+    check('finding 427: control: a knockdown stops the owner and is shown to friends', r.kd == true and r.kdb == true)
+    r = report({ paralysed = true })
+    check('finding 427: control: paralysis stops the owner and lays nobody down', r.kd == true and r.kdb == nil)
+    r = report({})
+    check('finding 427: control: a standing body reports neither', r.kd == nil and r.kdb == nil and r.hp ~= nil)
+  end
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  local fl = lb:match('api%["isFloored"%](.-)\n        };')
+  check('finding 427: the engine answers isFloored from the knockdown alone', fl ~= nil
+    and fl:find('getKnockedDown()', 1, true) ~= nil and fl:find('getHitRecovery', 1, true) == nil)
+  local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  check('finding 427: a jump made while staggering costs fatigue, as in the engine',
+    av:find('local okk, down = pcall(function() return mp.isFloored(self.object) end)', 1, true) ~= nil)
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
