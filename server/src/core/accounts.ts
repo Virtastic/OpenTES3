@@ -144,6 +144,11 @@ const USERNAME_BLOCKLIST = new Set([
   'system', 'server', 'owner', 'operator', 'support', 'virtastic', 'openmw',
   'opentes3', 'opentes', // OT3-675: the product's own name, so nobody plays as "OpenTES3"
 ]);
+/** OT3-1063 finding 657: a staff word, or its plural. The callers also try two neighbouring words as one
+ *  ("Game Master", "Mod-Erator") and a handle without the digits behind it ("admin1"). */
+function readsAsStaff(word: string): boolean {
+  return USERNAME_BLOCKLIST.has(word) || (word.endsWith('s') && USERNAME_BLOCKLIST.has(word.slice(0, -1)));
+}
 // Character names (OT3-32): what other players read over a head on the one public world. Words
 // of letters joined by single spaces, apostrophes or hyphens ("M'aiq", "Jo-Ann Telvanni"),
 // ASCII only so nobody can wear a look-alike of someone else's name.
@@ -225,7 +230,8 @@ export function characterNameProblemMsg(name: string): Msg | null {
   const lower = n.toLowerCase();
   if (PLACEHOLDER_NAMES.has(lower) || RESERVED_CHARACTER_NAMES.has(lower) || RESERVED_NAME_PREFIXES.some((x) => lower.startsWith(x))
     || npcReservedNames.has(characterNameKey(n))) return msg('srv.name.npc');
-  if (lower.split(/[ '-]/).some((w) => USERNAME_BLOCKLIST.has(w))) return msg('srv.name.staff');
+  const words = lower.split(/[ '-]/);
+  if (words.some((w, i) => readsAsStaff(w) || (i > 0 && readsAsStaff(words[i - 1]! + w)))) return msg('srv.name.staff');
   return null;
 }
 
@@ -242,7 +248,8 @@ export const USERNAME_CASE_COOLDOWN_MS = 60_000;
 
 export function validUsername(username: string): 'ok' | 'badformat' | 'reserved-word' {
   if (!USERNAME_RE.test(username)) return 'badformat';
-  if (USERNAME_BLOCKLIST.has(username.toLowerCase())) return 'reserved-word';
+  const lower = username.toLowerCase();
+  if (readsAsStaff(lower) || readsAsStaff(lower.replace(/\d+$/, ''))) return 'reserved-word';
   return 'ok';
 }
 
