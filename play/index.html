@@ -660,6 +660,20 @@ function omwBootResourceMarks(entries){
    if (b.sn > a.sn) out += ' crossState=' + d('sms');
    return out;
  }
+ // OT3-1825: ' phases=rend:12.5,upd:8.0,...', engine ms per frame by part over the 5 s window, largest
+ // first (globalThis.__omwPhases, engine.cpp: running totals published about once a second). rend is
+ // cull + draw, upd the update traversal (animation, particles), wrld includes loading cells. Parts
+ // under 0.05 ms are left out; '' without frames in the window or on an older engine.
+ function omwPhaseTelemetry(a, b){
+   if (!a || !b || !(b.n > a.n)) return '';
+   var out = [];
+   for (var k in b.ms) {
+     var v = (b.ms[k] - (a.ms[k] || 0)) / (b.n - a.n);
+     if (v >= 0.05) out.push([k, v]);
+   }
+   out.sort(function(x, y){ return y[1] - x[1]; });
+   return out.length ? ' phases=' + out.map(function(p){ return p[0] + ':' + p[1].toFixed(1); }).join(',') : '';
+ }
  // ?noactors=1 (QA, OT3-1108): hide every actor and the player in the main view, each frame (a menu
  // restores the cull mask it saved). Needs a TEST_HOOKS engine; a release one has no such export.
  function omwNoActors(search, M){
@@ -1223,6 +1237,7 @@ function omwBootResourceMarks(entries){
    }
    var div = [], snaps = 0, lastSnap = '', prev = null, lastSent = Date.now();
    var lastUw = null; // OT3-1340: the previous window's globalThis.__omwUw
+   var lastPhases = null; // OT3-1825: the previous window's engine phase totals
    var lastCross = null; // OT3-1676: the previous window's crossing totals (omwCrossSnap)
    var lastActorDraws = null; // OT3-1108: the previous window's globalThis.__omwActorDraws
    function st(){ return (window.omw && window.omw.state) || {}; }
@@ -1384,6 +1399,7 @@ function omwBootResourceMarks(entries){
        + omwActorDrawsTelemetry(lastActorDraws, (lastActorDraws = globalThis.__omwActorDraws || null)) // OT3-1108
        + omwUwTelemetry(lastUw, (lastUw = globalThis.__omwUw ? { frame: globalThis.__omwUw.frame, uw: globalThis.__omwUw.uw } : null)) // OT3-1340
        + omwCrossTelemetry(lastCross, (lastCross = omwCrossSnap(globalThis.__omwCross, s.crossState))) // OT3-1676
+       + omwPhaseTelemetry(lastPhases, (lastPhases = globalThis.__omwPhases || null)) // OT3-1825
        + omwFxTelemetry(window.__omwFx, omwBrowserFamily(navigator.userAgent)) // OT3-1731: fx= fxOff= fam=
        + (document.hidden || wasHidden ? ' hidden=1' : '') + (sfsD ? ' sfsMiss=' + sfsD.m + ' sfsStallMs=' + sfsD.ms + ' sfsWarm=' + (sfs.warmed || 0) + (sfs.warmErr ? ' sfsWarmErr=' + String(sfs.warmErr).replace(/\s+/g, '_') : '') + (sfs.warmDone ? ' sfsWarmDone=1' : '') + (sfs.cacheSlow ? ' sfsCacheSlow=1' : '') + (sfs.store ? ' sfsStore=' + sfs.store : '') + (sfs.pfFiles ? ' sfsPf=' + sfs.pfFiles + '/' + (sfs.pfFetched || 0) : '') + (sfs.readErrors ? ' sfsReadErr=' + sfs.readErrors : '') + ' sfsSlow=' + sfsD.slow + (sfsD.slow ? ' sfsSlowPf=' + sfsD.pf + '/' + sfsD.nopf : '') + (slowTop ? ' sfsSlowTop=' + slowTop : '') + (sfs.roomMb !== undefined ? ' sfsRoomMb=' + sfs.roomMb : '') + ' sfsEvict=' + (sfs.evictions || 0) + ' sfsLru=' + (sfs.cached || 0) + '/' + (sfs.lruMax || 0) : '')
        + ' div p50=' + q(0.5) + ' p95=' + q(0.95) + ' max=' + q(0.999) + ' n=' + div.length

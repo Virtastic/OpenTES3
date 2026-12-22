@@ -499,8 +499,13 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
     mStereoManager->updateSettings(Settings::camera().mNearClip, Settings::camera().mViewingDistance);
 
-    mViewer->eventTraversal();
-    mViewer->updateTraversal();
+    {
+#ifdef __EMSCRIPTEN__
+        const PhaseSplit::Scope phase(PhaseSplit::Update);
+#endif
+        mViewer->eventTraversal();
+        mViewer->updateTraversal();
+    }
 
     // HEADLESS: this is a full IntersectionVisitor descent of the scene graph, every frame,
     // for the sole purpose of deciding which object a crosshair is over so the GUI can draw a
@@ -531,7 +536,12 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
     // drawing is this call alone. Skipping it is the entire headless saving — GL is paid
     // once at init and zero per frame. allowUpdate/finishUpdate stay paired around it.
     if (!sHeadless)
+    {
+#ifdef __EMSCRIPTEN__
+        const PhaseSplit::Scope phase(PhaseSplit::Render);
+#endif
         mViewer->renderingTraversals();
+    }
 
 #ifdef __EMSCRIPTEN__
     // ?perfstats=1 (QA): expose the per-frame CPU phase split (Cull vs Draw traversal, ms) to JS
@@ -614,6 +624,29 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 #endif
 
     mLuaWorker->finishUpdate(frameStart, frameNumber, *stats);
+
+#ifdef __EMSCRIPTEN__
+    // OT3-1825: the running phase totals, about once a second (the page prints the window's ms per frame).
+    if (PhaseSplit::endFrame(PhaseSplit::nowSeconds()))
+    {
+        const PhaseSplit::Totals& t = PhaseSplit::totals();
+        // clang-format off
+        EM_ASM({
+            var ms = {};
+            ms.inp = $1; ms.snd = $2; ms.lua = $3; ms.scr = $4; ms.mech = $5; ms.phys = $6;
+            ms.wrld = $7; ms.gui = $8; ms.upd = $9; ms.focus = $10; ms.rend = $11;
+            var p = {};
+            p.n = $0;
+            p.ms = ms;
+            globalThis.__omwPhases = p;
+        },
+            t.mFrames, t.mMs[PhaseSplit::Input], t.mMs[PhaseSplit::Sound], t.mMs[PhaseSplit::Lua],
+            t.mMs[PhaseSplit::Script], t.mMs[PhaseSplit::Mechanics], t.mMs[PhaseSplit::Physics],
+            t.mMs[PhaseSplit::World], t.mMs[PhaseSplit::Gui], t.mMs[PhaseSplit::Update],
+            t.mMs[PhaseSplit::Focus], t.mMs[PhaseSplit::Render]);
+        // clang-format on
+    }
+#endif
 
     return true;
 }

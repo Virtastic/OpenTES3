@@ -12,6 +12,7 @@ set(OPENMW_HEADERS
     doc.hpp
     engine.hpp
     options.hpp
+    phasesplit.hpp
     profile.hpp
 )
 
