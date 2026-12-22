@@ -114,7 +114,7 @@ behind "test" (private and shared kills, quest items, escorts) are explained in 
 | hr_ransommandas (100) | escort, own script | read | test | test | test (414) |  |
 | hr_redastomb (100, 110) | 3 quest items | read | test | test | read |  |
 | hr_rescuesarethi (100) | escort, own script | read | test | test | test (414) |  |
-| hr_shishireport (100, 110) | talk only | fixed 620 | fixed 620 | test | read | **finding 620**: the Redoran at Shishi attacked their own reinforcement |
+| hr_shishireport (100, 110) | talk only | fixed 620 | fixed 620 | test | read | **finding 620**: the Redoran at Shishi attacked their own reinforcement. Written, never run: s1872 |
 | hr_shurinbaal (100) | 2 shared kills | read | test | test | read |  |
 | hr_sixthhousebase (100) | 1 private kill, 1 quest item | read | test | test | read |  |
 | hr_stronghold (300) | day counters, 2 quest items, gold, own scripts | read; played in part: s1183 | test | played in part: s1183 | read | s1183 plays 10 to 70. The later stages, the miners and the wives were read. Written, never run: s1703 |
@@ -190,7 +190,8 @@ each character's own.
 
 1. **s1871**: ht_minecure for two strangers, the cure of the queen (finding 480). It blocks the rest of Aryon's line. The
    Hlaalu queen (hh_stronghold 140) uses the same fix and has no scenario: s1441 kills her instead.
-2. **Shishi and Odirniran** (finding 620): six quests of three Houses, with a stranger of another House present.
+2. **s1872**: hr_shishireport with a stranger present (finding 620). hh_odirniran, ht_shishi and ht_odirniran use the same
+   fix. A Redoran and a Telvanni in one party at Shishi have no scenario.
 3. **The rival lords with the owner in the party** (finding 624).
 4. **hh_twinlamps1 and hh_twinlamps3**, two players escorting at once (finding 623).
 5. **s1440, s1443 and s1703**, written earlier and never run.
