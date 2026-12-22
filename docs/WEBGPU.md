@@ -658,7 +658,10 @@ corpus end to end when the tools are there, ~35 s).
 
 Then `node wasm-build/webgpu/tintcheck.mjs [bake dir]` (OT3-2640) puts every module, and every program as a
 pipeline with the default limits, through Chrome's compiler on its software adapter: the bake asks naga only, and
-Tint refuses some of what naga takes. A few minutes, no game and no GPU.
+Tint refuses some of what naga takes. A few minutes, no game and no GPU. With `--firefox` the same through Firefox (naga of
+another version, wgpu's rules for a pipeline), as long; it needs Mesa's software Vulkan.
+**All 16 values that may go from a vertex to a fragment shader are used** by three object shaders: nobody can add one to
+`objects.vert` without taking one away (`docs/webgpu-engine/limits.md`, with the other limits).
 
 Capture: `?shaderlog=1` on the page wraps `shaderSource` and `omwShaderDump()` saves
 `omw-shaderlog.json`. `wasm-build/smoke.mjs` saves it without the download, with a WebGPU run's

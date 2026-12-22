@@ -7,7 +7,10 @@
 // layout wgpu_scene.cpp programFor() gives it, on a device asked for without limits: the defaults, which every WebGPU
 // adapter has. No game and no GPU: Chrome's software adapter, a few minutes.
 //
-//   node wasm-build/webgpu/tintcheck.mjs [bake dir] [--out result.json] [--browser /path/to/chrome]
+//   node wasm-build/webgpu/tintcheck.mjs [bake dir] [--firefox] [--out result.json] [--browser /path/to/browser]
+//
+// --firefox: the same through Firefox, whose compiler is naga as in the bake, but of another version, with wgpu's own rules
+// for a pipeline. Headless, a profile of its own beside a Firefox that runs, and Mesa's software Vulkan (LVP_ICD).
 //
 // Exit 1 when a module or a pipeline is refused, 2 when the browser gives no answer in 30 minutes.
 import http from 'node:http';
@@ -16,11 +19,15 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PREFS } from '../firefox-cdp.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 const opt = (name, dflt) => { const i = argv.indexOf(name); return i >= 0 ? argv.splice(i, 2)[1] : dflt; };
-const out = opt('--out', ''), browser = opt('--browser', process.env.CHROME || '/snap/bin/chromium');
+const firefox = argv.includes('--firefox');
+if (firefox) argv.splice(argv.indexOf('--firefox'), 1);
+const out = opt('--out', ''), browser = opt('--browser', firefox ? process.env.FIREFOX_BIN || '/snap/bin/firefox' : process.env.CHROME || '/snap/bin/chromium');
+const LVP_ICD = process.env.LVP_ICD || (browser.startsWith('/snap/') ? '/snap/firefox/current/gpu-2604/mesa-2604/usr/share/vulkan/icd.d/lvp_icd.json' : '/usr/share/vulkan/icd.d/lvp_icd.json');
 const dir = argv[0] ?? join(HERE, 'wgsl', 'out'), tpl = join(HERE, 'wgsl', 'templates');
 
 const man = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
@@ -38,12 +45,15 @@ const page = `<!doctype html><script type=module>
 const post=(p,o)=>fetch(p,{method:'POST',body:JSON.stringify(o)});
 try{
  const {names,programs}=await (await fetch('/list')).json();
- const ad=await navigator.gpu?.requestAdapter(); if(!ad) throw new Error('no adapter');
+ const ad=await navigator.gpu?.requestAdapter({forceFallbackAdapter:${firefox}}); if(!ad) throw new Error(navigator.gpu?'the browser gives no WebGPU adapter':'the browser has no WebGPU');
  const want=['clip-distances','float32-filterable','depth32float-stencil8'].filter(f=>ad.features.has(f));
  const dev=await ad.requestDevice({requiredFeatures:want});
  const lim={}; for(const k of ['maxSampledTexturesPerShaderStage','maxSamplersPerShaderStage','maxUniformBuffersPerShaderStage','maxDynamicUniformBuffersPerPipelineLayout','maxUniformBufferBindingSize','maxStorageBuffersPerShaderStage','maxInterStageShaderVariables','maxVertexAttributes','maxVertexBuffers']) lim[k]=dev.limits[k];
- const info={ua:navigator.userAgent,adapter:{v:ad.info?.vendor,a:ad.info?.architecture,d:ad.info?.description},want,lim};
+ const info={ua:navigator.userAgent,adapter:{v:ad.info?.vendor,a:ad.info?.architecture,d:ad.info?.description||ad.info?.device},want,lim};
  await post('/progress',info);
+ // The control: a shader with a mistake in it has to be refused.
+ dev.pushErrorScope('validation'); dev.createShaderModule({code:'@fragment fn main() -> @location(0) vec4<f32> { return nothing; }'});
+ if(!await dev.popErrorScope()) throw new Error('the browser took a shader with a mistake in it: this check says nothing');
  const M={},bad=[]; let warn=0;
  const clipOk=want.includes('clip-distances');
  for(let i=0;i<names.length;i+=40){
@@ -81,12 +91,12 @@ try{
  }
  const q=[...programs]; await Promise.all(Array.from({length:6},async()=>{while(q.length){await prog(q.shift()); if(++done%200===0) await post('/progress',{programs:done,bad:badP.length});}}));
  await post('/done',{info,modules:Object.keys(M).length,bad,warn,programs:programs.length,okP,badP});
-}catch(e){await post('/done',{fatal:String(e&&e.stack||e)});}
+}catch(e){await post('/done',{fatal:String(e)});}
 </script>`;
 
 let chrome = null, profile = '';
 function finish(code) {
-  chrome?.kill('SIGKILL');
+  if (chrome?.pid) try { process.kill(-chrome.pid, 'SIGKILL'); } catch { /* gone */ } // its own process group, no other browser
   setTimeout(() => { try { rmSync(profile, { recursive: true, force: true }); } catch { /* the browser is still going */ } process.exit(code); }, 1000);
 }
 function verdict(o) {
@@ -94,7 +104,7 @@ function verdict(o) {
   if (o.fatal) { console.error(`tintcheck: ${o.fatal}`); return 2; }
   for (const x of o.bad) console.log(`REFUSED ${x.module} (${label[x.module.replace(/\.clip$/, '')] ?? 'template'}): ${x.error}`);
   for (const x of o.badP) console.log(`REFUSED pipeline ${x.program.v} + ${x.program.f} (${label[x.program.f] ?? 'template'}): ${x.error}`);
-  console.log(`tintcheck: ${o.modules - o.bad.length}/${o.modules} modules and ${o.okP}/${o.programs} pipelines accepted by ${/Chrome\/[\d.]+/.exec(o.info.ua)?.[0]} (${o.info.adapter.a}), features ${o.info.want.join(' ') || 'none'}, default limits`);
+  console.log(`tintcheck: ${o.modules - o.bad.length}/${o.modules} modules and ${o.okP}/${o.programs} pipelines accepted by ${/(?:Chrome|Firefox)\/[\d.]+/.exec(o.info.ua)?.[0]} (${o.info.adapter.a || o.info.adapter.d || 'adapter without a name'}), features ${o.info.want.join(' ') || 'none'}, default limits`);
   return o.bad.length || o.badP.length ? 1 : 0;
 }
 const server = http.createServer((q, s) => {
@@ -102,7 +112,7 @@ const server = http.createServer((q, s) => {
   if (q.method === 'POST') {
     const parts = [];
     q.on('data', (c) => parts.push(c));
-    q.on('end', () => { s.end('ok'); const o = JSON.parse(Buffer.concat(parts).toString('utf8')); if (u.pathname === '/done') finish(verdict(o)); });
+    q.on('end', () => { s.end('ok'); const o = JSON.parse(Buffer.concat(parts).toString('utf8')); if (u.pathname === '/done') finish(verdict(o)); else if (process.env.TINTCHECK_VERBOSE) console.log(JSON.stringify(o)); });
     return;
   }
   if (u.pathname === '/list') return void s.end(JSON.stringify({ names, programs }));
@@ -110,13 +120,19 @@ const server = http.createServer((q, s) => {
   s.setHeader('content-type', 'text/html');
   s.end(u.pathname === '/' ? page : '');
 }).listen(0, '127.0.0.1', () => {
-  const root = join(homedir(), 'snap', 'chromium', 'common'); // where a snap's browser may write
+  const root = join(homedir(), 'snap', firefox ? 'firefox' : 'chromium', 'common'); // where a snap's browser may write
   mkdirSync(root, { recursive: true });
   profile = mkdtempSync(join(root, 'tintcheck-'));
   // gpu-modes.mjs webgpu-swiftshader
-  chrome = spawn(browser, ['--headless=new', '--no-first-run', `--user-data-dir=${profile}`, '--enable-unsafe-webgpu', '--enable-dawn-features=allow_unsafe_apis',
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  if (firefox) {
+    const prefs = { ...PREFS.always, ...PREFS.webgpu };
+    writeFileSync(join(profile, 'user.js'), Object.entries(prefs).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});\n`).join(''));
+    chrome = spawn(browser, ['--headless', '--no-remote', '--profile', profile, url], { stdio: 'ignore', detached: true,
+      env: { ...process.env, VK_DRIVER_FILES: LVP_ICD, VK_ICD_FILENAMES: LVP_ICD, MOZ_CRASHREPORTER_DISABLE: '1' } });
+  } else chrome = spawn(browser, ['--headless=new', '--no-first-run', `--user-data-dir=${profile}`, '--enable-unsafe-webgpu', '--enable-dawn-features=allow_unsafe_apis',
     '--use-webgpu-adapter=swiftshader', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
-    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', `http://127.0.0.1:${server.address().port}/`], { stdio: 'ignore' });
+    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', url], { stdio: 'ignore', detached: true });
   chrome.on('error', (e) => { console.error(`tintcheck: ${browser}: ${e.message}`); finish(2); });
   setTimeout(() => { console.error('tintcheck: no answer from the browser in 30 minutes'); finish(2); }, 1800_000);
 });
