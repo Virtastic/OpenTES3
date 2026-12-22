@@ -1210,6 +1210,32 @@ test('finding 401: a Drain on another attribute does not explain a magicka maxim
   await new Promise((r) => setTimeout(r, 500));
   assert.ok(a.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'base_step'), 'refused');
 });
+// OT3-1063 finding 418 (live 2026-12-17, the Balmora Temple altar: restore_budget_mp, gained 258 of a
+// budget of 240, twice in 7 s): a sapped Intelligence cuts the magicka maximum (60), the altar's cure
+// gives it back (260) and the owner's engine refills the bar in proportion. The new maximum was
+// accepted, but the restore budget was still 4 x the sapped one, so the whole claim was dropped.
+test('finding 418: a cured Intelligence gives the magicka maximum and the bar back in one claim', async (t) => {
+  const { peer, a } = await werewolfWorld(t, false);
+  a.sendEvent('PlayerAttributes', { intelligence: 65, intelligence_damage: 50 });
+  await new Promise((r) => setTimeout(r, 200));
+  peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, hp: { c: 100, b: 100 }, mp: { c: 60, b: 60 }, ft: { c: 80, b: 100 } }] });
+  await a.waitEvent('SelfStats', (v) => (v as { mp?: { c?: number } })?.mp?.c === 60, 3000);
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 2, b: 60, d: -58 } }); // cast almost empty
+  await peer.waitEvent('AvatarRestore', (v) => (v as { mp?: { c?: number } })?.mp?.c === 2, 3000);
+  a.sendEvent('PlayerAttributes', { intelligence: 65, intelligence_damage: 0 });
+  peer.inbox.events.length = 0; a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 260, b: 260, d: 258 } });
+  const ev = await peer.waitEvent('AvatarRestore', (v) => (v as { mp?: { b?: number } })?.mp?.b === 260, 3000);
+  assert.equal((ev.value as { mp: { c: number } }).mp.c, 260);
+  // The budget still ends: four bars of the NEW maximum in one window, then the refill is refused.
+  for (let i = 0; i < 5; i++) {
+    a.sendEvent('PlayerStatsDynamic', { mp: { c: 0, b: 260, d: -260 } });
+    a.sendEvent('PlayerStatsDynamic', { mp: { c: 260, b: 260, d: 260 } });
+  }
+  await new Promise((r) => setTimeout(r, 400));
+  const full = peer.inbox.events.filter((e) => e.name === 'AvatarRestore' && (e.value as { mp?: { c?: number } })?.mp?.c === 260).length;
+  assert.ok(full >= 2 && full <= 4, `${full} refills of the new maximum in one window (the cure is the first of four)`);
+});
 // OT3-1028 (s724 on 88b3e8a1): THE MORNING'S LOWER MAXIMUM IS NOT A LOSS. The avatar had doubled
 // itself on top of the owner's doubled base (2060 for a 1030 wolf); its report put the doc at
 // 2060/2060, and the owner's own base (1030) came back as the exact halving -- sent to the body as

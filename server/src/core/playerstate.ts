@@ -784,7 +784,13 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
         player.restoreMpInWindow = 0;
       }
       const field = k === 'hp' ? 'restoreInWindow' : 'restoreMpInWindow';
-      const budget = (cur?.[k]?.b ?? 100) * RESTORE_BUDGET_MULT;
+      // OT3-1063 finding 418 (live 2026-12-17, twice at the Balmora Temple altar): counted from the
+      // maximum this claim is allowed, not only the one before it. A cured Intelligence takes the
+      // maximum from 60 back to 260 and the bar with it: 4 x 60 refused the whole claim, new
+      // maximum included, so the altar did nothing for the avatar. newBase and the peer's `m`
+      // bound that maximum (capOf), never the client's word alone.
+      const most = Math.max(cur?.[k]?.b ?? 100, r[k] ? capOf(k, r[k].b) : 0);
+      const budget = most * RESTORE_BUDGET_MULT;
       if ((player[field] ?? 0) + gained > budget) {
         noteGain(ctx, player, k === 'hp' ? 'restore_budget' : 'restore_budget_mp', {
           gained: Math.round(gained), inWindow: Math.round(player[field] ?? 0), budget });
