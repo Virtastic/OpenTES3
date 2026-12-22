@@ -142,7 +142,8 @@ test('finding 661: the prefetch asks the renderer how far the terrain reads, and
 test('finding 661: a door\'s area is named a few cells a tick, not all its cells in one frame', { skip: existsSync(MWMP) ? false : 'openmw/ is not part of the server image' }, () => {
   const scene = readFileSync(join(APP, 'mwworld', 'scene.cpp'), 'utf8');
   const area = scene.slice(scene.indexOf('void Scene::prefetchGridArea('), scene.indexOf('void Scene::collectCellFiles('));
-  srcMatch(area, /if \(mode != 1\)\s*\{[\s\S]*?mAreaPrefetch\b[\s\S]*?return;/, 'a background area is queued');
+  // Queued unless the load starts now (mode 1) or waits for it behind the loading screen (4, finding 924).
+  srcMatch(area, /const bool now = mode == 1 \|\| mode == 4;[\s\S]*?if \(!now\)\s*\{[\s\S]*?mAreaPrefetch\b[\s\S]*?return;/, 'a background area is queued');
   srcMatch(area, /void Scene::prefetchQueuedCells\(\)[\s\S]*?kAreaPrefetchBudgetMs/, 'and taken by time');
   const near = scene.slice(scene.indexOf('void Scene::prefetchNearbyFiles('), scene.indexOf('void Scene::prefetchCellFiles('));
   srcMatch(near, /prefetchQueuedCells\(\);/);
