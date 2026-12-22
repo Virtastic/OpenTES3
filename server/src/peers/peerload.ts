@@ -20,6 +20,9 @@ export const PEER_STEP_MS = 50;
 /** Batches closer together than this belong to the same frame. */
 const BURST_GAP_MS = 10;
 const WINDOW = 400; // ~20 s of frames
+/** OT3-1063 finding 551: a gap this long is a peer with nothing to stream (no cell held, or no actor
+ *  in the ones it holds), not a frame. A peer that hangs for as long is the silent-peer restart's. */
+const SILENCE_MS = 5_000;
 
 interface RegionSeries {
   lastBatchAt?: number;
@@ -44,7 +47,8 @@ export class PeerLoad {
     if (newBurst) {
       if (s.lastBurstAt !== undefined) {
         const iv = nowMs - s.lastBurstAt;
-        if (s.intervals.length < WINDOW) { s.intervals.push(iv); s.at.push(nowMs); }
+        if (iv >= SILENCE_MS) { /* finding 551: a pause, not a frame */ }
+        else if (s.intervals.length < WINDOW) { s.intervals.push(iv); s.at.push(nowMs); }
         else { s.intervals[s.next] = iv; s.at[s.next] = nowMs; s.next = (s.next + 1) % WINDOW; }
       }
       s.lastBurstAt = nowMs;
@@ -103,6 +107,14 @@ export class PeerLoad {
   measured(region: string, nowMs: number, windowMs = 30_000, minFrames = 100): number | undefined {
     const r = this.recent(region, nowMs, windowMs);
     return r !== undefined && r.frames >= minFrames ? r.simReal : undefined;
+  }
+
+  /** OT3-1063 finding 551: the region's peer holds no cell, so it streams nothing: the time until
+   *  its next batch is not a frame. Counted as one, a player who left an empty world for 8 s made
+   *  it read as sim/real 0.79, and the admission valve told the next login the world was busy. */
+  idle(region: string): void {
+    const s = this.regions.get(region);
+    if (s) s.lastBurstAt = undefined;
   }
 
   /** Forget a region's history (its peer restarted). */

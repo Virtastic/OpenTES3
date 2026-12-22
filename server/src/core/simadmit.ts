@@ -131,7 +131,9 @@ export class SimAdmission {
   judge(l: RegionLoad): 'cells' | 'sim_real' | undefined {
     const was = this.busy.get(l.region);
     const budget = this.s.heldCellsPerPeer;
-    const sr = l.recent !== undefined && l.recent.frames >= MIN_FRAMES ? l.recent.simReal : undefined;
+    // OT3-1063 finding 551: a peer that holds nothing is not busy, whatever its last seconds of load
+    // looked like (sim/real is judged for the players it would slow down, and there are none).
+    const sr = l.heldCells > 0 && l.recent !== undefined && l.recent.frames >= MIN_FRAMES ? l.recent.simReal : undefined;
     let now: 'cells' | 'sim_real' | undefined;
     if (budget > 0 && l.heldCells >= budget) now = 'cells';
     else if (this.s.minSimReal > 0 && sr !== undefined && sr < this.s.minSimReal) now = 'sim_real';

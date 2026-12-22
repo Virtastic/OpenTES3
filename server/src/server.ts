@@ -4152,6 +4152,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         world.authorityEnter(peerPlayer, ck);
         rt.claimed.add(ck);
       }
+      if (rt.claimed.size === 0) peerLoad.idle(r); // OT3-1063 finding 551: nothing to stream until the next claim
 
       // THE RING'S RECORD, ONE PASS LATE. From here on the peer hears every relay for the
       // exteriors around its anchors (worldstate hears), but what happened there BEFORE -- the
