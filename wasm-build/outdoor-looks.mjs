@@ -16,6 +16,8 @@ const from = (view) => ({ ...SPOTS[VIEWS[view].spot], yaw: VIEWS[view].yaw, pitc
 // The point south-west of Seyda Neen's docks with open sea to the horizon (cell -2,-10), and the bank east of it.
 // Open, level snow in the Isinfier Plains of Solstheim (cell -20,20): no obstacle for 1600 units east and south.
 const SNOW = { x: -158720, y: 166912, z: 1000 };
+// The top of the coast hills west of Seyda Neen (cell -5,-7), 2,600 up, nothing in the way: half the picture south-west is sea.
+const HEIGHT = { x: -34048, y: -55552, z: 3000 };
 const POINT = { x: -14432, y: -76824, z: 400 }, BANK = { x: -9568, y: -76312, z: 400 }, BEACH = { x: -21088, y: -75800, z: 400 };
 
 export const LOOKS = {
@@ -30,11 +32,11 @@ export const LOOKS = {
     ],
   },
   wind: {
-    ticket: 'OT3-1253', decides: true, line: 'web wind sway = true', what: 'trees, shrubs, reeds and flowers bend in the wind of the weather (it moves: three frames 0.7 s apart; before, they are alike)',
+    ticket: 'OT3-1253', decides: true, line: 'web wind sway = true', what: 'trees, shrubs, reeds and flowers bend in the wind of the weather (it moves: three frames 0.7 s apart, before they are alike, and a clip to judge how it looks)',
     scenes: [
       { name: 'wind-isles-storm', ...from('isles-paddy'), hour: 12, weather: 'thunder', region: AI, frames: 3, what: 'the Ascadian Isles saltrice paddy in a thunderstorm' },
-      { name: 'wind-trees-storm', ...from('isles-trees'), hour: 12, weather: 'thunder', region: AI, frames: 3, what: 'up the hillside there: the tree crowns' },
-      { name: 'wind-isles-clear', ...from('isles-paddy'), hour: 12, weather: 'clear', region: AI, frames: 3, what: 'the paddy under a clear sky: a light breeze' },
+      { name: 'wind-trees-storm', ...from('isles-trees'), hour: 12, weather: 'thunder', region: AI, frames: 3, clip: 6, what: 'up the hillside there: the tree crowns' },
+      { name: 'wind-isles-clear', ...from('isles-paddy'), hour: 12, weather: 'clear', region: AI, frames: 3, clip: 6, what: 'the paddy under a clear sky: a light breeze' },
       { name: 'wind-coast-clear', ...from('bc-ferns'), hour: 12, weather: 'clear', region: BC, frames: 3, what: 'the Bitter Coast ferns and trees under a clear sky' },
       { name: 'wind-fog', ...from('bc-ferns'), hour: 12, weather: 'foggy', region: BC, frames: 2, what: 'the same place in fog: no wind, nothing moves' },
     ],
@@ -42,18 +44,18 @@ export const LOOKS = {
   todease: {
     ticket: 'OT3-1515', decides: true, line: 'web ease time of day = true', what: 'dawn and dusk come and go gently: the same colours at the same hours, without the bends between them (the hours below are those that differ most)',
     scenes: [
-      { name: 'dawn-first', ...from('hill-coast'), hour: 5.75, weather: 'clear', region: AI, what: 'from the hill over Seyda Neen and the coast at 5:45, a quarter of an hour into the dawn: it starts more slowly' },
-      { name: 'dawn-late', ...from('hill-coast'), hour: 6.75, weather: 'clear', region: AI, what: 'the same at 6:45, before the sunrise colours are full' },
-      { name: 'dusk-first', ...from('hill-coast'), hour: 17.25, weather: 'clear', region: AI, what: 'the same at 17:15: the day stays a little longer' },
-      { name: 'dusk-late', ...from('hill-coast'), hour: 19, weather: 'clear', region: AI, what: 'the same at 19:00: the red haze stays a little longer' },
-      { name: 'dusk-last', ...from('hill-coast'), hour: 20.25, weather: 'clear', region: AI, what: 'the same at 20:15, the last of the dusk' },
+      { name: 'dawn-first', ...HEIGHT, yaw: 240, pitch: 6, hour: 5.75, weather: 'clear', region: BC, what: 'from the top of the coast hills west of Seyda Neen, over the sea, at 5:45, a quarter of an hour into the dawn: it starts more slowly' },
+      { name: 'dawn-late', ...HEIGHT, yaw: 240, pitch: 6, hour: 6.75, weather: 'clear', region: BC, what: 'the same at 6:45, before the sunrise colours are full' },
+      { name: 'dusk-first', ...HEIGHT, yaw: 240, pitch: 6, hour: 17.25, weather: 'clear', region: BC, what: 'the same at 17:15: the day stays a little longer' },
+      { name: 'dusk-late', ...HEIGHT, yaw: 240, pitch: 6, hour: 19, weather: 'clear', region: BC, what: 'the same at 19:00: the red haze stays a little longer' },
+      { name: 'dusk-last', ...HEIGHT, yaw: 240, pitch: 6, hour: 20.25, weather: 'clear', region: BC, what: 'the same at 20:15, the last of the dusk' },
     ],
   },
   blizzard: {
-    ticket: 'OT3-1651', decides: true, line: 'web blizzard anchor = true', what: 'in a blizzard you walk through the flakes; before, they ride along with you. The pictures show whether the snow stays as thick on every side (it should); the movement itself is only seen in the game, on Solstheim',
+    ticket: 'OT3-1651', decides: true, line: 'web blizzard anchor = true', what: 'in a blizzard you walk through the flakes; before, they ride along with you. The pictures show whether the snow stays as thick on every side (it should); the movement itself is in the clip',
     scenes: [
       { name: 'bliz-stand', ...SNOW, yaw: 90, pitch: 0, hour: 12, weather: 'blizzard', region: IP, frames: 3, what: 'Solstheim, standing in a blizzard: no difference expected' },
-      { name: 'bliz-across', ...SNOW, yaw: 90, pitch: 0, hour: 12, weather: 'blizzard', region: IP, frames: 3, run: 6000, what: 'running east, across the wind' },
+      { name: 'bliz-across', ...SNOW, yaw: 90, pitch: 0, hour: 12, weather: 'blizzard', region: IP, frames: 3, clip: 6, run: 6000, what: 'running east, across the wind' },
       { name: 'bliz-into', ...SNOW, yaw: 180, pitch: 0, hour: 12, weather: 'blizzard', region: IP, frames: 3, run: 6000, what: 'running south, into the wind' },
     ],
   },
@@ -89,10 +91,10 @@ export const LOOKS = {
     ticket: 'OT3-2066', line: { mid: 'web sea state = 2', high: 'web sea state = 2', low: 'web sea state = 1' }, off: 'web sea state = 0',
     what: 'the open sea follows the wind (flat water in fog, taller and faster waves in a storm) and keeps its waves in the distance',
     scenes: [
-      { name: 'sea-storm', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'thunder', region: BC, frames: 3, what: 'Seyda Neen, the point past the docks: open sea in a thunderstorm; three frames 0.7 s apart' },
+      { name: 'sea-storm', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'thunder', region: BC, frames: 3, clip: 6, what: 'Seyda Neen, the point past the docks: open sea in a thunderstorm; three frames 0.7 s apart' },
       { name: 'sea-ashwind', ...POINT, yaw: 210, pitch: 12, hour: 12, weather: 'ash', region: BC, frames: 3, what: 'the same place looking a little down, in the wind of an ash storm (the strongest sea)' },
       { name: 'sea-clear', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'clear', region: BC, what: 'the same place at noon under a clear sky: near today\'s sea close by, waves kept further out' },
-      { name: 'sea-far', ...from('hill-coast'), hour: 12, weather: 'clear', region: AI, what: 'from the hill north-east of Seyda Neen over the coast: the far sea' },
+      { name: 'sea-far', ...HEIGHT, yaw: 210, pitch: 6, hour: 12, weather: 'clear', region: BC, what: 'from the top of the coast hills west of Seyda Neen: the far sea' },
       { name: 'sea-fog', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'foggy', region: BC, what: 'the same place in fog, no wind: the flattest sea' },
     ],
   },
@@ -139,7 +141,7 @@ export const REGIONS = [BC, AI, GL, WG, ASH, MM, IP];
  * Looks that may be on in one client, because no scene of one shows the other (read from the retail LAND and
  * CELL records; look again before a scene is added):
  *   seastate + wind: the sea scenes have no plant that bends but kelp under water from 3,800 units and one tree
- *     at 6,300 (it fades out at 6,500); the isles wind scenes have no water, and that of the Bitter Coast ones
+ *     at 6,300 (it fades out at 6,500), and from the hilltop (sea-far) a few trees far below, from 2,000 units; the isles wind scenes have no water, and that of the Bitter Coast ones
  *     ends 5,400 units away, in clear weather and fog: there the sea is the old one up to 6,000.
  *   todease + blizzard: at noon the one changes nothing, under a clear sky the other.
  *   shore + ownstage: no water in the stronghold scenes, no stronghold in the shore scenes.
@@ -207,11 +209,20 @@ export function mergeRows(old, fresh) {
 /** b: { look, tier, side }. */
 export const shotName = (b, scene, frame = 0) => `${b.look}-${b.tier}-${scene.name}-${b.side}${frame ? `-f${frame + 1}` : ''}.png`;
 
+export const clipName = (b, scene) => shotName(b, scene).replace(/\.png$/, '.webm');
+/** In the page: `seconds` of the game's canvas as a webm, base64 (motion cannot be judged from stills). */
+export const clipScript = (seconds) => `new Promise(function(done,fail){
+  var kind=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'].find(function(t){return MediaRecorder.isTypeSupported(t)});
+  var stream=document.getElementById('canvas').captureStream(30),parts=[],rec=new MediaRecorder(stream,{mimeType:kind,videoBitsPerSecond:12e6});
+  rec.ondataavailable=function(e){if(e.data.size)parts.push(e.data)};rec.onerror=function(e){fail(e.error||e)};
+  rec.onstop=function(){stream.getTracks().forEach(function(t){t.stop()});var r=new FileReader();r.onload=function(){done(String(r.result).split(',')[1]||'')};r.readAsDataURL(new Blob(parts,{type:'video/webm'}))};
+  rec.start();setTimeout(function(){rec.stop()},${seconds * 1000})})`;
+
 const clock = (h) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 /** The page for the maintainer: a row a scene, before beside after, the difference, the cost. */
 export function outdoorSheet(rows, renderer) {
-  const all = (s) => (s?.files ?? [s?.file]).map(img).join(''); // every frame of a scene that moves
+  const all = (s) => (s?.files ?? [s?.file]).map(img).join('') + (s?.clip ? `<video src="${esc(s.clip)}" controls loop muted autoplay></video>` : ''); // every frame of a scene that moves
   const img = (f) => (f ? `<a href="${esc(f)}"><img src="${esc(f)}" alt="${esc(f)}"></a>` : '-');
   let last = '';
   const body = rows.map((r) => {
@@ -224,7 +235,7 @@ export function outdoorSheet(rows, renderer) {
   return `<!doctype html><meta charset="utf-8"><title>Outdoor looks, before and after</title>
 <style>:root{color-scheme:light dark}body{font:14px system-ui,sans-serif;margin:16px;background:Canvas;color:CanvasText}
 table{border-collapse:collapse}th,td{border:1px solid #8884;padding:6px;vertical-align:top}th{text-align:left;width:16em}
-.h{font-size:18px;background:#8882}.w{font-weight:normal;font-size:13px;opacity:.85;margin:4px 0}img{width:480px;max-width:28vw;height:auto;display:block}</style>
+.h{font-size:18px;background:#8882}.w{font-weight:normal;font-size:13px;opacity:.85;margin:4px 0}img{width:480px;max-width:28vw;height:auto;display:block}video{width:480px;max-width:28vw;display:block}</style>
 <h1>Outdoor looks, before and after (${esc(renderer)})</h1>
 <table><tr><th>scene</th><th>before</th><th>after</th><th>what changed (heat map)</th></tr>
 ${body}
