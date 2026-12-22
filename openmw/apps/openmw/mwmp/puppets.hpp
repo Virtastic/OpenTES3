@@ -793,6 +793,8 @@ namespace MWMP
         std::string mRecordId; // the world object's record (Lua's object.recordId form)
         int mCount = 1; // the world stack's count
         std::string mCellKey; // the wire key of the cell it lay in
+        std::string mOwner; // whose it was (finding 1301): a refusal takes the stolen mark back
+        bool mOwnerFaction = false; // mOwner is a faction
     };
     void recordWindowPickup(WindowPickup pickup);
     std::vector<WindowPickup> takeWindowPickups();

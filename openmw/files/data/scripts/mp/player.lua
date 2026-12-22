@@ -2726,7 +2726,8 @@ local script = {
             identity.applyRecord(record)
         end,
         MP_SelfTalkedTo = function(data) identity.applyTalkedTo(data.list) end, -- backlog 230
-        MP_SelfStolen = function(data) identity.applyStolen(data.list) end, -- OT3-505 (a trade moved marks)
+        MP_SelfStolen = function(data) identity.moveStolen(data.list) end, -- OT3-505 (a trade moved marks), finding 1302
+        MP_StolenUndo = function(data) identity.unmarkStolen(data) end, -- finding 1301 (a refused take)
         -- Chargen finished on a BRAND NEW character (global.lua watches chargenstate hit -1).
         -- There is no record to restore for one of these, so this is the only signal that the
         -- player has stopped being the engine's template and its stats are worth persisting.

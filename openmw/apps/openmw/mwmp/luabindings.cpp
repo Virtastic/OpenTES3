@@ -2192,6 +2192,11 @@ namespace MWMP
                 e["recordId"] = p.mRecordId;
                 e["count"] = p.mCount;
                 e["cellKey"] = p.mCellKey;
+                if (!p.mOwner.empty())
+                {
+                    e["owner"] = p.mOwner;
+                    e["ownerFaction"] = p.mOwnerFaction;
+                }
                 out[i++] = e;
             }
             return out;

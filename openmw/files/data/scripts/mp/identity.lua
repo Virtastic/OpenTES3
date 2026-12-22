@@ -1092,6 +1092,7 @@ end
 -- (PlayerStolen, with the progression diff), handed back in the join record, replaced by a
 -- trade (TradeApply.stolen). Nothing happens on an engine without the bindings.
 local STOLEN_MAX = 256
+local stolenTold = nil -- the list both sides last agreed on (sent, or written from the server)
 function identity.stolenList(raw)
     local out = {}
     if type(raw) ~= 'table' then return out end
@@ -1118,7 +1119,58 @@ function identity.applyStolen(raw)
     local list = identity.stolenList(raw)
     if not pcall(mp.setStolenItems, list) then return false end
     last.stolen = identity.stolenFp(list)
+    stolenTold = list
     return true
+end
+local function stolenKey(e)
+    return string.lower(e.item) .. '|' .. string.lower(e.owner) .. '|' .. (e.faction and 'f' or 'n')
+end
+-- `list` with the marks of `delta` (key -> { e = entry, n = change }) added or taken off.
+local function stolenWith(list, delta)
+    local out, seen = {}, {}
+    for _, e in ipairs(list) do
+        local d = delta[stolenKey(e)]
+        seen[stolenKey(e)] = true
+        local n = e.count + (d and d.n or 0)
+        if n >= 1 then out[#out + 1] = { item = e.item, owner = e.owner, faction = e.faction, count = n } end
+    end
+    for k, d in pairs(delta) do
+        if not seen[k] and d.n >= 1 and #out < STOLEN_MAX then
+            out[#out + 1] = { item = d.e.item, owner = d.e.owner, faction = d.e.faction, count = d.n }
+        end
+    end
+    return out
+end
+-- Finding 1302: the server moved some of our marks with the goods (a trade, a letter, a friend
+-- picked up what we dropped) and sends the whole list. It does not know yet what we stole, or
+-- what a guard took, since our last report (a 1 s poll): that change is kept on top of it and
+-- reported with the next poll.
+function identity.moveStolen(raw)
+    if not (mp.getStolenItems and mp.setStolenItems) then return false end
+    local ok, now = pcall(mp.getStolenItems)
+    if not ok or type(now) ~= 'table' or not stolenTold then return identity.applyStolen(raw) end
+    local delta, any = {}, false
+    for _, e in ipairs(identity.stolenList(now)) do delta[stolenKey(e)] = { e = e, n = e.count } end
+    for _, e in ipairs(stolenTold) do
+        local d = delta[stolenKey(e)]
+        if d then d.n = d.n - e.count else delta[stolenKey(e)] = { e = e, n = -e.count } end
+    end
+    for _, d in pairs(delta) do if d.n ~= 0 then any = true end end
+    if not identity.applyStolen(raw) then return false end
+    if any then pcall(mp.setStolenItems, stolenWith(stolenTold, delta)) end
+    return true
+end
+-- Finding 1301: the server refused a take (somebody was first, a quest item once per character) and
+-- the item left the pack again; the engine marked it stolen when we took it. The mark goes too, or
+-- the next honest copy of it is seized at an arrest and refused by its merchant.
+function identity.unmarkStolen(data)
+    if not (mp.getStolenItems and mp.setStolenItems) then return false end
+    if type(data) ~= 'table' or type(data.item) ~= 'string' or type(data.owner) ~= 'string'
+        or type(data.n) ~= 'number' then return false end
+    local ok, now = pcall(mp.getStolenItems)
+    if not ok or type(now) ~= 'table' then return false end
+    local e = { item = data.item, owner = data.owner, faction = data.faction == true }
+    return (pcall(mp.setStolenItems, stolenWith(identity.stolenList(now), { [stolenKey(e)] = { e = e, n = -data.n } })))
 end
 -- The engine's list to the server, when it changed. True when sent.
 function identity.reportStolen()
@@ -1129,6 +1181,7 @@ function identity.reportStolen()
     local fp = identity.stolenFp(list)
     if fp == last.stolen then return false end
     last.stolen = fp
+    stolenTold = list
     mp.sendEvent('PlayerStolen', { list = list })
     return true
 end

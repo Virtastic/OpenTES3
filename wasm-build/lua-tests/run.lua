@@ -3105,7 +3105,93 @@ do
     idSrc:find('identity.reportStolen() -- OT3-505', 1, true) ~= nil
     and idSrc:find('identity.applyStolen(record.stolen)', 1, true) ~= nil
     and glSrc:find("player:sendEvent('MP_SelfStolen', { list = data.stolen })", 1, true) ~= nil
-    and plSrc:find('MP_SelfStolen = function(data) identity.applyStolen(data.list) end', 1, true) ~= nil)
+    and plSrc:find('MP_SelfStolen = function(data) identity.moveStolen(data.list) end', 1, true) ~= nil)
+end
+
+-- Finding 1301: a take the server refused leaves no stolen mark behind.
+print('identity.lua / objects.lua -- finding 1301 a refused take takes its stolen mark back')
+do
+  fresh()
+  local env6 = stubs.install({})
+  local mpPkg = package.loaded['openmw.mp']
+  local engine = { { item = 'Iron Dagger', owner = 'arrille', faction = false, count = 3 },
+    { item = 'iron dagger', owner = 'hlaalu', faction = true, count = 1 } }
+  rawset(mpPkg, 'getStolenItems', function() return engine end)
+  rawset(mpPkg, 'setStolenItems', function(l) engine = l end)
+  local idn6 = require('scripts.mp.identity')
+  idn6.reportStolen()
+  idn6.unmarkStolen({ item = 'iron dagger', owner = 'arrille', n = 1 })
+  check('one of the three marks goes, the guild\'s stays', #engine == 2 and engine[1].count == 2 and engine[2].count == 1)
+  check('...and the server is told', idn6.reportStolen() == true)
+  idn6.unmarkStolen({ item = 'iron dagger', owner = 'hlaalu', faction = true, n = 5 })
+  check('a mark used up is gone, never below none', #engine == 1 and engine[1].owner == 'arrille')
+  idn6.unmarkStolen({ item = 'iron dagger', owner = 'somebody else', n = 1 })
+  check('another owner\'s marks are left alone', #engine == 1 and engine[1].count == 2)
+
+  -- Finding 1302: a server list (a trade, a friend took my drop) keeps what I stole a moment ago.
+  engine = { { item = 'silver spoon', owner = 'fargoth', count = 2 } }
+  idn6.applyStolen(engine)
+  engine = { { item = 'silver spoon', owner = 'fargoth', count = 2 }, { item = 'limeware bowl', owner = 'arrille', count = 1 } }
+  idn6.moveStolen({ { item = 'silver spoon', owner = 'fargoth', count = 1 } })
+  local by = {}
+  for _, e in ipairs(engine) do by[e.item] = e.count end
+  check('the moved mark is gone and the unreported theft is kept', by['silver spoon'] == 1 and by['limeware bowl'] == 1)
+  check('...and the server hears of it', idn6.reportStolen() == true)
+  idn6.moveStolen({ { item = 'limeware bowl', owner = 'arrille', count = 1 } })
+  check('with nothing unreported the list is the server\'s, and is not sent back',
+    #engine == 1 and engine[1].item == 'limeware bowl' and idn6.reportStolen() == false)
+  rawset(mpPkg, 'getStolenItems', nil)
+  rawset(mpPkg, 'setStolenItems', nil)
+
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env7 = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  local store = { getAll = function() return {} end, isResolved = function() return true end }
+  ty.Container = { objectIsInstance = function(o) return o.recordId == 'com_chest_01' end, content = function() return store end,
+    inventory = function() return store end }
+  ty.Actor.objectIsInstance = function(o) return o.living == true end
+  local undone = {}
+  local thief = { id = 'me', sendEvent = function(_, name, body) if name == 'MP_StolenUndo' then undone[#undone + 1] = body end end }
+  local held = { { recordId = 'iron dagger', count = 1, remove = function() end } }
+  ty.Actor.inventory = function() return { getAll = function() return held end, find = function() return held[1] end } end
+  objects.init({ playerFn = function() return thief end, ownIdFn = function() return 1 end,
+    ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  local function chest(id, owner)
+    return { id = id, recordId = 'com_chest_01', contentFile = 'morrowind.esm', owner = owner, cell = { isExterior = true, gridX = 0, gridY = 0 },
+      type = ty.Container, isValid = function() return true end }
+  end
+  local function refused(obj, op)
+    local id = objects.sendContainerOp(obj, op or 'take', 'iron dagger', 1)
+    objects.handlers.MP_ContainerOpResult({ opId = id, ok = false, reason = 'gone' })
+  end
+  refused(chest('c1', { recordId = 'arrille' }))
+  check('a refused take from an owned chest takes one mark back', #undone == 1 and undone[1].item == 'iron dagger'
+    and undone[1].owner == 'arrille' and undone[1].n == 1 and not undone[1].faction, #undone)
+  refused(chest('c2', { factionId = 'fighters guild' }))
+  check('a guild\'s chest: the guild\'s mark', #undone == 2 and undone[2].owner == 'fighters guild' and undone[2].faction == true)
+  refused(chest('c3', {}))
+  check('nobody\'s chest: no mark to take back', #undone == 2)
+  refused(chest('c4', { recordId = 'arrille' }), 'put')
+  check('a refused put takes no mark back', #undone == 2)
+  local napping = chest('n1', {})
+  napping.living, napping.recordId = true, 'fargoth'
+  refused(napping)
+  check('a pocket: the mark of the one it was picked from', #undone == 3 and undone[3].owner == 'fargoth')
+  held = {}
+  refused(chest('c5', { recordId = 'arrille' }))
+  check('nothing left the pack again: the mark stays with the goods', #undone == 3)
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('a book and a window pickup carry the owner to the refusal', ob:find('owner = r.owner } }', 1, true) ~= nil
+    and ob:find('owner = pk.owner', 1, true) ~= nil and ob:find('objects.unmarkStolen(player, op.taken.rec, back, op.taken.owner)', 1, true) ~= nil)
+  check('the player script writes them', pl:find('MP_StolenUndo = function(data) identity.unmarkStolen(data) end', 1, true) ~= nil
+    and pl:find('MP_SelfStolen = function(data) identity.moveStolen(data.list) end', 1, true) ~= nil)
 end
 
 -- OT3-505: a rest ambush in a peer-simulated cell is forwarded as a script spawn.
@@ -24587,7 +24673,8 @@ do
     types = { Actor = { inventory = function() return { getAll = function() return items(pack) end } end } },
     core = { getRealTime = function() return t end },
     snapshotContainer = function() local c = {}; for id, n in pairs(store) do c[id] = n end; return c end,
-    objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end },
+    objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end,
+      ownerOf = function() return nil end, unmarkStolen = function() end },
   }
   local fn, err = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(',
     nil, 'return diffContainer', names)
