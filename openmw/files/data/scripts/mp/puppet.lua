@@ -770,6 +770,17 @@ local function placeCorpse(px, py, pz)
     if (a.x - px) ^ 2 + (a.y - py) ^ 2 + (a.z - pz) ^ 2 > CORPSE_OFF ^ 2 then requestSnap(a, 'corpse') end
 end
 
+-- OT3-1063 finding 577: AS HIGH AS THE FRIEND. A copy has the first NPC record's Acrobatics (5) and no Jump
+-- spell, so a trained friend's leap onto a wall was a hop at its foot. The pose of the jump (`s`, or false)
+-- says how fast they left the ground. True: there is a jump to play.
+function friend.hop(s)
+    if not s then return false end
+    if actorKey == nil and (s.animVel or 0) > 0 and mp.setPuppetJump then
+        pcall(mp.setPuppetJump, self.object, shared.hopSpeed(s.animVel))
+    end
+    return true
+end
+
 -- OT3-278: the helpers beside the motion run isolated: one that throws every frame is said
 -- (rate-limited) and the body still follows its poses. Each only when it has something to do.
 local function hitTick(magicHits)
@@ -899,6 +910,7 @@ local function onUpdate(dt)
         end
     end
     jumpPrimed = true
+    jumped = friend.hop(jumped)
 
     if drift then sampleDrift(now, px, py, pz) end
     local dx, dy = target.x - px, target.y - py
