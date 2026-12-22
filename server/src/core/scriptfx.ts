@@ -44,7 +44,9 @@ export interface ScriptFxDeps {
   now?(): number;
 }
 
-type Kept = { body: Record<string, JsLike>; epoch: number | undefined };
+/** `by`: the sim peer that said it. A pose lasts as long as that peer's run: its script remembers the move too, also
+ *  while the room stands empty and its next visit gets a new epoch (finding 817). A loop lasts for the epoch. */
+type Kept = { body: Record<string, JsLike>; epoch: number | undefined; by?: Player };
 
 export class ScriptFx {
   static MAX_KEPT_PER_CELL = 64;
@@ -83,7 +85,7 @@ export class ScriptFx {
     return true;
   }
 
-  private keep(store: Map<string, Map<string, Kept>>, cellKey: string, key: string, body: Record<string, JsLike>): void {
+  private keep(store: Map<string, Map<string, Kept>>, cellKey: string, key: string, body: Record<string, JsLike>, by?: Player): void {
     let m = store.get(cellKey);
     if (!m) {
       if (store.size >= ScriptFx.MAX_CELLS) store.clear();
@@ -95,7 +97,14 @@ export class ScriptFx {
       if (oldest !== undefined) m.delete(oldest);
     }
     m.delete(key); // re-insert: the newest last
-    m.set(key, { body, epoch: this.deps.epochOf(cellKey) });
+    m.set(key, { body, epoch: this.deps.epochOf(cellKey), ...(by ? { by } : {}) });
+  }
+
+  /** Does the world still stand as `kept` says? */
+  private stands(kept: Kept, cellKey: string): boolean {
+    if (!kept.by) return kept.epoch === this.deps.epochOf(cellKey);
+    const holder = this.deps.holderOf(cellKey); // none yet: the visitor is through the door before the peer
+    return this.deps.roster.get(kept.by.id) === kept.by && (holder === undefined || holder === kept.by.id);
   }
 
   /** One of SCRIPT_FX_EVENTS from `player`. Returns what became of it (also counted). */
@@ -121,7 +130,7 @@ export class ScriptFx {
     }
     if (!this.allow(cellKey)) return this.count('ObjectPose', 'rate');
     const out = { ...objRefToJs(ref), cellKey, x, y, z, rotX, rotY, rotZ };
-    this.keep(this.poses, cellKey, ref.key, out);
+    this.keep(this.poses, cellKey, ref.key, out, player);
     // Finding 731: how long the script took over it (s). Those who see it turn it in that time; the kept one has none.
     const took = finite(body.get('t'));
     this.deps.relay(cellKey, player.id, 'ObjectPose', took !== undefined && took > 0 ? { ...out, t: Math.min(3, took) } : out, ref.key);
@@ -187,12 +196,11 @@ export class ScriptFx {
   /** `p` was just sent `cellKey`'s state: the poses and loops the peer's run left there. */
   replay(p: Player, cellKey: string): void {
     if (p.system === true) return;
-    const epoch = this.deps.epochOf(cellKey);
     for (const [store, name] of [[this.poses, 'ObjectPose'], [this.loops, 'ScriptSound']] as const) {
       const m = store.get(cellKey);
       if (!m) continue;
       for (const [key, kept] of m) {
-        if (kept.epoch !== epoch) { m.delete(key); continue; } // a previous peer run's
+        if (!this.stands(kept, cellKey)) { m.delete(key); continue; } // a previous peer run's
         const refKey = key.split('|')[0]!;
         if (!this.deps.present(p, cellKey, refKey)) continue;
         p.peer.sendEvent(name, kept.body);
