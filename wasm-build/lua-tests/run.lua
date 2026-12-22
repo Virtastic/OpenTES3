@@ -2295,7 +2295,7 @@ do
   actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end,
     playerIdOf = function(o) return o == body and 3 or nil end, isMpPuppetFn = function() return false end,
     playerObjOf = function(id) return bodies[id] end, ownCellKeyFn = function() return '0,0' end })
-  local t = 100
+  local t = env.core.getRealTime() -- the retry of a recorded death is timed by the same clock
   local function tick(dt) t = t + (dt or 0.05); env.advance(dt or 0.05); actors.tick(t) end
   local function lastSnap()
     local out
