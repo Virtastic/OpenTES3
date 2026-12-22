@@ -2224,6 +2224,14 @@ local eventHandlers = {
             local order = {}
             for _, item in ipairs(inv:getAll()) do if not worn[item] then order[#order + 1] = item end end
             for _, item in ipairs(inv:getAll()) do if worn[item] then order[#order + 1] = item end end
+            if type(r.st) == 'table' then -- finding 1116: these very stacks, worn or not
+                local mine = {}
+                for _, item in ipairs(order) do if item.recordId == rid then mine[#mine + 1] = item end end
+                for _, pick in ipairs(reconcile.pickNamed(mine, r.st, types.Item.itemData)) do
+                    local take = math.min(left, pick.n)
+                    if take > 0 and pcall(function() pick.item:remove(take) end) then left = left - take end
+                end
+            end
             for _, item in ipairs(order) do
                 if left <= 0 then break end
                 if item.recordId == rid then

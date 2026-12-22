@@ -106,7 +106,8 @@ interface Side { p: Player; offer: Item[]; stage: 0 | 1 | 2; away?: { at: number
 export type Worn = Map<string, NamedStack[]>;
 interface Trade { id: number; a: Side; b: Side }
 /** One half of a swap: who gave what (`gave`) and whether their engine has answered. */
-interface Half { p: Player; gave: Item[]; answered: boolean }
+/** `gaveSt` (finding 1116): the states of the stacks it gave, so an undo finds them again. */
+interface Half { p: Player; gave: Item[]; gaveSt: States; answered: boolean }
 interface Swap { id: number; at: number; a: Half; b: Half }
 
 const MAX_LINES = 12;          // distinct stacks per offer
@@ -370,7 +371,7 @@ export class Trades {
   /** The two offers change packs: docs, item states, stolen marks, ledger, credits, and each
    *  engine's TradeApply. The caller checked that each side holds what it gives. `undo` (finding
    *  652): the ledger's reason for a swap taken back; its own shortfall is never asked about. */
-  private swap(id: number, a: { p: Player; offer: Item[]; worn?: Worn }, b: { p: Player; offer: Item[]; worn?: Worn }, undo?: string): void {
+  private swap(id: number, a: { p: Player; offer: Item[]; worn?: Worn; back?: States }, b: { p: Player; offer: Item[]; worn?: Worn; back?: States }, undo?: string): void {
     const t = { id, a, b };
     const invA = this.d.inventoryOf(a.p.charId), invB = this.d.inventoryOf(b.p.charId);
     const nextA = add(sub(invA, a.offer), b.offer);
@@ -386,8 +387,10 @@ export class Trades {
     fitStates(statesB, invB, t.b.p.name);
     wornLast(statesA, invA, a.offer, a.worn, this.d.itemMax);
     wornLast(statesB, invB, b.offer, b.worn, this.d.itemMax);
-    moveStates(statesA, statesB, t.a.offer);
-    moveStates(statesB, statesA, t.b.offer);
+    const nameA = a.back && arrivedFirst(statesA, invA, a.offer, a.back, this.d.itemMax);
+    const nameB = b.back && arrivedFirst(statesB, invB, b.offer, b.back, this.d.itemMax);
+    const gaveA = moveStates(statesA, statesB, t.a.offer);
+    const gaveB = moveStates(statesB, statesA, t.b.offer);
     // STOLEN STATUS MOVES WITH THE ITEM (OT3-505): the giver's marks for the given records
     // become the receiver's, so a fence is not a laundry. Each side whose marks changed is
     // sent its whole new list (TradeApply.stolen) and its engine's registry is replaced.
@@ -433,7 +436,7 @@ export class Trades {
     const hold = this.d.now() + HOLD_MS;
     if (undo === undefined) {
       if (this.swaps.size > 1024) this.swaps.clear();
-      this.swaps.set(id, { id, at: this.d.now(), a: { p: a.p, gave: a.offer, answered: false }, b: { p: b.p, gave: b.offer, answered: false } });
+      this.swaps.set(id, { id, at: this.d.now(), a: { p: a.p, gave: a.offer, gaveSt: gaveA, answered: false }, b: { p: b.p, gave: b.offer, gaveSt: gaveB, answered: false } });
     }
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) {
       s.p.tradeHoldUntil = hold;
@@ -445,7 +448,7 @@ export class Trades {
         const b = bucketOf(mineNow, i.id);
         if (b?.some(stateful)) states[i.id] = b;
       }
-      this.d.send(s.p, 'TradeApply', { id: undo === undefined ? t.id : 0, remove: s.offer, add: o.offer, ...(Object.keys(states).length ? { states } : {}),
+      this.d.send(s.p, 'TradeApply', { id: undo === undefined ? t.id : 0, remove: named(s.offer, s === t.a ? nameA : nameB), add: o.offer, ...(Object.keys(states).length ? { states } : {}),
         ...(stolenMoved ? { stolen: s === t.a ? stolenA : stolenB } : {}) });
     }
   }
@@ -473,7 +476,7 @@ export class Trades {
    *  ignores the apply declares its old pack into the redeclare check (departures), not back
    *  onto the doc. 'short': the pack (less what an open trade has on the table) cannot cover it;
    *  nothing is taken. */
-  charge(p: Player, items: Item[], reason: string): 'ok' | 'short' {
+  charge(p: Player, items: Item[], reason: string, back?: States): 'ok' | 'short' {
     const want = items.filter((i) => i.n > 0).map((i) => ({ id: i.id.toLowerCase(), n: Math.trunc(i.n) }));
     if (want.length === 0) return 'ok';
     this.d.foldPending?.(p);
@@ -482,6 +485,7 @@ export class Trades {
     const next = sub(inv, want);
     const states = cloneStates(this.d.statesOf?.(p.charId));
     fitStates(states, inv, p.name); // OT3-990
+    const names = back && arrivedFirst(states, inv, want, back, this.d.itemMax);
     moveStates(states, {}, want);
     const entry: LedgerEntry = {
       id: 0, ts: this.d.now(), reason: `charge: ${reason}`,
@@ -496,7 +500,7 @@ export class Trades {
     if (this.d.atomically) this.d.atomically(write); else write();
     for (const i of want) departures.depart(p, i.id, i.n);
     p.tradeHoldUntil = this.d.now() + HOLD_MS;
-    this.d.send(p, 'TradeApply', { id: 0, remove: want, add: [] });
+    this.d.send(p, 'TradeApply', { id: 0, remove: named(want, names), add: [] });
     log('info', 'trade.charged', { player: p.name, reason, items: want });
     return 'ok';
   }
@@ -668,9 +672,11 @@ export class Trades {
     }
     log('warn', 'trade.reclaimed', { id: swap.id, giver: p.name, receiver: to.name, items: burn, undone: paid });
     this.swaps.delete(swap.id); // before the charge: these goods are no longer waiting on anybody
-    this.charge(to, burn, 'trade_short');
+    const back = cloneStates(me.gaveSt); // finding 1116: the stacks that swap gave, not the receiver's own of the same record
+    this.charge(to, burn, 'trade_short', back);
     if (!paid) return;
-    this.swap(swap.id, { p: to, offer: sub(goods, burn) }, { p, offer: pay }, `undo: trade ${swap.id} (short)`);
+    moveStates(back, {}, burn);
+    this.swap(swap.id, { p: to, offer: sub(goods, burn), back }, { p, offer: pay, back: other.gaveSt }, `undo: trade ${swap.id} (short)`);
     for (const x of [p, to]) this.fail(x, `not_held:${burn[0]!.id}`);
   }
 
@@ -928,10 +934,44 @@ function wornLast(states: States, inv: readonly Item[], give: readonly Item[], w
   }
 }
 
+/** Finding 1116: AN UNDONE SWAP TAKES BACK THE STACKS IT GAVE. They joined the tail of the receiver's
+ *  buckets and a stack is taken from the head, so with one of their own there already that one went,
+ *  and the wear, charge or soul changed hands. `back` = the states that arrived: those go to the
+ *  head here (what matches none, a stack used since, from the tail). Returned: the stacks chosen,
+ *  for the engine to remove the same ones (TradeApply remove[].st), where the pack holds any state. */
+function arrivedFirst(states: States, inv: readonly Item[], give: readonly Item[], back: States, max?: (id: string) => ItemMax): States {
+  const names: States = {};
+  for (const it of give) {
+    const k = keyOf(states, it.id);
+    if (k === undefined || !states[k]!.some(stateful)) continue;
+    const listed = states[k]!.reduce((sum, st) => sum + (st.n ?? 1), 0);
+    const held = inv.reduce((sum, i) => sum + (i.id.toLowerCase() === it.id ? i.n : 0), 0);
+    const full = held > listed ? [...states[k]!, { n: held - listed }] : states[k]!;
+    const m = max?.(it.id);
+    const rest = pickNamed(full, (bucketOf(back, it.id) ?? []).map((st) => ({ ...st, n: st.n ?? 1 })), m).bucket;
+    const picked: StackState[] = [];
+    for (let left = it.n; left > 0 && rest.length > 0;) {
+      const last = rest.pop()!, size = last.n ?? 1;
+      picked.unshift({ ...last, n: Math.min(size, left) });
+      if (size > left) rest.push({ ...last, n: size - left });
+      left -= size;
+    }
+    states[k] = [...picked, ...rest];
+    names[it.id] = picked.map((st) => {
+      const condition = st.condition ?? m?.h, charge = st.charge ?? m?.ch;
+      return { n: st.n ?? 1, ...(condition !== undefined ? { condition } : {}), ...(charge !== undefined ? { charge } : {}), ...(st.soul !== undefined ? { soul: st.soul } : {}) };
+    });
+  }
+  return names;
+}
+const named = (items: Item[], names: States | undefined): (Item & { st?: StackState[] })[] =>
+  items.map((i) => (names?.[i.id] ? { ...i, st: names[i.id]! } : i));
+
 /** Move the state entries of `items` from the head of `from`'s buckets to the tail of `to`'s,
  *  splitting the last entry when it holds more than is given. Entries the bucket does not cover
- *  arrive as stateless ({n}). */
-export function moveStates(from: States, to: States, items: Item[]): void {
+ *  arrive as stateless ({n}). Returns a copy of what moved, by item id. */
+export function moveStates(from: States, to: States, items: Item[]): States {
+  const gone: States = {};
   for (const it of items) {
     const k = keyOf(from, it.id);
     const src = k === undefined ? [] : from[k]!;
@@ -948,7 +988,9 @@ export function moveStates(from: States, to: States, items: Item[]): void {
     if (k !== undefined && src.length === 0) delete from[k];
     const tk = keyOf(to, it.id) ?? it.id;
     (to[tk] ??= []).push(...moved);
+    gone[it.id] = moved.map((st) => ({ ...st }));
   }
+  return gone;
 }
 
 /** The append-only trade ledger, trades.db next to the player store. */

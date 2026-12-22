@@ -24881,6 +24881,39 @@ do
   end
 end
 
+-- Finding 1116: a trade that fell through takes back the stacks it gave. The server names them (remove[].st); without
+-- that the first spare went, the receiver's own, and the one just received stayed.
+do
+  local gone, inv, eq
+  local function item(tag, count, d) return { recordId = d.id or 'dagger', count = count, tag = tag, d = d,
+    remove = function(self, n) gone[#gone + 1] = self.tag .. n; self.count = self.count - n end } end
+  local names = { playerScript = function() return {} end, reconcile = dofile('./openmw/files/data/scripts/mp/reconcile.lua'),
+    types = { Actor = { inventory = function() return { getAll = function() return inv end } end, getEquipment = function() return eq end },
+      Item = { itemData = function(o) return o.d end } },
+    worldmp = { toLocal = function(x) return x end }, world = {}, mp = { sendEvent = function() end } }
+  local fn = excerpt('./openmw/files/data/scripts/mp/global.lua', '    MP_TradeApply = function(data)\n', '\n    end,\n',
+    'local t = {', 'end }\nreturn t.MP_TradeApply', names)
+  check('finding 1116: MP_TradeApply is where this test expects it', fn ~= nil)
+  local function take(pack, r, on)
+    gone, inv, eq = {}, pack, on or {}
+    fn()({ id = 0, remove = { r } })
+    return table.concat(gone, ',')
+  end
+  if fn then
+    local got = take({ item('own', 1, { condition = 400 }), item('came', 1, { condition = 5 }) }, { id = 'dagger', n = 1, st = { { n = 1, condition = 5 } } })
+    check('finding 1116: the broken dagger that came goes back, not my own whole one', got == 'came1', got)
+    local came = item('came', 1, { condition = 398 })
+    got = take({ item('own', 1, { condition = 5 }), came }, { id = 'dagger', n = 1, st = { { n = 1, condition = 400 } } }, { [16] = came })
+    check('finding 1116: also when I have put it on and struck with it', got == 'came1', got)
+    got = take({ item('own', 1, {}), item('came', 1, { soul = 'golden saint' }) }, { id = 'dagger', n = 1, st = { { n = 1, soul = 'Golden Saint' } } })
+    check('finding 1116: the filled gem goes, not my empty one', got == 'came1', got)
+    got = take({ item('own', 2, {}), item('came', 1, {}) }, { id = 'dagger', n = 1, st = { { n = 1 } } })
+    check('finding 1116: of two alike the later one goes', got == 'came1', got)
+    got = take({ item('own', 2, { condition = 9 }), item('came', 1, { condition = 5 }) }, { id = 'dagger', n = 2, st = { { n = 1, condition = 5 } } })
+    check('finding 1116: what the names do not cover goes as before', got == 'came1,own1', got)
+  end
+end
+
 -- Finding 393's open point: the server chooses which copy's wear changes hands, so it is told what is worn.
 do
   local sent, eq = {}, { [16] = { recordId = 'local_dagger', count = 1, condition = 5, enchantmentCharge = 3 } }

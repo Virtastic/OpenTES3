@@ -8,7 +8,8 @@
 // nothing. Every case checks conservation: what the two packs and the ledger's losses add up to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Trades, HOLD_MS, type Item, type LedgerEntry } from '../src/core/trade';
+import { Trades, HOLD_MS, type Item, type LedgerEntry, type StackState, type States } from '../src/core/trade';
+import type { ItemMax } from '../src/core/containerstates';
 import type { Player } from '../src/core/players';
 import type { LValue } from '../src/proto/lser';
 
@@ -115,4 +116,40 @@ test('finding 652: the receiver gone before the giver answered: what was drunk i
   w.trades.suspend(w.b, 'connection_lost');
   w.applied(w.a, [{ id: 'p_heal', n: 3 }]);
   assert.deepEqual([w.has('c1', 'p_heal') + w.has('c2', 'p_heal'), w.has('c1', 'gold_001'), w.has('c2', 'gold_001')], [0, 0, 60]);
+});
+
+// Finding 1116: an undone swap took the goods back from the FRONT of the receiver's stacks. With one of their own there
+// already, that one changed hands and the one just received stayed: a broken dagger swapped for a whole one, by saying
+// "short" on the gold that came with it.
+function undone(own: StackState[], given: StackState[], n = given.length, max?: ItemMax) {
+  const players = [1, 2].map((i) => ({ id: i, name: `P${i}`, charId: `c${i}`, accountKey: `a${i}`, cellKey: '0,0', inWorld: true } as Player));
+  const docs: Record<string, Item[]> = { c1: [{ id: 'dagger', n: given.length }, { id: 'gold_001', n: 10 }], c2: [{ id: 'dagger', n: own.length }, { id: 'ring', n: 1 }] };
+  const states: Record<string, States> = { c1: { dagger: given }, c2: { dagger: own } };
+  const sent: { to: number; event: string; body: Record<string, unknown> }[] = [];
+  const trades = new Trades({
+    findByName: (name) => players.find((p) => p.name === name), now: () => 0, ledger: () => {},
+    inventoryOf: (c) => docs[c]!, setInventory: (c, inv) => { docs[c] = inv; },
+    statesOf: (c) => states[c], setStates: (c, s) => { states[c] = s; },
+    send: (p, event, body) => sent.push({ to: p.id, event, body }), ...(max ? { itemMax: () => max } : {}),
+  });
+  const [a, b] = players as [Player, Player];
+  const ev = (p: Player, name: string, body: Record<string, string> = {}) => trades.handleEvent(p, name, new Map(Object.entries(body)));
+  ev(a, 'TradeRequest', { name: 'P2' }); ev(b, 'TradeAccept', { name: 'P1' });
+  ev(a, 'TradeOffer', { payload: JSON.stringify([{ id: 'dagger', n }, { id: 'gold_001', n: 10 }]) });
+  ev(b, 'TradeOffer', { payload: JSON.stringify([{ id: 'ring', n: 1 }]) });
+  ev(a, 'TradeConfirm'); ev(b, 'TradeConfirm'); ev(a, 'TradeConfirm'); ev(b, 'TradeConfirm');
+  const id = sent.find((s) => s.event === 'TradeApply')!.body.id as number;
+  trades.handleEvent(a, 'TradeApplied', new Map<string, LValue>([['id', id], ['short', new Map<number, LValue>([[1, new Map<string, LValue>([['id', 'gold_001'], ['n', 10]])]])]]));
+  const removed = (sent.filter((s) => s.to === 2 && s.event === 'TradeApply').at(-1)!.body.remove as { id: string; st?: StackState[] }[]).find((r) => r.id === 'dagger');
+  return { giver: states.c1!.dagger, receiver: states.c2!.dagger, st: removed?.st };
+}
+
+test('finding 1116: an undone swap takes back the stack it gave, not the receiver\'s own', () => {
+  assert.deepEqual(undone([{ n: 1, condition: 400 }], [{ n: 1, condition: 5 }]),
+    { giver: [{ n: 1, condition: 5 }], receiver: [{ n: 1, condition: 400 }], st: [{ n: 1, condition: 5 }] }, 'the broken one goes back, and the engine is told which');
+  assert.deepEqual(undone([{ n: 1, condition: 5 }], [{ n: 1, condition: 400 }]),
+    { giver: [{ n: 1, condition: 400 }], receiver: [{ n: 1, condition: 5 }], st: [{ n: 1, condition: 400 }] }, 'and the other way round');
+  assert.deepEqual(undone([{ n: 1 }], [{ n: 1, soul: 'golden saint' }]),
+    { giver: [{ n: 1, soul: 'golden saint' }], receiver: [{ n: 1 }], st: [{ n: 1, soul: 'golden saint' }] }, 'a filled gem takes its soul with it');
+  assert.deepEqual(undone([{ n: 1, condition: 5 }], [{ n: 1 }], 1, { h: 400 }).st, [{ n: 1, condition: 400 }], 'an untouched one is named whole');
 });
