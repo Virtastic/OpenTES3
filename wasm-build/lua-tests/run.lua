@@ -25186,6 +25186,66 @@ do
     for _, id in ipairs(started) do if id == 'strong_build1_h' then again = true end end
     check('finding 1158: a script that ended while the link was down is not started again, and is told', not again
       and su[#su].stopped[1] == 'strong_build1_h', tostring(again) .. '/' .. tostring(su[#su] and su[#su].stopped[1]))
+    -- Finding 986: THE LOCALS OF A QUEST SCRIPT BELONG TO THE STAGE IT WRITES. WereChangeScript writes
+    -- BM_Ceremony2 10 and `dreamcount 1` in one run, and only dreamcount 1 ever leads to stage 100, so a character
+    -- at stage 10 with dreamcount 0 has no further dream: the werewolf half of Bloodmoon is over. The stage
+    -- outlived a dead link; the local was a plain event the link took with it, and the sync put the older one back.
+    do
+      local vars
+      local function wolf()
+        store = {}
+        s, q = boot()
+        vars = { dreamcount = 0, firstdream = 1 }
+        s.e.world.mwscript.getGlobalScript = function(id)
+          for _, on in ipairs(started) do
+            if string.lower(on) == string.lower(id) and id == 'werechangescript' then return { isRunning = true, variables = vars } end
+          end
+        end
+        started[1] = 'werechangescript'
+        q.handlers.MP_JournalSync({ quests = {}, epoch = 'c1:' })
+        q.tick(100.1)
+      end
+      local function told()
+        local out = {}
+        for _, b in ipairs(s.events('GlobalScriptVars')) do for k, v in pairs(b.vars) do out[k] = v end end
+        return out
+      end
+      local function resync(old)
+        q.handlers.MP_JournalSync({ quests = {}, epoch = 'c1:', oseq = 5 })
+        q.handlers.MP_GlobalScriptsSync({ running = { 'werechangescript' }, vars = { werechangescript = old } })
+        q.applyStoredTail()
+        q.tick(120.1)
+        q.tick(130.1)
+      end
+      -- The same page: the link dies, the night's dream plays before anybody notices.
+      wolf()
+      s.e.mp.sendEvent = function() return true end -- into the dead socket
+      vars.dreamcount = 1
+      q.onQuestUpdate('bm_ceremony2', 10)
+      q.tick(105.2)
+      s.net.onClose()
+      q.reset()
+      for i = #s.wire, 1, -1 do s.wire[i] = nil end
+      s.e.mp.sendEvent = function(name, body) s.wire[#s.wire + 1] = { name = name, body = body }; return true end
+      s.welcome(5)
+      resync({ dreamcount = 0, firstdream = 1 })
+      check('finding 986: a rejoin on the same page leaves the running script its own locals', vars.dreamcount == 1, tostring(vars.dreamcount))
+      check('finding 986: ...and tells the server what it missed', told().dreamcount == 1, tostring(told().dreamcount))
+      -- The reloaded page: the stage comes out of storage, and the local with it.
+      wolf()
+      s.e.mp.sendEvent = function() return true end
+      vars.dreamcount = 1
+      q.onQuestUpdate('bm_ceremony2', 10)
+      q.tick(105.2)
+      s.net.onClose()
+      s, q = boot()
+      vars = { dreamcount = 0, firstdream = 0 } -- a new engine
+      s.e.world.mwscript.getGlobalScript = function(id) return id == 'werechangescript' and { isRunning = true, variables = vars } or nil end
+      started[1] = nil
+      resync({ dreamcount = 0, firstdream = 1 })
+      check('finding 986: a reloaded page gives the script the locals its stage was written with', vars.dreamcount == 1 and vars.firstdream == 1,
+        tostring(vars.dreamcount) .. '/' .. tostring(vars.firstdream))
+    end
     local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
     check('finding 1157 wired: RestoreDone applies it before MWScript is let go',
       gl:find("MP_RestoreDone = function%(%)%s+quests%.applyStoredTail%(%)[^\n]*\n.-MP_ScriptGate") ~= nil)

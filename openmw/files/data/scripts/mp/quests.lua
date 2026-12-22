@@ -1706,8 +1706,12 @@ local function readScriptVars(script)
     return out
 end
 
-local function diffScriptVars(ids, fresh)
+-- `withStage` (finding 986): this look was called by a stage this engine wrote. The script that wrote it set
+-- its locals in the same run (WereChangeScript: Journal BM_Ceremony2 10, dreamcount 1), and the pair must not
+-- come apart: with the stage and without the local the quest never moves again. They go the stage's way.
+local function diffScriptVars(ids, fresh, withStage)
     if mp.isSystem() then return end -- the peer's scripts serve everyone; not kept
+    local waiting = outbox.pendingBy('GlobalScriptVars', 'id') -- a later value never overtakes one still held
     for id in pairs(ids) do
         if not pendingScriptVars[id] then
             local script = globalScriptOf(id)
@@ -1723,7 +1727,7 @@ local function diffScriptVars(ids, fresh)
                     -- Finding 1156: a new script's go behind its start (the server files none for a script it
                     -- does not know). The rest stay plain: some tick all the time, and a one-shot costs a disk write.
                     local body = { id = id, vars = changed }
-                    if fresh[id] then outbox.send('GlobalScriptVars', body) else mp.sendEvent('GlobalScriptVars', body) end
+                    if fresh[id] or withStage or waiting[id] then outbox.send('GlobalScriptVars', body) else mp.sendEvent('GlobalScriptVars', body) end
                 end
             end
         end
@@ -1893,7 +1897,7 @@ do
     function quests.itemVarsReset() ready, last, pending, nextAt, eager = false, {}, {}, 0, nil end
 end
 
-local function diffGlobalScripts()
+local function diffGlobalScripts(withStage)
     local ok, list = pcall(mp.runningGlobalScripts)
     if not (ok and type(list) == 'table') then
         if not scriptsReadFailed then
@@ -1940,7 +1944,7 @@ local function diffGlobalScripts()
     end
     local fresh = {}
     for _, id in ipairs(started) do fresh[id] = true end
-    diffScriptVars(now, fresh) -- OT3-278 (after the list: the server files vars only for listed scripts)
+    diffScriptVars(now, fresh, withStage) -- OT3-278 (after the list: the server files vars only for listed scripts)
 end
 
 -- OT3-153: the class table is off, so the engine runs everything; these client-class ids (the inn
@@ -2004,14 +2008,38 @@ function quests.applyStoredTail()
     end
     outbox.storedTaken('GlobalVarUpdate', 'GlobalScriptsUpdate') -- finding 678
     if not next(pendingApply) then outbox.storedTaken('JournalEntry', 'TopicsLearned') end -- (else no player object yet)
+    -- Finding 986: and the locals that go with them, over the server's older copy.
+    for _, b in ipairs(outbox.stored('GlobalScriptVars', storedSince)) do
+        if type(b.id) == 'string' and type(b.vars) == 'table' then
+            local id = string.lower(b.id)
+            local all = {}
+            for k, v in pairs(pendingScriptVars[id] or lastScriptVars[id] or {}) do all[k] = v end
+            for k, v in pairs(b.vars) do all[k] = v end
+            pendingScriptVars[id] = all
+            pendingVarsUntil = core.getRealTime() + 30
+        end
+    end
+    guard.step('quests.restoreScriptVars', restoreScriptVars, core.getRealTime())
 end
 
 handlers.MP_GlobalScriptsSync = function(data)
     if type(data.items) == 'table' and not mp.isSystem() then quests.itemVarsStored(data.items) end -- finding 594
     if type(data.running) ~= 'table' then return end
     if type(data.vars) == 'table' then -- OT3-278
+        -- Finding 986: a rejoin on the same page. The script never stopped here, so its own locals are the newer
+        -- ones and stay; what differs from the server's copy is said again by the next look.
+        local here = {}
+        if away and away.scripts then
+            local okH, list = pcall(mp.runningGlobalScripts)
+            for _, id in ipairs(okH and type(list) == 'table' and list or {}) do
+                if type(id) == 'string' and away.scripts[string.lower(id)] then here[string.lower(id)] = true end
+            end
+        end
         for id, vars in pairs(data.vars) do
-            if type(id) == 'string' and type(vars) == 'table' then pendingScriptVars[string.lower(id)] = vars end
+            if type(id) == 'string' and type(vars) == 'table' then
+                id = string.lower(id)
+                if here[id] then lastScriptVars[id] = vars else pendingScriptVars[id] = vars end
+            end
         end
         pendingVarsUntil = core.getRealTime() + 30
     end
@@ -2636,7 +2664,8 @@ function quests.tick(now)
         -- OT3-278: each isolated: one that throws must not lose the entries after it.
         for _, e in ipairs(retry) do guard.entry('quests.pendingApply', applyJournalEntry, e.q, e.i, e.stamp, e.regress) end
     end
-    if stageWritten and journalSynced then stageWritten, nextDiffAt, nextScriptsAt = false, 0, 0 end -- finding 1156
+    local withStage = stageWritten and journalSynced
+    if withStage then stageWritten, nextDiffAt, nextScriptsAt = false, 0, 0 end -- finding 1156
     if now >= nextDiffAt then
         nextDiffAt = shared.nextBeat(now, 'diffs')
         guard.step('quests.diffGlobals', diffGlobals)
@@ -2648,7 +2677,7 @@ function quests.tick(now)
     if journalSynced then guard.step('quests.diffReactions', quests.diffReactions, now) end -- OT3-278 (state F7)
     if now >= nextScriptsAt then
         nextScriptsAt = shared.nextBeat(now, 'scripts')
-        guard.step('quests.diffGlobalScripts', diffGlobalScripts)
+        guard.step('quests.diffGlobalScripts', diffGlobalScripts, withStage)
     end
     if lockGrantedAt then
         lockGrantFrames = lockGrantFrames + 1
@@ -2693,6 +2722,7 @@ function quests.reset()
     factions = {}
     factionsSeeded = false
     reportedScripts = nil -- the next world hears the full running list again
+    lastScriptVars = {} -- finding 986: and their locals; what went into a dead link was never heard
     stageWritten = false
     quests.itemVarsReset() -- finding 594
     bounty = nil
