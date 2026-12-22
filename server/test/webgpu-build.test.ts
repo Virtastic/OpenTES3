@@ -10,6 +10,8 @@ import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const LINK = join(ROOT, 'wasm-build', 'link-openmw.sh');
@@ -193,4 +195,24 @@ test('OT3-249 (WG7): the sun occlusion queries and every particle system are rec
   srcMatch(scene, /cb\.mode = WGPUCallbackMode_AllowSpontaneous; \/\/ no ASYNCIFY/);
   // (OT3-1017: through the scene pass's recorder, I.passSetViewport.)
   srcMatch(scene, /if \(depthRanged\)\n\s+I\.passSetViewport\(I\.passViewport\[0\], I\.passViewport\[1\], I\.passViewport\[2\], I\.passViewport\[3\], 0\.f, 1\.f\);/);
+});
+
+test('finding 825: a pipeline refused off the main thread is not an invisible object for the session', opts, () => {
+  const cpp = read('wasm-build', 'webgpu', 'wgpu_scene.cpp');
+  const known = cpp.slice(cpp.indexOf('for (PipelineSlot& slot : bucket)'), cpp.indexOf('if (!slot.noted)'));
+  srcNoMatch(known, /if \(slot\.failed\)\s*return nullptr;/);
+  srcMatch(known, /if \(!slot\.failed && !lastTarget\.syncPipelines\)[^]*?return nullptr;\s*\}[^]*?slot\.pipeline = createNow\(d\);/);
+  const done = cpp.slice(cpp.indexOf('static void onPipelineAsync('), cpp.indexOf('// ---- ?wgdump=1'));
+  srcMatch(done, /slot\.failed = !ok;/);
+});
+
+const S1998 = join(ROOT, 'wasm-build', 'mp-scenarios', 's1998-pipelines-refused.mjs');
+test('s1998: its script refuses every pipeline made off the main thread', existsSync(S1998) ? {} : { skip: 'wasm-build/ is not here' }, async () => {
+  const { REFUSE_SCRIPT } = await import(pathToFileURL(S1998).href) as { REFUSE_SCRIPT: string };
+  class GPUDevice { async createRenderPipelineAsync() { return 'made'; } }
+  class GPUPipelineError extends Error { reason: string; constructor(m: string, o: { reason: string }) { super(m); this.reason = o.reason; } }
+  const g: Record<string, unknown> = { GPUDevice, GPUPipelineError, Promise }; g.window = g;
+  vm.runInNewContext(REFUSE_SCRIPT, g);
+  await assert.rejects(new GPUDevice().createRenderPipelineAsync(), (e: GPUPipelineError) => e.reason === 'internal');
+  assert.equal(g.__s1998, 1);
 });

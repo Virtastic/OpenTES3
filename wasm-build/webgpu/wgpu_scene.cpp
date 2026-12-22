@@ -829,9 +829,9 @@ namespace OmwWgpu
         struct PipelineSlot
         {
             std::vector<std::uint8_t> key;
-            WGPURenderPipeline pipeline = nullptr; // null: createRenderPipelineAsync in flight or failed (OT3-1789)
+            WGPURenderPipeline pipeline = nullptr; // null: createRenderPipelineAsync in flight or refused (OT3-1789)
             bool noted = false; // OT3-1836: a draw of this session is in the prewarm list
-            bool failed = false; // OT3-2084: the async creation failed: nothing will land here
+            bool failed = false; // the async creation was refused (OT3-2084): the next draw makes it
             PipelineSlot(std::vector<std::uint8_t> k, WGPURenderPipeline p, bool n)
                 : key(std::move(k))
                 , pipeline(p)
@@ -2821,17 +2821,18 @@ namespace OmwWgpu
             for (PipelineSlot& slot : bucket)
                 if (slot.key == scratchKeyBytes)
                 {
-                    if (slot.pipeline == nullptr) // OT3-1789: createRenderPipelineAsync still in flight
+                    if (slot.pipeline == nullptr)
                     {
-                        if (slot.failed)
-                            return nullptr;
-                        if (!lastTarget.syncPipelines)
+                        if (!slot.failed && !lastTarget.syncPipelines) // OT3-1789: still in flight
                         {
                             pipelineStats.onWaitingDraw(); // OT3-2084
                             return nullptr;
                         }
                         // OT3-2084: this pass is drawn once and cannot wait for the one in flight (the
                         // prewarm's, at a load): made now; onPipelineAsync drops the late one.
+                        // Finding 825: and one refused off the main thread is made here, once. A rejected
+                        // promise is no WebGPU error: its draws stayed skipped for the session, and the page
+                        // did not know. This one is kept, valid or not; if not, the page hears of it.
                         withDescriptor(key, prog, [&](const WGPURenderPipelineDescriptor& d) {
                             slot.pipeline = createNow(d);
                         });
@@ -3009,7 +3010,7 @@ namespace OmwWgpu
                     : std::string(message.data ? message.data : "");
                 I.logOnce(pend->prewarm ? "pipeline-prewarm" : "pipeline-async",
                     std::string(pend->prewarm ? "[gpu] prewarm" : "[gpu] async") + " pipeline creation failed (" + why
-                        + (pend->prewarm ? "): left to the first draw that needs it" : "): its draws stay skipped"));
+                        + (pend->prewarm ? "): left to the first draw that needs it" : "): the next draw makes it"));
             }
             if (pend->prewarm)
             {
@@ -3044,7 +3045,6 @@ namespace OmwWgpu
                             wgpuRenderPipelineRelease(pipeline);
                         break;
                     }
-                    // A failed one keeps a null entry: retrying every frame would only fail again.
                     slot.pipeline = pipeline;
                     slot.failed = !ok;
                     break;

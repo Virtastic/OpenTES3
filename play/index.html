@@ -2614,7 +2614,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // validation error (WGPUErrorType_Validation), 4 internal; the browser words the message.
  function omwGpuErrorFatal(type, message){
    var m = String(message || '');
-   return /compile failed|shader module[^\n]*(invalid|error)|Invalid (ShaderModule|RenderPipeline|ComputePipeline)|Error while parsing WGSL/i.test(m);
+   return /compile failed|shader module[^\n]*(invalid|error)|Invalid (ShaderModule|RenderPipeline|ComputePipeline)|Error while parsing WGSL/i.test(m)
+     || /(ShaderModule|RenderPipeline|ComputePipeline) with '[^']*' label is invalid|^Shader '[^']*' (parsing|validation) error/.test(m); // Firefox (finding 825)
  }
  // OT3-1787: a WGSL module the bake did not carry is a draw WebGPU skips for the rest of the session
  // (wgpu_scene.cpp moduleFor caches the miss): for a world-geometry template that is every object,

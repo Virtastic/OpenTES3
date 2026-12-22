@@ -273,6 +273,11 @@ test('OT3-1498 a shader or pipeline that cannot be built falls back on the FIRST
   assert.equal(L.omwGpuErrorFatal(1, 'Invalid ShaderModule "x"'), true);
   assert.equal(L.omwGpuErrorFatal(2, 'Invalid BindGroup'), false, 'a one-off bind group error still waits for the burst');
   assert.equal(L.omwGpuErrorFatal(1, '[Invalid CommandBuffer] is invalid due to a previous error.'), false);
+  // Finding 825: Firefox's words for the same (wgpu-core resource.rs ResourceErrorIdent, pipeline.rs CreateShaderModuleError).
+  assert.equal(L.omwGpuErrorFatal(2, "RenderPipeline with 'omw-post' label is invalid"), true);
+  assert.equal(L.omwGpuErrorFatal(2, "In a pass, caused by: ComputePipeline with 'ripples' label is invalid"), true);
+  assert.equal(L.omwGpuErrorFatal(2, "Shader 'x' validation error. Concrete error is available via `get_compilation_info`"), true);
+  assert.equal(L.omwGpuErrorFatal(2, "BindGroup with 'x' label is invalid"), false);
   const b = boot('', { stored: 'webgpu', gpu: HW() });
   await b.g.omwSelectRenderer();
   b.g.omwWebGpuError(2, 'FXC compile failed with error: E_FAIL.');

@@ -30,11 +30,11 @@ function body(src: string, sig: string): string {
   throw new Error(`no end of ${sig}`);
 }
 
-test('OT3-2084: a draw skipped while its pipeline compiles is counted as waiting, one whose pipeline failed is not', opts, () => {
+test('OT3-2084: a draw skipped while its pipeline compiles is counted as waiting, one whose pipeline was refused is made at once', opts, () => {
   const scene = read(DIR, 'wgpu_scene.cpp');
   const of = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)');
-  // Still compiling: waiting. Failed for good: waiting for it would hold a camera to its bound for nothing.
-  srcMatch(of, /if \(slot\.failed\)\s*return nullptr;/);
+  // Still compiling: waiting. Refused off the main thread: made by this draw (finding 825), not waited for.
+  srcMatch(of, /if \(!slot\.failed && !lastTarget\.syncPipelines\)[^\n]*\s*\{\s*pipelineStats\.onWaitingDraw\(\);/);
   assert.equal(of.split('pipelineStats.onWaitingDraw();').length - 1, 2, 'one in flight already, and one started here');
   srcMatch(body(scene, 'static void onPipelineAsync('), /slot\.failed = !ok;/);
 });
@@ -43,7 +43,6 @@ test('OT3-2084: the world map overlay makes its pipeline at once, also over one 
   const scene = read(DIR, 'wgpu_scene.cpp');
   const of = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)');
   srcMatch(of, /pipelineStats\.createSync\(lastTarget\.syncPipelines\)/);
-  srcMatch(of, /if \(!lastTarget\.syncPipelines\)/);
   // The one in flight lands later: the entry keeps the pipeline kept draws already point at.
   srcMatch(body(scene, 'static void onPipelineAsync('), /if \(slot\.pipeline\)[\s\S]{0,200}wgpuRenderPipelineRelease\(pipeline\);/);
   const bridge = read(DIR, 'osg', 'osg_wgpu_bridge.cpp');
