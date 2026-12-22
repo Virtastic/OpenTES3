@@ -289,13 +289,13 @@ test('finding 634: a friend\'s copy of the same script, a moment behind, still c
   // The minute's bound holds a returning order back; it is not lost.
   const m = rig();
   const c = m.add(7, 'Avis');
-  for (let i = 0; i < ScriptOrders.MAX_PER_REF_KIND_PER_MIN; i++) { m.tick(10); assert.equal(await m.orders.handle(c, leg(i)), 'forwarded'); }
+  for (let i = 0; i < ScriptOrders.MAX_AI_PER_REF_PER_MIN; i++) { m.tick(10); assert.equal(await m.orders.handle(c, leg(i)), 'forwarded'); }
   assert.equal(await m.orders.handle(c, leg(0)), 'deferred');
   await settled();
-  assert.equal(m.toPeer().length, ScriptOrders.MAX_PER_REF_KIND_PER_MIN, 'over the bound: held');
+  assert.equal(m.toPeer().length, ScriptOrders.MAX_AI_PER_REF_PER_MIN, 'over the bound: held');
   m.tick(60_000);
   await settled();
-  assert.equal(m.toPeer().length, ScriptOrders.MAX_PER_REF_KIND_PER_MIN + 1, 'sent once the minute allows');
+  assert.equal(m.toPeer().length, ScriptOrders.MAX_AI_PER_REF_PER_MIN + 1, 'sent once the minute allows');
   m.orders.close();
 });
 
@@ -968,7 +968,7 @@ test('ScriptOrders: the rate meter forgets what is over a minute old, and nothin
   // A meter still counting is never dropped, or the limit would lift: fill one actor's minute, crowd
   // the map with others past the point where it is swept, and the next order is still refused.
   const b = r.add(8, 'Bo');
-  for (let i = 0; i < ScriptOrders.MAX_PER_REF_KIND_PER_MIN; i++) {
+  for (let i = 0; i < ScriptOrders.MAX_AI_PER_REF_PER_MIN; i++) {
     assert.equal(await r.orders.handle(b, o('ai', { package: 'travel', x: i * 10, y: 5, z: 0 })), 'forwarded');
   }
   for (let i = 0; i < 9_000; i++) {
@@ -976,4 +976,22 @@ test('ScriptOrders: the rate meter forgets what is over a minute old, and nothin
     await r.orders.handle(c, o('combat', { on: true, target: 'player' }, { kind: 'net', netId: 50_000 + i, key: `n:${50_000 + i}` } as unknown as ObjRef));
   }
   assert.equal(await r.orders.handle(b, o('ai', { package: 'travel', x: 990, y: 5, z: 0 })), 'rate');
+});
+
+// Finding 1361: lookoutScript as it runs (MS_Lookout): AiTravel to a place, on GetAiPackageDone an AiWander 0 a frame
+// for three seconds, then the next AiTravel. The distances are the script's own, the pace that of an NPC walking.
+test('finding 1361: Fargoth is sent on every one of his seven legs, also when three short ones follow each other', async () => {
+  const r = rig(), a = r.add(7, 'Watcher');
+  const legs = [[-11468, -71511, 173], [-11410, -72057, 133], [-11809, -72958, 36], [-11869, -71553, 141], [-12592, -71155, -43], [-11296, -70331, 246], [-11683, -67847, 298]];
+  let [px, py] = [4701, 5881]; // his door
+  for (const [lx, ly, z] of legs as [number, number, number][]) {
+    const x = lx + 16384, y = ly + 73728; // laid into the rig's cell
+    await r.orders.handle(a, o('ai', { package: 'travel', x, y, z }, REF, 'lookoutscript'));
+    const last = r.toPeer().at(-1)!.body['args'] as { package: string; x?: number };
+    assert.deepEqual([last.package, last.x], ['travel', x], `the leg to ${x},${y} reaches the peer`);
+    r.tick(Math.hypot(x - px, y - py) / 145 * 1000);
+    [px, py] = [x, y];
+    for (let t = 0; t < 3000; t += 100) { await r.orders.handle(a, o('ai', { package: 'wander', range: 0, duration: 0 }, REF, 'lookoutscript')); r.tick(100); }
+  }
+  r.orders.close();
 });
