@@ -7634,6 +7634,25 @@ do
   objects.handlers.MP_ObjectSpawnRefused({ tempId = lastTemp(), reason = 'contained' })
   check('a refused drop still goes back into the pack and is said', dropped.moved == 1 and dropped.removed == 0 and #said == 1,
     'moveInto x' .. dropped.moved .. ', removed x' .. dropped.removed .. ', notices ' .. #said)
+  -- OT3-1063 finding 460: a PlaceAtPC the server refused (tempId 0: the engine never made a body) was said in chat
+  -- as "That summons was refused" to a player who had summoned and dropped nothing (live: a sleep ambush).
+  for _, reason in ipairs({ 'reach', 'rate', 'unsimulated' }) do
+    said = {}
+    objects.handlers.MP_ObjectSpawnRefused({ tempId = 0, ok = false, reason = reason })
+    check('finding 460: a script\'s refused spawn (' .. reason .. ') says nothing to the player', #said == 0, 'notices ' .. #said)
+  end
+  local strings = require('scripts.mp.strings')
+  for _, reason in ipairs({ 'reach', 'rate' }) do
+    said = {}
+    local far = item('dropped_' .. reason)
+    objects.requestSpawn(far, { x = 0, y = 0, z = 0 }, '0,0', true)
+    objects.handlers.MP_ObjectSpawnRefused({ tempId = lastTemp(), reason = reason })
+    local code = said[1] and (type(said[1]) == 'table' and said[1].code or tostring(said[1])) or 'nothing'
+    local text = ''
+    for _, t in pairs(strings) do if type(t) == 'table' then for _, u in pairs(t) do if type(u) == 'table' and u[code] then text = u[code] end end; if t[code] then text = t[code] end end end
+    check('finding 460: a drop refused for ' .. reason .. ' is told about a drop, not a summons',
+      #said == 1 and code == 'cl.drop.' .. reason and text:find('drop', 1, true) ~= nil and text:find('summons', 1, true) == nil, code .. ': ' .. text)
+  end
   package.loaded['scripts.mp.objects'] = nil
   package.loaded['scripts.mp.world'] = nil
 end

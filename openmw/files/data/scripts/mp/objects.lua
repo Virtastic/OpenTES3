@@ -2063,6 +2063,12 @@ end
 handlers.MP_ObjectSpawnRefused = function(data)
     local obj = data and pendingSpawns[data.tempId]
     local drop = data and data.tempId ~= nil and pendingDrops[data.tempId] == true
+    -- OT3-1063 finding 460: tempId 0 is a script's PlaceAtPC (onScriptNote). The player summoned and
+    -- dropped nothing, so there is nothing to tell them.
+    if data and data.tempId == 0 then
+        print('[mp] a script\'s actor spawn was refused: ' .. tostring(data.reason))
+        return
+    end
     if data and data.tempId ~= nil then pendingSpawns[data.tempId] = nil; pendingDrops[data.tempId] = nil end
     if obj and obj:isValid() and types.Actor.objectIsInstance(obj) then
         -- The holder's naming of a runtime actor was refused (a full cell): it stays a local
@@ -2095,10 +2101,8 @@ handlers.MP_ObjectSpawnRefused = function(data)
             bound = 'cl.drop.bound',
             trade_locked = 'cl.drop.trade_locked',
             hub_copy = 'cl.drop.hub_copy', -- OT3-503
-            -- #399: a human ObjectSpawnRequest{actor} (a PlaceAtPC the engine declined) has tempId 0
-            -- and no drop behind it; reach/rate are its refusals, not a drop's.
-            reach = 'cl.drop.reach',
-            rate = 'cl.drop.rate',
+            reach = 'cl.drop.reach', -- a cell out of sight
+            rate = 'cl.drop.rate', -- WorldState.MAX_HUMAN_PLACES_PER_MIN
         }
         local code = why[tostring(data and data.reason or '')] or 'cl.drop.refused' -- OT3-721: message codes
         deps.noticeFn(l10n.msg(code))

@@ -17,3 +17,6 @@
 - **Proof:** `server/test/phaseack.test.ts`, "finding 459": the returning player was sent the actor they had killed
   before the fix and is not after it; a peer that never answers still holds nobody longer than the limit. Needs a
   server rebuild. OT3-1869.
+- **Beside 447:** finding 447 (OT3-1845) ends a wait when the peer's phase list is sent again or the peer lets the
+  cell go. While another player stays in the cell neither happens when the first one leaves, so this case still
+  failed with 447 alone. With both, all five phaseack tests pass; both are needed.
