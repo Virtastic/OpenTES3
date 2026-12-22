@@ -105,6 +105,12 @@ export interface Variant {
   /** Finding 740: it was stood up with one character's pack, and this is what the NPC itself had: what
    *  the holder reads off this body is not anybody else's to be handed. */
   ownThings?: { id: string; n: number }[];
+  /** Finding 765, a copy at rest: the characters who see it, and where their quest put it. When a quest
+   *  effect gives them another key, the body goes with them (worldstate.ts rekeyRest). */
+  viewers?: Set<string>;
+  place?: string;
+  /** Finding 765: when it died: it stands up again for those whose kill it was not. */
+  diedAt?: number;
 }
 
 export type VariantPose = NonNullable<Variant['pose']>;
@@ -225,6 +231,7 @@ export class VariantRegistry {
     v.deathNo = deathNo;
     v.state = 'dead';
     if (at) v.pose = at;
+    v.diedAt = Date.now();
     return true;
   }
 
