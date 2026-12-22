@@ -12,7 +12,7 @@ played in a browser is in the columns `solo` and `runs`.
 
 | column | question | "ok by test" means |
 |---|---|---|
-| solo | does one player get through? | not used here: "ok by run" = the matrix played every step (`seams`: some steps set by hooks); "part run" = a passing scenario names this quest, it need not play all of it; "needs a run" = neither, or the last matrix run stopped |
+| solo | does one player get through? | not used here: "ok by run" = the matrix played every step (`seams`: some steps set by hooks); "part run" = a passing scenario names this quest, it need not play all of it; "needs a run" = neither, or the last matrix run stopped; "ok by replay" = still needs a run, but every step was replayed without a browser (below) |
 | party | can a member who did not do a step go on? | every stage party credit hands on also hands on the scripts its line starts, the counts it raises and the topics its text gives, leaves the member's own day timers and scenes to the member, and never tells a friend in step to catch up (findings 465 to 468, 470, 471) |
 | strangers | can others at another stage, or kills and thefts by strangers, take the step away? | each hostile speaker or target is phase-relevant or a quest's kill target, and guards who die for everyone have other speakers. Items: read, not tested here (loose items, chests and corpses are each character's own: OT3-165, OT3-82). "needs a run" = the last pair run (a second player one stage behind) stopped, or the row names what is not measured |
 | relog | does the step survive a relog or a server restart? | its script runs on the player's own engine and the locals of its placed owner are kept with the character |
@@ -29,11 +29,19 @@ s2058 and s2060. No defect among them. Several ask for something of the friend's
 gold, the item in hand. The other 245 steps are first talks (138, never credited) or no talk steps (107: scripts, places, hooks). Before the fix of 470 the friend lacked the topic at 28 steps, at 11 of them for
 good; after it at 2, both offered by a greeting. This replays filters and results, not the engine.
 
+**The row replay** (OT3-2532, `server/test/questrows.test.ts`): the 44 rows marked "ok by replay" (main quest side steps, the side quests of
+Tribunal, the king's guard and Helseth's tasks) are played from their plans on the retail dialogue and the server's own party credit, three ways: one plays and the
+friend stands beside them; the two take the steps in turn; the friend is away for one step (each in turn) and catches up while the first goes on.
+All reach the end. It found one defect, finding 1005 (Ahnia, Dravil, Velyna Seran), fixed. Not seen by it: walks, fights, doors, scripts (their stages
+are written as the plan says). In two plans steps shut each other out and are left out: MS_EstateSale 30, MS_MatchMaker 90 and 100.
+The tr_, bm_ and co_ rows are played the same way against the wired server, with a friend who drops at each step: `tribunaldrops.test.ts`,
+`bloodmoondrops.test.ts` (OT3-2547).
+
 ## Counts
 
 | column | plans |
 |---|---|
-| solo | ok by run: 96, needs a run: 89, part run: 44, not playable: 1 |
+| solo | ok by run: 96, ok by replay: 44, needs a run: 45, part run: 44, not playable: 1 |
 | party | ok by test: 141, defect, fixed: 79, ok by reading: 9, not playable: 1 |
 | strangers | ok by test: 221, needs a run: 6, ok by reading: 2, not playable: 1 |
 | relog | ok by test: 224, defect 469, fixed: 4, not playable: 1, ok by reading: 1 |
@@ -157,7 +165,7 @@ dialogue and the server's own party credit.
 | b7_aryonhort | 4 | ok by run | defect 471, fixed | ok by test | ok by test | gap at 55 | matrix seams 11-23, pair seams 11-23; unrun: s1404 |
 | b4_heartfire | 2 | ok by run | ok by test | ok by test | ok by test | all stages credited | matrix seams 11-27, pair seams 11-23; unrun: s1402 |
 | b8_meetvivec | 11 | ok by run | ok by test | ok by test | ok by test | all stages credited | matrix seams 11-27, pair seams 11-23; ran: s1106 s491; unrun: s1706 |
-| b2b_dutadalk | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
+| b2b_dutadalk | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
 | b8_backdoor1 | 1 | ok by run | ok by test | ok by test | ok by test | all stages credited | matrix seams 11-27, pair seams 11-23 |
 | b8_backdoor2 | 1 | ok by run | ok by test | ok by test | ok by test | all stages credited | matrix seams 11-23, pair seams 11-23 |
 | b8_backdoor3 | 1 | ok by run | ok by test | ok by test | ok by test | all stages credited | matrix seams 11-23, pair seams 11-23 |
@@ -167,13 +175,13 @@ dialogue and the server's own party credit.
 | a2_6_idrenie | 1 | ok by run | ok by test | ok by test | ok by test | all stages credited | matrix seams 11-27, pair seams 11-23 |
 | b6_uleshort | 3 | needs a run | ok by test | ok by test | ok by test | the solo run of 11-23 stopped at 50: the test character was killed at Dren's villa (OT3-909, the runner toughens it since) | matrix blocked@50 11-23, pair seams 11-23; unrun: s1405 |
 | b6_berohort | 2 | ok by run | ok by test | ok by test | ok by test | all stages credited | matrix seams 11-23, pair seams 11-23; ran: s1180 s490; unrun: s1405 |
-| b2c_yenammu | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
+| b2c_yenammu | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
 | cx_backpath | 8 | part run | ok by test | ok by test | ok by test | all stages credited | ran: s660 |
 | a2_6_conoon | 1 | ok by run | ok by test | ok by test | ok by test | all stages credited | matrix seams 11-27, pair seams 11-23 |
 | b4_waraxe | 2 | ok by run | ok by test | ok by test | ok by test | all stages credited | matrix seams 11-27, pair seams 11-23; unrun: s1402 |
 | c2_sunder | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
 | a1_dreams | 4 | ok by run | ok by test | ok by test | ok by test | own: 1 sleep, 5 sleep, 10 sleep, 15 sleep | matrix seams 11-27, pair seams 11-23; ran: s1107 |
-| b2a_kausi | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
+| b2a_kausi | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
 | c0_act_c | 10 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
 | b4_robe | 2 | ok by run | ok by test | ok by test | ok by test | all stages credited | matrix seams 11-27, pair seams 11-23 |
 
@@ -181,64 +189,64 @@ dialogue and the server's own party credit.
 
 | plan | stages | solo | party | strangers | relog | reason | runs |
 |---|---|---|---|---|---|---|---|
-| tr08_hlaalu_hloggar_a | 2 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
-| tr08_hlaalu_berano_a | 2 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
-| tr08_hlaalu_hloggar | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
-| ms_cluttercollector | 9 | needs a run | ok by test | ok by test | ok by test | own: 100 answer, 90 answer, 80 answer | unrun: s1453 |
-| tr05_people_ravani | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
+| tr08_hlaalu_hloggar_a | 2 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
+| tr08_hlaalu_berano_a | 2 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
+| tr08_hlaalu_hloggar | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
+| ms_cluttercollector | 9 | ok by replay | ok by test | ok by test | ok by test | own: 100 answer, 90 answer, 80 answer | unrun: s1453 |
+| tr05_people_ravani | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
 | tr08_hlaalu_ravani | 2 | not playable | not playable | not playable | not playable | no line or script writes its stages 1 and 5 (cut from the game); the plan has no step | - |
-| tr08_hlaalu_berano | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
-| tr08_hlaalu_alen_a | 2 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
-| ms_barbarianbook_b | 2 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
+| tr08_hlaalu_berano | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
+| tr08_hlaalu_alen_a | 2 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
+| ms_barbarianbook_b | 2 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
 | tr_missinghand_01 | 3 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
 | tr_missinghand_02 | 5 | needs a run | ok by test | ok by test | ok by test | own: 100 answer, 110 answer | unrun: s1450 |
-| ms_barbarianbookc | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
-| ms_crimsonplague | 17 | needs a run | defect 470 471, fixed | ok by test | ok by test | topic at 120; gap at 80 110 | unrun: s1453 |
-| tr08_hlaalu_alen | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | unrun: s1452 |
-| merc_calvus_quit | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
-| ms_barbarianbook | 10 | needs a run | ok by test | ok by test | ok by test | own: 110 answer | unrun: s1453 |
-| ms_armor_crafter | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
+| ms_barbarianbookc | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
+| ms_crimsonplague | 17 | ok by replay | defect 470 471, fixed | ok by test | ok by test | topic at 120; gap at 80 110 | unrun: s1453 |
+| tr08_hlaalu_alen | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | unrun: s1452 |
+| merc_calvus_quit | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
+| ms_barbarianbook | 10 | ok by replay | ok by test | ok by test | ok by test | own: 110 answer | unrun: s1453 |
+| ms_armor_crafter | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
 | ms_bouncer_galms | 1 | needs a run | ok by reading | ok by reading | ok by reading | one line of one speaker writes 50 and two locals the friend lacks; the friend can ask the same speaker; the plan has no step | - |
-| tr09_journalist | 15 | needs a run | defect 470 471, fixed | ok by test | ok by test | topic at 30; gap at 70; own: 100 answer, 110 answer; the friend sees the attack through the shared fight; the script stays with the speaker | unrun: s1452 |
-| ms_battlebots2 | 3 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
-| ms_battlebots1 | 8 | needs a run | defect 472, fixed | needs a run | ok by test | own: 100 answer; the bet is the speaker's local and stays with who bet; declining it (90) is each player's own ending (finding 473); strangers: the fight counts for the better alone only if it ends within 2 minutes (estimate 70 to 120 s) | unrun: s1453 |
+| tr09_journalist | 15 | ok by replay | defect 470 471, fixed | ok by test | ok by test | topic at 30; gap at 70; own: 100 answer, 110 answer; the friend sees the attack through the shared fight; the script stays with the speaker | unrun: s1452 |
+| ms_battlebots2 | 3 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
+| ms_battlebots1 | 8 | ok by replay | defect 472, fixed | needs a run | ok by test | own: 100 answer; the bet is the speaker's local and stays with who bet; declining it (90) is each player's own ending (finding 473); strangers: the fight counts for the better alone only if it ends within 2 minutes (estimate 70 to 120 s) | unrun: s1453 |
 | tr_killgoblins | 8 | part run | defect 470, fixed | ok by test | ok by test | topic at 30 40 | ran: s713; unrun: s1451 s1741 s1749 |
-| ms_scrollsales | 7 | needs a run | defect 467 470, fixed | ok by test | defect 469, fixed | topic at 100; own: 30 own scene; script on its NPC from 30 | unrun: s1453 |
-| ms_blackdart_b | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
-| ms_estatesale | 10 | needs a run | defect 471, fixed | ok by test | ok by test | gap at 50; own: 90 answer, 60 answer, 70 answer | unrun: s1453 |
-| ms_warlords_a | 5 | needs a run | defect 466 468 471, fixed | ok by test | ok by test | script at 30; gap at 40; day timer: 35 | - |
-| ms_matchmaker | 14 | needs a run | defect 466 468 471, fixed | ok by test | ok by test | script at 90 100 110; gap at 50 80 120; own: 200 answer; day timer: 118 | unrun: s1453 |
-| ms_performers | 8 | needs a run | ok by reading | ok by test | ok by test | own: 100 answer; 120 gives its amulet in some answers only: the member's own reward | unrun: s1453 |
+| ms_scrollsales | 7 | ok by replay | defect 467 470, fixed | ok by test | defect 469, fixed | topic at 100; own: 30 own scene; script on its NPC from 30 | unrun: s1453 |
+| ms_blackdart_b | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
+| ms_estatesale | 10 | ok by replay | defect 471, fixed | ok by test | ok by test | gap at 50; own: 90 answer, 60 answer, 70 answer | unrun: s1453 |
+| ms_warlords_a | 5 | ok by replay | defect 466 468 471, fixed | ok by test | ok by test | script at 30; gap at 40; day timer: 35 | - |
+| ms_matchmaker | 14 | ok by replay | defect 466 468 471, fixed | ok by test | ok by test | script at 90 100 110; gap at 50 80 120; own: 200 answer; day timer: 118 | unrun: s1453 |
+| ms_performers | 8 | ok by replay | ok by reading | ok by test | ok by test | own: 100 answer; 120 gives its amulet in some answers only: the member's own reward | unrun: s1453 |
 | tr_shrinedead | 12 | part run | defect 471, fixed | ok by test | ok by test | gap at 100 | ran: s715; unrun: s1451 |
-| tr08_hlaalu_a | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
+| tr08_hlaalu_a | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
 | ms_adulterer | 11 | part run | defect 471, fixed | ok by test | ok by test | gap at 110 160; the walk is the scene's own state (finding 396) | ran: s661; unrun: s1453 |
 | tr_mazedband | 12 | part run | defect 470 471, fixed | ok by test | ok by test | topic at 50 53 55; gap at 40 70 | ran: s1552 s716 s717; last run not a pass: s1569 FAIL 12-05; unrun: s1451 |
-| tr09_gee-pop | 2 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
+| tr09_gee-pop | 2 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
 | tr_showpower | 12 | part run | defect 471, fixed | ok by test | ok by test | gap at 90; 95 turns only the writer's sky | ran: s717 s719; unrun: s1451 |
 | tr_assassins | 11 | needs a run | defect 470, fixed | ok by test | ok by test | topic at 60 70 | unrun: s1741 s1742 |
-| ms_blackdart | 10 | needs a run | defect 471, fixed | ok by test | ok by test | gap at 100 | unrun: s1453 |
+| ms_blackdart | 10 | ok by replay | defect 471, fixed | ok by test | ok by test | gap at 100 | unrun: s1453 |
 | tr_dbattack | 7 | part run | defect 470 471, fixed | ok by test | ok by test | topic at 100; gap at 50; own: 10 sleep, 20 sleep, 60 own scene | ran: s725 s728 s977; unrun: s1460 s1464 |
-| tr05_people | 4 | needs a run | ok by test | ok by test | ok by test | all stages credited | unrun: s1452 |
-| tr06_temple | 3 | needs a run | ok by test | ok by test | ok by test | all stages credited | unrun: s1452 |
-| tr08_hlaalu | 12 | needs a run | ok by test | ok by test | ok by test | all stages credited | unrun: s1452 |
-| ms_warlords | 13 | needs a run | ok by test | ok by test | ok by test | own: 200 answer | unrun: s1453 |
-| merc_calvus | 4 | needs a run | defect 467, fixed | ok by test | ok by test | own: 1 own scene, 11 own scene | - |
-| ms_summoner | 4 | needs a run | ok by test | ok by test | ok by test | all stages credited | unrun: s1453 |
-| tr09_granny | 2 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
+| tr05_people | 4 | ok by replay | ok by test | ok by test | ok by test | all stages credited | unrun: s1452 |
+| tr06_temple | 3 | ok by replay | ok by test | ok by test | ok by test | all stages credited | unrun: s1452 |
+| tr08_hlaalu | 12 | ok by replay | ok by test | ok by test | ok by test | all stages credited | unrun: s1452 |
+| ms_warlords | 13 | ok by replay | ok by test | ok by test | ok by test | own: 200 answer | unrun: s1453 |
+| merc_calvus | 4 | ok by replay | defect 467, fixed | ok by test | ok by test | own: 1 own scene, 11 own scene | - |
+| ms_summoner | 4 | ok by replay | ok by test | ok by test | ok by test | all stages credited | unrun: s1453 |
+| tr09_granny | 2 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
 | tr_champion | 10 | part run | defect 467 471, fixed | ok by test | defect 469, fixed | gap at 60; own: 20 own scene; script on its NPC from 20 80 | ran: s714 s760; unrun: s1741 s1742 s1748 |
 | tr_sothasil | 6 | part run | ok by test | ok by test | ok by test | own: 20 own scene | ran: s1552 s716 s718; unrun: s1702 |
 | tr_mhattack | 8 | needs a run | ok by test | ok by test | ok by test | all stages credited | last run not a pass: s1569 FAIL 12-05; unrun: s1452 |
-| tr07_guard | 6 | needs a run | ok by test | ok by test | ok by test | all stages credited | unrun: s1452 |
-| ms_badpets | 4 | needs a run | ok by reading | ok by test | ok by test | the pets already sold count for the seller only | unrun: s1453 s1684 |
-| ms_bouncer | 12 | needs a run | defect 471, fixed | ok by test | ok by test | gap at 110 | unrun: s1453 |
-| ms_holyelf | 13 | needs a run | defect 471, fixed | ok by test | ok by test | gap at 100; own: 110 answer, 130 answer, 150 answer; the check it starts only hides two who already left | unrun: s1453 |
+| tr07_guard | 6 | ok by replay | ok by test | ok by test | ok by test | all stages credited | unrun: s1452 |
+| ms_badpets | 4 | ok by replay | ok by reading | ok by test | ok by test | the pets already sold count for the seller only | unrun: s1453 s1684 |
+| ms_bouncer | 12 | ok by replay | defect 471, fixed | ok by test | ok by test | gap at 110 | unrun: s1453 |
+| ms_holyelf | 13 | ok by replay | defect 471, fixed | ok by test | ok by test | gap at 100; own: 110 answer, 130 answer, 150 answer; the check it starts only hides two who already left | unrun: s1453 |
 | ms_jobhunt | 4 | part run | ok by test | ok by test | ok by test | all stages credited | ran: s1555; unrun: s1453 |
-| tr09_varis | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
-| ms_natural | 4 | needs a run | defect 466 468 471, fixed | ok by test | ok by test | script at 10; gap at 20 40; day timer: 25 | unrun: s1453 |
+| tr09_varis | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
+| ms_natural | 4 | ok by replay | defect 466 468 471, fixed | ok by test | ok by test | script at 10; gap at 20 40; day timer: 25 | unrun: s1453 |
 | tr_dbhunt | 3 | part run | ok by reading | ok by test | ok by test | the last words can be heard again by the friend | ran: s712 |
-| ms_museum | 1 | needs a run | ok by test | ok by test | ok by test | all stages credited | - |
+| ms_museum | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
 | tr_blade | 17 | needs a run | defect 470 471, fixed | ok by test | ok by test | topic at 35 50 70; gap at 60 | unrun: s1450 s1454 |
-| ms_thief | 9 | needs a run | defect 466 470 471, fixed | ok by test | ok by test | script at 30; topic at 90; gap at 80 | unrun: s1453 |
+| ms_thief | 9 | ok by replay | defect 466 470 471, fixed | ok by test | ok by test | script at 30; topic at 90; gap at 80 | unrun: s1453 |
 | tr_bamz | 7 | part run | defect 471, fixed | ok by test | ok by test | gap at 50; 50 is written by each player's own script near the fight, dead or alive; findings 180 and 181 cover the leftovers | ran: s714 s717 s760; unrun: s1741 s1742 s1748 |
 
 ## Bloodmoon (67)

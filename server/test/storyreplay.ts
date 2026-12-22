@@ -8,6 +8,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildEffectTables } from '../src/phase/effectcheck';
+import { ContentTable } from '../src/core/content-table';
 import { Quests } from '../src/core/quests';
 import { clientRef, inWorldOrder } from './creditserver';
 import type { Player, Roster } from '../src/core/players';
@@ -30,21 +31,24 @@ const START_SCRIPTS = new Set(['main', 'startup', 'tribunalmain', 'marktrstartsc
 export const storySkip = (): string | false => (MW && ['Tribunal.esm', 'Bloodmoon.esm'].every((f) => existsSync(join(MW!, f))) ? false : 'no retail Morrowind.esm + Tribunal.esm + Bloodmoon.esm');
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-let cached: Promise<{ db: Db; tables: any; D: any; answer: (db: unknown, q: object) => Ans }> | null = null;
+let cached: Promise<{ db: Db; tables: any; content: ContentTable; storyKills: Record<string, { quest: string; index: number }[]>; D: any; answer: (db: unknown, q: object) => Ans }> | null = null;
 const data = () => (cached ??= (async () => {
   const { db, files } = await retail();
   const { scan } = await import('../tools/scan-quests.mjs' as string) as { scan: (f: string[]) => any };
   const f = await import('../tools/dialogue-filter.mjs' as string) as { loadDialogue: (f: string[]) => any; answer: (db: unknown, q: object) => Ans };
   const t = scan(files);
-  return { db, tables: inWorldOrder(buildEffectTables(t.refEffects, t.quests)), D: f.loadDialogue(files), answer: f.answer };
+  const tables = inWorldOrder(buildEffectTables(t.refEffects, t.quests)), content = ContentTable.defaults();
+  content.effectTables = tables as never; content.setStoryKills(t.storyKills); content.setStoryTalk(t.talk);
+  return { db, tables, content, storyKills: t.storyKills as Record<string, { quest: string; index: number }[]>, D: f.loadDialogue(files), answer: f.answer };
 })());
 
 /** What a dialogue result or a script's block writes, read line by line. */
-export function effectsOf(result: string): { journal: [string, number][]; globals: Num; items: [string, number][]; join: string[]; raise: string[]; scripts: string[] } {
-  const out = { journal: [] as [string, number][], globals: {} as Num, items: [] as [string, number][], join: [] as string[], raise: [] as string[], scripts: [] as string[] };
+export function effectsOf(result: string): { journal: [string, number][]; globals: Num; items: [string, number][]; join: string[]; raise: string[]; scripts: string[]; members: [string, string, number][] } {
+  const out = { members: [] as [string, string, number][], journal: [] as [string, number][], globals: {} as Num, items: [] as [string, number][], join: [] as string[], raise: [] as string[], scripts: [] as string[] };
   for (const l of code(result).split(/\r?\n/)) {
     let x = /^\s*journal\s*,?\s*"?([\w'-]+)"?\s*,?\s*(\d+)/i.exec(l); if (x) out.journal.push([low(x[1]!), Number(x[2])]);
     x = /^\s*set\s+"?(\w+)"?\s+to\s+\(?\s*(-?\d+)\s*\)?\s*$/i.exec(l); if (x) out.globals[low(x[1]!)] = Number(x[2]);
+    x = /^\s*set\s+(?:"([^"]+)"|(\w+))\.(\w+)\s+to\s+(-?\d+)\s*$/i.exec(l); if (x) out.members.push([low(x[1] ?? x[2]!), low(x[3]!), Number(x[4])]); // set "Uryn Maren".urynmove to 23
     x = /^\s*"?player"?\s*->\s*(add|remove)item\s*,?\s*(?:"([^"]+)"|([^\s",]+))\s*,?\s*(\d+)/i.exec(l); if (x) out.items.push([low(x[2] ?? x[3]!).trim(), (low(x[1]!) === 'add' ? 1 : -1) * Number(x[4])]);
     x = /^\s*startscript\s*,?\s*"?([\w']+)"?/i.exec(l); if (x) out.scripts.push(low(x[1]!));
     x = /^\s*(?:"?player"?\s*->\s*)?pc(join|raise)(?:faction|rank)\s*,?\s*"?([^"]*?)"?\s*$/i.exec(l); if (x) (low(x[1]!) === 'join' ? out.join : out.raise).push(low(x[2]!).trim());
@@ -54,7 +58,7 @@ export function effectsOf(result: string): { journal: [string, number][]; global
 
 /** The two friends, their records in a real PlayerStore, and the server's Quests between them. */
 export async function rig() {
-  const { db, tables: t, D, answer } = await data();
+  const { db, tables: t, content, storyKills, D, answer } = await data();
   const dir = tmpDataDir(), players = new PlayerStore(dir, 'w1'), cells = new CellStore(dir);
   const st: Record<string, State> = {};
   const who = (n: string): Player => ({ id: n === 'a' ? 1 : 2, name: n, accountKey: n, charId: n, rank: 0, inWorld: true, cellKey: '0,0', lastInputAt: Date.now(), peer: { sendEvent: () => undefined } }) as unknown as Player;
@@ -105,6 +109,7 @@ export async function rig() {
       if (e.scripts.length) d.scripts = [...new Set([...(d.scripts ?? []), ...e.scripts])];
     }, 'debounced');
     if (npc) for (const [g, v] of Object.entries(e.globals)) if (!D.globals.has(g)) setLocal(n, npc, g, v, alone);
+    for (const [id, g, v] of e.members) setLocal(n, id, g, v, alone);
     for (const [i, k] of e.items) s.items[i] = Math.max(0, (s.items[i] ?? 0) + k);
     for (const [q, i] of e.journal) if (alone) players.update(n, (d) => { (d.journal ??= {})[q] = Math.max(d.journal?.[q] ?? 0, i); }, 'debounced'); else write(n, q, i);
     return e;
@@ -116,10 +121,14 @@ export async function rig() {
     return answer(D, { npc, topic, cell, state: { journal: d.journal ?? {}, globals: d.globals ?? {}, items: s.items, dead: s.dead, locals: { nolore: 0, ...localsOf(n, npc) },
       disposition: { [npc]: s.disposition[npc] ?? Math.max(0, (D.npcs.get(npc)?.disposition ?? 50) - 10) },
       factions: Object.fromEntries(Object.entries(d.factions ?? {}).map(([f, r]: [string, any]) => [f, r.rank - 1])),
-      funcs: { PCWerewolf: 0, PCVampire: 0, PCCorprus: 0, PCBlightDisease: 0, PCCommonDisease: 0, PCCrimeLevel: 0, SameSex: 1, PCLevel: 1, PCReputation: 0, 5: 0, 6: 1, 42: 100, 49: 0, 58: 0, TalkedToPC: s.talked.has(npc) ? 1 : 0, ...funcs },
+      funcs: { 38: 0, PCWerewolf: 0, PCVampire: 0, PCCorprus: 0, PCBlightDisease: 0, PCCommonDisease: 0, PCCrimeLevel: 0, SameSex: 1, PCLevel: 1, PCReputation: 0, 5: 0, 6: 1, 42: 100, 49: 0, 58: 0, TalkedToPC: s.talked.has(npc) ? 1 : 0, ...funcs },
       ...(choice === undefined ? {} : { choice }) } });
   };
-  return { db, D, tables: t, st, doc, stage, write, apply, ask, setLocal, localsOf, close: async () => { await (players as any).close?.(); await (cells as any).close?.(); } };
+  /** `n` is somewhere else (no credit reaches them), or back beside the friend. */
+  const away = (n: string, on: boolean): void => { P[n]!.inWorld = !on; };
+  /** `n` is there when the friend kills `id`: is it dead for them too, by the server's rule (finding 1180)? */
+  const sharesDeath = (n: string, id: string): boolean => P[n]!.inWorld && !content.storyGoesOnWith(id, doc(n).journal ?? {}, [doc(n === 'a' ? 'b' : 'a').journal ?? {}]);
+  return { db, D, tables: t, storyKills, sharesDeath, st, doc, stage, write, apply, ask, setLocal, localsOf, away, close: async () => { await (players as any).close?.(); await (cells as any).close?.(); } };
 }
 
 const tagOf = (s: Beat): string => (s.set ? `set ${s.set.map((x) => x.join(' ')).join(', ')}` : `${s.q ?? ''} ${s.stage ?? ''} ${s.name ?? s.npc ?? ''} (${s.by ?? 'a'}, ${s.friend ?? 'credit'})`);
