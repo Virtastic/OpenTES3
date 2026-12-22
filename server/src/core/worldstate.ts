@@ -7341,6 +7341,23 @@ export class WorldState {
 
   // Sent on every PlayerCellChange and ResyncRequest — ALWAYS, even for an untouched
   // cell (empty maps): the client gets one deterministic "cell delta applied" point.
+  /** Finding 498 (OT3-1882): the containers a client-class script counts from another cell
+   *  (content-table.ts containerReadList). Unset = none. */
+  farContainerRefs?: () => readonly { cellKey: string; refKey: string }[];
+  /** ...and the character's OWN copy of each, at join and before their scripts start: a chest's
+   *  contents reach an engine with its cell's state only, so boneScript, with its locals restored,
+   *  counted the content default from wherever the player stood and wrote EB_Bone 100. A container
+   *  the character has no copy of is what the content (or that cell's state) says: not sent. */
+  sendFarContainers(player: Player): void {
+    if (player.system === true || !player.charId) return;
+    const c: JsLike[] = [];
+    for (const { cellKey, refKey } of this.farContainerRefs?.() ?? []) {
+      const view = this.cells.peekContainer(cellKey, refKey)?.views?.[player.charId];
+      if (view) c.push({ cellKey, ref: refKey, items: wireItems(view.items) } as unknown as JsLike);
+    }
+    if (c.length > 0) player.peer.sendEvent('FarContainers', { c });
+  }
+
   /** THE KILL TALLY, AT JOIN. bumpKill persisted it and nothing ever sent it back: on a
    *  fresh engine GetDeadCount read 0, so "kill X and report back" could not be completed
    *  once the session that made the kill ended. */

@@ -1741,6 +1741,7 @@ local function start()
         heldCellsFn = function() return actors.heldCells() end, -- #217: the peer watches scripted locals there
         ownCellKeyFn = function() return ownCellKeyCache end,
         ownIdFn = function() return net.state == 'Joined' and net.playerId or nil end,
+        farContainersSettledFn = objects.farContainersSettled, -- finding 498 (OT3-1882)
         resolveInCellFn = objects.resolveInCell, -- finding 130 (OT3-1594): cross-cell member-write targets (finding 499: given to actors.init before, so never used)
         noticeFn = notice,
         phaseRefusedFn = function(target) toPlayer('MP_PhaseRefused', { target = target }) end, -- OT3-273

@@ -822,6 +822,17 @@ export class ContentTable {
   }
   get guardRefCount(): number { return this.guardRefKeys?.size ?? 0; }
 
+  /** Finding 498 (OT3-1882): container-reads.json -- cellKey -> refKey -> [items]: the containers a
+   *  client-class script counts from another cell (tools/scan-quests.mjs containerReads). */
+  private rawContainerReads: Record<string, Record<string, unknown>> | undefined = undefined;
+  private containerReadRows: { cellKey: string; refKey: string }[] = [];
+  setContainerReads(table: Record<string, Record<string, unknown>>): void {
+    this.rawContainerReads = table;
+    this.containerReadRows = Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})
+      .flatMap(([cellKey, refs]) => (refs && typeof refs === 'object' ? Object.keys(refs) : []).map((refKey) => ({ cellKey, refKey })));
+  }
+  get containerReadList(): readonly { cellKey: string; refKey: string }[] { return this.containerReadRows; }
+
   /** OT3-1063 (finding 171): menu-locals.json -- cellKey -> refKey -> {local: [values]}: the values a
    *  placed object's script holds only while its own MessageBox waits for an answer (tools/
    *  scan-quests.mjs menuLocals: a shrine's QuestionState 10/20). Never filed, never replayed. */
@@ -1040,6 +1051,7 @@ export class ContentTable {
     if (this.rawGuardRefs) this.setGuardRefs(this.rawGuardRefs); // OT3-780
     if (this.rawMemberReads) this.setMemberReads(this.rawMemberReads); // finding 117 (OT3-1580)
     if (this.rawMemberWrites) this.setMemberWrites(this.rawMemberWrites); // finding 130 (OT3-1594)
+    if (this.rawContainerReads) this.setContainerReads(this.rawContainerReads); // finding 498 (OT3-1882)
     if (this.rawClientLocalRefs) this.setClientLocalRefs(this.rawClientLocalRefs); // finding 185
     if (this.rawActorHomes) this.setActorHomes(this.rawActorHomes); // OT3-1063 (finding 048)
     if (this.rawBlessingRefs) this.setBlessingRefs(this.rawBlessingRefs); // OT3-945
@@ -1448,6 +1460,13 @@ export class ContentTable {
         log('info', 'content_table.member_writes', { rows: table.memberWriteList.length });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_member_writes', { error: String(err) });
+      }
+      // Finding 498 (OT3-1882): the containers a client script counts from another cell. Missing = none.
+      try {
+        table.setContainerReads(JSON.parse(await readFile(join(phaseDir, 'container-reads.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.container_reads', { refs: table.containerReadList.length });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_container_reads', { error: String(err) });
       }
       // OT3-945: the objects whose scripts cast at the player. Missing = none: a blessing a shrine's
       // script casts on the client is refused as an unknown active spell, as before.

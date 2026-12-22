@@ -883,6 +883,21 @@ export class CellStore {
     return rows ?? undefined;
   }
 
+  /** Finding 498 (OT3-1882): one container's row, for reading only, WITHOUT loading its cell into the
+   *  cache (a join asks for a handful of chests in cells the character is not in). */
+  peekContainer(cellKey: string, refKey: string): CellDoc['containers'][string] | undefined {
+    const cached = this.cache.get(cellKey);
+    if (cached) return cached.containers[refKey];
+    try {
+      const own = this.db.prepare('SELECT doc FROM cells WHERE cellKey = ?').get(cellKey) as { doc: string } | undefined;
+      const json = this.gate ? this.gate.load(cellKey, own?.doc) : own?.doc;
+      return json !== undefined ? (JSON.parse(json) as CellDoc).containers?.[refKey] : undefined;
+    } catch (err) {
+      log('error', 'world.cell_peek_failed', { cellKey, error: String(err) });
+      return undefined;
+    }
+  }
+
   /** Does this cell already have a document (loaded, or stored)? Answers without creating
    *  one, which get() would: the far-enable budget charges only cells that would be NEW. */
   has(cellKey: string): boolean {

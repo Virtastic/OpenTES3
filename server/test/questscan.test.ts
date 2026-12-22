@@ -70,7 +70,7 @@ function run(files: Buffer[][], overrides?: object, masters: string[][] = []) {
     const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
-    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined, organicLoot: (existsSync(join(out, 'organic-loot.json')) ? j('organic-loot.json') : undefined) as { lists: Record<string, { cn: number; fl: number; e: [string, number][] }>; conts: Record<string, [number, string][]>; refs: Record<string, Record<string, string>> } | undefined };
+    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined, containerReads: (existsSync(join(out, 'container-reads.json')) ? j('container-reads.json') : undefined) as Record<string, Record<string, string[]>> | undefined, organicLoot: (existsSync(join(out, 'organic-loot.json')) ? j('organic-loot.json') : undefined) as { lists: Record<string, { cn: number; fl: number; e: [string, number][] }>; conts: Record<string, [number, string][]>; refs: Record<string, Record<string, string>> } | undefined };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -903,6 +903,32 @@ test('finding 131: member-writes lists a dialogue-started global script\'s objec
   ]]);
   assert.equal(t.classes.therdoncellcheck.run, 'client');
   assert.deepEqual(t.memberWrites, { 'script:therdoncellcheck': { 'mournhold, the winged guar': { 'c:7:0': ['change'] } } }, JSON.stringify(t.memberWrites));
+});
+
+// OT3-1882 (finding 498): a chest a client-class script counts from ANOTHER cell (boneScript, a
+// dialogue-started global, wherever the player is; staceyScript in Vivec for a chest in Ghostgate).
+// The character's own copy of it reaches their engine only with that cell's state, so after a relog
+// the count is the content default. container-reads.json lists cell -> ref -> items; a chest in the
+// reader's own cell, a script's own container, a world script and an actor are not listed.
+test('finding 498: container-reads lists the chests a client-class script counts from another cell', () => {
+  const cont = (id: string, script?: string) => record('CONT', [['NAME', z(id)], ...(script ? [['SCRI', z(script)] as [string, Buffer]] : []), ['FLAG', i32(8)]]);
+  const t = run([[
+    glob('gamehour'),
+    dial('eb_bone', 4), info({ id: 'j1', result: '' }),
+    scpt('bonescript', 'Begin boneScript\nif ( GetJournalIndex eb_bone == 80 )\n\tif ( "bone_chest"->GetItemCount "bone" == 0 )\n\t\tJournal eb_bone 100\n\tendif\nendif\nEnd'),
+    scpt('staceyscript', 'Begin staceyScript\nshort inChest\nif ( GetJournalIndex eb_bone >= 100 )\n\treturn\nendif\nif ( far_chest->GetItemCount "dagger" >= 1 )\n\tset inChest to 1\nendif\nif ( near_chest->GetItemCount "dagger" >= 1 )\n\tset inChest to 1\nendif\nif ( stacey->GetItemCount "dagger" >= 1 )\n\tset inChest to 2\nendif\nif ( Player->GetItemCount "dagger" >= 1 )\n\tset inChest to 3\nendif\nEnd'),
+    scpt('worldreader', 'Begin worldReader\nif ( world_chest->GetItemCount "dagger" >= 1 )\n\tDisable\nendif\nEnd'),
+    npc('stacey', 'staceyScript'), npc('lone', 'worldReader'),
+    cont('bone_chest'), cont('far_chest'), cont('near_chest'), cont('world_chest'),
+    dial('luck', 0), info({ id: 'd1', actor: 'lone', result: 'StartScript boneScript' }),
+    cellRefs('Trader', [[1, 'bone_chest']]),
+    cellRefs('Vivec', [[2, 'stacey'], [3, 'near_chest'], [5, 'lone']]),
+    cellRefs('Ghostgate', [[4, 'far_chest'], [6, 'world_chest']]),
+  ]]);
+  assert.equal(t.classes.bonescript.run, 'client');
+  assert.equal(t.classes.staceyscript.run, 'client');
+  assert.equal(t.classes.worldreader.run, 'world');
+  assert.deepEqual(t.containerReads, { ghostgate: { 'c:4:0': ['dagger'] }, trader: { 'c:1:0': ['bone'] } }, JSON.stringify(t.containerReads));
 });
 
 // OT3-1607 (finding 137): a plant (Organic/Respawn CONT) whose entry is a levelled list is written

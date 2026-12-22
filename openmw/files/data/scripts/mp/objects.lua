@@ -3173,6 +3173,32 @@ function objects.resolveInCell(cellKey, refKey)
     return nil
 end
 
+-- Finding 498 (OT3-1882): THE FAR CHESTS OUR SCRIPTS COUNT, at join and before GlobalScriptsSync. A chest's
+-- contents reach this engine with its cell's state only, so after a relog boneScript (a global) counted the
+-- content default in Jeanne's shop from anywhere and ended EB_Bone; staceyScript in Vivec saw nothing in the
+-- chest at Ghostgate. The server sends our own copy of each; the store is loaded and written where it is.
+-- The adds land a frame or more later: quests.lua holds the scripts' locals back until they have.
+local farContainers = {} -- obj.id -> true
+handlers.MP_FarContainers = function(data)
+    if mp.isSystem() or type(data) ~= 'table' or type(data.c) ~= 'table' then return end
+    for _, row in ipairs(data.c) do
+        if type(row) == 'table' and type(row.cellKey) == 'string' and type(row.ref) == 'string' then
+            local obj = objects.resolveInCell(row.cellKey, row.ref)
+            if obj then
+                farContainers[obj.id] = true
+                guard.entry('FarContainers', setContainerContents, obj, row.items or {})
+            else print('[mp] far container ' .. row.ref .. ' of "' .. row.cellKey .. '" not found') end
+        end
+    end
+end
+function objects.farContainersSettled()
+    for id in pairs(farContainers) do
+        if containerRedo[id] then return false end
+        farContainers[id] = nil
+    end
+    return true
+end
+
 function objects.viewMirror(refKey)
     local s = { full = viewStats.full, deltas = viewStats.deltas, cells = viewStats.cells, off = viewStats.off,
         on = viewStats.on, members = viewStats.members, queued = #viewQueue }

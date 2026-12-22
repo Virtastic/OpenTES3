@@ -1888,6 +1888,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const droppedTalksFile = join(opts.dataDir, 'dropped-talks.json');
   { const n = quests.loadDroppedTalks(droppedTalksFile); if (n > 0) log('info', 'quests.dropped_talks_restored', { talks: n }); }
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
+  world.farContainerRefs = () => contentTable.containerReadList; // finding 498 (OT3-1882)
   setRepairTalkProbe((refKey, playerId) => quests.isDialogueHolder(refKey, playerId)); // finding 221
   world.touchTalk = (refKey, playerId) => quests.touchTalk(refKey, playerId); // OT3-1063 finding 222
   world.dialogueFightActors = (speaker, target) => contentTable.dialogueFightActors(speaker, target); // finding 055

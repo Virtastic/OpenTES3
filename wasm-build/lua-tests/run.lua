@@ -2944,6 +2944,62 @@ do
   check('a restore is not echoed back as a change', #varEvents() == 2)
 end
 
+-- Finding 498 (OT3-1882): boneScript's locals say "the haunting has begun", and it counts a chest in another
+-- cell; restored while that chest still holds its content default, it ends the quest at once.
+print('finding 498 quests.lua -- a global script\'s locals wait for the far chests it counts')
+fresh()
+package.loaded['scripts.mp.quests'] = nil
+env = stubs.install({})
+do
+  local vars = { summon = 0 }
+  env.world.mwscript.getGlobalScript = function(id) if string.lower(id) == 'bonescript' then return { isRunning = true, variables = vars } end end
+  env.mp.runningGlobalScripts = function() return { 'boneScript' } end
+  env.mp.startGlobalScript = function() end
+  local settled = false
+  local q = require('scripts.mp.quests')
+  q.init({ playerFn = function() return nil end, farContainersSettledFn = function() return settled end })
+  q.handlers.MP_GlobalScriptsSync({ running = { 'bonescript' }, vars = { bonescript = { summon = 1 } } })
+  q.tick(1)
+  check('finding 498: not restored while a far chest is still landing', vars.summon == 0, tostring(vars.summon))
+  settled = true
+  q.tick(1.1)
+  check('finding 498: restored once it has landed', vars.summon == 1, tostring(vars.summon))
+end
+
+print('finding 498 objects.lua -- MP_FarContainers writes our own copy into a chest in a cell never entered, settled once it lands')
+do
+  local savedObjects, savedWorld = package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.world']
+  package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.world'] = nil, nil
+  local e2 = stubs.install({})
+  e2.types.Weapon = e2.types.Weapon or {}
+  e2.types.Weapon.TYPE = e2.types.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local inside, loaded = {}, nil
+  local store = { resolve = function() end, getAll = function() return {} end,
+    countOf = function(_, id) return inside[id] or 0 end }
+  local chest = { id = 'jeannechest', recordId = 'com_chest_02_jeanne_u', contentFile = 'morrowind.esm', isValid = function() return true end }
+  e2.types.Actor = e2.types.Actor or {}
+  e2.types.Actor.objectIsInstance = function() return false end
+  e2.types.Container = e2.types.Container or {}
+  e2.types.Container.objectIsInstance = function(o) return o == chest end
+  e2.types.Container.content = function() return store end
+  e2.types.Container.inventory = e2.types.Container.content
+  e2.core.contentFiles = { list = { 'morrowind.esm' } }
+  e2.core.getFormId = function(_, n) return n end
+  e2.world.getObjectByFormId = function(n) if n == 338697 and loaded then return chest end end
+  e2.world.getCellByName = function(name) return { getAll = function() loaded = name; return {} end } end
+  local made = {}
+  e2.world.createObject = function(id, n)
+    return { recordId = id, count = n, isValid = function() return true end, moveInto = function() made[#made + 1] = { id, n } end }
+  end
+  local o = require('scripts.mp.objects')
+  check('finding 498: nothing pending, settled', o.farContainersSettled() == true)
+  o.handlers.MP_FarContainers({ c = { { cellKey = 'vivec, jeanne: trader', ref = 'c:338697:0', items = { { id = 'misc_dwarfbone_unique', n = 1 } } }, 'junk' } })
+  check('finding 498: the chest\'s cell is loaded to find it', loaded == 'vivec, jeanne: trader', tostring(loaded))
+  check('finding 498: the bone is on its way into it', #made == 1 and made[1][1] == 'misc_dwarfbone_unique' and made[1][2] == 1, tostring(#made))
+  check('finding 498: not settled until it lands', o.farContainersSettled() == false)
+  package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.world'] = savedObjects, savedWorld
+end
+
 -- ============================================================ quests.lua: the server's script-class table (OT3-282)
 print('quests.lua -- the checked-in table loads first; MP_ScriptClasses replaces it once, whole, on its last part')
 fresh()

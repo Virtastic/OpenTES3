@@ -1611,6 +1611,8 @@ local function restoreScriptVars(now)
         pendingScriptVars = {}
         return
     end
+    -- Finding 498 (OT3-1882): "the haunting has begun" beside a chest not yet filled is "the bone was taken".
+    if deps and deps.farContainersSettledFn and not deps.farContainersSettledFn() then return end
     for id, vars in pairs(pendingScriptVars) do
         local script = globalScriptOf(id)
         local okR, running = pcall(function() return script and script.isRunning end)

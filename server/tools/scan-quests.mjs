@@ -488,6 +488,37 @@ export function memberWrites(placed, scripts, classes) {
   return out;
 }
 
+/** Finding 498 (OT3-1882): container-reads.json -- cellKey -> refKey -> [items]: the placed containers a
+ *  CLIENT-class (or both) script counts from ANOTHER cell (`"com_chest_02_jeanne_u"->GetItemCount
+ *  "misc_dwarfbone_unique"` in boneScript, a dialogue-started global; staceyScript in Vivec for the
+ *  chest at Ghostgate). Each character has their own copy of a container (OT3-82) and their engine is
+ *  given it with its cell's state only, so after a relog such a count reads the content default. The
+ *  server sends the character's copy of these at join, before the scripts start. */
+export function containerReads(placed, scripts, classes, kinds) {
+  const byObj = new Map(); // object id -> [refKey, cell][]
+  for (const [refKey, p] of placed) if (p.cell) (byObj.get(p.id) ?? byObj.set(p.id, []).get(p.id)).push([refKey, p.cell]);
+  const out = {};
+  for (const [id, text] of scripts) {
+    const row = classes[id];
+    if (row?.run !== 'client' && row?.run !== 'both') continue;
+    const own = row.attachedTo ?? [];
+    if (own.length === 0 && !(row.classes ?? []).includes('global')) continue;
+    const from = own.length === 0 ? undefined : new Set(own.flatMap((o) => (byObj.get(o) ?? []).map(([, c]) => c)));
+    for (const raw of text.split(/\r?\n/)) {
+      for (const m of stripComment(raw).toLowerCase().matchAll(/(?:"([^"]+)"|([a-z_][\w']*))\s*->\s*\(?\s*getitemcount\s*,?\s*(?:"([^"]+)"|([^\s,"()]+))/g)) {
+        const obj = m[1] ?? m[2], item = m[3] ?? m[4];
+        if (kinds.get(obj) !== 'CONT' || own.includes(obj)) continue;
+        for (const [refKey, cell] of byObj.get(obj) ?? []) {
+          if (from && ![...from].some((c) => c !== cell)) continue; // the reader stands in the chest's own cell only
+          const items = ((out[cell] ??= {})[refKey] ??= []);
+          if (!items.includes(item)) { items.push(item); items.sort(); }
+        }
+      }
+    }
+  }
+  return out;
+}
+
 export function memberGatedSelfToggle(text) {
   const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
   const locals = new Set(), set = new Set(), gates = new Set();
@@ -2678,6 +2709,8 @@ export function scan(files, opts = {}) {
   const memberReadRefs = memberReads(db.placed, db.scripts, classes); // finding 117 (OT3-1580)
   report.memberReads = Object.values(memberReadRefs).reduce((n, c) => n + Object.keys(c).length, 0);
   const memberWriteRefs = memberWrites(db.placed, db.scripts, classes); // finding 130 (OT3-1594)
+  const contReads = containerReads(db.placed, db.scripts, classes, db.kinds); // finding 498 (OT3-1882)
+  report.containerReads = Object.values(contReads).reduce((n, c) => n + Object.keys(c).length, 0);
   const clientLocals = clientLocalRefs(db.placed, classes); // finding 185
   report.clientLocalRefs = Object.values(clientLocals).reduce((n, c) => n + Object.keys(c).length, 0);
   report.memberWrites = Object.values(memberWriteRefs).reduce((n, w) => n + Object.values(w).reduce((m, c) => m + Object.keys(c).length, 0), 0);
@@ -2707,7 +2740,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, clientLocals, blessings, menuWaits, statRaises, sales, speakers, souls, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, containerReads: contReads, clientLocals, blessings, menuWaits, statRaises, sales, speakers, souls, stashes, globalDefaults, report };
 }
 
 /*
@@ -3015,6 +3048,7 @@ export function writeTables(outDir, t) {
   if (t.guards) w('guard-refs.json', t.guards); // OT3-780 (optional for the server)
   if (t.memberReads) w('member-reads.json', t.memberReads); // finding 117, OT3-1580 (optional for the server)
   if (t.memberWrites) w('member-writes.json', t.memberWrites); // finding 130, OT3-1594 (optional for the server)
+  if (t.containerReads) w('container-reads.json', t.containerReads); // finding 498, OT3-1882 (optional for the server)
   if (t.clientLocals) w('client-local-refs.json', t.clientLocals); // finding 185 (optional for the server)
   if (t.blessings) w('blessing-refs.json', t.blessings); // OT3-945 (optional for the server)
   if (t.menuWaits) w('menu-locals.json', t.menuWaits); // finding 171 (optional for the server)
