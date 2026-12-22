@@ -5321,6 +5321,157 @@ do
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
 end
 
+print('OT3-1063 findings 456-458: a friend\'s copy keeps up, stands where they stand, and gets back on their floor')
+do
+  -- The real puppet.lua, steering a body that moves as the engine moves one: control x its OWN stats'
+  -- speed, capped at 1.25 (character.cpp). The friend's poses are made every 66 ms (15 Hz) or as asked
+  -- and arrive ~60-90 ms late. A snap puts the body where it asked, as global.lua's teleport does.
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.animation', 'openmw.nearby', 'scripts.mp.interp' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local a1 = math.atan
+  math.atan = function(y, x) if x then return math.atan2(y, x) end return a1(y) end
+  local function v3(x, y, z) return setmetatable({ x = x, y = y, z = z }, { __sub = function(p, q) return v3(p.x - q.x, p.y - q.y, p.z - q.z) end,
+    __index = { length = function(p) return math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) end } }) end
+  -- o: path(t) -> y, z; copyAth, fps, tier, every (s between poses), secs, groundZ(y, z) -> z the body stands at,
+  -- swim (the body swims: half its run speed). Returns { p50, max, snaps = { why -> n }, last }: gaps after 4 s.
+  local function sim(o)
+    local now, snaps, order = 0, {}, {}
+    local spd = { base = 40, damage = 0, modifier = 0 }
+    local me = { controls = {}, position = v3(0, 0, 0), object = {}, enableAI = function() end }
+    me.rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end }
+    local walk = function() return 100 + spd.base - spd.damage + spd.modifier end -- retail fMin/MaxWalkSpeed 100 / 200
+    local run = function() return walk() * (1.75 + (o.copyAth or 5) / 100) end    -- fBaseRunMultiplier, fAthleticsRunBonus
+    local barOf = { base = 40, current = 40, modifier = 0 }
+    local bar = function() return barOf end
+    local maxSpeed = function() return (me.controls.run and run() or walk()) * (o.swim and 0.5 or 1) end
+    package.loaded['openmw.core'] = { getRealTime = function() return now end, sound = { playSound3d = function() end },
+      getGMST = function(n) return ({ fMinWalkSpeed = 100, fMaxWalkSpeed = 200 })[n] end,
+      sendGlobalEvent = function(name, d)
+        if name ~= 'mpSnapRequest' then return end
+        snaps[d.why] = (snaps[d.why] or 0) + 1; order[#order + 1] = now
+        me.position = v3(d.x, d.y, d.z)
+      end }
+    package.loaded['openmw.self'] = me
+    package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }, getStance = function() return 0 end,
+      setStance = function() end, getRunSpeed = run, getWalkSpeed = walk, getMaxSpeed = maxSpeed,
+      isSwimming = function() return o.swim == true end, activeEffects = function() return { getEffect = function() return nil end } end,
+      stats = { attributes = { speed = function() return spd end },
+        dynamic = { health = bar, magicka = bar, fatigue = bar } },
+      EQUIPMENT_SLOT = { CarriedRight = 16 }, getEquipment = function() return nil end },
+      Creature = { objectIsInstance = function() return false end }, Weapon = { objectIsInstance = function() return false end, TYPE = {} } }
+    package.loaded['openmw.interfaces'] = {}
+    package.loaded['openmw.mp'] = mpStub({ set = function() end })
+    package.loaded['openmw.animation'] = { PRIORITY = { Weapon = 5, WeaponLowerBody = 1 }, BONE_GROUP = { LowerBody = 0, Torso = 1, LeftArm = 2, RightArm = 3 },
+      hasGroup = function() return true end, playBlended = function() end }
+    package.loaded['openmw.nearby'] = { actors = {}, players = {} }
+    package.loaded['scripts.mp.interp'] = nil
+    local fr = dofile('./openmw/files/data/scripts/mp/puppet.lua')
+    fr.engineHandlers.onInit({ playerId = 7 })
+    local dt, secs, every = 1 / (o.fps or 60), o.secs or 30, o.every or 0.066
+    local made, statsAt, gaps, seed = 0, 0, {}, 7
+    local pending = {}
+    while now < secs do
+      while made <= now do
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        local y, z = o.path(made)
+        pending[#pending + 1] = { at = made + 0.06 + 0.03 * (seed / 2147483648), y = y, z = z or 0 }
+        made = made + every
+      end
+      while pending[1] and pending[1].at <= now do
+        local e = table.remove(pending, 1)
+        fr.eventHandlers.MP_Pose({ x = 0, y = e.y, z = e.z, yaw = 0, pitch = 0, flags = o.flags or 1, t = now, tier = o.tier })
+      end
+      if now >= statsAt then -- the 1 Hz bars carry the friend's BASE Speed, and nothing of what adds to it
+        statsAt = now + 1
+        fr.eventHandlers.MP_Stats({ id = 7, hp = { c = 40, b = 40 }, mp = { c = 40, b = 40 }, ft = { c = 200, b = 200 }, speed = 40 })
+      end
+      fr.engineHandlers.onUpdate(dt)
+      local mv = math.max(-1.25, math.min(1.25, me.controls.movement or 0))
+      local y, z = me.position.y + mv * maxSpeed() * dt, me.position.z
+      if o.groundZ then z = o.groundZ(y, z, now) end
+      me.position = v3(0, y, z)
+      if now > (o.from or 4) then
+        local ty, tz = o.path(now)
+        gaps[#gaps + 1] = math.sqrt((ty - y) ^ 2 + ((tz or 0) - z) ^ 2)
+      end
+      now = now + dt
+    end
+    local lastGap = gaps[#gaps]
+    table.sort(gaps)
+    return { p50 = gaps[math.ceil(#gaps / 2)], max = gaps[#gaps], snaps = snaps, last = lastGap, at = order, base = spd.base }
+  end
+  local function said(r)
+    local w = {}
+    for k, n in pairs(r.snaps) do w[#w + 1] = k .. ' ' .. n end
+    table.sort(w)
+    return string.format('p50 %.0f max %.0f last %.0f; snaps: %s', r.p50, r.max, r.last, table.concat(w, ', '))
+  end
+  local function runSpeed(speed, ath) return (100 + speed) * (1.75 + ath / 100) end
+
+  -- 456. The copy gets the friend's BASE Speed; their Athletics and any Speed bonus were left out, so a
+  -- friend more than 1.25x faster ran away from it and it was teleported at every 256 u (live, nine
+  -- days: one player's friend hit that snap in 8-21% of the ten-second windows).
+  local base = sim({ path = function(t) return runSpeed(40, 5) * t end })
+  check('control: a friend as fast as the copy is followed without a snap', not base.snaps.distance and base.p50 < 80, said(base))
+  for _, c in ipairs({ { 'with Athletics 70', runSpeed(40, 70) }, { 'on a +50 Speed potion', runSpeed(90, 5) },
+    { 'in the Boots of Blinding Speed (+200)', runSpeed(240, 30) } }) do
+    local r = sim({ path = function(t) return c[2] * t end })
+    -- the newest pose is ~75 ms old and drawn ~100 ms behind: 0.3 s of their run is the bound
+    check('456: a friend ' .. c[1] .. ' is followed, not teleported after',
+      not r.snaps.distance and r.max < c[2] * 0.3, said(r))
+  end
+  local lowFps = sim({ fps = 20, path = function(t) return runSpeed(40, 70) * t end })
+  check('456: ...and at 20 fps', not lowFps.snaps.distance and lowFps.max < 100 * 1.2, said(lowFps))
+  local swim = sim({ swim = true, path = function(t) return runSpeed(40, 70) * 0.55 * t end })
+  check('456: ...and a friend who swims faster than the copy', not swim.snaps.distance and swim.max < 100, said(swim))
+  local after = sim({ path = function(t) return t < 10 and runSpeed(240, 30) * t or runSpeed(240, 30) * 10 + 140 * (t - 10) end, from = 14 })
+  check('456: once they walk again the copy walks with them', after.max < 60 and not after.snaps.wedged, said(after))
+
+  -- 457. Beyond the near tier the copy only moves by a 1024 (mid) or 2048 u (far) snap, so a friend who
+  -- stopped was drawn that far from where they stood for as long as they stood there (live: 550, 587,
+  -- 624, 776 and 1372 u, up to 30 s at a time).
+  for _, c in ipairs({ { 1, 'mid', 0.2 }, { 2, 'far', 1.0 } }) do
+    local r = sim({ tier = c[1], every = c[3], secs = 20, from = 12, path = function(t) return 150 * math.min(t, 6) end })
+    check('457: a friend who stopped in the ' .. c[2] .. ' tier is drawn where they stand', r.max <= 64, said(r))
+    check('457: ...for one reposition, not a stream of them (' .. c[2] .. ')', #r.at <= 3, said(r))
+  end
+  local mid = sim({ tier = 1, every = 0.2, secs = 30, path = function(t) return 150 * t end })
+  check('457: a friend who keeps walking there costs no more repositions than before', #mid.at <= 6, said(mid))
+  do
+    local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    local s, e = g:find('local function nearCutoff(nearR2, maxNear, count)', 1, true), nil
+    local d2, near = {}, {}
+    if s then e = select(2, g:find('\nend\n', s, true)) end
+    local cut = s and (loadstring or load)('local d2Buf, nearBuf = ...; ' .. g:sub(s, e) .. ' return nearCutoff')(d2, near)
+    check('457: the tier test found nearCutoff', type(cut) == 'function')
+    check('457: with the crowd cap on, the nearest friends are walked out to the mid radius',
+      g:find('nearCutoff(maxNear > 0 and midR2 or nearR2, maxNear, count)', 1, true) ~= nil)
+    if type(cut) == 'function' then
+      d2[1] = 6000 ^ 2
+      check('457: ...one friend 6000 u away is walked', cut(8192 ^ 2, 12, 1) >= d2[1])
+      for i = 1, 20 do d2[i] = (1000 + i * 300) ^ 2 end
+      check('457: ...and a crowd of 20 still only gets the 12 nearest', cut(8192 ^ 2, 12, 20) == d2[12])
+    end
+  end
+
+  -- 458. A friend's copy was only ever judged on the FLAT gap (an NPC's is judged in 3D, OT3-903). One
+  -- that fell off a bridge, or under a ledge the friend jumped onto, walked along beneath them for good.
+  local bridge = sim({ secs = 14, path = function(t) return 150 * t, 200 end, flags = 0,
+    groundZ = function(_, z, t) return (t > 5 and t < 5.05) and 0 or z end }) -- it slips off at 5 s, once
+  check('458: a copy that fell off the bridge its friend is on is put back on it', bridge.last < 100, said(bridge))
+  local still = sim({ secs = 12, path = function() return 0, 150 end, flags = 0, groundZ = function(_, z, t) return t < 3 and 0 or z end })
+  check('458: ...and a friend standing on a ledge above their copy', still.last < 24, said(still))
+  local hop = sim({ secs = 12, flags = 0, path = function(t) local k = t % 2; return 0, k < 1.6 and 400 * k * (1.6 - k) or 0 end,
+    groundZ = function() return 0 end })
+  check('458: a friend who jumps on the spot is not chased into the air', not hop.snaps.floor, said(hop))
+  local ghostLift = sim({ secs = 40, flags = 0, path = function() return 0, 200 end, groundZ = function() return 0 end })
+  check('458: a floor this screen does not have (a lift that did not come) is tried less and less often, not every second',
+    (ghostLift.snaps.floor or 0) >= 1 and (ghostLift.snaps.floor or 0) <= 6, said(ghostLift))
+  math.atan = a1
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+end
+
 print('OT3-840 a puppet out of view takes no poses: walking in never snaps it to another cell\'s stream (s810)')
 do
   -- brallionScript's PositionCell moved our Brallion to Fara's (inactive) while the Great Market's

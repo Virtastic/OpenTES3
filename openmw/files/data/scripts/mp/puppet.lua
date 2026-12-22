@@ -101,6 +101,83 @@ end
 local FAR_GAP = 128
 local FAR_SNAP_S = 2.0
 local farSince = nil
+-- OT3-1063 finding 456: AS FAST AS THE FRIEND, WHATEVER MAKES THEM FAST. The bars carry a friend's
+-- BASE Speed (backlog 134) and nothing else that sets a pace: not their Athletics (a run is walk x
+-- (1.75 + Athletics / 100)), not a potion, a spell or the Boots of Blinding Speed. A friend more than
+-- PUPPET_MAX_SPEED faster than this body ran away from it and it was teleported after them at every
+-- 256 u (live, nine days: in 8-21% of one player's ten-second windows). The stream already says how
+-- fast they go: when it has outrun this body's own top speed for PACE_S straight, the body's Speed
+-- is raised to it (this screen's copy only; nothing of it goes on the wire). Never lowered again: the
+-- controls are a fraction of the top speed, so a slower friend is simply a smaller fraction.
+-- (One table, `friend`, for findings 456-458: onUpdate is at Lua 5.1's limit of 60 upvalues.)
+local friend = {
+    PACE_S = 0.3,
+    PACE_MAX = 1500, -- u/s: past anything a player runs or flies; a glitch in the stream is not a pace
+    paceExtra = 0, -- Speed points this body needs on top of `statSpeed`, the base Speed the bars say
+}
+function friend.applySpeed()
+    pcall(function()
+        local sp = types.Actor.stats.attributes.speed(self)
+        friend.statSpeed = friend.statSpeed or sp.base
+        local want = friend.statSpeed + friend.paceExtra
+        if sp.base ~= want then sp.base = want end
+    end)
+end
+-- `v`: how fast the friend goes; `top`: how fast this body can. Returns the top speed to steer with.
+function friend.keepPace(now, v, top)
+    if v <= top or v > friend.PACE_MAX then friend.paceSince = nil; return top end
+    if not friend.paceSince then friend.paceSince, friend.paceSum, friend.paceN = now, 0, 0 end
+    friend.paceSum, friend.paceN = friend.paceSum + v, friend.paceN + 1
+    if now - friend.paceSince < friend.PACE_S then return top end
+    local mean = friend.paceSum / friend.paceN
+    friend.paceSince = nil
+    local okS, cur = pcall(function() local sp = types.Actor.stats.attributes.speed(self); return sp.modified or sp.base end)
+    if not okS or type(cur) ~= 'number' then return top end
+    local lo, hi = tonumber(core.getGMST('fMinWalkSpeed')) or 100, tonumber(core.getGMST('fMaxWalkSpeed')) or 200
+    if hi <= lo then return top end
+    -- walk = lo + Speed / 100 x (hi - lo), and a run or a swim is a multiple of it
+    friend.paceExtra = friend.paceExtra + (mean / top - 1) * (lo * 100 / (hi - lo) + cur)
+    friend.applySpeed()
+    return mean
+end
+-- OT3-1063 finding 458: THE FLOOR UNDER A FRIEND. A friend's copy is exempt from the far-gap snap (a
+-- slow link trails flat, s172 #180), and stuck and wedged read the flat gap too: a copy that slipped
+-- off a bridge, or stood under the ledge its friend had jumped onto, walked along underneath them for
+-- good, up to 256 u down. A friend on the level (not mid-jump, falling or climbing) FLOOR_GAP or more
+-- above or below their copy for FLOOR_S is on another floor: ask for the spot. When that does not
+-- hold (a lift that never came on this screen) the wait doubles, so the copy does not pop every second.
+friend.FLOOR_GAP = 48
+friend.FLOOR_S = 1.0
+friend.FLOOR_S_MAX = 16.0
+friend.floorWait = friend.FLOOR_S
+-- `dz`: friend above (+) or below (-) the body; `vz`: how fast they climb. True: ask for the spot.
+function friend.offFloor(now, dz, vz)
+    if math.abs(dz) <= friend.FLOOR_GAP or math.abs(vz or 0) >= 20 then friend.floorSince = nil; return false end
+    friend.floorSince = friend.floorSince or now
+    if now - friend.floorSince <= friend.floorWait then return false end
+    local again = friend.floorAt and now - friend.floorAt < friend.floorWait + 5
+    friend.floorWait = again and math.min(friend.FLOOR_S_MAX, friend.floorWait * 2) or friend.FLOOR_S
+    friend.floorSince, friend.floorAt = nil, now
+    return true
+end
+-- OT3-1063 finding 457: A FRIEND WHO STOPPED IS DRAWN WHERE THEY STOPPED. Past the near tier the
+-- body only moves by the tier's distance snap, so one who stood still was drawn up to 1024 u (mid) or
+-- 2048 u (far) from where they stood, for as long as they stood there (live: 550-1372 u, 30 s). One
+-- reposition when they come to rest; repositioning stays rare, as the tiers intend. At rest = the
+-- newest pose has not moved (a pose is relayed when it changes, so a silent stream is a friend at rest
+-- too). Three tries a stop: a spot that does not hold is not asked for again until they move.
+friend.SETTLE_GAP = 48
+friend.SETTLE_S = 1.0
+-- `nw`: the newest pose; `gap`: how far the body is. The caller counts a try once its snap was sent.
+function friend.settled(now, nw, gap)
+    if not (nw and nw.x) then return false end
+    local r = friend.rest
+    if not r or (nw.x - r.x) ^ 2 + (nw.y - r.y) ^ 2 + (nw.z - r.z) ^ 2 > 16 * 16 then
+        friend.rest = { x = nw.x, y = nw.y, z = nw.z, since = now, tries = 0 }
+        return false
+    end
+    return now - r.since > friend.SETTLE_S and r.tries < 3 and gap > friend.SETTLE_GAP
+end
 local IDLE_TIMEOUT = 1.0 -- no snapshots this long -> stand still
 local SNAP_COOLDOWN = 1.0 -- let a requested teleport land before asking again
 
@@ -363,12 +440,13 @@ end
 
 local bit, shortestArc = shared.bit, shared.shortestArc
 
+-- True when the request went out (false: the last one is still landing).
 local function requestSnap(target, why, force)
     local now = core.getRealTime()
     -- `force` skips the cooldown for the first placement only (see placed, below): there is
     -- no previous teleport to let land, and losing this one to a cooldown left over from a
     -- past life of this script is exactly the case we cannot afford to miss.
-    if not force and now - lastSnapReq < (SNAP_COOLDOWN_BY_TIER[tier] or SNAP_COOLDOWN) then return end
+    if not force and now - lastSnapReq < (SNAP_COOLDOWN_BY_TIER[tier] or SNAP_COOLDOWN) then return false end
     lastSnapReq = now
     -- obj: WHICH body is asking (480). The id alone named whichever body global.lua
     -- currently tracks for this player, and that is not always this one: a despawn while a
@@ -376,6 +454,7 @@ local function requestSnap(target, why, force)
     -- stale target 16k units away, and every snap it asked for was applied to the successor.
     core.sendGlobalEvent('mpSnapRequest',
         { id = playerId, actorKey = actorKey, obj = self.object, x = target.x, y = target.y, z = target.z, yaw = target.yaw, why = why })
+    return true
 end
 
 -- M2: equip once the items granted by global.lua land (shared.equipWhenReady).
@@ -662,6 +741,18 @@ local function glowTick(now)
     refreshGlow(now)
 end
 
+-- OT3-278: how far the drawn body is from the newest pose we hold (player puppets only).
+local function sampleDrift(now, pos)
+    if not drift then return end
+    local nw = interp.buf[#interp.buf]
+    if nw and nw.x then
+        local ex, ey, ez = nw.x - pos.x, nw.y - pos.y, (nw.z or pos.z) - pos.z
+        Drift.sample(drift, now, math.sqrt(ex * ex + ey * ey + ez * ez), interp:delay())
+    end
+    local sum = Drift.flush(drift, now)
+    if sum and sum.n > 0 then core.sendGlobalEvent('mpPuppetDrift', { id = playerId, sum = sum }) end
+end
+
 local function onUpdate(dt)
     -- OT3-278: the helpers beside the motion run isolated: one that throws every frame is said
     -- (rate-limited) and the body still follows its poses.
@@ -739,16 +830,7 @@ local function onUpdate(dt)
     jumpPrimed = true
 
     local pos = self.position
-    -- OT3-278: how far the drawn body is from the newest pose we hold (player puppets only).
-    if drift then
-        local nw = interp.buf[#interp.buf]
-        if nw and nw.x then
-            local ex, ey, ez = nw.x - pos.x, nw.y - pos.y, (nw.z or pos.z) - pos.z
-            Drift.sample(drift, now, math.sqrt(ex * ex + ey * ey + ez * ez), interp:delay())
-        end
-        local sum = Drift.flush(drift, now)
-        if sum and sum.n > 0 then core.sendGlobalEvent('mpPuppetDrift', { id = playerId, sum = sum }) end
-    end
+    sampleDrift(now, pos)
     local dx, dy = target.x - pos.x, target.y - pos.y
     local dz = target.z - pos.z
     local dist2d = math.sqrt(dx * dx + dy * dy)
@@ -775,6 +857,10 @@ local function onUpdate(dt)
     -- skipping the steering below is what stops the engine simulating it every frame.
     if tier ~= TIER_NEAR then
         zeroControls()
+        -- Finding 457: one reposition once the friend has come to rest (NPC poses carry no tier).
+        if actorKey == nil and friend.settled(now, interp.buf[#interp.buf], dist3d) and requestSnap(target, 'settle') then
+            friend.rest.tries = friend.rest.tries + 1
+        end
         -- The stuck detector only means something for an actor we are steering; leaving it
         -- armed across a tier change makes a promoted puppet fire a bogus snap immediately.
         stuckSince = nil
@@ -782,6 +868,13 @@ local function onUpdate(dt)
         farSince = nil
         return
     end
+
+    local flying = false -- levitating or swimming: steered in 3D below (finding 380)
+    pcall(function()
+        local okS, sw = pcall(types.Actor.isSwimming, self)
+        local lev = types.Actor.activeEffects(self):getEffect('levitate')
+        flying = (okS and sw == true) or (lev ~= nil and (lev.magnitude or 0) > 0)
+    end)
 
     -- OT3-903: an NPC/creature copy is judged in 3D (Interp.farGap): one under its holder's
     -- floor is as far off as one across the room, and must not park there.
@@ -833,6 +926,12 @@ local function onUpdate(dt)
         end
     else
         farSince = nil
+    end
+
+    -- Finding 458 (friend.offFloor). Not for a body that flies or swims: it is steered in 3D (380).
+    if actorKey == nil and not flying and friend.offFloor(now, dz, vz) then
+        print(string.format('[mp] puppet off its friend\'s floor: dz %.0f, flat %.0f (%s)', dz, dist2d, tostring(playerId)))
+        requestSnap(target, 'floor')
     end
 
     -- Stuck: steering toward a moving target without progressing (wedged on geometry). Only
@@ -914,6 +1013,8 @@ local function onUpdate(dt)
     -- slaughterfish for the wrong fraction, and it overshot and oscillated round its path.
     local speedOf = self.controls.run and types.Actor.getRunSpeed or types.Actor.getWalkSpeed
     if types.Actor.getMaxSpeed and types.Creature and types.Creature.objectIsInstance(self) then speedOf = types.Actor.getMaxSpeed end
+    -- A friend's swimming or flying copy too (finding 456): its run speed is about twice its swim speed.
+    if types.Actor.getMaxSpeed and flying and actorKey == nil then speedOf = types.Actor.getMaxSpeed end
     local okT, top = pcall(speedOf, self)
     if not okT or type(top) ~= 'number' or top <= 0 then top = 150 end
     -- OT3-1082: ...AND ITS GAIT'S. A creature's run covers its formula speed x the run animation's
@@ -931,6 +1032,7 @@ local function onUpdate(dt)
         end
         top = top * g
     end
+    if actorKey == nil then top = friend.keepPace(now, flying and math.sqrt(tgtV * tgtV + (vz or 0) ^ 2) or tgtV, top) end
     local cx, cy = vx, vy
     if steering then cx, cy = vx + dx / math.max(CATCHUP_S, dt or 0), vy + dy / math.max(CATCHUP_S, dt or 0) end
     -- OT3-1063 finding 380: A LEVITATING OR SWIMMING COPY MOVES IN 3D. The engine moves it along its
@@ -938,12 +1040,6 @@ local function onUpdate(dt)
     -- left the copy on the floor until the 256 u distance snap, then it snapped up every second;
     -- a friend diving showed a body swimming level above them. Steer the vertical rate and gap
     -- too, and hold the pitch that carries it (the friend's own pitch when they fly where they look).
-    local flying = false
-    pcall(function()
-        local okS, sw = pcall(types.Actor.isSwimming, self)
-        local lev = types.Actor.activeEffects(self):getEffect('levitate')
-        flying = (okS and sw == true) or (lev ~= nil and (lev.magnitude or 0) > 0)
-    end)
     local fwd, side, flyPitch
     if flying then
         local cz = vz or 0
@@ -1199,12 +1295,8 @@ return guard.script({
             end)
             -- Speed is the one attribute the body needs: on the template's Speed a fast
             -- friend's puppet fell 128 units behind and teleported (backlog 134).
-            if data.speed then
-                pcall(function()
-                    local sp = types.Actor.stats.attributes.speed(self)
-                    if sp.base ~= data.speed then sp.base = data.speed end
-                end)
-            end
+            -- Finding 456: plus whatever the stream showed this body needs to keep up (keepPace).
+            if type(data.speed) == 'number' then friend.statSpeed = data.speed; friend.applySpeed() end
         end,
         -- M4: authoritative death from the holder. Zero health so the engine plays the
         -- death animation locally; puppet steering stops.

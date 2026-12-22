@@ -2771,7 +2771,12 @@ local eventHandlers = {
             end
         end
         local maxNear = tiered and (f.lodNearMaxAvatars or 0) or 0
-        local cutoff = nearCutoff(nearR2, maxNear, count)
+        -- OT3-1063 finding 457: WITH THE CROWD CAP ON, THE CAP IS THE BOUND, so the nearest K are
+        -- walked out to the MID radius: two friends 5000 u apart saw each other hop 1024 u at a
+        -- time. The cost is at most the K bodies a crowd in the near radius already costs; the mid
+        -- stream (5 Hz) is walked over its own interval (interp.lua). Without a cap the near radius
+        -- governs, as before.
+        local cutoff = nearCutoff(maxNear > 0 and midR2 or nearR2, maxNear, count)
 
         -- Pass 2: tier and route. `nearLeft` enforces the cap EXACTLY. The cutoff alone
         -- does not: it is the K-th smallest distance and the test is `d2 <= cutoff`, so
