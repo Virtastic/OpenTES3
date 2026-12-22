@@ -128,6 +128,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -1826,6 +1827,7 @@ namespace
     void flushKeepReplays();
     void dropKeepReplay(omw::wg::keep::Record& r);
     void sweepSharedBlocks(); // OT3-1029 (round 13)
+    void sweepKeptDraws(); // OT3-1875
 
     // ---- the recorder ----------------------------------------------------------------------------
     struct Recorder
@@ -2037,6 +2039,7 @@ namespace
             endFrame();
             frame = f;
             ++gKeepFrame; // OT3-1029 (round 11): the kept draws' per-frame memos start over
+            sweepKeptDraws(); // OT3-1875 (before the blocks they share)
             sweepSharedBlocks(); // OT3-1029 (round 13)
             ++gKeepSerial;
             applyOcclusionResults(); // WG7: finished readbacks, for the next cull's getVisibleRatio
@@ -4162,8 +4165,8 @@ namespace
         }
         ~RecorderCallback() override
         {
-            for (std::size_t i = 0; i < mKeepCount; ++i) // OT3-1029 (round 11): never replayed once the drawable goes
-                dropKeepReplay(mKeep[i]->record);
+            keepOwners().remove(this);
+            mKeep.forEach([](KeepSlot& slot) { dropKeepReplay(slot.record); }); // never replayed once the drawable goes
         }
 
         void drawImplementation(osg::RenderInfo& info, const osg::Drawable* drawable) const override
@@ -4210,41 +4213,66 @@ namespace
 
         // OT3-1029 (round 11): the kept-draw record of this drawable's next leaf with this chain structure in
         // `camera`'s pass this frame (a drawable drawn under several states, by several cameras, or several
-        // times under one state has one each, up to kSlots; a new one takes the least recently used slot not
-        // taken this frame). Null: none (or none free). The keys sit together, apart from the records.
-        static constexpr std::size_t kSlots = 8;
-        KeepSlot* keepSlot(std::uint64_t structure, const osg::Camera* camera, bool create) const
+        // times under one state has one each: wg_keep.hpp SlotTable). Null: none.
+        KeepSlot* keepSlot(std::uint64_t structure, const osg::Camera* camera) const
         {
-            for (std::size_t i = 0; i < mKeepCount; ++i)
+            if (mKeep.size() == 0)
+                keepOwners().add(this);
+            return mKeep.take(structure, camera, gKeepFrame, [&](KeepSlot& slot) {
+                flushKeepReplay(slot.record);
+                slot.structure = structure;
+                slot.record.valid = false;
+                slot.scene.valid = false;
+                slot.backoff = omw::wg::keep::Backoff();
+            });
+        }
+
+        // OT3-1875: the drawables with records. Those of leaves not drawn for kKeepAge frames go (a record is
+        // several KiB: a cell walked out of kept all of its until its meshes left the resource cache), an
+        // eighth of the drawables every 8 frames. Locked: a drawable may be freed on the unref thread.
+        static constexpr std::uint64_t kKeepAge = 120;
+        struct KeepOwners
+        {
+            std::mutex mutex;
+            std::vector<const RecorderCallback*> list;
+            void add(const RecorderCallback* cb)
             {
-                SlotKey& k = mKeys[i];
-                if (k.structure == structure && k.camera == camera && k.seen != gKeepFrame)
-                {
-                    k.seen = gKeepFrame;
-                    return mKeep[i].get();
-                }
+                const std::lock_guard<std::mutex> lock(mutex);
+                if (cb->mOwnerAt != kNoOwner)
+                    return;
+                cb->mOwnerAt = list.size();
+                list.push_back(cb);
             }
-            if (!create)
-                return nullptr;
-            std::size_t pick = mKeepCount;
-            if (mKeepCount < kSlots)
-                mKeep[mKeepCount++] = std::make_unique<KeepSlot>();
-            else
+            void remove(const RecorderCallback* cb)
             {
-                for (std::size_t i = 0; i < kSlots; ++i)
-                    if (mKeys[i].seen != gKeepFrame && (pick == kSlots || mKeys[i].seen < mKeys[pick].seen))
-                        pick = i;
-                if (pick == kSlots)
-                    return nullptr;
+                const std::lock_guard<std::mutex> lock(mutex);
+                if (cb->mOwnerAt == kNoOwner)
+                    return;
+                list[cb->mOwnerAt] = list.back();
+                list[cb->mOwnerAt]->mOwnerAt = cb->mOwnerAt;
+                list.pop_back();
+                cb->mOwnerAt = kNoOwner;
             }
-            KeepSlot* slot = mKeep[pick].get();
-            flushKeepReplay(slot->record);
-            mKeys[pick] = SlotKey{ structure, camera, gKeepFrame };
-            slot->structure = structure;
-            slot->record.valid = false;
-            slot->scene.valid = false;
-            slot->backoff = omw::wg::keep::Backoff();
-            return slot;
+        };
+        static KeepOwners& keepOwners()
+        {
+            static KeepOwners* const owners = new KeepOwners; // never destroyed: drawables may outlive it at exit
+            return *owners;
+        }
+        static void sweepKept()
+        {
+            if (gKeepFrame & 7)
+                return;
+            // Freed after the lock: what a record holds may be the last reference to another drawable.
+            std::vector<std::unique_ptr<KeepSlot>> gone;
+            {
+                KeepOwners& owners = keepOwners();
+                const std::lock_guard<std::mutex> lock(owners.mutex);
+                for (std::size_t i = (gKeepFrame >> 3) & 7; i < owners.list.size(); i += 8)
+                    owners.list[i]->mKeep.sweep(gKeepFrame, kKeepAge, gone);
+            }
+            for (const auto& slot : gone)
+                flushKeepReplay(slot->record);
         }
 
         // OT3-1029 (round 11): the drawable's geometry stamp, once a pass (its leaves in the pass share it).
@@ -4262,17 +4290,16 @@ namespace
         osg::ref_ptr<osg::Drawable::DrawCallback> mOriginal;
         const bool mReadback;
         osg::ref_ptr<const osg::StateSet> mLeaf;
-        struct SlotKey
-        {
-            std::uint64_t structure = 0;
-            const osg::Camera* camera = nullptr;
-            std::uint64_t seen = ~0ull; // the keep frame it was taken in (then the least recently used)
-        };
-        mutable std::array<SlotKey, kSlots> mKeys{};
-        mutable std::array<std::unique_ptr<KeepSlot>, kSlots> mKeep{};
-        mutable std::size_t mKeepCount = 0;
+        mutable omw::wg::keep::SlotTable<KeepSlot> mKeep;
+        static constexpr std::size_t kNoOwner = ~std::size_t(0);
+        mutable std::size_t mOwnerAt = kNoOwner; // in KeepOwners::list
         mutable std::uint64_t mStampSerial = ~0ull, mStamp = 0;
     };
+
+    void sweepKeptDraws()
+    {
+        RecorderCallback::sweepKept();
+    }
 
     // OT3-983: the drawable's callback as the recorder's, or null. Called twice per culled drawable
     // per cull (every camera: shadow cascades, water, the scene): RecorderCallback is final, so its
@@ -4460,7 +4487,7 @@ namespace
         const omw::wg::keep::Chain& chain = keepChain(leaf._parent);
         if (chain.overflow)
             return false;
-        KeepSlot* slot = cb->keepSlot(chain.structure, camera, true);
+        KeepSlot* slot = cb->keepSlot(chain.structure, camera);
         if (!slot)
             return false;
         auto record = [&]() {

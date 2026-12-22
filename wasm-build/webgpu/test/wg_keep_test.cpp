@@ -698,6 +698,85 @@ namespace
         CHECK(again == 0); // nothing left to apply
     }
 
+    // OT3-1875: the records of one drawable, as the live scenes ask for them: it is drawn `leaves` times a
+    // frame (its instances, in the shadow, water and main cameras), and OpenMW's root state alternates
+    // between two StateSets, so every key does too. Once every leaf was drawn under both, no frame
+    // may need a new record, and every leaf must have one.
+    struct SlotRun
+    {
+        std::size_t fresh = 0, without = 0, slots = 0;
+    };
+    SlotRun runSlots(unsigned leaves, unsigned cameras, unsigned frames = 40)
+    {
+        struct Slot
+        {
+            bool record = false;
+        };
+        K::SlotTable<Slot> table;
+        static const int cam[4] = {};
+        SlotRun r;
+        for (std::uint64_t frame = 1; frame <= frames; ++frame)
+            for (unsigned c = 0; c < cameras; ++c)
+                for (unsigned i = 0; i < leaves; ++i)
+                {
+                    Slot* s = table.take(100 + frame % 2, &cam[c], frame, [](Slot& x) { x.record = false; });
+                    if (frame + 4 > frames)
+                    {
+                        r.without += !s;
+                        r.fresh += s && !s->record;
+                    }
+                    if (s)
+                        s->record = true;
+                }
+        r.slots = table.size();
+        return r;
+    }
+    void slots()
+    {
+        for (const unsigned leaves : { 1u, 2u, 3u, 5u, 8u, 20u, 40u })
+            for (const unsigned cameras : { 1u, 3u })
+            {
+                const SlotRun r = runSlots(leaves, cameras);
+                if (r.fresh || r.without)
+                    std::printf("  %u leaves in %u cameras: %zu recorded again, %zu without a record in 4 frames\n", leaves,
+                        cameras, r.fresh, r.without);
+                CHECK(r.fresh == 0);
+                CHECK(r.without == 0);
+                CHECK(r.slots == 2 * leaves * cameras); // one for each leaf and parity, no more
+            }
+        // The leaf that comes n-th takes the n-th slot, also when fewer came the frame before.
+        struct Slot
+        {
+            unsigned leaf = ~0u;
+        };
+        K::SlotTable<Slot> t;
+        const auto empty = [](Slot& x) { x.leaf = ~0u; };
+        for (unsigned i = 0; i < 5; ++i)
+            t.take(7, nullptr, 1, empty)->leaf = i;
+        for (unsigned i = 0; i < 3; ++i)
+            CHECK(t.take(7, nullptr, 2, empty)->leaf == i);
+        for (unsigned i = 0; i < 5; ++i)
+            CHECK(t.take(7, nullptr, 3, empty)->leaf == i);
+        // Another structure: the five are live still, so it grows; long after, the oldest is emptied and reused.
+        CHECK(t.take(8, nullptr, 4, empty)->leaf == ~0u && t.size() == 6);
+        CHECK(t.take(9, nullptr, 100, empty)->leaf == ~0u && t.size() == 6);
+        // The sweep takes out what is out of use, and leaves the rest where a leaf finds it.
+        std::vector<std::unique_ptr<Slot>> gone;
+        t.take(7, nullptr, 101, empty)->leaf = 70;
+        t.sweep(101, 50, gone);
+        CHECK(t.size() == 2);
+        CHECK(gone.size() == 4 && std::all_of(gone.begin(), gone.end(), [](const auto& x) { return x != nullptr; }));
+        CHECK(t.take(7, nullptr, 102, empty)->leaf == 70);
+        CHECK(t.take(9, nullptr, 102, empty) != nullptr && t.size() == 2);
+        // No more than kMost, and none of the live ones is taken for the leaf past them.
+        K::SlotTable<Slot> full;
+        for (std::size_t i = 0; i < K::SlotTable<Slot>::kMost; ++i)
+            full.take(1, nullptr, 1, empty)->leaf = 1;
+        CHECK(full.take(1, nullptr, 1, empty) == nullptr);
+        CHECK(full.take(2, nullptr, 2, empty) == nullptr);
+        CHECK(full.take(1, nullptr, 2, empty)->leaf == 1);
+    }
+
     void switches()
     {
         K::Backoff b;
@@ -732,6 +811,7 @@ int main()
     culledThenVisible();
     stackRule();
     memoAndReplay();
+    slots();
     switches();
     std::printf("wg_keep_test: %d checks, %d failed\n", omwcheck::passes() + omwcheck::failures(), omwcheck::failures());
     return omwcheck::failures() ? 1 : 0;

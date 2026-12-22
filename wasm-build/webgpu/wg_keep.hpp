@@ -28,6 +28,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -681,6 +682,104 @@ namespace omw::wg::keep
             until = frame + wait - 1;
         }
         void kept() { wait = 0; }
+    };
+
+    // OT3-1875: the records of one drawable: one for each leaf it is drawn as (its instances, in every camera)
+    // under each structure. It was eight slots, the least recently used one not taken this frame going to a new
+    // leaf. But OpenMW's root StateSet is one of two that alternate every frame, each with its own osg::Fog, so
+    // every leaf has two structures and needs two slots: past four leaves a frame each frame's leaves took
+    // the slots of the next one's, and all were recorded again every frame and never kept (live: 168 records a
+    // frame in a still scene, 105 of 639 leaves kept). Now a slot used in the last kLive frames is never taken:
+    // the table grows to the leaves really drawn (kMost at most), and sweep() takes out what no leaf uses any more.
+    template <class Slot>
+    class SlotTable
+    {
+    public:
+        static constexpr std::size_t kMost = 256;
+        static constexpr std::uint64_t kLive = 8; // frames
+        // The next slot of (structure, camera) this frame, in the order its leaves come; for a leaf without one a
+        // new slot, or one out of use, handed to `reuse` to be emptied. Null: kMost leaves have theirs.
+        template <class Reuse>
+        Slot* take(std::uint64_t structure, const void* camera, std::uint64_t frame, Reuse&& reuse)
+        {
+            const std::size_t n = mSlots.size();
+            if (mFrame != frame)
+            {
+                mFrame = frame;
+                mNext = 0;
+            }
+            // from the slot after the last one taken: the leaves come in the same order every frame
+            for (std::size_t k = 0, i = mNext; k < n; ++k, ++i)
+            {
+                if (i >= n)
+                    i = 0;
+                Key& key = mKeys[i];
+                if (key.structure == structure && key.camera == camera && key.seen != frame)
+                {
+                    key.seen = frame;
+                    mNext = i + 1;
+                    return mSlots[i].get();
+                }
+            }
+            std::size_t pick = n;
+            for (std::size_t i = 0; i < n; ++i)
+                if (mKeys[i].seen + kLive < frame && (pick == n || mKeys[i].seen < mKeys[pick].seen))
+                    pick = i;
+            if (pick == n)
+            {
+                if (n >= kMost)
+                    return nullptr;
+                mSlots.push_back(std::make_unique<Slot>());
+                mKeys.emplace_back();
+            }
+            mKeys[pick] = Key{ structure, camera, frame };
+            mNext = pick + 1;
+            reuse(*mSlots[pick]);
+            return mSlots[pick].get();
+        }
+        // Moves the slots no leaf took in the last `age` frames to `gone`, for the caller to free.
+        void sweep(std::uint64_t frame, std::uint64_t age, std::vector<std::unique_ptr<Slot>>& gone)
+        {
+            std::size_t kept = 0;
+            for (std::size_t i = 0; i < mSlots.size(); ++i)
+            {
+                if (mKeys[i].seen + age < frame)
+                {
+                    gone.push_back(std::move(mSlots[i]));
+                    continue;
+                }
+                if (kept != i)
+                {
+                    mSlots[kept] = std::move(mSlots[i]);
+                    mKeys[kept] = mKeys[i];
+                }
+                ++kept;
+            }
+            if (kept == mSlots.size())
+                return;
+            mSlots.resize(kept);
+            mKeys.resize(kept);
+            mNext = 0;
+        }
+        template <class Each>
+        void forEach(Each&& each)
+        {
+            for (auto& slot : mSlots)
+                each(*slot);
+        }
+        std::size_t size() const { return mSlots.size(); }
+
+    private:
+        struct Key
+        {
+            std::uint64_t structure = 0;
+            const void* camera = nullptr;
+            std::uint64_t seen = 0; // the frame it was last taken in
+        };
+        std::vector<Key> mKeys; // apart from the slots: a lookup touches these only
+        std::vector<std::unique_ptr<Slot>> mSlots;
+        std::uint64_t mFrame = ~0ull;
+        std::size_t mNext = 0;
     };
 
     // Whether the WebGPU leaf keeps unchanged draws (?wgkeep=0 / globalThis.__omwWgpuKeep = false turn

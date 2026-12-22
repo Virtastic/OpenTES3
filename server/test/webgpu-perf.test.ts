@@ -1184,6 +1184,17 @@ test('OT3-1029 (round 9): OpenMW\'s projectionMatrix is kept in a batch answered
   srcMatch(read('wgpu_scene.hpp'), /std::uint8_t convention = 0;/);
 });
 
+test('OT3-1875: every leaf of a drawable has its own record, and the records of leaves no longer drawn go', opts, () => {
+  // the policy itself: wg_keep_test.cpp slots() (webgpu-logic.test.ts builds and runs it)
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  srcMatch(bridge, /mutable omw::wg::keep::SlotTable<KeepSlot> mKeep;/);
+  srcMatch(bridge, /return mKeep\.take\(structure, camera, gKeepFrame, \[&\]\(KeepSlot& slot\) \{\s*flushKeepReplay\(slot\.record\);/);
+  // between two frames, when no replay is pending and nothing recorded is unsubmitted
+  srcMatch(bridge, /endFrame\(\);\s*frame = f;\s*\+\+gKeepFrame;[^\n]*\n\s*sweepKeptDraws\(\);/);
+  // a drawable freed on another thread leaves the list before its records go
+  srcMatch(bridge, /~RecorderCallback\(\) override\s*\{\s*keepOwners\(\)\.remove\(this\);/);
+});
+
 test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: checked without applying, held objects, the scene\'s side drawn again', opts, () => {
   const keep = read('wg_keep.hpp');
   // What is checked: the epoch, the geometry, the chain's structure, the textures read, then only the
@@ -1210,7 +1221,7 @@ test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: ch
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
   const kd = body(bridge, 'bool keepDraw(osg::RenderInfo& info, FastState& state, osgUtil::RenderLeaf& leaf)');
   const steps = ['if (!gRecorder.ensureFrameAndPass(info))', 'const omw::wg::keep::Chain& chain = keepChain(leaf._parent);',
-    'KeepSlot* slot = cb->keepSlot(chain.structure, camera, true);', 'omw::wg::keep::check(slot->record, chain,',
+    'KeepSlot* slot = cb->keepSlot(chain.structure, camera);', 'omw::wg::keep::check(slot->record, chain,',
     'pinLevel(*slot, l, static_cast<const osg::StateSet*>(chain.sets[l]));', 'if (!StateInputs::valuesOf(*u, value))',
     'if (!Scene::instance().drawKept(slot->scene, matrices))', 'slot->record.pending = pcp;'].map((m) => kd.indexOf(m));
   assert.ok(steps.every((v, i) => v > 0 && (i === 0 || v > steps[i - 1]!)), 'keepDraw in that order');
