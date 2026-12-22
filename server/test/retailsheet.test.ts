@@ -90,3 +90,20 @@ test('the sheet names the left side for what it is; the darkness of a picture le
   data.fill(0, w * 8 * 3); // the HUD's strip
   assert.deepEqual(m.darkness({ width: w, height: h, data }), { mean: 53, black: 25, dark: 50 });
 });
+
+test('OT3-2521: a minimap or a world map cell painted in the haze is nearly white, one as retail draws it is not', opts, async () => {
+  const m = await lib();
+  const w = 200, h = 100, data = new Uint8Array(w * h * 3).fill(224);
+  assert.equal(m.minimapLight({ width: w, height: h, data }), 224);
+  for (let y = h - 75; y < h - 15; y++) data.fill(31, (y * w + w - 75) * 3, (y * w + w - 15) * 3);
+  assert.equal(m.minimapLight({ width: w, height: h, data }), 31, 'the corner only, the picture around it is bright');
+  assert.ok(31 < m.MAP_LIGHT_MAX && 135 > m.MAP_LIGHT_MAX, 'between the darkest hazed map and the brightest good one of 2026-12-22');
+  const tile = (level: number): string => {
+    const b = Buffer.alloc(18 * 18 * 2);
+    for (let i = 0; i < 300; i++) b.writeUInt16BE(0x8000 | level << 10 | level << 5 | level, i * 2); // the last 24 pixels unpainted
+    return b.toString('base64');
+  };
+  assert.equal(m.tileLight(tile(28)), 230);
+  assert.equal(m.tileLight(tile(4)), 33);
+  assert.equal(m.tileLight(''), null);
+});

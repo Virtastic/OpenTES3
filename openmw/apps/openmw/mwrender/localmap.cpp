@@ -915,6 +915,13 @@ namespace MWRender
         stateset->addUniform(new osg::Uniform("osg_Fog_scale", 0.f), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
 #endif
 
+        // OT3-2521: the root's other values of the hour and the weather, meant for the player's view (mapcamera.test.ts
+        // lists them all). The aerial haze is solid from this high up and painted the map in the fog's colour; under a
+        // hidden sun the map's own light lost its direction; rain darkened what faces up.
+        stateset->addUniform(new osg::Uniform("aerialHaze", osg::Vec4f(0.f, 0.f, 1800.f, 0.f)), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+        stateset->addUniform(new osg::Uniform("sunDirectness", 1.f), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+        stateset->addUniform(new osg::Uniform("pbrState", osg::Vec4f()), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+
         // turn of sky blending
         stateset->addUniform(new osg::Uniform("far", 10000000.0f));
         stateset->addUniform(new osg::Uniform("skyBlendingStart", 8000000.0f));
