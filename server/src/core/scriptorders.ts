@@ -107,6 +107,7 @@ import { objRefToJs, type ObjRef } from '../proto/ref';
 import { cellsVisible, MAX_ABS_COORD } from './movement';
 import { metrics } from '../metrics';
 import { log } from '../log';
+import type { WalkCopy } from './walkqueue';
 import type { Player } from './players';
 import { guardedTimeout } from './beat';
 
@@ -232,8 +233,13 @@ export interface ScriptOrderDeps {
   phaseRelevant?(p: Player, cellKey: string, refKey: string): boolean;
   /** OT3-357: relocate the ref for `p` (an at-rest `moved` fact to `dest`). True = written. */
   relocateForOrder?(p: Player, ref: ObjRef, cellKey: string, dest: { cellKey: string; x: number; y: number; z: number }, script?: string): boolean;
-  /** Finding 1360: `p`'s own copy of the ref for a walk inside its cell (phase/fork.ts). False = the shared one walks. */
-  walk?(p: Player, ref: ObjRef, cellKey: string): boolean;
+  /** Finding 1360: `p`'s own copy of the ref for a walk inside its cell (phase/fork.ts). None = the shared one walks;
+   *  full = `later` is called when there is a place for it (finding 1400, walkqueue.ts). */
+  walk?(p: Player, ref: ObjRef, cellKey: string, later: (p: Player) => void): WalkCopy;
+  /** Finding 1400: is `p`'s walk of the ref still waiting for a copy, or over without one? */
+  walkWaits?(p: Player, refKey: string): boolean;
+  /** Finding 1400: it follows them or leaves the cell now: no walk waits any more. */
+  walkDrop?(p: Player, refKey: string): void;
   /** Finding 1360: that walk is over (the next leg leaves the cell). True = there was one. */
   walkEnd?(p: Player, ref: ObjRef, cellKey: string): boolean;
   /** OT3-357: is a character other than `p` in conversation with the ref? */
@@ -254,7 +260,7 @@ export interface ScriptOrderDeps {
   fightBegun?(p: Player, o: OrderInput): void;
   fightOver?(p: Player, refKey: string): void;
   /** Finding 703: `p`'s script gave the actor (or its phase copy) an AI package (core/aiwaits.ts). */
-  aiOrdered?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string): void;
+  aiOrdered?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string, home: boolean): void;
 }
 
 /** The exterior cell a world position falls in. */
@@ -456,9 +462,20 @@ export class ScriptOrders {
       const leaves = EXTERIOR.test(cellKey) && exteriorCellOf(args.x as number, args.y as number) !== cellKey;
       if (leaves) {
         if (vphase !== undefined && this.deps.walkEnd?.(player, ref, cellKey) === true) vphase = undefined;
-      } else if (vphase === undefined && this.repeated(mineKey, this.now()) === undefined && this.deps.walk?.(player, ref, cellKey) === true) {
-        vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
+        this.deps.walkDrop?.(player, ref.key);
+      } else if (vphase === undefined && this.repeated(mineKey, this.now()) === undefined) {
+        const got = this.deps.walk?.(player, ref, cellKey, (p) => {
+          const id = this.deps.holderOf(cellKey), to = id === undefined ? undefined : this.deps.player(id);
+          if (to && to.id !== p.id) this.forward(to, p, { kind, cellKey, ref, args, script: o.script }, this.deps.variantRoute?.(p, cellKey, ref.key));
+        });
+        if (got === 'copy') vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
+        else if (got === 'full') { this.remember(mineKey, this.now()); return this.count(kind, 'deferred'); }
       }
+    } else if (kind === 'ai' && vphase === undefined && this.deps.walkWaits?.(player, ref.key) === true) { // finding 1400
+      // A wander about is the end of a walk (Hrisskar's last line, the script's last step); one on the spot is the pause
+      // between two legs. Neither is about the shared one, which never went anywhere for them.
+      if (args.package !== 'wander' || Number(args.range) > 0) this.deps.walkDrop?.(player, ref.key);
+      if (args.package === 'wander') return this.count(kind, 'private');
     }
 
     // Finding 054: an NPC ordered to fight another NPC fights for this character's quest (the
@@ -608,7 +625,7 @@ export class ScriptOrders {
       ...objRefToJs(ref), cellKey, kind, args, by: player.id, ...(script !== undefined ? { script } : {}),
       ...(vphase !== undefined ? { vphase } : {}),
     });
-    if (kind === 'ai') this.deps.aiOrdered?.(player, ref, vphase, cellKey); // finding 703
+    if (kind === 'ai') this.deps.aiOrdered?.(player, ref, vphase, cellKey, args.package === 'wander' && Number(args.range) > 0); // findings 703 and 1400
     const slot = stateSlot(kind, args);
     if (slot !== undefined) {
       if (this.applied.size >= ScriptOrders.MAX_REMEMBERED) this.applied.clear();

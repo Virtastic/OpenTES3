@@ -34,7 +34,7 @@ a quest touches, as a fight does, without the fight. Everybody else keeps theirs
 - can be talked to, struck, killed or told to follow, from where it stands;
 - goes when nobody of its world is near, or after ten minutes without an order. A script that still waited for it to
   arrive is told so, or it would wait for good after a login;
-- is refused when the cell already holds eight copies: the rest is kept for fights. Then the shared one walks, as before.
+- is refused when the cell already holds eight copies: the rest is kept for fights. Then the walk waits (finding 1400).
 
 The list of who waits for an arrival (finding 703) follows the copy when its player's world gets another key.
 

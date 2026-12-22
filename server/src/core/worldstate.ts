@@ -48,6 +48,7 @@ import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, heldOwn, canonica
 import { crossCell, stands, type ArrivalRow } from '../phase/relocate';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
+import { WalkQueue, type WalkCopy } from './walkqueue';
 import { AiWaits } from './aiwaits';
 import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk, type OrderInput, type OrderResult } from './scriptorders';
 import { PickpocketRolls } from './pickpocket';
@@ -2450,7 +2451,13 @@ export class WorldState {
       });
       return v === 'captured';
     },
-    walk: (p, ref, cellKey) => this.walkCopy(p, ref.key, cellKey), // finding 1360
+    walk: (p, ref, cellKey, later) => { // findings 1360 and 1400
+      const got = this.walkCopy(p, ref.key, cellKey);
+      if (got === 'full') this.walkQueue.add(p, ref, cellKey, later); else this.walkQueue.drop(p.charId, ref.key);
+      return got;
+    },
+    walkWaits: (p, refKey) => this.walkQueue.holds(p.charId, refKey),
+    walkDrop: (p, refKey) => this.walkQueue.drop(p.charId, refKey),
     walkEnd: (p, ref, cellKey) => this.onWalkEnd?.(p, cellKey, ref.key) === true,
     talkedToByOther: (p, refKey) => this.talkedToByOther?.(refKey, p.id) === true,
     storyConflict: (p, cellKey, refKey, script, stages) => this.orderStoryConflict?.(p, cellKey, refKey, script, stages),
@@ -2458,10 +2465,10 @@ export class WorldState {
     serverComputed: (script) => this.orderServerComputed?.(script) === true, // OT3-900
     sharedFight: (refKey) => this.sharedAi.get(refKey)?.fight, // finding 625
     orderedFight: (p, refKey, target) => this.onOrderedFight?.(refKey, target, p.id), // finding 054
-    aiOrdered: (p, ref, vphase, cellKey) => { // finding 703
+    aiOrdered: (p, ref, vphase, cellKey, home) => { // finding 703
       if (p.system || !p.charId) return;
       this.aiWaits.ordered(p.charId, ref, vphase);
-      if (vphase !== undefined) this.onCopyOrdered?.(cellKey, ref.key, vphase); // finding 1360
+      if (vphase !== undefined) this.onCopyOrdered?.(cellKey, ref.key, vphase, home); // finding 1360
     },
     fightBegun: (p, o) => { if (!p.system && p.charId) this.onQuestFight?.begun(p, o); }, // finding 1378
     fightOver: (p, refKey) => { if (!p.system && p.charId) this.onQuestFight?.over(p, refKey); },
@@ -2474,10 +2481,22 @@ export class WorldState {
   orderAgain(p: Player, o: OrderInput): Promise<OrderResult> {
     return new Promise((done) => this.enqueue(async () => { done(p.inWorld ? await this.scriptOrders.handle(p, o, true) : 'out_of_reach'); }));
   }
+  /** Finding 1400: the walks that wait for a copy of their own (core/walkqueue.ts); server.ts sweeps it. */
+  readonly walkQueue: WalkQueue = new WalkQueue({
+    online: (charId) => this.roster.inWorld().find((p) => p.charId === charId && p.system !== true),
+    sees: (p, cellKey) => this.hears(p, cellKey),
+    copy: (p, refKey, cellKey) => this.walkCopy(p, refKey, cellKey),
+    waiting: (charId, ref) => this.aiWaits.ordered(charId, ref, undefined),
+    arrived: (charId, ref, cellKey) => {
+      this.aiWaits.arrivedFor(charId, ref.key, cellKey);
+      const p = this.roster.inWorld().find((x) => x.charId === charId);
+      if (p && this.hears(p, cellKey)) p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
+    },
+  });
   /** Finding 1360 (server.ts): a walk of a character's own copy of an NPC (phase/fork.ts): begin, end, go on. */
   onWalkOrder?: (p: Player, cellKey: string, refKey: string) => ForkOutcome;
   onWalkEnd?: (p: Player, cellKey: string, refKey: string) => boolean;
-  onCopyOrdered?: (cellKey: string, refKey: string, phase: string) => void;
+  onCopyOrdered?: (cellKey: string, refKey: string, phase: string, home?: boolean) => void;
   /** Finding 054 (server.ts): a character's script ordered one NPC to fight another (killeffects.ts). */
   onOrderedFight?: (refKey: string, targetRecordId: string, playerId: number) => void;
   /** OT3-900 (server.ts): a script whose orders on other actors the server computes itself. */
@@ -4417,6 +4436,7 @@ export class WorldState {
       this.ghosts.release(player.id, 'follow', ref.key); // OT3-274
       this.tellFollowWaiters(ref.key);
     } else {
+      this.walkQueue.drop(player.charId, ref.key); // finding 1400: it goes with them, nowhere else
       // OT3-119: ONE OWNER. The server arbitrates: a companion already following someone else
       // (a claim not yet expired, OT3-118) refuses the second recruiter.
       const owner = this.followedBy.get(ref.key);
@@ -4709,14 +4729,18 @@ export class WorldState {
         // Finding 1360: a line that sends the speaker across the room (Mehra Milo to the back of the library), and with
         // script classes off a script's walk, are this character's: their own copy walks, the others keep theirs.
         const leaves = parseExterior(cellKey) !== undefined && (Math.floor(x / 8192) !== home.x || Math.floor(y / 8192) !== home.y);
-        if (!body.has(VARIANT_FIELD) && ref.kind === 'ref' && !leaves
-          && this.phaseCapture?.relevant(this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key) === true && this.walkCopy(player, ref.key, cellKey)) {
-          const phase = this.variantRouteFor(player, cellKey, ref.key);
+        const walk = (p: Player, own = true): void => {
+          const phase = own && !body.has(VARIANT_FIELD) ? this.variantRouteFor(p, cellKey, ref.key) : undefined;
           if (phase !== undefined) body.set(VARIANT_FIELD, phase);
-        }
-        const copy = str(body.get(VARIANT_FIELD), 128);
-        if (copy !== undefined && player.charId) { this.aiWaits.ordered(player.charId, ref, copy); this.onCopyOrdered?.(cellKey, ref.key, copy); }
-        this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['travel']), ref.key); // OT3-577
+          const copy = str(body.get(VARIANT_FIELD), 128);
+          if (copy !== undefined && p.charId) { this.aiWaits.ordered(p.charId, ref, copy); this.onCopyOrdered?.(cellKey, ref.key, copy); }
+          this.relayActor(cellKey, p.id, name, aiClaimBody(body, ['travel']), ref.key); // OT3-577
+        };
+        const got = !body.has(VARIANT_FIELD) && ref.kind === 'ref' && !leaves
+          && this.phaseCapture?.relevant(this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key) === true ? this.walkCopy(player, ref.key, cellKey) : 'none';
+        if (got === 'full') { this.walkQueue.add(player, ref, cellKey, walk); return; } // finding 1400
+        this.walkQueue.drop(player.charId, ref.key);
+        walk(player, got === 'copy');
         return;
       }
       if (body.get('combat') !== undefined) {
@@ -7237,9 +7261,9 @@ export class WorldState {
   }
 
   /** Finding 1360: does this character now have a copy of the NPC for a walk? Only where the original itself stands. */
-  private walkCopy(p: Player, refKey: string, cellKey: string): boolean {
+  private walkCopy(p: Player, refKey: string, cellKey: string): WalkCopy {
     const got = (this.refHome(p, cellKey, refKey) ?? cellKey) === cellKey ? this.onWalkOrder?.(p, cellKey, refKey) : undefined;
-    return got === 'forked' || got === 'already';
+    return got === 'forked' || got === 'already' ? 'copy' : got === 'capped' ? 'full' : 'none';
   }
 
   /** Finding 055: the actors this dialogue-result combat order may move (a fight the content's

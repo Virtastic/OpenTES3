@@ -115,14 +115,18 @@ test('finding 1360: it is no fight: he may be told to follow, from where he stan
   assert.equal(forkLines(a.c) + forkLines(b.c), 0, 'nobody is told of a fight that ended');
 });
 
-test('finding 1360: a town full of walkers leaves room for fights: the ninth walk moves the shared one, as before, and a blow still forks', async (t) => {
+test('finding 1360: a town full of walkers leaves room for fights: the ninth walk waits (finding 1400), and a blow still forks', async (t) => {
   const h = await town(t);
   const ps: Awaited<ReturnType<typeof h.join>>[] = [];
   for (let i = 0; i < 9; i++) ps.push(await h.join(`W${i}`));
   const got = [];
-  for (const [i, p] of ps.entries()) { h.order(p, { package: 'travel', ...LEGS[0]!, x: LEGS[0]!.x + i * 5 }); await h.peer.waitUntil(() => h.orders(p).length > 0, `${p.name} walks`, 4000); got.push(h.orders(p)[0]!['vphase']); }
+  for (const [i, p] of ps.entries()) {
+    h.order(p, { package: 'travel', ...LEGS[0]!, x: LEGS[0]!.x + i * 5 });
+    if (i < 8) { await h.peer.waitUntil(() => h.orders(p).length > 0, `${p.name} walks`, 4000); got.push(h.orders(p)[0]!['vphase']); }
+  }
+  await settle(300);
   assert.equal(got.filter((v) => v !== undefined).length, 8);
-  assert.equal(got[8], undefined);
+  assert.equal(h.orders(ps[8]!).length, 0, 'the shared one stays where he is');
   assert.equal(forkLines(ps[8]!.c), 0, 'nothing said');
   const f = await h.join('Fighter');
   assert.equal(await h.blow(f, HUNTER), 'forked');

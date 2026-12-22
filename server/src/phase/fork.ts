@@ -108,6 +108,9 @@ const MAX_WOUNDS = 2048;
 /** Finding 1360: a walking copy nobody has ordered anywhere for this long gives its slot back. Longer than any
  *  pause between two legs of a scripted walk (Galbedir's is 30 s, a tracker waits for who lags behind). */
 export const WALK_QUIET_MS = 10 * 60_000;
+/** Finding 1400: when others wait for a place, a walk that went home (its last order lets it wander about) keeps its own for
+ *  `homeMs`, any other that stands still for `pauseMs`: longer than the scripts' own pauses (8 s; Galbedir's 30 s). */
+export const walkTimes = { homeMs: 15_000, pauseMs: 60_000 };
 export const FORK_REFUSED_TEXT = msg('srv.fork.refused');
 const CONTENT_REF = /^c:\d+:\d+$/;
 /** How long a refused (capped) fork keeps the attacker from being told again. */
@@ -166,7 +169,7 @@ export interface Fork {
   /** Finding 685: members standing near the fight in a world that does not hold its copies, since when. */
   apart?: Map<string, number>;
   /** Finding 1360: it began as a walk, no fight; when its people last ordered it somewhere. */
-  walk?: { orderedAt: number };
+  walk?: { orderedAt: number; home?: boolean };
 }
 
 export type ForkOutcome = 'forked' | 'already' | 'capped' | 'unlicensed' | 'not_forkable' | 'no_player' | 'refused';
@@ -405,7 +408,7 @@ export class PhaseForks {
     // OT3-540/547: a blow (not a script's StartCombat) is the player striking first; the new
     // variant replays it, with the assault report unless [phases] forkAssaultCrime is off.
     const foe = req.walk ? {} : { combat: p.id };
-    if (req.walk && this.deps.walkRoom?.(req.cellKey) === false) return this.capped(p, req, 'walks');
+    if (req.walk && this.deps.walkRoom?.(req.cellKey) === false && !this.makeWalkRoom(req.cellKey)) return this.capped(p, req, 'walks');
     const mayJoin = (f: Fact | undefined): boolean => (req.walk ? stands(req.cellKey, f) && f?.t !== 'forked' : standsAsShared(f, req.cellKey));
     const blow: BlowOpts = req.blow === true && req.allyOf === undefined ? { struck: p.id, crime: this.deps.assaultCrime?.() ?? true } : {};
     // OT3-270: already fighting in a fork here -> this actor joins it (same id, same key).
@@ -441,7 +444,8 @@ export class PhaseForks {
       || (wanted(c) === mine && mayJoin(this.deps.facts(c, req.cellKey)?.[req.refKey])));
     const uniq = [...new Set(members)];
 
-    if (this.deps.hasRoom && !this.deps.hasRoom(req.cellKey, req.walk === true)) return this.capped(p, req, 'budget');
+    if (this.deps.hasRoom && !this.deps.hasRoom(req.cellKey, req.walk === true)
+      && !(req.walk && this.makeWalkRoom(req.cellKey) && this.deps.hasRoom(req.cellKey, true))) return this.capped(p, req, 'budget');
     const id = randomBytes(6).toString('hex');
     if (!this.deps.writeFacts(uniq, req.cellKey, req.refKey, { t: 'forked', id })) {
       this.rollback(uniq, req.cellKey, req.refKey, id);
@@ -470,9 +474,9 @@ export class PhaseForks {
   }
 
   private capped(p: ForkPlayer, req: ForkRequest, why: string): ForkOutcome {
-    if (req.walk) { // the shared one walks, as before finding 1360: nothing is lost, nothing is said
+    if (req.walk) { // it waits for a place (core/walkqueue.ts): nothing is lost, nothing is said
       metrics.phaseForks.inc({ result: 'walk_capped' });
-      log('info', 'phase.walk_capped', { cellKey: req.cellKey, refKey: req.refKey, player: p.id, why });
+      log('debug', 'phase.walk_capped', { cellKey: req.cellKey, refKey: req.refKey, player: p.id, why });
       return 'capped';
     }
     metrics.phaseForks.inc({ result: 'capped' });
@@ -490,9 +494,29 @@ export class PhaseForks {
   }
 
   /** Finding 1360: the copy got another order from its people: the walk goes on. */
-  walkOrdered(cellKey: string, refKey: string, phase: string): void {
+  walkOrdered(cellKey: string, refKey: string, phase: string, home = false): void {
     const f = this.find(cellKey, refKey, phase);
-    if (f?.walk) f.walk.orderedAt = this.now();
+    if (f?.walk) { f.walk.orderedAt = this.now(); f.walk.home = home; }
+  }
+
+  /** Finding 1400: every place for a walk in the cell is taken and somebody waits for one: the walk that has stood still
+   *  longest gives its own up, once it is over (sent home to wander about) or its script has said nothing for longer than
+   *  a scripted pause. True = there is one free. */
+  private makeWalkRoom(cellKey: string): boolean {
+    const quiet = (f: Fork): number => this.now() - f.walk!.orderedAt - (f.walk!.home ? walkTimes.homeMs : walkTimes.pauseMs);
+    const over = [...this.forks.values()].filter((f) => f.cellKey === cellKey && f.walk && quiet(f) >= 0
+      && ![...f.actors.values()].some((a) => a.state === 'live' && this.deps.variantFights?.(cellKey, a.refKey, f.phase) === true))
+      .sort((a, b) => quiet(b) - quiet(a))[0];
+    if (!over) return false;
+    this.stopWalk(over);
+    return this.deps.walkRoom?.(cellKey) !== false;
+  }
+
+  private stopWalk(f: Fork): number {
+    let n = 0;
+    for (const a of f.actors.values()) if (a.state === 'live') { this.deps.retireVariant(f.cellKey, a.refKey, f.phase, 'walk_quiet'); a.state = 'gone'; n++; }
+    this.finish(f, 'walk_quiet');
+    return n;
   }
 
   /** Finding 1360: the walk of (cellKey, refKey) that `charId` is in is over: what comes next (it follows them, it
@@ -879,8 +903,7 @@ export class PhaseForks {
       if (f.walk && this.now() - f.walk.orderedAt >= WALK_QUIET_MS) {
         const live = [...f.actors.values()].filter((a) => a.state === 'live');
         if (!live.some((a) => this.deps.variantFights?.(f.cellKey, a.refKey, f.phase) === true)) {
-          for (const a of live) { this.deps.retireVariant(f.cellKey, a.refKey, f.phase, 'walk_quiet'); a.state = 'gone'; n++; }
-          this.finish(f, 'walk_quiet');
+          n += this.stopWalk(f);
           continue;
         }
       }

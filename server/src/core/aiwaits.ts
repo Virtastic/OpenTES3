@@ -64,6 +64,12 @@ export class AiWaits {
     return out;
   }
 
+  /** Finding 1400: `charId` waits for the shared one, which is not going anywhere for them: as good as arrived. */
+  arrivedFor(charId: string, refKey: string, cellKey: string): void {
+    const w = this.byChar.get(charId)?.get(`${refKey}|`);
+    if (w) w.doneIn = cellKey;
+  }
+
   /** The actors in `cellKey` that finished what `charId` ordered. `phase`: their phase of the cell. */
   *arrived(charId: string, cellKey: string, phase: string): Generator<ObjRef> {
     for (const w of this.byChar.get(charId)?.values() ?? []) {

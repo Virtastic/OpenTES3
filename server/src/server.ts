@@ -3950,7 +3950,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.onWalkOrder = (p, cellKey, refKey) => forks.request({ cellKey, refKey, playerId: p.id, walk: true });
   world.onWalkEnd = (p, cellKey, refKey) => forks.endWalk(p.charId, cellKey, refKey, 'left_cell') !== undefined;
-  world.onCopyOrdered = (cellKey, refKey, phase) => forks.walkOrdered(cellKey, refKey, phase);
+  world.onCopyOrdered = (cellKey, refKey, phase, home) => forks.walkOrdered(cellKey, refKey, phase, home);
   const calledOut = new CalledOutFights({ // finding 1378
     online: () => roster.inWorld(), doc: (c) => playerStore.getCached(c), update: (c, fn) => playerStore.update(c, fn),
     reads: (script) => contentTable.scriptJournalRead.get(script),
@@ -4659,7 +4659,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     progress: () => { for (const p of roster.humansInWorld()) progressCheck.sweep(p); },
     awayLeads: () => { social.sweepAwayLeads(); }, mutes: () => { social.sweepMutes(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
     busy: () => { busy.sweep((id) => roster.get(id)); }, variants: () => { forks.readHealth(); world.sweepVariants(); }, privateSpawns: () => { world.sweepPrivateSpawns(); },
-    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); quests.settleGreetings(); }, calledOut: () => { calledOut.sweep(); }, respawnDead: () => { respawnDead.sweep(); }, skyFall: () => skyFall.sweep(),
+    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); world.walkQueue.sweep(); quests.settleGreetings(); }, calledOut: () => { calledOut.sweep(); }, respawnDead: () => { respawnDead.sweep(); }, skyFall: () => skyFall.sweep(),
   }, ['simPeer']), 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
