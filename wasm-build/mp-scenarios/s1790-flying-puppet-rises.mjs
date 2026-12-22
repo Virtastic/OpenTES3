@@ -5,19 +5,24 @@
 // with flat controls only, so B's copy of A stayed on the floor while A rose, until the 256 u
 // distance snap, which then fired every second. Now the puppet steers in 3D (Interp.flyControls).
 // A levitates straight up ~600 u and hovers: B's copy rises with A, never jumping between 4 Hz
-// samples (a snap is 256 u+), and ends within 64 u of A. Then A dives into the sea and surfaces:
-// the same, under water. Written, not yet run.
+// samples (a snap is 256 u+), and ends within 64 u of A. Then A swims up from the harbour floor and
+// dives again: the same, under water. Written, not yet run.
 import assert from 'node:assert/strict';
 
-export const managedPeer = true; // the peer follows the players to the sea spot (s149)
+export const managedPeer = true;
 
 const STEP = 30_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
-const SEA = { x: -19264, y: -72128, z: -30 }; // -3,-9 (s149): the floor is 1136 u down
+// Seyda Neen's harbour (Morrowind.esm, -2,-9), 4,000 u from the nearest fish: the floor is 465 u down, and
+// snapto: lands ON it (s149). Until 2026-12-22 this was s149's spot, 1136 u deep, where A would have stood on
+// the bottom waiting for Levitate to end, out of breath after 20 s, and could dive no deeper.
+const SEA = { x: -8352, y: -72032, z: -200 };
+const BANK = { x: -9560, y: -72100, z: 130 }; // dry ground 1,200 u from it
+const START = { x: -12288, y: -69632, z: 87 };
 const RISE = 600;
 const NEAR = 64;
 const MAX_STEP = 200; // between two samples 250-500 ms apart; a climb at <= 240 u/s covers 60-120, a snap >= 256
-const LEVITATE_S = 60; // long enough for the climb and the hover, over before the swim (below)
+const LEVITATE_S = 40; // long enough for the climb and the hover, over before the swim (below)
 
 const pose = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
 
@@ -86,12 +91,10 @@ export default async function run(ctx) {
   await track(ctx, a, b, rowOf, 'hovering', 6_000);
   ctx.log('ok: B saw A rise and hover, no snap');
 
-  // 3. THE SEA. A goes to the surface of -3,-9, dives 300 u along a steep look down, then surfaces.
-  await a.cmd(`snapto:${SEA.x},${SEA.y},${SEA.z}`);
-  await b.cmd(`snapto:${SEA.x + 400},${SEA.y},${SEA.z}`); // B treads water beside A (in range of the copy)
-  await a.waitFor('JSON.parse(window.omw.state.pose||"{}").z < 50', STEP, 'A is in the sea');
-  await b.waitFor(`${rowOf}.z !== undefined && ${rowOf}.z < 100`, STEP, "B's copy of A is in the sea");
-  // The spell must be over, or this is levitating under water and swimming is never looked at.
+  // 3. THE SEA. Back on the ground first: the spell must be over, or this is levitating under water and
+  // swimming is never looked at.
+  await a.cmd(`snapto:${START.x},${START.y},${START.z}`);
+  await b.cmd(`snapto:${BANK.x},${BANK.y},${BANK.z}`);
   for (const until = Date.now() + (LEVITATE_S + 30) * 1000; ; await ctx.sleep(2_000)) {
     await a.eval("window.omw.state.actives = null; 'c'");
     await a.cmd('actives');
@@ -99,18 +102,22 @@ export default async function run(ctx) {
     if (!String(await a.eval('window.omw.state.actives')).split(',').includes(lev)) break;
     assert.ok(Date.now() < until, 'Levitate never ran out');
   }
-  await ctx.sleep(3_000);
+  await a.cmd(`snapto:${SEA.x},${SEA.y},${SEA.z}`);
+  await a.waitFor('JSON.parse(window.omw.state.pose||"{}").z < -250', STEP, 'A is on the harbour floor');
+  await b.waitFor(`${rowOf}.z < -250`, STEP, "B's copy of A is on the harbour floor");
+  await ctx.sleep(2_000); // (the breath lasts 20 s)
   const s0 = await pose(a);
-  await a.cmd(`face:${s0.x},${s0.y + 200},${s0.z - 2000}`);
+  await a.cmd(`face:${s0.x},${s0.y + 200},${s0.z + 2000}`);
+  await ctx.sleep(600);
+  await a.cmd('walk:0,1,4000:run');
+  await track(ctx, a, b, rowOf, 'surfacing', 6_000);
+  const s1 = await pose(a);
+  assert.ok(s1.z > s0.z + 150, `A did not swim up (z ${s0.z.toFixed(0)} -> ${s1.z.toFixed(0)})`);
+  await a.cmd(`face:${s1.x},${s1.y + 200},${s1.z - 2000}`);
   await ctx.sleep(600);
   await a.cmd('walk:0,1,4000:run');
   await track(ctx, a, b, rowOf, 'diving', 6_000);
   const deep = (await pose(a)).z;
-  assert.ok(deep < s0.z - 150, `A did not dive (z ${s0.z.toFixed(0)} -> ${deep.toFixed(0)})`);
-  const s1 = await pose(a);
-  await a.cmd(`face:${s1.x},${s1.y + 200},${s1.z + 2000}`);
-  await ctx.sleep(600);
-  await a.cmd('walk:0,1,4000:run');
-  await track(ctx, a, b, rowOf, 'surfacing', 6_000);
-  ctx.log('PASS: a friend levitating or swimming is seen rising, hovering, diving and surfacing, without a snap');
+  assert.ok(deep < s1.z - 150, `A did not dive (z ${s1.z.toFixed(0)} -> ${deep.toFixed(0)})`);
+  ctx.log('PASS: a friend levitating or swimming is seen rising, hovering, surfacing and diving, without a snap');
 }
