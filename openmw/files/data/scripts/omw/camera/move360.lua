@@ -9,6 +9,7 @@ local Actor = require('openmw.types').Actor
 local Player = require('openmw.types').Player
 
 local MODE = camera.MODE
+local atan2 = math.atan2 or math.atan -- the browser's Lua 5.4 has no atan2: its math.atan takes (y, x)
 
 local active = false
 
@@ -72,7 +73,7 @@ function M.onFrame(dt)
         self.controls.movement = move.y
         self.controls.pitchChange = camera.getPitch() * math.cos(yawDelta) - self.rotation:getPitch()
         if move:length() > 0.05 then
-            local delta = math.atan2(move.x, move.y)
+            local delta = atan2(move.x, move.y)
             local maxDelta = math.max(delta, 1) * M.turnSpeed * dt
             self.controls.yawChange = util.clamp(delta, -maxDelta, maxDelta)
         else
