@@ -946,9 +946,9 @@ local function onUpdate(dt)
     local farGapD, floorGap = Interp.farGap(dx, dy, dz, FAR_GAP)
     local farOff = actorKey ~= nil and farGapD > FAR_GAP
 
-    -- ONE velocity read a frame, off the target already sampled above: speed and velocity
-    -- each re-sampled the same two points (5 buffer scans + 5 tables a frame per puppet, 2 now).
-    local vx, vy, vz = interp:velocity(now, target)
+    -- ONE velocity read a frame: speed and velocity each re-sampled the same two points (5 buffer
+    -- scans + 5 tables a frame per puppet, 3 now: the target above and the two ends of the window).
+    local vx, vy, vz = interp:velocity(now)
 
     -- Finding 458 (friend.offFloor). Not for a body that flies or swims: it is steered in 3D (380).
     -- BEFORE THE PARKING (finding 572): a friend who stands still sends no poses, so a copy straight under

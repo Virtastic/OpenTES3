@@ -5991,6 +5991,7 @@ do
       local mv = math.max(-1.25, math.min(1.25, me.controls.movement or 0))
       local y, z = me.position.y + mv * maxSpeed() * dt, me.position.z
       if o.groundZ then z = o.groundZ(y, z, now) end
+      if o.probe then o.probe(now, y - me.position.y) end
       me.position = v3(0, y, z)
       if now > (o.from or 4) then
         local ty, tz = o.path(now)
@@ -6023,6 +6024,17 @@ do
       not r.snaps.distance and r.max < c[2] * 0.3, said(r))
   end
   local lowFps = sim({ fps = 20, path = function(t) return runSpeed(40, 70) * t end })
+  -- Finding 579: A FRIEND WHO STOPS, STOPS. The copy ran on past them and walked back, at every stop.
+  for _, c in ipairs({ { 140, 60 }, { 282, 60 }, { 282, 30 }, { 450, 60 } }) do
+    local v, stops, back, steps, going = c[1], 20, 0, 0, false
+    sim({ secs = 3 * stops + 3, fps = c[2], hush = 1, path = function(t) local k = math.floor(t / 3); return v * (2 * k + math.min(t - 3 * k, 2)) end,
+      probe = function(now, dy)
+        if now < 3 then return end
+        if dy < -0.01 then back = back - dy; if not going then steps = steps + 1 end; going = true else going = false end
+      end })
+    check(string.format('finding 579: a friend who runs at %d u/s and stops does not step back on your screen (%d fps)', v, c[2]), back / stops < 1.5,
+      string.format('%d steps back in %d stops, %.1f u a stop', steps, stops, back / stops))
+  end
   check('456: ...and at 20 fps', not lowFps.snaps.distance and lowFps.max < 100 * 1.2, said(lowFps))
   local swim = sim({ swim = true, path = function(t) return runSpeed(40, 70) * 0.55 * t end })
   check('456: ...and a friend who swims faster than the copy', not swim.snaps.distance and swim.max < 100, said(swim))
@@ -6223,8 +6235,8 @@ do
   local code = pp:gsub('%-%-[^\n]*', '') -- strip comments, so mentioning the call in prose does not count
   -- 1.7.15: speed is derived from the one velocity read, which reuses the frame's target sample.
   check('onUpdate reads the target velocity once and derives tgtV from it',
-    (select(2, code:gsub('interp:speed%(', ''))) == 0 and (select(2, code:gsub('interp:velocity%(now, target%)', ''))) == 1
-      and (select(2, code:gsub('interp:velocity%(', ''))) == 1, 'expected one interp:velocity(now, target) and no interp:speed')
+    (select(2, code:gsub('interp:speed%(', ''))) == 0 and (select(2, code:gsub('interp:velocity%(now%)', ''))) == 1
+      and (select(2, code:gsub('interp:velocity%(', ''))) == 1, 'expected one interp:velocity(now) and no interp:speed')
 end
 
 print('s22 a body the engine holds dead above zero hp is said out loud (#178)')

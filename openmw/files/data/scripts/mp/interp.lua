@@ -168,13 +168,16 @@ function Interp:speed(now)
     return math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2) / SPEED_WINDOW
 end
 
--- Ground velocity (u/s, x and y) of the rendered path at `now`, same window as speed(). 0,0 with
--- fewer than two samples. puppet.lua uses its direction to tell "ahead of a walking target" from
--- "behind it". `b`: this frame's target(now), when the caller has it -- the same sample.
-function Interp:velocity(now, b)
+-- Ground velocity (u/s, x and y) of the rendered path at `now`. 0,0 with fewer than two samples.
+-- puppet.lua uses its direction to tell "ahead of a walking target" from "behind it".
+-- OT3-1063 finding 579: CENTRED ON THE DRAWN MOMENT, half of SPEED_WINDOW each side. Over the window BEFORE it
+-- the speed was 50 ms old: a friend who stopped was still running for 100 ms, so their copy ran on past them and
+-- walked back, at every stop. The later half is already here: that is what the playout delay is for (and
+-- sample() carries the last step on when it is not).
+function Interp:velocity(now)
     if #self.buf < 2 then return 0, 0, 0 end
-    local a = sample(self, now - self.cur - SPEED_WINDOW)
-    b = b or sample(self, now - self.cur)
+    local a = sample(self, now - self.cur - SPEED_WINDOW / 2)
+    local b = sample(self, now - self.cur + SPEED_WINDOW / 2)
     if not (a and b) then return 0, 0, 0 end
     -- third value: the vertical rate, for a flying or swimming copy (flyControls, finding 380)
     return (b.x - a.x) / SPEED_WINDOW, (b.y - a.y) / SPEED_WINDOW, ((b.z or 0) - (a.z or 0)) / SPEED_WINDOW
