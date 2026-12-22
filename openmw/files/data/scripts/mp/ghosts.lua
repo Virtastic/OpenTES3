@@ -79,9 +79,11 @@ function ghosts.init(d)
 end
 
 function ghosts.isGhostNet(n) return type(n) == 'number' and n >= ghosts.GHOST_ID_BASE end
-function ghosts.isGhost(obj)
+function ghosts.isGhost(obj, id) -- `id`: obj.id, when the caller has it (finding 618)
     if not obj then return false end
-    local ok, id = pcall(function() return obj.id end)
+    if id then return byObj[id] ~= nil or ghostObj[id] ~= nil end
+    local ok
+    ok, id = pcall(function() return obj.id end)
     return ok and id ~= nil and (byObj[id] ~= nil or ghostObj[id] ~= nil)
 end
 

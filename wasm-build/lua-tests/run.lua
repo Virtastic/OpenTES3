@@ -1935,7 +1935,7 @@ do
     pp:find('or (steering and dist2d > 48)', 1, true) ~= nil)
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('actors.lua sets the run bit from how fast the body actually moved (s190: root-motion creatures)',
-    ac:find('local measured = isNpc and 0 or actualSpeed(obj, pos)', 1, true) ~= nil and ac:find('math.max(speed, measured / 1.2)', 1, true) ~= nil)
+    ac:find('local measured = isNpc and 0 or actualSpeed(id, pos)', 1, true) ~= nil and ac:find('math.max(speed, measured / 1.2)', 1, true) ~= nil)
   check('actors.lua prunes movedFrom (one entry per actor id ever streamed, for the life of the world)',
     ac:find('if now - old.t > 10 then movedFrom[k] = nil end', 1, true) ~= nil)
   check('player.lua does not reconcile against a hop in the air (s191), but never skips the hard snap',
@@ -3688,7 +3688,7 @@ do
   -- Backlog 267: the holder bucketed nothing and rescanned every active actor once per held
   -- cell per tick, with a fresh pcall closure per actor per read.
   check('actors.tick buckets activeActors by cell ONCE and hands each held cell its list',
-    ac:find("guard.entry('actors.actorsByCell', function() return next(held) and actorsByCell() or nil end)", 1, true) ~= nil
+    ac:find("guard.entry('actors.actorsByCell', function() return next(held) and actorsByCell(true) or nil end)", 1, true) ~= nil
     and ac:find("guard.entry('actors.broadcastCell', broadcastCell, cellKey, cell.epoch, cell, now, byCell[cellKey] or {})", 1, true) ~= nil
     and ac:find('local function broadcastCell(cellKey, epoch, cell, now, live)', 1, true) ~= nil)
   check('actorPose pcalls module-level functions, not per-actor closures',
@@ -3772,7 +3772,7 @@ do
     ac:find('local obj = (not a.dead) and actorOf(a) or nil', 1, true) ~= nil)
   -- #291: the wire carries pitch; a flyer's pitch is read, not zeroed.
   check('actorPose streams the actor pitch',
-    ac:find('pitch = obj.rotation:getPitch()', 1, true) ~= nil
+    ac:find('if r then p.yaw, p.pitch = r.yaw, r.pitch else p.yaw, p.pitch = obj.rotation:getYaw(), obj.rotation:getPitch() end', 1, true) ~= nil
     and not ac:find('pitch = 0,', 1, true))
   -- #289: the peer's 1 Hz poll reads door state over held cells and mutes network applies.
   check('the peer polls getDoorState over held cells and the DoorState apply mutes the poll',
@@ -9249,7 +9249,7 @@ end
 print('actors.lua -- NPCs walk from the formula; the held NPC turns to the talker (prod 2026-10-23)')
 do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
-  check('the measured speed only feeds creatures', ac:find('local measured = isNpc and 0 or actualSpeed(obj, pos)', 1, true) ~= nil)
+  check('the measured speed only feeds creatures', ac:find('local measured = isNpc and 0 or actualSpeed(id, pos)', 1, true) ~= nil)
   check('a creature run has hysteresis (in 1.15, out 1.02)', ac:find("animVel > ((m and m.run) and 1.02 or 1.15)", 1, true) ~= nil)
   check('the speed is measured over 0.5 s, not 0.2', ac:find('if dt >= 0.5 then', 1, true) ~= nil)
   check('a hold with a talker turns the NPC toward their body',
@@ -9353,7 +9353,8 @@ do
   check('types.Actor.getMaxSpeed is bound', ab:find('actor["getMaxSpeed"]', 1, true) ~= nil)
   check('a snap request carries the yaw', pu:find('yaw = target.yaw, why = why', 1, true) ~= nil)
   check('an actor snap keeps the facing', a:find("{ rotation = util.transform.rotateZ(pos.yaw) }", 1, true) ~= nil)
-  check('a count-0 actor (expired summon) is gone to the peer', a:find('if obj.count == 0 then', 1, true) ~= nil
+  check('a count-0 actor (expired summon) is gone to the peer', a:find('if r then count, content, key = r.count, r.content, r.key else count, content, key = obj.count, obj.contentFile, refKeyOf(obj) end', 1, true) ~= nil
+    and a:find('if count == 0 then', 1, true) ~= nil
     and a:find('if obj and obj:isValid() and obj.count > 0 then', 1, true) ~= nil)
   check('a full cell state drops named-actor copies it lacks (never on the peer)',
     ob:find('if data.actorsComplete == true and data.cellKey and not (mp.isSystem()) then', 1, true) ~= nil)
@@ -10700,7 +10701,7 @@ do
   check('handed back, it is detached and simulated here again', detached and actors.isPuppetedActor(rat) == false)
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('the holder broadcast skips an actor it handed off while it is still a puppet',
-    src:find('elseif handedOff[refKeyOf(obj)] and puppetActors[refKeyOf(obj)] then', 1, true) ~= nil)
+    src:find('elseif handedOff[key] and puppetActors[key] then', 1, true) ~= nil)
   check('reset forgets every handoff', (src:match('\nfunction actors%.reset%(%)\n(.-)\nend\n') or ''):find('    puppetActors = {}\n    handedOff = {}\n', 1, true) ~= nil)
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
@@ -16379,8 +16380,8 @@ do
   check('actorOf: vphase resolves to the variant, never the original',
     ac:find("if data.vphase ~= nil then return variants.resolve(data) end", 1, true) ~= nil)
   check('the holder never asks the server to name a variant (no net id, no client copies)',
-    ac:find("elseif variants.isVariant(obj) then", 1, true) ~= nil
-    and ac:find("elseif variants.isVariant(obj) then", 1, true) < ac:find("elseif obj.contentFile or (deps.netIdOf", 1, true))
+    ac:find("elseif variants.isVariant(obj, id) then", 1, true) ~= nil
+    and ac:find("elseif variants.isVariant(obj, id) then", 1, true) < ac:find("elseif content or (deps.netIdOf", 1, true))
   check('variant poses join their tag set\'s batch', ac:find('tagged = variants.broadcast(cellKey, epoch, now', 1, true) ~= nil)
   check('the snapshot leaves variants out', ac:find('if addr and not variants.isVariant(obj) then', 1, true) ~= nil)
   check('combat.lua: a routed hit lands on the variant',
@@ -18654,7 +18655,7 @@ do
   local pu = io.open(MP .. 'puppet.lua'):read('*a')
   local qu = io.open(MP .. 'quests.lua'):read('*a')
   check('actors.lua routes ghost-addressed entries to ghosts.pose', ac:find('if ghosts.isGhostNet(e.net) then ghosts.pose(e, now) else obj = actorOf(e) end', 1, true) ~= nil)
-  check('actors.lua never streams, names or re-puppets a ghost', ac:find('and not ghosts.isGhost(obj) then', 1, true) ~= nil)
+  check('actors.lua never streams, names or re-puppets a ghost', ac:find('and not ghosts.isGhost(obj, id) then', 1, true) ~= nil)
   check('OT3-531: mpTestHit never picks a ghost target', io.open(MP .. 'global.lua'):read('*a'):find("and not require('scripts.mp.ghosts').isGhost(obj) then", 1, true) ~= nil)
   check('actors.tick drives the fades', ac:find("guard.step('actors.ghosts.tick', ghosts.tick, now)", 1, true) ~= nil)
   check('puppet.lua cancels a hit on a ghost and never forwards its magic',
@@ -26686,6 +26687,7 @@ do
 end
 
 dofile('./wasm-build/lua-tests/peerstream.lua')(check, stubs, fresh)
+dofile('./wasm-build/lua-tests/heldcost.lua')(check, stubs, fresh)
 
 print('OT3-2038 what a copy costs the browser per frame')
 dofile('./wasm-build/lua-tests/framecost.lua').checks(check)
@@ -30976,7 +30978,7 @@ end
 print('actors.lua -- finding 570: an NPC\'s pose says chop, slash or thrust')
 do
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
-  local a = src:find('\nlocal function actorPose(obj)', 1, true)
+  local a = src:find('\nlocal function actorPose(obj, r, into)', 1, true)
   local b = a and src:find('\nend\n', a, true)
   local chunk = a and b and loadstring(src:sub(a, b + 4) .. '\nreturn actorPose')
   check('finding 570: actorPose is where this test expects it', chunk ~= nil)

@@ -2866,7 +2866,7 @@ local phaseTagged = {} -- cellKey -> { refKey -> { obj = GameObject, keys = { ..
 -- not know its tags (duma gro-lag2, A's alone, wandered from -9,4 into -9,5 and every client
 -- puppeted him there). Peer only, like the tags.
 local phaseHome = {}
-function objects.phaseHomeOf(obj) return phaseHome[obj.id] end -- a valid object: no closure at 20 Hz
+function objects.phaseHomeOf(obj, id) return phaseHome[id or obj.id] end -- a valid object: no closure at 20 Hz
 function objects.anyPhaseHome() return next(phaseHome) ~= nil end
 local function applyPhaseRefs(cellKey, phaseRefs)
     if not (mp.isSystem() and mp.setRefPhases) or type(cellKey) ~= 'string' then return end
@@ -3917,8 +3917,8 @@ function objects.sendContainerOpByNet(netId, op, itemId, n, cellKey)
     return opCounter
 end
 
-function objects.netIdOf(obj)
-    return objIdToNet[obj.id]
+function objects.netIdOf(obj, id) -- `id`: obj.id, when the caller has it (finding 618)
+    return objIdToNet[id or obj.id]
 end
 
 -- OT3-611: an open of this object is still waiting to arm its watch (CONTAINER_OPEN_DELAY, or the

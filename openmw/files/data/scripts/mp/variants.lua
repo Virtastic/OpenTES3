@@ -410,8 +410,10 @@ end
 
 -- ------------------------------------------------------------------ lookups
 
-function variants.isVariant(obj)
-    local ok, id = pcall(function() return obj.id end)
+function variants.isVariant(obj, id) -- `id`: obj.id, when the caller has it (finding 618)
+    if id then return byObj[id] ~= nil end
+    local ok
+    ok, id = pcall(function() return obj.id end)
     return ok and byObj[id] ~= nil
 end
 

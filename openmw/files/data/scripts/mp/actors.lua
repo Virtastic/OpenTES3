@@ -377,8 +377,8 @@ end
 -- viewer's phase key per cell, from that cell. An NPC that wanders over the border into an
 -- exterior next to it (duma gro-lag2: placed 37 u from -9,5) stays in its home's batches and
 -- events while we hold both cells; anywhere else broadcastCell holds it back. Never untagged.
-function actors.tagHomeFor(obj, key)
-    local home = deps.phaseHomeFn and deps.phaseHomeFn(obj) or nil
+function actors.tagHomeFor(obj, key, id)
+    local home = deps.phaseHomeFn and deps.phaseHomeFn(obj, id) or nil
     if home == nil or home == key or not held[home] or not held[key] then return home end
     local hx, hy = tostring(home):match('^(%-?%d+),(%-?%d+)$')
     local kx, ky = tostring(key):match('^(%-?%d+),(%-?%d+)$')
@@ -389,23 +389,68 @@ end
 -- (remote-player avatars we spawned — those are driven by player move frames, and
 -- driving/broadcasting them as actors would double-drive them). ONE scan of activeActors:
 -- the holder used to rescan every actor once per held cell per tick (#267).
-local function actorsByCell()
+--
+-- Finding 618: ONE QUESTION A FRAME PER ACTOR. The stream asked the engine for each actor's id, cell,
+-- position, rotation, speeds, stance and so on one at a time: 26 crossings and more, for actors nothing
+-- happens to. mp.streamBody answers all of it at once, with a number that stands for the object: what
+-- never changes (its id string, its kind) is asked once and kept in its row. The values are the ones
+-- the single properties give (heldcost.lua runs both). `list.rows[i]` is the row of `list[i]`, good for
+-- this frame only; nil (no peer, an older engine, an actor the call failed on) = asked one at a time.
+actors.rows = {}
+actors.rowScan = 0
+function actors.readBody(obj)
+    local ok, num, place, gx, gy, count, x, y, z, yaw, pitch, walk, speed, dead, stance, using, kind, bars, gear, mind
+        = pcall(mp.streamBody, obj)
+    if not ok or num == nil then return nil end
+    local r = actors.rows[num]
+    if not r then
+        local id = obj.id
+        r = { id = id, key = 'o:' .. id, content = obj.contentFile ~= nil,
+            player = types.Player.objectIsInstance(obj), npc = types.NPC.objectIsInstance(obj) }
+        actors.rows[num] = r
+    end
+    if place ~= 2 then
+        r.gx, r.cellKey = nil, place == 1 and cellKeyOf(obj.cell) or nil
+    elseif r.gx ~= gx or r.gy ~= gy then
+        r.gx, r.gy, r.cellKey = gx, gy, gx .. ',' .. gy
+    end
+    r.count, r.x, r.y, r.z, r.yaw, r.pitch, r.walk, r.speed = count, x, y, z, yaw, pitch, walk, speed
+    r.dead, r.stance, r.using, r.kind, r.bars, r.gear, r.mind = dead, stance, using, kind, bars, gear, mind
+    r.scan = actors.rowScan
+    return r
+end
+local function actorsByCell(withRows)
     local out = {}
     local tagHomes = mp.isSystem() and deps.anyPhaseHomeFn and deps.anyPhaseHomeFn() -- OT3-1165
+    local read = withRows and mp.isSystem() and mp.streamBody and actors.readBody or nil
+    if read then
+        actors.rowScan = actors.rowScan + 1
+        if actors.rowScan % 1200 == 0 then -- a minute: the rows of actors that are gone
+            for num, r in pairs(actors.rows) do if actors.rowScan - r.scan > 1200 then actors.rows[num] = nil end end
+        end
+    end
     for _, obj in ipairs(world.activeActors) do
-        if obj:isValid()
-            and not types.Player.objectIsInstance(obj)
-            and not deps.isMpPuppetFn(obj)
-            and not ghosts.isGhost(obj) then -- OT3-274: a ghost is ours alone: never streamed, named or re-puppeted
-            local key = cellKeyOf(obj.cell)
+        local r = read and read(obj)
+        local id = r and r.id
+        local ours
+        if r then ours = not r.player else ours = obj:isValid() and not types.Player.objectIsInstance(obj) end
+        if ours
+            and not deps.isMpPuppetFn(obj, id)
+            and not ghosts.isGhost(obj, id) then -- OT3-274: a ghost is ours alone: never streamed, named or re-puppeted
+            local key
+            if r then key = r.cellKey else key = cellKeyOf(obj.cell) end
             if key and tagHomes then
-                local home, regroup = actors.tagHomeFor(obj, key)
+                local home, regroup = actors.tagHomeFor(obj, key, id)
                 if regroup then key = home end
             end
             if key then
                 local list = out[key]
                 if not list then list = {}; out[key] = list end
                 list[#list + 1] = obj
+                if r then
+                    list.rows = list.rows or {}
+                    list.rows[#list] = r
+                end
             end
         end
     end
@@ -452,8 +497,7 @@ local movedFrom = {}
 -- Pruned, or the peer kept one entry per actor it ever streamed (every summon and respawn is a
 -- new id) for the life of the world. An entry not sampled for 10 s is only a stale baseline.
 local movedPrunedAt = 0
-local function actualSpeed(obj, pos)
-    local key = obj.id
+local function actualSpeed(key, pos)
     local now = core.getRealTime()
     if now - movedPrunedAt > 30 then
         movedPrunedAt = now
@@ -474,17 +518,21 @@ local function actualSpeed(obj, pos)
     return m.v
 end
 
-local function actorPose(obj)
-    local pos = obj.position
-    local okV, walkSpeed, speed = pcall(speedsOf, obj)
+-- `r`: the actor's row of this frame (actors.readBody), `into`: a pose of its own to fill again.
+local function actorPose(obj, r, into)
+    local pos = r or obj.position
+    local id = r and r.id or obj.id
+    local okV, walkSpeed, speed = true, nil, nil
+    if r then walkSpeed, speed = r.walk, r.speed else okV, walkSpeed, speed = pcall(speedsOf, obj) end
     if not okV then walkSpeed, speed = 0, 0 end
     -- MEASURED ONLY WHERE THE FORMULA LIES. A creature's run animation carries it past its
     -- formula speed (root motion, s190), so for a creature what it covered decides. An NPC moves
     -- at exactly its formula speed, run or walk, and the measurement only added noise: a walking
     -- townsperson read as running for a moment, every other screen played the run, then the
     -- walk -- "NPCs start sprinting and go back to walking" (prod 2026-10-23).
-    local isNpc = types.NPC.objectIsInstance(obj)
-    local measured = isNpc and 0 or actualSpeed(obj, pos)
+    local isNpc
+    if r then isNpc = r.npc else isNpc = types.NPC.objectIsInstance(obj) end
+    local measured = isNpc and 0 or actualSpeed(id, pos)
     local animVel = walkSpeed > 0 and (math.max(speed, measured / 1.2) / walkSpeed) or 0 -- 1.2: a walk's measured jitter is not a run
     -- Coarse AI-package hint from motion (reading a foreign actor's AI package is not
     -- exposed to global scripts; motion is a good enough facing/anim hint for puppets).
@@ -494,7 +542,7 @@ local function actorPose(obj)
     local flags = 0
     -- ...and a creature's run has HYSTERESIS: in at 1.15x a walk, out only below 1.02x, so a
     -- measurement wobbling round one threshold does not flip the gait every window.
-    local m = movedFrom[obj.id]
+    local m = movedFrom[id]
     local running = animVel > ((m and m.run) and 1.02 or 1.15)
     if isNpc then running = animVel > 1.05 end -- the formula is clean: a run is 2-3x a walk
     if m then m.run = running end
@@ -502,28 +550,31 @@ local function actorPose(obj)
     -- Posture (bits 4/5, the player pose's bits): an NPC fighting someone on the holder must
     -- look like it everywhere else -- weapon out, spell readied -- or a player takes damage
     -- from a body standing at ease. puppet.lua mirrors the stance; it still never swings.
-    local okS, stance = pcall(stanceOf, obj)
+    local okS, stance = true, nil
+    if r then stance = r.stance else okS, stance = pcall(stanceOf, obj) end
     if okS then
         if stance == types.Actor.STANCE.Weapon then flags = flags + 16 end
         if stance == types.Actor.STANCE.Spell then flags = flags + 32 end
     end
-    local okU, using = pcall(attackingOf, obj)
+    local okU, using = true, nil
+    if r then using = r.using or casting[r.key] == true else okU, using = pcall(attackingOf, obj) end
     if okU and using then
         flags = flags + 8
         -- Finding 570: bits 6-7, which attack (1 chop, 2 slash, 3 thrust), as a player's pose says it.
-        local okK, kind = pcall(function() return mp.attackKind(obj) end)
+        local okK, kind = true, r and r.kind
+        if not r then okK, kind = pcall(function() return mp.attackKind(obj) end) end
         if okK and type(kind) == 'number' then flags = flags + 64 * (math.floor(kind) % 4) end
     end
-    local netId = deps and deps.netIdOf and deps.netIdOf(obj)
-    return {
-        obj = (not netId) and obj or nil,
-        net = netId,
-        x = pos.x, y = pos.y, z = pos.z,
-        yaw = obj.rotation:getYaw(),
-        pitch = obj.rotation:getPitch(), -- flyers/swimmers level off without it (#291)
-        flags = flags,
-        animVel = animVel,
-    }
+    local netId = deps and deps.netIdOf and deps.netIdOf(obj, id)
+    local p = into or {}
+    p.obj = (not netId) and obj or nil
+    p.net = netId
+    p.x, p.y, p.z = pos.x, pos.y, pos.z
+    -- (the pitch: flyers/swimmers level off without it, #291)
+    if r then p.yaw, p.pitch = r.yaw, r.pitch else p.yaw, p.pitch = obj.rotation:getYaw(), obj.rotation:getPitch() end
+    p.flags = flags
+    p.animVel = animVel
+    return p
 end
 
 -- OT3-1464 (s1164 on 91d737a5): A BORN CORPSE NEVER DIES. Some content actors are corpses in the
@@ -721,20 +772,26 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
     -- record (ObjectPlace with actor=true) and this stream addresses by net id. Until it is
     -- named nothing about it travels -- nobody could resolve it -- so it is left out below.
     local addressable = {}
-    for _, obj in ipairs(live) do
+    local rows, keep = live.rows, {} -- finding 618
+    for i, obj in ipairs(live) do
+        local r = rows and rows[i] or nil
+        local id = r and r.id
+        local count, content, key
+        if r then count, content, key = r.count, r.content, r.key else count, content, key = obj.count, obj.contentFile, refKeyOf(obj) end
         -- OT3-805: before it is named or streamed, a summon takes its summoner's phases.
         local inherited = nil
-        if obj.count ~= 0 and not obj.contentFile then inherited = actors.inheritSpawnerPhases(obj, now) end
+        if count ~= 0 and not content then inherited = actors.inheritSpawnerPhases(obj, now) end
         -- COUNT 0 IS GONE. An expired summon is deleted with count 0 and stays valid; listed as
         -- live it was never "gone" below, so no ObjectDelete went out and every client's copy of
         -- the skeleton stood there for good, with no pose stream (npcNoPose, prod 2026-10-23).
-        if obj.count == 0 then
-        elseif handedOff[refKeyOf(obj)] and puppetActors[refKeyOf(obj)] then
+        if count == 0 then
+        elseif handedOff[key] and puppetActors[key] then
             -- another peer simulates it (OT3-204): its poses, not ours
-        elseif variants.isVariant(obj) then
+        elseif variants.isVariant(obj, id) then
             -- OT3-268: streamed by variants.broadcast below, under its original's ref; never named
-        elseif obj.contentFile or (deps.netIdOf and deps.netIdOf(obj)) then
+        elseif content or (deps.netIdOf and deps.netIdOf(obj, id)) then
             addressable[#addressable + 1] = obj
+            keep[#addressable] = r
         elseif not netPending[obj.id] and mp.isSystem() and mp.takeScriptPlaced
             and types.Actor.objectIsInstance(obj) and select(2, pcall(mp.takeScriptPlaced, obj)) == true then
             -- OT3-278: THE PEER'S OWN COPY OF A PlaceAtPC / PlaceAtMe. Every script that places an
@@ -756,36 +813,40 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         end
     end
     live = addressable
-    for _, obj in ipairs(live) do
-        local key = refKeyOf(obj)
+    for i, obj in ipairs(live) do
+        local r = keep[i]
+        local id = r and r.id
+        local key = r and r.key or refKeyOf(obj)
         cell.actors[key] = cell.actors[key] or { deathNo = 0 }
         local tracked = cell.actors[key]
         tracked.obj = obj
         tracked.seen = now
-        tracked.netId = deps.netIdOf and deps.netIdOf(obj) or nil
+        tracked.netId = deps.netIdOf and deps.netIdOf(obj, id) or nil
+        if r and not tracked.pose then tracked.pose = {} end -- filled again every frame, read at once by the send below
 
         -- OT3-1165: tagged by another cell's phase view (and not regrouped under it above), or
         -- tagged here before this cell's set ids came: held back. Sent untagged it reached every
         -- phase, and every client's copy puppeted (and teleported into view) an actor its world
         -- holds disabled.
-        local home = tagHomes and deps.phaseHomeFn(obj) or nil
+        local home = tagHomes and deps.phaseHomeFn(obj, id) or nil
         if home ~= nil and (home ~= cellKey or not ps) then
             actors.heldBack = (actors.heldBack or 0) + 1
         elseif not ps then
-            batch[#batch + 1] = actorPose(obj)
+            batch[#batch + 1] = actorPose(obj, r, tracked.pose)
         else
             local tagId = actorTagId(ps, tracked, obj, now)
             if tagId == 0 then
-                batch[#batch + 1] = actorPose(obj)
+                batch[#batch + 1] = actorPose(obj, r, tracked.pose)
             elseif tagId and epoch < TAG_EPOCH_UNIT then
                 tagged = tagged or {}
                 local b = tagged[tagId] or {}
                 tagged[tagId] = b
-                b[#b + 1] = actorPose(obj)
+                b[#b + 1] = actorPose(obj, r, tracked.pose)
             end
         end
 
-        local dead = types.Actor.isDead(obj)
+        local dead
+        if r then dead = r.dead else dead = types.Actor.isDead(obj) end
         -- OT3-672: THE DEATH EDGE GOES BEFORE THE BARS. puppet.lua MP_Stats kills a puppet on hp 0, and
         -- with killEffectCheck = "enforce" a bystander's ActorDeath carries `mute` (OnDeath reads 0
         -- there). Sent after the stats, a bystander's engine could play the death from the bars and
@@ -841,7 +902,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- ResyncRequest above brought the death back and killed the body (s157 in #105).
         -- Poses are harmless (a dead puppet ignores them); the bars wait for the record.
         local barStamp, gearStamp, mindStamp = nil, nil, nil
-        if stampOf then barStamp, gearStamp, mindStamp = stampOf(obj) end
+        if r then barStamp, gearStamp, mindStamp = r.bars, r.gear, r.mind elseif stampOf then barStamp, gearStamp, mindStamp = stampOf(obj) end
         if cell.recorded and (not tracked.nextStats or now >= tracked.nextStats)
             and (barStamp == nil or barStamp ~= tracked.barStamp) then
             tracked.barStamp = barStamp
@@ -3878,11 +3939,14 @@ function actors.tick(now)
     -- peer's 50ms frames only cleared every SECOND frame, so a "15 Hz" stream was really 10 Hz,
     -- and the interpolator's 100ms render delay had no jitter margin left at that spacing.
     -- One knob, on the server, instead of two that alias against each other.
-    local okB, byCell = guard.entry('actors.actorsByCell', function() return next(held) and actorsByCell() or nil end)
+    -- Finding 618: before the scan. What it does (a teleport zeroes the count at once) is what the rows must say.
+    for _, cell in pairs(held) do
+        if cell.deathKeys then guard.entry('actors.killRecorded', killRecorded, cell, now) end
+    end
+    local okB, byCell = guard.entry('actors.actorsByCell', function() return next(held) and actorsByCell(true) or nil end)
     byCell = okB and byCell or {}
     if next(actors.departing) ~= nil then guard.step('actors.departTick', actors.departTick, now) end -- finding 068
     for cellKey, cell in pairs(held) do
-        if cell.deathKeys then guard.entry('actors.killRecorded', killRecorded, cell, now) end
         guard.entry('actors.broadcastCell', broadcastCell, cellKey, cell.epoch, cell, now, byCell[cellKey] or {})
     end
     guard.step('actors.placeHealTick', actors.placeHealTick, now, byCell) -- OT3-890: before the snapshot folds a fall

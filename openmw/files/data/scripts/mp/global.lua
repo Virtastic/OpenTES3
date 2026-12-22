@@ -1741,9 +1741,10 @@ local function start()
         corpseFn = objects.onCorpse, -- #297: the holder's copy of a corpse becomes canonical
         toNet = worldmp.toNet, -- #296: visible NPC magic travels in wire record ids
         toLocal = worldmp.toLocal,
-        isMpPuppetFn = function(obj)
-            local p = puppets[puppetBodies[obj.id] or false]
-            return p ~= nil and p.obj.id == obj.id and p.obj:isValid()
+        isMpPuppetFn = function(obj, id) -- `id`: obj.id, when the caller has it (finding 618)
+            id = id or obj.id
+            local p = puppets[puppetBodies[id] or false]
+            return p ~= nil and p.obj.id == id and p.obj:isValid()
         end,
         -- COMPANIONS, both directions. A follow target is a PLAYER on the client that
         -- recruited them and a PUPPET everywhere else, so the wire carries the player ID and

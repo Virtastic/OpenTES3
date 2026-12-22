@@ -41,9 +41,10 @@ test('finding 610: a stamp changes with every value in it, and with nothing else
 
 test('finding 610: mp.actorStamp covers every field the change-only events read', src, () => {
   const cpp = readFileSync(BINDINGS, 'utf8');
-  const at = cpp.indexOf('api["actorStamp"]');
-  assert.ok(at > 0, 'mp.actorStamp is missing');
-  const body = cpp.slice(at, cpp.indexOf('\n        };', at));
+  srcMatch(cpp, /api\["actorStamp"\][\s\S]{0,500}?return streamStamps\(ptr\);/);
+  const at = cpp.indexOf('streamStamps(const MWWorld::Ptr& ptr)');
+  assert.ok(at > 0, 'streamStamps is missing');
+  const body = cpp.slice(at, cpp.indexOf('\n        }\n', at));
   for (const field of [/addBar\(stats\.getDynamic\(i\)\.getCurrent\(\)\)/, /getSlot\(slot\)/, /getRefId\(\)/, /isWerewolf\(\)/,
     /getBaseDisposition\(\)/, /AiSetting::Fight, MWMechanics::AiSetting::Flee, MWMechanics::AiSetting::Alarm/,
     /getFriendlyHits\(\)/, /getAttacked\(\)/, /isAlarmed\(\)/, /alarmedAboutPlayers\(ptr\)/, /running\.mType/,
@@ -55,4 +56,16 @@ test('finding 610: mp.actorStamp covers every field the change-only events read'
   srcMatch(lua, /return \{ fh = [^\n]*, att = m\.att == true,\n\s+al = m\.al == true or #alp > 0, alp = alp \}/);
   srcMatch(lua, /return \{ t = [^\n]*\n\s+tr = [^\n]*\n\s+tp = [^\n]*\}/);
   srcMatch(lua, /local fp = dyn\.hp\.c \.\. '\/' \.\. dyn\.mp\.c \.\. '\/' \.\. dyn\.ft\.c/);
+});
+
+// Finding 618: one call answers for the whole pose. Each value must be the one the single property gave.
+test('finding 618: mp.streamBody returns what the single properties return, in the order actors.lua reads', src, () => {
+  const cpp = readFileSync(BINDINGS, 'utf8');
+  const at = cpp.indexOf('api["streamBody"]');
+  assert.ok(at > 0, 'mp.streamBody is missing');
+  const body = cpp.slice(at, cpp.indexOf('\n        };', at));
+  srcMatch(body, /return \{ number, where, gridX, gridY, ptr\.getCellRef\(\)\.getCount\(\), pos\.pos\[0\], pos\.pos\[1\], pos\.pos\[2\],\s+angles\.z\(\), angles\.x\(\), cls\.getWalkSpeed\(ptr\), cls\.getCurrentSpeed\(ptr\), stats\.isDead\(\),\s+static_cast<int>\(stats\.getDrawState\(\)\), stats\.getAttackingOrSpell\(\), attackKindOf\(stats\), bars, gear,\s+mind \};/);
+  srcMatch(body, /ptr\.isInCell\(\) && ptr\.getCell\(\) != &[^\n]*getDraftCell\(\)/);
+  const lua = readFileSync(ACTORS, 'utf8');
+  srcMatch(lua, /local ok, num, place, gx, gy, count, x, y, z, yaw, pitch, walk, speed, dead, stance, using, kind, bars, gear, mind\n\s+= pcall\(mp\.streamBody, obj\)/);
 });

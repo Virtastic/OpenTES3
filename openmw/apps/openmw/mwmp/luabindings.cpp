@@ -622,6 +622,67 @@ namespace MWMP
             }
             return out;
         }
+
+        // An actor's rotation as obj.rotation gives it (objectbindings.cpp toQuat): x = pitch, z = yaw.
+        osg::Vec3f actorAnglesXZ(const ESM::Position& pos)
+        {
+            return Misc::toEulerAnglesXZ(
+                osg::Quat(pos.rot[0], osg::Vec3(-1, 0, 0)) * osg::Quat(pos.rot[2], osg::Vec3(0, 0, -1)));
+        }
+
+        // 1 chop, 2 slash, 3 thrust, 0 none of them
+        int attackKindOf(const MWMechanics::CreatureStats& stats)
+        {
+            const std::string_view type = stats.getAttackType();
+            return type == "chop" ? 1 : type == "slash" ? 2 : type == "thrust" ? 3 : 0;
+        }
+
+        // mp.actorStamp below: has anything the holder's change-only events say about this actor moved?
+        std::tuple<double, double, double> streamStamps(const MWWorld::Ptr& ptr)
+        {
+            const MWWorld::Class& cls = ptr.getClass();
+            const MWMechanics::CreatureStats& stats = cls.getCreatureStats(ptr);
+            StreamStamp bars;
+            for (int i = 0; i < 3; ++i)
+                bars.addBar(stats.getDynamic(i).getCurrent());
+
+            StreamStamp gear;
+            if (cls.hasInventoryStore(ptr))
+            {
+                MWWorld::InventoryStore& store = cls.getInventoryStore(ptr);
+                for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+                {
+                    const auto it = store.getSlot(slot);
+                    if (it == store.end())
+                        continue;
+                    gear.add(static_cast<std::uint64_t>(slot) + 1);
+                    gear.add(std::hash<ESM::RefId>{}(it->getCellRef().getRefId()));
+                }
+            }
+            if (!cls.isNpc())
+                return { bars.value(), gear.value(), -1 };
+            const MWMechanics::NpcStats& npc = cls.getNpcStats(ptr);
+            gear.add(npc.isWerewolf() ? 1 : 0);
+
+            StreamStamp mind;
+            const auto addInt = [&mind](int v) { mind.add(static_cast<std::uint64_t>(static_cast<std::int64_t>(v))); };
+            addInt(npc.getBaseDisposition());
+            for (const auto setting :
+                { MWMechanics::AiSetting::Fight, MWMechanics::AiSetting::Flee, MWMechanics::AiSetting::Alarm })
+                addInt(stats.getAiSetting(setting).getBase());
+            addInt(std::min(stats.getFriendlyHits(), 4));
+            addInt((stats.getAttacked() ? 1 : 0) + (stats.isAlarmed() ? 2 : 0));
+            for (const int player : alarmedAboutPlayers(ptr))
+                addInt(player);
+            const RunningPackage running = runningPackageOf(stats);
+            addInt(running.mType);
+            addInt(running.mTargetPlayer);
+            mind.add(std::hash<ESM::RefId>{}(running.mTarget));
+            return { bars.value(), gear.value(), mind.value() };
+        }
+
+        using StreamBody = std::tuple<sol::optional<double>, int, int, int, int, float, float, float, float, float, float,
+            float, bool, int, bool, int, double, double, double>;
     }
 
     sol::table initMPPackage(const MWLua::Context& context)
@@ -1357,8 +1418,7 @@ namespace MWMP
             const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
             if (ptr.isEmpty() || !ptr.getClass().isActor())
                 return 0;
-            const std::string_view type = ptr.getClass().getCreatureStats(ptr).getAttackType();
-            return type == "chop" ? 1 : type == "slash" ? 2 : type == "thrust" ? 3 : 0;
+            return attackKindOf(ptr.getClass().getCreatureStats(ptr));
         };
         // WHERE AN ATTACK IS in the body's own state machine (#161 s118: the avatar swung once --
         // fatigue 200 -> 191 -- and every later press did nothing while the use bit flowed).
@@ -1479,45 +1539,42 @@ namespace MWMP
             const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
             if (ptr.isEmpty() || !ptr.getClass().isActor())
                 return { 0, 0, -1 };
+            return streamStamps(ptr);
+        };
+        // Finding 618: WHAT THE ACTOR STREAM ASKS OF AN ACTOR EVERY FRAME, IN ONE CALL (actors.lua
+        // readBody). One property at a time it was 26 crossings from Lua into the engine and more, for
+        // every actor of every held cell. Each value is the one the single property gives (heldcost.lua).
+        // -> a number that stands for the object (nil: it is gone), where (0 no cell, 1 interior,
+        //    2 exterior), grid x, grid y, count, x, y, z, yaw, pitch, walk speed, current speed, dead,
+        //    stance, attacking or casting, attack kind, and actorStamp's three
+        api["streamBody"] = [](const sol::object& obj) -> StreamBody {
+            StreamBody none{};
+            if (!obj.is<MWLua::Object>())
+                return none;
+            const MWLua::Object& object = obj.as<MWLua::Object>();
+            const MWWorld::Ptr& ptr = object.ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return none;
             const MWWorld::Class& cls = ptr.getClass();
             const MWMechanics::CreatureStats& stats = cls.getCreatureStats(ptr);
-            StreamStamp bars;
-            for (int i = 0; i < 3; ++i)
-                bars.addBar(stats.getDynamic(i).getCurrent());
-
-            StreamStamp gear;
-            if (cls.hasInventoryStore(ptr))
+            const ESM::RefNum id = object.id();
+            const double number = (static_cast<double>(id.mContentFile) + 16) * 4294967296.0 + id.mIndex;
+            int where = 0;
+            int gridX = 0;
+            int gridY = 0;
+            if (ptr.isInCell() && ptr.getCell() != &MWBase::Environment::get().getWorldModel()->getDraftCell())
             {
-                MWWorld::InventoryStore& store = cls.getInventoryStore(ptr);
-                for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
-                {
-                    const auto it = store.getSlot(slot);
-                    if (it == store.end())
-                        continue;
-                    gear.add(static_cast<std::uint64_t>(slot) + 1);
-                    gear.add(std::hash<ESM::RefId>{}(it->getCellRef().getRefId()));
-                }
+                where = ptr.getCell()->isExterior() ? 2 : 1;
+                gridX = ptr.getCell()->getCell()->getGridX();
+                gridY = ptr.getCell()->getCell()->getGridY();
             }
-            if (!cls.isNpc())
-                return { bars.value(), gear.value(), -1 };
-            const MWMechanics::NpcStats& npc = cls.getNpcStats(ptr);
-            gear.add(npc.isWerewolf() ? 1 : 0);
-
-            StreamStamp mind;
-            const auto addInt = [&mind](int v) { mind.add(static_cast<std::uint64_t>(static_cast<std::int64_t>(v))); };
-            addInt(npc.getBaseDisposition());
-            for (const auto setting :
-                { MWMechanics::AiSetting::Fight, MWMechanics::AiSetting::Flee, MWMechanics::AiSetting::Alarm })
-                addInt(stats.getAiSetting(setting).getBase());
-            addInt(std::min(stats.getFriendlyHits(), 4));
-            addInt((stats.getAttacked() ? 1 : 0) + (stats.isAlarmed() ? 2 : 0));
-            for (const int player : alarmedAboutPlayers(ptr))
-                addInt(player);
-            const RunningPackage running = runningPackageOf(stats);
-            addInt(running.mType);
-            addInt(running.mTargetPlayer);
-            mind.add(std::hash<ESM::RefId>{}(running.mTarget));
-            return { bars.value(), gear.value(), mind.value() };
+            const ESM::Position& pos = ptr.getRefData().getPosition();
+            const osg::Vec3f angles = actorAnglesXZ(pos);
+            const auto [bars, gear, mind] = streamStamps(ptr);
+            return { number, where, gridX, gridY, ptr.getCellRef().getCount(), pos.pos[0], pos.pos[1], pos.pos[2],
+                angles.z(), angles.x(), cls.getWalkSpeed(ptr), cls.getCurrentSpeed(ptr), stats.isDead(),
+                static_cast<int>(stats.getDrawState()), stats.getAttackingOrSpell(), attackKindOf(stats), bars, gear,
+                mind };
         };
         api["setPuppetAiState"] = [](const sol::object& obj, int package, std::string_view target) {
             if (!obj.is<MWLua::Object>())
@@ -1687,9 +1744,7 @@ namespace MWMP
             const MWWorld::Ptr& ptr = self.ptr();
             const ESM::Position& pos = ptr.getRefData().getPosition();
             const MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
-            // objectbindings.cpp toQuat, for an actor
-            const osg::Vec3f angles = Misc::toEulerAnglesXZ(
-                osg::Quat(pos.rot[0], osg::Vec3(-1, 0, 0)) * osg::Quat(pos.rot[2], osg::Vec3(0, 0, -1)));
+            const osg::Vec3f angles = actorAnglesXZ(pos);
             const bool flying = MWBase::Environment::get().getWorld()->isSwimming(ptr)
                 || stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Levitate).getMagnitude() > 0;
             return std::make_tuple(pos.pos[0], pos.pos[1], pos.pos[2], angles.z(), angles.x(), flying,
