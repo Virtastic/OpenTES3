@@ -3366,9 +3366,37 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    }, {capture:true});
    canvas.addEventListener('blur', function(){ append('[focus] canvas lost focus — click to resume'); });
 
-   // --- OS clipboard -> game (paste): browser paste events carry the real OS clipboard; push
-   // the text into SDL's internal clipboard so the in-game Ctrl+V that follows reads it.
-   // (Known race: the SDL Ctrl+V keydown can beat this event — a second Ctrl+V is correct.)
+   /*GAMEPASTE*/
+   // --- OS clipboard -> game (finding 601). The browser hands the clipboard over in a 'paste' event,
+   // which follows the Ctrl+V keydown and never comes when that keydown's default was prevented; SDL
+   // prevents it for every Ctrl+key, so nothing copied outside the game could be pasted into a name or
+   // search field. While a window is open (no pointer lock; in play the keys are the game's) the page
+   // holds Ctrl+V back from SDL, puts the text in SDL's clipboard when the event brings it, and then
+   // presses Ctrl+V in the game. On a Mac the shortcuts are Cmd+V, C, X and A, and the game's edit box
+   // knows only Control: they are pressed as Ctrl+key (V with no Control of its own held).
+   var pasteAsked = 0, pasteCmd = false, pasteKeys = false;
+   function gameKeys(cmd, code, keyCode){
+     var k = [[code, keyCode]]; if (cmd) k.unshift(['ControlLeft', 17]);
+     var send = function(type, c, kc){
+       var ev = new KeyboardEvent(type, { key: kc === 17 ? 'Control' : c.slice(3).toLowerCase(), code: c, ctrlKey: true, bubbles: true, cancelable: true });
+       try { Object.defineProperty(ev, 'keyCode', { value: kc }); Object.defineProperty(ev, 'which', { value: kc }); } catch(x){}
+       window.dispatchEvent(ev);
+     };
+     pasteKeys = true;
+     try {
+       k.forEach(function(x){ send('keydown', x[0], x[1]); });
+       k.reverse().forEach(function(x){ send('keyup', x[0], x[1]); });
+     } finally { pasteKeys = false; }
+   }
+   window.addEventListener('keydown', function(e){
+     if (pasteKeys || e.altKey || !(e.ctrlKey || e.metaKey)) return;
+     if (window.__omwUiHold || isEditable(e.target) || document.pointerLockElement === canvas) return;
+     var cmd = e.metaKey && !e.ctrlKey;
+     if (e.keyCode === 86){ pasteAsked = Date.now(); pasteCmd = cmd; e.stopImmediatePropagation(); }
+     else if (cmd && (e.keyCode === 67 || e.keyCode === 88 || e.keyCode === 65)){
+       e.preventDefault(); e.stopImmediatePropagation(); gameKeys(true, 'Key' + String.fromCharCode(e.keyCode), e.keyCode);
+     }
+   }, true);
    document.addEventListener('paste', function(e){
      try {
        var t = e.clipboardData && e.clipboardData.getData('text/plain');
@@ -3383,7 +3411,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          Module.ccall('omw_set_clipboard', null, ['string'], [t]);
        }
      } catch(ex){ append('[clipboard] paste failed: ' + ex); }
+     var asked = Date.now() - pasteAsked < 1000 && !isEditable(e.target);
+     pasteAsked = 0;
+     if (asked) gameKeys(pasteCmd, 'KeyV', 86);
    });
+   /*END GAMEPASTE*/
 
    // --- Pointer-lock helper: cursor warping is impossible in browsers — pointer lock is the
    // only correct relative-mouse model. If the engine wants relative mode but the lock was
