@@ -30,7 +30,7 @@ function startList(): Map<string, number[]> {
   const at = html.indexOf('if (window.__omwBootRoom) [');
   assert.ok(at > 0, 'the page has no list for a returning start');
   const out = new Map<string, number[]>();
-  for (const m of html.slice(at, html.indexOf('].forEach(', at)).matchAll(/\['([^']+)',\s*\[([\d,\s]*)\]\]/g)) out.set(m[1], m[2].split(',').map(Number));
+  for (const m of html.slice(at, html.indexOf('].forEach(', at)).matchAll(/\['([^']+)',\s*\[([\d,\s]*)\]\]/g)) out.set(m[1]!, m[2]!.split(',').map(Number));
   return out;
 }
 
@@ -41,7 +41,7 @@ function* records(file: string): Generator<[string, Buffer]> {
 function* fields(b: Buffer): Generator<[string, Buffer]> {
   for (let p = 0; p < b.length;) { const n = b.readUInt32LE(p + 4); yield [b.toString('latin1', p, p + 4), b.subarray(p + 8, p + 8 + n)]; p += 8 + n; }
 }
-const str = (b: Buffer) => b.toString('latin1').split('\0')[0];
+const str = (b: Buffer) => b.toString('latin1').split('\0')[0]!;
 
 test('finding 924: the room holds nobody, nothing scripted, no water, and has a door to stand at', { skip: noData }, () => {
   const kinds = new Map<string, string>(), scripted = new Set<string>();
@@ -81,7 +81,7 @@ test('finding 924: every piece the room is read from is in the list, with the ar
     for (const [n, f] of bsaFiles(head)) where.set(n, { a, ...f });
   });
   const bytes = (n: string) => {
-    const w = where.get(n)!, b = Buffer.alloc(w.size), fd = openSync(archives[w.a][1], 'r');
+    const w = where.get(n)!, b = Buffer.alloc(w.size), fd = openSync(archives[w.a]![1], 'r');
     try { readSync(fd, b, 0, w.size, w.off); } finally { closeSync(fd); }
     return b;
   };
