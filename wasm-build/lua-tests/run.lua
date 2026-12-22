@@ -147,7 +147,7 @@ check('recovering SHUTDOWN publishes serverRecovering', env.calls.testSet['serve
 do
   local f = assert(io.open('./openmw/files/data/scripts/mp/net.lua')):read('*a')
   check('recovering extends the first-dial grace (never-joined clients keep dialling)',
-    f:find("if msg.recovering == true and not everJoined then\n            switchDeadline = core.getRealTime() + 60", 1, true) ~= nil)
+    f:find("if (msg.recovering == true or queued) and not everJoined then\n            switchDeadline = core.getRealTime() + 60", 1, true) ~= nil)
 end
 
 -- ============================================================ net.lua: OT3-1063 finding 032, the close's code
@@ -210,6 +210,74 @@ do
   check('a queued player redials every 4 to 8 seconds', lo >= 4 and hi <= 8, lo .. ' .. ' .. hi)
   local d = refusedAs(nil)
   check('a plain drop after it is redialled within the second, as before', d >= 0 and d <= 1, tostring(d))
+end
+
+-- ============================================================ net.lua: findings 1258, 1259
+-- A FULL WORLD, BEFORE THE FIRST JOIN, and a ticket that ran out on the way. The client gave up after 45 s in
+-- line, and an expired ticket cost a whole reload of the game.
+print('net.lua — a full world and an expired ticket, before the first join')
+do
+  local function boot(opts)
+    fresh()
+    local env = stubs.install(opts)
+    local net = require('scripts.mp.net')
+    local json = require('scripts.mp.json')
+    local function answered(code, detail)
+      net.onOpen()
+      net.onJson(json.encode({ t = 'SessionHelloOk', serverName = 'test' }))
+      net.onJson(json.encode({ t = 'SessionDisconnect', code = code, detail = detail }))
+      net.onClose()
+    end
+    net.start()
+    return env, net, answered
+  end
+  local env, net, answered = boot({ loginTicket = 'T1' })
+  local worst, failedAt = 0, nil
+  for i = 1, 150 do
+    answered('SERVER_FULL', 'You are number 3 in line.')
+    if net.state == 'Failed' then failedAt = i break end
+    worst = math.max(worst, net.nextRetrySeconds or 0)
+    env.advance((net.nextRetrySeconds or 0) + 0.1); net.tick()
+  end
+  check('finding 1258: a player in line keeps waiting', failedAt == nil, 'gave up at dial ' .. tostring(failedAt))
+  check('finding 1258: ...and is heard of at least every 8 seconds', worst <= 8, 'worst ' .. worst)
+  check('finding 1258: the page gets the words of the server', env.calls.testSet['worldQueue'] == 'You are number 3 in line.',
+    tostring(env.calls.testSet['worldQueue']))
+
+  local opts = { loginTicket = 'T1' }
+  env, net, answered = boot(opts)
+  answered('AUTH_FAILED', 'login ticket expired or already used')
+  local ask = env.calls.testSet['needFreshTicket'] or ''
+  check('finding 1259: before the first join the page is asked for a ticket, not for a reload', ask:match('|here$') ~= nil, ask)
+  local dials = env.calls.connects
+  env.advance(12); net.tick()
+  check('finding 1259: a slow line may take longer than 10 s to bring it', net.state ~= 'Failed', net.state)
+  opts.loginTicket = 'T2'
+  env.advance(1); net.tick()
+  check('finding 1259: the new ticket is dialled with at once', env.calls.connects == dials + 1, dials .. ' -> ' .. env.calls.connects)
+  net.onOpen(); net.onJson(require('scripts.mp.json').encode({ t = 'SessionHelloOk', serverName = 'test' }))
+  local sent = tostring(env.calls.json[#env.calls.json])
+  check('finding 1259: ...and is the one that is sent', sent:find('SessionLoginTicket', 1, true) ~= nil and sent:find('"T2"', 1, true) ~= nil, sent)
+  net.onJson(require('scripts.mp.json').encode({ t = 'SessionDisconnect', code = 'AUTH_FAILED', detail = 'account no longer available' }))
+  net.onClose()
+  check('finding 1259: a brand-new ticket refused is a real refusal, no second round', net.state == 'Failed', net.state)
+
+  opts = { loginTicket = 'T1' }
+  env, net, answered = boot(opts)
+  answered('AUTH_FAILED', 'login ticket expired or already used')
+  env.advance(41); net.tick()
+  check('finding 1259: a page that never answers ends in the sign-in message', net.state == 'Failed' and net.lastError == 'AUTH_FAILED', net.state)
+
+  -- After a join the world in memory is somebody's: that still takes a new page (and so does a drop in the
+  -- middle of creation, which the server starts over).
+  opts = { loginTicket = 'T1' }
+  env, net, answered = boot(opts)
+  net.onOpen()
+  net.onJson(require('scripts.mp.json').encode({ t = 'SessionHelloOk', serverName = 'test' }))
+  net.onJson(require('scripts.mp.json').encode({ t = 'SessionWelcome', playerId = 7, sessionToken = '', motd = '', characters = {} }))
+  net.onClose()
+  ask = env.calls.testSet['needFreshTicket'] or ''
+  check('after a join a lost session still asks for a new page', ask ~= '' and ask:match('|here$') == nil, ask)
 end
 
 -- ============================================================ net.lua: OT3-503 layer redirect

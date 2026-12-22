@@ -2881,7 +2881,23 @@ namespace MWMP
         };
         // Phase B SSO: a one-time login ticket the boot JS lifted out of the URL fragment
         // after the provider round trip. Empty when signing in with a password.
-        api["getLoginTicket"] = []() { return getEnvString("OPENMW_MP_TICKET"); };
+        // OT3-1063 finding 1259: the page may have a newer one than the environment, which is fixed once the
+        // engine has started: the first ran out while the game downloaded or the player stood in line.
+        api["getLoginTicket"] = []() -> std::string {
+#ifdef __EMSCRIPTEN__
+            char* fresh = static_cast<char*>(EM_ASM_PTR({
+                var t = globalThis.__omwLoginTicket;
+                return t ? stringToNewUTF8(String(t)) : 0;
+            }));
+            if (fresh)
+            {
+                std::string out(fresh);
+                std::free(fresh);
+                return out;
+            }
+#endif
+            return getEnvString("OPENMW_MP_TICKET");
+        };
         // The character slot chosen on the HTML pre-boot tile screen (index.html sets
         // OPENMW_MP_CHARACTER from the #mpchar fragment). Empty = last-played default.
         api["getBootCharacter"] = []() { return getEnvString("OPENMW_MP_CHARACTER"); };

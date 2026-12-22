@@ -235,7 +235,9 @@ local function scheduleReconnect()
     mp.set('reconnectTotal', string.format('%d', reconnectTotal))
     local ceiling = math.min(RECONNECT_CAP_SECONDS, RECONNECT_BASE_SECONDS * 2 ^ (reconnectAttempt - 1))
     local delay = math.random() * ceiling -- full jitter across [0, ceiling)
-    if queued then delay = math.max(delay, QUEUE_REDIAL_SECONDS * (1 + math.random())) end
+    -- Finding 1258: never longer either: the server takes a player it has not heard of for 20 s for gone,
+    -- and a refusal before the first welcome leaves the backoff growing to 30 s.
+    if queued then delay = QUEUE_REDIAL_SECONDS * (1 + math.random()) end
     queued = false
     reconnectAt = core.getRealTime() + delay
     net.nextRetrySeconds = delay
@@ -274,12 +276,22 @@ local function ssoUser()
     -- harness); only its absence marks an SSO user. System peers have their own gate.
     return (pass == nil or pass == '') and not mp.isSystem()
 end
+--
+-- OT3-1063 finding 1259: BEFORE THE FIRST JOIN NO RELOAD IS NEEDED ('here'). Nothing of a world is in memory
+-- yet, only the ticket is too old: the download took longer than its 15 minutes, or the wait in line did. The
+-- page puts a new one where mp.getLoginTicket reads it, and net.tick dials with it. A ticket that new and still
+-- refused is a real refusal. After a join, the middle of creation included, the page reboots us as before.
+local rescueHere = false
+local freshTicketAt = nil
 local function askPageForFreshTicket(why)
     if rescueDeadline then return false end -- already asked once this page; let it fail
-    rescueDeadline = core.getRealTime() + 10
+    local now = core.getRealTime()
+    if freshTicketAt and now - freshTicketAt < 60 then return false end
+    rescueHere = not everJoined
+    rescueDeadline = now + (rescueHere and 40 or 10)
     print('[mp] auth dead-end (' .. why .. ') — asking the page for a fresh ticket')
     -- The stamp makes every ask observably distinct; the target spares the page a guess.
-    mp.set('needFreshTicket', string.format('%d|%s|%s', nowMs(), targetUrl(), why))
+    mp.set('needFreshTicket', string.format('%d|%s|%s%s', nowMs(), targetUrl(), why, rescueHere and '|here' or ''))
     setState('Reconnecting') -- honest UI label; the page reboot normally lands within ~1s
     return true
 end
@@ -962,12 +974,13 @@ dispatch.SessionDisconnect = function(msg)
     -- survived (or through a fresh ticket if the world forgot it, which a restart guarantees).
     if TRANSIENT_DISCONNECT[msg.code] then
         queued = msg.code == 'SERVER_FULL' -- finding 658
+        mp.set('worldQueue', queued and tostring(msg.detail or '') or '') -- finding 1258: the server's words, on the page
         mp.set('serverRestarting', '1')
         -- OT3-278: the world is UP but nothing simulates it (its sim peer is being recovered).
         -- Not "unreachable": keep redialling past the first-dial grace for as long as the server
         -- keeps saying so, and get in by ourselves once it is simulated again.
         mp.set('serverRecovering', msg.recovering == true and '1' or '')
-        if msg.recovering == true and not everJoined then
+        if (msg.recovering == true or queued) and not everJoined then
             switchDeadline = core.getRealTime() + 60
         end
         return
@@ -1023,6 +1036,20 @@ function net.tick()
     -- The page was asked for a fresh ticket and has not rebooted us. Headless clients, a
     -- lapsed locker session, or an exhausted rescue budget all land here: surface the old
     -- terminal failure instead of waiting on a rescue that is not coming.
+    if rescueDeadline and rescueHere then
+        local ticket = mp.getLoginTicket() or ''
+        if ticket ~= '' and ticket ~= net.loginTicket then
+            print('[mp] a fresh ticket from the page: dialling with it')
+            rescueDeadline = nil
+            freshTicketAt = now
+            net.loginTicket = ticket
+            authMode = 'ticket'
+            net.lastError = nil
+            net.lastErrorDetail = nil
+            if dial() then setState('Connecting') else scheduleReconnect() end
+            return
+        end
+    end
     if rescueDeadline and now >= rescueDeadline then
         rescueDeadline = nil
         if net.state ~= 'Joined' then

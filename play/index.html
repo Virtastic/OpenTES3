@@ -8654,14 +8654,33 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // BOUNDED: three rescues per ten minutes, per tab. A server refusing every fresh ticket
   // is a real refusal (ban, dead session) and must surface as the Failed modal — which it
   // does, because an unanswered ask times out in Lua (net.tick) and fails the old way.
+  //
+  // Finding 1259: 'here' = the game has not joined yet and only its ticket is too old (a download or a wait in
+  // line longer than 15 minutes). The running game takes the new one (mp.getLoginTicket): no reload, which on a
+  // slow line was a second start of minutes, and for a player in line the loss of the place they had waited for.
   (function watchTicketRescue(){
     var seen = '';
+    async function ticketHere(target, why){
+      mpLog('[mp] ' + why + ' — minting a fresh ticket for the running game');
+      for (var i = 0; i < 3; i++) {
+        if (i) await new Promise(function(res){ setTimeout(res, 1500); });
+        try {
+          var u = new URL(target);
+          var r = await fetch((u.protocol === 'wss:' ? 'https:' : 'http:') + '//' + u.host + '/auth/ticket', { method: 'POST',
+            headers: { authorization: 'Bearer ' + window.__omwLockerToken }, signal: AbortSignal.timeout(10000) });
+          if (r.ok) { window.__omwLoginTicket = (await r.json()).ticket || ''; return; }
+          if (r.status < 500) break; // a session that ran out: net.lua's deadline says "sign in again"
+        } catch (e) { /* timed out or unreachable: once more */ }
+      }
+      mpLog('[mp] no fresh ticket for the running game', 'err');
+    }
     setInterval(function(){
       var want = String(window.omw.state.needFreshTicket || '');
       if (!want || want === seen) return;
       seen = want;
       var target = want.split('|')[1] || '';
       var why = want.split('|')[2] || 'auth dead-end';
+      if (want.split('|')[3] === 'here') { ticketHere(target, why); return; }
       if (!target) { mpLog('[mp] auth rescue asked with no target — ignoring', 'err'); return; }
       var RKEY = 'opentes3-sso-rescues';
       var now = Date.now(), hist = [];
@@ -9398,6 +9417,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // Set by the chargen gate below; chat exists only once the character does.
   var chatReady = false;
   var netHold = false;
+  // Finding 1258: a wait for a place can last many minutes with nothing to play meanwhile, so it has the screen
+  // to itself. It said "The server is restarting", and after 45 s "Could not join the world".
+  var lineShown = '';
+  function showInLine(words){ window.__omwLoading.show('Waiting for a place in the world', words); }
   var sEl = document.getElementById('omw-social'), sBody = document.getElementById('omw-social-body');
   var sNav = document.getElementById('omw-nav'), sAvail = document.getElementById('omw-avail');
   var sStatus = document.getElementById('omw-social-status');
@@ -11280,6 +11303,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // While a restart/recovery is flagged, anything short of 'Joined' still holds the screen.
     var mpSt = (m.state || '');
     var restartFlagged = String(window.omw.state.serverRestarting || '') === '1' || String(window.omw.state.serverRecovering || '') === '1';
+    // Finding 1258: in line for a place, in the server's own words (which place in line), renewed with every dial.
+    var inLine = mpSt === 'Joined' ? '' : String(window.omw.state.worldQueue || '');
+    if (inLine && netHold && (inLine !== lineShown || !window.__omwLoading.up())) { lineShown = inLine; showInLine(inLine); }
+    if (!inLine) lineShown = '';
     var wantHold = mpSt === 'Reconnecting' || (restartFlagged && mpSt !== 'Joined' && mpSt !== '');
     if (wantHold !== netHold) {
       netHold = wantHold;
@@ -11299,6 +11326,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         if (String(window.omw.state.serverRecovering || '') === '1') {
           if (everJoinedOnce || window.__omwLoading.up()) window.__omwLoading.show('The world is recovering', 'Its simulation is restarting. You will be let in automatically…');
           else setStatus('The world is recovering. You will be let in automatically…');
+        } else if (inLine) { lineShown = inLine; showInLine(inLine);
         } else if (String(window.omw.state.serverRestarting || '') === '1') {
           window.__omwLoading.show('The server is restarting', 'Putting you back in…');
         } else if (everJoinedOnce) { /* OT3-1034: a plain drop is quiet; netLostWatch puts the screen up after NET_QUIET_MS */ }
@@ -11320,7 +11348,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         if (!window.__omwMPSettling) window.__omwLoading.hide(); // OT3-1034: and no "Reconnected." line
         // Back in. Consume the restart flag so an ordinary drop later is not still blamed on a
         // restart that finished minutes ago.
-        if (mpSt === 'Joined') { try { window.omw.state.serverRestarting = ''; window.omw.state.serverRecovering = ''; } catch (e) {} }
+        if (mpSt === 'Joined') { try { window.omw.state.serverRestarting = ''; window.omw.state.serverRecovering = ''; window.omw.state.worldQueue = ''; } catch (e) {} }
       }
     }
     // A request or invite that arrived through the 10 s snapshot (the sender is in another
