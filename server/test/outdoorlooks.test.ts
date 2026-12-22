@@ -43,8 +43,9 @@ function boot(search: string, { gl = '', off = [] as string[] } = {}): { cfg: Ma
 const IGPU = 'ANGLE (Intel, Intel(R) UHD Graphics 630, OpenGL 4.6)';
 
 /** name -> the setting it writes, its value when on, the tiers it is on for, and whether a capped iGPU keeps it. */
-const LOOKS: Record<string, { key: string; on: string; tiers: string[]; igpu: boolean }> = {
+const LOOKS: Record<string, { key: string; on: string | Record<string, string>; tiers: string[]; igpu: boolean }> = {
   distland: { key: 'Terrain/composite map resolution', on: '1024', tiers: ['high'], igpu: false },
+  seastate: { key: 'Water/web sea state', on: { low: '1', mid: '2', high: '2' }, tiers: ['low', 'mid', 'high'], igpu: true },
 };
 
 test('the page and this file name the same outdoor looks, and the server can switch each off', opts, () => {
@@ -55,12 +56,12 @@ test('the page and this file name the same outdoor looks, and the server can swi
 for (const [name, l] of Object.entries(LOOKS)) {
   test(`${name}: tiers ${l.tiers.join('+')}, ?${name}=0|1, the [fx] off list, an integrated GPU, fx=`, opts, () => {
     for (const tier of ['low', 'mid', 'high']) {
-      const want = l.tiers.includes(tier);
+      const want = l.tiers.includes(tier), on = typeof l.on === 'string' ? l.on : l.on[tier];
       const b = boot(`?stream&tier=${tier}`);
-      assert.equal(b.cfg.get(l.key) === l.on, want, `${tier}: ${l.key} = ${b.cfg.get(l.key)}`);
+      assert.equal(b.cfg.get(l.key) === on, want, `${tier}: ${l.key} = ${b.cfg.get(l.key)}`);
       assert.equal(b.fx[name], want, `${tier}: fx`);
       assert.equal(boot(`?stream&tier=${tier}&${name}=0`).fx[name], false, `${tier} ?${name}=0`);
-      assert.equal(boot(`?stream&tier=${tier}&${name}=1`).cfg.get(l.key), l.on, `${tier} ?${name}=1`);
+      assert.equal(boot(`?stream&tier=${tier}&${name}=1`).cfg.get(l.key), on, `${tier} ?${name}=1`);
       assert.equal(boot(`?stream&tier=${tier}`, { off: [name] }).fx[name], false, `${tier} [fx] off`);
     }
     // deviceMemory 8 is high; the same machine with an integrated GPU is capped (omwTierGpuCap).

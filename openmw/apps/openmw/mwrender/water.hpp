@@ -127,6 +127,7 @@ namespace MWRender
             osg::Vec3f mAbsorb; // per unit
             osg::Vec3f mDeep;
             osg::Vec3f mUnderwaterColour;
+            osg::Vec4f mSea; // OT3-2066: x the sea state, y the wind's added wave travel, z the far octave on
         };
         void setLook(const Look& look);
 

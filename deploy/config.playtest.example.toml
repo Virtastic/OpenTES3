@@ -84,7 +84,7 @@ webgpuFor = []
 # OT3-1743: the live per-effect kill list (hotfix 15's look defaults). Name an effect to boot every
 # browser without it at its next page load, as ?x=0 would: ssao, godrays, volfog, hdr, adapt,
 # filmic, caustics, foam, uwcolor, pbr, gennormals, bloom, vd24k, grass. Edit, then restart opentes3-mp; no rebake. Empty = all on per tier.
-# The outdoor looks (OT3-1065): distland.
+# The outdoor looks (OT3-1065): distland, seastate.
 # off = []
 
 [auth]

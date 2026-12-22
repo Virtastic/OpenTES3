@@ -283,6 +283,7 @@ namespace MWRender
             stateset->addUniform(new osg::Uniform("waterAbsorb", osg::Vec3f()));
             stateset->addUniform(new osg::Uniform("waterDeep", osg::Vec3f()));
             stateset->addUniform(new osg::Uniform("underwaterColour", osg::Vec3f()));
+            stateset->addUniform(new osg::Uniform("waterSea", osg::Vec4f()));
         }
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* /*nv*/) override
@@ -298,6 +299,8 @@ namespace MWRender
                 u->set(mLook.mDeep);
             if (osg::Uniform* u = stateset->getUniform("underwaterColour"))
                 u->set(mLook.mUnderwaterColour);
+            if (osg::Uniform* u = stateset->getUniform("waterSea"))
+                u->set(mLook.mSea);
         }
 
     private:

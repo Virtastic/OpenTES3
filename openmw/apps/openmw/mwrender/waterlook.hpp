@@ -149,6 +149,33 @@ namespace MWRender::WaterLook
         return std::max(lit, kNightFloor);
     }
 
+    /// OT3-2066: the sea's state from the weather's wind: 0 up to Cloudy's 0.2, 1 from Ashstorm's 0.8.
+    /// Enclosed water (the swamp's share) stays nearly calm, water under a roof is calm.
+    constexpr float kSeaCalmSpeed = 0.2f; // water.frag WIND_SPEED
+    constexpr float kSeaStormSpeed = 0.6f;
+    inline float seaStateFor(float wind, float enclosed, bool interior)
+    {
+        if (interior)
+            return 0.f;
+        return std::clamp((wind - 0.2f) / 0.6f, 0.f, 1.f) * (1.f - 0.85f * std::clamp(enclosed, 0.f, 1.f));
+    }
+
+    /// The eased state and the wave travel the wind added. The shader's waves move by calm speed x clock
+    /// + mExtra, so their speed is always between calm and storm, whatever the clock says.
+    struct Sea
+    {
+        float mState = 0.f;
+        double mExtra = 0.0;
+
+        void step(float target, float dt, bool snap)
+        {
+            mState = snap ? target : approach(mState, target, dt, 4.f);
+            if (mState < 0.001f && target <= 0.f)
+                mState = 0.f; // calm is exactly the old picture, and the uniform stops changing
+            mExtra += static_cast<double>(dt * mState * (kSeaStormSpeed - kSeaCalmSpeed));
+        }
+    };
+
     /// U2: the region tint, per channel the water's deep colour over the clear coast's, held in
     /// [0.35, 2] so no channel vanishes or blows out.
     inline float regionTint(const Mixed& w, int channel)
