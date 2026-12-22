@@ -915,6 +915,14 @@ namespace MWMechanics
                 continue;
             }
 
+            // Finding 961: a friend or a stranger in the way (or their summon) is not who the player
+            // swings at, and the blow would be refused: it goes to whoever stands behind.
+            if (whyNot && strikePassesBy(actor, target))
+            {
+                reject(target, "spared", dist);
+                continue;
+            }
+
             // OT3-1416: a body inside vanilla's reach and arc outranks one only the lag slack let in
             // (a friend's avatar overlapping the swinger), nearer first among equals.
             const bool inVanilla = !behind && !wide && isInMeleeReach(actor, target, reach);

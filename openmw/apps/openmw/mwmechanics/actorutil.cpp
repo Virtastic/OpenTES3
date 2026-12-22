@@ -153,6 +153,18 @@ namespace MWMechanics
         return MWMP::playerSidesMayFight(actorSide, targetSide, MWMP::pvpPairAllowed(actorSide, targetSide));
     }
 
+    bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target)
+    {
+        if (!MWMP::isSimPeer() || attacker.isEmpty() || target.isEmpty())
+            return false;
+        const ESM::RefNum body = target.getCellRef().getRefNum();
+        const bool isPlayer = MWMP::isAvatar(body);
+        const bool isSummon = !isPlayer && MWMP::summonerOf(body).isSet();
+        if (!isPlayer && !isSummon)
+            return false;
+        return MWMP::strikePassesBy(playerSidesMayFight(attacker, target), isPlayer, isSummon);
+    }
+
     MWWorld::Ptr nearestAvatarTo(const MWWorld::Ptr& ptr)
     {
         static const bool simPeer = std::getenv("OPENMW_MP_SYSTEM") != nullptr;

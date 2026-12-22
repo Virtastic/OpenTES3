@@ -16,7 +16,7 @@
 // Counted per player:
 //   swings      every release ('avatar blow' line)
 //   noVictim    a swing that met no body; `whiffs` names the nearest rejected body's reason from the
-//               'found nothing' line (behind, angleXY, angleZ, reach, farther, los, phase, room) or
+//               'found nothing' line (behind, angleXY, angleZ, reach, farther, los, phase, room, spared: finding 961) or
 //               'none' when nothing stood within 400 u
 //   outOfReach  a body met but out of reach at the release
 //   victimDead  a blow on a body already dead
