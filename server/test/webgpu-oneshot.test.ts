@@ -34,7 +34,8 @@ test('OT3-2084: a draw skipped while its pipeline compiles is counted as waiting
   const scene = read(DIR, 'wgpu_scene.cpp');
   const of = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog, PipelineNeed need)');
   // Still compiling: waiting. Refused off the main thread: made by this draw (finding 825), not waited for.
-  srcMatch(of, /if \(!slot\.failed && need != PipelineNeed::Now\)[^\n]*\s*\{\s*pipelineStats\.onWaitingDraw\(\);/);
+  // One that has not landed for kPipelineWaitFrames is made by the draw as well: until then it is waited for.
+  srcMatch(of, /if \(!slot\.failed && need != PipelineNeed::Now\)[^\n]*\s*\{\s*if \(!slot\.wait\.over\(frameSerial\)\)\s*\{\s*pipelineStats\.onWaitingDraw\(\);[^\n]*\s*return nullptr;/);
   assert.equal(of.split('pipelineStats.onWaitingDraw();').length - 1, 2, 'one in flight already, and one started here');
   srcMatch(body(scene, 'static void onPipelineAsync('), /slot\.failed = !ok;/);
 });

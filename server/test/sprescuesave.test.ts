@@ -19,7 +19,7 @@ function lose(o: { online?: boolean; running?: number; save?: () => number }) {
   const m = /\/\*GPUSAVE\*\/([\s\S]*?)\/\*END GPUSAVE\*\//.exec(html);
   assert.ok(m, 'the GPUSAVE block is in play/index.html');
   const calls: string[] = [], later: (() => void)[] = [], el = { textContent: '' };
-  const M: any = { __omwRunning: o.running ?? 1 };
+  const M: any = { __omwRunning: o.running ?? 1, __omwRuntimeUp: true };
   if (o.save) M._omw_rescue_save = () => { calls.push('save'); return o.save!(); };
   const win: any = { __omwMPEnabled: !!o.online, Module: M };
   const overlay = (_t: string, d: string) => { calls.push('overlay'); M.__omwRunning = false; el.textContent = d; }; // killEngine

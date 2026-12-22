@@ -2258,7 +2258,7 @@ function omwBootResourceMarks(entries){
    if (!playing) return;
    setTimeout(function(){
      var saved = 0;
-     try { if (M._omw_rescue_save) saved = M._omw_rescue_save(); } catch (e) { append('[gpu] save before the reload: ' + e, 'err'); }
+     try { if (M.__omwRuntimeUp && M._omw_rescue_save) saved = M._omw_rescue_save(); } catch (e) { append('[gpu] save before the reload: ' + e, 'err'); }
      append('[gpu] before the reload: ' + (saved ? 'saved as Autosave' : 'no save could be made here'), 'err');
      var d = document.getElementById('omw-fatal-d');
      if (d) d.textContent = d.textContent.replace('Your game is safe.', saved ? 'Your game was saved as “Autosave”.' : 'The game goes back to your last save.');
@@ -3111,7 +3111,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // the page in sight. Longer where a driver may be building pipelines: some were made just before that frame, or
    // the game started less than two minutes ago. The engine watches its frames anyway (wg_losttrail.hpp).
    var gpuWatch = function(M){
-     if (typeof setInterval !== 'function') return;
+     if (!M.__omwRuntimeUp || typeof setInterval !== 'function') return; // finding 455
      var waiting = 0, stuck = 0, stuckFor = 0;
      var hangs = function(now, gap){
        var f = M._omw_webgpu_state() === 2 ? Number(M._omw_webgpu_stuck_frame()) : 0;
