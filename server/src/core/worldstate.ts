@@ -9,7 +9,7 @@
 
 import { serverLine } from './chat';
 import { msg } from '../l10n';
-import { lToJs, lserNodeCount, str, finite, type LTable, type LValue, type JsLike } from '../proto/lser';
+import { lToJs, lserNodeCount, str, finite, type LTable, type LValue, type JsLike, PROTO_KEYS } from '../proto/lser';
 import { parseObjRef, objRefToJs, netRefKey, parseRefKey, contentRefKey, type ObjRef } from '../proto/ref';
 import { WEAKEN_SCRIPT, type Weakening } from './deathweakens';
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS, type Player, type Roster } from './players';
@@ -38,7 +38,7 @@ import { PhaseStreamState } from '../phase/stream';
 import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } from '../phase/ghosts';
 import { VariantRegistry, type BlowOpts, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantStats } from '../phase/variants';
 import { forkLandsBlow, type ForkOutcome, type ForkRequest } from '../phase/fork';
-import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type CellFacts, type Fact } from '../phase/facts';
+import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type CellFacts, type Fact, MAX_INV_DELTA_ITEMS } from '../phase/facts';
 import { crossCell, type ArrivalRow } from '../phase/relocate';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
@@ -5991,6 +5991,11 @@ export class WorldState {
         system: player.system === true, fromId: player.id,
         ...(causerCharId !== undefined && (verdict === 'captured' || verdict === 'refused') ? { charId: causerCharId, fact: verdict === 'captured' } : {}),
       });
+      if (kind === 'additem' && verdict === 'captured' && causerCharId !== undefined && !player.system
+        && this.factsFor(player, cellKey)?.[ref.key]?.t === 'dead') { // finding 482
+        const { item, count } = args as { item: string; count: number };
+        this.enqueue(() => this.deathGift(causerCharId, cellKey, ref.key, item, count), cellKey);
+      }
       // The peer seeded the row before this attributed report arrived: its seed held this effect.
       const late = causerCharId !== undefined && verdict === 'captured'
         ? this.invEcho.lateSeed(cellKey, ref.key, args.item, kind === 'additem' ? args.count : -args.count) : 0;
@@ -6241,7 +6246,37 @@ export class WorldState {
   static FORK_CORPSE_TTL_MS = 6 * 3600_000; // the body goes at their next load of the cell anyway
   static MAX_FORK_CORPSES = 32; // per cell (the oldest goes)
   private readonly forkCorpseAsks = new Map<string, { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>;
-    waiters: { player: Player; body: LTable }[] }>();
+    waiters: { player: Player; body: LTable }[]; gifts?: { charId: string; item: string; n: number }[] }>();
+
+  /** OT3-1063 (finding 482): AN ITEM THE ACTOR'S OWN DEATH SCRIPT PUTS ON THE BODY. girasscript (the 2000
+   *  gold HR_BillCollect asks for), enohlaaluscript (the Sanguine items handed in), staceyscript
+   *  (Skeleton_key): OnDeath runs on each killer's engine once the server has written their `dead` fact, and an
+   *  invDelta cannot stand beside that fact, so the gift was lost. It goes on that killer's own copy of the
+   *  body, or waits for the holder's answer. One gift per item, killer and body: OnDeath runs once. */
+  private async deathGift(charId: string, cellKey: string, refKey: string, itemId: string, n: number): Promise<void> {
+    const item = itemId.toLowerCase();
+    if (PROTO_KEYS.has(item) || itemCount(n, item) === undefined) return;
+    for (const [k, ask] of this.forkCorpseAsks) {
+      if (!k.startsWith(`${cellKey}|${refKey}|`) || !ask.chars.includes(charId)) continue;
+      const gifts = (ask.gifts ??= []);
+      if (gifts.length < MAX_INV_DELTA_ITEMS * ask.chars.length && !gifts.some((g) => g.charId === charId && g.item === item)) gifts.push({ charId, item, n });
+      return;
+    }
+    const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey));
+    const row = doc?.forkCorpses?.[refKey];
+    if (row?.chars.includes(charId)) this.giveToCorpse(cellKey, refKey, row, charId, item, n);
+  }
+  private giveToCorpse(cellKey: string, refKey: string, row: NonNullable<CellDoc['forkCorpses']>[string], charId: string, item: string, n: number): void {
+    const had = ((row.gifts ??= {})[charId] ??= []);
+    if (had.includes(item) || had.length >= MAX_INV_DELTA_ITEMS) return;
+    had.push(item);
+    const view = containerView(row, charId, false, true);
+    const stack = view.items.find((i) => i.id.toLowerCase() === item && !i.st);
+    if (stack) stack.n += n; else view.items.push({ id: item, n });
+    view.stateSeq += 1;
+    this.cells.markDirty(cellKey);
+    log('info', 'phase.fork_corpse_gift', { cellKey, refKey, item, n });
+  }
 
   /** True while the holder's answer for this fork corpse is awaited (questloot's hide waits for it). */
   forkCorpseAsked(cellKey: string, refKey: string): boolean {
@@ -6279,7 +6314,8 @@ export class WorldState {
 
   /** The holder's read of a fork copy's body: it becomes the members' corpse row. */
   private forkCorpseAnswered(k: string, doc: CellDoc, cellKey: string, refKey: string, contents: ContainerItems,
-    ask: { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>; waiters: { player: Player; body: LTable }[] }): { hide: boolean } {
+    ask: { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>; waiters: { player: Player; body: LTable }[];
+      gifts?: { charId: string; item: string; n: number }[] }): { hide: boolean } {
     clearTimeout(ask.timer);
     this.forkCorpseAsks.delete(k);
     // questloot.ts paid its quest items at the death, so they are not in the row.
@@ -6298,12 +6334,13 @@ export class WorldState {
     // 90 -> 90 deg, both tries; 0ed264dd: 90 -> 135). It stays as an empty row the killers may
     // open (nothing refused), as vanilla's body with nothing on it.
     const carrier = ask.recordId !== undefined && (this.questItemsCarriedBy?.(ask.recordId.toLowerCase()) ?? []).length > 0;
-    if (items.length === 0 && carrier) {
+    if (items.length === 0 && carrier && !ask.gifts?.length) {
       log('info', 'phase.fork_corpse_empty', { cellKey, refKey, members: ask.chars.length, unique });
       return { hide: true };
     }
     const rows = (doc.forkCorpses ??= {});
     rows[refKey] = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now() };
+    for (const g of ask.gifts ?? []) this.giveToCorpse(cellKey, refKey, rows[refKey]!, g.charId, g.item, g.n); // finding 482
     const keys = Object.keys(rows);
     if (keys.length > WorldState.MAX_FORK_CORPSES) {
       keys.sort((a, b) => rows[a]!.at - rows[b]!.at);

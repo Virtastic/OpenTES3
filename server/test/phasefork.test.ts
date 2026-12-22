@@ -1107,6 +1107,41 @@ test('OT3-1063 finding 069 wired: no answer for the body, or nothing left after 
   assert.equal(server.world.forkCorpseAsked(CELL, X), false);
 });
 
+// OT3-1063 (finding 482): AN ITEM ITS OWN DEATH SCRIPT PUTS ON THE BODY. girasscript (OnDeath: AddItem
+// Gold_001 2000, the debt HR_BillCollect asks for), enohlaaluscript (the Sanguine items handed in) and
+// staceyscript (Skeleton_key) run on each killer's engine, after the server wrote the `dead` fact. The gift was
+// refused as a conflict with that fact, the client's own put was answered as its echo, and the killers'
+// copy of the body never held the item.
+for (const early of [true, false]) test(`finding 482 wired: what the OnDeath script adds is on each killer's own body (script ${early ? 'before' : 'after'} the holder's answer)`, async (t) => {
+  const { server, peer, epoch, join, license, lastPeerState, forkHit } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:50:0': { id: 'fargoth' } } });
+  const b = await join('Brannoc');
+  const c = await join('Cyrus'); // a bystander
+  await license(b);
+  await lastPeerState(() => forkHit(b.id));
+  const K = server.phases.keyOf(b.charId, CELL)!;
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: b.id });
+  await peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
+  const gift = (who: typeof b, item: string, count: number) => who.c.sendEvent('ScriptEffect', { kind: 'additem', ref: R(50), cellKey: CELL,
+    script: 'girasscript', args: { item, count } });
+  if (early) { gift(b, 'Gold_001', 2000); await settle(200); }
+  peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: 'iron dagger', n: 1 }] });
+  await settle(300);
+  if (!early) { gift(b, 'Gold_001', 2000); await settle(200); }
+  gift(b, 'Gold_001', 2000); // OnDeath runs once: a second claim of the same item adds nothing
+  gift(c, 'Gold_001', 2000); // no killer: nothing for the bystander
+  await settle(200);
+  b.c.inbox.events.length = 0;
+  b.c.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, contents: [] });
+  await b.c.waitUntil(() => evs(b.c, 'ContainerState').length > 0, 'the body opens');
+  const items = evs(b.c, 'ContainerState').pop()!['items'] as { id: string; n: number }[];
+  assert.deepEqual(items.map((i) => [i.id.toLowerCase(), i.n]).sort(), [['gold_001', 2000], ['iron dagger', 1]]);
+  b.c.sendEvent('ContainerOpRequest', { ref: R(50), cellKey: CELL, opId: 1, op: 'take', itemId: 'gold_001', n: 2000 });
+  await b.c.waitUntil(() => evs(b.c, 'ContainerOpResult').some((v) => v['opId'] === 1), 'answered');
+  assert.equal(evs(b.c, 'ContainerOpResult').find((v) => v['opId'] === 1)!['ok'], true, 'the killer takes the debt');
+  const doc = await server.world['cells'].get(CELL);
+  assert.equal(Object.keys(doc.forkCorpses?.[X]?.views ?? {}).includes(c.charId), false, 'the bystander has no copy');
+});
+
 // OT3-1501 (finding 071): the in-session gap OT3-1481 left. Hiding the unanswered body is what a
 // script Enabling that ref waits for (hunter3Script: 'GetDisabled == 1 ... Enable'): the killed
 // hunter stood up again on the killer's screen ~8 s after the kill. A script's enable target

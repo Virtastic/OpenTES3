@@ -335,7 +335,8 @@ export interface CellDoc {
   // fork's members (`chars`) and the wall clock it was seeded at (`at`). The original's own row
   // stays in `containers` (it still stands, alive, for everyone else); each member loots their
   // own copy (`views`, made on their first take/put, as OT3-82's) and nobody else sees it.
-  forkCorpses?: Record<string, CellDoc['containers'][string] & { chars: string[]; at: number }>;
+  // `gifts` (finding 482): the items the actor's own death script put on each member's copy.
+  forkCorpses?: Record<string, CellDoc['containers'][string] & { chars: string[]; at: number; gifts?: Record<string, string[]> }>;
   // OT3-503 slice 7 (hub overflow, off by default): the cell lease epoch this world's own row of
   // a HUB cell was written under (core/hubcells.ts load: an own row stamped at or after the shared
   // doc's epoch is newer than it -- its publish failed).
@@ -1168,6 +1169,7 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
   for (const [key, fc] of Object.entries(doc.forkCorpses ?? {})) { // OT3-1063 (finding 069)
     const keep = fc.chars.filter((id) => !gone(id));
     for (const id of Object.keys(fc.views ?? {})) if (gone(id)) delete fc.views![id];
+    for (const id of Object.keys(fc.gifts ?? {})) if (gone(id)) delete fc.gifts![id];
     n += fc.chars.length - keep.length;
     if (keep.length === 0) delete doc.forkCorpses![key];
     else fc.chars = keep;
