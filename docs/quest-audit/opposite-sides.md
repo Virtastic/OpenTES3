@@ -47,7 +47,7 @@ Solstheim 5, Tribunal 5, Mages Guild and Telvanni 4, Raven Rock 4. A further sca
 | Freed slaves / their guard | the slaves | fine: per character (641, 651, 941) | read |
 | Temple / Imperial Cult | no shared victim; the Temple and the vampire clans share Raxle Berne | fixed 1180 | rule |
 | Ashlanders / Houses, main quest | the camps' ashkhans and wise women | fixed 1180 | rule (Sonummu Zabamat by name) |
-| Raven Rock: Falco / Carnius | Falco Galenus, Carnius Magius | fixed 1180 | rule |
+| Raven Rock: Falco / Carnius | Falco Galenus, Carnius Magius, Graring | fixed 1180, 1288 | rule; model (`careerdrops.test.ts`) |
 | Raven Rock: the colony itself | buildings and settlers of co_choice, co_estate | decision B (the leader's colony); co_estate: fine, each has their own estate and colony state (467) | read; unrun s1460 |
 | Werewolf / human, Castle Karstaag | Krish | fixed 1180, 1181: the human keeps him | rule; unrun s1885 |
 | Werewolf / human, the hunts | the hunters count only for whose script placed them, whoever strikes (636, 637); the spirit bear for both, if each has it in their own world (631) and is far enough (else 1181) | fine | rule (the bear); wire (`bloodmoon-hunttogether.test.ts`: who placed them decides, not the quest) |

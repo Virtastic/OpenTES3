@@ -76,8 +76,16 @@ reaches would not show. It found 1273, and a few plans play one of two roads onl
 | co_10 | 10-110 | fixed 630 (the spriggans) | rules | fixed 632 | none | - |
 | co_11, co_12 | 10-70; 10-200 | rules | fixed 466 | rules | s1341 | - |
 | co_12a | 10-150 | fixed 634 (the assassin's walk) | fixed 466 | rules | s1142, s1341 | - |
-| co_13, co_13a | 1-70; 10-60 | rules | fixed 631 (the draugr) | rules | s1141, s1142 | two sides of Raven Rock in one party |
+| co_13, co_13a | 1-70; 10-60 | rules | fixed 631 (the draugr) | rules | s1141, s1142 | - |
 | co_choice, co_estate | 22-50; 0-50 | rules | fixed 467 (the estate) | rules | s1142, s1220, s1341; unrun s1460 | the last stages: read only |
+
+## Raven Rock on both sides, played by two (2026-12-22)
+
+`server/test/careerdrops.test.ts` plays Carnius's road to the end (CO_Choice 50, CO_4 100, CO_7 110, CO_10 110, CO_11 70, and his own quests
+_6a, _8a, _9a, _12a, _13a), every quest of both sides an hour after a stranger did it, or did the other side's, and two friends in one
+party, one for Falco and one for Carnius, quest against quest. `bloodmoondrops.test.ts` has the friend who drops or comes late. Found: **1288**
+(your friend's kill of Graring or Falco failed your quest) and **1289** (Falco stood up again for the second of two assassins). A
+model of the client: no fight, no walk, no picture.
 
 ## Open questions
 

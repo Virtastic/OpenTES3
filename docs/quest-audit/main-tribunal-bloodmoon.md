@@ -76,6 +76,10 @@ dialogue and the server's own party credit.
 - The new scenarios s1741 to s1749 are pinned to the masters (`server/test/s1741plan.test.ts`) and have never run.
 - Characters already stuck by the old behaviour (a count, a script, a topic or a credit lost before the fix) are not repaired.
 
+- The four camps up to the naming (A2_1, A2_6, B1 to B4 and their errands): `careerdrops.test.ts` plays each for two players, together, with a
+  login over each step, one late, and an hour after a stranger. All pass in the model of the client, B3_ZainabBride and
+  A2_1_Kurapli_Zallay among them; the matrix runs named above are still to be repeated.
+
 ## Main quest and Morrowind side quests of the `main` preset (104)
 
 | plan | stages | solo | party | strangers | relog | reason | runs |

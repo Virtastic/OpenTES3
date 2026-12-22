@@ -268,6 +268,16 @@ simulator restart and a server restart. It sends what a client reports; the dial
 | Guild guides | anybody is served, each pays their own fare | read; s1243, s1336 written, never run |
 | Guild beds (124, owned by 11 factions) | the player's own engine asks the player's own rank; the server has no part in it | read |
 
+## The three clans and the cure, played by two (2026-12-22)
+
+`server/test/careerdrops.test.ts` plays every quest plan of these lines in wired tests for two players: together, with one gone over each
+step (a new login each time), with one who comes along late, and alone an hour of the game after a stranger did it. It is a model of the
+client (`server/bots/questmodel.ts`): no fight, no walk, no picture.
+All 13 clan quests and the cure (MS_VampireCure, MG_VampireCure) pass, after two fixes: **1286** (a friend who only watched Ano Vando or
+Merta die before their own quest began lost them) and **1287** (credit put a friend at VA_VampChild 70 or VA_VampCurse 20, where the
+speaker sends every vampire away). Scenario s2128 has both for two players, written, never run. Not covered by the model: the count of
+twelve rival vampires and the two duels, whose scenarios are below.
+
 ## What needs a run, in order of value
 
 1. **The end of the three clan lines** (s1751 plays the Aundae one for two vampires): va_vamphunter 100, va_vampcountess 60

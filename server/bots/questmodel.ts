@@ -216,7 +216,8 @@ export class Peer {
       this.tc.sendEvent('ActorForkRequest', { cellKey: b.cell, epoch, ref, recordId: b.rec, playerId: who.playerId, hp: { c: 70, b: 100 }, token });
       const r = await said;
       if (r['land'] !== true) {
-        vphase = this.server.phases.keyOf(who.charId, b.cell);
+        // A party member strikes in the leader's world: the copy is filed under that world's key, not their own.
+        vphase = this.server.forks.all().find((f) => f.cellKey === b.cell && f.actors.has(b.refKey!) && f.members.includes(who.charId))?.phase ?? this.server.phases.keyOf(who.charId, b.cell);
         if (r['why'] !== 'forked' && r['why'] !== 'already') { this.did.refused++; return `no private fight: ${String(r['why'])}`; }
       }
     }

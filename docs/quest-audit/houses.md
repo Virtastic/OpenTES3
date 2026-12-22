@@ -165,7 +165,7 @@ behind "test" (private and shared kills, quest items, escorts) are explained in 
 | Day counters of the three building stages | played: s1183 (the first) | played: s1183, only the builder's days count | played: s427 (Hlaalu) |
 | Walls, houses and foreman shown per stage | played: s1183 (the first) | played: s635, two stages side by side | played: s635 |
 | Staff and shops | read | read | read |
-| Miners, wives, guards | read, fixed 622 | read | read |
+| Miners, wives, guards | read, fixed 622 | test: `careerdrops.test.ts`, every stage of the three lines, together, one behind, one late, an hour after a stranger | test: the same, a login over each step |
 | The queen of the Hlaalu mine | fixed 480 | test | read |
 | Telvanni soul gems and centurion book | read | test | read |
 | Visiting a friend's stronghold | test | fixed 624; a later stage is written in s1703, never run | read |
