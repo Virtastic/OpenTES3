@@ -915,7 +915,7 @@ return guard.script({
                         -- body holds NOW, so a bite or a report in between is not undone (s165).
                         -- By the engine's rules (finding 1125): a Fortify's points stay on top.
                         if d.g then stat.current = shared.barChanged(stat.current, stat.base, d.g)
-                        elseif d.c and docSeeds then stat.current = d.c end
+                        elseif d.c and docSeeds then stat.current = shared.barOnBody(types.Actor, self, statName, d.c, stat.base) end
                         -- A base that DROPS (chargen, a record edit) leaves current where it was;
                         -- the next bar report then hands the owner 50/30 magicka (prod 1.7.13).
                         if stat.current > stat.base then

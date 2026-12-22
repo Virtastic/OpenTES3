@@ -444,9 +444,11 @@ function M.carryBodyState(obj)
     local out = { dynamic = {}, attributes = {} }
     local ok = pcall(function()
         local d = types.Actor.stats.dynamic
-        out.dynamic.hp = { c = d.health(obj).current }
-        out.dynamic.mp = { c = d.magicka(obj).current }
-        out.dynamic.ft = { c = d.fatigue(obj).current }
+        -- Without its effects' points: they are put on the new body again (finding 1126).
+        local hp = d.health(obj)
+        out.dynamic.hp = { c = hp.current > 0 and math.max(1, shared.barWithout(types.Actor, obj, 'health', hp)) or hp.current }
+        out.dynamic.mp = { c = shared.barWithout(types.Actor, obj, 'magicka', d.magicka(obj)) }
+        out.dynamic.ft = { c = shared.barWithout(types.Actor, obj, 'fatigue', d.fatigue(obj)) }
         for _, a in ipairs(CARRY_ATTRS) do
             local st = types.Actor.stats.attributes[a]
             if st then out.attributes[a .. '_damage'] = st(obj).damage or 0 end
@@ -858,13 +860,15 @@ local function avatarStatsTick(now)
                     print(string.format('[mp] avatar #%s dead-latch mismatch: isDead=%s hp=%.1f/%.1f', tostring(id), tostring(isDead), hp.current, hp.base))
                 end
                 M.clearDeadLatch(id, p.obj, okd and isDead == true, hp.current, now)
+                -- `m`, `e` (findings 245, 1126): the maximum with a Fortify on this body, the owner's or a
+                -- friend's (the server caps the owner's claims there, not at the base: a cast from a
+                -- fortified pool was free), and the points of `c` that are the effects' own.
+                local function bar(s, stat)
+                    local fort, drain = shared.barEffects(types.Actor, p.obj, stat)
+                    return { c = s.current, b = s.base, m = s.base + fort, e = fort ~= drain and fort - drain or nil }
+                end
                 return { id = id,
-                    -- OT3-1063 (finding 245): `m`, the MODIFIED maximum (a Fortify Health/Magicka/
-                    -- Fatigue on this body, the owner's or a friend's): the server caps the owner's
-                    -- claims there, not at the base (a cast from a fortified pool was free).
-                    hp = { c = hp.current, b = hp.base, m = hp.base + shared.barEffects(types.Actor, p.obj, 'health') },
-                    mp = { c = m.current, b = m.base, m = m.base + shared.barEffects(types.Actor, p.obj, 'magicka') },
-                    ft = { c = ft.current, b = ft.base, m = ft.base + shared.barEffects(types.Actor, p.obj, 'fatigue') },
+                    hp = bar(hp, 'health'), mp = bar(m, 'magicka'), ft = bar(ft, 'fatigue'),
                     -- Backlog 73: knocked down here = the owner must stop walking (player.lua).
                     -- ...or PARALYZED: a placed avatar no longer freezes its owner by refusing to
                     -- move, so the owner walked on (and dragged it) until the 1 Hz effect relay.

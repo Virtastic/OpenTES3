@@ -759,6 +759,17 @@ function shared.barAfterEffects(cur, base, fort0, drain0, fort1, drain1)
     if drain1 < drain0 and cur < base then return math.min(base, cur + (drain0 - drain1)) end
     return cur
 end
+-- Finding 1126: a bar handed to a body has no effect's points in it (the server takes them out,
+-- playerstore.ts settledBar): this is where it stands on a body with what is running there now.
+function shared.barOnBody(Actor, obj, stat, c, base)
+    local fort, drain = shared.barEffects(Actor, obj, stat)
+    return shared.barAfterEffects(c, base, 0, 0, fort, drain)
+end
+-- ...and the other way round: this body's bar without them. `s`: the engine's dynamic stat.
+function shared.barWithout(Actor, obj, stat, s)
+    local fort, drain = shared.barEffects(Actor, obj, stat)
+    return shared.barAfterEffects(s.current, s.base, fort, drain, 0, 0)
+end
 -- A gain or a spend put on a bar, by the same rules: a gain fills up to the base and does nothing to
 -- a bar a Fortify holds above it; a spend stops at zero and does not lift a bar a Drain holds below.
 function shared.barChanged(cur, base, change)

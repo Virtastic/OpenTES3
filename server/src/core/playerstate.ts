@@ -12,7 +12,7 @@ import type { Player, Roster } from './players';
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS } from './players';
 import { noteUnpaidFee, packGoldFell, unpaidFee } from './feepair';
 import type { PlayerStore, PlayerAppearanceDoc, PlayerDoc, DynamicStatDoc, ItemStateDoc } from '../persist/playerstore';
-import { WEREWOLF_HEALTH_MULT } from '../persist/playerstore';
+import { WEREWOLF_HEALTH_MULT, settledBar, settledBars } from '../persist/playerstore';
 import { cellsVisible } from './movement';
 import { parseObjRef } from '../proto/ref';
 import { log } from '../log';
@@ -508,7 +508,9 @@ function parseDynamicStat(v: LValue | undefined): DynamicStatDoc | undefined {
   const t = tbl(v);
   const c = t ? finite(t.get('c')) : undefined;
   const b = t ? finite(t.get('b')) : undefined;
-  return c !== undefined && b !== undefined ? { c, b } : undefined;
+  if (c === undefined || b === undefined) return undefined;
+  const e = finite(t!.get('e')); // finding 1126: what a running Fortify (+) or Drain (-) holds of `c`
+  return e !== undefined && e !== 0 && Math.abs(e) <= PEER_MAX_CEILING ? { c, b, e } : { c, b };
 }
 
 function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolean {
@@ -839,7 +841,8 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     const gains = { hp: changeOf('hp'), mp: changeOf('mp'), ft: changeOf('ft') };
     ctx.store.update(player.charId, (doc) => {
       const d = doc.stats?.dynamic; if (!d) return;
-      if (r.hp) d.hp = r.hp; if (r.mp) d.mp = r.mp; if (r.ft) d.ft = r.ft;
+      // The effect's points stay in the bar whatever else is spent or healed (finding 1126).
+      for (const k of ['hp', 'mp', 'ft'] as const) { const v = r[k]; if (v) d[k] = d[k]?.e ? { ...v, e: d[k].e } : v; }
     }, 'sweep');
     const worldPeer = ctx.peerFor(player.cellKey);
     // THE CHANGE RIDES ALONG AS `g`, and the avatar ADDS it. An absolute `c` raced the peer's
@@ -855,7 +858,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       const seeded = doc?.stats?.dynamic?.hp;
       if (worldPeer && doc && seeded) {
         worldPeer.peer.sendEvent('AvatarState', { ...(avatarStateBody(player.id, doc, player.bounty, JOIN_SEED, player) as Record<string, JsLike>), handover: true });
-        player.barsReseed = { at: Date.now(), hp: seeded.c, b: seeded.b };
+        player.barsReseed = { at: Date.now(), hp: settledBar('hp', seeded).c, b: seeded.b };
       }
       return true;
     }
@@ -2543,7 +2546,7 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
       const seeded = doc?.stats?.dynamic?.hp;
       if (doc && seeded && seeded.c > 0) {
         sender.peer.sendEvent('AvatarState', { ...(avatarStateBody(p.id, doc, p.bounty, JOIN_SEED, p) as Record<string, JsLike>), handover: true });
-        p.barsReseed = { at: now, hp: seeded.c, b: seeded.b };
+        p.barsReseed = { at: now, hp: settledBar('hp', seeded).c, b: seeded.b }; // without effects on both sides (1126)
         log('info', 'simpeer.avatar_bars_reseeded', { id: p.id, hp: Math.round(seeded.c), max: Math.round(seeded.b), body: `${Math.round(hp.c)}/${Math.round(hp.b)}` });
         continue;
       }
@@ -2551,7 +2554,7 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     }
     if (p.barsReseed) {
       const r = p.barsReseed;
-      if (now - r.at < 5_000 && !(Math.abs(hp.c - r.hp) <= 1 && Math.abs(hp.b - r.b) <= 1)) continue;
+      if (now - r.at < 5_000 && !(Math.abs(settledBar('hp', hp).c - r.hp) <= 1 && Math.abs(hp.b - r.b) <= 1)) continue;
       p.barsReseed = undefined;
       p.barsClientRuled = false;
     }
@@ -4033,7 +4036,7 @@ export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number,
   // "You have died." 3.5 s after the relog (s1300 on d302fd67). The two copies agree on a
   // corpse; the wait's respawn stands both up (PlayerResurrect -> AvatarResurrect), and the
   // client's death reports meanwhile are the wait's resends, never a new death.
-  let stats = doc.stats;
+  let stats = settledBars(doc.stats); // finding 1126: the body puts its effects on by itself
   const hp = stats?.dynamic?.hp;
   if (stats && hp && hp.c <= 0 && !deathWaitPending(doc)) {
     stats = { ...stats, dynamic: { ...stats.dynamic!, hp: { c: Math.max(1, Math.floor(hp.b * 0.1)), b: hp.b } } };

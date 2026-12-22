@@ -191,7 +191,7 @@ import type { Admin } from '../core/admin';
 import type { BanStore } from '../persist/banstore';
 import type { ResumeStore, ResumeTicket } from '../core/resume';
 import type { LoginTicketStore, SessionIndex } from '../auth/identities';
-import type { PlayerStore, PlayerDoc } from '../persist/playerstore';
+import { settledBars, type PlayerStore, type PlayerDoc } from '../persist/playerstore';
 import { lserDecode, lToJs, LserError, type JsLike, type LValue, type LTable } from '../proto/lser';
 import { parseObjRef } from '../proto/ref';
 import {
@@ -3224,7 +3224,8 @@ export class Connection implements Peer {
     if (doc?.appearance && !this.isSystem && !this.creationInProgress) this.ctx.abilityRepair?.(this.player.charId, doc);
     if (doc?.appearance && !this.isSystem && !this.creationInProgress) this.ctx.stuckRepair?.(this.player.charId, doc);
     const record = doc && (doc.appearance || forceRecord)
-      ? { ...doc, bounty: this.player.bounty ?? 0, ...(explored ? { explored } : {}),
+      ? { ...doc, ...(doc.stats ? { stats: settledBars(doc.stats) } : {}), // finding 1126
+          bounty: this.player.bounty ?? 0, ...(explored ? { explored } : {}),
           // OT3-278: what the server changed since the last declaration, [] = nothing; only
           // an outbox client reads it (warm-resume inventory reconcile, global.lua restoreTick).
           ...(this.outbox ? { invSrv: this.ctx.players.getCached(this.player.charId)?.invSrv ?? doc.invSrv ?? [] } : {}) }

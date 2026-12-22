@@ -288,12 +288,15 @@ local function snapDynamic()
     -- and the record's maximum is what the next login writes back: rounded to a whole point here, each
     -- level lost or gained up to half a point there, for good. The other two are derived again by the
     -- engine from the attributes.
-    local function stat(s, unit)
+    -- Finding 1126: `e`, the points of the current a running Fortify or Drain holds, so that the next
+    -- login does not count them twice.
+    local function stat(s, unit, name)
         local c, b = math.floor(s.current + 0.5), math.floor(s.base * unit + 0.5) / unit
         if s.current <= s.base then c = math.min(c, b) end
-        return { c = c, b = b }
+        local fort, drain = shared.barEffects(Actor, self, name)
+        return { c = c, b = b, e = fort ~= drain and fort - drain or nil }
     end
-    return { hp = stat(d.health(self), 10), mp = stat(d.magicka(self), 1), ft = stat(d.fatigue(self), 1) }
+    return { hp = stat(d.health(self), 10, 'health'), mp = stat(d.magicka(self), 1, 'magicka'), ft = stat(d.fatigue(self), 1, 'fatigue') }
 end
 
 -- WHAT THE CLIENT HEALED, MEASURED PER FRAME. While the peer's avatar rules our bars
@@ -1167,7 +1170,7 @@ function identity.tick(now)
         pendingWolfBar = nil
         pcall(function()
             local hp = Actor.stats.dynamic.health(self)
-            hp.current = math.max(1, math.min(bar.c, hp.base + shared.barEffects(Actor, self, 'health')))
+            hp.current = math.max(1, shared.barOnBody(Actor, self, 'health', math.min(bar.c, hp.base), hp.base))
         end)
     end
 
@@ -2240,7 +2243,7 @@ local function applyPhase2(record)
                 pcall(function() mult = tonumber(core.getGMST('fWereWolfHealth')) or 2 end)
                 d.health(self).base = shared.wolfRestoreBase(dyn.hp.b, true, alreadyWolf, mult)
                 local cur = (dyn.hp.c > 0) and dyn.hp.c or math.max(1, math.floor(dyn.hp.b * 0.1))
-                d.health(self).current = math.min(cur, d.health(self).base)
+                d.health(self).current = shared.barOnBody(Actor, self, 'health', math.min(cur, d.health(self).base), d.health(self).base)
                 if not alreadyWolf then pendingWolfBar = { c = cur } end
             elseif dyn.hp then
                 -- NEVER RESTORE A CORPSE. Death is a flush point, so a player who died and
@@ -2250,10 +2253,12 @@ local function applyPhase2(record)
                 -- at the spot they died, so a bad spot became a loop across rejoins. They
                 -- already paid for that death. Back at a sliver of health, where they fell.
                 d.health(self).base = dyn.hp.b
-                d.health(self).current = (dyn.hp.c > 0) and dyn.hp.c or math.max(1, math.floor(dyn.hp.b * 0.1))
+                -- Finding 1126: what runs on this body already (a reconnect without a reload) is on top.
+                d.health(self).current = shared.barOnBody(Actor, self, 'health',
+                    (dyn.hp.c > 0) and dyn.hp.c or math.max(1, math.floor(dyn.hp.b * 0.1)), dyn.hp.b)
             end
-            if dyn.mp then d.magicka(self).base = dyn.mp.b; d.magicka(self).current = dyn.mp.c end
-            if dyn.ft then d.fatigue(self).base = dyn.ft.b; d.fatigue(self).current = dyn.ft.c end
+            if dyn.mp then d.magicka(self).base = dyn.mp.b; d.magicka(self).current = shared.barOnBody(Actor, self, 'magicka', dyn.mp.c, dyn.mp.b) end
+            if dyn.ft then d.fatigue(self).base = dyn.ft.b; d.fatigue(self).current = shared.barOnBody(Actor, self, 'fatigue', dyn.ft.c, dyn.ft.b) end
         end
         if record.spells and next(record.spells) ~= nil then
             local spells = Actor.spells(self)

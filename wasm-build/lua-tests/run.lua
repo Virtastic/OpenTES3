@@ -34531,6 +34531,73 @@ do
   check('finding 559: the entry outlives a closed tab', (o:match('local DURABLE = (%b{})') or ''):find('JournalWritten = true', 1, true) ~= nil)
 end
 
+-- Finding 1126: the points a running Fortify or Drain holds of a bar were saved in the bar, and the
+-- effect went on again after the login: they counted twice.
+print('a login under a Fortify or Drain of a bar (finding 1126)')
+do
+  -- The owner's side: what is declared, and what the login writes.
+  fresh()
+  local e = stubs.install({})
+  local id = require('scripts.mp.identity')
+  local function said()
+    local v
+    for _, c in ipairs(e.calls.events) do if c.name == 'PlayerStatsDynamic' then v = c.body end end
+    return v
+  end
+  id.markBaselineReady()
+  e.dyn.health.base, e.dyn.health.current, e.fx.fortifyhealth = 60, 90, 50
+  e.dyn.magicka.base, e.dyn.magicka.current, e.fx.drainmagicka = 60, 30, 30
+  id.tick(0)
+  local v = said()
+  check('finding 1126: the snapshot says which points are the effects\' own', v and v.hp.e == 50 and v.mp.e == -30 and v.ft.e == nil,
+    v and (tostring(v.hp.e) .. '/' .. tostring(v.mp.e) .. '/' .. tostring(v.ft.e)))
+  local function login(fx)
+    fresh()
+    local env2 = stubs.install({})
+    for k, m in pairs(fx) do env2.fx[k] = m end
+    local id2 = require('scripts.mp.identity')
+    id2.applyRecord({ stats = { level = 8, dynamic = { hp = { c = 40, b = 60 }, mp = { c = 60, b = 60 }, ft = { c = 100, b = 180 } } } })
+    env2.advance(1.0); id2.equipRetryTick(env2.now())
+    return string.format('%g/%g/%g', env2.dyn.health.current, env2.dyn.magicka.current, env2.dyn.fatigue.current)
+  end
+  local got = login({})
+  check('finding 1126: a fresh body takes the bars as they are; its effects come after', got == '40/60/100', got)
+  got = login({ fortifyhealth = 50, drainmagicka = 30 })
+  check('finding 1126: a body the effects still run on (a reconnect without a reload) keeps them on top', got == '90/30/100', got)
+
+  -- The peer's side: a body built again, or handed the record while the effect runs on it.
+  local src = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  local a = select(2, src:find('mpAvatarStats = function(stats)', 1, true))
+  local b = a and src:find('\n        end,\n', a, true)
+  local function body(fx, bars)
+    local function bar(k) return function() return bars[k] end end
+    local A = { activeSpells = function() return {} end,
+      activeEffects = function() return { getEffect = function(_, x) return { magnitude = fx[x] or 0 } end } end,
+      stats = { level = function() return {} end, attributes = {}, dynamic = { health = bar('hp'), magicka = bar('mp'), fatigue = bar('ft') } } }
+    local env3 = setmetatable({ self = {}, print = function() end, shared = require('scripts.mp.shared'),
+      types = { NPC = { objectIsInstance = function() return false end }, Actor = A } }, { __index = SANDBOX_G })
+    local chunk = loadstring('return function(stats)' .. src:sub(a + 1, b) .. ' end')
+    setfenv(chunk, env3)
+    return chunk(), A
+  end
+  local doc = { doc = true, dynamic = { hp = { c = 40, b = 60 }, mp = { c = 60, b = 60 }, ft = { c = 100, b = 180 } } }
+  local fx = { fortifyhealth = 50, drainmagicka = 30 }
+  local bars = { hp = { current = 0, base = 0 }, mp = { current = 0, base = 0 }, ft = { current = 0, base = 0 } }
+  body(fx, bars)(doc)
+  check('finding 1126: a handover to a body with the effects on: 90 and 30', bars.hp.current == 90 and bars.mp.current == 30,
+    bars.hp.current .. '/' .. bars.mp.current)
+  local okA, av, T = loadAvatarsForDocTests()
+  check('avatars.lua loads under the stubs', okA, tostring(av))
+  local _, A = body(fx, bars)
+  T.Actor.stats = A.stats
+  T.Actor.activeEffects, T.Actor.activeSpells = A.activeEffects, A.activeSpells
+  local carry = okA and av.carryBodyState({})
+  check('finding 1126: a rebuilt body is handed the bars without the effects it gets again',
+    carry and carry.dynamic.hp.c == 40 and carry.dynamic.mp.c == 60 and carry.dynamic.ft.c == 100,
+    carry and (carry.dynamic.hp.c .. '/' .. carry.dynamic.mp.c .. '/' .. carry.dynamic.ft.c))
+  package.loaded['scripts.mp.avatars'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
