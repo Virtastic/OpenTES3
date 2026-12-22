@@ -20,7 +20,7 @@ test('engine init warms sharedMaterials on the main thread before the WorkQueue 
   srcMatch(src, /#include <components\/resource\/materials\.hpp>/, 'engine.cpp no longer includes materials.hpp');
   const vfs = src.indexOf('mVFS = std::make_unique<VFS::Manager>();');
   const res = src.indexOf('mResourceSystem = std::make_unique<Resource::ResourceSystem>(');
-  const warm = src.indexOf('Resource::sharedMaterials(mVFS.get());');
+  const warm = src.indexOf('Resource::sharedMaterials(mVFS.get(),');
   const wq = src.indexOf('mWorkQueue = new SceneUtil::WorkQueue(');
   assert.ok(vfs >= 0 && res >= 0 && wq >= 0, 'engine init anchors moved');
   assert.ok(warm >= 0, 'the main-thread sharedMaterials warm is gone');

@@ -3,7 +3,7 @@
 // OT3-1157: host test of the generated normal/gloss maps (openmw/components/resource/normalgen.cpp).
 // Built and run by server/test/normalgen.test.ts with the host g++ (no OSG, no engine build):
 //   g++ -std=c++20 -O2 -I openmw wasm-build/normalgen-hosttest/test.cpp
-//       openmw/components/resource/normalgen.cpp openmw/components/resource/s3tcdecode.cpp && ./a.out
+//       openmw/components/resource/normalgen.cpp openmw/components/resource/normalgenold.cpp openmw/components/resource/s3tcdecode.cpp && ./a.out
 // Each check prints one line; the exit code is the number of failures.
 
 #include <algorithm>
@@ -399,6 +399,11 @@ int main()
         generate(bed.data(), 128, 128, cloth, r);
         const float cliff = std::max(meanTiltCol(r.mNormal[0], 63), meanTiltCol(r.mNormal[0], 64));
         CHECK(cliff < 6.f, "a painted edge of another colour is no cliff: %.1f deg", cliff);
+        // ?relief=old (one boot to compare with): the same picture still has the cliff it had before OT3-2511.
+        Result before;
+        Old::generate(bed.data(), 128, 128, cloth, before);
+        const float cliffBefore = std::max(meanTiltCol(before.mNormal[0], 63), meanTiltCol(before.mNormal[0], 64));
+        CHECK(cliffBefore > 25.f, "the old relief has its cliff: %.1f deg", cliffBefore);
 
         // No slope of a class passes its steepest, whatever the paint does.
         auto harsh = image(128, 128, [&](int x, int y, float& l, float&) { l = (x / 4 + y / 4) % 9 == 0 ? 1.f : 0.02f + 0.01f * n(x, y); });

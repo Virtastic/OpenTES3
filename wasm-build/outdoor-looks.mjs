@@ -160,6 +160,16 @@ export const LOOKS = {
       { name: 'grain-ground', x: -11080, y: -69707, z: 220, yaw: 0, pitch: 55, hour: 12, weather: 'clear', region: BC, close: true, what: 'Seyda Neen, moss at the feet; the border between two pieces of ground (y -69632, half a cell) runs across the middle: no seam' },
     ],
   },
+  relief: {
+    ticket: 'OT3-2511', made: true, base: '&genframems=200', line: 'web new relief = true', what: 'paint is no longer taken for depth: house walls lie flat, stones stand out of their joints, the face of a stone is calm. Look for a wall that looks like foil, or stones that stick out too far',
+    scenes: [
+      { name: 'relief-adobe', differs: 0.01, x: -17108, y: -16551, z: 304, yaw: 265.9, pitch: -6.9, hour: 12, weather: 'clear', region: WG, what: 'Balmora, the wall of a house at 300 units, the noon sun along it (tx_hlaalu_wall2_03): was rough stone, is plaster. The biggest change' },
+      { name: 'relief-street', differs: 0.01, ...from('balmora-street'), hour: 12, weather: 'clear', region: WG, what: 'Balmora down the street: the same walls as a player passes them' },
+      { name: 'relief-dwemer', x: 69042, y: 103031, z: 1960, yaw: 337.7, pitch: 4.1, hour: 12, weather: 'clear', region: GL, what: 'Nchuleft, a Dwemer wall at 280 units (tx_dwrv_wall11): the control among the materials, only a little calmer' },
+      { name: 'relief-telvanni', differs: 0.01, x: 104096, y: 43344, z: 710, yaw: 11.1, pitch: 1.3, hour: 12, weather: 'clear', region: GL, what: 'Grazelands, cell 12,5: the stones of the Telvanni roofs at arm\'s length (tx_telv_roof01); their light joints lie in, not out. The likeliest to be too strong' },
+      { name: 'relief-fort', differs: 0.01, x: -15287, y: 43056, z: 2560, yaw: 90, pitch: -6.4, hour: 14, weather: 'clear', region: ASH, close: true, what: 'Buckmoth, the wall of an Imperial fort at 96 units (tx_imp_wall_01 fills the picture): the blocks stand out, their faces are calm' },
+    ],
+  },
 };
 export const REGIONS = [BC, AI, GL, WG, ASH, MM, IP];
 
@@ -172,6 +182,9 @@ export const REGIONS = [BC, AI, GL, WG, ASH, MM, IP];
  *   todease + blizzard: at noon the one changes nothing, under a clear sky the other.
  *   shore + ownstage: no water in the stronghold scenes, no stronghold in the shore scenes.
  * grasstint has a client pair of its own: its pictures need ?grass=1, the others are taken as the page ships.
+ * relief too: `made` scenes are visited, left and entered again, for a wall gets its generated map when it loads the
+ * second time; ?genframems=200 has the maps made on slow frames as well, so both sides have all of them.
+ * `differs`: the least share of pixels that must differ, or the pair shows nothing (0.01 is a guess until the first run prints the shares).
  */
 export const SHARE = [['seastate', 'wind'], ['todease', 'blizzard'], ['shore', 'ownstage']];
 /** Where a weather is entered from: a teleport into another region sets that region's weather at once. */
@@ -186,7 +199,7 @@ export function outdoorPlan({ looks = [], tiers = ['high'], scenes = [] } = {}) 
   for (const l of looks) if (!LOOKS[l]) throw new Error(`unknown look "${l}" (${Object.keys(LOOKS).join(', ')})`);
   for (const t of tiers) if (!/^(low|mid|high)$/.test(t)) throw new Error(`unknown tier "${t}"`);
   const wanted = Object.entries(LOOKS).filter(([look]) => !looks.length || looks.includes(look))
-    .map(([look, l]) => ({ look, ...l, scenes: l.scenes.filter((s) => !scenes.length || scenes.includes(s.name)).map((s) => ({ ...s, look })) }));
+    .map(([look, l]) => ({ look, ...l, scenes: l.scenes.filter((s) => !scenes.length || scenes.includes(s.name)).map((s) => ({ ...s, look, ...(l.made ? { made: true } : {}) })) }));
   for (const n of scenes) if (!wanted.some((l) => l.scenes.some((s) => s.name === n))) throw new Error(`unknown scene "${n}" (${wanted.flatMap((l) => l.scenes.map((s) => s.name)).join(', ')})`);
   const all = wanted.filter((l) => l.scenes.length);
   const groupsOf = (ls) => {
@@ -222,11 +235,11 @@ export function outdoorPlan({ looks = [], tiers = ['high'], scenes = [] } = {}) 
   return clients;
 }
 
-const minutes = (clients, boot, group, scene) => clients.reduce((t, c) => t + boot + c.groups.reduce((u, g) => u + group + g.scenes.length * scene, 0), 0);
+const minutes = (clients, boot, group, scene, made) => clients.reduce((t, c) => t + boot + c.groups.reduce((u, g) => u + group + g.scenes.length * scene + g.scenes.filter((s) => s.made).length * made, 0), 0);
 /** Minutes a plan may take before it is stopped: every wait at its cap. */
-export const outdoorMinutes = (clients) => Math.ceil(10 + minutes(clients, 7, 5, 2.5));
-/** Minutes it should take: a boot 3, an hour and weather 1, a scene 0.8 (15 s of settling, 5 of measuring, the way there). */
-export const outdoorExpected = (clients) => Math.ceil(minutes(clients, 3, 1, 0.8));
+export const outdoorMinutes = (clients) => Math.ceil(10 + minutes(clients, 7, 5, 2.5, 10));
+/** Minutes it should take: a boot 3, an hour and weather 1, a scene 0.8 (15 s of settling, 5 of measuring, the way there), 2 more to have its maps made. */
+export const outdoorExpected = (clients) => Math.ceil(minutes(clients, 3, 1, 0.8, 2));
 /** The rows of the page: `fresh` in place of the same rows of the last run, which keep theirs when only some scenes were taken again. */
 export function mergeRows(old, fresh) {
   const key = (r) => `${r.look} ${r.tier} ${r.scene}`, now = new Map(fresh.map((r) => [key(r), r]));

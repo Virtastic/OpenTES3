@@ -252,11 +252,14 @@ namespace Resource
         // number: grit floor and painted bump included (else high shows a metal shinier than mid does).
         options.mRoughness = effectiveRoughness(material, mConfig.mPainted);
         options.mLightIsLow = material.mLightJoints;
+        auto* const generate = mConfig.mOldRelief ? &NormalGen::Old::generate : &NormalGen::generate;
+        if (mConfig.mOldRelief)
+            options.mRoughness = material.mMatched ? std::optional(material.mRoughness) : std::nullopt;
         options.mDownscale = mConfig.mLevel >= 2 ? 1 : 2;
         options.mMaxSize = mConfig.mLevel >= 2 ? 256 : 128;
         options.mGloss = mConfig.mLevel >= 2;
         if (!image || !decodeLevel0(*image, rgba)
-            || !NormalGen::generate(rgba.data(), image->s(), image->t(), options, result))
+            || !generate(rgba.data(), image->s(), image->t(), options, result))
         {
             std::lock_guard<std::mutex> lock(mMutex);
             mRefused.insert(diffuse);

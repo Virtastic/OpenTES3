@@ -334,6 +334,7 @@ set(BUILTIN_DATA_FILES
     mygui/skins.xml
     meshfixes/meshfixes.yaml
     materials/materials.yaml
+    materials/materials-old.yaml
 )
 
 foreach (f ${BUILTIN_DATA_FILES})

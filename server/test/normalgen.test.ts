@@ -30,7 +30,7 @@ test('OT3-1157: the generator host test passes (classes, gain to the class targe
   const dir = tmpDir('normalgen-');
   const exe = join(dir, 'normalgen');
   execFileSync('g++', ['-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-I', join(ROOT, 'openmw'),
-    join(ROOT, 'wasm-build', 'normalgen-hosttest', 'test.cpp'), join(ROOT, ...RES, 'normalgen.cpp'), join(ROOT, ...RES, 's3tcdecode.cpp'), '-o', exe],
+    join(ROOT, 'wasm-build', 'normalgen-hosttest', 'test.cpp'), join(ROOT, ...RES, 'normalgen.cpp'), join(ROOT, ...RES, 'normalgenold.cpp'), join(ROOT, ...RES, 's3tcdecode.cpp'), '-o', exe],
   { stdio: ['ignore', 'pipe', 'pipe'] });
   const run = spawnSync(exe, [], { encoding: 'utf8', maxBuffer: 1 << 20 });
   const out = String(run.stdout ?? '');
@@ -39,7 +39,7 @@ test('OT3-1157: the generator host test passes (classes, gain to the class targe
   for (const line of ['median tilt hits the stone target', 'no seam ridge', 'the cut edge is no cliff', 'relief fades down the chain',
     'a 256 px DXT1 decodes', 'a flat image gets no map', 'heads are off', 'Toksvig',
     'a smooth wall stays smooth', 'the joints carry the relief, not the grain', 'a light joint of the list lies in the wall too',
-    'a painted edge of another colour is no cliff', 'no metal slope passes 18 deg']) {
+    'a painted edge of another colour is no cliff', 'no metal slope passes 18 deg', 'the old relief has its cliff']) {
     srcMatch(out, new RegExp(`^ok {3}${line}`, 'm'), line);
   }
 });
@@ -63,7 +63,7 @@ test('OT3-1157: the auto-use lookups take a generated map only where no real one
   srcMatch(st, /if \(generatedPending\)\s*return info;\s*mLayerInfoMap\.emplace_hint\(it, texture, info\);/);
   // The atlas keeps a generatable diffuse out (the visitor finds its map by the file name).
   srcMatch(read(...RES, 'scenemanager.cpp'), /\|\| \(mAutoUseNormalMaps && generated != nullptr && generated->mayGenerate\(fileName\)\)/);
-  srcMatch(read('openmw', 'components', 'CMakeLists.txt'), / s3tcdecode normalgen generatedmaps( materials materialsvfs)?\n/);
+  srcMatch(read('openmw', 'components', 'CMakeLists.txt'), / s3tcdecode normalgen normalgenold generatedmaps( materials materialsvfs)?\n/);
 });
 
 test('OT3-1157: the store generates one map a frame at most, on frames under the target, within a memory cap', engine, () => {
@@ -82,6 +82,23 @@ test('OT3-1157: the store generates one map a frame at most, on frames under the
   srcMatch(g, /makeImage\(result\.mNormal, GL_RG8, GL_RG,/, 'RG8: the visitor sets reconstructNormalZ');
   // OT3-1181: the class comes from materials.yaml's normal: field, else the name heuristic.
   srcMatch(g, /if \(normalClassOf\(diffuse\) == NormalGen::MaterialClass::Off\)\s*return State::None;/);
+});
+
+test('OT3-2511: ?relief=old is one boot with the generator and the material table before: both are in the engine, and one setting picks both', engine, () => {
+  const g = read(...RES, 'generatedmaps.cpp');
+  srcMatch(g, /generate = mConfig\.mOldRelief \? &NormalGen::Old::generate : &NormalGen::generate;/);
+  srcMatch(g, /if \(mConfig\.mOldRelief\)\s*options\.mRoughness = material\.mMatched \? std::optional\(material\.mRoughness\) : std::nullopt;/);
+  srcMatch(g, /\|\| !generate\(rgba\.data\(\)/);
+  srcMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /config\.mOldRelief = !Settings::shaders\(\)\.mWebNewRelief;/);
+  srcMatch(read('openmw', 'apps', 'openmw', 'engine.cpp'), /sharedMaterials\(mVFS\.get\(\),\s*Settings::shaders\(\)\.mWebNewRelief \? "materials\/materials\.yaml" : "materials\/materials-old\.yaml"\);/);
+  srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb new relief = true\n/);
+  // the web build packs only what the link script copies
+  srcMatch(read('wasm-build', 'link-openmw.sh'), /cp "\$ROOT\/openmw\/files\/data\/materials\/materials-old\.yaml" "\$ROOT\/fsroot\/resources\/vfs\/materials\/materials-old\.yaml"/);
+  const old = read('openmw', 'files', 'data', 'materials', 'materials-old.yaml'), now = read('openmw', 'files', 'data', 'materials', 'materials.yaml');
+  assert.ok(!old.includes('\nlight-joints:') && now.includes('\nlight-joints:'));
+  // the grain up close is another look: its list is the same in both
+  const grain = (s: string) => /\ngrain:\n((?: {2}- \S+\n)+)/.exec(s)?.[1];
+  assert.ok(grain(now) && grain(now) === grain(old), 'one grain list');
 });
 
 test('OT3-1157: created on the web build only, with the setting on and auto-use on; pumped every frame; terrain gets it', engine, () => {

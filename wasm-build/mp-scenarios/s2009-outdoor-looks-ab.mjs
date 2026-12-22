@@ -13,7 +13,7 @@
 //   farlamps (?farlamps=)    a town's lamp posts from afar
 //   shore (?shore=)          lighter shallows, a soft waterline
 //   blizzard (?blizzard=)    a blizzard's flakes hold their place while the player runs (`run` scenes)
-// then what ships on: stars, distland, ownstage, plume, grain (and what the plan lists after them). Clients are shared:
+// then what ships on: stars, distland, ownstage, plume, grain, relief (and what the plan lists after them). Clients are shared:
 // one with every look of the run off takes all the before pictures (one more with ?grass=1 for grasstint), an
 // after client has one look on, or two that no scene of the other shows (SHARE in the plan): each row of the
 // page is one look's change. The clock is frozen and rested to the scene's hour, the weather forced, first
@@ -37,7 +37,7 @@ import { fileURLToPath } from 'node:url';
 import { measuring, num } from './_measure.mjs';
 import { RETAIL } from './_phase.mjs';
 import { atPose, bootClient, comparePngs, errMsg, faultLines, poseHolds, shoot } from './_abrun.mjs';
-import { forceWeather, pinHour, pinViewDistance, poseNow, setupCamera, snapToSpot } from './_fixedpose.mjs';
+import { forceWeather, pinHour, pinViewDistance, poseNow, settleScene, setupCamera, snapToSpot } from './_fixedpose.mjs';
 import { awaitSky } from './_webgpuab.mjs';
 import { SERVER_RULES, SHADER_ERROR_RE, WEATHER, shaderErrors } from '../look-ab.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
@@ -48,6 +48,7 @@ const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'outdoor-looks');
 const list = (name) => (process.env[name] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const RENDERER = process.env.OUTDOOR_RENDERER === 'webgl2' ? 'webgl2' : 'webgpu';
+const BUDGET_RE = /Generated maps: budget of/;
 const SAMPLE_S = num('MEASURE_SAMPLE_S', 5);
 let PLAN = [], PLAN_ERROR = null;
 try { PLAN = outdoorPlan({ looks: list('OUTDOOR_LOOKS'), scenes: list('OUTDOOR_SCENES'), tiers: list('OUTDOOR_TIERS').length ? list('OUTDOOR_TIERS') : ['high'] }); } catch (e) { PLAN_ERROR = String(e?.message ?? e); }
@@ -91,6 +92,43 @@ async function enterGroup(ctx, c, g) {
   return problems;
 }
 
+const genMaps = async (c) => JSON.parse(String(await c.eval('JSON.stringify(window.__omwGenMaps||null)').catch(() => 'null')) || 'null');
+/** Waits until no generated map is queued and none is added: three reads 6 s apart (the counter is written every 120 frames). */
+async function mapsQuiet(ctx, c, capS) {
+  let now = null, quiet = 0;
+  for (const end = Date.now() + capS * 1000; Date.now() < end && quiet < 3;) {
+    await ctx.sleep(6000);
+    const g = await genMaps(c);
+    quiet = g && g.queued === 0 && g.maps > 0 && g.maps === now?.maps ? quiet + 1 : 0;
+    now = g;
+  }
+  return { ok: quiet >= 3, ...now };
+}
+
+/** A generated map is used when its wall loads the second time (generatedmaps.hpp): stand there until all are made, then go
+ *  far away until the cells and meshes are dropped (two expiries of 5 s, one after the other); the caller comes back.
+ *  Returns { maps, problem }: how many maps are held before the second entry. */
+async function makeMaps(ctx, c, s) {
+  const t0 = Date.now(), why = [], full = c.logMatches(BUDGET_RE).length;
+  await snapToSpot(ctx, c, s);
+  await settleScene(ctx, c, { minS: 15 });
+  const here = await mapsQuiet(ctx, c, 330);
+  if (!here.ok) why.push(`not all made: ${JSON.stringify(here)}`);
+  await snapToSpot(ctx, c, HOP);
+  await ctx.sleep(20_000);
+  const away = await mapsQuiet(ctx, c, 90); // the place in between makes maps of its own
+  if (!away.ok) why.push(`still at work at the place in between: ${JSON.stringify(away)}`);
+  // a full budget empties the queue, which reads like "all made"
+  if (c.logMatches(BUDGET_RE).length > full) why.push('the memory for the maps is full, so some were never made');
+  ctx.log(`  ${s.name}: ${here.maps ?? 'no'} maps, ${away.maps ?? 'no'} after the place in between, ${Math.round((away.bytes ?? 0) / 1048576)} MB, level ${away.level ?? '?'}, ${Math.round((Date.now() - t0) / 1000)} s`);
+  return { maps: away.maps ?? 0, problem: why.length ? `${s.name}: the generated maps: ${why.join('; ')}` : null };
+}
+/** After the second entry: a map made now is one its wall does not show yet. */
+async function mapsHeld(ctx, c, s, before) {
+  const g = await mapsQuiet(ctx, c, 60);
+  return g.ok && g.maps <= before ? null : `${s.name}: ${g.maps - before} generated maps were made after the second entry (${g.queued} waiting): the picture lacks them`;
+}
+
 async function shootBoot(ctx, b, n) {
   const out = { ...b, groups: undefined, problems: [], shots: {}, minutes: null };
   const t0 = Date.now();
@@ -104,10 +142,23 @@ async function shootBoot(ctx, b, n) {
       out.problems.push(...await enterGroup(ctx, c, g));
       for (const s of g.scenes) {
         try {
+          let made = s.made ? await makeMaps(ctx, c, s) : null;
           await snapToSpot(ctx, c, s);
           const sky = await awaitSky(ctx, c, WEATHER[s.weather]);
           if (!sky.arrived) out.problems.push(`${s.name}: ${sky.reason} after ${sky.waitedS} s`);
-          const at = await atPose(ctx, c, s, { snap: false });
+          let at = await atPose(ctx, c, s, { snap: false });
+          if (made) {
+            let lacks = await mapsHeld(ctx, c, s, made.maps);
+            if (lacks && !made.problem) { // dropped in between: once more
+              ctx.log(`  ${lacks}; entered once more`);
+              made = await makeMaps(ctx, c, s);
+              await snapToSpot(ctx, c, s);
+              await awaitSky(ctx, c, WEATHER[s.weather]);
+              at = await atPose(ctx, c, s, { snap: false });
+              lacks = await mapsHeld(ctx, c, s, made.maps);
+            }
+            out.problems.push(...[made.problem, lacks].filter(Boolean));
+          }
           if (s.run) { // pictures on the way: the run is started, then the frames are taken
             await c.cmd(`walk:0,1,${s.run}:run`);
             await ctx.sleep(1500);
@@ -182,6 +233,7 @@ export default async function run(ctx) {
         const l = LOOKS[s.look], before = a?.shots[s.name] ?? null, after = b.shots[s.name] ?? null, diff = shotName({ ...b, look: s.look }, s).replace(/-after\.png$/, '-diff.png');
         const cmp = before && after ? comparePngs(join(OUT, before.file), join(OUT, after.file), join(OUT, diff)) : { error: 'a picture is missing' };
         if (before && after && !(Math.abs(before.clock - after.clock) < 0.03)) cmp.error ??= `not one hour: ${before.clock} before, ${after.clock} after`;
+        if (s.differs && !cmp.error && !(cmp.diffShare >= s.differs)) cmp.error = `both pictures are alike (${cmp.diffShare} of the pixels differ, at least ${s.differs} expected): the look did not reach the walls`;
         rows.push({ look: s.look, ticket: l.ticket, decides: l.decides ?? false, lookWhat: l.what, scene: s.name, what: s.what, tier: b.tier, hour: s.hour, weather: s.weather,
           before, after, diff: existsSync(join(OUT, diff)) ? diff : null, ssim: cmp.ssim ?? null, diffShare: cmp.diffShare ?? null, problem: cmp.error ?? null });
       }
@@ -197,7 +249,7 @@ export default async function run(ctx) {
     if (b.side === 'after') rows = report(); // a run cut short keeps the pairs it has
   }
   for (const r of rows) ctx.log(`${r.look} ${r.tier} ${r.scene}: ${r.problem ?? `ssim ${r.ssim}, ${Math.round(r.diffShare * 1000) / 10}% differ; ${r.before.p50} -> ${r.after.p50} ms, draws ${r.before.draws ?? '?'} -> ${r.after.draws ?? '?'}`}`);
-  const failures = boots.flatMap((b) => b.problems.map((p) => `${b.name} ${b.tier}: ${p}`));
+  const failures = rows.filter((r) => /^both pictures are alike/.test(r.problem ?? '')).map((r) => `${r.look} ${r.scene}: ${r.problem}`).concat(boots.flatMap((b) => b.problems.map((p) => `${b.name} ${b.tier}: ${p}`)));
   ctx.log(`the page to show: ${join(OUT, 'index.html')}`);
   assert.equal(failures.length, 0, failures.join('; ').slice(0, 2000));
 }

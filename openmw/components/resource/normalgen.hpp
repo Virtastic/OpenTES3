@@ -110,6 +110,12 @@ namespace Resource::NormalGen
     /// the image is under 32 px on an edge, or it is flat (no relief to show).
     bool generate(const std::uint8_t* rgba, int width, int height, const Options& options, Result& out);
 
+    namespace Old
+    {
+        /// The relief before OT3-2511 (normalgenold.cpp): only for ?relief=old. mLightIsLow is not read.
+        bool generate(const std::uint8_t* rgba, int width, int height, const Options& options, Result& out);
+    }
+
     /// Bytes held by a result (all levels of both maps).
     std::size_t byteSize(const Result& result);
 

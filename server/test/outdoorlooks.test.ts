@@ -26,6 +26,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   grasstint: { key: 'Groundcover/web ground tint', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes
   wind: { key: 'Shaders/web wind sway', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   grain: { key: 'Shaders/web self grain', on: 'true', tiers: ['mid', 'high'], igpu: false }, // row 67; not on an iGPU: up to 8 reads a ground pixel, not measured
+  relief: { key: 'Shaders/web new relief', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
   ownstage: { key: 'Terrain/object paging script state', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
   todease: { key: 'Game/web ease time of day', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   blizzard: { key: 'Game/web blizzard anchor', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
@@ -63,6 +64,12 @@ for (const [name, l] of Object.entries(LOOKS)) {
 test('mirror (OT3-2417): land and buildings come into the reflection with the distance, and ?refldetail= still wins', opts, () => {
   const v = (q: string) => boot(q).cfg.get('Water/reflection detail');
   assert.deepEqual([v('?stream&tier=high'), v('?stream&tier=high&mirror=1'), v('?stream&tier=high&mirror=1&norefl=1'), v('?stream&tier=high&mirror=1&refldetail=1')], ['0', '2', '0', '1']);
+});
+
+test('relief (OT3-2511): ?relief=old is the relief before, and maps can be made on slow frames for a picture', opts, () => {
+  const v = (q: string, k: string) => boot(q).cfg.get(`Shaders/${k}`);
+  assert.deepEqual(['', '&relief=old', '&relief=0', '&relief=1'].map((q) => v(`?stream&tier=high${q}`, 'web new relief')), ['true', 'false', 'false', 'true']);
+  assert.deepEqual(['', '&genframems=200', '&genframems=x'].map((q) => v(`?stream&tier=high${q}`, 'web generated maps frame ms')), ['18', '200', '18']);
 });
 
 test('distland (OT3-2065): the three values move together, the QA switches win, the other tiers keep theirs', opts, () => {
