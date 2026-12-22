@@ -143,12 +143,13 @@ Closed between 2026-12-01 and 2026-12-22:
 - Finding 435 (OT3-1826): a queue on the player's client could hold a script's one-time event back
   for minutes. Fixed; it needs a bake.
 - Finding 436 (OT3-1849): a choice menu left open by a closed page, or by party credit giving a
-  friend its stage, was never offered again. It could strand EB_Express at 10 and VA_VampCult at
-  10. Fixed; it needs a bake, then s1725.
+  friend its stage, was never offered again. It could strand EB_Express at 10, VA_VampCult at 10,
+  and the main quest at its first step (Caius, once he has the package). Fixed; it needs a bake, then
+  s1725 and s1726.
 
 Left open:
-- **Never run:** s1722, s1723 and s1724 (the vampire clans), s1725 (the unanswered menu), s1650
-  (Huleeya) and s1400 to s1405 (the Hortator side lines). Until they run, nothing proves a clan's contract for two players.
+- **Never run:** s1722, s1723 and s1724 (the vampire clans), s1725 and s1726 (the unanswered
+  menu), s1650 (Huleeya) and s1400 to s1405 (the Hortator side lines). Until they run, nothing proves a clan's contract for two players.
 - **s446 is FLAKY.** On 4af9ae17 B reached the Heart with 40 of 635 health at the first swing and
   died; the second try passed. The log names four blows by Dagoth Ur on B, 284 health in all, and
   nothing for the other 311. The cause is not known. s963 plays the same fight end to end and passes.

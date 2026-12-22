@@ -237,8 +237,9 @@ import type { Fact } from '../phase/facts';
 import type { EscortWait } from '../phase/escort';
 
 /** OT3-1849 (finding 436): one unanswered choice menu: the INFO that offers it, under its topic
- *  (or greeting), and the journal stage the menu belongs to. Quest and topic are lower case. */
-export type OpenMenu = { topic: string; info: string; quest: string; stage: number };
+ *  (or greeting), and the journal stage the menu belongs to. Quest and topic are lower case. A menu
+ *  whose line took an item from the player (Caius's package) has no stage: quest and stage are absent. */
+export type OpenMenu = { topic: string; info: string; quest?: string; stage?: number };
 
 export interface PlayerDoc {
   appearance?: PlayerAppearanceDoc;
@@ -344,8 +345,8 @@ export interface PlayerDoc {
   // cellKey -> content-ref key -> var name -> value. Replayed in WorldCellState to them alone.
   memberVars?: Record<string, Record<string, Record<string, number>>>;
   // OT3-1849 (finding 436): dialogue choice menus this character has not answered, by speaker
-  // record id. The line that opened one also wrote `stage` of `quest`, where its topic no longer
-  // offers it; the NPC opens it again at the next talk while the quest is still there.
+  // record id. The line that opened one also wrote a journal stage or took an item, after which its
+  // topic no longer offers it; the NPC opens it again at the next talk (while the quest is there).
   openMenus?: Record<string, OpenMenu>;
   // Backlog 230: content-ref keys of the NPCs this character has talked to (TalkedToPc).
   talkedTo?: string[];

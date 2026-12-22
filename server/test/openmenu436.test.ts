@@ -107,6 +107,20 @@ test('finding 436: the menu comes back at join while the quest is at its stage, 
   await w.close();
 });
 
+test('finding 436: a menu whose line took an item has no stage, and is kept until it is answered', async () => {
+  const w = world(['ann', 'ben']);
+  const ann = w.add('ann'); w.add('ben');
+  const YES_NO = { topic: 'report to caius cosades', info: '43741759216181215' };
+  w.menu(ann, YES_NO, 'caius cosades');
+  w.quests.sendOpenMenus(ann);
+  assert.deepEqual(w.menus('ann'), [{ npc: 'caius cosades', ...YES_NO }]);
+  assert.deepEqual(w.menus('ben'), [], 'a friend gave Caius nothing');
+  w.menu(ann, { ...YES_NO, quest: 'eb_deed' }, 'nobody'); // half a stage is no stage
+  w.menu(ann, undefined, 'caius cosades');
+  assert.deepEqual(w.kept('ann'), {});
+  await w.close();
+});
+
 test('finding 436: a made-up menu is refused, and the record stays small', async () => {
   const w = world([]);
   const ann = w.add('ann');
@@ -130,6 +144,8 @@ int main()
     CHECK(choiceLinesOf("  choice, \\"a\\" 1\\nChoice \\"b\\" 2") == "  choice, \\"a\\" 1\\nChoice \\"b\\" 2\\n");
     CHECK(choiceLinesOf(";Choice \\"a\\" 1\\nset ChoiceMade to 1\\nchoicemade").empty());
     CHECK(choiceLinesOf("").empty());
+    CHECK((choiceValuesOf("Choice, \\"Yes 7\\", 3, \\"No\\", 4\\nChoice \\"b\\" 12\\n") == std::vector<int>{ 3, 4, 12 }));
+    CHECK(choiceValuesOf("").empty());
     CHECK(openMenuOf("Alusaron") == nullptr);
     openMenus()[openMenuKey("Alusaron")] = OpenMenu{ "get that contract", "11", "eb_deed", 20 };
     CHECK(openMenuOf("alusaron") != nullptr && openMenuOf("ALUSARON")->mStage == 20);
@@ -175,7 +191,24 @@ test('finding 436 on the retail masters: at the menu\'s stage the topic has no w
   }
 });
 
-test('finding 436 on the retail masters: s1725 names the lines of the data', { skip: 'skip' in retail ? retail.skip : !existsSync(join(MWMP, 'openmenu.hpp')) && 'wasm-build/ is absent' }, async () => {
+test('finding 436 on the retail masters: Caius and Divayth Fyr take the item before they ask, and never ask again without it', retail, async () => {
+  const { loadDialogue, answer } = await import('../tools/dialogue-filter.mjs' as string) as { loadDialogue: (f: string[]) => unknown;
+    answer: (db: unknown, q: unknown) => { info: string | null; result?: string } };
+  const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
+  const db = loadDialogue(defaultContentList(MW!));
+  for (const [npc, topic, quest, stage, item, choice] of [
+    ['caius cosades', 'report to caius cosades', 'a1_1_findspymaster', 1, 'bk_a1_1_caiuspackage', 1],
+    ['divayth fyr', 'potion', 'a2_3_corpruscure', 25, 'dwemer_boots of flying', undefined],
+  ] as Array<[string, string, string, number, string, number | undefined]>) {
+    const ask = (n: number, c?: number) => answer(db, { npc, topic, state: { journal: { [quest]: stage }, items: { [item]: n }, choice: c, disposition: { [npc]: 80 } } });
+    const takes = (ask(1, choice).result ?? '').replace(/;.*$/gm, '');
+    assert.match(takes, /removeitem[\s\S]*choice/i, `${npc} takes ${item}, then asks`);
+    assert.doesNotMatch(takes, /journal/i);
+    assert.doesNotMatch(ask(0).result ?? '', /choice/i, `${npc}: without ${item} the topic leads nowhere`);
+  }
+});
+
+test('finding 436 on the retail masters: s1725 and s1726 name the lines of the data', { skip: 'skip' in retail ? retail.skip : !existsSync(join(MWMP, 'openmenu.hpp')) && 'wasm-build/ is absent' }, async () => {
   const { loadDialogue, answer } = await import('../tools/dialogue-filter.mjs' as string) as { loadDialogue: (f: string[]) => unknown;
     answer: (db: unknown, q: unknown) => { info: string | null; result?: string } };
   const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
@@ -190,4 +223,8 @@ test('finding 436 on the retail masters: s1725 names the lines of the data', { s
       assert.match(r.result ?? '', new RegExp(`journal\\s+"?${q.quest}"?\\s+${to}\\b`, 'i'));
     }
   }
+  const c = await import(join(import.meta.dirname, '..', '..', 'wasm-build', 'mp-scenarios', 's1726-caius-asks-again-after-the-package.mjs')) as
+    { CAIUS: string; TOPIC: string; QUEST: string; PACKAGE: string; INFO: Record<'first' | 'takes' | 'joins' | 'nothing', string> };
+  const caius = (n: number, choice?: number) => answer(db, { npc: c.CAIUS, topic: c.TOPIC, state: { journal: { [c.QUEST]: 1 }, items: { [c.PACKAGE]: n }, choice } }).info;
+  assert.deepEqual([caius(1), caius(1, 1), caius(0, 3), caius(0)], [c.INFO.first, c.INFO.takes, c.INFO.joins, c.INFO.nothing]);
 });

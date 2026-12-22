@@ -5,7 +5,7 @@
 
 // OT3-1849 (finding 436): THE CHOICE MENUS THIS CHARACTER HAS NOT ANSWERED, by speaker record id.
 //
-// A line that writes a journal stage and opens a menu is said once. When the window went away with
+// A line that writes a journal stage (or takes an item) and opens a menu is said once. When the window went away with
 // the menu open, or party credit gave the character the stage without the menu, the speaker had
 // nothing more to say. scripts/mp/cutmenu.lua keeps this list (the server stores it), and
 // DialogueManager::startDialogue opens the menu again in place of the greeting.
@@ -16,6 +16,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace MWMP
 {
@@ -23,8 +24,8 @@ namespace MWMP
     {
         std::string mTopic; ///< the topic (or "greeting n") the menu was opened under
         std::string mInfo; ///< the INFO whose result offers it
-        std::string mQuest;
-        int mStage = 0; ///< the menu is dead once the journal is anywhere else
+        std::string mQuest; ///< empty: the line took an item instead of writing a stage
+        int mStage = 0; ///< with mQuest: the menu is dead once the journal is anywhere else
     };
 
     inline std::string openMenuKey(std::string_view id)
@@ -64,6 +65,25 @@ namespace MWMP
             if (rest.empty() || (rest[0] != ' ' && rest[0] != '\t' && rest[0] != ',' && rest[0] != '"'))
                 continue;
             out.append(line).push_back('\n');
+        }
+        return out;
+    }
+
+    /** The answer numbers in Choice lines: every number outside the quoted texts. */
+    inline std::vector<int> choiceValuesOf(std::string_view lines)
+    {
+        std::vector<int> out;
+        bool quoted = false, inNumber = false;
+        for (const char c : lines)
+        {
+            if (c == '"')
+                quoted = !quoted;
+            const bool digit = !quoted && c >= '0' && c <= '9';
+            if (digit && !inNumber)
+                out.push_back(0);
+            if (digit)
+                out.back() = out.back() * 10 + (c - '0');
+            inNumber = digit;
         }
         return out;
     }

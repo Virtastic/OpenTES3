@@ -218,8 +218,9 @@ namespace MWDialogue
     {
         const MWMP::OpenMenu* menu = MWMP::openMenuOf(mActor.getCellRef().getRefId().toString());
         if (menu == nullptr
-            || MWBase::Environment::get().getJournal()->getJournalIndex(ESM::RefId::stringRefId(menu->mQuest))
-                != menu->mStage)
+            || (!menu->mQuest.empty()
+                && MWBase::Environment::get().getJournal()->getJournalIndex(ESM::RefId::stringRefId(menu->mQuest))
+                    != menu->mStage))
             return false;
         const ESM::Dialogue* dialogue = searchDialogue(ESM::RefId::stringRefId(menu->mTopic));
         if (dialogue == nullptr
@@ -230,7 +231,15 @@ namespace MWDialogue
         if (info == dialogue->mInfo.end())
             return false;
         const std::string choices = MWMP::choiceLinesOf(info->mResultScript);
-        if (choices.empty())
+        // The story may have gone on another way: a menu none of whose answers has a line left is dead.
+        const auto hasLine = [&](int choice) {
+            const ESM::DialInfo* line = Filter(mActor, choice, mTalkedTo).search(*dialogue, true).second;
+            return line != nullptr && std::any_of(line->mSelects.begin(), line->mSelects.end(), [](const auto& select) {
+                return select.mFunction == ESM::DialogueCondition::Function_Choice;
+            });
+        };
+        const std::vector<int> values = MWMP::choiceValuesOf(choices);
+        if (std::none_of(values.begin(), values.end(), hasLine))
             return false;
 
         MWScript::InterpreterContext interpreterContext(&mActor.getRefData().getLocals(), mActor);

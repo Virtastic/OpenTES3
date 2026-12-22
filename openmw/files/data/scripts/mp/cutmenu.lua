@@ -5,7 +5,9 @@
 -- A retail line can write a journal stage and open a choice menu at once (EB_Express 10, EB_Deed
 -- 20), and at that stage its topic never offers the menu again. Vanilla never needs it to: an open
 -- menu cannot be left. Here it can be: the page closes, the connection drops, the character dies,
--- and a party friend is credited the stage without ever seeing the menu.
+-- and a party friend is credited the stage without ever seeing the menu. The same goes for a line
+-- that takes an item and then asks: Caius Cosades takes the package and offers "Yes" / "No", and to
+-- a player without the package he has only a Goodbye, at the first step of the main quest.
 --
 -- So such a menu is told to the server (DialogueMenu), which keeps it on the character and gives it
 -- to a credited friend, and to the engine (mp.setOpenMenu): the next talk with that NPC opens it in
@@ -16,9 +18,9 @@
 
 local M = {}
 
-local menus = {} -- speaker record id -> { topic, info, quest, stage }
+local menus = {} -- speaker record id -> { topic, info, quest =, stage = } (no quest: an item was taken)
 
---- (pure) What a result script does to a menu: { menu =, quest =, stage = }.
+--- (pure) What a result script does to a menu: { menu =, quest =, stage =, takes = the player's item }.
 function M.parse(script)
     local out = { menu = false }
     if type(script) ~= 'string' then return out end
@@ -27,6 +29,7 @@ function M.parse(script)
         local l = raw:gsub(';.*$', ''):lower()
         if l:match('^%s*choice[%s,"]') then out.menu = true end
         if l:match('^%s*goodbye%s*$') then bye = true end
+        if l:match('^%s*"?player"?%s*%->%s*removeitem[%s,]') then out.takes = true end
         local q, n = l:match('^%s*journal[%s,]+"([^"]+)"[%s,]+(%d+)')
         if not q then q, n = l:match('^%s*journal[%s,]+([^%s,"]+)[%s,]+(%d+)') end
         if q and not out.quest then out.quest, out.stage = q, tonumber(n) end
@@ -36,15 +39,16 @@ function M.parse(script)
 end
 
 --- (pure) One greeting or topic line, already spoken. `kept` is the table of open menus, `env` tells
---- the server (send) and the engine (set). A menu with a stage is kept; the next question of the
+--- the server (send) and the engine (set). A menu with a stage, or one
+--- asked after taking an item, is kept; the next question of the
 --- same talk takes its place at that stage; any other line of that speaker is the answer.
 function M.line(kept, env, l)
     local p, cur = M.parse(l.script), kept[l.npc]
     local m
     if p.menu and p.quest then
         m = { topic = l.topic, info = l.info, quest = p.quest, stage = p.stage }
-    elseif p.menu and cur then
-        m = { topic = l.topic, info = l.info, quest = cur.quest, stage = cur.stage }
+    elseif p.menu and (cur or p.takes) then
+        m = { topic = l.topic, info = l.info, quest = cur and cur.quest, stage = cur and cur.stage }
     end
     if m == nil and cur == nil then return end
     if m and cur and m.topic == cur.topic and m.info == cur.info and m.quest == cur.quest and m.stage == cur.stage then return end

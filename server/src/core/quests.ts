@@ -1491,8 +1491,8 @@ export class Quests {
     }, 'debounced');
   }
 
-  /** C->S DialogueMenu {npc, menu?}: a line opened a choice menu with a journal stage (menu
-   *  {topic, info, quest, stage}), or the speaker's menu was answered (no menu). */
+  /** C->S DialogueMenu {npc, menu?}: a line opened a choice menu with a journal stage or after
+   *  taking an item (menu {topic, info, quest?, stage?}), or it was answered (no menu). */
   private dialogueMenu(player: Player, body: LTable): void {
     if (player.system === true) return;
     const npc = str(body.get('npc'), MAX_TOPIC_ID)?.toLowerCase();
@@ -1505,9 +1505,15 @@ export class Quests {
     const t = tbl(raw);
     const topic = str(t?.get('topic'), MAX_TOPIC_ID)?.toLowerCase();
     const info = str(t?.get('info'), MAX_TOPIC_ID);
+    if (!topic || !info) { this.drop(player, 'DialogueMenu', 'bad menu'); return; }
+    // A line that took an item before it asked (Caius's package) has no stage of its own.
+    if ((t?.get('quest') ?? undefined) === undefined && (t?.get('stage') ?? undefined) === undefined) {
+      this.setOpenMenus(player, (menus) => { delete menus[npc]; menus[npc] = { topic, info }; });
+      return;
+    }
     const quest = str(t?.get('quest'), MAX_TOPIC_ID)?.toLowerCase();
     const stage = t?.get('stage');
-    if (!topic || !info || !quest || typeof stage !== 'number' || !Number.isInteger(stage) || stage < 0 || stage > MAX_INDEX
+    if (!quest || typeof stage !== 'number' || !Number.isInteger(stage) || stage < 0 || stage > MAX_INDEX
       || !this.realStage(quest, stage)) { this.drop(player, 'DialogueMenu', 'bad menu'); return; }
     const menu: OpenMenu = { topic, info, quest, stage };
     this.setOpenMenus(player, (menus) => { delete menus[npc]; menus[npc] = menu; });
@@ -1523,7 +1529,7 @@ export class Quests {
   sendOpenMenus(player: Player): void {
     const menus = Object.entries(this.ctx.players.getCached(player.charId)?.openMenus ?? {});
     if (player.system === true || menus.length === 0) return;
-    const live = menus.filter(([, m]) => this.storedStage(player.charId, m.quest) === m.stage);
+    const live = menus.filter(([, m]) => m.quest === undefined || this.storedStage(player.charId, m.quest) === m.stage);
     if (live.length < menus.length) {
       const keep = new Set(live.map(([npc]) => npc));
       this.setOpenMenus(player, (doc) => { for (const npc of Object.keys(doc)) if (!keep.has(npc)) delete doc[npc]; });

@@ -28504,6 +28504,12 @@ do
     check('finding 436: the answer clears it everywhere', menus.alusaron == nil and #sent == 3 and sent[3].m == nil and #set == 3 and set[3].m == nil)
     line('alusaron', 'latest rumors', '14', 'Choice "a" 1 "b" 2')
     check('finding 436: a menu with no stage behind it is not kept (its topic offers it again)', menus.alusaron == nil and #sent == 3)
+    line('caius cosades', 'report to caius cosades', '20', 'Player->RemoveItem, "bk_A1_1_CaiusPackage", 1\r\nChoice, "Yes", 3, "No", 4')
+    check('finding 436: a menu asked after taking an item is kept, with no stage', menus['caius cosades'] ~= nil and menus['caius cosades'].quest == nil
+      and #sent == 4 and sent[4].m.info == '20')
+    line('caius cosades', 'report to caius cosades', '21', 'Journal, "A1_1_FindSpymaster", 14\r\nPCJoinFaction "Blades"')
+    check('finding 436: ...and its answer clears it', menus['caius cosades'] == nil and #sent == 5 and sent[5].m == nil)
+    check('finding 436: an NPC giving up its own item is no reason to keep a menu', not cm.parse('RemoveItem "x" 1\nChoice "a" 1').takes)
   end
   local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')

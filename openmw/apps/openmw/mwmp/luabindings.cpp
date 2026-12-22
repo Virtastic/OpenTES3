@@ -1325,8 +1325,8 @@ namespace MWMP
         // (scripts/mp/cutmenu.lua); without a topic, it has none.
         api["setOpenMenu"] = [](std::string_view npc, sol::optional<std::string> topic, sol::optional<std::string> info,
                                  sol::optional<std::string> quest, sol::optional<int> stage) {
-            if (topic && info && quest && stage)
-                openMenus()[openMenuKey(npc)] = OpenMenu{ *topic, *info, *quest, *stage };
+            if (topic && info)
+                openMenus()[openMenuKey(npc)] = OpenMenu{ *topic, *info, quest.value_or(""), stage.value_or(0) };
             else
                 openMenus().erase(openMenuKey(npc));
         };

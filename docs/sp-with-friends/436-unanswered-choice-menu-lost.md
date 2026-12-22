@@ -13,10 +13,15 @@
      stays on a stage whose menu only the talker ever saw.
   2. **The cut.** The page closes, the connection drops or the character dies with the menu open.
      The stage is saved and the menu is not.
-- **Who is affected:** the friend in case 1, the talker in case 2. The quest cannot go on for that
+  3. **The item.** The same cut, on a line that takes an item and then asks. Caius Cosades takes the
+     package and asks "Yes" / "No"; to a player without the package he has only a Goodbye, so the
+     main quest ends at its first step. Divayth Fyr does it with the Boots of Flying, just before the
+     Corprus cure.
+- **Who is affected:** the friend in case 1, the talker in cases 2 and 3. The quest cannot go on for that
   character unless something else in the game moves it.
 - **How to reproduce:** two party members at EB_Deed 15 by Alusaron. A asks "get that contract" and
-  says no. B's journal reads 20, and Alusaron says nothing more to B about the contract.
+  says no. B's journal reads 20, and Alusaron says nothing more to B about the contract. Or: give
+  Caius the package and close the page before you answer him.
 - **Scale (retail, three ESMs):** 133 lines write a stage and open a menu. For 55 of them the same
   speaker has no way back to it; for some of those another speaker can still move the quest. Two are
   first contracts: EB_Express 10 and VA_VampCult 10. The scan judged one plausible state per line,
@@ -26,11 +31,11 @@
 - **Fix:** the client tells the server when such a menu opens and when it is answered. The server
   keeps it on the character, sends it back at join, and hands it to a friend it credits with that
   stage. The next talk with that NPC opens on the menu in place of the greeting, as long as the
-  quest is still at that stage. Only the `Choice` lines run again, never the journal, items or gold.
+  quest is still at that stage and at least one of the answers still has a line. Only the `Choice` lines run again, never the journal, items or gold.
 - **Proof:** `server/test/openmenu436.test.ts` (4 of its first 6 checks failed before the server
-  change; the retail check shows four speakers with no way back) and the `finding 436` checks of the
+  change; the retail checks show six speakers with no way back, Caius and Divayth Fyr among them) and the `finding 436` checks of the
   Lua runner. Both C++ files pass the syntax check with g++ and clang. Nothing has run in a browser.
-- **Scenario:** s1725 (both cases), **unrun**.
+- **Scenarios:** s1725 (the friend and the cut) and s1726 (Caius's package), both **unrun**.
 - **Not covered:** a character already stuck before this ships, since no menu was kept for them. And
   topics that are not menus: Sinyaramen (VA_VampChild 70 to 90) ends every later talk, in the retail
   game too.
