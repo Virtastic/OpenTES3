@@ -2023,6 +2023,96 @@ end
 -- It used to be an offset learned from whatever this engine booted with, so every relog reset
 -- it and no two engines agreed: DaysPassed-stamped timers (vampire incubation, lycanthropy)
 -- misfired (backlog #150). Now: days since the vanilla start (16 Last Seed 3E 427 = day 1).
+-- Finding 516 (capacity): the holder's equipment and mood reads are a 0.5 s beat, but the beat only
+-- moved on when something had changed, so an NPC nobody touched was read in full on every peer frame.
+print('finding 516 -- the holder reads each NPC\'s equipment and mood on the 0.5 s beat, not every frame')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.NPC = env.types.NPC or {}
+  env.types.NPC.objectIsInstance = function() return true end
+  local hadUnpack = table.unpack
+  table.unpack = table.unpack or unpack
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local poses, equipReads, moodReads, worn, pkg = 0, {}, {}, {}, {}
+  env.mp.sendActorMoveBatch = function(_, list) poses = poses + #list end
+  env.types.Actor.getEquipment = function(o)
+    equipReads[o.id] = (equipReads[o.id] or 0) + 1
+    return worn[o.id] and { [16] = { recordId = worn[o.id] } } or {}
+  end
+  env.mp.aiState = function(o) moodReads[o.id] = (moodReads[o.id] or 0) + 1; return { pkg = pkg[o.id] or 0 } end
+  env.types.NPC.getBaseDisposition = function() return 50 end
+  local list = {}
+  for i = 1, 20 do
+    local o = { id = 'n' .. i, recordId = 'guard', contentFile = 'morrowind.esm', count = 1,
+      cell = { isExterior = true, gridX = 3, gridY = 4 }, position = { x = 1, y = 2, z = 3 },
+      rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    function o:isValid() return true end
+    function o:addScript() end
+    function o:sendEvent() end
+    list[i] = o
+  end
+  package.loaded['openmw.world'].activeActors = list
+  package.loaded['openmw.world'].players = { { isValid = function() return true end } }
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end,
+    playerIdOf = function() return nil end, isMpPuppetFn = function() return false end,
+    ownCellKeyFn = function() return '3,4' end })
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = '3,4', epoch = 5 })
+  local t, frameMax = 100, 0
+  local function run(frames)
+    for _ = 1, frames do
+      local before, sum = 0, 0
+      for _, n in pairs(equipReads) do before = before + n end
+      actors.tick(t); t = t + 0.05
+      for _, n in pairs(equipReads) do sum = sum + n end
+      frameMax = math.max(frameMax, sum - before)
+    end
+  end
+  local function sent(name, id)
+    local n, last = 0, nil
+    for _, e in ipairs(env.calls.events) do
+      if e.name == name and e.body.ref and e.body.ref.id == id then n = n + 1; last = e.body end
+    end
+    return n, last
+  end
+  run(1)
+  check('finding 516: a new NPC\'s equipment and mood go out on the first frame',
+    sent('ActorEquip', 'n1') == 1 and sent('ActorDisposition', 'n1') == 1,
+    sent('ActorEquip', 'n1') .. '/' .. sent('ActorDisposition', 'n1'))
+  equipReads, moodReads, poses, frameMax = {}, {}, 0, 0
+  run(40) -- two seconds at the peer's 20 fps
+  local worst, worstMood = 0, 0
+  for i = 1, 20 do worst = math.max(worst, equipReads['n' .. i] or 0); worstMood = math.max(worstMood, moodReads['n' .. i] or 0) end
+  check('finding 516: the pose still goes out every frame', poses == 800, poses)
+  check('finding 516: an unchanged NPC is read about twice a second, not 20 times', worst <= 5 and worstMood <= 5 and worst >= 3,
+    worst .. '/' .. worstMood .. ' reads in 2 s')
+  check('finding 516: the reads are spread over the frames', frameMax <= 4, frameMax .. ' of 20 NPCs in one frame')
+  env.calls.events = {}
+  worn.n3, pkg.n4 = 'iron_dagger', 2
+  run(11)
+  local nE, eq = sent('ActorEquip', 'n3')
+  local nD, mood = sent('ActorDisposition', 'n4')
+  check('finding 516: a change is out within half a second, once', nE == 1 and eq.slots[16] == 'iron_dagger' and nD == 1 and mood.ap.t == 2,
+    nE .. '/' .. nD)
+  env.calls.events = {}
+  actors.catchUpCell('3,4')
+  run(1)
+  local all = true
+  for i = 1, 20 do all = all and sent('ActorEquip', 'n' .. i) == 1 and sent('ActorDisposition', 'n' .. i) == 1 end
+  check('finding 516: a player entering the cell hears every NPC on the next frame', all)
+  frameMax = 0
+  run(40)
+  check('finding 516: ...and the reads spread out again after it', frameMax <= 4, frameMax)
+  table.unpack = hadUnpack
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+end
+
+
 print('world.lua -- dayspassed counts from the vanilla start, on every engine alike')
 do
   package.loaded['scripts.mp.world'] = nil

@@ -678,6 +678,17 @@ end
 -- engine cannot see is the crimes clients claimed to this holder (alarmedAbout): `mindGen` counts
 -- those. Without stamps (no peer, or an older engine) everything is read as before.
 actors.mindGen = 0
+-- Finding 516: WHEN THIS ACTOR IS NEXT READ (equipment, visible magic, mood). The beat used to move on
+-- only when something had been sent, so an NPC nobody touched was read in full on every frame, in
+-- every held cell. It moves on after every read, and each actor has its own place in the half second
+-- (`at` = which of its reads, 0..1), so a cell's actors do not all fall on one frame.
+actors.beats = 0
+function actors.nextBeat(tracked, now, at)
+    if not tracked.beat then actors.beats = (actors.beats + 1) % 10; tracked.beat = actors.beats / 10 end
+    local place = tracked.beat + at
+    return (math.floor(now / EQUIP_MIN_INTERVAL - place + 1e-3) + 1 + place) * EQUIP_MIN_INTERVAL
+end
+
 local function broadcastCell(cellKey, epoch, cell, now, live)
     local batch = {}
     local stampOf = mp.isSystem and mp.isSystem() and mp.actorStamp or nil
@@ -841,6 +852,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- player equipment path sends ids.
         if (not tracked.nextEquip or now >= tracked.nextEquip)
             and (gearStamp == nil or gearStamp ~= tracked.gearStamp) then
+            tracked.nextEquip = actors.nextBeat(tracked, now, 0)
             local okEq, eq = pcall(function() return types.Actor.getEquipment(obj) end)
             if okEq and eq then
                 tracked.gearStamp = gearStamp
@@ -864,7 +876,6 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 local fp = table.concat(parts, ',') .. (wolf and '|ww' or '')
                 if fp ~= tracked.equipFp then
                     tracked.equipFp = fp
-                    tracked.nextEquip = now + EQUIP_MIN_INTERVAL
                     mp.sendEvent('ActorEquip',
                         withAddr({ cellKey = cellKey, epoch = epoch, slots = slots, ww = ww }, obj))
                 end
@@ -879,7 +890,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- is not empty it is sent again every FX_REFRESH_S (catchUpCell also forces one at once):
         -- the copy drops what the holder no longer names and adds what it lacks (MP_ActorEffects).
         if not tracked.nextFx or now >= tracked.nextFx then
-            tracked.nextFx = now + EQUIP_MIN_INTERVAL
+            tracked.nextFx = actors.nextBeat(tracked, now, 0.3)
             local present = visibleActives(obj)
             local changed = tracked.fx == nil
             for aid in pairs(present) do if not (tracked.fx and tracked.fx[aid]) then changed = true end end
@@ -926,6 +937,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- (mindStamp -1: no NPC, so no disposition, and getBaseDisposition only threw for it.)
         if (not tracked.nextDisp or now >= tracked.nextDisp) and mindStamp ~= -1
             and (mindStamp == nil or mindStamp ~= tracked.mindStamp or tracked.mindGen ~= actors.mindGen) then
+            tracked.nextDisp = actors.nextBeat(tracked, now, 0.6)
             local ownPlayer = world.players[1]
             if ownPlayer and ownPlayer:isValid() then
                 tracked.mindStamp, tracked.mindGen = mindStamp, actors.mindGen
@@ -938,7 +950,6 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 local dispFp = tostring(disp) .. '|' .. aiFp(ai) .. (cm and ('|' .. cmFp(cm)) or '') .. (ap and ('|' .. apFp(ap)) or '')
                 if okD and type(disp) == 'number' and dispFp ~= tracked.dispVal then
                     tracked.dispVal = dispFp
-                    tracked.nextDisp = now + EQUIP_MIN_INTERVAL
                     local body = withAddr({ cellKey = cellKey, epoch = epoch, disposition = disp, ai = ai }, obj)
                     if body then body.cm = cm; body.ap = ap end
                     mp.sendEvent('ActorDisposition', body)
@@ -3369,6 +3380,7 @@ function actors.catchUpCell(cellKey)
     for _, tracked in pairs(cell.actors) do
         tracked.dispVal, tracked.equipFp = nil, nil
         tracked.mindStamp, tracked.gearStamp = nil, nil -- finding 610: read them again, too
+        tracked.nextDisp, tracked.nextEquip = nil, nil -- finding 516: read at once, not on the next beat
         tracked.fxRefresh, tracked.nextFx, tracked.fxCatchUp = nil, nil, true -- OT3-1453: the newcomer hears the visible magic at once
     end
 end
