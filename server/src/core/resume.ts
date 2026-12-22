@@ -14,6 +14,7 @@
 
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { PlayerPose } from '../proto/movement';
+import { SEAT_HOLD_MS } from './worldline';
 
 export interface ResumeTicket {
   accountKey: string;
@@ -25,6 +26,8 @@ export interface ResumeTicket {
   cellKey?: string;
   pose?: PlayerPose;
   expiresAt: number;
+  /** Finding 1257: until then the player's place in a full world is kept for them (core/worldline.ts). */
+  seatUntil?: number;
 }
 
 export class ResumeStore {
@@ -49,7 +52,20 @@ export class ResumeStore {
   park(token: string, ticket: Omit<ResumeTicket, 'expiresAt'>): void {
     if (!this.enabled || !token) return;
     this.sweep();
-    this.tickets.set(token, { ...ticket, expiresAt: Date.now() + this.windowSec * 1000 });
+    this.tickets.set(token, { ...ticket, expiresAt: Date.now() + this.windowSec * 1000, seatUntil: Date.now() + SEAT_HOLD_MS });
+  }
+
+  /** Finding 1258: a claimed ticket whose player has to wait in line goes back as it was. */
+  putBack(token: string, ticket: ResumeTicket): void {
+    if (ticket.expiresAt > Date.now()) this.tickets.set(token, ticket);
+  }
+
+  /** Finding 1257: the characters whose dropped players may still come back to their place, by account. */
+  seatsHeld(): Map<string, string> {
+    this.sweep();
+    const held = new Map<string, string>(), now = Date.now();
+    for (const t of this.tickets.values()) if ((t.seatUntil ?? 0) > now) held.set(t.charId ?? t.accountKey, t.accountKey);
+    return held;
   }
 
   // Single use: a successful claim removes the ticket.
@@ -118,7 +134,7 @@ export class ResumeStore {
       if (!Array.isArray(e) || typeof e[0] !== 'string' || !e[1] || typeof e[1] !== 'object') continue;
       const t = e[1] as ResumeTicket;
       if (typeof t.accountKey !== 'string' || typeof t.expiresAt !== 'number' || t.expiresAt <= now) continue;
-      this.tickets.set(e[0], t);
+      this.tickets.set(e[0], { ...t, seatUntil: now + SEAT_HOLD_MS }); // the restart itself does not eat into the hold
       n++;
     }
     return n;

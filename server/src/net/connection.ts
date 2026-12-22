@@ -9,6 +9,7 @@ import { msg } from '../l10n';
 import { inbound, type PeerQuarantine } from '../core/peerquarantine';
 import type { PeerGuard } from '../core/peerguard';
 import type { CombatLinger } from '../core/combatlinger';
+import type { WorldLine } from '../core/worldline';
 import { checkDocSize } from '../core/docsize';
 import { Arrivals } from '../core/arrivals';
 import { randomBytes } from 'node:crypto';
@@ -340,6 +341,7 @@ export interface ServerCtx {
   admin: Admin;
   bans: BanStore;
   resume: ResumeStore;
+  worldLine: WorldLine; // findings 1257, 1258: who gets the next place in a full world
   moderation: Moderation; // A4: durable chat log + report inbox
   // Phase B SSO. Both are always present; SSO being disabled just means no ticket is ever
   // minted, so redeeming one always fails.
@@ -2467,14 +2469,6 @@ export class Connection implements Peer {
       this.disconnect('BAD_PROTO', `unsupported lserVersion ${msg.lserVersion}`);
       return;
     }
-    // A system peer never counts against maxPlayers and is never refused as "full": it is
-    // operator infrastructure, and turning it away would be the server refusing to simulate
-    // its own world. (humanCount already excludes it; the explicit guard states the intent.)
-    if (!this.isSystem && this.ctx.roster.humanCount >= this.ctx.config.server.maxPlayers) {
-      // OT3-278: a wait message, not a bare refusal (there is no queue yet: they retry).
-      this.disconnect('SERVER_FULL', `The world is full (${this.ctx.roster.humanCount}/${this.ctx.config.server.maxPlayers} players). A place usually opens within a few minutes: try again shortly.`);
-      return;
-    }
     // OT3-302: a build with the test hooks (give:, setlevel, quest:, MWScript lines) makes state
     // a player could not, and it would be stored as normal play. Only a harness world takes it.
     // The sim peer is exempt: it is the operator's own native binary (tier2 has no buildflags.lua,
@@ -2915,7 +2909,7 @@ export class Connection implements Peer {
       const sitting = live?.charId !== undefined ? this.ctx.roster.activeForChar(live.charId) : undefined;
       if (live && sitting && sitting.inWorld) {
         ticket = {
-          accountKey: sitting.accountKey, accountName: live.accountName, charId: sitting.charId, expiresAt: Date.now() + 1_000,
+          accountKey: sitting.accountKey, accountName: live.accountName, charId: sitting.charId, expiresAt: Date.now() + 1_000, seatUntil: Date.now() + 1_000,
           ...(sitting.cellKey ? { cellKey: sitting.cellKey } : {}),
           ...(sitting.pose ? { pose: sitting.pose } : {}),
         };
@@ -2995,6 +2989,7 @@ export class Connection implements Peer {
       metrics.resumeNoPose.inc();
     }
     this.finishAuth('resume', account, resumeDoc, true, char);
+    if (!this.player) this.ctx.resume.putBack(msg.token, ticket); // finding 1258: sent to wait, the token is not spent
     // Put the session back where it was BEFORE Ready, so the join path re-sends the cell
     // and re-claims authority for the cell the player is standing in.
     if (this.player) {
@@ -3105,6 +3100,25 @@ export class Connection implements Peer {
     }
   }
 
+  /** Findings 1257, 1258: [server] maxPlayers, judged in the same step that takes the place (core/worldline.ts).
+   *  A system peer never counts and is never refused: it is the operator's own, and turning it away would be the
+   *  server refusing to simulate its own world. A refusal leaves nothing behind: the caller hands the ticket back. */
+  private refuseFull(op: AuthOp, accountKey: string, charKey: string): boolean {
+    if (this.isSystem) return false;
+    const { roster, worldLine, resume, config } = this.ctx;
+    const max = config.server.maxPlayers, held = resume.seatsHeld();
+    // Their own place: a session of this character that is still here, or one they dropped out of a moment ago.
+    const own = roster.activeForChar(charKey) !== undefined;
+    const back = held.get(charKey) === accountKey || (this.resumed?.seatUntil ?? 0) > Date.now();
+    held.delete(charKey);
+    const place = own || (back && roster.humanCount < max) ? 0 : worldLine.place(accountKey, max - roster.humanCount - held.size);
+    if (place === 0) { worldLine.leave(accountKey); return false; }
+    metrics.auth.inc({ op, result: 'full' });
+    this.refundQueued(); // finding 658: waiting is not guessing
+    this.disconnect('SERVER_FULL', `The world is full (${max} players). You are number ${place} in line and will be let in when it is your turn. Keep this page open.`);
+    return true;
+  }
+
   // forceRecord: send the doc even without an appearance. The appearance gate below exists
   // so a FRESH player still gets chargen — but a resumed player was in-world seconds ago and
   // must never be treated as fresh: withholding the record also withholds its position, so
@@ -3125,6 +3139,7 @@ export class Connection implements Peer {
       else this.disconnect('SUPERSEDED', `this character is playing in another layer of the world (${elsewhere.layer})`);
       return;
     }
+    if (this.refuseFull(op, accountKey, char?.id ?? accountKey)) return;
     metrics.auth.inc({ op, result: 'success' });
     // One session per character: the newcomer wins and the sitting session is dropped with
     // SUPERSEDED, which the client turns into "this character was opened elsewhere". Per

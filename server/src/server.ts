@@ -62,6 +62,7 @@ import { beat } from './core/beat';
 import { RecentBlows } from './core/blows';
 import { Social, socialTuning, loadWireSecret } from './core/social';
 import { CombatLinger } from './core/combatlinger';
+import { WorldLine } from './core/worldline';
 import { PeerQuarantine } from './core/peerquarantine';
 import { PeerGuard } from './core/peerguard';
 import { SocialStore, fellowshipScope } from './core/socialstore';
@@ -2469,6 +2470,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     admin,
     bans,
     resume,
+    worldLine: new WorldLine(),
     moderation,
     tickets,
     track,
