@@ -34615,6 +34615,12 @@ do
   waits('a made spell on a quick key', { quickKeys = { { type = 3 }, { type = 1, id = 'mp_spell_3' } } }, function(r) return r.quickKeys[2].id end)
   waits('a made spell that is readied', { selection = { spell = 'mp_spell_3' } }, function(r) return r.selection.spell end)
   waits('a made spell still running', { actives = { { id = 'mp_spell_3', effects = { 0 } } } }, function(r) return r.actives[1].id end)
+  -- OT3-1764 (s1721 on 2e333f582, a build without 627): the other two kinds a player makes. A brewed potion whose last
+  -- bottle is drunk is named by the running effect alone; a worn enchanted ring by the pack and the hand, and its
+  -- constant effect is not among the saved effects: it comes back with the ring on.
+  waits('a brewed potion still running, the last one drunk', { inventory = { { id = 'gold_001', n = 5 } }, actives = { { id = 'mp_spell_3', effects = { 0 } } } },
+    function(r) return r.actives[1].id end)
+  waits('an enchanted ring on the hand', { inventory = { { id = 'mp_spell_3', n = 1 } }, equipment = { [12] = 'mp_spell_3' } }, function(r) return r.equipment[12] end)
   local r = rig({ spells = { 'fireball' }, quickKeys = { { type = 1, id = 'fireball' } } })
   if r then
     r.tick(100)
