@@ -15,6 +15,7 @@
 
 #include "actorutil.hpp"
 #include "creaturestats.hpp"
+#include "leftpack.hpp"
 #include "spellutil.hpp"
 
 namespace MWMechanics
@@ -38,7 +39,7 @@ namespace MWMechanics
 
     bool rechargeItem(const MWWorld::Ptr& item, const MWWorld::Ptr& gem)
     {
-        if (!gem.getCellRef().getCount() || !item.getCellRef().getCount()) // the item: finding 911
+        if (!gem.getCellRef().getCount() || leftPack(item)) // finding 911
             return false;
 
         MWWorld::Ptr player = MWMechanics::getPlayer();

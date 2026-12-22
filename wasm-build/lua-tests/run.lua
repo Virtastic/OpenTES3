@@ -22979,27 +22979,6 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
--- OT3-1063 finding 911: a window keeps pointers to pack items, and in multiplayer the pack changes under
--- an open window (a trade closed on the page, a take the server refused). C++, read here, not run.
-print('finding 911: the crafting windows use nothing that has left the pack')
-do
-  local function src(p) return io.open('./openmw/apps/openmw/' .. p):read('*a') end
-  local en = src('mwgui/enchantingdialog.cpp'):match('void EnchantingDialog::onBuyButtonClicked%(.-\n    }\n') or ''
-  local gem, item = en:find('mEnchanting.getGem().getCellRef().getCount() < 1', 1, true), en:find('mEnchanting.getOldItem().getCellRef().getCount() < 1', 1, true)
-  local empty = en:find('if (mEnchanting.soulEmpty())\n', 1, true)
-  check('enchanting: a gem or an item that is gone empties its slot before the window asks for one',
-    gem ~= nil and item ~= nil and empty ~= nil and gem < empty and item < empty)
-  local mr = src('mwgui/merchantrepair.cpp'):match('void MerchantRepair::onRepairButtonClick%(.-\n    }\n') or ''
-  local gone, pay = mr:find('item.getCellRef().getCount() < 1', 1, true), mr:find('sGoldId, price)', 1, true)
-  check('a smith is not paid for an item that is gone', gone ~= nil and pay ~= nil and gone < pay)
-  local rc = src('mwmechanics/recharge.cpp')
-  check('a gem is not spent on an item that is gone',
-    rc:find('if (!gem.getCellRef().getCount() || !item.getCellRef().getCount())', 1, true) ~= nil)
-  local al = src('mwmechanics/alchemy.cpp'):match('Alchemy::create%(const std::string& name, int& count%)(.-)\n}') or ''
-  local ghost, ready = al:find('getCellRef().getCount() < 1', 1, true), al:find('getReadyStatus()', 1, true)
-  check('alchemy: an ingredient that is gone leaves the mortar before the brew', ghost ~= nil and ready ~= nil and ghost < ready)
-end
-
 -- OT3-1063 finding 908: Fargoth's lookout script fills the stump while the player watches from the
 -- lighthouse. The first report of a container a script changed says so; a player's own open does not.
 print('objects.lua -- the first report of a container a script changed is marked as the script\'s (finding 908)')

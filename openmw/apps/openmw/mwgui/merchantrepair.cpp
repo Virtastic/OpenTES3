@@ -13,6 +13,7 @@
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/creaturestats.hpp"
+#include "../mwmechanics/leftpack.hpp"
 
 #include "../mwworld/class.hpp"
 #include "../mwworld/containerstore.hpp"
@@ -154,7 +155,7 @@ namespace MWGui
 
         // repair
         MWWorld::Ptr item = *sender->getUserData<MWWorld::Ptr>();
-        if (item.getCellRef().getCount() < 1) // Multiplayer (finding 911): it left the pack meanwhile
+        if (MWMechanics::leftPack(item)) // finding 911
         {
             setPtr(mActor);
             return;
