@@ -1015,6 +1015,11 @@ local function onItemActivate(object, actor)
             before = packSnapshot()[object.recordId] or 0, at = core.getRealTime() }
         return nil
     end
+    -- Finding 912: a second click while the answer is on its way. Asked again, the server says "gone"
+    -- (this character took it a moment ago) and the player read "Someone got there first".
+    for _, op in pairs(pendingTakes) do
+        if op.obj and op.obj.id == object.id then return false end
+    end
     opCounter = opCounter + 1
     pendingTakes[opCounter] = { obj = object, at = core.getRealTime() }
     local body = objects.takeBody(object, opCounter, ck, addr)

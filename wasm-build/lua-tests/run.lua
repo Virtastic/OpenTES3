@@ -22811,6 +22811,43 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- OT3-1063 finding 912: a slow answer and a second click on the same item. The second ask was answered
+-- "gone" (this character had just taken it) and the player read "Someone got there first".
+print('objects.lua -- a second click on an item asked for a moment ago asks nothing (finding 912)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Item.isCarriable = function() return true end
+  ty.Book = { objectIsInstance = function() return false end }
+  ty.Miscellaneous = { objectIsInstance = function() return true end }
+  local handlers = {}
+  package.loaded['openmw.interfaces'].Activation = { addHandlerForType = function(_, fn) handlers[#handlers + 1] = fn end }
+  local objects = require('scripts.mp.objects')
+  local me, said = { id = 'me' }, 0
+  objects.init({ playerFn = function() return me end, ownIdFn = function() return 1 end,
+    ownCellKeyFn = function() return '-2,-10' end, noticeFn = function() said = said + 1 end })
+  local function item(id)
+    return { id = id, recordId = 'misc_com_bucket_01', contentFile = 'morrowind.esm', count = 1, isValid = function() return true end }
+  end
+  local function takes()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ObjectTakeRequest' then out[#out + 1] = e.body end end
+    return out
+  end
+  local bucket, cup = item('bucket'), item('cup')
+  check('the first click asks', handlers[1](bucket, me) == false and #takes() == 1)
+  check('a second click before the answer is held and asks nothing', handlers[1](bucket, me) == false and #takes() == 1, #takes())
+  check('another item is another ask', handlers[1](cup, me) == false and #takes() == 2)
+  objects.handlers.MP_ObjectTakeResult({ opId = takes()[2].opId, ok = false, reason = 'gone' })
+  check('a refused item can be asked for again', said == 1 and handlers[1](cup, me) == false and #takes() == 3, #takes())
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- OT3-314: a completed barter is reported once, at the close, with the player's side whole.
 print('objects.lua -- BarterDone at the close of a Barter window (OT3-314)')
 do
