@@ -447,6 +447,7 @@ async function runBots(): Promise<void> {
       p.goTo(to); count('hops');
       await sleep(3000 + p.rand() * 5000);
       if (world.effects(to).length) await talk(p); // the people of a town are mostly indoors
+      p.busy = true; // the talk let go of them: a fight begun in the seconds before they leave lost its fighter at the door
       await sleep(3000);
       p.goTo(p.home); count('hops');
     } finally { p.busy = false; }
@@ -494,7 +495,7 @@ async function runBots(): Promise<void> {
     if (p.busy) return;
     if (p.every('talk', MIX.talk, now)) { void talk(p); return; }
     if (p.every('hop', MIX.hop, now)) { void hop(p); return; }
-    if (p.every('fight', MIX.fight, now)) fight(p);
+    if (p.every('fight', MIX.fight, now)) { fight(p); return; } // a trade in the same tick ended the fight's 'busy', and the fighter walked off
     if (p.party.length && p.every('trade', MIX.trade, now)) { const b = p.party.find((m) => m !== p && !m.busy && m.here && m.cellKey === p.cellKey); if (b) void trade(p, b); }
     if (p.every('item', MIX.item, now)) {
       const tempId = Math.floor(now) % 1_000_000 * 10 + 1, ck = p.cellKey;

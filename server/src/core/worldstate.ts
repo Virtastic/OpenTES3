@@ -31,7 +31,8 @@ import { fanOut, eventPayload, pinPayload } from '../proto/fanout';
 import { hintGold, notePursePaid } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
-import { openTake } from './opentakes'; // OT3-1063 finding 915
+import { openTake, resumeTakes, type OpenTake } from './opentakes'; // OT3-1063 finding 915
+import type { SavedTake } from '../persist/playerstore';
 import { addStates, takeStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
 import type { ItemStateDoc, OwedSpawn } from '../persist/playerstore';
 import { notePickedSoul } from './pickedsouls';
@@ -1413,6 +1414,8 @@ export class WorldState {
    *  debit returns the record's stacks it took off (for the row). */
   /** Finding 915: how many of a record the character holds: the doc plus the credits not declared yet. */
   packCount?: (player: Player, recordId: string) => number;
+  /** Finding 915: the open takes into the character's record (the commit of the take writes it). */
+  saveOpenTakes?: (player: Player) => void;
   valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number; states?: readonly ItemStateDoc[]; named?: readonly NamedStack[] }) => ItemStateDoc[] | void;
   /** OT3-965: the state a human's placement of `recordId` gets, from the server's record of the
    *  stack it came out of (server.ts, core/dropstate.ts); `fromInventory`: that stack leaves the
@@ -1439,6 +1442,9 @@ export class WorldState {
   /** Finding 055: the actors a dialogue result of `speaker` may set on `target` (content table
    *  dialogueFights). Unset = none: every dialogue combat order is refused, as before. */
   dialogueFightActors?: (speaker: string, target: string) => string[];
+  /** Finding 1375: the actors a dialogue result of `speaker` has cast `spell` at the player
+   *  (content-table.json dialogueCasts). Unset = none: every dialogue cast order is refused. */
+  dialogueCastActors?: (speaker: string, spell: string) => string[];
   /** Finding 056: the actors a dialogue-started script may calm (content table dialogueCalms).
    *  Unset = none: such an order is refused without a class table, as before. */
   dialogueCalmActors?: (script: string, what: 'stopcombat' | 'fight', fight?: number) => string[];
@@ -2367,16 +2373,26 @@ export class WorldState {
       });
       return v === 'captured';
     },
+    walk: (p, ref, cellKey) => this.walkCopy(p, ref.key, cellKey), // finding 1360
+    walkEnd: (p, ref, cellKey) => this.onWalkEnd?.(p, cellKey, ref.key) === true,
     talkedToByOther: (p, refKey) => this.talkedToByOther?.(refKey, p.id) === true,
     storyConflict: (p, cellKey, refKey, script, stages) => this.orderStoryConflict?.(p, cellKey, refKey, script, stages),
     privateAi: (p, cellKey, ref, setting, value, script) => this.privateAiOrder(p, cellKey, ref, setting, value, script), // finding 188
     serverComputed: (script) => this.orderServerComputed?.(script) === true, // OT3-900
     sharedFight: (refKey) => this.sharedAi.get(refKey)?.fight, // finding 625
     orderedFight: (p, refKey, target) => this.onOrderedFight?.(refKey, target, p.id), // finding 054
-    aiOrdered: (p, ref, vphase) => { if (!p.system && p.charId) this.aiWaits.ordered(p.charId, ref, vphase); }, // finding 703
+    aiOrdered: (p, ref, vphase, cellKey) => { // finding 703
+      if (p.system || !p.charId) return;
+      this.aiWaits.ordered(p.charId, ref, vphase);
+      if (vphase !== undefined) this.onCopyOrdered?.(cellKey, ref.key, vphase); // finding 1360
+    },
   });
   /** Finding 703: the walks characters' scripts wait for (core/aiwaits.ts). */
   private readonly aiWaits = new AiWaits();
+  /** Finding 1360 (server.ts): a walk of a character's own copy of an NPC (phase/fork.ts): begin, end, go on. */
+  onWalkOrder?: (p: Player, cellKey: string, refKey: string) => ForkOutcome;
+  onWalkEnd?: (p: Player, cellKey: string, refKey: string) => boolean;
+  onCopyOrdered?: (cellKey: string, refKey: string, phase: string) => void;
   /** Finding 054 (server.ts): a character's script ordered one NPC to fight another (killeffects.ts). */
   onOrderedFight?: (refKey: string, targetRecordId: string, playerId: number) => void;
   /** OT3-900 (server.ts): a script whose orders on other actors the server computes itself. */
@@ -2461,6 +2477,8 @@ export class WorldState {
   combatTargetOf(refKey: string): number | undefined { return this.combatOf.get(refKey); }
   /** OT3-357: is a player other than `playerId` in conversation with the ref? (quests.ts) */
   talkedToByOther?: (refKey: string, playerId: number) => boolean;
+  /** Finding 1284: a line of `playerId`'s own set this actor on them. */
+  onTalkFight?: (refKey: string, playerId: number) => void;
   /** OT3-358 (phase/fork.ts): fork `refKey` (home `home`) for `p` ahead of a scripted StartCombat. */
   onCombatOrderFork?: (p: Player, home: string, refKey: string) => 'forked' | 'already' | 'capped' | 'unlicensed' | 'not_forkable' | 'no_player' | 'refused';
   /** OT3-271 (phase/escort.ts): a quest script's follow / escort order on a ref (home `home`,
@@ -3055,6 +3073,7 @@ export class WorldState {
     pose?: { x: number; y: number; z: number; rotZ: number }): boolean {
     const v = this.variants.rehome(fromCell, refKey, phase, toCell, toPhase, pose);
     if (!v) return false;
+    if (phase !== toPhase) this.aiWaits.rekeyed(refKey, phase, toPhase); // finding 1360
     const peer = this.roster.get(peerId);
     if (peer?.system === true) peer.peer.sendEvent('VariantRehome', { ref: refKey, phase, toCellKey: toCell, toPhase });
     this.onVariantRenamed?.(fromCell, refKey, phase, toCell, toPhase);
@@ -3072,6 +3091,12 @@ export class WorldState {
     this.resendPeerCell(cellKey);
     this.ghosts.releaseRef(cellKey, refKey, phase); // OT3-274
     this.calmVariantFight(cellKey, v); // OT3-679
+    if (v.state === 'live' && (why === 'phase_empty' || why === 'walk_quiet' || why === 'staff')) { // finding 1360
+      const waiting = new Set(this.aiWaits.lost(refKey, phase, cellKey)), ref = parseRefKey(refKey);
+      if (ref && waiting.size > 0) for (const p of this.roster.inWorld()) {
+        if (p.charId && waiting.has(p.charId) && this.hears(p, cellKey)) p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
+      }
+    }
     return true;
   }
 
@@ -4565,6 +4590,16 @@ export class WorldState {
           log('warn', 'actor.dropped', { from: player.name, name, cellKey, why: 'travel destination beyond reach', x, y });
           return;
         }
+        // Finding 1360: a line that sends the speaker across the room (Mehra Milo to the back of the library), and with
+        // script classes off a script's walk, are this character's: their own copy walks, the others keep theirs.
+        const leaves = parseExterior(cellKey) !== undefined && (Math.floor(x / 8192) !== home.x || Math.floor(y / 8192) !== home.y);
+        if (!body.has(VARIANT_FIELD) && ref.kind === 'ref' && !leaves
+          && this.phaseCapture?.relevant(this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key) === true && this.walkCopy(player, ref.key, cellKey)) {
+          const phase = this.variantRouteFor(player, cellKey, ref.key);
+          if (phase !== undefined) body.set(VARIANT_FIELD, phase);
+        }
+        const copy = str(body.get(VARIANT_FIELD), 128);
+        if (copy !== undefined && player.charId) { this.aiWaits.ordered(player.charId, ref, copy); this.onCopyOrdered?.(cellKey, ref.key, copy); }
         this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['travel']), ref.key); // OT3-577
         return;
       }
@@ -4609,6 +4644,7 @@ export class WorldState {
         // (resisting arrest: a guard's fight is the world's) keep the old path.
         this.talkerFightRaise.delete(`${ref.key}|${player.id}`);
         const arrest = player.arrestBy !== undefined && (player.arrestBy.key === ref.key || player.arrestBy.others?.includes(ref.key) === true); // the arresting guard's fight: shared
+        if (!crime && !arrest) this.onTalkFight?.(ref.key, player.id); // finding 1284
         const eligible = !crime && !arrest && ref.kind === 'ref' && body.has(VARIANT_FIELD) === false && this.onCombatOrderFork !== undefined;
         // OT3-802 (s716 on 31b30b2e): AN UNKNOWN FIGHT IS NOT "NOT HOSTILE". Lich Barilzar is Fight 90,
         // but the holder's `ai` report had not arrived when A's claim did, so "unknown" forked him:
@@ -4858,7 +4894,8 @@ export class WorldState {
         const t = typeof a['t'] === 'number' && Number.isInteger(a['t']) && a['t'] >= -1 && a['t'] <= 32 ? a['t'] : -1;
         const tr = typeof a['tr'] === 'string' && a['tr'].length > 0 && a['tr'].length <= 64 ? a['tr'] : undefined;
         const tp = typeof a['tp'] === 'number' && Number.isInteger(a['tp']) && a['tp'] > 0 ? a['tp'] : undefined;
-        out['ap'] = { t, ...(tr !== undefined ? { tr } : {}), ...(tp !== undefined ? { tp } : {}) };
+        // Finding 1233: `w`, it walks with a player: every client hears it (bystanderView hides only the package), for it stops nobody.
+        out['ap'] = { t, ...(tr !== undefined ? { tr } : {}), ...(tp !== undefined ? { tp } : {}), ...(a['w'] === true ? { w: true } : {}) };
         if (player.system === true && !ofCopy) { // finding 863
           if (t === PURSUE_PACKAGE && tp !== undefined) { this.chaseOf.set(ref.key, tp); this.fightToldBy.set(ref.key, player.id); }
           else this.chaseOf.delete(ref.key);
@@ -6233,6 +6270,7 @@ export class WorldState {
       }
       ((doc.taken ??= {})[ref.key] ??= []).push(player.charId);
       this.cells.markDirty(cellKey);
+      this.openContentTake(player, body, cellKey, ref.key); // finding 915: in the commit below
       this.valueMoved?.(player, cellKey); // OT3-278: the record is client-claimed: no credit here
       player.questTriggerAt = Date.now();
       this.creditContentPickup(player, body, cellKey, ref.key);
@@ -6243,7 +6281,6 @@ export class WorldState {
       // avatar's copy, a trade and the relog all held it empty.
       const rs = this.contentRefSoul?.(ref.key);
       if (rs) notePickedSoul(player, rs.id, rs.soul);
-      this.openContentTake(player, body, cellKey, ref.key); // finding 915
       reply(true); // the client runs the real take; nothing to relay
       return;
     }
@@ -6281,7 +6318,17 @@ export class WorldState {
     if (!id || body.get('native') === true) return;
     const n = body.get('n') === undefined ? 1 : itemCount(body.get('n'), id.toLowerCase());
     if (n === undefined) return;
-    const charId = player.charId;
+    openTake(player, { id, n, base: this.packCount?.(player, id) ?? 0, at: Date.now(), ...this.takeAt(player.charId, cellKey, refKey) });
+    this.saveOpenTakes?.(player);
+  }
+
+  /** Finding 915: a login after the server was killed (opentakes.ts resumeTakes). */
+  resumeOpenTakes(player: Player, saved: readonly SavedTake[], inv: readonly { id: string; n: number }[]): void {
+    const undone = resumeTakes(player.charId, saved.map((t) => ({ id: t.id, n: t.n, base: t.b, at: 0, ...this.takeAt(player.charId, t.c, t.r) })), inv);
+    if (undone.length) log('info', 'state.open_takes_resumed', { player: player.name, undone });
+  }
+
+  private takeAt(charId: string, cellKey: string, refKey: string): Pick<OpenTake, 'cell' | 'ref' | 'undo' | 'redo'> {
     const file = (taken: boolean): void => {
       const change = (doc: CellDoc): void => {
         const list = (doc.taken?.[refKey] ?? []).filter((c) => c !== charId);
@@ -6292,7 +6339,7 @@ export class WorldState {
       const now = this.cells.getCached(cellKey);
       if (now) change(now); else void this.cells.get(cellKey).then(change).catch(() => {});
     };
-    openTake(player, { id, n, base: this.packCount?.(player, id) ?? 0, at: Date.now(), undo: () => file(false), redo: () => file(true) });
+    return { cell: cellKey, ref: refKey, undo: () => file(false), redo: () => file(true) };
   }
 
   // OT3-314: WHAT A CONTENT PICKUP CREDITS. The server does not have the content's refs (only
@@ -7029,10 +7076,10 @@ export class WorldState {
       // content has, from a player in (or just out of) a conversation; the peer checks the actor.
       delete args.actors;
       if (!player.system && script?.startsWith('@dialogue:')) {
-        const actors = this.dialogueFightOf(player, kind, args, script);
+        const actors = this.dialogueFightOf(player, kind, args, script) ?? this.dialogueCastOf(player, kind, args, script);
         if (!actors) {
           metrics.scriptEffects.inc({ kind, result: 'order_refused' });
-          log('warn', 'world.script_order_forged', { from: player.name, kind, cellKey, key: ref.key, script, why: 'not a dialogue fight' });
+          log('warn', 'world.script_order_forged', { from: player.name, kind, cellKey, key: ref.key, script, why: 'not a dialogue fight or cast' });
           return;
         }
         args.actors = actors;
@@ -7066,6 +7113,12 @@ export class WorldState {
     return (this.storyRelevant?.(home, ref.key, undefined) === true ? this.onCombatOrderFork?.(p, home, ref.key) : undefined) ?? 'not_forkable' as const;
   }
 
+  /** Finding 1360: does this character now have a copy of the NPC for a walk? Only where the original itself stands. */
+  private walkCopy(p: Player, refKey: string, cellKey: string): boolean {
+    const got = (this.refHome(p, cellKey, refKey) ?? cellKey) === cellKey ? this.onWalkOrder?.(p, cellKey, refKey) : undefined;
+    return got === 'forked' || got === 'already';
+  }
+
   /** Finding 055: the actors this dialogue-result combat order may move (a fight the content's
    *  dialogue results start, by the speaker the script names, on that target), or undefined when it
    *  is none: not a fight on another actor, no such line, or no conversation behind it. */
@@ -7076,6 +7129,16 @@ export class WorldState {
     const talking = player.lastTalkKey !== undefined && this.talkingTo?.(player.lastTalkKey, player.id) === true;
     if (!talking) return undefined;
     const actors = this.dialogueFightActors?.(script.slice('@dialogue:'.length), target) ?? [];
+    return actors.length > 0 ? actors : undefined;
+  }
+
+  /** Finding 1375: the actors that may carry out this dialogue-result cast order (a spell the speaker's
+   *  results have them cast at the player), or undefined: not a cast at the player, no such line, or no
+   *  conversation behind it. */
+  private dialogueCastOf(player: Player, kind: string, args: Record<string, JsLike>, script: string): string[] | undefined {
+    if (kind !== 'cast' || typeof args.spell !== 'string' || typeof args.target !== 'string' || args.target.toLowerCase() !== 'player') return undefined;
+    if (player.lastTalkKey === undefined || this.talkingTo?.(player.lastTalkKey, player.id) !== true) return undefined;
+    const actors = this.dialogueCastActors?.(script.slice('@dialogue:'.length), args.spell) ?? [];
     return actors.length > 0 ? actors : undefined;
   }
 

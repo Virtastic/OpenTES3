@@ -862,6 +862,33 @@ test('backlog 312: SelfStats.blk relays a whitelisted armor hit sound and drops 
   }
 });
 
+// Finding 1373: a spell is resisted on the peer, so only the peer knows; the caster's client says the
+// original's line. Theirs alone: nobody else is told, and nothing but the three words passes.
+test('finding 1373: SelfStats.rs tells a player that a spell was resisted, and only them', async (t) => {
+  const { server, peer, a } = await world(t);
+  const b = await TestClient.connect(server.port);
+  t.after(() => b.close());
+  await b.joinAsNew('Watcher1373');
+  await b.waitEvent('PlayerList');
+  b.sendCellChange('0,0', 0, 0, 0);
+  let seq = 0;
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  let rs = 'target';
+  const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...bars(42), rs }] }), 100);
+  t.after(() => clearInterval(reporter));
+  const ok = await a.waitEvent('SelfStats', (v) => (v as { rs?: unknown })?.rs !== undefined);
+  assert.equal((ok.value as { rs: string }).rs, 'target');
+  const seen = await b.waitEvent('PlayerStatsDynamic', (v) => (v as { id?: number })?.id === a.playerId, 3000);
+  assert.equal((seen.value as { rs?: unknown }).rs, undefined, 'not told to who stands near');
+  rs = 'anything';
+  await new Promise((r) => setTimeout(r, 250));
+  a.inbox.events.length = 0;
+  const selfs = () => a.inbox.events.filter((e) => e.name === 'SelfStats');
+  await a.waitUntil(() => selfs().length >= 2, 'two SelfStats after the switch');
+  for (const e of selfs()) assert.equal((e.value as { rs?: unknown }).rs, undefined, 'another word must not reach the player');
+});
+
 // #106 -- pins playerstate.ts drivingWindowMs on the harness seam: a streamed retail harness
 // client renders at ~1 fps, so its input frames arrive up to 8 s apart (measured:
 // `simpeer.avatar_stats_gated` lastInputAgoMs 5895 in s149, 8065 in s143) and every bar the

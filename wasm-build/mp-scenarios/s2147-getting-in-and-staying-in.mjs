@@ -1,0 +1,241 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s2147 (OT3-2375): THE WAYS A PLAYER WAS KEPT OUT, or thrown out, one after the other. Findings 407, 582, 584, 883, 1084
+// and 1210, one VERDICT line each (_verdicts.mjs). What the build before each fix shows:
+//   1084  The server is away: "Morrowind Online" on the front page says so and the page stays; with the server back the
+//         next press opens the sign-in page. Before: the proxy's bare 502 page.
+//   883   The browser never answers for one stored file of the boot: the player is in within a minute or so all the
+//         same. Before: the loading screen stood for three minutes.
+//   407   The character is opened in a second browser at the moment the first one's link dies. The first finds out 12 s
+//         later and dials again: it is told and stays out, the second plays on. Before: the second was thrown out.
+//   584   The server is updated and takes the new version only. The open page fetches it by itself, once, and the player
+//         is back in the world. Before: "Can't join multiplayer" and one button, back to the characters.
+//   1210  Exit from the menu: the game is out of the tab's history and has handed back the game files it held. Before:
+//         the browser kept the whole game, a gigabyte, beside the next one.
+//   582   A new player skips the opening movie: the loading screen stays away. Before: it came back for 1.4 to 5.8 s, over
+//         Jiub's first words.
+// THE FAULTS: a file the store's worker asks for is never answered (883); the "logged in elsewhere" frame, and all after
+// it, never reaches the first page (407). Each says that it struck; one that did not is a FAIL ("nothing was tested").
+// SEAMS (logged): the harness's page server has no gateway behind it, which is the server away of 1084; "back" is a small
+// answerer in this process. The update of 584 is the server's setting turned on, and off again once the page has reloaded
+// itself: a harness page has no version, so the reload cannot bring a new one. No sim peer: nobody is met here.
+// NOT HERE: 668 (the harness shapes each request by itself, so nothing competes for the line), 821, and 660 and 661: no
+// scenario judges those two; s905 measures the way off the ship where they were seen.
+// NEEDS retail data, TEST_HOOKS not used; engine, page and server with OT3-1805. Window 640x360. About 6 minutes, 5 starts.
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { RETAIL } from './_phase.mjs';
+import { verdicts } from './_verdicts.mjs';
+
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 18 * 60_000;
+export const CLAIMS = {
+  407: 'a page replaced on a dead link stays out and leaves the newer one alone',
+  582: 'the loading screen does not come back over the first words of a new game',
+  584: 'an update brings the open page the new game and the player back into the world',
+  883: 'one stored file the browser never answers for does not hold the start',
+  1084: 'the front page says that the server is away, and lets the player in when it is back',
+  1210: 'the game a player left is not kept beside the next one',
+};
+const STEP = 60_000, BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: 'Seyda Neen, Census and Excise Warehouse' };
+export const CAP_MS = 180_000, IN_TIME_MS = 150_000, SILENT_NTH = 10, HOLD_MS = 45_000, COVER_MS = 700;
+const ESC = { key: 'Escape', code: 'Escape', keyCode: 27, text: '' };
+const EXIT_BUTTON = [0.49, 0.68], CONFIRM_YES = [0.455, 0.54]; // s174: the menu's own widgets at 640x360
+
+// ---------------------------------------------------------------- the judges: what was seen, in; an error, out
+export const JUDGE = {
+  1084({ away, back }) {
+    assert.equal(away.path, '/', `with the server away the press led to ${away.path}`);
+    assert.match(away.said, /reach the server/, `the card says "${away.said}"`);
+    assert.equal(back, '/play', `with the server back the press led to ${back}`);
+  },
+  883({ silent, ms }) {
+    assert.ok(silent, 'nothing was tested: every stored file was answered for');
+    assert.ok(ms < IN_TIME_MS, `the start took ${Math.round(ms / 1000)} s with one stored file unanswered (the boot's own cap is ${CAP_MS / 1000} s)`);
+  },
+  407({ swallowed, dials, told, b }) {
+    assert.ok(swallowed > 0, 'nothing was tested: the server never replaced the first page');
+    assert.ok(dials > 1, 'nothing was tested: the first page never dialled again');
+    assert.ok(!b.out, `the newer page was thrown out: ${b.out}`);
+    assert.equal(b.now, b.was, `the newer page lost its session (player ${b.was}, now ${b.now})`);
+    assert.match(told, /^Failed .*SUPERSEDED/, `the replaced page is not told so: "${told}"`);
+  },
+  584({ refused, reloads, joined, box }) {
+    assert.ok(refused, 'nothing was tested: the server never refused the old version');
+    assert.equal(reloads, 1, reloads ? `the page reloaded itself ${reloads} times` : `the page did not fetch the new game; it says "${box}"`);
+    assert.ok(joined, `the player is not back in the world; the page says "${box}"`);
+  },
+  1210({ left, history, held, kept }) {
+    assert.ok(left, 'nothing was tested: Exit never left the game');
+    assert.ok(held > 0, 'nothing was tested: the game held no files');
+    assert.ok(!history.some((u) => /\/index\.html/.test(u)), `the game is still in the tab's history: ${history.join(' , ')}`);
+    assert.equal(kept, 0, `the page went with ${kept} of its ${held} pieces of game files`);
+  },
+  582({ skipped, watchedMs, covered }) {
+    assert.ok(skipped, 'nothing was tested: the movie never ended');
+    assert.ok(watchedMs > 8_000, `nothing was tested: only ${watchedMs} ms were watched after the movie`);
+    const ms = covered.reduce((n, x) => n + x.ms, 0);
+    assert.ok(ms <= COVER_MS, `the loading screen came back for ${ms} ms after the movie: ${[...new Set(covered.map((x) => x.said))].join(', ')}`);
+  },
+};
+
+// ---------------------------------------------------------------- in the page
+/** Before every page of the tab. `silent`: the worker's nth new stored file is never answered for. `dies`: the link does, once. */
+export const WATCH = ({ silent = false, dies = false } = {}) => `(() => {
+  const S = window.__s2147 = { silent: '', swallowed: 0, dials: 0, movie: 0, covered: [], watchedMs: 0 };
+  const nth = ${silent ? SILENT_NTH : 0};
+  if (nth) {
+    new BroadcastChannel('s2147').onmessage = (e) => { S.silent = e.data; };
+    const mute = '(() => { let n = 0; const get = FileSystemDirectoryHandle.prototype.getFileHandle; FileSystemDirectoryHandle.prototype.getFileHandle = function (name) {'
+      + ' if (/\\\\.map$/.test(name) && ++n === ' + nth + ') { new BroadcastChannel("s2147").postMessage(name); return new Promise(() => {}); } return get.apply(this, arguments); }; })();\\n';
+    const B = window.Blob;
+    window.Blob = class Blob extends B { constructor(p, o) { super(Array.isArray(p) && typeof p[0] === 'string' && p[0].includes('sfs-chunks-v1') ? [mute, ...p] : p, o); } };
+  }
+  // A link that dies as the server says "logged in from somewhere else": that frame and all after it are lost, the end of
+  // the connection too, until the page itself gives it up.
+  const W = window.WebSocket, dead = new WeakSet(), text = (d) => typeof d === 'string' ? d : d instanceof ArrayBuffer ? new TextDecoder().decode(d) : '';
+  window.WebSocket = class WebSocket extends W {
+    constructor(...a) {
+      super(...a); S.dials++;
+      this.addEventListener('message', (e) => { if (${dies} && !S.swallowed && /SUPERSEDED/.test(text(e.data))) { dead.add(this); S.swallowed++; } if (dead.has(this)) e.stopImmediatePropagation(); });
+      for (const t of ['close', 'error']) this.addEventListener(t, (e) => { if (dead.has(this) && e.isTrusted) e.stopImmediatePropagation(); });
+    }
+    send(d) { if (!dead.has(this)) super.send(d); }
+    close(...a) { super.close(...a); if (dead.has(this)) setTimeout(() => this.dispatchEvent(new CloseEvent('close', { code: 1006, wasClean: false })), 300); }
+  };
+  // The loading screen after the opening movie, five times a second for 15 s.
+  setInterval(() => {
+    const B = window.__omwBoot || {}, el = document.getElementById('loading');
+    if (B.videoEnd === undefined || S.watchedMs >= 15000) return;
+    const now = performance.now(), ms = S.at ? Math.round(now - S.at) : 0; S.at = now; S.watchedMs += ms;
+    if (el && !el.classList.contains('hide') && getComputedStyle(el).display !== 'none') S.covered.push({ ms, said: (document.getElementById('ld-status') || {}).textContent || '' });
+  }, 200);
+  // Registered after the page's own: what is still held as the page goes.
+  addEventListener('load', () => setTimeout(() => addEventListener('pagehide', () => { try { localStorage.setItem('s2147.kept', String(window.__streamfsStats.cached)); } catch (e) {} }), 0));
+})();`;
+
+export default async function run(ctx) {
+  if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  const v = verdicts(ctx, CLAIMS), t0 = Date.now(), clock = (what) => ctx.log(`${what} (${Math.round((Date.now() - t0) / 1000)} s)`);
+  const S = async (c) => JSON.parse(await c.eval('JSON.stringify(window.__s2147)'));
+  const state = (c, k) => c.eval(`String((window.omw && window.omw.state && window.omw.state[${JSON.stringify(k)}]) || "")`);
+  const box = (c) => c.eval("((document.querySelector('#mp-error-modal .omw-box') || document.getElementById('omw-fatal') || {}).textContent || '').trim()");
+  const settled = (c) => c.waitFor('window.omw.state.state === "Joined" && Number(window.omw.state.playerId || 0) > 0 && window.__omwBoot.released !== undefined', 120_000, `${c.name} is in the world`);
+
+  await v.play(async () => {
+    // ---- 1084: the front page while the server is away
+    await v.beat([1084], 'the front page', async () => {
+      const c = await ctx.launchClient('door', '', { rawPath: '/', noAuto: true, noJoin: true });
+      let back = null;
+      try {
+        await c.waitFor("!document.getElementById('chooser').hidden", STEP, 'the chooser');
+        assert.ok(await c.evalAsync("fetch('/worlds').then((r) => r.status >= 500, () => true)"), 'nothing was tested: something answers for the server already');
+        await c.click('#card-online');
+        await ctx.sleep(6_000);
+        const away = { path: await c.eval('location.pathname'), said: await c.eval("(document.getElementById('online-st') || {}).textContent || ''") };
+        ctx.log('SEAM: the server is back: a stand-in answers /worlds and /play');
+        const [host, port] = String(process.env.OPENMW_MP_UPSTREAM || '127.0.0.1:8080').split(':');
+        back = createServer((q, r) => { r.writeHead(200, { 'content-type': q.url === '/play' ? 'text/html' : 'application/json' }); r.end(q.url === '/play' ? '<title>sign in</title>' : '{"worlds":[]}'); });
+        await new Promise((res, rej) => { back.once('error', rej); back.listen(Number(port), host, res); });
+        if (away.path === '/') { await c.click('#card-online'); await c.waitFor("location.pathname !== '/'", 15_000, 'the press leads on').catch(() => {}); }
+        JUDGE[1084]({ away, back: await c.eval('location.pathname') });
+      } finally { back?.closeAllConnections?.(); back?.close(); await c.close(); }
+    }, { ms: 120_000 });
+    clock('the front page is done');
+
+    // ---- 883: a start with one stored file that is never answered for
+    let a = null;
+    await v.beat([883], 'the first start', async () => {
+      const at = Date.now();
+      a = await ctx.launchClient('mover', '', { ...BOOT, newDocScript: WATCH({ silent: true, dies: true }) });
+      const ms = Date.now() - at;
+      const s = await S(a);
+      ctx.log(`in after ${ms} ms; unanswered: ${s.silent || 'none'}; ${await a.eval('JSON.stringify(window.__omwBoot)')}`);
+      JUDGE[883]({ silent: s.silent, ms });
+    });
+    if (!a) a = await v.need('a plain start', () => ctx.launchClient('mover', '', { ...BOOT, newDocScript: WATCH({ dies: true }) }));
+    await v.need('A is in', () => settled(a));
+
+    // ---- 407: the same character in a second browser
+    const second = async () => { const c = await ctx.launchClient('mover', '', { ...BOOT, newDocScript: WATCH() }); await settled(c); return c; };
+    let b = null;
+    await v.beat([407], 'two pages, one character', async () => {
+      b = await second();
+      const was = await state(b, 'playerId');
+      let out = '';
+      for (const by = Date.now() + HOLD_MS; Date.now() < by && !out; await ctx.sleep(1_000)) {
+        const [s, e] = [await state(b, 'state'), await state(b, 'lastError')];
+        if (s !== 'Joined') out = `${s} ${e}`.trim();
+      }
+      const s = await S(a);
+      ctx.log(`the first page: ${JSON.stringify({ swallowed: s.swallowed, dials: s.dials })}; the server refused ${(ctx.serverLogTail(400_000).match(/conn\.resume_superseded/g) || []).length} resume(s)`);
+      JUDGE[407]({ swallowed: s.swallowed, dials: s.dials, told: `${await state(a, 'state')} ${await state(a, 'lastError')}`, b: { out, was, now: await state(b, 'playerId') } });
+    });
+    await a.close();
+    if (!b) b = await v.need('the second browser', second);
+    clock('two pages are done');
+    if (await state(b, 'state') !== 'Joined') await v.need('B again, for the rest', async () => { await b.reload(); await settled(b); });
+
+    // ---- 584: an update under an open page
+    const conf = join(ctx.serverDataDir, 'config.toml'), plain = readFileSync(conf, 'utf8');
+    await v.beat([584], 'the update', async () => {
+      assert.ok(!/^\[engine\]/m.test(plain), 'the run sets [engine] itself: this step cannot');
+      const refusals = () => (ctx.serverLogTail(400_000).match(/BAD_ENGINE/g) || []).length;
+      const before = refusals();
+      ctx.log('SEAM: the server takes another version only, and restarts');
+      writeFileSync(conf, `${plain}\n[engine]\nenforce = "refuse"\npin = "0123456789ab"\n`);
+      await b.eval('window.__s2147old = 1; 1');
+      let reloads = 0, joined = false;
+      try {
+        await ctx.serverRestart();
+        await b.waitFor('!window.__s2147old && !!window.__s2147', 90_000, 'the page reloads itself').then(() => { reloads = 1; }, () => {});
+      } finally { writeFileSync(conf, plain); }
+      const refused = refusals() > before, said = reloads ? '' : await box(b);
+      ctx.log('SEAM: the version that page brought is the one the server takes');
+      await b.eval('window.__s2147old = 1; 1').catch(() => {});
+      await ctx.serverRestart();
+      if (reloads) {
+        joined = await settled(b).then(() => true, () => false);
+        if (!await b.eval('window.__s2147old === 1')) reloads++;
+      }
+      JUDGE[584]({ refused, reloads, joined, box: said || await box(b) });
+    });
+    if (await state(b, 'state').catch(() => '') !== 'Joined') await v.need('B again, after the update', async () => { await b.reload(); await settled(b); });
+    clock('the update is done');
+
+    // ---- 1210: Exit
+    await v.beat([1210], 'Exit from the menu', async () => {
+      await b.dismissTour(4_000).catch(() => {});
+      await b.eval("localStorage.removeItem('s2147.kept'); document.getElementById('canvas').focus(); 1");
+      const held = Number(await b.eval('window.__streamfsStats.cached'));
+      for (let i = 0; i < 4 && await state(b, 'uiMode') !== 'MainMenu'; i++) { await b.key(ESC); await ctx.sleep(2_500); }
+      await ctx.sleep(1_500);
+      await b.clickCanvas(...EXIT_BUTTON);
+      await ctx.sleep(1_500);
+      const gone = () => b.eval("!/index\\.html/.test(location.pathname)").catch(() => false);
+      for (let i = 0; i < 4 && !await gone(); i++) { await b.clickCanvas(...CONFIRM_YES).catch(() => {}); await ctx.sleep(4_000); }
+      await b.waitFor("!/index\\.html/.test(location.pathname) && document.readyState === 'complete'", 30_000, 'the character screen').catch(() => {});
+      const h = await b.cdp('Page.getNavigationHistory'), kept = await b.eval("localStorage.getItem('s2147.kept')");
+      JUDGE[1210]({ left: await gone(), history: h.entries.map((e) => e.url), held, kept: kept === null ? held : Number(kept) });
+    }, { ms: 120_000 });
+    await b.close();
+    clock('Exit is done');
+
+    // ---- 582: a new player skips the movie
+    await v.beat([582], 'the movie skipped', async () => {
+      const n = await ctx.launchClient('newcomer', '', { retail: true, newGame: true, intro: true, joinTimeoutMs: 300_000, charId: `c${randomBytes(12).toString('hex')}`,
+        newDocScript: WATCH(), expectStuckLoading: true, waitExpr: 'window.__omwBoot && window.__omwBoot.videoStart !== undefined', waitWhat: 'the opening movie' });
+      try {
+        await n.eval("document.getElementById('canvas').focus(); 1");
+        for (const by = Date.now() + 40_000; Date.now() < by && !await n.eval('window.__omwBoot.videoEnd !== undefined');) { await n.key(ESC); await ctx.sleep(1_000); }
+        await ctx.sleep(16_000);
+        const s = await S(n);
+        ctx.log(`after the movie: ${JSON.stringify({ watched: s.watchedMs, covered: s.covered.slice(0, 5) })}; ${await n.eval('JSON.stringify(window.__omwBoot)')}`);
+        JUDGE[582]({ skipped: await n.eval('window.__omwBoot.videoEnd !== undefined'), watchedMs: s.watchedMs, covered: s.covered });
+      } finally { await n.close(); }
+    });
+  });
+}

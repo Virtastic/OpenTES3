@@ -1586,6 +1586,8 @@ function omwBootResourceMarks(entries){
      var sfsD = sfs && lastSfs ? { m: sfs.misses - lastSfs.misses, ms: Math.round(sfs.stallMs - lastSfs.stallMs), slow: (sfs.slow || 0) - (lastSfs.slow || 0), pf: (sfs.slowPf || 0) - (lastSfs.pf || 0), nopf: (sfs.slowNoPf || 0) - (lastSfs.nopf || 0) } : null;
      // sfsSlowPf=named/unnamed: of this window's slow reads, how many the cell prefetch had already
      // asked for (too late or too slow) and how many it never named (a gap in what it names).
+     // sfsBites=early/failed: blocked reads that went on with their own bytes before the whole piece was here, and pieces
+     // that had to be read the old way after all (OT3-2209, ?bites=0).
      // sfsIdle: pieces (2 MB) of sfsPf's that were fetched in idle time (findings 928, 929, 931, 932).
      // sfsSoon=files/ms[/lost]: sounds that waited for their bytes instead of the game (OT3-1124), how long on average,
      // and how many never came.
@@ -1620,7 +1622,7 @@ function omwBootResourceMarks(entries){
        + omwPhaseTelemetry(lastPhases, (lastPhases = globalThis.__omwPhases || null)) // OT3-1825
        + omwLongFrame(globalThis.__omwLong)
        + omwFxTelemetry(window.__omwFx, omwBrowserFamily(navigator.userAgent)) // OT3-1731: fx= fxOff= fam=
-       + (document.hidden || wasHidden ? ' hidden=1' : '') + (sfsD ? ' sfsMiss=' + sfsD.m + ' sfsStallMs=' + sfsD.ms + ' sfsWarm=' + (sfs.warmed || 0) + (sfs.warmErr ? ' sfsWarmErr=' + String(sfs.warmErr).replace(/\s+/g, '_') : '') + (sfs.warmDone ? ' sfsWarmDone=1' : '') + (sfs.cacheSlow ? ' sfsCacheSlow=1' : '') + (sfs.store ? ' sfsStore=' + sfs.store : '') + (sfs.pfFiles ? ' sfsPf=' + sfs.pfFiles + '/' + (sfs.pfFetched || 0) : '') + (sfs.idleFetched ? ' sfsIdle=' + sfs.idleFetched : '') + (sfs.soon ? ' sfsSoon=' + sfs.soon + '/' + Math.round(sfs.soonMs / sfs.soon) + (sfs.soonLost ? '/' + sfs.soonLost : '') : '') + (sfs.readErrors ? ' sfsReadErr=' + sfs.readErrors : '') + ' sfsSlow=' + sfsD.slow + (sfsD.slow ? ' sfsSlowPf=' + sfsD.pf + '/' + sfsD.nopf : '') + (slowTop ? ' sfsSlowTop=' + slowTop : '') + (sfs.roomMb !== undefined ? ' sfsRoomMb=' + sfs.roomMb : '') + ' sfsEvict=' + (sfs.evictions || 0) + ' sfsLru=' + (sfs.cached || 0) + '/' + (sfs.lruMax || 0) : '')
+       + (document.hidden || wasHidden ? ' hidden=1' : '') + (sfsD ? ' sfsMiss=' + sfsD.m + ' sfsStallMs=' + sfsD.ms + (sfs.bites || sfs.biteFail ? ' sfsBites=' + (sfs.bites || 0) + '/' + (sfs.biteFail || 0) : '') + ' sfsWarm=' + (sfs.warmed || 0) + (sfs.warmErr ? ' sfsWarmErr=' + String(sfs.warmErr).replace(/\s+/g, '_') : '') + (sfs.warmDone ? ' sfsWarmDone=1' : '') + (sfs.cacheSlow ? ' sfsCacheSlow=1' : '') + (sfs.store ? ' sfsStore=' + sfs.store : '') + (sfs.pfFiles ? ' sfsPf=' + sfs.pfFiles + '/' + (sfs.pfFetched || 0) : '') + (sfs.idleFetched ? ' sfsIdle=' + sfs.idleFetched : '') + (sfs.soon ? ' sfsSoon=' + sfs.soon + '/' + Math.round(sfs.soonMs / sfs.soon) + (sfs.soonLost ? '/' + sfs.soonLost : '') : '') + (sfs.readErrors ? ' sfsReadErr=' + sfs.readErrors : '') + ' sfsSlow=' + sfsD.slow + (sfsD.slow ? ' sfsSlowPf=' + sfsD.pf + '/' + sfsD.nopf : '') + (slowTop ? ' sfsSlowTop=' + slowTop : '') + (sfs.roomMb !== undefined ? ' sfsRoomMb=' + sfs.roomMb : '') + ' sfsEvict=' + (sfs.evictions || 0) + ' sfsLru=' + (sfs.cached || 0) + '/' + (sfs.lruMax || 0) : '')
        + ' div p50=' + q(0.5) + ' p95=' + q(0.95) + ' max=' + q(0.999) + ' n=' + div.length
        + ' snaps=' + snaps + ' actorBatches/s=' + rate('a') + ' moves/s=' + rate('m')
        + (mouse ? ' mBig=' + mouse.big + ' mMax=' + mouse.max + ' mDrop=' + mouse.drop + ' mFree=' + mouse.free + ' mRaw=' + mouse.raw : '')
@@ -2250,6 +2252,7 @@ function omwBootResourceMarks(entries){
  function omwGpuOverlay(title, detail){
    var M = window.Module, playing = !window.__omwMPEnabled && !!(M && M.__omwRunning); // fatalOverlay stops the engine
    fatalOverlay(title, detail);
+   window.__omwGpuGone = true; // the frame pump stops: no engine frame against a WebGL context that is gone
    if (!playing) return;
    setTimeout(function(){
      var saved = 0;
@@ -2795,6 +2798,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      lampshadow: { q: /[?&]lampshadow=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web lamp shadow = true$/m },
      moonlight:  { q: /[?&]moonlight=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web moon light = true$/m },
      suncap:     { q: /[?&]suncap=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sun cap = true$/m },
+     daycolour:  { q: /[?&]daycolour=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web day colour = true$/m },
      contact:    { q: /[?&]contact=([01])(?:&|#|$)/, tiers: 'mid high', igpu: false, cfg: /^web contact shadows = true$/m },
      distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m },
      seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web sea state = [12]$/m },
@@ -3078,20 +3082,21 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var retryRead = function(){ try { return JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null'); } catch (e) { return null; } };
    var retryCount = function(now){ var r = omwGpuRetryRec(retryRead(), now); sess('set', 'opentes3.gpuRetry', JSON.stringify({ n: (r ? r.n : 0) + 1, at: now })); };
    // Nobody was looking, or the computer slept until a moment ago: what is lost then is not the card's fault.
-   var beatAt = 0, wokeAt = 0;
+   // Not in the first two minutes of a start: a load keeps the page as busy as a sleep does.
+  var beatAt = 0, wokeAt = 0, watchAt = 0;
    var gpuAway = function(now){
      try { if (document.visibilityState === 'hidden') return true; } catch (e) {}
-     return beatAt > 0 && (now - beatAt >= 20000 || (wokeAt > 0 && now - wokeAt < 60000));
+     return beatAt > 0 && now - watchAt >= OMW_GPU_LOST_EARLY_MS && (now - beatAt >= 20000 || (wokeAt > 0 && now - wokeAt < 60000));
    };
    // One timer while WebGPU runs: notices a sleep (a second that took 20), and a start nobody answers
    // (finding 1314; seconds the page was free, so a long load does not count).
    var gpuWatch = function(M){
      if (typeof setInterval !== 'function') return;
      var waiting = 0;
-     beatAt = Date.now();
+     beatAt = watchAt = Date.now();
      setInterval(function(){
        var now = Date.now();
-       if (now - beatAt >= 20000) wokeAt = now;
+       if (now - beatAt >= 20000 && beatAt - watchAt >= OMW_GPU_LOST_EARLY_MS) wokeAt = now;
        beatAt = now;
        if (waiting < 0 || typeof M._omw_webgpu_state !== 'function') return;
        waiting = M._omw_webgpu_state() === 1 ? waiting + 1 : -1;
@@ -3752,8 +3757,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // the old monitor's pixel count: soft on the denser screen, 2x the pixels for nothing on the
    // other. A one-shot resolution query re-armed at each change routes it through the same
    // debounced resize path (render size, SSAA, GUI scale).
+   // Finding 1318: and a look once a second. Chromium changed the ratio and told no query until the size changed too.
    function omwWatchDpr(win, onChange){
-     if (!win || typeof win.matchMedia !== 'function') return;
+     if (!win) return;
+     var seen = win.devicePixelRatio;
+     var look = function(){ if (win.devicePixelRatio !== seen) { seen = win.devicePixelRatio; onChange(); } };
+     if (typeof win.setInterval === 'function') win.setInterval(look, 1000);
+     if (typeof win.matchMedia !== 'function') return;
      var arm = function(){
        var mq;
        try { mq = win.matchMedia('(resolution: ' + (win.devicePixelRatio || 1) + 'dppx)'); } catch (e) { return; }
@@ -3762,7 +3772,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        var h = function(){
          if (fired) return; fired = true;
          try { if (mq.removeEventListener) mq.removeEventListener('change', h); else if (mq.removeListener) mq.removeListener(h); } catch (e) {}
-         onChange(); arm();
+         look(); arm();
        };
        if (mq.addEventListener) mq.addEventListener('change', h); else if (mq.addListener) mq.addListener(h);
      };
@@ -5452,6 +5462,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                 // OT3-1133: contact shadows of the sun (shaders/contact.omwfx, an internal technique: the chain
                 // above stays as it is) on mid and high, not on a capped integrated GPU.
                 (__outdoor('contact') ? 'web contact shadows = true\n' : '') +
+                // OT3-2529: the last pass keeps colours as strong as drawn, and dims noon less. No pass more. Off until the
+                // maintainer has seen the pair (s2005).
+                (__outdoor('daycolour') ? 'web day colour = true\n' : '') +
                 // OT3-1110 (QA only; nothing is written without the parameter, so the engine default
                 // stands: off): ?floatscene=1 renders the scene to RGBA16F for one boot (WebGPU, or WebGL2 with
                 // EXT_color_buffer_float; the engine logs "[pp] scene target ..."), ?floatscene=0
@@ -7603,6 +7616,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        function pumpFrame(e){
          if (e.data !== gen) return; // a superseded chain's tick (see `gen`)
          scheduled = false;
+         if (window.__omwGpuGone) return; // finding 1317: the graphics card is lost and the page is about to reload
          var a = performance.now();
          // OT3-1074: the GPU timer brackets the engine frame (WebGL2 only: a WebGPU boot's GL
          // context draws nothing the player sees).

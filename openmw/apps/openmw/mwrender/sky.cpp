@@ -515,6 +515,11 @@ namespace MWRender
         stateset->setRenderingHint(osg::StateSet::TRANSPARENT_BIN);
         stateset->setMode(GL_CULL_FACE, osg::StateAttribute::OFF);
         stateset->setMode(GL_BLEND, osg::StateAttribute::ON);
+        // OT3-2473: a drop is a see-through card, far wider than its streak. On the web the post effects read the whole
+        // scene's depth (PostProcessor::cull): in the depth, the cards shaded each other as grey rectangles on the sky.
+        osg::ref_ptr<osg::Depth> depth = new SceneUtil::AutoDepth;
+        depth->setWriteMask(false);
+        stateset->setAttributeAndModes(depth);
 
         osg::ref_ptr<osg::Material> mat = new osg::Material;
         mat->setAmbient(osg::Material::FRONT_AND_BACK, osg::Vec4f(1, 1, 1, 1));

@@ -272,6 +272,7 @@ export const NEW_SINCE_LIVE_PLAYERS = {
     followerPacks: { [K(9402, 1)]: { home: SN, items: [{ id: 'iron dagger', n: 1 }], stateSeq: 3, origin: [] } },
     respawnDue: { [K(100, 1)]: { cell: SN, atH: 4_000_000 } }, owedSpawns: { rh_boss: { cellKey: SN, x: 1, y: 2, z: 3 } }, calms: { rh_guard: 0 },
     creditedItems: ['script:rh_stone|global:rh_stones'],
+    wornRolls: [{ s: 12, e: 0, m: 20 }], // finding 916
   },
   bram: { stats: { attributes: { strength: 125 }, skills: { sneak: 120 } } }, // vampire, Bittercup (finding 360)
 } satisfies Record<string, Partial<PlayerDoc>>;

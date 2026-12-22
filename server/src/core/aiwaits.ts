@@ -37,6 +37,33 @@ export class AiWaits {
     for (const m of this.byChar.values()) { const w = m.get(k); if (w) w.doneIn = cellKey; }
   }
 
+  /** Finding 1360: the copy of the actor in `phase` is filed under `to` now: whoever waits for it waits for that one. */
+  rekeyed(refKey: string, phase: string, to: string): void {
+    for (const m of this.byChar.values()) {
+      const w = m.get(`${refKey}|${phase}`);
+      if (!w) continue;
+      m.delete(`${refKey}|${phase}`);
+      w.vphase = to;
+      m.set(`${refKey}|${to}`, w);
+    }
+  }
+
+  /** Finding 1360: the copy of the actor in `phase` is no more: it will not arrive anywhere. Told so, the script goes on
+   *  with its next order; it waited for good. Returns the characters who were waiting. */
+  lost(refKey: string, phase: string, cellKey: string): string[] {
+    const out: string[] = [];
+    for (const [charId, m] of this.byChar) {
+      const w = m.get(`${refKey}|${phase}`);
+      if (!w) continue;
+      m.delete(`${refKey}|${phase}`);
+      w.vphase = undefined;
+      if (w.doneIn === undefined) out.push(charId);
+      w.doneIn = cellKey;
+      m.set(`${refKey}|`, w);
+    }
+    return out;
+  }
+
   /** The actors in `cellKey` that finished what `charId` ordered. `phase`: their phase of the cell. */
   *arrived(charId: string, cellKey: string, phase: string): Generator<ObjRef> {
     for (const w of this.byChar.get(charId)?.values() ?? []) {

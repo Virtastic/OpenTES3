@@ -5,7 +5,7 @@
 // writes the line the scenario reads back, and every scene is a sane pose in a region whose weather is forced.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bootPage, outdoorLooksOf } from './outdoorpage';
 
@@ -85,4 +85,15 @@ test('OUTDOOR_SCENES: only the pictures asked for are taken again, and the page 
   const row = (look: string, scene: string, n: number) => ({ look, scene, tier: 'high', n });
   assert.deepEqual(m.mergeRows([row('wind', 'wind-fog', 1), row('seastate', 'sea-storm', 1), row('seastate', 'sea-fog', 1), row('gone', 'x', 1)], [row('seastate', 'sea-fog', 2)]),
     [row('wind', 'wind-fog', 1), row('seastate', 'sea-storm', 1), row('seastate', 'sea-fog', 2)]);
+});
+
+test('OT3-2509: a scene with a clip is on the page as a film beside its pictures, and the hidden page notes stay out of them', opts, async () => {
+  const m = await plan(), b = { look: 'wind', tier: 'high', side: 'after' }, clip = m.clipName(b, { name: 'wind-trees-storm' });
+  assert.equal(clip, 'wind-high-wind-trees-storm-after.webm');
+  assert.ok(m.LOOKS.wind.scenes.some((s: { clip?: number }) => s.clip));
+  const row = (c: string | null) => m.outdoorSheet([{ look: 'wind', scene: 'x', tier: 'high', hour: 12, before: null, after: { file: 'a.png', files: ['a.png'], p50: 1, clip: c }, diff: null }], 'webgpu');
+  assert.ok(row(clip).includes(`<video src="${clip}"`));
+  assert.ok(!row(null).includes('<video src'));
+  const s2009 = readFileSync(join(ROOT, 'wasm-build', 'mp-scenarios', 's2009-outdoor-looks-ab.mjs'), 'utf8');
+  assert.ok(s2009.indexOf('c.eval(HIDE_PAGE_NOTES)') > 0 && s2009.indexOf('c.eval(HIDE_PAGE_NOTES)') < s2009.indexOf('await shoot(c'));
 });

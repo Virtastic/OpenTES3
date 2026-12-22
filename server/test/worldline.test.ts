@@ -76,3 +76,13 @@ test('1258: many at once do not get past the limit', async (t) => {
   const r = await Promise.all(keys.map((k) => dial(s, ticket(s, k))));
   assert.equal(r.filter((x) => x.in).length, 3);
 });
+
+test('1258: a world with a player inside, one in line and one who never logs in shuts down at once', { timeout: 20_000 }, async (t) => {
+  const s = await boot(t, 1);
+  const a = await dial(s, ticket(s, await account(s, 'Ann'))); assert.ok(a.in);
+  assert.equal((await dial(s, ticket(s, await account(s, 'Bob')))).code, 'SERVER_FULL');
+  const mute = await TestClient.connect(s.port); mute.hello(); await mute.waitJson('SessionHelloOk');
+  const t0 = Date.now();
+  await s.close(); await Promise.all([a.c.closed, mute.closed]);
+  assert.ok(Date.now() - t0 < 5_000, `closed after ${Date.now() - t0} ms`);
+});

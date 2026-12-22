@@ -3,6 +3,8 @@
 OT3-1065, 2026-12-22, for the maintainer. Everything here comes after the release of 25 December. **Days** are working days of one agent with tests, without the bake and the proof runs.
 **Rebake** means a new engine build; "page" means only the web page changes. Nothing here needs bought assets, and nothing adds to the HUD.
 
+**Ordered by the maintainer on 2026-12-22.** The steps have agents of their own, and everything lands behind a switch. Step 3 still waits for the legal answer (row 66). What could come after the twelve steps is in [`pictures-2026-12-22.md`](pictures-2026-12-22.md), section 5.
+
 **The idea behind the order:** first look at what we ship, then remove the waiting, then polish what everyone sees, and only then add new looks. Live numbers say why: three quarters of
 the long freezes (a frame of 0.2 s or more) happen while the game waits for a file, and 6% when a new shader is made ([`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md)).
 

@@ -77,7 +77,7 @@
 
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
-  const S = { worker: null, ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map() };
+  const S = { worker: null, ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
   const SOON_AGAIN_MS = 5000;
 
   // Streaming cost counters, exposed as window.__streamfsStats. Chunk misses block the main thread
@@ -131,7 +131,11 @@
       // started over from the chunk's first byte: on a line of 1 Mbit/s, where 2 MB takes 17 s, no more than
       // one chunk at a time ever completed. At most PARTS of them, the newest; a request takes its part out
       // of the map while it runs.
-      const parts = new Map(), PARTS = 6; // address without its query | range -> {buf, got}
+      const parts = new Map(), PARTS = 8; // address without its query | range -> {buf, got, tag}
+      // WHICH VERSION OF THE FILE an answer is from (its ETag without the marks a proxy adds, else its date): what
+      // is put together from two answers must be from one.
+      const tagOf = (r) => { const e = r.headers.get('etag'); return e ? e.replace(/^W[/]/, '').replace(/-(br|gzip|zstd)"$/, '"') : r.headers.get('last-modified'); };
+      const final = (why) => { const e = new Error(why); e.final = true; return e; }; // asking again does not help
       // THE LINE'S SPEED, over all requests together: slowness = ms a byte, 0 until known. Halfway to each
       // new second's, so one slow second counts at once and a fast one has to last.
       let slowness = 0, flying = 0, winAt = 0, winGot = 0;
@@ -152,6 +156,13 @@
         const pkey = url.split('?')[0] + '|' + start + '-' + end;
         const part = parts.get(pkey) || { buf: null, got: 0 };
         parts.delete(pkey);
+        // OT3-2209: a bite (bg.strict, see needFirst): nothing is used whose version is not known to be the bite's.
+        const bite = !!(bg && bg.strict);
+        if (bite && part.got && (!part.tag || (bg.tag && part.tag !== bg.tag))) part.got = 0;
+        if (bite && part.got) bg.tag = part.tag;
+        if (bg && bg !== true) bg.cur = { at: start, part };
+        const tell = () => { if (bg && bg.on && part.got) { bg.told = true; bg.on(start, part.buf, part.got, part.tag); } };
+        tell();
         const keep = () => {
           if (!part.got) return;
           parts.set(pkey, part);
@@ -161,12 +172,17 @@
         for (let i = 0; i < tries; i++) {
           if (i) await new Promise((r) => setTimeout(r, 400 * i * i));
           if (Date.now() - begun >= budget) break;
+          if (bg && bg.dead) throw final('dropped');
           const ac = new AbortController();
+          if (bg && bg !== true) bg.ac = ac;
           let t = setTimeout(() => ac.abort(), clock());
           const t0 = Date.now();
           let what = '', got = 0, yielded = false;
           if (!flying++) { winAt = t0; winGot = 0; }
-          const yi = bg && setInterval(() => { if (fg > 0 && !bg.wanted && Date.now() - t0 > 1500) { yielded = true; ac.abort(); } }, 100);
+          // The rest of a bite gives way at once, unless it is as good as here (50 ms): two of them beside a read made
+          // that one take three times as long.
+          const rest = () => bite && !(slowness * (end - start - part.got) < 50);
+          const yi = bg && setInterval(() => { if (fg > 0 && !bg.wanted && (rest() || Date.now() - t0 > 1500)) { yielded = true; ac.abort(); } }, bite ? 20 : 100);
           try {
             const r = await fetch(url, { headers: { Range: 'bytes=' + (start + part.got) + '-' + (end - 1) }, signal: ac.signal });
             what = r.status + ' cl=' + r.headers.get('content-length') + ' cr=' + r.headers.get('content-range');
@@ -174,9 +190,15 @@
               const whole = r.status !== 206, want = whole ? end : end - start;
               const into = whole ? { buf: new Uint8Array(want), got: 0 } : part;
               if (!into.buf) into.buf = new Uint8Array(want);
-              // The rest was asked for: an answer that says it starts elsewhere is not spliced on.
-              const cr = r.headers.get('content-range');
-              if (into.got && cr && !cr.startsWith('bytes ' + (start + into.got) + '-')) { into.got = 0; throw new Error('wrong range'); }
+              const cr = r.headers.get('content-range'), tag = tagOf(r), told = !!(bg && bg.told);
+              if (bite && (whole || !cr || !tag)) { ac.abort(); throw final('no ranges, or no version'); }
+              // An answer that says it starts elsewhere is not used, for the rest (it was spliced on) or from the start.
+              if (!whole && cr && !cr.startsWith('bytes ' + (start + into.got) + '-')) { into.got = 0; ac.abort(); throw new Error('wrong range'); }
+              // Another version of the file than what is here already: never put together. Told to the game: given up.
+              const had = (bite && bg.tag) || ((part.got || told) && part.tag);
+              if (had && tag !== had && (bite || told || !whole)) { part.got = 0; ac.abort(); throw bite || told ? final('another version') : new Error('another version'); }
+              if (!whole) part.tag = tag;
+              if (bite) bg.tag = tag;
               const rd = r.body.getReader();
               while (into.got < want) {
                 const { done, value } = await rd.read();
@@ -185,6 +207,7 @@
                 const n = Math.min(value.length, want - into.got);
                 into.buf.set(value.subarray(0, n), into.got); into.got += n; got += n;
                 winGot += n;
+                if (!whole) tell();
                 if (Date.now() - winAt >= 1000) sample();
               }
               if (into.got < want) throw new Error('short body ' + into.got + '/' + want);
@@ -200,6 +223,7 @@
           }
           if (yielded) { keep(); const y = new Error('yielded to a game read'); y.yielded = true; throw y; }
           seen.push((what || 'no response') + ' ' + (last && (last.name + ': ' + last.message) || '').slice(0, 60) + ' got=' + got + ' ' + (Date.now() - t0) + 'ms');
+          if (last && last.final) throw fail(last);
           // OT3-482: the page's waiting overlay counts failed attempts (ctrl[4]).
           if (typeof ctrl !== 'undefined' && ctrl) Atomics.add(ctrl, 4, 1);
           // A 4xx is an answer, not a blip: no retry (408/429 are blips).
@@ -218,6 +242,24 @@
       // Finding 667: EVERY FETCH OF A STORED CHUNK GOES THROUGH HERE, so no chunk is downloaded twice at
       // once: whoever comes second takes the first one's bytes (joined; the first one stores them), and
       // fetches itself only if that failed.
+      // OT3-2209: THE BYTES THE GAME STANDS STILL FOR COME FIRST (fl.need, a file offset): from there to the
+      // chunk's end, then the start. The game reads 11 KB of a chunk (half of all files; 95% under 60 KB) and
+      // waited for all 2 MB of it. Once it has them (fl.wanted off) the rest gives way like any background fetch,
+      // and goes on when the game waits for nothing.
+      async function needFirst(url, start, end, tries, budget, fl) {
+        const get = async (s, e) => {
+          for (;;) {
+            try { return await rangeFetch(url, s, e, tries, budget, fl); }
+            catch (err) { if (!err || !err.yielded) throw err; while (!fl.wanted && !fl.dead && fg > 0) await nap(25); }
+          }
+        };
+        // Nearer to the chunk's start than FIRST_MIN: in one piece, one round trip.
+        if (fl.need - start < FIRST_MIN) return get(start, end);
+        const tail = await get(fl.need, end), head = await get(start, fl.need), buf = new Uint8Array(end - start);
+        buf.set(head); buf.set(tail, fl.need - start);
+        return buf;
+      }
+      const FIRST_MIN = 131072;
       async function chunkFetch(ckey, url, start, end, tries, budget, fl) {
         if (!ckey) return { buf: await rangeFetch(url, start, end, tries, budget) };
         const t0 = Date.now();
@@ -227,7 +269,7 @@
           if (buf) return { buf, joined: true };
         }
         // The wait counts, but one attempt is always left (the page waits 70 s in all).
-        const p = rangeFetch(url, start, end, tries, Math.max(ATTEMPT_MS, budget - (Date.now() - t0)), fl);
+        const p = (fl.strict ? needFirst : rangeFetch)(url, start, end, tries, Math.max(ATTEMPT_MS, budget - (Date.now() - t0)), fl);
         fl.done = p.then((b) => b, () => undefined);
         pfFlight.set(ckey, fl);
         try { return { buf: await p }; } finally { pfFlight.delete(ckey); }
@@ -540,8 +582,8 @@
       // ask the network too and take whichever arrives first. A network failure still waits for
       // the store. Returns { buf, net } -- net: the bytes came from the network (worth storing).
       const HEDGE_MS = 150;
-      async function readChunk(url, start, end, ckey, budget = BUDGET_MS, wanted = true) {
-        const net = () => chunkFetch(ckey, url, start, end, ATTEMPTS, budget, { wanted });
+      async function readChunk(url, start, end, ckey, budget = BUDGET_MS, wanted = true, bite = null) {
+        const net = () => chunkFetch(ckey, url, start, end, ATTEMPTS, budget, bite ? bite.fetch() : { wanted });
         if (ckey) {
           let settled = false;
           const fromStore = Promise.resolve().then(() => cacheRead(ckey))
@@ -858,7 +900,7 @@
       // One chunk of a hosted file for the game: from this device's store, a fetch already under way, or the network,
       // and kept for next time. wanted: the game stands still until it is here; without it the fetch gives way to
       // such a read (it throws err.yielded).
-      async function readHosted(m, wanted) {
+      async function readHosted(m, wanted, bite) {
         // Persistent chunk cache. The in-memory LRU dies with the page, so without this
         // every boot re-downloaded every byte the engine touched (~300MB measured). Keyed
         // by m.pkey — the ORIGINAL mount URL plus file size, so a renewed presigned URL
@@ -868,11 +910,12 @@
         // OT3-648: the cell prefetch is fetching exactly this chunk: wanted at once (before any
         // await, so it cannot yield meanwhile), and its bytes are taken below (it stores them).
         const joined = ckey ? pfFlight.get(ckey) : undefined;
-        if (joined) { if (wanted) joined.wanted = true; postMessage({ pfJoined: 1 }); }
+        if (joined) { if (bite) bite.join(joined); else if (wanted) joined.wanted = true; postMessage({ pfJoined: 1 }); }
         const t0 = Date.now();
         const fromPf = joined ? await joined.done : undefined;
+        if (bite && !fromPf) bite.check(joined);
         const fromFile = fromPf ? undefined : ckey ? await opfsGetInTime(m.pkey, m.start, m.end, m.chunk) : undefined;
-        const got = fromPf ? { buf: fromPf, net: false, file: true } : fromFile ? { buf: fromFile, net: false, file: true } : await readChunk(m.url, m.start, m.end, ckey, BUDGET_MS - (Date.now() - t0), wanted);
+        const got = fromPf ? { buf: fromPf, net: false, file: true } : fromFile ? { buf: fromFile, net: false, file: true } : await readChunk(m.url, m.start, m.end, ckey, (m.budget || BUDGET_MS) - (Date.now() - t0), wanted, bite);
         // Not awaited: the caller reads buf, the store keeps its own reference, and nothing
         // mutates buf afterwards. A chunk from the network or the old
         // Cache API goes to the file store; the Cache API takes it only where that is off.
@@ -898,8 +941,80 @@
         }
         postMessage({ soon: m.id, end: true, ok });
       }
+      // How many reads the game stands still for, and since when: the page's waiting overlay reads both (OT3-482).
+      const wants = (d) => {
+        fg += d; lastFg = Date.now();
+        if (d > 0 && fg === 1) Atomics.store(ctrl, 3, Date.now() - pageT0 + 1);
+        Atomics.store(ctrl, 2, fg);
+        if (!fg) Atomics.store(ctrl, 3, 0);
+      };
+      // OT3-2209: A HOSTED READ THE GAME WAITS ON, into a buffer of its own (m.own): the page takes the bytes it asked
+      // for as soon as they are in and goes on; the rest follows. The buffer's head: [0] 0 coming, 1 whole, 2 failed
+      // (the last write: after it the buffer is the page's again); [1]..[2] what came first, from the needed byte on;
+      // 0..[3] what came from the chunk's start; [5] picked up. A BYTE INSIDE THOSE BOUNDS NEVER CHANGES: the page may be
+      // copying it. If the whole chunk turns out different there (the file was replaced), the read fails.
+      // The page says got (it has what it wanted), again (it waits again) or drop (it reads the chunk the old way).
+      const gameReads = new Map(); // gen -> read
+      async function gameRead(m) {
+        const n = m.end - m.start, hd = new Int32Array(m.own, 0, 8), out = new Uint8Array(m.own, 32, n);
+        let waits = true, over = false, fl = null, was = false, tag = null, mixed = false;
+        const yielded = () => { const y = new Error('yielded to a game read'); y.yielded = true; return y; };
+        const on = (at, buf, got, from) => {
+          if (over || mixed || !from) return; // no version to see: these come with the whole
+          if (tag && from !== tag) { mixed = true; return; }
+          tag = from;
+          const rel = at - m.start, k = rel ? 2 : 3;
+          if (rel && !hd[1]) { Atomics.store(hd, 2, rel); Atomics.store(hd, 1, rel); }
+          if (rel && hd[1] !== rel) return; // another first byte: these come with the whole
+          const have = hd[k] - rel;
+          if (got > have) { out.set(buf.subarray(have, got), rel + have); Atomics.store(hd, k, rel + got); }
+        };
+        const take = (f) => { fl = f; was = !!f.wanted; f.wanted = waits || was; return f; };
+        const read = {
+          fetch: () => take({ strict: true, dead: over, need: waits ? m.need : m.start, on }),
+          // A fetch under way for somebody else: it does not give way while the game waits, and is what it was after.
+          join(f) { take(f).on = on; if (f.cur && f.cur.part.got) { f.told = true; on(f.cur.at, f.cur.part.buf, f.cur.part.got, f.cur.part.tag); } },
+          check(joined) { if (over) throw new Error('dropped'); if (joined && !waits) throw yielded(); },
+          pick() { Atomics.store(hd, 5, 1); },
+          set(w) { if (w === waits) return; waits = w; wants(w ? 1 : -1); if (fl) fl.wanted = w || was; },
+          drop() { over = true; read.set(false); if (fl && fl.strict) { fl.dead = true; if (fl.ac) fl.ac.abort(); } },
+        };
+        gameReads.set(m.gen, read);
+        read.pick();
+        wants(1);
+        let end = 2;
+        try {
+          let buf;
+          while (!buf) {
+            try { buf = await readHosted(m, waits, read); }
+            // Somebody else's fetch, let go by the game and given up for another read: after that one, again.
+            catch (err) { if (!err || !err.yielded || over) throw err; while (!waits && !over && fg > 0) await nap(25); }
+          }
+          const a = hd[1], b = hd[2], c = hd[3];
+          let same = !over && !mixed && buf.length === n;
+          for (let i = 0; same && i < c; i++) same = out[i] === buf[i];
+          for (let i = Math.max(a, c); same && i < b; i++) same = out[i] === buf[i];
+          if (same) { // the rest of it
+            if (!a) out.set(buf.subarray(c), c);
+            else { if (c < a) out.set(buf.subarray(c, a), c); if (Math.max(b, c) < n) out.set(buf.subarray(Math.max(b, c)), Math.max(b, c)); }
+          }
+          if (same) end = 1;
+        } catch (err) { /* the page reads the chunk the old way, and that read says why */ }
+        over = true;
+        gameReads.delete(m.gen);
+        read.set(false);
+        Atomics.store(hd, 0, end);
+        postMessage({ bite: m.gen });
+      }
       onmessage = async (e) => {
         const m = e.data;
+        if (m.bite) {
+          const r = gameReads.get(m.bite);
+          if (r && m.drop) r.drop();
+          else if (r) { r.pick(); r.set(!!m.again); }
+          return;
+        }
+        if (m.own) { gameRead(m); return; }
         if (m.prefetch) { prefetchFiles(m); return; }
         if (m.soon) { readSoon(m); return; }
         if (m.texDir) {
@@ -920,11 +1035,9 @@
         // OT3-683: picked up. The page reads this to tell a worker that never got to the read (a
         // dead worker, a blocked event loop) from one still working on it (see fetchChunkSync).
         Atomics.store(ctrl, 5, m.gen);
-        fg++; lastFg = Date.now(); // the game is waiting on this: the warm-up stands aside
+        wants(1); // the game is waiting on this: the warm-up stands aside
         // OT3-482: the page (a different thread: this one blocks the engine's) shows a waiting overlay from
         // this: ctrl[2] = reads in flight, ctrl[3] = when the oldest began (ms after the page's t0, + 1).
-        if (fg === 1) Atomics.store(ctrl, 3, Date.now() - pageT0 + 1);
-        Atomics.store(ctrl, 2, fg);
         try {
           const buf = m.id !== undefined ? await readLocalChunk(m.id, m.start, m.end, m.size) : await readHosted(m, true);
           // A read the page gave up on (ctrl[6]: it timed out, or read the bytes itself) writes
@@ -968,28 +1081,98 @@
             Atomics.store(ctrl, 0, m.gen);
             Atomics.notify(ctrl, 0);
           }
-        } finally { fg--; lastFg = Date.now(); Atomics.store(ctrl, 2, fg); if (fg === 0) Atomics.store(ctrl, 3, 0); }
+        } finally { wants(-1); }
       };`;
   }
 
   let generation = 0;
+  // OT3-2209: A HOSTED CHUNK THE GAME HAS THE NEEDED BYTES OF WHILE THE REST ARRIVES (gameRead in the worker writes it).
+  // S.slots: BITES buffers at most, used again and again: {key (null: free), gen, hd, buf}; into the LRU once whole.
+  // With both in use, for a walk through a file and for a file of another origin (no version to see) the whole chunk is
+  // waited for, as it always was; so it is when a bite fails, and for a minute after three in a row. ?bites=0: always.
+  const BITES = /[?&]bites=0\b/.test(_q) ? 0 : 2, BITE_MS = 45000;
+  function openSlot(cacheKey, gen, n) {
+    let s = S.slots.find((x) => !x.key && Atomics.load(x.hd, 0));
+    if (!s) {
+      if (S.slots.length >= BITES) return null;
+      try { s = { raw: new SharedArrayBuffer(32 + CHUNK) }; } catch (e) { return null; }
+      s.hd = new Int32Array(s.raw, 0, 8);
+      S.slots.push(s);
+    }
+    for (let i = 0; i < 8; i++) Atomics.store(s.hd, i, 0);
+    s.buf = new Uint8Array(s.raw, 32, n); s.key = cacheKey; s.gen = gen;
+    return s;
+  }
+  const slotHas = (s, lo, hi) => {
+    const from = Atomics.load(s.hd, 1);
+    return hi <= Atomics.load(s.hd, 3) || (from > 0 && lo >= from && hi <= Atomics.load(s.hd, 2));
+  };
+  function keepChunk(cacheKey, chunk) { S.cache.set(cacheKey, chunk); evict(); }
+  function biteFailed(s) {
+    s.key = null;
+    ST.biteFail = (ST.biteFail || 0) + 1;
+    if (++S.biteBad >= 3) { S.biteBad = 0; S.biteOff = performance.now() + 60000; }
+  }
+  // The finished ones, in memory of their own: only that can be handed back at once (release(), finding 1210).
+  function slotsDone() {
+    for (const s of S.slots) {
+      const st = s.key ? Atomics.load(s.hd, 0) : 0;
+      if (st === 2) biteFailed(s);
+      if (st !== 1) continue;
+      const b = new Uint8Array(s.buf.length); b.set(s.buf);
+      keepChunk(s.key, b);
+      s.key = null; S.biteBad = 0;
+    }
+  }
+  // Blocks until lo..hi of the slot's chunk are here. The chunk, or null: read it the old way.
+  function biteSync(s, lo, hi, t0) {
+    for (;;) {
+      const st = Atomics.load(s.hd, 0);
+      if (st === 1) { const key = s.key; slotsDone(); return S.cache.get(key) || null; }
+      if (st === 2) { biteFailed(s); return null; }
+      if (slotHas(s, lo, hi)) {
+        S.worker.postMessage({ bite: s.gen });
+        ST.bites = (ST.bites || 0) + 1;
+        return s.buf;
+      }
+      const t = performance.now() - t0;
+      if (t > BITE_MS || (t > ACK_MS && !Atomics.load(s.hd, 5))) {
+        S.worker.postMessage({ bite: s.gen, drop: 1 });
+        biteFailed(s);
+        return null;
+      }
+    }
+  }
   // src: {url} for a range-fetched URL, or {id} for a local file handle. cacheKey uniquely
   // identifies the (source, offset) chunk across both modes.
-  function fetchChunkSync(src, cacheKey, start, end, size, pos) {
+  function fetchChunkSync(src, cacheKey, start, end, size, pos, len) {
     if (S.rec) S.rec.add(cacheKey);
+    if (S.slots.length) slotsDone();
     const hit = S.cache.get(cacheKey);
     if (hit) {
       S.cache.delete(cacheKey); S.cache.set(cacheKey, hit); // move-to-end (most-recently-used)
       ST.hits++;
       return hit;
     }
-    const gen = ++generation;
+    const lo = pos - start, hi = Math.min(lo + len, end - start);
+    let slot = S.slots.find((s) => s.key === cacheKey);
+    if (slot && slotHas(slot, lo, hi)) { ST.hits++; return slot.buf; } // copied by readSync before anything else runs
+    const t0 = performance.now(), again = !!slot;
     // Backlog 389: a miss right after the previous chunk of the same file is a sequential
     // walk; tell the worker which chunk comes next so it can prefetch it (URL sources only).
     const seq = S.lastMiss && S.lastMiss.key === cacheKey.slice(0, cacheKey.lastIndexOf(':')) && S.lastMiss.end === start;
     S.lastMiss = { key: cacheKey.slice(0, cacheKey.lastIndexOf(':')), end };
     const next = seq && src.url && end - start === CHUNK && end < size ? { start: end, end: Math.min(end + CHUNK, size) } : null;
-    S.worker.postMessage(Object.assign({ start, end, gen, next, chunk: CHUNK }, src));
+    if (again) { Atomics.store(slot.hd, 5, 0); S.worker.postMessage({ bite: slot.gen, again: 1 }); }
+    else if (BITES && len > 0 && !seq && src.pkey && src.url.startsWith(location.origin + '/') && t0 >= S.biteOff && (slot = openSlot(cacheKey, ++generation, end - start))) {
+      S.worker.postMessage({ url: src.url, pkey: src.pkey, start, end, gen: slot.gen, chunk: CHUNK, own: slot.raw, need: pos });
+    }
+    let chunk = slot ? biteSync(slot, lo, hi, t0) : null;
+    const gen = chunk ? 0 : ++generation;
+    // The worker's time to pick this one up runs from now, unless it did not pick the bite up either.
+    const asked = slot && !chunk && Atomics.load(slot.hd, 5) ? performance.now() : t0;
+    if (!chunk) S.worker.postMessage(Object.assign({ start, end, gen, next, chunk: CHUNK }, src,
+      slot ? { budget: Math.max(12000, Math.min(48000, 58000 - (performance.now() - t0))) } : null)); // the 70 s below are for both
     // Spin until the worker signals completion. The worker thread runs independently, so
     // this terminates; local reads complete in ~1-5ms. (Atomics.wait is disallowed on
     // the main thread, so poll.)
@@ -998,9 +1181,8 @@
     // that is a disk read; for an HTTP source it is a network round-trip, so a miss here stalls
     // the frame. ST.stallMs is what makes that cost visible (window.__streamfsStats) — an
     // eviction-thrashing working set shows up as misses climbing without bytes growing.
-    const t0 = performance.now();
     let own = null;
-    while (Atomics.load(S.ctrl, 0) !== gen) {
+    while (!chunk && Atomics.load(S.ctrl, 0) !== gen) {
       // Above the worker's whole budget (a prefetch wait, 3 s, a cache read, 3 s, its own fetch,
       // 48 s, plus the backoff between attempts, ~6 s): a slow network fails as "read failed" with
       // the reason, never as a bare timeout here.
@@ -1014,7 +1196,7 @@
       // dead or its event loop is blocked, and spinning here for 70 s only freezes the game
       // (s590, sweep 6: two reads of 70 s each in one boot, the join lost). A URL source is read
       // here instead, by a synchronous range request; a local file has no other way in and waits.
-      if (src.url && Atomics.load(S.ctrl, 5) < gen && performance.now() - t0 > ACK_MS) {
+      if (src.url && Atomics.load(S.ctrl, 5) < gen && performance.now() - asked > ACK_MS) {
         Atomics.store(S.ctrl, 6, gen);
         ST.unacked = (ST.unacked || 0) + 1;
         ST.lastUnacked = cacheKey.slice(cacheKey.lastIndexOf('/') + 1) + ' at ' + Math.round((Date.now() - S.t0) / 1000) + 's';
@@ -1040,9 +1222,8 @@
     if (waited > 300 && typeof window !== 'undefined' && typeof window.__omwSlowRead === 'function') {
       try { window.__omwSlowRead(decodeURIComponent(cacheKey.slice(0, cacheKey.lastIndexOf(':')).split('/').pop()).replace(/\?.*$/, ''), start, Math.round(waited), named, pos); } catch (e) {}
     }
-    let chunk;
     if (own) chunk = own;
-    else {
+    else if (!chunk) {
       const n = S.ctrl[1];
       if (n < 0) throw new Error('streamfs: read failed ' + cacheKey + '@' + start + ' after ' + Math.round(waited) + 'ms: '
         + String.fromCharCode.apply(null, S.data.subarray(0, -1 - n)));
@@ -1052,9 +1233,8 @@
     const n = chunk.length;
     missLog.push([Math.round(t0 * 10) / 10, Math.round(waited * 10) / 10, cacheKey.slice(0, cacheKey.lastIndexOf(':')), start, n, named ? 1 : 0]);
     if (missLog.length > MISS_LOG) missLog.splice(0, missLog.length - MISS_LOG);
-    S.cache.set(cacheKey, chunk);
-    ST.bytes += n;
-    evict();
+    if (!slot || chunk !== slot.buf) keepChunk(cacheKey, chunk); // a bite's when it is whole (slotsDone)
+    if (!again) ST.bytes += n;
     return chunk;
   }
 
@@ -1082,7 +1262,7 @@
       const pos = position + done;
       const cs = Math.floor(pos / CHUNK) * CHUNK;
       const ce = Math.min(cs + CHUNK, size);
-      const chunk = fetchChunkSync(src, keyPrefix + ':' + cs, cs, ce, size, pos);
+      const chunk = fetchChunkSync(src, keyPrefix + ':' + cs, cs, ce, size, pos, length - done);
       const within = pos - cs;
       const n = Math.min(length - done, chunk.length - within);
       if (n <= 0) break;
@@ -1331,7 +1511,7 @@
       S.data = new Uint8Array(dataBuf);
       S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
       S.worker.postMessage({ init: 1, ctrl: ctrlBuf, data: dataBuf, t0: S.t0 });
-      S.worker.onmessage = (e) => { if (e.data && e.data.gave) { const p = S.preloads.get(e.data.gave); if (p) p(e.data); return; } if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && (e.data.preload !== undefined || e.data.soon !== undefined)) { const p = S.preloads.get(e.data.preload || e.data.soon); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.full) ST.full = 1; if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
+      S.worker.onmessage = (e) => { if (e.data && e.data.bite) { slotsDone(); return; } if (e.data && e.data.gave) { const p = S.preloads.get(e.data.gave); if (p) p(e.data); return; } if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && (e.data.preload !== undefined || e.data.soon !== undefined)) { const p = S.preloads.get(e.data.preload || e.data.soon); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.full) ST.full = 1; if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
       // OT3-683: a worker that died says why (the stall's next report carries it).
       S.worker.onerror = (e) => { ST.workerErr = String((e && e.message) || 'error').slice(0, 200); };
       S.worker.onmessageerror = () => { ST.workerErr = 'messageerror'; };
@@ -1646,6 +1826,8 @@
     release() {
       const held = [...S.cache.values()];
       S.cache.clear();
+      for (const s of S.slots) if (s.key) S.worker.postMessage({ bite: s.gen, drop: 1 });
+      S.slots = [];
       for (const b of held) try { if (b.buffer.transfer) b.buffer.transfer(0); } catch (e) { /* the collection frees it */ }
     },
     bootSet() {

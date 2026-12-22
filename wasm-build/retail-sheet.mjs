@@ -37,7 +37,7 @@ export const RETAIL_SETTINGS = [
 
 const RETAIL = '&tier=high&renderer=webgl2&vd=7168&dt=0&modernfog=0&volfog=0&noshadow=1&gamma=1'
   + '&ppchain=adjustments&hdr=0&postaa=0&contact=0&maxlights=8&clamplight=1&gennormals=0&nomaps=1&pbr=0&nosoft=1'
-  + '&skin=0&lampamb=0&lampshadow=0&moonlight=0&suncap=0&wxlight=0&stars=0&seastate=0&shore=0&caustics=0&foam=0&uwcolor=0&wind=0&grasstint=0&distland=0&dither=0&meshalpha=0';
+  + '&skin=0&lampamb=0&lampshadow=0&moonlight=0&suncap=0&daycolour=0&wxlight=0&stars=0&seastate=0&shore=0&caustics=0&foam=0&uwcolor=0&wind=0&grasstint=0&plume=0&distland=0&dither=0&meshalpha=0';
 
 /** One client each, left to right. `cfg`: settings lines it must have written ("Section/key" -> value). */
 export const BOOTS = [
@@ -87,6 +87,36 @@ export function darkness(img, { hud = 0.2 } = {}) {
     if (l < 16) dark++;
   }
   return { mean: Math.round(sum / n * 10) / 10, black: Math.round(black / n * 1000) / 10, dark: Math.round(dark / n * 1000) / 10 };
+}
+
+const median = (l) => (l.length ? Math.round(l.sort((a, b) => a - b)[l.length >> 1]) : null);
+const luma = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+/**
+ * OT3-2521: a map drawn through the haze is nearly white. The five views of 2026-12-22: 30 to 33 on the left side and on low, 135
+ * to 224 on mid and high; indoors 0.
+ */
+export const MAP_LIGHT_MAX = 80;
+
+/** Median brightness (0..255) of the minimap in the corner of a picture. The HUD's sizes are pixels: a window of 1920x1080. */
+export function minimapLight(img, { far = 75, near = 15 } = {}) {
+  const ch = img.data.length / (img.width * img.height), l = [];
+  for (let y = img.height - far; y < img.height - near; y++)
+    for (let x = img.width - far; x < img.width - near; x++) {
+      const o = (y * img.width + x) * ch;
+      l.push(luma(img.data[o], img.data[o + 1], img.data[o + 2]));
+    }
+  return median(l);
+}
+
+/** The same of a cell's picture on the world map (GlobalMap::getTile: 16 bits a pixel, the first says painted); null: not painted. */
+export function tileLight(base64) {
+  const b = Buffer.from(String(base64 ?? ''), 'base64'), l = [];
+  for (let i = 0; i + 1 < b.length; i += 2) {
+    const v = b.readUInt16BE(i);
+    if (v & 0x8000) l.push(luma(...[10, 5, 0].map((s) => ((v >> s) & 31) * 255 / 31)));
+  }
+  return median(l);
 }
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

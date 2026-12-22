@@ -22,7 +22,8 @@
 // &pfarea=0, which drops the OT3-762 door-landing area prefetch (the engine's mode 2), so ONE bake
 // gives the before/after of the prefetch on the ship. (The other half of OT3-762, the grid load
 // naming its area before the synchronous terrain load, is in both passes; compare against a bake
-// of the commit before OT3-762 for that.) MEASURE_TIER as s850.
+// of the commit before OT3-762 for that.) "nobites" boots with &bites=0, the reader before OT3-2209, which waits for
+// the whole 2 MB piece round the bytes it needs: MEASURE_PASSES=area,nobites compares the two. MEASURE_TIER as s850.
 // Result: wasm-build/harness-out/measure-boatload-<tier>-<net>.json. Verdict: none (a measurement);
 // it fails only when a pass never got off the boat or recorded no frames. Unrun at commit time.
 //
@@ -45,7 +46,7 @@ const NET_OFF = /^(0|off|no)$/i.test(process.env.MEASURE_NET ?? '');
 const NET_KBPS = num('MEASURE_NET_KBPS', 20_000);
 const NET_RTT = num('MEASURE_NET_RTT_MS', 60);
 const SHIP_S = num('MEASURE_SHIP_S', 60);
-const PASSES = (process.env.MEASURE_PASSES ?? 'area,noarea').split(',').map((s) => s.trim()).filter((s) => s === 'area' || s === 'noarea');
+const PASSES = (process.env.MEASURE_PASSES ?? 'area,noarea').split(',').map((s) => s.trim()).filter((s) => s === 'area' || s === 'noarea' || s === 'nobites');
 const SHIP = 'Imperial Prison Ship';
 // OT3-1010: the page's cell mirror is shared.cellKeyOf, which lower-cases an interior's name, so
 // the wait compares lower case (as s183, s405 and s900 do); "Imperial Prison Ship" never matched.
@@ -56,10 +57,10 @@ export const timeoutMs = 60 * 60_000;
 
 const sfsOf = async (c) => JSON.parse(await c.eval('JSON.stringify((window.StreamFS && window.StreamFS.stats) ? window.StreamFS.stats() : null)'));
 const pick = (s) => (s ? { misses: s.misses, stallMs: Math.round(s.stallMs || 0), bytesMb: Math.round((s.bytes || 0) / 1048576),
-  pfArea: s.pfArea || 0, pfUrgent: s.pfUrgent || 0, pfFetched: s.pfFetched || 0, pfJoined: s.pfJoined || 0, store: s.store || null } : null);
+  pfArea: s.pfArea || 0, pfUrgent: s.pfUrgent || 0, pfFetched: s.pfFetched || 0, pfJoined: s.pfJoined || 0, bites: s.bites || 0, biteFail: s.biteFail || 0, store: s.store || null } : null);
 
 async function onePass(ctx, pass, label) {
-  const params = `${TIER ? `&tier=${TIER}` : ''}${pass === 'noarea' ? '&pfarea=0' : ''}`;
+  const params = `${TIER ? `&tier=${TIER}` : ''}${pass === 'noarea' ? '&pfarea=0' : pass === 'nobites' ? '&bites=0' : ''}`;
   const boot = { retail: true, newGame: true, joinTimeoutMs: 600_000, charId: 'c' + randomBytes(12).toString('hex'),
     ...(NET_OFF ? {} : { network: { latencyMs: NET_RTT, downKbps: NET_KBPS, upKbps: Math.max(1_000, Math.round(NET_KBPS / 4)) } }) };
   const c = await ctx.launchClient(label, params, boot);

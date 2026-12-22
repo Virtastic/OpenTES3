@@ -2442,6 +2442,18 @@ namespace MWGui
     // The world goes on under an open window, so a death, a guard or a killed merchant can close it or put
     // another over it while it asks "how many?". Left up, the question held every key and click of the
     // game, and its answer went to a window that had nothing in it any more.
+#ifdef OMW_TEST_HOOKS
+    AlchemyWindow* WindowManager::testAlchemyWindow()
+    {
+        return static_cast<AlchemyWindow*>(mGuiModeStates[GM_Alchemy].mWindows.at(0));
+    }
+
+    bool WindowManager::testQuestionOpen() const
+    {
+        return !mCurrentModals.empty() && mCurrentModals.back()->isQuestion();
+    }
+#endif
+
     void WindowManager::withdrawQuestions()
     {
         while (!mCurrentModals.empty() && mCurrentModals.back()->isQuestion())

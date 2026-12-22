@@ -106,13 +106,27 @@ namespace
         return rooms.try_emplace(cell->getCell()->getId(), next).first->second;
     }
 
-    // Whose body is this: a player's (phasefilter.hpp avatarBodiesPass)? On the sim peer the avatars
+    // Whose body is this: a player's (phasefilter.hpp bodiesPass)? On the sim peer the avatars
     // (OT3-505). Finding 688: on a client our own and every other player's copy. Party friends are not
     // phase-tagged there (their heal bolts must land), so one who stood in a doorway shut it for us.
     bool isPlayersBody(const MWWorld::Ptr& ptr)
     {
         const ESM::RefNum ref = ptr.getCellRef().getRefNum();
         return MWMP::isAvatar(ref) || MWMP::isPlayerPuppet(ref) || ptr == MWMechanics::getPlayer();
+    }
+
+    // Findings 1232, 1233 (mwmp/bodypass.hpp): who walks with a player, and whom people hold up. Nobody in
+    // single player.
+    void updateSide(const MWWorld::Ptr& ptr, MWPhysics::Actor& actor)
+    {
+        const ESM::RefNum ref = ptr.getCellRef().getRefNum();
+        if (MWMP::isSimPeer())
+        {
+            actor.setCompanionBody(MWMechanics::walksWithPlayer(ptr));
+            actor.setHeldUp(MWMP::isHeldUp(ref));
+        }
+        else if (MWMP::isClient())
+            actor.setCompanionBody(MWMP::isPuppetCompanion(ref));
     }
 
 }
@@ -746,6 +760,7 @@ namespace MWPhysics
             }
 
             physicActor->setCanWaterWalk(waterCollision);
+            updateSide(ptr, *physicActor);
 
             // Slow fall reduces fall speed by a factor of (effect magnitude / 200)
             const float slowFall

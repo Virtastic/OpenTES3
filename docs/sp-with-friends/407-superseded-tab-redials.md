@@ -7,3 +7,7 @@
 - **Severity:** high (the newer session is kicked; the stale tab's outbox replays into the character).
 - **Fix:** `ResumeStore.revokeChar` keeps the revoked tokens until their window ends; a resume on such a token is answered SUPERSEDED (metric `auth{op=resume,result=superseded}`, log `conn.resume_superseded`). `net.onClose` returns at once when the state is already Failed. The kicked tab shows the existing "this character logged in from somewhere else".
 - **Proof:** both tests failed first (AUTH_FAILED; 1 redial). Server rebuild + engine rebake. OT3-1805.
+
+**Game proof:** s2147 (not run by the harness yet). Its steps ran on 2026-12-22 in headless Chromium against a real server without a sim peer,
+with the engine of e737b7183: the replaced page, on a link that died at the word, stayed out, and the newer page kept its session.
+The fault was not put back (it is in the client Lua, not in the page).

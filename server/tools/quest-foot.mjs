@@ -243,7 +243,12 @@ export function footprints(plans, src) {
       const at = step.topic === null ? greets.findIndex((l) => l.id === String(step.expectInfo)) : -1;
       for (const l of at >= 0 ? greets.slice(0, at) : greets) if (!l.choice && (step.topic === null || l.heavy)) before.push(l);
       if (step.topic !== null) for (const i of linesOf.get(step.topic) ?? []) { if (i.id === String(step.expectInfo)) break; const l = lineFor(npc, i, step.cell); if (l && !l.choice) before.push(l); }
-      talks.push({ npc, before, expect: expect.map((i) => lineFor(npc, i, step.cell)).filter(Boolean) });
+      // The greeting a global seam is there for (OT3-2186: Tienius talks because "you say you've been
+      // attacked by assassins" opens, once a character): the plan stands on it and leaves what it writes.
+      const opened = new Set((step.seams ?? []).filter((s) => s.k === 'global').map((s) => `g:${s.name}`));
+      const opener = opened.size && step.topic !== null ? greets.find((l) => l.conds.some((c) => opened.has(c[0])) && l.conds.every((c) => canHold(c, [dom], globals).yes)) : null;
+      if (opener) for (const [k, v] of opener.wrote) add(dom, k, v);
+      talks.push({ npc, before: before.filter((l) => l !== opener), expect: [...expect.map((i) => lineFor(npc, i, step.cell)), opener].filter(Boolean) });
     }
     // The scripts of the cells it visits, and the global ones, whose tests its values newly pass.
     const running = new Set(globalScripts);

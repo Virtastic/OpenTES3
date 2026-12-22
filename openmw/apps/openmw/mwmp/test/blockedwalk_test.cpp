@@ -207,7 +207,8 @@ int main()
             c[int('f')], c[int('w')], c[int('l')]);
     std::fprintf(stderr, "arrived before and not now: %d\n", worse);
     std::printf("streets, now: over an edge %d, into deep water %d, into lava %d\n", now[int('f')], now[int('w')], now[int('l')]);
-    std::printf("streets: stuck now less than half as often: %s\n", now[int('s')] * 2 < before[int('s')] ? "yes" : "no");
+    // Finding 1231: 236 with steps of one second. Of what is left 141 have no gap a body fits through at all.
+    std::printf("streets: stuck now less than 200 times: %s\n", now[int('s')] < 200 && before[int('s')] > 400 ? "yes" : "no");
 
     // --- nobody in the way: every frame the same, whatever the road, the speed and the frame rate. Every second road
     // has posts beside it, which some walks brush past and some get stuck on (those are not counted here).

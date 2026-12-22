@@ -1898,7 +1898,8 @@ do
   local f, lerr = loadstring(src)
   check('the helper loads on its own', f ~= nil, tostring(lerr))
   if f then
-    local env = setmetatable({ core = core, ipairs = ipairs, pcall = pcall, types = require('openmw.types') }, { __index = SANDBOX_G })
+    local env = setmetatable({ core = core, ipairs = ipairs, pcall = pcall, types = require('openmw.types'),
+      EffectFx = dofile('./openmw/files/data/scripts/mp/effectfx.lua') }, { __index = SANDBOX_G })
     setfenv(f, env)
     local without = f()
     local kept = without('heal_and_light', { 0, 1, 2 })
@@ -4780,7 +4781,7 @@ do
     and lb:find('api["resurrect"] = [luaManager = context.mLuaManager](\n                               sol::optional<sol::object> who, sol::optional<sol::table> opts)', 1, true) ~= nil)
   -- #296: visible NPC magic travels by instance.
   check('the holder diffs visible actives into ActorEffects and puppets add/remove them',
-    ac:find("mp.sendEvent('ActorEffects', withAddr({ cellKey = cellKey, epoch = epoch, add = add, remove = remove, full = true }, obj))", 1, true) ~= nil
+    ac:find("withAddrOrFork({ cellKey = cellKey, epoch = epoch, add = add, remove = remove, full = true }, obj)", 1, true) ~= nil
     and ac:find('actors.handlers.MP_ActorEffects = function(data)', 1, true) ~= nil
     and ac:find('paralyze = true', 1, true) ~= nil
     and ws:find("'ActorCellChange', 'ActorEffects'", 1, true) ~= nil)
@@ -4864,7 +4865,7 @@ do
   -- #312: a block on the peer reaches the owner as a sound.
   check('the stats report drains mp.takeBlock and the owner plays it',
     g:find('local s = mp.takeBlock(p.obj)', 1, true) ~= nil
-    and g:find('if entry.blk or avatarStatsLast[id] ~= key', 1, true) ~= nil
+    and g:find('if entry.blk or entry.rs or avatarStatsLast[id] ~= key', 1, true) ~= nil
     and p:find("if type(data.blk) == 'string' then pcall(core.sound.playSound3d, data.blk, self) end", 1, true) ~= nil
     and lb:find('return takeBlockFor(ptr.getCellRef().getRefNum());', 1, true) ~= nil)
   -- #404: no MP_ChargenDone while a restore is still pending; the local is declared above it.
@@ -6056,6 +6057,29 @@ do
   check('...the travel is kept for the next snapshot until reached', actors._travelDelta(npc) and actors._travelDelta(npc).x == 500)
   actors._holderTravel['o:n1'] = { x = 10, y = 0, z = 0 }
   check('...and a reached destination is dropped', actors._travelDelta(npc) == nil)
+  -- Finding 1374: the body of a private fight names the original and its phase.
+  do
+    local V = require('scripts.mp.variants')
+    local copy = { id = 'copy1', isValid = function() return true end }
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, toNet = function(x) return x end, toLocal = function(x) return x end })
+    local was = { V.originalOf, V.phaseOf }
+    V.originalOf = function(o) if o == copy then return npc, '0,0' end end
+    V.phaseOf = function(o) return o == copy and 'K' or nil end
+    for i = #fx, 1, -1 do fx[i] = nil end
+    fx[1] = { id = 'inv', temporary = true, activeSpellId = 'a1', effects = { { index = 0, id = 'invisibility', duration = 20, durationLeft = 20 } } }
+    fx[2] = { id = 'dust', temporary = true, activeSpellId = 'a2', effects = { { index = 0, id = 'blind', duration = 20, durationLeft = 20 } } }
+    local evs = {}
+    local sendWas = package.loaded['openmw.mp'] and package.loaded['openmw.mp'].sendEvent
+    if sendWas then package.loaded['openmw.mp'].sendEvent = function(n, b) evs[#evs + 1] = { n, b } end end
+    local t = {}
+    if actors.effectsBeat then actors.effectsBeat(t, copy, 1, '0,0', 5) end
+    local b = evs[1] and evs[1][2]
+    check('finding 1374: an opponent gone invisible in a private fight is said, with its phase', b and evs[1][1] == 'ActorEffects' and b.ref == npc and b.vphase == 'K' and #b.add == 2, #evs .. '')
+    if actors.effectsBeat then actors.effectsBeat(t, copy, 1.1, '0,0', 5) end
+    check('finding 1374: control: not on every frame', #evs == 1, #evs .. '')
+    if sendWas then package.loaded['openmw.mp'].sendEvent = sendWas end
+    V.originalOf, V.phaseOf = was[1], was[2]
+  end
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
 end
@@ -9307,6 +9331,17 @@ do
       hasGroup = function() return true end, cancel = function() end,
       playBlended = function(_, group, o) raised[#raised + 1] = group .. ':' .. tostring(o.startKey) .. '>' .. tostring(o.stopKey) .. ' arm ' .. tostring(type(o.priority) == 'table' and o.priority[2]) end }
     hpBar.current = 30; script.eventHandlers.MP_SelfStats({ hp = { c = 30, b = 60 }, blk = 'Heavy Armor Hit' })
+    -- Finding 1373: the original's own two lines for a spell fully resisted.
+    do
+      local said, uiWas, gmstWas = {}, package.loaded['openmw.ui'].showMessage, package.loaded['openmw.core'].getGMST
+      package.loaded['openmw.ui'].showMessage = function(t) said[#said + 1] = t end
+      package.loaded['openmw.core'].getGMST = function(id) return id end
+      for _, rs in ipairs({ 'target', 'self', 'both' }) do script.eventHandlers.MP_SelfStats({ hp = { c = 30, b = 60 }, rs = rs }) end
+      script.eventHandlers.MP_SelfStats({ hp = { c = 30, b = 60 } })
+      package.loaded['openmw.ui'].showMessage, package.loaded['openmw.core'].getGMST = uiWas, gmstWas
+      check('finding 1373: a resisted spell is said to its caster and to who resisted it, as in the original',
+        table.concat(said, ' ') == 'sMagicTargetResisted sMagicPCResisted sMagicPCResisted sMagicTargetResisted', table.concat(said, ' '))
+    end
     check('finding 575: a block raises the player\'s own shield', #raised == 1 and raised[1] == 'shield:block start>block stop arm 6', table.concat(raised, ', '))
     selfC.movement = mvWas
     package.loaded['openmw.animation'] = animWas
@@ -9964,7 +9999,34 @@ do
     .. g:sub(a0, b) .. '\nreturn kit.placeAvatar, kit')
   check('placeAvatar is where this test expects it', mk ~= nil)
   check('MP_MoveBatch places avatars only on the peer under clientAuthority',
-    g:find("mp.isSystem() and net.flags and net.flags.clientAuthority == true then\n                    kit.placeAvatar(p.obj, e.id, e)", 1, true) ~= nil)
+    g:find("mp%.isSystem%(%) and net%.flags and net%.flags%.clientAuthority == true then%s+kit%.placeAvatar%(p%.obj, e%.id, e%)") ~= nil)
+  -- OT3-2537: one pose of a batch, run for every player in view at every batch (kit.routePose).
+  local r0 = g:find('kit.route = { now', 1, true)
+  local r1 = r0 and select(2, g:find('\nend\n', g:find('function kit.routePose(', r0, true), true))
+  local puppetsR, sent, spawned, tiersR = {}, {}, {}, {}
+  local dirty = {}
+  local mkR = r0 and r1 and loadstring('local puppets, puppetBodies, lastPose, lastFlags, jumpEdges, tierSeen, plateState, spawnPuppet = ...\n'
+    .. "local kit, net, mp = {}, { playerId = 1, flags = {} }, { isSystem = function() return false end }\n"
+    .. "local isChargenCell, ownCellKeyCache = function() return false end, '0,0'\n"
+    .. "local TIER_NEAR, TIER_MID, TIER_FAR = 0, 1, 2\nlocal TIER_NAME = { [0] = 'near', [1] = 'mid', [2] = 'far' }\n"
+    .. g:sub(r0, r1) .. '\nreturn kit')
+  check('MP_MoveBatch routes a pose where this test expects it', mkR ~= nil)
+  local function bodyR(id) return { obj = { id = 'b' .. id, isValid = function() return true end,
+    sendEvent = function(o, name, e) if o.stale then error('no script') end sent[id] = (name == 'MP_Pose') and e or nil end } } end
+  local kitR = mkR(puppetsR, {}, {}, {}, {}, tiersR, dirty, function(id) spawned[#spawned + 1] = id; puppetsR[id] = bodyR(id) end)
+  local function batchR(n, cap, d2)
+    kitR.route.now, kitR.route.cutoff, kitR.route.midR2, kitR.route.nearLeft = 12.5, 100, 400, cap
+    for id = 1, n do kitR.routePose({ id = id, x = id, y = 0, z = 0, flags = 0 }, d2(id)) end
+  end
+  batchR(9, 3, function(id) return id == 9 and 500 or id == 8 and -1 or 100 end) -- six tied at the cutoff
+  local got = {}
+  for id = 1, 9 do got[id] = sent[id] and sent[id].tier or '-' end
+  check('...the near cap holds among ties, the rest are mid, past the radius far, no distance is near, our own pose goes nowhere',
+    table.concat(got, ' ') == '- 0 0 0 1 1 1 0 2' and #spawned == 8 and tiersR.near == 4 and tiersR.mid == 3 and tiersR.far == 1
+      and sent[2].t == 12.5, table.concat(got, ' '))
+  puppetsR[4].obj.stale = true
+  batchR(9, 3, function() return 1 end)
+  check('...and a stale handle drops that player alone, its plate too', puppetsR[4] == nil and dirty.dirty == true and sent[9].tier == 1)
   local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
   check('a placed avatar is not walked from inputs', av:find('\n                moveAxis, sideAxis = 0, 0\n', 1, true) ~= nil)
   check('a placed avatar does not jump from inputs', av:find("if placed then\n                if jumpDue or jumpLatch then placedFatigue.jump(bit(ctl.flags, 1)) end -- a jump the owner's engine made\n                self.controls.jump = false", 1, true) ~= nil)
@@ -11517,7 +11579,9 @@ do
 end
 
 print("finding 1280 quests.lua -- the days of an expulsion from the Mages Guild count over a logout: what a script set before the first look is filed")
-do
+-- With the class table on, and off (the default: the server names the scripts, daykeepers1280.test.ts).
+for _, classes in ipairs({ 'on', 'off' }) do
+  local say = ', script classes ' .. classes
   -- expelledMG on the ring in Trebonius's hall, frame by frame as the engine runs it.
   local function ringFrame(vars, g)
     if g.expelled == 0 then return end
@@ -11543,7 +11607,8 @@ do
     cell.getAll = function() return { ring } end
     local vars = { myday = 0, temp = 0 }
     e.world.mwscript.getLocalScript = function(o) return o.id == 'ring' and { recordId = 'expelledMG', variables = vars } or nil end
-    q.handlers.MP_ScriptClasses({ world = {}, client = { 'expelledmg' }, both = {} })
+    if classes == 'on' then q.handlers.MP_ScriptClasses({ world = {}, client = { 'expelledmg' }, both = {} })
+    else q.handlers.MP_OwnScripts({ ids = { 'expelledmg' } }) end
     local function step(dt)
       e.advance(dt); q.tick(e.now())
       for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' then filed[c.body.name] = c.body.value end end
@@ -11556,14 +11621,14 @@ do
     for _ = 1, 10 do ringFrame(vars, g); step(1) end
   end
   visit(3)
-  check('the day of the first visit is filed', filed.myday == 3, tostring(filed.myday))
+  check('the day of the first visit is filed' .. say, filed.myday == 3, tostring(filed.myday))
   visit(9)
-  check('six days later, after a login, the six days count (and two more for the visit)', g.exp == 9, tostring(g.exp))
+  check('six days later, after a login, the six days count (and two more for the visit)' .. say, g.exp == 9, tostring(g.exp))
   visit(20, true)
-  check('nothing goes out before the state of the cell is here', not early)
-  check('and eleven more', g.exp == 22, tostring(g.exp))
+  check('nothing goes out before the state of the cell is here' .. say, not early)
+  check('and eleven more' .. say, g.exp == 22, tostring(g.exp))
   visit(29)
-  check('and the guild takes the player back', g.expelled == 0 and g.exp == 0, g.expelled .. ' ' .. g.exp)
+  check('and the guild takes the player back' .. say, g.expelled == 0 and g.exp == 0, g.expelled .. ' ' .. g.exp)
 end
 
 print("OT3-153 quests.lua -- with the class table off, OwnScripts names the rent scripts; nothing else is watched")
@@ -15473,9 +15538,9 @@ do
   check('the actor sweep and the unstuck contact test both skip other phases',
     -- OT3-505: both go through bodiesCollide, which is phasesCollide plus the avatar-body rule.
     cb:find('&& bodiesCollide(mMe, proxy)', 1, true) ~= nil and ms:find('&& bodiesCollide(mMe, proxy)', 1, true) ~= nil
-    and pf:find('return phasesCollide(me, other) && !avatarBodiesPass(me, other);', 1, true) ~= nil)
+    and pf:find('return phasesCollide(me, other) && !bodiesPass(me, other);', 1, true) ~= nil)
   check('OT3-505: two avatar bodies pass only when the rule says so; projectiles keep the phase test alone',
-    pf:find('return theirs != nullptr && theirs->isAvatarBody() && !MWMP::playerCollision();', 1, true) ~= nil
+    pf:find('&& MWMP::walksPast(mine->getSide(), theirs->getSide(), MWMP::playerCollision());', 1, true) ~= nil
     and io.open('./openmw/apps/openmw/mwphysics/projectileconvexcallback.hpp'):read('*a'):find('phasesCollide(mCaster, proxy)', 1, true) ~= nil
     and ps:find('actor->setAvatarBody(isPlayersBody(ptr)); // OT3-505', 1, true) ~= nil
     and ps:find('foundActor->second->setAvatarBody(isPlayersBody(ptr));', 1, true) ~= nil)
@@ -17621,6 +17686,13 @@ do
     hitTaker = nil
     vh.current = vh.current + 7
   end
+  -- Finding 1374: the copy's magic goes out as the original's does.
+  do
+    local asked
+    variants.effectsBeat = function(tracked, o, now, cellKey, epoch) asked = { t = tracked, id = o.id, cell = cellKey, epoch = epoch } end
+    variants.broadcast('3,4', 5, 8.5, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+    check('finding 1374: a private copy tells the magic it is under', asked and asked.id == vobj.id and asked.cell == '3,4' and asked.epoch == 5)
+  end
   deadSet[vobj.id] = true
   local hadRot = vobj.rotation
   vobj.rotation = { getYaw = function() return 1.5 end }
@@ -18808,6 +18880,24 @@ do
   check('finding 055: a dialogue fight whose address is not the line\'s actor is refused', #selfEv == nSelf and env.calls.testSet.scriptOrder == 'combat:not-the-line')
   H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'guard', actors = { 'Ambusher' } }, by = 99, script = "@dialogue:ra'zahr" })
   check('finding 055: ...and carried out when it is (record ids compared lower case)', #selfEv == nSelf + 1 and selfEv[#selfEv].data.type == 'Combat' and selfEv[#selfEv].data.target == guard)
+  -- Finding 1375: a dialogue result's cast at the player (Mehra Helas's blessing, five gold) stacked a
+  -- cast on her AI-off copy, which never ran it. It is an order now, for the actor its line names.
+  do
+    local me = io.open('./openmw/apps/openmw/mwscript/miscextensions.cpp'):read('*a')
+    local pc = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
+    check('finding 1375: a cast at the player in a dialogue result is an order to the holder',
+      me:find('!(MWMP::ordersPuppet(ptr) || MWMP::dialogueOrdersCast(ptr, target))', 1, true) ~= nil
+      and pc:find('bool dialogueOrdersCast(const MWWorld::Ptr& actor, const ESM::RefId& target)', 1, true) ~= nil)
+    local mpmod, saved1375, casts = env.mp, env.mp and env.mp.castSpell, {}
+    if mpmod then
+      mpmod.castSpell = function(obj, spell, target) casts[#casts + 1] = { obj = obj, spell = spell, target = target } end
+      H({ ref = 'R', cellKey = '0,0', kind = 'cast', args = { spell = "Almalexia's Blessing", target = 'player', actors = { 'mehra helas' } }, by = 7, script = '@dialogue:mehra helas' })
+      check('finding 1375: a blessing addressed to another actor is refused', #casts == 0 and env.calls.testSet.scriptOrder == 'cast:not-the-line')
+      H({ ref = 'R', cellKey = '0,0', kind = 'cast', args = { spell = "Almalexia's Blessing", target = 'player', actors = { 'ambusher' } }, by = 7, script = '@dialogue:mehra helas' })
+      check('finding 1375: ...and the actor of the line casts it at the talker\'s avatar', #casts == 1 and casts[1].target == avatars[7])
+      mpmod.castSpell = saved1375
+    end
+  end
   -- Finding 056: a dialogue-started script's calm (PrisonSafe's "Ervas Aradil"->SetFight 10 and
   -- ->StopCombat) carries the actors of its content line (server: dialogueCalms).
   nSelf = #selfEv
@@ -24398,9 +24488,16 @@ do
     local oldGet, oldSet = rawget(mpPkg, 'aiState'), rawget(mpPkg, 'setPuppetAiState')
     local applied
     rawset(mpPkg, 'aiState', function() return { pkg = 3, targetPlayer = 7 } end)
-    rawset(mpPkg, 'setPuppetAiState', function(o, t, tg) applied = { o = o, t = t, tg = tg } end)
+    rawset(mpPkg, 'setPuppetAiState', function(o, t, tg, w) applied = { o = o, t = t, tg = tg, w = w } end)
     local ap = actors.aiPackageState(npc)
-    check('aiState reads the package and an avatar target as a player id', ap and ap.t == 3 and ap.tp == 7 and ap.tr == nil)
+    check('aiState reads the package and an avatar target as a player id', ap and ap.t == 3 and ap.tp == 7 and ap.tr == nil and ap.w == nil)
+    rawset(mpPkg, 'aiState', function() return { pkg = 3, with = true } end)
+    ap = actors.aiPackageState(npc)
+    check('finding 1233: who walks with a player says so', ap and ap.t == 3 and ap.w == true)
+    check("finding 1233: a bystander's copy knows it too, without the package",
+      actors.applyAiPackage(npc, { t = -1, w = true }, 7) == true and applied.t == -1 and applied.w == true)
+    check('finding 1233: and forgets it when the holder no longer says it',
+      actors.applyAiPackage(npc, { t = 0 }, 7) == true and applied.w == false)
     rawset(mpPkg, 'aiState', function() return { pkg = 99, target = 'mudcrab' } end)
     ap = actors.aiPackageState(npc)
     check('an unknown package is none; an NPC target is its record id', ap and ap.t == -1 and ap.tr == 'mudcrab')
@@ -25576,12 +25673,14 @@ end
 -- it came first in the pack; the spare goes first, the worn copy only when nothing else is left.
 do
   local removed = {}
-  local worn = { recordId = 'iron_sword', count = 1, tag = 'worn', remove = function(self, n) removed[#removed + 1] = self.tag .. n end }
-  local spare = { recordId = 'iron_sword', count = 1, tag = 'spare', remove = function(self, n) removed[#removed + 1] = self.tag .. n end }
-  local inv = { getAll = function() return { worn, spare } end }
+  local worn = { id = 'w', recordId = 'iron_sword', count = 1, tag = 'worn', remove = function(self, n) removed[#removed + 1] = self.tag .. n end }
+  local spare = { id = 's', recordId = 'iron_sword', count = 1, tag = 'spare', remove = function(self, n) removed[#removed + 1] = self.tag .. n end }
+  -- As in the engine: a new handle at every ask, so nothing may key a table by the handle (OT3-2543).
+  local function handle(o) return setmetatable({}, { __index = o, __eq = function(a, b) return a.id == b.id end }) end
+  local inv = { getAll = function() return { handle(worn), handle(spare) } end }
   local sent = {}
   local names = { playerScript = function() return {} end,
-    types = { Actor = { inventory = function() return inv end, getEquipment = function() return { [16] = worn } end } },
+    types = { Actor = { inventory = function() return inv end, getEquipment = function() return { [16] = handle(worn) } end } },
     worldmp = { toLocal = function(x) return x end }, world = { createObject = function() return { moveInto = function() end } end },
     mp = { sendEvent = function(n, b) sent[#sent + 1] = b end } }
   local fn = excerpt('./openmw/files/data/scripts/mp/global.lua', '    MP_TradeApply = function(data)\n', '\n    end,\n',
@@ -25759,7 +25858,7 @@ do
   check('RecordsSync, JournalSync and MoveBatch apply each entry isolated',
     w:find("guard.entry('RecordsSync', applyRecord, entry)", 1, true) ~= nil
       and q:find("guard.entry('JournalSync.log', applyJournalEntry", 1, true) ~= nil
-      and g:find("guard.entry('MoveBatch', function()", 1, true) ~= nil)
+      and g:find("guard.entry('MoveBatch', kit.routePose, entryBuf[i], d2Buf[i])", 1, true) ~= nil)
   -- RecordsSync, executed: the record after a refused one still lands.
   local applied = {}
   local rs = excerpt(MP .. 'world.lua', 'handlers.MP_RecordsSync = function(data)\n', '\nhandlers.MP_WorldCellReset', 'local handlers = {}',
@@ -27106,6 +27205,11 @@ do
   check('anything else is a bad command, not an error', kind('dance') == 'bad-command' and kind(nil) == 'bad-command')
   check('take is the open scroll\'s or book\'s Take button, and takes no argument (OT3-619)',
     kind('take') == 'take' and kind('take:1') == 'bad-command')
+  check('brew:<id>|<id> lowercases the ingredients, and one alone makes nothing (finding 913, s2022)',
+    questbot.parse('brew:Ingred_Bread_01|ingred_crab_meat_01').arg == 'ingred_bread_01|ingred_crab_meat_01'
+    and kind('brew:ingred_bread_01') == 'bad-command')
+  check('persuade and question take no argument (finding 914, s2022)', kind('persuade') == 'persuade'
+    and kind('question') == 'question' and kind('question:1') == 'bad-command')
   check('msgbox reads the script message box, msgbox:<n> presses button n (OT3-626)',
     kind('msgbox') == 'msgbox' and questbot.parse('msgbox').n == nil and questbot.parse('msgbox:1').n == 1
     and kind('msgbox:x') == 'bad-command' and kind('msgbox:-1') == 'bad-command')
@@ -27167,6 +27271,7 @@ do
       elseif op == 'service' then
         if not talking then result = 'no-dialogue'
         elseif arg == 'Barter' then w.mode = 'Barter'
+        elseif arg == 'Persuasion' then w.question = not opts.noBox
         elseif arg == 'Training' then if opts.refuseService then w.respond('topic', 'Service Refusal', 'INFO-NO') else w.mode = 'Training' end
         elseif arg == 'Travel' then w.mode = 'Travel'
         elseif arg == 'Spells' then w.mode = 'SpellBuying' end
@@ -27218,6 +27323,10 @@ do
         if w.mode ~= 'Scroll' and w.mode ~= 'Book' then result = 'no-book'
         elseif w.noTakeButton then result = 'no-take-button'
         else w.took = (w.took or 0) + 1; w.mode = nil end
+      elseif op == 'brew' then
+        if w.mode ~= 'Alchemy' then result = 'no-alchemy'
+        elseif not arg:find('crab', 1, true) then result = 'no-ingredient:' .. arg
+        else w.brewed = (w.brewed or 0) + 1 end
       elseif op ~= 'sync' then result = 'bad-op' end
       w.seq = w.seq + 1
       local talkingNow = w.mode == 'Dialogue' or w.mode == 'Barter' or w.mode == 'Training' or w.mode == 'Travel'
@@ -27225,7 +27334,7 @@ do
         inChoice = w.inChoice, goodbye = w.goodbye, balance = w.mode == 'Barter' and w.balance or 0,
         topics = talkingNow and w.topics or {}, choices = talkingNow and w.choices or {},
         destinations = w.mode == 'Travel' and { '15:Balmora' } or {}, trainings = w.mode == 'Training' and { 'Long Blade' } or {},
-        msgbox = w.box ~= nil, msgboxText = w.box and w.box.text or '', msgboxButtons = w.box and w.box.buttons or {},
+        question = w.question == true, msgbox = w.box ~= nil, msgboxText = w.box and w.box.text or '', msgboxButtons = w.box and w.box.buttons or {},
         price = w.price or 0 }
     end
     w.mp = {
@@ -27239,7 +27348,7 @@ do
         w.events[#w.events + 1] = { name = name, data = data }
         if name == 'mpTestDialogue' and not opts.neverOpens then w.opening = true end
       end,
-      getGMST = function(id) return ({ sBarter = 'Barter', sTravel = 'Travel', sServiceTrainingTitle = 'Training', sSpells = 'Spells' })[id] end,
+      getGMST = function(id) return ({ sBarter = 'Barter', sTravel = 'Travel', sServiceTrainingTitle = 'Training', sSpells = 'Spells', sPersuasion = 'Persuasion' })[id] end,
       stats = { Skill = { records = { longblade = { name = 'Long Blade' } } } },
     }
     local types = {
@@ -27249,7 +27358,7 @@ do
       NPC = { getDisposition = function() return 55 end,
         stats = { skills = { longblade = function() return setmetatable({}, { __index = function(_, k) if k == 'base' then return w.skill end end }) end } } },
     }
-    local I = { UI = { getMode = function() return w.mode end, setMode = function() w.mode = nil end } }
+    local I = { UI = { getMode = function() return w.mode end, setMode = function(m) w.mode = m end } }
     w.bot = questbot.new({ mp = w.mp, core = core, types = types, nearby = { actors = { w.self, npc } }, self = w.self, I = I, json = json })
     -- One engine frame: the Lua tick, then the main thread (queued actions, the window that an
     -- activation opens), then the events for the next Lua frame.
@@ -27276,6 +27385,23 @@ do
       return w.report()
     end
     return w
+  end
+
+  -- ---- findings 913 and 914 (s2022): a potion through the Alchemy window, the Persuasion box
+  do
+    local w = world()
+    local b = w.cmd('brew:ingred_bread_01|ingred_crab_meat_01')
+    check('brew: opens the Alchemy window, fills it and presses Create once', b.ok == true and w.brewed == 1 and b.mode == 'Alchemy', w.set.bot)
+    check('brew: what the window refuses is said', w.cmd('brew:a|b').result == 'no-ingredient:a|b' and w.brewed == 1, w.set.bot)
+    w.mode = 'Dialogue'
+    check('brew: not over another window', w.cmd('brew:a|crab').result == 'window-open:Dialogue')
+    check('question: no box is up', w.cmd('question').question == false)
+    check('persuade: the box is up', w.cmd('persuade').question == true and w.cmd('question').question == true, w.set.bot)
+    w.question, w.mode = false, nil
+    check('question: answers with every window gone, and persuade needs a conversation',
+      w.cmd('question').question == false and w.cmd('persuade').result == 'no-dialogue', w.set.bot)
+    local n = world({ noBox = true }); n.mode = 'Dialogue'
+    check('persuade: a box that did not open is a failure', n.cmd('persuade').result == 'no-box')
   end
 
   -- ---- OT3-1063 finding 033: fill the Spellmaking window and buy
@@ -33501,6 +33627,31 @@ do
   actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, add = { { id = 'cham', effects = { 0 } } }, remove = {} })
   actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, add = {}, remove = {} })
   check('an empty full set takes a relayed Chameleon off', count('cham') == 0)
+  -- Finding 1374: magic that is nothing but a glow (fire, poison, a shield), and an item's.
+  do
+    local shown = {}
+    npc.sendEvent = function(_, ev, d) if ev == 'MP_EffectFx' then shown[#shown + 1] = d end end
+    env.core.magic.spells.records['burning'] = { effects = { { id = 'firedamage', duration = 10 } } }
+    env.core.magic.enchantments.records['shield_en'] = { effects = { { id = 'shield', duration = 30 } } }
+    local clothing = env.types.Clothing
+    env.types.Clothing = { record = function(id) if id == 'ring_shield' then return { enchant = 'shield_en' } end error('no record') end }
+    env.core.magic.enchantments.records['arrow_en'] = { effects = { { id = 'poison', duration = 10 }, { id = 'blind', duration = 10 } } }
+    addOpts = {}
+    actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, remove = {}, add = { { id = 'burning', effects = {}, glow = { 0 } } } })
+    check('finding 1374: a burning NPC burns on the screen of everybody who sees it', #shown == 1 and shown[1].glow and shown[1].glow.ids[1] == 'firedamage', #shown .. '')
+    check('finding 1374: ...and its fire does no harm here: the health comes from the holder', addOpts[1] and addOpts[1].magnitudes and addOpts[1].magnitudes[0] == 0)
+    actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, remove = {}, add = { { id = 'burning', effects = {}, glow = { 0 }, elapsed = 2 } } })
+    check('finding 1374: control: said again it is not lit twice', #shown == 1, #shown .. '')
+    actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, remove = {}, add = { { id = 'ring_shield', effects = {}, glow = { 0 }, self = true } } })
+    local ring = shown[#shown]
+    check('finding 1374: the shield of its ring glows too', ring and ring.glow and ring.glow.ids[1] == 'shield')
+    addOpts = {}
+    actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, remove = {}, add = { { id = 'arrow_en', effects = { 1 }, glow = { 0 } } } })
+    local a = addOpts[1]
+    check('finding 1374: Falco under the poisoned arrow is poisoned and blind on the copy his script asks (CO_12a 40)',
+      a and #a.effects == 2 and a.magnitudes[0] == 0 and a.magnitudes[1] == nil, a and #a.effects or 'none')
+    env.types.Clothing = clothing
+  end
   package.loaded['scripts.mp.actors'] = nil
 end
 
@@ -33819,7 +33970,7 @@ do
   package.loaded['scripts.mp.stageanims'] = nil
   local sa = require('scripts.mp.stageanims')
   local function obj(id)
-    local o = { recordId = id, added = {}, events = {}, scripts = {} }
+    local o = { id = id, recordId = id, added = {}, events = {}, scripts = {} }
     function o:hasScript(p) return self.scripts[p] == true end
     function o:addScript(p, d) self.scripts[p] = true; self.added[#self.added + 1] = d end
     function o:sendEvent(n, d) self.events[#self.events + 1] = { n, d } end
@@ -33843,7 +33994,8 @@ do
   ak2.cell = { name = "Akulakhan's Chamber" }
   local gone = obj('in_dagoth_bridge00')
   function gone:isValid() return false end
-  check('finding 186: active before the journal sync: not held yet', sa.onObjectActive(ak2) == false and sa.onObjectActive(gone) == false)
+  check('finding 186: active before the journal sync: not held yet', sa.onObjectActive(ak2) == false and sa.onObjectActive(gone) == false
+    and sa.onObjectActive(setmetatable({}, { __index = ak2 })) == false) -- the cell loaded again: a new handle, the same body (OT3-2543)
   stage = 20
   check('finding 186: the journal sync re-checks it and holds Death1 (a vanished one is skipped)',
     sa.recheck() == 1 and ak2.added[1] and ak2.added[1].group == 'death1' and #gone.added == 0)
@@ -34669,6 +34821,14 @@ do
     check('finding 427: control: paralysis stops the owner and lays nobody down', r.kd == true and r.kdb == nil)
     r = report({})
     check('finding 427: control: a standing body reports neither', r.kd == nil and r.kdb == nil and r.hp ~= nil)
+    -- Finding 1373: a spell fully resisted here is known here only; its player is told, once, at once.
+    env.mp.takeResisted = function() local w = body.resisted or ''; body.resisted = nil; return w end
+    r = report({ resisted = 'target' })
+    check('finding 1373: a spell the target resisted goes to its caster with the bars', r.rs == 'target', tostring(r.rs))
+    now = now + 0.3; sent = {}; body.resisted = 'self'; tick(now)
+    check('finding 1373: at once, though the bars stand still', #sent == 1 and sent[1].rs == 'self', #sent .. '')
+    now = now + 0.3; sent = {}; tick(now)
+    check('finding 1373: control: and once', #sent == 0, #sent .. '')
   end
   local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
   local fl = lb:match('api%["isFloored"%](.-)\n        };')
@@ -36452,6 +36612,58 @@ do
   o = rise('addamasartus', cave, cave, { x = 900, y = 20, z = 30 }, { contentFile = false, net = 77 })
   check('a summon or a script\'s own actor has no place of its own', #o.moves == 0, went(o))
   table.unpack = hadUnpack
+end
+
+print('finding 916: what a worn item gives is rolled once, by its owner')
+fresh()
+env = stubs.install({})
+do
+  local A = package.loaded['openmw.types'].Actor
+  local core = package.loaded['openmw.core']
+  local hadMagic, told = core.magic, {}
+  core.magic = { effects = { records = { fortifyattribute = { isAppliedOnce = true }, light = { isAppliedOnce = true }, restorehealth = { isAppliedOnce = false } } } }
+  package.loaded['openmw.mp'].setWornRolls = function(_, list) told[#told + 1] = list end
+  local left, right = { id = 'L', recordId = 'Generated:0x1' }, { id = 'R', recordId = 'Generated:0x1' }
+  local eq, size = {}, 23
+  A.getEquipment = function() return eq end
+  A.setEquipment = function(_, slots) eq = {}; for k, id in pairs(slots) do eq[k] = k == 11 and left or { id = 'x' .. k, recordId = id } end end
+  local function fx(id, ix, lo, hi, m) return { id = id, index = ix, minMagnitude = lo, maxMagnitude = hi, magnitudeThisFrame = m } end
+  A.activeSpells = function()
+    return { { fromEquipment = true, item = right, effects = { fx('fortifyattribute', 0, 1, 25, 7) } },
+      { fromEquipment = true, item = left, effects = { fx('fortifyattribute', 0, 1, 25, size), fx('light', 1, 5, 5, 5), fx('restorehealth', 2, 1, 5, size) } },
+      { temporary = true, effects = { fx('fortifyattribute', 0, 1, 25, 3) } } }
+  end
+  identity = require('scripts.mp.identity')
+  local function sent()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'mpEquipmentOut' then out[#out + 1] = c.body end end
+    return out
+  end
+  local function said(r) local t = {}; for i, x in ipairs(r or {}) do t[i] = string.format('%d/%d=%g', x.s, x.e, x.m) end; return table.concat(t, ' ') end
+  eq = { [11] = left, [12] = right }
+  identity.tick(1)
+  check('the owner tells what each worn item rolled: a range, applied once, by slot', said(sent()[1] and sent()[1].rolls) == '11/0=23 12/0=7', said(sent()[1] and sent()[1].rolls))
+  identity.tick(2)
+  check('...and says it once', #sent() == 1, #sent())
+  size = 25
+  identity.tick(3)
+  check('put on again for a better roll: the new one is told though the slots are the same', #sent() == 2 and said(sent()[2].rolls) == '11/0=25 12/0=7')
+  env.setInventory({ { recordId = 'Generated:0x1', count = 2 } })
+  pcall(identity.applyRecord, { equipment = { ['11'] = 'Generated:0x1' }, wornRolls = { { s = 11, e = 0, m = 23 } } })
+  identity.equipRetryTick(4)
+  local r = told[1] and told[1][1]
+  check('a login is not another wearing: the stored size goes to the engine before the item is worn',
+    r ~= nil and r.slot == 11 and r.id == 'Generated:0x1' and r.effect == 0 and r.size == 23)
+  identity.equipRetryTick(6)
+  check('...stays while the login settles', #told == 1, #told)
+  identity.equipRetryTick(20)
+  check('...and is forgotten after it: the next wearing rolls', #told == 2 and #told[2] == 0, #told)
+  core.magic = hadMagic
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local pe = g:match('local function pushEquipmentToPuppet%(id%)(.-)\nend\n') or ''
+  local tellAt, equipAt = pe:find('mp.setWornRolls, p.obj', 1, true), pe:find("sendEvent('MP_Equip'", 1, true)
+  check('the sim peer\'s body is told the sizes before it puts the items on', tellAt ~= nil and equipAt ~= nil and tellAt < equipAt)
+  check('...and both ends pass them on', g:find('rolls = data.rolls })', 1, true) ~= nil and g:find("equipment = { slots = data.slots or {}, rolls = data.rolls }", 1, true) ~= nil)
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

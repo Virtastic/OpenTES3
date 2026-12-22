@@ -239,6 +239,22 @@ test('story kills: from which stage on an OnDeath block writes', () => {
   assert.deepEqual(rows('wolf'), [[90, undefined]], 'a dead count is still there later');
 });
 
+// OT3-1063 finding 1273: Carnius asks after Hroldar's death from CO_9a 50 on. The row says so (`asks`), apart from `from`: the
+// death itself is still there later. The easiest line counts.
+test('story kills: from which stage on somebody asks after the death', () => {
+  const t = run([[
+    dial('Q_Hunt', 4), info({ id: 'j10', index: 10 }), info({ id: 'j90', index: 90 }), info({ id: 'j95', index: 95 }),
+    dial('some topic', 0),
+    info({ id: 't1', result: 'Journal "Q_Hunt" 90', conds: [['16003hroldar', 1], ['14JX3Q_Hunt', 50]] }),
+    info({ id: 't2', result: 'Journal "Q_Hunt" 95', conds: [['16003hroldar', 1], ['14JX2Q_Hunt', 50]] }),
+    info({ id: 't3', result: 'Journal "Q_Hunt" 95', conds: [['16003hroldar', 1], ['14JX3Q_Hunt', 20]] }),
+    info({ id: 't4', result: 'Journal "Q_Hunt" 90', conds: [['16003foryn', 1], ['14JX4Q_Hunt', 50]] }),
+  ]]);
+  const k = t.storyKills as Record<string, { quest: string; index: number; from?: number; asks?: number }[]>;
+  assert.deepEqual(k['hroldar']?.map((x) => [x.index, x.asks, x.from]), [[90, 50, undefined], [95, 20, undefined]]);
+  assert.deepEqual(k['foryn']?.map((x) => [x.index, x.asks]), [[90, undefined]], 'before a stage is from the first on');
+});
+
 // OT3-1063 finding 230: a Dead-gated INFO that sets no stage itself but offers a Choice: the
 // answers (same topic, same speaker, Choice filter) set the stage (HR_GuardGuarHerds: Drulene Falen's
 // "trouble with bandits" needs both hrggh bandits dead and asks "Accept some Hackle-lo?", and either

@@ -52,6 +52,7 @@
 #include <components/esm3/loadskil.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include "../mwgui/bookwindow.hpp"
+#include "../mwgui/alchemywindow.hpp" // finding 913, s2022: mp.testDialogue "brew"
 #include "../mwgui/container.hpp"
 #include "../mwgui/countdialog.hpp"
 #include "../mwgui/dialogue.hpp"
@@ -104,6 +105,7 @@
 #include "../mwmechanics/aisequence.hpp"
 #include "../mwmechanics/aiwander.hpp" // mp.wanderHome
 #include "../mwmechanics/spellcasting.hpp"
+#include "../mwmechanics/spelleffects.hpp" // finding 916
 #include <components/esm3/loadspel.hpp>
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/npcstats.hpp"
@@ -148,6 +150,7 @@ namespace MWMP
             // OT3-626: a script's interactive message box (MessageBox "..." "Yes" "No"), if one is
             // up and not yet answered: its text and its buttons, numbered as GetButtonPressed reads them.
             bool mMsgBox = false;
+            bool mQuestion = false; // finding 914: a question box about a window (Persuasion, a count, yes / no) is up
             std::string mMsgBoxText;
             std::vector<std::string> mMsgBoxButtons;
         };
@@ -438,6 +441,22 @@ namespace MWMP
                         target->eventMouseButtonClick(target);
                 }
             }
+            else if (op == "brew")
+            {
+                // Finding 913 (s2022): one potion in the open Alchemy window, through the ingredient list's
+                // own click and the Create button's. arg = "<ingredient id>|<ingredient id>[|...]".
+                std::vector<std::string> ingredients;
+                for (size_t from = 0; from <= arg.size();)
+                {
+                    const size_t bar = std::min(arg.find('|', from), arg.size());
+                    ingredients.push_back(arg.substr(from, bar - from));
+                    from = bar + 1;
+                }
+                if (base->getMode() != MWGui::GM_Alchemy)
+                    result = "no-alchemy";
+                else
+                    result = wm->testAlchemyWindow()->testBrew(ingredients);
+            }
             else if (op == "take")
             {
                 // OT3-619: the Take button of the scroll or book that is open to read, through the
@@ -488,6 +507,7 @@ namespace MWMP
             s.mMsgBoxButtons.clear();
             const MWGui::InteractiveMessageBox* openBox = testOpenMessageBox(wm);
             s.mMsgBox = openBox != nullptr;
+            s.mQuestion = wm->testQuestionOpen();
             s.mMsgBoxText = openBox != nullptr ? openBox->testMessage() : std::string();
             if (openBox != nullptr)
                 for (MyGUI::Button* button : openBox->testButtons())
@@ -635,12 +655,14 @@ namespace MWMP
         struct RunningPackage
         {
             int mType = -1;
+            bool mWithPlayer = false; ///< finding 1233: it follows or escorts a player
             int mTargetPlayer = 0; ///< combat target: an avatar's player id...
             ESM::RefId mTarget; ///< ...or else the target's record
         };
-        RunningPackage runningPackageOf(const MWMechanics::CreatureStats& stats)
+        RunningPackage runningPackageOf(const MWWorld::Ptr& ptr, const MWMechanics::CreatureStats& stats)
         {
             RunningPackage out;
+            out.mWithPlayer = MWMechanics::walksWithPlayer(ptr);
             out.mType = static_cast<int>(stats.getAiSequence().getLastRunTypeId());
             MWWorld::Ptr target;
             if (stats.getAiSequence().getCombatTarget(target) && !target.isEmpty())
@@ -717,8 +739,9 @@ namespace MWMP
             addInt((stats.getAttacked() ? 1 : 0) + (stats.isAlarmed() ? 2 : 0));
             for (const int player : alarmedAboutPlayers(ptr))
                 addInt(player);
-            const RunningPackage running = runningPackageOf(stats);
+            const RunningPackage running = runningPackageOf(ptr, stats);
             addInt(running.mType);
+            addInt(running.mWithPlayer ? 1 : 0);
             addInt(running.mTargetPlayer);
             mind.add(std::hash<ESM::RefId>{}(running.mTarget));
             return { bars.value(), gear.value(), mind.value() };
@@ -1084,6 +1107,36 @@ namespace MWMP
                 return;
             setAvatarKey(obj.as<MWLua::Object>().id(), std::string(character));
         };
+        // Finding 916: the sizes the owner's engine rolled for what this body wears: a list of { slot, id, effect, size }
+        // (empty: none). A body that wears one with another size puts it on again.
+        api["setWornRolls"] = [luaManager = context.mLuaManager](const sol::object& obj, const sol::table& list) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            std::vector<WornRoll> rolls;
+            for (std::size_t i = 1; i <= std::min<std::size_t>(list.size(), 160); ++i)
+            {
+                const sol::optional<sol::table> r = list[i];
+                if (!r)
+                    continue;
+                const sol::optional<int> slot = (*r)["slot"], effect = (*r)["effect"];
+                const sol::optional<std::string> id = (*r)["id"];
+                const sol::optional<float> size = (*r)["size"];
+                if (slot && effect && id && size)
+                    rolls.push_back({ *slot, *id, *effect, *size });
+            }
+            const ESM::RefNum actor = obj.as<MWLua::Object>().id();
+            const bool told = !rolls.empty();
+            setWornRolls(actor, std::move(rolls));
+            if (!told)
+                return;
+            luaManager->addAction(
+                [actor] {
+                    const MWWorld::Ptr ptr = MWBase::Environment::get().getWorldModel()->getPtr(actor);
+                    if (!ptr.isEmpty() && ptr.getClass().isActor())
+                        MWMechanics::applyWornRolls(ptr);
+                },
+                "MPApplyWornRolls");
+        };
         // Finding 1131, client: the character played here, for the size of its diseases (steadyroll.hpp).
         api["setOwnCharacter"] = [](std::string_view character) { setOwnCharacter(std::string(character)); };
         // Finding 524: this avatar's character has opened a door that is locked or trapped here.
@@ -1423,6 +1476,16 @@ namespace MWMP
                 return {};
             return takeBlockFor(ptr.getCellRef().getRefNum());
         };
+        // Finding 1373: a spell fully resisted since the last call, by this avatar ('self'), by what it cast
+        // at ('target') or 'both'; '' = none. Drained with the same report.
+        api["takeResisted"] = [](const sol::object& obj) -> std::string {
+            if (!obj.is<MWLua::Object>())
+                return {};
+            const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty())
+                return {};
+            return takeResistedFor(ptr.getCellRef().getRefNum());
+        };
         // NPC voice lines (#227): DialogueManager::say(actor, topic) -- the "attack"/"flee"/
         // "hit" barks the engine plays from AiCombat and the death path, which a puppet with
         // its AI off never reaches. Queued like every other state-changing MP call.
@@ -1674,8 +1737,10 @@ namespace MWMP
                 return sol::nil;
             sol::table out(state, sol::create);
             const MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
-            const RunningPackage running = runningPackageOf(stats);
+            const RunningPackage running = runningPackageOf(ptr, stats);
             out["pkg"] = running.mType;
+            if (running.mWithPlayer)
+                out["with"] = true;
             if (running.mTargetPlayer > 0)
                 out["targetPlayer"] = running.mTargetPlayer;
             else if (!running.mTarget.empty())
@@ -1762,13 +1827,15 @@ namespace MWMP
             });
             return stamp.value();
         };
-        api["setPuppetAiState"] = [](const sol::object& obj, int package, std::string_view target) {
+        api["setPuppetAiState"] = [](const sol::object& obj, int package, std::string_view target,
+                                       sol::optional<bool> withPlayer) {
             if (!obj.is<MWLua::Object>())
                 return;
             // Parsed here, where a malformed id throws to the (pcall'd) Lua caller, so the
             // GetTarget opcode reading it back never does.
             ESM::RefId::deserializeText(target);
             setPuppetAiState(obj.as<MWLua::Object>().id(), package, std::string(target));
+            setPuppetCompanion(obj.as<MWLua::Object>().id(), withPlayer.value_or(false)); // finding 1233
         };
         api["setCombatMemory"] = [luaManager = context.mLuaManager](const sol::object& obj, const sol::table& t) {
             if (!obj.is<MWLua::Object>())
@@ -2557,6 +2624,7 @@ namespace MWMP
                 trainings[i + 1] = s.mTrainings[i];
             out["trainings"] = trainings;
             out["msgbox"] = s.mMsgBox;
+            out["question"] = s.mQuestion;
             out["msgboxText"] = s.mMsgBoxText;
             sol::table msgboxButtons(state, sol::create);
             for (size_t i = 0; i < s.mMsgBoxButtons.size(); ++i)

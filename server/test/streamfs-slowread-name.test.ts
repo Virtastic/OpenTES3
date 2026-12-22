@@ -20,7 +20,7 @@ test('OT3-2053: a slow read names the file that was read first', { skip }, async
   assert.deepEqual(inside(5), inside(), 'the archive\'s own table: no file');
   // The position goes from the read to the line.
   const src = readFileSync(SFS, 'utf8'), html = join(SFS, '..', 'index.html');
-  srcMatch(src, /fetchChunkSync\(src, keyPrefix \+ ':' \+ cs, cs, ce, size, pos\)/);
+  srcMatch(src, /fetchChunkSync\(src, keyPrefix \+ ':' \+ cs, cs, ce, size, pos, length - done\)/);
   srcMatch(src, /__omwSlowRead\([^\n]*, start, Math\.round\(waited\), named, pos\)/);
   if (existsSync(html)) srcMatch(readFileSync(html, 'utf8'), /entriesAt\(file, off, 3, pos\)/);
 });

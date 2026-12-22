@@ -25,7 +25,9 @@ import { AGGRO_BOUNDS, AGGRO_DEFAULTS, type AggroSettings } from './core/aggro';
 export interface Config {
   /** maxPlayers is the EFFECTIVE cap: measuredCapacityPerRegion x region count when that is set
    *  (OT3-139), else the configured [server] maxPlayers (256 by default, an unmeasured guess). */
-  server: { name: string; motd: string; maxPlayers: number; password: string; measuredCapacityPerRegion?: number; peerAddresses: string[] };
+  server: { name: string; motd: string; maxPlayers: number; password: string; measuredCapacityPerRegion?: number; peerAddresses: string[];
+    /** Finding 1026 (core/loophold.ts): newcomers wait while this server's loop p99 is over this many ms. 0 = off. */
+    holdJoinsLoopMs: number };
   // A headless OpenMW the server runs itself. It holds cell authority for every world, and
   // it is the ONLY thing permitted to simulate NPCs — a player's browser never does it for
   // anyone else. Mandatory: a server that cannot start one refuses to boot (see server.ts),
@@ -1054,7 +1056,7 @@ export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'f
 
 /** OT3-1065: the graphics overhaul's looks, indoors too: play/index.html omwOutdoorLooks() (keep in step). */
 export const OUTDOOR_FX = [
-  'lampamb', 'lampshadow', 'moonlight', 'suncap', 'contact', // lamps, moon and shadows
+  'lampamb', 'lampshadow', 'moonlight', 'suncap', 'daycolour', 'contact', // lamps, moon and shadows
   'distland', 'seastate', 'shore', 'stars', 'grasstint', 'wind', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'plume',
 ] as const;
 /** Findings 827, 829, 830: not looks, but the WebGPU path's off switches: play/index.html omwGpuSwitches (keep in step). */
@@ -1201,6 +1203,8 @@ function validate(t: Tree): Config {
       measuredCapacityPerRegion: optNum(t, 'server', 'measuredCapacityPerRegion', 0),
       password: reqStr(t, 'server', 'password'),
       peerAddresses: optStrArray(t, 'server', 'peerAddresses', []), // OT3-278 (wire F8)
+      // An idle loop reads 20 ms and it lets go at 60 % of the mark, so a mark under 50 might never let go.
+      holdJoinsLoopMs: ((v: number) => (v === 0 || v >= 50 ? v : fail('[server].holdJoinsLoopMs', '0 (off) or at least 50')))(optNonNeg(t, 'server', 'holdJoinsLoopMs', 0)),
     },
     gateway: {
       url: reqStr(t, 'gateway', 'url'), serverToken: optStr(t, 'gateway', 'serverToken', ''),

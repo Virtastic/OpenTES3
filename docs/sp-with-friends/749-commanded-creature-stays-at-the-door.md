@@ -15,3 +15,5 @@
   stranger's summon or companion cannot be taken (964).
 - **Proof:** Lua runner "finding 749", failed before. Not run with an engine. Client Lua: peer rebuild, and an engine
   rebake so both carry the same scripts. OT3-2400.
+- **In a browser:** `s1982` (a rat under Command Beast, a friend watching) plays this with real clients and the real sim
+  peer. Written, not run yet.

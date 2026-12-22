@@ -547,6 +547,10 @@ namespace MWRender
                         WebScene::filmic(Settings::postProcessing().mWebFilmic.get(), WebScene::floatSceneActive())
                             ? 1.0f
                             : 0.0f);
+                    // OT3-2529: the gamma lift keeps the strength of colours, and noon is dimmed less.
+                    const bool dayColour = Settings::postProcessing().mWebDayColour.get();
+                    setUniform(technique, "uKeepColour", dayColour ? 1.0f : 0.0f);
+                    setUniform(technique, "uKeyStrength", WebScene::keyStrength(dayColour));
                 }
                 else if (technique && technique->getName() == sEyeAdaptationTechnique)
                 {

@@ -16,13 +16,22 @@
 // server's (invSrv), so the next session restores it, cold or warm. Never more than once: settled or
 // folded, the entry is gone.
 //
-// Finding 1161: every write of the row carries the debt as well (`owed`, on disk only: folded into the pack when the row
-// is read), so a process that dies has it. And the client reports the item the moment it is in the pack
-// (PlayerItemAcquired, a credit of its own): that settles the debt, or a logout before the declaration counted both.
+// Finding 735: EVERY give goes through giveItem. The quest item from a killed NPC's body was marked as paid and sent
+// without being owed, and so were a helper's gold, a plugin's reward and what staff hand out: lost with the page.
+//
+// Finding 1161: A SERVER KILLED OUTRIGHT runs no logout. What is owed stands in the character's row too (`owed`, on disk only:
+// folded into the pack when the row is read), written by giveItem before the item is sent.
+import type { JsLike } from '../proto/lser';
 import type { Player } from './players';
 
 export const SETTLE_MS = 5_000;
 const MAX_OWED = 64;
+
+/** The records (PlayerStore). */
+export interface GiveStore {
+  getCached(key: string): { inventory?: { id: string; n: number }[] } | undefined;
+  update(key: string, fn: () => void, flush: 'now'): unknown;
+}
 
 export type OwedGive = { id: string; n: number; base: number; at: number };
 
@@ -35,17 +44,31 @@ export function oweGive(p: Player, id: string, n: number, base: number, now = Da
   list.push({ id, n, base, at: now });
 }
 
-/** The client says `n` of `id` came into its pack: that much of the debt is its credit now. */
+/** Puts `n` of `id` into the pack of `p` and owes it until the client shows it, on disk from here on. `note`: more
+ *  fields for the event (the coded notice). */
+export function giveItem(p: Player, store: GiveStore | undefined, id: string, n: number, note: Record<string, JsLike> = {}): void {
+  const lc = id.toLowerCase();
+  let base = 0;
+  for (const i of store?.getCached(p.charId)?.inventory ?? []) if (i.id.toLowerCase() === lc) base += i.n;
+  for (const [k, c] of p.pendingAcquired ?? []) if (k.toLowerCase() === lc) base += c;
+  oweGive(p, id, n, base);
+  store?.update(p.charId, () => undefined, 'now');
+  p.peer.sendEvent('AdminGive', { recordId: id, count: n, ...note });
+}
+
+/** The client reports `n` of `id` in its pack: from here Player.pendingAcquired carries them to the record, and a session
+ *  that ends before the next declaration must not fold them in a second time (finding 735). */
 export function owedArrived(p: Player, id: string, n: number): void {
   const lc = id.toLowerCase();
+  let left = n;
   for (const g of p.owedGives ?? []) {
-    if (n <= 0) break;
+    if (left <= 0) break;
     if (g.id.toLowerCase() !== lc) continue;
-    const use = Math.min(n, g.n);
-    g.n -= use; n -= use;
+    const use = Math.min(left, g.n);
+    g.n -= use; g.base += use; left -= use;
   }
-  p.owedGives = p.owedGives?.filter((g) => g.n > 0);
-  if (!p.owedGives?.length) delete p.owedGives;
+  if (left < n) p.owedGives = p.owedGives!.filter((g) => g.n > 0);
+  if (p.owedGives?.length === 0) delete p.owedGives;
 }
 
 /** An accepted declaration (`declared`: id -> count, ids as declared): settles what it shows. */

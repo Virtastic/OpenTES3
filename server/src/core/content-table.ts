@@ -64,7 +64,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // integration (OT3-278): questCarriers/questContainers are derived from the data too (quest-items.mjs).
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
-const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCasts', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
   'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'magic']);
 
 interface ContentTableDoc {
@@ -111,6 +111,9 @@ interface ContentTableDoc {
   // ("Therana->StartCombat \"Ra'Zahr\"" in Ra'Zahr's "new clothes": ["ra'zahr", "therana",
   // "ra'zahr"]). Only these may come as a dialogue result's combat order (worldstate.ts).
   dialogueFights?: [string, string, string][];
+  // Finding 1375 (same tool): the spells a dialogue result has an actor cast at the player, as
+  // [speaker ('*' = any speaker), the caster, the spell] lower case (Mehra Helas's Almalexia's Blessing).
+  dialogueCasts?: [string, string, string][];
   // Finding 056 (same tool): the CALMING lines of the global scripts dialogue results start, as
   // [script, actor, 'fight' | 'stopcombat', value] lower case (PrisonSafe's "ervas aradil"->SetFight
   // 10: ["prisonsafe", "ervas aradil", "fight", 10]). With no class table these come as orders from
@@ -341,7 +344,7 @@ export class ContentTable {
   readonly killedOnce: ReadonlySet<string>;
   readonly keyItems: ReadonlySet<string>;
   // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
-  private storyKills = new Map<string, { quest: string; index: number; from?: number }[]>();
+  private storyKills = new Map<string, { quest: string; index: number; from?: number; asks?: number }[]>();
   // Finding 500: actors whose kill only an item of a script asks for (story-kills.json rows with `reward`).
   private rewardKills: ReadonlySet<string> = new Set();
   readonly stashes: ReadonlySet<string>;
@@ -445,6 +448,10 @@ export class ContentTable {
   /** OT3-777: the world-only day counters the scanner marks `day-counter` (WaitOneDay, NarisaAdus,
    *  BolsIndalen, BrynjolfrScript), lowercased, whatever personalDayCounters says. */
   dayCounterScripts: ReadonlySet<string> = new Set();
+  /** Finding 1280: client-class scripts on an object that read the calendar's Day, lowercased. Each notes the day it last
+   *  saw the player (the ring of the Mages Guild's expulsions, Ahnassi, Nibani Maesa, Caius, the innkeepers): with the
+   *  class table off they are filed per character too, or the count starts again at every login. */
+  dayKeeperScripts: ReadonlySet<string> = new Set();
   /** OT3-777: [sharing] personalDayCounters, read at the next setScriptClasses (load sets it first). */
   personalDayCounters = false;
 
@@ -474,6 +481,7 @@ export class ContentTable {
     const storyScripts = new Set<string>();
     const selfKept = new Set<string>();
     const dayCounters = new Set<string>();
+    const dayKeepers = new Set<string>(); // finding 1280
     this.onceHidden = new Map();
     const forgiving = new Set<string>(); // finding 1281
     this.talkGated = new Set();
@@ -491,6 +499,7 @@ export class ContentTable {
       // OT3-681: a LOCAL script (attached to an object): it runs wherever that object's cell is loaded.
       if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) {
         local.add(id.toLowerCase());
+        if (row.run === 'client' && Array.isArray(row.analysis?.globalsRead) && row.analysis.globalsRead.includes('day')) dayKeepers.add(id.toLowerCase());
         carriers.set(id.toLowerCase(), new Set(row.attachedTo.filter((a): a is string => typeof a === 'string').map((a) => a.toLowerCase()))); // OT3-900
       }
       const run = dayCounter && this.personalDayCounters ? 'client' : row?.run;
@@ -569,6 +578,7 @@ export class ContentTable {
     if (onActivate.length > 0) out.worldOnActivate = onActivate;
     this.censusClasses = census;
     this.dayCounterScripts = dayCounters;
+    this.dayKeeperScripts = dayKeepers;
     this.storyGlobalScripts = storyScripts;
     this.selfKeptScripts = selfKept;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
@@ -1057,18 +1067,21 @@ export class ContentTable {
    *  shared, as before, between friends on one quest with the actor, or on any quest when the body carries a quest item
    *  (it may be what they came for). Finding 1181: a friend may not be there yet. A line of a later step counts too, and a
    *  death that writes their stage only `from` a later one on (OnDeath is true once) is no use to them now; of a quest they
-   *  have not begun only when the kill was asked for. Journals keyed lower case. */
-  storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[]): boolean {
+   *  have not begun only when the kill was asked for. Finding 1273: nor does a quest want the death before anybody in it asks
+   *  after it (`asks`): Carnius wants Hroldar dead from CO_9a 50 on, and at 10 only Hroldar can move it. Finding 1284: `wanted`,
+   *  a kill no stage names was asked for all the same (a fighter's own line began the fight, or it makes them a guild's head).
+   *  Journals keyed lower case. */
+  storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[], wanted = false): boolean {
     const id = actor.toLowerCase(), kills = this.storyKills.get(id) ?? [], endings = this.effectTables?.deathEndings;
     const at = (q: string): number => journal[q] ?? 0;
     const on = (j: Readonly<Record<string, number>>, q: string): boolean => j[q] !== undefined && this.effectTables?.questFinishing?.get(q)?.has(j[q]!) !== true;
     const orders = (j: Readonly<Record<string, number>>) => kills.filter((k) => on(j, k.quest) && j[k.quest]! < k.index && j[k.quest]! >= (k.from ?? 0));
-    const asked = fighters.some((f) => orders(f).length > 0);
+    const asked = wanted || fighters.some((f) => orders(f).length > 0);
     const lines = (this.storyTalkRows.get(id) ?? []).filter(([q, lo, hi]) => at(q) <= hi && (at(q) >= lo || on(journal, q) || (asked && journal[q] === undefined)));
     const tooSoon = kills.some((k) => on(journal, k.quest) && at(k.quest) < (k.from ?? 0) && endings?.get(k.quest)?.has(k.index) !== true);
     if (lines.length === 0 && !tooSoon) return false;
-    if (orders(journal).some((k) => fighters.some((f) => on(f, k.quest))
-      || (endings?.get(k.quest)?.has(k.index) !== true && !lines.some(([q, lo]) => q === k.quest && at(q) >= lo)))) return false;
+    if (orders(journal).some((k) => journal[k.quest]! >= (k.asks ?? 0) && (fighters.some((f) => on(f, k.quest))
+      || (endings?.get(k.quest)?.has(k.index) !== true && !lines.some(([q, lo]) => q === k.quest && at(q) >= lo))))) return false;
     if (asked) return true;
     const together = (q: string): boolean => on(journal, q) && fighters.some((f) => on(f, q));
     return (tooSoon || !lines.some(([q]) => together(q))) && !(this.questItemsCarriedBy(id).length > 0 && Object.keys(journal).some(together));
@@ -1259,11 +1272,11 @@ export class ContentTable {
   }
 
   /** OT3-164: the game data's kill stages (tools/scan-quests.mjs story-kills.json). */
-  setStoryKills(table: Record<string, { quest?: string; index?: number; from?: number; reward?: string }[]>): void {
+  setStoryKills(table: Record<string, { quest?: string; index?: number; from?: number; asks?: number; reward?: string }[]>): void {
     this.rewardKills = new Set(Object.entries(table).filter(([, ks]) => ks.some((k) => typeof k?.reward === 'string')).map(([a]) => a.toLowerCase()));
     this.storyKills = new Map(Object.entries(table).map(([a, ks]) =>
       [a.toLowerCase(), ks.flatMap((k) => (typeof k?.quest === 'string' && typeof k.index === 'number' && Number.isFinite(k.index)
-        ? [{ quest: k.quest.toLowerCase(), index: k.index, ...(typeof k.from === 'number' ? { from: k.from } : {}) }] : []))]));
+        ? [{ quest: k.quest.toLowerCase(), index: k.index, ...(typeof k.from === 'number' ? { from: k.from } : {}), ...(typeof k.asks === 'number' ? { asks: k.asks } : {}) }] : []))]));
   }
 
   /** OT3-511: does the game data reach any quest stage through `actor`'s death (a Dead filter, a
@@ -1379,6 +1392,18 @@ export class ContentTable {
     for (const r of rows) {
       if (!Array.isArray(r) || r.length !== 3 || !r.every((x) => typeof x === 'string')) continue;
       if ((r[0] === sp || r[0] === '*') && r[2] === tg && !out.includes(r[1])) out.push(r[1]);
+    }
+    return out;
+  }
+  /** Finding 1375: the actors a dialogue result of `speaker` has cast `spell` at the player
+   *  (dialogueCasts); empty when the data has no such line (or the table predates it). */
+  dialogueCastActors(speaker: string, spell: string): string[] {
+    const sp = speaker.toLowerCase(), id = spell.toLowerCase();
+    const rows = Array.isArray(this.doc.dialogueCasts) ? this.doc.dialogueCasts : [];
+    const out: string[] = [];
+    for (const r of rows) {
+      if (!Array.isArray(r) || r.length !== 3 || !r.every((x) => typeof x === 'string')) continue;
+      if ((r[0] === sp || r[0] === '*') && r[2] === id && !out.includes(r[1])) out.push(r[1]);
     }
     return out;
   }

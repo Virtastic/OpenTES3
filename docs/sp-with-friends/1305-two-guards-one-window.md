@@ -16,4 +16,5 @@
   crime who has already reached you does not join when you resist the first; one still on his way does. The original
   would have him join; it costs the player nothing.
 - **Proof:** Lua runner, the `finding 1305` checks (3 failed first); `worldstate.test.ts` "finding 1305" (failed first:
-  the peer never heard of the fight). Not played. Needs an engine rebake and a server rebuild. Plane OT3-2472.
+  the peer never heard of the fight). `s2133` plays it (two
+  guards, a party friend beside; unrun). Needs an engine rebake and a server rebuild. Plane OT3-2472.

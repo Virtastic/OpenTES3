@@ -373,6 +373,12 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
     mObstacleCheck.update(actor, destination, duration, supportedMovementDirections,
         [&](const osg::Vec3f& to) { return mayStepAsideTo(position, to); });
 
+    // Finding 1232: people who stand in a doorway do not keep it there for good (mwmp/bodypass.hpp). Whoever fights or
+    // hunts somebody is stopped by them, as in the original.
+    if (MWMP::isSimPeer() && mObstacleCheck.isHeldUp() && getTypeId() != AiPackageTypeId::Combat
+        && getTypeId() != AiPackageTypeId::Pursue)
+        MWMP::noteHeldUp(actor.getCellRef().getRefNum());
+
     // Finding 523: it has stepped aside, or has stood before something for as long: from here on a new plan (on the
     // next reaction tick), not a straight line to the next point of the old one, which may lead over an edge. A
     // wanderer makes its own plans, and gives this one up while it steps aside (AiWander::evadeObstacles).

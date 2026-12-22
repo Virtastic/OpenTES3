@@ -13,8 +13,8 @@
   spell's id and the effect's place in it (`mwmp/steadyroll.hpp`): the same on both engines and at every login, spread evenly
   over the range, different between characters. NPCs and single player without a session roll as before.
 - **Not the same as the original game:** one who catches the same disease twice gets the same amount twice.
-- **Open:** an item the player enchanted with a constant effect of a range (Fortify Strength 1 to 25) has the same defect: each
-  engine rolls when it is put on. The fix here does not fit: players put such an item on again until the roll is good.
+- **Since then:** an item the player enchanted with a constant effect of a range had the same defect. This fix does not fit
+  it (players put such an item on again until the roll is good); finding 916 sends the owner's roll instead.
 - **Checked, no defect found by reading:** fixed resistances and weaknesses. Race, birthsign and disease spells are all in the
   record's spellbook, and the simulator's body gets that book.
 - **Proof:** `server/test/diseaseroll1131.test.ts` compiles the rule and pins where the engine asks it; it failed before.

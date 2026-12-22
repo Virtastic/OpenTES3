@@ -39,7 +39,11 @@ M.GLOW_PREFIX = 'mpglow:'
 M.TTL_MARGIN = 2
 M.TTL_MAX = 600
 
--- The record of a spell, enchantment or potion id (nil when none has effects).
+-- The record with the effects of an id the engine names a running effect by (nil when none has any): a spell,
+-- an enchantment, a potion; and (finding 1370) the ITEM for a ring, an amulet, a scroll or a blade, the
+-- ingredient for one eaten. Unknown here, a healing ring healed twice (bars and mirror), and nobody else saw
+-- the Invisibility, Levitate, Light or shield an item gave.
+M.ENCHANTED_TYPES = { 'Book', 'Clothing', 'Weapon', 'Armor' }
 function M.recordOf(core, types, localId)
     local rec
     pcall(function()
@@ -47,7 +51,17 @@ function M.recordOf(core, types, localId)
             or core.magic.enchantments.records[localId]
             or (types.Potion.record and types.Potion.record(localId))
     end)
-    return rec and rec.effects and rec or nil
+    if rec and rec.effects then return rec end
+    for _, name in ipairs(M.ENCHANTED_TYPES) do
+        local T = types[name]
+        local ok, item = pcall(function() return T and T.record(localId) end)
+        if ok and item and type(item.enchant) == 'string' and item.enchant ~= '' then
+            local okE, ench = pcall(function() return core.magic.enchantments.records[item.enchant] end)
+            return okE and ench and ench.effects and ench or nil
+        end
+    end
+    local okI, ingr = pcall(function() return types.Ingredient and types.Ingredient.record(localId) end)
+    return okI and ingr and ingr.effects and ingr or nil
 end
 
 local function effectAt(rec, i)

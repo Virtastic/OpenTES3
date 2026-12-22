@@ -2662,6 +2662,9 @@ local script = {
             -- Backlog 312: the block happened on the peer; this is its sound.
             if type(data.blk) == 'string' then pcall(core.sound.playSound3d, data.blk, self) end
             if type(data.blk) == 'string' then pcall(useLatches.flinch.block) end -- finding 575: and the shield goes up
+            -- Finding 1373: so was the resistance rolled; the original's own words for it.
+            if data.rs == 'self' or data.rs == 'both' then pcall(function() ui.showMessage(core.getGMST('sMagicPCResisted')) end) end
+            if data.rs == 'target' or data.rs == 'both' then pcall(function() ui.showMessage(core.getGMST('sMagicTargetResisted')) end) end
             pcall(function()
                 local d = types.Actor.stats.dynamic
                 -- The blow landed on the peer, so this engine never ran its hit chain: the
@@ -2868,7 +2871,7 @@ local script = {
         end,
         UiModeChanged = function(data)
             core.sendGlobalEvent('mpItemSourceMode', { mode = data.newMode, arg = data.arg }) -- OT3-314
-            if data.newMode == 'Dialogue' and data.arg then dialogueWith = data.arg.id; dialogueGuard = isGuard(data.arg) -- findings 563, 1305
+            if data.newMode == 'Dialogue' and data.arg then dialogueWith = data.arg.id; dialogueGuard = isGuard(data.arg); mp.set('talkWith', tostring(dialogueWith)) -- findings 563, 1305
             elseif data.newMode ~= 'Dialogue' and not GOLD_SERVICE_MODES[data.newMode or ''] then dialogueWith = nil end
             -- OT3-1435: A CONVERSATION IS THE PLAYER'S OWN ACT. The post-login restore hold
             -- (global.lua restorePositionTick, 8 s) let go only on a movement key or a script's

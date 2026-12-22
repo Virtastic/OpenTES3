@@ -27,8 +27,8 @@ test('a devicePixelRatio change re-runs the resize path (finding 241)', { skip: 
       return { addEventListener: (_: string, h: () => void) => e.hs.add(h), removeEventListener: (_: string, h: () => void) => e.hs.delete(h) };
     },
   };
-  let n = 0;
-  ctx.omwWatchDpr!(win, () => { n++; });
+  let n = 0, tick = () => {};
+  ctx.omwWatchDpr!({ ...win, get devicePixelRatio() { return win.devicePixelRatio; }, setInterval: (f: () => void) => { tick = f; } }, () => { n++; });
   assert.equal(queries.length, 1);
   assert.equal(queries[0]!.q, '(resolution: 1.5dppx)');
   win.devicePixelRatio = 1; // dragged to the 100% monitor
@@ -39,5 +39,9 @@ test('a devicePixelRatio change re-runs the resize path (finding 241)', { skip: 
   win.devicePixelRatio = 2;
   for (const h of [...queries[1]!.hs]) h();
   assert.equal(n, 2, 'and the next move is seen too');
+  tick();
+  assert.equal(n, 2, 'told once');
+  win.devicePixelRatio = 1; tick(); tick();
+  assert.equal(n, 3, 'finding 1318: the ratio changed and the browser sent no event');
   srcMatch(html, /omwWatchDpr\(window, function\(\)\{ window\.dispatchEvent\(new Event\('resize'\)\); \}\);/);
 });

@@ -105,6 +105,9 @@ export const FORK_FELL_TEXT = msg('srv.fork.fell');
 /** OT3-363: how long a dropped fight's opponent keeps its wounds for the attacker who returns. */
 export const WOUND_KEEP_MS = 5 * 60_000;
 const MAX_WOUNDS = 2048;
+/** Finding 1360: a walking copy nobody has ordered anywhere for this long gives its slot back. Longer than any
+ *  pause between two legs of a scripted walk (Galbedir's is 30 s, a tracker waits for who lags behind). */
+export const WALK_QUIET_MS = 10 * 60_000;
 export const FORK_REFUSED_TEXT = msg('srv.fork.refused');
 const CONTENT_REF = /^c:\d+:\d+$/;
 /** How long a refused (capped) fork keeps the attacker from being told again. */
@@ -125,6 +128,9 @@ export interface ForkRequest {
    *  vanilla getActorsSidingWith) and joins the attacker's running fork of `allyOf` to come to
    *  its aid, as vanilla actorAttacked pulls a victim's siders into the fight. Never starts a fork. */
   allyOf?: string;
+  /** Finding 1360: no fight: a script of `playerId` sends the NPC for a walk (AiTravel, core/scriptorders.ts). The
+   *  copy walks for them; everybody else keeps the one at its post. */
+  walk?: boolean;
 }
 
 export interface ForkPlayer { id: number; charId: string; cellKey?: string; system?: boolean; bot?: boolean; accountKey?: string; pose?: { x: number; y: number; z: number } }
@@ -158,6 +164,8 @@ export interface Fork {
   joined?: Set<string>;
   /** Finding 685: members standing near the fight in a world that does not hold its copies, since when. */
   apart?: Map<string, number>;
+  /** Finding 1360: it began as a walk, no fight; when its people last ordered it somewhere. */
+  walk?: { orderedAt: number };
 }
 
 export type ForkOutcome = 'forked' | 'already' | 'capped' | 'unlicensed' | 'not_forkable' | 'no_player' | 'refused';
@@ -198,8 +206,14 @@ export interface ForkDeps {
   holderOf?(cellKey: string): number | undefined;
   /** Re-files a copy under another phase of the cell (worldstate.ts; escort.ts uses the same). */
   rehomeVariant?(peerId: number, fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string): boolean;
+  /** Finding 1360: may one more walk have a copy in this cell (fights need theirs more)? Absent = always. */
+  walkRoom?(cellKey: string): boolean;
+  /** Finding 1360: where the copy was last seen. */
+  variantPose?(cellKey: string, refKey: string, phase: string): { x: number; y: number; z: number; rotZ: number } | undefined;
+  /** Finding 1360: does the copy fight now? */
+  variantFights?(cellKey: string, refKey: string, phase: string): boolean;
   /** Is there a peer phase slot for a new key in this cell? Absent = always. */
-  hasRoom?(cellKey: string): boolean;
+  hasRoom?(cellKey: string, walk?: boolean): boolean;
   requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number; seed?: VariantStats } & BlowOpts & ForeignOpts): { ok: boolean; reason?: string };
   /** OT3-540: does the replayed first blow commit the assault crime ([phases] forkAssaultCrime)?
    *  Absent = true, vanilla: the victim (and anyone of its phase) reports it. */
@@ -327,7 +341,7 @@ export class PhaseForks {
     if (!CONTENT_REF.test(req.refKey)) { count('refused_not_content'); return 'not_forkable'; }
     const rid = req.recordId?.toLowerCase();
     const story = rid !== undefined && this.deps.isStory(rid);
-    if (story && !this.deps.licensed(p, rid)) {
+    if (story && !req.walk && !this.deps.licensed(p, rid)) {
       if (this.deps.storyUnlicensed?.() !== true) { count('refused_unlicensed'); return 'unlicensed'; }
       count('story_unlicensed'); // OT3-644: their own world's story actor, theirs to kill
     }
@@ -349,10 +363,14 @@ export class PhaseForks {
       // retag yet. Keep the variant fighting them; nothing else to do.
       const f = this.forks.get(cur.id);
       if (f && f.actors.get(req.refKey)?.state === 'live' && this.deps.variantState(f.cellKey, req.refKey, f.phase) === 'live') {
+        if (req.walk) return 'already';
         this.deps.requestVariant(f.cellKey, req.refKey, f.phase, { combat: p.id });
         count('already');
         return 'already';
       }
+    } else if (req.walk && stands(req.cellKey, cur)) {
+      // Finding 1360: whoever stands there for them can be sent for a walk, one their quest brought in too: everybody
+      // at that stage sees the same one.
     } else if (layer(cur, 'enabled') && stands(req.cellKey, cur)) {
       // THEIR OWN QUEST BROUGHT X IN (an `enabled` fact: capture.ts files it only over a base that
       // has X disabled). Nobody outside their phase sees X, so there is no bystander to keep out
@@ -384,24 +402,28 @@ export class PhaseForks {
 
     // OT3-540/547: a blow (not a script's StartCombat) is the player striking first; the new
     // variant replays it, with the assault report unless [phases] forkAssaultCrime is off.
+    const foe = req.walk ? {} : { combat: p.id };
+    if (req.walk && this.deps.walkRoom?.(req.cellKey) === false) return this.capped(p, req, 'walks');
+    const mayJoin = (f: Fact | undefined): boolean => (req.walk ? stands(req.cellKey, f) && f?.t !== 'forked' : standsAsShared(f, req.cellKey));
     const blow: BlowOpts = req.blow === true && req.allyOf === undefined ? { struck: p.id, crime: this.deps.assaultCrime?.() ?? true } : {};
     // OT3-270: already fighting in a fork here -> this actor joins it (same id, same key).
     if (running && this.deps.keyOf(world, req.cellKey) === running.phase) {
-      const join = running.members.filter((c) => standsAsShared(this.deps.facts(c, req.cellKey)?.[req.refKey], req.cellKey) || c === world);
+      const join = running.members.filter((c) => mayJoin(this.deps.facts(c, req.cellKey)?.[req.refKey]) || c === world);
       if (!this.deps.writeFacts(join, req.cellKey, req.refKey, { t: 'forked', id: running.id })) {
         this.rollback(join, req.cellKey, req.refKey, running.id);
         count('refused_write');
         return 'refused';
       }
-      this.deps.beforeFight?.(p, actorId);
+      if (!req.walk) this.deps.beforeFight?.(p, actorId);
       const weaken = this.deps.weaken?.(actorId, running.members); // OT3-900
-      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...blow, ...this.poseOf(cur), ...this.seeded([p.charId, ...running.members], req), ...(weaken ? { weaken } : {}) });
+      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { ...foe, ...blow, ...this.poseOf(cur), ...this.seeded([p.charId, ...running.members], req), ...(weaken ? { weaken } : {}) });
       if (!v.ok) { this.rollback(join, req.cellKey, req.refKey, running.id); return this.capped(p, req, v.reason ?? 'variant_refused'); }
       running.actors.set(req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live' });
       count(req.allyOf !== undefined ? 'ally_joined' : 'joined');
       log('info', 'phase.fork_joined', { id: running.id, cellKey: req.cellKey, refKey: req.refKey, refId: actorId ?? null, phase: running.phase,
         ...(req.allyOf !== undefined ? { allyOf: req.allyOf } : {}) });
-      this.deps.onForked?.(p, req.cellKey, req.refKey);
+      if (!req.walk) { this.deps.onForked?.(p, req.cellKey, req.refKey); }
+      if (running.walk) running.walk.orderedAt = this.now();
       return 'forked';
     }
 
@@ -414,10 +436,10 @@ export class PhaseForks {
     // stands in); an attacker with a story of their own about X (they killed X long ago and now help
     // a friend) fights beside them and keeps it.
     const members = [p.charId, world, ...listed].filter((c) => c === world
-      || (wanted(c) === mine && standsAsShared(this.deps.facts(c, req.cellKey)?.[req.refKey], req.cellKey)));
+      || (wanted(c) === mine && mayJoin(this.deps.facts(c, req.cellKey)?.[req.refKey])));
     const uniq = [...new Set(members)];
 
-    if (this.deps.hasRoom && !this.deps.hasRoom(req.cellKey)) return this.capped(p, req, 'budget');
+    if (this.deps.hasRoom && !this.deps.hasRoom(req.cellKey, req.walk === true)) return this.capped(p, req, 'budget');
     const id = randomBytes(6).toString('hex');
     if (!this.deps.writeFacts(uniq, req.cellKey, req.refKey, { t: 'forked', id })) {
       this.rollback(uniq, req.cellKey, req.refKey, id);
@@ -426,26 +448,31 @@ export class PhaseForks {
     }
     const phase = this.deps.keyOf(world, req.cellKey);
     if (phase === undefined) { this.rollback(uniq, req.cellKey, req.refKey, id); return this.capped(p, req, 'not_admitted'); }
-    this.deps.beforeFight?.(p, actorId);
+    if (!req.walk) this.deps.beforeFight?.(p, actorId);
     const weaken = this.deps.weaken?.(actorId, uniq); // OT3-900
-    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { combat: p.id, ...blow, ...this.poseOf(cur), ...this.seeded([p.charId, ...uniq], req), ...(weaken ? { weaken } : {}) });
+    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { ...foe, ...blow, ...this.poseOf(cur), ...this.seeded([p.charId, ...uniq], req), ...(weaken ? { weaken } : {}) });
     if (!v.ok) {
       this.rollback(uniq, req.cellKey, req.refKey, id);
       // A cell with MAX_VARIANTS_PER_CELL forks already is as full as a capped budget.
       return this.capped(p, req, v.reason ?? 'variant_refused');
     }
-    this.forks.set(id, { id, cellKey: req.cellKey, phase, members: uniq, attacker: p.id, begunBy: p.charId, since: this.now(),
+    this.forks.set(id, { id, cellKey: req.cellKey, phase, members: uniq, attacker: p.id, begunBy: p.charId, since: this.now(), ...(req.walk ? { walk: { orderedAt: this.now() } } : {}),
       actors: new Map([[req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live' }]]),
       // Finding 685: an anchor who is not in the fight (away from the keyboard, or just gone) only lends
       // it their world: out of it when they leave (gather), or the others' kill was theirs too.
       ...(listed.includes(world) || world === p.charId ? {} : { joined: new Set([world]) }) });
     count('forked');
-    log('info', 'phase.fork', { id, cellKey: req.cellKey, refKey: req.refKey, refId: actorId ?? null, phase, attacker: p.id, members: uniq.length });
-    this.deps.onForked?.(p, req.cellKey, req.refKey);
+    log('info', 'phase.fork', { id, cellKey: req.cellKey, refKey: req.refKey, refId: actorId ?? null, phase, attacker: p.id, members: uniq.length, ...(req.walk ? { walk: true } : {}) });
+    if (!req.walk) this.deps.onForked?.(p, req.cellKey, req.refKey);
     return 'forked';
   }
 
   private capped(p: ForkPlayer, req: ForkRequest, why: string): ForkOutcome {
+    if (req.walk) { // the shared one walks, as before finding 1360: nothing is lost, nothing is said
+      metrics.phaseForks.inc({ result: 'walk_capped' });
+      log('info', 'phase.walk_capped', { cellKey: req.cellKey, refKey: req.refKey, player: p.id, why });
+      return 'capped';
+    }
     metrics.phaseForks.inc({ result: 'capped' });
     census('fork_refused', { why, cell: req.cellKey, record: req.recordId }); // OT3-440 / OT3-400
     metrics.phaseForkCapped.inc({ why });
@@ -458,6 +485,27 @@ export class PhaseForks {
     }
     if (this.told.size > 1024) for (const [k, at] of this.told) if (at <= now - TELL_EVERY_MS) this.told.delete(k);
     return 'capped';
+  }
+
+  /** Finding 1360: the copy got another order from its people: the walk goes on. */
+  walkOrdered(cellKey: string, refKey: string, phase: string): void {
+    const f = this.find(cellKey, refKey, phase);
+    if (f?.walk) f.walk.orderedAt = this.now();
+  }
+
+  /** Finding 1360: the walk of (cellKey, refKey) that `charId` is in is over: what comes next (it follows them, it
+   *  leaves the cell) begins where the copy was last seen. Undefined = no walk of theirs, or it has become a fight. */
+  endWalk(charId: string, cellKey: string, refKey: string, why: string): { pose?: { x: number; y: number; z: number; rotZ: number } } | undefined {
+    const fact = this.deps.facts(this.deps.worldOf?.(charId, cellKey) ?? charId, cellKey)?.[refKey];
+    const f = fact?.t === 'forked' ? this.forks.get(fact.id) : undefined;
+    const a = f?.actors.get(refKey);
+    if (!f?.walk || a?.state !== 'live' || this.deps.variantFights?.(cellKey, refKey, f.phase) === true) return undefined;
+    const pose = this.deps.variantPose?.(cellKey, refKey, f.phase);
+    this.deps.retireVariant(cellKey, refKey, f.phase, why);
+    a.state = 'gone';
+    if ([...f.actors.values()].some((x) => x.state === 'live')) this.release(f, a);
+    else this.finish(f, why);
+    return pose ? { pose } : {};
   }
 
   /** Clears the fork fact `id` wherever it is still held among `charIds`. */
@@ -782,6 +830,14 @@ export class PhaseForks {
     this.gather();
     this.readHealth();
     for (const f of [...this.forks.values()]) {
+      if (f.walk && this.now() - f.walk.orderedAt >= WALK_QUIET_MS) {
+        const live = [...f.actors.values()].filter((a) => a.state === 'live');
+        if (!live.some((a) => this.deps.variantFights?.(f.cellKey, a.refKey, f.phase) === true)) {
+          for (const a of live) { this.deps.retireVariant(f.cellKey, a.refKey, f.phase, 'walk_quiet'); a.state = 'gone'; n++; }
+          this.finish(f, 'walk_quiet');
+          continue;
+        }
+      }
       let changed = false;
       for (const a of f.actors.values()) {
         if (a.state !== 'live') continue;
@@ -805,7 +861,7 @@ export class PhaseForks {
         const gone = [...f.actors.values()].filter((x) => x.state === 'gone');
         if (gone.length) {
           const wounded = gone.map((x) => this.keepWounds(f, x)).some(Boolean);
-          for (const m of this.deps.online()) {
+          if (!f.walk || wounded) for (const m of this.deps.online()) { // finding 1360: a walk is over, no fight
             if (!f.members.includes(m.charId) || m.system === true || m.bot === true) continue;
             this.deps.tell?.(m.id, wounded ? (this.deps.fell?.(m.id) ? FORK_FELL_TEXT : FORK_ENDED_WOUNDED_TEXT) : FORK_ENDED_TEXT);
           }

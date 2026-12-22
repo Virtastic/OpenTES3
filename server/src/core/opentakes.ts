@@ -15,7 +15,11 @@
 //
 // The same page may come back with the item after all (the answer arrived, the report did not): its replayed
 // report, or its first declaration, files the take again.
+//
+// A SERVER KILLED OUTRIGHT runs no session's end. The open content takes stand in the character's record too
+// (PlayerDoc.openTakes), written in the same commit as the take itself: the next login settles them by the pack.
 import type { Player } from './players';
+import type { SavedTake } from '../persist/playerstore';
 
 export const SETTLE_MS = 10_000;
 const MAX_OPEN = 64;
@@ -26,7 +30,9 @@ export interface OpenTake {
   n: number;
   base: number; // how many the pack held when it was taken
   at: number;
-  /** A content item: takes the record of the take back, and files it again. */
+  /** A content item: where it lay; and what takes the record of the take back, and files it again. */
+  cell?: string;
+  ref?: string;
   undo?: () => void;
   redo?: () => void;
 }
@@ -94,9 +100,27 @@ export function closeTakes(p: Player, inv: () => { id: string; n: number }[]): {
     if (row) row.n += missing; else pack.push({ id: t.id, n: missing });
     out.back.push(t.id.toLowerCase());
   }
-  if (kept.length) {
-    if (undone.size >= MAX_UNDONE) undone.delete(undone.keys().next().value!);
-    undone.set(p.charId, kept);
-  }
+  remember(p.charId, kept);
   return out;
+}
+
+function remember(charId: string, list: OpenTake[]): void {
+  if (!list.length) return;
+  if (undone.size >= MAX_UNDONE) undone.delete(undone.keys().next().value!);
+  undone.set(charId, [...(undone.get(charId) ?? []), ...list].slice(-MAX_OPEN));
+}
+
+/** The open content takes as the record holds them; undefined when none. */
+export function savedTakes(p: Player): SavedTake[] | undefined {
+  const out: SavedTake[] = [];
+  for (const t of p.openTakes ?? []) if (t.cell !== undefined && t.ref !== undefined) out.push({ c: t.cell, r: t.ref, id: t.id, n: t.n, b: t.base });
+  return out.length ? out : undefined;
+}
+
+/** A login finds takes a killed server left open: those the recorded pack does not show did not happen. */
+export function resumeTakes(charId: string, left: readonly OpenTake[], inv: readonly { id: string; n: number }[]): string[] {
+  const lost = left.filter((t) => inv.filter((i) => takeKey(i.id) === takeKey(t.id)).reduce((a, i) => a + i.n, 0) < t.base + t.n);
+  for (const t of lost) t.undo?.();
+  remember(charId, lost);
+  return lost.map((t) => t.id);
 }

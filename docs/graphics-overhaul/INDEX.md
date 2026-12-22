@@ -3,37 +3,33 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
-## Status (pass 324, 2026-12-22, branch `ot3-fan-hf15scen` at `2b26fc11b`)
+## Status (pass 325, 2026-12-22, branch `ot3-fan-hf15scen` at `ceaf66b4f`)
 
 - **Live:** hotfix 13 (`541aa95e601e`), WebGPU by default.
-- **Being proven:** `2e333f582`, through the night; before it `0bc4bf81a`. 21 scenarios have passed on it, 5 failed, none of the 5 about the picture (19:25 UTC). The scenarios that judge graphics come last. `0bc4bf81a` did have
-  two missing shaders (world map, after a teleport); that is fixed and not seen again ([`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md), section 5).
-- **In code, not baked:** lamp light, soft skin on low, lamp-aimed shadows, contact shadows, moonlight, distant land, sea wind, shore, stars, plants in the wind, grass tint; voices, music and sounds that never block, travel fetched ahead, graphics time on WebGPU,
-  draws kept from frame to frame (OT3-2234, 2246, 2250), no second linking of shaders (OT3-2219), graphics memory given back (OT3-2207).
-- **Ready as tested drafts** (`~/opentes3-work/gfx-diffs-combined/`, table "Pass 324" in its README): files in small bites, own grain, smoke that is dark at night, a doll without stairs, a counter for hidden shader links.
-- **New code for the Christmas release stops on 24 December, 12:00 UTC.** After it: [`roadmap-after-christmas.md`](roadmap-after-christmas.md), twelve steps.
-- **Decisions waiting:** ten, in plain words at the top of [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md). New: row 47 should be taken back, rows 69 and 70.
+- **Looked at this pass:** the real pictures of s2005, s2009 and s2145 (the original beside our three tiers): [`pictures-2026-12-22.md`](pictures-2026-12-22.md).
+- **Must be in the Christmas release:** the white minimap (OT3-2521). It would stay in players' saves.
+- **Ready as tested drafts** (`~/opentes3-work/gfx-diffs-combined/`, table "Pass 325" in its README): see ranks 1 to 5 and 7. None has been seen in the game.
+- **New code for the Christmas release stops on 24 December, 12:00 UTC.** The roadmap after it is ordered, each step with its own agent: [`roadmap-after-christmas.md`](roadmap-after-christmas.md).
+- **Decisions waiting:** in plain words at the top of [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md). New: the legal part of row 66, and row 71.
 
 ## 1. Open top 10
 
-Order: stability on WebGPU first (a failure there is a blank world), then what live data shows players wait for, then looks, cheap and visible ones first.
+Order: faults that everybody sees first, then faults in some weather or place, then what has no agent yet. The ordered roadmap (play order, light in rooms, smooth edges, ghosts, low looks, weather, windows, far shapes, mesh faults, relief, rounder shapes) is not listed again.
 
 | # | item | what players get | effort | state | note |
 |---|---|---|---|---|---|
-| 1 | **Prove the WebGPU set** on the next bake | a world that always draws | running | `2e333f582`, then a bake with OT3-2219 and OT3-2234 | [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) |
-| 2 | **A blocked read asks for its own bytes first** (OT3-2209) | shorter freezes when something new comes into view | 1 day to land and watch | **draft, tested**; page only, `?sfsfirst=0` | [`loading-archive-order.md`](loading-archive-order.md) step 4 |
-| 3 | **Smoke that is dark at night** (OT3-1296) | towns at night and at sunset look right | landed | **in code, on** (yes, 2026-12-22); rebake, pictures of s2009 | [`what-players-see-up-close.md`](what-players-see-up-close.md) 1 |
-| 4 | **Doll without stairs** (OT3-1519) | the picture every player opens all the time | an hour to land | **draft, tested**; rebake | [`what-players-see-up-close.md`](what-players-see-up-close.md) 2 |
-| 5 | **Archives in play order** (OT3-2208), with a new first-download list | first loads in a quarter of the time (bench) | half a day, one recording, a release | tool written; row 66 | [`loading-archive-order.md`](loading-archive-order.md) |
-| 6 | **Read graphics time** (OT3-1893), and the size of the picture beside it | nothing by itself; until then every look's cost is a guess | one s989 run, one log query, an hour for the size | in code, not baked | [`webgpu-gpu-time.md`](webgpu-gpu-time.md) |
-| 7 | **Own grain up close** (OT3-2213) | wood, stone and ground without blur | 1 day to land and tune | **draft, tested**, off; row 67 | [`textures-sharper-up-close.md`](textures-sharper-up-close.md) |
-| 8 | **The before and after pictures** (s2005, s2009), then rows 60-63 and 65 | moonlight, a sea with weather, rooms on low | two runs, five answers | in code, off | [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md) |
-| 9 | **Upstream's Lua and Bullet savings** (OT3-2211, OT3-2212) | smoother towns, most with friends (upstream's figures, none of ours) | land a draft; 2 days by hand | `up-5506-lua.diff`; exact plan for Bullet | [`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md) |
-| 10 | **Clean ghosts** (TR1, TR2) | a friend at another stage of a quest is one clear shape in their own colours | 2-3 days | designed | [`actors-translucency-invisibility-chameleon-ghosts.md`](actors-translucency-invisibility-chameleon-ghosts.md) |
+| 1 | **The map without haze** (OT3-2521) | a minimap one can read on high and mid | an hour to land | **draft, tested**; rebake; release blocker | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 3 |
+| 2 | **Bloom without the plain sky** (OT3-2522) | brown trunks and green leaves by day, not grey ones | an hour to land | **draft, tested**; rebake and shader bake | same, 3 |
+| 3 | **The figure without the weather** (OT3-2527) | the inventory looks the same in an ash storm | an hour to land | **draft, tested**; rebake | same, 4 |
+| 4 | **No occlusion over fog** (OT3-2495) | no dark bands on trunks in fog | an hour to land | **draft, tested**; rebake and shader bake | same, 2 |
+| 5 | **Sharp letters on 4K** (OT3-1521) | text and icons at the screen's own sharpness | an hour to land, one picture pair | **draft, tested**; rebake | [`ui-hidpi-gui-scale-text-icons.md`](ui-hidpi-gui-scale-text-icons.md) |
+| 6 | **Calm water without surf** (OT3-2528) | a still creek at Seyda Neen | half a day | idea: tie the foam to the wind | same as 1, 3 |
+| 7 | **Fog once, not twice, on the water's bottom** (OT3-1541) | clearer shallows in mist | an hour, one picture pair | **draft, tested**; rebake | same as 1, 4 |
+| 8 | **Grass that draws right** (OT3-2494) | only then can grass be judged | open | cause unknown; one WebGL2 picture is next | same as 1, 2 |
+| 9 | **Windows that glow at night** (OT3-1245) | towns that look lived in | not estimated | designed; window list exists | same as 1, 5 |
+| 10 | **Clouds sharp at the horizon** (OT3-1292), then without a pattern (OT3-1303) | a calmer sky | an hour for the first part | first part **draft, tested**; rebake | same as 1, 5 |
 
-**Moved since pass 323, and why.** Files in small bites 6 -> 2: 75% of live frames of 0.2 s or more happen while the game waits for a file, 6% while a shader is made (measured), and the draft cuts the middle wait from 0.44 to 0.07 s on the bench at 50 Mbit/s.
-In: smoke (3) and doll (4), small, visible to all, ready. In: ghosts (10). Archives 2 -> 5: still the largest gain for new players, but it waits for an answer and shares its effect with rank 2. Grain stays 7 with a draft in place of a design. Upstream 5 -> 9: physics after the release.
-**Out:** low tier at 30 fps (step 8 of the roadmap; it needs rank 6 first), memory measured again (OT3-2207 and OT3-1137 took it over: the 5 s line now has `gpuMb`), shaders per cell (6% of the long frames).
+**Moved since pass 324, and why.** The pictures decide the order now. Out, because each has its own agent: files in small bites, smoke, doll, archives, grain, graphics time, ghosts, upstream's savings, the WebGPU proof. The before and after pictures are judged.
 
 ## 1a. Live / shipping (no decision left)
 
@@ -66,7 +62,7 @@ Older summaries: [`SUMMARY-2026-12.md`](SUMMARY-2026-12.md) (passes 42-75), [`ST
 | Water | [`upstream-refraction-rtt-removal.md`](upstream-refraction-rtt-removal.md), [`water-interior-fake-sun-glint-lamps.md`](water-interior-fake-sun-glint-lamps.md), [`water-sky-only-reflection-rtt.md`](water-sky-only-reflection-rtt.md) | [`water-ashmire-mud-pools-bubbles.md`](water-ashmire-mud-pools-bubbles.md), `archive/water-reflection-shore.md`, `archive/water-absorption-caustics-regions.md`, `archive/water-ripples-wakes-splashes.md`, `archive/water-falls-fountains-mist.md`, `archive/underwater-view-diving.md` |
 | Sky / weather | [`sky-time-of-day-colour-curves.md`](sky-time-of-day-colour-curves.md), [`renderer-pair-sky-band-decision.md`](renderer-pair-sky-band-decision.md), [`sky-weather-tiers-and-shared-sky.md`](sky-weather-tiers-and-shared-sky.md) | [`solstheim-look.md`](solstheim-look.md), `archive/sky-weather-sunglare-particles.md`, `archive/sky-scattering-from-weather-colours.md`, `archive/night-sky-moons-stars.md`, `archive/fog-exterior-aerial-weather.md`, `archive/weather-overcast-light-cloud-shadows.md`, `archive/rain-storm-wet-world-lightning.md`, `archive/storms-ash-blight-particles-veils.md` |
 | Materials, meshes, terrain, effects | [`what-players-see-up-close.md`](what-players-see-up-close.md) (pass 324), [`materials-what-retail-leaves-out.md`](materials-what-retail-leaves-out.md) (every default a path fills in, OT3-2450), [`terrain-composite-map-lod-border.md`](terrain-composite-map-lod-border.md), [`terrain-texture-transitions-height-blend.md`](terrain-texture-transitions-height-blend.md), [`textures-web-formats-replacers-roadmap.md`](textures-web-formats-replacers-roadmap.md) (pass 265: formats, licences, ranked plan) | [`paging-lamps-banners-beyond-active-grid.md`](paging-lamps-banners-beyond-active-grid.md), [`renderer-msaa-alpha-test-foliage.md`](renderer-msaa-alpha-test-foliage.md), [`renderer-atlas-shared-state-black-holes.md`](renderer-atlas-shared-state-black-holes.md), [`s992-black-land-4af9ae17.md`](s992-black-land-4af9ae17.md), actors (`actors-*.md`, [`animation-smooth-transitions-blending.md`](animation-smooth-transitions-blending.md)), effects (`effects-*.md`), `archive/materials-*.md`, `archive/meshes-*.md`, `archive/textures-*.md`, `archive/particles-lighting-classes-glow-census.md`, look plans `look-OT3-*-plan.md` |
-| Post-processing (AA, tone, HDR) | `archive/post-tonemap-bloom-grading.md`, `archive/post-antialiasing.md` | `archive/post-ssao-sharpen.md`, `archive/aa-release-5-measured.md`, UI sharpness: [`ui-hidpi-gui-scale-text-icons.md`](ui-hidpi-gui-scale-text-icons.md), [`ui-inventory-doll-hidpi-aliasing.md`](ui-inventory-doll-hidpi-aliasing.md), [`ui-world-map-blocky-coast.md`](ui-world-map-blocky-coast.md) |
+| Post-processing (AA, tone, HDR) | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) (bloom, colour against the original), [`day-paler-than-the-original.md`](day-paler-than-the-original.md) (why our noon is paler, OT3-2529), `archive/post-tonemap-bloom-grading.md`, `archive/post-antialiasing.md` | `archive/post-ssao-sharpen.md`, `archive/aa-release-5-measured.md`, UI sharpness: [`ui-hidpi-gui-scale-text-icons.md`](ui-hidpi-gui-scale-text-icons.md), [`ui-inventory-doll-hidpi-aliasing.md`](ui-inventory-doll-hidpi-aliasing.md), [`ui-world-map-blocky-coast.md`](ui-world-map-blocky-coast.md) |
 | Performance / telemetry | [`perf-s90-draw-attribution.md`](perf-s90-draw-attribution.md), [`live-telemetry-2026-12-04.md`](live-telemetry-2026-12-04.md), [`cell-crossing-hitches.md`](cell-crossing-hitches.md) | per-frame CPU bundle: [`perf-webgl2-uniform-apply-walk.md`](perf-webgl2-uniform-apply-walk.md), [`perf-osg-refcount-mutex-stale-builder.md`](perf-osg-refcount-mutex-stale-builder.md), [`perf-osg-stategraph-light-churn.md`](perf-osg-stategraph-light-churn.md), [`perf-webgpu-bindresources-same-graph.md`](perf-webgpu-bindresources-same-graph.md), [`perf-webgl2-glue-per-call-overhead.md`](perf-webgl2-glue-per-call-overhead.md), [`perf-webgpu-draw-timers-in-production.md`](perf-webgpu-draw-timers-in-production.md), [`perf-ico-flush-deleted-gl-objects.md`](perf-ico-flush-deleted-gl-objects.md), [`perf-osg-patch-bundle-fl1-sg2-ua1b.md`](perf-osg-patch-bundle-fl1-sg2-ua1b.md); [`perf-low-tier-budget-review.md`](perf-low-tier-budget-review.md), [`perf-local-map-rtt-cell-crossing.md`](perf-local-map-rtt-cell-crossing.md), [`perf-webgpu-s994-far-shore-frame.md`](perf-webgpu-s994-far-shore-frame.md), [`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md), `archive/perf-cpu-draw-calls.md`, `archive/perf-low-tier-laptops.md` |
 | Memory / loading | [`first-boot.md`](first-boot.md) (page load to the Seyda Neen dock, low-end), [`memory-budget.md`](memory-budget.md), [`perf-memory-loading-caches.md`](perf-memory-loading-caches.md), [`loading-cell-travel-transitions.md`](loading-cell-travel-transitions.md) | `archive/perf-memory-gpu-budget.md`, `archive/loading-first-look.md`, [`demo-path.md`](demo-path.md) |
 | Audio | [`audio-web.md`](audio-web.md) | [`perf-webaudio-listener-fanout.md`](perf-webaudio-listener-fanout.md) |
@@ -81,7 +77,9 @@ Older summaries: [`SUMMARY-2026-12.md`](SUMMARY-2026-12.md) (passes 42-75), [`ST
 | WebGPU float32-filterable | [`webgpu-float32-filterable.md`](webgpu-float32-filterable.md) (pass 273: no shipped 32f texture; latent hole guarded by draft f32filt.diff, P3) | |
 | Process | [`first-boot.md`](first-boot.md) (first impression), [`SESSION-LOG.md`](SESSION-LOG.md) (newest passes, queue), [`SESSION-LOG-ARCHIVE.md`](SESSION-LOG-ARCHIVE.md) (passes 1-25) | [`stranded-work-audit.md`](stranded-work-audit.md), [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md), [`STANDING-INSTRUCTIONS.md`](STANDING-INSTRUCTIONS.md) |
 
-### Pass summaries 293 to 324, newest first
+### Pass summaries 293 to 325, newest first
+
+**The real pictures judged, the cameras beside the main view (pass 325):** [`pictures-2026-12-22.md`](pictures-2026-12-22.md) (light, outdoors, the original beside ours, five side cameras, next ideas). Found: the white minimap, bloom's grey veil, the dark figure in storms, occlusion over fog, broken grass, surf on still water.
 
 **What players see up close, five drafts, a roadmap (pass 324):** [`what-players-see-up-close.md`](what-players-see-up-close.md) (spells, blood, glow, ghosts, fog of war, fire and smoke, indoor god rays, doll, faces, hands, text: one verdict each), [`roadmap-after-christmas.md`](roadmap-after-christmas.md), [`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md) (Bullet, file by file), [`loading-archive-order.md`](loading-archive-order.md) step 4 (measured on the bench), [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) (what a long frame waits for), [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) section 5 (frame times corrected, s1726 explained).
 

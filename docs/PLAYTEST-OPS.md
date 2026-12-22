@@ -99,6 +99,16 @@ Look first (`/quest <player> <questId>`, `/facts <player>`), then act. `/quest s
 | Still a wolf after the Ring of Hircine (594); half the health since then (595); a stat above 110 cut (360) | `/restore` to before it, within 7 days. After that nothing puts it back |
 | The colony moved past an open job (468); a creature merchant was led away (881) | no command. Write it down for the maintainer |
 
+## Quests that stop with `[sharing] scriptClasses` off (OT3-2531)
+
+With the switch off no quest script can send a person walking or raise the dead, so Raven Rock stops for both sides
+(Uryn Maren never walks to his ore: CO_6 for Falco, CO_6a for Carnius, and no later errand of the colony opens) and the
+Rite of the Wolf Giver never cures the werewolf (BM_WolfGiver stays at 110).
+Three more quests can only be lost: the hunt with Rolf Long-Tooth (BM_BearHunt1, 105 at daybreak), the Shrine of the Dead
+(TR_ShrineDead, 110, once Urvel Dulni is dead) and the watch on Taren Andoren (MS_Adulterer, never 150).
+After those losses both main quests still go on, and Karrod's duel (TR_Champion) can be won by striking him first; all of this is
+read from the game's scripts and dialogue, not played with the switch off.
+
 ## Checks: observe or enforce for the 2026-11-16 playtest (OT3-389)
 
 Decided under OT3-313: an honest tester refused, snapped back or kicked costs more than a cheat

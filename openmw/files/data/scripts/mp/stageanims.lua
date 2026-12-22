@@ -34,7 +34,7 @@ end
 -- A relog into the chamber loads the cell BEFORE MP_JournalSync restores the journal, so the first
 -- onObjectActive always reads stage 0 (proof 13: s1579 logged no hold at all). M.recheck(), called
 -- once the journal is synced, runs them again.
-local waiting = {}
+local waiting = {} -- by id: every handle the engine hands out is a new one (OT3-2543)
 
 local function lower(s) return type(s) == 'string' and string.lower(s) or nil end
 
@@ -74,8 +74,8 @@ function M.onObjectActive(obj, known)
         local k = known and tonumber(known(q)) or 0
         return math.max(st, k or 0)
     end)
-    if not group then waiting[obj] = true; return false end
-    waiting[obj] = nil
+    if not group then waiting[obj.id] = obj; return false end
+    waiting[obj.id] = nil
     print('[mp] stageanim hold ' .. rid .. ' ' .. group)
     if obj:hasScript(M.SELF_SCRIPT) then
         obj:sendEvent('MP_StageAnimEnd', { group = group })
@@ -91,7 +91,7 @@ function M.recheck(known)
     local list = waiting
     waiting = {}
     local n = 0
-    for obj in pairs(list) do
+    for _, obj in pairs(list) do
         local okv, valid = pcall(function() return obj:isValid() and obj.cell ~= nil end)
         if okv and valid and M.onObjectActive(obj, known) then n = n + 1 end
     end

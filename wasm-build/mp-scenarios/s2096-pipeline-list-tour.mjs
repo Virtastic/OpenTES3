@@ -113,7 +113,7 @@ async function record(ctx, variant, dir, rows) {
     if (over(t0)) { left.push(...stops.map((s) => s.name)); continue; }
     let c = null;
     try {
-      const query = `${variant.query}&wgprewarm=0`, name = `list-${variant.id}-${leg.id}`;
+      const query = `${variant.query}${leg.query ?? ''}&wgprewarm=0`, name = `list-${variant.id}-${leg.id}`;
       c = leg.newGame ? await ctx.launchClient(name, query, { ...RETAIL, newGame: true, renderer: 'webgpu', charId: `c${randomBytes(12).toString('hex')}` })
         : await bootClient(ctx, 'webgpu', name, query, leg.startCell ? { startCell: leg.startCell } : {});
       if (leg.newGame) await c.dismissTour(15_000).catch(() => {});

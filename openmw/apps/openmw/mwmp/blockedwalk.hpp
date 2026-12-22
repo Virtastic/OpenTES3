@@ -34,6 +34,27 @@ namespace MWMP
         return count;
     }
 
+    /** Finding 1231: how long a step aside lasts, after `inVain` of them that led nowhere. A second is what the engine
+     *  takes, and for a slow walker that is a hand's breadth: before a cart or three people abreast it stepped
+     *  aside and back for good. When every way has been tried once, each round is a second longer, up to
+     *  sStepAsideMax units; a fast walker's second is as much already. */
+    constexpr unsigned sWaysAside = 7;
+    constexpr float sStepAsideMax = 300.f;
+    constexpr float sStepAsideMaxSeconds = 5.f;
+
+    inline float stepAsideSeconds(unsigned inVain, float speed)
+    {
+        const float longest = std::fmin(sStepAsideMaxSeconds, sStepAsideMax / std::fmax(speed, 1.f));
+        return std::fmax(1.f, std::fmin(1.f + static_cast<float>(inVain / sWaysAside), longest));
+    }
+
+    /** Has it got past? It has walked freely for longer than the way back from its last step takes, and then
+     *  the length of two bodies (finding 1232: it may be walking past people). */
+    inline bool hasGotRound(float headway, unsigned inVain, float speed)
+    {
+        return inVain > 0 && headway > 1.f + 2.f * stepAsideSeconds(inVain - 1, speed) + 240.f / std::fmax(speed, 1.f);
+    }
+
     /** What is under a point: the floor (NaN: none within reach), how deep the water stands on it, and
      *  whether it hurts who stands on it. */
     struct StepGround

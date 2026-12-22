@@ -45,6 +45,9 @@ test('1310: a laptop that sleeps through its evening stays on WebGPU; a card tha
   q.ss.set('opentes3.gpuRetry', JSON.stringify({ n: 1, at: q.now() - 60_000 }));
   q.sleep(600); q.pass(1); q.g.omwWebGpuDeviceLost(1, LOST);
   assert.equal(q.ss.has('opentes3.gpuFallback'), false);
+  // A load that keeps the page busy for 25 s is no sleep (seen with the engine: the line said "away").
+  const b = await page(); b.start(); b.sleep(25); b.pass(3); b.g.omwWebGpuDeviceLost(1, LOST);
+  assert.ok(b.logs.some(([t]) => /lost the device \(reason=1 GPU process/.test(t)), 'not called away');
   // The same two losses with the player at the keyboard: WebGL2, and the log says so.
   const u = await page(); u.start(); u.pass(300); u.g.omwWebGpuDeviceLost(1, LOST);
   const v = await next(u); v.start(); v.pass(300); v.g.omwWebGpuDeviceLost(1, LOST);

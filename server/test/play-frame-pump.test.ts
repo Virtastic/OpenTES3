@@ -44,10 +44,24 @@ test('one engine frame per refresh, however often the tab hides and shows', opts
   }
 });
 
+// Finding 1317: seen with the engine in Chromium after a crash of the GPU process: frames went on behind the
+// "Graphics context lost" panel, against a WebGL context that is gone, until one threw.
+test('1317: no engine frame after the graphics card is lost', opts, () => {
+  const win: { __omwGpuGone?: boolean } = {};
+  const p = runPump(undefined, win);
+  p.drain(); p.refresh(); p.refresh();
+  assert.equal(p.pump.n, 3);
+  win.__omwGpuGone = true;
+  p.refresh(); p.refresh(); p.hide(); p.timer();
+  assert.equal(p.pump.n, 3, 'the world stands still behind the panel');
+  const overlay = html.slice(html.indexOf('/*GPUSAVE*/'), html.indexOf('/*END GPUSAVE*/'));
+  assert.match(overlay, /window\.__omwGpuGone = true;/, 'every panel before a reload for the graphics sets it');
+});
+
 // OT3-504 (client #6): Chrome's intensive throttling wakes a hidden page's chained timers once a
 // minute after five minutes, so the hidden tab is paced by a dedicated worker instead; without
 // one (or when it dies) the page timer carries on.
-function runPump(WorkerCtor: unknown) {
+function runPump(WorkerCtor: unknown, win: object = {}) {
   let raf: Array<() => void> = [], timers: Array<() => void> = [];
   const msgs: unknown[] = [], vis: Array<() => void> = [];
   const pump = { n: 0 };
@@ -55,7 +69,7 @@ function runPump(WorkerCtor: unknown) {
   const mc = { port1: {} as { onmessage?: (e: { data: unknown }) => void }, port2: { postMessage: (d: unknown) => msgs.push(d) } };
   new Function('document', 'mc', 'Module', 'window', 'requestAnimationFrame', 'setTimeout', 'performance', 'append', 'Worker',
     `var __frames = 0, __accum = 0, __t0 = 0;\n${src}`)(
-    document, mc, { _omw_pump_frame: () => pump.n++ }, {},
+    document, mc, { _omw_pump_frame: () => pump.n++ }, win,
     (f: () => void) => raf.push(f), (f: () => void) => timers.push(f), { now: () => 0 }, () => {}, WorkerCtor);
   const drain = () => { while (msgs.length) mc.port1.onmessage!({ data: msgs.shift() }); };
   const timer = () => { const q = timers; timers = []; q.forEach((f) => f()); drain(); };

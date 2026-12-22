@@ -118,6 +118,24 @@ test('finding 1180: Krish, whom one hunts for Karstaag and the other needs to op
   assert.equal(table.storyGoesOnWith(krish, { bm_frostgiant1: 10 }, [wolf]), true, 'the human on the way there (finding 1181)');
 });
 
+// Finding 1284: a death no stage names, chosen all the same: a line of the killer's own began the fight, or it makes them the guild's head.
+test('finding 1284: Eno Hlaalu, Divayth Fyr and a murdered guild head stay with a friend on the same quest who only stood by', { skip }, async () => {
+  const { t, table } = await data();
+  table.setScriptClasses(t.scriptClasses);
+  const ROWS: [string, Record<string, number>, Record<string, number>][] = [
+    ['eno hlaalu', { mt_grandmaster: 20, mt_s_balancedarmor: 10 }, { mt_s_balancedarmor: 10 }], // "Slay him"
+    ['divayth fyr', { a2_3_corpruscure: 10 }, { a2_3_corpruscure: 10 }], // "you have killed someone dear to me"
+    ['sjoring hard-heart', { fg_bigbosses: 10 }, { fg_bigbosses: 10 }],
+  ];
+  for (const [who, killer, friend] of ROWS) {
+    assert.equal(table.storyGoesOnWith(who, friend, [killer], true), true, `${who}: the friend's story goes on`);
+    assert.equal(table.storyGoesOnWith(who, friend, [killer]), false, `${who}: just killed, by nobody's word: shared as before`);
+  }
+  assert.equal(table.storyGoesOnWith('sjoring hard-heart', { fg_killhardheart: 10 }, [{ fg_killhardheart: 10 }], true), false, 'both were sent to kill him: both have');
+  const heads = [...new Set(Object.values<any>(t.scriptClasses).flatMap((r) => r.attachedTo ?? []))].filter((a: any) => table.isKillEffect(a, 'faction')).sort();
+  assert.deepEqual(heads, ['bolvyn venim', 'eno hlaalu', 'sjoring hard-heart', 'trebonius artorius', 'varus vatinius'], 'whose death raises the killer');
+});
+
 // Findings 1182 and 1183: people one friend's quest hides or moves. [who, how, the quest, the causer's stage, the friend's]
 const GONE: [string, 'disable' | 'move', string, number, number][] = [
   // the friend is further on: she is back, or was sent on
@@ -137,4 +155,18 @@ test('findings 1182, 1183: whom one friend\'s quest sends away stays for a frien
     if (!t.quests[q]?.stages.includes(theirs)) bad.push(`${q} has no ${theirs}`);
   }
   assert.deepEqual(bad, []);
+});
+
+// [who dies, the quest of both, where the leader stands, where the friend stands]: at the friend's stage only the one who dies
+// can move the quest on. The first list was lost before finding 1273, the second stays the kill of both.
+const ASKED_LATER: [string, string, number, number][] = [
+  ['hroldar the strange_b', 'co_9a', 70, 10], ['foryn gilnith', 'mv_deadtaxman', 70, 40], ['saprius entius', 'il_protectentius', 70, 10], ['malexa', 'mv_cultistvictim', 41, 20],
+  ['athelyn malas', 'ms_crimsonplague', 50, 40], ['marcel maurard', 'eb_actor', 60, 20], ['elbert nermarc', 'ms_scrollsales', 50, 10], ['daren adryn', 'romance_ahnassi', 40, 30],
+];
+test('finding 1273: a friend whose quest does not ask after the dead yet keeps them, one whose quest does shares the kill', { skip }, async () => {
+  const { table } = await data();
+  const lost = ASKED_LATER.filter(([who, q, lead, friend]) => !table.storyGoesOnWith(who, { [q]: friend }, [{ [q]: lead }])).map(([who, q, , f]) => `${who}: lost to ${q} ${f}`);
+  assert.deepEqual(lost, []);
+  const alone = ASKED_LATER.filter(([who, q, lead]) => table.storyGoesOnWith(who, { [q]: lead }, [{ [q]: lead }])).map(([who, q, l]) => `${who}: not shared at ${q} ${l}`);
+  assert.deepEqual(alone, []);
 });

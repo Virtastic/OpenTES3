@@ -14,6 +14,8 @@
 #include <components/esm/refid.hpp>
 #include <components/esm3/refnum.hpp>
 
+#include "wornroll.hpp"
+
 namespace MWWorld
 {
     class CellStore;
@@ -95,6 +97,15 @@ namespace MWMP
     void setPuppetAiState(ESM::RefNum ref, int package, std::string target);
     /** False when nothing was mirrored for `ref` (then the engine's own state stands). */
     bool puppetAiState(ESM::RefNum ref, int& package, std::string& target);
+    /** Finding 1233: the holder says this NPC follows or escorts a player, whoever that is (`ap.w`; the package
+     *  itself is told to its leader alone, OT3-530). It stops no player (bodypass.hpp). */
+    void setPuppetCompanion(ESM::RefNum ref, bool on);
+    bool isPuppetCompanion(ESM::RefNum ref);
+
+    /** Finding 1232, SIM PEER: this NPC has tried to get on and could not, just now: for a second it walks past
+     *  people (bodypass.hpp). Main thread. */
+    void noteHeldUp(ESM::RefNum ref);
+    bool isHeldUp(ESM::RefNum ref);
 
     /** Forget every puppet — session loss, world switch. */
     void clearPuppets();
@@ -238,6 +249,10 @@ namespace MWMP
     /** The server's id of the character this body is: an avatar's on the sim peer, our own for the
      *  local player; empty for everybody else, and before the server named one. */
     std::string characterOf(ESM::RefNum actor, bool localPlayer);
+    /** Finding 916: the sizes the owner's engine rolled for what this body wears (empty: none told). */
+    void setWornRolls(ESM::RefNum actor, std::vector<WornRoll> rolls);
+    /** The told ones, nullptr when none. */
+    const std::vector<WornRoll>* wornRollsOf(ESM::RefNum actor);
     /** The current body of that character, unset when none. */
     ESM::RefNum avatarBodyOf(const std::string& character);
     /** A CRIME MAKES THE WITNESS HOSTILE TO THE CRIMINAL ONLY. Vanilla raises the witness's base
@@ -333,6 +348,13 @@ namespace MWMP
      *  stats report drains it so the owner hears the block their engine never rolled. */
     void noteBlock(ESM::RefNum blocker, std::string sound);
     std::string takeBlockFor(ESM::RefNum blocker);
+
+    /** Finding 1373, on the peer: a spell that one actor cast at another was FULLY RESISTED. The engine
+     *  tells its own player (sMagicPCResisted, sMagicTargetResisted), whose body here is an avatar. Kept until
+     *  the avatar's stats report drains it: '' = nothing, 'self' = they resisted one, 'target' = their
+     *  target did, 'both'. */
+    void noteResisted(ESM::RefNum target, ESM::RefNum caster);
+    std::string takeResistedFor(ESM::RefNum avatar);
 
     /** A guard REACHED a wanted avatar (AiPursue). On the local player this opens the arrest
      *  dialogue; an avatar's owner is on another machine, so it is recorded here for the
@@ -650,6 +672,10 @@ namespace MWMP
      *  the caller then records a combat ORDER (mOrder, mTarget) for the holder instead of the
      *  local fight. Whatever the class table says (the server checks the line against the data). */
     bool dialogueOrdersFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
+    /** OT3-1063 finding 1375: a dialogue result has `actor`, a puppet on this client, cast at the
+     *  player (Mehra Helas's `Cast "Almalexia's Blessing" Player`): the holder's actor casts it. The
+     *  server admits it only for a line the data has. */
+    bool dialogueOrdersCast(const MWWorld::Ptr& actor, const ESM::RefId& target);
     /** Finding 056: with NO class table, a GLOBAL script a dialogue result started on this
      *  client (PrisonSafe, CorprusBeastSafe, fightStopOrdinators, fightStopWitches ...) that calms a
      *  puppet ("Ervas Aradil"->StopCombat, ->SetFight 10) stops itself on its first frame, so the

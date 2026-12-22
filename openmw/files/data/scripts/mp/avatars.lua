@@ -888,7 +888,9 @@ local function avatarStatsTick(now)
                         return okw and type(n) == 'number' and n > 0 and n or nil
                     end)(),
                     -- Backlog 312: a block since the last report; the owner plays its sound.
-                    blk = (function() local s = mp.takeBlock(p.obj); return s ~= '' and s or nil end)() }
+                    blk = (function() local s = mp.takeBlock(p.obj); return s ~= '' and s or nil end)(),
+                    -- Finding 1373: a spell fully resisted since the last report; the owner is told.
+                    rs = (function() local s = mp.takeResisted and mp.takeResisted(p.obj) or ''; return s ~= '' and s or nil end)() }
             end)
             if ok and entry then
                 local key = string.format('%d:%.1f/%.1f %.1f/%.1f %.1f/%.1f %s', entry.id,
@@ -896,8 +898,8 @@ local function avatarStatsTick(now)
                 -- Diff for cadence, REFRESH for correctness: the server may drop a report
                 -- (the owner's input tier not warmed up yet, a teleport race), and a dropped
                 -- report the diff never retries is a player whose bars freeze forever.
-                -- A block is an event, not a state: it always goes out.
-                if entry.blk or avatarStatsLast[id] ~= key
+                -- A block is an event, not a state: it always goes out. So is a resisted spell.
+                if entry.blk or entry.rs or avatarStatsLast[id] ~= key
                     or now - (avatarStatsSentAt[id] or 0) >= AVATAR_STATS_REFRESH_S then
                     avatarStatsLast[id] = key
                     avatarStatsSentAt[id] = now
@@ -1029,27 +1031,7 @@ local ownerActive = {} -- id -> { localRecordId -> count } effects the OWNER app
 local VISIBLE_EFFECT = { invisibility = true, chameleon = true, light = true,
     levitate = true, slowfall = true, waterwalking = true }
 local function magicRecordOf(localId)
-    local ENCHANTED_TYPES = { 'Book', 'Clothing', 'Weapon', 'Armor' }
-    local rec
-    pcall(function()
-        rec = core.magic.spells.records[localId]
-            or core.magic.enchantments.records[localId]
-            or (types.Potion.record and types.Potion.record(localId))
-    end)
-    if rec and rec.effects then return rec end
-    -- Finding 1370: a ring, an amulet or a scroll is named by the ITEM, an ingredient by itself (the
-    -- engine's source id). Unknown here, a healing ring healed twice (bars and mirror), and nobody
-    -- else saw the Invisibility, Levitate, Light or shield an item gave.
-    for _, name in ipairs(ENCHANTED_TYPES) do
-        local T = types[name]
-        local ok, item = pcall(function() return T and T.record(localId) end)
-        if ok and item and type(item.enchant) == 'string' and item.enchant ~= '' then
-            local okE, ench = pcall(function() return core.magic.enchantments.records[item.enchant] end)
-            return okE and ench and ench.effects and ench or nil
-        end
-    end
-    local okI, ingr = pcall(function() return types.Ingredient and types.Ingredient.record(localId) end)
-    return okI and ingr and ingr.effects and ingr or nil
+    return EffectFx.recordOf(core, types, localId)
 end
 local function visibleEffectIndexes(localId, indexes)
     local rec = magicRecordOf(localId)
@@ -1696,7 +1678,7 @@ local function avatarArrestTick()
                 for _, guard in ipairs(guards) do
                     local okv, valid = pcall(function() return guard:isValid() end)
                     if okv and valid then
-                        print(string.format('[mp] arrest: %s reached avatar #%s', tostring(guard.recordId), tostring(id)))
+                        print(string.format('[mp] arrest: %s reached avatar #%s (%s)', tostring(guard.recordId), tostring(id), tostring(guard.id)))
                         mp.sendEvent('PlayerArrest', { id = id, guard = guard })
                     end
                 end

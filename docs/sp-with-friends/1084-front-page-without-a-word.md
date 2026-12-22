@@ -25,3 +25,7 @@
   back opens the sign-in page. The texts for blocked scripts were seen in Chromium. The old browsers themselves were not run.
 - **Not covered:** a bookmark of `/play` itself still gets the proxy's 502 while the server restarts. That needs an error
   page in `deploy/Caddyfile`, which could not be checked here (no Caddy on this machine outside Docker).
+
+**Game proof:** s2147 (not run by the harness yet). Its steps ran on 2026-12-22 in headless Chromium against a real server without a sim peer,
+with the engine of e737b7183: with the server away the card said so, and with it back the same
+press led in. On the page from before the fix the same steps fail under this number.

@@ -28,22 +28,32 @@ test('finding 1321: a mesh or texture streamed in or out refuses no draw that do
   const dir = mkdtempSync(join(tmpdir(), 'omw-scenekeep-'));
   try {
     execFileSync('bash', [join(TOOL, 'build.sh'), INC, dir], { stdio: 'pipe' });
-    const full = run(dir, 'full'), names = run(dir, 'names'), epochs = run(dir, 'epochs');
+    const full = run(dir, 'full'), epochs = run(dir, 'epochs');
     assert.equal(full.length, 14);
     const pictures = (f: Frame[]) => f.map((x) => x.picture).join(' ');
-    assert.equal(pictures(names), pictures(full), 'the picture of drawing everything in full');
     assert.equal(pictures(epochs), pictures(full), '?wgkeepnames=0 as well');
     // the hash sees what is swapped, or the two lines above say nothing
     assert.equal(new Set(full.map((x) => x.picture)).size, 4);
     const at = (f: Frame[], what: string) => f.find((x) => x.what === what)!;
-    for (const what of ['another-mesh-and-its-texture-come', 'that-mesh-is-freed', 'its-texture-is-freed']) {
-      assert.equal(at(names, what).kept, 120, what); // all that were there before
-      assert.equal(at(epochs, what).kept, 0, `${what}, as it was`);
+    const came = ['another-mesh-and-its-texture-come', 'that-mesh-is-freed', 'its-texture-is-freed'];
+    for (const what of came) assert.equal(at(epochs, what).kept, 0, `${what}, as it was`);
+    // The draws that name nothing that moved: all that were there before; without the ten that show the texture;
+    // without the mesh; none.
+    const may = (f: Frame): number => f.what === 'a-shown-texture-is-replaced' ? 110 : f.what === 'a-shown-mesh-is-replaced' ? 119
+      : f.what === 'the-samplers-change' ? 0 : came.includes(f.what) ? 120 : f.draws;
+    // Two addresses may share one of the 4096 buckets (wg_moved.hpp), and a draw is then done in full for nothing: 26 of
+    // 200 runs, with the addresses the system gave out. So: never the wrong picture, never one kept too many, and in one of
+    // a few runs exactly these.
+    let best = '';
+    for (let i = 0; i < 10 && best !== 'exact'; i++) {
+      const names = run(dir, 'names');
+      assert.equal(pictures(names), pictures(full), 'the picture of drawing everything in full');
+      const later = names.slice(names.findIndex((x) => x.what === 'still') + 1);
+      for (const f of later) assert.ok(f.kept <= may(f), `${f.what}: kept ${f.kept}, of ${may(f)} that may be`);
+      const short = later.filter((f) => f.kept < may(f));
+      best = short.length ? short.map((f) => `${f.what} ${f.kept} of ${may(f)}`).join(', ') : 'exact';
     }
-    assert.equal(at(names, 'a-shown-texture-is-replaced').kept, 110); // its ten meshes are drawn in full
-    assert.equal(at(names, 'a-shown-mesh-is-replaced').kept, 119);
-    assert.equal(at(names, 'the-samplers-change').kept, 0);
-    assert.ok(names.filter((x) => x.what === 'still').slice(1).every((x) => x.kept === x.draws));
+    assert.equal(best, 'exact');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

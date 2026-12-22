@@ -11,7 +11,7 @@ import { tbl, finite, type LValue, type LTable, type JsLike } from '../proto/lse
 import type { Player, Roster } from './players';
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS } from './players';
 import { noteUnpaidFee, packGoldFell, unpaidFee } from './feepair';
-import type { PlayerStore, PlayerAppearanceDoc, PlayerDoc, DynamicStatDoc, ItemStateDoc } from '../persist/playerstore';
+import type { PlayerStore, PlayerAppearanceDoc, PlayerDoc, DynamicStatDoc, ItemStateDoc, WornRoll } from '../persist/playerstore';
 import { WEREWOLF_HEALTH_MULT, settledBar, settledBars } from '../persist/playerstore';
 import { cellsVisible } from './movement';
 import { parseObjRef } from '../proto/ref';
@@ -23,7 +23,7 @@ import { metrics } from '../metrics';
 import { countInventory, spendPursePaid, noteBrewFell, spendBrewFell } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
 import { owedArrived, settleOwedGives } from './owedgives';
-import { takeArrived, takesDeclared } from './opentakes'; // OT3-1063 finding 915
+import { savedTakes, takeArrived, takesDeclared } from './opentakes'; // OT3-1063 finding 915
 import { takePickedSoul } from './pickedsouls';
 import { parkLeftStates, parkedStates, spendParked } from './leftstates';
 import { alignToRecord, judgeStaleStates, soulStaysInPack, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
@@ -179,6 +179,8 @@ export interface StateCtx {
   ownKind?(id: string): string | undefined | 'unchecked';
   // OT3-322 (M2): Downed.respawnOwed. Absent = no downed rules.
   respawnOwed?(player: Player): boolean;
+  /** Finding 916: the ranges (by effect index) of a player-made item's constant enchantment. Absent = not known here. */
+  constantRanges?(id: string): readonly (readonly [number, number])[] | undefined;
   // Finding 722: DeathWait.adoptResumed.
   adoptResumedDeath?(player: Player): boolean;
   // OT3-9: the most base attributes/skills chargen can give this pick (ContentTable). Absent or
@@ -216,7 +218,10 @@ export function sendLooks(store: PlayerStore, to: Player, of: Player): void {
   const doc = store.getCached(of.charId);
   if (doc?.appearance) to.peer.sendEvent('PlayerAppearance', { id: of.id, ...doc.appearance });
   const eq = (of.inWorld && of.equipRelayed) || doc?.equipment; // OT3-629: a live conjured blade too
-  if (eq) to.peer.sendEvent('PlayerEquipment', { id: of.id, slots: equipmentToL(eq) });
+  if (eq) {
+    const rolls = of.inWorld && of.equipRelayed ? of.rollsRelayed : doc?.wornRolls; // finding 916
+    to.peer.sendEvent('PlayerEquipment', { id: of.id, slots: equipmentToL(eq), ...(rolls ? { rolls } : {}) });
+  }
   // OT3-1063 (finding 013): ...AND WHAT THEY ARE UNDER. An active-spell op goes only to those in
   // view of its owner (OT3-509), so a friend who drank Invisibility, cast Light or Levitate, or
   // raised a Shield in another cell walked into view solid, dark, falling under their streamed
@@ -418,6 +423,30 @@ function parseEquipment(body: LTable): Record<number, string> | undefined {
   return out;
 }
 
+// Finding 916: ONE ROLL PER WEARING. A constant effect of a range (Fortify Strength 1 to 25) is rolled by the owner's
+// engine when the item is put on, and the sim peer's body rolled its own. The owner's rolls travel with the worn
+// items: { s: slot, e: effect index, m: size }. One outside its enchantment's range is left out (the body then rolls
+// by itself); a content item's range is not known here, and the sim peer's own record bounds that one.
+const MAX_WORN_ROLLS = 64;
+function parseWornRolls(ctx: StateCtx, slots: Record<number, string>, v: LValue | undefined): WornRoll[] {
+  const out: WornRoll[] = [];
+  for (const r of tbl(v)?.values() ?? []) {
+    if (out.length >= MAX_WORN_ROLLS) break;
+    const t = tbl(r), s = finite(t?.get('s')), e = finite(t?.get('e')), m = finite(t?.get('m'));
+    if (s === undefined || e === undefined || m === undefined || !Number.isInteger(e) || e < 0 || e > 7 || !Number.isInteger(m) || m < 0 || m > 1_000) continue;
+    const id = slots[s];
+    if (id === undefined || out.some((o) => o.s === s && o.e === e)) continue;
+    const ranges = ctx.constantRanges?.(id);
+    const range = ranges?.[e];
+    if (ranges && !(range && m >= range[0] && m <= range[1])) {
+      metrics.wireChecks.inc({ check: 'worn_roll', result: 'refused' });
+      continue;
+    }
+    out.push({ s, e, m });
+  }
+  return out;
+}
+
 // OT3-278 (wire F4): YOU WEAR WHAT YOU HOLD. An equipped id must be in the server's copy of the
 // pack: the last inventory snapshot, an acquisition credited since (PlayerItemAcquired), or an
 // item that left it in the last few seconds (equip-then-drop). The snapshot runs every 2 s and an
@@ -488,17 +517,26 @@ function applyEquipment(ctx: StateCtx, player: Player, final: boolean): void {
   const stripped = missing.length;
   if (stripped === 0 && claim.timer) { clearTimeout(claim.timer); claim.timer = undefined; }
   claim.stripped = stripped;
-  ctx.store.update(player.charId, (doc) => (doc.equipment = stored), 'debounced');
+  const rollsIn = (worn: Record<number, string>): WornRoll[] | undefined => { // finding 916
+    const list = claim.rolls?.filter((r) => worn[r.s] !== undefined && worn[r.s] === claim.slots[r.s]);
+    return list?.length ? list : undefined;
+  };
+  const storedRolls = rollsIn(stored);
+  ctx.store.update(player.charId, (doc) => {
+    doc.equipment = stored;
+    if (storedRolls) doc.wornRolls = storedRolls; else delete doc.wornRolls;
+  }, 'debounced');
   player.equipRelayed = kept;
+  player.rollsRelayed = rollsIn(kept);
   cureCheck.noteEquipped(player, Object.values(kept)); // OT3-946: a worn constant Restore is a cure cause
-  relayToViewers(ctx.roster, player, 'PlayerEquipment', { id: player.id, slots: equipmentToL(kept) });
+  relayToViewers(ctx.roster, player, 'PlayerEquipment', { id: player.id, slots: equipmentToL(kept), ...(player.rollsRelayed ? { rolls: player.rollsRelayed } : {}) });
 }
 
 function handleEquipment(ctx: StateCtx, player: Player, body: LTable): boolean {
   const slots = parseEquipment(body);
   if (!slots) return false;
   if (player.equipClaim?.timer) clearTimeout(player.equipClaim.timer);
-  player.equipClaim = { slots, stripped: 0 };
+  player.equipClaim = { slots, rolls: parseWornRolls(ctx, slots, body.get('rolls')), stripped: 0 };
   applyEquipment(ctx, player, false);
   return true;
 }
@@ -2329,6 +2367,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   ctx.store.update(player.charId, (doc) => {
     const storedStates = doc.itemStates ?? {};
     doc.inventory = out;
+    if (doc.openTakes) { const open = savedTakes(player); if (open) doc.openTakes = open; else delete doc.openTakes; } // finding 915
     delete doc.invSrv; // OT3-278: the client has spoken since; nothing is the server's alone now
     // Phase 4D one-writer rule for item STATE: while the peer reports the avatar's wear /
     // charge / soul (it swings the weapon now -- 4C -- so it is where wear happens), the
@@ -2456,12 +2495,12 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
     log('info', 'state.acquired_replay_ignored', { player: player.name, item: id, n, note: 'the server changed this id itself (invSrv); its record stands until the first declaration' });
     return true;
   }
+  owedArrived(player, id, n); // finding 735
   const led = (player.pendingAcquired ??= new Map<string, number>());
   // Bounded by the same breadth limit the snapshot uses, so a client cannot grow this map
   // without bound between snapshots.
   if (!led.has(id) && led.size >= MAX_INVENTORY) return no('too_many_items');
   led.set(id, Math.min(cap, (led.get(id) ?? 0) + n));
-  owedArrived(player, id, n); // finding 1161
   return true;
 }
 
@@ -2665,9 +2704,10 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     // 'MP_SelfStats' made the client look for a handler named MP_MP_SelfStats and the bars
     // never reached a real player. The unit tests read raw wire names, so they passed.
     // Backlog 73: knocked down on the peer -> the owner holds still (player.lua MP_SelfStats).
+    const rs = e.get('rs'); // finding 1373: a spell of theirs, or one cast at them, was fully resisted on the peer
     p.peer.sendEvent('SelfStats', { hp, mp, ft, kd: e.get('kd') === true,
       ...(wkOut !== undefined && wkOut > 0 ? { wk: wkOut } : {}),
-      ...blk });
+      ...blk, ...(rs === 'self' || rs === 'target' || rs === 'both' ? { rs } : {}) });
   }
 }
 

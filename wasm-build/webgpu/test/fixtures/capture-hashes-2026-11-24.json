@@ -119,13 +119,13 @@
   },
   {
    "omwfx": "omwfx/adjustments.omwfx:main.vert",
-   "hash": "f9dd83d423d00510",
-   "recomputed": "OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was 3ceada40164bd01e); hash from permutations.mjs; OT3-1110: adjustments gains the highlight shoulder (uWhite, uShoulder) (was 47dab14bcce3176b); hash from permutations.mjs; OT3-1110 step 2: adjustments gains the filmic curve (uFilmic, uKeyStrength, uKeyMin) (was 1e8c294f02308e63); hash from permutations.mjs"
+   "hash": "60f5dd48e5c59e94",
+   "recomputed": "OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was 3ceada40164bd01e); hash from permutations.mjs; OT3-1110: adjustments gains the highlight shoulder (uWhite, uShoulder) (was 47dab14bcce3176b); hash from permutations.mjs; OT3-1110 step 2: adjustments gains the filmic curve (uFilmic, uKeyStrength, uKeyMin) (was 1e8c294f02308e63); hash from permutations.mjs; OT3-2529: adjustments gains uKeepColour (was f9dd83d423d00510); hash from permutations.mjs"
   },
   {
    "omwfx": "omwfx/adjustments.omwfx:main.frag",
-   "hash": "13976448352d5019",
-   "recomputed": "OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was eb2099ab2281c033); hash from permutations.mjs; OT3-1110: adjustments gains the highlight shoulder (uWhite, uShoulder) (was 2d4064ed1a02b6c2); hash from permutations.mjs; OT3-1110 step 2: adjustments gains the filmic curve (uFilmic, uKeyStrength, uKeyMin) (was 9def990ace44cd8a); hash from permutations.mjs"
+   "hash": "d1883ef76cffa2c3",
+   "recomputed": "OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was eb2099ab2281c033); hash from permutations.mjs; OT3-1110: adjustments gains the highlight shoulder (uWhite, uShoulder) (was 2d4064ed1a02b6c2); hash from permutations.mjs; OT3-1110 step 2: adjustments gains the filmic curve (uFilmic, uKeyStrength, uKeyMin) (was 9def990ace44cd8a); hash from permutations.mjs; OT3-2529: adjustments gains uKeepColour (was 13976448352d5019); hash from permutations.mjs"
   },
   {
    "omwfx": "omwfx/internal_distortion.omwfx:main.vert",

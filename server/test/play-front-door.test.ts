@@ -290,7 +290,7 @@ test('streamfs prefetches the next chunk after a sequential miss', sfsOpts, () =
   assert.ok(sfs.includes('if (m.next && m.pkey && !ahead)'), 'one outstanding prefetch, persistable URLs only');
   // Joined, not refetched (finding 667; streamfs-readahead.test.ts runs it), and what the read has left of its
   // time shrinks by the wait, so a stalled read-ahead cannot run it past the page's timeout (prod 2026-10-19).
-  assert.ok(sfs.includes('BUDGET_MS - (Date.now() - t0)'), 'the wait counts against the read\'s own time');
+  assert.ok(sfs.includes('(m.budget || BUDGET_MS) - (Date.now() - t0)'), 'the wait counts against the read\'s own time');
   assert.ok(sfs.includes('S.lastMiss.end === start'), 'sequential = this miss starts where the last one ended');
 });
 

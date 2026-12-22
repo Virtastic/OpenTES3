@@ -104,19 +104,20 @@ namespace MWPhysics
     // from the server's flags): they pass. MOVEMENT ONLY -- projectiles and melee keep
     // phasesCollide, so a duel's bolts and a party heal still land. Finding 688: the same on a client,
     // where a party friend's copy is not tagged (ghosts.lua) and blocked our way.
-    inline bool avatarBodiesPass(const btCollisionObject* me, const btCollisionObject* other)
+    // Findings 1232, 1233: and an NPC that walks with a player stops no player, and one that people hold up walks
+    // past them (mwmp/bodypass.hpp has the rule and the reasons).
+    inline bool bodiesPass(const btCollisionObject* me, const btCollisionObject* other)
     {
         const auto* mine = static_cast<const PtrHolder*>(me->getUserPointer());
-        if (mine == nullptr || !mine->isAvatarBody())
-            return false;
         const auto* theirs = static_cast<const PtrHolder*>(other->getUserPointer());
-        return theirs != nullptr && theirs->isAvatarBody() && !MWMP::playerCollision();
+        return mine != nullptr && theirs != nullptr
+            && MWMP::walksPast(mine->getSide(), theirs->getSide(), MWMP::playerCollision());
     }
 
     inline bool bodiesCollide(const btCollisionObject* me, const btBroadphaseProxy* proxy)
     {
         const auto* other = static_cast<const btCollisionObject*>(proxy->m_clientObject);
-        return phasesCollide(me, other) && !avatarBodiesPass(me, other);
+        return phasesCollide(me, other) && !bodiesPass(me, other);
     }
 }
 

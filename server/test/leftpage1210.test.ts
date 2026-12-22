@@ -62,7 +62,8 @@ test('1210: release() empties the memory of every piece, and a page brought back
     onmessage: any = null; onerror: any = null; onmessageerror: any = null;
     postMessage(m: any) {
       if (m.init) { ctrl = new Int32Array(m.ctrl); data = new Uint8Array(m.data); }
-      else if (m.gen) { data.fill(7, 0, 16); ctrl[1] = 16; Atomics.store(ctrl, 0, m.gen); }
+      else if (m.own) { new Uint8Array(m.own, 32).fill(7); Atomics.store(new Int32Array(m.own, 0, 8), 0, 1); } // a piece in bites, whole already (OT3-2209)
+      else if (m.gen) { data.fill(7); ctrl[1] = CHUNK; Atomics.store(ctrl, 0, m.gen); }
     }
   }
   const made: Uint8Array[] = [];
@@ -83,7 +84,7 @@ test('1210: release() empties the memory of every piece, and a page brought back
   made.length = 0;
   for (let i = 0; i < 3; i++) read(i);
   assert.equal(SF.stats().cached, 3);
-  const held = made.filter((b) => b.length === 16);
+  const held = made.filter((b) => b.length === CHUNK);
   assert.ok(held.length >= 3);
   SF.release();
   assert.equal(SF.stats().cached, 0);

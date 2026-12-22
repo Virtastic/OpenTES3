@@ -22,3 +22,7 @@
   browser, so the page and the engine still require the format. `?wgnobc=1` hides it from the engine, so the
   decoder can be run on any GPU: boot `?renderer=webgpu&wgnobc=1`, compare the picture, measure the GPU memory on
   the Seyda Neen walk, then make the format optional in both places (`docs/WEBGPU.md`).
+
+**Game proof:** s2148 (not run by the harness yet). Its steps ran on 2026-12-22 in headless Chromium in software, with the engine of e737b7183 and
+the S3TC extension hidden: no upload in that format, and the ground before the start has its textures. With the decoder switched off, 2,039
+uploads were refused and 86% of that ground was black.

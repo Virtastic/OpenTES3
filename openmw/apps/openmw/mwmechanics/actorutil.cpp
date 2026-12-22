@@ -161,6 +161,23 @@ namespace MWMechanics
             [](const MWWorld::Ptr& body) { return mastersOf(body); });
     }
 
+    bool walksWithPlayer(const MWWorld::Ptr& actor)
+    {
+        if (!MWMP::isSimPeer() || actor.isEmpty() || !actor.getClass().isNpc())
+            return false;
+        const AiSequence& ai = actor.getClass().getCreatureStats(actor).getAiSequence();
+        const AiPackageTypeId running = ai.getLastRunTypeId();
+        if (running != AiPackageTypeId::Follow && running != AiPackageTypeId::Escort)
+            return false;
+        for (const auto& package : ai)
+            if (package->getTypeId() == running)
+            {
+                const MWWorld::Ptr target = package->getTarget();
+                return !target.isEmpty() && MWMP::isAvatar(target.getCellRef().getRefNum());
+            }
+        return false;
+    }
+
     bool playerSidesMayFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
     {
         const int actorSide = playerSide(actor);

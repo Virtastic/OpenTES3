@@ -10,3 +10,8 @@
 - **Fix (OT3-2440, page only):** one reload per page, four in ten minutes. Then the panel stays, says how often the
   card was lost and what helps, and waits for its Reload button.
 - **Proof:** `server/test/gpuladder.test.ts` (failed first), `gpu-lost-reload.test.ts`.
+- **Seen with the engine** (hotfix 13's, with this page, Chromium 159, Intel Arc, computer under load, single player in
+  Seyda Neen, the GPU process really crashed): the loss was told after about 1 s, the panel stood until the reload, the
+  new page chose WebGPU 4.4 s after the crash and had drawn 300 frames after 44 s, with one reload. With four
+  reloads already counted the page stayed on the panel and said so. A refused pipeline 41 s after that crash was WebGL2,
+  as finding 1311 has it for two faults within half an hour.

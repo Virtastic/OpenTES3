@@ -26,8 +26,8 @@ import { setTriageDiagnostics } from './core/triage';
 import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-routes';
 import { saveSection } from './net/admin/settings-store';
 import { markServerInv } from './net/outbox'; // OT3-278
-import { oweGive } from './core/owedgives'; // OT3-1063 finding 098
-import { takeKey } from './core/opentakes'; // OT3-1063 finding 915
+import { giveItem } from './core/owedgives'; // OT3-1063 findings 098, 735
+import { savedTakes, takeKey } from './core/opentakes'; // OT3-1063 finding 915
 import { orderedContent } from './net/admin/api-mods';
 import { regenerateTables } from './core/tablebuild';
 import { checkStamp, describeProblem, resolveTablesDir, sizesOf, tableContentList } from './core/tables';
@@ -64,6 +64,7 @@ import { RecentBlows } from './core/blows';
 import { Social, socialTuning, loadWireSecret } from './core/social';
 import { CombatLinger } from './core/combatlinger';
 import { WorldLine } from './core/worldline';
+import { LoopHold } from './core/loophold';
 import { PeerQuarantine } from './core/peerquarantine';
 import { PeerGuard } from './core/peerguard';
 import { SocialStore, fellowshipScope } from './core/socialstore';
@@ -173,7 +174,7 @@ import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
 import { MovedIndex, hereRow, placedHere, placeOf, touchedDestinations } from './phase/relocate';
 import { itemsOf, laid, layer, walked, withItems } from './phase/layers';
-import type { VariantDeath } from './phase/variants';
+import { MAX_WALK_VARIANTS, type VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
 import { FollowerPacks } from './phase/followerpack';
 import { RespawnDead } from './phase/respawndead';
@@ -281,6 +282,8 @@ export interface RunningServer {
   roster: Roster;
   /** OT3-322: the parked resume tickets (tests read size()). */
   resume: ResumeStore;
+  /** Finding 1026: newcomers wait while the loop is behind (tests feed it). */
+  loopHold: LoopHold;
   /** The world's cell state; its phase hooks (OT3-206/207) are wired from `phases` (OT3-263); tests may override them. */
   world: WorldState;
   /** What the content scan decided at boot, including the operator's saved load order. */
@@ -566,16 +569,6 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-1063 (finding 557): a reward acknowledged to the client is on disk with its acknowledgement.
   playerStore.setLiveGainsProvider((key) => roster.activeForChar(key)?.pendingAcquired);
   playerStore.setLiveOwedProvider((key) => roster.activeForChar(key)?.owedGives); // finding 1161
-  /** A thing the server gives: the client makes it. Owed until a report or a declaration shows it (findings 098, 1161):
-   *  a logout before that folds it into the record, and the row on disk carries the debt from this moment on. */
-  const giveOwed = (p: Player, item: string, count: number, note: Record<string, JsLike> = {}): void => {
-    const lc = item.toLowerCase();
-    const base = (playerStore.getCached(p.charId)?.inventory ?? []).reduce((s, i) => s + (i.id.toLowerCase() === lc ? i.n : 0), 0)
-      + [...(p.pendingAcquired ?? [])].reduce((s, [id, n]) => s + (id.toLowerCase() === lc ? n : 0), 0);
-    oweGive(p, item, count, base);
-    playerStore.update(p.charId, () => undefined, 'now');
-    p.peer.sendEvent('AdminGive', { recordId: item, count, ...note });
-  };
 
   // M7 needs the hook bus (map sharing policy) and the bus's api needs M7 (gui/world
   // actions), so the reference is closed over lazily — both are live before any hook or
@@ -677,6 +670,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     setMuted: (acct, muted, until, reason) => socialRef?.setServerMuted(acct, muted, until, reason), // OT3-185
     ledger: (e) => tradeLedger.write(e), // OT3-181
+    records: playerStore, // finding 735
     chars: { // OT3-180..182
       async resolve(who) {
         const account = await accounts.get(accounts.keyForUsername(who) ?? who.toLowerCase());
@@ -838,7 +832,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         a: { char: `server:${source}`, name: source, gave: [{ id: recordId, n: count }] },
         b: { char: p.charId, name: p.name, gave: [] },
       });
-      giveOwed(p, recordId, count, coded('note', note));
+      giveItem(p, playerStore, recordId, count, coded('note', note));
     },
     regionOf: (playerId) => m7.weather.regionOf(playerId), // OT3-200: as the client declared it
     spawnNear: (playerId, recordId, count) => {
@@ -1001,9 +995,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     isKillEffect: (a, k) => contentTable.isKillEffect(a, k), // OT3-319
     isKillSpell: (a, s) => contentTable.isKillSpell(a, s), // OT3-616: Dagoth Gares' corprus
     ownDeath: (r) => contentTable.effectTables?.ownDeaths?.has(r) === true, // finding 472: Ignatius's robots
-    keepsForStory: (r, p, fighters) => { // finding 1180
+    keepsForStory: (r, p, fighters, wanted) => { // finding 1180; 1284: or the kill raises them in a guild (sjoringScript, enoHlaaluScript)
       const of = (charId: string) => lowerJournal(playerStore.getCached(charId)?.journal);
-      return contentTable.storyGoesOnWith(r, of(p.charId), fighters.flatMap((id) => { const h = roster.get(id); return h ? [of(h.charId)] : []; }));
+      return contentTable.storyGoesOnWith(r, of(p.charId), fighters.flatMap((id) => { const h = roster.get(id); return h ? [of(h.charId)] : []; }), wanted || contentTable.isKillEffect(r, 'faction'));
     },
     talking: (p) => quests.talkingOrJustTalked(p.id), // OT3-319
     isHuman: (id) => { const h = roster.get(id); return !!h && h.system !== true && h.bot !== true; }, // OT3-319
@@ -1037,6 +1031,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.peerPlayerScoped = (script) => (!config.sharing.scriptClasses && contentTable.censusClassOf(script) === 'client'
     && contentTable.storyGlobalScript(script) ? config.sharing.peerClientLocals : undefined); // OT3-792 (s719)
   world.onFight = (refKey, playerId) => killEffects.noteTarget(refKey, playerId); // OT3-616: it targeted them (weak; killeffects fightersOf)
+  world.onTalkFight = (refKey, playerId) => killEffects.noteTalkFight(refKey, playerId); // finding 1284
   world.onOrderedFight = (refKey, target, playerId) => killEffects.noteOrderedFight(refKey, target, playerId); // finding 054
   world.orderedFightOf = (refKey) => killEffects.orderedFightOf(refKey); // finding 136
   KillEffects.ASSIST_MS = config.sharing.killAssistSeconds * 1000;
@@ -1356,6 +1351,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     for (const [id, c] of player.pendingAcquired ?? []) if (takeKey(id) === k) n += c;
     return n;
   };
+  world.saveOpenTakes = (player) => { // finding 915
+    if (playerStore.getCached(player.charId)) playerStore.update(player.charId, (doc) => { doc.openTakes = savedTakes(player); }, 'sweep');
+  };
   world.valueMoved = (player, cellKey, credit) => {
     if (player.system || !player.charId || !playerStore.getCached(player.charId)) return;
     let debited: ItemStateDoc[] | undefined;
@@ -1531,6 +1529,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const loopWatch = new LoopWatch(() => performance.now());
   const loopTick = guardedInterval('loop_watch', () => loopWatch.tick(), LOOP_TICK_MS);
   (loopTick as { unref?: () => void }).unref?.();
+  const loopHold = new LoopHold(config.server.holdJoinsLoopMs), stopLoopHold = loopHold.watch(() => roster.humanCount); // finding 1026
   castCheck.mode = config.limits.castCheck; // casting plausibility, observe only
   castCheck.isPower = (id) => contentTable.spellType(id) === 5;
   progressCheck.mode = config.limits.progressCheck; // OT3-384, observe only
@@ -1598,6 +1597,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     harness: config.limits.harness,
     clientAuthority: config.limits.clientAuthority, // the WoW model: the owner's fall damage (hp.fall) is taken
     holderOf: (cellKey) => world.holderOf(cellKey), // bars only from an avatar the peer simulates
+    constantRanges: (id) => { // finding 916: a player-made item's constant enchantment
+      const ench = (recordStore.get(id)?.data as { enchant?: unknown } | undefined)?.enchant;
+      const d = typeof ench === 'string' ? recordStore.get(ench)?.data as { type?: unknown; effects?: unknown } | undefined : undefined;
+      if (d?.type !== 3 || !Array.isArray(d.effects)) return undefined;
+      return (d.effects as { magnitudeMin?: number; magnitudeMax?: number }[]).map((e) => [e.magnitudeMin ?? 0, e.magnitudeMax ?? 0] as const);
+    },
     recordOf: (id) => recordStore.get(id), // #359: active-effect adds budgeted by real magnitude
     isKnownItem: (id) => knownItem(id), // P4: invented record ids are dropped
     isKnownSpell: (id) => contentTable.isKnownSpell(id), // OT3-9: invented spell ids are refused
@@ -1744,7 +1749,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     give: (p, gold, note) => {
       hintGold(p, 'quest');
       itemSources.credit(p, 'reward', GOLD_ID, gold); // OT3-278
-      giveOwed(p, GOLD_ID, gold, coded('note', note));
+      giveItem(p, playerStore, GOLD_ID, gold, coded('note', note));
     },
     ledger: (e) => tradeLedger.write(e),
     history: (ts) => tradeLedger.since(ts, 'server:helper'),
@@ -1775,7 +1780,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const table = contentTable.scriptClasses;
     // OT3-777: and, with personalDayCounters, the day counters (client class then), so a
     // character's own count and its currentDay survive a cell reload.
-    const patterns = config.sharing.personalDayCounters ? [...config.sharing.ownLocalScripts, ...contentTable.dayCounterScripts] : config.sharing.ownLocalScripts;
+    // Finding 1280: and every client-class script that notes the day, whatever the config's own list says.
+    const patterns = [...config.sharing.ownLocalScripts, ...contentTable.dayKeeperScripts, ...(config.sharing.personalDayCounters ? contentTable.dayCounterScripts : [])];
     if (!ownLocalOf || ownLocalOf.table !== table) ownLocalOf = { table, out: ownLocalScriptIds(table, patterns) };
     return ownLocalOf.out;
   };
@@ -1837,7 +1843,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       itemSources.credit(m, 'reward', item, count);
       tradeLedger.write({ id: 0, ts: Date.now(), reason: `party credit item: ${q}@${i}`,
         a: { char: 'server:questcredit', name: 'party quest credit', gave: [{ id: item, n: count }] }, b: { char: m.charId, name: m.name, gave: [] } });
-      giveOwed(m, item, count);
+      // OT3-1063 (finding 098): owed until a declaration shows it; a logout before that folds it into the doc.
+      giveItem(m, playerStore, item, count);
     },
     stageSpells: (q, i) => contentTable.effectTables?.stageSpells?.get(`${q}:${i}`), // OT3-1063 finding 109
     vampireChanged: (p) => vampireChanged(stateCtx, p), // finding 1261
@@ -1981,6 +1988,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   setRepairTalkProbe((refKey, playerId) => quests.isDialogueHolder(refKey, playerId)); // finding 221
   world.touchTalk = (refKey, playerId) => quests.touchTalk(refKey, playerId); // OT3-1063 finding 222
   world.dialogueFightActors = (speaker, target) => contentTable.dialogueFightActors(speaker, target); // finding 055
+  world.dialogueCastActors = (speaker, spell) => contentTable.dialogueCastActors(speaker, spell); // finding 1375
   world.dialogueCalmActors = (script, what, fight) => contentTable.dialogueCalmActors(script, what, fight); // finding 056
   world.talkedToByOther = (refKey, playerId) => quests.heldByOther(refKey, playerId); // OT3-357
   // OT3-902: a client-class script's order on the shared actor's own condition is taken only from a
@@ -2506,6 +2514,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     bans,
     resume,
     worldLine: new WorldLine(),
+    loopHold,
     moderation,
     tickets,
     track,
@@ -3692,7 +3701,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       itemSources.credit(p, 'reward', item, 1);
       tradeLedger.write({ id: 0, ts: Date.now(), reason: 'quest corpse loot',
         a: { char: 'server:questloot', name: 'quest loot', gave: [{ id: item, n: 1 }] }, b: { char: p.charId, name: p.name, gave: [] } });
-      giveOwed(p, item, 1, coded('note', msg('srv.questloot.taken')));
+      giveItem(p, playerStore, item, 1, coded('note', msg('srv.questloot.taken'))); // finding 735
       log('info', 'quest.corpse_loot', { name: p.name, cellKey, refKey, item });
     },
     metric: (result) => metrics.questCorpseLoot.inc({ result }),
@@ -3720,7 +3729,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     near: (p, cellKey) => cellsVisible(p.cellKey, cellKey), // finding 682
     holderOf: (cellKey) => world.holderOf(cellKey),
     rehomeVariant: (peerId, from, refKey, phase, to, toPhase) => world.rehomeVariant(peerId, from, refKey, phase, to, toPhase),
-    hasRoom: (cellKey) => phaseBudget.hasRoom(cellKey),
+    hasRoom: (cellKey, walk) => phaseBudget.hasRoom(cellKey, walk ? 1 : 2), // finding 1360: a walk leaves the last slots to fights
     requestVariant: (cellKey, refKey, phase, opts) => world.requestVariant(cellKey, refKey, phase, opts),
     recordOf: (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey) ?? contentTable.speakerRef(refKey)?.id, // OT3-1476: a script fight names its actor
     assaultCrime: () => config.phases.forkAssaultCrime, // OT3-540
@@ -3735,6 +3744,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     weaken: (recordId, members) => deathWeakens.forVariant(recordId, members), // OT3-900
     retireVariant: (cellKey, refKey, phase, why) => world.retireVariant(cellKey, refKey, phase, why),
     variantState: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.state,
+    walkRoom: (cellKey) => world.variants.inCell(cellKey).length < MAX_WALK_VARIANTS, // finding 1360
+    variantPose: (cellKey, refKey, phase) => { const v = world.variants.get(cellKey, refKey, phase); return v?.seenAt ?? v?.pose; },
+    variantFights: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.fighting === true, // finding 1360
     variantHp: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.stats?.hp, // OT3-363
     fell: (id) => { // OT3-363
       const h = roster.get(id);
@@ -3855,7 +3867,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       changeFact(charId, home, refKey, next ? () => setFact(playerStore, charId, home, refKey, next, factCapOf(home)) : () => clearFact(playerStore, charId, home, refKey), undefined, true);
     },
   });
-  world.onEscortOrder = (p, home, cellKey, refKey, escort) => escorts.start(p.id, home, cellKey, refKey, escort);
+  // Finding 1360: it was on a walk of theirs and now follows them: from where it is, not from its post.
+  world.onEscortOrder = (p, home, cellKey, refKey, escort) => {
+    const pose = home === cellKey ? forks.endWalk(p.charId, home, refKey, 'follows')?.pose : undefined;
+    return escorts.start(p.id, home, cellKey, refKey, escort, false, pose ? { cell: cellKey, ...pose } : undefined);
+  };
+  world.onWalkOrder = (p, cellKey, refKey) => forks.request({ cellKey, refKey, playerId: p.id, walk: true });
+  world.onWalkEnd = (p, cellKey, refKey) => forks.endWalk(p.charId, cellKey, refKey, 'left_cell') !== undefined;
+  world.onCopyOrdered = (cellKey, refKey, phase) => forks.walkOrdered(cellKey, refKey, phase);
   world.onEscortOrderEnd = (p, refKey, spoken) => escorts.orderOnEscorted(p.charId, refKey, spoken);
   world.onVariantCellChange = (from, cellKey, refKey, phase, toCellKey, pose) => escorts.onCellChange(from.id, cellKey, refKey, phase, toCellKey, pose);
   world.onForkRequest = (req) => forks.request(req); // OT3-808: the outcome answers the peer
@@ -5157,6 +5176,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     admin,
     roster,
     resume,
+    loopHold,
     world,
     gameData,
     phases,
@@ -5200,6 +5220,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       econStats.close();
       clearInterval(cureTick);
       clearInterval(loopTick);
+      stopLoopHold();
       unhookGauge();
       for (const u of unhooks) u();
       unhookBackupAge();

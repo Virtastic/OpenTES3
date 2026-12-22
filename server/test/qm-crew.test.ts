@@ -100,6 +100,18 @@ test('a pair: both characters play every step, each leads, and nothing moves the
   assert.equal(new Set(plans.map((p) => r.file(p.id, 'pair').attempts[0].row.name)).size, 2, 'each of the two led');
 });
 
+test('OT3-2186: a pair plan stopped while the other half of the pair was in the middle of its own is not "alone"', { skip }, async () => {
+  const { Blocked } = await load('s710-quest-matrix.mjs');
+  const { classOf } = await load('_qmfast.mjs');
+  const dir = tmpDir('qm-crew-'), plans = [plan('a', 3), plan('b', 3)];
+  // The last step of `a` stops for whoever has begun `b`: tr07_guard after the first step of tr09_journalist.
+  const r = await crew(plans, dir, { mode: 'pair', seats: 2 }, (c, p, s) => { if (p.id === 'a' && s.stage === 30 && c.played.some((x) => x.startsWith('b'))) throw new Blocked('goodbye'); });
+  const a = r.file('a', 'pair');
+  assert.deepEqual(a.attempts[0].before, ['b']);
+  assert.deepEqual(a.attempts[1]?.before, [], 'played again by a new pair');
+  assert.equal(classOf(plans[0], a.attempts).cls, 'company');
+});
+
 test('a step that moves the other character\'s journal, or pays one of the two, is a leak', { skip }, async () => {
   const plans = [plan('a', 1)];
   const j = await crew(plans, tmpDir('qm-crew-'), { mode: 'pair', seats: 2 }, (c, p, s, all) => { for (const o of all) if (o !== c && !c.journal[p.id]) o.journal[p.id] = s.stage; });

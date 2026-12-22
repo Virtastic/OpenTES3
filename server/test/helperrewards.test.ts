@@ -94,7 +94,7 @@ const luaUrl = new URL('../../openmw/files/data/scripts/mp/admin.lua', import.me
 test('wiring: the server pays through AdminGive with a note and the Lua shows it',
   existsSync(luaUrl) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
   const srv = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
-  srcMatch(srv, /giveOwed\(p, GOLD_ID, gold, coded\('note', note\)\);/);
+  srcMatch(srv, /giveItem\(p, playerStore, GOLD_ID, gold, coded\('note', note\)\)/);
   const lua = readFileSync(luaUrl, 'utf8');
   srcMatch(lua, /data\.note/);
 });

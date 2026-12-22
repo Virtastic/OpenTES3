@@ -96,6 +96,9 @@ namespace MWMechanics
      *  and a commanded creature are their leader's, up the chain. When Command runs out the
      *  package goes, and the creature is the world's again. */
     int playerSide(const MWWorld::Ptr& actor);
+    // Finding 1233, SIM PEER: an NPC that is following or escorting a player right now (not while it fights).
+    // Creatures are left out: the clients are not told whom one follows, and both engines must agree.
+    bool walksWithPlayer(const MWWorld::Ptr& actor);
     /** May `actor` fight `target`, as far as the players they side with go (mwmp/playersides.hpp)?
      *  Two players' sides only while the server lets the one hurt the other (PvpPairs). */
     bool playerSidesMayFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);

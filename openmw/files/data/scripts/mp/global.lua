@@ -669,6 +669,13 @@ local function pushEquipmentToPuppet(id)
         end
         if grantId then effective[slot] = grantId end
     end
+    if mp.isSystem() and mp.setWornRolls then -- finding 916: the owner's engine rolled what these items give
+        local list = {}
+        for _, r in ipairs(eq.rolls or {}) do
+            if effective[r.s] then list[#list + 1] = { slot = r.s, id = effective[r.s], effect = r.e, size = r.m } end
+        end
+        pcall(mp.setWornRolls, p.obj, list)
+    end
     p.obj:sendEvent('MP_Equip', { slots = effective })
 end
 
@@ -2113,6 +2120,65 @@ net.onProfileResult = function(msg)
     toPlayer('MP_ProfileResult', { ok = msg.ok == true, error = msg.error or '' })
 end
 
+-- One pose of a batch, to its puppet (MP_MoveBatch below; it runs for every player in view at every
+-- batch, so it makes no closure of its own). kit.route: what the batch's poses share.
+kit.route = { now = 0, cutoff = 0, midR2 = 0, nearLeft = 0 }
+function kit.sendPose(obj, e) obj:sendEvent('MP_Pose', e) end
+function kit.routePose(e, d2)
+    if e.id ~= net.playerId then
+        lastPose[e.id] = { x = e.x, y = e.y, z = e.z }
+        local f = e.flags or 0
+        if math.floor(f / 4) % 2 == 1 and math.floor((lastFlags[e.id] or 0) / 4) % 2 == 0 then
+            jumpEdges[e.id] = (jumpEdges[e.id] or 0) + 1
+        end
+        lastFlags[e.id] = f
+        -- NEVER into the chargen cells. spawnPuppet places a puppet in the LOCAL
+        -- player's own cell (destCellArg), and this path has no cell test of its own —
+        -- MP_PlayerCellChange checks visibility, a move batch does not. That is how a
+        -- stranger materialises in your Imperial Prison Ship mid-character-creation,
+        -- standing among the actors whose scripts drive the opening.
+        if not puppets[e.id] and not isChargenCell(ownCellKeyCache) then
+            spawnPuppet(e.id, e)
+        end
+        local p = puppets[e.id]
+        if p and p.obj:isValid() and mp.isSystem() and net.flags and net.flags.clientAuthority == true then
+            kit.placeAvatar(p.obj, e.id, e)
+        end
+        if p and p.obj:isValid() then
+            local r = kit.route
+            local tier
+            if d2 < 0 then
+                tier = TIER_NEAR -- not comparable: never degraded
+            elseif d2 <= r.cutoff and r.nearLeft > 0 then
+                tier = TIER_NEAR
+                r.nearLeft = r.nearLeft - 1
+            elseif d2 <= r.midR2 then
+                tier = TIER_MID
+            else
+                tier = TIER_FAR
+            end
+            e.t = r.now
+            e.tier = tier
+            local tn = TIER_NAME[tier] or 'near'
+            tierSeen[tn] = (tierSeen[tn] or 0) + 1
+            -- A STALE HANDLE IS NOT AN INVALID ONE. When a puppet is removed the
+            -- engine can reuse its object slot for something else entirely -- observed
+            -- as `no script scripts/mp/puppet.lua on object@0x93 (Ingredient,
+            -- "ingred_scales_01")`, i.e. this pose was being posted to a dropped item.
+            -- isValid() is TRUE for the recycled object, so it cannot catch this.
+            --
+            -- The throw took the whole MoveBatch handler down mid-batch, so every
+            -- player after this one in the same batch stopped being routed poses at
+            -- all. Drop the stale entry instead: the next batch respawns the puppet.
+            if not pcall(kit.sendPose, p.obj, e) then
+                pcall(function() puppetBodies[p.obj.id] = nil end)
+                puppets[e.id] = nil
+                plateState.dirty = true -- OT3-1066: no plate left on the stale handle
+            end
+        end
+    end
+end
+
 local eventHandlers = {
     MP_TransportOpen = function() net.onOpen() end,
     MP_TransportClose = function() net.onClose() end,
@@ -2227,12 +2293,13 @@ local eventHandlers = {
         -- the equipped copy first, so giving one of two swords undressed the giver).
         local worn = {}
         local okE, eq = pcall(types.Actor.getEquipment, player)
-        if okE and type(eq) == 'table' then for _, o in pairs(eq) do worn[o] = true end end
+        -- By id: every handle the engine hands out is a new one, so a key by handle never matched (OT3-2543).
+        if okE and type(eq) == 'table' then for _, o in pairs(eq) do worn[o.id] = true end end
         for _, r in ipairs(data.remove or {}) do
             local rid, left = worldmp.toLocal(r.id), r.n or 0
             local order = {}
-            for _, item in ipairs(inv:getAll()) do if not worn[item] then order[#order + 1] = item end end
-            for _, item in ipairs(inv:getAll()) do if worn[item] then order[#order + 1] = item end end
+            for _, item in ipairs(inv:getAll()) do if not worn[item.id] then order[#order + 1] = item end end
+            for _, item in ipairs(inv:getAll()) do if worn[item.id] then order[#order + 1] = item end end
             if type(r.st) == 'table' then -- finding 1116: these very stacks, worn or not
                 local mine = {}
                 for _, item in ipairs(order) do if item.recordId == rid then mine[#mine + 1] = item end end
@@ -3073,64 +3140,11 @@ local eventHandlers = {
         -- that existed only as a parameter of nearCutoff, so at this scope it was a nil
         -- global and `nil > 0` threw on EVERY batch — the handler died before routing a
         -- single pose, and puppets could then only appear via PlayerCellChange.
-        local nearLeft = maxNear > 0 and maxNear or math.huge
+        local r = kit.route
+        r.now, r.cutoff, r.midR2, r.nearLeft = now, cutoff, midR2, maxNear > 0 and maxNear or math.huge
         for i = 1, count do
-            local e = entryBuf[i]
             -- OT3-278: each entry isolated: one that throws does not stop the players after it.
-            guard.entry('MoveBatch', function()
-            if e.id ~= net.playerId then
-                lastPose[e.id] = { x = e.x, y = e.y, z = e.z }
-                local f = e.flags or 0
-                if math.floor(f / 4) % 2 == 1 and math.floor((lastFlags[e.id] or 0) / 4) % 2 == 0 then
-                    jumpEdges[e.id] = (jumpEdges[e.id] or 0) + 1
-                end
-                lastFlags[e.id] = f
-                -- NEVER into the chargen cells. spawnPuppet places a puppet in the LOCAL
-                -- player's own cell (destCellArg), and this path has no cell test of its own —
-                -- MP_PlayerCellChange checks visibility, a move batch does not. That is how a
-                -- stranger materialises in your Imperial Prison Ship mid-character-creation,
-                -- standing among the actors whose scripts drive the opening.
-                if not puppets[e.id] and not isChargenCell(ownCellKeyCache) then
-                    spawnPuppet(e.id, e)
-                end
-                local p = puppets[e.id]
-                if p and p.obj:isValid() and mp.isSystem() and net.flags and net.flags.clientAuthority == true then
-                    kit.placeAvatar(p.obj, e.id, e)
-                end
-                if p and p.obj:isValid() then
-                    local d2 = d2Buf[i]
-                    local tier
-                    if d2 < 0 then
-                        tier = TIER_NEAR -- not comparable: never degraded
-                    elseif d2 <= cutoff and nearLeft > 0 then
-                        tier = TIER_NEAR
-                        nearLeft = nearLeft - 1
-                    elseif d2 <= midR2 then
-                        tier = TIER_MID
-                    else
-                        tier = TIER_FAR
-                    end
-                    e.t = now
-                    e.tier = tier
-                    local tn = TIER_NAME[tier] or 'near'
-                    tierSeen[tn] = (tierSeen[tn] or 0) + 1
-                    -- A STALE HANDLE IS NOT AN INVALID ONE. When a puppet is removed the
-                    -- engine can reuse its object slot for something else entirely -- observed
-                    -- as `no script scripts/mp/puppet.lua on object@0x93 (Ingredient,
-                    -- "ingred_scales_01")`, i.e. this pose was being posted to a dropped item.
-                    -- isValid() is TRUE for the recycled object, so it cannot catch this.
-                    --
-                    -- The throw took the whole MoveBatch handler down mid-batch, so every
-                    -- player after this one in the same batch stopped being routed poses at
-                    -- all. Drop the stale entry instead: the next batch respawns the puppet.
-                    if not pcall(function() p.obj:sendEvent('MP_Pose', e) end) then
-                        pcall(function() puppetBodies[p.obj.id] = nil end)
-                        puppets[e.id] = nil
-                        plateState.dirty = true -- OT3-1066: no plate left on the stale handle
-                    end
-                end
-            end
-            end)
+            guard.entry('MoveBatch', kit.routePose, entryBuf[i], d2Buf[i])
         end
         -- Mirrored so a capacity run can prove puppets really ARE being degraded. Without
         -- it, a "tiered" run that silently classified every avatar as near would report a
@@ -3285,7 +3299,7 @@ local eventHandlers = {
     MP_PlayerEquipment = function(data)
         if not data.id or data.id == net.playerId then return end
         remoteIdentity[data.id] = remoteIdentity[data.id] or {}
-        remoteIdentity[data.id].equipment = { slots = data.slots or {} }
+        remoteIdentity[data.id].equipment = { slots = data.slots or {}, rolls = data.rolls }
         pushEquipmentToPuppet(data.id)
     end,
 
@@ -4532,7 +4546,7 @@ local eventHandlers = {
             if netId == recordId and worldmp.isDynamicId and worldmp.isDynamicId(recordId) then pending = true end
             slots[slot] = netId
         end
-        mp.sendEvent('PlayerEquipment', { slots = slots })
+        mp.sendEvent('PlayerEquipment', { slots = slots, rolls = data.rolls })
         if pending then toPlayer('MP_ForgetDeclared', { kind = 'PlayerEquipment' }) end
     end,
     -- Spellbook out, mapped — the sibling of mpEquipmentOut, and for the same reason: the

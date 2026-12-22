@@ -143,7 +143,12 @@ fragment nomipmap(target=RT_NoMipmap) {
         // do the gamma compression step while we're at it
         vec3 texel = omw_GetLastShader(omw_TexCoord).rgb;
         bool is_sky = (omw_GetLinearDepth(omw_TexCoord) > omw.far*0.999);
-        float factor = is_sky ? uSkyFactor : 1.0;
+        // OT3-2522: the sky glows only where it is brighter than its own colour, overhead or at the horizon: the sun by day,
+        // the moons by night. All of it glowing laid a blue-grey veil over every trunk and leaf in front of a day sky.
+        // Clouds are never brighter than the horizon. The sun's disc is white, 1.0, and a clear noon's horizon 0.9: full at 1.0.
+        const vec3 third = vec3(1.0/3.0);
+        float plain_sky = max(dot(omw.skyColor.rgb, third), dot(omw.fogColor.rgb, third));
+        float factor = is_sky ? uSkyFactor * smoothstep(plain_sky, max(min(plain_sky + 0.25, 1.0), plain_sky + 0.05), dot(texel, third)) : 1.0;
         vec3 ret_sample = powv(texel, uGamma);
         factor *= (!is_sky && (dot(texel, vec3(1.0/3.0)) < uThreshold)) ? 0.0 : 1.0;
         ret_sample *= factor;

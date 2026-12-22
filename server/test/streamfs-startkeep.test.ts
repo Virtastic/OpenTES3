@@ -26,7 +26,11 @@ function page(keep: number) {
     postMessage(m: any) {
       if (m.init) ctrl = new Int32Array(m.ctrl);
       else if (m.preload) ask = m;
-      else if (m.gen) { ctrl[1] = 16; Atomics.store(ctrl, 0, m.gen); }
+      else if (m.gen) {
+        Atomics.store(ctrl, 5, m.gen);
+        if (m.own) Atomics.store(new Int32Array(m.own, 0, 8), 0, 1); // into the read's own buffer (OT3-2209): whole
+        else { ctrl[1] = 16; Atomics.store(ctrl, 0, m.gen); }
+      }
     }
   }
   const nodes = new Map<string, any>();

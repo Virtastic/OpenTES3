@@ -21,3 +21,6 @@ How to read it: `docs/PLAYTEST-OPS.md`, "Was the tab closed, or killed?".
 **Proof:** `server/test/lastrun1211.test.ts`. The page's own block was also run in Chromium 159: after a reload the line said
 `end=player`; after a 4 s stand-still and a crashed tab process it said `end=killed ... blockMs=3494`. Not run with the
 game itself.
+
+**Game proof:** s2146 (not run by the harness yet). Its steps ran on 2026-12-22 in headless Chromium with the free demo and the engine of e737b7183: the start after a
+reload said end=player, the one after a crashed tab end=killed.

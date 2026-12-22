@@ -21,3 +21,5 @@
 - **Proof:** `companionpack740.test.ts` "finding 751" (walking and told to wait), Lua runner "finding 751" (five
   checks); all but "nothing used, nothing said" failed before. Not run with an engine. Peer rebuild (server and Lua),
   engine rebake for the same scripts. A peer without the new Lua says nothing, and all is as before. OT3-2459.
+- **In a browser:** `s1983` (Calvus Horatius with a bow, arrows and potions against a scamp) plays this with a real client
+  and the real sim peer. Written, not run yet.

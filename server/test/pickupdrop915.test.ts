@@ -3,6 +3,7 @@
 // OT3-1063 finding 915: the server files a pickup as taken and answers; the item goes into the pack when the answer
 // arrives. A page gone in between left it nowhere: not in the world (for this character, for good) nor in the pack.
 import test from 'node:test';
+import { cpSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { SETTLE_MS, closeTakes, openTake, takeArrived, takesDeclared } from '../src/core/opentakes';
@@ -150,4 +151,50 @@ test('finding 915: two equal items taken in one breath: a declaration that count
   takesDeclared(p, [{ id: 'ingred_pearl_01', n: 5 }], false, 1_100);
   closeTakes(p, () => []);
   assert.deepEqual(back, [2]);
+});
+
+test('finding 915: the server is killed outright inside the round trip: the item is there to take, once', async (t) => {
+  const dataDir = tmpDataDir(t);
+  const opts = { requireGameData: false, port: 0, host: '127.0.0.1', configOverride: { time: { scale: 0 }, limits: { maxConnsPerIp: 16 } } };
+  const server = await startServer({ ...opts, dataDir });
+  t.after(() => server.close());
+  const into = async (c: TestClient): Promise<TestClient> => {
+    await c.waitEvent('PlayerList');
+    c.sendCellChange('0,0', 0, 0, 0);
+    await c.waitEvent('PlayerCellChange');
+    return c;
+  };
+  // What the disk holds this instant is what a killed process leaves.
+  const killed = async (): Promise<TestClient> => {
+    const copy = tmpDataDir(t);
+    cpSync(dataDir, copy, { recursive: true });
+    const next = await startServer({ ...opts, dataDir: copy });
+    t.after(() => next.close());
+    const c = await TestClient.connect(next.port);
+    await c.joinExisting('Killed');
+    return into(c);
+  };
+  const c = await TestClient.connect(server.port);
+  await c.joinAsNew('Killed');
+  await into(c);
+  c.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 5 }], isrc: 1 });
+  take(c, 1, { ref: REF });
+  assert.equal((await answer(c, 1)).ok, true);
+  const k = await killed();
+  take(k, 1, { ref: REF });
+  assert.equal((await answer(k, 1)).ok, true, 'filed as taken and in no pack');
+  // The page that had the item after all says so with its first declaration.
+  const p = await killed();
+  p.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 5 }, { id: RING, n: 1 }], isrc: 1 });
+  take(p, 1, { ref: REF });
+  assert.equal((await answer(p, 1)).ok, false, 'in the pack and in the world');
+  // Shown before the kill: taken.
+  c.sendEvent('PlayerItemAcquired', { id: RING, n: 1 });
+  c.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 5 }, { id: RING, n: 1 }], isrc: 1 });
+  take(c, 2, { ref: REF });
+  assert.equal((await answer(c, 2)).ok, false); // both have arrived
+  await server.world.drain(); await server.flush();
+  const s = await killed();
+  take(s, 1, { ref: REF });
+  assert.equal((await answer(s, 1)).ok, false);
 });

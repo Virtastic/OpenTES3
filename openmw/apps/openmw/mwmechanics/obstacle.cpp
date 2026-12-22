@@ -34,7 +34,6 @@ namespace MWMechanics
         // NOTE: determined empirically but probably need further tweaking
         constexpr float distanceSameSpot = 0.5f;
         constexpr float durationSameSpot = 1.5f;
-        constexpr float durationToEvade = 1;
 
         struct EvadeDirection
         {
@@ -197,6 +196,8 @@ namespace MWMechanics
     {
         mWalkState = WalkState::Initial;
         mSteppedAside = false;
+        mStepsInVain = 0;
+        mHeadway = 0;
     }
 
     bool ObstacleCheck::takeSteppedAside()
@@ -254,6 +255,7 @@ namespace MWMechanics
             const float distSameSpot = distanceSameSpot * actor.getClass().getCurrentSpeed(actor) * duration;
             const float prevDistance = (destination - mPrev).length();
             const float currentDistance = (destination - position).length();
+            const float maxSpeed = actor.getClass().getMaxSpeed(actor);
             const float movedDistance = prevDistance - currentDistance;
             const float movedFromInitialDistance = mInitialDistance - currentDistance;
 
@@ -263,6 +265,9 @@ namespace MWMechanics
             {
                 mWalkState = WalkState::Norm;
                 mStateDuration = 0;
+                mHeadway += duration;
+                if (MWMP::hasGotRound(mHeadway, mStepsInVain, maxSpeed))
+                    mStepsInVain = 0;
                 return;
             }
 
@@ -285,7 +290,10 @@ namespace MWMechanics
             // Finding 523: the direction found here was never kept, so every walker only ever stepped left and
             // forward. A step over an edge, into deep water, onto lava or away from home is no way round.
             // The whole step need not be free: it stops at a brink (takeEvasiveAction), which may be far enough.
-            const float length = actor.getClass().getMaxSpeed(actor) * durationToEvade;
+            // Finding 1231: nor is one second enough before something wide: see MWMP::stepAsideSeconds.
+            mHeadway = 0;
+            mEvadeDuration = MWMP::stepAsideSeconds(mStepsInVain++, maxSpeed);
+            const float length = maxSpeed * mEvadeDuration;
             const std::size_t next
                 = MWMP::nextEvadeDirection(mEvadeDirectionIndex, std::size(evadeDirections), [&](std::size_t i) {
                       if ((evadeDirections[i].mRequiredAnimation & supportedMovementDirection) == 0)
@@ -300,7 +308,7 @@ namespace MWMechanics
         }
 
         mStateDuration += duration;
-        if (mStateDuration >= durationToEvade)
+        if (mStateDuration >= mEvadeDuration)
         {
             // tried to evade, assume all is ok and start again
             mSteppedAside = true;

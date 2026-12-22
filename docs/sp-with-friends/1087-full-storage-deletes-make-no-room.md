@@ -20,3 +20,6 @@
   |---|---|---|
   | stored after the second save | the six old saves and a small first quicksave, unchanged | the three left and the new quicksave |
   | later flushes | all fail | all succeed |
+
+**Game proof:** s2146 (not run by the harness yet). Its steps ran on 2026-12-22 in headless Chromium with the free demo and the engine of e737b7183: in a full storage
+the two deletes and the save made after them were stored.

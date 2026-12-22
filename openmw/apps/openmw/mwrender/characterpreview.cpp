@@ -316,6 +316,15 @@ namespace MWRender
         // The weather's, on the engine's root above: this light is the figure's own.
         stateset->addUniform(new osg::Uniform("sunDirectness", 1.f));
         stateset->addUniform(new osg::Uniform("webDayCap", 0.f));
+        // OT3-2527: nor its haze, fog and rain: the figure stands 700 units from its camera, and a blizzard took half its light.
+        stateset->addUniform(new osg::Uniform("aerialHaze", osg::Vec4f(0.f, 0.f, 1800.f, 0.f)));
+        stateset->addUniform(new osg::Uniform("pbrState", osg::Vec4f(Settings::shaders().mPbrAmbientSpecular ? 1.f : 0.f, 0.f, Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f)));
+#ifdef __EMSCRIPTEN__
+        // The osg::Fog above does nothing on the web: the shaders read these (as in localmap.cpp).
+        stateset->addUniform(new osg::Uniform("osg_Fog_start", 10000000.f));
+        stateset->addUniform(new osg::Uniform("osg_Fog_end", 10000000.f));
+        stateset->addUniform(new osg::Uniform("osg_Fog_scale", 0.f));
+#endif
         stateset->addUniform(new osg::Uniform("viewmodelDepth", osg::Vec2f(0.f, 0.f))); // OT3-1185: not the arms' value
 
         osg::ref_ptr<osg::Texture2D> dummyTexture = new osg::Texture2D();

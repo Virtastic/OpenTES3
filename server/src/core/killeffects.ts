@@ -73,8 +73,8 @@ export interface KillEffectsCtx {
    *  lines filter on (Ignatius's robots: BotDead)? A fight ordered on it is the orderer's alone. */
   ownDeath?(recordId: string): boolean;
   /** Finding 1180: does `p`, who struck no blow, still need the dead for their own story (content-table.ts storyGoesOnWith)?
-   *  Then a friend's kill is not theirs. */
-  keepsForStory?(recordId: string, p: Player, fighters: number[]): boolean;
+   *  Then a friend's kill is not theirs. `wanted` (finding 1284): a line of a fighter's own began the fight. */
+  keepsForStory?(recordId: string, p: Player, fighters: number[], wanted: boolean): boolean;
   /** OT3-319: is this id an online human (not the sim peer, not a bot)? ActorDeath's
    *  killerPlayerId is the reporting HOLDER (actors.lua ownIdFn), so a peer-held NPC's death
    *  names the peer: that is no killer at all. Unset (tests) = every id is a human. */
@@ -95,7 +95,7 @@ export interface KillInfo { recordId: string; cellKey: string; killerId?: number
 // known (a guard, a fall, and -- ActorDeath names the HOLDER -- most peer-held deaths).
 // `owners` (OT3-616): the charIds it belongs to, when a human fought it and they could be resolved.
 // `solo` (finding 472): the fighters whose party does not share this death (soloOf).
-interface Death { recordId: string; cellKey: string; fighters: number[]; solo?: number[]; at: number; owners?: Set<string>; replay?: true }
+interface Death { recordId: string; cellKey: string; fighters: number[]; solo?: number[]; wanted?: number[]; at: number; owners?: Set<string>; replay?: true }
 type Recent = Map<string, Map<number, number>>;
 
 export class KillEffects {
@@ -118,6 +118,9 @@ export class KillEffects {
   private ordered: Recent = new Map();
   // Finding 136: the ordered attacker's refKey -> the record id it was ordered to fight (last order).
   private orderedTarget = new Map<string, string>();
+  // Finding 1284: refKey -> human id -> when their own dialogue line made that actor fight them. Kept TALK_MS.
+  private talkFights: Recent = new Map();
+  static TALK_MS = 2 * 3600_000;
   /** Finding 054: how long a scripted NPC-on-NPC fight stays its orderer's. */
   static ORDER_MS = 120_000;
 
@@ -146,6 +149,17 @@ export class KillEffects {
     }
   }
 
+  /** Finding 1284: a line `playerId` spoke set actor `refKey` on them (Eno Hlaalu, "Slay him"): this death, if it comes, is
+   *  what they chose, as if a quest of theirs had asked for it. Kept TALK_MS: they may run and come back. */
+  noteTalkFight(refKey: string, playerId: number, now = Date.now()): void {
+    this.note(this.talkFights, refKey, playerId, now);
+  }
+  /** Whose own line began this fight: a fighter among them, or nobody. A friend who chose it as well has their part of it. */
+  private wantedBy(kill: KillInfo, fighters: number[], now: number): number[] | undefined {
+    const by = [...(kill.refKey !== undefined ? this.talkFights.get(kill.refKey) : undefined) ?? []].flatMap(([id, at]) => (now - at <= KillEffects.TALK_MS ? [this.idNow(id)] : []));
+    return by.some((id) => fighters.includes(id)) ? by : undefined;
+  }
+
   /** Finding 136: the NPC fight a script ordered actor `refKey` into, while it is live (ORDER_MS):
    *  its target's record and the humans whose scripts ordered it. Undefined when none. */
   orderedFightOf(refKey: string, now = Date.now()): { target: string; by: number[] } | undefined {
@@ -160,7 +174,7 @@ export class KillEffects {
     if (this.ctx.mode() === 'off' || (this.ctx.isHuman && !this.ctx.isHuman(playerId))) return;
     let m = map.get(refKey);
     if (!m) {
-      if (map.size >= 4096) KillEffects.pruneRecent(map, now, map === this.ordered ? KillEffects.ORDER_MS : KillEffects.ASSIST_MS);
+      if (map.size >= 4096) KillEffects.pruneRecent(map, now, map === this.ordered ? KillEffects.ORDER_MS : map === this.talkFights ? KillEffects.TALK_MS : KillEffects.ASSIST_MS);
       map.set(refKey, (m = new Map()));
     }
     m.set(playerId, now);
@@ -203,16 +217,16 @@ export class KillEffects {
   }
 
   /** Is `p` the death's own: a fighter, a party member sharing a fighter's kill, or anyone when no human fought it? */
-  private owns(recordId: string, fighters: number[], p: Player, solo: readonly number[] = []): boolean {
+  private owns(recordId: string, fighters: number[], p: Player, solo: readonly number[] = [], wanted?: readonly number[]): boolean {
     return fighters.length === 0 || fighters.includes(p.id)
-      || (fighters.some((f) => !solo.includes(f) && this.ctx.sharesKill(f, p)) && this.ctx.keepsForStory?.(recordId, p, fighters) !== true);
+      || (fighters.some((f) => !solo.includes(f) && this.ctx.sharesKill(f, p)) && (wanted?.includes(p.id) === true || this.ctx.keepsForStory?.(recordId, p, fighters, wanted !== undefined) !== true));
   }
 
   /** Finding 1180: a private copy fell with `p` standing by: is the death not theirs, because their own story with the dead goes on? */
   spared(kill: KillInfo, p: Player, now = Date.now()): boolean {
     if (p.system === true || !this.ctx.keepsForStory) return false;
-    const fighters = this.fightersOf(kill, now);
-    return fighters.length > 0 && !fighters.includes(p.id) && this.ctx.keepsForStory(kill.recordId.toLowerCase(), p, fighters);
+    const fighters = this.fightersOf(kill, now), wanted = this.wantedBy(kill, fighters, now);
+    return fighters.length > 0 && !fighters.includes(p.id) && wanted?.includes(p.id) !== true && this.ctx.keepsForStory(kill.recordId.toLowerCase(), p, fighters, wanted !== undefined);
   }
 
   /** Finding 472 (OT3-2003, MS_BattleBots1): the fighters whose party does not share this death. Ignatius's script
@@ -235,8 +249,9 @@ export class KillEffects {
     this.prune(now);
     const fighters = this.fightersOf(kill, now);
     const solo = this.soloOf(kill, fighters, now);
-    const owners = this.ownersOf(kill.recordId, fighters, kill.witnesses ?? [], solo);
-    const d: Death = { recordId: kill.recordId.toLowerCase(), cellKey: kill.cellKey, fighters, ...(solo.length > 0 ? { solo } : {}), at: now, ...(owners ? { owners } : {}) };
+    const wanted = this.wantedBy(kill, fighters, now);
+    const owners = this.ownersOf(kill.recordId, fighters, kill.witnesses ?? [], solo, wanted);
+    const d: Death = { recordId: kill.recordId.toLowerCase(), cellKey: kill.cellKey, fighters, ...(solo.length > 0 ? { solo } : {}), ...(wanted ? { wanted } : {}), at: now, ...(owners ? { owners } : {}) };
     this.deaths.push(d);
     if (owners) {
       this.settled.push({ ...d, replay: true });
@@ -247,19 +262,22 @@ export class KillEffects {
       this.settled = this.settled.filter((o) => o.recordId !== d.recordId || o.cellKey !== d.cellKey);
     }
     if (kill.refKey !== undefined) { this.fights.delete(kill.refKey); this.targets.delete(kill.refKey); this.ordered.delete(kill.refKey); this.orderedTarget.delete(kill.refKey); }
+    // Finding 1284: of this fight only: a stranger may have begun their own with the same person.
+    const talks = kill.refKey !== undefined ? this.talkFights.get(kill.refKey) : undefined;
+    if (talks) for (const id of [...talks.keys()]) if (fighters.includes(this.idNow(id))) talks.delete(id);
     this.ordered.delete(`rec:${kill.recordId.toLowerCase()}`);
     if (this.deaths.length > KillEffects.MAX) this.deaths.splice(0, this.deaths.length - KillEffects.MAX);
   }
 
   /** OT3-616: the characters a fought death belongs to: its fighters and the witnesses sharing
    *  their kill now. undefined = nobody fought it, or the players cannot be resolved. */
-  private ownersOf(recordId: string, fighters: number[], witnesses: number[], solo: readonly number[]): Set<string> | undefined {
+  private ownersOf(recordId: string, fighters: number[], witnesses: number[], solo: readonly number[], wanted: readonly number[] | undefined): Set<string> | undefined {
     const playerOf = this.ctx.playerOf;
     if (fighters.length === 0 || !playerOf) return undefined;
     const out = new Set<string>();
     for (const id of new Set([...fighters, ...witnesses])) {
       const p = playerOf(id);
-      if (p && p.system !== true && this.owns(recordId, fighters, p, solo)) out.add(p.charId);
+      if (p && p.system !== true && this.owns(recordId, fighters, p, solo, wanted)) out.add(p.charId);
     }
     return out.size > 0 ? out : undefined;
   }
@@ -274,7 +292,7 @@ export class KillEffects {
     for (const d of this.deaths) {
       if (!linked(d.recordId) || !cellsVisible(reporter.cellKey, d.cellKey)) continue;
       // By character too: the killer who relogged inside the window has a new player id.
-      if (this.owns(d.recordId, d.fighters, reporter, d.solo) || d.owners?.has(reporter.charId) === true) own = true;
+      if (this.owns(d.recordId, d.fighters, reporter, d.solo, d.wanted) || d.owners?.has(reporter.charId) === true) own = true;
       else foreign ??= d;
     }
     if (own || foreign || !replayLinked || this.settled.length === 0) return own ? undefined : foreign;
@@ -322,7 +340,7 @@ export class KillEffects {
     this.prune(now);
     const lower = name.toLowerCase();
     return this.deaths.some((d) => this.ctx.isKillGlobal(d.recordId, lower) && cellsVisible(credited.cellKey, d.cellKey)
-      && (this.owns(d.recordId, d.fighters, credited, d.solo) || d.owners?.has(credited.charId) === true));
+      && (this.owns(d.recordId, d.fighters, credited, d.solo, d.wanted) || d.owners?.has(credited.charId) === true));
   }
 
   /** OT3-616: A SPELL A DEAD NPC'S ONDEATH GIVES (s445). Dagoth Gares' CorprusOnPC says
@@ -389,9 +407,9 @@ export class KillEffects {
    *  this is the server's own delivery, so it holds in every killEffectCheck mode. */
   deathOwners(kill: KillInfo, witnesses: Player[], now = Date.now()): { owners: Player[]; bystanders: Player[] } {
     const fighters = this.fightersOf(kill, now);
-    const solo = this.soloOf(kill, fighters, now);
+    const solo = this.soloOf(kill, fighters, now), wanted = this.wantedBy(kill, fighters, now);
     const owners: Player[] = [], bystanders: Player[] = [];
-    for (const p of witnesses) (this.owns(kill.recordId, fighters, p, solo) ? owners : bystanders).push(p);
+    for (const p of witnesses) (this.owns(kill.recordId, fighters, p, solo, wanted) ? owners : bystanders).push(p);
     return { owners, bystanders };
   }
 

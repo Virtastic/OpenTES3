@@ -20,3 +20,6 @@
   used.
 - **Proof:** three of the four cases failed first (the download never ended, the prefetch never ended). Page only:
   no engine rebake. OT3-2223. In a run: no join of about 200 s any more.
+
+**Game proof:** s2147 (not run by the harness yet). Its steps ran on 2026-12-22 in headless Chromium against a real server without a sim peer,
+with the engine of e737b7183: with one stored file unanswered the start took 41 s and 72 s. On the page from before the fix the same steps fail under this number. (224 s)

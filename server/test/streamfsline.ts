@@ -15,8 +15,12 @@ const PIECE = 32 * 1024, RTT = 60;
 
 type Msg = Record<string, any>;
 type Timer = { t: number; n: number; f: () => void; off?: boolean };
-type Flow = { left: number; credit: number; ready: number[]; want: ((v: { value?: Uint8Array; done: boolean }) => void) | null; fail: ((e: Error) => void) | null; dead: boolean };
+type Flow = { left: number; credit: number; ready: [number, number][]; want: ((v: { value?: Uint8Array; done: boolean }) => void) | null; fail: ((e: Error) => void) | null; dead: boolean };
 export type Req = { start: number; end: number; at: number; got: number; cut: boolean };
+
+/** What the file holds: every 4 KB block its own number. */
+export const byteAt = (o: number) => (o >> 12) % 251;
+const bytes = (at: number, n: number) => { const b = new Uint8Array(n); for (let o = at; o < at + n; o = (o | 4095) + 1) b.fill(byteAt(o), o - at, Math.min(n, (o | 4095) + 1 - at)); return b; };
 
 /** One hosted file of 800 MB. `stored`: the offsets the browser's file store already holds (undefined: no such store, the Cache API).
  *  `silent`: the store's files whose opening the browser never answers (finding 883). */
@@ -31,12 +35,12 @@ export function line(mbit: number, stored?: number[], silent?: RegExp) {
   const clearT = (e?: Timer) => { if (e) e.off = true; };
   const setI = (f: () => void, ms: number) => { const h = setT(() => {}, 0); const tick = () => { if (h.off) return; f(); setT(tick, ms); }; setT(tick, ms); return h; };
 
-  const perMs = mbit * 1e6 / 8 / 1000, flows = new Set<Flow>(), requests: Req[] = [];
+  const perMs = mbit * 1e6 / 8 / 1000, flows = new Set<Flow>(), requests: Req[] = [], faults: number[] = [];
   let last = now, due: Timer | undefined;
   const pump = (f: Flow, r: Req) => {
-    for (let p; f.left && f.credit >= (p = Math.min(PIECE, f.left)) - 1e-6;) { f.credit -= p; f.left -= p; r.got += p; f.ready.push(p); }
+    for (let p; f.left && f.credit >= (p = Math.min(PIECE, f.left)) - 1e-6;) { f.credit -= p; f.ready.push([r.end - f.left, p]); f.left -= p; r.got += p; }
     if (!f.left) flows.delete(f);
-    if (f.want && f.ready.length) { const w = f.want; f.want = null; w({ value: new Uint8Array(f.ready.shift()!), done: false }); }
+    if (f.want && f.ready.length) { const w = f.want; f.want = null; w({ value: bytes(...f.ready.shift()!), done: false }); }
   };
   const reqOf = new Map<Flow, Req>();
   const share = () => {
@@ -55,12 +59,15 @@ export function line(mbit: number, stored?: number[], silent?: RegExp) {
     o.signal.addEventListener('abort', () => { share(); flows.delete(f); share(); f.dead = r.cut = true; no(err); f.fail?.(err); });
     setT(() => {
       if (f.dead) return;
+      const say = start % CHUNK ? faults.shift() : 0;
+      if (say) return ok({ ok: false, status: say, headers: { get: () => null } });
       share(); flows.add(f); share();
-      ok({ ok: true, status: 206, headers: { get: () => null }, body: { getReader: () => ({
+      const h: Record<string, string> = { etag: '"1"', 'content-range': `bytes ${start}-${to}/${400 * CHUNK}` };
+      ok({ ok: true, status: 206, headers: { get: (k: string) => h[k] ?? null }, body: { getReader: () => ({
         cancel: async () => {},
         read: () => new Promise((k, x) => {
           if (f.dead) return x(err);
-          if (f.ready.length) return k({ value: new Uint8Array(f.ready.shift()!), done: false });
+          if (f.ready.length) return k({ value: bytes(...f.ready.shift()!), done: false });
           if (!f.left) return k({ done: true });
           f.want = k; f.fail = x;
         }),
@@ -108,6 +115,8 @@ export function line(mbit: number, stored?: number[], silent?: RegExp) {
   let gen = 0;
   return {
     requests, said, flags,
+    /** What the next requests that do not begin with a chunk (bites) are answered with instead of their bytes: an HTTP status, one each. */
+    faults,
     now: () => now,
     wait: (ms: number) => { const t = now + ms; setT(() => {}, ms); return run(() => now >= t); },
     prefetch: (offs: number[], urgent: boolean) => post({ data: { prefetch: 1, id: 1, urgent: urgent ? 1 : undefined, chunk: CHUNK, files: [{ ...FILE, offs }], meshes: [] } }),
@@ -121,6 +130,28 @@ export function line(mbit: number, stored?: number[], silent?: RegExp) {
       setT(() => {}, 70_000); // fetchChunkSync gives up here
       await run(() => Atomics.load(ctrl, 0) === g || now >= t + 70_000);
       return { ms: now - t, ok: Atomics.load(ctrl, 0) === g && ctrl[1] === CHUNK };
+    },
+    /** The game's read of `len` bytes at `at` as fetchChunkSync does it since OT3-2209: how long it is blocked, and
+     *  `rest`: until the whole chunk is there, and whether every byte of it is right. */
+    readAt: async (at: number, len = 11 * 1024) => {
+      const t = now, g = ++gen, start = Math.floor(at / CHUNK) * CHUNK, own = new SharedArrayBuffer(32 + CHUNK);
+      const hd = new Int32Array(own, 0, 8), buf = new Uint8Array(own, 32), lo = at - start, hi = Math.min(lo + len, CHUNK);
+      const has = (lo: number, hi: number) => hd[0]! > 0 || hi <= hd[3]! || (hd[1]! > 0 && lo >= hd[1]! && hi <= hd[2]!);
+      post({ data: { ...FILE, start, end: start + CHUNK, gen: g, chunk: CHUNK, next: null, own, need: at } });
+      await run(() => has(lo, hi));
+      const right = (lo: number, hi: number) => { for (let o = lo; o < hi; o += 1021) if (buf[o] !== byteAt(start + o)) return false; return buf[hi - 1] === byteAt(start + hi - 1); };
+      const got = { ms: now - t, ok: hd[0] !== 2 && right(lo, hi) };
+      if (!hd[0]) post({ data: { bite: g } });
+      return { ...got,
+        state: () => hd[0]!,
+        /** The game reads elsewhere in the same chunk. */
+        more: async (at: number, len = 11 * 1024) => {
+          const t = now, lo = at - start, hi = Math.min(lo + len, CHUNK);
+          if (!has(lo, hi)) { post({ data: { bite: g, again: 1 } }); await run(() => has(lo, hi)); if (!hd[0]) post({ data: { bite: g } }); }
+          return { ms: now - t, ok: hd[0] !== 2 && right(lo, hi) };
+        },
+        drop: () => post({ data: { bite: g, drop: 1 } }),
+        rest: async () => { await run(() => hd[0]! > 0); return { ms: now - t, ok: hd[0] === 1 && right(0, CHUNK) }; } };
     },
   };
 }

@@ -86,9 +86,9 @@ test('OT3-683: the file store\'s late answer is a miss, and three in a row switc
 
 test('OT3-683: a read the worker never picked up is read on the page by a synchronous range request', { skip }, () => {
   const sfs = readFileSync(SFS, 'utf8');
-  const loop = /while \(Atomics\.load\(S\.ctrl, 0\) !== gen\) \{([\s\S]*?)\n    \}\n/.exec(sfs);
+  const loop = /while \(!chunk && Atomics\.load\(S\.ctrl, 0\) !== gen\) \{([\s\S]*?)\n    \}\n/.exec(sfs);
   assert.ok(loop, 'the wait loop');
-  srcMatch(loop[1]!, /if \(src\.url && Atomics\.load\(S\.ctrl, 5\) < gen && performance\.now\(\) - t0 > ACK_MS\) \{\s*Atomics\.store\(S\.ctrl, 6, gen\);/);
+  srcMatch(loop[1]!, /if \(src\.url && Atomics\.load\(S\.ctrl, 5\) < gen && performance\.now\(\) - asked > ACK_MS\) \{\s*Atomics\.store\(S\.ctrl, 6, gen\);/);
   srcMatch(loop[1]!, /own = syncRange\(src\.url, start, end\);\s*break;/);
   srcMatch(loop[1]!, /Atomics\.store\(S\.ctrl, 6, gen\); \/\/ given up/, 'the 70 s timeout gives the read up too');
   srcMatch(sfs, /const ACK_MS = 4000;/);

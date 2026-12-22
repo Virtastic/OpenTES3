@@ -22,7 +22,8 @@
 // FAILS when a switch did not reach the engine (its settings.cfg line), a pose was not reached, a frame is
 // no rendered scene, the console has a shader error or a WebGPU fault, or an hour or a weather did not take.
 // NOT judged: which picture is better. Out, in wasm-build/harness-out/outdoor-looks/: index.html (the page to
-// show), <look>-<tier>-<scene>-<before|after>.png, -diff.png, index.json (frame p50/p95, engine ms, draws).
+// show), <look>-<tier>-<scene>-<before|after>.png, -diff.png, .webm (six seconds of the scenes with
+// `clip`: motion cannot be judged from stills), index.json (frame p50/p95, engine ms, draws).
 //
 //   MEASURE_ON=1 HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS="s2009" ENGINE_TAG=... PEER_TAG=... \
 //     bash ci/jenkins/run-harness.sh
@@ -40,7 +41,8 @@ import { forceWeather, pinHour, pinViewDistance, poseNow, setupCamera, snapToSpo
 import { awaitSky } from './_webgpuab.mjs';
 import { SERVER_RULES, SHADER_ERROR_RE, WEATHER, shaderErrors } from '../look-ab.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
-import { HOP, LOOKS, SPAWN, SPAWN_REGION, mergeRows, outdoorExpected, outdoorMinutes, outdoorPlan, outdoorSheet, shotName } from '../outdoor-looks.mjs';
+import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
+import { clipName, clipScript, HOP, LOOKS, SPAWN, SPAWN_REGION, mergeRows, outdoorExpected, outdoorMinutes, outdoorPlan, outdoorSheet, shotName } from '../outdoor-looks.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'outdoor-looks');
@@ -95,6 +97,7 @@ async function shootBoot(ctx, b, n) {
   let c = null;
   try {
     c = await bootClient(ctx, RENDERER, `outdoor${String(n).padStart(2, '0')}`, b.query, { chromeArgs: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] });
+    await c.eval(HIDE_PAGE_NOTES);
     const cfg = String(await c.eval(READ_CFG).catch(() => '')).split('\n');
     for (const l of b.lines) if (cfg.includes(l.line) !== l.wants) out.problems.push(`the ${l.look} switch did not reach the engine: settings.cfg ${l.wants ? 'lacks' : 'has'} "${l.line}"`);
     for (const g of b.groups) {
@@ -117,6 +120,12 @@ async function shootBoot(ctx, b, n) {
             const st = await shoot(c, join(OUT, files[i]), { maxDominant: s.sky ? 0.98 : 0.85 });
             scene ??= st;
           }
+          let clip = null;
+          if (s.clip) try { // no clip is a note, not a failure: the pictures stand
+            const webm = Buffer.from(await c.evalAsync(clipScript(s.clip)), 'base64');
+            if (webm.length < 20_000) throw new Error(`only ${webm.length} bytes`);
+            writeFileSync(join(OUT, clip = clipName({ ...b, look: s.look }, s)), webm);
+          } catch (e) { clip = null; ctx.log(`  ${s.name}: NO CLIP: ${errMsg(e)}`); }
           let drift = null;
           if (s.run) {
             const now = await poseNow(c), went = Math.round(Math.hypot(now.x - s.x, now.y - s.y));
@@ -129,7 +138,7 @@ async function shootBoot(ctx, b, n) {
           if (sky.arrived && !held.arrived) out.problems.push(`${s.name}: the sky did not hold for the picture: ${held.reason}`);
           // a night sky is dark and of few colours by itself: there the frame only must not be empty
           if (!(s.sky ? scene.colours > 60 : scene.scene)) out.problems.push(`${s.name}: not a rendered scene (${scene.colours} colours, ${Math.round(scene.dominant * 100)}% one colour)`);
-          out.shots[s.name] = { files, file: files[0], clock: g.clock, pose: at.pose, settled: at.settled, scene, ...await cost(c) };
+          out.shots[s.name] = { files, file: files[0], clip, clock: g.clock, pose: at.pose, settled: at.settled, scene, ...await cost(c) };
           const o = out.shots[s.name];
           ctx.log(`  ${b.side} ${b.tier} ${s.name}: ${o.p50} ms p50, ${o.p95} p95, engine ${o.engineMs} ms, draws ${o.draws ?? '?'}${at.settled ? '' : ` NOT SETTLED ${at.reason}`}, sky after ${sky.waitedS} s -> ${files.join(', ')}`);
         } catch (e) {

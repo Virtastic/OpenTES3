@@ -28,6 +28,28 @@ export function dialogueFightsOf(result, speaker) {
   return out;
 }
 
+// Finding 1375: THE SPELLS A DIALOGUE RESULT HAS AN ACTOR CAST AT THE PLAYER. `Cast "Almalexia's Blessing"
+// Player` (Mehra Helas), Lustidrike's cocktail, Tralas Rendas's blessing, Divayth Fyr's cures: the caster is
+// an AI-off puppet on the talker's client, so the cast is an order to the holder (mwmp/puppets
+// dialogueOrdersCast) and the server admits only these lines (content-table.json dialogueCasts).
+const CAST_RE = new RegExp(String.raw`^\s*(?:` + ARG + String.raw`\s*->\s*)?cast\s*,?\s*` + ARG + String.raw`\s*,?\s*"?player"?\s*$`, 'i');
+
+/** [speaker ('*' when the INFO names none), caster, spell] for each line of one dialogue result that
+ *  has an actor cast at the player, lower case. An implicit caster is the speaker (none without one);
+ *  the player's own Cast only selects a spell. */
+export function dialogueCastsOf(result, speaker) {
+  const sp = String(speaker ?? '').toLowerCase();
+  const out = [];
+  for (const raw of String(result).split(/\r?\n/)) {
+    const m = CAST_RE.exec(raw.replace(/;.*$/, ''));
+    if (!m) continue;
+    const actor = (m[1] ?? m[2] ?? sp).toLowerCase();
+    if (!actor || actor === 'player') continue;
+    out.push([sp || '*', actor, (m[3] ?? m[4]).toLowerCase()]);
+  }
+  return out;
+}
+
 // Finding 056: THE CALMS A DIALOGUE-STARTED SCRIPT ORDERS. A dialogue result's `StartScript
 // PrisonSafe` (the Temple's pass into the Ministry of Truth prison), CorprusBeastSafe (Divayth
 // Fyr's corprus beasts), fightStopOrdinators, fightStopWitches, ColonyAssassin ... run on the
