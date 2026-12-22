@@ -25482,6 +25482,39 @@ do
       resync({ dreamcount = 0, firstdream = 1 })
       check('finding 986: a reloaded page gives the script the locals its stage was written with', vars.dreamcount == 1 and vars.firstdream == 1,
         tostring(vars.dreamcount) .. '/' .. tostring(vars.firstdream))
+      -- Finding 679: the script goes on (the dream's end), and the link drops again before the tail was confirmed.
+      check('(setup) the script runs on the reloaded page', started[1] == 'werechangescript' and s.ob.depth() > 0, tostring(started[1]) .. '/' .. s.ob.depth())
+      vars.dreamcount = 2
+      s.net.onClose()
+      q.reset()
+      s.welcome(5)
+      resync({ dreamcount = 0, firstdream = 1 })
+      check('finding 679: a second drop does not give the running script its stored locals again', vars.dreamcount == 2, tostring(vars.dreamcount))
+      q.tick(140.1); q.tick(150.1)
+      check('finding 679: ...and the server hears the newer one', told().dreamcount == 2, tostring(told().dreamcount))
+      -- Locals that wait (for a far chest, for the script to start) are not taken yet: a drop then loses nothing.
+      wolf()
+      s.e.mp.sendEvent = function() return true end
+      vars.dreamcount = 1
+      q.onQuestUpdate('bm_ceremony2', 10)
+      q.tick(105.2)
+      s.net.onClose()
+      s, q = boot()
+      local settled = false
+      q.init({ playerFn = function() return { id = 'me' } end, farContainersSettledFn = function() return settled end })
+      vars = { dreamcount = 0, firstdream = 0 }
+      s.e.world.mwscript.getGlobalScript = function(id) return id == 'werechangescript' and { isRunning = true, variables = vars } or nil end
+      started[1] = nil
+      q.handlers.MP_JournalSync({ quests = {}, epoch = 'c1:', oseq = 5 })
+      q.handlers.MP_GlobalScriptsSync({ running = { 'werechangescript' }, vars = { werechangescript = { dreamcount = 0, firstdream = 1 } } })
+      q.applyStoredTail()
+      check('(setup) the locals wait for the far chest', vars.dreamcount == 0, tostring(vars.dreamcount))
+      s.net.onClose()
+      q.reset()
+      s.welcome(5)
+      settled, started[1] = true, nil
+      resync({ dreamcount = 0, firstdream = 1 })
+      check('finding 679: locals that were still waiting when the link dropped come with the next restore', vars.dreamcount == 1, tostring(vars.dreamcount))
     end
     local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
     check('finding 1157 wired: RestoreDone applies it before MWScript is let go',

@@ -422,6 +422,12 @@ function M.storedTaken(...)
         for _, e in ipairs(queue) do if e.name == name then e.stored = nil end end
     end
 end
+-- Finding 679: the same for the entries about one thing only (`body[field]` is `value`, in lower case).
+function M.storedTakenOf(name, field, value)
+    for _, e in ipairs(queue) do
+        if e.name == name and string.lower(tostring(e.body[field])) == value then e.stored = nil end
+    end
+end
 
 -- Finding 987: the Welcome's character is older than a stored tail that gives or takes spells. The page would
 -- build it from the old book, and the next diff would be made against that. `spells` becomes the book as the
