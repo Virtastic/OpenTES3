@@ -2140,6 +2140,21 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
       a.readsPlayer = [...new Set([...a.readsPlayer, 'talk-gate'])].sort();
     }
   }
+  // Finding 643: AN AMBUSH. A script that Enables an actor which then fights the player (it orders the
+  // StartCombat Player itself, or the actor's own script does): Hunger on Audenian Valius's client list,
+  // the two skeletons of the Sandas tomb chest. It runs on the client of the one who sprang it, and the
+  // server took its Enable for a stale copy of the peer's (worldstate.ts enabled): nothing rose. The actor
+  // is that character's (a phase ref, refEffects), so the peer stands up their own.
+  const fightsPlayer = (id) => /(^|\n)\s*(?:(?:"[^"\n]+"|[a-z_][\w']*)\s*->\s*)?startcombat\s*,?\s*"?player\b/i.test(db.scripts.get(id) ?? '');
+  const scriptsOf = new Map();
+  for (const [id, e] of Object.entries(classes)) for (const o of e.attachedTo ?? []) (scriptsOf.get(o) ?? scriptsOf.set(o, []).get(o)).push(id);
+  for (const [id, text] of db.scripts) {
+    const a = analysis.get(id);
+    if (!(classes[id]?.attachedTo ?? []).length || !a) continue;
+    const shown = [...text.matchAll(/(?:^|\n)[ \t]*(?:"([^"\n]+)"|([a-z_][\w']*))[ \t]*->[ \t]*enable\b/gi)].map((m) => (m[1] ?? m[2]).toLowerCase())
+      .filter((o) => db.actorIds?.has(o));
+    if (shown.some((o) => fightsPlayer(id) || (scriptsOf.get(o) ?? []).some(fightsPlayer))) a.readsPlayer = [...new Set([...a.readsPlayer, 'ambush'])].sort();
+  }
   // Finding 162 (OT3-1636): a self-toggle mirroring refs that a client-class script toggles.
   const clientToggled = (obj) => Object.entries(classes).some(([sid, e]) => (e.attachedTo ?? []).includes(obj)
     && mine(sid) && (analysis.get(sid)?.refWrites ?? []).some((w) => w === 'enable' || w === 'disable'));
@@ -3214,7 +3229,7 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
   // ref, and the first toggle (a Redoran's) became the shared row, so a Telvanni friend found
   // Indarys Manor's lord gone. Faction reads count as quest state for the effects of that script.
   const FACTION_READS = new Set(['pc-func:getpcrank', 'pc-func:pcexpelled', 'pc-func:getpcfacrep', 'pc-func:pcjoinfaction',
-    'dead-count', 'member-gate', 'mirror-gate', 'talk-gate']); // talk-gate: finding 641 (a freed slave leaves); mirror-gate: finding 162 (OT3-1636): a self-toggle mirroring a phase ref (Baro's ship) // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
+    'dead-count', 'member-gate', 'mirror-gate', 'talk-gate', 'ambush']); // talk-gate: finding 641 (a freed slave leaves); mirror-gate: finding 162 (OT3-1636): a self-toggle mirroring a phase ref (Baro's ship) // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
   const factionScripts = [...analysis].filter(([, a]) => a.readsPlayer.some((r) => FACTION_READS.has(r))).map(([id]) => id);
   reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g)), ...factionScripts]);
   // Finding 632: A REF ANOTHER QUEST REF'S LOCAL SHOWS. Raven Rock's second and third spriggan read

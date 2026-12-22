@@ -1028,6 +1028,30 @@ test('finding 641: an object that hides behind a local a dialogue result sets is
   assert.equal(t.refs['hlormaren, dome']?.['c:2:0'], undefined, 'no dialogue sets its gate');
 });
 
+// OT3-1997 (finding 643): an ambush. The script that shows an actor which then fights the player runs on the
+// client of the one who sprang it; the sim peer holds the cell, so the server refused that Enable as a stale
+// copy of the peer's own. The actor is a phase ref. An actor shown without a fight is not one (Tarhiel).
+test('finding 643: an actor a script shows to fight the player is a phase ref, whichever script orders the fight', () => {
+  const book = (id: string, script: string) => record('BOOK', [['NAME', z(id)], ['SCRI', z(script)]]);
+  const t = run([[
+    glob('gamehour'),
+    scpt('startup', 'Begin Startup\n"hunger"->Disable\n"champion"->Disable\n"faller"->Disable\nEnd'),
+    scpt('clientscript', 'Begin clientScript\nshort state\nif ( state == -1 )\n\treturn\nendif\nif ( Player->GetItemCount "bk_list" > 0 )\n\t"hunger"->Enable\n\t"hunger"->StartCombat Player\n\tset state to -1\nendif\nEnd'),
+    scpt('cursedchest', 'Begin cursedChest\nif ( OnActivate == 1 )\n\t"corpse"->Disable\n\t"champion"->Enable\nendif\nEnd'),
+    scpt('guardianscript', 'Begin guardianScript\nif ( GetTarget "Player" == 0 )\n\tStartCombat Player\nendif\nEnd'),
+    scpt('fallingscript', 'Begin fallingScript\nif ( GetDistance Player <= 2000 )\n\t"faller"->Enable\nendif\nEnd'),
+    book('bk_list', 'clientScript'), book('bk_fall', 'fallingScript'), acti('chest', 'cursedChest'), acti('corpse', 'none'),
+    npc('hunger', 'none'), npc('champion', 'guardianScript'), npc('faller', 'none'),
+    cellRefs('Tomb', [[1, 'chest'], [2, 'champion'], [3, 'corpse'], [4, 'hunger'], [5, 'faller'], [6, 'bk_list'], [7, 'bk_fall']]),
+  ]]);
+  const ops = (n: number) => t.refs.tomb?.[`c:${n}:0`]?.ops ?? [];
+  assert.ok(ops(4).includes('enable'), 'the script that shows it orders the fight');
+  assert.ok(ops(2).includes('enable'), "the actor's own script does");
+  assert.ok(ops(3).includes('disable'), 'and the corpse it replaces');
+  assert.equal(t.classes.cursedchest.run, 'client');
+  assert.equal(t.refs.tomb?.['c:5:0'], undefined, 'no fight, no ambush');
+});
+
 // OT3-1882 (finding 498): a chest a client-class script counts from ANOTHER cell (boneScript, a
 // dialogue-started global, wherever the player is; staceyScript in Vivec for a chest in Ghostgate).
 // The character's own copy of it reaches their engine only with that cell's state, so after a relog
