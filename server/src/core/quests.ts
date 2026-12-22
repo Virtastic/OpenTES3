@@ -1896,7 +1896,7 @@ export class Quests {
             give.push([item, count]);
           }
           if (give.length > 0) doc.creditedItems = [...had].slice(-MAX_CREDITED_ITEMS);
-        }, 'now');
+        }); // written by creditItem below, together with the debt (finding 1161)
         for (const [item, count] of give) {
           this.ctx.creditItem?.(m, item, count, questId, idx);
           log('info', 'quest.party_credit_item', { questId, index: idx, to: m.name, item, count });

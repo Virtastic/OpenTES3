@@ -565,6 +565,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   // OT3-1063 (finding 557): a reward acknowledged to the client is on disk with its acknowledgement.
   playerStore.setLiveGainsProvider((key) => roster.activeForChar(key)?.pendingAcquired);
+  playerStore.setLiveOwedProvider((key) => roster.activeForChar(key)?.owedGives); // finding 1161
+  /** A thing the server gives: the client makes it. Owed until a report or a declaration shows it (findings 098, 1161):
+   *  a logout before that folds it into the record, and the row on disk carries the debt from this moment on. */
+  const giveOwed = (p: Player, item: string, count: number, note: Record<string, JsLike> = {}): void => {
+    const lc = item.toLowerCase();
+    const base = (playerStore.getCached(p.charId)?.inventory ?? []).reduce((s, i) => s + (i.id.toLowerCase() === lc ? i.n : 0), 0)
+      + [...(p.pendingAcquired ?? [])].reduce((s, [id, n]) => s + (id.toLowerCase() === lc ? n : 0), 0);
+    oweGive(p, item, count, base);
+    playerStore.update(p.charId, () => undefined, 'now');
+    p.peer.sendEvent('AdminGive', { recordId: item, count, ...note });
+  };
 
   // M7 needs the hook bus (map sharing policy) and the bus's api needs M7 (gui/world
   // actions), so the reference is closed over lazily — both are live before any hook or
@@ -827,7 +838,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         a: { char: `server:${source}`, name: source, gave: [{ id: recordId, n: count }] },
         b: { char: p.charId, name: p.name, gave: [] },
       });
-      p.peer.sendEvent('AdminGive', { recordId, count, ...coded('note', note) });
+      giveOwed(p, recordId, count, coded('note', note));
     },
     regionOf: (playerId) => m7.weather.regionOf(playerId), // OT3-200: as the client declared it
     spawnNear: (playerId, recordId, count) => {
@@ -1733,7 +1744,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     give: (p, gold, note) => {
       hintGold(p, 'quest');
       itemSources.credit(p, 'reward', GOLD_ID, gold); // OT3-278
-      p.peer.sendEvent('AdminGive', { recordId: GOLD_ID, count: gold, ...coded('note', note) });
+      giveOwed(p, GOLD_ID, gold, coded('note', note));
     },
     ledger: (e) => tradeLedger.write(e),
     history: (ts) => tradeLedger.since(ts, 'server:helper'),
@@ -1826,12 +1837,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       itemSources.credit(m, 'reward', item, count);
       tradeLedger.write({ id: 0, ts: Date.now(), reason: `party credit item: ${q}@${i}`,
         a: { char: 'server:questcredit', name: 'party quest credit', gave: [{ id: item, n: count }] }, b: { char: m.charId, name: m.name, gave: [] } });
-      // OT3-1063 (finding 098): owed until a declaration shows it; a logout before that folds it into the doc.
-      const lc = item.toLowerCase();
-      const base = (playerStore.getCached(m.charId)?.inventory ?? []).reduce((s, i) => s + (i.id.toLowerCase() === lc ? i.n : 0), 0)
-        + [...(m.pendingAcquired ?? [])].reduce((s, [id, n]) => s + (id.toLowerCase() === lc ? n : 0), 0);
-      oweGive(m, item, count, base);
-      m.peer.sendEvent('AdminGive', { recordId: item, count });
+      giveOwed(m, item, count);
     },
     stageSpells: (q, i) => contentTable.effectTables?.stageSpells?.get(`${q}:${i}`), // OT3-1063 finding 109
     vampireChanged: (p) => vampireChanged(stateCtx, p), // finding 1261
@@ -3686,7 +3692,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       itemSources.credit(p, 'reward', item, 1);
       tradeLedger.write({ id: 0, ts: Date.now(), reason: 'quest corpse loot',
         a: { char: 'server:questloot', name: 'quest loot', gave: [{ id: item, n: 1 }] }, b: { char: p.charId, name: p.name, gave: [] } });
-      p.peer.sendEvent('AdminGive', { recordId: item, count: 1, ...coded('note', msg('srv.questloot.taken')) });
+      giveOwed(p, item, 1, coded('note', msg('srv.questloot.taken')));
       log('info', 'quest.corpse_loot', { name: p.name, cellKey, refKey, item });
     },
     metric: (result) => metrics.questCorpseLoot.inc({ result }),

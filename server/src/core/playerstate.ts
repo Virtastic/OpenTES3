@@ -22,7 +22,7 @@ import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
 import { countInventory, spendPursePaid, noteBrewFell, spendBrewFell } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
-import { settleOwedGives } from './owedgives';
+import { owedArrived, settleOwedGives } from './owedgives';
 import { takeArrived, takesDeclared } from './opentakes'; // OT3-1063 finding 915
 import { takePickedSoul } from './pickedsouls';
 import { parkLeftStates, parkedStates, spendParked } from './leftstates';
@@ -2461,6 +2461,7 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
   // without bound between snapshots.
   if (!led.has(id) && led.size >= MAX_INVENTORY) return no('too_many_items');
   led.set(id, Math.min(cap, (led.get(id) ?? 0) + n));
+  owedArrived(player, id, n); // finding 1161
   return true;
 }
 

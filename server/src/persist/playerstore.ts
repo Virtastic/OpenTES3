@@ -15,6 +15,7 @@ import { eraseCharMail } from './mailstore';
 import { metrics } from '../metrics';
 import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
 import { eraseMapTiles } from '../core/maptiles';
+import { markServerInv } from '../net/outbox';
 
 const PLAYER_MIGRATIONS = [
   {
@@ -462,6 +463,8 @@ export interface PlayerDoc {
   // every write puts them beside the pack, so a process that dies has them. ON DISK ONLY: folded
   // into `inventory` when the row is read.
   gains?: { id: string; n: number }[];
+  // Finding 1161: what the server gave and neither a report nor a declaration has shown yet (core/owedgives.ts). ON DISK ONLY, as `gains`.
+  owed?: { id: string; n: number }[];
   // OT3-1076: a death this character is waiting out (core/deathwait.ts): when it died and when
   // the respawn is due, epoch ms. Written 'now' at the death, cleared at the respawn; a relog or a
   // restart resumes the time left from it.
@@ -768,6 +771,7 @@ export class PlayerStore {
   private livePosition: (key: string) => LivePosition | undefined = () => undefined;
   // Finding 557: the gains a live session holds that its record does not count yet.
   private liveGains: (key: string) => ReadonlyMap<string, number> | undefined = () => undefined;
+  private liveOwed: (key: string) => readonly { id: string; n: number }[] | undefined = () => undefined;
 
   private readonly worldId: string;
   private readonly db: DatabaseSync;
@@ -966,6 +970,9 @@ export class PlayerStore {
   setLiveGainsProvider(fn: (key: string) => ReadonlyMap<string, number> | undefined): void {
     this.liveGains = fn;
   }
+  setLiveOwedProvider(fn: (key: string) => readonly { id: string; n: number }[] | undefined): void {
+    this.liveOwed = fn;
+  }
 
 
 
@@ -1034,6 +1041,19 @@ export class PlayerStore {
       }
       log('info', 'players.gains_folded', { player: key, items: loaded.gains });
       delete loaded.gains;
+      this.dirty.add(key);
+    }
+    // Finding 1161: the same for what the server itself gave; the count is the server's until the client declares
+    // (a page that outlived the process may report the item once more).
+    if (loaded.owed) {
+      const inv = (loaded.inventory ??= []);
+      for (const g of loaded.owed) {
+        const have = inv.find((i) => i.id.toLowerCase() === g.id.toLowerCase());
+        if (have) have.n += g.n; else inv.push({ id: g.id, n: g.n });
+      }
+      markServerInv(loaded, loaded.owed.map((g) => g.id));
+      log('info', 'players.owed_folded', { player: key, items: loaded.owed });
+      delete loaded.owed;
       this.dirty.add(key);
     }
     // OT3-265: a row written under another list (an older snapshot restored, another process
@@ -1387,6 +1407,8 @@ export class PlayerStore {
     const { facts: _facts, ...rest } = doc;
     const gains = this.liveGains(key);
     if (gains?.size) rest.gains = [...gains].map(([id, n]) => ({ id, n })); // finding 557
+    const owed = this.liveOwed(key);
+    if (owed?.length) rest.owed = owed.map(({ id, n }) => ({ id, n })); // finding 1161
     const json = JSON.stringify(rest);
     const bytes = json.length + (full ? factBytes : 0);
     metrics.persistDocBytes.observe({ store: 'players' }, json.length);

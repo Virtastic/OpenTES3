@@ -15,6 +15,10 @@
 // since, the gold case). The logout flush folds what is still owed into the doc and marks the id the
 // server's (invSrv), so the next session restores it, cold or warm. Never more than once: settled or
 // folded, the entry is gone.
+//
+// Finding 1161: every write of the row carries the debt as well (`owed`, on disk only: folded into the pack when the row
+// is read), so a process that dies has it. And the client reports the item the moment it is in the pack
+// (PlayerItemAcquired, a credit of its own): that settles the debt, or a logout before the declaration counted both.
 import type { Player } from './players';
 
 export const SETTLE_MS = 5_000;
@@ -26,7 +30,22 @@ export type OwedGive = { id: string; n: number; base: number; at: number };
 export function oweGive(p: Player, id: string, n: number, base: number, now = Date.now()): void {
   const list = (p.owedGives ??= []);
   if (list.length >= MAX_OWED) return;
+  const lc = id.toLowerCase();
+  for (const g of list) if (g.id.toLowerCase() === lc) base += g.n; // two of one kind: the first to arrive settles one
   list.push({ id, n, base, at: now });
+}
+
+/** The client says `n` of `id` came into its pack: that much of the debt is its credit now. */
+export function owedArrived(p: Player, id: string, n: number): void {
+  const lc = id.toLowerCase();
+  for (const g of p.owedGives ?? []) {
+    if (n <= 0) break;
+    if (g.id.toLowerCase() !== lc) continue;
+    const use = Math.min(n, g.n);
+    g.n -= use; n -= use;
+  }
+  p.owedGives = p.owedGives?.filter((g) => g.n > 0);
+  if (!p.owedGives?.length) delete p.owedGives;
 }
 
 /** An accepted declaration (`declared`: id -> count, ids as declared): settles what it shows. */

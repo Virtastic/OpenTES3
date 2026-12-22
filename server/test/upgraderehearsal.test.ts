@@ -690,20 +690,21 @@ test('live build put back on what this one wrote (images-only rollback): what it
   // The release starts, people log in and out, and it leaves every field the live build does not know.
   const root = copyDir(live.root);
   runLive('current', 'look', liveSpecOn(root));
-  runLive('current', 'plant', { ...liveSpecOn(root), chars: live.chars, kills: [], plantPlayers: NEW_SINCE_LIVE_PLAYERS, plantCells: NEW_SINCE_LIVE_CELLS, plantGains: { ava: [['rh_gem', 2]] } });
+  runLive('current', 'plant', { ...liveSpecOn(root), chars: live.chars, kills: [], plantPlayers: NEW_SINCE_LIVE_PLAYERS, plantCells: NEW_SINCE_LIVE_CELLS, plantGains: { ava: [['rh_gem', 2]] }, plantOwed: { ava: [{ id: 'rh_glove', n: 1 }] } });
   const written = players(root), writtenCells = cells(root);
   const sql = <T>(q: string, ...a: string[]): T => { const db = new DatabaseSync(join(root, 'players.db')); try { return db.prepare(q).get(...a) as T; } finally { db.close(); } };
   sql('INSERT INTO map_tiles (key, cell, px) VALUES (?, ?, ?)', liveChar('ava'), SN, 'px'); // finding 723: a table the live build has not
   const ava = () => players(root).get(liveChar('ava'))! as unknown as Record<string, unknown>;
   for (const k of Object.keys(NEW_SINCE_LIVE_PLAYERS.ava)) assert.ok(ava()[k] !== undefined, `the release wrote ${k}`);
   assert.deepEqual(ava()['gains'], [{ id: 'rh_gem', n: 2 }], 'a killed release leaves the last pickups beside the pack');
+  assert.deepEqual(ava()['owed'], [{ id: 'rh_glove', n: 1 }], '...and what it gave and no declaration has shown (finding 1161)');
 
   // The answer is only as good as the list: a field of PlayerDoc or CellDoc the live build lacks and nobody planted here.
   const fieldsOf = (src: string, name: string): string[] => {
     const at = src.indexOf(`export interface ${name} {`);
     return [...src.slice(at, src.indexOf('\n}', at)).matchAll(/^  (\w+)\??:/gm)].map((m) => m[1]!);
   };
-  for (const [name, file, planted] of [['PlayerDoc', 'playerstore.ts', [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains']], ['CellDoc', 'cellstore.ts', Object.keys(NEW_SINCE_LIVE_CELLS[0]!.doc)]] as const) {
+  for (const [name, file, planted] of [['PlayerDoc', 'playerstore.ts', [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains', 'owed']], ['CellDoc', 'cellstore.ts', Object.keys(NEW_SINCE_LIVE_CELLS[0]!.doc)]] as const) {
     const then = fieldsOf(spawnSync('git', ['show', `${LIVE_COMMIT}:./src/persist/${file}`], { cwd: SERVER_DIR, encoding: 'utf8' }).stdout, name);
     const now = fieldsOf(fs.readFileSync(join(SERVER_DIR, 'src', 'persist', file), 'utf8'), name);
     assert.ok(then.length > 10 && now.length >= then.length, `${name}: read ${then.length} and ${now.length} fields`);
@@ -715,7 +716,7 @@ test('live build put back on what this one wrote (images-only rollback): what it
     then: { bram: [['PlayerAttributes', { strength: 125, intelligence: 45 }], ['PlayerSkills', { longblade: 31, sneak: 120 }]] } });
   const known = (r: Record<string, unknown> | null): Record<string, unknown> => { // the record without what is new, the clock-stamped position and what was planted
     const { positions: _p, creditedItems: _c, stats: _s, ...rest } = noFights(r)!;
-    for (const k of [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains']) if (k !== 'creditedItems') delete (rest as Record<string, unknown>)[k];
+    for (const k of [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains', 'owed']) if (k !== 'creditedItems') delete (rest as Record<string, unknown>)[k];
     return rest;
   };
   for (const a of LIVE_ACCOUNTS) sameBig(known(old.seen[a]!.record), known(toldByLive[a]!.record), `${a} back on the live build`);
@@ -730,7 +731,7 @@ test('live build put back on what this one wrote (images-only rollback): what it
   assert.equal(bram.stats!.attributes!['strength'], 110);
   assert.equal(bram.stats!.skills!['sneak'], 110);
   // Everything else new is carried through untouched, so putting the release on again finds it.
-  for (const k of [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains']) assert.deepEqual(ava()[k], (written.get(liveChar('ava'))! as unknown as Record<string, unknown>)[k], `${k} survives the live build`);
+  for (const k of [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains', 'owed']) assert.deepEqual(ava()[k], (written.get(liveChar('ava'))! as unknown as Record<string, unknown>)[k], `${k} survives the live build`);
   assert.equal(sql<{ n: number }>('SELECT count(*) n FROM map_tiles').n, 1, 'the painted map waits');
   const sn = cells(root).get(SN)!, was = writtenCells.get(SN)!;
   assert.deepEqual(sn.stuckArrows, was.stuckArrows);
@@ -742,4 +743,6 @@ test('live build put back on what this one wrote (images-only rollback): what it
   const again = runLive<Look>('current', 'look', liveSpecOn(root));
   assert.equal((again.seen['ava']!.record!['inventory'] as { id: string; n: number }[]).find((i) => i.id === 'rh_gem')?.n, 2);
   assert.equal(ava()['gains'], undefined);
+  assert.equal((again.seen['ava']!.record!['inventory'] as { id: string; n: number }[]).find((i) => i.id === 'rh_glove')?.n, 1);
+  assert.equal(ava()['owed'], undefined);
 });
