@@ -450,7 +450,7 @@ export class ContentTable {
    *  (lists and census): each character's client runs it on that character's own calendar, so a
    *  personal rest advances that character's "come back tomorrow" count, and its locals are filed
    *  on the character (the client-class watch; with the class table off, ownLocalScripts). */
-  setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; deadCounts?: unknown; journalRead?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; playerSpells?: unknown } }>): void {
+  setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; deadCounts?: unknown; journalRead?: unknown; hidesOnce?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; playerSpells?: unknown } }>): void {
     const out: ScriptClassLists = { world: [], client: [], both: [] };
     this.onDeathGlobals = new Map();
     this.onDeathKinds = new Map();
@@ -471,12 +471,15 @@ export class ContentTable {
     const storyScripts = new Set<string>();
     const selfKept = new Set<string>();
     const dayCounters = new Set<string>();
+    this.onceHidden = new Map();
     this.talkGated = new Set();
     for (const [id, row] of Object.entries(table)) {
       const gates = (row?.analysis as { readsPlayer?: unknown } | undefined)?.readsPlayer;
       if (row?.run === 'client' && Array.isArray(gates) && gates.includes('talk-gate') && Array.isArray(row.attachedTo)) {
         for (const a of row.attachedTo) if (typeof a === 'string') this.talkGated.add(a.toLowerCase());
       }
+      const once = row?.run === 'client' ? row.analysis?.hidesOnce : undefined;
+      if (once && typeof once === 'object') this.onceHidden.set(id.toLowerCase(), new Map(Object.entries(once).map(([k, v]) => [k.toLowerCase(), Number(v)])));
       const dayCounter = row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('day-counter');
       if (dayCounter) dayCounters.add(id.toLowerCase());
       if (row?.run === 'client' && Array.isArray(row?.why) && row.why.includes('story-global')) storyScripts.add(id.toLowerCase());
@@ -856,6 +859,15 @@ export class ContentTable {
   }
   /** The attached script of `refKey` when the table lists it (a client-class or day-counter script). */
   clientLocalScriptOf(refKey: string): string | undefined { return this.clientLocalScripts.get(refKey); }
+  /** Finding 887: client-run script -> the local and value that say it has hidden its own object for good
+   *  (script-classes.json analysis.hidesOnce: the Heart of Lorkhan, the statues of Hircine's maze). */
+  private onceHidden = new Map<string, Map<string, number>>();
+  /** ...and whether `vars`, a character's own locals of `refKey`, say so. A ref some quest changes is
+   *  left to the character's facts. */
+  hidByOwnScript(cellKey: string, refKey: string, vars: Record<string, number>): boolean {
+    const once = this.onceHidden.get(this.clientLocalScripts.get(refKey) ?? '');
+    return once !== undefined && !this.isPhaseRef(cellKey, refKey) && Object.entries(vars).some(([k, v]) => once.get(k.toLowerCase()) === v);
+  }
   get clientLocalRefCount(): number { return this.clientLocalScripts.size; }
   /** Finding 130 (OT3-1594): member-writes.json -- writer cellKey -> target cellKey -> refKey ->
    *  [locals]: the cross-cell object locals an attached client-class script writes (tools/scan-

@@ -1390,6 +1390,8 @@ export class WorldState {
   /** OT3-1063 (finding 185): true for a ref whose shared-record locals are stale peer residue (its
    *  script is client class and peer writes of it are no longer filed). Unset = none. */
   staleSharedLocal?: (refKey: string) => boolean;
+  /** Finding 887: do a character's own locals of this ref say its script has hidden it for good? */
+  hidByOwnScript?: (cellKey: string, refKey: string, vars: Record<string, number>) => boolean;
   /** OT3-1063 (finding 046): an actor walked from one cell to another: each character's own
    *  locals of it move with it (quests.ts rehomeCharMemberVars). */
   moveCharMemberVars?: (fromCell: string, toCell: string, refKey: string) => void;
@@ -8570,6 +8572,12 @@ export class WorldState {
       else {
         const hold = this.holdsFor(player, cellKey, doc); // finding 812 (a copy: the base is everybody's)
         if (hold) body = { ...body, hold };
+        // Finding 887: the script ran on their client only, its Disable is refused where the peer holds
+        // the cell, and the local that says "done" comes back with every login: hidden with it. From
+        // their own locals, never a fact: a friend who follows them has their own Heart to strike.
+        const off = withMv && ownMv ? Object.keys(ownMv).filter((r) => this.hidByOwnScript?.(cellKey, r, ownMv[r]!) === true
+          && !(body['disabled'] as string[]).includes(r)) : [];
+        if (off.length > 0) body = { ...body, disabled: [...(body['disabled'] as string[]), ...off] };
       }
       player.peer.sendEvent('WorldCellState', player.system ? body
         : withoutPrivateSpawns(this.followerPacks?.inCellState(player, cellKey, body) ?? body, doc, viewer, this.avatarPhaseKey(player, cellKey), (n) => this.spawnShown(player, cellKey, netRefKey(n))));

@@ -1126,6 +1126,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const script = contentTable.clientLocalScriptOf(refKey);
     return script !== undefined && contentTable.censusClassOf(script) === 'client';
   };
+  world.hidByOwnScript = (cellKey, refKey, vars) => contentTable.hidByOwnScript(cellKey, refKey, vars); // finding 887
   world.charMemberVars = (charId, cellKey) => withoutMenuWaits(cellKey, playerStore.getCached(charId)?.memberVars?.[cellKey], contentTable.isMenuWait.bind(contentTable));
   world.setQuarantineCheck(isQuarantined);
   world.setDropEnforcement(config.economy.refuseUnownedDrops);
