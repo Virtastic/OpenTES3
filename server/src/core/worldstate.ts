@@ -591,7 +591,7 @@ export function spawnInWorld(s: { charId: string; by?: string }, viewChar: strin
 export function withoutPrivateSpawns(body: Record<string, JsLike>, doc: CellDoc, viewChar: string | undefined,
   viewPhase?: string, shown?: (netId: number) => boolean | undefined): Record<string, JsLike> {
   const hidden = Object.values(doc.placed).filter((p) => (p.owner !== undefined && !(shown?.(p.netId) ?? spawnInWorld(p.owner, viewChar)))
-    || (p.phases !== undefined && viewPhase !== undefined && !p.phases.includes(viewPhase))); // OT3-805
+    || (p.phases !== undefined && viewPhase !== undefined && !p.phases.includes(viewPhase) && shown?.(p.netId) !== true)); // OT3-805, finding 777
   if (hidden.length === 0) return body;
   const gone = new Set(hidden.map((p) => p.netId));
   return { ...body, placed: (body['placed'] as { netId: number }[]).filter((p) => !gone.has(p.netId)) as unknown as JsLike };
@@ -2580,7 +2580,7 @@ export class WorldState {
     }
     if (refKey.charCodeAt(0) === 110 /* n */) { // OT3-805: a phase spawn is in its phases only
       const phases = this.cells.getCached(cellKey)?.placed[refKey]?.phases;
-      if (phases && !phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE)) return false;
+      if (phases && !phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE) && !this.summonedIn(p, cellKey, refKey)) return false;
     }
     // OT3-1165: a tagged actor that wandered out of the cell whose phase view tagged it (its tag
     // home) is judged there, with the viewer's key FOR THAT CELL: the cell it stands in has no tag
@@ -3859,20 +3859,32 @@ export class WorldState {
    *  everybody in the world the owner stands in now. undefined = no private spawn we know. */
   private spawnShown(p: Player, cellKey: string, refKey: string): boolean | undefined {
     const s = this.privateSpawns.get(refKey);
-    if (!s) return undefined;
-    const pet = this.petOwner(refKey), view = this.viewerOf(p, cellKey);
-    return pet === undefined ? spawnInWorld(s, view) : p.charId === pet || view === this.petWorld(pet);
+    if (!s) return this.summonedIn(p, cellKey, refKey) || undefined; // finding 777
+    const pet = this.petOwner(refKey), view = this.viewerOf(p, cellKey), asker = s.by ?? s.charId;
+    // Finding 774: one that is no pet goes with whom it was placed for as well (the assassin sent for them when they join
+    // a friend); it also stays in the world it was asked in.
+    return p.charId === asker || view === this.petWorld(asker) || (pet === undefined && spawnInWorld(s, view));
   }
   /** The character whose pet this private spawn is: it was made for them and follows them, or did (finding 746). */
   private petOwner(refKey: string): string | undefined {
     const asker = this.privateSpawnAsker(refKey);
     return this.privateSpawns.get(refKey)?.pet || (asker !== undefined && this.followedBy.get(refKey)?.charId === asker) ? asker : undefined;
   }
+  /** Finding 777: a summon's row holds the KEYS of the worlds its summoner stood in (OT3-805), and a world gets another key
+   *  with any quest effect in the cell: the fighter could not touch what their opponent had called up any more, and
+   *  who joined them was not shown it. net refKey -> the characters whose worlds those were. */
+  private readonly summonWorlds = new Map<string, { cellKey: string; worlds: Set<string> }>();
+  private summonedIn(p: Player, cellKey: string, refKey: string): boolean {
+    const w = this.summonWorlds.size > 0 ? this.viewerOf(p, cellKey) ?? p.charId : undefined;
+    return w !== undefined && this.summonWorlds.get(refKey)?.worlds.has(w) === true;
+  }
+  /** Where a spawn that is not everybody's stands. */
+  private spawnCell(refKey: string): string | undefined { return this.privateSpawns.get(refKey)?.cellKey ?? this.summonWorlds.get(refKey)?.cellKey; }
   private petWorld(owner: string): string {
     const o = this.roster.activeForChar(owner);
     return (o?.inWorld === true && o.cellKey ? this.viewerOf(o, o.cellKey) : undefined) ?? owner;
   }
-  /** playerId -> the pets of others on their screen: shown as soon as they and the owner share a world,
+  /** playerId -> the private spawns of others on their screen (a pet; finding 774: an ambusher): shown as soon as they and the owner share a world,
    *  taken away when they part. A client that has one already ignores the place. */
   private readonly petsShown = new Map<number, Set<string>>();
   private syncPets(p: Player, here: readonly string[]): void {
@@ -3880,14 +3892,15 @@ export class WorldState {
     if (!had && here.length === 0) return;
     const now = new Set<string>();
     for (const key of here) {
-      const at = this.privateSpawns.get(key)?.cellKey;
-      if (at === undefined || this.petOwner(key) === p.charId || !cellsVisible(p.cellKey, at)) continue;
+      const at = this.spawnCell(key);
+      if (at === undefined || this.privateSpawnAsker(key) === p.charId || !cellsVisible(p.cellKey, at)) continue;
       now.add(key);
-      const row = had?.has(key) ? undefined : this.cells.getCached(at)?.placed[key];
+      const doc = had?.has(key) ? undefined : this.cells.getCached(at), row = doc?.placed[key], dead = doc?.actorDeaths?.[key];
       if (row) p.peer.sendEvent('ObjectPlace', { netId: row.netId, recordId: row.recordId, cellKey: at, x: row.x, y: row.y, z: row.z, rotZ: row.rotZ, count: row.count, byId: 0, actor: true });
+      if (row && dead) p.peer.sendEvent('ActorDeath', { ...objRefToJs(parseRefKey(key)!), cellKey: at, epoch: this.authority.currentEpoch(at) ?? 0, deathNo: dead.deathNo, mute: true });
     }
     for (const key of had ?? []) {
-      const at = this.privateSpawns.get(key)?.cellKey, ref = parseRefKey(key);
+      const at = this.spawnCell(key), ref = parseRefKey(key);
       if (!now.has(key) && at !== undefined && ref && cellsVisible(p.cellKey, at)) p.peer.sendEvent('ObjectDelete', { ...objRefToJs(ref), cellKey: at, byId: 0 });
     }
     if (now.size > 0) this.petsShown.set(p.id, now); else this.petsShown.delete(p.id);
@@ -3938,7 +3951,7 @@ export class WorldState {
                 ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.pet ? { pet: true } : {}), ...(pl.owner.owed ? { owed: true } : {}) });
             }
           }
-          if ([...this.privateSpawns.values()].some((s) => spawnInWorld(s, world) && s.recordId === recordId)) return;
+          if ([...this.privateSpawns].some(([k, s]) => s.recordId === recordId && this.spawnShown(p, at.cellKey, k) === true)) return;
           const now = Date.now();
           const asked = this.privateAsks.get(`${at.cellKey}|${recordId}`)?.some((a) => spawnInWorld(a, world) && (a.to === undefined || now - a.at < 60_000));
           const holder = this.authority.holderOf(at.cellKey);
@@ -3966,23 +3979,13 @@ export class WorldState {
    *  world too (spawnInWorld), so a world can need more than one key: then `own` is a list.
    *  Finding 744: a pet's key goes with its owner (spawnShown). */
   reconcileOwnTags(): void {
-    const keys = new Map<string, Set<string>>(); // world -> the own keys of the spawns in it
-    const pets = new Map<string, string[]>(), mine = new Map<string, string[]>(); // the world its owner stands in | its owner -> pets
+    const within = new Map<string, string[]>(), mine = new Map<string, string[]>(); // world -> the spawns in it | whom they were placed for -> theirs
     for (const [key, s] of this.privateSpawns) {
-      const pet = this.petOwner(key);
-      if (pet !== undefined) {
-        const w = this.petWorld(pet);
-        pets.set(w, [...(pets.get(w) ?? []), key]);
-        mine.set(pet, [...(mine.get(pet) ?? []), key]);
-        continue;
-      }
-      for (const w of [s.charId, s.by]) {
-        if (w === undefined) continue;
-        let k = keys.get(w);
-        if (!k) keys.set(w, (k = new Set()));
-        k.add(WorldState.ownKey(s.charId));
-      }
+      const asker = s.by ?? s.charId; // finding 774: any of them goes with its character, not only a pet
+      mine.set(asker, [...(mine.get(asker) ?? []), key]);
+      for (const w of new Set([this.petWorld(asker), ...(this.petOwner(key) === undefined ? [s.charId, asker] : [])])) within.set(w, [...(within.get(w) ?? []), key]);
     }
+    for (const [key, s] of this.summonWorlds) if (this.cells.getCached(s.cellKey)?.placed[key] === undefined) this.summonWorlds.delete(key); // its time was up
     const all = this.roster.inWorld();
     const peers = all.filter((p) => p.system === true);
     // A peer that (re)joined has no tags: everything is told again.
@@ -3993,10 +3996,9 @@ export class WorldState {
       if (p.system === true) continue;
       seen.add(p.id);
       const w = p.cellKey ? this.viewerOf(p, p.cellKey) : undefined;
-      const here = (w !== undefined && pets.get(w)) || [];
-      this.syncPets(p, here);
-      const list = [...new Set([...((w !== undefined && keys.get(w)) || []),
-        ...[...here, ...(mine.get(p.charId) ?? [])].map((k) => WorldState.ownKey(this.privateSpawns.get(k)!.charId))])].sort();
+      const here = (w !== undefined && within.get(w)) || [];
+      this.syncPets(p, this.summonWorlds.size === 0 ? here : [...here, ...[...this.summonWorlds].filter(([k, s]) => cellsVisible(p.cellKey, s.cellKey) && this.refPresentFor(p, s.cellKey, k)).map(([k]) => k)]);
+      const list = [...new Set([...[...here, ...(mine.get(p.charId) ?? [])].map((k) => WorldState.ownKey(this.privateSpawns.get(k)!.charId))])].sort();
       const want = list.join('\n');
       if ((this.ownSent.get(p.id) ?? '') === want) continue;
       if (want) this.ownSent.set(p.id, want); else this.ownSent.delete(p.id);
@@ -4102,7 +4104,7 @@ export class WorldState {
       if (!why) continue;
       // Finding 481: a target they still have to kill is not taken away under their eyes.
       if (why === 'timeout' && this.roster.inWorld().some((p) => p.system !== true && cellsVisible(p.cellKey, s.cellKey)
-        && spawnInWorld(s, this.viewerOf(p, s.cellKey)) && this.spawnOwed(p.charId, s.recordId))) continue;
+        && this.spawnShown(p, s.cellKey, key) === true && this.spawnOwed(p.charId, s.recordId))) continue;
       this.privateSpawns.delete(key);
       n++;
       metrics.privateSpawns.inc({ result: why });
@@ -6045,6 +6047,11 @@ export class WorldState {
       metrics.privateSpawns.inc({ result: 'placed' });
       this.reconcileOwnTags(); // finding 120: its world's avatars meet it from now
     }
+    if (phases) { // finding 777
+      const worlds = new Set(this.roster.inWorld().filter((p) => p.system !== true && cellsVisible(p.cellKey, cellKey) && phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE)).map((p) => this.viewerOf(p, cellKey) ?? p.charId));
+      this.summonWorlds.set(netRefKey(netId), { cellKey, worlds });
+      this.reconcileOwnTags(); // whom it is shown to, and taken from when they part
+    }
     if (fromInventory && !player.system) this.valueMoved?.(player, cellKey); // OT3-278: debited above
     // Ack first: the requester is in the cell-scoped broadcast set, and per-connection
     // WS FIFO guarantees it maps tempId->netId before its own ObjectPlace arrives.
@@ -6052,8 +6059,8 @@ export class WorldState {
     const { byAccount: _owner, owner: _private, phases: _phases, stolen: _stolen, engine: _engine, ...wire } = placed;
     // A private spawn is shown to its owner's world only (them, party members following them);
     // OT3-805: a phase spawn to the viewers of its phases only.
-    this.relayCell(cellKey, 'ObjectPlace', wire, owner ? (p) => p.system !== true && !spawnInWorld(owner, this.viewerOf(p, cellKey))
-      : phases ? (p) => p.system !== true && !phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE) : undefined);
+    this.relayCell(cellKey, 'ObjectPlace', wire, owner ? (p) => p.system !== true && (this.spawnShown(p, cellKey, netRefKey(netId)) !== true || this.petsShown.get(p.id)?.has(netRefKey(netId)) === true) // finding 774: told above
+      : phases ? (p) => p.system !== true && (!phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE) || this.petsShown.get(p.id)?.has(netRefKey(netId)) === true) : undefined);
     log('info', 'world.spawn', { netId, recordId, cellKey, by: player.name, ...(phases ? { phases } : {}) });
   }
 
