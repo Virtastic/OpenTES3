@@ -5148,13 +5148,19 @@ export class WorldState {
     const litter = Object.entries(doc.placed)
       .filter(([, p]) => p.byAccount !== undefined && (p as { actor?: boolean }).actor !== true)
       .sort(([, a], [, b]) => a.netId - b.netId);
-    const mine = litter.filter(([, p]) => p.byAccount === accountKey);
-    const expire = [
-      ...mine.slice(0, Math.max(0, mine.length - MAX_LITTER_PER_ACCOUNT + 1)),
-      ...litter.slice(0, Math.max(0, litter.length - MAX_LITTER_PER_CELL + 1)),
-    ];
+    // OT3-1063 finding 653: a full CELL makes room from the account with the most drops there, oldest
+    // first (a tie: whose oldest is older). By age alone, a few players with a hundred bottles each
+    // threw away the one thing somebody else had laid down.
+    const piles = new Map<string, typeof litter>(); // in the order of each account's oldest drop
+    for (const e of litter) { const k = e[1].byAccount!; const l = piles.get(k); if (l) l.push(e); else piles.set(k, [e]); }
+    const mine = piles.get(accountKey) ?? [];
+    const expire = mine.splice(0, Math.max(0, mine.length - MAX_LITTER_PER_ACCOUNT + 1));
+    for (let over = litter.length - expire.length - MAX_LITTER_PER_CELL + 1; over > 0; over--) {
+      let most = mine;
+      for (const l of piles.values()) if (l.length > most.length || (l.length === most.length && l.length > 0 && l[0]![1].netId < most[0]![1].netId)) most = l;
+      expire.push(most.shift()!);
+    }
     for (const [key, p] of expire) {
-      if (!(key in doc.placed)) continue; // in both lists
       delete doc.placed[key];
       delete doc.moved[key];
       delete doc.locks[key];
