@@ -7,13 +7,14 @@
 // choice 3 = 1987530856903725209 (A1_1_FindSpymaster 14, the Blades).
 // The first run (0bc4bf81, 2026-12-22) stopped on "the package came back": quests.lua repairChargenExit gives it again
 // 2 s after a login at stage 1 without it. That says nothing about the menu: with or without the package Caius's own
-// lines at stage 1 open with a greeting, and only the kept menu opens with the second question.
+// lines at stage 1 open with a greeting, and only the kept menu opens with the second question. The page is closed once
+// the server knows the package is gone (its avatar sheds it): before that the menu does not stand (finding 884).
 // The ids are pinned by server/test/openmenu436.test.ts. SEAMS (logged): journal 1 and the package by hook (the captain's
 // half is s444). RETAIL DATA + managed peer + TEST_HOOKS (bot:, topic:, quest:, give:). Needs the engine bake and the
 // server build of finding 436. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { STEP, countOf, countUntil, give, relogFresh } from './_journey.mjs';
-import { BOOT, RETAIL, standingExpr } from './_phase.mjs';
+import { BOOT, RETAIL, peerLines, standingExpr } from './_phase.mjs';
 import { converse } from './_contract.mjs';
 import { reaches, seam, stageByHook, stageNow } from './_trib.mjs';
 
@@ -36,12 +37,19 @@ export default async function run(ctx) {
   await stageByHook(ctx, a, QUEST, 1, "the captain's orders");
   seam(ctx, a, 'the package by the give: hook');
   await give(ctx, a, PACKAGE);
+  const server = async (verb, why) => {
+    const re = new RegExp(`avatar #\\d+ ${verb} \\d+ x ${PACKAGE}`, 'i');
+    for (const until = Date.now() + STEP; Date.now() < until; await ctx.sleep(500)) if (peerLines(ctx).some((l) => re.test(l))) return;
+    throw new Error(`the server never saw the package ${why}: no "avatar #n ${verb} 1 x ${PACKAGE}" from the peer in ${STEP / 1000} s`);
+  };
+  await server('adds', 'in the pack');
 
   // --- 1. he takes the package and asks; the page closes on the question.
   const r = await converse(ctx, a, CAIUS, [{ topic: TOPIC, expectInfo: INFO.first }, { choice: 1, expectInfo: INFO.takes }], { keepOpen: true });
   assert.equal((r.choices ?? []).length, 2, `Caius asked no second question: ${JSON.stringify(r.choices)}`);
   assert.equal(await countUntil(ctx, a, PACKAGE, (n) => n === 0), 0, 'Caius did not take the package');
-  await ctx.sleep(3_000); // the pack and the menu reach the server
+  await server('sheds', 'leave the pack');
+  await ctx.sleep(1_000);
   a = await relogFresh(ctx, a, 'pkg-a', boot);
   await a.waitFor(standingExpr(CAIUS), 180_000, `A sees ${CAIUS} after the relog`);
   assert.equal(await stageNow(a, QUEST), 1, "A's stage after the relog");
@@ -56,6 +64,7 @@ export default async function run(ctx) {
   // --- 3. and only once.
   const again = await converse(ctx, a, CAIUS, []);
   assert.deepEqual(again.choices ?? [], [], 'Caius asked again after the answer');
+  assert.equal(await stageNow(a, QUEST), 14, "A's stage after the second talk");
   const errs = a.luaErrors();
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
   ctx.log('PASS: the page closed after Caius took the package; he asked again and A joined the Blades (A1_1_FindSpymaster 14)');
