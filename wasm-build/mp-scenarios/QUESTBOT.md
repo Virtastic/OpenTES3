@@ -642,7 +642,7 @@ kept f8a771dc runs a third of the time was browser starts and about half of the 
 - **About ten plans to a character.** `server/tools/quest-foot.mjs` reads from the game data what each plan
   changes (journal, globals, ranks, items, deaths, topics) and what each plan's lines ask for. Two plans
   that can feel each other are never on one character. A plan that moves the clock, takes a follower or
-  makes a vampire is the last on its character. 755 plans fit 137 characters.
+  makes a vampire is the last on its character. The 755 plans with steps fit about 140 characters.
 - **Six browsers in one world**, each on its own quests, as players are; three pairs in `pair`. In a pair
   each leads one plan while it follows the other's one step behind.
 - **Waits end on what the page says**, not on time. s710 keeps the times its kept runs were measured with.
@@ -690,9 +690,10 @@ victim a script brings), `clothes`, `again` (a line behind a random number is as
 this was written; the model had.
 
 **Time.** `--estimate` uses assumed step times until ten plans were played in that folder, then their own
-pace. Assumed: 1.0 h solo, 2.2 h pair. If no step gets faster than in f8a771dc: 1.4 h and 3.1 h. Not in
-either: plans played again alone, the wait for a shared victim to stand up again (2 game hours, about 4
-minutes), and what six browsers on one GPU cost. No fast run had been made when this was written.
+pace. Assumed: 1.8 h solo (141 browser starts), 3.6 h pair (282). The starts set the pace: one at a time, about
+45 s each in the trial of 2026-12-22 (12 plans, WebGL2, at most four browsers). By tier, solo: 1.1, 0.5, 0.3 and
+0.2 h; pair: 2.1, 1.0, 0.5 and 0.3 h. Not in it: plans played again alone, the wait for a shared victim to stand
+up again (2 game hours, about 4 minutes), and what six browsers on one GPU cost.
 
 **The report** sorts every plan:
 
@@ -712,8 +713,8 @@ real length, prices, and any stage a hook sets (`seams` in each result).
 
 ### The matrix without an engine: `server/bots/questmodel.ts` (OT3-2187)
 
-All 772 plans against the real server with the retail phase tables, no Docker and no GPU: about 3 minutes
-solo and 6 in pairs. A connection speaks the client's protocol and answers a click with the line the
+All plans against the real server with the retail phase tables, no Docker and no GPU: about 4 minutes solo and
+9 in pairs with the 347 other endings. A connection speaks the client's protocol and answers a click with the line the
 retail rules give that character; a stand-in for the sim peer reports the deaths. `--model` above runs it.
 
 ```
@@ -727,6 +728,9 @@ cd server && sh tools/build-tables.sh ../play/mwdata /tmp/tables
   settings: a refusal there is an honest player refused.
 - **It proves nothing** about the engine, the client's Lua, the game's own scripts (their stages are written as
   the plan says), walking, or fights. A pass here is never a pass of the matrix.
+- 2026-12-22, 1,102 plans with steps: 1,082 pass solo and 1,078 in pairs, 12 and 16 only alone, 8 stop (1 since
+  mended), nothing of another character moved. Most of the rest stop because the server pays a victim's quest items
+  into the pack, where the original leaves them on the body (bm_retribution 100, ms_apologies 110).
 - Of the 128 plans of f8a771dc solo, model and browser agreed on 123. Three stopped only in the browser, in
   a fight or a script; two stopped only in the model.
 
