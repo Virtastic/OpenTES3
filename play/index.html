@@ -8134,8 +8134,22 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // "[ui] click at N,N went to <omw-tour-next> canvas pointer-events=none" in 3 sessions -- each
   // a player clicking through the tour, the canvas correctly inert while it was up.
   var OVERLAYS = '#omw-social, #omw-chat, #omw-uname, #omw-tour, #omw-ask';
+  /*HELDINPUT*/
+  // Finding 600: WHAT IS HELD IN THE GAME IS LET GO IN THE GAME. SDL knows a key or button is up only
+  // from its DOM event, so a release the page kept to itself left the character walking (W held, Enter,
+  // W let go while typing, chat closed) or the weapon drawn back. A release therefore always goes
+  // through: SDL drops one for a key it does not hold (SDL_SendKeyboardKeyInternal), so the keys typed
+  // in our fields, whose presses are withheld, still never reach the game. For the mouse the same holds
+  // for buttons pressed on the canvas; a window that loses the focus gets no mouseup at all, and SDL
+  // resets only its keyboard on blur, so the page lets go of those buttons itself.
+  var gameBtns = 0;
+  window.addEventListener('mousedown', function(e){ if (e.target === canvasEl) gameBtns |= 1 << e.button; }, true);
+  window.addEventListener('blur', function(){
+    for (var b = 0; b < 5; b++) if (gameBtns & (1 << b)) document.dispatchEvent(new MouseEvent('mouseup', { button: b, bubbles: true }));
+  });
   ['pointerdown','mousedown','pointerup','mouseup'].forEach(function(type){
     window.addEventListener(type, function(e){
+      if (type === 'mouseup' && (gameBtns & (1 << e.button))){ gameBtns &= ~(1 << e.button); return; }
       if (!uiRefs) return;
       if (e.target && e.target.closest && e.target.closest(OVERLAYS)){
         e.stopImmediatePropagation();
@@ -8147,6 +8161,12 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       }
     }, true);
   });
+  // Same shield for the text of a key typed in an overlay field: SDL also watches keypress, and a
+  // stray preventDefault there breaks text entry too. keyup passes (above).
+  window.addEventListener('keypress', function(e){
+    if ((chatOpen || socialOpen || window.__omwAsk) && typing(e)) e.stopPropagation();
+  }, true);
+  /*END HELDINPUT*/
   // Click diagnostic. Pointer lock cannot be engaged in headless Chrome, so the overlay-click
   // regression test cannot reproduce "the panel is open but clicks do nothing". This reports
   // what the browser actually handed the click to, so the culprit is named rather than guessed.
@@ -10670,13 +10690,6 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (act === 'chat'){ if (chatOpen) tx.focus(); else openChat(); }
     else { socialOpen ? closeSocial() : openSocial(); }
   }, true);
-  // Same shield for the rest of the key stream while typing in an overlay field: SDL also
-  // watches keypress/keyup, and a stray preventDefault there breaks text entry too.
-  ['keypress','keyup'].forEach(function(t){
-    window.addEventListener(t, function(e){
-      if ((chatOpen || socialOpen || window.__omwAsk) && typing(e)) e.stopPropagation();
-    }, true);
-  });
 })();
 </script>
 </body></html>
