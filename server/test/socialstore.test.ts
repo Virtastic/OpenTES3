@@ -103,7 +103,9 @@ test('social store: the graph survives a reopen', async () => {
 });
 
 // OT3-525: partyOf answers are kept between reads; a party write through this store, or a commit by
-// ANY other connection to the same file (the gateway, another layer's world), is seen at once.
+// ANY other connection to the same file (the gateway, another layer's world), is seen from the next
+// turn on: the other process can only be asked about once per turn, not once per read.
+const nextTurn = () => new Promise<void>((r) => { setImmediate(r); });
 test('social store: partyOf is kept, and never stale after a write here or on another connection', async () => {
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -119,15 +121,64 @@ test('social store: partyOf is kept, and never stale after a write here or on an
     assert.deepEqual(a.partyOf('alice')?.members, ['alice'], 'callers get a copy');
     a.addFriend('alice', 'carol', T0); // an unrelated write of ours keeps it
     b.addPartyMember(id, 'bob', T0 + 1); // another connection
+    await nextTurn();
     assert.deepEqual(a.partyOf('alice')?.members, ['alice', 'bob']);
     assert.deepEqual(a.partyOf('bob')?.members, ['alice', 'bob']);
     b.setPartyAnchor(id, 'bob');
+    await nextTurn();
     assert.equal(a.partyOf('alice')?.anchor, 'bob');
     b.disbandParty(id);
+    await nextTurn();
     assert.equal(a.partyOf('alice'), undefined);
     assert.equal(a.partyOf('bob'), undefined);
   } finally {
     a.close(); b.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('social store: a mute or a block counts at once, from another connection the next turn, and a timed mute ends on time', async () => {
+  const { rmSync } = await import('node:fs');
+  const dir = tmpDir('social-mute-');
+  const a = new SocialStore(dir), b = new SocialStore(dir);
+  try {
+    assert.equal(a.isMuted('alice', 'mallory', T0), false);
+    assert.equal(a.blockedEitherWay('alice', 'mallory'), false);
+    a.addMute('alice', 'mallory', T0, T0 + 1000);
+    a.addBlock('mallory', 'alice', T0);
+    assert.equal(a.isMuted('alice', 'mallory', T0), true, 'our own write is seen at once');
+    assert.equal(a.isMuted('bob', 'mallory', T0), false, "alice's mute is hers alone");
+    assert.equal(a.isMuted('alice', 'mallory', T0 + 1000), false, 'a timed mute ends though the answer is kept');
+    assert.ok(a.blockedEitherWay('alice', 'mallory') && a.blockedEitherWay('mallory', 'alice'), 'either way round');
+    a.removeBlock('mallory', 'alice');
+    assert.equal(a.blockedEitherWay('alice', 'mallory'), false);
+    b.addMute(SocialStore.SERVER_MUTER, 'mallory', T0);
+    b.addBlock('alice', 'mallory', T0);
+    await nextTurn();
+    assert.equal(a.isMuted('bob', 'mallory', T0 + 5000), true, "a moderator's mute on another connection counts for everyone");
+    assert.equal(a.blockedEitherWay('mallory', 'alice'), true);
+    b.removeMute(SocialStore.SERVER_MUTER, 'mallory');
+    await nextTurn();
+    assert.equal(a.isMuted('bob', 'mallory', T0 + 5000), false);
+  } finally {
+    a.close(); b.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('social store: a crowd hearing a crowd does not ask the database once per listener per line', () => {
+  const s = new SocialStore(':memory:');
+  let queries = 0;
+  const inner = s as unknown as { read(sql: string): unknown };
+  const read = inner.read.bind(s);
+  inner.read = (sql: string) => { queries++; return read(sql); };
+  for (let speaker = 0; speaker < 50; speaker++) {
+    for (let listener = 0; listener < 50; listener++) {
+      s.isMuted(`p${listener}`, `p${speaker}`, T0);
+      s.blockedEitherWay(`p${listener}`, `p${speaker}`);
+      s.partyOf(`p${listener}`);
+    }
+  }
+  s.close();
+  assert.ok(queries <= 50 * 4 + 1, `${queries} queries for 50 people hearing 50 people`);
 });
