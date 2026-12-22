@@ -72,15 +72,37 @@ export const VAMPIRE_POINTS: Readonly<Record<string, { attributes?: Record<strin
 /** What Divayth Fyr's line gives as it takes Corprus and writes A2_3_CorprusCure 50. */
 export const CORPRUS_IMMUNITIES = ['common disease immunity', 'blight disease immunity', 'corprus immunity'] as const;
 
+/** What the script that wrote this record's PCVampire gave or took and the book does not show; undefined = nothing. */
+export function vampireBook(doc: PlayerDoc): { add: string[]; drop: string[] } | undefined {
+  if (!doc.spells) return undefined;
+  const book = new Set(doc.spells.map((s) => s.toLowerCase())), vampire = ci(doc.globals, 'pcvampire');
+  if (vampire === -1) {
+    // Only the cure sets -1, and nobody cured can be made a vampire again. The blood disease of a new bite stays.
+    const drop = [...VAMPIRE_COMMON, ...Object.values(VAMPIRE_CLANS)].filter((s) => book.has(s));
+    return drop.length > 0 ? { add: [], drop } : undefined;
+  }
+  const clan = vampire === 1 ? VAMPIRE_CLANS[ci(doc.globals, 'vampclan') ?? 0] : undefined;
+  if (!clan) return undefined;
+  // Touch alone says nothing: it is a spell, and its owner can delete it. An ability cannot be deleted.
+  const gifts = [...VAMPIRE_COMMON, clan];
+  if (gifts.some((s) => s !== 'vampire touch' && book.has(s))) return undefined;
+  return { add: gifts.filter((s) => !book.has(s)), drop: [`vampire blood ${clan.split(' ')[1]}`] };
+}
+
 /** Puts spells in the book and takes others out, with the vampire abilities' points. */
-function editBook(doc: PlayerDoc, add: readonly string[], drop: readonly string[]): void {
+export function editBook(doc: PlayerDoc, add: readonly string[], drop: readonly string[]): void {
   const out = new Set(drop), src: Record<string, 'c' | 'p'> = { ...doc.spellSrc };
   doc.spells = (doc.spells ?? []).filter((s) => !out.has(s.toLowerCase()));
   for (const k of Object.keys(src)) if (out.has(k.toLowerCase())) delete src[k];
   for (const id of add) { doc.spells.push(id); src[id] = 'c'; }
   doc.spellSrc = src;
+  if (doc.stats) movePoints(doc.stats, add, drop);
+}
+
+/** The vampire abilities' points onto (or off) base numbers. */
+export function movePoints(stats: { attributes?: Record<string, number>; skills?: Record<string, number> }, add: readonly string[], drop: readonly string[]): void {
   for (const [ids, sign] of [[add, 1], [drop, -1]] as const) for (const id of ids) for (const field of ['attributes', 'skills'] as const) {
-    const stored = doc.stats?.[field];
+    const stored = stats[field];
     for (const [stat, n] of Object.entries(VAMPIRE_POINTS[id]?.[field] ?? {})) {
       if (typeof stored?.[stat] === 'number') stored[stat] = Math.max(0, stored[stat] + sign * n);
     }
@@ -162,23 +184,12 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
 
   // Finding 987: the stage and PCVampire were stored, the spells of the same script were not.
   const book = new Set((doc.spells ?? []).map((s) => s.toLowerCase())), vampire = ci(doc.globals, 'pcvampire') ?? 0;
-  if (vampire === -1) {
-    // Only the cure sets -1, and nobody cured can be made a vampire again. The blood disease of a new bite stays.
-    const left = [...VAMPIRE_COMMON, ...Object.values(VAMPIRE_CLANS)].filter((s) => book.has(s));
-    if (left.length > 0) {
-      editBook(doc, [], left);
-      delete doc.appearance?.vampireSpell;
-      repairBases(doc);
-      out.push({ finding: 987, what: `cured: ${left.length} vampire spells taken` });
-    }
-  } else if (vampire === 1) {
-    // Touch alone says nothing: it is a spell, and its owner can delete it. An ability cannot be deleted.
-    const clan = VAMPIRE_CLANS[ci(doc.globals, 'vampclan') ?? 0], gifts = clan ? [...VAMPIRE_COMMON, clan] : [];
-    if (clan && doc.spells && !gifts.some((s) => s !== 'vampire touch' && book.has(s))) {
-      editBook(doc, gifts.filter((s) => !book.has(s)), [`vampire blood ${clan.split(' ')[1]}`]);
-      repairBases(doc);
-      out.push({ finding: 987, what: `a vampire again: ${clan}` });
-    }
+  const change = vampireBook(doc);
+  if (change) {
+    editBook(doc, change.add, change.drop);
+    if (vampire === -1) delete doc.appearance?.vampireSpell;
+    repairBases(doc);
+    out.push({ finding: 987, what: vampire === -1 ? `cured: ${change.drop.length} vampire spells taken` : `a vampire again: ${change.add.at(-1)}` });
   }
   if (stage('a2_3_corpruscure') >= 50 && book.has('corprus')) {
     editBook(doc, CORPRUS_IMMUNITIES.filter((s) => !book.has(s)), ['corprus']);

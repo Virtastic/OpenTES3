@@ -30,6 +30,7 @@ import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { checkRecordStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
 import { fortifiedBy } from './brewlimit';
+import { editBook, movePoints, vampireBook } from './stuckrepair';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { barsNews, besides } from './farbars';
 import { blessings } from './blessings';
@@ -1811,6 +1812,21 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
   if (refused.length > 0) player.peer.sendEvent('SelfSpells', { remove: refused, quiet: true }); // OT3-616
   if (cured.length > 0) sendSpellCure(ctx, player, cured);
   return true;
+}
+/** FINDING 1261: A TRANSFORMATION IS STORED IN ONE STEP. Vampire_<Clan>_PC and Vampire_Cure_PC write PCVampire in the frame
+ *  they give or take the spells, but the page tells the spells and the numbers up to three frames later. Whoever was cut
+ *  off in between was stored half changed. The record takes all of it with the global; the page's own report then changes
+ *  nothing. Called after PCVampire or VampClan was stored (the caller leaves a login's replay to the login's repair). */
+export function vampireChanged(ctx: StateCtx, player: Player): void {
+  const doc = ctx.store.getCached(player.charId), change = doc && vampireBook(doc);
+  if (!change) return;
+  const held = change.drop.filter((id) => doc.spells!.some((s) => s.toLowerCase() === id));
+  noteAbilitiesLearned(ctx, player, change.add, Date.now()); // numbers that cross this on the way are explained
+  ctx.store.update(player.charId, (d) => { editBook(d, change.add, change.drop); }, 'now');
+  for (const numbers of [player.statDeclared, player.statPending]) if (numbers) movePoints(numbers, change.add, change.drop);
+  player.peer.sendEvent('SelfSpells', { add: change.add, remove: held, quiet: true });
+  if (held.length > 0) sendSpellCure(ctx, player, held);
+  log('info', 'state.vampire_changed', { charId: player.charId, added: change.add.length, removed: held.length });
 }
 function sendSpellCure(ctx: StateCtx, player: Player, cured: string[]): void {
   const now = Date.now();

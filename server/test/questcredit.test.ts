@@ -876,7 +876,8 @@ test('party credit hands on the spells the stage\'s line gives and takes (findin
   w.setJournal('drinker', 'A2_3_CorprusCure', 46); w.setJournal('friend', 'A2_3_CorprusCure', 46);
   w.quests.handleEvent(drinker, 'JournalEntry', entry('A2_3_CorprusCure', 50));
   assert.equal(w.journalOf('friend').A2_3_CorprusCure, 50, 'the stage is credited');
-  assert.deepEqual(w.spelled, [['friend', ['common disease immunity', 'corprus immunity'], ['corprus']]], 'and the cure with it, to the member only');
+  const cure = [['common disease immunity', 'corprus immunity'], ['corprus']];
+  assert.deepEqual(w.spelled, [['drinker', ...cure], ['friend', ...cure]], 'and the cure with it: on the drinker\'s record (finding 1261) and to the member');
   await w.close();
 });
 

@@ -299,6 +299,8 @@ export interface QuestCtx {
   /** OT3-1063 (finding 109): the spells the stage's writer adds to / removes from the player beside it
    *  (A2_3_CorprusCure 50: corprus off, the immunities on), and the hook that applies them to a member. */
   stageSpells?(questId: string, idx: number): { readonly add: readonly string[]; readonly remove: readonly string[] } | undefined;
+  /** Finding 1261: PCVampire or VampClan was stored for this character. */
+  vampireChanged?(player: Player): void;
   creditSpells?(m: Player, add: readonly string[], remove: readonly string[], questId: string, idx: number): void;
   /** Finding 1000: the sky the stage's writer gives a region with it (C3_DestroyDagoth 20 ends the blight storms over
    *  Red Mountain), and the hook that makes it a member's own. */
@@ -1459,7 +1461,13 @@ export class Quests {
     // OT3-676: the enables this stage's result script makes are this character's, whether or not
     // its engine reports them (a ref it holds enabled already reports nothing).
     this.ctx.stageReached?.(player, questId, idx, this.talkingOrJustTalked(player.id) ? 'dialogue' : 'script');
-    if (!regressing) this.creditParty(player, questId, idx, speaker, current);
+    // Finding 1261: the spells the line gives or takes come from the page up to three frames later. The record takes them
+    // with the stage: once, or a spell its owner deleted since would come back.
+    if (!regressing) {
+      const sp = this.ctx.stageSpells?.(questId.toLowerCase(), idx);
+      if (sp && (sp.add.length > 0 || sp.remove.length > 0)) this.ctx.creditSpells?.(player, sp.add, sp.remove, questId, idx);
+      this.creditParty(player, questId, idx, speaker, current);
+    }
   }
 
   // OT3-90: party credit. A member gets the stage the writer just reached when they are
@@ -2205,6 +2213,8 @@ export class Quests {
           (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer
             .sendEvent('AvatarClaws', { id: player.id, mult: boundedClaws(value) });
         }
+        // Finding 1261. A page that is still being built from the older record would lose what is given here.
+        if ((lower === 'pcvampire' || lower === 'vampclan') && !this.inReplayWindow(player)) this.ctx.vampireChanged?.(player);
       }
       return;
     }

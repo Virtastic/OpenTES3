@@ -50,7 +50,7 @@ export type LayerTrigger = 'party' | 'operator' | 'gateway' | 'drain' | 'api';
 import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
-import { avatarStateBody, dropRaiseCauses, pushAvatarsToPeer, setRepairTalkProbe, recentlyLeft, sendEffectsToPeer, spendLeft, stampItemStates } from './core/playerstate';
+import { avatarStateBody, dropRaiseCauses, pushAvatarsToPeer, setRepairTalkProbe, recentlyLeft, sendEffectsToPeer, spendLeft, stampItemStates, vampireChanged } from './core/playerstate';
 import { UNSTOLEN_GRACE_MS, type StolenEntry } from './core/stolen';
 import type { StateCtx } from './core/playerstate';
 import { WorldState, absGameHours } from './core/worldstate';
@@ -1812,6 +1812,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       m.peer.sendEvent('AdminGive', { recordId: item, count });
     },
     stageSpells: (q, i) => contentTable.effectTables?.stageSpells?.get(`${q}:${i}`), // OT3-1063 finding 109
+    vampireChanged: (p) => vampireChanged(stateCtx, p), // finding 1261
     creditSpells: (m, add, remove, q, i) => { // OT3-1063 finding 109: the line's spells, on the record first
       const rm = new Set(remove.map((id) => id.toLowerCase()));
       const removed: string[] = [];
@@ -1831,7 +1832,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       m.peer.sendEvent('SelfSpells', { add: [...add], remove: [...remove], quiet: true });
       // The body that fights sheds it too (OT3-300's AvatarRestore cure).
       if (removed.length > 0) peerForImpl(m.cellKey)?.peer.sendEvent('AvatarRestore', { id: m.id, cure: removed });
-      log('info', 'quest.party_credit_spells_applied', { to: m.name, questId: q, index: i, removed });
+      log('info', 'quest.stage_spells_applied', { to: m.name, questId: q, index: i, removed });
     },
     stageSky: (q, i) => contentTable.effectTables?.stageSky?.get(`${q}:${i}`), // finding 1000
     creditSky: (m, sky) => m7.weather.creditSky(m, sky),

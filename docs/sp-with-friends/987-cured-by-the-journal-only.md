@@ -35,5 +35,6 @@ spells, `A2_3_CorprusCure` 50 for Corprus.
 after. `server/test/curecauses.test.ts`, "finding 987 wire": failed before, passes after; it also shows that a vampire
 who was not cured still gets the spells back. Not run in a browser.
 
-Needs an engine rebake (client Lua) and a server rebuild. About three frames are still open between a stage and its
-spells. Characters who are already stuck are repaired at their next login: finding 1260.
+Needs an engine rebake (client Lua) and a server rebuild. The three frames that were
+still open between a stage and its spells are closed on the server: finding 1261. Characters who are already stuck are
+repaired at their next login: finding 1260.
