@@ -479,7 +479,7 @@ test('OT3-258 the row is in the Settings tab and drives omwSetRenderer; omwRende
 
 test('page wiring: loader waits only for a promise, runtime hook and telemetry are in place', opts, () => {
   srcMatch(html, /if \(sel && typeof sel\.then === 'function'\) sel\.then\(/);
-  srcMatch(html, /else document\.body\.appendChild\(s\);/);
+  srcMatch(html, /if \(demo\) demo\.then\(start\); else start\(\);/); // OT3-1820: start() makes the memory, then appends openmw.js
   assert.ok(html.indexOf("window.__omwMark('runtimeInit')") < html.indexOf('omwRendererEngineReady(Module)'));
   srcMatch(html, /window\.__omwRendererTelemetry \? window\.__omwRendererTelemetry\(\) : ''/);
   srcMatch(html, /\^\\\[\(boot\|sfs\|renderer\|gpu\)\\\] /, '[renderer]/[gpu] lines reach /clientlog');

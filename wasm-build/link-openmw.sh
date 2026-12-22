@@ -308,7 +308,10 @@ fi
   --use-port=sdl2 --use-port=freetype --use-port=harfbuzz --use-port=libpng \
   --use-port=libjpeg --use-port=zlib --use-port=ogg --use-port=vorbis \
   -sALLOW_MEMORY_GROWTH=1 -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2 -sFULL_ES3=1 \
-  -sEXIT_RUNTIME=0 -sPTHREAD_POOL_SIZE=8 -sINITIAL_MEMORY=1610612736 \
+  -sEXIT_RUNTIME=0 -sPTHREAD_POOL_SIZE=8 -sINITIAL_MEMORY=536870912 \
+  `# OT3-1820: INITIAL_MEMORY is only the SMALLEST start. play/index.html (STARTMEM) makes the memory: 1.5` \
+  `# GiB as before, 512 MiB on a small machine or when 1.5 GiB is refused. Its smallest size must` \
+  `# equal this, and its maximum not pass MAX_MEMORY, or the wasm does not instantiate (startmemorypage.test.ts).` \
   `# MAXIMUM_MEMORY defaults to 2GB (emsdk src/settings.js:211), so ALLOW_MEMORY_GROWTH over a` \
   `# 1.5GB initial had only ~512MB of headroom -- the shadow map alone was ~1GB before it was` \
   `# halved. wasm32 addresses 4GB, which the wasm32 build takes in full -- and that is the` \

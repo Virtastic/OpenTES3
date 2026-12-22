@@ -1030,7 +1030,7 @@ function omwBootResourceMarks(entries){
    var capMb = +((/[?&]memcap=(\d+)/.exec(q) || [])[1] || 0);
    var forcedBudget = +((/[?&]membudget=(\d+)/.exec(q) || [])[1] || 0);
    var BUDGET_MB = { low: 2048, mid: 3072, high: 4096 };
-   // OT3-1655: heapMb is the wasm memory's size, which sits at the 1.5 GiB INITIAL_MEMORY reservation
+   // OT3-1655: heapMb is the wasm memory's size, which sits at its start size (OT3-1820: 1.5 GiB, 512 MiB on a small machine) for most sessions
    // (pages commit on first touch), so judging it never tripped. What the tab really holds is the
    // allocator's break (usedMb, sbrk(0) via omwUsedHeapTelemetry, OT3-1547) plus
    // the JS heap (jsMb, Chrome only). These budgets judge usedMb + jsMb (PROVISIONAL, from the
@@ -6757,6 +6757,40 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
 <script src="spsaves.js"></script>
 <script src="spmods.js"></script>
 <script>
+  // OT3-1820: THE ENGINE'S MEMORY IS MADE HERE, not in openmw.js. The engine asked for 1.5 GiB before it
+  // ran, on every machine; Windows charges all of it at once, and a small machine refuses (live
+  // 2026-12-17: "out of memory" on 8 boots in a row, Intel HD Graphics 400 in Firefox). The engine is linked for
+  // 512 MiB and grows as it needs. A small machine (4 GB or less, or no memory reported and four cores or
+  // fewer: Firefox) starts there; the others still start at 1.5 GiB, so nothing grows mid-play that did
+  // not before, and fall to a smaller start in place when that is refused. ?startmem=<MB> is for QA.
+  /*STARTMEM*/
+  var OMW_MEM_MB = 1536, OMW_MEM_MIN_MB = 512; // MIN = link-openmw.sh INITIAL_MEMORY: less does not link
+  var OMW_MEM_MAX_PAGES = 262144;              // 16 GiB = link-openmw.sh MAX_MEMORY: more does not link
+  function omwStartMemorySizes(devMem, cores, search){
+    var q = /[?&]startmem=(\d+)/.exec(search || '');
+    var small = (devMem > 0 && devMem <= 4) || (!devMem && cores > 0 && cores <= 4);
+    var want = Math.max(OMW_MEM_MIN_MB, q ? +q[1] : small ? OMW_MEM_MIN_MB : OMW_MEM_MB);
+    return [want, 1024, OMW_MEM_MIN_MB].filter(function(mb, i, a){ return mb <= want && a.indexOf(mb) === i; });
+  }
+  // The first size the browser gives; memory null when it gives none (openmw.js then asks itself, and
+  // its failure takes the "memory not free yet" retry and overlay as before).
+  function omwStartMemory(sizes, Memory){
+    var refused = [];
+    for (var i = 0; i < sizes.length; i++) {
+      try {
+        return { memory: new Memory({ initial: BigInt(sizes[i] * 16), maximum: BigInt(OMW_MEM_MAX_PAGES), shared: true, address: 'i64' }),
+                 mb: sizes[i], refused: refused };
+      } catch (e) { refused.push(sizes[i]); }
+    }
+    return { memory: null, mb: 0, refused: refused };
+  }
+  /*END STARTMEM*/
+  function omwGiveStartMemory(){
+    var nav = navigator || {};
+    var r = omwStartMemory(omwStartMemorySizes(nav.deviceMemory || 0, nav.hardwareConcurrency || 0, location.search), WebAssembly.Memory);
+    if (r.memory) Module.wasmMemory = r.memory;
+    append('[boot] memory start=' + r.mb + 'MB' + (r.refused.length ? ' refused=' + r.refused.join('/') + 'MB' : ''), r.memory ? undefined : 'err');
+  }
   // Load the version-stamped engine loader from the versioned dir; its wasm/data follow via
   // Module.locateFile. (streamfs.js above is unversioned + loaded first — StreamFS is used in preRun.)
   (function(){
@@ -6790,7 +6824,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
           : 'Could not load the free demo (' + __DEMO_DIR + 'openmw-demo.js). Reload to try again.'); };
       document.body.appendChild(d);
     });
-    function load(){ if (demo) demo.then(function(){ document.body.appendChild(s); }); else document.body.appendChild(s); }
+    function start(){
+      try { omwGiveStartMemory(); } catch (e) {}
+      document.body.appendChild(s); }
+    function load(){ if (demo) demo.then(start); else start(); }
     // OT3-255: the renderer is chosen first. A WebGL2 boot (the default) gets its answer back
     // at once and loads exactly as before; only an opted-in WebGPU boot waits for the adapter probe.
     var sel = null;
