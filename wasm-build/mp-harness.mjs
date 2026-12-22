@@ -327,7 +327,7 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
       + 'talking to the wrong world.\nserver output:\n' + out.join(''));
   }
   return {
-    port, scriptClassesOn,
+    port, scriptClassesOn, retailWorld: opts.retailWorld,
     // The phase tables THIS world was given (the run's, or the scenario's own), so a scenario
     // that spawns its own gateway hands its worlds the same set (OT3-684, ctx.phaseTablesEnv).
     phaseTables: extraEnv.OMW_PHASE_TABLES,
@@ -1856,7 +1856,8 @@ for (const file of files) {
     // OT3-307: A RUN-LEVEL "CLASSES ON" PASS THAT NEVER APPLIED A TABLE TESTED NOTHING. With the
     // switch set for the whole run (HARNESS_SCRIPT_CLASSES / HARNESS_EXTRA_CONFIG), every client
     // that reached a world must have logged the table it applied ("[mp] script classes: ...").
-    if (!err && server?.scriptClassesOn && runExtraConfig().includes('scriptClasses')) {
+    // A ?nomw scenario gets no tables on purpose (see startServer), so it has none to apply.
+    if (!err && server?.scriptClassesOn && server.retailWorld !== false && runExtraConfig().includes('scriptClasses')) {
       const blind = clients.filter((c) => c.logMatches && !c.logMatches(/\[mp\] script classes: \d+ world/).length);
       if (clients.length > 0 && blind.length === clients.length) {
         err = new Error(`scriptClasses is on for this run but no client applied a script-class table (${blind.map((c) => c.name).join(', ')}):`
