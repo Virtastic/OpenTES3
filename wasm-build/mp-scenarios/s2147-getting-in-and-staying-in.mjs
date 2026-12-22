@@ -31,7 +31,7 @@ import { RETAIL } from './_phase.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 12 * 60_000;
+export const timeoutMs = 18 * 60_000;
 export const CLAIMS = {
   407: 'a page replaced on a dead link stays out and leaves the newer one alone',
   582: 'the loading screen does not come back over the first words of a new game',

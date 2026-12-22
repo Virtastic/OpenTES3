@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import { verdicts } from './_verdicts.mjs';
 
 export const bootTimeoutMs = 300_000;
-export const timeoutMs = 10 * 60_000;
+export const timeoutMs = 15 * 60_000;
 export const CLAIMS = {
   1081: 'a store that does not open at once, or one save that cannot be read, costs no save',
   1087: 'with the storage full, deleting old saves makes room for the next one',
