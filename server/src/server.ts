@@ -3298,7 +3298,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     viewAs: (p, cellKey) => world.viewAs?.(p, cellKey),
     eligible: (from, m) => quests.creditEligible(from, m),
     // Finding 630: a script's Resurrect applies to the friends beside its causer who share that death.
-    applies: (ev, charId) => (ev.kind === 'resurrect' ? factsOf(charId)?.[ev.cellKey]?.[ev.refKey]?.t === 'dead' : effectCheck.applies(ev, charId)),
+    // Finding 635: where a script ROLLED somebody to (CO_9's Carnius Magius) is the roller's own: a
+    // friend on the stage rolls too, and is told the place of their own roll.
+    applies: (ev, charId) => (ev.kind === 'resurrect' ? factsOf(charId)?.[ev.cellKey]?.[ev.refKey]?.t === 'dead'
+      : !(ev.kind === 'move' && ev.script !== undefined && contentTable.rolledPlaceScripts.has(ev.script.toLowerCase())) && effectCheck.applies(ev, charId)),
   });
   partyPhaseRef = partyPhase;
   world.partyWorld = (p, cellKey) => partyPhase.partyWorldOf(p, cellKey);

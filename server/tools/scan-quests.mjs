@@ -715,7 +715,26 @@ export function analyzeScript(text, globalNames) {
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
     cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(hazard ? { hazard: true } : {}),
-    ...(writes.has('setatstart') && !more ? { swing: true } : {}) };
+    ...(writes.has('setatstart') && !more ? { swing: true } : {}), ...(rolledPlace(text, isGlobal) ? { rolledPlace: true } : {}) };
+}
+
+/** Finding 635: does the script roll a GLOBAL (`Set Carniusloc to Random 3`) and move somebody to the
+ *  place it came up with (`if ( Carniusloc == 0 )` ... PositionCell)? ColonyReportTimer: the dialogue
+ *  then names the place each character's own global says, so each character's roll is their own. */
+function rolledPlace(text, isGlobal) {
+  const rolled = new Set();
+  const stack = []; // the conditions the line stands under
+  for (const raw of text.split(/\r?\n/)) {
+    const line = stripComment(raw).trim().toLowerCase();
+    if (/^if\b/.test(line)) stack.push(line);
+    else if (/^elseif\b/.test(line)) stack[stack.length - 1] = line;
+    else if (/^else\b/.test(line)) { /* the opposite of the same condition */ } else if (/^endif\b/.test(line)) stack.pop();
+    const m = /^set\s+"?([\w.]+)"?\s+to\s+\(?\s*random\b/.exec(line);
+    if (m && isGlobal(m[1])) rolled.add(m[1]);
+    if (rolled.size > 0 && /(^|->\s*)(positioncell|position)\b/.test(line)
+      && [...rolled].some((g) => stack.some((c) => new RegExp(`(^|[^\\w])${g}([^\\w]|$)`).test(c)))) return true;
+  }
+  return false;
 }
 
 /** OT3-307: a world-only script that each engine may run for itself: it uses a sound or an

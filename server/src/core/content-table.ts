@@ -350,6 +350,9 @@ export class ContentTable {
   /** OT3-278 (wire F2): scripts whose analysis.refWrites include a teleporting op (PositionCell,
    *  Position, SetPos, SetAtStart, MoveWorld), lowercased; undefined = no table. */
   moveScripts: ReadonlySet<string> | undefined = undefined;
+  /** Finding 635: client-run scripts that roll a global and place somebody by it (analysis.rolledPlace:
+   *  ColonyReportTimer), lowercased. Each character's roll is their own; a party never shares it. */
+  rolledPlaceScripts: ReadonlySet<string> = new Set();
   /** OT3-284: the GLOBs a client-class (quest) script reads or writes (script-classes.json
    *  analysis.globalsRead/globalsWritten of `run: client` rows), lowercased; undefined = no table.
    *  These are character story state: the peer is never seeded with them (quests.ts). */
@@ -444,6 +447,7 @@ export class ContentTable {
     const actorGlobals = new Map<string, Set<string>>();
     const scriptGlobals = new Map<string, Set<string>>();
     const combats = new Set<string>(); // finding 189
+    const rolledPlaces = new Set<string>(); // finding 635
     const local = new Set<string>();
     const carriers = new Map<string, Set<string>>();
     const storyScripts = new Set<string>();
@@ -465,6 +469,7 @@ export class ContentTable {
       const rw = row?.analysis?.refWrites;
       if (Array.isArray(rw) && rw.some((w) => typeof w === 'string' && MOVE_OPS.has(w.toLowerCase()))) moves.add(id.toLowerCase());
       if (run === 'world' || run === 'client' || run === 'both') out[run].push(id.toLowerCase());
+      if (run === 'client' && (row?.analysis as { rolledPlace?: unknown } | undefined)?.rolledPlace === true) rolledPlaces.add(id.toLowerCase());
       if (run === 'client' && Array.isArray(rw) && rw.some((w) => typeof w === 'string' && w.toLowerCase() === 'startcombat')) combats.add(id.toLowerCase());
       if (run === 'client') {
         const mine: string[] = [];
@@ -531,6 +536,7 @@ export class ContentTable {
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
     this.moveScripts = this.scriptClasses ? moves : undefined;
     this.combatScripts = this.scriptClasses ? combats : new Set();
+    this.rolledPlaceScripts = this.scriptClasses ? rolledPlaces : new Set();
     this.localScripts = local;
     this.scriptCarriers = carriers;
     for (const g of worldWritten) story.delete(g);
