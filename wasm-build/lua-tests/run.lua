@@ -2741,6 +2741,81 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- OT3-1063 finding 906: AN ENCHANTED CUIRASS WAS WORN AND NOT SEEN. A made item reaches every other engine
+-- (and its own maker's next login) as the fields Lua can read; which body parts it is drawn with, the
+-- silver of a silver blade and the script of a uniform are not among them. The item is built from the
+-- content record it was enchanted from, found by what the two still share.
+print('world.lua -- a made armour, garment or blade is built from its base item (finding 906)')
+do
+  package.loaded['scripts.mp.world'] = nil
+  stubs.install({})
+  local types = package.loaded['openmw.types']
+  local W = package.loaded['openmw.world']
+  local keepA, keepC, keepW, keepCreate = types.Armor, types.Clothing, types.Weapon, W.createRecord
+  local function store(list)
+    local recs = {}
+    for i, r in ipairs(list) do recs[i] = r; recs[r.id] = r end
+    return { records = recs, createRecordDraft = function(t) return t end }
+  end
+  local function armo(id, o)
+    local r = { id = id, name = id, type = 1, model = 'meshes/a/' .. id .. '.nif', icon = 'icons/a/' .. id .. '.dds', weight = 30, value = 150, health = 300, baseArmor = 16, enchantCapacity = 7 }
+    for k, v in pairs(o or {}) do r[k] = v end
+    return r
+  end
+  local ring = { model = 'meshes/c/ring.nif', icon = 'icons/c/ring.dds', type = 8, weight = 0.1, value = 2 }
+  types.Armor = store({ armo('steel_cuirass'), armo('imperial cuirass_armor', { mwscript = 'legionuniform' }),
+    armo('imp_ench', { model = 'meshes/a/imperial cuirass_armor.nif', icon = 'icons/a/imperial cuirass_armor.dds', enchant = 'x_en' }),
+    armo('odd_shield', { type = 8 }) })
+  types.Clothing = store({ armo('ring_quest', ring), armo('ring_plain', ring) })
+  types.Clothing.records.ring_quest.mwscript = 'mazedbandscript'
+  types.Weapon = store({ armo('iron_dagger', { model = 'meshes/w/d.nif', chopMaxDamage = 5 }),
+    armo('silver_dagger', { model = 'meshes/w/d.nif', chopMaxDamage = 5.5, isSilver = true }),
+    armo('Generated:0x1', { model = 'meshes/w/d.nif', chopMaxDamage = 5.5 }) })
+  local n = 0
+  local made = {}
+  W.createRecord = function(d) n = n + 1; d.id = 'Generated:0x' .. (100 + n); made[#made + 1] = d; return d end
+  local okLoad, worldmp = pcall(require, 'scripts.mp.world')
+  check('world.lua loads under the stubs (base item test)', okLoad, tostring(worldmp))
+  if okLoad then
+    local function sent(rec, over)
+      local d = {}
+      for k, v in pairs(rec) do if k ~= 'id' and k ~= 'mwscript' and k ~= 'enchant' and k ~= 'isSilver' then d[k] = v end end
+      d.name, d.enchantCapacity = 'Mine', 40
+      for k, v in pairs(over or {}) do d[k] = v end
+      return d
+    end
+    local function build(kind, data)
+      worldmp.handlers.MP_RecordsSync({ records = { { recordNetId = 'mp_' .. kind .. '_' .. (900 + n), kind = kind, data = data } } })
+      return made[#made] or {}
+    end
+    local function base(d) return d.template and d.template.id end
+    local A, C, Wp = types.Armor.records, types.Clothing.records, types.Weapon.records
+    local c = build('armor', sent(A.steel_cuirass))
+    check('finding 906: the cuirass is built from the steel cuirass, so it has its body parts', base(c) == 'steel_cuirass', tostring(base(c)))
+    check('finding 906: under its own name and capacity', c.name == 'Mine' and c.enchantCapacity == 40)
+    check('finding 906: no script comes with it', c.mwscript == '', tostring(c.mwscript))
+    c = build('armor', sent(A['imperial cuirass_armor']))
+    check('finding 906: never from a piece the files enchanted', base(c) == 'imperial cuirass_armor', tostring(base(c)))
+    check('finding 906: a Legion cuirass stays a uniform', c.mwscript == 'legionuniform', tostring(c.mwscript))
+    c = build('clothing', sent(C.ring_plain))
+    check('finding 906: of two alike, the one without a script', base(c) == 'ring_plain', tostring(base(c)))
+    c = build('clothing', sent(C.ring_plain, { mwscript = 'mazedbandscript', template = 'x' }))
+    check('finding 906: a body cannot name a script', c.mwscript == '', tostring(c.mwscript))
+    c = build('weapon', sent(Wp.silver_dagger))
+    check('finding 906: a silver blade stays silver', base(c) == 'silver_dagger', tostring(base(c)))
+    c = build('armor', sent(A.steel_cuirass, { value = 1, health = 310 }))
+    check('finding 906: a piece the files changed since still has its parts', base(c) == 'steel_cuirass', tostring(base(c)))
+    c = build('armor', sent(A['imperial cuirass_armor'], { health = 310 }))
+    check('finding 906: but no script on a guess', base(c) == 'imperial cuirass_armor' and c.mwscript == '', tostring(c.mwscript))
+    c = build('armor', sent(A.steel_cuirass, { type = 8 }))
+    check('finding 906: another kind of piece is no base', base(c) == nil, tostring(base(c)))
+    c = build('armor', sent(A.steel_cuirass, { model = 'meshes/x/unknown.nif' }))
+    check('finding 906: an unknown model is built as before', base(c) == nil and c.name == 'Mine' and c.mwscript == nil)
+  end
+  types.Armor, types.Clothing, types.Weapon, W.createRecord = keepA, keepC, keepW, keepCreate
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- Finding 092: a just-made spell's add goes out at its record's ack, not a spellbook diff later.
 print('world.lua -- a spell added before its record had a net id is added at the ack (finding 092)')
 do
