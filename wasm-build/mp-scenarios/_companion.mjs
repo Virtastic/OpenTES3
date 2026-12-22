@@ -56,3 +56,29 @@ export async function aiProbeUntil(ctx, c, rec, pred, timeoutMs = 60_000) {
     await ctx.sleep(1_000);
   }
 }
+
+/** THE SHARE WINDOW, by hooks (s1337's steps, which passed; a bot cannot click the window). The page keeps the row of
+ *  an actor under the object's own id, never its content ref: "o:<id>", or "n:<net>" for one a script placed. */
+async function shareCount(c, rec, item) {
+  const at = (await probeOf(c))[rec];
+  if (!at) return -1;
+  const row = JSON.parse(await c.eval('window.omw.state.containerItems||"{}"'))[at.net ? `n:${at.net}` : `o:${at.id}`];
+  if (!row) return -1; // no row yet
+  const all = Array.isArray(row) ? row.map((i) => [i?.id, i?.n]) : Object.entries(row);
+  return all.filter(([id]) => String(id).toLowerCase() === item).reduce((n, [, k]) => n + Number(k ?? 0), 0);
+}
+/** Opens the share of `rec`, waits until its row holds `want` of `item`, then says each hook of `act`
+ *  (share:give:<id>, share:take:<id>) and closes. The last count, whether it is `want` or not; -1 = no row came. */
+export async function shareHolds(ctx, c, rec, item, want, { act = [], timeoutMs = 30_000 } = {}) {
+  await c.eval('window.omw.state.barterGold = ""; 1');
+  await c.cmd(`svc:open:Companion:${rec}`);
+  await ctx.sleep(3_000); // the window's own answer, not the row of the last time
+  const said = String(await c.eval('window.omw.state.barterGold||""'));
+  if (/^(bad-mode|no-npc)/.test(said)) throw new Error(`${c.name}: no share window: ${rec} is not here (${said})`);
+  let have = await shareCount(c, rec, item);
+  for (const until = Date.now() + timeoutMs; have !== want && Date.now() < until;) { await ctx.sleep(1_000); have = await shareCount(c, rec, item); }
+  for (const cmd of act) { await c.cmd(cmd); await ctx.sleep(400); }
+  await c.cmd('svc:close:Companion');
+  await ctx.sleep(4_000); // the close files the moves, and the server answers with the row
+  return have;
+}

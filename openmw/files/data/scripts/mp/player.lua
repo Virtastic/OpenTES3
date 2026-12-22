@@ -1517,7 +1517,9 @@ local function dispatch(cmd)
             -- it spans the LOADED cells rather than only the one the player stands in, so a
             -- merchant one cell over is still found.
             for _, obj in ipairs(nearby.actors) do
-                if types.NPC.objectIsInstance(obj) and not types.Player.objectIsInstance(obj)
+                -- OT3-2375 (s2033): a creature too when it is NAMED (Rerlas Mon's pack rat has a share).
+                if (types.NPC.objectIsInstance(obj) or (wantMerchant and types.Creature.objectIsInstance(obj)))
+                    and not types.Player.objectIsInstance(obj)
                     and (not wantMerchant or obj.recordId == wantMerchant) then
                     local okd, dead = pcall(function() return types.Actor.isDead(obj) end)
                     if okd and not dead then

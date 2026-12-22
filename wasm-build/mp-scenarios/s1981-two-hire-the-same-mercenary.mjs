@@ -22,7 +22,7 @@
 import assert from 'node:assert/strict';
 import { partyUp, realTables, rowOf, srvEvents, standingExpr } from './_phase.mjs';
 import { GOLD, STEP, countOf, countUntil, give, relogFresh, waitInCell } from './_journey.mjs';
-import { aiProbeUntil } from './_companion.mjs';
+import { aiProbeUntil, shareHolds as shareOf } from './_companion.mjs';
 import { converse, pair, runLine, skipped } from './_trib.mjs';
 
 export const managedPeer = true;
@@ -68,29 +68,8 @@ async function hires(ctx, c, side) {
   return e;
 }
 
-/** How many of the potion his row holds on this screen: the client's view of the row the server filed for this
- *  player (objects.lua, by the ref's own key); -1 = no row yet. */
-async function holds(c) {
-  const rows = JSON.parse(await c.eval('window.omw.state.containerItems||"{}"'));
-  const row = Object.entries(rows).find(([k]) => new RegExp(`^c:${REF}:\\d+$`).test(k))?.[1];
-  if (!row) return -1;
-  return Array.isArray(row) ? row.filter((i) => String(i?.id).toLowerCase() === POTION).reduce((n, i) => n + Number(i.n ?? 0), 0)
-    : Object.entries(row).reduce((n, [id, k]) => n + (id.toLowerCase() === POTION ? Number(k) : 0), 0);
-}
-
-/** Opens the share, waits until his row holds `want` of the potion, then does `act` and closes; the last count either way. */
-async function shareHolds(ctx, c, want, { act = [] } = {}) {
-  await c.eval('window.omw.state.barterGold = ""; 1');
-  await c.cmd(`svc:open:Companion:${REC}`);
-  await ctx.sleep(3_000); // the window's own answer, not the row of the last time
-  assert.ok(!/^(bad-mode|no-npc)/.test(String(await c.eval('window.omw.state.barterGold||""'))), `${c.name}: no share window: ${REC} is not here`);
-  let have = await holds(c);
-  for (const until = Date.now() + STEP; have !== want && Date.now() < until;) { await ctx.sleep(1_000); have = await holds(c); }
-  for (const cmd of act) { await c.cmd(cmd); await ctx.sleep(400); }
-  await c.cmd('svc:close:Companion');
-  await ctx.sleep(4_000); // the close files the moves, and the server answers with the row
-  return have;
-}
+/** His share holds `want` of the potion on this screen; `act`, the share: hooks said before it closes. */
+const shareHolds = (ctx, c, want, o) => shareOf(ctx, c, REC, POTION, want, o);
 
 /** Through the door beside `from`, with him close enough to come along (800 u, and AiFollow wants a moment). */
 async function through(ctx, c, from, to, { alone = false } = {}) {

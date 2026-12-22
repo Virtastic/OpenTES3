@@ -4842,6 +4842,7 @@ do
     p:find('local SERVICE_MODES = { Barter = true, Training = true, Travel = true, SpellCreation = true, Enchanting = true, Companion = true }', 1, true) ~= nil
     and p:find("if cmd == 'barter:open' then svcMode = 'Barter'", 1, true) ~= nil
     and p:find("svcMode, wantMerchant = cmd:match('^svc:open:(%a+):?(.*)$')", 1, true) ~= nil
+    and p:find('or (wantMerchant and types.Creature.objectIsInstance(obj)))', 1, true) ~= nil -- OT3-2375: a pack animal's share, by name only
     and p:find('I.UI.addMode(svcMode, { target = best })', 1, true) ~= nil
     and p:find("local closeMode = cmd == 'barter:close' and 'Barter' or cmd:match('^svc:close:(%a+)$')", 1, true) ~= nil
     and p:find('I.UI.removeMode(closeMode)', 1, true) ~= nil)
