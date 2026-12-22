@@ -32,6 +32,7 @@ import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { checkRecordStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
 import { fortifiedBy } from './brewlimit';
+import { bookSettled, bookTaken } from './bookgone'; // finding 1383
 import { editBook, movePoints, vampireBook } from './stuckrepair';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { barsNews, besides } from './farbars';
@@ -1844,6 +1845,8 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
     const kept = new Set(doc.spells);
     for (const id of Object.keys(src)) if (!kept.has(id)) delete src[id];
     doc.spellSrc = { ...src };
+    bookSettled(doc, [...add, ...remove]);
+    bookTaken(doc, refused);
   });
   // OT3-278 (wire F5): the vampire spell an appearance named before the book held it.
   const vamp = player.vampireClaim;
@@ -3710,6 +3713,7 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
         for (const sid of spellsAdd) { have.add(sid); src[sid] = 'p'; } // OT3-322: the world gave it
         doc.spells = [...have].slice(0, MAX_SPELLS);
         doc.spellSrc = src;
+        bookSettled(doc, spellsAdd);
       }, 'now');
       p.peer.sendEvent('SelfSpells', { add: spellsAdd });
     }
@@ -3719,6 +3723,7 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
       ctx.store.update(p.charId, (doc) => {
         doc.spells = (doc.spells ?? []).filter((s) => !cured.includes(s));
         if (doc.spellSrc) { const src = { ...doc.spellSrc }; for (const sid of cured) delete src[sid]; doc.spellSrc = src; }
+        bookTaken(doc, cured);
       }, 'now');
       const at = (p.spellCuredAt ??= new Map());
       for (const sid of cured) at.set(sid, nowMs);

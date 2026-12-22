@@ -2242,11 +2242,16 @@ local function keepLiveSheet(record, live, late)
     if prog.mark then record.mark = nil end -- the engine still has its own
     local have, theirs, list, told = {}, {}, {}, {}
     for _, id in pairs(record.spells or {}) do theirs[string.lower(tostring(id))] = true end
+    -- Finding 1383: what the server took out while the line was dead (a friend's cure) comes off here too. Named as told, so
+    -- that the next look at the book says it is gone.
+    local gone = {}
+    for _, id in pairs(type(record.spellsGone) == 'table' and record.spellsGone or {}) do gone[string.lower(tostring(id))] = true end
     for id in pairs(live.spells) do
         local lid = string.lower(tostring(id))
         have[lid] = true
-        list[#list + 1] = id
-        if theirs[lid] then told[id] = true end
+        local off = gone[lid] and not theirs[lid]
+        if not off then list[#list + 1] = id elseif lid == 'corprus' then record._cured = true end
+        if theirs[lid] or off then told[id] = true end
     end
     for _, id in pairs(record.spells or {}) do
         local lid = string.lower(tostring(id))
@@ -2288,6 +2293,7 @@ local function keepLiveExtras(record)
     if mp.corprusState then
         local ok, st = pcall(mp.corprusState)
         if ok then record.corprus = type(st) == 'table' and { w = st.worsenings, next = st.next } or nil end
+        if record._cured then record.corprus = nil end -- finding 1383: its count would wait for the disease for good
     end
     -- Books are a union, as on the server: one it learned of from elsewhere counts too.
     local books, have = {}, {}

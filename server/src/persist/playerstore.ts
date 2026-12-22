@@ -479,6 +479,8 @@ export interface PlayerDoc {
   // already. A page that comes back with its own pack and sheet adds what it has not had (core/owedgives.ts, stageraises.ts).
   gives?: { k?: string; id: string; n: number; line?: true }[];
   raises?: { k: string; add: Record<string, number> }[];
+  // Finding 1383: spells the server took out of the book that the page has not said are gone (core/bookgone.ts).
+  spellsGone?: string[];
   // OT3-1076: a death this character is waiting out (core/deathwait.ts): when it died and when
   // the respawn is due, epoch ms. Written 'now' at the death, cleared at the respawn; a relog or a
   // restart resumes the time left from it.

@@ -1315,6 +1315,10 @@ the Welcome's `playerRecord.gives` (`[{k?, id, n, line?}]`) and `playerRecord.ra
 pack and sheet; it adds none of an id in `invSrv` (the record's count has it), and none with `line` (its own quest line
 gave that). A cold boot adds nothing: the record counts them. A `PlayerItemAcquired` for a listed give is absorbed once.
 
+**What the server took out of the book (finding 1383).** `playerRecord.spellsGone` lists the spells a friend's cure or a credited
+stage took out and no `PlayerSpellbook` has named since. A client that keeps its own book over the record's takes them off and
+reports them as removed, which ends the entry.
+
 **Credits for what the server wrote itself (OT3-673).** A `PlayerItemAcquired` for items the
 server already put in the record (a container take, a pickup, what a trade's `TradeApply` adds)
 is absorbed, not credited again. Across a session break the same holds by `invSrv`: until a

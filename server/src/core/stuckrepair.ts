@@ -9,6 +9,7 @@
 //
 // A repaired record no longer matches its rule, so each runs once. [persist] stuckRepair: "apply" (the default),
 // "report" (log only) or "off". One log line per repaired login, players.stuck_repair, by character id.
+import { bookSettled, bookTaken } from './bookgone';
 import { repairBases, type PlayerDoc } from '../persist/playerstore';
 import { RESPAWN_DEAD_HOURS } from '../phase/respawndead';
 import { putDocGlobal } from './quests';
@@ -96,6 +97,8 @@ export function editBook(doc: PlayerDoc, add: readonly string[], drop: readonly 
   for (const k of Object.keys(src)) if (out.has(k.toLowerCase())) delete src[k];
   for (const id of add) { doc.spells.push(id); src[id] = 'c'; }
   doc.spellSrc = src;
+  bookSettled(doc, add);
+  bookTaken(doc, drop); // finding 1383
   if (doc.stats) movePoints(doc.stats, add, drop);
 }
 

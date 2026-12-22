@@ -26,6 +26,7 @@ import { setTriageDiagnostics } from './core/triage';
 import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-routes';
 import { saveSection } from './net/admin/settings-store';
 import { markServerInv } from './net/outbox'; // OT3-278
+import { bookSettled, bookTaken } from './core/bookgone'; // finding 1383
 import { applyRaises, pendingRaises } from './core/stageraises'; // finding 736
 import { giveItem, giveName, oweLineItem, owedOnDisk, SETTLE_MS as OWED_SETTLE_MS } from './core/owedgives'; // OT3-1063 findings 098, 735, 1161
 import { savedTakes, takeKey } from './core/opentakes'; // OT3-1063 finding 915
@@ -1901,6 +1902,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         for (const id of add) if (!have.has(id.toLowerCase())) { kept.push(id); have.add(id.toLowerCase()); src[id] = 'p'; } // the world gave it (OT3-322)
         doc.spells = kept.slice(0, 1024);
         doc.spellSrc = src;
+        bookSettled(doc, add);
+        bookTaken(doc, removed); // finding 1383
       }, 'now');
       m.peer.sendEvent('SelfSpells', { add: [...add], remove: [...remove], quiet: true });
       // The body that fights sheds it too (OT3-300's AvatarRestore cure).

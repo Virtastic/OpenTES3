@@ -276,7 +276,7 @@ export const NEW_SINCE_LIVE_PLAYERS = {
     openTakes: [{ c: SN, r: K(9410, 1), id: 'rh_pearl', n: 1, b: 0 }], // finding 915: only a killed server leaves one
     calledOut: { [K(100, 1)]: { cell: EMPTY_CELL, script: 'rh_fight', stages: { rh_qa: 0 } } }, // finding 1378: a rollback only leaves the opponent calm
     movies: { 'mw_end.bik': { at: 0, n: 3 } }, // finding 1306
-    gives: [{ k: 'rh_g1', id: 'rh_glove', n: 1 }], raises: [{ k: 'rh_r1', add: { reputation: 5 } }], // finding 1381: counted in the pack and the numbers already
+    gives: [{ k: 'rh_g1', id: 'rh_glove', n: 1 }], raises: [{ k: 'rh_r1', add: { reputation: 5 } }], spellsGone: ['rh_ataxia'], // finding 1381: counted in the pack and the numbers already
   },
   bram: { stats: { attributes: { strength: 125 }, skills: { sneak: 120 } } }, // vampire, Bittercup (finding 360)
 } satisfies Record<string, Partial<PlayerDoc>>;

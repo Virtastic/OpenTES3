@@ -33690,6 +33690,19 @@ do
   identity.equipRetryTick(3.0)
   check('finding 1381: a raise that did arrive is not added again', env.skills.longblade.base == 31 and rep.current == 12, env.skills.longblade.base .. '/' .. rep.current)
   package.loaded['openmw.types'].NPC.stats.reputation = nil
+  -- Finding 1383: the friend's cure came while the line was dead: the record names what the server took out of the book.
+  identity = boot()
+  identity.reset()
+  local cured = record(true)
+  cured.spells, cured.spellsGone, cured.corprus = { 'fireball' }, { 'swamp fever' }, nil
+  identity.applyRecord(cured)
+  identity.equipRetryTick(1.0)
+  check('finding 1383: a disease cured on the dead line is off this body', book() == 'fireball', book())
+  env.calls.events, said = {}, nil
+  identity.tick(5)
+  for _, c in ipairs(env.calls.events) do if c.name == 'mpSpellbookOut' then said = c.body end end
+  check('finding 1383: ...and the server hears that it is, not that it is back', said ~= nil and #said.add == 0 and table.concat(said.remove, ',') == 'swamp fever',
+    said and (table.concat(said.add, ',') .. ' / ' .. table.concat(said.remove, ',')) or 'nothing')
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('finding 556: global.lua says when this engine already held the character',
     gl:find('record.sameEngine = (record.liveEngine == true and prog.sameChar == true) or nil', 1, true) ~= nil)
