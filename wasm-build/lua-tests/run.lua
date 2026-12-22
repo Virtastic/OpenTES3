@@ -2510,6 +2510,32 @@ do
 end
 
 
+-- Finding 1127: Almalexia's blessing is an ability with Fortify Health 10, and an ability's points are in
+-- the maximum. The login wrote the saved maximum and added the spell again: 10 more at every login.
+print('Almalexia\'s blessing is worth 10 health, however often you log in (finding 1127)')
+do
+  local GLORY = 'her_reflected_glory'
+  local max, cur = 70, 55
+  local low
+  for i = 1, 5 do
+    fresh()
+    local e = stubs.install({})
+    local magic = package.loaded['openmw.core'].magic
+    magic.SPELL_TYPE = { Ability = 1 }
+    magic.spells.records[GLORY] = { type = 1, effects = { { id = 'fortifyhealth', magnitudeMin = 10 } } }
+    local id = require('scripts.mp.identity')
+    local c = i == 5 and 4 or cur
+    id.applyRecord({ stats = { level = 20, dynamic = { hp = { c = c, b = max }, mp = { c = 60, b = 60 }, ft = { c = 100, b = 180 } } },
+      spells = { GLORY } })
+    e.advance(1.0); id.equipRetryTick(e.now())
+    if e.dyn.health.current < 1 then low = e.dyn.health.current end
+    max, cur = e.dyn.health.base + 10, e.dyn.health.current + 10 -- the engine puts the ability on
+  end
+  check('finding 1127: the maximum is 70 after five logins', max == 70, tostring(max))
+  check('finding 1127: a character with 4 health is not dead while the ability is off', low == nil and cur >= 4 and cur <= 11, tostring(cur))
+end
+
+
 print('world.lua -- dayspassed counts from the vanilla start, on every engine alike')
 do
   package.loaded['scripts.mp.world'] = nil

@@ -2159,7 +2159,8 @@ function identity.abilityRestoreShift(record)
         local out = {}
         for _, e in ipairs(list or {}) do
             local id = string.lower(tostring(e.id))
-            local stat = (id == 'fortifyattribute' and e.affectedAttribute) or (id == 'fortifyskill' and e.affectedSkill) or nil
+            local stat = (id == 'fortifyattribute' and e.affectedAttribute) or (id == 'fortifyskill' and e.affectedSkill)
+                or (id == 'fortifyhealth' and 'health') or nil -- finding 1127: Almalexia's blessing
             if type(stat) == 'string' and stat ~= '' then out[#out + 1] = { stat = string.lower(stat), mag = magOf(e) } end
         end
         return out
@@ -2252,10 +2253,12 @@ local function applyPhase2(record)
                 -- hears "X has fallen" a second time and the respawn plugin runs again --
                 -- at the spot they died, so a bad spot became a loop across rejoins. They
                 -- already paid for that death. Back at a sliver of health, where they fell.
-                d.health(self).base = dyn.hp.b
+                -- Finding 1127: less an ability's points, which the engine puts on both again.
+                local up = shift.health or 0
+                d.health(self).base = math.max(1, dyn.hp.b + up)
                 -- Finding 1126: what runs on this body already (a reconnect without a reload) is on top.
                 d.health(self).current = shared.barOnBody(Actor, self, 'health',
-                    (dyn.hp.c > 0) and dyn.hp.c or math.max(1, math.floor(dyn.hp.b * 0.1)), dyn.hp.b)
+                    math.max(1, ((dyn.hp.c > 0) and dyn.hp.c or math.max(1, math.floor(dyn.hp.b * 0.1))) + up), d.health(self).base)
             end
             if dyn.mp then d.magicka(self).base = dyn.mp.b; d.magicka(self).current = shared.barOnBody(Actor, self, 'magicka', dyn.mp.c, dyn.mp.b) end
             if dyn.ft then d.fatigue(self).base = dyn.ft.b; d.fatigue(self).current = shared.barOnBody(Actor, self, 'fatigue', dyn.ft.c, dyn.ft.b) end
