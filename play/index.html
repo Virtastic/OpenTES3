@@ -2934,6 +2934,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var fresh = req.source === 'url' ? (window.__omwFxReady = fetchPolicy(1500)).then(function(){ return null; }) : fetchPolicy(2500);
      if (req.source !== 'url') window.__omwFxReady = fresh;
      var lostAt = 0; try { lostAt = Number(JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null').at) || 0; } catch (e) {}
+     lostAt = Math.max(lostAt, Number(sess('get', 'opentes3.gpuReloadAt')) || 0); // a lost WebGL context (__omwGpuReload)
      var back = pendingDeaths > 0 || (Date.now() - lostAt >= 0 && Date.now() - lostAt < OMW_GPU_BACK_MS);
      return Promise.all([back ? omwWebGpuProbeBack(navigator.gpu, OMW_GPU_FEATURES, softwareForced, append)
        : omwWebGpuProbe(navigator.gpu, OMW_GPU_FEATURES, softwareForced), fresh])

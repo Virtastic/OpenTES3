@@ -59,6 +59,12 @@ test('after a lost device the page waits for the GPU to come back before it give
   }
 });
 
+test('the same after a lost WebGL context: the GPU process took both with it', opts, async () => {
+  const f = flaky(['null', 'good']);
+  const b = await start({ ss: new Map([['opentes3.gpuReloadAt', String(Date.now() - 3000)]]), gpu: f.gpu });
+  assert.equal(b.r.chosen, 'webgpu');
+});
+
 test('a GPU that does not come back: WebGL2 for this load, asked again on the next', opts, async () => {
   const f = flaky(['null']);
   const b = await start({ ...(await lose()), gpu: f.gpu });
