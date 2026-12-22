@@ -43,6 +43,7 @@ import { fanOut } from '../proto/fanout';
 // OT3-278 (wire audit): bounds for client-declared standing. Vanilla faction reputation stays in
 // the hundreds; a bounty past ten million is no crime spree a player can commit.
 const MAX_FACTION_REP = 100_000;
+const RANK_GIVEN_MS = 30_000; // finding 1282: how long a rank party credit gave needs no other cause
 const MAX_BOUNTY = 10_000_000;
 
 // 5000 (backlog 321): 2000 dropped the BEGINNING of a long campaign (Tamriel Rebuilt passes it).
@@ -1529,13 +1530,17 @@ export class Quests {
    *  quest was lost for good. Only a member in good standing in that faction gets it (the dialogue
    *  that gives it is filtered to members); a rank never goes past the faction's last. The server
    *  writes the doc and sends the member's client the new state (its applier caches it, so the
-   *  client's next diff echoes nothing). */
+   *  client's next diff echoes nothing).
+   *  Finding 1282: and the credit alone (`add`), which the client lays on what it has: both hand something in to
+   *  the same guild master, and our numbers do not hold what they earned within the last second. */
   private creditStanding(m: Player, questId: string, idx: number): void {
     const st = this.ctx.stageStanding?.(questId.toLowerCase(), idx);
     if (!st) return;
     const changed: Array<{ factionId: string; rank: number; reputation?: number; expelled?: boolean }> = [];
     const join = st.join ?? [];
+    const before = new Map<string, FactionState | undefined>();
     this.ctx.players.update(m.charId, (doc) => {
+      for (const f of [...join, ...Object.keys(st.rep), ...st.raise]) before.set(f, doc.factions?.[f]);
       // OT3-1063 (finding 088): the faction the stage's dialogue joins (A1_1_FindSpymaster 14's
       // PCJoinFaction "Blades", A2_1_MeetSulMatuul 45's Ashlanders). The member's journal is past
       // the line that joins, so without this they could never join: no Blades trainers, and every
@@ -1565,7 +1570,13 @@ export class Quests {
       }
     }, 'now');
     for (const c of changed) {
-      m.peer.sendEvent('FactionUpdate', c);
+      const had = before.get(c.factionId);
+      const joined = (had?.rank ?? 0) < 1;
+      const max = this.ctx.factionRanks?.(c.factionId);
+      m.peer.sendEvent('FactionUpdate', { ...c, add: { q: questId.toLowerCase(), i: idx, rank: c.rank - (joined ? 1 : had!.rank), reputation: (c.reputation ?? 0) - (had?.reputation ?? 0),
+        ...(joined ? { join: true } : {}), ...(typeof max === 'number' ? { max } : {}) } });
+      const given = this.rankGiven.get(m) ?? new Map<string, { rank: number; at: number }>();
+      this.rankGiven.set(m, given.set(c.factionId, { rank: c.rank, at: Date.now() }));
       log('info', 'quest.party_credit_standing', { questId, index: idx, to: m.name, faction: c.factionId, rank: c.rank, reputation: c.reputation });
     }
   }
@@ -2856,10 +2867,12 @@ export class Quests {
       // (sjoringScript, enoHlaaluScript: two PCRaiseRank, no dialogue, no journal) is the cause,
       // and its two steps are honest.
       const killCause = rises && this.ctx.killEffects?.ownKillEffect(player, 'faction') === true;
-      if (rank - hadRank > (killCause ? Math.max(2, steps) : steps)) why.push('multi_step');
+      if (rank - hadRank > (killCause ? Math.max(2, steps) : steps) && !this.givenRank(player, factionId, rank)) why.push('multi_step');
       // Finding 1281: the Mages Guild readmits by the script on a ring in its halls, not by a conversation.
       const forgiven = reinstated && !rises && this.ctx.forgivesIn?.(player.cellKey ?? '') === true;
-      if ((rises || reinstated) && !killCause && !forgiven && !this.factionCause(player)) why.push('no_cause');
+      // Finding 1282: a rank we gave them ourselves, said again after a report from before it had arrived.
+      const ours = !reinstated && this.givenRank(player, factionId, rank);
+      if ((rises || reinstated) && !killCause && !forgiven && !ours && !this.factionCause(player)) why.push('no_cause');
       if (why.length > 0) {
         const enforce = this.ctx.factionCheck === 'enforce';
         // Enforce: a multi-step rise WITH a cause is clamped to what one result gives; anything else refused.
@@ -2898,6 +2911,11 @@ export class Quests {
     if (this.talkingOrJustTalked(player.id)) return true;
     const causes = cureCheck.causes(player);
     return causes.includes('quest') || causes.includes('dialogue');
+  }
+  private readonly rankGiven = new WeakMap<Player, Map<string, { rank: number; at: number }>>();
+  private givenRank(player: Player, factionId: string, rank: number): boolean {
+    const g = this.rankGiven.get(player)?.get(factionId);
+    return g !== undefined && rank <= g.rank && Date.now() - g.at <= RANK_GIVEN_MS;
   }
   private readonly factionLogAt = new WeakMap<Player, number>();
   private factionLogBudget(player: Player): boolean {

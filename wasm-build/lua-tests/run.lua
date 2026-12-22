@@ -6110,6 +6110,57 @@ do
   st.q.tick(100)
   st.q.tick(120)
   check('finding 1160: ...without saying it again', #st.sent() == 0, tostring(#st.sent()))
+  -- Finding 1282: both friends hand something in to the same guild master. The friend's step gives us 10 more, and we have
+  -- earned 5 of our own the server has not stored: its numbers (3|30) know nothing of them.
+  local function gift(rank, rep, add) return { factionId = 'temple', rank = rank, reputation = rep, add = add } end
+  local function member(rank, rep)
+    local p = page()
+    p.st = p
+    p.q.restoreStanding({ factions = { temple = { rank = rank, reputation = rep } } })
+    p.q.tick(100)
+    return p
+  end
+  st = member(3, 20)
+  st.rep.temple = 25 -- not reported yet
+  st.q.handlers.MP_FactionUpdate(gift(3, 30, { rank = 0, reputation = 10 }))
+  check('finding 1282: a friend\'s 10 and our own 5 are 15', st.rep.temple == 35, tostring(st.rep.temple))
+  st.q.tick(120)
+  check('finding 1282: ...and the server hears the sum', #st.sent() == 1 and st.sent()[1].reputation == 35 and st.sent()[1].rank == 3)
+  st = member(3, 20)
+  st.q.handlers.MP_FactionUpdate(gift(3, 30, { rank = 0, reputation = 10 }))
+  st.q.tick(120)
+  check('finding 1282: nothing of our own: the server\'s numbers, and no echo', st.rep.temple == 30 and #st.sent() == 0, tostring(#st.sent()))
+  st = member(3, 20)
+  st.rank.temple = 4 -- promoted by the same steward a moment ago
+  st.q.handlers.MP_FactionUpdate(gift(4, 20, { rank = 1, reputation = 0, max = 10 }))
+  st.q.tick(120)
+  check('finding 1282: our promotion and the friend\'s are two ranks', st.rank.temple == 5 and #st.sent() == 1 and st.sent()[1].rank == 5, tostring(st.rank.temple))
+  st = member(9, 20)
+  st.rank.temple = 10
+  st.q.handlers.MP_FactionUpdate(gift(10, 20, { rank = 1, reputation = 0, max = 10 }))
+  check('finding 1282: never past the last', st.rank.temple == 10, tostring(st.rank.temple))
+  st = page()
+  st.q.tick(100)
+  st.rank.temple = 1 -- joined by ourselves just now
+  st.q.handlers.MP_FactionUpdate(gift(1, 0, { rank = 0, reputation = 0, join = true }))
+  check('finding 1282: joined twice is joined once', st.rank.temple == 1)
+  st = page()
+  st.q.tick(100)
+  st.q.handlers.MP_FactionUpdate(gift(2, 5, { rank = 1, reputation = 5, join = true }))
+  check('finding 1282: a friend\'s step that joins and promotes', st.rank.temple == 2 and st.rep.temple == 5, tostring(st.rank.temple))
+  st = member(3, 20)
+  st.q.onQuestUpdate('TT_AldDaedroth', 100) -- our own shrine, our own 25, in the same second as the friend's
+  st.rep.temple = 45
+  local step = { q = 'tt_alddaedroth', i = 100, rank = 0, reputation = 25 }
+  st.q.handlers.MP_FactionUpdate(gift(3, 45, step))
+  st.q.tick(120)
+  check('finding 1282: a step we took ourselves is paid once', st.rep.temple == 45 and #st.sent() == 0, tostring(st.rep.temple))
+  st = member(3, 20)
+  st.out.temple = true -- struck a brother a moment ago
+  st.q.handlers.MP_FactionUpdate(gift(4, 30, { rank = 1, reputation = 10 }))
+  st.q.tick(120)
+  check('finding 1282: thrown out before it came: the guild gives nothing and is told so', st.rank.temple == 3 and st.rep.temple == 20
+    and st.out.temple == true and #st.sent() == 1 and st.sent()[1].expelled == true)
   package.loaded['scripts.mp.quests'] = nil
 end
 

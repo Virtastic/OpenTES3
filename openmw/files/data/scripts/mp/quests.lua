@@ -247,6 +247,7 @@ local memberApplied = {} -- "<recordId>.<var>" -> value (inbound MemberVarUpdate
 -- again). ownReplayed: obj.id -> {name} whose cell-state replay this session already applied once.
 local ownKnown = {}
 local ownReplayed = {}
+local ownStage = {} -- finding 1282: lower-case quest -> the last stage THIS engine's own dialogue or script wrote
 local cellStateAt = {} -- finding 1280: lower-case cell key -> when this session applied the server's state for it
 -- Finding 130 (OT3-1594): member-writes.json rows from the server (MP_MemberWrites): a client-class
 -- script on a ref in `from` sets `vars` of `ref` in `cellKey`. While we stand in `from`, each target
@@ -416,6 +417,7 @@ function quests.onQuestUpdate(questId, stage, by)
     if at and core.getRealTime() - at <= APPLIED_ECHO_S then return end
     -- The local player moved this quest DOWN (a restart): its old echo set is stale.
     if journal[questId] ~= nil and stage < journal[questId] then applied[questId] = nil end
+    ownStage[string.lower(questId)] = stage -- finding 1282
     journal[questId] = stage
     if not journalSynced then
         -- Broadcasting before the join-time sync would race the server's stored state.
@@ -2200,6 +2202,19 @@ handlers.MP_FactionUpdate = function(data)
     local expelled = data.expelled == true
     -- Cache first (echo guard) so the next diff sees no change.
     factions[id] = factionFingerprint(rank, reputation, expelled)
+    -- Finding 1282: a friend's step gave us this. The server's numbers may lack what we earned ourselves within the
+    -- last second, so the gift is laid on what we have; if that is not what the server holds, the next diff says so.
+    local live = type(data.add) == 'table' and types.NPC.getFactionRank(player, id) or 0
+    if type(data.add) == 'table' and (live > 0 or data.add.join == true) then
+        -- We were thrown out before the gift came, or took that step ourselves (a duel both fight), and our own
+        -- engine gave its reward: nothing is added, and what we have is said again if the server holds less.
+        if types.NPC.isExpelled(player, id) == true
+            or (type(data.add.q) == 'string' and (ownStage[data.add.q] or -1) >= (asInt(data.add.i) or 0)) then return end
+        local up = math.max(live, 1) + (asInt(data.add.rank) or 0)
+        rank = math.max(live, math.min(up, asInt(data.add.max) or up))
+        reputation = (types.NPC.getFactionReputation(player, id) or 0) + (asInt(data.add.reputation) or 0)
+        data = { reputation = reputation }
+    end
     -- joinFaction/setFactionRank/setFactionReputation/expel are all writable from a global
     -- script (mwlua/types/npc.cpp:333/406/443/473 gate on "local scripts may modify only
     -- self"); setFactionRank additionally REQUIRES membership and a 1..ranksCount value.
@@ -2775,6 +2790,7 @@ function quests.reset()
     memberApplied = {}
     ownKnown = {}
     cellStateAt = {}
+    ownStage = {}
     ownReplayed = {}
     namedOwnScripts = {}
     ownScanAt = 0

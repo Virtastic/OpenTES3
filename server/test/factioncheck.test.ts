@@ -143,6 +143,28 @@ test('finding 1281: enforce: the Mages Guild takes a player back in its own hall
   assert.deepEqual(await expelled(), { rank: 1, reputation: 4, expelled: false }, 'the guild took the player back and the server refused it');
 });
 
+// Finding 1282: a rank a friend's step gave, then the member's own report from a moment before it, then the sum.
+test('finding 1282: enforce: a rank party credit gave is not refused when the member says it again', async (t) => {
+  const { server, dataDir, c, charId } = await boot(t, 'enforce');
+  await talk(c);
+  c.sendEvent('FactionUpdate', { factionId: 'fighters guild', rank: 1, reputation: 20 });
+  await settle();
+  const quests = (server as unknown as { quests: Record<string, unknown> }).quests;
+  const ctx = quests['ctx'] as Record<string, unknown>;
+  ctx['stageStanding'] = () => ({ rep: { 'fighters guild': 10 }, raise: ['fighters guild'] });
+  const me = server.roster.inWorld().find((p) => p.charId === charId);
+  assert.ok(me, 'the member is not in the world');
+  (quests['creditStanding'] as (m: unknown, q: string, i: number) => void).call(quests, me, 'fg_x', 100);
+  (quests as { factionCause: () => boolean }).factionCause = () => false; // nobody is talking to them
+  c.sendEvent('FactionUpdate', { factionId: 'fighters guild', rank: 1, reputation: 25 }); // sent before the credit reached them
+  c.sendEvent('FactionUpdate', { factionId: 'fighters guild', rank: 2, reputation: 35 });
+  await settle();
+  c.sendEvent('FactionUpdate', { factionId: 'fighters guild', rank: 3, reputation: 35 }); // one more is a claim again
+  await settle();
+  await server.flush();
+  assert.deepEqual((readPlayerDoc(dataDir, charId) as Doc).factions?.['fighters guild'], { rank: 2, reputation: 35 });
+});
+
 test('topFaction caps a marked faction at its verified rank', () => {
   assert.deepEqual(topFaction({ a: { rank: 9 }, b: { rank: 4 } }, { a: 3 }), { faction: 'b', rank: 4 });
   assert.deepEqual(topFaction({ a: { rank: 9 }, b: { rank: 2 } }, { a: 3 }), { faction: 'a', rank: 3 });
