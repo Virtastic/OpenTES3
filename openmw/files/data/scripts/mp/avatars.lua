@@ -1668,9 +1668,13 @@ function M.downedRevive(id, data)
     -- body to base, and this peer rules the player's bars, so its next report would have
     -- handed the owner full health back (undoing the client's halving).
     local weak = data.weakened == true or nil
-    if data.hp or weak then M.statsHoldUntil[id] = core.getRealTime() + 0.3 end
-    if data.hp or data.fatigueFraction or ms > 0 or weak then
-        toBody(id, { kind = 'revive', hp = tonumber(data.hp), fatigueFraction = tonumber(data.fatigueFraction), weakened = weak,
+    -- OT3-1063 finding 426: an ordinary respawn refills EVERY bar (restoreHp, as the client does). The
+    -- engine's resurrect refills health alone, so the next report took fatigue and magicka back to what
+    -- they were at the death (live: 7/160 fatigue after a minute's wait).
+    local full = data.restoreHp == true and not weak or nil
+    if data.hp or weak or full then M.statsHoldUntil[id] = core.getRealTime() + 0.3 end
+    if data.hp or data.fatigueFraction or ms > 0 or weak or full then
+        toBody(id, { kind = 'revive', hp = tonumber(data.hp), fatigueFraction = tonumber(data.fatigueFraction), weakened = weak, full = full,
             protectMs = math.min(ms, PROTECT_MAX_S * 1000) })
     end
     if ms <= 0 then

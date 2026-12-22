@@ -15586,7 +15586,9 @@ do
     -- body still in activeActors gets a stopcombat; only the body's own downed events count.)
     local downedEv = {}
     for i = nBody + 1, #bodyEv do if bodyEv[i].name == 'mpAvatarDowned' then downedEv[#downedEv + 1] = bodyEv[i] end end
-    check('...and sends the body no bars (the resurrect\'s full refill stands)', #downedEv == 1 and downedEv[1].d.kind == 'off')
+    -- Finding 426: the engine's resurrect refills health only; the body is told to fill the rest.
+    check('...and tells the body to fill every bar, with no number and no protection', #downedEv == 2 and downedEv[1].d.kind == 'off'
+      and downedEv[2].d.kind == 'revive' and downedEv[2].d.full == true and not downedEv[2].d.hp and downedEv[2].d.protectMs == 0)
     -- OT3-175: a weakened respawn (a second death inside 5 minutes) tells the body to halve.
     avs.statsHoldUntil[1] = nil
     avs.downedRevive(1, { cellKey = 'x', x = 1, y = 2, z = 3, restoreHp = true, weakened = true })
@@ -28073,6 +28075,59 @@ do
   check('finding 425: resurrect() drops the hit recovery, the knockdown and the held attack',
     r ~= nil and r:find('mHitRecovery = false;', 1, true) ~= nil and r:find('mKnockdown = false;', 1, true) ~= nil
     and r:find('mAttackingOrSpell = false;', 1, true) ~= nil)
+end
+
+-- ====================================== OT3-1063 finding 426: a respawn refills every bar on the peer too
+print('avatars.lua / avatar.lua -- finding 426: the respawn\'s restoreHp refills fatigue and magicka on the avatar')
+do
+  fresh()
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.util', 'openmw.nearby' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local now = 100
+  local bars
+  local me = { controls = {}, position = { x = 0, y = 0, z = 0 }, object = { id = 'av426' }, enableAI = function() end,
+    rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+  package.loaded['openmw.self'] = me
+  package.loaded['openmw.core'] = { getRealTime = function() return now end, sendGlobalEvent = function() end, getGMST = function() return 0 end }
+  package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1 }, isDead = function() return false end,
+    stats = { dynamic = { health = function() return bars.hp end, fatigue = function() return bars.ft end, magicka = function() return bars.mp end } } } }
+  package.loaded['openmw.interfaces'] = {}
+  package.loaded['openmw.mp'] = mpStub({})
+  package.loaded['openmw.util'] = { vector3 = function(x, y, z) return { x = x, y = y, z = z } end }
+  package.loaded['openmw.nearby'] = {}
+  local av = dofile('./openmw/files/data/scripts/mp/avatar.lua')
+  -- what avatars.lua downedRevive hands the body for each AvatarResurrect
+  local src = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  local a = src:find('\nfunction M.downedRevive(id, data)', 1, true)
+  local b = a and src:find('\nend\n', a, true)
+  local sent = {}
+  local env = setmetatable({ M = { resurrectAt = {}, statsHoldUntil = {}, downedClear = function() end }, core = { getRealTime = function() return now end },
+    toBody = function(_, ev) sent[#sent + 1] = ev end, PROTECT_MAX_S = 60, bodyOf = function() return nil end, protectSet = {}, respawnGrace = {},
+    RESPAWN_GRACE_S = 5, setUnharmed = function() end, mp = {}, sweepFoes = function() end }, { __index = _G })
+  local chunk = a and b and loadstring(src:sub(a, b + 4) .. '\nreturn M')
+  check('finding 426: downedRevive is where this test expects it', chunk ~= nil)
+  local function respawn(data)
+    -- the engine's resurrect has refilled health only (creaturestats.cpp)
+    bars = { hp = { current = 45, base = 45, modifier = 0 }, ft = { current = 7, base = 160, modifier = 0 }, mp = { current = 2, base = 60, modifier = 0 } }
+    sent = {}; env.M.statsHoldUntil = {}
+    env.M.downedRevive(5, data)
+    for _, ev in ipairs(sent) do av.eventHandlers.mpAvatarDowned(ev) end
+    return string.format('%d/%d/%d', bars.hp.current, bars.mp.current, bars.ft.current)
+  end
+  if chunk then
+    setfenv(chunk, env); chunk()
+    local got = respawn({ id = 5, cellKey = '-2,-9', restoreHp = true })
+    check('finding 426: a respawn stands the avatar up with full health, magicka and fatigue', got == '45/60/160', got)
+    check('finding 426: ...and the old bars are not reported in between', (env.M.statsHoldUntil[5] or 0) > now)
+    got = respawn({ id = 5, cellKey = '-2,-9', restoreHp = true, weakened = true })
+    check('finding 426: control: a weakened respawn is half of each', got == '22/30/80', got)
+    got = respawn({ id = 5, standUp = true, hp = 20, fatigueFraction = 0.25 })
+    check('finding 426: control: a revive is the server\'s health and fatigue, magicka as it was', got == '20/2/40', got)
+    got = respawn({ id = 5, restoreHp = false, standUp = true, hp = 12 })
+    check('finding 426: control: a refused death stands up at the peer\'s health, nothing refilled', got == '12/2/7', got)
+  end
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
