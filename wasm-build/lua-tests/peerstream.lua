@@ -289,5 +289,58 @@ return function(check, stubs, fresh)
   check('the peer mirrors nothing', peer == '  ', peer)
   local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('nor does it look for the door nearest its parked body', g:find('local function mirrorDoor(now)\n    if mp.isSystem() or now - lastDoorMirror < 0.5 then return end', 1, true) ~= nil)
+
+  -- Finding 614: EACH PLAYER'S BODY IS READ ON ITS OWN BEAT. Every 2 s the peer read the whole pack of
+  -- every avatar in one frame (0.4 ms for 60 stacks: 39 ms with 100 players, 77 ms with 200).
+  print('OT3-1063 finding 614: the peer reads the players\' packs one after another, not all in one frame')
+  do
+    local src = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+    local a = src:find('\nfunction M.beatDue(', 1, true)
+    local b = a and src:find('\nend\n', a, true)
+    local due = a and loadstring('local M = {}\n' .. src:sub(a, b + 4) .. '\nreturn M.beatDue')
+    due = due and due()
+    check('avatars.lua has the per-body beat', type(due) == 'function')
+    local t0 = src:find('\nlocal function avatarItemStatesTick(now)', 1, true)
+    local t1 = src:find('\nend\n', t0, true)
+    local chunk = loadstring(src:sub(t0, t1 + 4) .. '\nreturn avatarItemStatesTick')
+    local PLAYERS, frame, reads, sent, readAt, gone = 100, 0, 0, {}, {}, {}
+    local puppets = {}
+    for id = 1, PLAYERS do puppets[id] = { obj = { id = 'av' .. id, n = id, isValid = function() return true end } } end
+    local names = setmetatable({
+      mp = { isSystem = function() return true end, sendEvent = function(_, body)
+        for _, e in ipairs(body.entries) do sent[e.id] = sent[e.id] or {}; table.insert(sent[e.id], e.itemStates.n) end
+      end },
+      M = { beatDue = due, itemStatesBeat = {} }, AVATAR_ITEMSTATES_EVERY = 2, AVATAR_ITEMSTATES_REFRESH_S = 10,
+      avatarItemStatesAt = 0, avatarItemStatesLast = {}, avatarItemStatesSentAt = {}, avatarStateGate = {}, puppets = puppets,
+      snapAvatarItemStates = function(obj)
+        reads = reads + 1
+        readAt[obj.n] = readAt[obj.n] or {}
+        table.insert(readAt[obj.n], frame)
+        return { n = obj.n }, {}
+      end,
+      noteBoundCounts = function() end, json = { encode = function(v) return tostring(v.n) end },
+    }, { __index = _G })
+    setfenv(chunk, names)
+    local tick, worst = chunk(), 0
+    for f = 1, 400 do -- 20 s at 20 frames a second
+      frame, reads = f, 0
+      tick(f * 0.05)
+      worst = math.max(worst, reads)
+    end
+    check('at most a few packs in one frame with 100 players', worst <= 6, worst .. ' in the worst frame')
+    local late, early, unsent = 0, 1e9, 0
+    for id = 1, PLAYERS do
+      local list = readAt[id] or {}
+      late = math.max(late, list[1] or 1e9)
+      for i = 2, #list do late = math.max(late, list[i] - list[i - 1]); early = math.min(early, list[i] - list[i - 1]) end
+      if not sent[id] or #sent[id] < 2 or sent[id][1] ~= id then unsent = unsent + 1 end
+    end
+    check('every pack is still read every 2 s, the first within 2 s of the body, and reported', late <= 41 and early >= 39 and unsent == 0,
+      'gaps ' .. early .. ' to ' .. late .. ' frames, ' .. unsent .. ' unsent')
+    local fx0 = src:find('\nlocal function avatarEffectsTick(now)', 1, true)
+    check('the once-a-second effect report follows the same beat', (src:find('M.beatDue(M.effectsBeat, id, now, AVATAR_EFFECTS_EVERY)', fx0, true) or math.huge) < fx0 + 600)
+    local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    check('a body that leaves takes its beats with it', g:find('av.itemStatesBeat[id], av.effectsBeat[id] = nil, nil', 1, true) ~= nil)
+  end
   table.unpack = hadUnpack
 end

@@ -899,7 +899,22 @@ end
 -- It swings the weapon now (4C), so the peer is where wear happens; the owner's client only
 -- learns of it through this. Same doc shape the server persists (record id -> positional
 -- bucket), diffed, with the same refresh-for-correctness rule as the bars.
-local avatarItemStatesAt = 0
+-- Finding 614: EACH BODY ON ITS OWN BEAT, not every body in the frame a shared timer runs out: 100
+-- packs of 60 stacks took 39 ms in that one frame, and every NPC waited for it. True when `id`'s own
+-- turn has come; the first is within `every` of the body, and a peer that builds all its avatars at
+-- once (a restart) spreads them by their id.
+function M.beatDue(book, id, now, every)
+    local at = book[id]
+    if at == nil then
+        book[id] = now + every * ((id * 0.618034) % 1)
+        return false
+    end
+    if now < at then return false end
+    book[id] = math.max(at + every, now + every * 0.5) -- keeps its phase; after a hitch, no burst
+    return true
+end
+M.itemStatesBeat, M.effectsBeat = {}, {} -- id -> its next turn (dropped with the body: global.lua)
+
 local AVATAR_ITEMSTATES_EVERY = 2.0
 local avatarItemStatesLast = {} -- id -> serialized last report
 local avatarItemStatesSentAt = {}
@@ -950,11 +965,9 @@ end
 
 local function avatarItemStatesTick(now)
     if not (mp.isSystem()) then return end
-    if now - avatarItemStatesAt < AVATAR_ITEMSTATES_EVERY then return end
-    avatarItemStatesAt = now
     local entries = {}
     for id, p in pairs(puppets) do
-        if p.obj and p.obj:isValid() then
+        if M.beatDue(M.itemStatesBeat, id, now, AVATAR_ITEMSTATES_EVERY) and p.obj and p.obj:isValid() then
             local ok, states, bound = pcall(snapAvatarItemStates, p.obj)
             if ok and bound then noteBoundCounts(id, bound) end
             if ok and states then
@@ -1055,7 +1068,6 @@ local function rolledMagnitudes(sp)
     end
     return out
 end
-local avatarEffectsAt = 0
 local AVATAR_EFFECTS_EVERY = 1.0
 local avatarSpellsReported = {} -- id -> { localSpellId -> true }
 local avatarSpellsPrev = {} -- id -> { obj = body id, set = { localSpellId -> true } } (finding 260)
@@ -1077,11 +1089,9 @@ local avatarOwnerEffectsBody = {} -- id -> object id the owner-seen set belongs 
 
 local function avatarEffectsTick(now)
     if not (mp.isSystem()) then return end
-    if now - avatarEffectsAt < AVATAR_EFFECTS_EVERY then return end
-    avatarEffectsAt = now
     local entries = {}
     for id, p in pairs(puppets) do
-        if p.obj and p.obj:isValid() then
+        if M.beatDue(M.effectsBeat, id, now, AVATAR_EFFECTS_EVERY) and p.obj and p.obj:isValid() then -- finding 614
             local entry = { id = id }
             local any = false
             -- Spells the world gave the avatar (disease, blight, a curse).

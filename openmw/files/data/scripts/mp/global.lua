@@ -751,6 +751,7 @@ local function despawnPuppet(id)
     jumpEdges[id] = nil
     av.avatarItemStatesLast[id] = nil
     av.avatarItemStatesSentAt[id] = nil
+    av.itemStatesBeat[id], av.effectsBeat[id] = nil, nil -- finding 614
     av.ownerActive[id] = nil
     av.avatarSpellsReported[id] = nil
     av.avatarDocAppliedGen[id] = nil
