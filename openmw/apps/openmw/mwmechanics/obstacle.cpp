@@ -110,6 +110,12 @@ namespace MWMechanics
         }
     }
 
+    bool isMovementSafe(const MWWorld::Ptr& actor, const osg::Vec3f& movement)
+    {
+        return isSafeAside(
+            actor, osg::Quat(actor.getRefData().getPosition().rot[2], -osg::Z_AXIS) * movement, nextReach(actor));
+    }
+
     bool proximityToDoor(const MWWorld::Ptr& actor, float minDist)
     {
         if (getNearbyDoor(actor, minDist).isEmpty())

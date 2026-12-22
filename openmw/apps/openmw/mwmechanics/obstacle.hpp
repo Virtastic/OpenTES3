@@ -26,6 +26,10 @@ namespace MWMechanics
     const MWWorld::Ptr getNearbyDoor(
         const MWWorld::Ptr& actor, float minDist, const std::function<bool(const MWWorld::Ptr&)>& wanted = {});
 
+    /// Finding 528: may a walker take the next frames of this movement (relative to where it faces, as in
+    /// Movement), or is there an edge, deep water or lava?
+    bool isMovementSafe(const MWWorld::Ptr& actor, const osg::Vec3f& movement);
+
     class ObstacleCheck
     {
     public:

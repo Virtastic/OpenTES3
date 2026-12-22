@@ -72,6 +72,12 @@ namespace Misc::StringUtils
     inline std::string_view::size_type ciFind(std::string_view s, std::string_view p) { return s.find(p); }
 }
 
+namespace MWMechanics
+{
+    struct Movement;
+    struct CreatureStats;
+}
+
 namespace MWWorld
 {
     enum class DoorState
@@ -97,6 +103,7 @@ namespace MWWorld
     {
         ESM::Position mPosition;
         const ESM::Position& getPosition() const { return mPosition; }
+        const CellRef* getRefNum() const { return this; }
     };
     struct LiveCellRefBase
     {
@@ -104,6 +111,8 @@ namespace MWWorld
         CellRef mRef;
         std::string mScript;
         float mSpeed = 100, mMaxSpeed = 100;
+        MWMechanics::Movement* mMovement = nullptr; // crowdstep_test.cpp
+        MWMechanics::CreatureStats* mStats = nullptr;
         bool isDeleted() const { return false; }
     };
     template <class T>
@@ -122,6 +131,7 @@ namespace MWWorld
         CellRef& getCellRef() const { return mRef->mRef; }
         CellStore* getCell() const { return mCell; }
         const Class& getClass() const;
+        bool operator==(const Ptr& o) const { return mRef == o.mRef; }
     };
     struct ConstPtr : Ptr
     {
@@ -134,6 +144,8 @@ namespace MWWorld
         ESM::RefId getScript(const Ptr& p) const { return p.mRef->mScript; }
         float getCurrentSpeed(const Ptr& p) const { return p.mRef->mSpeed; }
         float getMaxSpeed(const Ptr& p) const { return p.mRef->mMaxSpeed; }
+        MWMechanics::Movement& getMovementSettings(const Ptr& p) const { return *p.mRef->mMovement; }
+        MWMechanics::CreatureStats& getCreatureStats(const Ptr& p) const { return *p.mRef->mStats; }
     };
     inline const Class& Ptr::getClass() const
     {
@@ -229,8 +241,14 @@ namespace MWPhysics
 
 namespace MWBase
 {
+    struct MechanicsManager
+    {
+        bool isAIActive() const { return true; }
+        bool awarenessCheck(const MWWorld::Ptr&, const MWWorld::Ptr&) const { return true; }
+    };
     struct World
     {
+        bool getLOS(const MWWorld::Ptr&, const MWWorld::Ptr&) const { return true; }
         MWPhysics::RayCastingInterface mRays;
         bool isFlying(const MWWorld::Ptr&) const { return false; }
         bool isSwimming(const MWWorld::ConstPtr&) const { return false; }
@@ -243,6 +261,8 @@ namespace MWBase
         MWWorld::ESMStore mStore;
         float mFrame = 1.f / 30.f;
         World* getWorld() { return &mWorld; }
+        MechanicsManager mMechanics;
+        MechanicsManager* getMechanicsManager() { return &mMechanics; }
         const MWWorld::ESMStore* getESMStore() const { return &mStore; }
         float getFrameDuration() const { return mFrame; }
         static Environment& get()
