@@ -64,3 +64,20 @@ export function calmLinesOf(text) {
   }
   return out;
 }
+
+// Finding 621: SEVERAL RANKS IN ONE CONVERSATION. Vedam Dren's "camonna tong" result raises the Hlaalu
+// rank twice (Grandmaster), Aryon's "magister" two or three times, Constans Atrius's ten times. The
+// client reports one change, so the server must know how far one result may go (content-table.json
+// factionSteps, quests.ts faction()).
+const RAISE_RE = new RegExp(String.raw`^\s*pcraiserank\b\s*,?\s*` + ARG + String.raw`?\s*$`, 'i');
+
+/** Faction id -> how many ranks one dialogue result gives in it; `own` = the speaker's faction. */
+export function rankRaisesOf(result, own) {
+  const out = {};
+  for (const raw of String(result).split(/\r?\n/)) {
+    const m = RAISE_RE.exec(raw.replace(/;.*$/, ''));
+    const f = m && (m[1] ?? m[2] ?? own ?? '').toLowerCase();
+    if (f) out[f] = (out[f] ?? 0) + 1;
+  }
+  return out;
+}

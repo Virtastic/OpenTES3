@@ -22,7 +22,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { readRecords, zstr, sub } from './esm-reader.mjs';
 import { newState, collect, finish } from './quest-items.mjs';
-import { dialogueFightsOf, scriptsStartedBy, calmLinesOf } from './dialogue-fights.mjs';
+import { dialogueFightsOf, scriptsStartedBy, calmLinesOf, rankRaisesOf } from './dialogue-fights.mjs';
 // OT3-278: also `questItems` (derived from the data: quest-items.mjs), `questCarriers` and
 // `questContainers` (who holds them); OT3-445: `rewardArtifacts` (bound at once, binding.ts).
 const questState = newState();
@@ -90,6 +90,9 @@ const scriptMagic = {};
 const dialogueMagic = {};
 // Finding 055: the NPC-on-NPC fights dialogue results start (dialogue-fights.mjs).
 const dialogueFights = new Set();
+// Finding 621: [result, speaker, the INFO's faction filter] of each result that raises a rank, and NPC -> faction.
+const rankResults = [];
+const npcFaction = {};
 // Finding 056: the scripts dialogue results start, and every script's text (dialogueCalms).
 const dialogueStarted = new Set();
 const scriptText = {};
@@ -191,6 +194,7 @@ function scan(path) {
       if (!result) continue;
       for (const f of dialogueFightsOf(result, zstr(sub(rec, 'ONAM')).toLowerCase())) dialogueFights.add(f.join('\0'));
       for (const id of scriptsStartedBy(result)) dialogueStarted.add(id);
+      if (/pcraiserank/i.test(result)) rankResults.push([result, zstr(sub(rec, 'ONAM')).toLowerCase(), zstr(sub(rec, 'FNAM')).toLowerCase()]);
       const m = scriptMagicOf(result);
       if (m.cast.size === 0 && m.remove.size === 0) continue;
       const speaker = zstr(sub(rec, 'ONAM')).toLowerCase() || '*';
@@ -232,6 +236,7 @@ function scan(path) {
     if (type === 'NPC_') {
       const fn = zstr(sub(rec, 'FNAM')).trim();
       if (fn) npcName[id] = fn; else delete npcName[id];
+      npcFaction[id] = zstr(sub(rec, 'ANAM')).toLowerCase();
     }
     if (SCRIPTED.has(type)) {
       const scri = zstr(sub(rec, 'SCRI')).toLowerCase();
@@ -346,9 +351,16 @@ for (const id of [...dialogueStarted].sort()) {
     if (!seen.has(k)) { seen.add(k); dialogueCalms.push([id, actor, what, value]); }
   }
 }
+// Finding 621: only the factions where one result gives more than one rank.
+const factionSteps = {};
+for (const [result, speaker, filter] of rankResults) {
+  for (const [f, k] of Object.entries(rankRaisesOf(result, npcFaction[speaker] || filter))) {
+    if (k > 1) factionSteps[f] = Math.max(factionSteps[f] ?? 1, k);
+  }
+}
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
-Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, effects, objectEffects, dialogueEffects,
+Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, factionSteps, effects, objectEffects, dialogueEffects,
   dialogueFights: [...dialogueFights].sort().map((k) => k.split('\0')), dialogueCalms, constantCures, itemMax, itemValues, ownKinds,
   questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames,
   rewardArtifacts: quest.rewardArtifacts, respawnQuestActors: quest.respawnQuestActors, magic });

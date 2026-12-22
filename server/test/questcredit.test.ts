@@ -394,6 +394,25 @@ test('party credit hands on the faction standing the stage gives (finding 086)',
   await w.close();
 });
 
+// Finding 621: HH_WinCamonna 110 raises the rank twice, CO_13a 60 ten times.
+test('party credit hands on every rank the stage gives, up to the faction\'s last (finding 621)', async () => {
+  const tables = buildEffectTables({}, {
+    hh_wincamonna: { stages: [50, 110], standing: { 110: { raise: ['hlaalu', 'hlaalu'] } } },
+    co_13a: { stages: [50, 60], standing: { 60: { raise: Array(10).fill('east empire company') } } },
+  });
+  const w = harness({ party: ['lead', 'mate'], rule: 'adjacent', stages: { hh_wincamonna: [50, 110], co_13a: [50, 60] },
+    standing: (q, i) => tables.stageStanding?.get(`${q}:${i}`) });
+  const lead = w.add('lead');
+  (w.add('mate') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.players.update('mate', (d) => { d.factions = { hlaalu: { rank: 7 }, 'east empire company': { rank: 1 } }; }, 'now');
+  for (const a of ['lead', 'mate']) { w.setJournal(a, 'hh_wincamonna', 50); w.setJournal(a, 'co_13a', 50); }
+  w.quests.handleEvent(lead, 'JournalEntry', entry('hh_wincamonna', 110));
+  w.quests.handleEvent(lead, 'JournalEntry', entry('co_13a', 60));
+  assert.equal(w.players.getCached('mate')?.factions?.['hlaalu']?.rank, 9);
+  assert.equal(w.players.getCached('mate')?.factions?.['east empire company']?.rank, 10, 'never past the last rank');
+  await w.close();
+});
+
 // OT3-1063 (finding 088): A1_1_FindSpymaster 14 is written by Caius's "Report to Caius Cosades"
 // with PCJoinFaction "Blades" beside it (A2_1_MeetSulMatuul 45 the same with the Ashlanders). A
 // member credited the stage was never a Blade: that line never shows again, so no Blades trainers

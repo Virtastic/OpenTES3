@@ -295,6 +295,8 @@ export interface QuestCtx {
   // OT3-278: FactionUpdate plausibility. The faction's rank count (content table), undefined =
   // no such faction, 'unchecked' = the table has no faction list. Mode from [limits] factionCheck.
   factionRanks?(id: string): number | undefined | 'unchecked';
+  /** Finding 621: the most ranks one dialogue result gives in the faction (content table factionSteps). */
+  factionSteps?: (factionId: string) => number;
   factionCheck?: 'observe' | 'enforce';
   // [limits] harness: the scenarios set ranks directly (setFactionRank test hooks).
   harness?: boolean;
@@ -1438,7 +1440,9 @@ export class Quests {
         const had = doc.factions?.[f];
         if (!had || had.rank < 1 || had.expelled === true) continue;
         const max = this.ctx.factionRanks?.(f);
-        const rank = st.raise.includes(f) && (typeof max !== 'number' || had.rank < max) ? had.rank + 1 : had.rank;
+        // Finding 621: `raise` names a faction once per rank the stage gives.
+        const up = had.rank + st.raise.filter((r) => r === f).length;
+        const rank = typeof max === 'number' ? Math.max(had.rank, Math.min(up, max)) : up;
         const add = st.rep[f] ?? 0;
         const reputation = add > 0 ? Math.min(MAX_FACTION_REP, (had.reputation ?? 0) + add) : had.reputation;
         if (rank === had.rank && reputation === had.reputation) continue;
@@ -2591,6 +2595,9 @@ export class Quests {
     // no cause: losing standing is never checked. A first update for a faction is a join (rank 1).
     let rankOut = rank;
     let unverified = false;
+    // Finding 621: the most ranks one dialogue result of the content gives in this faction (Hlaalu 2,
+    // Telvanni 3, the East Empire Company 10); the client reports them as one change.
+    const steps = this.ctx.factionSteps?.(factionId) ?? 1;
     if (!this.ctx.harness) {
       const had = this.ctx.players.getCached(player.charId)?.factions?.[factionId];
       const hadRank = had?.rank ?? 0;
@@ -2605,11 +2612,11 @@ export class Quests {
       // (sjoringScript, enoHlaaluScript: two PCRaiseRank, no dialogue, no journal) is the cause,
       // and its two steps are honest.
       const killCause = rises && this.ctx.killEffects?.ownKillEffect(player, 'faction') === true;
-      if (rank - hadRank > (killCause ? 2 : 1)) why.push('multi_step');
+      if (rank - hadRank > (killCause ? Math.max(2, steps) : steps)) why.push('multi_step');
       if ((rises || reinstated) && !killCause && !this.factionCause(player)) why.push('no_cause');
       if (why.length > 0) {
         const enforce = this.ctx.factionCheck === 'enforce';
-        // Enforce: a multi-step rise WITH a cause is clamped to one step; anything else refused.
+        // Enforce: a multi-step rise WITH a cause is clamped to what one result gives; anything else refused.
         const clamp = enforce && why.length === 1 && why[0] === 'multi_step';
         const result = !enforce ? 'observed' : clamp ? 'clamped' : 'refused';
         for (const w of why) metrics.factionChecks.inc({ why: w, result });
@@ -2618,7 +2625,7 @@ export class Quests {
           log('warn', 'quest.faction_implausible', { player: player.name, faction: factionId, from: hadRank, to: rank, why: why.join(','), result });
         }
         if (enforce && !clamp) return;
-        if (clamp) rankOut = hadRank + 1;
+        if (clamp) rankOut = hadRank + steps;
         else unverified = true;
       }
     }
@@ -2632,7 +2639,7 @@ export class Quests {
       // is back within one plausible step of it.
       const marks = doc.factionsUnverified;
       if (unverified) (doc.factionsUnverified ??= {})[factionId] = Math.min(marks?.[factionId] ?? hadRank, hadRank);
-      else if (marks && marks[factionId] !== undefined && state.rank <= marks[factionId]! + 1) {
+      else if (marks && marks[factionId] !== undefined && state.rank <= marks[factionId]! + steps) {
         delete marks[factionId];
         if (Object.keys(marks).length === 0) delete doc.factionsUnverified;
       }

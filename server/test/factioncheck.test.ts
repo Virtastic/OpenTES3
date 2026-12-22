@@ -17,7 +17,8 @@ const settle = () => new Promise((r) => setTimeout(r, 200));
 
 async function boot(t: { after(fn: () => unknown): void }, mode: 'observe' | 'enforce') {
   const dataDir = tmpDataDir();
-  writeFileSync(join(dataDir, 'content-table.json'), JSON.stringify({ factions: { 'fighters guild': 10, 'mages guild': 10 } }));
+  writeFileSync(join(dataDir, 'content-table.json'), JSON.stringify({ factions: { 'fighters guild': 10, 'mages guild': 10, hlaalu: 10 },
+    factionSteps: { hlaalu: 2 } })); // finding 621: Vedam Dren's "camonna tong" result raises the rank twice
   const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     configOverride: { limits: { factionCheck: mode } } as never });
   t.after(() => server.close());
@@ -73,6 +74,35 @@ test('observe (default): an implausible rank is stored for the owner but not sho
   doc = readPlayerDoc(dataDir, charId) as Doc;
   assert.equal(doc.factionsUnverified, undefined);
   assert.deepEqual(topFaction(doc.factions, doc.factionsUnverified), { faction: 'fighters guild', rank: 1 });
+});
+
+// Finding 621: retail results raise a rank more than once (HH_WinCamonna 100: Hlaalu 8 -> 10). The
+// client reports one +2 change.
+for (const mode of ['observe', 'enforce'] as const) {
+  test(`finding 621: ${mode}: the two ranks one conversation gives are the player's, with the title; a third is not`, async (t) => {
+    const { server, dataDir, c, charId } = await boot(t, mode);
+    await talk(c);
+    for (const rank of [1, 2, 4]) c.sendEvent('FactionUpdate', { factionId: 'hlaalu', rank });
+    await settle();
+    await server.flush();
+    let doc = readPlayerDoc(dataDir, charId) as Doc;
+    assert.equal(doc.factions?.['hlaalu']?.rank, 4);
+    assert.equal(doc.factionsUnverified, undefined, 'the promotion was marked implausible');
+    assert.deepEqual(topFaction(doc.factions, doc.factionsUnverified), { faction: 'hlaalu', rank: 4 });
+    c.sendEvent('FactionUpdate', { factionId: 'hlaalu', rank: 7 });
+    await settle();
+    await server.flush();
+    doc = readPlayerDoc(dataDir, charId) as Doc;
+    if (mode === 'enforce') assert.equal(doc.factions?.['hlaalu']?.rank, 6, 'clamped to what one conversation can give');
+    else assert.deepEqual(doc.factionsUnverified, { hlaalu: 4 });
+  });
+}
+
+test('finding 621 scan: the most ranks one dialogue result gives, by faction (the speaker\'s when none is named)', async () => {
+  const { rankRaisesOf } = await import('../tools/dialogue-fights.mjs' as string) as { rankRaisesOf: (result: string, own: string) => Record<string, number> };
+  assert.deepEqual(rankRaisesOf('Journal HH_WinCamonna 100\r\nPCRaiseRank "Hlaalu"\r\nPCRaiseRank "Hlaalu"\r\nPlayer->ModReputation 1', 'imperial legion'), { hlaalu: 2 });
+  assert.deepEqual(rankRaisesOf('PCRaiseRank\r\n  pcraiserank ; again\r\n;PCRaiseRank\r\nPCRaiseRank Redoran', 'telvanni'), { telvanni: 2, redoran: 1 });
+  assert.deepEqual(rankRaisesOf('PCRaiseRank', ''), {});
 });
 
 test('topFaction caps a marked faction at its verified rank', () => {

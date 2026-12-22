@@ -64,7 +64,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // integration (OT3-278): questCarriers/questContainers are derived from the data too (quest-items.mjs).
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
-const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions',
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
   'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'magic']);
 
 interface ContentTableDoc {
@@ -113,6 +113,9 @@ interface ContentTableDoc {
   // 10: ["prisonsafe", "ervas aradil", "fight", 10]). With no class table these come as orders from
   // the talker's client and only these are admitted (worldstate.ts dialogueCalmOf).
   dialogueCalms?: [string, string, string, number][];
+  // Finding 621 (same tool): faction id -> the most ranks one dialogue result gives in it, where that
+  // is more than one. Absent (an older table) = one.
+  factionSteps?: Record<string, number>;
   // OT3-946 (same tool; absent in older tables): item ids whose CONSTANT-effect enchantment cures
   // (Restore Attribute, Cure Disease, Remove Curse): a cause while worn. Vanilla has none.
   constantCures?: string[];
@@ -1262,6 +1265,12 @@ export class ContentTable {
   factionRanks(id: string): number | undefined | 'unchecked' {
     if (!this.doc.factions) return 'unchecked';
     return this.doc.factions[id.toLowerCase()];
+  }
+
+  /** Finding 621: how many ranks one conversation may raise in this faction (1 to 20). */
+  factionSteps(id: string): number {
+    const n = this.doc.factionSteps?.[id.toLowerCase()];
+    return typeof n === 'number' && Number.isInteger(n) && n > 1 && n <= 20 ? n : 1;
   }
 
   // Engine-minted ids pass, as for items; a custom (spellmaker) record is the RecordStore's to judge.

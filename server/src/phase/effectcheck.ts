@@ -340,7 +340,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
             if (f.length > 0 && f.length <= 64 && typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 100) rep[f.toLowerCase()] = n;
           }
         }
-        const raise = Array.isArray(o.raise) ? o.raise.filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 64).map((f) => f.toLowerCase()).slice(0, 4) : [];
+        const raise = Array.isArray(o.raise) ? o.raise.filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 64).map((f) => f.toLowerCase()).slice(0, 20) : []; // once per rank (finding 621)
         // OT3-1063 (finding 088): the factions the stage's writers always join (PCJoinFaction).
         const join = Array.isArray(o.join) ? o.join.filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 64).map((f) => f.toLowerCase()).slice(0, 4) : [];
         if (Object.keys(rep).length > 0 || raise.length > 0 || join.length > 0) stageStanding.set(`${q.toLowerCase()}:${Number(i)}`, { rep, raise, ...(join.length > 0 ? { join } : {}) });

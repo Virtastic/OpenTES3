@@ -2607,7 +2607,9 @@ export function scan(files, opts = {}) {
       const n = Math.min(...rows.map((r) => r.rep[f] ?? 0));
       if (n > 0) rep[f] = n;
     }
-    const raise = [...new Set(rows[0].raise)].filter((f) => rows.every((r) => r.raise.includes(f))).sort();
+    // Finding 621: a faction is named once per rank (HH_WinCamonna 110: twice), the least any writer gives.
+    const times = (r, f) => r.raise.filter((x) => x === f).length;
+    const raise = [...new Set(rows[0].raise)].sort().flatMap((f) => Array(Math.min(...rows.map((r) => times(r, f)))).fill(f));
     // OT3-1063 (finding 088): a faction joined only when every writer of the stage joins it.
     const join = [...new Set(rows[0].join)].filter((f) => rows.every((r) => r.join.includes(f))).sort();
     if (Object.keys(rep).length === 0 && raise.length === 0 && join.length === 0) continue;
