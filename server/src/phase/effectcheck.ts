@@ -591,7 +591,7 @@ export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';
 
 /** Pure: what the tables say about (kind, target) for a character with this journal. */
 export function judgeEffect(t: EffectTables, kind: CaptureEvent['kind'], target: string,
-  journal: Record<string, number> | undefined, opts?: { started?: boolean }): EffectVerdict {
+  journal: Record<string, number> | undefined): EffectVerdict {
   const j = new Map(Object.entries(journal ?? {}).map(([q, i]) => [q.toLowerCase(), i]));
   let best: EffectVerdict = 'unexpected';
   for (const op of KIND_OPS[kind] ?? []) {
@@ -601,12 +601,37 @@ export function judgeEffect(t: EffectTables, kind: CaptureEvent['kind'], target:
       if (have !== undefined && have >= l.index!) return 'staged';
       const stages = t.questStages.get(l.quest) ?? [];
       const prev = stages.filter((s) => s < l.index!).pop();
-      // opts.started (party sharing, OT3-1479): a quest's FIRST stage is near only for a journal
-      // that holds the quest; a member who never started it is not one step from its effects.
-      if (prev === undefined ? (opts?.started !== true || have !== undefined) : have !== undefined && have >= prev) best = 'near';
+      if (prev === undefined || (have !== undefined && have >= prev)) best = 'near';
     }
   }
   return best;
+}
+
+/** Findings 1182, 1183: does an effect of `causer`'s quest belong to a party member's own story too? Asked per quest, of the step
+ *  the causer is at or about to take (a line may move somebody before it writes its stage):
+ *  - the causer's last step with this effect is the member's as well: level with it, and no further on than the causer. Who
+ *    is further on has it behind them, and what came later in their own story (she is back, he was sent on) stands;
+ *  - the step is still to be written: a member who stands just before it, unless it is one that party credit leaves to each
+ *    character (an answer, a dream, a journey). Once it is written credit has spoken: who is still behind takes it later. */
+export function sharedEffect(t: EffectTables, kind: CaptureEvent['kind'], target: string, member: Record<string, number> | undefined, causer: Record<string, number> | undefined): boolean {
+  const lower = (r: Record<string, number> | undefined) => new Map(Object.entries(r ?? {}).map(([q, i]) => [q.toLowerCase(), i]));
+  const m = lower(member), c = lower(causer);
+  for (const op of KIND_OPS[kind] ?? []) {
+    const byQuest = new Map<string, number[]>();
+    for (const l of t.byOpTarget.get(`${op}|${target.toLowerCase()}`) ?? []) if (l.quest !== undefined) byQuest.set(l.quest, [...(byQuest.get(l.quest) ?? []), l.index!]);
+    for (const [q, at] of byQuest) {
+      const have = m.get(q), his = c.get(q) ?? 0;
+      if (have === undefined) continue; // OT3-1479: a quest they never started
+      const last = Math.max(...at.filter((i) => i <= his)); // -Infinity: none yet
+      if (last >= 0 && have >= last && have <= his) return true;
+      for (const i of at) {
+        const prev = (t.questStages.get(q) ?? []).filter((s) => s < i).pop();
+        if (i > his && have < i && (prev === undefined || (have >= prev && his >= prev))
+          && ![t.choiceStages, t.dreamStages, t.bodyStages, t.journeyStages, t.pickStages].some((own) => own.get(q)?.has(i))) return true;
+      }
+    }
+  }
+  return false;
 }
 
 export interface EffectCheckDeps {
@@ -624,19 +649,18 @@ export class EffectCheck {
     this.allow = new Set(deps.allow.map((s) => s.toLowerCase()));
   }
 
-  /** OT3-273: is `charId`'s journal at a stage this effect applies to (staged, or one step
-   *  from it)? Party sharing writes an effect to another member only when this holds. No
-   *  tables, no target, or a gate the tables cannot pin to a stage: false (causer only).
+  /** OT3-273: does an effect `causer`'s quest had belong to `charId`'s story too (sharedEffect)? Party sharing writes
+   *  it to another member only when this holds. No tables, no target, or a gate the tables cannot
+   *  pin to a stage: false (causer only).
    *  OT3-1479: an effect gated on a quest's first stage is shared only with a member whose
    *  journal holds that quest (party credit gave them the stage, or they had it): one who never
    *  started it got the Note to Amaya enabled in their own world by A's "orders" (A2_4 1), so
    *  finding 067's borrowed-use rule saw both worlds agree and B's read wrote A2_4 10. */
-  applies(ev: CaptureEvent, charId: string): boolean {
+  applies(ev: CaptureEvent, charId: string, causer: string): boolean {
     const t = this.deps.tables();
     const target = this.deps.refId(ev.cellKey, ev.refKey)?.toLowerCase();
     if (!t || target === undefined || !KIND_OPS[ev.kind]) return false;
-    const v = judgeEffect(t, ev.kind, target, this.deps.journal(charId), { started: true });
-    return v === 'staged' || v === 'near';
+    return sharedEffect(t, ev.kind, target, this.deps.journal(charId), this.deps.journal(causer));
   }
 
   /** ok = write the fact; refuse = enforce mode and the tables do not know this effect. */

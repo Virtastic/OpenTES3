@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ContentTable } from '../src/core/content-table';
-import { buildEffectTables } from '../src/phase/effectcheck';
+import { buildEffectTables, sharedEffect } from '../src/phase/effectcheck';
 
 const mw = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))]
   .find((d): d is string => !!d && ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].every((f) => existsSync(join(d, f))));
@@ -113,4 +113,25 @@ test('finding 1180: Krish, whom one hunts for Karstaag and the other needs to op
   assert.equal(table.storyGoesOnWith(krish, { bm_frostgiant1: 50 }, [wolf]), true, 'the human keeps him, though his death writes a stage of theirs (85, the failure)');
   assert.equal(table.storyGoesOnWith(krish, { bm_frostgiant2: 50 }, [wolf]), false, 'a second wolf shares him: his death is counted');
   assert.equal(table.storyGoesOnWith(krish, { bm_frostgiant1: 10 }, [wolf]), true, 'the human on the way there (finding 1181)');
+});
+
+// Findings 1182 and 1183: people one friend's quest hides or moves. [who, how, the quest, the causer's stage, the friend's]
+const GONE: [string, 'disable' | 'move', string, number, number][] = [
+  // the friend is further on: she is back, or was sent on
+  ['edwinna elbert', 'disable', 'tg_lootaldruhnmg', 10, 100], ['erranil', 'disable', 'tg_lootaldruhnmg', 10, 100], ['movis darys', 'disable', 'tg_lootaldruhnmg', 10, 100],
+  ['mehra milo', 'move', 'a2_4_milogone', 1, 20], ['edd theman', 'disable', 'ht_eddiering', 50, 70], ['svenja snow-song', 'disable', 'bm_meadhall', 40, 70],
+  ['saenus lusius', 'disable', 'bm_smugglers', 35, 93], ['gaea artoria', 'disable', 'bm_smugglers', 30, 93],
+  // a step behind: not beside the causer when they took it, or the step is each character's own
+  ['ingwold', 'disable', 'ms_hatandskirt', 50, 1], ['satyana', 'disable', 'ms_arenimtomb', 100, 50],
+  ['glenmoril_witch_cave', 'disable', 'bm_wolfgiver', 30, 20], ['karrod', 'move', 'tr_champion', 20, 10],
+];
+test('findings 1182, 1183: whom one friend\'s quest sends away stays for a friend who is further on, or not there yet', { skip }, async () => {
+  const { t, table } = await data();
+  const bad: string[] = [];
+  for (const [who, how, q, his, theirs] of GONE) {
+    if (!sharedEffect(table.effectTables!, how, who, { [q]: his }, { [q]: his })) bad.push(`${who}: ${q} ${his} does not ${how} them for a friend at the same step`);
+    if (sharedEffect(table.effectTables!, how, who, { [q]: theirs }, { [q]: his })) bad.push(`${who}: ${how} by ${q} ${his} reaches a friend at ${theirs}`);
+    if (!t.quests[q]?.stages.includes(theirs)) bad.push(`${q} has no ${theirs}`);
+  }
+  assert.deepEqual(bad, []);
 });

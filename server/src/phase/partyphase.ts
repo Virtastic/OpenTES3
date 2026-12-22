@@ -28,8 +28,8 @@
 // ACTING IN THE PARTY'S WORLD (sharers). An effect a member causes is written to the causer
 // (their own progress, checked by capture/effectcheck as before) and to every OTHER member who
 // is eligible by the party credit rule (Quests.creditEligible: co-present, online, at the
-// keyboard) AND whose own journal is at a stage the effect applies to (effectcheck judgeEffect:
-// staged or one step from it). This deliberately drops the ticket's "else only to the leader":
+// keyboard) AND whose own story has the effect too (effectcheck sharedEffect: at the causer's
+// step, findings 1182 and 1183). This deliberately drops the ticket's "else only to the leader":
 // a member's client runs quest scripts against ITS journal, so an effect only the member's
 // quest state allows would otherwise be written into the anchor's character (a member could
 // disable the leader's quest giver for good). Nobody but the causer eligible -> the causer
@@ -77,7 +77,7 @@ export interface PartyPhaseDeps {
   /** Quests.creditEligible: the presence half of the party credit rule. */
   eligible?: (from: Player, m: Player) => boolean;
   /** Does `ev` apply to this character's journal (effectcheck: staged / near)? */
-  applies?: (ev: CaptureEvent, charId: string) => boolean;
+  applies?: (ev: CaptureEvent, charId: string, causer: string) => boolean;
   now?: () => number;
 }
 
@@ -201,7 +201,7 @@ export class PartyPhase {
       const m = this.deps.online(acct);
       if (!m || m.system === true || !m.charId || out.includes(m.charId)) continue;
       if (!(this.deps.eligible ? this.deps.eligible(causer, m) : partyNear(causer, m))) continue;
-      if (ev && !(this.deps.applies?.(ev, m.charId) ?? false)) continue;
+      if (ev && !(this.deps.applies?.(ev, m.charId, charId) ?? false)) continue;
       out.push(m.charId);
     }
     return out;
