@@ -3847,7 +3847,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // At home its body is a fork copy's: the row of (cell, ref) is the shared NPC's own pack.
     const atHome = d.from === undefined;
     const asked = atHome ? world.seedForkCorpse(d.cellKey, d.refKey, d.phase, holding, d.recordId) : world.seedVariantCorpse(d.cellKey, d.refKey, d.phase, d.recordId,
-      holding.flatMap((c) => { const items = itemsOf(factsOf(c)?.[home]?.[d.refKey]); return items ? [{ charId: c, items }] : []; })); // finding 566
+      holding.flatMap((c) => { const items = itemsOf(factsOf(c)?.[home]?.[d.refKey]); return items ? [{ charId: c, items }] : []; }), holding); // findings 566, 1143
     for (const c of holding) changeFact(c, home, d.refKey, () => setFact(playerStore, c, home, d.refKey, { t: 'dead' }, factCapOf(home)), undefined, atHome); // quiet: they saw it fall
     questLoot.onDead(holding, d.cellKey, d.refKey, d.recordId, atHome ? 'fork' : 'shared');
     log('info', 'phase.relocated_killed', { cellKey: d.cellKey, home, refKey: d.refKey, refId: d.recordId ?? null, phase: d.phase, members: holding.length, corpseAsked: asked });

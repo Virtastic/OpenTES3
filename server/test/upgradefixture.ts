@@ -280,6 +280,7 @@ export const NEW_SINCE_LIVE_CELLS: { cellKey: string; doc: Record<string, unknow
     placed: { 'n:5003': { netId: 5003, recordId: 'iron boots', cellKey: SN, x: 1, y: 2, z: 3, rotZ: 0, count: 1, byId: 2, byAccount: 'cleo', stolen: { from: '@cleo', marks: [{ item: 'iron boots', owner: 'arrille', count: 1 }] } } },
     stuckArrows: { [K(9407, 1)]: { '@bram': { 'iron arrow': 2 } } },
     forkCorpses: { [K(100, 1)]: { gifts: { '@ava': ['rh_gift'] } } },
+    farBodies: { [K(9408, 1)]: { '@ava': { from: EMPTY_CELL, x: 1, y: 2, z: 3, rotZ: 0, at: 1 } } }, // finding 1143: a rollback only stops showing the body
   } },
 ];
 

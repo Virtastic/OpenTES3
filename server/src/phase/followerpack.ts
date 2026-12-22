@@ -237,11 +237,7 @@ export class FollowerPacks {
   /** Finding 1142: a frame of `cellKey` with the bodies that belong to another cell laid in it (`foreign`, as an NPC a
    *  quest moved there, and dead). One at home is worldstate.ts corpseFor's. */
   withFallen<T extends Record<string, unknown>>(p: PackViewer, cellKey: string, body: T): T {
-    const here = this.fallen(p, cellKey).filter((b) => b.home !== cellKey);
-    if (here.length === 0) return body;
-    const foreign = { ...(body['foreign'] as Record<string, unknown> | undefined) }, deaths = new Set(body['deaths'] as string[] | undefined);
-    for (const b of here) { foreign[b.refKey] = { from: b.home, ...b.fell }; deaths.add(b.refKey); }
-    return { ...body, foreign, deaths: [...deaths] };
+    return layBodies(body, this.fallen(p, cellKey).filter((b) => b.home !== cellKey));
   }
 
   /** A viewer's cell state: every engine lays a container row on the actor it names wherever that actor
@@ -259,6 +255,14 @@ export class FollowerPacks {
     }
     return this.withFallen(p, cellKey, next ? { ...body, containers: next } : body);
   }
+}
+
+/** A frame with these bodies, whose home is another cell, lying in it. */
+export function layBodies<T extends Record<string, unknown>>(body: T, bodies: { refKey: string; home: string; fell: NonNullable<FollowerPack['fell']> }[]): T {
+  if (bodies.length === 0) return body;
+  const foreign = { ...(body['foreign'] as Record<string, unknown> | undefined) }, deaths = new Set(body['deaths'] as string[] | undefined);
+  for (const b of bodies) { foreign[b.refKey] = { from: b.home, ...b.fell }; deaths.add(b.refKey); }
+  return { ...body, foreign, deaths: [...deaths] };
 }
 
 /** A body's pack once the NPC is no longer dead in that character's world (it respawned, or the death was

@@ -39,7 +39,7 @@ import { PhaseStreamState } from '../phase/stream';
 import { RecentBlows } from './blows';
 import { CATTLE_SCRIPT, SUBMISSION } from './cattle';
 import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } from '../phase/ghosts';
-import { packCounts, type FollowerPacks, type PackOf } from '../phase/followerpack';
+import { layBodies, packCounts, type FollowerPacks, type PackOf } from '../phase/followerpack';
 import { VariantRegistry, type Variant, type BlowOpts, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantPose, type VariantStats } from '../phase/variants';
 import { forkLandsBlow, type ForkOutcome, type ForkRequest } from '../phase/fork';
 import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, heldOwn, canonical, type CellFacts, type Fact, MAX_INV_DELTA_ITEMS } from '../phase/facts';
@@ -1545,8 +1545,38 @@ export class WorldState {
       return body ? body.fell ?? true : kept?.(refKey) === true;
     };
   }
+  /** Finding 1143: the NPCs a quest had brought here from another cell whom `p` killed: as long as their loot is kept
+   *  (finding 1140), and while the world `p` stands in has them dead. */
+  private farBodiesOf(p: Player, doc: CellDoc, cellKey: string): Parameters<typeof layBodies>[1] {
+    if (!doc.farBodies || p.system === true || !p.charId) return [];
+    const viewer = this.viewerOf(p, cellKey);
+    return Object.entries(doc.farBodies).flatMap(([refKey, by]) => {
+      const b = by[p.charId];
+      if (!b || doc.containers[refKey] === undefined || Date.now() - b.at > WorldState.FORK_CORPSE_TTL_MS) return [];
+      if (viewer === undefined || this.viewerFacts?.(viewer, b.from)?.[refKey]?.t !== 'dead') return [];
+      if (this.viewerFacts?.(viewer, cellKey)?.[refKey]?.t === 'disabled') return []; // a script's Disable, filed where the body lies
+      return [{ refKey, home: b.from, fell: { x: b.x, y: b.y, z: b.z, rotZ: b.rotZ } }];
+    });
+  }
+  private noteFarBody(cellKey: string, refKey: string, from: string, chars: string[], fell: VariantPose): void {
+    this.enqueue(async () => {
+      const doc = await this.cells.get(cellKey), all = (doc.farBodies ??= {}), at = Date.now();
+      for (const by of Object.values(all)) for (const [c, b] of Object.entries(by)) if (at - b.at > WorldState.FORK_CORPSE_TTL_MS) delete by[c];
+      for (const c of chars) (all[refKey] ??= {})[c] = { from, x: fell.x, y: fell.y, z: fell.z, rotZ: fell.rotZ, at };
+      for (const [k, by] of Object.entries(all)) if (Object.keys(by).length === 0) delete all[k];
+      this.cells.markDirty(cellKey);
+    }, cellKey);
+  }
+  /** A frame of `cellKey` for `p` with the bodies from other cells laid in it (findings 1142, 1143). */
+  private withBodies<T extends Record<string, unknown>>(p: Player, doc: CellDoc, cellKey: string, body: T): T {
+    return layBodies(this.followerPacks?.withFallen(p, cellKey, body) ?? body, this.farBodiesOf(p, doc, cellKey));
+  }
   /** Finding 1140: a quest's script cleared this body away (Disable, SetDelete): it is not shown to them again. */
   clearBody(charIds: string[], cellKey: string, refKey: string): void {
+    for (const at of new Set(this.roster.inWorld().flatMap((p) => (charIds.includes(p.charId) && p.cellKey ? [p.cellKey] : [])))) {
+      const by = this.cells.getCached(at)?.farBodies?.[refKey]; // finding 1143: the ref's facts, and `cellKey`, are its home's
+      for (const c of charIds) if (by?.[c]) { delete by[c]; this.cells.markDirty(at); }
+    }
     const doc = this.cells.getCached(cellKey);
     const row = doc?.forkCorpses?.[refKey];
     if (!row || !charIds.some((c) => row.chars.includes(c))) return;
@@ -1990,7 +2020,7 @@ export class WorldState {
         const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, after, undefined, corpse,
           rows !== this.viewerOf(p, cellKey));
         this.holdView(p, cellKey, doc, body); // finding 812
-        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.followerPacks?.withFallen(p, cellKey, body) ?? body, doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
+        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.withBodies(p, doc, cellKey, body), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
         this.noteViewFrame(p, cellKey); // OT3-993
         sent = 'snapshot';
         return;
@@ -7065,11 +7095,13 @@ export class WorldState {
    *  killers loot from the body still lying on their screens. No answer (an older peer): no row,
    *  as before. Finding 566: `gifts` = what each killer's own quests had handed the NPC (or taken from it):
    *  theirs to find on the body, and not in the row, which is everybody's. */
-  seedVariantCorpse(cellKey: string, refKey: string, phase: string, recordId?: string, gifts?: { charId: string; items: Record<string, number> }[]): boolean {
+  seedVariantCorpse(cellKey: string, refKey: string, phase: string, recordId?: string, gifts?: { charId: string; items: Record<string, number> }[], chars: string[] = []): boolean {
     const ref = parseRefKey(refKey);
     const holder = this.authority.holderOf(cellKey);
     const hp = holder === undefined ? undefined : this.roster.get(holder);
     if (!ref || hp?.system !== true || this.variants.get(cellKey, refKey, phase)?.from === undefined) return false;
+    const { from, pose } = this.variants.get(cellKey, refKey, phase)!;
+    if (from !== undefined && pose && chars.length > 0) this.noteFarBody(cellKey, refKey, from, chars, pose); // finding 1143
     const now = Date.now();
     if (this.variantSeeds.size > 256) for (const [k, v] of this.variantSeeds) if (v.until < now) this.variantSeeds.delete(k);
     const own = this.variants.get(cellKey, refKey, phase)?.ownThings; // finding 740
@@ -8593,7 +8625,7 @@ export class WorldState {
         if (off.length > 0) body = { ...body, disabled: [...(body['disabled'] as string[]), ...off] };
       }
       player.peer.sendEvent('WorldCellState', player.system ? body
-        : withoutPrivateSpawns(this.followerPacks?.inCellState(player, cellKey, body) ?? body, doc, viewer, this.avatarPhaseKey(player, cellKey), (n) => this.spawnShown(player, cellKey, netRefKey(n))));
+        : withoutPrivateSpawns(layBodies(this.followerPacks?.inCellState(player, cellKey, body) ?? body, this.farBodiesOf(player, doc, cellKey)), doc, viewer, this.avatarPhaseKey(player, cellKey), (n) => this.spawnShown(player, cellKey, netRefKey(n))));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
       else {
         this.noteViewFrame(player, cellKey); // OT3-993: a fact its own script reports now is echoed
@@ -8859,7 +8891,7 @@ export class WorldState {
     };
     // hears, not cellsVisible: the far holder keeps stale litter otherwise (346)
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
-      const f = p.system ? frameFor(p) : withoutPrivateSpawns(this.followerPacks?.withFallen(p, cellKey, frameFor(p)) ?? frameFor(p), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))); // OT3-278
+      const f = p.system ? frameFor(p) : withoutPrivateSpawns(this.withBodies(p, doc, cellKey, frameFor(p)), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))); // OT3-278
       p.peer.sendEvent('CellSnapshotReplace', f);
       if (p.system) this.notePeerPhases(p, cellKey, f); // OT3-267
       else this.noteViewFrame(p, cellKey); // OT3-993
