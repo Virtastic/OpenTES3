@@ -7055,7 +7055,7 @@ export class WorldState {
     this.packAsks.delete(`${e.owner}|${refKey}`);
     const gold = finite(body.get('gold'));
     if (!this.followerPacks!.row(e.owner, refKey)) {
-      this.followerPacks!.seed(e.owner, refKey, { home: e.home, items, stateSeq: 1, origin: items.map((i) => ({ ...i })),
+      this.followerPacks!.open(e, refKey, { home: e.home, items, stateSeq: 1,
         ...(gold !== undefined && gold >= 0 ? { gold: Math.floor(gold), goldOrigin: Math.floor(gold) } : {}) });
       log('info', 'world.follower_pack_seeded', { key: refKey, owner: e.owner, cellKey, stacks: items.length });
     }
@@ -7967,7 +7967,7 @@ export class WorldState {
         return;
       }
     }
-    const delta = player.system ? undefined : itemsOf(ownFact);
+    const delta = player.system || packOf ? undefined : itemsOf(ownFact); // finding 708: a pack has them in it
     const owner = this.viewerOf(player, cellKey) === player.charId;
     if (!cont && op === 'take' && delta && itemId && n !== undefined) {
       const plan = planTake(0, deltaCount(delta, itemId), n, owner);

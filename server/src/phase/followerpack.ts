@@ -27,6 +27,7 @@ import type { CellDoc } from '../persist/cellstore';
 import type { PlayerDoc } from '../persist/playerstore';
 import type { Escort } from './escort';
 import { stands } from './relocate';
+import { variantInvDelta } from './inventory';
 import { wireItems } from '../core/containerstates';
 
 export type FollowerPack = CellDoc['containers'][string] & { home: string;
@@ -54,12 +55,56 @@ export interface FollowerPackDeps {
   doc(charId: string): PlayerDoc | undefined;
   update(charId: string, fn: (doc: PlayerDoc) => void): void;
   questItem(id: string): boolean;
+  /** Finding 708: what this character's quests gave the NPC (+) or took from it (-), and the write. */
+  given?(charId: string, home: string, refKey: string): Record<string, number> | undefined;
+  setGiven?(charId: string, home: string, refKey: string, items: Record<string, number>): void;
 }
 
 export class FollowerPacks {
   constructor(private deps: FollowerPackDeps) {}
 
   of(p: PackViewer, cellKey: string, refKey: string): PackOf | undefined {
+    const v = this.find(p, cellKey, refKey);
+    if (v) this.settle(v, refKey);
+    return v;
+  }
+
+  /** Finding 708: once there is a pack, what a quest gives the NPC is in it, and no longer on the owner's
+   *  record of the NPC as well: Calvus' 250 gold could be taken out twice. */
+  private settle(v: PackOf, refKey: string): void {
+    const pack = this.row(v.owner, refKey);
+    if (!pack || pack.dead !== undefined) return;
+    const gifts = this.gifts(v, refKey);
+    if (!gifts.length) return;
+    for (const [id, n] of gifts) add(pack.items, id, n);
+    pack.stateSeq += 1;
+    this.touch(v.owner);
+    this.given(v, refKey);
+  }
+  private gifts(v: PackOf, refKey: string): [string, number][] {
+    return Object.entries(this.deps.given?.(v.owner, v.home, refKey) ?? {}).filter(([, n]) => n > 0);
+  }
+  /** The owner's gifts are in the pack now; what a quest took from the NPC stays on record. */
+  private given(v: PackOf, refKey: string): void {
+    const all = this.deps.given?.(v.owner, v.home, refKey) ?? {};
+    this.deps.setGiven?.(v.owner, v.home, refKey, Object.fromEntries(Object.entries(all).filter(([, n]) => n < 0)));
+  }
+
+  /** The holder read the walking copy: its pack. The copy carries what any of the walkers' quests gave it
+   *  (inventory.ts variantInvDelta): the owner's goes into the pack, a friend's stays on the friend's record. */
+  open(e: Pick<Escort, 'owner' | 'home' | 'members'>, refKey: string, pack: FollowerPack): void {
+    const v: PackOf = { owner: e.owner, home: e.home };
+    const mine = new Map(this.gifts(v, refKey));
+    const laid = variantInvDelta(e.members.map((c) => this.deps.given?.(c, e.home, refKey))) ?? {};
+    const own = pack.items.map((i) => ({ ...i }));
+    for (const [id, n] of Object.entries(laid)) if (n > 0 && held(own, id) >= n) add(own, id, -n);
+    const items = own.map((i) => ({ ...i }));
+    for (const [id, n] of mine) add(items, id, n);
+    this.seed(e.owner, refKey, { ...pack, items, origin: own });
+    if (mine.size && this.row(e.owner, refKey)) this.given(v, refKey);
+  }
+
+  private find(p: PackViewer, cellKey: string, refKey: string): PackOf | undefined {
     if (p.system === true || !p.charId || refKey.charCodeAt(0) !== 99 /* c */) return undefined;
     const world = this.deps.worldOf(p, cellKey);
     const e = this.deps.walkOf(p.charId, refKey) ?? this.deps.walkOf(world, refKey);
@@ -97,6 +142,7 @@ export class FollowerPacks {
   /** The walk's copy died in `at`: what each of its members finds on the body. Called before their `dead`
    *  facts are written. False = nobody ever looked into it: its holder has to be asked (then `read`). */
   bury(e: Pick<Escort, 'owner' | 'home' | 'refKey' | 'members'>, at: string, read?: FollowerPack['items']): boolean {
+    if (!read) this.settle({ owner: e.owner, home: e.home }, e.refKey);
     const had = read ? undefined : this.row(e.owner, e.refKey);
     const items = read ?? had?.items, own = read ?? had?.origin;
     if (!items || !own) return false;
@@ -195,6 +241,23 @@ export class FollowerPacks {
  *  not theirs to keep). */
 const spent = (doc: PlayerDoc, refKey: string, pack: FollowerPack): boolean =>
   pack.dead !== undefined && doc.facts?.[pack.home]?.[refKey]?.t !== 'dead';
+
+const held = (items: FollowerPack['items'], id: string): number => items.reduce((sum, i) => sum + (i.id.toLowerCase() === id ? i.n : 0), 0);
+/** `n` more (or fewer, the caller knows there are enough) of `id` in the list. */
+function add(items: FollowerPack['items'], id: string, n: number): void {
+  if (n > 0) {
+    const i = items.find((x) => x.id.toLowerCase() === id);
+    if (i) i.n += n; else items.push({ id, n });
+    return;
+  }
+  for (let k = items.length - 1; k >= 0 && n < 0; k--) {
+    const i = items[k]!;
+    if (i.id.toLowerCase() !== id) continue;
+    const off = Math.min(i.n, -n);
+    i.n -= off; n += off;
+    if (i.n === 0) items.splice(k, 1);
+  }
+}
 
 /** The peer's variant row: record id -> count. */
 export function packCounts(pack: FollowerPack): Record<string, number> {

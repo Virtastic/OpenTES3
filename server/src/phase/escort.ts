@@ -86,11 +86,13 @@ import { msg, type Msg } from '../l10n';
 import { randomBytes } from 'node:crypto';
 import { log } from '../log';
 import { metrics } from '../metrics';
+import { standing } from './layers';
 import type { CellFacts, Fact } from './facts';
 import type { ForeignOpts, Variant, VariantDeath, VariantStats } from './variants';
 import type { ForkPlayer } from './fork';
 
-const sameFact = (a: Fact | undefined, b: Fact | undefined): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** Finding 708: the same place and state; what each one's quests gave the NPC is no difference. */
+const sameFact = (a: Fact | undefined, b: Fact | undefined): boolean => JSON.stringify(standing(a) ?? null) === JSON.stringify(standing(b) ?? null);
 export const ESCORT_REFUSED_TEXT = msg('srv.escort.refused');
 export const ESCORT_GRACE_MS = 120_000;
 /** Finding 414: how long after a copy was lost, or a restart of the escort refused, before the next try. */
@@ -252,7 +254,7 @@ export class EscortForks {
         if (f?.t === 'forked') continue; // a fight, or a stale fork the next fork.ts sweep clears
         const still = w.at
           ? f?.t === 'moved' && f.cell === w.at.cell && f.pos[0] === w.at.x && f.pos[1] === w.at.y && f.pos[2] === w.at.z
-          : f === undefined;
+          : standing(f) === undefined;
         if (!still) { this.dropWait(p.charId, refKey); continue; } // the quest moved it on, or it died
         const at = w.at?.cell ?? w.home;
         const k = `${p.charId} ${refKey}`;
@@ -290,7 +292,7 @@ export class EscortForks {
     // under that world's key. By their own key the escort was refused ("no slot") as soon as the two
     // differed: the leader had killed somebody in this town once.
     const world = this.world(p.charId, cellKey);
-    const cur = this.deps.facts(world, home)?.[refKey];
+    const cur = standing(this.deps.facts(world, home)?.[refKey]); // finding 708: a gift is no absence
     const own = this.deps.facts(p.charId, home)?.[refKey];
     if (!sameFact(own, cur)) { // it stands otherwise in their own story: that one is not here
       this.count('refused');
@@ -401,7 +403,7 @@ export class EscortForks {
     if (!fact) return;
     for (const w of worlds) {
       if (e.members.includes(w) || this.of(w, e.refKey) || this.rejoin(e, w)) continue;
-      const has = this.deps.facts(w, e.home)?.[e.refKey];
+      const has = standing(this.deps.facts(w, e.home)?.[e.refKey]);
       if (has !== undefined && !this.holds(w, e.home, e.refKey, e.id)) continue; // a story of their own about the NPC
       e.members.push(w);
       (e.joined ??= new Set()).add(w);

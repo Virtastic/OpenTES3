@@ -89,6 +89,16 @@ export function standsAsShared(f: Fact | undefined, home: string): boolean {
   return layersOf(f).every((l) => l.t === 'invDelta' || l.t === 'lock' || (l.t === 'moved' && l.cell === home && l.id === undefined));
 }
 
+/** Finding 708: where and how the ref stands, whatever it carries and whatever its lock. */
+export const standing = (f: Fact | undefined): Fact | undefined => without(f, 'invDelta', 'lock');
+
+/** Finding 708: what a walk (phase/escort.ts) leaves of `was` when it writes `next`: the walk's own place
+ *  changes, what each character's quests gave the NPC stays with that character. */
+export function walked(was: Fact | undefined, next: Fact | undefined): Fact | undefined {
+  const rest = without(was, 'forked', 'moved');
+  return next === undefined ? rest : put(rest, next);
+}
+
 /** What a fight (phase/fork.ts) leaves of `was` when it writes `next`: its own layer changes, or death ends
  *  the rest; `undefined` takes the fight off again (finding 686: the quest's item is theirs again). */
 export function laid(was: Fact | undefined, next: Fact | undefined): Fact | undefined {

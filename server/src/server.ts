@@ -167,7 +167,7 @@ import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
 import { MovedIndex, hereRow, placedHere, placeOf, touchedDestinations } from './phase/relocate';
-import { laid } from './phase/layers';
+import { itemsOf, laid, walked, withItems } from './phase/layers';
 import type { VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
 import { FollowerPacks } from './phase/followerpack';
@@ -3734,8 +3734,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     online: () => roster.inWorld(),
     facts: (charId, cellKey) => factsOf(charId)?.[cellKey],
     allFacts: (charId) => playerStore.getCached(charId)?.facts,
-    writeFacts: (charIds, cellKey, refKey, fact, quiet, skipPlayerId) => charIds.map((c) => changeFact(c, cellKey, refKey,
-      fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey), skipPlayerId, quiet)).every(Boolean),
+    writeFacts: (charIds, cellKey, refKey, fact, quiet, skipPlayerId) => charIds.map((c) => {
+      const next = walked(factsOf(c)?.[cellKey]?.[refKey], fact); // finding 708
+      return changeFact(c, cellKey, refKey,
+        next ? () => setFact(playerStore, c, cellKey, refKey, next, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey), skipPlayerId, quiet);
+    }).every(Boolean),
     keyOf: (charId, cellKey) => phases.keyOf(charId, cellKey),
     wantedKeyOf: (charId, cellKey) => phases.wantedKeyOf(charId, cellKey),
     hasRoom: (cellKey) => phaseBudget.hasRoom(cellKey),
@@ -3779,6 +3782,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     update: (charId, fn) => playerStore.update(charId, fn, 'soon'),
     questItem: (id) => world.isQuestItem(id),
+    given: (charId, home, refKey) => itemsOf(factsOf(charId)?.[home]?.[refKey]),
+    setGiven: (charId, home, refKey, items) => {
+      const next = withItems(factsOf(charId)?.[home]?.[refKey], items);
+      changeFact(charId, home, refKey, next ? () => setFact(playerStore, charId, home, refKey, next, factCapOf(home)) : () => clearFact(playerStore, charId, home, refKey), undefined, true);
+    },
   });
   world.onEscortOrder = (p, home, cellKey, refKey, escort) => escorts.start(p.id, home, cellKey, refKey, escort);
   world.onEscortOrderEnd = (p, refKey, spoken) => escorts.orderOnEscorted(p.charId, refKey, spoken);
