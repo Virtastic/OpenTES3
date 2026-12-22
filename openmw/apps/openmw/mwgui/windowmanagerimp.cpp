@@ -2280,6 +2280,7 @@ namespace MWGui
         // Clear any stale deferred-skip flag so a skip requested outside a video (e.g. Esc in the
         // menu, or a JS omw_skip_video during gameplay) can't auto-skip THIS video on frame 1.
         g_videoSkipRequested.store(false);
+        mVideoStall.begin(); // finding 733: this movie's own count
         mVideoWidget->eventMouseButtonClick.clear();
         mVideoBackground->eventMouseButtonClick.clear();
 #endif
@@ -2401,20 +2402,9 @@ namespace MWGui
             // end-of-stream A/V clock stall) — that would hold this branch FOREVER with the last
             // movie frame blocking the viewport over a perfectly healthy game. If no new video
             // frame has been uploaded for 10 seconds, declare the video finished and tear down.
-            static std::size_t lastFrameCounter = ~static_cast<std::size_t>(0);
-            static double lastFrameTime = 0.0;
-            const double now = emscripten_get_now();
-            const std::size_t counter = mVideoWidget->getFrameCounter();
-            if (counter != lastFrameCounter || lastFrameTime == 0.0)
-            {
-                lastFrameCounter = counter;
-                lastFrameTime = now;
-            }
-            if (now - lastFrameTime < 10000.0)
+            if (!mVideoStall.stalled(mVideoWidget->getFrameCounter(), emscripten_get_now()))
                 return; // still playing; Engine::frame renders the GUI this tick
             printf("updateVideoPlayback: no video frame for 10s — force-ending stalled video\n");
-            lastFrameCounter = ~static_cast<std::size_t>(0);
-            lastFrameTime = 0.0;
         }
 
         // Finished (or skipped): same teardown as the native blocking loop.
