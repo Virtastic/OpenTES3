@@ -1553,7 +1553,7 @@ local function scriptNotesTick()
         local rok, rerr = pcall(quests.reportScriptRuns, now)
         if not rok then print('[mp] entry quests.reportScriptRuns failed: ' .. tostring(rerr)) end
     end
-    if fx then fx.flushPoses(now) end
+    if fx then fx.flushPoses(now); fx.easePoses(now) end
     if #pendingNotes == 0 then return end
     local sec = math.floor(core.getRealTime())
     if sec ~= noteSendSec then noteSendSec, noteSendCount = sec, 0 end

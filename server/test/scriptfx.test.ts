@@ -158,3 +158,17 @@ test('ScriptFx: bounded per cell (the oldest pose is forgotten)', () => {
   assert.equal(r.fx.poses.get(CELL)!.size, ScriptFx.MAX_KEPT_PER_CELL);
   assert.equal(r.fx.poses.get(CELL)!.has('c:1:0'), false);
 });
+
+// OT3-1063 finding 731: how long the peer's script took for it goes with the pose, so the viewers' copy turns in that time.
+test('ScriptFx: a pose says how long the turn took to those who saw it, not to a later entrant', () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const turned = (t: number) => L({ ref: GATE, cellKey: CELL, x: 100, y: 200, z: 30, rotX: 1, rotY: 0, rotZ: 1.5, t });
+  r.fx.handle(r.peer, 'ObjectPose', turned(1.96));
+  assert.equal(a.sent[0]!.body.t, 1.96);
+  r.fx.handle(r.peer, 'ObjectPose', turned(900));
+  assert.equal(a.sent[1]!.body.t, 3, 'bounded');
+  const c = r.add(9, 'Caius');
+  r.fx.replay(c, CELL);
+  assert.equal('t' in c.sent[0]!.body, false, 'a room walked into shows the gate as it stands');
+});

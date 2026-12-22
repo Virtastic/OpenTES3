@@ -122,7 +122,9 @@ export class ScriptFx {
     if (!this.allow(cellKey)) return this.count('ObjectPose', 'rate');
     const out = { ...objRefToJs(ref), cellKey, x, y, z, rotX, rotY, rotZ };
     this.keep(this.poses, cellKey, ref.key, out);
-    this.deps.relay(cellKey, player.id, 'ObjectPose', out, ref.key);
+    // Finding 731: how long the script took over it (s). Those who see it turn it in that time; the kept one has none.
+    const took = finite(body.get('t'));
+    this.deps.relay(cellKey, player.id, 'ObjectPose', took !== undefined && took > 0 ? { ...out, t: Math.min(3, took) } : out, ref.key);
     log('debug', 'world.script_pose', { cellKey, key: ref.key, script: str(body.get('script'), 64) ?? null });
     return this.count('ObjectPose', 'relayed');
   }

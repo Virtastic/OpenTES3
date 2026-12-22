@@ -23340,7 +23340,7 @@ do
   local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('the note poller settles poses before the meter and routes the fx kinds',
     av:find('elseif fx and fx.take(n, now) then -- taken by scriptfx', 1, true) ~= nil
-    and av:find('objects.scriptfx.onNote(n) -- OT3-307', 1, true) ~= nil and av:find('if fx then fx.flushPoses(now) end', 1, true) ~= nil)
+    and av:find('objects.scriptfx.onNote(n) -- OT3-307', 1, true) ~= nil and av:find('if fx then fx.flushPoses(now); fx.easePoses(now) end', 1, true) ~= nil)
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('the player script shows a script message', pl:find('MP_ScriptMessage = function(data)', 1, true) ~= nil)
 
@@ -23431,6 +23431,34 @@ do
   check('a client snaps its copy of the gate to the pose, angles composed X then Y then Z',
     t and t.obj == gate and t.cell == 'balmora, x' and t.pos.x == 1 and t.pos.z == 3
     and t.rot[1][1][1] == 'X' and t.rot[1][1][2] == 1.92 and t.rot[1][2][1] == 'Y' and t.rot[2][1] == 'Z' and t.rot[2][2] == 1.5)
+  -- Finding 731: a gate that took the peer 2 s to turn is turned here in 2 s, not in one jump.
+  do
+    local n0 = #teleports
+    local z0 = 0
+    local slow = { id = 'arkn_door00', isValid = function() return true end, position = { x = 10, y = 20, z = 30 },
+      rotation = { getAnglesZYX = function() return z0, 0, 0 end } }
+    local function zOf(t) return t.rot[2][2] end
+    fx.handlers.MP_ObjectPose({ ref = slow, cellKey = '0,-2', x = 10, y = 20, z = 30, rotX = 0, rotY = 0, rotZ = -0.4, t = 2 })
+    local at0 = #teleports
+    if fx.easePoses then
+      local t0 = env.core.getRealTime()
+      fx.easePoses(t0 + 0.5); fx.easePoses(t0 + 1); fx.easePoses(t0 + 2.1); fx.easePoses(t0 + 2.2)
+    end
+    check('finding 731: a slow gate does not jump when its pose comes', at0 == n0, tostring(at0 - n0))
+    check('finding 731: it turns on the way and ends at the pose the peer gave', #teleports == n0 + 3
+      and math.abs(zOf(teleports[n0 + 1]) + 0.1) < 1e-6 and math.abs(zOf(teleports[n0 + 2]) + 0.2) < 1e-6
+      and zOf(teleports[n0 + 3]) == -0.4, tostring(#teleports - n0))
+    -- The long way round is never taken, and a turn about two axes at once jumps as before.
+    z0 = -0.4
+    fx.handlers.MP_ObjectPose({ ref = slow, cellKey = '0,-2', x = 10, y = 20, z = 30, rotX = 0, rotY = 0, rotZ = -0.4 + 2 * math.pi - 0.2, t = 1 })
+    if fx.easePoses then fx.easePoses(env.core.getRealTime() + 0.5) end
+    check('finding 731: the short way round', math.abs(zOf(teleports[#teleports]) - 2 * math.pi + 0.5) < 1e-6, tostring(zOf(teleports[#teleports])))
+    if fx.easePoses then fx.easePoses(env.core.getRealTime() + 5) end
+    local n1 = #teleports
+    fx.handlers.MP_ObjectPose({ ref = slow, cellKey = '0,-2', x = 10, y = 20, z = 30, rotX = 1, rotY = 0, rotZ = 1, t = 1 })
+    check('finding 731: two axes at once: as it was, at once', #teleports == n1 + 1 and zOf(teleports[#teleports]) == 1)
+    for i = #teleports, 2, -1 do teleports[i] = nil end
+  end
   fx.handlers.MP_ObjectPose({ ref = gate, x = 'bad' })
   check('a malformed pose is ignored', #teleports == 1)
   fx.handlers.MP_ScriptSound({ ref = gate, mode = 'once', sound = 'Door Creaky Open', volume = 1, pitch = 1 })

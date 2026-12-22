@@ -7,7 +7,7 @@
 --   pose        a script turned or moved an object (bardoor's Rotate, a lever's Move). The
 --               engine keeps the latest pose per ref; this module waits until the object has
 --               stood still for POSE_SETTLE_S and sends ONE ObjectPose with the pose it came to
---               rest at -- never a message per frame. Clients snap their copy to it.
+--               rest at -- never a message per frame. Clients turn their copy to it in the time it took.
 --   sound3d / soundloop / soundstop   a sound on an object: ScriptSound, played on every
 --               client's copy of that object (a loop restarted every frame by a headless
 --               GetSoundPlaying goes out once per LOOP_REFRESH_S).
@@ -123,7 +123,8 @@ function M.flushPoses(now)
             local n = p.n
             if valid(p.obj) then
                 deps.sendAddressed('ObjectPose', p.obj, { cellKey = n.cellKey, x = n.x, y = n.y or 0, z = n.z or 0,
-                    rotX = num(n.rotX, 0), rotY = num(n.rotY, 0), rotZ = num(n.rotZ, 0), script = n.script })
+                    rotX = num(n.rotX, 0), rotY = num(n.rotY, 0), rotZ = num(n.rotZ, 0), script = n.script,
+                    t = p.at > p.since and p.at - p.since or nil }) -- finding 731: how long it took (nil: one jump)
             end
         end
     end
@@ -138,15 +139,65 @@ end
 
 M.handlers = {}
 
+local easing = {} -- obj.id -> { obj, cellKey, from, to, at, took }: a copy on its way (finding 731)
+local function place(obj, cellKey, p)
+    local ok, rot = pcall(M.rotationOf, p[4], p[5], p[6])
+    if ok then deps.teleport(obj, deps.cellArgFor(cellKey), util.vector3(p[1], p[2], p[3]), nil, { rotation = rot }) end
+end
+
 M.handlers.MP_ObjectPose = function(data)
     if mp.isSystem() then return end
     local x, y, z = tonumber(data.x), tonumber(data.y), tonumber(data.z)
     if not (x and y and z) then return end
     local obj = deps.resolveBody(data)
     if not obj then return end
-    local ok, rot = pcall(M.rotationOf, num(data.rotX, 0), num(data.rotY, 0), num(data.rotZ, 0))
-    if not ok then return end
-    deps.teleport(obj, deps.cellArgFor(data.cellKey), util.vector3(x, y, z), nil, { rotation = rot })
+    local to = { x, y, z, num(data.rotX, 0), num(data.rotY, 0), num(data.rotZ, 0) }
+    local took = num(data.t, 0, 0, 3)
+    if took >= 0.1 and obj.id then
+        local from = M.wayTo(obj, to)
+        if from then
+            easing[obj.id] = { obj = obj, cellKey = data.cellKey, from = from, to = to, at = core.getRealTime(), took = took }
+            return
+        end
+    end
+    if obj.id then easing[obj.id] = nil end
+    place(obj, data.cellKey, to)
+end
+
+-- Finding 731: A GATE TURNS, IT DOES NOT JUMP. A turn of 23 s came as one jump every 2 s (Arkngthand's doors),
+-- a bar door as one jump after it had stopped. The copy goes from where it is to the pose in the time the
+-- peer's script took. Where it is now, its angles written so that each goes the short way; nil when more than one
+-- of them changes (two sets of three angles can mean one rotation: the way between them could be any).
+function M.wayTo(obj, to)
+    local ok, from = pcall(function()
+        local p = obj.position
+        local az, ay, ax = obj.rotation:getAnglesZYX()
+        return { p.x, p.y, p.z, ax, ay, az }
+    end)
+    if not ok then return nil end
+    local turns = 0
+    for i = 4, 6 do
+        local d = (to[i] - from[i] + math.pi) % (2 * math.pi) - math.pi
+        if math.abs(d) > 0.02 then turns = turns + 1 end
+        from[i] = to[i] - d
+    end
+    return turns <= 1 and from or nil
+end
+
+-- Every frame on a client.
+function M.easePoses(now)
+    for id, e in pairs(easing) do
+        local k = (now - e.at) / e.took
+        if k >= 1 or not valid(e.obj) then easing[id] = nil end
+        if valid(e.obj) then
+            local at = e.to
+            if k < 1 then
+                at = {}
+                for i = 1, 6 do at[i] = e.from[i] + (e.to[i] - e.from[i]) * math.max(0, k) end
+            end
+            place(e.obj, e.cellKey, at)
+        end
+    end
 end
 
 M.handlers.MP_ScriptSound = function(data)
