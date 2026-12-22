@@ -1,6 +1,12 @@
 # WebGPU per-cell pipeline prewarm and a shipped baseline list (OT3-1065 pass 315)
 
-Notes only; nothing here is applied. Read at `ce5bbdd94`. Follows `webgpu-pipeline-prewarm-plan.md`
+**Status 2026-12-22 (OT3-1836):** G3, G4 and the shared limiter (section 6) are built: the list is keyed by
+`wgsl/content.hash` (written by `wgsl-bake.mjs`), holds 256 entries with the least recently seen out first, an
+entry unused for 8 sessions goes, and lists of other shaders are removed on save. The draws' own async
+creations count in the prewarm's limit of 8 but are never queued behind it. Per-cell tags (G1, G2) and the
+shipped baseline (G5) are still notes.
+
+The rest of this note is as written at `ce5bbdd94`. Follows `webgpu-pipeline-prewarm-plan.md`
 section 5 ("per cell"), which OT3-1789 (`38c892614`) and OT3-1792 (`1cb6e8cc3`) left open.
 
 ## 1. What we have now (OT3-1789 + OT3-1792, hotfix 15, unproven: s1714)

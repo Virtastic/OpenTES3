@@ -542,7 +542,7 @@ test('OT3-1789: first-sight pipelines past the per-frame sync budget compile wit
   const sa = scene.slice(scene.indexOf('void startAsync('), scene.indexOf('struct PendingPipeline'));
   srcMatch(sa, /cb\.mode = WGPUCallbackMode_AllowSpontaneous;/);
   srcMatch(sa, /wgpuDeviceCreateRenderPipelineAsync\(/);
-  srcMatch(pf, /if \(p == nullptr\) \/\/ OT3-1789/); // a pending entry is not memoised
+  srcMatch(pf, /if \(slot\.pipeline == nullptr\) \/\/ OT3-1789/); // a pending entry is not memoised
   // Exactly one sync creation site in the scene (post/gui pipelines live elsewhere, a few total).
   assert.equal(scene.split('wgpuDeviceCreateRenderPipeline(').length - 1, 1);
   // A pending primitive is skipped and the draw is not recorded (it would replay as skipped).

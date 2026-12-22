@@ -204,7 +204,7 @@ test('OT3-983: a draw of unchanged geometry reuses its layout, the pipeline key 
   // (5e0d6f72 follow-up: into kept capacity, PipelineKey::encodeInto, not a fresh vector.)
   assert.equal((pipe.match(/\.encode(Into)?\(/g) ?? []).length, 1);
   srcNoMatch(pipe, /key\.hash\(\)|k == key\b/);
-  srcMatch(pipe, /if \(k == scratchKeyBytes\)/);
+  srcMatch(pipe, /if \(slot\.key == scratchKeyBytes\)/);
   // The previous draw's modules and program, keyed by both shader ids and the clip variant;
   // forgotten with any OSG object (a new shader can reuse the address).
   srcMatch(draw, /pm\.vsId == draw\.vertex\.id && pm\.fsId == draw\.fragment\.id\s*&& pm\.clip == clipHw/);
@@ -422,7 +422,7 @@ test('OT3-983 (5e0d6f72 follow-up): a cached geometry keeps its pipeline attribu
   const pipe = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)');
   srcMatch(pipe, /key\.encodeInto\(scratchKeyBytes\);\s*if \(const WGPURenderPipeline\* last = lastPipeline\.get\(scratchKeyBytes\)\)/);
   assert.ok(pipe.indexOf('lastPipeline.get(') < pipe.indexOf('wordHash('), 'the memo before the hash'); // OT3-1029: 8 bytes a step
-  assert.equal((pipe.match(/lastPipeline\.remember\(scratchKeyBytes, p\);/g) ?? []).length, 2, 'found and created');
+  assert.equal((pipe.match(/lastPipeline\.remember\(scratchKeyBytes, (slot\.pipeline|p)\);/g) ?? []).length, 2, 'found and created');
   srcNoMatch(scene, /scratchKeyBytes = key\.encode\(\);/);
   // Counted on the perf line and in __omwWgpuPerf.
   const end = body(scene, 'void Scene::endFrame()');

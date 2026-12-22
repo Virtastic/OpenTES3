@@ -880,24 +880,53 @@ namespace OmwWgpu
     // pipeline descriptor.
     bool decodePipelineKey(const std::uint8_t* data, std::size_t size, PipelineKey& out);
 
-    // OT3-1792: the loading-screen pipeline prewarm. Every pipeline the scene creates is recorded
-    // (its two module paths plus its encoded key) and kept in localStorage per engine version; the
-    // next boot starts createRenderPipelineAsync for each recorded key as soon as the device is up,
-    // and the loading screen stays up (at most kPrewarmHoldMs) until they have landed, so the first
-    // visible frames find their pipelines instead of skipping the draws (OT3-1789) for a few frames.
+    // OT3-1792: the loading-screen pipeline prewarm. Every pipeline the scene draws with is recorded
+    // (its two module paths plus its encoded key) and kept in localStorage; the next boot starts
+    // createRenderPipelineAsync for each recorded key as soon as the device is up, and the loading
+    // screen stays up (at most kPrewarmHoldMs) until they have landed, so the first visible frames find
+    // their pipelines instead of skipping the draws (OT3-1789) for a few frames.
     // Only exact recorded keys are compiled: no new permutations.
     struct PrewarmEntry
     {
         std::string vertexPath, fragmentPath;
         std::vector<std::uint8_t> key; // PipelineKey::encode bytes
+        std::uint32_t seen = 0; // OT3-1836: the last session that drew with it (PrewarmList::session)
     };
-    constexpr std::size_t kPrewarmMaxEntries = 192; // the logs show at most ~90 per session
-    constexpr std::size_t kPrewarmInFlight = 8; // async creations started at once
+    constexpr std::size_t kPrewarmMaxEntries = 256;
+    constexpr std::uint32_t kPrewarmKeepSessions = 8; // an entry no session drew with for longer is dropped
+    constexpr std::size_t kPrewarmInFlight = 8; // async creations in flight, the draws' own (OT3-1789) included
     constexpr double kPrewarmHoldMs = 3000.0; // the longest the loading screen waits for it
-    // One record per line: "<vs path>\t<fs path>\t<key hex>\n".
+    // OT3-1836: the version of the stored list: its text and PipelineKey::encodeInto's bytes. Bump it when
+    // either changes (scene_logic_test pins the encoding).
+    constexpr int kPrewarmFormat = 2;
+    // OT3-1836: the localStorage name of the list. `stamp` is wgsl/content.hash (wgsl-bake.mjs: the hash of
+    // every baked module), so a new engine with the same shaders keeps the list; without one, the engine version.
+    inline constexpr const char* kPrewarmStoragePrefix = "omw.wgpu.prewarm/";
+    std::string prewarmStorageKey(const std::string& stamp, const std::string& engineVersion);
+    // One record per line: "<vs path>\t<fs path>\t<key hex>\t<last session>\n".
     std::string formatPrewarmLine(const PrewarmEntry& e);
     // Parses a stored list: malformed lines and duplicates are dropped, at most `maxEntries` kept.
     std::vector<PrewarmEntry> parsePrewarmList(const std::string& text, std::size_t maxEntries = kPrewarmMaxEntries);
+    // OT3-1836: the recorded list. Before, it was seeded with the old list and froze when full: keys of a
+    // tier or area the player left stayed for good and new ones were never stored.
+    class PrewarmList
+    {
+    public:
+        // Reads the stored text and opens the next session. entries(): most recently drawn with first.
+        void load(const std::string& text);
+        // A pipeline this session drew with. A new one takes the place of the least recently seen when the
+        // list is full. True when the stored text changed.
+        bool use(const std::string& vertexPath, const std::string& fragmentPath, const std::vector<std::uint8_t>& key);
+        // A recorded key that failed to compile. True when it was there.
+        bool drop(const std::vector<std::uint8_t>& key);
+        std::string text() const; // "#<session>\n", then the records
+        const std::vector<PrewarmEntry>& entries() const { return mEntries; }
+        std::uint32_t session() const { return mSession; }
+
+    private:
+        std::vector<PrewarmEntry> mEntries;
+        std::uint32_t mSession = 1;
+    };
     struct PrewarmState
     {
         enum Phase : int
@@ -915,10 +944,11 @@ namespace OmwWgpu
             started = done = failed = 0;
             phase = n ? Running : Ready;
         }
-        // How many more to start now (keeps at most kPrewarmInFlight in flight).
-        std::size_t toStart() const
+        // How many more to start now (keeps at most kPrewarmInFlight in flight). OT3-1836: `drawsWaiting` is
+        // the async creations draws are waiting for (OT3-1789): they start at once and the prewarm makes room.
+        std::size_t toStart(std::size_t drawsWaiting = 0) const
         {
-            const std::size_t inFlight = started - done;
+            const std::size_t inFlight = started - done + drawsWaiting;
             if (started >= total || inFlight >= kPrewarmInFlight)
                 return 0;
             return std::min(total - started, kPrewarmInFlight - inFlight);

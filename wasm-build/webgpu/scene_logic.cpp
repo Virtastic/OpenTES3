@@ -6,6 +6,7 @@
 #include "scene_logic.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <set>
@@ -2056,8 +2057,27 @@ namespace OmwWgpu
             line += hex[b >> 4];
             line += hex[b & 15];
         }
-        line += '\n';
+        line += '\t' + std::to_string(e.seen) + '\n';
         return line;
+    }
+
+    namespace
+    {
+        // Digits only: a damaged number reads as 0 (never seen), so it goes first.
+        std::uint32_t parseSession(std::string_view s)
+        {
+            std::uint32_t v = 0;
+            const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+            return r.ec == std::errc() && r.ptr == s.data() + s.size() ? v : 0;
+        }
+    }
+
+    std::string prewarmStorageKey(const std::string& stamp, const std::string& engineVersion)
+    {
+        std::string id = stamp.substr(0, stamp.find_first_of("\r\n \t"));
+        if (id.empty() || id.find_first_not_of("0123456789abcdef") != std::string::npos)
+            id = engineVersion.empty() ? "dev" : engineVersion;
+        return kPrewarmStoragePrefix + std::to_string(kPrewarmFormat) + "-" + id;
     }
 
     std::vector<PrewarmEntry> parsePrewarmList(const std::string& text, std::size_t maxEntries)
@@ -2081,14 +2101,16 @@ namespace OmwWgpu
             pos = eol + 1;
             const std::size_t t1 = line.find('\t');
             const std::size_t t2 = t1 == std::string::npos ? t1 : line.find('\t', t1 + 1);
-            if (t2 == std::string::npos || t1 == 0 || t2 == t1 + 1 || line.find('\t', t2 + 1) != std::string::npos)
+            const std::size_t t3 = t2 == std::string::npos ? t2 : line.find('\t', t2 + 1);
+            if (t3 == std::string::npos || t1 == 0 || t2 == t1 + 1 || line.find('\t', t3 + 1) != std::string::npos)
                 continue;
-            const std::string hexs = line.substr(t2 + 1);
+            const std::string hexs = line.substr(t2 + 1, t3 - t2 - 1);
             if (hexs.empty() || hexs.size() % 2)
                 continue;
             PrewarmEntry e;
             e.vertexPath = line.substr(0, t1);
             e.fragmentPath = line.substr(t1 + 1, t2 - t1 - 1);
+            e.seen = parseSession(std::string_view(line).substr(t3 + 1));
             bool good = true;
             for (std::size_t i = 0; i < hexs.size() && good; i += 2)
             {
@@ -2104,6 +2126,57 @@ namespace OmwWgpu
                 continue;
             out.push_back(std::move(e));
         }
+        return out;
+    }
+
+    void PrewarmList::load(const std::string& text)
+    {
+        const std::uint32_t last
+            = !text.empty() && text[0] == '#' ? parseSession(std::string_view(text).substr(1, text.find('\n') - 1)) : 0;
+        mSession = last + 1;
+        mEntries = parsePrewarmList(text);
+        for (PrewarmEntry& e : mEntries)
+            e.seen = std::min(e.seen, last);
+        mEntries.erase(std::remove_if(mEntries.begin(), mEntries.end(),
+                           [&](const PrewarmEntry& e) { return mSession - e.seen > kPrewarmKeepSessions; }),
+            mEntries.end());
+        std::stable_sort(mEntries.begin(), mEntries.end(),
+            [](const PrewarmEntry& a, const PrewarmEntry& b) { return a.seen > b.seen; });
+    }
+
+    bool PrewarmList::use(
+        const std::string& vertexPath, const std::string& fragmentPath, const std::vector<std::uint8_t>& key)
+    {
+        for (PrewarmEntry& e : mEntries)
+            if (e.key == key) // the key holds both modules
+                return std::exchange(e.seen, mSession) != mSession;
+        if (mEntries.size() >= kPrewarmMaxEntries)
+        {
+            const auto oldest = std::min_element(mEntries.begin(), mEntries.end(),
+                [](const PrewarmEntry& a, const PrewarmEntry& b) { return a.seen < b.seen; });
+            if (oldest->seen == mSession)
+                return false; // this session alone fills it: what it drew with first is what a boot needs
+            mEntries.erase(oldest);
+        }
+        mEntries.push_back({ vertexPath, fragmentPath, key, mSession });
+        return true;
+    }
+
+    bool PrewarmList::drop(const std::vector<std::uint8_t>& key)
+    {
+        const auto it = std::find_if(
+            mEntries.begin(), mEntries.end(), [&](const PrewarmEntry& e) { return e.key == key; });
+        if (it == mEntries.end())
+            return false;
+        mEntries.erase(it);
+        return true;
+    }
+
+    std::string PrewarmList::text() const
+    {
+        std::string out = "#" + std::to_string(mSession) + "\n";
+        for (const PrewarmEntry& e : mEntries)
+            out += formatPrewarmLine(e);
         return out;
     }
 

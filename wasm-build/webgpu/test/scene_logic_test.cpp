@@ -2026,19 +2026,130 @@ int main()
         k.fragmentModule = fnv1a64(e.fragmentPath);
         e.key = k.encode();
         const std::string line = formatPrewarmLine(e);
-        CHECK(line.back() == '\n' && std::count(line.begin(), line.end(), '\t') == 2);
+        CHECK(line.back() == '\n' && std::count(line.begin(), line.end(), '\t') == 3);
         PrewarmEntry e2 = e;
         k.sampleCount = 4;
         e2.key = k.encode();
         const std::string line2 = formatPrewarmLine(e2);
         PrewarmEntry wrongPath = e;
         wrongPath.vertexPath = "other.vert.wgsl"; // the key's module hash names another file
-        const std::string text = line + "garbage\n" + line + "a\tb\tzz\n" + formatPrewarmLine(wrongPath) + "\n" + line2;
+        const std::string text = line + "garbage\n" + line + "a\tb\tzz\t1\n" + formatPrewarmLine(wrongPath) + "\n" + line2;
         const auto list = parsePrewarmList(text);
         CHECK(list.size() == 2);
         CHECK(list.size() == 2 && list[0].key == e.key && list[1].key == e2.key && list[1].vertexPath == e.vertexPath);
         CHECK(parsePrewarmList(text, 1).size() == 1);
         CHECK(parsePrewarmList("").empty());
+    });
+
+    run("OT3-1836: the prewarm list is kept per shader content, not per engine build", [] {
+        CHECK(prewarmStorageKey("0123456789abcdef\n", "eng1") == prewarmStorageKey("0123456789abcdef", "eng2"));
+        CHECK(prewarmStorageKey("0123456789abcdef", "e") != prewarmStorageKey("0123456789abcde0", "e"));
+        CHECK(prewarmStorageKey("0123456789abcdef", "e").rfind("omw.wgpu.prewarm/2-", 0) == 0);
+        CHECK(prewarmStorageKey("", "eng1") == "omw.wgpu.prewarm/2-eng1"); // no stamp in the bake
+        CHECK(prewarmStorageKey("<html>", "eng1") == "omw.wgpu.prewarm/2-eng1");
+        CHECK(prewarmStorageKey("", "") == "omw.wgpu.prewarm/2-dev");
+        // The stored bytes are PipelineKey::encode: a change there needs a new kPrewarmFormat.
+        PipelineKey k;
+        k.vertexModule = 1;
+        k.fragmentModule = 2;
+        k.attributes.push_back({ 3, VertexFormat::Float32x2, PerDrawBuffer, 12, 32 });
+        k.stripIndexFormat = IndexFormat::Uint16;
+        k.state.blend = true;
+        k.state.depthBias = -3;
+        k.depthFormat = TexFormat::Depth32Float;
+        const std::vector<std::uint8_t> b = k.encode();
+        CHECK(kPrewarmFormat == 2);
+        CHECK_EQ(fnv1a64(b.data(), b.size()), 955903805787400235ull);
+    });
+
+    run("OT3-1836: a full prewarm list lets go of what was drawn with longest ago; sessions age it", [] {
+        auto key = [](unsigned i) {
+            PipelineKey k;
+            k.vertexModule = fnv1a64("a.vert.wgsl");
+            k.fragmentModule = fnv1a64("a.frag.wgsl");
+            k.state.depthBias = static_cast<int>(i);
+            return k.encode();
+        };
+        auto use = [&](PrewarmList& l, unsigned i) { return l.use("a.vert.wgsl", "a.frag.wgsl", key(i)); };
+        auto has = [&](const PrewarmList& l, unsigned i) {
+            for (const PrewarmEntry& e : l.entries())
+                if (e.key == key(i))
+                    return true;
+            return false;
+        };
+        PrewarmList a;
+        a.load("");
+        CHECK(a.entries().empty() && a.session() == 1);
+        CHECK(use(a, 0));
+        CHECK(!use(a, 0)); // once a session is enough to know
+        for (unsigned i = 1; i < kPrewarmMaxEntries; ++i)
+            CHECK(use(a, i));
+        CHECK(a.entries().size() == 256);
+        CHECK(!use(a, 1000)); // one session's own keys do not push each other out
+        CHECK(a.entries().size() == 256 && !has(a, 1000) && has(a, 0));
+
+        // the next boot draws with some of them and meets new ones
+        PrewarmList b;
+        b.load(a.text());
+        CHECK(b.session() == 2 && b.entries().size() == 256);
+        for (unsigned i = 0; i < 200; ++i)
+            CHECK(use(b, i)); // seen again: worth a save
+        for (unsigned i = 1000; i < 1010; ++i)
+            CHECK(use(b, i));
+        CHECK(b.entries().size() == 256);
+        for (unsigned i = 0; i < 200; ++i)
+            CHECK(has(b, i));
+        for (unsigned i = 1000; i < 1010; ++i)
+            CHECK(has(b, i));
+        CHECK(b.drop(key(1000)) && !b.drop(key(1000)) && !has(b, 1000)); // it failed to compile
+
+        // boot order: the last session's keys first
+        PrewarmList c;
+        c.load(b.text());
+        CHECK(c.session() == 3 && c.entries().size() == 255);
+        bool older = false, ordered = true;
+        for (const PrewarmEntry& e : c.entries())
+        {
+            older = older || e.seen == 1;
+            ordered = ordered && (e.seen == (older ? 1u : 2u));
+        }
+        CHECK(ordered && older && c.entries().front().seen == 2);
+
+        // a key no session draws with goes after eight
+        PrewarmList d;
+        std::string text = b.text();
+        for (int n = 0; n < 9; ++n)
+        {
+            d.load(text);
+            use(d, 5);
+            text = d.text();
+        }
+        CHECK(d.session() == 11 && d.entries().size() == 1 && has(d, 5));
+
+        // damaged text: no session line, a session from the future, a number that is none
+        PrewarmList e;
+        std::string line = formatPrewarmLine({ "a.vert.wgsl", "a.frag.wgsl", key(1), 77 });
+        e.load(line);
+        CHECK(e.session() == 1 && e.entries().size() == 1 && e.entries()[0].seen == 0);
+        e.load("#5\n" + line);
+        CHECK(e.session() == 6 && e.entries().size() == 1 && e.entries()[0].seen == 5);
+        e.load("#5\n" + line.substr(0, line.size() - 3) + "x\n");
+        CHECK(e.entries().size() == 1 && e.entries()[0].seen == 0);
+        e.load("#zz\n");
+        CHECK(e.session() == 1 && e.entries().empty());
+    });
+
+    run("OT3-1836: a pipeline a draw waits for goes before the prewarm's, in one limit", [] {
+        PrewarmState st;
+        st.begin(20);
+        CHECK(st.toStart(3) == kPrewarmInFlight - 3);
+        for (int i = 0; i < 4; ++i)
+            st.onStarted();
+        CHECK(st.toStart(3) == 1);
+        CHECK(st.toStart(4) == 0);
+        CHECK(st.toStart(40) == 0); // a burst of draws: the prewarm waits, it never wraps around
+        st.onDone(true);
+        CHECK(st.toStart(4) == 1);
     });
 
     run("OT3-1792: the prewarm keeps at most 8 in flight and holds the loading screen at most 3 s", [] {

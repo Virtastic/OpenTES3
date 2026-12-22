@@ -39,7 +39,8 @@ test('s1711-s1716: one scenario per id', { skip }, () => {
 test('s1711-s1716: the probes and lines they read exist in the sources', { skip }, () => {
   const scene = readFileSync(SCENE, 'utf8'), dev = readFileSync(DEVICE, 'utf8'), page = readFileSync(PAGE, 'utf8'), lua = readFileSync(GLOBAL, 'utf8');
   for (const fn of ['omw_wgpu_last_draws', 'omw_wgpu_pipelines_async', 'omw_wgpu_prewarm']) assert.match(scene, new RegExp(`EMSCRIPTEN_KEEPALIVE double ${fn}\\(`), fn);
-  assert.match(scene, /localStorage\.setItem\("omw\.wgpu\.prewarm\/"/);
+  assert.match(scene, /localStorage\.setItem\(mine, /);
+  assert.match(readFileSync(join(ROOT, 'wasm-build', 'webgpu', 'scene_logic.hpp'), 'utf8'), /kPrewarmStoragePrefix = "omw\.wgpu\.prewarm\/"/);
   assert.match(scene, /\[\?&\]wgprewarm=0/);
   assert.match(scene, /missModules: \$0, missTextures: \$1/);
   assert.match(dev, /\[gpu\] limits: maxTextureDimension2D=%u \(adapter %u\)/);

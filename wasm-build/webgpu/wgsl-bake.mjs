@@ -498,6 +498,18 @@ export function downloadCost(outDir, ok) {
   return sum;
 }
 
+// OT3-1836: the hash of every module the engine can load (the bake and the hand-written templates), written
+// as wgsl/out/content.hash. The bridge keeps its pipeline prewarm list under it, so a new engine build with
+// the same shaders starts warm.
+export function contentHash(dirs) {
+  const h = createHash('sha256');
+  for (const dir of dirs) {
+    if (!existsSync(dir)) continue;
+    for (const f of readdirSync(dir).filter((x) => /\.wgsl(\.reflect)?$/.test(x)).sort()) h.update(`${f}\0`).update(readFileSync(join(dir, f))).update('\0');
+  }
+  return h.digest('hex').slice(0, 16);
+}
+
 // OT3-1801: the bridge's nearest-key index (scene_logic FallbackIndex): '<set>\t<hash16>\t<key>' per
 // translated ShaderManager source, so a missed key can fall back to a baked one of the same set.
 export function fallbackIndexText(keyIndex = [], ok = []) {
@@ -530,9 +542,8 @@ function main(argv) {
       return 2;
     }
     mkdirSync(outDir, { recursive: true });
-    mkdirSync(outDir, { recursive: true });
     for (const f of readdirSync(outDir)) { // no module of an older bake survives
-      if (/\.wgsl(\.reflect)?$|^manifest\.json$|^fallback\.idx$/.test(f)) rmSync(join(outDir, f));
+      if (/\.wgsl(\.reflect)?$|^manifest\.json$|^fallback\.idx$|^content\.hash$/.test(f)) rmSync(join(outDir, f));
     }
     const r = bake(corpus, tools, outDir);
     failed = r.failed;
@@ -544,6 +555,7 @@ function main(argv) {
     };
     writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 1) + '\n');
     writeFileSync(join(outDir, 'fallback.idx'), fallbackIndexText(corpus.keyIndex, r.ok));
+    writeFileSync(join(outDir, 'content.hash'), `${contentHash([outDir, join(HERE, 'wgsl', 'templates')])}\n`);
     console.log(`translated ${r.ok.length}/${corpus.sources.length} (+${r.ok.filter((o) => o.clip).length} clip-distances variants): ${size.wgsl} bytes of WGSL (${size.wgslBrotli} brotli), ` +
       `${size.reflect} bytes of .reflect (${size.reflectBrotli} brotli), ${(corpus.programs || []).length} programs checked -> ${outDir}`);
   }

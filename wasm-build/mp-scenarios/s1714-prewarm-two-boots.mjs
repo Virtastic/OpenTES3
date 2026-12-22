@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s1714 (OT3-1792, hotfix 15 WebGPU proof, docs/graphics-overhaul/hotfix15-webgpu-proof.md section 3):
 // THE LOADING-SCREEN PIPELINE PREWARM, TWO BOOTS OF ONE PROFILE. Every WebGPU pipeline made is
-// recorded in localStorage ('omw.wgpu.prewarm/<engine version>', saved at most every 2 s); the next
+// recorded in localStorage ('omw.wgpu.prewarm/2-<WGSL content hash>', saved at most every 2 s); the next
 // boot decodes the list and creates those pipelines with createRenderPipelineAsync from the first
 // scene frame while the loading screen holds (at most 3 s), so the first visible frames find their
 // pipelines instead of deferring draws (OT3-1789 pop-in).
@@ -63,9 +63,9 @@ export default async function run(ctx) {
   ctx.log(`boot 1 at Joined+10 s: pipelines_async ${JSON.stringify(a1)}`);
   await lookAround(ctx, c);
   await ctx.sleep(5_000); // prewarmSave: dirty list flushed at most every 2 s
-  const rec = Number(await c.eval('(function(){ var n = 0; for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf("omw.wgpu.prewarm/") === 0) n += (localStorage.getItem(k) || "").split("\\n").filter(Boolean).length; } return n; })()'));
+  const rec = Number(await c.eval('(function(){ var n = 0; for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf("omw.wgpu.prewarm/") === 0) n += (localStorage.getItem(k) || "").split("\\n").filter(function(l){ return l.indexOf("\\t") > 0; }).length; } return n; })()'));
   ctx.log(`boot 1 recorded ${rec} pipeline line(s) in localStorage`);
-  assert.ok(rec > 0, 'boot 1 recorded no pipeline in localStorage (omw.wgpu.prewarm/<version>)');
+  assert.ok(rec > 0, 'boot 1 recorded no pipeline in localStorage (omw.wgpu.prewarm/)');
 
   // ---- Leg 3 (and the timing base): a reload with ?wgprewarm=0 -> phase 0.
   const ms0 = await reloadJoined(ctx, c, { search: { wgprewarm: 0 }, what: 'rejoined with ?wgprewarm=0' });
