@@ -118,8 +118,9 @@ test('gateway down: the Morrowind card still shows and still works', opts, () =>
   assert.equal(C.singlePlayerOn({ ok: true, body: { worlds: [], singlePlayer: false } }), false);
   // The page renders the cards BEFORE it asks the gateway anything, and the status fetch can
   // only change the status line or hide the card on an explicit false.
-  const wiring = html.slice(html.indexOf("THE CHOOSER'S PAGE WIRING"));
-  assert.ok(wiring.indexOf('showChooser();') < wiring.indexOf("fetch('/worlds'"), 'cards first, status after');
+  // (goOnline above it asks too, but only on a press: finding 1084.)
+  const wiring = html.slice(html.indexOf('// First paint: the deep link'));
+  assert.ok(wiring.indexOf('showChooser();') >= 0 && wiring.indexOf('showChooser();') < wiring.indexOf("fetch('/worlds'"), 'cards first, status after');
   srcMatch(wiring, /\.catch\(\(\) => null\)/, 'a failed status fetch is an answer, not a dead end');
   srcNoMatch(wiring, /launcherError\(/, 'no error dialog on the chooser path');
 });
