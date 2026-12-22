@@ -84,11 +84,12 @@ export function judge(db, info, npc, cell, state) {
         if (!declaresLocal(npcScript, c.name)) lhs = 0; else { const v = get(state.locals, c.name); if (v === undefined) return `notLocal ${c.name}: the state names no value`; lhs = v; }
         break;
       }
-      case 'notId': lhs = npc.id === c.name ? 1 : 0; break;
-      case 'notFaction': lhs = npc.faction === c.name ? 1 : 0; break;
-      case 'notClass': lhs = npc.cls === c.name ? 1 : 0; break;
-      case 'notRace': lhs = npc.race === c.name ? 1 : 0; break;
-      case 'notCell': lhs = low(cell).startsWith(c.name) ? 1 : 0; break;
+      // The engine ignores the comparison here (filter.cpp Type_Inverted): "Not Cell X = 1" and "= 0" both mean "not in X".
+      case 'notId': if (npc.id === c.name) return false; continue;
+      case 'notFaction': if (npc.faction === c.name) return false; continue;
+      case 'notClass': if (npc.cls === c.name) return false; continue;
+      case 'notRace': if (npc.race === c.name) return false; continue;
+      case 'notCell': if (low(cell).startsWith(c.name)) return false; continue;
       case 'func': {
         const given = get(state.funcs ?? {}, String(c.fn)) ?? get(state.funcs ?? {}, FN_NAMES[c.fn] ?? '#');
         if (given !== undefined) { lhs = given; break; }
