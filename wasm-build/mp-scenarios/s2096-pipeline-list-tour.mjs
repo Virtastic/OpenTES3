@@ -19,6 +19,8 @@
 //
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS=s2096 \
 //     [HARNESS_DOCKER_ARGS='-e S2096_VARIANTS=low,igpu -e S2096_FORM=full'] ... bash ci/jenkins/run-harness.sh
+// S2096_QUERY='&rainlite=1' goes after every variant's own switches: a tier recorded with a look that becomes its default only
+// later. A run removes the files of its own variants alone, so the tiers can be recorded one after the other in one worktree.
 // RETAIL DATA + managed peer + TEST_HOOKS. WRITTEN, NOT RUN (2026-12-22).
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -38,6 +40,8 @@ import { MAX_ENTRIES, mergeRecorded } from '../webgpu/pipeline-list.mjs';
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 const FORM = formOf(process.env.S2096_FORM);
+const EXTRA = process.env.S2096_QUERY ?? '';
+if (EXTRA && !/^(&\w+=[\w.-]+)+$/.test(EXTRA)) throw new Error(`S2096_QUERY: "${EXTRA}" is not &name=value`);
 /** A leg begun just before the budget ends still boots and finishes its stop. */
 export const timeoutMs = variantsOf(process.env.S2096_VARIANTS).length * (BUDGET_MIN[FORM] + 15) * 60_000;
 export const serverRules = SERVER_RULES;
@@ -126,7 +130,7 @@ async function record(ctx, variant, dir, rows) {
     if (over(t0)) { left.push(...stops.map((s) => s.name)); continue; }
     let c = null;
     try {
-      const query = `${variant.query}${leg.query ?? ''}&wgprewarm=0`, name = `list-${variant.id}-${leg.id}`;
+      const query = `${variant.query}${leg.query ?? ''}${EXTRA}&wgprewarm=0`, name = `list-${variant.id}-${leg.id}`;
       c = leg.newGame ? await ctx.launchClient(name, query, { ...RETAIL, newGame: true, renderer: 'webgpu', charId: `c${randomBytes(12).toString('hex')}` })
         : await bootClient(ctx, 'webgpu', name, query, leg.startCell ? { startCell: leg.startCell } : {});
       if (leg.newGame) await c.dismissTour(15_000).catch(() => {});

@@ -182,7 +182,7 @@ test('830: the recording tour: every part of the list, places and weathers that 
   // records is a discrete GPU also when it stands in for an integrated one. Both ways are recorded.
   srcMatch(t.VARIANTS.find((v: Any) => v.id === 'igpu').query, /&smaa=0\b/);
   assert.deepEqual(t.LEGS.map((l: Any) => l.query ?? ''), ['&smaa=0', '', '']);
-  srcMatch(read('wasm-build', 'mp-scenarios', 's2096-pipeline-list-tour.mjs'), /`\$\{variant\.query\}\$\{leg\.query \?\? ''\}&wgprewarm=0`/);
+  srcMatch(read('wasm-build', 'mp-scenarios', 's2096-pipeline-list-tour.mjs'), /`\$\{variant\.query\}\$\{leg\.query \?\? ''\}\$\{EXTRA\}&wgprewarm=0`/);
   assert.deepEqual(t.variantsOf('low, igpu').map((v: Any) => v.id), ['igpu', 'low']);
   assert.equal(t.variantsOf('').length, 4);
   assert.throws(() => t.variantsOf('lwo'), /no variant lwo/);
