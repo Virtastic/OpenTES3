@@ -39,7 +39,6 @@ export const RELAY_MIN_MS = 50;
 export const MAX_ABS_COORD = 4_000_000;
 
 const EXTERIOR_RE = /^(-?\d+),(-?\d+)$/;
-const EXT_MEMO_MAX = 4096;
 
 // THE CHARGEN SANCTUARY. Morrowind's opening — the Imperial Prison Ship and the Census and
 // Excise Office — is driven entirely by Morrowind.esm's own mwscripts, and the engine writes
@@ -75,9 +74,35 @@ export function isChargenArea(cellKey: string | undefined): boolean {
 /** The exteriors of isChargenArea: the dock, the courtyard and the cells around them. */
 export const CHARGEN_EXTERIORS: readonly string[] = [-3, -2, -1].flatMap((x) => [-10, -9, -8].map((y) => `${x},${y}`));
 
-export function parseExterior(cellKey: string): { x: number; y: number } | null {
-  const m = EXTERIOR_RE.exec(cellKey);
-  return m ? { x: parseInt(m[1]!, 10), y: parseInt(m[2]!, 10) } : null;
+// Finding 1022: a crowded server asks this a hundred thousand times a second about a few dozen cells. A client names
+// cells too, so the memory is bounded: it is emptied when it is full, and filled again by the cells in use.
+export const CELL_MEMO_MAX = 4096;
+const parsed = new Map<string, Readonly<{ x: number; y: number }> | null>();
+export function parseExterior(cellKey: string): Readonly<{ x: number; y: number }> | null {
+  let e = parsed.get(cellKey);
+  if (e === undefined) {
+    const m = EXTERIOR_RE.exec(cellKey);
+    e = m ? { x: parseInt(m[1]!, 10), y: parseInt(m[2]!, 10) } : null;
+    if (parsed.size >= CELL_MEMO_MAX) parsed.clear();
+    parsed.set(cellKey, e);
+  }
+  return e;
+}
+
+const NO_CELLS: readonly string[] = [];
+const around = new Map<string, readonly string[]>();
+/** The 8 exterior cells around an exterior one, in the order near() visits them; none for an interior. */
+export function cellsAround(cellKey: string): readonly string[] {
+  let keys = around.get(cellKey);
+  if (keys === undefined) {
+    const e = parseExterior(cellKey);
+    const out: string[] = [];
+    if (e) for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) if (dx !== 0 || dy !== 0) out.push(`${e.x + dx},${e.y + dy}`);
+    keys = e ? out : NO_CELLS;
+    if (around.size >= CELL_MEMO_MAX) around.clear();
+    around.set(cellKey, keys);
+  }
+  return keys;
 }
 
 // The cells one sim peer may claim: ONLY the cell it stands in.
@@ -637,7 +662,7 @@ export class MoveBroadcaster {
       // The peer already heard it (connection.ts handleMove); the tick covers it otherwise.
       if (!recipient || !recipient.inWorld || recipient.system === true) continue;
       // The view is as of the last tick; a cell change since then must not leak a pose.
-      if (!this.visible(recipient.cellKey, sender.cellKey)) continue;
+      if (!cellsVisible(recipient.cellKey, sender.cellKey)) continue;
       frame ??= packEnvelope(MSG_PLAYER_MOVE_BATCH, nextBroadcastSeq(), packMoveBatch([{ id: sender.id, pose: sender.pose }]));
       if (!recipient.peer.sendBinaryFrame(MSG_PLAYER_MOVE_BATCH, frame)) continue;
       view.version = sender.poseVersion;
@@ -645,27 +670,6 @@ export class MoveBroadcaster {
       relayed = true;
     }
     if (relayed) metrics.moveRelayNow.inc();
-  }
-
-  // cellsVisible with the exterior parse remembered per cell key (OT3-525: two regexes per near
-  // watcher per relayed pose). A cell key's parse never changes; the memo is bounded by the cells
-  // players stand in, and dropped whole past EXT_MEMO_MAX in case keys churn.
-  private readonly extMemo = new Map<string, { x: number; y: number } | null>();
-  private ext(cellKey: string): { x: number; y: number } | null {
-    let e = this.extMemo.get(cellKey);
-    if (e === undefined) {
-      if (this.extMemo.size >= EXT_MEMO_MAX) this.extMemo.clear();
-      this.extMemo.set(cellKey, (e = parseExterior(cellKey)));
-    }
-    return e;
-  }
-
-  private visible(a: string | undefined, b: string | undefined): boolean {
-    if (a === undefined || b === undefined) return false;
-    if (a === b) return true;
-    const ea = this.ext(a), eb = this.ext(b);
-    if (!ea || !eb) return false;
-    return Math.abs(ea.x - eb.x) <= 1 && Math.abs(ea.y - eb.y) <= 1;
   }
 
   // Forget senders that left the interest set so their return force-includes, and tell the

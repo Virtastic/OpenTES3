@@ -40,6 +40,15 @@ function seriesKey(labels: Labels): string {
     .join('');
 }
 
+/** Finding 1022: seriesKey for the right labels when there are none or one, without the arrays (some counters move
+ *  for every message sent); \x1e is its separator. Undefined: more labels, or not the right ones; the long way decides. */
+function quickKey(names: readonly string[], labels: Labels): string | undefined {
+  if (names.length > 1) return undefined;
+  let n = 0;
+  for (const k in labels) if (++n > names.length || k !== names[0]) return undefined;
+  return n !== names.length ? undefined : n === 0 ? '' : `${names[0]}\x1e${labels[names[0]!]}`;
+}
+
 // A metric with the wrong label set is a coding bug, but this server has been bitten by
 // silent failures often enough that it warns loudly and drops rather than throwing on a
 // hot path (or, worse, minting a junk series).
@@ -75,12 +84,13 @@ export class Counter extends Metric {
   private series = new Map<string, Series>();
 
   inc(labels: Labels = {}, by = 1): void {
-    if (!checkLabels(this.name, this.labelNames, labels)) return;
+    const quick = quickKey(this.labelNames, labels);
+    if (quick === undefined && !checkLabels(this.name, this.labelNames, labels)) return;
     if (!Number.isFinite(by) || by < 0) {
       log('warn', 'metrics.bad_value', { metric: this.name, value: String(by) });
       return;
     }
-    const key = seriesKey(labels);
+    const key = quick ?? seriesKey(labels);
     const s = this.series.get(key);
     if (s) s.value += by;
     else this.series.set(key, { labels: { ...labels }, value: by });
@@ -119,12 +129,13 @@ export class Histogram extends Metric {
   }
 
   observe(labels: Labels, value: number): void {
-    if (!checkLabels(this.name, this.labelNames, labels)) return;
+    const quick = quickKey(this.labelNames, labels);
+    if (quick === undefined && !checkLabels(this.name, this.labelNames, labels)) return;
     if (!Number.isFinite(value) || value < 0) {
       log('warn', 'metrics.bad_value', { metric: this.name, value: String(value) });
       return;
     }
-    const key = seriesKey(labels);
+    const key = quick ?? seriesKey(labels);
     let s = this.series.get(key);
     if (!s) {
       s = { labels: { ...labels }, counts: new Array<number>(this.buckets.length).fill(0), sum: 0, count: 0 };

@@ -1381,7 +1381,9 @@ export class WorldState {
   /** OT3-207: this character's phase key for a cell, when the cell has active overlays. The
    *  peer tags the avatar with it, so the body only collides with that phase's refs. Unset
    *  or undefined: the avatar stays untagged and collides with everything, as today. */
-  playerPhaseKey?: (charId: string, cellKey: string) => string | undefined;
+  /** `anyIn` false (finding 1022): the peer holds this cell in the base phase only, so there is no key for anybody and
+   *  whose world a viewer sees need not be found out (it is asked for every receiver of every NPC frame). */
+  playerPhaseKey?: ((charId: string, cellKey: string) => string | undefined) & { anyIn?: (cellKey: string) => boolean };
   // Is this player (one of) those talking to an NPC (quests.ts)? Wired by server.ts; the
   // actor facts a non-holder may state hang off it (see actorEvent, ActorDisposition).
   talkingTo?: (refKey: string, playerId: number) => boolean;
@@ -2311,6 +2313,7 @@ export class WorldState {
   /** A viewer's phase key for a cell: their character's (a stronghold guest: the host's);
    *  undefined = base. A system peer has none (it holds every phase). */
   private viewerPhaseKey(p: Player, cellKey: string): string | undefined {
+    if (this.playerPhaseKey?.anyIn?.(cellKey) === false) return undefined; // finding 1022
     const c = this.viewerOf(p, cellKey);
     return c === undefined ? undefined : this.playerPhaseKey?.(c, cellKey);
   }

@@ -11,7 +11,7 @@
 // its own small set and tested by the caller, because who holds what lives in Authority.
 
 import type { Player } from '../core/players';
-import { parseExterior } from '../core/movement';
+import { cellsAround, parseExterior } from '../core/movement';
 
 /** OT3-267: the phase group every system peer sits in: it simulates all phases, so it hears
  *  every tagged batch it is near, whatever the tag set. */
@@ -143,15 +143,7 @@ export class Interest {
   private eachNearTracked(at: string | undefined, fn: (cellKey: string) => void): void {
     if (at === undefined || this.phased.size === 0) return;
     if (this.phased.has(at)) fn(at);
-    const e = parseExterior(at);
-    if (!e) return;
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        if (dx === 0 && dy === 0) continue;
-        const k = `${e.x + dx},${e.y + dy}`;
-        if (this.phased.has(k)) fn(k);
-      }
-    }
+    for (const k of cellsAround(at)) if (this.phased.has(k)) fn(k);
   }
 
   private phaseEnter(p: Player, at: string | undefined): void {
@@ -176,14 +168,9 @@ export class Interest {
   near(cellKey: string, fn: (p: Player) => void): void {
     const own = this.byCell.get(cellKey);
     if (own) for (const p of own) fn(p);
-    const e = parseExterior(cellKey);
-    if (!e) return;
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        if (dx === 0 && dy === 0) continue;
-        const set = this.byCell.get(`${e.x + dx},${e.y + dy}`);
-        if (set) for (const p of set) fn(p);
-      }
+    for (const k of cellsAround(cellKey)) {
+      const set = this.byCell.get(k);
+      if (set) for (const p of set) fn(p);
     }
   }
 

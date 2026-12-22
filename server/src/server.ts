@@ -1015,8 +1015,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   KillEffects.ASSIST_MS = config.sharing.killAssistSeconds * 1000;
   RecentBlows.WINDOW_MS = KillEffects.ASSIST_MS;
   // OT3-198: a stronghold guest sees the owner's copy of the cell and takes nothing from it.
+  // Finding 1022: the stronghold plugin alone answers, and only in a stronghold: nothing else is asked for elsewhere.
+  const viewsOutsideStrongholds = hooks.answering('onCellView').some((n) => n !== 'strongholds');
   world.viewAs = (p, cellKey) => {
-    if (p.system || p.bot) return undefined;
+    if (p.system || p.bot || (!viewsOutsideStrongholds && strongholdAt(cellKey) === undefined)) return undefined;
     const v = hooks.cellView({ id: p.id, name: p.name, rank: p.rank }, cellKey);
     const host = v ? roster.get(v.hostId) : undefined;
     return host && !host.system ? { charId: host.charId, readOnly: v!.readOnly } : undefined;
@@ -3367,7 +3369,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     return undefined;
   };
   world.phaseOverlays = (cellKey) => phases.overlays(cellKey);
-  world.playerPhaseKey = (charId, cellKey) => phases.keyOf(charId, cellKey);
+  world.playerPhaseKey = Object.assign((charId: string, cellKey: string) => phases.keyOf(charId, cellKey),
+    { anyIn: (cellKey: string) => phaseBudget.anyIn(cellKey) }); // finding 1022
   // A cell whose admitted phases changed: its avatars are retagged (their key may have gone to
   // or come back from base) and, when the peer holds it, it gets the cell state again.
   const retagCell = (cellKey: string): void => {
