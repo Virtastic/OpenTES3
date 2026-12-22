@@ -18,7 +18,35 @@ type Any = any;
 const lib = (): Any => new Function(`${block('RENDERER')}; return { OMW_GPU_FEATURES, OMW_RENDERER_POLICY, omwBrowserFamily,
   omwRendererRequest, omwWebGpuProbe, omwRendererDecide, omwRendererLine, omwRendererTelemetry,
   OMW_GPU_ERROR_LIMIT, omwGpuErrorTrip, omwGpuErrorFatal, omwRendererPolicyNorm, omwRendererSettingsView,
-  OMW_SOFTWARE_ADAPTER, omwGpuFallbackForced, omwGpuFailRemembered, omwGpuFailSticky, omwGpuFailVerdict, OMW_GPU_LOST_EARLY_MS, OMW_GPU_FAIL_KEEP_MS, omwSoftwareAdapter, omwAdapterLabel, omwWgslMissFatal };`)();
+  OMW_SOFTWARE_ADAPTER, omwGpuFallbackForced, omwGpuFailRemembered, omwGpuFailSticky, omwGpuFailVerdict, OMW_GPU_LOST_EARLY_MS, OMW_GPU_FAIL_KEEP_MS, omwSoftwareAdapter, omwAdapterLabel, omwWgslMissFatal, omwRouteGlContext };`)();
+
+// OT3-1835: the engine turns reverse-Z on only if its GL context has EXT_clip_control (osg-emscripten.patch,
+// sceneutil/depth.cpp), and reverseZ is a global shader define baked with 1 only. On a WebGPU boot that context
+// is a hidden canvas nothing draws on, and WebGPU has the 0..1 depth range itself, so a browser or driver
+// without the WebGL extension must not change the shaders: 4 of 199 live WebGPU sessions of hotfix 13 missed
+// every scene module that way and reloaded on WebGL2.
+test('OT3-1835: the hidden GL context of a WebGPU boot always offers clip control; a WebGL2 boot is untouched', opts, () => {
+  const L = lib();
+  const boot = (has: Record<string, unknown>, asked: string[] = []) => {
+    const ctx: Any = { getExtension(n: string) { asked.push(n); if (this !== ctx) throw new Error('detached'); return has[n] ?? null; }, getSupportedExtensions: () => Object.keys(has) };
+    const main: Any = { getContext: () => 'own', dispatchEvent() {} };
+    L.omwRouteGlContext(main, { getContext: (t: string) => (t === 'webgl2' ? ctx : null), addEventListener() {} });
+    return main;
+  };
+  const gl = boot({ EXT_color_buffer_float: { float: 1 } }).getContext('webgl2', {});
+  const ext = gl.getExtension('EXT_clip_control');
+  assert.ok(ext, 'the engine sees clip control, so it draws with reverse-Z, as baked');
+  assert.equal(ext.clipControlEXT(0x8CA1, 0x935F), undefined, 'and may call it');
+  assert.equal(gl.getExtension('EXT_clip_control'), ext);
+  assert.deepEqual(gl.getExtension('EXT_color_buffer_float'), { float: 1 }, 'every other extension is the context\'s own');
+  assert.equal(gl.getExtension('EXT_nothing'), null);
+  const real = { clipControlEXT() {} };
+  assert.equal(boot({ EXT_clip_control: real }).getContext('webgl2').getExtension('EXT_clip_control'), real, 'the real one where the browser has it');
+  const main = boot({});
+  assert.equal(main.getContext('webgl2'), main.getContext('webgl2'), 'one context');
+  assert.equal(main.getContext('webgpu'), 'own');
+  assert.equal(boot({}).getContext('webgl'), null, 'a refused context stays refused');
+});
 
 test('policy ships empty: every browser family defaults to WebGL2', opts, () => {
   const L = lib();

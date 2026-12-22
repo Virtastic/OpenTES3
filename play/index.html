@@ -2457,10 +2457,21 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // visible canvas, and its getContext hands out the hidden canvas's WebGL context instead (any
  // other type, 'webgpu', is its own). The hidden context's loss is forwarded to #canvas, where
  // the page and SDL listen for it.
+ // OT3-1835: the engine draws with reverse-Z only if this context has EXT_clip_control, and reverseZ is a
+ // define of every scene shader, baked with 1 only: without the extension the whole world misses its modules
+ // and the page ends on WebGL2 (4 of 199 sessions). Nothing is drawn on this context, and WebGPU's depth range is
+ // 0..1 by itself, so where the browser lacks the extension the engine gets one that does nothing.
+ function omwGlWithClipControl(ctx){
+   if (!ctx || typeof ctx.getExtension !== 'function' || ctx.__omwClipControl) return ctx;
+   var own = ctx.getExtension, stub = { clipControlEXT: function(){} };
+   ctx.getExtension = function(name){ return own.call(ctx, name) || (name === 'EXT_clip_control' ? stub : null); };
+   ctx.__omwClipControl = true;
+   return ctx;
+ }
  function omwRouteGlContext(main, gl){
    var own = main.getContext;
    main.getContext = function(type, attrs){
-     if (type === 'webgl2' || type === 'webgl' || type === 'experimental-webgl') return gl.getContext(type, attrs);
+     if (type === 'webgl2' || type === 'webgl' || type === 'experimental-webgl') return omwGlWithClipControl(gl.getContext(type, attrs));
      return own ? own.call(main, type, attrs) : null;
    };
    if (gl.addEventListener) ['webglcontextlost', 'webglcontextrestored'].forEach(function(t){
