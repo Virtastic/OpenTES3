@@ -22,7 +22,7 @@ type Any = any;
 const lib = (): Any => {
   const m = /\/\*RENDERER\*\/([\s\S]*?)\/\*END RENDERER\*\//.exec(html);
   assert.ok(m, 'RENDERER block present');
-  return new Function(`${m[1]}; return { omwGpuClass, omwTierGpuCap };`)();
+  return new Function(`${m[1]}; return { omwGpuClass, omwTierGpuCap, omwDeviceTier };`)();
 };
 const HIGH = { vd: '16384', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, godrays: true };
 const MID = { vd: '12288', minSize: '0.01', shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, godrays: false };
@@ -90,7 +90,7 @@ test('the boot applies the cap before the settings are written; ?shadowres=/?vd=
   assert.ok(capAt > 0, 'cap applied in the tier block');
   assert.ok(capAt < html.indexOf("var __vd = Number((/[?&]vd=(\\d+)/.exec(location.search)||[])[1] || TIER.vd);"), 'before __vd');
   assert.ok(capAt < html.indexOf("'shadow map resolution = ' + ((/[?&]shadowres=(\\d+)/"), 'before the shadow setting');
-  srcMatch(html, /window\.__omwTier = \{ tier: __tier, deviceMemory: __devMem \|\| null, gpu: __gpuClass \}/);
+  srcMatch(html, /window\.__omwTier = \{ tier: __tier, deviceMemory: __devMem \|\| null, gpu: __gpuClass, cores: __cores \}/);
   srcMatch(html, /window\.__omwGlRenderer = omwGl\.renderer/);
   assert.ok(capAt < html.indexOf('__godrays = __godrays ? __godrays'), 'before the god-ray default reads TIER.godrays');
   srcMatch(html, /all = __tier !== 'low' && TIER\.hdr !== false && /, 'the HDR tier default stays off on a capped iGPU');
@@ -107,18 +107,19 @@ const RENDERERS: Record<string, string> = {
   igpu: 'ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)',
   apu: 'ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001638) Direct3D11 vs_5_0 ps_5_0, D3D11)',
 };
-function bootCfg(gpu: string, mem: number, search = '', fxOff: string[] = []): Map<string, string> {
+function bootCfg(gpu: string, mem: number, search = '', fxOff: string[] = [], cores = 8, seen: Record<string, any> = {}): Map<string, string> {
   const at = html.indexOf('var rW = (typeof window!==');
   const end = html.indexOf("FS.writeFile('/settings.cfg', settingsCfg);", at);
   assert.ok(at > 0 && end > at, 'index.html has the settings block');
   const ctx: Record<string, unknown> = {
     window: { __omwGlRenderer: RENDERERS[gpu], __omwFxOff: fxOff }, omwGl: { renderer: RENDERERS[gpu] }, OMW_HDR_TIER_DEFAULTS: true,
-    navigator: { deviceMemory: mem, hardwareConcurrency: 8 }, location: { search },
+    navigator: { deviceMemory: mem, hardwareConcurrency: cores }, location: { search },
     ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {}, StreamFS: { engineOpts: () => [], applySetting: (c: string) => c },
   };
   // The RENDERER block first: omwGpuClass reads its constants (OMW_AMD_IGPU_NAME, ...).
   const renderer = /\/\*RENDERER\*\/([\s\S]*?)\/\*END RENDERER\*\//.exec(html)![1];
   vm.runInNewContext(`${renderer}\n${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx);
+  Object.assign(seen, ctx.window);
   const out = new Map<string, string>();
   let sec = '';
   for (const raw of String(ctx.__out).split('\n')) {
@@ -184,4 +185,40 @@ test('IG4: the server files frameMs by adapter class and tier; closed labels; ol
   srcMatch(out, /_client_frame_ms_by_gpu_bucket\{gpu="igpu",tier="high",le="100"\} 0/);
   srcMatch(out, /_client_frame_ms_by_gpu_count\{gpu="dgpu",tier="high"\} 1/);
   srcMatch(out, /_client_frame_ms_by_gpu_count\{gpu="unknown",tier="unknown"\} 1/);
+});
+
+// OT3-1837: Chrome gives 'high' to any machine with 8 GB, so 41 of the 43 live joined sessions of
+// 2026-12-13..22 ran high, a 4-thread Celeron with a UHD 605 at 7 fps among them.
+test('tier: an integrated GPU on four cores or fewer is low; everything else keeps the memory rule', opts, () => {
+  const { omwDeviceTier } = lib();
+  const t = (mem: number, cores: number, gpu: string, q = '') => omwDeviceTier(mem, cores, gpu, q);
+  assert.deepEqual(t(8, 4, 'igpu'), { tier: 'low', mem: 'high' }, 'the UHD 605 machine');
+  assert.deepEqual(t(0, 4, 'igpu'), { tier: 'low', mem: 'mid' }, 'the same in Firefox');
+  assert.deepEqual(t(8, 2, 'igpu'), { tier: 'low', mem: 'high' });
+  assert.deepEqual(t(8, 8, 'igpu'), { tier: 'high', mem: 'high' }, 'a Ryzen or Iris Xe laptop: high under the iGPU cap, as before');
+  assert.deepEqual(t(8, 0, 'igpu'), { tier: 'high', mem: 'high' }, 'cores unknown: as before');
+  for (const g of ['dgpu', 'apple', '']) assert.equal(t(8, 4, g).tier, 'high', `'${g}' on four cores: as before`);
+  assert.equal(t(4, 8, 'dgpu').tier, 'low'); assert.equal(t(6, 8, 'dgpu').tier, 'mid');
+  assert.equal(t(0, 8, '').tier, 'high'); assert.equal(t(0, 6, '').tier, 'mid');
+  assert.deepEqual(t(8, 4, 'igpu', '?tier=high'), { tier: 'high', mem: 'high' }, 'picked by hand: wins');
+  assert.deepEqual(t(8, 4, 'igpu', '?igpucap=0'), { tier: 'high', mem: 'high' }, 'the rollback switch');
+});
+
+test('tier: the boot on that machine writes the low settings but keeps the streaming cache its memory allows', opts, () => {
+  const w: Record<string, Any> = {};
+  const c = bootCfg('igpu', 8, '', [], 4, w);
+  const vdKey = [...c.keys()].find((k) => k.endsWith('/viewing distance'))!;
+  assert.equal(c.get(vdKey), '8192.0');
+  assert.equal(w.__omwTier.tier, 'low'); assert.equal(w.__omwTier.cores, 4);
+  assert.equal(w.__omwLruDefault, 192, 'a 48-chunk cache re-reads the town from the network');
+  const forced: Record<string, Any> = {};
+  assert.equal(bootCfg('igpu', 8, '?tier=low', [], 4, forced).get(vdKey), '8192.0');
+  assert.equal(forced.__omwLruDefault, 48, '?tier=low is the whole low tier (QA)');
+  assert.equal(bootCfg('igpu', 8, '', [], 8).get(vdKey), '12288.0', 'eight threads: the capped high tier');
+});
+
+test('tier: the [tier] line reaches the client log and the telemetry line carries the core count', opts, () => {
+  srcMatch(html, /\/\^\\\[\(boot\|sfs\|renderer\|gpu\|tier\)\\\] \/\.test\(text\)/);
+  srcMatch(html, /\+ ' cores=' \+ \(\(window\.__omwTier && window\.__omwTier\.cores\) \|\| '-'\)/);
+  assert.equal(observeClientGpuClass('[telemetry] fps=12.0 frameMs=64 tier=low gpu=igpu cores=4 heapMb=512'), true);
 });

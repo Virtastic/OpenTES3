@@ -482,7 +482,7 @@ test('page wiring: loader waits only for a promise, runtime hook and telemetry a
   srcMatch(html, /if \(demo\) demo\.then\(start\); else start\(\);/); // OT3-1820: start() makes the memory, then appends openmw.js
   assert.ok(html.indexOf("window.__omwMark('runtimeInit')") < html.indexOf('omwRendererEngineReady(Module)'));
   srcMatch(html, /window\.__omwRendererTelemetry \? window\.__omwRendererTelemetry\(\) : ''/);
-  srcMatch(html, /\^\\\[\(boot\|sfs\|renderer\|gpu\)\\\] /, '[renderer]/[gpu] lines reach /clientlog');
+  srcMatch(html, /\^\\\[\(boot\|sfs\|renderer\|gpu\|tier\)\\\] /, '[renderer]/[gpu] lines reach /clientlog');
 });
 
 // OT3-960: WebGPU must run on the GPU. A software adapter is "no WebGPU" unless ?gpufallback=1.

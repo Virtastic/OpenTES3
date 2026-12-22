@@ -964,7 +964,7 @@ function omwBootResourceMarks(entries){
      if (/^\[(mw|assets|data)\] |Adding BSA archive|Adding data directory|Loading content file/.test(text)) return true;
      // One line per page: where this boot's seconds went (__omwLoading, the boot timeline).
      // And each read the player waited on (streamfs, capped below).
-     if (/^\[(boot|sfs|renderer|gpu)\] /.test(text)) return true; // [renderer]/[gpu]: only an opted-in WebGPU boot prints them (OT3-255)
+     if (/^\[(boot|sfs|renderer|gpu|tier)\] /.test(text)) return true; // [renderer]/[gpu]: only an opted-in WebGPU boot prints them (OT3-255)
      // OT3-811: which GPU this client draws with ([gl] renderer:, once per boot), and the engine's
      // land lines ("[terrain] on/off", "[terrain] land X,Y ... not read"): a live report of no land
      // at all came with nothing on the server to tell a driver, a stream or a state apart.
@@ -1388,7 +1388,7 @@ function omwBootResourceMarks(entries){
      var jsMb = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : '-';
      var mouse = window.__omwMouse; // the pointer-lock filter's counters (see mouseFilter)
      var line = '[telemetry] fps=' + (frames / secs).toFixed(1) + ' worstFrameMs=' + Math.round(worstGap)
-       + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
+       + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + ' cores=' + ((window.__omwTier && window.__omwTier.cores) || '-') + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
        + omwUsedHeapTelemetry(window.Module) // OT3-1547: MB below the allocator's break ('' on an older engine)
        + (window.__omwRendererTelemetry ? window.__omwRendererTelemetry() : '') // OT3-258: '' unless the renderer was opted into
        + omwRtTelemetry(window.__omwRt) // OT3-1822: '' on WebGL2
@@ -2288,6 +2288,19 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    }
    if (v === 'nvidia' || /NVIDIA|GeForce|Quadro|RTX|Radeon/i.test(gl)) return 'dgpu';
    return '';
+ }
+ // The quality tier this machine boots on, and the tier its memory alone would give (mem: the streaming
+ // cache's size). By memory: 8 GB or more high, 4 or less low, between mid; none reported (Firefox) high
+ // on 8 logical cores, else mid. OT3-1837: an integrated GPU on four logical cores or fewer is low
+ // whatever its memory. Chrome gives 'high' to any 8 GB machine, and live a UHD 605 ran it at 7 fps with
+ // the engine alone at 85 ms a frame. ?tier= wins; ?igpucap=0 goes back to the memory rule.
+ function omwDeviceTier(devMem, cores, gpuClass, search){
+   search = String(search || '');
+   var forced = (/[?&]tier=(low|mid|high)/.exec(search) || [])[1];
+   if (forced) return { tier: forced, mem: forced };
+   var mem = devMem >= 8 ? 'high' : (devMem > 0 && devMem <= 4 ? 'low' : (!devMem && cores >= 8 ? 'high' : 'mid'));
+   var weak = gpuClass === 'igpu' && cores > 0 && cores <= 4 && !/[?&]igpucap=0(?:&|#|$)/.test(search);
+   return { tier: weak ? 'low' : mem, mem: mem };
  }
  // OT3-1499 IG1: the tier's settings on an integrated GPU: shadows at most 2048, view distance at
  // most 12288 (mid's), no god rays (shaders/godrays.omwfx, est. 0.8-1.2 ms at 1080p on an iGPU, on
@@ -4136,21 +4149,25 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // memory is unknown, 8 or more logical cores (hardwareConcurrency, which Firefox does report)
          // is a no-riskier proxy for the same class of machine.
          var __cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 0;
-         var __tier = (/[?&]tier=(low|mid|high)/.exec(location.search) || [])[1]
-                   || (__devMem >= 8 ? 'high' : (__devMem > 0 && __devMem <= 4 ? 'low' : (__devMem === 0 && __cores >= 8 ? 'high' : 'mid')));
+         // The rule is omwDeviceTier (OT3-1837: a weak integrated GPU is low whatever its memory).
+         var __gpuClass = '', __gpuCap = '';
+         try { __gpuClass = omwGpuClass((window.__omwRenderer && window.__omwRenderer.adapterInfo) || null, window.__omwGlRenderer || ''); } catch(e){}
+         var __devTier = omwDeviceTier(__devMem, __cores, __gpuClass, location.search);
+         var __tier = __devTier.tier;
          // Only the knobs whose cost scales with the scene. Everything else stays common.
          // lru = streamfs chunk slots (2MB each), i.e. the JS-side cache ceiling on top of the
          // wasm heap. MEASURED in Balmora at matched workload: the old flat 128 was thrashing --
          // 215 evictions / 2684ms main-thread stall / 356MB fetched, vs 0 / 1923ms / 268MB at 384.
          // The working set settles at 259 chunks, so high:384 is headroom, not a guess. A streamfs
          // miss blocks the main thread, so this buys frame time, not just bandwidth.
-         var TIER = {
+         var TIERS = {
            low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, shadowPcf: 1, skin: false, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0, volfog: false, godrays: false, caustics: false, waterColour: 1, foam: false, rippleMap: '512', bloom: false },
            mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, shadowPcf: 4, skin: true, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: false, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true },
            high: { vd: '24576', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, shadowPcf: 4, skin: true, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: true, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true }
-         }[__tier];
+         };
+         var TIER = TIERS[__tier];
+         TIER.lru = TIERS[__devTier.mem].lru; // OT3-1837: the streaming cache follows the memory, not the GPU
          // OT3-1499 IG1: an integrated GPU gets a capped tier (omwTierGpuCap), logged on [tier].
-         var __gpuClass = '', __gpuCap = '';
          // OT3-1743: the server's live kill list ([fx] off, read from GET /worlds before openmw.js
          // loaded) as ?x=0 for every listed effect the URL does not name; the effect switches below
          // read __fxQ instead of location.search. window.__omwFx records what this boot runs (OT3-1731).
@@ -4158,7 +4175,6 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          var __fxQ = omwFxSearch(location.search, __fxOff);
          try { window.__omwFx = { off: __fxOff }; } catch(e){}
          try {
-           __gpuClass = omwGpuClass((window.__omwRenderer && window.__omwRenderer.adapterInfo) || null, window.__omwGlRenderer || '');
            var __capped = omwTierGpuCap(TIER, __gpuClass, location.search);
            // omwTierGpuCap hands back the same object when it leaves the tier alone.
            if (__capped.tier !== TIER) window.__omwFx.igpucap = true;
@@ -4248,7 +4264,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // NPC the server streams at mid LOD should still be on screen. low stays tight.
          // streamfs.js is parsed before this runs, so it resolves LRU_MAX lazily from this global.
          try { window.__omwLruDefault = TIER.lru; } catch(e){}
-         try { window.__omwTier = { tier: __tier, deviceMemory: __devMem || null, gpu: __gpuClass }; } catch(e){}
+         try { window.__omwTier = { tier: __tier, deviceMemory: __devMem || null, gpu: __gpuClass, cores: __cores }; } catch(e){}
          // OT3-1822: what the render-target budget is modelled from; a capped integrated GPU counts as mid.
          try { window.__omwRtTier = { tier: __gpuCap && __tier === 'high' ? 'mid' : __tier, shadowRes: +TIER.shadowRes, shadowMaps: +TIER.shadowMaps, rtt: +TIER.rtt, fx: true }; } catch(e){}
          // The view distance this boot draws to (?vd=N overrides, QA). The engine clips the land
