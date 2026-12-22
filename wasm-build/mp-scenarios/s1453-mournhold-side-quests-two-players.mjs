@@ -56,7 +56,7 @@ export const SET_Y = [
     pre: [{ item: ['misc_clothbolt_02', 1], why: 'her first two pieces' }, { item: ['misc_imp_silverware_pitcher', 1], why: 'her first two pieces' }] },
   { npc: 'ignatius_flaccus', cell: IGN, at: [155, -330, -370], q: 'ms_battlebots1', stage: 1, talk: [['repair my bots', '10923285933072112500'], [1, '3156351741324213962']] },
   { npc: 'ignatius_flaccus', cell: IGN, at: [155, -330, -370], q: 'ms_battlebots1', stage: 10, talk: [['repair my bots', '1899319002101522916'], [3, '26701409899124786']], pre: [{ item: ['ingred_scrap_metal_01', 10], why: 'the scrap she asks for' }] },
-  { npc: 'mehra helas', cell: COURT, at: [459, -1912, 452], q: 'ms_crimsonplague', stage: 10, talk: [['latest rumors', '205132519459420870']], pre: [{ gvar: ['PlagueActivate', 1], why: "the plague's start (the planner's seam)" }] },
+  { npc: 'mehra helas', cell: COURT, at: [459, -1912, 452], q: 'ms_crimsonplague', stage: 10, talk: [['latest rumors', '205132519459420870']], pre: [{ gvar: ['PlagueActivate', 1], why: "the plague's start (the planner's seam)" }, { quest: ['bm_rumors', 50], why: 'below 50 the Solstheim rumour answers first' }] },
   { npc: 'nerile andaren', cell: 'mournhold temple: hall of ministry', at: [1455, -241, -370], q: 'ms_crimsonplague', stage: 20, talk: [['cure disease potion', '26232230222930126739']] },
   { npc: 'geon auline', cell: GEON, at: [68, 394, -115], q: 'ms_crimsonplague', stage: 30, talk: [['cure disease potion', '2500013613722825900'], [3, '4700105752189125138']] },
   { npc: 'ten-tongues_weerhat', cell: 'mournhold, pawnbroker', at: [-29, 303, -365], q: 'ms_scrollsales', stage: 10, talk: [['special offers', '29950135741694612978']], pre: [disp('ten-tongues_weerhat')] },
@@ -66,7 +66,7 @@ export const SET_Y = [
 export default async function run(ctx) {
   await playTwo(ctx, {
     tag: 'side', start: START,
-    quests: ['ms_holyelf', 'ms_jobhunt', 'ms_bouncer', 'ms_estatesale', 'ms_matchmaker', 'ms_cluttercollector', 'ms_battlebots1', 'ms_crimsonplague', 'ms_scrollsales'],
+    quests: ['ms_holyelf', 'ms_jobhunt', 'ms_bouncer', 'ms_estatesale', 'ms_matchmaker', 'ms_cluttercollector', 'ms_battlebots1', 'ms_crimsonplague', 'ms_scrollsales', 'bm_rumors'],
     globals: ['matchmakefons', 'plagueactivate'],
     rounds: [{ a: SET_X, b: SET_Y }, { a: SET_Y, b: SET_X }],
     what: 'The Mournhold side quests for two players',

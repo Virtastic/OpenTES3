@@ -12,7 +12,8 @@
 //   vivecArenaScript on the pit's hidden ring, on CellChanged under the GLOBAL DuelActive, at
 //     HR_CowardDisgrace == 50 and both alive: Rothis -> (840 1 -325), Brethas Deras -> (-840 1 -325)
 //     in "Vivec, Arena Pit", Rothis StartCombat Brethas, DuelActive 1.
-//   brerasScript: with the PC in the arena, Brethas's OnDeath writes HR_CowardDisgrace 70, DuelActive 0.
+//   brerasScript: with the PC in the arena, Brethas's OnDeath writes HR_CowardDisgrace 70, DuelActive 0;
+//   rothisScript does the same on Rothis's death, so either end of the duel is worth 70.
 //   Brethas stands in "Vivec, Elven Nations Cornerclub", Rothis in the Flowers of Gold.
 // What it proves (A and B both start the quest by real clicks; not a party):
 //   1. A takes Rothis's challenge (50: his potions and disposition are SEAMS); B stays at 10 and waits in
@@ -30,9 +31,8 @@
 // THE SEAMS (logged): HR_RedasTomb 100 (quest:), the ten potions (an AddItem line), Rothis's disposition
 // 50, the trips (PositionCell by mwscript: on a door), toughen.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the cells above are valid ?start= and PositionCell names; the
-// two duellists, AT HR_CowardDisgrace 50, are brought for A although B (at 10) shares the world; Rothis
-// (who drinks the ten potions) beats Brethas; if Brethas wins instead (Rothis dead first) the scenario
-// stops with that as the reason (the game has no path but Faral's failure line 3035720553113522639).
+// two duellists, AT HR_CowardDisgrace 50, are brought for A although B (at 10) shares the world; the
+// fight ends by itself (either winner is worth 70).
 // RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { countOf, mirror, pick, toughen } from './_journey.mjs';
@@ -85,7 +85,8 @@ async function watchDuel(ctx, c, f) {
   while (Date.now() < until) {
     if (await c.eval(done)) return 'fight';
     if (await c.eval(deadExpr(ROTHIS))) {
-      throw new Error(`${c.name}: Rothis Nethan died to Brethas Deras (HR_CowardDisgrace ${await stageNow(c, QUEST)}): the duel went the other way and has no path to 70 (Faral's failure line 3035720553113522639)`);
+      ctx.log(`  (${c.name}: Rothis lost the duel; rothisScript's OnDeath writes 70 too)`);
+      return 'fight';
     }
     await ctx.sleep(2_000);
   }
@@ -111,8 +112,8 @@ async function inPit(ctx, c, from, f, label) {
   await moveTo(ctx, c, from, HALL.pit);
   await duellistsIn(ctx, c, f);
   const how = await watchDuel(ctx, c, f);
-  await reaches(c, QUEST, 70, `Brethas's death in the arena (brerasScript's OnDeath), ${label}`, 60_000);
-  if (Number(await globalNow(c, 'duelactive')) !== 0) f.add(`${c.name}'s DuelActive reads ${await globalNow(c, 'duelactive')} after the duel (brerasScript sets 0)`);
+  await reaches(c, QUEST, 70, `a duellist's death in the arena (brerasScript / rothisScript OnDeath), ${label}`, 60_000);
+  if (Number(await globalNow(c, 'duelactive')) !== 0) f.add(`${c.name}'s DuelActive reads ${await globalNow(c, 'duelactive')} after the duel (the loser's script sets 0)`);
   ctx.log(`ok: ${c.name} reached ${QUEST} 70 (${how === 'fight' ? 'the duellists settled it themselves' : 'the player finished Brethas'})`);
 }
 

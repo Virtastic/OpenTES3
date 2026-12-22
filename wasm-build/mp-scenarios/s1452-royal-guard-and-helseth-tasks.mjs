@@ -18,9 +18,9 @@
 // (the planner's), as are TR_Bamz 105 (the report that lets Tienius take the answers), the
 // irano_note/alen_note script stages, a pinned disposition, the books and A1_10_MehraMilo 50.
 // What it proves, in two rounds:
-//   round 1: A takes TR07, TR05, TR06; B takes TR08 (the 70 branch, then Bedal Alen's variant) and
-//   TR09; after every step the idle character's journal and globals (DBAttack) stand;
-//   round 2: B plays A's three tasks through the SAME Tienius, Ivulen, Aleri, Donus and Galsa
+//   round 1: A takes TR05, TR06, TR07; B opens TR05 (1), then takes TR08 (the 70 branch, then Bedal
+//   Alen's variant) and TR09; after every step the idle character's journal and globals (DBAttack) stand;
+//   round 2: B plays the rest of A's three tasks through the SAME Tienius, Ivulen, Aleri, Donus and Galsa
 //   (a shared actor's conversation is each character's own) and A plays TR08 down the OTHER branch
 //   (60). Both relog: A: 07/100, 05/110, 06/100, 08/60; B: 08/70 (alen 1), 09/40, and A's three.
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
@@ -64,7 +64,7 @@ export const CONSPIRACY_A = [
 ];
 export const CONSPIRACY_B = [
   CONSPIRACY,
-  { ...TIENIUS, q: 'tr08_hlaalu', stage: 70, talk: [['evidence of conspiracy', '1634286842608823514'], [4, '2769721614108754923']], pre: [BAMZ, { quest: ['tr08_hlaalu', 50], why: "alen_note's stage" }] },
+  { ...TIENIUS, q: 'tr08_hlaalu', stage: 70, talk: [['evidence of conspiracy', '1634286842608823514'], [4, '2769721614108754923']], pre: [BAMZ, { quest: ['tr08_hlaalu', 50], why: "alen_note's stage" }, { item: ['bk_alen_note', 1], why: "Bedal Alen's note" }] },
   { npc: 'bedal alen', cell: 'mournhold, bookseller', at: [138, 302, -97], q: 'tr08_hlaalu_alen', stage: 1, talk: [['evidence of conspiracy', '166172163062182704'], [2, '2943615344769027125']] },
 ];
 export const JOURNALIST = [
@@ -73,6 +73,7 @@ export const JOURNALIST = [
   { npc: 'ten-tongues_weerhat', cell: 'mournhold, pawnbroker', at: [-29, 303, -365], q: 'tr09_journalist', stage: 20, talk: [['anonymous writer', '25799307421703815813']], pre: [{ disp: ['ten-tongues_weerhat', 100], why: 'the planner pins 80' }] },
   { npc: 'bols indalen', cell: "mournhold, craftsmen's hall", at: [79, 1421, -101], q: 'tr09_journalist', stage: 30, talk: [['trels varis', '15589156702312211491']], pre: [{ disp: ['bols indalen', 100], why: 'the planner pins 70' }] },
   { npc: 'trels varis', cell: 'mournhold, secret office', at: [3871, 4087, 15630], q: 'tr09_journalist', stage: 40, talk: [['greets', '22959208171161821005'], [4, '30435174891710219995']] },
+  { cell: THRONE, at: [193, -38, -90], pre: [] }, // his last line starts a fight: do not idle beside him
 ];
 
 export default async function run(ctx) {
@@ -80,8 +81,9 @@ export default async function run(ctx) {
     tag: 'guard', start: START,
     quests: ['tr07_guard', 'tr05_people', 'tr06_temple', 'tr08_hlaalu', 'tr08_hlaalu_alen', 'tr09_journalist', 'tr_bamz', 'a1_10_mehramilo'], globals: ['dbattack'],
     rounds: [
-      { a: [...GUARD, ...PEOPLE, ...TEMPLE], b: [...CONSPIRACY_B, ...JOURNALIST] },
-      { a: CONSPIRACY_A, b: [...GUARD, ...PEOPLE, ...TEMPLE] },
+      // "official matter" offers TR05 only while no other task of Tienius's is open, so it comes first.
+      { a: [...PEOPLE, ...TEMPLE, ...GUARD], b: [PEOPLE[0], ...CONSPIRACY_B, ...JOURNALIST] },
+      { a: CONSPIRACY_A, b: [...PEOPLE.slice(1), ...TEMPLE, ...GUARD] },
     ],
     what: "The Royal Guard and King Helseth's side tasks for two players",
     pass: "each character took Tienius's tasks on its own (two branches of the Evidence of Conspiracy menu); a shared Tienius, Ivulen, Aleri, Donus and Galsa answered each one separately; the other never moved; both relogged onto their own stages",
