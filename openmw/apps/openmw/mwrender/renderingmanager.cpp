@@ -745,8 +745,13 @@ namespace MWRender
         // OT3-1175 (O1): the lighting shader's split of the sun into a shadowed beam and unshadowed sky light.
         // [Shaders] weather light = false (?wxlight=0) keeps the old look on both renderers: the WebGPU
         // modules are baked with the define on, so the off state is the uniform at 1.
-        mSharedUniformStateUpdater->setSunDirectness(Settings::shaders().mWeatherLight ? directness : 1.f);
-        mPostProcessor->getSunShadow()->setDirectness(Settings::shaders().mWeatherLight ? directness : 1.f);
+        const float beam = Settings::shaders().mWeatherLight ? directness : 1.f;
+        mSharedUniformStateUpdater->setSunDirectness(beam);
+        mPostProcessor->getSunShadow()->setDirectness(beam);
+        // OT3-2474: a highlight is a reflection of the beam. With the hidden sun's at full strength, wet rocks shone like
+        // lamps in the rain. The alpha is the water's own (water.frag). setSunColour and setMoonLight come first, every frame.
+        const osg::Vec4f specular = mSunLight->getSpecular();
+        mSunLight->setSpecular(osg::Vec4f(specular.x() * beam, specular.y() * beam, specular.z() * beam, specular.w()));
     }
 
     void RenderingManager::setMoonLight(const osg::Vec3f& toMoon, float directness, float glare)
@@ -761,10 +766,10 @@ namespace MWRender
         mPostProcessor->getStateUpdater()->setSunColor(lifted);
         mSunLight->setPosition(osg::Vec4f(toMoon, 0.f));
         mPostProcessor->getStateUpdater()->setSunVec(osg::Vec4f(-toMoon, 0.f));
-        // A highlight is the moon's own: it fades out with Masser, before the light changes place. water.frag alone reads
-        // the alpha, at full strength from SUN_SPEC_FADING_THRESHOLD (0.15) on; by night it was 0 (WeatherManager's
-        // glareFade), so the sea had no glint at all.
-        osg::Vec4f specular = mSunLight->getSpecular() * directness;
+        // A highlight is the moon's own: setSunDirectness fades it out with Masser, before the light changes place. water.frag
+        // alone reads the alpha, at full strength from SUN_SPEC_FADING_THRESHOLD (0.15) on; by night it was 0
+        // (WeatherManager's glareFade), so the sea had no glint at all.
+        osg::Vec4f specular = mSunLight->getSpecular();
         specular.w() = 0.15f * directness;
         mSunLight->setSpecular(specular);
     }
