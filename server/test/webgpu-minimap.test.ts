@@ -78,7 +78,7 @@ test('OT3-982: a pre-render stage clears with what OSG gave it at cull (the fog 
   // Taken where OSG takes it: CullVisitor::apply(osg::Camera&)'s previous_stage.
   const cull = body(bridge, 'void apply(osg::Camera& camera) override');
   srcMatch(cull, /camera\.getRenderOrder\(\) != osg::Camera::NESTED_RENDER/);
-  srcMatch(cull, /const osgUtil::RenderStage\* previous = bin->getStage\(\)/);
+  srcMatch(cull, /\(previous = bin->getStage\(\)\)/);
   srcMatch(cull, /previous->getClearColor\(\)/);
   srcMatch(cull, /previous->getClearMask\(\)/);
   srcMatch(cull, /observer\(\)\.watch\(&camera\);/);
