@@ -1196,6 +1196,12 @@ test('OT3-1875: every leaf of a drawable has its own record, and the records of 
   srcMatch(bridge, /~RecorderCallback\(\) override\s*\{\s*keepOwners\(\)\.remove\(this\);/);
 });
 
+test('OT3-2250: a render bin\'s own StateSet rules its draws out only when it holds something', opts, () => {
+  // what counts as something: wg_keep_test.cpp binStates() (webgpu-logic.test.ts builds and runs it)
+  const bins = body(read(join('osg', 'osg_wgpu_bridge.cpp')), 'bool keepableBins(osg::RenderInfo& info)');
+  srcMatch(bins, /bin->getStateSet\(\) : nullptr\)\s*if \(!omw::wg::keep::holdsNothing\(\*ss\)\)\s*return false;/);
+});
+
 test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: checked without applying, held objects, the scene\'s side drawn again', opts, () => {
   const keep = read('wg_keep.hpp');
   // What is checked: the epoch, the geometry, the chain's structure, the textures read, then only the

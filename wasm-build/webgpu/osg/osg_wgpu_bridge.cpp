@@ -2604,12 +2604,14 @@ namespace
     }
 
     // A bin with a StateSet of its own inserts it into OSG's stack under the leaf's chain: a leaf drawn in
-    // one is never kept (none in OpenMW's frame that the scene draws through the WebGPU leaf).
+    // one is never kept (the distortion bin's). OT3-2250: unless it holds nothing: OSG gives its back-to-front
+    // bin one for the fixed-function alpha test, empty in this build, so no transparent draw was ever kept.
     bool keepableBins(osg::RenderInfo& info)
     {
         for (const osgUtil::RenderBin* bin : info.getRenderBinStack())
-            if (bin && bin->getStateSet())
-                return false;
+            if (const osg::StateSet* ss = bin ? bin->getStateSet() : nullptr)
+                if (!omw::wg::keep::holdsNothing(*ss))
+                    return false;
         return true;
     }
 
