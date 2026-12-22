@@ -10,6 +10,8 @@
 //   pagelog  the page's append() writes #log and the server log, never the console: logMatches cannot see it (s1711);
 //   limits   the test server pins [limits] loginPerMinPerIp and maxConnsPerIp over a scenario's rules (s1720);
 //   command  a cmd() head no Lua script handles is dropped without a word;
+//   relog    relogFresh() with a label no client was launched with signs in ANOTHER account: nothing to restore (s1609);
+//   cast     prepareCast() raises the skill its caller names; the wrong school leaves the cast to fizzle (s1608; OMW_MWDATA);
 //   content  an INFO id or a content ref key that is not in the retail data (with OMW_MWDATA only).
 // Skips when the wasm-build tree is absent (the peer image's server/-only copy).
 import test from 'node:test';
@@ -55,6 +57,19 @@ export function pageLogBugsOf(src: string, pageOnly: string[]): string[] {
 /** A limit set to bind (under 100): the pinned value wins and nothing is limited. Raising one is only redundant. */
 export const limitBugsOf = (src: string): string[] =>
   [...codeOf(src).matchAll(/(?:loginPerMinPerIp|maxConnsPerIp)\s*=\s*(\d+)/g)].filter((m) => Number(m[1]) < 100).map((m) => m[0]);
+/** relogFresh labels no client of the file has: neither written anywhere else nor '<tag>-a' of a pair(ctx, '<tag>'). */
+export function relogBugsOf(src: string): string[] {
+  const s = codeOf(src), call = /relogFresh\(ctx, [^,]+, '([^']+)'/g, rest = s.replace(call, '');
+  return [...s.matchAll(call)].map((m) => m[1]!).filter((l) => !rest.includes(`'${l}'`) && !(/-[a-d]$/.test(l) && rest.includes(`'${l.slice(0, -2)}'`)));
+}
+/** [spell, skill] of every prepareCast whose spell is a literal or a constant of the file or of _spell.mjs. */
+export function castsOf(src: string, lib = ''): [string, string][] {
+  const s = codeOf(src), text = `${s}\n${codeOf(lib)}`;
+  return [...s.matchAll(/prepareCast\([\w.]+, ctx, ('[^']+'|\w+), '(\w+)'/g)].flatMap((m): [string, string][] => {
+    const id = m[1]!.startsWith("'") ? m[1]!.slice(1, -1) : new RegExp(`\\b${m[1]} = '([^']+)'`).exec(text)?.[1];
+    return id ? [[id.toLowerCase(), m[2]!]] : [];
+  });
+}
 /** The heads of literal commands: c.cmd('head:...'), c.cmd(`head:${x}`). */
 export const headsOf = (src: string): string[] => [...codeOf(src).matchAll(/\.cmd\(\s*['"`]([A-Za-z0-9_]+)/g)].map((m) => m[1]!);
 
@@ -75,6 +90,10 @@ test('the rules flag the old mistakes and pass the fixed forms', () => {
   assert.deepEqual(pageLogBugsOf("(await pageLines(c)).find((l) => l.includes('[renderer] webgpu failed'))", ['renderer']), []);
   assert.deepEqual(pageLogBugsOf(`c.logMatches(/\\[renderer\\] x/); c.eval("document.getElementById('log').textContent")`, ['renderer']), []);
   assert.equal(limitBugsOf("export const serverRules = '[limits]\\nloginPerMinPerIp = 5\\n';").length, 1);
+  assert.deepEqual(relogBugsOf("await ctx.launchClient('cl-a', '', B); a = await relogFresh(ctx, a, 'cl-a2', B);"), ['cl-a2']);
+  assert.deepEqual(relogBugsOf("await pair(ctx, 'cf', R); b = await relogFresh(ctx, b, 'cf-b', B); await relogFresh(ctx, b, 'cf-b', B);"), []);
+  assert.deepEqual(castsOf("const SPELL = 'Absorb Health';\nawait prepareCast(a, ctx, SPELL, 'destruction'); prepareCast(b, ctx, BITE, 'x');", "export const BITE = 'fire bite';"),
+    [['absorb health', 'destruction'], ['fire bite', 'x']]);
   assert.deepEqual(headsOf('a.cmd(`quest:${q}:10`); b.cmd("stuck"); // c.cmd("no")'), ['quest', 'stuck']);
 });
 
@@ -115,6 +134,10 @@ test('limits: no scenario sets a limit the test server pins', { skip }, () => {
   assert.deepEqual(flagged(limitBugsOf), [], 'use serverEnv HARNESS_LOGIN_PER_MIN (src/testhost.ts)');
 });
 
+test('relog: a client signs in again under the label it was launched with', { skip }, () => {
+  assert.deepEqual(flagged(relogBugsOf), []);
+});
+
 const LUA = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp');
 test('command: every cmd() head is handled by a client script', { skip: skip || !existsSync(LUA) }, () => {
   const lua = readdirSync(LUA).filter((f) => f.endsWith('.lua')).map((f) => readFileSync(join(LUA, f), 'utf8')).join('\n');
@@ -130,12 +153,16 @@ test('command: every cmd() head is handled by a client script', { skip: skip || 
 // INFO ids (17-21 digits, exact as strings) and content ref keys "c:<refnum>:<file>" of the vanilla order.
 const MW = process.env.OMW_MWDATA ?? '';
 const ESMS = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'];
-test('content: every INFO id and ref key exists in the retail data', { skip: skip || !MW || !ESMS.every((f) => existsSync(join(MW, f))) }, async () => {
+test('content: every INFO id, ref key and cast school matches the retail data', { skip: skip || !MW || !ESMS.every((f) => existsSync(join(MW, f))) }, async () => {
   const { readRecords, sub, zstr } = await import(pathToFileURL(join(ROOT, 'server', 'tools', 'esm-reader.mjs')).href) as {
     readRecords: (f: string) => Iterable<{ type: string; subs: [string, Buffer][] }>; sub: (r: unknown, t: string) => Buffer; zstr: (b: Buffer) => string };
-  const infos = new Set<string>(), refs = new Set<string>();
+  const SCHOOLS = ['alteration', 'conjuration', 'destruction', 'illusion', 'mysticism', 'restoration'];
+  const infos = new Set<string>(), refs = new Set<string>(), schoolOf = new Map<number, string>(), effects = new Map<string, number[]>();
   for (const [fi, f] of ESMS.entries()) for (const r of readRecords(join(MW, f))) {
     if (r.type === 'INFO') infos.add(zstr(sub(r, 'INAM')));
+    if (r.type === 'MGEF') schoolOf.set(sub(r, 'INDX').readInt32LE(0), SCHOOLS[sub(r, 'MEDT').readInt32LE(0)]!);
+    if (r.type === 'SPEL' && sub(r, 'SPDT').readInt32LE(0) === 0) // a spell; a power needs no skill
+      effects.set(zstr(sub(r, 'NAME')).toLowerCase(), r.subs.filter(([k]) => k === 'ENAM').map(([, b]) => b.readInt16LE(0)));
     if (r.type === 'CELL') for (const [k, b] of r.subs) if (k === 'FRMR') {
       const n = b.readUInt32LE(0);
       refs.add(`${n & 0xffffff}:${n >>> 24 === 0 ? fi : (n >>> 24) - 1}`);
@@ -148,4 +175,8 @@ test('content: every INFO id and ref key exists in the retail data', { skip: ski
       // The file index counts from 0 (the ESM order) or from 1 (with the engine's builtin file first): either exists.
       ...[...c.matchAll(/\bc:(\d{2,}):(\d)\b/g)].filter((m) => !refs.has(`${m[1]}:${m[2]}`) && !refs.has(`${m[1]}:${Number(m[2]) - 1}`)).map((m) => m[0])];
   }), []);
+  const lib = src.get('_spell.mjs')!;
+  assert.ok(files.flatMap((f) => castsOf(src.get(f)!, lib)).filter(([id]) => effects.has(id)).length > 10, 'the casts are found');
+  assert.deepEqual(flagged((s) => castsOf(s, lib).filter(([id, skill]) => effects.has(id) && !effects.get(id)!.some((e) => schoolOf.get(e) === skill))
+    .map(([id, skill]) => `"${id}" is not cast by ${skill}`)), []);
 });
