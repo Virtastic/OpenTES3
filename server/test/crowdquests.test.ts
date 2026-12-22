@@ -1,0 +1,75 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1063 findings 510+: DO QUESTS SURVIVE STRANGERS? One questing character and 100 others in the
+// same cell of the one shared world, wired through a real server and a scripted sim peer. The
+// strangers do what random players do (kill, rob, talk, push, litter, log out); what is asserted
+// is that each step of the questing character's quest still goes through and stays theirs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join as pathJoin } from 'node:path';
+import { startServer } from '../src/server';
+import { TestClient, tmpDataDir } from './helpers';
+
+const CELL = '0,0';
+const PEER_PASS = 'peer-secret-1';
+export const STRANGERS = 100;
+// Wire refs: Morrowind.esm is content file 1 (helpers.ts MANIFEST).
+const R = (i: number) => ({ __refnum: { index: i, contentFile: 1 } });
+const K = (i: number) => `c:${i}:1`;
+type Body = Record<string, unknown>;
+const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
+const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+
+async function crowdWorld(t: test.TestContext, opts: { strangers?: number; content?: Body; config?: Record<string, unknown> } = {}) {
+  const dataDir = tmpDataDir();
+  writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify(opts.content ?? {}));
+  const saved = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = pathJoin(dataDir, 'no-tables');
+  const server = await startServer({
+    requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS, maxPlayers: 400 }, limits: { harness: true, maxConnsPerIp: 1000, loginPerMinPerIp: 100_000 }, time: { scale: 0 }, ...(opts.config ?? {}) },
+  });
+  if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
+  t.after(async () => { await server.flush(); await server.close(); });
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange(CELL, 4096, 4096, 0);
+  const epoch = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as Body)['cellKey'] === CELL)).value as { epoch: number }).epoch;
+  const join = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    await c.joinAsNew(name);
+    c.sendCellChange(CELL, 4096, 4096, 0);
+    await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === CELL), `${name} arrived`);
+    const me = server.roster.inWorld().find((p) => p.name === name)!;
+    return { c, charId: me.charId, id: me.id, name };
+  };
+  const strangers: Awaited<ReturnType<typeof join>>[] = [];
+  const n = opts.strangers ?? STRANGERS;
+  for (let i = 0; i < n; i += 10) {
+    strangers.push(...await Promise.all(Array.from({ length: Math.min(10, n - i) }, (_, j) => join(`Stranger${String.fromCharCode(65 + Math.floor((i + j) / 26))}${String.fromCharCode(65 + (i + j) % 26)}`))));
+  }
+  const forkHit = (playerId: number, index: number, recordId: string) => peer.sendEvent('ActorForkRequest',
+    { cellKey: CELL, epoch, ref: R(index), recordId, playerId, hp: { c: 70, b: 100 } });
+  return { server, peer, epoch, join, strangers, forkHit };
+}
+
+test('finding 510: 100 strangers who each killed a different local do not take the questing character\'s own fight away', async (t) => {
+  const { server, peer, epoch, join, strangers, forkHit } = await crowdWorld(t);
+  // Every stranger has killed one villager of this town, each a different one: 100 different worlds.
+  strangers.forEach((s, i) => server.phaseFacts.set(s.charId, CELL, K(1000 + i), { t: 'dead' }));
+  const q = await join('Quester');
+  // The quest: kill the outlaw (ref 50), who stands in the crowd.
+  forkHit(q.id, 50, 'quest outlaw');
+  await settle(400);
+  assert.equal(evs(q.c, 'ChatMessage').filter((e) => JSON.stringify(e).includes('srv.fork.refused')).length, 0, 'not told the fight cannot start');
+  assert.equal(server.forks.size, 1, 'the questing character got their own fight');
+  const key = server.phases.keyOf(q.charId, CELL);
+  assert.ok(key, 'and stands in their own world on the peer');
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: key!, deathNo: 1, killedRecordId: 'quest outlaw' });
+  await q.c.waitUntil(() => evs(q.c, 'WorldKillCount').length > 0, 'the kill counts for the quest');
+  assert.deepEqual(evs(q.c, 'WorldKillCount').map((e) => e['refId']), ['quest outlaw']);
+  assert.equal(strangers.filter((s) => evs(s.c, 'WorldKillCount').length > 0).length, 0, 'no stranger is credited');
+  assert.equal(strangers.filter((s) => server.world.viewerFacts?.(s.charId, CELL)?.[K(50)] !== undefined).length, 0, 'the outlaw stays alive for every stranger');
+});

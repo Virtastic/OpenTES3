@@ -1650,8 +1650,13 @@ alertAfterRecoveringSec = 600
 allowLua = true
 
 [phases]
-maxActivePerCell = 8              # admitted peer phases per cell (base not counted)
+maxActivePerCell = 16             # admitted peer phases per cell (base not counted)
 maxActivePerRegion = 60           # distinct keys per region peer; at most 64 (the engine's mask)
+# OT3-1063 finding 510: slots of the two caps above that are kept for what cannot happen without one:
+# a private fight or an escort may take all of them, a quest's own actor all but half of these, and a
+# character whose world only hides someone (a dead villager) none of these. At most half of each cap.
+reservePerCell = 8
+reservePerRegion = 20
 alertActivePerCell = 6            # warn (phase.cell_over_alert) when a cell DEMANDS more than this
 releaseGraceSec = 30              # a phase whose players walked off (still online) keeps its slot this long
 # OT3-278 (tables): refuse players (SHUTDOWN, with a message) while the table set's

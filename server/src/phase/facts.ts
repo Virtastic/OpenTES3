@@ -39,7 +39,7 @@
 import { createHash } from 'node:crypto';
 import type { PlayerDoc } from '../persist/playerstore';
 import type { PhaseOverlay } from './peertags';
-import type { PhaseBudget, Demand } from './budget';
+import { rankOfOverlay, type PhaseBudget, type Demand } from './budget';
 import { withInvDelta, type Item } from './inventory';
 import { arrivalViewerFacts, foreignOf, type ArrivalRow } from './relocate';
 
@@ -374,7 +374,7 @@ export class PhaseIndex {
       let dc = this.demand.get(r.cellKey);
       if (!dc) this.demand.set(r.cellKey, (dc = new Map()));
       let d = dc.get(r.key);
-      if (!d) dc.set(r.key, (d = { near: 0, online: 0 }));
+      if (!d) dc.set(r.key, (d = { near: 0, online: 0, rank: rankOfOverlay(r.overlay) }));
       d.online++;
       if (r.near) d.near++;
       let kc = this.known.get(r.cellKey);

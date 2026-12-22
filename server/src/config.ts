@@ -168,6 +168,10 @@ export interface Config {
     maxActivePerCell: number;
     /** Distinct admitted peer phase keys per region (one peer process). At most 64, the engine's mask. */
     maxActivePerRegion: number;
+    /** OT3-1063 finding 510: slots of the two caps above that worlds which only hide someone (a
+     *  stranger's kills) leave free for private fights, escorts and quest actors (budget.ts rule 4). */
+    reservePerCell: number;
+    reservePerRegion: number;
     /** A cell whose demanded phases pass this logs phase.cell_over_alert and counts on the alert gauge. */
     alertActivePerCell: number;
     /** OT3-278 (tables): refuse players while the table set's stamp does not fit the world
@@ -936,7 +940,9 @@ function parsePhases(t: Tree): Config['phases'] {
     return Number.isInteger(v) && v >= lo && v <= hi ? v : fail(`[phases].${key}`, `an integer from ${lo} to ${hi}`);
   };
   const maxActivePerRegion = int('maxActivePerRegion', 60, 1, 64);
-  const maxActivePerCell = int('maxActivePerCell', 8, 1, maxActivePerRegion);
+  const maxActivePerCell = int('maxActivePerCell', Math.min(16, maxActivePerRegion), 1, maxActivePerRegion);
+  const reservePerCell = int('reservePerCell', 8, 0, 64);
+  const reservePerRegion = int('reservePerRegion', 20, 0, 64);
   const alertActivePerCell = int('alertActivePerCell', 6, 0, 1000);
   const releaseGraceSec = optNum(t, 'phases', 'releaseGraceSec', 30);
   if (!(releaseGraceSec >= 0)) fail('[phases].releaseGraceSec', 'a number >= 0');
@@ -950,7 +956,7 @@ function parsePhases(t: Tree): Config['phases'] {
   const forkAssaultCrime = optBool(t, 'phases', 'forkAssaultCrime', true);
   const forkAllies = optBool(t, 'phases', 'forkAllies', true);
   const storyUnlicensedFork = optBool(t, 'phases', 'storyUnlicensedFork', true);
-  return { maxActivePerCell, maxActivePerRegion, alertActivePerCell, releaseGraceSec, maxGhostTargetsPerViewer, soakVariantsPerCell,
+  return { maxActivePerCell, maxActivePerRegion, reservePerCell, reservePerRegion, alertActivePerCell, releaseGraceSec, maxGhostTargetsPerViewer, soakVariantsPerCell,
     requireMatchingTables, forkAssaultCrime, forkAllies, storyUnlicensedFork };
 }
 

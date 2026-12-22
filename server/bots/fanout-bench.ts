@@ -11,6 +11,9 @@
 // Flags: --bots N (150) --seconds S (10) --warmup S (3) --chat-every S (10, per bot)
 //        --spells-every S (2, per bot) --move-hz H (15) --actor-hz H (30) --actors K (20)
 //        --coalesce 0|1 (1: [limits].coalesceWrites, OT3-525)
+//        --phases N (0): N of the bots each killed a different one of the K actors, so the cell has
+//          N peer phases and the peer splits every batch by tag set, as the real one does (OT3-267)
+//        --per-cell N: [phases] maxActivePerCell (and no reserve) for --phases
 import { fork, type ChildProcess } from 'node:child_process';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
@@ -46,8 +49,14 @@ class Bot {
   events: { name: string; value: unknown }[] = []; // only until in world; then counted, not kept
   welcome?: Record<string, unknown>;
   counting = false;
+  /** The peer alone: the cell's tags and tag-set ids, to split its batches by. */
+  onPhases?: (name: string, body: Record<string, unknown>) => void;
   constructor(readonly ws: WebSocket, readonly totals: Totals) {
     ws.on('message', (data: Buffer, isBinary: boolean) => {
+      if (this.onPhases && isBinary && unpackEnvelope(data).type === MSG_EVENT) {
+        const { name, body } = unpackEvent(unpackEnvelope(data).payload);
+        if (name === 'ActorPhaseSets' || name === 'WorldCellState') this.onPhases(name, lToJs(lserDecode(body)) as Record<string, unknown>);
+      }
       if (this.counting) {
         totals.frames++;
         totals.bytes += data.length;
@@ -101,7 +110,18 @@ async function runBots(): Promise<void> {
   const n = arg('bots', 150);
   const totals: Totals = { frames: 0, bytes: 0, events: {}, binary: {} };
   const peer = new Bot(await Bot.open(port), totals);
-  await peer.join('benchpeer', true);
+  await peer.join('simpeer-world', true); // the name the region's peer has (peerOfRegion)
+  let sets: Record<string, number> = {}, refs: Record<string, string[]> = {};
+  if (arg('phases', 0) > 0) {
+    peer.onPhases = (name, body) => {
+      if (body['cellKey'] !== CELL) return;
+      if (name === 'ActorPhaseSets') {
+        sets = (body['sets'] ?? {}) as Record<string, number>;
+        peer.event('ActorPhaseSetsApplied', { cellKey: CELL, gen: Number(body['gen']) }); // OT3-829
+      }
+      else refs = (body['phaseRefs'] ?? {}) as Record<string, string[]>;
+    };
+  }
   peer.event('PlayerCellChange', { cellKey: CELL, x: 0, y: 0, z: 0 });
   const bots: Bot[] = [];
   // Joins a few at a time: each register is one argon2id hash on the server.
@@ -139,7 +159,14 @@ async function runBots(): Promise<void> {
     const t = ++counter;
     const entries = Array.from({ length: actors }, (_, k) => ({ ref: { index: 100 + k, contentFile: 1 },
       pose: { x: 1000 + k * 50 + (t % 30), y: 2000, z: 0, yaw: t % 256, pitch: 128, flags: 0, animVel: 0, counter: t & 0xff } }));
-    peer.ws.send(packEnvelope(MSG_ACTOR_MOVE_BATCH, ++peer.seq, packActorMoveBatch(grant.epoch, entries)));
+    const bySet = new Map<number, typeof entries>();
+    for (const e of entries) {
+      const tags = refs[`c:${e.ref.index}:${e.ref.contentFile}`];
+      const id = tags ? sets[[...tags].sort().join('+')] ?? 0 : 0;
+      const g = bySet.get(id);
+      if (g) g.push(e); else bySet.set(id, [e]);
+    }
+    for (const [id, g] of bySet) peer.ws.send(packEnvelope(MSG_ACTOR_MOVE_BATCH, ++peer.seq, packActorMoveBatch(((id << 24) | grant.epoch) >>> 0, g)));
   }, 1000 / actorHz));
 
   process.on('message', (m: { t: string }) => {
@@ -165,6 +192,7 @@ async function runServer(): Promise<void> {
     configOverride: {
       server: { password: PEER_PASS, maxPlayers: n * 2 + 8 },
       limits: { maxConnsPerIp: n * 2 + 8, loginPerMinPerIp: 100000, coalesceWrites: arg('coalesce', 1) !== 0 },
+      ...(arg('per-cell', 0) > 0 ? { phases: { maxActivePerCell: arg('per-cell', 0), reservePerCell: 0 } } : {}),
     },
   });
   const child: ChildProcess = fork(fileURLToPath(import.meta.url), [...process.argv.slice(2), '--bots-child'],
@@ -174,6 +202,10 @@ async function runServer(): Promise<void> {
     child.on('message', on);
   });
   await msg('ready');
+  // No engine here, so the anchor pass never runs: the stand-in peer holds the cell.
+  if (arg('phases', 0) > 0) server.world.peerHolds = (ck) => ck === CELL;
+  const humans = server.roster.inWorld().filter((p) => p.system !== true);
+  for (let i = 0; i < arg('phases', 0); i++) server.phaseFacts.set(humans[i]!.charId, CELL, `c:${100 + i % arg('actors', 20)}:1`, { t: 'dead' });
   await sleep(warmup * 1000);
   const h = monitorEventLoopDelay({ resolution: 1 });
   h.enable();
@@ -193,6 +225,7 @@ async function runServer(): Promise<void> {
   const ms = (x: number) => (x / 1e6).toFixed(2);
   const top = Object.entries(totals.events).sort((a, b) => b[1] - a[1]).slice(0, 8)
     .map(([k, v]) => `${k}=${Math.round(v / wall)}/s`).join(' ');
+  if (arg('phases', 0) > 0) console.log(`  peer phases       ${Object.keys(server.phases.overlays(CELL) ?? {}).length} admitted of ${arg('phases', 0)}`);
   console.log(`FANOUT bots=${n} window=${wall.toFixed(1)}s`);
   console.log(`  server cpu        ${((cpu.user + cpu.system) / 1000 / wall).toFixed(0)} ms/s (user ${(cpu.user / 1000 / wall).toFixed(0)}, sys ${(cpu.system / 1000 / wall).toFixed(0)})`);
   console.log(`  event loop util   ${(elu.utilization * 100).toFixed(1)} %`);

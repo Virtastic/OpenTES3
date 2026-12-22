@@ -3253,6 +3253,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const phaseBudget = new PhaseBudget({
     perCell: config.phases.maxActivePerCell,
     perRegion: config.phases.maxActivePerRegion,
+    reservePerCell: config.phases.reservePerCell,
+    reservePerRegion: config.phases.reservePerRegion,
     alertPerCell: config.phases.alertActivePerCell,
     releaseGraceMs: config.phases.releaseGraceSec * 1000,
   }, { regionOf: (cellKey) => regionMap.regionOf(cellKey) });
