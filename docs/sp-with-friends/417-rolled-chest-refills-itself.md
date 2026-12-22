@@ -22,6 +22,8 @@ One of these, depending on whether the player's own engine already held the item
 - 2026-12-21 17:53 and 18:50 UTC, two other sessions at the same chest: the roll held a book the client did not have.
   No take was reported at all, and the server counted 5 and 10 potions as `item.unexplained_increase` seconds later.
   One of the two then sold the potions.
+- That same session's story notes (a dialogue result, a Dark Brotherhood attack) then reached the server minutes late: each
+  pass of the loop also queued a script note ([419](419-granted-items-fill-the-note-queue.md)).
 
 ## Cause
 

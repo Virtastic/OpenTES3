@@ -17216,6 +17216,20 @@ do
     io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a'):find("elseif n.kind == 'enable' and objects.claimEnableNote then%s+.-pcall%(objects.claimEnableNote, n%)") ~= nil)
   check('a network apply echo is still muted when claimed',
     objects.claimEnableNote({ kind = 'enable', ref = wall, cellKey = '-22,17', on = true, script = 'x' }) == false)
+  -- Finding 419: AN ITEM GRANTED FROM LUA (createObject + moveInto) ends with the engine removing the
+  -- loose copy through World::disable: an 'enable' note, off, outside any script, for an object that
+  -- has no address. It can only be dropped, so it takes no slot of the 20/s meter.
+  do
+    local loose = ref('misc_soulgem_petty', false)
+    local placed = ref('placed_1', false)
+    loose.contentFile, placed.contentFile = nil, nil
+    check('finding 419: the loose copy of a granted item takes no slot of the note meter',
+      objects.claimEnableNote({ kind = 'enable', ref = loose, cellKey = '0,0', on = false }) == false)
+    check('finding 419: a script that disables an object with no address yet is still kept',
+      objects.claimEnableNote({ kind = 'enable', ref = placed, cellKey = '0,0', on = false, script = 'questScript' }) == true)
+    check('finding 419: a content ref switched off outside a script is still kept',
+      objects.claimEnableNote({ kind = 'enable', ref = ref('lever1', false), cellKey = '-22,17', on = false }) == true)
+  end
   -- OT3-1080: a fork's variant (the peer's own copy) standing up is no world state: nothing goes
   -- out and nothing is said (it was 'OUTBOUND DROPPED: ObjectEnabled why=unaddressable' at every fork).
   do

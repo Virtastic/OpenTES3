@@ -3223,6 +3223,11 @@ function objects.claimEnableNote(n)
     local obj = n.ref
     if not obj or type(n.cellKey) ~= 'string' or n.cellKey == '' then n._claimed = false; return false end
     local on = n.on == true
+    -- FINDING 419: A GRANTED ITEM'S LOOSE COPY. createObject + moveInto ends with the engine removing
+    -- the copy it moved from, through World::disable: off, outside any script, no address. Nobody can
+    -- be told about it, but it used to wait its turn in the 20/s meter and be dropped at the send: a
+    -- login with 60 items held every story note back 3 s, and a loop of grants (finding 417) minutes.
+    if not on and n.script == nil and not addrOf(obj) then n._claimed = false; return false end
     -- OT3-855: a stale network apply landing over the script toggle that overtook it. Decided
     -- here, as the note is taken (OT3-869), so a note the meter holds cannot outlive the window.
     if staleApplyLanded(obj, on) then takeEcho(obj, on); n._claimed = false; return false end
