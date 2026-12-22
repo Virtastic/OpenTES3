@@ -120,8 +120,8 @@ Since OT3-1170 the shimmer is light of its own and shows in dark tombs. Two smal
 
 ## 8. Spell effects
 
-- **First cast.** Of 397 live reads that stopped the game for more than 0.3 s, **none was for an effect during play** (measured; the page names at most 30 a page). Four were for the piece with `vfx_hand.dds`, all four before the world appeared. So no draft: fetching the
-  effects ahead would fix nothing we can see.
+- **First cast.** Of 397 live reads that stopped the game for more than 0.3 s, **none was for an effect during play** (measured; the page names at most 30 a page). Four were for the piece with `vfx_hand.dds`, all four before the world appeared. So no draft from this pass.
+  That does not mean a cast never stopped the game: shorter stops are not named in the log. Finding 929 found the path in the code, and `2b26fc11b` now fetches effects and summoned creatures in idle time (in code, not baked; s2028 not run).
 - **Shaders.** Frost and Lightning Shield, Alteration and Mysticism areas are in the bake (OT3-1800). s1716 casts them and has never run: this afternoon's batch stopped before it.
 - **Drawing.** `cure_hit` is 44 pieces, `lightning_area` 26, `lightningbolts` 18. In a fight of ten casters that may be hundreds of draws; nobody has counted. s1811's worst frame after a teleport had 2,013 draws without any spell. Count first
   (E1 in [`archive/effects-spell-vfx.md`](archive/effects-spell-vfx.md)), then the distance cut (E2, OT3-1149).

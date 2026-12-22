@@ -3,7 +3,7 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
-## Status (pass 324, 2026-12-22, branch `ot3-fan-hf15scen` at `755c75653`)
+## Status (pass 324, 2026-12-22, branch `ot3-fan-hf15scen` at `2b26fc11b`)
 
 - **Live:** hotfix 13 (`541aa95e601e`), WebGPU by default.
 - **Being proven:** `2e333f582`, through the night; before it `0bc4bf81a`. 21 scenarios have passed on it, 5 failed, none of the 5 about the picture (19:25 UTC). The scenarios that judge graphics come last. `0bc4bf81a` did have
