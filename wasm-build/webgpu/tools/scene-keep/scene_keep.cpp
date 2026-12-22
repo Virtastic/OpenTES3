@@ -86,6 +86,13 @@ namespace
 }
 
 // What the bench's stubs do not have yet.
+extern "C" void wgpuDevicePushErrorScope(WGPUDevice, WGPUErrorFilter) {}
+extern "C" WGPUFuture wgpuDevicePopErrorScope(WGPUDevice, WGPUPopErrorScopeCallbackInfo cb)
+{
+    if (cb.callback) // no error here ever
+        cb.callback(WGPUPopErrorScopeStatus_Success, WGPUErrorType_NoError, WGPUStringView{}, cb.userdata1, cb.userdata2);
+    return {};
+}
 extern "C" WGPUFuture wgpuDeviceCreateRenderPipelineAsync(
     WGPUDevice, const WGPURenderPipelineDescriptor*, WGPUCreateRenderPipelineAsyncCallbackInfo)
 {
