@@ -1439,7 +1439,7 @@ export class WorldState {
   /** Finding 620: keep a calm on an actor of a cell the talker is not in, on the character's record. */
   farCalm?: (charId: string, recordId: string, fight: number) => void;
   // OT3-155: a conversation's disposition is the talker's own (quests.ts notePersonalDisposition).
-  personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number) => void;
+  personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number, mercantile?: number) => void;
   /** Finding 564: the holder spoke of this NPC's disposition: it is told how the NPC feels about the
    *  characters near him (quests.tellHolderOfNpc). */
   holderSeesNpc?: (holder: Player, ref: ObjRef, cellKey: string) => void;
@@ -4623,6 +4623,9 @@ export class WorldState {
       // OT3-278: the talker's modifier over the shared base (absent from older clients).
       const rawMod = body.get('mod');
       const mod = rawMod === undefined ? undefined : finite(rawMod);
+      // Finding 732: the merchant's Mercantile as a line of this talk left it (Elbert Nermarc, Gadayn Andarys).
+      const rawMc = body.get('mc');
+      const mc = rawMc === undefined ? undefined : finite(rawMc);
       // `ai` (#229): the Fight/Flee/Alarm a result script or a taunt wrote, same trust, same bound.
       const ai = body.get('ai');
       const aiOk = ai === undefined || (ai instanceof Map && [...ai.values()].every((v) => {
@@ -4630,7 +4633,8 @@ export class WorldState {
         return n !== undefined && n >= 0 && n <= 100;
       }));
       if (!cellKey || !ref || disposition === undefined || disposition < 0 || disposition > 100 || !aiOk
-        || (rawMod !== undefined && (mod === undefined || mod < -100 || mod > 100))) {
+        || (rawMod !== undefined && (mod === undefined || mod < -100 || mod > 100))
+        || (rawMc !== undefined && (mc === undefined || !Number.isInteger(mc) || mc < 0 || mc > 100))) {
         this.invalid(player, name);
         return;
       }
@@ -4657,9 +4661,9 @@ export class WorldState {
           m = bounded;
         }
       }
-      this.personalDisposition?.(player, ref, cellKey, d, m);
+      this.personalDisposition?.(player, ref, cellKey, d, m, mc);
       if (ai !== undefined) {
-        const { disposition: _mine, mod: _myMod, cm: _cm, ap: _ap, ...rest } = lToJs(body) as Record<string, JsLike>; // cm (OT3-505), ap (OT3-356) are the holder's to state
+        const { disposition: _mine, mod: _myMod, mc: _mc, cm: _cm, ap: _ap, ...rest } = lToJs(body) as Record<string, JsLike>; // cm (OT3-505), ap (OT3-356) are the holder's to state
         // OT3-568: and only the ref, the cell and the `ai` travel. `personal` / `personalFor` /
         // `own` set a RECIPIENT's modifier (actors.lua): relayed from a talker they let one
         // player set how the NPC feels about everyone else in the cell, or the peer's for a victim.

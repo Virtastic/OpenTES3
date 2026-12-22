@@ -172,6 +172,12 @@ function actors.aiSettings(obj)
     end)
     return ok and out or nil
 end
+-- Finding 732: the Mercantile a line may set on the merchant it is about (Elbert Nermarc's discount, Gadayn
+-- Andarys): every price is worked out on this page from it (tradewindow.cpp, getBarterOffer).
+function actors.mercantileOf(obj)
+    local ok, v = pcall(function() return types.NPC.stats.skills.mercantile(obj).base end)
+    return ok and type(v) == 'number' and v or nil
+end
 local function aiFp(ai)
     return ai and (tostring(ai.fight) .. '/' .. tostring(ai.flee) .. '/' .. tostring(ai.alarm)) or ''
 end
@@ -2056,6 +2062,8 @@ actors.handlers.MP_ActorDisposition = function(data)
         dispBase[key] = data.disposition
         applyPersonal(obj)
     end
+    -- Finding 732: the merchant's Mercantile as a line of ours left it, told on entering. Self-gated too.
+    if type(data.mc) == 'number' and not mp.isSystem() then pcall(function() obj:sendEvent('mpSetStats', { mc = clampDisp(data.mc) }) end) end
     -- FIGHT/FLEE/ALARM ON THE ACTOR. Stat setters are Self-gated (mwlua/stats.cpp), unlike
     -- setBaseDisposition: written from here they threw inside the pcall and no AI setting
     -- ever reached another client. companion.lua (on every NPC and creature) writes them.
@@ -2132,7 +2140,7 @@ end
 -- PERSUASION, the sending half. Called by quests.lua when a conversation ends and the NPC's
 -- disposition is not what it was when it began. The server admits it from the player who
 -- held that NPC's dialogue lock (worldstate.ts), so this is sent BEFORE the lock is released.
-function actors.noteDisposition(obj, disposition, ai, before)
+function actors.noteDisposition(obj, disposition, ai, before, mercantile)
     if not (obj and obj:isValid()) or type(disposition) ~= 'number' then return end
     local cellKey = actors.cellKeyOfObj(obj)
     if not cellKey then return end
@@ -2155,6 +2163,7 @@ function actors.noteDisposition(obj, disposition, ai, before)
         disposition = clampDisp(disposition), -- absolute: what an older server stores
         mod = mod, -- OT3-278: this character's modifier over the shared base
         ai = ai, -- #229: Fight/Flee/Alarm the conversation changed (nil = unchanged)
+        mc = mercantile and clampDisp(mercantile), -- finding 732: the merchant's skill (nil = unchanged)
     }, obj)
     -- OT3-278: through the outbox. Replayed after a reconnect, the server admits it once for the
     -- conversation the dropped session was in (quests.ts noteDroppedTalks).

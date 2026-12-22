@@ -4751,7 +4751,7 @@ do
     ac:find('disposition = disp, ai = ai }', 1, true) ~= nil
     and ac:find("obj:sendEvent('mpSetStats', { ai = ai })", 1, true) ~= nil
     and q:find('lockAi = deps.aiSettingsFn and deps.aiSettingsFn(obj) or nil', 1, true) ~= nil
-    and q:find('deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition)', 1, true) ~= nil
+    and q:find('deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition, mc)', 1, true) ~= nil
     and ws:find("const ai = body.get('ai');", 1, true) ~= nil)
   -- #227: the provoking shout on the puppet, through the new binding.
   -- OT3-278: ...replaced: viewers no longer roll it; the holder relays its engine's own pick.
@@ -24039,6 +24039,51 @@ do
   check('the peer has no drift', peerActors._unrecordedDrift(nar, 'c:1:morrowind.esm') == 0)
 end
 
+print("finding 732: a merchant's Mercantile set by a line is told at the talk's end and set again at the next visit")
+do
+  -- The talk: Elbert Nermarc's "stolen book" is SetMercantile 5 and ModDisposition 40.
+  local e, q = questEnv()
+  local out, skill = {}, 45
+  e.types.NPC.getBaseDisposition = function() return 100 end
+  q.init({ playerFn = function() return { id = 'player' } end, ownCellKeyFn = function() return '0,0' end,
+    mercantileFn = function() return skill end,
+    dispositionOutFn = function(_, d, ai, before, mc) out[#out + 1] = { d = d, ai = ai, before = before, mc = mc } end })
+  local npc = { id = 'elbert', recordId = 'elbert nermarc', contentFile = 'morrowind.esm', isValid = function() return true end, activateBy = function() end }
+  local function talk(line)
+    q.onNpcActivate(npc, { id = 'player' })
+    q.handlers.MP_DialogueLockResult({ ref = npc, granted = true })
+    line()
+    q.releaseLock('goodbye')
+  end
+  talk(function() skill = 5 end)
+  check('the skill goes out with the talk, also for one who could not like us better', #out == 1 and out[1].mc == 5, out[1] and tostring(out[1].mc) or 'nothing sent')
+  talk(function() end)
+  check('a talk that changes nothing says nothing', #out == 1, #out)
+  -- The wire, and the next visit.
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local env = stubs.install({})
+  env.world.players = { { id = 'player', isValid = function() return true end } }
+  env.types.NPC.getBaseDisposition = function() return 60 end
+  env.types.NPC.setBaseDisposition = function() end
+  env.types.NPC.stats = { skills = { mercantile = function(o) return { base = o.merc } end } }
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+  local got = {}
+  local elbert = { id = 'elbert', contentFile = 'morrowind.esm', merc = 45, isValid = function() return true end,
+    cell = { isExterior = false, name = "Vivec, Elbert's" }, sendEvent = function(_, n, d) got[#got + 1] = { n = n, d = d } end }
+  check('the skill is read off the merchant', actors.mercantileOf(elbert) == 45)
+  actors.noteDisposition(elbert, 60, nil, 60, 5)
+  local sent
+  for _, c in ipairs(env.calls.events) do if c.name == 'ActorDisposition' then sent = c.body end end
+  check('... and rides the disposition', sent and sent.mc == 5, sent and tostring(sent.mc) or 'nothing sent')
+  actors.handlers.MP_ActorDisposition({ ref = elbert, cellKey = "vivec, elbert's", disposition = 60, own = 60, personal = 0, mc = 5 })
+  check("the next visit hands it to the merchant's own script", #got == 1 and got[1].n == 'mpSetStats' and got[1].d.mc == 5)
+  local comp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  check('... which writes it on itself', comp:find('types.NPC.stats.skills.mercantile(self).base = dyn.mc', 1, true) ~= nil)
+end
+
 print('finding 909: an NPC won over against the odds stays won over (the engine\'s base goes past 100, and below 0)')
 do
   fresh()
@@ -26809,7 +26854,7 @@ do
 
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check("a conversation's disposition result goes through the outbox",
-    (src:match('function actors%.noteDisposition%(obj, disposition, ai, before%)(.-)\nend') or ''):find("outbox.send('ActorDisposition', body)", 1, true) ~= nil)
+    (src:match('function actors%.noteDisposition%(obj, disposition, ai, before, mercantile%)(.-)\nend') or ''):find("outbox.send('ActorDisposition', body)", 1, true) ~= nil)
 
   -- ModRegion: ours, un-acked, is not overwritten by the join's replay of the saved chances.
   local w = require('scripts.mp.world')

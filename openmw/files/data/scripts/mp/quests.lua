@@ -1223,6 +1223,7 @@ end
 
 local lockDisposition = nil -- the NPC's disposition when the conversation began
 local lockAi = nil -- and its Fight/Flee/Alarm (#229), read the same way
+local lockMc = nil -- and its Mercantile (finding 732)
 
 -- Is this client in conversation with `obj` (holding the server's dialogue lock on it)? The
 -- server admits a non-holder's combat/travel claim about an actor on exactly this condition
@@ -1259,12 +1260,14 @@ function quests.releaseLock(why)
         local ai = deps.aiSettingsFn and obj:isValid() and deps.aiSettingsFn(obj) or nil
         local aiChanged = ai ~= nil and lockAi ~= nil
             and (ai.fight ~= lockAi.fight or ai.flee ~= lockAi.flee or ai.alarm ~= lockAi.alarm)
-        if okd and type(now) == 'number' and (now ~= lockDisposition or aiChanged) then
-            deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition)
+        local mc = lockMc and deps.mercantileFn and obj:isValid() and deps.mercantileFn(obj) or nil
+        if mc == lockMc then mc = nil end
+        if okd and type(now) == 'number' and (now ~= lockDisposition or aiChanged or mc) then
+            deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition, mc)
         end
     end
     lockDisposition = nil
-    lockAi = nil
+    lockAi, lockMc = nil, nil
     -- Their script locals too: the last diff, then the watch runs out like any other.
     local watch = memberWatch[obj.id]
     if watch then
@@ -2394,6 +2397,7 @@ handlers.MP_DialogueLockResult = function(data)
         local okd, d = pcall(function() return player and types.NPC.getBaseDisposition(obj, player) or nil end)
         lockDisposition = (okd and type(d) == 'number') and d or nil
         lockAi = deps.aiSettingsFn and deps.aiSettingsFn(obj) or nil
+        lockMc = deps.mercantileFn and deps.mercantileFn(obj) or nil
         armLockWatch(obj)
         mirrorLock({ ref = obj.recordId, granted = true })
         -- Re-run the activation we cancelled; this time the handler lets it through. A forced

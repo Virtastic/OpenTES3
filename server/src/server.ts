@@ -2053,7 +2053,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   // OT3-812: a storied death's `dead` fact and quest loot are its owners', in every mode.
   world.killOwnerIds = (kill, viewers) => new Set(killEffects.deathOwners(kill, viewers).owners.map((p) => p.id));
-  world.personalDisposition = (player, ref, cellKey, d, m) => quests.notePersonalDisposition(player, ref, cellKey, d, m);
+  world.personalDisposition = (player, ref, cellKey, d, m, mc) => quests.notePersonalDisposition(player, ref, cellKey, d, m, mc);
   world.holderSeesNpc = (holder, ref, cellKey) => quests.tellHolderOfNpc(holder, ref, cellKey);
   world.moveCharMemberVars = (fromCell, toCell, refKey) => { quests.rehomeCharMemberVars(fromCell, toCell, refKey); }; // OT3-1063 (finding 046)
   world.conversationStart = (refKey, playerId) => quests.conversationStart(refKey, playerId); // OT3-446

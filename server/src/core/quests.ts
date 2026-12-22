@@ -3506,16 +3506,18 @@ export class Quests {
   /** A conversation changed how an NPC feels about THIS character. Kept on their doc, keyed
    *  by the content ref; runtime (net-id) actors do not outlive the session, so not kept.
    *  OT3-278: `mod` is the character's MODIFIER over the shared base (`d`, the absolute value,
-   *  stays for older clients). The holder hears the modifier too, for its AI about this avatar. */
-  notePersonalDisposition(player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number): void {
+   *  stays for older clients). The holder hears the modifier too, for its AI about this avatar.
+   *  Finding 732: `mercantile` is the merchant's own skill as a line left it (absent = this talk said nothing of it). */
+  notePersonalDisposition(player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number, mercantile?: number): void {
     if (player.system) return;
     const m = mod ?? this.modOf(ref.key, disposition);
     if (m !== undefined) this.tellHolderPersonal(player, ref, cellKey, m);
     if (ref.kind !== 'ref') return;
     this.ctx.players.update(player.charId, (doc) => {
       const all = (doc.dispositions ??= {});
+      const mc = mercantile ?? all[ref.key]?.mc;
       delete all[ref.key]; // re-inserted last: the cap drops the least recently changed
-      all[ref.key] = { cellKey, d: disposition, ...(m !== undefined ? { m } : {}) };
+      all[ref.key] = { cellKey, d: disposition, ...(m !== undefined ? { m } : {}), ...(mc !== undefined ? { mc } : {}) };
       const keys = Object.keys(all);
       for (const k of keys.slice(0, Math.max(0, keys.length - MAX_DISPOSITIONS))) delete all[k];
     });
@@ -3559,7 +3561,7 @@ export class Quests {
       if (!ref) continue;
       const m = e.m ?? this.modOf(key, e.d);
       player.peer.sendEvent('ActorDisposition', { ...objRefToJs(ref), cellKey, epoch: 0, disposition: e.d, own: e.d,
-        ...(m !== undefined ? { personal: m } : {}) });
+        ...(m !== undefined ? { personal: m } : {}), ...(e.mc !== undefined ? { mc: e.mc } : {}) });
       if (m !== undefined) this.tellHolderPersonal(player, ref, cellKey, m);
     }
   }

@@ -665,6 +665,7 @@ return guard.script({
             for k, v in pairs(type(dyn.ai) == 'table' and dyn.ai or {}) do
                 pcall(function() types.Actor.stats.ai[k](self).base = v end)
             end
+            if dyn.mc then pcall(function() types.NPC.stats.skills.mercantile(self).base = dyn.mc end) end -- finding 732
         end,
         -- OT3-291: the parts of a client-class script's order (scriptorders.lua) that only the
         -- actor's own script may write: AI settings, dynamic stats and spells are Self-gated,
