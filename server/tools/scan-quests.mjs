@@ -2122,6 +2122,47 @@ export function handOnBlocker(id, scripts, classes, seen = new Set()) {
   }
   return null;
 }
+const SCRIPT_STARTS = /^\s*startscript\s*,?\s*"?([\w']+)"?/gim;
+const bare = (t) => String(t ?? '').split(/\r?\n/).map(stripComment).join('\n');
+/** Finding 467 (OT3-1063): the stages that start an engine only their writer can run. Every writer of
+ *  the stage starts (StartScript) a client-class global script that carries the quest on (it writes a
+ *  stage or sets a global), and either party credit cannot start it for a friend (handOnBlocker:
+ *  KarrodMovement's duel with the player, RitualTransform's body), or it waits on a local the writer's
+ *  own line sets on the speaker (ColonyEstateTimer on Aldam Berendus's factorestate, the site the
+ *  player picked; Contract_Calvus on the 250 gold paid). Credited, the friend is past the only line
+ *  that starts it. Left to them like a journey (111). quest (lowercase) -> sorted stage indices. */
+export function ownEngineStages(writers, scripts, classes, globals, infoOf = () => undefined) {
+  const textOf = (w) => (w.startsWith('script:') ? scripts.get(w.slice(7).toLowerCase()) : infoOf(w)?.result);
+  const carries = (id) => {
+    const p = parseScript(scripts.get(id) ?? '');
+    return p.stagesSet.length > 0 || p.effects.some((e) => e.op === 'set' && !e.ref && globals.has(e.args[0]) && !TIME_GLOBALS.has(e.args[0]));
+  };
+  const own = (w) => {
+    if (typeof w !== 'string') return false;
+    const text = bare(textOf(w));
+    const lower = text.toLowerCase();
+    for (const m of text.matchAll(SCRIPT_STARTS)) {
+      const id = m[1].toLowerCase();
+      if (classes?.[id]?.run !== 'client' || !carries(id)) continue;
+      if (handOnBlocker(id, scripts, classes) !== null) return true;
+      for (const r of bare(scripts.get(id)).toLowerCase().matchAll(/(?:if|elseif)\b[^\n]*?"([^"\n]+)"\s*\.\s*(\w+)/g)) {
+        const v = r[2], actor = w.startsWith('info:') ? infoOf(w)?.actor?.toLowerCase() : undefined;
+        if (new RegExp(`\\bset\\s+"?${v}"?\\s+to\\b`).test(lower) && (actor === undefined || actor === r[1])) return true;
+        if (lower.includes('set') && new RegExp(`\\bset\\s+"${r[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"\\s*\\.\\s*${v}\\s+to\\b`).test(lower)) return true;
+      }
+    }
+    return false;
+  };
+  const out = {};
+  for (const [k, ws] of Object.entries(writers ?? {})) {
+    const at = k.lastIndexOf(':');
+    const quest = k.slice(0, at).toLowerCase(), index = Number(k.slice(at + 1));
+    if (!quest || !Number.isFinite(index) || !Array.isArray(ws) || ws.length === 0 || !ws.every(own)) continue;
+    (out[quest] ??= []).push(index);
+  }
+  for (const list of Object.values(out)) list.sort((a, b) => a - b);
+  return out;
+}
 export const CHOICE_FN = '50'; // SCVR function code of `Choice`
 /** OT3-1063 finding 230: the stages written by the answers to the Choice `info`'s result offers:
  *  INFOs of `dial` by the same speaker (any, when the question names none) filtered `Choice == v`
@@ -2716,6 +2757,13 @@ export function scan(files, opts = {}) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.journey = list;
   }
+  // Finding 467: and the ones that start an engine only the writer can run, in the same `journey` list.
+  const engine = ownEngineStages(refTables.effects?.writers, db.scripts, classes, db.globals, (k) => infoByKey.get(k));
+  for (const [q, list] of Object.entries(engine)) {
+    const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
+    if (row) row.journey = [...new Set([...(row.journey ?? []), ...list])].sort((a, b) => a - b);
+  }
+  report.ownEngineStages = Object.fromEntries(Object.entries(engine));
   report.journeyStages = Object.values(journey).reduce((n, l) => n + l.length, 0);
   // OT3-359: the blind spots, as counts (docs/KNOWN-LIMITS-V2.md lists what each one means in play).
   report.blindSpots = blindSpots(db, sources, report, quests);

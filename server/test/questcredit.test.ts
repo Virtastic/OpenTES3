@@ -11,7 +11,7 @@ import { CellStore } from '../src/persist/cellstore';
 import type { Player, Roster } from '../src/core/players';
 import { tmpDataDir } from './helpers';
 // @ts-expect-error -- an untyped .mjs tool
-import { parseScript, choicesAndChains, sleepStages, bodyStateStages, teleportStages, handOnBlocker } from '../tools/scan-quests.mjs';
+import { parseScript, choicesAndChains, sleepStages, bodyStateStages, teleportStages, handOnBlocker, ownEngineStages } from '../tools/scan-quests.mjs';
 import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
@@ -937,4 +937,26 @@ test('party credit may start a quest script that orders named actors about (find
   const why = (id: string): string | null => handOnBlocker(id, scripts, classes);
   for (const id of ['colonytimer', 'matchmakertimer', 'npcduel']) assert.equal(why(id), null, id);
   for (const id of ['karrod', 'duel', 'teleport', 'starts', 'world', 'spawn', 'nosuch']) assert.notEqual(why(id), null, id);
+});
+
+// Finding 467: Helseth's champion (TR_Champion 20) starts KarrodMovement, the only script that sets
+// KarrodFightStart, and it fights the player: a friend credited 20 was past the line that starts it, so
+// their own duel (TR_Champion 70, and TR_Blade behind it) never came. The Factor's estate (CO_Estate 40)
+// is the same through the site the player picks: ColonyEstateTimer waits on Aldam's factorestate.
+test('a stage that starts an engine only its writer can run stays the friend\'s own (finding 467)', () => {
+  const scripts = new Map([
+    ['karrodmovement', 'AiWander 1 1 1\nset KarrodFightStart to 2'],
+    ['colonyestatetimer', 'if ( "Aldam Berendus".factorestate == 1 )\nset ColonyState to 31\nJournal CO_Estate 50\nendif'],
+    ['colonytimer', 'set ColonyState to 2'], ['flavour', 'AiWander 1 1 1'],
+  ]);
+  const classes = Object.fromEntries([...scripts.keys()].map((id) => [id, { run: 'client' }]));
+  const infos = new Map([
+    ['info:a', { actor: 'king hlaalu helseth', result: 'Journal TR_Champion 20\nStartScript KarrodMovement' }],
+    ['info:b', { actor: 'aldam berendus', result: 'Journal CO_Estate 40\nset factorestate to 1\nStartScript ColonyEstateTimer' }],
+    ['info:c', { actor: 'x', result: 'Journal CO_1 50\nStartScript ColonyTimer' }], ['info:d', { actor: 'x', result: 'Journal X 20\nStartScript flavour' }],
+    ['info:e', { actor: 'x', result: 'Journal Y 20' }],
+  ]);
+  assert.deepEqual(ownEngineStages({ 'tr_champion:20': ['info:a'], 'co_estate:40': ['info:b'], 'co_1:50': ['info:c'], 'x:20': ['info:d'], 'y:20': ['info:a', 'info:e'] },
+    scripts, classes, new Set(['karrodfightstart', 'colonystate']), (k: string) => infos.get(k)),
+  { tr_champion: [20], co_estate: [40] }, 'not one party credit can start, one that carries nothing on, or a stage another line writes without it');
 });
