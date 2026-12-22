@@ -710,11 +710,14 @@ export function analyzeScript(text, globalNames) {
   // onActivate: a door or a shrine that answers by the user's own kill).
   const deadCounts = new Set();
   for (const l of lines) for (const m of l.matchAll(/\bgetdeadcount\s*,?\s*(?:"([^"]+)"|([^\s"()=<>!]+))/gi)) deadCounts.add((m[1] ?? m[2]).toLowerCase());
+  // Finding 698: the quests whose stage it asks for: a boss script's SetHealth follows the fighter's stage.
+  const journalRead = new Set();
+  for (const l of lines) for (const m of l.matchAll(/\bgetjournalindex\s*,?\s*(?:"([^"]+)"|([^\s"()=<>!,]+))/gi)) journalRead.add((m[1] ?? m[2]).toLowerCase());
   // Finding 053 (OT3-1577): a self-disable gated by GetDeadCount reads the character's own tally.
   if (deathGatedSelfDisable(text)) player.add('dead-count');
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
-    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(hazard ? { hazard: true } : {}),
+    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(hazard ? { hazard: true } : {}),
     ...(writes.has('setatstart') && !more ? { swing: true } : {}), ...(rolledPlace(text, isGlobal) ? { rolledPlace: true } : {}) };
 }
 

@@ -58,7 +58,8 @@
 //     nobody has, the human it targets), and the reporter is not a fighter, the order is dropped
 //     ('story_mismatch'). The same rule as the class table off (quests.ts OT3-670: the peer's copy
 //     of the script runs on the fighter's value). A fighter's own copy is always taken, and with
-//     nobody fighting it, nothing changes.
+//     nobody fighting it, nothing changes. Finding 698: a health, magicka or fatigue the script SETS
+//     goes by the quest stages it asks for as well (Almalexia's SetHealth 3000 from a late friend).
 //   - Finding 124: a RELATIVE stat order (ModHealth, ModRestoration ...) on one actor is a one-shot
 //     of that actor, not of each client. The scripts issuing them gate the change on a local of the
 //     actor (Vampire_Aundae/_Berne/_Quarra's `done`, Plague_Gedna's `doonce`, the spriggans'
@@ -229,8 +230,9 @@ export interface ScriptOrderDeps {
   /** OT3-357: is a character other than `p` in conversation with the ref? */
   talkedToByOther?(p: Player, refKey: string): boolean;
   /** OT3-902: does `p`'s story disagree with a fighter of the shared actor on a story global that
-   *  `script` reads (storyConflictOf)? Unset / undefined = no conflict. */
-  storyConflict?(p: Player, cellKey: string, refKey: string, script: string): { global: string; fighter: string } | undefined;
+   *  `script` reads (storyConflictOf), or with `stages` on a quest stage it asks for (finding 698)?
+   *  Unset / undefined = no conflict. */
+  storyConflict?(p: Player, cellKey: string, refKey: string, script: string, stages?: boolean): { global: string; fighter: string } | undefined;
   /** OT3-900: is what this script does to other actors the server's to compute (ashvampire's
    *  weakening of Dagoth Ur: core/deathweakens.ts)? Its orders are then dropped ('server_computed'). */
   serverComputed?(script: string): boolean;
@@ -395,7 +397,9 @@ export class ScriptOrders {
     }
     // OT3-902: the shared actor's own condition follows the story of the character fighting it.
     if (SELF_KINDS.has(kind) && vphase === undefined && o.script !== undefined) {
-      const c = this.deps.storyConflict?.(player, cellKey, ref.key, o.script);
+      // Finding 698: a bar the script SETS (Almalexia's SetHealth 3000 through her speech) goes by the
+      // quests it asks about too: a friend still at the stage before the fight made her whole in it.
+      const c = this.deps.storyConflict?.(player, cellKey, ref.key, o.script, kind === 'stat' && args.op === 'set');
       if (c) return drop('story_mismatch', { global: c.global, fighter: c.fighter });
     }
     // Finding 188: a story script's calming of a shared actor is the reporter's view of it. Before

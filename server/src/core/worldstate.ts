@@ -2159,7 +2159,7 @@ export class WorldState {
       return v === 'captured';
     },
     talkedToByOther: (p, refKey) => this.talkedToByOther?.(refKey, p.id) === true,
-    storyConflict: (p, cellKey, refKey, script) => this.orderStoryConflict?.(p, cellKey, refKey, script),
+    storyConflict: (p, cellKey, refKey, script, stages) => this.orderStoryConflict?.(p, cellKey, refKey, script, stages),
     privateAi: (p, cellKey, ref, setting, value, script) => this.privateAiOrder(p, cellKey, ref, setting, value, script), // finding 188
     serverComputed: (script) => this.orderServerComputed?.(script) === true, // OT3-900
     sharedFight: (refKey) => this.sharedAi.get(refKey)?.fight, // finding 625
@@ -2225,7 +2225,7 @@ export class WorldState {
     p.peer.sendEvent('ActorDisposition', { ...objRefToJs(ref), cellKey, epoch: 0, ai });
   }
 
-  orderStoryConflict?: (p: Player, cellKey: string, refKey: string, script: string) => { global: string; fighter: string } | undefined;
+  orderStoryConflict?: (p: Player, cellKey: string, refKey: string, script: string, stages?: boolean) => { global: string; fighter: string } | undefined;
   /** OT3-900: hands the SHARED actor's ash vampire weakening (core/deathweakens.ts) to the cell's
    *  holder, as a server-made ScriptOrder of kind `weaken` (no `by`: no player issued it), which the
    *  peer's scriptorders.lua gives to the actor's own script. False = no peer holds the cell. */

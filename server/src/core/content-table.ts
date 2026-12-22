@@ -364,6 +364,8 @@ export class ContentTable {
   /** OT3-902: client-run script id -> the story globals it reads or writes (as actorStoryGlobals,
    *  by script), lowercased; empty with no table. */
   scriptStoryGlobals = new Map<string, Set<string>>();
+  /** Finding 698: client-run script -> the quests whose stage it asks for (GetJournalIndex), lower case. */
+  scriptJournalRead = new Map<string, Set<string>>();
   /** Finding 189: client-run scripts whose analysis.refWrites include startcombat, lowercased
    *  (vivecArenaScript, artoriaScript). Their Fight raise on a shared actor is carried by the
    *  StartCombat's per-player fork instead. Empty with no table. */
@@ -433,7 +435,7 @@ export class ContentTable {
    *  (lists and census): each character's client runs it on that character's own calendar, so a
    *  personal rest advances that character's "come back tomorrow" count, and its locals are filed
    *  on the character (the client-class watch; with the class table off, ownLocalScripts). */
-  setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; deadCounts?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; playerSpells?: unknown } }>): void {
+  setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; deadCounts?: unknown; journalRead?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; playerSpells?: unknown } }>): void {
     const out: ScriptClassLists = { world: [], client: [], both: [] };
     this.onDeathGlobals = new Map();
     this.onDeathKinds = new Map();
@@ -550,6 +552,11 @@ export class ContentTable {
     if (this.scriptClasses) for (const [id, set] of scriptGlobals) {
       for (const g of worldWritten) set.delete(g);
       if (set.size > 0) this.scriptStoryGlobals.set(id, set);
+    }
+    this.scriptJournalRead = new Map();
+    if (this.scriptClasses) for (const [id, row] of Object.entries(table)) {
+      const quests = row?.run === 'client' && Array.isArray(row.analysis?.journalRead) ? row.analysis.journalRead.filter((q): q is string => typeof q === 'string') : [];
+      if (quests.length > 0) this.scriptJournalRead.set(id.toLowerCase(), new Set(quests.map((q) => q.toLowerCase())));
     }
   }
 

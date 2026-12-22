@@ -1930,9 +1930,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // Finding 188: a story script's calming of a shared actor is the reporter's view (worldstate.ts privateAiOrder).
   world.orderScriptStory = (script) => contentTable.scriptStoryGlobals.has(script.toLowerCase());
   world.orderScriptCombat = (script) => contentTable.combatScripts.has(script.toLowerCase()); // finding 189
-  world.orderStoryConflict = (p, cellKey, refKey, script) => {
+  world.orderStoryConflict = (p, cellKey, refKey, script, stages) => {
     const globals = contentTable.scriptStoryGlobals.get(script.toLowerCase());
-    if (!globals) return undefined;
+    const asked = stages === true ? contentTable.scriptJournalRead.get(script.toLowerCase()) : undefined; // finding 698
+    if (!globals && !asked) return undefined;
     const online = roster.humansInWorld().filter((h) => h.charId && h.system !== true && h.bot !== true);
     const blows = new Set(quests.greetOwners.recentFighters(cellKey, refKey, ORDER_FIGHT_MS));
     let fighters = online.filter((h) => blows.has(h.charId));
@@ -1945,7 +1946,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       if (g) for (const k of Object.keys(g)) if (k.toLowerCase() === lower) return g[k]!;
       return contentTable.globalDefaults?.get(lower) ?? 0;
     };
-    return storyConflictOf(p.charId, globals, fighters.map((f) => ({ charId: f.charId, name: f.name })), valueOf);
+    const stageOf = (charId: string, quest: string): number => {
+      const j = playerStore.getCached(charId)?.journal;
+      if (j) for (const k of Object.keys(j)) if (k.toLowerCase() === quest) return j[k]!;
+      return 0;
+    };
+    const facing = fighters.map((f) => ({ charId: f.charId, name: f.name }));
+    return storyConflictOf(p.charId, globals, facing, valueOf) ?? storyConflictOf(p.charId, asked, facing, stageOf);
   };
   // OT3-900: an ash vampire's death weakens Dagoth Ur for the characters who own it (their `dead`
   // facts): the shared dagoth_ur_2 to his fighters' smallest count, a fork's copy of either form to
