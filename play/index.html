@@ -5518,9 +5518,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        } catch(e){ append('[settings err] '+e,'err'); }
        FS.mkdirTree('/userdata');
        // Ask the browser for durable storage: without persist(), IndexedDB (saves, settings)
-       // and the Cache API archive are LRU-evictable under storage pressure.
+       // and the Cache API archive are LRU-evictable under storage pressure. Not in Firefox, whose question
+       // keeps the mouse from the game (finding 1341): there the front page asks before the game starts.
        try {
-         if (navigator.storage && navigator.storage.persist)
+         if (navigator.storage && navigator.storage.persist && !(window.OmwSpSaves && window.OmwSpSaves.asksPlayer()))
            navigator.storage.persist().then(function(granted){
              append('[storage] persistent storage ' + (granted ? 'GRANTED' : 'not granted (evictable)'));
            });
@@ -5640,7 +5641,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            } catch(e){ return; }
            __spAsked = true;
            try { localStorage.setItem('opentes3.sp.persistAsked', '1'); } catch(e){}
-           window.OmwSpSaves.askPersist().then(function(r){
+           window.OmwSpSaves.askPersist(null, true).then(function(r){
              append('[sp] durable storage ' + (r.persisted ? 'granted' : 'not granted'));
              if (!r.persisted && r.warnOnce) __spToast('Your saves are kept in this browser, which may clear them when space runs low. Export them from the front page to keep a copy.');
            });
