@@ -25,7 +25,8 @@
 import assert from 'node:assert/strict';
 import { RETAIL, SCRIPT_CLASSES_RULES, killUntil, scriptClassesEnv, standingExpr } from './_phase.mjs';
 import { STEP, globalOf, hasExpr, toughen } from './_journey.mjs';
-import { MARKS, converse, findings, globalByHook, jump, pair, reaches, relogBoth, runLine, seam, stageByHook, stageNow, stored, storedGlobal, storedStage } from './_trib.mjs';
+import { MARKS, converse, findings, globalByHook, jump, pair, reaches, relogBoth, seam, stageByHook, stageNow, stored, storedGlobal, storedStage } from './_trib.mjs';
+import { START, turnInto } from './_vampclan.mjs';
 
 export const managedPeer = true;
 export const serverRules = SCRIPT_CLASSES_RULES;
@@ -39,7 +40,6 @@ export const RIVAL_AT = { a: { x: 493, y: -20, z: -1000 }, b: { x: 349, y: -2480
 export const QUEST = 'va_vamphunter', COUNT = 'vampkills', WANTED = 12, TOPIC = 'future rewards';
 export const INFO = { reward: '103726518175493063', notYet: '3134424486613623741' };
 export const LIST = 'in_vamp_cattle_aun', CATTLE = ['cattle_dun_f01', 'cattle_dun_m01', 'cattle_red_f01', 'cattle_red_m01', 'cattle_bre_f01', 'cattle_bre_m01'];
-const CLAN = 'Vampire_Aundae_PC';
 
 const probe = async (c) => JSON.parse(String(await c.eval('window.omw.state.actorProbe||"{}"')) || '{}');
 const count = async (c) => Number(await globalOf(c, COUNT));
@@ -55,15 +55,15 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('-3,-2')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const f = findings(ctx);
-  let { a, b, boot } = await pair(ctx, 'clan', LAIR);
+  // Not in the lair: its vampires attack everybody who is not of the clan yet (as s1722 to s1724).
+  let { a, b, boot } = await pair(ctx, 'clan', START.cell);
   for (const c of [a, b]) {
-    await toughen(ctx, c, 3);
-    seam(ctx, c, `StartScript ${CLAN} (the infection is s728's ground)`);
-    await runLine(ctx, c, VIA, `StartScript ${CLAN}`);
-    await c.waitFor(hasExpr('globalVars', 'pcvampire', 1), STEP, `${c.name}: PCVampire 1`);
-    await c.waitFor(hasExpr('globalVars', 'vampclan', 1), STEP, `${c.name}: VampClan 1`);
+    await c.waitFor(standingExpr(START.rec), 180_000, `${c.name} sees ${START.rec}`);
+    await toughen(ctx, c, 6); // the rivals' lair is full of them, and both stand in it
+    await turnInto('aundae')(ctx, c);
     await stageByHook(ctx, c, QUEST, 90, "the hunter's own part of the quest is not played here");
     await globalByHook(ctx, c, COUNT, WANTED - 1, 'the first eleven rivals are not played');
+    await jump(ctx, c, START.rec, LAIR, HEAD_AT, 'the way to the lair is not played');
   }
   const refused = async (c, side) => {
     await converse(ctx, c, HEAD, [{ topic: TOPIC, expectInfo: INFO.notYet }], { side });
