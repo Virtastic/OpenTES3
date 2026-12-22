@@ -346,7 +346,10 @@ namespace
         // body's script, but magic never asks it: the blast of an enchanted blade or of a summoned
         // creature's spell burned a friend for a frame, staggered them, and killed their summon or their
         // companion. Before Reflect and Spell Absorption: what may not land is not sent back either.
-        if (target != caster && !caster.isEmpty() && isHarmful && !MWMechanics::playerSidesMayFight(caster, target))
+        // Finding 974: a stranger's Dispel and Levitate too, which the game does not flag as harmful.
+        const bool takesAway
+            = effect.mEffectId == ESM::MagicEffect::Dispel || effect.mEffectId == ESM::MagicEffect::Levitate;
+        if (target != caster && !caster.isEmpty() && MWMechanics::magicRefused(caster, target, isHarmful, takesAway))
             return MWMechanics::MagicApplicationResult::Type::REMOVED;
         // Finding 972: nor does a summon's or companion's area spell hurt a peaceful bystander everybody shares.
         if (target != caster && isHarmful && MWMechanics::strayMagicSpares(caster, target))

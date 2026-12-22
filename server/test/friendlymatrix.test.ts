@@ -96,9 +96,10 @@ int main()
     {
         const int a = side(r.attacker), t = side(r.target);
         const bool may = MWMP::playerSidesMayFight(a, t, pairs.allowed(a, t));
-        std::printf("%d %d %d %d\\n", may ? 1 : 0, MWMP::strikePassesBy(may, r.canBecomeCopy, r.sameParty) ? 1 : 0,
+        std::printf("%d %d %d %d %d %d\\n", may ? 1 : 0, MWMP::strikePassesBy(may, r.canBecomeCopy, r.sameParty) ? 1 : 0,
             MWMP::strayMagicSpares(a, r.attackerIsPlayer, t, r.targetPeaceful, false) ? 1 : 0,
-            MWMP::strayMagicSpares(a, r.attackerIsPlayer, t, r.targetPeaceful, true) ? 1 : 0);
+            MWMP::strayMagicSpares(a, r.attackerIsPlayer, t, r.targetPeaceful, true) ? 1 : 0,
+            MWMP::magicRefused(may, true, false, r.sameParty) ? 1 : 0, MWMP::magicRefused(may, false, true, r.sameParty) ? 1 : 0);
     }
 }
 `;
@@ -134,6 +135,9 @@ test('engine: whom a swing or a shot can meet, and whether harm lands, for every
       const stray = isCreatureOf(r.attacker) && PEACEFUL.includes(r.target);
       assert.equal(got[i]![2] === 1, stray, `${r.attacker} -> ${r.target}: a stray area spell does nothing`);
       assert.equal(got[i]![3], 0, `${r.attacker} -> ${r.target}: whoever fights us is hit`);
+      assert.equal(got[i]![4] === 1, !r.harm, `${r.attacker} -> ${r.target}: a harmful effect is refused`);
+      // Finding 974: Dispel and Levitate, which the game does not call harmful: a friend's lands, a stranger's does not.
+      assert.equal(got[i]![5] === 1, !r.harm && !sameParty(r.attacker, r.target), `${r.attacker} -> ${r.target}: a Dispel is refused`);
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -144,7 +148,7 @@ test('finding 961: the sim peer asks before a player\'s swing, arrow or thrown w
   const util = fnOf(read('mwmechanics', 'actorutil.cpp'), 'bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target)');
   srcMatch(util, /if \(!MWMP::isSimPeer\(\)/, 'clients and single player: vanilla');
   srcMatch(util, /const bool copy = !MWMP::isAvatar\(body\) && !MWMP::summonerOf\(body\)\.isSet\(\) && forksForStriker\(target\);/);
-  srcMatch(util, /MWMP::strikePassesBy\(false, copy, party > 0 && party == MWMP::partyOfPlayer\(playerSide\(target\)\)\);/);
+  srcMatch(util, /MWMP::strikePassesBy\(false, copy, sameParty\(attacker, target\)\);/);
   const contact = fnOf(read('mwmechanics', 'combat.cpp'), 'std::pair<MWWorld::Ptr, osg::Vec3f> getHitContact(');
   const skip = contact.search(/if \(whyNot && strikePassesBy\(actor, target\)\)/);
   assert.ok(skip > 0 && skip < contact.indexOf('MWMP::meleeContactBetter('), 'before the nearest body is chosen');
@@ -166,7 +170,10 @@ test('finding 962: no harmful effect passes between two sides that may not fight
   // companion's area spell, a reflected spell, a spell relayed from the caster's own game.
   const src = read('mwmechanics', 'spelleffects.cpp');
   const fn = fnOf(src, 'MWMechanics::MagicApplicationResult::Type applyProtections(');
-  const gate = fn.search(/if \(target != caster && !caster\.isEmpty\(\) && isHarmful && !MWMechanics::playerSidesMayFight\(caster, target\)\)\s*return MWMechanics::MagicApplicationResult::Type::REMOVED;/);
+  srcMatch(fn, /const bool takesAway\s*= effect\.mEffectId == ESM::MagicEffect::Dispel \|\| effect\.mEffectId == ESM::MagicEffect::Levitate;/, 'finding 974: as combat.ts FRIENDS_ONLY');
+  const gate = fn.search(/if \(target != caster && !caster\.isEmpty\(\) && MWMechanics::magicRefused\(caster, target, isHarmful, takesAway\)\)\s*return MWMechanics::MagicApplicationResult::Type::REMOVED;/);
+  srcMatch(fnOf(read('mwmechanics', 'actorutil.cpp'), 'bool magicRefused('),
+    /MWMP::magicRefused\(playerSidesMayFight\(caster, target\), harmful, takesAway, sameParty\(caster, target\)\)/);
   assert.ok(gate > 0, 'refused');
   assert.ok(gate < fn.indexOf('Type::REFLECTED'), 'before a Reflect could send it back at its caster');
   assert.ok(gate < fn.indexOf('absorbSpell('), 'before Spell Absorption makes magicka of it');
