@@ -55,7 +55,7 @@ export async function groupWorld(t: TestContext, extraConfig: Record<string, unk
   process.env.OMW_PHASE_TABLES = phaseRefs || Object.keys(tables).length > 0 ? dataDir : pathJoin(dataDir, 'no-tables');
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS }, limits: { harness: true, maxConnsPerIp: 32 }, time: { scale: 0 }, ...extraConfig },
+    configOverride: { server: { password: PEER_PASS }, limits: { harness: true, maxConnsPerIp: 32, loginPerMinPerIp: 60 }, time: { scale: 0 }, ...extraConfig },
   });
   if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
   t.after(async () => { await server.flush(); await server.close(); });
