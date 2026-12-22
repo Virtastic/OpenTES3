@@ -1988,7 +1988,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // Finding 066: a party member who fought an actor that stands only in the ANCHOR's world
     // (Hircine's aspect, enabled by the anchor's own hunt) does not run its OnDeath: their own
     // world never had it, and its unguarded stage (BM_WildHunt 92) would be written into theirs.
-    const own = kill.refKey === undefined ? owners : owners.filter((p) => world.ownWorldAgrees(p, ck, kill.refKey!));
+    // Finding 637: a hunter a script placed and its character's quest counts (`huntercount`) is counted
+    // by that character alone: each friend's script added its own, so each death comes off one count.
+    const asker = kill.refKey !== undefined && contentTable.countsForCharacter(kill.recordId) ? world.privateSpawnAsker(kill.refKey) : undefined;
+    const own = kill.refKey === undefined ? owners : owners.filter((p) => (asker === undefined || p.charId === asker) && world.ownWorldAgrees(p, ck, kill.refKey!));
     const borrowed = owners.filter((p) => !own.includes(p));
     if (borrowed.length) log('info', 'quest.ondeath_not_own_world', { cellKey: ck, refKey: kill.refKey, recordId: kill.recordId, members: borrowed.map((p) => p.name) });
     quests.sendOnDeath(ck, ref, own.map((p) => p.id), bystanders.concat(borrowed).map((p) => p.name));
