@@ -17827,8 +17827,66 @@ do
   local q, gl, pls = io.open(MP .. 'quests.lua'):read('*a'), io.open(MP .. 'global.lua'):read('*a'), io.open(MP .. 'player.lua'):read('*a')
   check('quests.lua: a puppet activation is still refused, and reported first',
     q:find("    if deps.isMpPuppetFn and deps.isMpPuppetFn(obj) then\n        if deps.puppetActivatedFn then pcall(deps.puppetActivatedFn, obj) end\n        return false\n    end", 1, true) ~= nil)
-  check('global.lua reports it only with the flag, never on the peer, by player id',
-    gl:find("if not (net.flags or {}).downed or mp.isSystem() then return end\n            local id = puppetBodies[obj.id]\n            if id then toPlayer('MP_PuppetActivated', { id = id }) end", 1, true) ~= nil)
+  -- (OT3-294 sent it only with the flag; the state machine asks for the flag itself, S.activate on().)
+  do
+    local a, b = gl:find('        puppetActivatedFn = (function%(obj%).-\n        end),\n')
+    local fnSrc = a and gl:sub(a, b):match('puppetActivatedFn = (.*),\n$')
+    local chunk = fnSrc and loadstring('return ' .. fnSrc)
+    local sent, system = {}, false
+    local body = function(id, ok) return { id = id, isValid = function() return ok ~= false end } end
+    local env = setmetatable({ net = { flags = {} }, mp = { isSystem = function() return system end }, puppetBodies = { b2 = 2, b3 = 3 },
+      puppets = { [2] = { obj = body('b2') }, [3] = { obj = body('b3') }, [4] = { obj = body('b4', false) } },
+      toPlayer = function(n, e) sent[#sent + 1] = { n, e } end }, { __index = _G })
+    if chunk then setfenv(chunk, env); chunk()({ id = 'b2' }) end
+    check('global.lua reports a press on a player\'s body, by player id', #sent == 1 and sent[1][1] == 'MP_PuppetActivated' and sent[1][2].id == 2)
+    check('finding 578: ...with every player\'s body here, so the click can look behind them all', sent[1] ~= nil and type(sent[1][2].bodies) == 'table' and #sent[1][2].bodies == 2)
+    system = true
+    if chunk then chunk()({ id = 'b2' }) end
+    check('...never on the peer', #sent <= 1)
+  end
+  -- OT3-1063 finding 578: a friend in front of a door or a merchant took the click, and it did nothing.
+  do
+    local shr = require('scripts.mp.shared')
+    local function press(hit, camDist)
+      local cast, sent = nil, {}
+      local V = {}
+      V.__index = { normalize = function(v) local l = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z); return setmetatable({ x = v.x / l, y = v.y / l, z = v.z / l }, V), l end }
+      V.__mul = function(v, k) return setmetatable({ x = v.x * k, y = v.y * k, z = v.z * k }, V) end
+      V.__add = function(p, q) return setmetatable({ x = p.x + q.x, y = p.y + q.y, z = p.z + q.z }, V) end
+      local e = { self = { object = 'me' }, util = { vector2 = function(x, y) return { x, y } end }, async = { callback = function(_, f) return f end },
+        core = { getGMST = function(n) return n == 'iMaxActivateDist' and 192 or nil end, sendGlobalEvent = function(n, d) sent[#sent + 1] = { n, d } end },
+        camera = { getPosition = function() return setmetatable({ x = 0, y = 0, z = 100 }, V) end, getThirdPersonDistance = function() return camDist or 0 end,
+          viewportToWorldVector = function(p) return setmetatable({ x = 0, y = 2, z = 0 }, V) end },
+        nearby = { asyncCastRenderingRay = function(cb, from, to, o) cast = { to = to.y, ignore = o.ignore }; cb(hit) end } }
+      local ok = shr.pressBehind ~= nil and pcall(shr.pressBehind, e, { 'annsBody', 'bobsBody' })
+      return ok, cast or { ignore = {} }, sent
+    end
+    local ok, cast, sent = press({ hit = true, hitObject = 'door' })
+    check('finding 578: the click goes to the door behind the friend', ok and #sent == 1 and sent[1][1] == 'mpActivateBehind' and sent[1][2].obj == 'door')
+    check('finding 578: ...no further than an ordinary click reaches', cast.to == 192, tostring(cast.to))
+    check('finding 578: ...past every player\'s body and our own', table.concat(cast.ignore, ',') == 'me,annsBody,bobsBody', table.concat(cast.ignore, ','))
+    ok, cast = press({ hit = true, hitObject = 'door' }, 150)
+    check('finding 578: ...in third person from the camera, as the engine does', cast.to == 342, tostring(cast.to))
+    ok, cast, sent = press({ hit = true })
+    check('finding 578: control: a wall behind them is nothing', ok and #sent == 0)
+    ok, cast, sent = press({ hit = false })
+    check('finding 578: control: and so is thin air', ok and #sent == 0)
+    -- the global half
+    local a, b = gl:find('\n    mpActivateBehind = function%(data%).-\n    end,\n')
+    local chunk = a and loadstring('return { ' .. gl:sub(a, b) .. ' }')
+    local by = {}
+    local function thing(id, valid) return { id = id, isValid = function() return valid ~= false end, activateBy = function(o, who) by[#by + 1] = id .. ' by ' .. who end } end
+    if chunk then
+      local function T(...) local ids = {}; for _, i in ipairs({ ... }) do ids[i] = true end return { objectIsInstance = function(o) return ids[o.id] == true end } end
+      setfenv(chunk, setmetatable({ playerScript = function() return 'us' end, puppetBodies = { b2 = 2 }, mp = { isSystem = function() return false end },
+        types = { Door = T('door', 'gone'), NPC = T('b2', 'merchant'), Creature = T(), Container = T('chest'), Activator = T() } }, { __index = _G }))
+      local h = chunk().mpActivateBehind
+      h({ obj = thing('door') }); h({ obj = thing('merchant') }); h({ obj = thing('chest') }); h({ obj = thing('b2') }); h({ obj = thing('silver bowl') }); h({ obj = thing('gone', false) }); h({}); h(nil)
+    end
+    check('finding 578: door, merchant and chest answer us; a player\'s body, a thing that is gone and an item (whose it is cannot be seen) do not',
+      table.concat(by, ',') == 'door by us,merchant by us,chest by us', table.concat(by, ','))
+    check('finding 578: player.lua looks behind anyone who is not down', pls:find('if not (downedState.others or {})[data.id] then', 1, true) ~= nil and pls:find('pcall(shared.pressBehind, {', 1, true) ~= nil)
+  end
   check('player.lua hands it to the state machine', pls:find('MP_PuppetActivated = function(data)\n            downedState.activate(data.id)', 1, true) ~= nil)
   check('the reviver cannot attack or cast, and walks', pls:find('pcall(I.Controls.overrideCombatControls, reviving)', 1, true) ~= nil
     and pls:find('if reviving then self.controls.run = false end', 1, true) ~= nil)

@@ -2814,6 +2814,10 @@ local script = {
         MP_PuppetActivated = function(data)
             downedState.activate(data.id)
             downedState.flush()
+            if not (downedState.others or {})[data.id] then -- finding 578: not down: what is behind them?
+                pcall(shared.pressBehind, { self = self, core = core, util = util, async = async, nearby = nearby,
+                    camera = require('openmw.camera') }, data.bodies)
+            end
         end,
         UiModeChanged = function(data)
             core.sendGlobalEvent('mpItemSourceMode', { mode = data.newMode, arg = data.arg }) -- OT3-314

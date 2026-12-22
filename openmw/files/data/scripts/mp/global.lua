@@ -1782,12 +1782,14 @@ local function start()
             return p ~= nil and p.obj.id == obj.id and p.obj:isValid()
         end,
         -- OT3-294: Activate on a player's body (refused above, as always) is reported to the
-        -- player script, which starts a hold-to-revive when that player is downed. Nothing at
-        -- all without the session flag, and never on the peer.
+        -- player script, which starts a hold-to-revive when that player is downed (with the session
+        -- flag), and else presses what is behind them (finding 578). Never on the peer.
         puppetActivatedFn = function(obj)
-            if not (net.flags or {}).downed or mp.isSystem() then return end
             local id = puppetBodies[obj.id]
-            if id then toPlayer('MP_PuppetActivated', { id = id }) end
+            if not id or mp.isSystem() then return end
+            local bodies = {}
+            for _, p in pairs(puppets) do if p.obj and p.obj:isValid() then bodies[#bodies + 1] = p.obj end end
+            toPlayer('MP_PuppetActivated', { id = id, bodies = bodies })
         end,
         -- The body that embodies a given player HERE. On the sim peer that is their avatar,
         -- which is what a bounty has to be attached to for the world to react to them.
@@ -3893,6 +3895,16 @@ local eventHandlers = {
 
     -- M1/M4 snap service: puppet.lua steering diverged (blocked, warp) -> hard teleport.
     -- actorKey => an M4 NPC puppet (routed to the actors hub); id => a remote-player puppet.
+    -- OT3-1063 finding 578: what our crosshair is on behind the friend who took the click (shared.lua
+    -- pressBehind). The engine's own activation, so locks and scripts are as for any click. NOT AN ITEM: the
+    -- name under the crosshair is the friend's, so nobody would see that the bowl behind them is owned.
+    mpActivateBehind = function(data)
+        local obj = data and data.obj
+        if mp.isSystem() or not obj or not obj:isValid() or puppetBodies[obj.id] then return end
+        for _, T in ipairs({ types.Door, types.NPC, types.Creature, types.Container, types.Activator }) do
+            if T.objectIsInstance(obj) then obj:activateBy(playerScript()); return end
+        end
+    end,
     mpSnapRequest = function(data)
         if data.actorKey then
             actors.snapActor(data.actorKey, data)
