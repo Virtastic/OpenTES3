@@ -12,6 +12,8 @@
 //                script, or lies about in more copies than a quest item may have;
 //   scripts    - a stage no dialogue writes is written on the player's own client, by a script something runs;
 //   followers  - whoever a line's dialogue or script sends after the player is a phase ref, so each player gets a copy;
+//   speakers   - whoever a step talks to is not worn out by a stranger's fight: a private fork, or a story kill;
+//   globals    - a global a step tests is a story global, which every character holds for themselves;
 //   locals     - a local that dialogue of these quests tests is never written by a world-class script alone.
 // Skipped without the retail masters (CI, the peer image): the per-rule unit tests cover the server side.
 import test from 'node:test';
@@ -61,7 +63,8 @@ const data = skip ? undefined : (async () => {
   const placed = new Map<string, { key: string; cell: string }[]>();
   for (const [key, p] of db.placed) (placed.get(p.id) ?? placed.set(p.id, []).get(p.id)!).push({ key, cell: p.cell });
   const infos = [...db.dials.values()].flatMap((d) => [...d.infos.values()]);
-  return { plans, db, tables, actors, inv, items, placed, infos };
+  const isStoryGlobal = sq!['isStoryGlobal'] as unknown as (g: string) => boolean;
+  return { plans, db, tables, actors, inv, items, placed, infos, isStoryGlobal };
 })();
 
 /** Everything wrong with a rule, by plan, so a failure is a short list of quests and never a table dump. */
@@ -160,6 +163,28 @@ test('guild and house plans: whoever a quest sends after the player follows each
   for (const [id, why] of who) for (const at of placed.get(id) ?? []) if (!tables.refs[at.cell]?.[at.key]) bad.push(`${id} ${at.key}: ${why}: one owner for the whole world`);
   assert.ok(who.size >= 20, `${who.size} followers looked at`);
   none(bad, 'followers two players would share');
+});
+
+test('guild and house plans: a stranger\'s fight never takes the speaker of a step away', { skip }, async () => {
+  const { plans, actors, placed, tables } = (await data)!;
+  const bad: string[] = []; let seen = 0;
+  for (const p of plans) for (const s of p.steps) {
+    if (s.act !== 'talk' || !s.npc) continue;
+    seen++;
+    const a = actors.get(s.npc);
+    if (!a || !placed.has(s.npc)) bad.push(`${p.id}:${s.stage} ${s.npc}: placed nowhere`);
+    else if (a.fight >= FORK_BELOW_FIGHT && !tables.storyKills[s.npc]?.length) bad.push(`${p.id}:${s.stage} ${s.npc}: AI Fight ${a.fight}, no story kill`);
+  }
+  assert.ok(seen > 600, `${seen} talks looked at`);
+  none(bad, 'speakers a stranger can kill for everyone');
+});
+
+test('guild and house plans: a global a step tests is each character\'s own', { skip }, async () => {
+  const { plans, isStoryGlobal } = (await data)!;
+  const names = new Map<string, string>();
+  for (const p of plans) for (const s of p.steps) for (const q of s.seams ?? []) if (q.k === 'global') names.set(String(q.name ?? '').toLowerCase(), `${p.id}:${s.stage}`);
+  assert.ok(names.size >= 4, `${names.size} globals looked at`);
+  none([...names].filter(([n]) => !n || !isStoryGlobal(n)).map(([n, at]) => `${at} ${n}`), 'globals everyone shares');
 });
 
 test('guild and house plans: no local their dialogue tests is written by the world alone', { skip }, async () => {

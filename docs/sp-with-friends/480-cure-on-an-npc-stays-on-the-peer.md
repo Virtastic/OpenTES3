@@ -18,7 +18,7 @@
   (`MWMP::curesOwnCopy`). Other characters' copies keep it, so a stranger's cure neither finishes nor blocks anyone's
   quest: each character casts their own. A friend's puppet is left alone (finding 260 reports that cure).
 - **Proof:** `server/test/puppet-cure.test.ts` (2 fail before, pass after; a static check of the seam plus the
-  predicate), syn-hooks with g++ and clang. **Not played yet:** scenario s1751 is unrun. Needs an engine rebake.
+  predicate), syn-hooks with g++ and clang. **Not played yet:** no scenario plays it. Needs an engine rebake.
 - **Ticket:** OT3-1852.
 - **Same cause, not fixed here:** scripts that read `GetEffect` on another actor's puppet (`giantscript` and
   `karstaagtrollscript`: fire damage; `colonyfalco`: poison and blind). Read only, not tested; Bloodmoon is another audit's.
