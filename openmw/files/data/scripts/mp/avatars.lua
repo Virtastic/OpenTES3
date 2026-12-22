@@ -862,9 +862,9 @@ local function avatarStatsTick(now)
                     -- OT3-1063 (finding 245): `m`, the MODIFIED maximum (a Fortify Health/Magicka/
                     -- Fatigue on this body, the owner's or a friend's): the server caps the owner's
                     -- claims there, not at the base (a cast from a fortified pool was free).
-                    hp = { c = hp.current, b = hp.base, m = hp.base + (hp.modifier or 0) },
-                    mp = { c = m.current, b = m.base, m = m.base + (m.modifier or 0) },
-                    ft = { c = ft.current, b = ft.base, m = ft.base + (ft.modifier or 0) },
+                    hp = { c = hp.current, b = hp.base, m = hp.base + shared.barEffects(types.Actor, p.obj, 'health') },
+                    mp = { c = m.current, b = m.base, m = m.base + shared.barEffects(types.Actor, p.obj, 'magicka') },
+                    ft = { c = ft.current, b = ft.base, m = ft.base + shared.barEffects(types.Actor, p.obj, 'fatigue') },
                     -- Backlog 73: knocked down here = the owner must stop walking (player.lua).
                     -- ...or PARALYZED: a placed avatar no longer freezes its owner by refusing to
                     -- move, so the owner walked on (and dragged it) until the 1 Hz effect relay.

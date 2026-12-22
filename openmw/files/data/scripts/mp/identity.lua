@@ -519,16 +519,20 @@ trackLocalChange = function()
     local resting = false
     if tracked.ft.restOnly then pcall(function() resting = I.UI.getMode() == 'Rest' end) end
     for _, t in pairs(tracked) do
-        local ok, cur, mod = pcall(function()
+        local ok, cur, base = pcall(function()
             local s = Actor.stats.dynamic[t.stat](self)
-            return s.current, s.modifier or 0
+            return s.current, s.base
         end)
         if t.skip and (t.skip > 0 or core.getRealTime() < (t.skipUntil or 0)) then -- OT3-175: the resurrect's frame(s)
             t.skip = math.max(0, t.skip - 1); ok = false; t.prev = nil
             if t.skip == 0 and core.getRealTime() >= (t.skipUntil or 0) then t.skip = nil end
         end
-        if ok and cur and t.prev and (resting or not t.restOnly) then
-            local d = (cur - t.prev) - (mod - (t.prevMod or mod))
+        -- Finding 1125: what a Fortify or a Drain did to the bar is no heal and no spend: the avatar
+        -- runs its own copy of the effect.
+        local fort, drain
+        if ok and cur and (resting or not t.restOnly) then fort, drain = shared.barEffects(Actor, self, t.stat) end
+        if fort and t.prev then
+            local d = cur - shared.barAfterEffects(t.prev, base, t.fort or fort, t.drain or drain, fort, drain)
             if t.restoreId and t.at then
                 local r = equipRestoreRate(simNow)[t.restoreId]
                 if r and r > 0 then d = d - r * math.max(0, simNow - t.at) end
@@ -536,7 +540,7 @@ trackLocalChange = function()
             if d > 0 or not t.gainsOnly then t.delta = t.delta + d end
             if resting and d > 0 and t == tracked.hp then restHeal.n, restHeal.at = restHeal.n + d, core.getRealTime() end
         end
-        if ok and cur then t.prev = cur; t.prevMod = mod; t.at = simNow end
+        if ok and cur then t.prev = cur; t.fort = fort; t.drain = drain; t.at = simNow end
     end
 end
 
@@ -1153,7 +1157,7 @@ function identity.tick(now)
         pendingWolfBar = nil
         pcall(function()
             local hp = Actor.stats.dynamic.health(self)
-            hp.current = math.max(1, math.min(bar.c, hp.base + (hp.modifier or 0)))
+            hp.current = math.max(1, math.min(bar.c, hp.base + shared.barEffects(Actor, self, 'health')))
         end)
     end
 

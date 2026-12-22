@@ -9426,9 +9426,13 @@ do
   local b = a and av:find('\n        end,\n', a, true)
   local bars = {}
   local function bar(k) bars[k] = bars[k] or { base = 0, current = 0, modifier = 0 }; return function() return bars[k] end end
+  local fx = {}
   local env = setmetatable({
-    self = {}, print = function() end,
-    types = { NPC = { objectIsInstance = function() return false end }, Actor = { stats = {
+    self = {}, print = function() end, shared = require('scripts.mp.shared'),
+    types = { NPC = { objectIsInstance = function() return false end }, Actor = {
+      activeEffects = function() return { getEffect = function(_, id) return { magnitude = fx[id] or 0 } end } end,
+      activeSpells = function() return {} end,
+      stats = {
       level = function() return {} end, attributes = {},
       dynamic = { health = bar('hp'), magicka = bar('mp'), fatigue = bar('ft') },
     } } },
@@ -9441,9 +9445,28 @@ do
     apply({ dynamic = { mp = { c = 50, b = 50 } } })
     apply({ dynamic = { mp = { b = 30 } } })
     check('a base-only restore that lowers magicka to 30 leaves it 30/30, not 50/30', bars.mp.current == 30 and bars.mp.base == 30)
-    bars.mp.modifier = 20
-    apply({ dynamic = { mp = { c = 45 } } })
-    check('...while a Fortify still lifts the cap (45 of 30+20 stays)', bars.mp.current == 45)
+    -- Finding 1125: as the engine has it. A Fortify raises the current and the active effects, never a
+    -- modifier of the bar (spelleffects.cpp adjustDynamicStat): this test set a modifier no engine sets.
+    fx.fortifymagicka, bars.mp.current = 20, 50
+    apply({ dynamic = { mp = { b = 30 } } })
+    check('...while a Fortify still lifts the cap (50 of 30+20 stays)', bars.mp.current == 50, tostring(bars.mp.current))
+    apply({ dynamic = { mp = { b = 30, g = -10 } } })
+    check('finding 1125: a cast from a fortified bar costs what it costs (50 - 10)', bars.mp.current == 40, tostring(bars.mp.current))
+    apply({ dynamic = { mp = { b = 30, g = 15 } } })
+    check('finding 1125: a potion on a bar above its base does nothing, as in the game', bars.mp.current == 40, tostring(bars.mp.current))
+    bars.mp.current = 20
+    apply({ dynamic = { mp = { b = 30, g = 15 } } })
+    check('finding 1125: ...and fills one below it up to the base', bars.mp.current == 30, tostring(bars.mp.current))
+    -- Fortify Health 50 on 60/60; the server refreshes the body's doc (an item picked up); the effect ends.
+    bars.hp = { base = 60, current = 110, modifier = 0 }; fx.fortifyhealth = 50
+    apply({ doc = true, dynamic = { hp = { b = 60 } } })
+    bars.hp.current, fx.fortifyhealth = bars.hp.current - 50, 0 -- the engine at the effect's end
+    check('finding 1125: a Fortify Health takes back its own points, not the player\'s (60, was 10)', bars.hp.current == 60, tostring(bars.hp.current))
+    local R = require('scripts.mp.shared')
+    local A = { activeEffects = function() return { getEffect = function(_, id) return { magnitude = id == 'fortifyhealth' and 30 or 0 } end } end,
+      activeSpells = function() return { { affectsBaseValues = true, effects = { { id = 'fortifyhealth', magnitudeThisFrame = 10 } } },
+        { effects = { { id = 'fortifyhealth', magnitudeThisFrame = 20 } } } } end }
+    check('finding 1125: an ability\'s Fortify is in the base already (30 - 10)', R.barEffects(A, {}, 'health') == 20)
   end
 end
 
@@ -9457,7 +9480,7 @@ do
     local bars = {}
     local function bar(k) bars[k] = bars[k] or { base = 0, current = 0, modifier = 0 }; return function() return bars[k] end end
     local env = setmetatable({
-      self = {}, print = function() end,
+      self = {}, print = function() end, shared = require('scripts.mp.shared'),
       types = { NPC = { objectIsInstance = function() return false end }, Actor = { stats = {
         level = function() return {} end, attributes = {},
         dynamic = { health = bar('hp'), magicka = bar('mp'), fatigue = bar('ft') },
@@ -9749,7 +9772,12 @@ do
     check('a real jump still costs', math.abs(ft.current - 90) < 1e-6, tostring(ft.current))
   end
   check('the jump call passes the sneak flag', av:find('placedFatigue.jump(bit(ctl.flags, 1))', 1, true) ~= nil)
-  check('a restore is capped at base + modifier (a Fortify raises the cap)', av:find('math.min(stat.base + (stat.modifier or 0), stat.current + d.g)', 1, true) ~= nil)
+  for _, f in ipairs({ 'avatar', 'avatars', 'identity' }) do -- finding 1125: this engine never sets a bar's modifier
+    local src = io.open('./openmw/files/data/scripts/mp/' .. f .. '.lua'):read('*a')
+    check('finding 1125: ' .. f .. '.lua asks the active effects, not a modifier of the bar',
+      src:find('shared.barEffects(', 1, true) ~= nil and not src:find('hp.modifier', 1, true) and not src:find('stat.modifier', 1, true)
+        and not src:find('s.modifier or 0', 1, true))
+  end
   local ac = io.open('./openmw/apps/openmw/mwmechanics/actors.cpp'):read('*a')
   check('the sim peer skips the greeting (its player is a dummy)', ac:find('static const bool simPeer = std::getenv("OPENMW_MP_SYSTEM") != nullptr;', 1, true) ~= nil)
   local cr = io.open('./openmw/apps/openmw/mwclass/creature.cpp'):read('*a')
@@ -9802,15 +9830,18 @@ do
   local b = a and select(2, id:find('\ntrackLocalChange = function()', a, true))
   b = b and select(2, id:find('\nend\n', b, true))
   local function mk(o)
+    -- Finding 1125: the engine's bars. A Fortify or a Drain moves the current and stands in the active
+    -- effects; the bar's modifier is 0 always.
     local st = { health = { current = 50, base = 100, modifier = 0 }, magicka = { current = 40, base = 80, modifier = 0 },
-      fatigue = { current = 30, base = 200, modifier = 0 } }
+      fatigue = { current = 30, base = 200, modifier = 0 }, fx = {} }
     local clock = { t = 0 }
     local env = setmetatable({
-      identity = {}, self = {}, mp = {},
+      identity = {}, self = {}, mp = {}, shared = require('scripts.mp.shared'),
       core = { getSimulationTime = function() return clock.t end, getRealTime = function() return clock.t end },
       I = { UI = { getMode = function() return o.mode end } },
       Actor = { stats = { dynamic = {
         health = function() return st.health end, magicka = function() return st.magicka end, fatigue = function() return st.fatigue end } },
+        activeEffects = function() return { getEffect = function(_, e) return { magnitude = st.fx[e] or 0 } end } end,
         activeSpells = function() return o.spells or {} end },
     }, { __index = SANDBOX_G })
     local chunk = a and b and loadstring(id:sub(a, b) .. '\nreturn tracked, trackLocalChange')
@@ -9823,14 +9854,23 @@ do
   check('trackLocalChange (1.7.0) is where this test expects it', tick ~= nil)
   if tick then
     tick()
-    st.health.current = 70; st.health.modifier = 20; tick()
+    st.health.current = 70; st.fx.fortifyhealth = 20; tick()
     check('a Fortify Health is not claimed as a heal (the avatar runs its copy)', tr.hp.delta == 0, tostring(tr.hp.delta))
-    st.health.current = 50; st.health.modifier = 0; tick()
+    st.health.current = 50; st.fx.fortifyhealth = 0; tick()
     check('...nor its expiry', tr.hp.delta == 0, tostring(tr.hp.delta))
     st.health.current = 60; tick()
     check('a real heal is still claimed', tr.hp.delta == 10, tostring(tr.hp.delta))
-    st.magicka.current = 30; st.magicka.modifier = -10; tick()
+    st.magicka.current = 30; st.fx.drainmagicka = 10; tick()
     check('a Drain Magicka is not claimed as a spend', tr.mp.delta == 0, tostring(tr.mp.delta))
+    st.magicka.current = 75; tick()
+    check('finding 1125: what is restored under the drain is claimed', tr.mp.delta == 45, tostring(tr.mp.delta))
+    st.magicka.current = 80; st.fx.drainmagicka = 0; tick() -- 75 + 10 stops at the base
+    check('finding 1125: the drain\'s end gives back what the base has room for, and that is no claim', tr.mp.delta == 45, tostring(tr.mp.delta))
+    st.magicka.current = 130; st.fx.fortifymagicka = 50; tick()
+    st.magicka.current = 118; tick()
+    check('finding 1125: under a Fortify Magicka only the cast is claimed', tr.mp.delta == 33, tostring(tr.mp.delta))
+    st.magicka.current = 68; st.fx.fortifymagicka = 0; tick()
+    check('finding 1125: ...and its end is not claimed as a spend of 50', tr.mp.delta == 33, tostring(tr.mp.delta))
     st.fatigue.current = 60; tick()
     check('fatigue regen out of rest is not claimed', tr.ft.delta == 0, tostring(tr.ft.delta))
   end
@@ -32824,7 +32864,7 @@ do
   local b = f and src:find('\nend\n', f, true)
   local now, body, sent = 100, {}, {}
   local bar = function() return { current = 50, base = 100, modifier = 0 } end
-  local env = setmetatable({ M = { clearDeadLatch = function() end }, core = { getRealTime = function() return now end },
+  local env = setmetatable({ shared = require('scripts.mp.shared'), M = { clearDeadLatch = function() end }, core = { getRealTime = function() return now end },
     puppets = { [7] = { obj = { isValid = function() return true end } } },
     types = { Actor = { isDead = function() return false end, stats = { dynamic = { health = bar, magicka = bar, fatigue = bar } },
       activeEffects = function() return { getEffect = function(_, id) return id == 'paralyze' and { magnitude = body.paralysed and 1 or 0 } or nil end } end },
