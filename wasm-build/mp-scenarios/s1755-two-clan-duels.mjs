@@ -24,6 +24,7 @@ import assert from 'node:assert/strict';
 import { RETAIL, SCRIPT_CLASSES_RULES, killUntil, scriptClassesEnv, standingExpr } from './_phase.mjs';
 import { STEP, barsOf, countOf, give, hasExpr, toughen } from './_journey.mjs';
 import { goodbye } from './_dialogue.mjs';
+import { clearOf } from './_guildline.mjs';
 import { MARKS, converse, findings, inDialogue, jump, pair, reaches, relogBoth, runLine, seam, stageNow, stored, storedStage } from './_trib.mjs';
 
 export const managedPeer = true;
@@ -129,6 +130,8 @@ export default async function run(ctx) {
     await jump(ctx, c, SON, TOMB, CURSED_AT, 'the way to the tomb is not played');
     await c.waitFor(standingExpr(CURSED), 120_000, `${c.name} sees ${CURSED}`);
   }
+  // in_tomb_all_lev puts one 700 units off: its blows on the one who stands by would read as the duel's.
+  await clearOf(ctx, a, 'ancestor_ghost');
   await mastrius(ctx, f, a, b, 0);
   await b.waitFor(standingExpr(CURSED), 30_000, 'gone').catch(() => f.add(`B does not see ${CURSED} standing after A killed him`));
   await mastrius(ctx, f, b, a, Math.PI);
