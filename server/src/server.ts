@@ -1961,6 +1961,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const journal = lowerJournal(doc?.journal);
       for (const r of gatedEnableRefs(contentTable.effectTables, refsOf, runsFor(doc), q, journal)) {
         world.stageEnable(p, r.cellKey, r.refKey, `${r.stage} gated`);
+        for (const h of r.hides ?? []) world.stageHide(p, h.cellKey, h.refKey, `${r.stage} gated`); // finding 1414
       }
     },
     // OT3-717: a global script the character just started, whose journal gate already holds.
@@ -1969,6 +1970,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const journal = lowerJournal(playerStore.getCached(p.charId)?.journal);
       for (const r of startedGatedEnables(contentTable.effectTables, (id) => contentTable.phaseRefsOf(id), started, journal)) {
         world.stageEnable(p, r.cellKey, r.refKey, `${r.stage} gated started`);
+        for (const h of r.hides ?? []) world.stageHide(p, h.cellKey, h.refKey, `${r.stage} gated started`);
       }
     },
     journalJoined: (p) => {
@@ -1983,6 +1985,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       for (const r of missedGatedEnables(contentTable.effectTables, refsOf, runsFor(doc), doc)) {
         log('info', 'phase.stage_enable_missed', { charId: p.charId, cellKey: r.cellKey, refKey: r.refKey, stage: r.stage, gated: true });
         world.stageEnable(p, r.cellKey, r.refKey, `${r.stage} gated`);
+        for (const h of r.hides ?? []) world.stageHide(p, h.cellKey, h.refKey, `${r.stage} gated`); // finding 1414
       }
     },
     isPeer: (p) => isPeerImpl(p), // OT3-584

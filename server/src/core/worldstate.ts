@@ -1847,6 +1847,18 @@ export class WorldState {
     }, cellKey);
   }
 
+  /** Finding 1414: ...and what the same lines hide in its place (the old door of Rigmor's hut, where the door of the house the
+   *  player was given stands now). The script does both only if it finds its own object hidden. */
+  stageHide(player: Player, cellKey: string, refKey: string, stage: string): void {
+    if (!this.phaseCapture || player.system === true || !player.charId) return;
+    const charId = player.charId;
+    this.enqueue(async () => {
+      if (!this.phaseCapture?.relevant(cellKey, refKey) || this.viewerFacts?.(charId, cellKey)?.[refKey] !== undefined) return;
+      this.phaseCapture.capture({ kind: 'disable', origin: 'object', cellKey, refKey, args: {},
+        causerCharId: charId, fromId: player.id, system: false, derived: true, script: `stage:${stage}` });
+    }, cellKey);
+  }
+
   /** OT3-266: whose world a human sees in this cell (a stronghold guest: the host's; OT3-273 a
    *  party follower: the anchor's). The same order as partyphase.ts worldOf. */
   private viewerOf(p: Player, cellKey: string): string | undefined {

@@ -72,7 +72,13 @@
 import type { CellFacts } from './facts';
 import type { EffectTables, JournalCond } from './effectcheck';
 
-export interface StageRef { cellKey: string; refKey: string; target: string; stage: string; selfBase?: true }
+export interface StageRef { cellKey: string; refKey: string; target: string; stage: string; selfBase?: true;
+  /** Finding 1414: the refs the same lines hide in its place. */
+  hides?: { cellKey: string; refKey: string }[] }
+const hiddenBeside = (g: { hides?: string[] }, refsById: RefsById): Pick<StageRef, 'hides'> => {
+  const hides = (g.hides ?? []).map((t) => refsById(t)).filter((r) => r.length === 1).map(([r]) => ({ cellKey: r!.cellKey, refKey: r!.refKey }));
+  return hides.length > 0 ? { hides } : {};
+};
 type RefsById = (id: string) => readonly { cellKey: string; refKey: string; stages: readonly string[] }[];
 
 /** OT3-717: how the server knows a journal write came: from a dialogue result or a script. */
@@ -128,7 +134,7 @@ export function gatedEnableRefs(tables: EffectTables | undefined, refsById: Refs
     const refs = refsById(g.target).filter((r) => g.selfBase === true || r.stages.includes(g.stage)); // OT3-794
     if (refs.length !== 1 || seen.has(refs[0]!.refKey)) continue;
     seen.add(refs[0]!.refKey);
-    out.push({ cellKey: refs[0]!.cellKey, refKey: refs[0]!.refKey, target: g.target, stage: g.stage, ...(g.selfBase ? { selfBase: true as const } : {}) });
+    out.push({ cellKey: refs[0]!.cellKey, refKey: refs[0]!.refKey, target: g.target, stage: g.stage, ...(g.selfBase ? { selfBase: true as const } : {}), ...hiddenBeside(g, refsById) });
   }
   return out;
 }
@@ -145,7 +151,12 @@ export function missedGatedEnables(tables: EffectTables | undefined, refsById: R
     for (const r of gatedEnableRefs(tables, refsById, isLocal, quest, journal)) {
       if (seen.has(r.refKey)) continue;
       seen.add(r.refKey);
-      if (doc.facts?.[r.cellKey]?.[r.refKey] !== undefined) continue;
+      const fact = doc.facts?.[r.cellKey]?.[r.refKey];
+      if (fact !== undefined) {
+        // Finding 1414: shown before the server hid what it replaces: that is still owed.
+        if (fact.t === 'enabled' && r.hides?.some((h) => doc.facts?.[h.cellKey]?.[h.refKey] === undefined)) out.push(r);
+        continue;
+      }
       const at = r.stage.lastIndexOf(':');
       // OT3-794: a base self-disable's Enable: the only Disable listed for it is the script's own,
       // under the gate this one is the complement of; a death or a later disable is a fact (above).
@@ -170,7 +181,7 @@ export function startedGatedEnables(tables: EffectTables | undefined, refsById: 
       const refs = refsById(g.target).filter((r) => g.selfBase === true || r.stages.includes(g.stage)); // OT3-794
       if (refs.length !== 1 || seen.has(refs[0]!.refKey)) continue;
       seen.add(refs[0]!.refKey);
-      out.push({ cellKey: refs[0]!.cellKey, refKey: refs[0]!.refKey, target: g.target, stage: g.stage });
+      out.push({ cellKey: refs[0]!.cellKey, refKey: refs[0]!.refKey, target: g.target, stage: g.stage, ...hiddenBeside(g, refsById) });
     }
   }
   return out;

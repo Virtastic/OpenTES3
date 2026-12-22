@@ -170,6 +170,9 @@ export interface GatedEnable { target: string; stage: string; script: string; wh
    *  object under the complement of the Disable's gate. The phase-refs row lists no stage for it
    *  (the scan gave the Enable none), so the one placed ref of the target is taken. */
   selfBase?: true;
+  /** Finding 1414: what the same lines hide in its place (rigmorDoorScript: the old door of the hut), when that has no
+   *  script of its own to do it. */
+  hides?: string[];
   /** Finding 1001: hidden by their own script, shown again only by a dialogue line outside every stage. */
   shownByLine?: true }
 const CMPS = new Set<JournalCmp>(['ge', 'gt', 'eq', 'lt', 'le', 'ne']);
@@ -182,6 +185,7 @@ function freshJournalGate(when: unknown): boolean {
 }
 
 /** A `when` list of GetJournalIndex comparisons only (lowercased quests), else undefined. */
+const besideKey = (script: string, stage: string, when: JournalCond[]): string => `${script.toLowerCase()}|${stage}|${JSON.stringify(when)}`;
 function journalGate(when: unknown): JournalCond[] | undefined {
   if (!Array.isArray(when) || when.length === 0) return undefined;
   const out: JournalCond[] = [];
@@ -268,6 +272,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const finishChains = new Map<string, Map<number, Set<number>>>();
   const gatedEnables = new Map<string, GatedEnable[]>();
   const gatedSeen = new Set<string>();
+  const hidBeside = new Map<string, Set<string>>(), ownToggled = new Set<string>(), selfShown = new Set<GatedEnable>(); // finding 1414
   const add = (e: Eff, l: Listing) => {
     if (typeof e?.op !== 'string' || typeof e.target !== 'string') return;
     const op = e.op.toLowerCase();
@@ -284,6 +289,12 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         ss.add(e.source.toLowerCase());
       }
     }
+    if (e.implicit === true && (op === 'enable' || op === 'disable')) ownToggled.add(e.target.toLowerCase());
+    if (op === 'disable' && l.quest !== undefined && l.index !== undefined && e.implicit !== true && e.character !== true && e.unresolved === undefined
+      && none(e.via) && none(e.also) && typeof e.site === 'string' && SITE_SCRIPT.test(e.site) && journalGate(e.when)) {
+      const k = besideKey(SITE_SCRIPT.exec(e.site)![1]!, `${l.quest}:${l.index}`, journalGate(e.when)!);
+      hidBeside.set(k, (hidBeside.get(k) ?? new Set()).add(e.target.toLowerCase()));
+    }
     if (op === 'enable' && l.quest !== undefined && l.index !== undefined && e.character !== true && e.unresolved === undefined
       && none(e.via) && typeof e.site === 'string') {
       const m = SITE_SCRIPT.exec(e.site);
@@ -295,6 +306,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         const k = `${g.script}|${g.target}|${g.stage}|${JSON.stringify(gate)}`;
         if (!gatedSeen.has(k)) {
           gatedSeen.add(k);
+          if (e.implicit === true) selfShown.add(g);
           for (const q of new Set(gate.map((c) => c.quest))) {
             const a = gatedEnables.get(q);
             if (!a) gatedEnables.set(q, [g]); else a.push(g);
@@ -355,6 +367,10 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const e of Array.isArray(list) ? list : []) add(e, { quest, index });
   }
   for (const e of Array.isArray(effects.unattributed) ? effects.unattributed : []) add(e, {});
+  for (const g of selfShown) { // finding 1414: a script that finds its own object shown leaves both lines out
+    const beside = [...(hidBeside.get(besideKey(g.script, g.stage, g.when)) ?? [])].filter((x) => x !== g.target && !ownToggled.has(x));
+    if (beside.length > 0) g.hides = beside;
+  }
   // OT3-794: THE OTHER HALF OF A BASE SELF-DISABLE. skaalwere1Script hides its wolf below
   // BM_SkaalAttack 10 and, past that, Enables it once (doOnce). A character who first loads the
   // village at stage 10 runs that Enable on a wolf its engine still shows (the content default),
