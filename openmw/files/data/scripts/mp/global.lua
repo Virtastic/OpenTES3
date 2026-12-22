@@ -409,7 +409,7 @@ end
 -- (MP_AvatarResurrect) a few hundred ms before the owner's own game gets there: until then every
 -- pose the owner sends is still the death spot. Placed on those, the body went straight back to
 -- its killer (and, placed in the same frame, it made the respawn's own teleport refused and
--- retried: live 2026-12-01 04:00:46 and 04:02:13, Control's two deaths). So a respawn holds the
+-- retried: live 2026-12-01, two deaths of one player). So a respawn holds the
 -- placement until the owner's pose comes within RESPAWN_HOLD_NEAR of the respawn point (they
 -- arrived) or RESPAWN_HOLD_S passes (they never did: the poses rule again).
 local RESPAWN_HOLD_S = 10

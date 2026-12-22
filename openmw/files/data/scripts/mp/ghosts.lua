@@ -37,7 +37,7 @@ ghosts.VIEWER_PHASE = '\0viewer'
 ghosts.PLAYER_PHASE = '\0player'
 -- OT3-1080: alpha 0.25, the engine's floor (character.cpp setVisibility clamps 1 - n/100 to
 -- .25-.75). At 60 (alpha 0.4) a bystander took another player's private fight for a solid NPC he
--- could not hurt (live 2026-12-01: Control at RAcast's Vodunius Nuccius, his own solid copy back
+-- could not hurt (live 2026-12-01: at another player's Vodunius Nuccius, his own solid copy back
 -- at its post 394 u away). A ghost must read as a ghost at a glance; nothing else is added.
 local CHAMELEON = 75
 local FADE_SECONDS = 0.5
