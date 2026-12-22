@@ -1415,7 +1415,13 @@ export class WorldState {
    *    greeting cannot freeze a fight. It used to refuse with busy_combat: in s728 Arrille joined
    *    an assassin's fight against A and B could not greet him for as long as A was in the world;
    *  - 'follow': it follows or escorts another character (talked to walking, as before). */
-  npcBusyFor(refKey: string, player: Player): 'combat' | 'fighting' | 'follow' | undefined {
+  npcBusyFor(refKey: string, player: Player, copy?: { cellKey: string; vphase: string }): 'combat' | 'fighting' | 'follow' | undefined {
+    if (copy) { // finding 904: a private fight's or an escort's copy has its own foe and its own leader
+      const v = this.variants.get(copy.cellKey, refKey, copy.vphase);
+      if (v?.state !== 'live') return undefined;
+      if (v.foe !== undefined && this.roster.get(v.foe)?.inWorld) return v.foe === player.id ? 'combat' : 'fighting';
+      return v.follow !== undefined && v.follow !== player.id && this.roster.get(v.follow)?.inWorld ? 'follow' : undefined;
+    }
     const foe = this.combatOf.get(refKey);
     if (foe !== undefined && this.roster.get(foe)?.inWorld) return foe === player.id ? 'combat' : 'fighting';
     const f = this.followedBy.get(refKey);

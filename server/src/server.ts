@@ -1882,7 +1882,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     peerFor: (ck) => peerForImpl(ck),
     allPeers: () => allPeersImpl(),
     holderOf: (cellKey) => world.holderOf(cellKey),
-    npcBusyFor: (refKey, p) => world.npcBusyFor(refKey, p), // OT3-278
+    npcBusyFor: (refKey, p, copy) => world.npcBusyFor(refKey, p, copy), // OT3-278
     refClaim: (p, name, cellKey, ref, mode, seeFrom) => world.refClaim(p, name, cellKey, ref, mode, seeFrom), // OT3-566
     ownWorldAgrees: (p, cellKey, refKey) => world.ownWorldAgrees(p, cellKey, refKey), // OT3-1063 finding 067
     dialogueParkMs: () => config.sharing.dialogueParkSeconds * 1000, // OT3-278

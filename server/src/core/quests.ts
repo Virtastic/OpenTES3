@@ -219,7 +219,7 @@ export interface QuestCtx {
   /** OT3-278 (dialogue F6) / OT3-790: is this NPC fighting the talker ('combat': refused), fighting
    *  another player ('fighting') or following/escorting one ('follow': both talked to walking,
    *  never parked)? worldstate.ts npcBusyFor. */
-  npcBusyFor?(refKey: string, player: Player): 'combat' | 'fighting' | 'follow' | undefined;
+  npcBusyFor?(refKey: string, player: Player, copy?: { cellKey: string; vphase: string }): 'combat' | 'fighting' | 'follow' | undefined;
   /** OT3-278: how long one talker may park an NPC for everyone ([sharing] dialogueParkSeconds,
    *  in ms; 0 = no cap). Not renewed by quest traffic or by asking again. */
   dialogueParkMs?(): number;
@@ -3097,7 +3097,8 @@ export class Quests {
     // OT3-278 (dialogue F6) / OT3-790: as vanilla, an NPC refuses a talk with the one it is
     // fighting; one fighting ANOTHER player, or following or escorting one, is talked to WALKING:
     // never parked, so their fight or their quest does not stall.
-    let busy = player.system || vphase !== undefined ? undefined : this.ctx.npcBusyFor?.(ref.key, player);
+    // Finding 904: so does the copy of it a private fight or an escort made, by its own foe and leader.
+    let busy = player.system ? undefined : this.ctx.npcBusyFor?.(ref.key, player, vphase !== undefined ? { cellKey, vphase } : undefined);
     // OT3-827 (s716 on 780a3d98): A FORCED GREETING IS NOT AN ACTIVATION. Vanilla refuses a talk
     // with the one an NPC fights in Npc::activate only; mwscript ForceGreeting (OpForceGreeting)
     // opens the window whatever the fight. The client says `forced` when the window is already open
@@ -3286,7 +3287,7 @@ export class Quests {
         if (!t.parked) continue;
         const b = this.parkBudget.get(recentKey(key, playerId));
         const p = this.ctx.roster.get(playerId);
-        const busy = p && t.vphase === undefined ? this.ctx.npcBusyFor?.(key, p) : undefined;
+        const busy = p ? this.ctx.npcBusyFor?.(key, p, t.vphase !== undefined ? { cellKey: t.cellKey, vphase: t.vphase } : undefined) : undefined;
         if (!(busy !== undefined || (cap > 0 && b !== undefined && now - b.since >= cap))) continue;
         t.parked = false;
         log('info', 'quests.dialogue_park_ended', { ref: key, playerId, why: busy ?? 'park_cap' });
