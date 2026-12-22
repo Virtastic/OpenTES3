@@ -153,6 +153,9 @@ namespace MWRender
         void setSunColour(const osg::Vec4f& diffuse, const osg::Vec4f& specular, float sunVis);
         // OT3-1187: the weather's interpolated Glare_View, for the sunless-weather shadow skip
         void setSunDirectness(float directness);
+        /// OT3-1142: after setSunDirection and setSunColour, at night: the light stands at `toMoon` (unit length), and
+        /// highlights and the sea's glint are as strong as `directness` (0..1). The sky and the effects keep the unseen sun.
+        void setMoonLight(const osg::Vec3f& toMoon, float directness);
         void setNight(bool isNight);
 
         void configureAmbient(const MWWorld::Cell& cell);

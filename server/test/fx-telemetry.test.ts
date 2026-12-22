@@ -43,6 +43,7 @@ test('omwFxFromSettings reads what the defaults layer turns on', opts, () => {
   assert.deepEqual(one('[Shaders]\nweb lamp ambient = 0.08\n'), ['lampamb']);
   assert.deepEqual(one('[Shaders]\nweb lamp ambient = 0\n'), []);
   assert.deepEqual(one('[Shaders]\nweb lamp shadow = true\n'), ['lampshadow']);
+  assert.deepEqual(one('[Shaders]\nweb moon light = true\n'), ['moonlight']);
   const low = '[Water]\nweb caustics = false\nweb water colour = 1\nweb shore foam = false\n[Fog]\nweb aerial haze = false\n[Post Processing]\nenabled = true\nchain = adjustments\n';
   const none = omwFxFromSettings(low);
   for (const k of Object.keys(none)) assert.equal(none[k], false, k);

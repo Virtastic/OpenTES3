@@ -1050,7 +1050,7 @@ export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'f
 
 /** OT3-1065: the graphics overhaul's looks, indoors too: play/index.html omwOutdoorLooks() (keep in step). */
 export const OUTDOOR_FX = [
-  'lampamb', 'lampshadow', // lamps, moon and shadows
+  'lampamb', 'lampshadow', 'moonlight', // lamps, moon and shadows
   'distland', 'seastate', 'shore', 'stars', 'grasstint', 'wind', 'ownstage',
 ] as const;
 /** OT3-1743: the look effects [fx] off may name: play/index.html OMW_FX_EFFECTS (keep in step). */

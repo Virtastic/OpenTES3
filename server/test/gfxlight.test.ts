@@ -98,3 +98,4 @@ test('OT3-1178: only the shadow map turns, the room keeps its light; no light is
   assert.ok(!/LightSource|\*\s*m[A-Z]/.test(read('openmw', 'components', 'sceneutil', 'lampaim.hpp').replace(/\/\/.*$/gm, '')), 'the sum holds numbers, not lights');
   srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb lamp shadow = false\n/);
 });
+

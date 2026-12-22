@@ -734,6 +734,18 @@ namespace MWRender
         mSharedUniformStateUpdater->setSunDirectness(Settings::shaders().mWeatherLight ? directness : 1.f);
     }
 
+    void RenderingManager::setMoonLight(const osg::Vec3f& toMoon, float directness)
+    {
+        mSunLight->setPosition(osg::Vec4f(toMoon, 0.f));
+        mPostProcessor->getStateUpdater()->setSunVec(osg::Vec4f(-toMoon, 0.f));
+        // A highlight is the moon's own: it fades out with Masser, before the light changes place. water.frag alone reads
+        // the alpha, at full strength from SUN_SPEC_FADING_THRESHOLD (0.15) on; by night it was 0 (WeatherManager's
+        // glareFade), so the sea had no glint at all.
+        osg::Vec4f specular = mSunLight->getSpecular() * directness;
+        specular.w() = 0.15f * directness;
+        mSunLight->setSpecular(specular);
+    }
+
     void RenderingManager::setSunDirection(const osg::Vec3f& direction)
     {
         osg::Vec3f position = -direction;

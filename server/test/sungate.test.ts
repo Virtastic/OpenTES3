@@ -43,7 +43,7 @@ test('OT3-1187: the host test of the sun gate passes (off at 0.01, back on at 0.
 
 test('OT3-1187: the weather feeds the interpolated Glare_View to the shadow manager, which suppresses outdoors only', skip, () => {
   assert.ok(existsSync(gate));
-  srcMatch(read(wx), /setSunDirectness\(mResult\.mGlareView\)/);
+  srcMatch(read(wx), /float directness = mResult\.mGlareView;[^]*?setSunDirectness\(directness\)/);
   srcMatch(read(rm), /mShadowManager->setSunDirectness\(directness\)/);
   const s = read(sh);
   srcMatch(s, /void ShadowManager::setSunDirectness/);

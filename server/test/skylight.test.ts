@@ -56,7 +56,7 @@ test('OT3-1175: the uniform and the define are fed from the weather and the sett
   srcMatch(rm, /mSharedUniformStateUpdater->setSunDirectness\(Settings::shaders\(\)\.mWeatherLight \? directness : 1\.f\);/);
   srcMatch(rm, /setSunColour\(diffuse, diffuse, 1\.f\);[^]*?mSharedUniformStateUpdater->setSunDirectness\(1\.f\);/, 'an interior resets it');
   // the value is the interpolated Glare_View, never the night glareFade (Clear nights keep moon shadows)
-  srcMatch(read('openmw', 'apps', 'openmw', 'mwworld', 'weather.cpp'), /setSunDirectness\(mResult\.mGlareView\)/);
+  srcMatch(read('openmw', 'apps', 'openmw', 'mwworld', 'weather.cpp'), /float directness = mResult\.mGlareView;[^]*?setSunDirectness\(directness\)/);
   const su = read('openmw', 'components', 'sceneutil', 'stateupdater.cpp');
   srcMatch(su, /new osg::Uniform\("sunDirectness", 1\.f\)/);
   srcMatch(su, /setIfChanged\(stateset->getUniform\("sunDirectness"\), mSunDirectness\);/);
