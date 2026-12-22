@@ -183,6 +183,15 @@ export function needs(attempts) {
 
 /** The INFO a block names as the one that answered. */
 export const infoSaid = (why) => /answered by INFO (\d+)/.exec(String(why ?? ''))?.[1] ?? null;
+/** Why a talk stopped, without the names and numbers of the run: the line that answered instead, the
+ *  topic the speaker does not have, the greeting that ended it. Null for anything the game's rules
+ *  alone cannot say (a fight, a script, a body that is not there). */
+export function stopOf(why) {
+  const w = String(why ?? ''), info = infoSaid(w);
+  if (info) return `info ${info}`;
+  const m = /does not offer "([^"]+)" even once taught/.exec(w) ?? /topic "([^"]+)": (?:goodbye|in-choice|no-response|not-offered)/.exec(w);
+  return m ? `topic ${m[1]}` : null;
+}
 
 /** The class of a plan's result:
  *    pass       every step played (`seams`: with hooks, as the plan says)
@@ -213,7 +222,7 @@ export function classOf(plan, attempts, model = null) {
     return same ? { cls: 'defect', why: `twice at the same step: ${w.why}` } : { cls: 'runner', why: w.why };
   }
   const mw = model ? worst(model) : null;
-  if (mw?.blocked && String(mw.blockedAt) === String(w.blockedAt) && infoSaid(mw.why) && infoSaid(mw.why) === infoSaid(w.why)) return { cls: 'plan', why: `the game's own data answers with the same line: ${w.why}` };
+  if (mw?.blocked && String(mw.blockedAt) === String(w.blockedAt) && stopOf(mw.why) && stopOf(mw.why) === stopOf(w.why)) return { cls: 'plan', why: `the game's own rules stop the talk there too: ${w.why}` };
   return { cls: 'defect', why: w.why };
 }
 
@@ -281,7 +290,7 @@ export function strays(before, now, mine, others) {
 
 /** The hours of a selection. Before any fast run the numbers are the model's (talk 6 s, a seam 0.7 s,
  *  a kill 12 s, a script stage 14 s, a boot 16 s, a new shared body 240 s); a run writes its own
- *  seconds into the result files and `measured` takes their place. */
+ *  seconds into the result files, and measuredPace makes the rest of the estimate from them. */
 export const STEP_S = { talk: 6, kill: 12, script: 14, hook: 2, seam: 0.7, dead: 10, boot: 16 };
 export const planSeconds = (p, s = STEP_S) => (p.steps ?? []).reduce((a, x) => a + (s[x.act] ?? s.talk) + (x.seams ?? []).reduce((b, m) => b + (m.k === 'dead' ? s.dead : s.seam), 0), 0);
 export function estimateFast(bundles, { seats = 6, pair = false, s = STEP_S } = {}) {
@@ -293,6 +302,23 @@ export function estimateFast(bundles, { seats = 6, pair = false, s = STEP_S } = 
   const boots = bundles.length * (pair ? 2 : 1) * s.boot;
   // Browsers start one at a time, beside the play: they set the pace only when they are the longer.
   return { bundles: bundles.length, boots: bundles.length * (pair ? 2 : 1), playH: work.reduce((a, b) => a + b, 0) / 3600, hours: (Math.max(Math.max(0, ...free), boots) + teams * (pair ? 2 : 1) * s.boot) / 3600 };
+}
+/** The plans a mode still has to play: never played, or to be played once more. */
+export const leftOf = (plans, results) => plans.filter((p) => { const a = results.get(p.id)?.attempts; return (p.steps ?? []).length > 0 && (!a?.length || needs(a) !== null); });
+/** The step times of the plans played to their end here, against the assumed ones (null under `min` plans). */
+export function measuredPace(plans, results, min = 10) {
+  let real = 0, assumed = 0, n = 0;
+  for (const p of plans) {
+    for (const a of results.get(p.id)?.attempts ?? []) {
+      if (worst(a.row)?.blocked || !a.stepSeconds?.length) continue;
+      real += a.stepSeconds.filter(([who]) => who === 'A').reduce((x, [, , s]) => x + s, 0);
+      assumed += planSeconds(p);
+      n++;
+    }
+  }
+  if (n < min || !assumed) return null;
+  const ratio = real / assumed;
+  return { plans: n, ratio, s: Object.fromEntries(Object.entries(STEP_S).map(([k, v]) => [k, k === 'boot' ? v : v * ratio])) };
 }
 
 // ---- THE REPORT ---------------------------------------------------------------------------------

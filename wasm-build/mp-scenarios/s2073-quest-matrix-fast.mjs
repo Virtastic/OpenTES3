@@ -22,7 +22,7 @@
 //     [S2073_MINUTES=110] stop taking new work then    [S2073_SEATS=6] browsers in the world
 //     [S2073_SIZE=10] plans to a character             [S2073_TIERS=1,2] only these tiers (_qmfast.mjs priorityOf)
 //     [S2073_PARAMS='&tier=low&noshadow=1'] the page's picture settings: this is not a graphics test
-//     [S2073_HEAD=<sha>] written into the results
+//     [S2073_HEAD=<sha>] written into the results      [S2073_PRESETS="main guilds"] several slices at once
 //     [S2073_FREE_GB=8] memory to leave alone          [S2073_MODEL=<dir>] questmodel's results, to
 //                                                      tell a defect from a fault of the plan
 // Unrun at commit time: no browser has played it yet.
@@ -33,7 +33,7 @@ import { isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { runCrew } from './_qmcrew.mjs';
 import { estimateFast, pack, parseAudit, priorityOf, readResults, report } from './_qmfast.mjs';
-import { NAMED_FILTERS, presetFilter, questFilter } from './_qmrun.mjs';
+import { NAMED_FILTERS, expandPresets, presetFilter, questFilter } from './_qmrun.mjs';
 import { PACE, loadPlans, serverRules as rules } from './s710-quest-matrix.mjs';
 
 export const managedPeer = true;
@@ -48,7 +48,8 @@ const MODE = process.env.QUEST_MODE === 'pair' ? 'pair' : 'solo';
 /** The plans a run of these settings plays, with their tier (the driver's estimate uses it too). */
 export function choose(plans, env, audit) {
   const kinds = new Set((env.QUEST_KINDS ?? 'quest,rank,readmit').split(',').map((s) => s.trim()));
-  const preset = presetFilter(env), filter = questFilter(env), limit = Number(env.QUEST_LIMIT ?? 0) || Infinity;
+  const some = String(env.S2073_PRESETS ?? '').trim() ? expandPresets(env.S2073_PRESETS).map((n) => presetFilter({ QUEST_PRESET: n })) : null;
+  const preset = some ? (p) => some.some((t) => !t || t(p)) : presetFilter(env), filter = questFilter(env), limit = Number(env.QUEST_LIMIT ?? 0) || Infinity;
   const tiers = String(env.S2073_TIERS ?? '').split(/[\s,]+/).filter(Boolean).map(Number);
   const ran = new RegExp(NAMED_FILTERS.phase1, 'i'); // the one selection every kept matrix run played
   const tier = new Map(plans.map((p) => [p.id, priorityOf(p, audit, ran.test(p.id)).tier]));

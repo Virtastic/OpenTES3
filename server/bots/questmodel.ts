@@ -748,7 +748,7 @@ export async function loadLibs(): Promise<Any> {
 export async function playMode(w: World, libs: Any, o: { plans: Plan[]; cells: Row; foot: Row; mode: string; dir: string; seats: number; size: number; minutes: number; log: (s: string) => void; label?: string }): Promise<{ crew: Any; relogs: string[] }> {
   Object.assign(libs.s710.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 10, poll: 10 });
   const text: string[] = [];
-  const stop = onLog((e) => { text.push(JSON.stringify(e)); });
+  const stop = onLog((e) => { const l = JSON.stringify(e); text.push(l); if (process.env.QM_TRACE && l.includes(process.env.QM_TRACE)) o.log(l); });
   const checks: Promise<void>[] = [], relogs: string[] = [];
   const ctx = {
     log: o.log, sleep: (ms: number) => nap(Math.min(ms, 10)),

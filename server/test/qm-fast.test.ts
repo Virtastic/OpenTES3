@@ -96,13 +96,16 @@ test('what a result means, and what it still needs', { skip }, async () => {
   assert.equal(cls(slow, slow), 'defect', 'the same words at the same step twice is not the machine');
   assert.equal(m.classOf(plan('none', 0, '', { orphan: true }), undefined).cls, 'original');
 });
-test('blocked in the original game too: only when its own data stops at the same step with the same line', { skip }, async () => {
+test('a fault of the plan: only when the game\'s own rules stop at the same step with the same line', { skip }, async () => {
   const m = await lib();
   const why = 'topic was answered by INFO 77, the plan wants 88', got = [{ row: stop(why) }];
   assert.equal(m.classOf(plan('p', 3), got, stop('greeting was answered by INFO 77, the plan wants 88')).cls, 'plan');
   assert.equal(m.classOf(plan('p', 3), got, stop('was answered by INFO 99, the plan wants 88')).cls, 'defect');
   assert.equal(m.classOf(plan('p', 3), got, stop(why, 30)).cls, 'defect');
   assert.equal(m.classOf(plan('p', 3), got, { seams: [] }).cls, 'defect', 'the data has a way');
+  const teach = (n: string, d: number) => stop(`${n} does not offer "hire guards" even once taught (offered []; greeting INFO 6; disposition ${d})`);
+  assert.equal(m.classOf(plan('p', 3), [{ row: teach('falco', 40) }], teach('falco', 45)).cls, 'plan', 'a topic the speaker does not have');
+  assert.equal(m.classOf(plan('p', 3), [{ row: stop('the death of x did not set 70') }], stop('the death of x did not set 70')).cls, 'defect', 'a fight the model does not play excuses nothing');
 });
 
 test('a stopped run goes on: one file per plan, a half-written one counts as none', { skip }, async () => {
