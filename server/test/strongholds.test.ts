@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { hostIn, strongholdAt } from '../src/plugins/builtin/strongholds';
+import { hostIn, strongholdAt, strongholds } from '../src/plugins/builtin/strongholds';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 import type { PluginApi } from '../src/plugins/api';
@@ -33,6 +33,24 @@ test('who is a guest: a party member without the quest, in the owner\'s strongho
   assert.equal(hostIn(api, 2, 'Balmora, Council Club'), undefined);
   assert.equal(hostIn(fakeApi({ 1: { hr_stronghold: 20 } }, {}), 2, 'Indarys Manor'), undefined, 'a stranger is no guest');
   assert.equal(hostIn(fakeApi({ 1: { hr_stronghold: 20 } }, { 2: [1] }, false), 2, 'Indarys Manor'), undefined, 'switched off');
+});
+
+// Finding 624: the rival lord stands only in the world of a character of another house. A guest's world is the
+// owner's, where his script has disabled him, so the quest to kill him could not be done with the owner in the party.
+test('finding 624: a visitor sent to kill the rival lord is in their own world, not the owner\'s guest', () => {
+  const view = (journal: Record<string, number>, cell: string, owner: Record<string, number>, party = [1]) =>
+    strongholds.onCellView!(fakeApi({ 1: owner, 2: journal }, { 2: party, 1: [2] }), { id: 2 } as never, cell);
+  const own = { hostId: 2, readOnly: false }, guest = { hostId: 1, readOnly: true };
+  for (const [quest, cell, owner] of [
+    ['HT_AttackIndarys', 'Indarys Manor', 'hr_stronghold'], ['HH_DestroyIndarysManor', 'Indarys Manor', 'hr_stronghold'],
+    ['HT_AttackRethan', 'Rethan Manor', 'hh_stronghold'], ['HR_AttackRethan', 'Rethan Manor', 'hh_stronghold'],
+    ['HR_AttackUvirith', 'Tel Uvirith, Tower Lower', 'ht_stronghold'], ['HH_DestroyTelUvirith', 'Tel Uvirith, Tower Lower', 'ht_stronghold'],
+  ] as const) {
+    assert.deepEqual(view({ [quest]: 10 }, cell, { [owner]: 100 }), own, `${quest} under way`);
+    assert.deepEqual(view({ [quest]: 100 }, cell, { [owner]: 100 }), guest, `${quest} done: a guest again`);
+    assert.equal(view({ [quest]: 10 }, cell, { [owner]: 100 }, []), undefined, `${quest}: no owner in the party, nothing to say`);
+  }
+  assert.deepEqual(view({ HT_AttackRethan: 10 }, 'Indarys Manor', { hr_stronghold: 100 }), guest, 'another manor\'s rival changes nothing here');
 });
 
 const CELL = 'Indarys Manor';

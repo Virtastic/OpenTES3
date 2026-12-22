@@ -22,15 +22,20 @@ import type { Plugin, PluginApi, PluginPlayer } from '../api';
 import { msg } from '../../l10n';
 import { serverLine } from '../../core/chat';
 
-export interface Stronghold { quest: string; name: string; cell: RegExp }
+// Finding 624: while a stronghold is not a character's own, the rival house's lord holds it, and the other two houses
+// each send their members to kill him (`rivals`). The owner's world has him disabled (his script reads the owner's
+// rank), so a guest never met him. A visitor with that quest under way is in their OWN world there, also when the
+// party follows the owner's; before it and after it they are a guest like any other.
+
+export interface Stronghold { quest: string; name: string; cell: RegExp; rivals: string[] }
 
 // Vanilla quest ids of the three Great House strongholds and the interior cells they build.
 // The quest ids are Morrowind.esm's; the cell names are the least certain part (see the
 // commit), so the match is a prefix on the interior name.
 export const STRONGHOLDS: Stronghold[] = [
-  { quest: 'hh_stronghold', name: 'Rethan Manor', cell: /^rethan manor\b/i },
-  { quest: 'hr_stronghold', name: 'Indarys Manor', cell: /^indarys manor\b/i },
-  { quest: 'ht_stronghold', name: 'Tel Uvirith', cell: /^tel uvirith\b/i },
+  { quest: 'hh_stronghold', name: 'Rethan Manor', cell: /^rethan manor\b/i, rivals: ['hr_attackrethan', 'ht_attackrethan'] },
+  { quest: 'hr_stronghold', name: 'Indarys Manor', cell: /^indarys manor\b/i, rivals: ['hh_destroyindarysmanor', 'ht_attackindarys'] },
+  { quest: 'ht_stronghold', name: 'Tel Uvirith', cell: /^tel uvirith\b/i, rivals: ['hh_destroyteluvirith', 'hr_attackuvirith'] },
 ];
 
 export const strongholdAt = (cellKey: string): Stronghold | undefined => STRONGHOLDS.find((s) => s.cell.test(cellKey));
@@ -50,15 +55,22 @@ export function hostIn(api: PluginApi, playerId: number, cellKey: string): numbe
   return (api.partyOnline?.(playerId) ?? []).find((m) => owns(api, m, s));
 }
 
+/** Finding 624: is `player` here to kill the lord who holds this place against its owner's house? */
+function onRivalBusiness(api: PluginApi, id: number, cellKey: string): boolean {
+  const rivals = strongholdAt(cellKey)?.rivals ?? [];
+  return Object.entries(api.journalOf?.(id) ?? {}).some(([q, idx]) => idx > 0 && idx < 100 && rivals.includes(q.toLowerCase()));
+}
+
 export const strongholds: Plugin = {
   name: 'strongholds',
   onCellView(api, player, cellKey) {
     const host = hostIn(api, player.id, cellKey);
+    if (host !== undefined && onRivalBusiness(api, player.id, cellKey)) return { hostId: player.id, readOnly: false };
     return host === undefined ? undefined : { hostId: host, readOnly: true };
   },
   onPlayerCellChange(api, player: PluginPlayer, _from, to) {
     const host = hostIn(api, player.id, to);
-    if (host === undefined) return;
+    if (host === undefined || onRivalBusiness(api, player.id, to)) return;
     const owner = api.players().find((p) => p.id === host)?.name;
     const place = strongholdAt(to)!.name; // the cell's own name
     api.chat(player.id, serverLine(owner !== undefined ? msg('srv.stronghold.guest', { owner, place })
