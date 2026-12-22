@@ -545,6 +545,17 @@ MWMechanics::Alchemy::Result MWMechanics::Alchemy::getReadyStatus() const
 MWMechanics::Alchemy::Result MWMechanics::Alchemy::create(const std::string& name, int& count)
 {
     setPotionName(name);
+    // Multiplayer (finding 911): the pack can change under the window (a trade closed on the page, a take
+    // the server refused). An ingredient that has left it is not in the mortar any more.
+    bool gone = false;
+    for (MWWorld::Ptr& ingredient : mIngredients)
+        if (!ingredient.isEmpty() && ingredient.getCellRef().getCount() < 1)
+        {
+            ingredient = MWWorld::Ptr();
+            gone = true;
+        }
+    if (gone)
+        updateEffects();
     Result readyStatus = getReadyStatus();
 
     if (readyStatus == Result_NoEffects)

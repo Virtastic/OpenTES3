@@ -38,7 +38,7 @@ namespace MWMechanics
 
     bool rechargeItem(const MWWorld::Ptr& item, const MWWorld::Ptr& gem)
     {
-        if (!gem.getCellRef().getCount())
+        if (!gem.getCellRef().getCount() || !item.getCellRef().getCount()) // the item: finding 911
             return false;
 
         MWWorld::Ptr player = MWMechanics::getPlayer();
