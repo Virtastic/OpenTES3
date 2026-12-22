@@ -8,6 +8,7 @@
 
 #include <components/esm3/loadpgrd.hpp>
 
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -125,6 +126,18 @@ namespace MWMechanics
         static std::string_view getIdleGroupName(size_t index) { return sIdleSelectToGroupName[index]; }
 
         void resetInitialPosition() override;
+
+        /// Finding 521: the spot it wanders around, once taken (a save game stores it, and so does the
+        /// sim peer's record of the cell).
+        std::optional<osg::Vec3f> getHome() const
+        {
+            return mStoredInitialActorPosition ? std::optional(mInitialActorPosition) : std::nullopt;
+        }
+        void setHome(const osg::Vec3f& home)
+        {
+            mInitialActorPosition = home;
+            mStoredInitialActorPosition = true;
+        }
 
     private:
         void stopWalking(const MWWorld::Ptr& actor);

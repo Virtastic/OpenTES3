@@ -1208,6 +1208,12 @@ actors._applyScriptState = applyScriptState -- test handle
 
 -- `live`: the cell's actors, from the caller's ONE scan (finding 612). It looked them up itself, and
 -- that scan goes over every actor of every held cell: once per cell, all in one frame.
+-- Finding 521: { x, y, z } of the spot an actor wanders around, nil for one that does not.
+function actors.homeOf(obj)
+    if not mp.wanderHome then return nil end
+    local ok, x, y, z = pcall(mp.wanderHome, obj)
+    return ok and x and { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5) } or nil
+end
 local function snapshotCell(cellKey, epoch, live)
     local snapActors = {}
     local ownPlayer = world.players[1]
@@ -1230,6 +1236,7 @@ local function snapshotCell(cellKey, epoch, live)
             disp = disp,
             -- OT3-278 (state F8): deltas only, nil (absent) for an untouched actor.
             ai = aiDelta(obj), travel = travelDelta(obj), fx = effectsDelta(obj),
+            wander = actors.homeOf(obj),
         } end
     end
     actors.keepWaiting(cellKey, live, snapActors) -- finding 862
@@ -1368,6 +1375,12 @@ function actors.applyEntryState(obj, a)
     pcall(function() obj:sendEvent('mpSetStats', { hp = a.hp, mp = a.mp, ft = a.ft,
         ai = type(a.ai) == 'table' and a.ai or nil }) end)
     applyScriptState(obj, a)
+    -- Finding 521: before its first AI step here, which would make the pose it was saved at its home:
+    -- a guard went up to three times its distance from its post in ten starts of the peer.
+    local home = a.wander
+    if mp.setWanderHome and type(home) == 'table' and type(home.x) == 'number' and type(home.y) == 'number' and type(home.z) == 'number' then
+        pcall(mp.setWanderHome, obj, home.x, home.y, home.z)
+    end
     if type(a.disp) == 'number' then
         local ownPlayer = world.players[1]
         if ownPlayer and ownPlayer:isValid() then

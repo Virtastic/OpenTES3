@@ -100,6 +100,7 @@
 #include "../mwmechanics/activespells.hpp"
 #include "../mwmechanics/aicast.hpp"
 #include "../mwmechanics/aisequence.hpp"
+#include "../mwmechanics/aiwander.hpp" // mp.wanderHome
 #include "../mwmechanics/spellcasting.hpp"
 #include <components/esm3/loadspel.hpp>
 #include "../mwmechanics/creaturestats.hpp"
@@ -654,6 +655,20 @@ namespace MWMP
         {
             return Misc::toEulerAnglesXZ(
                 osg::Quat(pos.rot[0], osg::Vec3(-1, 0, 0)) * osg::Quat(pos.rot[2], osg::Vec3(0, 0, -1)));
+        }
+
+        // The package an actor wanders by, nullptr: none, or it stays on its spot.
+        MWMechanics::AiWander* wanderOf(const MWWorld::Ptr& ptr)
+        {
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return nullptr;
+            for (const auto& package : ptr.getClass().getCreatureStats(ptr).getAiSequence())
+                if (package->getTypeId() == MWMechanics::AiPackageTypeId::Wander)
+                {
+                    auto* wander = static_cast<MWMechanics::AiWander*>(package.get());
+                    return wander->isStationary() ? nullptr : wander;
+                }
+            return nullptr;
         }
 
         // 1 chop, 2 slash, 3 thrust, 0 none of them
@@ -1707,6 +1722,28 @@ namespace MWMP
                     stats.setAlarmed(alarmed);
                 },
                 "MPSetCombatMemory");
+        };
+        // Finding 521: THE SPOT AN ACTOR WANDERS AROUND, as x, y, z (nothing: it does not wander, or has not
+        // begun). The engine takes it from where the body stands at its first AI step; a save game keeps it,
+        // and the holder's ActorSnapshot does too, or every start of the peer made the last pose the home.
+        api["wanderHome"] = [](const sol::object& obj)
+            -> std::tuple<sol::optional<float>, sol::optional<float>, sol::optional<float>> {
+            const MWMechanics::AiWander* wander
+                = obj.is<MWLua::Object>() ? wanderOf(obj.as<MWLua::Object>().ptrOrEmpty()) : nullptr;
+            const std::optional<osg::Vec3f> home = wander ? wander->getHome() : std::nullopt;
+            if (!home)
+                return { sol::nullopt, sol::nullopt, sol::nullopt };
+            return { home->x(), home->y(), home->z() };
+        };
+        api["setWanderHome"] = [luaManager = context.mLuaManager](const sol::object& obj, float x, float y, float z) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            luaManager->addAction(
+                [object = obj.as<MWLua::Object>(), home = osg::Vec3f(x, y, z)] {
+                    if (MWMechanics::AiWander* wander = wanderOf(object.ptrOrEmpty()))
+                        wander->setHome(home);
+                },
+                "MPSetWanderHome");
         };
         // Backlog 221: the holder's "top AI package finished", written onto a client's puppet
         // (AI off, so nothing there would ever set it) for the mwscript GetAiPackageDone pollers.

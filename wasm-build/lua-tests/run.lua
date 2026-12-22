@@ -29375,6 +29375,92 @@ do
   package.loaded['openmw.util'].transform = nil
 end
 
+print('finding 521: ten starts of the simulator, and a wandering actor still belongs to its own spot')
+do
+  local names = { 'scripts.mp.actors', 'scripts.mp.retry', 'scripts.mp.placeheal', 'scripts.mp.voidheal', 'scripts.mp.variants', 'scripts.mp.objects' }
+  -- mwmechanics/aiwander.cpp: at the first AI step the home is where the body stands, unless it has one (a
+  -- save game keeps it); every walk ends within the package's distance of the home.
+  local seed = 7
+  local function rnd() seed = (seed * 16807) % 2147483647; return seed / 2147483647 end
+  local function aiStep(o)
+    if not o.home then o.home = { x = o.position.x, y = o.position.y, z = o.position.z } end
+    local r, a = o.distance * math.sqrt(rnd()), rnd() * 2 * math.pi
+    o.position = { x = o.home.x + r * math.cos(a), y = o.home.y + r * math.sin(a), z = o.home.z }
+  end
+  local KINDS = { { 'guard', 1024 }, { 'trader', 128 }, { 'nix-hound', 4000 }, { 'publican', 0 } }
+  local cell = { isExterior = true, gridX = -3, gridY = -2, waterLevel = 0 }
+  -- One life of the peer: everybody loads at the placement, the grant says how the last life left them.
+  local function life(saved, engineKnows)
+    fresh()
+    for _, n in ipairs(names) do package.loaded[n] = nil end
+    local env = stubs.install({ system = true })
+    env.types.Player.objectIsInstance = function() return false end
+    env.types.NPC.objectIsInstance = function(o) return type(o) == 'table' and o.isNpc == true end
+    env.types.Actor.objectIsInstance = function() return true end
+    package.loaded['openmw.util'].transform = { rotateZ = function(y) return { yaw = y } end }
+    package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+    if engineKnows then
+      env.mp.wanderHome = function(o) if o.home and o.distance > 0 then return o.home.x, o.home.y, o.home.z end end
+      env.mp.setWanderHome = function(o, x, y, z) if o.distance > 0 then o.home = { x = x, y = y, z = z } end end
+    end
+    local live = {}
+    for i, k in ipairs(KINDS) do
+      local o = { id = k[1], recordId = k[1], contentFile = 'morrowind.esm', count = 1, isNpc = k[1] ~= 'nix-hound', index = i, distance = k[2],
+        cell = cell, startingCell = cell, position = { x = i * 100, y = 0, z = 0 }, startingPosition = { x = i * 100, y = 0, z = 0 },
+        rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+      function o:isValid() return true end
+      function o:hasScript() return true end
+      function o:addScript() end
+      function o:sendEvent() end
+      function o:teleport(_, p) self.position = { x = p.x, y = p.y, z = p.z } end
+      live[i] = o
+    end
+    package.loaded['openmw.world'].activeActors = live
+    local actors = require('scripts.mp.actors')
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+      isMpPuppetFn = function() return false end, ownCellKeyFn = function() return '-3,-2' end })
+    local rows = {}
+    for i, a in ipairs(saved or {}) do -- as the server hands it back: the same row, the ref resolved here
+      local r = {}
+      for k, v in pairs(a) do r[k] = v end
+      r.ref = live[i]
+      rows[i] = r
+    end
+    actors.handlers.MP_ActorAuthorityGrant({ cellKey = '-3,-2', epoch = 2, snapshot = { actors = rows } })
+    for _ = 1, 20 do for _, o in ipairs(live) do if o.distance > 0 then aiStep(o) end end end
+    env.calls.events = {}
+    local t = env.core.getRealTime()
+    for _ = 1, 3 do t = t + 6; env.advance(6); actors.tick(t) end
+    local snap
+    for _, e in ipairs(env.calls.events) do if e.name == 'ActorSnapshot' then snap = e.body.actors end end
+    local far = {}
+    for i, o in ipairs(live) do far[i] = math.sqrt((o.position.x - i * 100) ^ 2 + o.position.y ^ 2) end
+    return snap, far
+  end
+  local function lives(engineKnows)
+    seed = 7
+    local saved, log, worst = nil, {}, { 0, 0, 0, 0 }
+    for n = 1, 11 do
+      local far
+      saved, far = life(saved, engineKnows)
+      for i, d in ipairs(far) do worst[i] = math.max(worst[i], d) end
+      log[n] = string.format('%.0f %.0f %.0f', far[1], far[2], far[3])
+    end
+    return worst, table.concat(log, ' | ')
+  end
+  local before = lives(false)
+  check('the model drifts as the engine does when nobody keeps the home', before[1] > 1024 and before[2] > 128 and before[3] > 4000,
+    string.format('%.0f %.0f %.0f', before[1], before[2], before[3]))
+  local worst, log = lives(true)
+  check('a guard is never further from its spot than it wanders', worst[1] <= 1024, log)
+  check('...nor a trader', worst[2] <= 128, log)
+  check('...nor a creature', worst[3] <= 4000, log)
+  check('...and one that does not wander stands where it stood', worst[4] == 0, tostring(worst[4]))
+  for _, n in ipairs(names) do package.loaded[n] = nil end
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['openmw.util'].transform = nil
+end
+
 print('OT3-900: the ash vampires weaken Dagoth Ur by the server\'s count, applied once by his own script')
 do
   local mp = './openmw/files/data/scripts/mp/'
