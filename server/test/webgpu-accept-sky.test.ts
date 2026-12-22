@@ -424,7 +424,7 @@ test('OT3-250: the clip-plane and ripple verdicts read the lines the engine prin
   const { FEATURES_RE, CLIP_RE, RIPPLES_RE, parseFeatures, clipVerdict, ripplesVerdict } = await lib();
   const gpu = read(join(WB, 'webgpu', 'omw_webgpu.cpp'));
   srcMatch(gpu, /"\[gpu\] features: have=%s missing=%s\\n"/);
-  srcMatch(gpu, /\{ WGPUFeatureName_ClipDistances, "clip-distances", false \}/);
+  srcMatch(gpu, /\{ WGPUFeatureName_ClipDistances, "clip-distances", false(?:, (?:true|false))? \}/);
   srcMatch(read(join(WB, 'webgpu', 'wgpu_scene.cpp')), /std::string\("\[gpu\] water clip plane: "\) \+ clipModeName\(mode\)/);
   srcMatch(read(join(WB, 'webgpu', 'scene_logic.cpp')), /return m == ClipMode::ClipDistances \? "clip-distances" : m == ClipMode::Discard \? "discard" : "none";/);
   srcMatch(read(join(WB, 'webgpu', 'osg', 'osg_wgpu_bridge.cpp')), /logOnce\("ripples", "\[gpu\] ripples: compute"\)/);
