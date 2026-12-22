@@ -25,6 +25,8 @@
 #                 so the report can tell a fault of the plan from a defect
 #   --estimate    the hours of what is left, from the pace measured in <out> once there is one
 #   --merge-only  write the reports of what is there and play nothing
+#   The verdicts of a slice's first ten plans are printed as they come, with one line for all ten. Three browsers
+#   in a row that leave the renderer stop the whole run: no plan is called blocked for that.
 #   HARNESS_RENDERER is webgpu unless set (also without --fast). A software renderer, or a browser on
 #   another renderer than asked before any came up right, stops the whole run, not one slice.
 #   Output, by default quest-matrix/fast-<head>-<renderer>/: plans.json, foot.json, <mode>/<plan>.json (one file
@@ -126,6 +128,16 @@ if [ -n "$FAST" ]; then
   # Every plan (the default) needs no preset; a selection of slices goes as one filter of their names.
   if [ "$PRESETS" != "$ALL_PRESETS" ]; then export S2073_PRESETS="$PRESETS"; fi
   plansLeft() { local n; n="$(helper left "$1")" || exit 2; case "$n" in ''|*[!0-9]*) echo "run-quest-matrix.sh: cannot tell what is left to play in $OUT ($1): \"$n\"" >&2; exit 2 ;; esac; echo "$n"; }
+  # The verdicts of a slice's first ten plans as they come: a run that is void for all is seen in minutes.
+  early() {
+    local n=0 k last="" pat='MATRIX (played|seams|blocked)|FIRST [0-9]+ PLANS|the run stops'
+    while [ -z "$last" ]; do
+      if [ -e "$1.end" ]; then last=1; else sleep 1; fi
+      k="$(grep -cE "$pat" "$1" || true)"
+      if [ "${k:-0}" -gt "$n" ]; then { grep -E "$pat" "$1" || true; } | sed -n "$((n + 1)),${k}p" | sed 's/^\[[^]]*\] */    /' | cut -c1-300 | sed '/FIRST [0-9]* PLANS/q'; n="$k"; fi
+      if grep -qE 'FIRST [0-9]+ PLANS' "$1"; then last=1; fi
+    done
+  }
   helper() { node wasm-build/mp-scenarios/_qmfastrun.mjs "$1" --dir "$OUT" --mode "$2" --minutes "$MINUTES" --model "$OUT/model"; }
   if [ -n "$ESTIMATE" ]; then
     for mode in $MODES; do helper estimate "$mode"; done
@@ -155,8 +167,10 @@ if [ -n "$FAST" ]; then
       if [ -n "$DRY" ]; then echo "RUN $cmd"; played=$n; break; fi
       echo "==> $mode slice $n: $left plans left, $(date -Is), $(free -g | awk '/^Mem:/ {print $7}') GB available"
       rc=0
+      : > "$log.out"; early "$log.out" & early=$!
       QUEST_MATRIX=1 QUEST_MODE="$mode" SCENARIOS=s2073 HARNESS_LANES=1 HARNESS_RETRY=0 LOG="$log.log" bash ci/jenkins/run-harness.sh > "$log.out" 2>&1 || rc=$?
       played=$n
+      : > "$log.out.end"; wait "$early" || true; rm -f "$log.out.end"
       now="$(plansLeft "$mode")" || exit 2
       echo "==> $mode slice $n: exit $rc $(date -Is), $now plans left"
       [ "$rc" -eq 0 ] || fails=$((fails + 1))

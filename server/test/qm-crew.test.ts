@@ -150,8 +150,21 @@ test('a software renderer stops the run at once, a browser that changed renderer
   const seen: string[] = [];
   const lost = await crew(plans.slice(0, 4), tmpDir('qm-crew-'), { seats: 1, check: async (c: Toy) => { if (c.played.length === 2 && !seen.includes(c.name) && !seen.length) { seen.push(c.name); return 'the client fell back to webgl2 (device-lost)'; } return null; } });
   assert.equal(lost.out.halt, null);
-  assert.equal(lost.all.length, 3, 'a new browser for that plan, and one for what was left');
+  assert.equal(lost.all.length, 2, 'one new browser for that plan and what was left');
   for (const p of plans.slice(0, 4)) assert.equal(lost.file(p.id).attempts.at(-1).row.verdict, 'played');
+
+  // Every browser leaves the renderer after its first step (?noshadow=1 on 2026-12-22: 755 plans "blocked@10").
+  const fell = 'webgpu-gpu: the client fell back to webgl2 (failed-this-tab:wgsl-miss)', dir = tmpDir('qm-crew-');
+  const all = await crew(plans, dir, { check: async () => fell });
+  assert.match(all.out.halt, /^3 browsers in a row left the renderer this run is for .*wgsl-miss/);
+  assert.equal(all.out.played, 0, 'no plan is judged by it');
+  assert.ok(all.all.length <= 6, `${all.all.length} browsers for a run that is void`);
+  assert.equal((await crew(plans, dir)).out.played, 60, 'the same folder plays them all afterwards');
+  // One plan that does it every time is a finding about that plan, and the rest is played.
+  const one = await crew(plans.slice(0, 9), tmpDir('qm-crew-'), { seats: 1, check: async (c: Toy) => (c.played.at(-1)?.startsWith('q4:') ? fell : null) });
+  assert.equal(one.out.halt, null);
+  assert.match(one.file('q4').attempts.at(-1).row.why, /^runner: .*wgsl-miss/);
+  for (const i of [0, 3, 5, 8]) assert.equal(one.file(`q${i}`).attempts.at(-1).row.verdict, 'played');
 
   class Slow extends Toy { override async eval(e: string) { return e.startsWith('window.__fps') ? 4 : super.eval(e); } }
   const slow = await crew(plans, tmpDir('qm-crew-'), { launch: async (name: string) => Object.assign(new Slow(name), { renderer: { tag: 'webgpu adapter=intel/gen-12hp' } }) });
@@ -198,4 +211,12 @@ test('a speaker who walks away from every approach is followed (Stentus Tullius,
   const perched = scene(0, 140);
   await assert.rejects(moveNear(ctx, perched.c, 'npc', { reach: 100 }), /could not get within 100 u/);
   assert.ok(perched.warps() <= 6, `${perched.warps()} warps`);
+});
+
+test('OT3-2188: one line says early what became of the first ten plans', { skip }, async () => {
+  const { Blocked } = await load('s710-quest-matrix.mjs');
+  const r = await crew(Array.from({ length: 10 }, (_, i) => plan(`q${i}`)), tmpDir('qm-crew-'), { seats: 1 }, (_c, p) => { if (p.id === 'q2') throw new Blocked('no topic'); });
+  const line = r.said.filter((l) => l.startsWith('FIRST'));
+  assert.equal(line.length, 1);
+  assert.match(line[0]!, /^FIRST 10 PLANS: \d played to the end, [12] stopped: q2 blocked@10: no topic/);
 });

@@ -9,10 +9,11 @@
 // on B's screen each blow must move past the point the wind-up stops at, and be over 1.5 s later.
 // RETAIL DATA REQUIRED (the weapon and its animation groups are Morrowind's).
 import assert from 'node:assert/strict';
+import { lowGfx } from './_bakeswitch.mjs';
 
 export const timeoutMs = 20 * 60_000;
 export const managedPeer = true;
-const LOWGFX = '&tier=low&noshadow=1';
+const LOWGFX = lowGfx();
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const SPOT = { x: -12288, y: -69632, z: 87 }; // Seyda Neen on land (s172)
 const SWORD = 'iron longsword';

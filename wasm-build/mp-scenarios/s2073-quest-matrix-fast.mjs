@@ -21,18 +21,19 @@
 //     [S2073_DIR=quest-matrix/fast-<head>] results, plans.json, foot.json, report-<mode>.md|.json
 //     [S2073_MINUTES=110] stop taking new work then    [S2073_SEATS=6] browsers in the world
 //     [S2073_SIZE=10] plans to a character             [S2073_TIERS=1,2] only these tiers (_qmfast.mjs priorityOf)
-//     [S2073_PARAMS='&tier=low&noshadow=1'] the page's picture settings: this is not a graphics test
+//     [S2073_PARAMS='&tier=low'] the page's picture settings (on WebGL2 also &noshadow=1): not a graphics test
 //     [S2073_HEAD=<sha>] written into the results      [S2073_PRESETS="main guilds"] several slices at once
 //     [S2073_CLIENT_GB=2.5 (WebGPU), 1.5] memory another browser needs   [S2073_MIN_FPS=8] fewer browsers under it
 //     [S2073_SOFTWARE=1] allow a software renderer (else the run stops before the first plan)
 //     [S2073_FREE_GB=8] memory to leave alone          [S2073_MODEL=<dir>] questmodel's results, to
 //                                                      tell a defect from a fault of the plan
-// Unrun at commit time: no browser has played it yet.
+// First played in browsers 2026-12-22 (WebGL2).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../gpu-modes.mjs';
+import { lowGfx, offBake } from './_bakeswitch.mjs';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { runCrew } from './_qmcrew.mjs';
 import { estimateFast, pack, parseAudit, priorityOf, readResults, report } from './_qmfast.mjs';
@@ -99,7 +100,8 @@ export default async function run(ctx) {
     try { d = JSON.parse(String(await c.eval(RENDERER_EXPR)) || 'null'); } catch { return null; }
     return d ? rendererVerdict(gpu, d, { vendor: requiredVendor(env) }) : null;
   };
-  const params = env.S2073_PARAMS ?? '&tier=low&noshadow=1';
+  const params = env.S2073_PARAMS ?? lowGfx(env), lacks = gpu ? offBake(params) : [];
+  if (lacks.length) halt(`the page setting ${lacks.join(' ')} asks WebGPU for shaders the bake does not hold: every browser would end on WebGL2 (S2073_PARAMS)`);
   const launch = async (label) => {
     const c = await ctx.launchClient(label, params, BOOT);
     await c.waitFor('window.omw.state.journalSynced === "true"', 60_000, `${c.name}: journal synced`);

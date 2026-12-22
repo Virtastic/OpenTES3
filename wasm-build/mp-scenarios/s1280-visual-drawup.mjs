@@ -71,6 +71,8 @@
 //
 // RETAIL DATA REQUIRED; a TEST_HOOKS engine (snapto:, face:, walk:, rest:, mwscript:, door:enter, vdpin:).
 import assert from 'node:assert/strict';
+import { webgpuMode } from '../gpu-modes.mjs';
+import { offBake } from './_bakeswitch.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOOT, RETAIL } from './_phase.mjs';
@@ -156,6 +158,8 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   assert.ok(PLAN, `the plan: ${PLAN_ERROR}`);
+  const lacks = webgpuMode(process.env.SMOKE_GL) ? offBake(QUERY.query) : [];
+  assert.equal(lacks.join(' '), '', 'DRAWUP_QUERY asks WebGPU for shaders the bake does not hold: run it with HARNESS_RENDERER=webgl2');
   assert.ok(!QUERY.error, QUERY.error); // refused, never dropped: the run would be read as another
   const pass = openPass(ctx, { dir: 'drawup', title: 's1280 draw-up: the anchor stills', ticket: 'OT3-1032', sampleS: 2,
     intro: 'OT3-1032: each place and hour\'s settled still before its sequences, the same camera on both renderers. The sequences and their findings are on drawup.html.' });

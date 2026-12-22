@@ -100,3 +100,13 @@ test('the estimate says whether its pace is assumed or measured here', { skip },
   go('--modes', 'solo', '--slices', '1');
   assert.match(go('--estimate', '--modes', 'solo').stdout, /at the pace of 12 plans played here \(2\.00 of the assumed step times\)[\s\S]*all still to play \| 12 \|/);
 });
+
+test('OT3-2188: the first ten verdicts of a slice are printed while it plays, and only those', { skip }, () => {
+  const { src, go } = tree(12, 12);
+  const says = Array.from({ length: 14 }, (_, i) => `echo "[s2073-quest-matrix-fast.mjs] MATRIX played q${i} [quest]"${i === 9 ? '; echo "[s2073-quest-matrix-fast.mjs] FIRST 10 PLANS: 10 played to the end, 0 stopped"' : ''}`).join('\n');
+  writeFileSync(join(src, 'ci', 'jenkins', 'run-harness.sh'), HARNESS + says + '\n');
+  const r = go('--modes', 'solo');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal((r.stdout.match(/^ {4}MATRIX played q\d+/gm) ?? []).length, 10);
+  assert.match(r.stdout, /^ {4}FIRST 10 PLANS: 10 played to the end, 0 stopped$/m);
+});

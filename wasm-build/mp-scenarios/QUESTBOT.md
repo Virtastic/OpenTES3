@@ -673,7 +673,11 @@ renderer on the first browsers. A browser that changes to another renderer later
 again. Under 8 frames a second (`S2073_MIN_FPS`) at the end of three plans in a row, there is one browser (or pair)
 fewer. Another browser starts only with `S2073_CLIENT_GB` (2.5 on WebGPU, assumed, not measured) to spare over 8 GB.
 The report's head names the renderer, the most browsers at once, the lowest and middle frame rate and every plan
-that ended under 8.
+that ended under 8. Later, a browser that changes renderer gives its
+plan back unjudged, and three in a row stop the run with one line and exit 1. A page setting the WebGPU bake
+has no shaders for (`S2073_PARAMS` with `&noshadow=1`; the first WebGPU run, 2026-12-22, was void for it) is
+refused at the start. The verdicts of a slice's first ten plans are printed as they come, then one line for
+all ten (`FIRST 10 PLANS: ...`): a void run is seen in minutes.
 
 **Order.** Tier 1: never played by a kept matrix run, and its code changed since 2026-12-04 (the audits in
 `docs/quest-audit/` that name a fix, and plans with deaths, escorts or quest scripts). Tier 2: never

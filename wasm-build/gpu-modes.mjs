@@ -121,7 +121,8 @@ export function rendererVerdict(mode, decision, { vendor = null } = {}) {
     }
     return `${mode.name}: the client fell back to ${decision.chosen} (${decision.reason || '?'})`
       + (decision.adapter ? ` adapter=${decision.adapter}` : '')
-      + ' -- no WebGPU adapter in this Chrome (check the Vulkan loader/ICD in the harness image) or an engine baked without OMW_WEBGPU=1';
+      + (/wgsl-miss/.test(String(decision.reason || '')) ? " -- the page asked for a shader the bake does not hold: a page switch of keycheck.json's dev group in the URL, or a gap in the bake"
+        : ' -- no WebGPU adapter in this Chrome (check the Vulkan loader/ICD in the harness image) or an engine baked without OMW_WEBGPU=1');
   }
   // OT3-960: a WebGPU client on a software adapter fails, unless the run is the SwiftShader mode
   // (no GPU on the box: WebGPU on the CPU on purpose, ?gpufallback=1). The page already refuses one

@@ -3,8 +3,10 @@
   "OT3-1833: what wasm-build/webgpu/keycheck.mjs cannot derive. See its header.",
   "allow: keys the engine can ask for that are not baked and draw with the nearest key instead (OT3-1801). It only shrinks: a baked entry fails server/test/webgpu-keycheck.test.ts, and a new gap is baked, not added here, unless a ticket says why.",
   "switches: every ?name play/index.html reads. baked: it changes a shader define or pass and the corpus holds every value. dev: it changes a define the corpus holds one value of, a debugging switch (the session draws nothing it lacks and reloads on WebGL2). neutral: no define.",
+  "devBaked: the values of a dev switch the corpus does hold (a pattern); aa draws with MSAA in s1010 and s1013. wasm-build/mp-scenarios/_bakeswitch.mjs.",
   "tier: the fields of the TIER table, the same way."
  ],
+ "devBaked": { "noshadow": "^(?!1$)", "shadowdist": "^[1-9]", "maxlights": "^32$", "glowlit": "^0$", "wxlight": "^1$", "pclamp": "^1$", "aa": "^\\d+$" },
  "allow": [
   { "id": "objects.frag diffuseMap0+glowMap1 alphaFunc 518", "why": "mesh + enchant glow", "ticket": "OT3-1844" },
   { "id": "objects.frag diffuseMap0+glowMap1 additiveBlending particle", "why": "mesh + enchant glow", "ticket": "OT3-1844" },

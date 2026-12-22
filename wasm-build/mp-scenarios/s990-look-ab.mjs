@@ -353,7 +353,7 @@ async function shootRun(ctx, run, plan) {
   let c = null;
   const bootT = Date.now();
   try {
-    c = await ctx.launchClient(run.name, run.query, { ...BOOT, chromeArgs: UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [] });
+    c = await ctx.launchClient(run.name, run.query, { ...BOOT, renderer: 'webgl2', chromeArgs: UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [] });
     await c.dismissTour();
     await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 180_000, 'the character is settled').catch(() => {});
     await ctx.sleep(SETTLE_S * 1000);

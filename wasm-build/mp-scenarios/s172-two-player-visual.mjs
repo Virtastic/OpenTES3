@@ -29,6 +29,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { lowGfx } from './_bakeswitch.mjs';
 
 export const timeoutMs = 35 * 60_000;
 export const managedPeer = true; // production lifecycle: the server's peer follows us to -2,-7
@@ -39,12 +40,12 @@ const FIGHT_SPOT = '-12500,-53100,512'; // -2,-7: scrib / kwama forager / rat co
 const WEAPON = 'iron longsword';
 // THE BOX IS SHARED (a Jenkins sweep beside us, --cpus=8): at full graphics two retail clients
 // ran at ~0.25 fps (run 1: 35 pose mirrors in 147 s), which measures the box, not the netcode.
-// Low tier, no shadows: the same world, a fraction of the SwiftShader cost. It still ran at
+// Low tier, no shadows (WebGL2; the WebGPU bake has no shadowless shaders): the same world, a fraction of the SwiftShader cost. It still ran at
 // 0.3-4 fps under #144's sweep, and the engine clamps a frame's simulated time to 200 ms
 // (engine.cpp maxSimulationInterval): below 5 fps a client simulates 20-80 % of wall time, its
 // own body falls behind its avatar and its puppets behind their streams. Read the numbers with
 // the logged frame times; on an idle box the same code measures the netcode.
-const LOWGFX = '&tier=low&noshadow=1';
+const LOWGFX = lowGfx();
 const WALK_SPOT = { x: -12288, y: -69632, z: 87 }; // Seyda Neen, the retail start on land (s149); NPCs about. Run 1 walked +Y into the bay, run 3 into -2,-7's boulders
 
 // Timestamps every pose frame the browser receives, before the page wraps WebSocket itself.
