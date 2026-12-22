@@ -103,6 +103,12 @@ namespace DetourNavigator
         // is single-player behaviour. Default no-op so the stub and single player are untouched.
         virtual void setSimAnchorGrids(std::vector<CellGridBounds> /*grids*/) {}
 
+        // MP (finding 1040): whether anybody plans paths in the place about to be loaded. Off, nothing
+        // that is added is taken and no tile is built; what was added before is still removed. Call it
+        // between unloading the old cells and updateBounds for the new ones. On by default; a no-op
+        // for the stub.
+        virtual void setBuilding(bool /*building*/) {}
+
         /**
          * @brief addObject is used to add complex object with allowed to walk and avoided to walk shapes
          * @param id is used to distinguish different objects

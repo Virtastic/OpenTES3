@@ -4821,6 +4821,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // in MP with a "Saving is disabled in multiplayer" message box. Off at the baseline
            // so the box never pops; singleplayer keeps the engine default.
            (ENV.OPENMW_MP_URL ? '[Saves]\nautosave = false\n' : '') +
+           // Finding 1040: the engine keeps the navigation mesh of the places left behind, 256 MB of it by
+           // its own count and 2.4 times that in the heap (measured on the retail land), and that heap is
+           // never given back. A smaller cache only means a place walked again is built again, in the
+           // background. Online it matters in character creation alone (mwmp/clientnavmesh.hpp).
+           (__tier === 'high' ? '' : '[Navigator]\nmax nav mesh tiles cache size = ' + (__tier === 'low' ? 32 : 64) * 1048576 + '\n') +
            '[Shaders]\n' +
            // OT3-1104 (QA only; nothing is written without the parameter, so the engine default
            // stands: on, half an 8-bit step of noise on the scene write and on the gamma pass's output,

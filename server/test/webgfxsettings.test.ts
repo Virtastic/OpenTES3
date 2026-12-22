@@ -296,3 +296,16 @@ test('every key the page writes is a real engine setting in its section', both, 
     }
   }
 });
+
+test('finding 1040: single player keeps the navigation mesh of the places left behind in a cache the machine can afford (low 32 MB, mid 64 MB, high the engine\'s 256 MB)', both, () => {
+  const engine = Number(parseCfg(readFileSync(defaultsPath, 'utf8')).get('Navigator')?.get('max nav mesh tiles cache size'));
+  assert.equal(engine, 268435456, 'the engine default this is measured against');
+  for (const mp of [true, false]) {
+    const got = (tier: string) => pageSettings(`?tier=${tier}`, { mp }).get('Navigator')?.get('max nav mesh tiles cache size');
+    assert.equal(got('low'), String(32 * 1048576));
+    assert.equal(got('mid'), String(64 * 1048576));
+    assert.equal(got('high'), undefined, 'high writes nothing');
+    // The mesh itself stays on: single player's people walk by it, and online the two rooms of character creation.
+    for (const tier of ['low', 'mid', 'high']) assert.equal(pageSettings(`?tier=${tier}`, { mp }).get('Navigator')?.has('enable') ?? false, false);
+  }
+});

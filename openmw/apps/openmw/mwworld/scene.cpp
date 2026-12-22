@@ -49,6 +49,7 @@
 #include "../mwrender/postprocessor.hpp"
 #include "../mwrender/renderingmanager.hpp"
 
+#include "../mwmp/clientnavmesh.hpp"
 #include "../mwmp/gridloadcells.hpp"
 #include "../mwmp/levelledprefetch.hpp"
 #include "../mwmp/phases.hpp"
@@ -1076,6 +1077,7 @@ namespace MWWorld
             anchorGrids.push_back({ .mCenter = a, .mHalfSize = halfGridSize });
         }
         mNavigator.setSimAnchorGrids(std::move(anchorGrids));
+        mNavigator.setBuilding(MWMP::plansPaths(MWMP::isClient(), true, {})); // finding 1040
 
         mNavigator.updateBounds(playerCellIndex.mWorldspace, cellGridBounds, pos, navigatorUpdateGuard.get());
 
@@ -1462,6 +1464,8 @@ namespace MWWorld
         // The anchor grids are exterior cells of the worldspace just left; carrying them into an
         // interior's navmesh would build tiles at exterior coordinates nobody stands on (479).
         mNavigator.setSimAnchorGrids({});
+        mNavigator.setBuilding(
+            MWMP::plansPaths(MWMP::isClient(), cell.getCell()->isExterior(), cell.getCell()->getNameId())); // finding 1040
         mNavigator.updateBounds(
             cell.getCell()->getWorldSpace(), std::nullopt, position.asVec3(), navigatorUpdateGuard.get());
 
