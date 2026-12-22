@@ -4233,6 +4233,7 @@ local eventHandlers = {
     end,
     mpActorCombat = function(data)
         actors.noteCombat(data and data.actor, data and data.target)
+        combat.forgetFriendly(data and data.actor) -- finding 968
     end,
     mpActorHitBy = function(data) -- kill credit: who hurt this actor (companion.lua, peer only)
         if mp.isSystem() then actors.noteHitBy(data and data.actor, data and data.attacker) end

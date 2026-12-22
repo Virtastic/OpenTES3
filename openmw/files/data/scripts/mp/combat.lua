@@ -1141,15 +1141,28 @@ end
 local function noteFriendly(info, victim, attackerId, what)
     local by = combat.friendlyLeaders(victim, attackerId)
     if by == nil then return end
+    local body = deps.puppetObjOf and deps.puppetObjOf(attackerId)
+    info.party = by == 'party' and not (mp.sidesMayFight and body and mp.sidesMayFight(victim, body)) -- not in a duel
+    info.follower, info.friendlyHits = true, 1
+    -- Finding 968: while it fights somebody (and not the caster) all is forgiven, as companion.lua does.
+    local okA, acts = pcall(require, 'scripts.mp.actors')
+    if (by == 'leader' or info.party) and okA and acts.inCombat and acts.inCombat(victim)
+        and tostring(acts.combatFoeOf(victim)) ~= tostring(attackerId) then return end
     local key = what .. '|' .. tostring(victim.id) .. '|' .. string.format('%.0f', tonumber(attackerId) or 0)
     if spellFriendly[key] == nil then
         if spellFriendlyN >= 512 then spellFriendly, spellFriendlyN = {}, 0 end
         spellFriendlyN = spellFriendlyN + 1
     end
     spellFriendly[key] = (spellFriendly[key] or 0) + 1
-    info.follower, info.friendlyHits = true, spellFriendly[key]
-    local body = deps.puppetObjOf and deps.puppetObjOf(attackerId)
-    info.party = by == 'party' and not (mp.sidesMayFight and body and mp.sidesMayFight(victim, body)) -- not in a duel
+    info.friendlyHits = spellFriendly[key]
+end
+-- Finding 968: a fight of `victim` began or ended (global.lua mpActorCombat): the old ones are forgotten.
+function combat.forgetFriendly(victim)
+    if next(spellFriendly) == nil or victim == nil then return end
+    local mid = '|' .. tostring(victim.id) .. '|'
+    for key in pairs(spellFriendly) do
+        if key:find(mid, 1, true) then spellFriendly[key] = nil; spellFriendlyN = spellFriendlyN - 1 end
+    end
 end
 
 -- OT3-1063 (finding 532): A WEAPON'S ENCHANTMENT GOES WHERE ITS BLOW WENT. An avatar's on-strike

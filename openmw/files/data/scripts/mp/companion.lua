@@ -78,6 +78,23 @@ end
 -- OT3-551: does this actor follow or escort `actor` (an avatar on the peer)? Further down the
 -- stack counts too (a follower that is momentarily fighting is still a companion).
 local friendlyHits = {} -- attacker object id -> its blows on us while we follow it
+-- Finding 968: does a blow of `aid` count? As the engine's friendlyHit (combat.cpp): while we fight
+-- somebody, and not the attacker, every stray blow is forgiven, and a fight clears the count.
+local function fightsAnother(aid)
+    local ok, foes = pcall(function() return I.AI.getTargets('Combat') end)
+    local any = false
+    for _, t in ipairs(ok and foes or {}) do
+        local okT, tid = pcall(function() return t.id end)
+        if okT and tid == aid then return false end
+        any = true
+    end
+    return any
+end
+local function countFriendly(aid, forgives)
+    if forgives and fightsAnother(aid) then friendlyHits[aid] = nil; return 1 end
+    friendlyHits[aid] = (friendlyHits[aid] or 0) + 1
+    return friendlyHits[aid]
+end
 -- OT3-808: blows withheld for a fork the server then refused land after all. heldBlows keeps the
 -- withheld attacks per attacker (a few, a few seconds); the server's refusal (combat.lua
 -- MP_ActorForkResult -> mpForkLand) replays them through the engine's own Hit pipeline and opens
@@ -393,11 +410,10 @@ return guard.script({
                         local by = followsActor(attack.attacker) and 'leader'
                             or fr.friendlyBy(leaderPids(avatars), avatars[aid], fr.partiesFrom(section))
                         if by ~= nil then
-                            friendlyHits[aid] = (friendlyHits[aid] or 0) + 1
-                            info.follower, info.friendlyHits = true, friendlyHits[aid]
                             -- Finding 525: never against our leader's friend, unless they duel.
                             local mayFight = require('openmw.mp').sidesMayFight
                             info.party = by == 'party' and not (mayFight and mayFight(self.object, attack.attacker))
+                            info.follower, info.friendlyHits = true, countFriendly(aid, by == 'leader' or info.party)
                         end
                         local verdict = fr.decide(info)
                         local nowR = core.getRealTime()
@@ -463,6 +479,7 @@ return guard.script({
             if isPeer then pcall(function()
                 local targets = I.AI.getTargets('Combat')
                 if not targets or #targets == 0 then return end
+                for aid in pairs(friendlyHits) do if fightsAnother(aid) then friendlyHits[aid] = nil end end -- finding 968
                 local section = require('openmw.storage').globalSection('mpStory')
                 local avatars = section:get('avatars') or {}
                 local shared = require('scripts.mp.shared')

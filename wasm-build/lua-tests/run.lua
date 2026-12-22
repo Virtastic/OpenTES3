@@ -11400,18 +11400,19 @@ do
   local values = { avatars = { bodyA = 1, bodyB = 2, bodyC = 3, bodyD = 4 }, byAvatar = {}, actors = {}, open = true,
     parties = { ['1'] = 7, ['2'] = 7 } }
   local events
+  local clk = 10
   local function companion(o)
     local handler
     events = {}
     local me = { id = 'hireling', recordId = 'hireling', contentFile = o.content and 'morrowind.esm' or '',
       type = { record = function() return { isRespawning = o.respawns == true } end } }
     package.loaded['openmw.self'] = { object = me }
-    package.loaded['openmw.core'] = { getRealTime = function() return 10 end,
+    package.loaded['openmw.core'] = { getRealTime = function() return clk end,
       sendGlobalEvent = function(name, data) events[#events + 1] = { name = name, data = data } end }
     package.loaded['openmw.types'] = { Actor = { isDead = function() return false end,
       stats = { ai = { fight = function() return { modified = o.fight or 30 } end } } } }
     package.loaded['openmw.interfaces'] = { Combat = { addOnHitHandler = function(h) handler = h end },
-      AI = { getTargets = function(k) return k == 'Follow' and o.leader ~= false and { A } or {} end, getActivePackage = function() return nil end } }
+      AI = { getTargets = function(k) return k == 'Follow' and o.leader ~= false and { A } or k == 'Combat' and o.foes or {} end, getActivePackage = function() return nil end } }
     package.loaded['openmw.mp'] = { isSystem = function() return true end, refPhases = function() return {} end,
       sidesMayFight = function(x, y)
         if o.leader == false then return true end -- nobody's: the world's own actor
@@ -11430,7 +11431,7 @@ do
       local forked = false
       for _, e in ipairs(events) do if e.name == 'mpForkHit' then forked = true end end
       return r ~= false and 'lands' or forked and 'forks' or 'nothing'
-    end
+    end, function() clk = clk + 5; pcall(comp.engineHandlers.onUpdate) end
   end
   -- What cannot become a private copy (a hireling that respawns, a commanded or spawned creature): the blow
   -- itself used to land, a stranger's as well as a friend's.
@@ -11450,6 +11451,35 @@ do
   -- The world's own actor, whoever strikes it.
   hit = companion({ content = true, respawns = true, leader = false })
   check('finding 963: an actor that follows nobody is struck as ever', hit(B) == 'lands' and hit(C) == 'lands')
+  -- Finding 968: MY OWN STRAY BLOWS. Vanilla (friendlyHit) forgives every one while the companion is fighting
+  -- somebody, and a fight that ends clears its count. The verdict here counted them for the whole session.
+  print('finding 968: your companion forgives your stray blows in a fight, and forgets the old ones after it')
+  local function run(n, who) local r = {} for i = 1, n do r[i] = hit(who) end return table.concat(r, ' ') end
+  local foes, poll = {}, nil
+  hit, poll = companion({ content = true, foes = foes })
+  local r = run(4, A)
+  check('finding 968: out of a fight the 4th blow turns it, as vanilla', r == 'lands lands lands forks', r)
+  hit, poll = companion({ content = true, foes = foes })
+  foes[1] = bandit
+  r = run(6, A)
+  check('finding 968: while it fights a bandit every stray blow of mine is forgiven', r == 'lands lands lands lands lands lands', r)
+  foes[1] = nil
+  r = run(4, A)
+  check('finding 968: ...and none of them counts after the fight', r == 'lands lands lands forks', r)
+  hit, poll = companion({ content = true, foes = foes })
+  r = run(3, A)
+  foes[1] = bandit; poll(); foes[1] = nil; poll()
+  r = r .. ' ' .. run(3, A)
+  check('finding 968: a fight clears the old blows, also when none of mine hit it during the fight', r == 'lands lands lands lands lands lands', r)
+  hit, poll = companion({ content = true, foes = foes })
+  foes[1] = A
+  r = run(4, A)
+  check('finding 968: one that fights me forgives nothing', r == 'lands lands lands forks', r)
+  hit, poll = companion({ content = true, foes = foes })
+  foes[1], values.parties['4'] = bandit, 7
+  r = run(4, D)
+  check('finding 968: nor does it forgive the friend I duel with', r == 'lands lands lands forks', r)
+  values.parties['4'] = nil
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
 end
 
@@ -15478,7 +15508,7 @@ do
   end
   local cpf = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   check('OT3-551: companion.lua counts its leader\'s blows into the verdict',
-    cpf:find('local by = followsActor(attack.attacker)', 1, true) ~= nil and cpf:find('info.follower, info.friendlyHits = true, friendlyHits[aid]', 1, true) ~= nil
+    cpf:find('local by = followsActor(attack.attacker)', 1, true) ~= nil and cpf:find("info.follower, info.friendlyHits = true, countFriendly(aid, by == 'leader' or info.party)", 1, true) ~= nil
     and cpf:find('local function followsActor(actor)', 1, true) < cpf:find('I.Combat.addOnHitHandler(guardedHit(', 1, true))
   check('finding 018: companion.lua counts a blow of its leader\'s party as a friendly hit, per attacker',
     cpf:find("local by = followsActor(attack.attacker) and 'leader'\n                            or fr.friendlyBy(leaderPids(avatars), avatars[aid], fr.partiesFrom(section))", 1, true) ~= nil
@@ -17144,6 +17174,31 @@ do
       check('finding 673: the leader\'s own first three land on its companion', #cast == 3 and cast[3].on == 'o43', #cast)
       land(5, origs[43], 'viper', { 0 })
       check('finding 673: ...the 4th forks the fight, so its enchantment does not land on the companion', #cast == 3, #cast)
+      -- Finding 968: spells and enchanted strikes too are forgiven while it fights, and forgotten after.
+      do
+        local fighting, foe = true, nil
+        package.loaded['scripts.mp.actors'] = { followersOf = function(pid) return tonumber(pid) == leader and { k = { obj = origs[43] } } or {} end,
+          inCombat = function() return fighting end, combatFoeOf = function() return foe end }
+        cast, clock = {}, clock + 100
+        for _ = 1, 5 do hit(origs[43]); land(5, origs[43], 'viper', { 0 }) end
+        check('finding 968: my spells and enchanted strikes that catch my companion in its fight are all forgiven', #cast == 10 and cast[10].on == 'o43', #cast)
+        fighting, cast = false, {}
+        for _ = 1, 3 do hit(origs[43]) end
+        check('finding 968: ...and count for nothing after it', #cast == 3, #cast)
+        if combat.forgetFriendly then combat.forgetFriendly(origs[43]) end
+        for _ = 1, 3 do hit(origs[43]) end
+        check('finding 968: ...a fight clears the old ones', #cast == 6, #cast)
+        hit(origs[43])
+        check('finding 968: the 4th out of a fight still turns it', #cast == 6, #cast)
+        combat.forgetFriendly = combat.forgetFriendly or function() end
+        combat.forgetFriendly(origs[43])
+        fighting, foe, cast, clock = true, 5, {}, clock + 100
+        for _ = 1, 4 do hit(origs[43]) end
+        check('finding 968: one that fights me forgives nothing', #cast == 3, #cast)
+        combat.forgetFriendly(origs[43])
+        check('finding 968: global.lua clears the count when a fight begins or ends',
+          io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a'):find('combat.forgetFriendly(data and data.actor)', 1, true) ~= nil)
+      end
       package.loaded['openmw.storage'], package.loaded['scripts.mp.actors'], env.mp.sidesMayFight = savedStorage, savedActors, savedSides
       cast, clock = {}, clock + 100
       step(0.1)
