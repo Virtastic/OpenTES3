@@ -399,6 +399,25 @@ test('party: an offline leader hands the lead to the longest-present online memb
   w.stop();
 });
 
+// Finding 1112: the one next by join order may not have played for weeks. The party was theirs (lead and world)
+// until the grace ran out, then moved again to somebody who is here.
+test('party: a leader who leaves for good hands the lead to a member who is here, not to one who is offline', () => {
+  const w = timedWorld();
+  const a = w.add('a'); const b = w.add('b'); const c = w.add('c'); const d = w.add('d');
+  for (const p of [b, c, d]) { assert.equal(w.social.partyInvite(a, p.accountKey), 'ok'); assert.equal(w.social.partyAccept(p, 'a'), 'ok'); }
+  b.inWorld = false;
+  assert.equal(w.social.partyLeave('a'), 'ok');
+  assert.equal(w.store.partyOf('c')?.leader, 'c', 'the longest-present member who is online leads at once');
+  assert.equal(w.social.phaseAnchorOf(w.store.partyOf('d')!), 'c', 'and the party shares their world');
+  assert.deepEqual(w.social.partyMembers('c'), ['b', 'c', 'd'], 'the one away is still in the party');
+  assert.equal(w.social.partyInvite(c, w.add('e').accountKey), 'ok', 'and can invite');
+  // Nobody here: by join order, as before; whoever comes first gets it after the grace.
+  c.inWorld = false; d.inWorld = false;
+  assert.equal(w.social.partyLeave('c'), 'ok');
+  assert.equal(w.store.partyOf('d')?.leader, 'b');
+  w.stop();
+});
+
 test('party: a leader back inside the grace keeps the lead; grace 0 never hands over', () => {
   const w = timedWorld();
   const a = w.add('a'); const b = w.add('b');
