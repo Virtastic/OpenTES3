@@ -23256,6 +23256,49 @@ do
   check('the peer has no drift', peerActors._unrecordedDrift(nar, 'c:1:morrowind.esm') == 0)
 end
 
+print('finding 909: an NPC won over against the odds stays won over (the engine\'s base goes past 100, and below 0)')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local env = stubs.install({})
+  env.world.players = { { id = 'player', isValid = function() return true end } }
+  local engine = {}
+  env.types.NPC.getBaseDisposition = function(o) return engine[o.id] end
+  env.types.NPC.setBaseDisposition = function(o, _, v) engine[o.id] = v end
+  env.types.NPC.record = function() return { baseDisposition = 60 } end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+  local cell = { isExterior = false, name = 'Vivec, Hall of Wisdom' }
+  local priest = { id = 'priest', contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell }
+  local function base(d) actors.handlers.MP_ActorDisposition({ ref = priest, cellKey = 'vivec, hall of wisdom', disposition = d }) end
+  local function lastSent()
+    local b
+    for _, c in ipairs(env.calls.events) do if c.name == 'ActorDisposition' then b = c.body end end
+    return b
+  end
+  engine[priest.id] = 60
+  base(60)
+  -- A Temple priest and the Nerevarine: race, faction and personality take 24 off, so liked by 100
+  -- is a base of 124 (dialoguemanagerimp.cpp goodbyeSelected: clamp(.., -zero, 100 - zero)).
+  engine[priest.id] = 124
+  actors.noteDisposition(priest, 124, nil, 60)
+  check('the whole change goes out as the modifier', lastSent() and lastSent().mod == 64 and lastSent().disposition == 100)
+  base(60)
+  check('the next shared base leaves the priest as won over as they were', engine[priest.id] == 124, 'engine=' .. tostring(engine[priest.id]))
+  check('... and nothing is counted twice', actors.personalModOf(priest) == 64, 'mod=' .. tostring(actors.personalModOf(priest)))
+  actors.reset()
+  engine[priest.id] = 60 -- the next login: the record's own value
+  actors.handlers.MP_ActorDisposition({ ref = priest, cellKey = 'vivec, hall of wisdom', disposition = 100, own = 100, personal = 64 })
+  base(60)
+  check('... nor after the next login', engine[priest.id] == 124, 'engine=' .. tostring(engine[priest.id]))
+  -- The other way: somebody they would like anyway (+30), taunted down to 0.
+  engine[priest.id] = -30
+  actors.noteDisposition(priest, -30, nil, 124)
+  base(60)
+  check('a base below 0 is kept as well', engine[priest.id] == -30 and actors.personalModOf(priest) == -90, 'engine=' .. tostring(engine[priest.id]))
+end
+
 print('OT3-278 personal disposition: the holder broadcasts the shared base, each client keeps its own modifier')
 do
   fresh()

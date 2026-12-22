@@ -1894,6 +1894,10 @@ local personalFor = {} -- holder only: refKey -> { [playerId] = modifier } (for 
 -- write, a conversation's end). Kept across reset like dispApplied: the engine still holds it.
 local dispWritten = {}
 local function clampDisp(v) return math.max(0, math.min(100, math.floor(v + 0.5))) end
+-- Finding 909: the ENGINE's value is not 0 to 100. It leaves out race, Personality, faction, disease
+-- and crime; whoever these count against (the Nerevarine with a Temple priest: -24) is liked by 100
+-- at a base of 124. Written back as 100 the priest thought less of them after every new visit.
+local function engineDisp(v) return math.floor(v + 0.5) end
 
 function actors.appliedModOf(obj)
     return dispApplied[refKeyOf(obj)] or 0
@@ -1922,7 +1926,7 @@ local function applyPersonal(obj)
     if base == nil or not (ownPlayer and ownPlayer:isValid()) then return end
     dispBase[key] = base
     local mod = dispMod[key] or 0
-    local v = clampDisp(base + mod)
+    local v = engineDisp(base + mod)
     local ok = pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, v) end)
     if ok then dispApplied[key], dispWritten[key] = mod, v end
 end
@@ -2129,7 +2133,7 @@ function actors.noteDisposition(obj, disposition, ai, before)
         mod = math.max(-100, math.min(100, math.floor(disposition - base + 0.5)))
         dispBase[key], dispMod[key], dispApplied[key] = base, mod, mod
     end
-    dispWritten[key] = clampDisp(disposition) -- OT3-883: recorded now (the engine holds it)
+    dispWritten[key] = engineDisp(disposition) -- OT3-883: recorded now (the engine holds it)
     local body = withAddr({
         cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0,
         disposition = clampDisp(disposition), -- absolute: what an older server stores
