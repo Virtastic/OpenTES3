@@ -91,7 +91,7 @@ test('1,000 scripted trades: nothing duplicated or lost, disconnects mid-trade i
       const inv = w.client.get(s.to)!;
       for (const r of s.body.remove as Item[]) inv.set(r.id, (inv.get(r.id) ?? 0) - r.n);
       for (const r of s.body.add as Item[]) inv.set(r.id, (inv.get(r.id) ?? 0) + r.n);
-      w.trades.handleEvent(w.players[s.to - 1]!, 'TradeApplied', new Map());
+      w.trades.handleEvent(w.players[s.to - 1]!, 'TradeApplied', new Map([['id', s.body.id as number]])); // as global.lua does
     }
   };
   for (let i = 0; i < 1000; i++) {
