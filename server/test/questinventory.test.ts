@@ -350,6 +350,38 @@ test('wired: an echo take of a script removeitem credits nothing (OT3-585)', asy
   assert.deepEqual(credits, [], 'a removeitem deletes the item: the echo explains nothing in A\'s pack');
 });
 
+// Finding 910: Fargoth's lookout script hides 300 gold in the stump. A player who had looked into the
+// stump before has its engine report that as a put, and a put takes the item off the server's record of
+// the pack the moment it arrives: 300 of the player's own gold was gone at the next login.
+test('wired: a script\'s additem into a container the player knows costs the player nothing (finding 910)', async (t) => {
+  const { server, join } = await world(t);
+  const a = await join('Avis');
+  const peer = await TestClient.simPeer(server.port, PEER_PASS); // its content list re-keys the tables
+  t.after(() => peer.close());
+  await until(() => server.phaseCapture.relevant(CELL, CHEST), 'the phase tables');
+  await seedRow(server, CHEST, [{ id: 'misc_com_bottle_01', n: 1 }]);
+  await open(a.c, CHEST);
+  server.playerStore.update(a.charId, (d) => { d.inventory = [{ id: 'gold_001', n: 450 }, { id: 'pick_journeyman_01', n: 1 }]; });
+  const have = (id: string) => server.playerStore.getCached(a.charId)!.inventory!.find((i) => i.id === id)?.n ?? 0;
+  const hide = (item: string, count: number) => a.c.sendEvent('ScriptEffect',
+    { ref: R(refIdx(CHEST)), cellKey: CELL, kind: 'additem', args: { item, count }, script: 'lookoutscript' } as never);
+  hide('gold_001', 300);
+  await until(() => server.world.viewerFacts?.(a.charId, CELL)?.[CHEST] !== undefined, 'the fact');
+  const put = async (itemId: string, n: number, script?: boolean) => {
+    const opId = ++opSeq;
+    a.c.sendEvent('ContainerOpRequest', { ref: R(refIdx(CHEST)), cellKey: CELL, opId, op: 'put', itemId, n, ...(script ? { script: true } : {}) });
+    return (await a.c.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean };
+  };
+  assert.equal((await put('gold_001', 300, true)).ok, true);
+  await settle(100);
+  assert.equal(have('gold_001'), 450, 'the script\'s gold is not the player\'s');
+  assert.deepEqual((await open(a.c, CHEST)).find((i) => i.id === 'gold_001'), { id: 'gold_001', n: 300 }, 'and it is in the stump');
+  // The player's own hand still pays.
+  assert.equal((await put('pick_journeyman_01', 1)).ok, true);
+  await settle(100);
+  assert.equal(have('pick_journeyman_01'), 0, 'a real put leaves the pack');
+});
+
 test('wired: the echo of a REFUSED script removeitem is answered not-ok and changes nothing; an unmarked take of it is a real take (OT3-585)', async (t) => {
   const { server, join } = await world(t);
   const a = await join('Avis');

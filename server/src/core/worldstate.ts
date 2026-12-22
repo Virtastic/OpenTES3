@@ -8203,7 +8203,9 @@ export class WorldState {
         // explained a forged take of an item a refused removeitem had named.
         log('info', 'world.container_script_echo', { from: player.name, cellKey, key: ref.key, op, itemId, n });
         reply(true, undefined, cont?.stateSeq ?? 0);
-        return true;
+        // Finding 910: nor did it come OUT of the pack. prePut took it off the server's record as for
+        // any put, and "landed" kept it off: Fargoth's 300 gold in the stump cost the player 300.
+        return body.get('script') !== true;
       }
       if (player.system === true && !held && this.phaseCapture) {
         // Its attributed copy may still be on its way: decide one window from now.
