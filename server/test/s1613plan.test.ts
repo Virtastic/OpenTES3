@@ -52,7 +52,7 @@ test('s1613: one scenario of that id, both legs and the allowance wired', { skip
   assert.match(s, /window\.omwWebGpuDeviceLost\(1, /);
   assert.ok(!/allowRendererFallback/.test(s.slice(s.indexOf("'fb-lost'"))), 'leg 2 boot must keep the default stop-on-fallback');
   const h = readFileSync(HARNESS, 'utf8');
-  assert.match(h, /const bad = allowFb \? fallbackVerdict\(allowFb, d\) : rendererVerdict\(gpuMode, d, \{ vendor: requiredVendor\(\) \}\);/);
+  assert.match(h, /const bad = allowFb \? fallbackVerdict\(allowFb, d\) : rendererVerdict\(gpuMode, d, \{ vendor: fx \? null : requiredVendor\(\) \}\);/);
   assert.match(h, /const allowFb = opts\.allowRendererFallback;/);
 });
 

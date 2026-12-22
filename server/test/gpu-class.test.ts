@@ -219,7 +219,7 @@ test('tier: the boot on that machine writes the low settings but keeps the strea
 });
 
 test('tier: the [tier] line reaches the client log and the telemetry line carries the core count', opts, () => {
-  srcMatch(html, /\/\^\\\[\(boot\|sfs\|renderer\|gpu\|tier\)\\\] \/\.test\(text\)/);
+  srcMatch(html, /\/\^\\\[\(boot\|sfs\|renderer\|gpu\|tier\|miss\)\\\] \/\.test\(text\)/);
   srcMatch(html, /\+ ' cores=' \+ \(\(window\.__omwTier && window\.__omwTier\.cores\) \|\| '-'\)/);
   assert.equal(observeClientGpuClass('[telemetry] fps=12.0 frameMs=64 tier=low gpu=igpu cores=4 heapMb=512'), true);
   // OT3-2488: the picture's size in megapixels, one digit: whether a slow machine draws 1080p (2.1) or more. Not its exact size.

@@ -28,7 +28,7 @@ export class TokenBucket {
   /** Seconds until take(n) would pass; 0 when it would now. Takes nothing. */
   waitSec(n: number): number {
     const have = Math.min(this.burst, this.tokens + ((Date.now() - this.lastRefill) / 1000) * this.ratePerSec);
-    return have >= n ? 0 : Math.ceil((n - have) / this.ratePerSec);
+    return have >= n ? 0 : Math.ceil((n - have) / this.ratePerSec - 1e-6); // 720.0000000000001 is 720
   }
 }
 

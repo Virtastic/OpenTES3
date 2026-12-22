@@ -73,7 +73,8 @@ test('s1552 on the retail masters: TR_SothaSil 20 is a journey stage; EB_Express
     const q = JSON.parse(readFileSync(join(out, 'phase-quests.json'), 'utf8')) as Record<string, Record<string, unknown>>;
     assert.ok((q.tr_sothasil!.journey as number[]).includes(20), 'TR_SothaSil 20 is a journey stage');
     assert.ok(!((q.eb_express!.journey as number[] | undefined) ?? []).includes(20));
-    assert.deepEqual((q.eb_express!.topics as Record<string, string[]>)['20'], ['delivery for llaalam dredil']);
+    // Its own topic, and since finding 470 those the line's text links and the one it was asked under.
+    assert.deepEqual((q.eb_express!.topics as Record<string, string[]>)['20'], ['delivery for llaalam dredil', 'east empire company', 'lette', 'running an errand']);
     srcMatch(JSON.stringify((q.eb_express!.items as Record<string, unknown>)?.['20']), /bk_letterfromllaalam/i);
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
