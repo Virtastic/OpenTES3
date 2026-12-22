@@ -1403,6 +1403,14 @@ function identity.tick(now)
         end
     end)
 
+    identity.packTick(now)
+    identity.effectsTick(now)
+end
+
+-- The rest of identity.tick, in its order. Three functions, since a function may use 60 of this file's locals
+-- (LuaJIT, the sim peer) and the one used 59: a step added to it with one local more and the file does not load.
+function identity.packTick(now)
+    local step = guard.step
     -- Report COUNT INCREASES as they happen. Only increases: a decrease is a drop, a sale or a
     -- use, and the server learns about those from the snapshot — this exists solely to stop the
     -- server's picture being stale in the direction that matters for conservation.
@@ -1526,6 +1534,10 @@ function identity.tick(now)
         end
     end)
 
+end
+
+function identity.effectsTick(now)
+    local step = guard.step
     -- Behind the baseline like the book and the inventory it is judged against (#359: an add
     -- needs a spell or item the server knows). Ungated, a chargen cast or Fargoth's ring used
     -- in the census office went out before either had been declared: refused as

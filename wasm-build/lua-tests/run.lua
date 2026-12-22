@@ -34937,6 +34937,36 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+print('no function of the mp scripts is about to outgrow Lua (limits.lua)')
+do
+  -- identity.tick stood at 59 of 60 upvalues with several branches adding to it. One too many and the file does
+  -- not load at all, which a merge finds out and neither branch did. Where it fails: split the function, or keep
+  -- the locals it uses together in one table.
+  local limits, ROOM = require('limits'), 4
+  local tight, seen, files = {}, 0, 0
+  for path in io.popen('ls ./openmw/files/data/scripts/mp/*.lua'):lines() do
+    files = files + 1
+    for _, f in ipairs(limits.functions(path)) do
+      seen = seen + 1
+      local where = string.format('%s:%d-%d', path:match('[^/]+$'), f.line, f.last)
+      if limits.UPVALUES - f.upvalues < ROOM then tight[#tight + 1] = where .. ' uses ' .. f.upvalues .. ' of 60 upvalues' end
+      if limits.LOCALS - f.locals < ROOM then tight[#tight + 1] = where .. ' holds ' .. f.locals .. ' of 200 locals' end
+    end
+  end
+  check('every function has room for ' .. ROOM .. ' more upvalues and locals (' .. seen .. ' functions, ' .. files .. ' files)',
+    #tight == 0 and files > 30 and seen > 3000, table.concat(tight, '\n        '))
+  -- The reader itself, on a function that is known.
+  local tmp = os.tmpname()
+  local f = assert(io.open(tmp, 'w'))
+  f:write('local a, b, c = 1, "x", nil\nlocal function g(p)\n  for i = 1, 2 do local q = a; b = q end\n  return b, p, true\nend\nreturn g, c')
+  f:close()
+  local got = limits.functions(tmp)
+  os.remove(tmp)
+  check('limits.lua counts what a function uses and holds', #got == 2 and got[1].line == 0 and got[1].upvalues == 0 and got[1].locals == 4
+    and got[2].line == 2 and got[2].last == 5 and got[2].upvalues == 2 and got[2].locals == 6,
+    got[2] and string.format('%d %d %d', got[1].locals, got[2].upvalues, got[2].locals) or tostring(#got))
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
