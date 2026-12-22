@@ -310,7 +310,8 @@ namespace Nif
 
         std::vector<const std::vector<unsigned short>*> triangleLists;
         std::vector<const std::vector<std::vector<unsigned short>>*> stripsLists;
-        auto data = static_cast<const NiTriShapeData*>(mData.getPtr());
+        // OT3-2480: a drawn_only repair leaves the collision on the shape as the file has it.
+        auto data = mCollisionData != nullptr ? mCollisionData : static_cast<const NiTriShapeData*>(mData.getPtr());
         const Nif::NiSkinPartition* partitions = nullptr;
         if (!mSkin.empty())
             partitions = mSkin->getPartitions();
