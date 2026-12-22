@@ -51,10 +51,12 @@ export default async function run(ctx) {
     JOIN, 'reloaded after the loss and Joined again');
   const after = JSON.parse(await c.eval(DECISION));
   assert.deepEqual([after.chosen, !!after.fellBack], ['webgpu', false], `a GPU that needed a moment ended on ${JSON.stringify(after)}`);
+  // Joined comes first: the engine's second request is a 250 ms timer, which the loading world holds up (first run,
+  // 2e333f58: read at once, the last answer was still there and its pipelines landed on the new device after it).
+  await c.waitFor('sessionStorage.getItem("omwTestGpu") === "[]"', 30_000, 'every injected answer was used: the engine asked again');
   const lines = await pageLines(c);
   assert.equal(lines.filter((l) => PAGE_WAITS.test(l)).length, 2, 'the page waited twice');
   assert.equal(lines.filter((l) => ENGINE_WAITS.test(l)).length, 1, 'the engine asked again once');
-  assert.equal(await c.eval('sessionStorage.getItem("omwTestGpu")'), '[]', 'every injected answer was used');
   const n = Number(await c.eval('String(Module._omw_webgpu_frames())'));
   await c.waitFor(`Module._omw_webgpu_frames() > ${n + 60}`, 60_000, 'frames are presented on the new device');
   ctx.log('PASS: no adapter, a dead device and a refused device later, the session is back on WebGPU');
