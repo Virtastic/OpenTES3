@@ -117,8 +117,11 @@ export default async function run(ctx) {
     // --- 881
     await v.beat([881], 'Command Creature at Creeper', async () => {
       ctx.log('SEAM: the spell is taught, Conjuration is 100, the magicka base goes up in legal steps');
-      for (let i = 0; i < 4 && !(a.mpPool >= COMMAND_COST); i++) { if (i) await ctx.sleep(11_000); await readySpell(ctx, a, COMMAND, 'conjuration'); }
-      assert.ok(a.mpPool >= COMMAND_COST, `A has ${a.mpPool} magicka, the spell costs ${COMMAND_COST}: nothing was tested`);
+      // The base the sim peer holds, not the one asked for: a step the server refused is asked again.
+      const pool = async () => Number(String(await a.eval('window.omw.state.selfMagicka||""')).split('/')[1]) || 0;
+      for (let i = 0; i < 6 && await pool() < COMMAND_COST; i++) { if (i) await ctx.sleep(11_000); await readySpell(ctx, a, COMMAND, 'conjuration'); }
+      const magicka = await pool();
+      assert.ok(magicka >= COMMAND_COST, `A has ${magicka} magicka on the peer, the spell costs ${COMMAND_COST}: nothing was tested`);
       const home = await rowOf(a, CREEPER);
       assert.ok(home && !home.dead, 'Creeper is not here: nothing was tested');
       const mark = peerLines(ctx).length, reached = () => spellHits(since(mark), COMMAND, CREEPER).length;
