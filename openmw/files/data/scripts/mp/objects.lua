@@ -3036,6 +3036,17 @@ end
 -- refused teleport used to throw out of the handler and lose every death, delete, lock, door,
 -- container and enabled ref after it in the cell -- on every resend. A section that is not a
 -- table at all is skipped (sectionOf), the others still apply.
+-- Finding 1162: a state the server built before it heard this page's un-acknowledged script locals must not put them
+-- back: `into` (refKey -> name -> value, may be nil) takes ours where it names the same local.
+local function oursOverMembers(cellKey, into)
+    if type(into) ~= 'table' then return end
+    for refKey, vars in pairs(outbox.pendingMembers(cellKey)[cellKey] or {}) do
+        for name, value in pairs(vars) do
+            if type(into[refKey]) == 'table' and into[refKey][name] ~= nil then into[refKey][name] = value end
+        end
+    end
+end
+
 local function sectionOf(t) return type(t) == 'table' and t or {} end
 
 -- OT3-1676: crossState= on the page's [telemetry] line: real ms from this client's cell change
@@ -3226,6 +3237,7 @@ handlers.MP_WorldCellState = function(data)
     -- M6 per-object script locals: the same apply path as a live MemberVarUpdate (quests.lua),
     -- one call per variable, so a late arrival's scripted objects resume where the cell left off.
     if deps.memberVarFn then
+        if not mp.isSystem() then oursOverMembers(data.cellKey, data.memberVars) end -- finding 1162
         for refKey, vars in pairs(sectionOf(data.memberVars)) do
             guard.entry('WorldCellState.memberVars', function()
                 local obj = resolveRefKey(refKey)
@@ -3304,6 +3316,11 @@ local function applyViewMembers(cellKey, refs)
     end
 end
 
+-- Finding 1162: what the closed page's stored tail holds of objects' own locals (cellKey -> refKey -> name -> value).
+function objects.applyMemberTail(cells)
+    for cellKey, refs in pairs(cells) do applyViewMembers(cellKey, refs) end
+end
+
 handlers.MP_PhaseView = function(data)
     if mp.isSystem() or type(data) ~= 'table' or type(data.cells) ~= 'table' then return end
     if data.full == true then
@@ -3330,6 +3347,7 @@ handlers.MP_PhaseView = function(data)
         if type(data.members) == 'table' then -- finding 117 (OT3-1580)
             for cellKey, refs in pairs(data.members) do
                 if type(cellKey) == 'string' and type(refs) == 'table' then
+                    oursOverMembers(cellKey, refs) -- finding 1162
                     -- OT3-1580: first, ahead of the 150-odd far cells: the arrival cell's scripts
                     -- read these as soon as the restore gate opens.
                     table.insert(viewQueue, 1, { cellKey = cellKey, members = refs })

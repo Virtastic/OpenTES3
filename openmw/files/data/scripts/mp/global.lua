@@ -1929,6 +1929,7 @@ local function start()
     -- factions, crime, dialogue locks. Global context because every writable end of it is
     -- global-gated in 0.52 (setCrimeLevel, world.mwscript).
     quests.init({
+        memberTailFn = function(cells) objects.applyMemberTail(cells) end, -- finding 1162
         playerFn = playerScript,
         dispositionOutFn = function(obj, d, ai, before, mc) actors.noteDisposition(obj, d, ai, before, mc) end,
         mercantileFn = actors.mercantileOf, -- finding 732

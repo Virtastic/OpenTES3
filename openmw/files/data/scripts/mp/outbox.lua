@@ -92,14 +92,33 @@ local DURABLE = { JournalEntry = true, JournalWritten = true, GlobalVarUpdate = 
 -- Finding 1159: and the credit of what a SCRIPT put in the pack (a line's reward): its stage is stored and is never
 -- written twice, so nobody would give it again. Any other gain is not: the chest, the ground or the
 -- merchant it came from never heard of it either, and still has it.
+--
+-- Finding 1162: and a script local of an object the game files place (`set "Aldam Berendus".factorestate to 2`, said once
+-- with CO_Estate 40). The body names the object by an engine handle; stored, it names it by its place in the files
+-- (`key`, the server's own refKey), which the next page and the server both know. A runtime object's is not stored.
+local function refKeyOf(obj)
+    local ok, id = pcall(function() return obj.id end)
+    local n = ok and type(id) == 'string' and tonumber(id:match('^0x(%x+)$') or '', 16)
+    return n and string.format('c:%.0f:%.0f', n % 0x1000000, math.floor(n / 0x1000000)) or nil
+end
+
+local function memberKeyOf(body)
+    if type(body) ~= 'table' or type(body.name) ~= 'string' or type(body.cellKey) ~= 'string' or body.net ~= nil then return nil end
+    if type(body.key) == 'string' then return body.key end
+    return body.ref ~= nil and refKeyOf(body.ref) or nil
+end
+
 local function outlives(name, body)
+    if name == 'MemberVarUpdate' then return memberKeyOf(body) ~= nil end
     return DURABLE[name] == true or (name == 'PlayerItemAcquired' and type(body) == 'table' and body.script == true)
 end
 
 -- Finding 987: a record this engine made is known by its own number here ("$dynamic3", "Generated:0x1"),
 -- which names another thing on the next page. The body to store, or nil for none.
 local function storedBody(name, body)
-    if not outlives(name, body) or not plainValue(body, 0) then return nil end
+    if not outlives(name, body) then return nil end
+    if name == 'MemberVarUpdate' then body = { key = memberKeyOf(body), name = body.name, value = body.value, cellKey = body.cellKey, cross = body.cross } end
+    if not plainValue(body, 0) then return nil end
     if name ~= 'PlayerSpellbook' then return body end
     local out, n = {}, 0
     for _, field in ipairs({ 'add', 'remove' }) do
@@ -346,7 +365,7 @@ end
 -- takes the newer value in place: the server files only the latest anyway.
 local function memberKey(body)
     if type(body) ~= 'table' or type(body.name) ~= 'string' then return nil end
-    local who = body.net
+    local who = body.net or memberKeyOf(body)
     if who == nil and body.ref ~= nil then
         local ok, id = pcall(function() return body.ref.id end)
         who = ok and id or nil
@@ -415,6 +434,21 @@ function M.pending(name, since, storedOnly)
     since = type(since) == 'number' and since or 0
     for _, e in ipairs(queue) do
         if e.name == name and e.seq > since and (e.stored or not storedOnly) then out[#out + 1] = e.body end
+    end
+    return out
+end
+
+-- Finding 1162: the un-acknowledged script locals of `cellKey` (nil: every cell), newest value each: cellKey -> refKey ->
+-- name -> value. What the server sends meanwhile about them is older.
+function M.pendingMembers(cellKey, storedOnly)
+    local out = {}
+    for _, b in ipairs(M.pending('MemberVarUpdate', nil, storedOnly)) do
+        local key = (cellKey == nil or b.cellKey == cellKey) and memberKeyOf(b)
+        if key and type(b.value) == 'number' then
+            out[b.cellKey] = out[b.cellKey] or {}
+            out[b.cellKey][key] = out[b.cellKey][key] or {}
+            out[b.cellKey][key][b.name] = b.value
+        end
     end
     return out
 end

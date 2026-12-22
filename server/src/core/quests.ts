@@ -2533,6 +2533,7 @@ export class Quests {
 
   // Per-object MWScript locals, filed under the OBJECT's cell.
   private memberVar(player: Player, body: LTable): void {
+    if (player.system !== true && body.get('key') !== undefined) { this.storedMemberVar(player, body); return; }
     const ref = parseObjRef(body);
     const name = str(body.get('name'));
     const value = finite(body.get('value'));
@@ -2699,6 +2700,38 @@ export class Quests {
       return own !== undefined && own !== value;
     };
     this.relayCell(cellKey, player.id, 'MemberVarUpdate', { ...(lToJs(body) as Record<string, JsLike>) }, skip);
+  }
+
+  /**
+   * OT3-1063 (finding 1162): A LOCAL FROM THE CLOSED PAGE'S STORED TAIL. The next page says it right behind Ready, before
+   * it stands in any cell, and names the object by its refKey (an engine handle does not outlive a page). So: only
+   * within STORED_MEMBER_MS of the join, only an object of the game files that is in the cell it names, and filed on
+   * the writer's own character. A friend credited with the stage and the peer hear it as they would have.
+   */
+  static STORED_MEMBER_MS = 60_000; // the replay is paced (20 events a second, up to 400 of them)
+  private storedMemberVar(player: Player, body: LTable): void {
+    const ref = parseRefKey(str(body.get('key'), 64) ?? '');
+    const name = str(body.get('name'));
+    const value = finite(body.get('value'));
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    if (!ref || ref.kind !== 'ref' || !name || value === undefined || !cellKey) { this.drop(player, 'MemberVarUpdate', 'invalid stored local'); return; }
+    if (player.inChargen === true || player.bot === true) return;
+    if (player.journalSyncAt === undefined || Date.now() - player.journalSyncAt > Quests.STORED_MEMBER_MS) {
+      this.drop(player, 'MemberVarUpdate', 'a stored local long after the join');
+      return;
+    }
+    if (!this.withinRate(player, 'MemberVarUpdate')) return;
+    if (this.ctx.refClaim?.(player, 'MemberVarUpdate', cellKey, ref, 'see', cellKey) !== undefined) {
+      this.drop(player, 'MemberVarUpdate', 'object is not in the named cell');
+      return;
+    }
+    log('info', 'quest.member_stored', { name, ref: ref.key, cellKey, from: player.name, value });
+    this.storeCharMemberVar(player.charId, cellKey, ref, name, value, player.name);
+    const live = { ...objRefToJs(ref), name, value, cellKey };
+    this.noteOwnLocal(player, cellKey, ref, name, value, live, Date.now());
+    if (body.get('cross') === true) return; // finding 130: the world's copy is not this character's
+    const peer = this.ctx.peerFor ? this.ctx.peerFor(cellKey) : this.ctx.worldPeer?.();
+    if (peer && peer.id !== player.id) peer.peer.sendEvent('MemberVarUpdate', live);
   }
 
   /**
