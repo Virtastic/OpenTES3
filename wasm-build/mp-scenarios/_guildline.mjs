@@ -25,7 +25,7 @@
 // spec.after(h) around every step. Library, not a scenario (leading underscore).
 import assert from 'node:assert/strict';
 import { RETAIL, killUntil, standingExpr } from './_phase.mjs';
-import { STEP, countOf, factionOf, toughen } from './_journey.mjs';
+import { STEP, barsOf, countOf, factionOf, toughen } from './_journey.mjs';
 import { clearWindows, stageOf } from './_dialogue.mjs';
 import { converse } from './_contract.mjs';
 import { RESET_REAL_MS, SHARED_RESET_HOURS, fetchLine, viaFor } from './_qmrun.mjs';
@@ -81,6 +81,19 @@ export async function goTo(ctx, c, cells, key, pos, side = 0) {
   await ctx.sleep(3_000); // the cell's actors arrive in the probe
 }
 
+/** Kills every living `rec` around `c`: the hook strikes the nearest one and says when there is none left. */
+export async function clearOf(ctx, c, rec, max = 8) {
+  seam(ctx, c, `every ${rec} around ${c.name} killed by hitn:`);
+  const none = () => c.logMatches(/mpTestHit: no victim/).length;
+  for (let i = 0; i < max; i++) {
+    const n = none();
+    await c.cmd(`hitn:${rec}:400`);
+    await ctx.sleep(1_500);
+    if (none() > n) return;
+  }
+  ctx.log(`  (${c.name}: still a living ${rec} in the cell after ${max} blows)`);
+}
+
 /** Meet one plan seam with its hook; each is logged. */
 export async function applySeam(ctx, c, spec, s, step, h = null) {
   const cells = spec.cells;
@@ -126,7 +139,8 @@ export async function applySeam(ctx, c, spec, s, step, h = null) {
       const key = lc(s.cell);
       // Before the way in, not beside the victim: a hostile one (Fight 90) and the others of its lair are on a new
       // character's 40 health at once, and the ladder takes some 12 s a step.
-      if (!c.__toughened) { c.__toughened = true; await toughen(ctx, c, 4); }
+      // Measured, not remembered: the base lasts over a relog, and a second ladder out in the wild costs a minute there.
+      if (!((await barsOf(c))?.b >= 200)) await toughen(ctx, c, 4);
       await goTo(ctx, c, cells, key, s.pos);
       await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(s.npc)}]`, 90_000, `${c.name} sees ${s.npc} in "${s.cell}"`);
       let v = await view(c, s.npc);
@@ -181,6 +195,9 @@ async function playStep(ctx, h, spec) {
       await c.cmd(`quest:${step.quest}:${step.stage}`);
     }
     await c.waitFor(atLeast(step.quest, step.stage), STEP, `${c.name}: ${step.quest} ${step.stage}`);
+    // Some of these scripts end with a ForceGreeting (ulyneFollow): not left open over the next trip.
+    await ctx.sleep(2_000);
+    await clearWindows(ctx, c, `after ${step.script}`).catch(() => {});
     return;
   }
   await goTo(ctx, c, spec.cells, step.cell, step.pos, side);

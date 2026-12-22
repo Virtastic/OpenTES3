@@ -12,7 +12,7 @@
 // SEAMS (logged): the vampirism (_vampclan.mjs), the trips (PositionCell), toughen; the potion by give: only if the
 // barrel had none, which is a FINDING. RETAIL DATA + managed peer + TEST_HOOKS (bot:, mwscript:, chest:, chesttake:,
 // hitn:, give:, gvar:). Unrun at commit time.
-import playLine, { goTo } from './_guildline.mjs';
+import playLine, { clearOf, goTo } from './_guildline.mjs';
 import { STEP, countOf, toughen } from './_journey.mjs';
 import { SHOP, SHOP_CELL, START, stillOf, turnInto } from './_vampclan.mjs';
 import { seam } from './_trib.mjs';
@@ -61,22 +61,11 @@ async function takePotion(h) {
   ctx.log(`${n === 1 ? 'ok' : 'NOTE'}: ${c.name} took ${n} ${POTION} from the lair's barrel`);
   return n === 1;
 }
-/** Every living centurion of the Observatory: the hook strikes the nearest one and says when there is none left. */
-async function clearCenturions(h) {
-  const { ctx, c, step, who } = h;
-  await goTo(ctx, c, CELLS, step.cell, step.pos, who === 'a' ? 0 : Math.PI);
-  seam(ctx, c, `every ${GUARD} of the Observatory killed by hitn:`);
-  const none = () => c.logMatches(/mpTestHit: no victim/).length;
-  for (let i = 0; i < 8; i++) {
-    const n = none();
-    await c.cmd(`hitn:${GUARD}:400`);
-    await ctx.sleep(1_500);
-    if (none() > n) return;
-  }
-  ctx.log(`  (${c.name}: still a living ${GUARD} in the cell after 8 blows)`);
-}
 async function before(h) {
-  if (h.step.stage === 10) await clearCenturions(h);
+  if (h.step.stage === 10) {
+    await goTo(h.ctx, h.c, CELLS, h.step.cell, h.step.pos, h.who === 'a' ? 0 : Math.PI);
+    await clearOf(h.ctx, h.c, GUARD);
+  }
   if (h.step.stage !== 50) return;
   if ((await countOf(h.c, POTION)) > 0) h.f.add(`${h.c.name} already holds the Quarra potion before taking it`);
   else if (!(await takePotion(h))) h.f.add(`${h.c.name} found no Quarra blood potion in the barrel${h.who === 'b' ? ' (A took the only one)' : ''}`);

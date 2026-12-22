@@ -13,7 +13,7 @@
 // left behind is fetched), Daris Adram's death by hitn: (a hostile: a shared body for B, waited out), toughen. A
 // follower's script that does not write its stage by itself is logged as a seam, not a finding, for the same reason.
 // NEEDS: retail Morrowind.esm, the managed peer, TEST_HOOKS=1. Unrun at commit time.
-import playLine, { goTo, view, viewUntil } from './_guildline.mjs';
+import playLine, { clearOf, goTo, view, viewUntil } from './_guildline.mjs';
 import { toughen } from './_journey.mjs';
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -60,6 +60,9 @@ const at = (stage, quest) => STEPS.find((s) => s.quest === quest && s.stage === 
 async function before(h) {
   if (is(h, 'fg_telasero', 30) || is(h, 'fg_vas', 50)) {
     await goTo(h.ctx, h.c, CELLS, h.step.cell, h.step.pos, h.who === 'a' ? 0 : Math.PI);
+    // The two rats 310 units from Sondaale (Fight 85): a follower drawn into a fight is in Combat, not in Follow, when
+    // the character leaves, and her script then writes nothing (OT3-910).
+    if (is(h, 'fg_telasero', 30)) await clearOf(h.ctx, h.c, 'rat_cave_fgt');
     await standsFor(h, h.step.npc, h.who === 'a' ? 'once the job is taken' : "at her own place after A's escort was over");
   }
 }
