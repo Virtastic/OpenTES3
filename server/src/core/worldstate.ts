@@ -341,8 +341,11 @@ export interface CausedObjectEvent {
 // ActorEffects (#296): the magic that SHOWS on an NPC (invisibility, chameleon, paralyze,
 // levitate...), diffed by the holder; puppets add/remove the same active effects.
 // ActorSay (#217): a scripted Say the peer's engine played to nobody; puppets play the line.
+// ActorProjectile (finding 537): a shot or spell bolt an NPC or creature loosed on the peer; the
+// viewers' engines fly a cosmetic copy from its puppet (combat.ts projectile() is the players').
 const ACTOR_RELAY_EVENTS = new Set([
   'ActorStatsDynamic', 'ActorEquip', 'ActorAI', 'ActorDisposition', 'ActorCellChange', 'ActorEffects', 'ActorSay',
+  'ActorProjectile',
 ]);
 // ActorRevive (#293) is ActorDeath's inverse: the doc forgets the death, then it relays.
 // ActorRerolled (OT3-664): the holder's answer to an ActorReroll (a levelled list re-rolled, or not).
@@ -365,6 +368,26 @@ function boundHitPos(out: Record<string, JsLike>): void {
     const by = t?.['by']; // finding 633: the record id of what an NPC struck with
     out['hit'] = { x: Math.round(x), y: Math.round(y), z: Math.round(z), ...(typeof by === 'string' && by.length > 0 && by.length <= 64 ? { by } : {}) };
   }
+}
+
+// Finding 537: a shot as combat.ts projectile() bounds a player's: a known kind, a short id, a launch
+// point in the world, a unit direction and a sane speed. undefined = malformed.
+const SHOT_KINDS = new Set(['arrow', 'bolt', 'thrown', 'magic']);
+function actorShot(body: LTable): Record<string, JsLike> | undefined {
+  const vec = (k: string): { x: number; y: number; z: number } | undefined => {
+    const t = body.get(k);
+    if (!(t instanceof Map)) return undefined;
+    const x = coord((t as LTable).get('x')), y = coord((t as LTable).get('y')), z = coord((t as LTable).get('z'));
+    return x === undefined || y === undefined || z === undefined ? undefined : { x, y, z };
+  };
+  const kind = body.get('kind');
+  const from = vec('from'), dir = vec('dir'), speed = finite(body.get('speed'));
+  if (typeof kind !== 'string' || !SHOT_KINDS.has(kind) || !from || !dir || speed === undefined || speed < 0 || speed > 10_000) return undefined;
+  const len = Math.hypot(dir.x, dir.y, dir.z);
+  const idKey = kind === 'magic' ? 'spellId' : 'recordId';
+  const id = str(body.get(idKey), 64);
+  if (!id || len < 0.9 || len > 1.1) return undefined;
+  return { kind, [idKey]: id, from, dir: { x: dir.x / len, y: dir.y / len, z: dir.z / len }, speed };
 }
 
 // GOLD IS A STACK (see playerstate.ts): 10,001 gold dropped or stashed was silently invalid
@@ -4224,6 +4247,15 @@ export class WorldState {
       // shout, so their client skips this one. A player id only.
       const about = body.get('about');
       if (typeof about === 'number' && Number.isInteger(about) && about > 0) out['about'] = about; else delete out['about'];
+    }
+    // Finding 537: the peer's alone, and rebuilt: an address, a shot, nothing else.
+    if (name === 'ActorProjectile') {
+      const shot = player.system === true ? actorShot(body) : undefined;
+      if (!shot) { this.invalid(player, name); return; }
+      const vphase = out[VARIANT_FIELD];
+      this.relayActor(cellKey, player.id, name, { ...objRefToJs(ref), cellKey, epoch: out['epoch'] as JsLike, ...shot,
+        ...(vphase !== undefined ? { [VARIANT_FIELD]: vphase } : {}) }, ref.key);
+      return;
     }
     // OT3-530: A SHARED FOLLOWER'S ESCORT IS ITS OWNER'S. The first character to recruit a
     // phase-relevant NPC in dialogue walks the SHARED original (followClaim; only a second one

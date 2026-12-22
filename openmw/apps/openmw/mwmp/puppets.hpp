@@ -441,9 +441,13 @@ namespace MWMP
      *  spell bolt) since the last take, for the other players' screens. projectilemanager.cpp
      *  records them; combat.lua drains them (mp.takeProjectileLaunches) and sends CombatProjectile.
      *  mKind: "arrow" | "bolt" | "thrown" | "magic"; mId: the ammo/weapon record, or the spell (or
-     *  enchanted item) id, serialized. Bounded: past kMaxProjectileLaunches the oldest is dropped. */
+     *  enchanted item) id, serialized. Bounded: past kMaxProjectileLaunches the oldest is dropped.
+     *  Finding 537: ON THE SIM PEER, the launches of its NPCs and creatures, with who shot
+     *  (mActor; unset on a client): nobody else has them, so an enemy's arrows and spell bolts flew
+     *  on no player's screen. An avatar's are left out: its owner's client sends those. */
     struct ProjectileLaunch
     {
+        ESM::RefNum mActor;
         std::string mKind;
         std::string mId;
         float mPos[3];
@@ -452,7 +456,8 @@ namespace MWMP
     };
     constexpr std::size_t kMaxProjectileLaunches = 16;
     void noteProjectileLaunch(
-        std::string kind, std::string id, float px, float py, float pz, float dx, float dy, float dz, float speed);
+        std::string kind, std::string id, float px, float py, float pz, float dx, float dy, float dz, float speed,
+        ESM::RefNum actor = {});
     std::vector<ProjectileLaunch> takeProjectileLaunches();
 
     /** A multiplayer CLIENT (a browser engine with a session URL), as opposed to the sim peer

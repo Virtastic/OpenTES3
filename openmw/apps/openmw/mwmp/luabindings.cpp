@@ -1574,9 +1574,10 @@ namespace MWMP
                 },
                 "MPNotePcHit");
         };
-        // OT3-517: the local player's projectile launches since the last call (client only; the
-        // peer and singleplayer record none). combat.lua sends each as CombatProjectile.
-        // Returns {{kind=, id=, x=, y=, z=, dx=, dy=, dz=, speed=}, ...}.
+        // OT3-517: the projectile launches since the last call: on a client the local player's
+        // (combat.lua sends each as CombatProjectile); on the sim peer its NPCs' and creatures', with
+        // `actor` (finding 537: ActorProjectile). Singleplayer records none.
+        // Returns {{kind=, id=, x=, y=, z=, dx=, dy=, dz=, speed=, actor=object?}, ...}.
         api["takeProjectileLaunches"] = [](sol::this_state state) {
             sol::table out(state, sol::create);
             int i = 1;
@@ -1592,13 +1593,15 @@ namespace MWMP
                 e["dy"] = l.mDir[1];
                 e["dz"] = l.mDir[2];
                 e["speed"] = l.mSpeed;
+                if (l.mActor.isSet())
+                    e["actor"] = MWLua::GObject(l.mActor);
                 out[i++] = e;
             }
             return out;
         };
-        // OT3-517: fly another player's shot from their PLAYER puppet, for the eye only. The
-        // projectile is COSMETIC (ProjectileManager): it never hits, inflicts, or wakes OnPCHitMe,
-        // whatever it touches. Client only, player puppets only; false = refused here.
+        // OT3-517: fly another player's shot (or, finding 537, an NPC's) from their puppet, for the
+        // eye only. The projectile is COSMETIC (ProjectileManager): it never hits, inflicts, or wakes
+        // OnPCHitMe, whatever it touches. Client only, puppets only; false = refused here.
         api["launchCosmeticProjectile"] = [luaManager = context.mLuaManager](const sol::object& obj,
                                               std::string_view kind, std::string_view id, float x, float y, float z,
                                               float dx, float dy, float dz, float speed) -> bool {
@@ -1606,7 +1609,7 @@ namespace MWMP
                 return false;
             MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
             if (ptr.isEmpty() || !ptr.isInCell() || !ptr.getClass().isActor()
-                || !isPlayerPuppet(ptr.getCellRef().getRefNum()))
+                || !(isPuppet(ptr.getCellRef().getRefNum()) || isPlayerPuppet(ptr.getCellRef().getRefNum())))
                 return false;
             for (const float v : { x, y, z, dx, dy, dz, speed })
                 if (!std::isfinite(v))

@@ -717,6 +717,23 @@ end
 function combat.pollLaunches(now)
     local okT, list = pcall(mp.takeProjectileLaunches)
     if not okT or type(list) ~= 'table' then return end
+    -- Finding 537: on the sim peer these are its NPCs' and creatures' shots, each with its `actor`.
+    if mp.isSystem() then
+        for _, l in ipairs(list) do
+            if l.actor and LAUNCH_KINDS[l.kind] and type(l.id) == 'string' and l.id ~= '' and #l.id <= MAX_LAUNCH_ID
+                and finiteNum(l.speed) then
+                require('scripts.mp.actors').noteShot(l.actor, {
+                    kind = l.kind,
+                    from = { x = l.x, y = l.y, z = l.z },
+                    dir = { x = l.dx, y = l.dy, z = l.dz },
+                    speed = math.max(0, math.min(MAX_LAUNCH_SPEED, l.speed)),
+                    spellId = l.kind == 'magic' and worldmp.toNet(l.id) or nil,
+                    recordId = l.kind ~= 'magic' and worldmp.toNet(l.id) or nil,
+                })
+            end
+        end
+        return
+    end
     local id = deps and deps.ownIdFn()
     if not id then return end
     for _, l in ipairs(list) do
@@ -739,10 +756,9 @@ function combat.pollLaunches(now)
     end
 end
 
--- A friend's shot: fly it from THEIR puppet, found by the server's fromId (never the body's
--- casterId). Everything is checked again here; the engine binding checks it a third time.
-combat.handlers.MP_CombatProjectile = function(data)
-    if type(data) ~= 'table' or not LAUNCH_KINDS[data.kind] or mp.isSystem() then return end
+-- Fly the shot `data` describes from `caster`'s copy here, for the eye only. `key` names the
+-- shooter for the rate. Everything is checked again here; the engine binding checks it a third time.
+local function flyShot(data, caster, key)
     local from, dir = wireVec(data.from), wireVec(data.dir)
     local speed = data.speed
     local netId = data.recordId
@@ -751,8 +767,6 @@ combat.handlers.MP_CombatProjectile = function(data)
         or type(netId) ~= 'string' or netId == '' or #netId > MAX_LAUNCH_ID then
         return
     end
-    local fromId = tonumber(data.fromId)
-    local caster = fromId and deps and deps.puppetObjOf(fromId)
     if not caster then return end
     local okV, valid = pcall(function() return caster:isValid() end)
     if not okV or not valid then return end
@@ -761,7 +775,6 @@ combat.handlers.MP_CombatProjectile = function(data)
         local ddx, ddy, ddz = from.x - p.x, from.y - p.y, from.z - p.z
         if ddx * ddx + ddy * ddy + ddz * ddz > LAUNCH_FROM_RANGE * LAUNCH_FROM_RANGE then return end
     end
-    local key = string.format('%.0f', fromId)
     if not launchIn[key] then
         launchInCount = launchInCount + 1
         if launchInCount > 256 then launchIn, launchInCount = {}, 1 end -- ids come and go; keep it bounded
@@ -774,8 +787,27 @@ combat.handlers.MP_CombatProjectile = function(data)
     if err == true then
         launchFlown = launchFlown + 1
         pcall(mp.set, 'projFlown', tostring(launchFlown))
-        pcall(mp.set, 'projFlownLast', data.kind .. ':' .. netId .. ':' .. string.format('%.0f', fromId))
+        pcall(mp.set, 'projFlownLast', data.kind .. ':' .. netId .. ':' .. key)
     end
+end
+
+-- A friend's shot: from THEIR puppet, found by the server's fromId (never the body's casterId).
+combat.handlers.MP_CombatProjectile = function(data)
+    if type(data) ~= 'table' or not LAUNCH_KINDS[data.kind] or mp.isSystem() then return end
+    local fromId = tonumber(data.fromId)
+    if not fromId then return end
+    flyShot(data, deps and deps.puppetObjOf(fromId), string.format('%.0f', fromId))
+end
+
+-- OT3-1063 (finding 537): AN ENEMY'S SHOT. NPCs and creatures shoot and cast on the sim peer, whose
+-- engine alone flew the arrow or the fireball: on every player's screen the bow was drawn, nothing
+-- flew, and the hit came from nowhere. The hit stays the peer's; this is what it looks like.
+combat.handlers.MP_ActorProjectile = function(data)
+    if type(data) ~= 'table' or not LAUNCH_KINDS[data.kind] or mp.isSystem() then return end
+    local actorsMod = require('scripts.mp.actors')
+    local obj = actorsMod.actorOf(data)
+    if not (obj and actorsMod.isPuppetedActor(obj)) then return end
+    flyShot(data, obj, 'a' .. tostring(obj.id))
 end
 
 -- OT3-164. Server truth every 2 s; the avatar map rides it to companion.lua's melee veto.

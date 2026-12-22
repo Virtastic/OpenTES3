@@ -1559,14 +1559,81 @@ do
   check('and a cosmetic bolt before CastSpell::inflict', guardM ~= nil and inflictAt ~= nil and guardM < inflictAt)
   check('cosmetic shots are never saved',
     pm:find('if (projectile.mCosmetic)', 1, true) ~= nil and pm:find('if (bolt.mCosmetic)', 1, true) ~= nil)
-  check('only the local player\'s launches are noted, and only on a client',
-    select(2, pm:gsub('if %(MWMP::isClient%(%) && [a-z]+ == MWMechanics::getPlayer%(%)%)', '')) == 2)
+  local note = pm:match('void noteLaunch%(.-\n    }\n') or ''
+  check('a client notes its local player\'s launches only (OT3-517), the sim peer its actors\' and never an avatar\'s (finding 537)',
+    note:find('const bool own = MWMP::isClient() && shooter == MWMechanics::getPlayer();', 1, true) ~= nil
+    and note:find('const bool actors = MWMP::isSimPeer()', 1, true) ~= nil and note:find('!MWMP::isAvatar(shooter', 1, true) ~= nil
+    and note:find('if (!own && !actors)\n            return;', 1, true) ~= nil
+    and pm:find('noteLaunch(caster, "magic", spellId,', 1, true) ~= nil
+    and pm:find('noteLaunch(actor, projectileKind(projectile),', 1, true) ~= nil)
   local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
-  check('the binding flies from player puppets only, on a client only',
-    lb:find('|| !isPlayerPuppet(ptr.getCellRef().getRefNum()))\n                return false;\n            for (const float v', 1, true) ~= nil)
+  check('the binding flies from puppets only, on a client only',
+    lb:find('if (!isClient() || !obj.is<MWLua::Object>() || id.empty()', 1, true) ~= nil
+    and lb:find('|| !(isPuppet(ptr.getCellRef().getRefNum()) || isPlayerPuppet(ptr.getCellRef().getRefNum())))\n                return false;\n            for (const float v', 1, true) ~= nil)
   local g = globalSrc()
   check('global.lua drains our launches every Joined frame', g:find('combat.pollLaunches(now)', 1, true) ~= nil)
   package.loaded['scripts.mp.world'] = nil
+end
+
+print('OT3-1063 finding 537: an enemy\'s arrow or spell bolt flies on every screen, from its own copy there')
+do
+  -- The sim peer: its actors' launches go out under their own address, an avatar's never.
+  fresh()
+  package.loaded['scripts.mp.actors'], package.loaded['scripts.mp.world'] = nil, nil
+  local env = stubs.install({ system = true })
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local cell = { isExterior = true, gridX = 0, gridY = 0 }
+  local function body(id) return { id = id, recordId = id, contentFile = 'morrowind.esm', cell = cell, isValid = function() return true end } end
+  local archer, mage, orig, copy, avatar = body('archer'), body('mage'), body('orig'), body('copy'), body('avatar')
+  copy.contentFile = nil
+  package.loaded['scripts.mp.variants'] = setmetatable({
+    originalOf = function(o) if o == copy then return orig end end, phaseOf = function(o) return o == copy and 'K' or nil end,
+  }, { __index = function() return function() end end })
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return nil end, netIdOf = function() return nil end, playerIdOf = function(o) return o == avatar and 3 or nil end })
+  local launches = {}
+  env.mp.takeProjectileLaunches = function() local l = launches; launches = {}; return l end
+  local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+  combat.init({ playerFn = function() end, ownIdFn = function() return nil end, puppetObjOf = function() end, epochOf = function() end,
+    isHolderOf = function() return true end, cellKeyOfObj = function() return '0,0' end, isPvpEnabled = function() return false end })
+  local function shots(from)
+    launches = {}
+    for _, s in ipairs(from) do
+      launches[#launches + 1] = { actor = s[1], kind = s[2], id = s[3], x = 1, y = 2, z = 3, dx = 0, dy = 1, dz = 0, speed = 900 }
+    end
+    env.calls.events = {}
+    combat.pollLaunches(0)
+    local out = {}
+    for _, e in ipairs(env.calls.events) do out[#out + 1] = e end
+    return out
+  end
+  check('nothing goes out for a cell the peer does not hold', #shots({ { archer, 'arrow', 'iron arrow' } }) == 0)
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = '0,0', epoch = 5 })
+  local out = shots({ { archer, 'arrow', 'iron arrow' }, { mage, 'magic', 'fireball' }, { copy, 'thrown', 'iron throwing knife' },
+    { avatar, 'arrow', 'iron arrow' }, { archer, 'banana', 'x' }, { nil, 'arrow', 'iron arrow' } })
+  check('finding 537: the archer\'s arrow, the mage\'s bolt and the copy\'s knife go out, nothing else', #out == 3
+    and out[1].name == 'ActorProjectile', tostring(#out))
+  local a, m, k = out[1] and out[1].body or {}, out[2] and out[2].body or {}, out[3] and out[3].body or {}
+  check('...the arrow by its record, from the archer', a.ref == archer and a.recordId == 'iron arrow' and a.spellId == nil
+    and a.cellKey == '0,0' and a.epoch == 5 and a.from.y == 2 and a.dir.y == 1 and a.speed == 900)
+  check('...the bolt by its spell', m.ref == mage and m.spellId == 'fireball' and m.recordId == nil)
+  check('...a private copy\'s as its original, to its phase', k.ref == orig and k.vphase == 'K')
+
+  -- A player's screen: it flies from the enemy's copy there.
+  env.mp.isSystem = function() return false end
+  package.loaded['scripts.mp.actors'] = { actorOf = function(d) return d.ref end, isPuppetedActor = function(o) return o == archer end }
+  local flown = {}
+  env.mp.launchCosmeticProjectile = function(obj, kind, id) flown[#flown + 1] = { obj, kind, id }; return true end
+  archer.position, mage.position = { x = 0, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+  combat.handlers.MP_ActorProjectile(a)
+  check('finding 537: the viewer flies the arrow from the archer\'s copy', #flown == 1 and flown[1][1] == archer and flown[1][3] == 'iron arrow',
+    tostring(#flown))
+  combat.handlers.MP_ActorProjectile(m)
+  check('...but not from a body this engine runs itself', #flown == 1)
+  a.from = { x = 9000, y = 0, z = 0 }
+  combat.handlers.MP_ActorProjectile(a)
+  check('...nor a shot from far off the shooter', #flown == 1)
+  for _, m in ipairs({ 'actors', 'world', 'variants', 'quests' }) do package.loaded['scripts.mp.' .. m] = nil end
 end
 
 -- ====================================== global.lua: a restore lands once on a ruled body

@@ -1263,11 +1263,13 @@ namespace MWMP
     }
 
     void noteProjectileLaunch(
-        std::string kind, std::string id, float px, float py, float pz, float dx, float dy, float dz, float speed)
+        std::string kind, std::string id, float px, float py, float pz, float dx, float dy, float dz, float speed,
+        ESM::RefNum actor)
     {
         if (sProjectileLaunches.size() >= kMaxProjectileLaunches)
             sProjectileLaunches.erase(sProjectileLaunches.begin());
         ProjectileLaunch l;
+        l.mActor = actor;
         l.mKind = std::move(kind);
         l.mId = std::move(id);
         l.mPos[0] = px;

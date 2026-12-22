@@ -86,11 +86,19 @@ namespace
         return "thrown";
     }
 
-    void noteLocalLaunch(
-        const char* kind, const ESM::RefId& id, const osg::Vec3f& pos, const osg::Vec3f& direction, float speed)
+    /** Whose shot this engine shows to the others: on a client the local player's (OT3-517), on the sim
+     *  peer an NPC's or a creature's (finding 537). Never an avatar's: its owner's client sends it. */
+    void noteLaunch(const MWWorld::Ptr& shooter, const char* kind, const ESM::RefId& id, const osg::Vec3f& pos,
+        const osg::Vec3f& direction, float speed)
     {
+        const bool own = MWMP::isClient() && shooter == MWMechanics::getPlayer();
+        const bool actors = MWMP::isSimPeer() && !shooter.isEmpty() && shooter.getClass().isActor()
+            && shooter != MWMechanics::getPlayer() && !MWMP::isAvatar(shooter.getCellRef().getRefNum())
+            && !MWMP::isPuppet(shooter.getCellRef().getRefNum());
+        if (!own && !actors)
+            return;
         MWMP::noteProjectileLaunch(kind, id.serializeText(), pos.x(), pos.y(), pos.z(), direction.x(), direction.y(),
-            direction.z(), speed);
+            direction.z(), speed, actors ? shooter.getCellRef().getRefNum() : ESM::RefNum{});
     }
 
     ESM::EffectList getMagicBoltData(std::vector<ESM::RefId>& projectileIDs, std::set<ESM::RefId>& sounds, float& speed,
@@ -390,9 +398,8 @@ namespace MWWorld
         }
         state.mProjectileId = mPhysics->addProjectile(caster, pos, model, true);
         state.mToDelete = false;
-        // OT3-517: the local player's bolt, for the other players' screens (combat.lua sends it).
-        if (MWMP::isClient() && caster == MWMechanics::getPlayer())
-            noteLocalLaunch("magic", spellId, pos, orient * osg::Vec3f(0, 1, 0), state.mSpeed);
+        // OT3-517 / finding 537: for the other players' screens (combat.lua sends it).
+        noteLaunch(caster, "magic", spellId, pos, orient * osg::Vec3f(0, 1, 0), state.mSpeed);
         mMagicBolts.push_back(std::move(state));
     }
 
@@ -510,9 +517,8 @@ namespace MWWorld
 
         state.mProjectileId = mPhysics->addProjectile(actor, pos, model, false);
         state.mToDelete = false;
-        // OT3-517: the local player's shot, for the other players' screens (combat.lua sends it).
-        if (MWMP::isClient() && actor == MWMechanics::getPlayer())
-            noteLocalLaunch(projectileKind(projectile), state.mIdArrow, pos, orient * osg::Vec3f(0, 1, 0), speed);
+        // OT3-517 / finding 537: for the other players' screens (combat.lua sends it).
+        noteLaunch(actor, projectileKind(projectile), state.mIdArrow, pos, orient * osg::Vec3f(0, 1, 0), speed);
         mProjectiles.push_back(std::move(state));
     }
 
