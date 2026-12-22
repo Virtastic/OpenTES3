@@ -79,10 +79,26 @@ of them chose *which friends* get the change, and none is touched.
 |---|---|---|
 | hidden, and every stage that hides them lies ahead of the character's journal (1183) | no way of playing hides them so early, if no script without a stage hides them too | drop the fact |
 | hidden by TG_LootAldruhnMG with that quest at 100 (1182) | the line of 100 shows all nine again | drop the fact |
-| Mehra Milo in the cells with A2_4_MiloGone at 20 or later (1182) | to be checked: what a healthy record holds there | - |
+| Mehra Milo in the holding cells with A2_4_MiloGone at 20 or later (1182, or 20 credited before 466) | a healthy record has Mehra in Holamayan from the first cell change after 20 (script MoveMehra, `server/test/mehrarecord.test.ts`). In the cells is right only at exactly 20 while `movemehra` is among the running scripts. Little is lost: the main quest goes on without them | move the fact to Holamayan (1207, 372, -592) |
 | dead (1180, 1181), or lost on a friend's walk (1184) | none: the bystander's record is the same as the killer's, tally included | staff, on request |
 
 *Recommendation:* the first two as new rules, in `report` first; after Christmas.
+
+## Friends who change parties in the middle of a quest
+
+Whose people, doors and bodies somebody sees after leaving a party, joining another, coming back or losing the leader:
+
+| what | rule | verdict |
+|---|---|---|
+| people hidden, brought in or dead; one's own record | the world of the party one stands in now; the record never changes | fine for leaving, kicks, a new leader and a new sync |
+| the same, when the leader logs out | one's own world again | fixed 1187 |
+| doors a quest or a rent locks and opens | the same | fixed 1185 |
+| an escort under way | who went their own way is out of it: home for a guest, waiting where they parted for a friend with the quest | fixed 1186 |
+| a friend who fell behind but is still in the party | keeps the walk | fine |
+| the body of somebody a friend's quest killed (1180) | gone from the bystander's record once they leave the place, whichever party they are in by then | fine |
+
+Proof: `partyswitch.test.ts` (random orders of joining, leaving, kicking, leading, syncing, walking and logging out), `partyswitch-walk.test.ts`,
+`sides1180.test.ts`. The screens are models; none of it was seen in a browser.
 
 ## Decisions for the maintainer (nothing changed)
 
