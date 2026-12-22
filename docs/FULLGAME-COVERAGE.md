@@ -94,23 +94,27 @@ main-quest scenario: **main quest (s1100-1119)**.
 Each faction has three columns: the first contract (Phase 1), the middle of the line (the matrix
 plans), and the line's end (the top rank or the head's quest).
 
+The **first step** column was refreshed on 2026-12-22 from the runs of 2026-12-04, the last ones to
+play these scenarios (docs/AUDIT-PHASE1-COVERAGE.md names each head). The other columns date from
+2026-12-01.
+
 | Faction | First step | Middle (matrix) | Line end | Gap → owner |
 |---|---|---|---|---|
-| Fighters Guild | s489, s436 (PASS, PASS); s770 stash, s841 chat (PASS, PASS) | fg_: 32 plans, **pair run** f8a771dc: 21 seams/seams, 10 B blocked (OT3-933/936, fixed since), 1 orphan (fg_sanit, cut content) | **s495** FG_KillHardHeart (never) | the middle's re-run after OT3-933 to 936 → Mages, Fighters, Thieves (s1120-1139) |
-| Mages Guild | s480 (PASS); s996 (never) | mg_: 34 plans, never run | **s496** MG_Guildmaster, the Trebonius arena duel (never) | middle; the guild's own quests (escorts, the necromancer kills, MG_VampireCure) → s1120-1139 |
-| Thieves Guild | s481, s460, s810 (PASS x3) | tg_: 31 plans, never run | **s495** TG_KillHardHeart (never) | middle; the Bal Molagmer TG_SS_* side line (s460/s810 cover GreedySlaver only) → s1120-1139 |
-| Imperial Legion | s482 (PASS) | il_: 22 plans, never run | **s496** IL_Grandmaster, the Varus arena duel (never) | middle (the rescues, IL_KnightShield, IL_Courtesy) → Legion, Cult, EEC, Blades (s1140-1159) |
-| Imperial Cult | s483, s977 (PASS, PASS (0ed2)) | ic*_: 96 plans (alms, tokens, the oracle line), never run | **none** (IC29_Crusher, the top of the line) | middle and end → s1140-1159 |
-| East Empire Company (Morrowind, eb_) | none | eb_: 12 plans, never run | none | the whole line (Canctunian Ponius's errands) → s1140-1159 |
-| East Empire Company (Bloodmoon, co_) | s987 CO_1 (PASS (0ed2)) | co_: 22 plans, never run; s462 Raven Rock ColonyState per character (PASS) | **none** (CO_13 / CO_Estate, the Factor's end) | middle and end → s1140-1159 |
-| Blades | s444 join, s493 A1_2 (PASS, PASS) | blades_: 14 trainer plans, never run | the Blades line is the main quest's (above) | the 14 trainer quests → s1140-1159 |
-| Tribunal Temple | s484 (PASS) | tt_: 31 plans (the pilgrimages, the shrines), never run | **none** (Patriarch: TT_Hassour and the Temple's top) | middle (the pilgrimage shrines are activator scripts) and end → Temple, Morag Tong, Ashlanders (s1160-1179) |
-| Morag Tong | s485, s430 writ kill with a bystander (PASS, PASS) | mt_: 49 plans (writs, Sanguine items), never run | **s494** MT_Grandmaster, both branches (never) | middle (the writs, the Sanguine items, the Dark Brotherhood contacts) → s1160-1179 |
-| Ashlanders (Urshilaku, Ahemmusa, Zainab, Erabenimsun) | s492, s490 (FLAKY, PASS) | b1-b4 lines in the main slice, pair run (b3_zainabbride B blocked@20, fixed since); b2a/b2b/b2c never in the pair filter | the Nerevarine naming (s490) | the Ahemmusa/Zainab/Erabenimsun side lines for two players → s1160-1179 |
-| House Hlaalu | s457, s488, s635 strongholds per character (PASS x3) | hh_: 31 plans, never run | **none** (HH_WinCamonna / Grandmaster; HH_BeroSupport's Garding arena duel shares s496's machinery) | middle and end → Hlaalu, Redoran, Telvanni (s1180-1199) |
-| House Redoran | s486 (PASS); s490 Hortator (PASS) | hr_: 39 plans, never run | **none** (HR_Archmaster, the Bolvyn Venim arena duel: s496's machinery) | middle and end → s1180-1199 |
-| House Telvanni | s487 (PASS); s490 (PASS) | ht_: 32 plans, never run | **none** (HT_Archmagister: Gothren's death, Aryon's lines) | middle and end → s1180-1199 |
-| Skaal (Bloodmoon) | s721, s722 (PASS, PASS) | bm_ Skaal plans in the bloodmoon slice, never run | s723 siege, s729 the six stones (PASS, PASS (0ed2)) | see Bloodmoon |
+| Fighters Guild | s489, s436, s770 stash, s841 chat (PASS 12-04) | fg_: 32 plans, **pair run** f8a771dc: 21 seams/seams, 10 B blocked (OT3-933/936, fixed since), 1 orphan (fg_sanit, cut content) | **s495** FG_KillHardHeart (never) | the middle's re-run after OT3-933 to 936 → Mages, Fighters, Thieves (s1120-1139) |
+| Mages Guild | s480 (PASS 12-04); s996 (PASS 11-30) | mg_: 34 plans, never run | **s496** MG_Guildmaster, the Trebonius arena duel (never) | middle; the guild's own quests (escorts, the necromancer kills, MG_VampireCure) → s1120-1139 |
+| Thieves Guild | s481, s460, s810 (PASS 12-04) | tg_: 31 plans, never run | **s495** TG_KillHardHeart (never) | middle; the Bal Molagmer TG_SS_* side line (s460/s810 cover GreedySlaver only) → s1120-1139 |
+| Imperial Legion | s482 (PASS 12-04) | il_: 22 plans, never run | **s496** IL_Grandmaster, the Varus arena duel (never) | middle (the rescues, IL_KnightShield, IL_Courtesy) → Legion, Cult, EEC, Blades (s1140-1159) |
+| Imperial Cult | s483, s977 (PASS 12-04) | ic*_: 96 plans (alms, tokens, the oracle line), never run | **none** (IC29_Crusher, the top of the line) | middle and end → s1140-1159 |
+| East Empire Company (Morrowind, eb_) | s1147 EB_Express (PASS 12-04) | eb_: 12 plans, never run | none | the whole line (Canctunian Ponius's errands) → s1140-1159 |
+| East Empire Company (Bloodmoon, co_) | s987, s1142 CO_1 (PASS 12-04) | co_: 22 plans, never run; s462 Raven Rock ColonyState per character (PASS) | **none** (CO_13 / CO_Estate, the Factor's end) | middle and end → s1140-1159 |
+| Blades | s444 join, s493 A1_2 (PASS 12-04) | blades_: 14 trainer plans, never run | the Blades line is the main quest's (above) | the 14 trainer quests → s1140-1159 |
+| Tribunal Temple | s484 (PASS 12-04) | tt_: 31 plans (the pilgrimages, the shrines), never run | **none** (Patriarch: TT_Hassour and the Temple's top) | middle (the pilgrimage shrines are activator scripts) and end → Temple, Morag Tong, Ashlanders (s1160-1179) |
+| Morag Tong | s485, s430 a writ kill with a bystander, s1162 the writ in a party (PASS 12-04) | mt_: 49 plans (writs, Sanguine items), never run | **s494** MT_Grandmaster, both branches (never) | middle (the writs, the Sanguine items, the Dark Brotherhood contacts) → s1160-1179 |
+| Ashlanders (Urshilaku, Ahemmusa, Zainab, Erabenimsun) | s492, s490 (PASS 12-04) | b1-b4 lines in the main slice, pair run (b3_zainabbride B blocked@20, fixed since); b2a/b2b/b2c never in the pair filter | the Nerevarine naming (s490) | the Ahemmusa/Zainab/Erabenimsun side lines for two players → s1160-1179 |
+| House Hlaalu | s457, s488, s635 strongholds per character (PASS 12-04) | hh_: 31 plans, never run | **none** (HH_WinCamonna / Grandmaster; HH_BeroSupport's Garding arena duel shares s496's machinery) | middle and end → Hlaalu, Redoran, Telvanni (s1180-1199) |
+| House Redoran | s486; s490 Hortator (PASS 12-04) | hr_: 39 plans, never run | **none** (HR_Archmaster, the Bolvyn Venim arena duel: s496's machinery) | middle and end → s1180-1199 |
+| House Telvanni | s487; s490 (PASS 12-04) | ht_: 32 plans, never run | **none** (HT_Archmagister: Gothren's death, Aryon's lines) | middle and end → s1180-1199 |
+| Skaal (Bloodmoon) | s721, s722 (PASS 12-04) | bm_ Skaal plans in the bloodmoon slice, never run | s723 siege, s729 the six stones (PASS, PASS (0ed2)) | see Bloodmoon |
 | Rank-ups (7) and readmissions (7) | none | 14 plans in the guilds slice, never run | n/a | → s1120-1139 for the guilds, s1160-1199 for the Temple, Tong and Telvanni |
 
 ### The line ends written on this branch (domain owners, please note)
@@ -175,7 +179,7 @@ The 67 plans of the `bloodmoon` slice have never run in the matrix (the coordina
 | The Dwemer puzzle box, the Sixth House notes | s493 (A1_2) | PASS | |
 | The Daedric shrines (DA_Azura ... DA_Sheogorath, 7) | none | | **unassigned** (no domain holds side quests; the misc slice has the plans) |
 | Ahnassi's romance, Umbra, the Arenim tomb | none | | unassigned |
-| The vampire clans' quests (VA_*, 13) | none; the planner marks 12 unplayable | | systems (s1240-1259), with the vampirism they need |
+| The vampire clans' quests (VA_*, 13) | the first contract of each clan: s1722 Quarra, s1723 Berne, s1724 Aundae (written 2026-12-22, OT3-1039); the other 10: none, the planner marks 12 of the 13 unplayable | **never** | systems (s1240-1259), with the vampirism they need |
 | Travelling encounters (MV_*, 30: escorts, pilgrims, traders) | s123, s340 (an escort's follow, generic) | PASS, PASS | unassigned (the misc slice) |
 | Town and house quests (town_*, the 16 settlement lines) | none | | unassigned |
 
