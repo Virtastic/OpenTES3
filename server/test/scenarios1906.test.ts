@@ -1,0 +1,122 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1906: s1751-s1754 play the guild and clan steps the quest audit found most in need of a run (docs/quest-audit/
+// guilds.md). A run costs a bake and an hour of two browsers, so this pins without a browser: each scenario imports, has
+// its JOURNEY.md row, and on the retail masters every speaker, topic, INFO, choice, target and levelled list it relies
+// on is what the game has.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const DIR = join(ROOT, 'wasm-build', 'mp-scenarios');
+const skip = existsSync(join(DIR, '_guildline.mjs')) ? false : 'wasm-build/ is not in this build context';
+const MW = [process.env.OMW_MWDATA, join(ROOT, 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Bloodmoon.esm')));
+const retail = skip || (MW ? false : 'no retail masters under play/mwdata');
+const FILES = { s1751: 's1751-clan-cattle-two-vampires.mjs', s1752: 's1752-second-brother-waits-over-a-logout.mjs',
+  s1753: 's1753-dark-brotherhood-line-to-its-end.mjs', s1754: 's1754-fighters-two-escorts.mjs' };
+
+type Seam = { k: string; npc?: string; cell?: string; pos?: number[] };
+type Step = { act: string; quest: string; stage?: number; npc?: string; topic?: string | null; expectInfo?: string; cell?: string; script?: string; choices?: unknown[]; seams?: Seam[] };
+type Info = { id: string; actor?: string; result?: string; conds?: { type: string; name: string; value: number }[] };
+type Rec = { type: string; subs: [string, Buffer][] };
+const load = async <T>(id: keyof typeof FILES): Promise<T> => await import(join(DIR, FILES[id])) as T;
+
+const data = retail ? undefined : (async () => {
+  const at = async (f: string) => await import(join(import.meta.dirname, '..', 'tools', f)) as Record<string, (...a: unknown[]) => unknown>;
+  const [sq, qp, er, ca] = await Promise.all(['scan-quests.mjs', 'quest-plans.mjs', 'esm-reader.mjs', 'content-args.mjs'].map(at));
+  const files = ca!['defaultContentList']!(MW) as string[];
+  const db = sq!['load']!(files) as { scripts: Map<string, string>; dials: Map<string, { id: string; infos: Map<string, Info> }>; placed: Map<string, { id: string; cell: string; pos: number[] }> };
+  const plans = (qp!['buildPlans']!(files, { quests: /^(mt_db_|mt_s_fleetness|mt_s_sublime|fg_telasero|fg_vas)/i }) as { plans: { id: string; steps: Step[] }[] }).plans;
+  const zstr = er!['zstr'] as unknown as (b: Buffer) => string;
+  const lists = new Map<string, string[]>(), scriptOf = new Map<string, string>();
+  for (const f of files) for (const r of er!['readRecords']!(f) as Iterable<Rec>) {
+    if (r.type !== 'LEVC' && r.type !== 'NPC_') continue;
+    const id = zstr(r.subs.find(([k]) => k === 'NAME')![1]).toLowerCase();
+    if (r.type === 'LEVC') lists.set(id, r.subs.filter(([k]) => k === 'CNAM').map(([, v]) => zstr(v).toLowerCase()));
+    else { const s = r.subs.find(([k]) => k === 'SCRI'); if (s) scriptOf.set(id, zstr(s[1]).toLowerCase()); }
+  }
+  /** The INFO `id` under topic `topic`. */
+  const info = (topic: string, id: string): Info | undefined => {
+    for (const d of db.dials.values()) if (d.id.toLowerCase() === topic) for (const [k, i] of d.infos) if (String(i.id ?? k) === id || k === id) return i;
+    return undefined;
+  };
+  return { db, plans, lists, scriptOf, info, placed: [...db.placed.values()] };
+})();
+
+test('OT3-1906: s1751-s1754 import, have unique ids and a JOURNEY.md row each', { skip }, async () => {
+  const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), all = readdirSync(DIR);
+  for (const [id, f] of Object.entries(FILES)) {
+    assert.deepEqual(all.filter((x) => x.startsWith(`${id}-`)), [f], `${id} is unique`);
+    assert.match(journey, new RegExp(`^\\| ${id} \\| ${f.replace(/\./g, '\\.')} \\|`, 'm'), `${id} has a row`);
+    const m = await load<{ default: unknown; managedPeer: boolean }>(id as keyof typeof FILES);
+    assert.equal(typeof m.default, 'function', id);
+    assert.equal(m.managedPeer, true, id);
+  }
+});
+
+test('OT3-1906: every step of s1753 and s1754 is the generated plan\'s', { skip: retail }, async () => {
+  const { plans, placed } = (await data)!;
+  // Not the plan's: the kill road of MT_DB_Carecalmo (checked below), and what a script or the scenario moves.
+  const own = (s: Step) => s.act !== 'talk' || (s.quest === 'mt_db_carecalmo' && s.stage === 100);
+  for (const id of ['s1753', 's1754'] as const) {
+    const m = await load<{ STEPS: Step[]; CELLS: Record<string, { name: string }>; WATCH: string[]; KILLS: Record<string, string> }>(id);
+    for (const s of m.STEPS) {
+      const at = `${id}: ${s.quest} ${s.stage ?? s.act}`;
+      assert.ok(m.WATCH.includes(s.quest), `${at} is watched`);
+      if (s.cell) assert.ok(m.CELLS[s.cell]?.name, `${at}: no CELLS entry for "${s.cell}"`);
+      for (const d of (s.seams ?? []).filter((x) => x.k === 'dead')) {
+        assert.ok(m.CELLS[d.cell!], `${at}: no CELLS entry for "${d.cell}"`);
+        assert.ok(m.KILLS[d.npc!], `${at}: ${d.npc} has no kind of kill`);
+        assert.ok(placed.some((p) => p.id === d.npc && p.cell === d.cell && Math.hypot(p.pos[0]! - d.pos![0]!, p.pos[1]! - d.pos![1]!) < 5), `${at}: ${d.npc} does not stand there`);
+      }
+      if (own(s)) continue;
+      const p = plans.find((x) => x.id === s.quest)!.steps.find((x) => x.act === s.act && x.stage === s.stage);
+      assert.ok(p, `${at}: no such step in the plan`);
+      for (const k of ['npc', 'topic', 'expectInfo'] as const) assert.equal(String(s[k]), String(p[k]), `${at}: ${k}`);
+      for (const k of ['choices', 'seams'] as const) assert.equal(JSON.stringify(s[k] ?? []), JSON.stringify(p[k] ?? []), `${at}: ${k}`);
+    }
+    for (const q of m.WATCH) assert.equal(m.STEPS.filter((s) => s.quest === q).at(-1)!.stage, plans.find((p) => p.id === q)!.steps.at(-1)!.stage, `${id} plays ${q} to its end`);
+  }
+});
+
+test('OT3-1906: MT_DB_Carecalmo is paid for the kill as well as for the talk', { skip: retail }, async () => {
+  const { info } = (await data)!;
+  const { STEPS } = await load<{ STEPS: Step[] }>('s1753');
+  const s = STEPS.find((x) => x.quest === 'mt_db_carecalmo' && x.stage === 100)!;
+  const i = info(s.topic!, s.expectInfo!);
+  assert.equal(i?.actor, 'eno hlaalu');
+  assert.match(i!.result!, /Journal MT_DB_Carecalmo 100/i);
+  assert.deepEqual(i!.conds!.map((c) => [c.type, c.name.toLowerCase()]), [['6', 'carecalmo']], 'one condition: he is dead');
+});
+
+test('OT3-1906: s1751\'s cattle are the Aundae list, all in the lair, each with the script that writes 110', { skip: retail }, async () => {
+  const { db, lists, scriptOf, placed } = (await data)!;
+  const m = await load<{ CATTLE: string[]; LIST: string; LAIR: string; VIA: string; QUEST: string }>('s1751');
+  assert.deepEqual([...lists.get(m.LIST)!].sort(), [...m.CATTLE].sort());
+  for (const c of m.CATTLE) assert.equal(scriptOf.get(c), 'cattlescript', c);
+  assert.deepEqual([...new Set(placed.filter((p) => p.id === m.LIST).map((p) => p.cell))], [m.LAIR.toLowerCase()]);
+  assert.ok(!placed.some((p) => m.CATTLE.includes(p.id)), 'no placed cattle: a levelled spawn is the only target');
+  assert.ok(placed.some((p) => p.id === m.VIA && p.cell === m.LAIR.toLowerCase()), 'the script line has a ref to run on');
+  assert.match(db.scripts.get('cattlescript')!.replace(/\s+/g, ' '), /OnDeath == 1 \) if \( GetJournalIndex "VA_VampHunter" == 100 \) Journal "VA_VampHunter" 110/i);
+  assert.match(db.scripts.get('vampire_aundae_pc')!, /set VampClan to 1/i);
+});
+
+test('OT3-1906: s1752\'s writ, its two brothers and its hand-ins', { skip: retail }, async () => {
+  const { db, info, placed } = (await data)!;
+  const m = await load<{ INFO: Record<string, string>; QUEST: string; TOPIC: string; GIVER: string; HALL: string; NAVIL: string; RANES: string; VILLA: string; WRIT: string; BEFORE: string[] }>('s1752');
+  const take = info(m.TOPIC, m.INFO['take']!)!;
+  assert.match(take.result!, new RegExp(`Journal ${m.QUEST} 10[^]*additem "${m.WRIT}"`, 'i'));
+  assert.deepEqual(take.conds!.map((c) => c.name.toLowerCase()).sort(), [...m.BEFORE].sort());
+  for (const st of [80, 90]) {
+    const i = info(m.TOPIC, m.INFO[String(st)]!)!;
+    assert.match(i.result!, new RegExp(`Journal ${m.QUEST} 100`, 'i'), `the hand-in at ${st}`);
+    assert.deepEqual(i.conds!.map((c) => [c.name.toLowerCase(), Number(c.value)]), [[m.QUEST, st]]);
+  }
+  const cells = (id: string) => placed.filter((p) => p.id === id).map((p) => p.cell);
+  assert.deepEqual(cells(m.GIVER), [m.HALL.toLowerCase()]);
+  assert.deepEqual(cells(m.NAVIL), [m.VILLA.toLowerCase()]);
+  assert.deepEqual(cells(m.RANES), [], 'the second brother is placed nowhere');
+  assert.match(db.scripts.get('bill_mt_writnavil')!, /placeatpc "?ranes ienith"?/i);
+});

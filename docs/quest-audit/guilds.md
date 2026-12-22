@@ -84,11 +84,11 @@ The rules behind "test", in words:
 | fg_silencetaxgirl (100) | 1 private kill | read | test | test | read |  |
 | fg_sottilde (100) | talk only | read | read | test | read |  |
 | fg_suranbandits (100, 110) | 1 shared kill | read | test | test | read |  |
-| fg_telasero (100, 110) | escort, own script | read | test | test | test (414) | Sondaale is shown and follows per character (phase ref) |
+| fg_telasero (100, 110) | escort, own script | read | test | test | test (414) | Sondaale is shown and follows per character (phase ref). Written, never run: s1754 |
 | fg_telvanni_agents (100) | 1 private kill, 3 shared kills | read | test | test | read | 4 deaths wanted; every one is a private fork |
 | fg_tenimbounty (100) | 1 shared kill | read | test | test | read |  |
 | fg_tonguetoad (100) | talk only | read | read | test | read |  |
-| fg_vas (100, 105) | 1 shared kill, escort, own script | read | test | test | test (414) | Ulyne Henim is shown, follows, is hidden per character; Daris Adram is a private fork |
+| fg_vas (100, 105) | 1 shared kill, escort, own script | read | test | test | test (414) | Ulyne Henim is shown, follows, is hidden per character; Daris Adram is a private fork. Written, never run: s1754 |
 | fg_verethigang (100) | 1 shared kill | read | test | test | read |  |
 
 ### Mages Guild (34)
@@ -170,16 +170,16 @@ The rules behind "test", in words:
 
 | Quest (its ends) | What it leans on | Solo | Party | Strangers | Relog, restart | Notes |
 |---|---|---|---|---|---|---|
-| mt_db_aldsotha (100) | 1 shared kill | read | test | test | read |  |
-| mt_db_assernerairan (100) | 1 shared kill | read | test | test | read |  |
-| mt_db_carecalmo (100) | talk only | read | read | test | read | **OT3-1929, open**: stage 50 (talk him down) cannot be reached, he attacks on sight; the end by the kill, with the same reward, works |
-| mt_db_contact (100) | talk only | read | read | test | read | dialogue only. Written, never run: s1422 |
-| mt_db_darys (100, 110) | talk only | read | read | test | read | dialogue, then Movis Darys' death or talk |
+| mt_db_aldsotha (100) | 1 shared kill | read | test | test | read | Written, never run: s1753 |
+| mt_db_assernerairan (100) | 1 shared kill | read | test | test | read | Written, never run: s1753 |
+| mt_db_carecalmo (100) | talk only | read | read | test | read | **OT3-1929, open**: stage 50 (talk him down) cannot be reached, he attacks on sight; the end by the kill, with the same reward, works. Written, never run: s1753 |
+| mt_db_contact (100) | talk only | read | read | test | read | dialogue only. Written, never run: s1422 s1753 |
+| mt_db_darys (100, 110) | talk only | read | read | test | read | dialogue, then Movis Darys' death or talk. Written, never run: s1753 |
 | mt_grandmaster (100, 110) | talk only | played: s494, fixed 482 | read | test | read | s494 plays both ends, the hand-over and the duel. **Finding 482**: after the duel the Sanguine items and the amulet that Eno Hlaalu's script puts on the body were lost |
 | mt_s_balancedarmor (100) | 1 quest item | read | test | test | read |  |
 | mt_s_deepbiting (100) | 1 quest item | read | test | test | read |  |
 | mt_s_denial (100) | 1 quest item | read | test | test | read |  |
-| mt_s_fleetness (100) | 1 quest item | read | test | test | read | opens the Sanguine series |
+| mt_s_fleetness (100) | 1 quest item | read | test | test | read | opens the Sanguine series. Written, never run: s1753 |
 | mt_s_fluidevasion (100) | 1 quest item | read | test | test | read |  |
 | mt_s_glibspeech (100) | 1 quest item | read | test | test | read |  |
 | mt_s_golden (100) | 1 quest item | read | test | test | read |  |
@@ -196,7 +196,7 @@ The rules behind "test", in words:
 | mt_s_smiting (100) | 1 quest item | read | test | test | read |  |
 | mt_s_stalking (100) | 1 quest item | read | test | test | read |  |
 | mt_s_stolidarmor (100) | 1 quest item | read | test | test | read |  |
-| mt_s_sublime (100) | 1 quest item | read | test | test | read | ends the middle of the series; mt_db_assernerairan waits for it |
+| mt_s_sublime (100) | 1 quest item | read | test | test | read | ends the middle of the series; mt_db_assernerairan waits for it. Written, never run: s1753 |
 | mt_s_sureflight (100) | 1 quest item | read | test | test | read |  |
 | mt_s_swiftblade (100) | 1 quest item | read | test | test | read |  |
 | mt_s_transcendent (100) | 1 quest item | read | test | test | read |  |
@@ -210,7 +210,7 @@ The rules behind "test", in words:
 | mt_writgalasa (100, 110) | 1 private kill, own script | read | test | test | read | Written, never run: s1605 |
 | mt_writguril (100, 110) | 1 private kill, own script | played: s1163 | test | test | read | three bystanders are calmed by the script; its body carries a Sanguine item |
 | mt_writmavon (100, 110) | 1 private kill, own script | read | test | test | read | six bystanders are calmed by the script |
-| mt_writnavil (100, 110) | 1 shared kill, own script | read, fixed 481 | test | test | fixed 481 | **finding 481**, as tg_killienith: stage 100 needs both brothers, 75/85 need one |
+| mt_writnavil (100, 110) | 1 shared kill, own script | read, fixed 481 | test | test | fixed 481 | **finding 481**, as tg_killienith: stage 100 needs both brothers, 75/85 need one. Written, never run: s1752 |
 | mt_writneloth (100) | talk only | cut | cut | cut | cut | cut in the retail game: nothing writes it |
 | mt_writoran (100) | 1 private kill, own script | played: s485 | test | test | read | first contract: gp-quests owns it. 6 bystanders in the house are calmed by the script on the writ holder's client; the target himself is a private fork |
 | mt_writsadus (100, 110) | 1 shared kill, own script | played: s1162 (the job only) | test | test | read |  |
@@ -234,7 +234,7 @@ The rules behind "test", in words:
 | va_vampcult (30, 90, 120, 130) | 1 private kill, own script | read | test | test | read | Irarak is a private fork; the talk before the kill is the character's own |
 | va_vampcurse (50, 100) | talk only | needs a run | needs a run | needs a run | needs a run | Mastrius' duel: his stat orders reach the talker's own copy and never the shared Mastrius (new test in phasefork.test.ts, class table on). 100 is written by nothing in retail; the quest ends at 90 |
 | va_vampdust (100) | 1 ordinary item | read | test | test | read | 3 of an ordinary item with 9 loose copies and merchants |
-| va_vamphunter (30, 80, 90, 100, 110) | 1 private kill, own script | needs a run | needs a run | needs a run | read | stage 110 is the clan cattle's own OnDeath script. They are levelled spawns; no scenario has killed one (s1751) |
+| va_vamphunter (30, 80, 90, 100, 110) | 1 private kill, own script | needs a run | needs a run | needs a run | read | stage 110 is the clan cattle's own OnDeath script. They are levelled spawns. The server gives the death to the killer alone (ondeathcredit.test.ts); whether the killer's client then runs the script needs s1751 (written, never run) |
 | va_vampmarara (40, 100) | talk only | read | read | test | read | Marara is hostile and speaks: a phase ref and a story kill, back after 2 game hours |
 | va_vamprich (80, 90) | own script | needs a run | needs a run | needs a run | needs a run | stage 65 needs Sanvyn Llethri's own script to see the fight begin and end: GetTarget is mirrored (OT3-356) |
 
@@ -252,9 +252,10 @@ The rules behind "test", in words:
 
 ## What needs a run, in order of value
 
-1. **The clan cattle** (s1751) (va_vamphunter 110, va_vampcountess 70, va_vampamulet 50): the only guild or clan stages written
-   by the death of a levelled spawn. If the player's client does not run its script, three clan lines have no end.
+1. **The clan cattle** (s1751): va_vamphunter 110, va_vampcountess 70 and va_vampamulet 50 are the only guild or clan
+   stages written by the death of a levelled spawn. If the player's client does not run its script, three clan lines have no end.
 2. **mt_writnavil and tg_killienith** (s1752) with a logout between the two brothers (finding 481).
-3. **The two clan duels** (va_vampcurse 90, va_vamprich 65), with the class table on.
-4. **The escorts** fg_telasero, fg_vas, fg_nchurdamz and fg_dissaplamine for two players at once.
-5. **s1430 to s1435**, written earlier for the Mages and Thieves middles and never run.
+3. **The Dark Brotherhood line** (s1753), seven quests that must follow one another.
+4. **The two clan duels** (va_vampcurse 90, va_vamprich 65), with the class table on. No scenario is written.
+5. **The Fighters' escorts:** fg_telasero and fg_vas (s1754). fg_nchurdamz and fg_dissaplamine have no scenario.
+6. **s1430 to s1435**, written earlier for the Mages and Thieves middles and never run.

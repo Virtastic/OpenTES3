@@ -107,6 +107,10 @@ export async function applySeam(ctx, c, spec, s, step, h = null) {
     case 'local':
       seam(ctx, c, `${s.npc ?? step.npc}'s local ${s.name} = ${s.value} by the mvar: hook`);
       await c.cmd(`mvar:${s.npc ?? step.npc}:${s.name}:${s.value}`); await ctx.sleep(1_500); return;
+    case 'disposition': // on the speaker, so in the speaker's cell (s710's applySeam)
+      await goTo(ctx, c, cells, step.cell, step.pos, h?.who === 'b' ? Math.PI : 0);
+      seam(ctx, c, `${s.npc ?? step.npc}'s disposition raised by ${s.value} (the persuasion is not played)`);
+      await c.cmd(`mwscript:${s.npc ?? step.npc}:ModDisposition ${s.value}`); await ctx.sleep(1_500); return;
     case 'item': {
       const had = await countOf(c, s.id);
       if (had >= s.n) return;

@@ -101,6 +101,25 @@ test('OnDeath is the fighter\'s: a bystander in the same cell is not granted; no
   assert.equal(forRef(near, REF), 0, 'the fighter gets it exactly once (waitEvent took the one)');
 });
 
+// The vampire clans' cattle (docs/quest-audit/guilds.md): VA_VampHunter 110, VA_VampCountess 70 and VA_VampAmulet 50
+// are written by cattleScript's OnDeath, and cattle exist only as levelled spawns: a runtime body with a net id.
+test('OnDeath of a levelled spawn is its fighter\'s too, named by its net id', async (t) => {
+  const { server, peer, epoch, near } = await scene(t, true);
+  const side = await TestClient.connect(server.port);
+  t.after(() => side.close());
+  side.playerId = (await side.joinAsNew('Side')).playerId;
+  await side.waitEvent('JournalSync');
+  side.sendCellChange('0,0', 0, 0, 0);
+  await side.waitEvent('PlayerCellChange', (v) => (v as { cellKey?: string }).cellKey === '0,0');
+  peer.sendEvent('ObjectSpawnRequest', { tempId: 7, recordId: 'cattle_arg_m01', cellKey: '0,0', x: 1, y: 2, z: 3, rotZ: 0, count: 1, actor: true });
+  const net = ((await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 7)).value as { netId: number }).netId;
+  peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch, net, killerPlayerId: peer.playerId, deathNo: 1, killedRecordId: 'cattle_arg_m01', lev: true, hitters: [near.playerId] });
+  assert.deepEqual((await near.waitEvent('ActorOnDeath')).value, { net, cellKey: '0,0' });
+  await side.waitEvent('ActorDeath');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(count(side, 'ActorOnDeath'), 0, 'the clan member beside them has not killed one');
+});
+
 // OT3-616 (s430): a hostile NPC swung at the bystander (ActorAI combat), the killer's blows
 // are the peer's `hitters`. Being attacked is not fighting: the bystander gets no OnDeath.
 test('OnDeath: a bystander the NPC attacked is not a fighter when the killer\'s blows are known', async (t) => {
