@@ -2797,7 +2797,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      suncap:     { q: /[?&]suncap=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sun cap = true$/m },
      contact:    { q: /[?&]contact=([01])(?:&|#|$)/, tiers: 'mid high', igpu: false, cfg: /^web contact shadows = true$/m },
      distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m },
-     seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sea state = [12]$/m },
+     seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web sea state = [12]$/m },
      shore:    { q: /[?&]shore=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web shore tint = true$/m },
      stars:    { q: /[?&]stars=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web star field = true$/m },
      grasstint: { q: /[?&]grasstint=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ground tint = true$/m },
@@ -5090,7 +5090,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // OT3-2067: lighter shallows and a soft waterline (low has no refraction colour to tint). Off until the maintainer's
            // yes on the A/B pair: it lays a fifth of the water's colour over the floor, which makes clear shallows paler. ?shore=1.
            'web shore tint = ' + (__outdoor('shore') ? 'true' : 'false') + '\n' +
-           // OT3-2066 (off until the maintainer's yes on the A/B pair; ?seastate=1): the waves follow the
+           // OT3-2066 (on: the maintainer's yes of 2026-12-22 on s2009's storm pair; ?seastate=0): the waves follow the
            // weather's wind on every tier (arithmetic only); mid and high also
            // break up the far sea's repeat (one more read of the wave map a water pixel). No new shader.
            'web sea state = ' + (__outdoor('seastate') ? (__tier === 'low' ? '1' : '2') : '0') + '\n' +
