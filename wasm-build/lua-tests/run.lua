@@ -2345,12 +2345,6 @@ do
   s = lastSnap()
   check('later snapshots are of the actors themselves', s ~= nil and rowOf(s, hurt) ~= nil and rowOf(s, hurt).x == 100, s and tostring(#s) or 'none')
   check('one that has still not come (disabled, not loaded) keeps its row', rowOf(s, visitor) ~= nil and rowOf(s, visitor).x == 300)
-  table.unpack, W.getObjectByFormId, env.core.contentFiles.list = oldUnpack, lookup, files
-  package.loaded['scripts.mp.actors'] = nil
-  package.loaded['scripts.mp.quests'] = nil
-end
-
-
   -- Finding 863: a fight or a chase the server says again (`again`) to a new engine.
   local function order(o) local d; for _, e in ipairs(o.events) do if e.n == 'MP_ScriptOrderSelf' then d = e.d end end; o.events = {}; return d end
   order(fresh1); order(hurt)
@@ -2366,6 +2360,10 @@ end
   d = order(hurt)
   check('...a fight over a crime goes on', d ~= nil and d.kind == 'fightagain')
   check('...and ends when the fine is paid', actors.calmCrimeWitnesses(3, body) == 1 and (order(hurt) or {}).kind == 'stopcombat')
+  table.unpack, W.getObjectByFormId, env.core.contentFiles.list = oldUnpack, lookup, files
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.quests'] = nil
+end
 
 print('world.lua -- dayspassed counts from the vanilla start, on every engine alike')
 do
