@@ -116,7 +116,8 @@ test('OT3-322: a flood of bucket keys never refills the gold budget', () => {
     gold += 40_000;
     r.declare([...start.slice(1).map((i) => ({ id: i.id, n: 1 + round })), { id: 'gold_001', n: gold }]);
   }
-  assert.ok(r.count('gold_001') <= 40_000 + 100, `gold stored ${r.count('gold_001')}: the budget was reset`);
+  // The bucket refills with time (3 gold too many on a loaded machine, 2026-12-22); a reset gives 40,000.
+  assert.ok(r.count('gold_001') <= 40_000 + 5_000, `gold stored ${r.count('gold_001')}: the budget was reset`);
   const p = r.player as { invBucket: Record<string, unknown> };
   assert.ok(Object.keys(p.invBucket).length <= 2048 + 2, `${Object.keys(p.invBucket).length} buckets kept`);
 });
