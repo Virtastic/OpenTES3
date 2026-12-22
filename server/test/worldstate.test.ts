@@ -1086,11 +1086,17 @@ test('a second follow claim on an owned NPC forks a private copy, or is refused 
     await c.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted);
   };
   const forks: number[] = [];
-  // Bob's claim takes the shared original (escort.ts starts nothing for him: say no phase slot).
   let outcome: 'forked' | 'not_relevant' | 'capped' = 'capped';
   server.world.onEscortOrder = (p) => { forks.push(p.id); return outcome; };
 
   await talk(bob);
+  // Finding 515: a quest NPC with no phase slot left for bob's own copy is refused; the shared
+  // original is not walked away from everyone else.
+  bob.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: bobId });
+  assert.equal(((await bob.waitEvent('ScriptOrderRefused')).value as { why?: string }).why, 'escort_capped');
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorAI' && (e.value as { follow?: number }).follow === bobId).length, 0);
+  // Bob's claim takes the shared original (escort.ts starts nothing for him: not phase-relevant).
+  outcome = 'not_relevant';
   bob.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: bobId, escort: { x: 1, y: 2, z: 3, duration: 0 } });
   await peer.waitEvent('ActorAI', (v) => (v as { follow?: number }).follow === bobId);
   forks.length = 0;

@@ -120,3 +120,122 @@ test('finding 513: 100 strangers open the same chest at once; the questing chara
   const res = (await q.c.waitEvent('ContainerOpResult', (v) => (v as Body)['opId'] === 999)).value as Body;
   assert.equal(res['ok'], true, JSON.stringify(res));
 });
+
+// ONE QUEST WITH EVERY KIND OF STEP, IN A CROWD. Refs of the quest: 10 the giver (talk, reward),
+// 20 the single-copy item on the ground, 30 the target's chest, 40 the informer a script stands up,
+// 50 the outlaw, 60 the captive to escort, 90 the giver's door.  Table keys: content 0 is Morrowind.esm.
+const QUEST_REFS = { [CELL]: Object.fromEntries([[10, 'quest giver'], [40, 'quest informer'], [50, 'quest outlaw'], [60, 'quest captive']]
+  .map(([i, id]) => [`c:${i}:0`, { id: id as string }])) };
+
+test('every kind of quest step goes through, and stays the questing character\'s, among 100 strangers at every stage', async (t) => {
+  const { server, peer, epoch, join, strangers, forkHit } = await crowdWorld(t, { phaseRefs: QUEST_REFS,
+    content: { storyActors: { 'quest outlaw': ['q_main'], 'quest giver': ['q_main'] } } });
+  const q = await join('Quester');
+  server.world.reporterFrameMs = 0;
+  const doc = (charId: string) => server.playerStore.getCached(charId)!;
+  const talk = async (p: typeof q, index: number) => {
+    p.c.inbox.events = p.c.inbox.events.filter((e) => e.name !== 'DialogueLockResult');
+    p.c.sendEvent('DialogueLock', { ref: R(index), cellKey: CELL, want: true });
+    return ((await p.c.waitEvent('DialogueLockResult')).value as Body);
+  };
+  const view = async (p: typeof q) => {
+    p.c.inbox.events = p.c.inbox.events.filter((e) => e.name !== 'WorldCellState');
+    p.c.sendEvent('ResyncRequest', { cellKey: CELL });
+    return (await p.c.waitEvent('WorldCellState', (v) => (v as Body)['cellKey'] === CELL)).value as { disabled: string[]; enabled: string[]; deleted: string[]; locks: Record<string, unknown>; memberVars?: Record<string, Record<string, number>> };
+  };
+
+  // In the shared world the informer is hidden (their own script, on the peer).
+  peer.sendEvent('ObjectEnabled', { ref: R(40), cellKey: CELL, enabled: false, script: 'informerscript' });
+
+  // THE CROWD, first: every stranger is somewhere else in this quest or in another one.
+  strangers.forEach((s, i) => {
+    s.c.sendEvent('JournalEntry', { questId: 'q_main', index: 10 + (i % 10) * 10 });
+    s.c.sendEvent('FactionUpdate', { factionId: 'thieves guild', rank: i % 3, reputation: i });
+    s.c.sendEvent('CrimeUpdate', { bounty: 5 * (i + 1), kind: 'theft' });
+    s.c.sendEvent('ObjectTakeRequest', { opId: 1, ref: R(20), cellKey: CELL });
+    s.c.sendEvent('ObjectLock', { ref: R(90), cellKey: CELL, hand: true });
+    s.c.sendEvent('MemberVarUpdate', { ref: R(10), cellKey: CELL, name: 'questState', value: 100 + i });
+    // A third have finished it (the giver is gone from their world), a third killed a local.
+    if (i % 3 === 0) s.c.sendEvent('ObjectEnabled', { ref: R(10), cellKey: CELL, enabled: false, script: '@dialogue:quest giver' });
+    if (i % 3 === 1) server.phaseFacts.set(s.charId, CELL, K(1000 + i), { t: 'dead' });
+    s.c.sendEvent('ObjectSpawnRequest', { tempId: 1, recordId: 'misc_junk', cellKey: CELL, x: 4096, y: 4096, z: 0, rotZ: 0, count: 1 });
+  });
+  await settle(800);
+  assert.equal(strangers.filter((s) => (evs(s.c, 'ObjectTakeResult')[0] ?? {})['ok'] !== true).length, 0, 'each stranger took their own copy of the item');
+
+  // 1. TALK: the giver is there, talks although 100 others are talking to them, and the stage is q's.
+  await Promise.all(strangers.map((s) => talk(s, 11).catch(() => undefined)));
+  strangers.forEach((s) => s.c.sendEvent('DialogueLock', { ref: R(10), cellKey: CELL, want: true }));
+  assert.equal((await talk(q, 10))['granted'], true, 'the giver talks to q');
+  q.c.sendEvent('JournalEntry', { questId: 'q_main', index: 10 });
+  q.c.sendEvent('MemberVarUpdate', { ref: R(10), cellKey: CELL, name: 'questState', value: 1 });
+  await settle();
+  assert.deepEqual(doc(q.charId).journal, { q_main: 10 });
+  assert.equal(doc(q.charId).memberVars?.[CELL]?.[K(10)]?.['questState'], 1, 'the giver remembers q\'s own state');
+
+  // 2. FETCH: the one copy is still there for q, once; the door the strangers picked is locked for q.
+  const before = await view(q);
+  assert.ok(!before.deleted.includes(K(20)), 'the item lies there for q');
+  assert.ok(!(K(90) in before.locks), 'nobody else\'s lockpick opened the door for q');
+  assert.ok(!before.disabled.includes(K(10)), 'the giver did not leave with the strangers\' quests');
+  q.c.sendEvent('ObjectTakeRequest', { opId: 2, ref: R(20), cellKey: CELL });
+  assert.equal(((await q.c.waitEvent('ObjectTakeResult', (v) => (v as Body)['opId'] === 2)).value as Body)['ok'], true, 'q picks it up');
+  q.c.sendEvent('ObjectTakeRequest', { opId: 3, ref: R(20), cellKey: CELL });
+  assert.equal(((await q.c.waitEvent('ObjectTakeResult', (v) => (v as Body)['opId'] === 3)).value as Body)['ok'], false, 'once');
+
+  // 3. SCRIPT-TRIGGERED: q's dialogue stands the informer up, for q only, and q can talk to them.
+  q.c.sendEvent('ObjectEnabled', { ref: R(40), cellKey: CELL, enabled: true, script: '@dialogue:quest giver' });
+  await q.c.waitUntil(() => server.world.viewerFacts?.(q.charId, CELL)?.[K(40)] !== undefined, 'the informer is q\'s');
+  assert.equal(strangers.filter((s) => server.world.viewerFacts?.(s.charId, CELL)?.[K(40)] !== undefined).length, 0);
+  assert.equal((await talk(q, 40))['granted'], true, 'the informer talks to q');
+
+  // 4. KILL: q's own fight with the outlaw while strangers fight the same one.
+  strangers.slice(0, 4).forEach((s) => forkHit(s.id, 50, 'quest outlaw'));
+  forkHit(q.id, 50, 'quest outlaw');
+  await settle(400);
+  assert.equal(server.world.viewerFacts?.(q.charId, CELL)?.[K(50)]?.t, 'forked', 'q has their own fight');
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: server.phases.keyOf(q.charId, CELL)!, deathNo: 1, killedRecordId: 'quest outlaw' });
+  await q.c.waitUntil(() => evs(q.c, 'WorldKillCount').length > 0, 'q\'s kill counts');
+
+  // 5. ESCORT: the captive follows q while others lead their own.
+  const follow = (p: typeof q) => p.c.sendEvent('ActorAI', { cellKey: CELL, epoch: 0, ref: R(60), follow: p.id }); // the dialogue's AiFollow Player
+  for (const s of strangers.slice(20, 24)) { await talk(s, 60); follow(s); }
+  assert.equal((await talk(q, 60))['granted'], true);
+  follow(q);
+  await settle(400);
+  assert.deepEqual(evs(q.c, 'ScriptOrderRefused'), []);
+  assert.equal(server.world.viewerFacts?.(q.charId, CELL)?.[K(60)]?.t, 'forked', 'the captive follows q');
+
+  // 6. TIMED: strangers rest for days; q's own calendar waits for q's own rest.
+  strangers.slice(0, 50).forEach((s) => s.c.sendEvent('WorldTimeRequest', { reason: 'rest', advanceHours: 24 }));
+  await settle();
+  assert.equal(doc(strangers[0]!.charId).timeOffsetHours, 24);
+  assert.equal(doc(q.charId).timeOffsetHours ?? 0, 0);
+  q.c.sendEvent('WorldTimeRequest', { reason: 'rest', advanceHours: 24 });
+  await q.c.waitUntil(() => doc(q.charId).timeOffsetHours === 24, 'q rests a day for "come back tomorrow"');
+
+  // 7. LOG OUT mid-step and come back: everything q did is still q's, nothing of the crowd's.
+  q.c.close();
+  await settle(500);
+  const again = await TestClient.connect(server.port);
+  t.after(() => again.close());
+  await again.joinExisting('Quester');
+  again.sendCellChange(CELL, 4096, 4096, 0);
+  const back = { ...q, c: again };
+  await again.waitUntil(() => server.roster.inWorld().some((p) => p.charId === q.charId && p.cellKey === CELL), 'back');
+  const after = await view(back);
+  assert.ok(after.deleted.includes(K(20)), 'the item q took is gone for q');
+  assert.ok(after.enabled.includes(K(40)), 'the informer still stands');
+  assert.ok(!after.disabled.includes(K(10)), 'the giver is still there for the reward');
+  assert.equal(after.memberVars?.[K(10)]?.['questState'], 1);
+  assert.equal((await talk(back, 10))['granted'], true, 'and talks');
+  again.sendEvent('JournalEntry', { questId: 'q_main', index: 100 });
+  again.sendEvent('FactionUpdate', { factionId: 'fighters guild', rank: 1, reputation: 5 });
+  await settle();
+  const d = doc(q.charId);
+  assert.deepEqual(d.journal, { q_main: 100 });
+  assert.deepEqual(Object.keys(d.factions ?? {}), ['fighters guild'], 'only q\'s own guild');
+  assert.equal(d.bounty ?? 0, 0, 'no stranger\'s crime');
+  const mixed = strangers.filter((s, i) => doc(s.charId).journal?.['q_main'] !== 10 + (i % 10) * 10 || doc(s.charId).bounty !== 5 * (i + 1));
+  assert.equal(mixed.length, 0, 'and every stranger is still at their own stage with their own bounty');
+});

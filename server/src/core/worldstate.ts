@@ -3550,13 +3550,19 @@ export class WorldState {
       // out of his hut after A, and B, on the same case later, found him "streamed in another
       // cell" (DialogueLock dropped) and never got to talk to him. A phase-relevant NPC with no
       // owner now becomes the recruiter's escort copy; the original stays at its post for everyone
-      // else. Anything escort.ts does not start (not phase-relevant, refused, no phase slot) keeps
-      // the shared one-owner claim below.
+      // else. Anything escort.ts does not start (not phase-relevant, refused) keeps the shared
+      // one-owner claim below. Finding 515: but not when it is only out of phase slots: in a crowd
+      // the shared quest NPC then left with one player, gone for everyone else. escort.ts told them
+      // and starts their own copy when a slot frees.
       if (!owner && !ownPet && this.onEscortOrder) {
         const forked = this.onEscortOrder(player, this.refHome(player, cellKey, ref.key) ?? cellKey, cellKey, ref.key,
           escort ? { x: escort['x']!, y: escort['y']!, z: escort['z']!, duration: escort['duration']! } : undefined);
         if (forked === 'forked' || forked === 'already') {
           log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow, escort: escort !== undefined, by: 'fork' });
+          return;
+        }
+        if (forked === 'capped') {
+          player.peer.sendEvent('ScriptOrderRefused', { ...objRefToJs(ref), cellKey, kind: 'ai', why: 'escort_capped' });
           return;
         }
       }

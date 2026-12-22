@@ -18,7 +18,7 @@ const NEXT = '-3,-1';
 const NPC = 'c:777:0';
 interface P { id: number; charId: string; cellKey: string }
 
-function rig() {
+function rig(opts: { room?: () => boolean } = {}) {
   const facts = new Map<string, Record<string, CellFacts>>();
   const players = new Map<number, P>();
   let clock = 1_000_000;
@@ -45,6 +45,7 @@ function rig() {
     writeFacts: (cs, cell, ref, f) => { for (const c of cs) write(c, cell, ref, f); return true; },
     keyOf: (c, cell) => index.keyOf(c, cell),
     wantedKeyOf: (c, cell) => index.wantedKeyOf(c, cell),
+    hasRoom: () => opts.room?.() ?? true,
     isPhaseRef: (_h, ref) => ref === NPC,
     requestVariant: (cell, ref, phase, o) => { const r = variants.request(cell, ref, phase, o); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     retireVariant: (cell, ref, phase) => variants.retire(cell, ref, phase) !== undefined,
@@ -155,4 +156,30 @@ test('finding 414: the client reporting an at-rest puppet does not cancel the wa
   a.cellKey = NEXT; r.escorts.sweep(); r.escorts.sweep();
   assert.equal(r.escorts.size, 0);
   assert.equal(r.waits.get('a')?.[NPC], undefined);
+});
+
+test('finding 515: an escort refused because the town is full starts by itself when a slot frees (the dialogue orders it once)', () => {
+  let room = false;
+  const r = rig({ room: () => room });
+  const a = r.add(1, 'a');
+  assert.equal(r.escorts.start(1, HOME, HOME, NPC, ESC), 'capped');
+  assert.equal(r.fact('a'), undefined, 'nothing written yet');
+  r.tick(REATTACH_RETRY_MS + 1); r.escorts.sweep();
+  assert.equal(r.escorts.size, 0, 'still full');
+  room = true;
+  a.cellKey = 'far';
+  r.tick(REATTACH_RETRY_MS + 1); r.escorts.sweep();
+  assert.equal(r.escorts.size, 0, 'not while they are away');
+  a.cellKey = HOME;
+  r.tick(REATTACH_RETRY_MS + 1); r.escorts.sweep();
+  assert.deepEqual(r.escorts.of('a', NPC)?.escortTo, ESC, 'the NPC follows after all, to the same place');
+  // A later order to that NPC (wait here) while refused forgets it.
+  const q = rig({ room: () => room });
+  room = false;
+  q.add(1, 'a');
+  q.escorts.start(1, HOME, HOME, NPC);
+  q.escorts.orderOnEscorted('a', NPC);
+  room = true;
+  q.tick(REATTACH_RETRY_MS + 1); q.escorts.sweep();
+  assert.equal(q.escorts.size, 0);
 });

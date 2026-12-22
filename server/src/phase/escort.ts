@@ -64,8 +64,9 @@
 //     crossing point for that character (consistent with abandonment), waiting for them.
 //
 // THE BUDGET. An escort needs a new peer phase in the cell like a fight. No slot: the escort is
-// refused (ScriptOrderRefused escort_capped, the player is told, counted), nothing is written,
-// the shared NPC is untouched; the script's next order (talking to the NPC again) retries.
+// refused (ScriptOrderRefused escort_capped, the player is told, counted), no fact is written,
+// the shared NPC is untouched; the order is kept as a wait and tried again by the sweep (finding
+// 515), or by the script's next order (talking to the NPC again).
 import { msg, type Msg } from '../l10n';
 import { randomBytes } from 'node:crypto';
 import { log } from '../log';
@@ -246,7 +247,13 @@ export class EscortForks {
       log('info', 'phase.escort_refused', { charId: p.charId, home, refKey, has: cur.t });
       return 'refused';
     }
-    if (this.deps.hasRoom && !this.deps.hasRoom(cellKey)) return this.capped(p, home, refKey, 'budget', resume);
+    // Finding 515: most dialogues order the follow once. Refused for want of a slot, the order is kept
+    // as a wait (finding 414), and the sweep starts the escort when a slot frees.
+    const full = (why: string): EscortOutcome => {
+      if (!resume) this.keepWait([p.charId], home, refKey, cellKey, pose, escortTo);
+      return this.capped(p, home, refKey, why, resume);
+    };
+    if (this.deps.hasRoom && !this.deps.hasRoom(cellKey)) return full('budget');
     const mine = this.deps.wantedKeyOf(p.charId, cellKey);
     const listed = this.deps.sharers?.(p) ?? [p.charId];
     const members = [...new Set([p.charId, ...listed.filter((c) => c !== p.charId && !this.of(c, refKey)
@@ -258,10 +265,10 @@ export class EscortForks {
       return 'refused';
     }
     const phase = this.deps.keyOf(p.charId, cellKey);
-    if (phase === undefined) { this.restore(members, home, refKey, id, cur); return this.capped(p, home, refKey, 'not_admitted', resume); }
+    if (phase === undefined) { this.restore(members, home, refKey, id, cur); return full('not_admitted'); }
     const v = this.deps.requestVariant(cellKey, refKey, phase, { kind: 'escort', follow: p.id,
       ...(escortTo ? { escortTo } : {}), ...(cellKey !== home ? { from: home } : {}), ...(pose ? { pose } : {}) });
-    if (!v.ok) { this.restore(members, home, refKey, id, cur); return this.capped(p, home, refKey, v.reason ?? 'variant_refused', resume); }
+    if (!v.ok) { this.restore(members, home, refKey, id, cur); return full(v.reason ?? 'variant_refused'); }
     this.escorts.set(id, { id, home, refKey, cellKey, phase, members, playerId: p.id, since: this.now(),
       ...(escortTo ? { escortTo } : {}), ...(pose ? { pose } : {}) });
     for (const c of members) this.mark(c, refKey, c !== p.charId && !this.onQuest(c, home, refKey) ? { home } : undefined);
@@ -274,7 +281,7 @@ export class EscortForks {
   private capped(p: ForkPlayer, home: string, refKey: string, why: string, resume: boolean): EscortOutcome {
     this.count('capped');
     if (resume) return 'capped'; // the sweep tries again: no log or chat line each time
-    log('warn', 'phase.escort_capped', { home, refKey, player: p.id, why, effect: 'no escort started; the shared NPC is untouched; the script may order again' });
+    log('warn', 'phase.escort_capped', { home, refKey, player: p.id, why, effect: 'no escort started; the shared NPC is untouched; tried again when a slot frees' });
     const now = this.now();
     if (this.told.size > 256) for (const [k, t] of this.told) if (t <= now - 10_000) this.told.delete(k); // finding 350
     if ((this.told.get(p.id) ?? -Infinity) <= now - 10_000) { this.told.set(p.id, now); this.deps.tell?.(p.id, ESCORT_REFUSED_TEXT); }
