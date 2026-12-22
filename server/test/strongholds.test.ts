@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { hostIn, strongholdAt, strongholds } from '../src/plugins/builtin/strongholds';
+import { hostIn, STRONGHOLDS, strongholdAt, strongholds } from '../src/plugins/builtin/strongholds';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 import type { PluginApi } from '../src/plugins/api';
@@ -71,11 +71,14 @@ test('finding 1020: a cell that is no stronghold costs no look at a journal or a
 });
 
 test('finding 1020: the same answer as before, for random journals, parties and cells', () => {
-  // The answer as finding 624 wrote it, the journal first.
+  // The answer as finding 624 wrote it, the journal first; since finding 1285 an owner in a party is in their own world.
   const before = (api: PluginApi, id: number, cell: string) => {
     const rivals = strongholdAt(cell)?.rivals ?? [];
     const rival = Object.entries(api.journalOf!(id) ?? {}).some(([q, idx]) => idx > 0 && idx < 100 && rivals.includes(q.toLowerCase()));
     if (rival && (api.partyOnline!(id) ?? []).length > 0) return { hostId: id, readOnly: false };
+    const own = STRONGHOLDS.find((h) => h.site === cell || h.cell.test(cell));
+    if (own && (api.partyOnline!(id) ?? []).length > 0
+      && Object.entries(api.journalOf!(id) ?? {}).some(([q, idx]) => idx > 0 && q.toLowerCase() === own.quest)) return { hostId: id, readOnly: false };
     const host = hostIn(api, id, cell);
     return host === undefined ? undefined : { hostId: host, readOnly: true };
   };

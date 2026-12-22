@@ -16,7 +16,7 @@ import { logProfileCheck } from './configcheck';
 import { ownersWithoutTotp } from './net/admin/totp-store';
 import { AccountStore, setReservedNpcNames, roleAtLeast, nameHeldInCreation } from './core/accounts';
 import { ContentTable, guildStashMember, ownLocalScriptIds, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
-import { strongholdAt } from './plugins/builtin/strongholds'; // OT3-1063 finding 330
+import { siteAt, strongholdAt } from './plugins/builtin/strongholds'; // OT3-1063 finding 330
 import { rollContainer, claimedRoll, seedLevStock, restockLevelled } from './core/organic-loot'; // OT3-1607, OT3-1608
 import { QuestRepair } from './core/quest-repair';
 import { adminRoutes as adminDashboardRoutes } from './net/admin/routes';
@@ -1039,7 +1039,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // Finding 1022: the stronghold plugin alone answers, and only in a stronghold: nothing else is asked for elsewhere.
   const viewsOutsideStrongholds = hooks.answering('onCellView').some((n) => n !== 'strongholds');
   world.viewAs = (p, cellKey) => {
-    if (p.system || p.bot || (!viewsOutsideStrongholds && strongholdAt(cellKey) === undefined)) return undefined;
+    if (p.system || p.bot || (!viewsOutsideStrongholds && strongholdAt(cellKey) === undefined && siteAt(cellKey) === undefined)) return undefined;
     const v = hooks.cellView({ id: p.id, name: p.name, rank: p.rank }, cellKey);
     const host = v ? roster.get(v.hostId) : undefined;
     return host && !host.system ? { charId: host.charId, readOnly: v!.readOnly } : undefined;
