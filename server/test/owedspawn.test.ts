@@ -161,18 +161,33 @@ test('the TTL does not take a living target away from the character standing the
   assert.equal(asksFor(peer).length, 0);
 });
 
-test('its cell was released while its character was away: it stands again on their return', async (t) => {
+test('its cell was let go while its character was away: the peer still has it, so it is not placed twice', async (t) => {
   const r = await rig(t);
   const { peer } = await r.peerIn();
   const a = await r.join('Ann');
-  await place(a, peer);
+  const net = await place(a, peer);
   await r.enter(a.c, 'Ann', AWAY);
-  peer.sendCellChange(AWAY, 0, 0, 0); // the peer lets the cell go: its named actors are purged
+  peer.inbox.events.length = 0;
+  peer.sendCellChange(AWAY, 0, 0, 0); // finding 445: a connected peer keeps the actors of a cell it lets go
   await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === AWAY);
   await settle();
-  peer.inbox.events.length = 0;
   peer.sendCellChange(CELL, 0, 0, 0);
   await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === CELL);
   await r.enter(a.c, 'Ann');
-  assert.equal((await again(peer, 'asked for again after the release'))['forId'], a.id);
+  await settle(6000);
+  assert.deepEqual(evs(peer, 'ObjectDelete').filter((v) => v['net'] === net), [], 'never taken away');
+  assert.equal(asksFor(peer).length, 0, 'and not asked for a second time');
+});
+
+test('the peer died while its character was away: it stands again on their return', async (t) => {
+  const r = await rig(t);
+  const first = await r.peerIn();
+  const a = await r.join('Ann');
+  await place(a, first.peer);
+  await r.enter(a.c, 'Ann', AWAY);
+  first.peer.close();
+  await settle(500);
+  const { peer } = await r.peerIn('simpeer-two');
+  await r.enter(a.c, 'Ann');
+  assert.equal((await again(peer, 'asked for again after the peer died'))['forId'], a.id);
 });
