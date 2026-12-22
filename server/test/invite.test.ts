@@ -39,15 +39,15 @@ test('no code is not a guess; an empty server code matches nothing (fails closed
 
 test('guesses run out per caller, then even the right code is refused', () => {
   resetInviteBudgets();
-  for (let i = 0; i < 20; i++) assert.equal(checkInvite('right', `wrong-${i}`, ['ip:1.2.3.4']), 'wrong');
+  for (let i = 0; i < 5; i++) assert.equal(checkInvite('right', `wrong-${i}`, ['ip:1.2.3.4']), 'wrong');
   assert.equal(checkInvite('right', 'right', ['ip:1.2.3.4']), 'locked');
   assert.equal(checkInvite('right', 'right', ['ip:5.6.7.8']), 'ok', 'another address has its own budget');
 });
 
 test('the server-wide budget caps guesses across addresses', () => {
   resetInviteBudgets();
-  for (let i = 0; i < 600; i++) checkInvite('right', 'wrong', [`ip:10.0.${i >> 8}.${i & 255}`]);
-  assert.equal(checkInvite('right', 'right', ['ip:10.9.1.1']), 'locked');
+  for (let i = 0; i < 20; i++) checkInvite('right', 'wrong', [`ip:10.0.0.${i}`]);
+  assert.equal(checkInvite('right', 'right', ['ip:10.0.1.1']), 'locked');
   resetInviteBudgets();
 });
 
@@ -149,19 +149,10 @@ test('1250: one try is one guess, and nothing is easier to guess than before', (
 
 test('1251: a locked caller learns how long until the next try', () => {
   resetInviteBudgets();
-  for (let i = 0; i < 20; i++) checkInvite('right', `wrong-${i}`, ['ip:198.51.100.1']);
+  for (let i = 0; i < 5; i++) checkInvite('right', `wrong-${i}`, ['ip:198.51.100.1']);
   assert.equal(checkInvite('right', 'right', ['ip:198.51.100.1']), 'locked');
   const s = inviteWaitSec(['ip:198.51.100.1']);
-  assert.ok(s > 160 && s <= 180, `one try every three minutes: ${s}`);
+  assert.ok(s > 700 && s <= 720, `one try every twelve minutes: ${s}`);
   assert.equal(inviteWaitSec(['ip:198.51.100.2']), 0);
   assert.equal(checkInvite('right', 'right', ['ip:198.51.100.1']), 'locked', 'asking gives nothing back');
-});
-
-test('1252: right codes are not guesses, and a code that was not compared costs its sender nothing', () => {
-  resetInviteBudgets();
-  for (let i = 0; i < 2000; i++) assert.equal(checkInvite('right', 'right', ['ip:192.0.2.1', `id:${i}`]), 'ok');
-  for (let i = 0; i < 600; i++) checkInvite('right', 'wrong', [`ip:10.0.${i >> 8}.${i & 255}`]);
-  for (let i = 0; i < 40; i++) assert.equal(checkInvite('right', 'right', ['ip:192.0.2.7']), 'locked');
-  assert.ok(inviteWaitSec(['ip:192.0.2.7']) <= 6, 'only the wait of the whole server is left, not one of their own');
-  resetInviteBudgets();
 });

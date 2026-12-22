@@ -863,7 +863,7 @@ test('SSO respects the server registration policy', async (t) => {
 
   await t.test('the invite code cannot be brute-forced: guesses run out, then even the right one is refused', async (tt) => {
     const h = await boot(tt, { login: { requireInvite: true }, limits: { loginPerMinPerIp: 1000 } });
-    for (let i = 0; i < 20; i++) assert.equal(await withInvite(h, 'guesser', `wrong-${i}`), 'invite_required');
+    for (let i = 0; i < 5; i++) assert.equal(await withInvite(h, 'guesser', `wrong-${i}`), 'invite_required');
     assert.equal(await withInvite(h, 'guesser', codeOf(h)), 'invite_locked', 'the right code after the budget ran out');
     assert.equal(await withInvite(h, 'someone-else', codeOf(h)), 'invite_locked', 'the same address is locked, not just the identity');
     assert.deepEqual(await accountNames(h.dataDir), []);
