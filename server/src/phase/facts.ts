@@ -558,6 +558,16 @@ function viewOf(cellKey: string, base: RefBase, fact: Fact | undefined): RefView
   return v;
 }
 
+/** Finding 812: somebody sees another character's world. Where a ref shows there and in their own world it
+ *  does not, or the other way round: how it stands in their OWN (true = it shows). undefined = both agree,
+ *  or a fact is about where it stands or a fight, which no script's Enable / Disable undoes. `shows`: how it
+ *  is without a fact; `lies`: a killed one is shown as the corpse it is (applyViewerFacts). */
+export function heldOwn(cellKey: string, base: RefBase, shows: boolean, lies: boolean, own: Fact | undefined, theirs: Fact | undefined): boolean | undefined {
+  for (const f of [...layersOf(own), ...layersOf(theirs)]) if (f.t === 'forked' || (f.t === 'moved' && f.cell !== cellKey)) return undefined;
+  const on = (f: Fact | undefined): boolean => (f?.t === 'dead' && lies) || (viewOf(cellKey, base, f).on ?? shows);
+  return on(own) === on(theirs) ? undefined : on(own);
+}
+
 /** One live event that moves a viewer's screen from one fact to the next. */
 export type FactDeltaEvent =
   | { name: 'ObjectEnabled'; enabled: boolean; revive?: true }

@@ -41,7 +41,7 @@ import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } fr
 import { packCounts, type FollowerPacks, type PackOf } from '../phase/followerpack';
 import { VariantRegistry, type Variant, type BlowOpts, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantPose, type VariantStats } from '../phase/variants';
 import { forkLandsBlow, type ForkOutcome, type ForkRequest } from '../phase/fork';
-import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type CellFacts, type Fact, MAX_INV_DELTA_ITEMS } from '../phase/facts';
+import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, heldOwn, canonical, type CellFacts, type Fact, MAX_INV_DELTA_ITEMS } from '../phase/facts';
 import { crossCell, stands, type ArrivalRow } from '../phase/relocate';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
@@ -1682,11 +1682,12 @@ export class WorldState {
    *  copy's death was on their screen for DEATH_SHOW_MS, and then only if the fact is still `dead`. */
   private sendDeadHide(p: Player, charId: string, cellKey: string, refKey: string, out: [string, JsLike][]): void {
     const k = `${charId}|${cellKey}|${refKey}`;
+    const send = (): void => { for (const [name, body] of out) this.sendDelta(p, this.cells.getCached(cellKey) ?? emptyCellDoc(), cellKey, refKey, name, body); };
     const until = this.deathShown.get(k);
     const wait = until === undefined ? 0 : until - Date.now();
     if (wait <= 0) {
       if (until !== undefined) this.deathShown.delete(k);
-      for (const [name, body] of out) p.peer.sendEvent(name, body);
+      send();
       return;
     }
     const tk = `${k}|${p.id}`;
@@ -1694,7 +1695,7 @@ export class WorldState {
     const timer = setTimeout(() => {
       this.hideTimers.delete(tk);
       if (!p.inWorld || this.viewerFacts?.(charId, cellKey)?.[refKey]?.t !== 'dead') return;
-      for (const [name, body] of out) p.peer.sendEvent(name, body);
+      send();
     }, wait);
     timer.unref?.();
     this.hideTimers.set(tk, timer);
@@ -1874,9 +1875,9 @@ export class WorldState {
           // a script walking an object would be pulled back to a pose it has left.
           const again = out.filter(([name]) => name === 'ObjectEnabled' || name === 'ObjectLock');
           if (again.length) log('info', 'phase.reporter_view_resent', { cellKey, refKey, charId, player: p.name, after: after?.t ?? null });
-          for (const [name, body] of again) p.peer.sendEvent(name, body);
+          for (const [name, body] of again) this.sendDelta(p, doc, cellKey, refKey, name, body);
         } else if (after?.t === 'dead') this.sendDeadHide(p, charId, cellKey, refKey, out); // OT3-814
-        else for (const [name, body] of out) p.peer.sendEvent(name, body);
+        else for (const [name, body] of out) this.sendDelta(p, doc, cellKey, refKey, name, body);
       }
     });
   }
@@ -1983,6 +1984,7 @@ export class WorldState {
         const rows = this.rowsCharOf(p, cellKey); // OT3-1619: the snapshot keeps their own rows
         const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, after, undefined, corpse,
           rows !== this.viewerOf(p, cellKey));
+        this.holdView(p, cellKey, doc, body); // finding 812
         p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(body, doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
         this.noteViewFrame(p, cellKey); // OT3-993
         sent = 'snapshot';
@@ -1995,10 +1997,59 @@ export class WorldState {
       for (const r of refs) {
         const own = rows !== undefined && doc.unlocked?.[r]?.includes(rows) === true;
         const to = own && foreign ? withLock(after?.[r], undefined) : after?.[r];
-        for (const [name, body] of this.refDeltaEvents(doc, cellKey, r, before?.[r], to, own)) p.peer.sendEvent(name, body);
+        for (const [name, body] of this.refDeltaEvents(doc, cellKey, r, before?.[r], to, own)) this.sendDelta(p, doc, cellKey, r, name, body);
       }
       sent = 'deltas';
     }).then(() => sent);
+  }
+
+  // OT3-1063 finding 812: A WORLD THAT IS NOT THE VIEWER'S OWN HOLDS AGAINST THEIR SCRIPTS. Some 320 scripts
+  // show or hide their own object from the character's journal or globals on every frame, so what a party
+  // follower (or a stronghold guest) was shown of another's world, their own script undid on the next frame,
+  // and the correction for that was undone too, without end. Each ref that stands the other way round in the
+  // two worlds goes out with `own`, how it stands in the viewer's: their engine keeps it as the server
+  // says and lets their scripts read and change `own` alone (mwmp/viewhold.hpp). An ObjectEnabled without
+  // `own`, and a cell state that does not name the ref in `hold`, end it.
+  /** How `refKey` stands in `p`'s own world where the one they see has it the other way round. */
+  private heldFor(p: Player, doc: CellDoc, cellKey: string, refKey: string): boolean | undefined {
+    const viewer = p.system === true ? undefined : this.viewerOf(p, cellKey);
+    if (viewer === undefined || viewer === p.charId || this.phaseCapture?.relevant(cellKey, refKey) !== true) return undefined;
+    return heldOwn(cellKey, { enabled: doc.enabled?.[refKey], dead: doc.actorDeaths?.[refKey] !== undefined },
+      this.baseOnOf(doc, cellKey, refKey) ?? true, this.corpseIn(cellKey)?.(refKey) === true, this.viewerFacts?.(p.charId, cellKey)?.[refKey], this.viewerFacts?.(viewer, cellKey)?.[refKey]);
+  }
+
+  /** Adds `hold` to a cell state built for `p` (never to a frame shared with others). */
+  private holdView(p: Player, cellKey: string, doc: CellDoc, body: Record<string, JsLike>): void {
+    const hold = this.holdsFor(p, cellKey, doc);
+    if (hold) body['hold'] = hold;
+  }
+
+  private holdsFor(p: Player, cellKey: string, doc: CellDoc): Record<string, boolean> | undefined {
+    const viewer = p.system === true ? undefined : this.viewerOf(p, cellKey);
+    if (viewer === undefined || viewer === p.charId) return undefined;
+    const hold: Record<string, boolean> = {};
+    for (const r of new Set([...Object.keys(this.viewerFacts?.(p.charId, cellKey) ?? {}), ...Object.keys(this.viewerFacts?.(viewer, cellKey) ?? {})])) {
+      const own = this.heldFor(p, doc, cellKey, r);
+      if (own !== undefined) hold[r] = own;
+    }
+    return Object.keys(hold).length ? hold : undefined;
+  }
+
+  /** One live event of a fact delta, with `own` on an ObjectEnabled `p` is to hold. */
+  private sendDelta(p: Player, doc: CellDoc, cellKey: string, refKey: string, name: string, body: JsLike): void {
+    const own = name === 'ObjectEnabled' ? this.heldFor(p, doc, cellKey, refKey) : undefined;
+    p.peer.sendEvent(name, own === undefined ? body : { ...(body as Record<string, JsLike>), own });
+  }
+
+  /** `p`'s own script made a held ref `on` for their character alone (their fact is written): nothing
+   *  changed on that screen. When the world they see has it so as well, the hold ends. */
+  settleHeld(p: Player, cellKey: string, refKey: string, on: boolean): Promise<void> {
+    const ref = parseRefKey(refKey);
+    if (!ref) return Promise.resolve();
+    return this.inCellQueue(cellKey, async () => {
+      const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
+      if (this.heldFor(p, doc, cellKey, refKey) === undefined) p.peer.sendEvent('ObjectEnabled', { ...objRefToJs(ref), cellKey, byId: 0, enabled: on });
+    });
   }
 
   /** Backlog 298: the peer's manifest just became the world's content list (connection.ts
@@ -6477,7 +6528,9 @@ export class WorldState {
     if (!bypassCapture && this.captured(player, body, {
       kind: on ? 'enable' : 'disable', origin: 'object', cellKey, refKey: ref.key, args: {}, baseOn: this.baseOnOf(doc, cellKey, ref.key),
       ...(typeof body.get('script') === 'string' ? { script: body.get('script') as string } : {}),
+      ...(player.system !== true && body.get('held') === true ? { held: true } : {}), // finding 812
     }, player.system ? () => this.enqueue(() => this.enabled(player, body, true), cellKey) : undefined)) return;
+    if (player.system !== true && body.get('held') === true) return; // finding 812: it changed nothing there
     const nowMs = Date.now();
     if (player.system === true) this.peerEnabledAt.set(ref.key, nowMs);
     else {
@@ -8468,10 +8521,14 @@ export class WorldState {
       // OT3-452: a viewer with nothing of their own in this cell gets the cell's shared base, built
       // and encoded once for everyone (most cells of a nine-cell entry, for most players).
       const rows = this.rowsCharOf(player, cellKey); // OT3-1619: their own taken/unlocked/disarmed/copies
-      const body = !player.system && this.shareCellBase && viewerFree(doc, rows, withMv ? ownMv : undefined, facts, arrivals)
+      let body = !player.system && this.shareCellBase && viewerFree(doc, rows, withMv ? ownMv : undefined, facts, arrivals)
         ? this.sharedCellBase(cellKey, doc, deaths, withMv)
         : cellStateBody(cellKey, doc, deaths, withMv, rows, ownMv, facts, arrivals, player.system ? undefined : this.corpseFor(player, doc, cellKey), rows !== viewer, this.staleSharedLocal);
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
+      else {
+        const hold = this.holdsFor(player, cellKey, doc); // finding 812 (a copy: the base is everybody's)
+        if (hold) body = { ...body, hold };
+      }
       player.peer.sendEvent('WorldCellState', player.system ? body
         : withoutPrivateSpawns(this.followerPacks?.inCellState(player, cellKey, body) ?? body, doc, viewer, this.avatarPhaseKey(player, cellKey), (n) => this.spawnShown(player, cellKey, netRefKey(n))));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
@@ -8726,7 +8783,12 @@ export class WorldState {
       // their container copy) gets their own frame, as on entry (sendCellState): the shared one
       // offered a taken unique floor item back to its taker until the next cell load.
       const rows = this.rowsCharOf(p, cellKey); // OT3-1619
-      if (!viewerFree(doc, rows, undefined, undefined, undefined)) return cellStateBody(cellKey, doc, deaths, false, rows, undefined, facts, undefined, this.corpseFor(p, doc, cellKey), rows !== this.viewerOf(p, cellKey));
+      const hold = this.holdsFor(p, cellKey, doc); // finding 812
+      if (hold || !viewerFree(doc, rows, undefined, undefined, undefined)) {
+        const mine = cellStateBody(cellKey, doc, deaths, false, rows, undefined, facts, undefined, this.corpseFor(p, doc, cellKey), rows !== this.viewerOf(p, cellKey));
+        if (hold) mine['hold'] = hold;
+        return mine;
+      }
       const key = phaseKeyOf(facts) ?? '';
       let b = groups.get(key);
       if (!b) { b = cellStateBody(cellKey, doc, deaths, false, undefined, undefined, facts, undefined, this.corpseIn(cellKey)); groups.set(key, b); }

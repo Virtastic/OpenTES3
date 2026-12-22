@@ -88,6 +88,9 @@ export interface CaptureEvent {
    *  journal just reached lists the enable), not a client's claim. Never effect-checked, and no
    *  session is skipped by the fact delta: the client may not show it (see stageenable.ts). */
   derived?: boolean;
+  /** Finding 812: the reporter's engine did NOT show it: the ref stands as the server said (ObjectEnabled
+   *  `own`), and this is only what the character's own script makes of it. */
+  held?: boolean;
 }
 
 /** world: take today's shared path. captured: written as a fact (or already true). held: parked
@@ -102,9 +105,11 @@ export interface CaptureDeps {
   facts(charId: string, cellKey: string): CellFacts | undefined;
   /** Writes (fact) or clears (undefined) one ref's fact for EVERY listed character. P11 passes
    *  the party here (causer first; its result is the causer's). skipPlayerId: the reporting session,
-   *  which already shows the effect and must not be sent the delta. `settle` false: a sharers' group
-   *  written before the causer's own (finding 760), so that session's screen is not judged by it. */
-  writeFacts(charIds: string[], cellKey: string, refKey: string, fact: Fact | undefined, skipPlayerId?: number, settle?: boolean): boolean;
+   *  which already shows the effect and must not be sent the delta. */
+  writeFacts(charIds: string[], cellKey: string, refKey: string, fact: Fact | undefined, skipPlayerId?: number): boolean;
+  /** The reporting session's screen against the world it sees, once every write is done: `fact` is what the
+   *  effect left the causer with, `charIds` who it was written for with them (finding 812: capture.ts `held`). */
+  settle?(ev: CaptureEvent, charIds: string[], fact: Fact | undefined): void;
   /** The characters a capture by `charId` is written for (P11: the party). Default: just them. */
   sharers?(charId: string, ev?: CaptureEvent): string[];
   /** Finding 1140: a script cleared the body of this dead ref away for these characters. */
@@ -331,8 +336,11 @@ export class PhaseCapture {
     if (cur?.t === 'dead' && (ev.kind === 'disable' || (ev.kind === 'setdelete' && ev.args.deleted !== false))) {
       this.deps.clearBody?.(this.deps.sharers?.(charId, ev) ?? [charId], ev.cellKey, ev.refKey);
     }
-    if (next === 'conflict' || next === 'noop') return next;
-    if (next === undefined && cur === undefined) return 'noop';
+    if (next === 'conflict') return next;
+    if (next === 'noop' || (next === undefined && cur === undefined)) {
+      if (ev.held) this.deps.settle?.(ev, [charId], cur); // their own world has it so already
+      return 'noop';
+    }
     const rises = ev.kind === 'resurrect'; // finding 630: the one effect a `dead` fact gives way to
     // OT3-273, finding 760: a sharer keeps what their own quests left on the ref; the effect is laid
     // over (or taken off) theirs.
@@ -353,8 +361,9 @@ export class PhaseCapture {
     groups.delete(mine);
     // A Resurrect is withheld on the reporter's client (it is an order): their screen needs the delta.
     const skip = ev.system || ev.derived || rises ? undefined : ev.fromId;
-    for (const g of groups.values()) this.deps.writeFacts(g.chars, ev.cellKey, ev.refKey, g.fact, skip, false);
+    for (const g of groups.values()) this.deps.writeFacts(g.chars, ev.cellKey, ev.refKey, g.fact, skip);
     const ok = this.deps.writeFacts(with_, ev.cellKey, ev.refKey, next, skip);
+    if (skip !== undefined) this.deps.settle?.(ev, with_, next);
     // Its next death is a new one, however soon: not the echo of the one just taken back.
     if (ok && rises) this.ledger.delete(`${ev.cellKey.toLowerCase()}|${ev.refKey}|dead`);
     return ok ? 'written' : 'conflict';

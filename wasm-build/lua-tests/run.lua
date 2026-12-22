@@ -1813,7 +1813,7 @@ do
   check('global.lua drains mp.takeScriptNotes inside the Joined tick',
     g:find("if net.state == 'Joined' then.-scriptNotesTick%(%)") ~= nil and g:find('pcall(mp.takeScriptNotes)', 1, true) ~= nil)
   check("objects.onScriptNote sends ObjectEnabled under the OBJECT's cell key",
-    ob:find("sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script, by = causerArg(n.by) })", 1, true) ~= nil)
+    ob:find("sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script, by = causerArg(n.by),\n            held = n.held or nil })", 1, true) ~= nil)
   check('objects.onScriptNote asks the server for a scripted actor spawn',
     ob:find("outbox.send%('ObjectSpawnRequest', {%s*tempId = 0, actor = true") ~= nil) -- OT3-278: via the outbox
   check('WorldCellState applies persisted re-enables', ob:find('for _, refKey in ipairs(sectionOf(data.enabled)) do', 1, true) ~= nil)
@@ -22945,7 +22945,8 @@ do
     pp:find('if (note.mKind == "pose" || note.mKind == "soundloop")', 1, true) ~= nil
     and pp:find('note.mBy = currentCauser();\n        // OT3-307', 1, true) ~= nil)
   check('ScriptNote carries the pose angles and the pitch, appended after every positional field',
-    hp:find('float mRotX = 0.f; // pose\n        float mRotY = 0.f; // pose\n        float mPitch = 1.f; // sound*\n    };', 1, true) ~= nil)
+    hp:find('float mRotX = 0.f; // pose\n        float mRotY = 0.f; // pose\n        float mPitch = 1.f; // sound*\n        // Finding 812', 1, true) ~= nil
+    and hp:find('bool mHeld = false;\n    };', 1, true) ~= nil)
   check('takeScriptNotes hands Lua the volume, pitch and the x / y angles',
     lb:find('e["pitch"] = n.mPitch;', 1, true) ~= nil and lb:find('e["rotX"] = n.mRotX;', 1, true) ~= nil)
   local rot = te:match('class OpRotate : public(.-)\n        };') or ''
@@ -34596,6 +34597,112 @@ do
     carry and carry.dynamic.hp.c == 40 and carry.dynamic.mp.c == 60 and carry.dynamic.ft.c == 100,
     carry and (carry.dynamic.hp.c .. '/' .. carry.dynamic.mp.c .. '/' .. carry.dynamic.ft.c))
   package.loaded['scripts.mp.avatars'] = nil
+end
+
+-- OT3-1063 finding 812: a party follower sees the leader's world, and the follower's own script hides
+-- the leader's house on every frame. The server names the ref with `own`: the engine then keeps it as the
+-- server says (mwmp/viewhold.hpp, modelled here) and only what the script makes of it is reported.
+print('objects.lua -- another character\'s world holds against our own scripts (finding 812)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = false })
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Player.objectIsInstance = function() return false end
+  ty.Actor.objectIsInstance = function() return false end
+  local C, W = package.loaded['openmw.core'], package.loaded['openmw.world']
+  local own, queued, notes, changes = {}, {}, {}, 0
+  env.mp.holdView = function(o, v) if own[o.id] == nil then own[o.id] = v end end
+  env.mp.releaseView = function(o) local v = own[o.id]; own[o.id] = nil; return v end
+  local house = { id = 'house1', recordId = 'colony_house', contentFile = 'bloodmoon.esm', _en = true }
+  setmetatable(house, {
+    __index = function(t, k) if k == 'enabled' then return rawget(t, '_en') end end,
+    __newindex = function(t, k, v) if k == 'enabled' then queued[#queued + 1] = v else rawset(t, k, v) end end,
+  })
+  function house:isValid() return true end
+  function house:sendEvent() end
+  local CELL = '-24,19'
+  -- World::enable: a change leaves a note. The script's Enable / Disable goes through the hold first.
+  local function set(on, script)
+    if house._en == on then return end
+    rawset(house, '_en', on); changes = changes + 1
+    notes[#notes + 1] = { kind = 'enable', ref = house, cellKey = CELL, on = on, script = script }
+  end
+  local wants, off, reads = false, false, nil -- off: the script is not running
+  local function script()
+    if off then return end
+    reads = own.house1; if reads == nil then reads = house._en end
+    if reads == wants then return end
+    if own.house1 == nil then set(wants, 'Colony_E_2_F'); return end
+    own.house1 = wants
+    notes[#notes + 1] = { kind = 'enable', ref = house, cellKey = CELL, on = wants, script = 'Colony_E_2_F', held = true }
+  end
+  local hadList, hadForm, hadGet = C.contentFiles, C.getFormId, W.getObjectByFormId
+  C.contentFiles = { list = { 'morrowind.esm', 'tribunal.esm', 'bloodmoon.esm' } }
+  C.getFormId = function(_, i) return i end
+  W.getObjectByFormId = function(i) return i == 20 and house or nil end
+  W.getExteriorCell = function() return nil end
+  local cell = { isExterior = false, name = 'raven rock', getAll = function() return { house } end }
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return { cell = cell, isValid = function() return true end } end,
+    ownCellKeyFn = function() return CELL end, noticeFn = function() end, ownIdFn = function() return 7 end })
+  local seen, inbox, now = 0, {}, 0
+  local reports = {}
+  local answer -- the server's word on a report
+  local function frame()
+    now = now + 0.5
+    local q = queued; queued = {}
+    script() -- the world's frame: its scripts, then the applies Lua queued
+    for _, v in ipairs(q) do set(v, nil) end
+    local due = inbox; inbox = {}
+    for _, m in ipairs(due) do objects.handlers[m[1]](m[2]) end
+    local ns = notes; notes = {}
+    for _, n in ipairs(ns) do if objects.claimEnableNote(n) then objects.onScriptNote(n) end end
+    objects.tick(now)
+    for i = seen + 1, #env.calls.events do
+      local e = env.calls.events[i]
+      if e.name == 'ObjectEnabled' then
+        reports[#reports + 1] = tostring(e.body.enabled) .. (e.body.held and ' held' or '')
+        local a = answer and answer(e.body)
+        if a then inbox[#inbox + 1] = { 'MP_ObjectEnabled', a } end
+      end
+    end
+    seen = #env.calls.events
+  end
+  local function word(on, mine) return { ref = house, cellKey = CELL, byId = 0, enabled = on, own = mine } end
+  answer = function(b) if not b.held then return word(true, b.enabled) end end
+  for _ = 1, 40 do frame() end
+  check('finding 812: the follower\'s script is reported once and the leader\'s house stands',
+    table.concat(reports, ',') == 'false' and house._en == true and changes == 2,
+    table.concat(reports, ',') .. ' shown=' .. tostring(house._en) .. ' changes=' .. changes)
+  check('finding 812: their script reads its own world', reads == false)
+  -- Their own story reaches that stage: it is reported, and both worlds agree, so the hold ends.
+  answer = function(b) return word(b.enabled, nil) end
+  wants, reports, changes = true, {}, 0
+  for _ = 1, 10 do frame() end
+  check('finding 812: their own step is reported as held, and changes nothing on the screen',
+    table.concat(reports, ',') == 'true held' and house._en == true and changes == 0 and own.house1 == nil,
+    table.concat(reports, ',') .. ' changes=' .. changes)
+  -- A cell state names what is held; the next one that does not gives the ref back as their scripts left it.
+  answer, off, reports, changes = nil, true, {}, 0
+  objects.handlers.MP_WorldCellState({ cellKey = CELL, disabled = { 'c:20:2' }, hold = { ['c:20:2'] = true } })
+  for _ = 1, 4 do frame() end
+  check('finding 812: a cell state hides what is gone in the leader\'s world and holds it', house._en == false and own.house1 == true)
+  objects.handlers.MP_WorldCellState({ cellKey = '0,0' })
+  for _ = 1, 4 do frame() end
+  check('finding 812: another cell\'s state ends nothing', house._en == false and own.house1 == true)
+  objects.handlers.MP_CellSnapshotReplace({ cellKey = CELL, disabled = { 'c:20:2' }, hold = { ['c:20:2'] = true } })
+  for _ = 1, 4 do frame() end
+  check('finding 812: a snapshot that names it still holds it', house._en == false and own.house1 == true)
+  objects.reset() -- a lost link: the engine keeps the hold, and so does the list
+  objects.handlers.MP_WorldCellState({ cellKey = CELL })
+  for _ = 1, 4 do frame() end
+  check('finding 812: their own world\'s cell state gives it back', house._en == true and own.house1 == nil)
+  check('finding 812: and none of it was reported as theirs', #reports == 0, table.concat(reports, ','))
+  C.contentFiles, C.getFormId, W.getObjectByFormId = hadList, hadForm, hadGet
+  package.loaded['scripts.mp.objects'] = nil
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

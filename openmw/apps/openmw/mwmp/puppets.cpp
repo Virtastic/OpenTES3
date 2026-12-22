@@ -5,6 +5,7 @@
 #include "playersides.hpp"
 #include "itemscript.hpp"
 #include "personaldisposition.hpp"
+#include "viewhold.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1368,6 +1369,50 @@ namespace MWMP
     {
         static const bool v = std::getenv("OPENMW_MP_URL") != nullptr && std::getenv("OPENMW_MP_SYSTEM") != nullptr;
         return v;
+    }
+
+    namespace
+    {
+        ViewHolds<ESM::RefNum>& viewHolds()
+        {
+            static ViewHolds<ESM::RefNum> v;
+            return v;
+        }
+    }
+
+    void holdView(ESM::RefNum ref, bool own)
+    {
+        if (isClient() && ref.isSet())
+            viewHolds().hold(ref, own);
+    }
+
+    std::optional<bool> releaseView(ESM::RefNum ref)
+    {
+        return viewHolds().release(ref);
+    }
+
+    bool viewHeldToggle(const MWWorld::Ptr& ptr, bool on)
+    {
+        if (!viewHolds().any() || ptr.isEmpty() || !ptr.isInCell())
+            return false;
+        const ESM::RefNum ref = ptr.getCellRef().getRefNum();
+        const auto what = viewHolds().toggle(ref, on);
+        if (what == ViewHolds<ESM::RefNum>::Toggle::Free)
+            return false;
+        if (what == ViewHolds<ESM::RefNum>::Toggle::Changed)
+        {
+            ScriptNote note{ "enable", ref, on, {}, 1, cellKeyOf(*ptr.getCell()) };
+            note.mHeld = true;
+            recordScriptNote(std::move(note));
+        }
+        return true;
+    }
+
+    const bool* viewHeldState(const MWWorld::Ptr& ptr)
+    {
+        if (!viewHolds().any() || ptr.isEmpty())
+            return nullptr;
+        return viewHolds().own(ptr.getCellRef().getRefNum());
     }
 
     namespace

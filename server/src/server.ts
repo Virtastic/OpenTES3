@@ -3583,18 +3583,20 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     facts: (charId, cellKey) => playerStore.getCached(charId)?.facts?.[cellKey],
     // OT3-273: charIds = the causer, then the party members the effect applies to
     // (partyPhase.sharers). The result is the causer's write; a sharer's no-op is not a failure.
-    writeFacts: (charIds, cellKey, refKey, fact, skipPlayerId, settle = true) => {
-      const ok = charIds.map((c) => changeFact(c, cellKey, refKey,
-        fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey), skipPlayerId))[0] ?? false;
-      // The reporter already shows the effect. Seeing a world it was not written to (following
-      // an anchor it does not apply to), it goes back to that world's state of the ref.
-      const reporter = skipPlayerId !== undefined ? roster.get(skipPlayerId) : undefined;
-      const sees = reporter && reporter.system !== true ? worldCharOf(reporter, cellKey) : undefined;
-      if (settle && reporter && sees !== undefined && !charIds.includes(sees)) {
-        const theirs = factsOf(sees)?.[cellKey]?.[refKey];
-        void world.pushViewShift(reporter, cellKey, fact ? { [refKey]: fact } : {}, theirs ? { [refKey]: theirs } : {}, SHIFT_DIFF_CAP);
-      }
-      return ok;
+    writeFacts: (charIds, cellKey, refKey, fact, skipPlayerId) => charIds.map((c) => changeFact(c, cellKey, refKey,
+      fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey), skipPlayerId))[0] ?? false,
+    // The reporter already shows the effect. Seeing a world it was not written to (following an anchor it
+    // does not apply to), it goes back to that world's state of the ref, and holds it there (finding 812:
+    // the script that did it runs again on the next frame). A `held` report changed nothing on that screen.
+    settle: (ev, charIds, fact) => {
+      const reporter = roster.get(ev.fromId);
+      if (!reporter || reporter.system === true) return;
+      const { cellKey, refKey } = ev;
+      if (ev.held) { void world.settleHeld(reporter, cellKey, refKey, ev.kind === 'enable'); return; }
+      const sees = worldCharOf(reporter, cellKey);
+      if (charIds.includes(sees)) return;
+      const theirs = factsOf(sees)?.[cellKey]?.[refKey];
+      void world.pushViewShift(reporter, cellKey, fact ? { [refKey]: fact } : {}, theirs ? { [refKey]: theirs } : {}, SHIFT_DIFF_CAP);
     },
     sharers: (charId, ev) => partyPhase.sharers(charId, ev),
     clearBody: (chars, cellKey, refKey) => world.clearBody(chars, cellKey, refKey), // finding 1140
