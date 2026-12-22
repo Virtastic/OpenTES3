@@ -78,15 +78,29 @@ async function duellistsIn(ctx, c, f) {
   await c.waitFor(both, 60_000, `${c.name} sees both duellists in the pit even after the fetch`);
 }
 
-/** `c` stands in the pit and the two fight; returns 'fight' (the NPCs settled it) or 'assist'. */
+const hpNow = async (c, id) => { const r = pick(await mirror(c, 'actorProbe'), id); return typeof r?.hp === 'number' ? r.hp : null; };
+
+/** `c` stands in the pit and the two fight; returns 'fight' (the NPCs settled it) or 'assist'.
+ *  Neither one hurt after 45 s = they stand there (the ring's StartCombat of an NPC by an NPC was
+ *  lost): a FINDING, and Rothis is set on Brethas once more. */
 async function watchDuel(ctx, c, f) {
   const done = `(${stageExpr(QUEST, 70)})`;
-  const until = Date.now() + 150_000;
+  const start = Date.now(), until = start + 150_000;
+  const first = [await hpNow(c, ROTHIS), await hpNow(c, BRETHAS)];
+  let low = first, asked = false;
   while (Date.now() < until) {
     if (await c.eval(done)) return 'fight';
     if (await c.eval(deadExpr(ROTHIS))) {
       ctx.log(`  (${c.name}: Rothis lost the duel; rothisScript's OnDeath writes 70 too)`);
       return 'fight';
+    }
+    const now = [await hpNow(c, ROTHIS), await hpNow(c, BRETHAS)];
+    low = low.map((v, i) => (now[i] === null ? v : Math.min(v ?? now[i], now[i])));
+    if (!asked && Date.now() - start > 45_000 && first.some((v) => v !== null) && low.every((v, i) => first[i] === null || v >= first[i])) {
+      asked = true;
+      f.add(`Rothis and Brethas stand in the pit and do not fight for ${c.name}: health ${first.join(' and ')} at the start, never lower in 45 s`);
+      seam(ctx, c, 'Rothis set on Brethas again (StartCombat by mwscript:)');
+      await runLine(ctx, c, HALL.pit.via, `${JSON.stringify(ROTHIS)}->StartCombat ${JSON.stringify(BRETHAS)}`);
     }
     await ctx.sleep(2_000);
   }
