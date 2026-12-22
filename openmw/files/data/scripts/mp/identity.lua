@@ -692,6 +692,36 @@ function identity.bodyNow()
     nextAt.progression = 0
 end
 
+-- Finding 736: a quest line that this page did not run raised the character's own numbers (a friend's step, or a
+-- closed page's stage the outbox brought here). The record has it; put on this body in the next tick, once the record
+-- itself is on it. A connection lost before that drops it: the next record holds it.
+local raises = {}
+function identity.selfRaise(data)
+    if type(data) == 'table' and type(data.add) == 'table' then raises[#raises + 1] = data.add end
+end
+local function takeRaises()
+    if #raises == 0 or restoring or Actor.isDead(self) then return end
+    local list = raises
+    raises = {}
+    for _, add in ipairs(list) do
+        for key, n in pairs(add) do
+            if type(n) == 'number' and n > 0 then
+                pcall(function()
+                    if key == 'reputation' then
+                        local st = NPC.stats.reputation(self)
+                        st.current = math.min(255, st.current + n)
+                        return
+                    end
+                    local field, id = string.match(tostring(key), '^(%a+):(%a+)$')
+                    local stat = field == 'skills' and NPC.stats.skills[id] or field == 'attributes' and Actor.stats.attributes[id]
+                    if stat then stat(self).base = math.max(stat(self).base, math.min(100, stat(self).base + n)) end
+                end)
+            end
+        end
+    end
+    nextAt.progression = 0
+end
+
 -- Spellbook add/remove diff (the 1 s progression cadence; also from the acquisition pass when a
 -- fee is paid, finding 092). Routed through global for the same reason equipment is
 -- (mpEquipmentOut): toNet lives in the global-only record registry, and a raw local dynamic id
@@ -1436,56 +1466,60 @@ function identity.tick(now)
     end)
 
     step('identity.progression', function()
-        if baselineReady and now >= nextAt.progression then
-            nextAt.progression = now + INTERVALS.progression
-            if bodyUntil == 0 then bodyUntil = now + 1 end
-            if bodyUntil and now < bodyUntil then nextAt.progression = now + 0.1 else bodyUntil = nil end -- finding 987
-            talkedToTick()
-            local prog = snapProgression()
-            -- Finding 063: a corpse's base is missing its abilities' share; never declared.
-            local held = progressionHold > 0 or Actor.isDead(self)
-            -- Server contract (playerstate.ts parseNumberMap): the body IS the flat map.
-            local fp = fingerprint(prog.attributes)
-            if fp ~= last.progression and not held then
-                last.progression = fp
-                mp.sendEvent('PlayerAttributes', prog.attributes)
-            end
-            local sfp = fingerprint(prog.skills)
-            if sfp ~= last.skills and not held then
-                last.skills = sfp
-                mp.sendEvent('PlayerSkills', prog.skills)
-            end
-            -- OT3-278 (state F6): the selection, through global for the record registry.
-            identity.selectionTick()
-            identity.reportUi() -- OT3-469
-            local lfp = levelExtraFingerprint(prog)
-            if prog.level ~= last.level or prog.reputation ~= last.reputation or lfp ~= last.levelExtra then
-                last.level = prog.level
-                last.reputation = prog.reputation
-                last.levelExtra = lfp
-                mp.sendEvent('PlayerLevel', { level = prog.level, reputation = prog.reputation,
-                    progress = prog.progress, attributeIncreases = prog.attributeIncreases,
-                    specializationIncreases = prog.specializationIncreases, skillProgress = prog.skillProgress })
-            end
-            -- The mark, when the engine can read one; only a SET mark is sent (nothing clears one).
-            if prog.mark then
-                local mfp = fingerprint(prog.mark)
-                if mfp ~= last.mark then
-                    last.mark = mfp
-                    mp.sendEvent('PlayerMark', prog.mark)
-                end
-            end
-            identity.reportBooks() -- Skill books read (OT3-16)
-            identity.reportPowers() -- OT3-1596 (finding 132)
-            identity.corprusTick() -- OT3-1598 (finding 134)
-            identity.reportStolen() -- OT3-505
-            -- Spellbook add/remove diff on the same 1 s cadence.
-            identity.spellbookTick()
-        end
+        if baselineReady then takeRaises() end
+        if baselineReady and now >= nextAt.progression then identity.progressionTick(now) end
     end)
 
     identity.packTick(now)
     identity.effectsTick(now)
+end
+
+-- The numbers, the level, the books and the spells: each only when it is another than last time.
+function identity.progressionTick(now)
+    nextAt.progression = now + INTERVALS.progression
+    if bodyUntil == 0 then bodyUntil = now + 1 end
+    if bodyUntil and now < bodyUntil then nextAt.progression = now + 0.1 else bodyUntil = nil end -- finding 987
+    talkedToTick()
+    local prog = snapProgression()
+    -- Finding 063: a corpse's base is missing its abilities' share; never declared.
+    local held = progressionHold > 0 or Actor.isDead(self)
+    -- Server contract (playerstate.ts parseNumberMap): the body IS the flat map.
+    local fp = fingerprint(prog.attributes)
+    if fp ~= last.progression and not held then
+        last.progression = fp
+        mp.sendEvent('PlayerAttributes', prog.attributes)
+    end
+    local sfp = fingerprint(prog.skills)
+    if sfp ~= last.skills and not held then
+        last.skills = sfp
+        mp.sendEvent('PlayerSkills', prog.skills)
+    end
+    -- OT3-278 (state F6): the selection, through global for the record registry.
+    identity.selectionTick()
+    identity.reportUi() -- OT3-469
+    local lfp = levelExtraFingerprint(prog)
+    if prog.level ~= last.level or prog.reputation ~= last.reputation or lfp ~= last.levelExtra then
+        last.level = prog.level
+        last.reputation = prog.reputation
+        last.levelExtra = lfp
+        mp.sendEvent('PlayerLevel', { level = prog.level, reputation = prog.reputation,
+            progress = prog.progress, attributeIncreases = prog.attributeIncreases,
+            specializationIncreases = prog.specializationIncreases, skillProgress = prog.skillProgress })
+    end
+    -- The mark, when the engine can read one; only a SET mark is sent (nothing clears one).
+    if prog.mark then
+        local mfp = fingerprint(prog.mark)
+        if mfp ~= last.mark then
+            last.mark = mfp
+            mp.sendEvent('PlayerMark', prog.mark)
+        end
+    end
+    identity.reportBooks() -- Skill books read (OT3-16)
+    identity.reportPowers() -- OT3-1596 (finding 132)
+    identity.corprusTick() -- OT3-1598 (finding 134)
+    identity.reportStolen() -- OT3-505
+    -- Spellbook add/remove diff on the same 1 s cadence.
+    identity.spellbookTick()
 end
 
 -- The rest of identity.tick, in its order. Three functions, since a function may use 60 of this file's locals
@@ -1534,7 +1568,10 @@ function identity.packTick(now)
                 local talking = false
                 pcall(function() talking = I.UI.getMode() == 'Dialogue' end)
                 for id, before in pairs(last.acquired) do
-                    if (usedKind[id] or talking) and (counts[id] or 0) < (seen[id] or before) then usedNow = true end
+                    if (usedKind[id] or talking) and (counts[id] or 0) < (seen[id] or before) then
+                        usedNow = true
+                        if id == 'gold_001' then identity.bodyNow() end -- finding 738: the paid skill lands a frame later
+                    end
                 end
                 for id, n in pairs(counts) do
                     local before = last.acquired[id] or 0
@@ -1608,7 +1645,8 @@ function identity.packTick(now)
                 -- Finding 092: a spellmaker's fee went out here while the spell it bought waited for
                 -- the 1 s spellbook diff (and then its record's ack and one more diff): a reload in
                 -- between kept the payment and lost the spell. The book goes out with the fee.
-                if last.spells and not restoring then identity.spellbookTick() end
+                -- Finding 738: and so does the skill a trainer was paid for.
+                if last.skills and last.spells and not restoring then identity.progressionTick(now) end
             end
             if next(creditedUndeclared) ~= nil and now >= nextAt.inventory then last.inventory = nil end
             diffSend('inventory', 'PlayerInventory', snapInventory, now, function(_, snap)
@@ -1768,6 +1806,7 @@ function identity.reset()
     for _, t in pairs(tracked) do t.peer = nil; t.prev = nil; t.delta = 0; t.baseSaid = nil; t.peerB = nil; t.baseClaimAt = nil; t.baseRetries = nil end
     peerBarsAt = nil
     identity.redeclare = nil -- finding 1118
+    raises = {} -- finding 736
     identity.statesSeen = nil -- OT3-278: a new session's server counts its stamps from 0
     -- nil, NOT {}: the next pass must re-seed the baseline rather than treat the whole restored
     -- inventory as newly acquired.

@@ -1,0 +1,84 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1063 (finding 736): THE PLAYER'S OWN NUMBERS A QUEST LINE RAISES. 154 stages of Morrowind.esm add to the
+// character's reputation (the Nerevarine's +5, each Hortator's +4), a skill (Piernette's Mercantile) or an attribute
+// (Hlormar's Strength). The line runs on one page. A friend credited with the stage is past the line and never got the
+// raise; and the page that ran it tells the stage at once and the numbers a little later, or never when it closed.
+//
+// The table (phase-quests.json `raises`) says what every line that writes the stage gives. The record takes it with the
+// stage, once per line (one line can write several stages; quests.ts creditRaise keeps the ledger):
+//  - the page that said the line has it already and declares it as a total. A total that came BEFORE the stage has it in
+//    (noteRose), and nothing is added;
+//  - a friend's page, or a new page that takes over a closed one's stage, is told to add it (SelfRaise). What it
+//    declared before that is the old total, so the raise stays on top until a declaration shows it (crossing).
+import type { Player } from './players';
+
+/** 'reputation' | 'attributes:<id>' | 'skills:<id>' -> points. */
+export type Raises = Readonly<Record<string, number>>;
+type Stats = { reputation?: number; attributes?: Record<string, number>; skills?: Record<string, number> };
+
+export const RAISE_SETTLE_MS = 10_000;
+const cap = (key: string): number => (key === 'reputation' ? 255 : 100); // NpcStats; mwscript's Mod<stat> stops at 100
+
+interface State { rose: Map<string, { n: number; at: number }>; owed: { key: string; want: number; n: number; at: number }[] }
+const states = new WeakMap<Player, State>();
+const stateOf = (p: Player): State => {
+  let s = states.get(p);
+  if (!s) states.set(p, (s = { rose: new Map(), owed: [] }));
+  return s;
+};
+
+function valueOf(stats: Stats, key: string): number | undefined {
+  if (key === 'reputation') return stats.reputation;
+  const [field, id] = key.split(':') as ['attributes' | 'skills', string];
+  return stats[field]?.[id];
+}
+function put(stats: Stats, key: string, v: number): void {
+  if (key === 'reputation') { stats.reputation = v; return; }
+  const [field, id] = key.split(':') as ['attributes' | 'skills', string];
+  stats[field] = { ...stats[field], [id]: v };
+}
+
+/** A declaration raised `key` by `n` on the record. */
+export function noteRose(p: Player, key: string, n: number, now = Date.now()): void {
+  if (!(n > 0)) return;
+  const rose = stateOf(p).rose, had = rose.get(key);
+  rose.set(key, { n: (had && now - had.at < RAISE_SETTLE_MS ? had.n : 0) + n, at: now });
+}
+
+/** Adds a stage's raises to the record's numbers. `told`: the page does not have them, and is told what to add. */
+export function applyRaises(p: Player, stats: Stats, raises: Raises, told: boolean, now = Date.now()): Record<string, number> {
+  const s = stateOf(p), out: Record<string, number> = {};
+  for (const [key, n0] of Object.entries(raises)) {
+    const have = valueOf(stats, key);
+    if (have === undefined) continue; // nothing declared yet: the page's first total has it in
+    let n = n0;
+    if (!told) {
+      const r = s.rose.get(key);
+      const came = r && now - r.at < RAISE_SETTLE_MS ? Math.min(r.n, n) : 0;
+      if (r) r.n -= came;
+      n -= came;
+    }
+    const next = Math.max(have, Math.min(cap(key), have + n));
+    if (next <= have) continue;
+    put(stats, key, next);
+    out[key] = next - have;
+    if (told) s.owed.push({ key, want: next, n: next - have, at: now });
+  }
+  return out;
+}
+
+/** The total a page declares, with the raises on top that it was told to add and has not shown yet. */
+export function crossing(p: Player, key: string, declared: number, now = Date.now()): number {
+  const s = states.get(p);
+  if (!s || s.owed.length === 0) return declared;
+  let v = declared;
+  s.owed = s.owed.filter((o) => {
+    if (now - o.at >= RAISE_SETTLE_MS) return false;
+    if (o.key !== key) return true;
+    if (declared >= o.want) return false;
+    v = Math.min(cap(key), v + o.n);
+    return true;
+  });
+  return v;
+}

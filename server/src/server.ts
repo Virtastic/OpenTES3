@@ -26,6 +26,7 @@ import { setTriageDiagnostics } from './core/triage';
 import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-routes';
 import { saveSection } from './net/admin/settings-store';
 import { markServerInv } from './net/outbox'; // OT3-278
+import { applyRaises } from './core/stageraises'; // finding 736
 import { giveItem } from './core/owedgives'; // OT3-1063 findings 098, 735
 import { savedTakes, takeKey } from './core/opentakes'; // OT3-1063 finding 915
 import { orderedContent } from './net/admin/api-mods';
@@ -1876,6 +1877,19 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // The body that fights sheds it too (OT3-300's AvatarRestore cure).
       if (removed.length > 0) peerForImpl(m.cellKey)?.peer.sendEvent('AvatarRestore', { id: m.id, cure: removed });
       log('info', 'quest.stage_spells_applied', { to: m.name, questId: q, index: i, removed });
+    },
+    stageRaises: (q, i) => contentTable.effectTables?.stageRaises?.get(`${q}:${i}`), // finding 736
+    creditRaises: (p, raises, told, q, i) => {
+      let gave: Record<string, number> = {};
+      playerStore.update(p.charId, (doc) => {
+        if (!doc.stats) return;
+        const stats = { ...doc.stats };
+        gave = applyRaises(p, stats, raises, told);
+        doc.stats = stats;
+      }, 'now');
+      if (Object.keys(gave).length === 0) return;
+      if (told) p.peer.sendEvent('SelfRaise', { add: gave });
+      log('info', 'quest.stage_raises_applied', { to: p.name, questId: q, index: i, gave, told });
     },
     stageSky: (q, i) => contentTable.effectTables?.stageSky?.get(`${q}:${i}`), // finding 1000
     creditSky: (m, sky) => m7.weather.creditSky(m, sky),

@@ -23,6 +23,7 @@ import { metrics } from '../metrics';
 import { countInventory, spendPursePaid, noteBrewFell, spendBrewFell } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
 import { owedArrived, settleOwedGives } from './owedgives';
+import { crossing, noteRose } from './stageraises'; // finding 736
 import { savedTakes, takeArrived, takesDeclared } from './opentakes'; // OT3-1063 finding 915
 import { takePickedSoul } from './pickedsouls';
 import { parkLeftStates, parkedStates, spendParked } from './leftstates';
@@ -1238,6 +1239,7 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
   const budgeted = !!had && !ctx.harness && player.inChargen !== true;
   const map = parseNumberMap(body, player, field, budgeted, had);
   if (!map) return false;
+  for (const k of Object.keys(map)) if (!k.endsWith('_damage')) map[k] = crossing(player, `${field}:${k}`, map[k]!); // finding 736
   if (budgeted) {
     const nowMs = Date.now();
     const declared = (player.statDeclared ??= {})[field] ?? had;
@@ -1318,6 +1320,7 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
   // OT3-278 (F13): a RAISE is progress a world-process crash should not cost (the 45 s sweep
   // lost it); debounced, so a burst of gains is one write. Damage-only and unchanged maps sweep.
   const rose = !!had && Object.entries(map).some(([k, v]) => !k.endsWith('_damage') && v > (had[k] ?? 0));
+  if (had) for (const [k, v] of Object.entries(map)) if (!k.endsWith('_damage')) noteRose(player, `${field}:${k}`, v - (had[k] ?? 0)); // finding 736
   ctx.store.update(player.charId, (doc) => {
     doc.stats = { ...doc.stats, [field]: map };
   }, rose ? 'debounced' : 'sweep');
@@ -1580,8 +1583,9 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
   if (level === undefined || !Number.isInteger(level) || level < 1 || level > 255) return false;
   // Reputation rides along (backlog 223): a uint8 in the engine, 0..255 or refused.
   const repRaw = body.get('reputation');
-  const reputation = repRaw === undefined ? undefined : finite(repRaw);
+  let reputation = repRaw === undefined ? undefined : finite(repRaw);
   if (repRaw !== undefined && (reputation === undefined || !Number.isInteger(reputation) || reputation < 0 || reputation > 255)) return false;
+  if (reputation !== undefined) reputation = crossing(player, 'reputation', reputation); // finding 736
   // A level moves by ONE at a time in Morrowind. Several at once is not a fast player, it is
   // a declaration — same absurd-only bar as the movement envelope, same non-rejecting answer.
   const hadStats = ctx.store.getCached(player.charId)?.stats;
@@ -1659,6 +1663,7 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
   if (levelProgress && hadStats?.levelProgress && had === level) progressCheck.noteProgress(player, levelProgress.progress - hadStats.levelProgress.progress);
   // Level-up is a specced flush point. A declaration that only moved the progress counter is
   // not: it happens on every skill gain, and the sweep (or the disconnect) persists it.
+  if (repStored !== undefined && hadStats?.reputation !== undefined) noteRose(player, 'reputation', repStored - hadStats.reputation); // finding 736
   const progressOnly = had === level && (repStored === undefined || repStored === hadStats?.reputation);
   ctx.store.update(player.charId, (doc) => (doc.stats = {
     ...doc.stats, level,

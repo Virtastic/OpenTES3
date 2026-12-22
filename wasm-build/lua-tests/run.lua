@@ -26583,6 +26583,7 @@ do
     s = session(6, { pre = withStore })
     je = s.events('JournalEntry')
     check('finding 405: only the seqs above the server\'s ack are replayed', #je == 1 and je[1].index == 20 and je[1].oseq == 7)
+    check('finding 736: ...and say that this page never ran the line', je[1].stored == true)
     -- Another session moved the character past the stored tail: it is stale, never replayed.
     store = {}
     s = session(5, { pre = withStore })
@@ -33167,6 +33168,67 @@ do
   check('finding 987 wired: the ids are this engine\'s, and the player script answers',
     gl:find("for _, field in ipairs({ 'spells', 'statSpells' }) do", 1, true) ~= nil
     and pl:find('MP_BodyNow = function() identity.bodyNow() end', 1, true) ~= nil)
+end
+
+-- OT3-1063 findings 736 and 738: THE CHARACTER'S OWN NUMBERS. What a friend's quest line raises is put on this body once
+-- and told as a total; the skill a trainer was paid for goes out with the gold.
+print('identity.lua -- a quest line\'s raise, and the skill that was paid for (findings 736, 738)')
+do
+  fresh()
+  package.loaded['scripts.mp.shared'] = nil
+  env = stubs.install({})
+  local rep = { current = 7 }
+  env.types.NPC.stats.reputation = function() return rep end
+  env.skills.longblade = { base = 30, current = 30, damage = 0, progress = 0 }
+  env.skills.axe = { base = 100, current = 100, damage = 0, progress = 0 }
+  env.setInventory({ { recordId = 'gold_001', count = 300 } })
+  local identity = require('scripts.mp.identity')
+  local function sent(name)
+    local n, body = 0, nil
+    for _, c in ipairs(env.calls.events) do if c.name == name then n, body = n + 1, c.body end end
+    return n, body
+  end
+  identity.selfRaise({ add = { reputation = 5 } })
+  identity.tick(9)
+  check('finding 736: not before the record is on this body', rep.current == 7)
+  identity.markBaselineReady()
+  identity.tick(10)
+  check('finding 736: ...then once', rep.current == 12, tostring(rep.current))
+  env.calls.events = {}
+  identity.selfRaise({ add = { ['skills:longblade'] = 1, ['attributes:strength'] = 2, ['skills:axe'] = 1, ['skills:nothing'] = 1, reputation = 1 } })
+  local str = env.attrs.strength.base
+  identity.tick(10.05)
+  check('finding 736: skill, attribute and reputation, and never past 100', env.skills.longblade.base == 31 and env.attrs.strength.base == str + 2
+    and env.skills.axe.base == 100 and rep.current == 13)
+  local _, sk = sent('PlayerSkills')
+  local _, lv = sent('PlayerLevel')
+  check('finding 736: ...and told in the same tick', sk and sk.longblade == 31 and lv and lv.reputation == 13)
+  identity.tick(11.2)
+  check('finding 736: nothing twice', rep.current == 13 and env.skills.longblade.base == 31)
+  identity.selfRaise({ add = { reputation = 5 } })
+  identity.reset()
+  identity.markBaselineReady()
+  identity.tick(20)
+  check('finding 736: a connection lost before it was put on: the next record has it', rep.current == 13, tostring(rep.current))
+  check('finding 736 wired', io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a'):find("toPlayer('MP_SelfRaise', data)", 1, true) ~= nil
+    and io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a'):find('MP_SelfRaise = function(data) identity.selfRaise(data) end', 1, true) ~= nil)
+
+  -- 738. The trainer: the skill and the gold in one frame, 0.3 s after the numbers were last looked at.
+  env.calls.events = {}
+  env.skills.longblade.base = 32
+  env.setInventory({ { recordId = 'gold_001', count = 180 } })
+  identity.tick(20.3)
+  local at, fee
+  for i, c in ipairs(env.calls.events) do
+    if c.name == 'PlayerSkills' then at = i elseif c.name == 'mpInventoryOut' then fee = i end
+  end
+  check('finding 738: the trained skill goes out before the gold, in the same frame', at and fee and at < fee, tostring(at) .. '/' .. tostring(fee))
+  env.calls.events = {}
+  env.setInventory({ { recordId = 'gold_001', count = 60 } })
+  identity.tick(21.5)
+  env.skills.longblade.base = 33 -- the skill's own event ran a frame after the gold
+  identity.tick(21.65)
+  check('finding 738: ...or a frame later', (sent('PlayerSkills')) == 1, tostring((sent('PlayerSkills'))))
 end
 
 -- OT3-1063 finding 556: A RECONNECT TOOK BACK WHAT THE PLAYER HAD JUST LEARNED. The link dies silently

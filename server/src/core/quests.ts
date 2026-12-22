@@ -304,6 +304,10 @@ export interface QuestCtx {
   /** Finding 1261: PCVampire or VampClan was stored for this character. */
   vampireChanged?(player: Player): void;
   creditSpells?(m: Player, add: readonly string[], remove: readonly string[], questId: string, idx: number): void;
+  /** Finding 736: what the stage's writer adds to the player's reputation, attributes and skills with it, and the hook
+   *  that puts it on the record. `told`: this character's page did not run the line, and is told. */
+  stageRaises?(questId: string, idx: number): Readonly<Record<string, number>> | undefined;
+  creditRaises?(p: Player, raises: Readonly<Record<string, number>>, told: boolean, questId: string, idx: number): void;
   /** Finding 1000: the sky the stage's writer gives a region with it (C3_DestroyDagoth 20 ends the blight storms over
    *  Red Mountain), and the hook that makes it a member's own. */
   stageSky?(questId: string, idx: number): readonly SkyRow[] | undefined;
@@ -1472,6 +1476,7 @@ export class Quests {
     if (!regressing) {
       const sp = this.ctx.stageSpells?.(questId.toLowerCase(), idx);
       if (sp && (sp.add.length > 0 || sp.remove.length > 0)) this.ctx.creditSpells?.(player, sp.add, sp.remove, questId, idx);
+      this.creditRaise(player, questId, idx, body.get('stored') === true); // finding 736
       this.creditParty(player, questId, idx, speaker, current);
     }
   }
@@ -1910,6 +1915,7 @@ export class Quests {
         this.ctx.creditSpells?.(m, sp.add, sp.remove, questId, idx);
         log('info', 'quest.party_credit_spells', { questId, index: idx, to: m.name, add: [...sp.add], remove: [...sp.remove] });
       }
+      this.creditRaise(m, questId, idx, true); // finding 736
       // Finding 1000: EndGame ran on the writer's engine only, and a script's sky is the character's own: the friend's
       // journal said the Blight was over and the blight storms over Red Mountain never ended for them.
       const sky = this.ctx.stageSky?.(ql, idx);
@@ -1937,6 +1943,20 @@ export class Quests {
       }
       log('info', 'quest.party_credit', { questId, index: idx, from: player.name, to: m.name });
     }
+  }
+
+  /** Finding 736: the reputation or the skill the line gives (A2_6_Incarnate 50's +5), once per line, on the ledger the
+   *  items use (096): Athyn Sarethi's one line writes B5_RedoranHort 50 and B8_MeetVivec 1, and the page may close (and
+   *  the second stage be replayed by the next one) between the two. */
+  private creditRaise(p: Player, questId: string, idx: number, told: boolean): void {
+    const q = questId.toLowerCase();
+    const raises = this.ctx.stageRaises?.(q, idx);
+    if (!raises) return;
+    const writers = this.ctx.stageWriters?.(q, idx)?.filter((w) => w.length > 0) ?? [];
+    const keys = (writers.length > 0 ? writers : [`stage:${q}:${idx}`]).map((w) => `${w}|raise`);
+    if (keys.some((k) => this.ctx.players.getCached(p.charId)?.creditedItems?.includes(k))) return;
+    this.ctx.players.update(p.charId, (doc) => { doc.creditedItems = [...(doc.creditedItems ?? []), ...keys].slice(-MAX_CREDITED_ITEMS); }, 'now');
+    this.ctx.creditRaises?.(p, raises, told, questId, idx);
   }
 
   /** OT3-1063 (finding 112): the stages strictly between `have` and `idx` that party credit never
