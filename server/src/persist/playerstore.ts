@@ -366,7 +366,7 @@ export interface PlayerDoc {
   /** OT3-278: quest items this character already has from a body: "cellKey|refKey|itemId" (capped). */
   questLoot?: string[];
   /** OT3-337: quest items from a body this character is owed (core/questloot.ts), paid when due. */
-  questLootOwed?: { cell: string; ref: string; items: string[]; due: number }[];
+  questLootOwed?: { cell: string; ref: string; items: string[]; due: number; rec?: string }[]; // rec (finding 1389): whose body; an older server ignores it
   // Backlog 51: dialogue topics learned, re-added at join (a topic is journal knowledge and
   // follows the journal's doc). Capped; never unlearned.
   topics?: string[];
