@@ -15,8 +15,8 @@
 //   2. RELOG. Both log out (the copy ends, nobody holds it) and come back in fresh browsers, A
 //      first: resumed for A, and it walks again.
 //   3. SERVER RESTART (SIGTERM, a deploy; the server's own peer comes back with it). Both redial by
-//      themselves: resumed for whichever came back first, and that one is led all the way: he
-//      stands within 400 u of the destination on BOTH screens.
+//      themselves: resumed, and the one A's copy follows is led all the way: he stands within
+//      400 u of the destination on BOTH screens (B, near A, sees A's world).
 // Before 94c3ab935 no phase.escort_resumed exists and beat 1 stops there.
 // RETAIL DATA + the managed sim peer + an engine with TEST_HOOKS (dlg, escort, snapto, mwscript).
 // Written without a run.
@@ -171,8 +171,11 @@ export default async function run(ctx) {
   await snap(a, home.x + 80, home.y, home.z + 8);
   await snap(b, home.x + 80, home.y + 120, home.z + 8);
   await waitSaid(ctx, 'phase.escort_resumed', since, () => true, 60_000, 'the server restarted (finding 414)');
-  const last = said(ctx, 'phase.escort', since).at(-1);
-  const lead = last?.player === await idOf(b) ? b : a;
+  // Each has a wait of their own: back in the same sweep they share one escort (members 2), else each
+  // gets one. B, near A, sees the party leader A's world, so the copy both see is the one A is in.
+  const idA = await idOf(a);
+  const last = await waitSaid(ctx, 'phase.escort', since, (e) => e.player === idA || e.members === 2, 60_000, 'A is back in the escort after the restart');
+  const lead = last.player === idA ? a : b;
   const other = lead === a ? b : a;
   ctx.log(`after the restart he leads ${lead.name}: ${JSON.stringify(last)}`);
   const end = await led(ctx, lead, 180_000, (left) => left < 400);
