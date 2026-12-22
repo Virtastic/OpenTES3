@@ -715,14 +715,14 @@ local avatarPhase = {} -- playerId -> phase key for the cell they are in
 -- friend's avatar fought a body their client was never shown. The server tags the spawn
 -- `own:<world>` (mpQuestSpawn) and, while that world has one, names the same key for every avatar
 -- that sees it (AvatarOwn); the engine lets only those two meet (mwmp/phases.hpp).
-local avatarOwn = {} -- playerId -> 'own:<charId>' while their world has a private spawn
+local avatarOwn = {} -- playerId -> { 'own:<charId>', ... } of the private spawns in their world (finding 704: more than one)
 local function applyAvatarPhase(id)
     if not (mp.isSystem() and mp.setRefPhases) then return end
     local p = puppets[id]
     if not (p and p.obj:isValid()) then return end
     local key = avatarPhase[id]
     local keys = key and { key } or {}
-    if avatarOwn[id] then keys[#keys + 1] = avatarOwn[id] end
+    for _, own in ipairs(avatarOwn[id] or {}) do keys[#keys + 1] = own end
     pcall(mp.setRefPhases, p.obj, keys)
 end
 local function noteAvatarPhase(id, key)
@@ -2219,7 +2219,11 @@ local eventHandlers = {
     -- Finding 120: the private-spawn key of the world this avatar sees ('' = none).
     MP_AvatarOwn = function(data)
         if not (mp.isSystem() and data and data.id) then return end
-        avatarOwn[data.id] = (type(data.own) == 'string' and data.own ~= '') and data.own or nil
+        local own = {}
+        for _, k in ipairs(type(data.own) == 'table' and data.own or { data.own }) do
+            if type(k) == 'string' and k ~= '' then own[#own + 1] = k end
+        end
+        avatarOwn[data.id] = #own > 0 and own or nil
         applyAvatarPhase(data.id)
     end,
 

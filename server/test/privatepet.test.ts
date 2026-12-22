@@ -21,6 +21,12 @@ test('finding 270: any other private spawn is swept as before', () => {
   assert.equal(privateSpawnSweep(spawn, undefined, new Set(['a']), TTL - 1, TTL, undefined), undefined);
   assert.equal(privateSpawnSweep(spawn, 'a', new Set(['a']), 1, TTL, undefined), 'owner_left');
   assert.equal(privateSpawnSweep(spawn, undefined, new Set(), 1, TTL, undefined), 'owner_left');
+  // Finding 704: a party follower's spawn goes when both the leader and the follower have
+  const theirs = { charId: 'a', at: 0, by: 'b' };
+  assert.equal(privateSpawnSweep(theirs, 'a', new Set(['b']), 1, TTL, undefined), undefined);
+  assert.equal(privateSpawnSweep(theirs, 'b', new Set(['a']), 1, TTL, undefined), undefined);
+  assert.equal(privateSpawnSweep(theirs, 'b', new Set(['b']), 1, TTL, undefined), 'owner_left');
+  assert.equal(privateSpawnSweep(theirs, 'b', new Set(), TTL + 1, TTL, 'b'), undefined, 'their pet waits for them');
   // following SOMEONE ELSE (a friend's claim) keeps no exemption
   assert.equal(privateSpawnSweep(spawn, undefined, new Set(['a']), TTL + 1, TTL, 'b'), 'timeout');
 });
@@ -28,7 +34,7 @@ test('finding 270: any other private spawn is swept as before', () => {
 test('finding 270 wired: the sweep reads the follow claim, and expireFollows keeps an own pet', () => {
   const src = readFileSync(new URL('../src/core/worldstate.ts', import.meta.url), 'utf8');
   srcMatch(src, /privateSpawnSweep\(s, gone, online, now, WorldState\.PRIVATE_SPAWN_TTL_MS, this\.followedBy\.get\(key\)\?\.charId, /);
-  srcMatch(src, /if \(this\.privateSpawns\.get\(key\)\?\.charId === f\.charId\) continue;/);
+  srcMatch(src, /if \(this\.privateSpawnAsker\(key\) === f\.charId\) continue;/);
 });
 
 // Finding 271: the follow claim finding 270 reads was never filed. The buyer's client reports its
@@ -39,6 +45,9 @@ test('finding 271: only the owner may claim its own private spawn without a conv
   assert.equal(ownPrivateSpawnClaim({ charId: 'a' }, 'a'), true);
   assert.equal(ownPrivateSpawnClaim({ charId: 'a' }, 'b'), false);
   assert.equal(ownPrivateSpawnClaim(undefined, 'a'), false);
+  // Finding 704: bought by a party follower, it stands in the leader's world and is the buyer's.
+  assert.equal(ownPrivateSpawnClaim({ charId: 'a', by: 'b' }, 'b'), true);
+  assert.equal(ownPrivateSpawnClaim({ charId: 'a', by: 'b' }, 'a'), false);
 });
 
 test('finding 271 wired: followClaim admits the owner\'s claim and never forks its pet', () => {

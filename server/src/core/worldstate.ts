@@ -547,11 +547,12 @@ export function actorStreamed(p: Pick<Player, 'system' | 'inChargen'>): boolean 
  *  Finding 636: and a LIVING spawn its owner's quest counts (`countedAlive`): hunterScript adds one
  *  to `huntercount` for the Skaal hunter it places, the hunter's OnDeath takes it back and BM_Ceremony2
  *  waits for zero. The count is saved with the character, so the hunter waits for them too. */
-export function privateSpawnSweep(s: { charId: string; at: number }, gone: string | undefined, online: ReadonlySet<string>,
+export function privateSpawnSweep(s: { charId: string; at: number; by?: string }, gone: string | undefined, online: ReadonlySet<string>,
   now: number, ttlMs: number, followCharId: string | undefined, countedAlive = false): 'owner_left' | 'timeout' | undefined {
-  if (followCharId !== undefined && followCharId === s.charId) return undefined;
+  if (followCharId !== undefined && followCharId === (s.by ?? s.charId)) return undefined;
   if (countedAlive) return now - s.at > COUNTED_SPAWN_TTL_MS ? 'timeout' : undefined;
-  if (s.charId === gone || !online.has(s.charId)) return 'owner_left';
+  const here = (c: string | undefined): boolean => c !== undefined && c !== gone && online.has(c);
+  if (!here(s.charId) && !here(s.by)) return 'owner_left';
   return now - s.at > ttlMs ? 'timeout' : undefined;
 }
 
@@ -560,15 +561,23 @@ const COUNTED_SPAWN_TTL_MS = 60 * 24 * 3600_000;
 
 /** OT3-1063 finding 271: may this character claim the follow of this private spawn without a
  *  conversation with it? Only its own (a pet its PlaceAtPC bought: nobody else can see it). */
-export function ownPrivateSpawnClaim(s: { charId: string } | undefined, charId: string): boolean {
-  return s !== undefined && s.charId === charId;
+export function ownPrivateSpawnClaim(s: { charId: string; by?: string } | undefined, charId: string): boolean {
+  return s !== undefined && (s.by ?? s.charId) === charId;
+}
+
+/** OT3-1063 finding 704: is this private spawn in the world of `viewChar` (viewerOf)? It stands in the
+ *  world its asker saw (finding 120: a party follower's is the leader's) AND in the asker's own (`by`):
+ *  when the leader went, the hunters a follower's own script placed and counts, their pet, their
+ *  assassin were gone for them, with nothing to bring them back. */
+export function spawnInWorld(s: { charId: string; by?: string }, viewChar: string | undefined): boolean {
+  return viewChar !== undefined && (s.charId === viewChar || s.by === viewChar);
 }
 
 /** OT3-278: a cell body for one human viewer: another character's private spawns left out
  *  (`viewChar` = the character whose world they see). The same object when the cell has none. */
 export function withoutPrivateSpawns(body: Record<string, JsLike>, doc: CellDoc, viewChar: string | undefined,
   viewPhase?: string): Record<string, JsLike> {
-  const hidden = Object.values(doc.placed).filter((p) => (p.owner !== undefined && p.owner.charId !== viewChar)
+  const hidden = Object.values(doc.placed).filter((p) => (p.owner !== undefined && !spawnInWorld(p.owner, viewChar))
     || (p.phases !== undefined && viewPhase !== undefined && !p.phases.includes(viewPhase))); // OT3-805
   if (hidden.length === 0) return body;
   const gone = new Set(hidden.map((p) => p.netId));
@@ -2286,7 +2295,7 @@ export class WorldState {
     if (refKey.charCodeAt(0) === 110 /* n */ && isGhostNetRef(refKey)) return false; // OT3-274: a ghost is nobody's to touch
     if (refKey.charCodeAt(0) === 110 /* n */ && this.privateSpawns.size > 0) { // OT3-278: another character's private spawn
       const own = this.privateSpawns.get(refKey);
-      if (own && this.viewerOf(p, cellKey) !== own.charId) return false;
+      if (own && !spawnInWorld(own, this.viewerOf(p, cellKey))) return false;
     }
     if (refKey.charCodeAt(0) === 110 /* n */) { // OT3-805: a phase spawn is in its phases only
       const phases = this.cells.getCached(cellKey)?.placed[refKey]?.phases;
@@ -3328,7 +3337,7 @@ export class WorldState {
       if (!this.followStale(f)) continue;
       // Finding 270: a private spawn following its own character (a pet bought from Rerlas Mon)
       // is nobody else's to free: it waits for its owner, as in single player.
-      if (this.privateSpawns.get(key)?.charId === f.charId) continue;
+      if (this.privateSpawnAsker(key) === f.charId) continue;
       this.followedBy.delete(key);
       await this.storeFollow(f.cellKey, key);
       if (f.follow >= 0) this.ghosts.release(f.follow, 'follow', key); // OT3-274
@@ -3380,7 +3389,8 @@ export class WorldState {
     o.set(charId, recordId, at);
   }
   /** Finding 481, every sim-peer pass: a character back at the spot of a target they still have to
-   *  kill, whose body is gone, gets it placed again as their script placed it: private, by the holder. */
+   *  kill, whose body is gone, gets it placed again as their script placed it: private, by the holder,
+   *  in the world they see (finding 704: with a party, the leader's; one body there is enough). */
   private restoreOwedSpawns(): void {
     const o = this.owedSpawns;
     if (!o || !this.privateScriptSpawns) return;
@@ -3390,23 +3400,25 @@ export class WorldState {
       if (!all) continue;
       for (const [recordId, at] of Object.entries(all)) {
         if (o.killed(p.charId, recordId)) { o.set(p.charId, recordId, undefined); continue; }
-        if (!cellsVisible(p.cellKey, at.cellKey) || this.viewerOf(p, at.cellKey) !== p.charId) continue;
+        if (!cellsVisible(p.cellKey, at.cellKey)) continue;
+        const world = this.viewerOf(p, at.cellKey) ?? p.charId;
         this.enqueue(async () => {
           const doc = await this.cells.get(at.cellKey);
           for (const [k, pl] of Object.entries(doc.placed)) { // still standing since before a restart
-            if (pl.owner?.charId === p.charId && pl.recordId.toLowerCase() === recordId && !this.privateSpawns.has(k)) {
-              this.privateSpawns.set(k, { cellKey: at.cellKey, charId: p.charId, ownerId: p.id, at: pl.owner.at, recordId });
+            if (pl.owner && spawnInWorld(pl.owner, world) && pl.recordId.toLowerCase() === recordId && !this.privateSpawns.has(k)) {
+              this.privateSpawns.set(k, { cellKey: at.cellKey, charId: pl.owner.charId, ownerId: p.id, at: pl.owner.at, recordId,
+                ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}) });
             }
           }
-          if ([...this.privateSpawns.values()].some((s) => s.charId === p.charId && s.recordId === recordId)) return;
+          if ([...this.privateSpawns.values()].some((s) => spawnInWorld(s, world) && s.recordId === recordId)) return;
           const now = Date.now();
-          const asked = this.privateAsks.get(`${at.cellKey}|${recordId}`)?.some((a) => a.charId === p.charId && now - a.at < 60_000);
+          const asked = this.privateAsks.get(`${at.cellKey}|${recordId}`)?.some((a) => spawnInWorld(a, world) && now - a.at < 60_000);
           const holder = this.authority.holderOf(at.cellKey);
           const to = holder === undefined ? undefined : this.roster.get(holder);
           if (asked || to?.system !== true || p.inWorld !== true) return;
           this.notePrivateAsk(p, at.cellKey, recordId, 1);
           to.peer.sendEvent('QuestSpawn', { recordId, cellKey: at.cellKey, x: at.x, y: at.y, z: at.z, count: 1, forId: p.id,
-            private: true, phase: WorldState.ownKey(p.charId) });
+            private: true, phase: WorldState.ownKey(world) });
           log('info', 'world.owed_spawn_restored', { recordId, cellKey: at.cellKey, by: p.name });
         }, at.cellKey);
       }
@@ -3417,12 +3429,22 @@ export class WorldState {
   /** Finding 120 (OT3-1584): the peer tag a private spawn of `world` stands under; the avatars
    *  that see that world carry it too while it has one (reconcileOwnTags), and nobody else. */
   static ownKey(world: string): string { return `own:${world}`; }
-  private ownSent = new Map<number, string>(); // playerId -> the own key last sent to the peers
+  private ownSent = new Map<number, string>(); // playerId -> the own keys last sent to the peers, one per line
   private ownPeers = '';
   /** Finding 120: every human whose world (viewerOf, in their cell) has a live private spawn is
-   *  tagged with that world's own key on the sim peer; the rest are untagged. Only changes go out. */
+   *  tagged with that world's own key on the sim peer; the rest are untagged. Only changes go out.
+   *  Finding 704: a spawn stands under the key of the world it was asked in and is in its asker's own
+   *  world too (spawnInWorld), so a world can need more than one key: then `own` is a list. */
   reconcileOwnTags(): void {
-    const worlds = new Set([...this.privateSpawns.values()].map((s) => s.charId));
+    const keys = new Map<string, Set<string>>(); // world -> the own keys of the spawns in it
+    for (const s of this.privateSpawns.values()) {
+      for (const w of [s.charId, s.by]) {
+        if (w === undefined) continue;
+        let k = keys.get(w);
+        if (!k) keys.set(w, (k = new Set()));
+        k.add(WorldState.ownKey(s.charId));
+      }
+    }
     const all = this.roster.inWorld();
     const peers = all.filter((p) => p.system === true);
     // A peer that (re)joined has no tags: everything is told again.
@@ -3433,10 +3455,11 @@ export class WorldState {
       if (p.system === true) continue;
       seen.add(p.id);
       const w = p.cellKey ? this.viewerOf(p, p.cellKey) : undefined;
-      const want = w !== undefined && worlds.has(w) ? WorldState.ownKey(w) : '';
+      const list = [...((w !== undefined && keys.get(w)) || [])].sort();
+      const want = list.join('\n');
       if ((this.ownSent.get(p.id) ?? '') === want) continue;
       if (want) this.ownSent.set(p.id, want); else this.ownSent.delete(p.id);
-      for (const peer of peers) peer.peer.sendEvent('AvatarOwn', { id: p.id, own: want });
+      for (const peer of peers) peer.peer.sendEvent('AvatarOwn', { id: p.id, own: list.length > 1 ? list : want });
     }
     for (const id of [...this.ownSent.keys()]) if (!seen.has(id)) this.ownSent.delete(id);
   }
@@ -3482,8 +3505,8 @@ export class WorldState {
       const why = privateSpawnSweep(s, gone, online, now, WorldState.PRIVATE_SPAWN_TTL_MS, this.followedBy.get(key)?.charId, counted);
       if (!why) continue;
       // Finding 481: a target they still have to kill is not taken away under their eyes.
-      if (why === 'timeout' && this.spawnOwed(s.charId, s.recordId)
-        && this.roster.inWorld().some((p) => p.charId === s.charId && cellsVisible(p.cellKey, s.cellKey))) continue;
+      if (why === 'timeout' && this.roster.inWorld().some((p) => p.system !== true && cellsVisible(p.cellKey, s.cellKey)
+        && spawnInWorld(s, this.viewerOf(p, s.cellKey)) && this.spawnOwed(p.charId, s.recordId))) continue;
       this.privateSpawns.delete(key);
       n++;
       metrics.privateSpawns.inc({ result: why });
@@ -5166,6 +5189,9 @@ export class WorldState {
       for (const [k, v] of this.recentScriptSpawns) if (now - v.at > WorldState.SCRIPT_SPAWN_DEDUPE_MS) this.recentScriptSpawns.delete(k);
       const first = this.recentScriptSpawns.get(dupKey);
       if (first && first.by !== player.id) {
+        // Finding 704: the one body serves the party, but this friend's script has asked for the only
+        // time it ever will: a target their own quest needs dead is owed to them as well.
+        if (isPrivate) this.noteOwedSpawn(player.charId, recordId.toLowerCase(), { cellKey, x, y, z });
         log('debug', 'world.actor_spawn_deduped', { recordId, cellKey, by: player.name });
         return;
       }
@@ -5343,7 +5369,7 @@ export class WorldState {
     if (owner) {
       this.privateSpawns.set(netRefKey(netId), { cellKey, charId: owner.charId, ownerId: owner.id, at: Date.now(), recordId: recordId.toLowerCase(),
         ...(owner.by !== undefined ? { by: owner.by } : {}) });
-      if (ownKey === undefined) this.noteOwedSpawn(owner.charId, recordId.toLowerCase(), { cellKey, x, y, z }); // finding 481; not its summons
+      if (ownKey === undefined) this.noteOwedSpawn(owner.by ?? owner.charId, recordId.toLowerCase(), { cellKey, x, y, z }); // finding 481; not its summons
       metrics.privateSpawns.inc({ result: 'placed' });
       this.reconcileOwnTags(); // finding 120: its world's avatars meet it from now
     }
@@ -5354,7 +5380,7 @@ export class WorldState {
     const { byAccount: _owner, owner: _private, phases: _phases, stolen: _stolen, engine: _engine, ...wire } = placed;
     // A private spawn is shown to its owner's world only (them, party members following them);
     // OT3-805: a phase spawn to the viewers of its phases only.
-    this.relayCell(cellKey, 'ObjectPlace', wire, owner ? (p) => p.system !== true && this.viewerOf(p, cellKey) !== owner.charId
+    this.relayCell(cellKey, 'ObjectPlace', wire, owner ? (p) => p.system !== true && !spawnInWorld(owner, this.viewerOf(p, cellKey))
       : phases ? (p) => p.system !== true && !phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE) : undefined);
     log('info', 'world.spawn', { netId, recordId, cellKey, by: player.name, ...(phases ? { phases } : {}) });
   }

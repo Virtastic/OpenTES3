@@ -30453,6 +30453,17 @@ do
     h:find('mp.isSystem()', 1, true) ~= nil and h:find('applyAvatarPhase(data.id)', 1, true) ~= nil, h)
   check('finding 120: a leaving player\'s own key is forgotten',
     g:find('avatarPhase[data.id] = nil\n        avatarOwn[data.id] = nil', 1, true) ~= nil)
+  -- Finding 704: the server names a list when a world's private spawns stand under several keys.
+  local env = { type = type, ipairs = ipairs, pcall = pcall, tags = {}, puppets = { [7] = { obj = { isValid = function() return true end } } } }
+  env.mp = { isSystem = function() return true end, setRefPhases = function(_, keys) env.tags = keys end }
+  local src = 'local avatarPhase, avatarOwn = { [7] = "k1" }, {}\nlocal function applyAvatarPhase(id)' .. apply
+    .. '\nend\nreturn function(data)' .. h .. '\nend'
+  local fn = assert((loadstring or load)(src))
+  if setfenv then setfenv(fn, env) else fn = assert(load(src, 'avatarOwn', 't', env)) end
+  local handle = fn()
+  local function tagsFor(own) handle({ id = 7, own = own }); return table.concat(env.tags, ' ') end
+  check('finding 704: one own key, several, and none', tagsFor('own:a') == 'k1 own:a'
+    and tagsFor({ 'own:a', 'own:b' }) == 'k1 own:a own:b' and tagsFor('') == 'k1', tagsFor({ 'own:a', 'own:b' }))
 end
 
 -- Finding 121: a private spawn's own:<world> key never blocks its pose stream in a phased cell.
