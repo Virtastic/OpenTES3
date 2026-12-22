@@ -19,7 +19,7 @@ export const rendererBlock = (name: string): string => {
 const block = rendererBlock;
 
 export function adapter(features: string[], info: Record<string, unknown> = { vendor: 'nvidia', architecture: 'ampere' }) {
-  return { features: new Set(features), info };
+  return { features: new Set(features), info, requestDevice: async () => ({ lost: new Promise(() => {}), destroy() {} }) };
 }
 export const gpu = (a: unknown) => ({ requestAdapter: async () => a });
 export const HW = () => gpu(adapter(['texture-compression-bc']));

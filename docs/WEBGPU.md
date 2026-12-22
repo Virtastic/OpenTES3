@@ -223,6 +223,14 @@ makes the canvas height a multiple of 128 for that browser (`localStorage opente
 loss the retry did not cure goes on to `omwWebGpuFail`, and only that one can be remembered for 14 days;
 one that follows an out-of-memory (`rt-oom-lost`) never is.
 
+**The GPU needs a moment after a loss (OT3-2078, finding 820).** While the browser restarts its GPU process,
+`requestAdapter` answers null and `requestDevice` is refused or gives a device that is lost already. A page load
+within 2 minutes of a loss (or after a start that killed the tab) therefore asks until a device really works, up to
+four more times over 7.5 s (`omwWebGpuProbeBack`, `[renderer] the GPU is not back yet (<reason>): asking again in N
+ms`); any other load asks once and makes no device. The engine tries a refused start four times in all, with a fresh
+adapter each time (one adapter gives one device) and the last time without the optional features that have
+another path (`wg_adapter.hpp startAgain`, `[gpu] start refused (...)`); only then does the page hear `start-failed`.
+
 **Failure while running (OT3-255, 2026-11-27): one path, `omwWebGpuFail(why)`.** Every other way a
 WebGPU run can break after the page chose it sends the tab back to WebGL2 without ending the game:
 

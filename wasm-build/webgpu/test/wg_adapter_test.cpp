@@ -52,8 +52,29 @@ static void textureLimit()
     CHECK(wantedMaxTexture2D(16384) >= 9144);
 }
 
+// Finding 820: a refused device is asked for again, with a fresh adapter each time, the last time without
+// the optional features; then the page falls back.
+static void startRetry()
+{
+    int total = 0;
+    for (int failed = 1; failed < kStartTries; ++failed)
+    {
+        const StartRetry r = startAgain(failed);
+        CHECK(r.again);
+        CHECK(r.delayMs >= 200); // the GPU process needs a moment
+        CHECK(r.plain == (failed == kStartTries - 1));
+        total += r.delayMs;
+    }
+    CHECK(kStartTries >= 3);
+    CHECK(total <= 4000); // behind the loading screen, never a long wait
+    CHECK(!startAgain(kStartTries).again);
+    CHECK(!startAgain(99).again);
+    CHECK(startAgain(0).again); // nothing failed yet: never "give up"
+}
+
 int main()
 {
+    startRetry();
     textureLimit();
     hardware();
     software();

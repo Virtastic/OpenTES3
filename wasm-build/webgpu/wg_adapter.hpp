@@ -85,4 +85,23 @@ namespace omw::wg::adapter
             return kDefaultMaxTexture2D;
         return adapterMax < kWantMaxTexture2D ? adapterMax : kWantMaxTexture2D;
     }
+
+    // Finding 820: a start the GPU process refused (no adapter, no device, or one lost before its first
+    // frame: it is restarting after a crash, or one feature's code would not load) is tried again, each
+    // time with a fresh adapter (one adapter gives one device), and the last time without the optional
+    // features. failed: starts refused so far.
+    struct StartRetry
+    {
+        bool again = false;
+        int delayMs = 0;
+        bool plain = false; // only the features the engine has no other way for
+    };
+    constexpr int kStartTries = 4;
+    inline StartRetry startAgain(int failed)
+    {
+        if (failed >= kStartTries)
+            return {};
+        const int n = failed < 1 ? 1 : failed;
+        return { true, 250 * n * n, n == kStartTries - 1 }; // 250, 1000, 2250 ms
+    }
 }

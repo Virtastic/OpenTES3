@@ -61,9 +61,10 @@ test('engine and page require and offer the same adapter features', opts, () => 
   const html = read('play', 'index.html');
   const feat = /var OMW_GPU_FEATURES = \{\s*required: \[([^\]]*)\],\s*optional: \[([^\]]*)\]/.exec(html)!;
   const list = (x: string) => [...x.matchAll(/'([a-z0-9-]+)'/g)].map((m) => m[1]);
-  const engine = [...cpp.matchAll(/\{ WGPUFeatureName_\w+, "([a-z0-9-]+)", (true|false) \}/g)].map((m) => [m[1], m[2] === 'true'] as const);
+  const engine = [...cpp.matchAll(/\{ WGPUFeatureName_\w+, "([a-z0-9-]+)", (true|false), (true|false) \}/g)].map((m) => [m[1], m[2] === 'true', m[3] === 'true'] as const);
   assert.deepEqual(engine.filter(([, req]) => req).map(([n]) => n), list(feat[1]!));
   assert.deepEqual(engine.filter(([, req]) => !req).map(([n]) => n), list(feat[2]!));
+  assert.ok(engine.every(([, req, plain]) => plain || !req), 'a required feature is asked for on the last try too (finding 820)');
   // The surface selector the engine uses is the attribute the page sets.
   srcMatch(cpp, /canvas\[data-omw-surface=\\"webgpu\\"\]/);
   srcMatch(html, /main\.setAttribute\('data-omw-surface', 'webgpu'\)/);

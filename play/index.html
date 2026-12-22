@@ -2234,7 +2234,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // Asks the browser for a WebGPU adapter and checks it against OMW_GPU_FEATURES. Never throws.
  // The engine requests its OWN adapter and device (WG4) and checks it by the same rule
  // (omwWebGpuEngineAdapter); this one is only for the decision.
- function omwWebGpuProbe(gpu, features, allowSoftware){
+ // needDevice: make a device too and give it back (omwWebGpuProbeBack); reason 'no-device' when it is refused
+ // or lost already (Chrome fulfils requestDevice with a dead device rather than rejecting).
+ function omwWebGpuProbe(gpu, features, allowSoftware, needDevice){
    var done = function(r){ return Promise.resolve(r); };
    if (!gpu || typeof gpu.requestAdapter !== 'function') return done({ ok: false, reason: 'no-navigator-gpu' });
    var p;
@@ -2258,8 +2260,33 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      if (missing.length) { r.ok = false; r.reason = 'missing-feature:' + missing.join(','); }
      else if (missingWgsl.length) { r.ok = false; r.reason = 'missing-wgsl:' + missingWgsl.join(','); }
      else if (software && !allowSoftware) { r.ok = false; r.reason = 'software-adapter'; }
-     return r;
+     if (!r.ok || !needDevice) return r;
+     return Promise.resolve().then(function(){ return adapter.requestDevice(); }).then(function(d){
+       return Promise.race([d.lost.then(function(){ return false; }),
+         new Promise(function(done){ setTimeout(function(){ done(true); }, 100); })]).then(function(alive){
+         try { d.destroy(); } catch (e) {}
+         return alive;
+       });
+     }).catch(function(){ return false; }).then(function(alive){
+       if (!alive) { r.ok = false; r.reason = 'no-device'; }
+       return r;
+     });
    }, function(){ return { ok: false, reason: 'request-adapter-failed' }; });
+ }
+ // Finding 820: THE GPU IS COMING BACK. For a moment after a lost device the browser restarts its GPU process:
+ // requestAdapter answers null, or the device is refused or dead on arrival. A load that soon after a loss
+ // (OMW_GPU_BACK_MS; also after a start that killed the tab) asks until a device really works, 7.5 s at most,
+ // instead of taking the first answer for "this browser has no WebGPU". Every other load asks once.
+ var OMW_GPU_BACK_MS = 2 * 60 * 1000, OMW_GPU_BACK_WAITS = [500, 1000, 2000, 4000];
+ function omwWebGpuProbeBack(gpu, features, allowSoftware, say){
+   var turn = function(i){
+     return omwWebGpuProbe(gpu, features, allowSoftware, true).then(function(r){
+       if (r.ok || i >= OMW_GPU_BACK_WAITS.length || !/^(no-adapter|no-device|request-adapter-)/.test(r.reason)) return r;
+       say('[renderer] the GPU is not back yet (' + r.reason + '): asking again in ' + OMW_GPU_BACK_WAITS[i] + ' ms');
+       return new Promise(function(go){ setTimeout(go, OMW_GPU_BACK_WAITS[i]); }).then(function(){ return turn(i + 1); });
+     });
+   };
+   return turn(0);
  }
  // The decision. tabFailed: why WebGPU already failed in this tab while running (device-lost,
  // gpu-errors, start-failed, start-refused; sessionStorage, set by omwWebGpuFail), or ''. Any
@@ -2860,7 +2887,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      // ?renderer=webgpu asks nobody about the renderer, but still reads the [fx] kill list (OT3-1743).
      var fresh = req.source === 'url' ? (window.__omwFxReady = fetchPolicy(1500)).then(function(){ return null; }) : fetchPolicy(2500);
      if (req.source !== 'url') window.__omwFxReady = fresh;
-     return Promise.all([omwWebGpuProbe(navigator.gpu, OMW_GPU_FEATURES, softwareForced), fresh])
+     var lostAt = 0; try { lostAt = Number(JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null').at) || 0; } catch (e) {}
+     var back = pendingDeaths > 0 || (Date.now() - lostAt >= 0 && Date.now() - lostAt < OMW_GPU_BACK_MS);
+     return Promise.all([back ? omwWebGpuProbeBack(navigator.gpu, OMW_GPU_FEATURES, softwareForced, append)
+       : omwWebGpuProbe(navigator.gpu, OMW_GPU_FEATURES, softwareForced), fresh])
        .then(function(got){
          var probe = got[0];
          if (got[1]) {
