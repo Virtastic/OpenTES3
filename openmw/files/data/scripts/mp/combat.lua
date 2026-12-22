@@ -671,8 +671,10 @@ landSpell = function(victim, data)
         for _, i in ipairs(indexes) do
             local e = effects[i + 1]
             local mindWhy = e and data.target and data.target.playerId == nil and combat.mindRefusal(victim, data.attackerId, e.id)
-            if others and combat.effectHarms(e) then
-                -- Finding 962: the engine refuses it too (spelleffects.cpp), and says nothing.
+            if others and (combat.effectHarms(e) or (string.lower(tostring(e.id)) == 'dispel'
+                and combat.friendlyLeaders(victim, data.attackerId) ~= 'party')) then
+                -- Finding 962: the engine refuses the harmful ones too (spelleffects.cpp), and says nothing.
+                -- Finding 965: a Dispel is not flagged harmful: a friend's lands (combat.ts FRIENDS_ONLY).
                 print(string.format('[mp] %s: %s of %s from player %s withheld, another player\'s companion',
                     tostring(victim.recordId), tostring(e and e.id), tostring(spellId), tostring(data.attackerId)))
             elseif data.strike then

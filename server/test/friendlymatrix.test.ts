@@ -6,6 +6,7 @@
 // table; every layer that decides is asked the same rows:
 //   engine  mwmp/playersides.hpp, compiled here with the host c++: whom a swing or a shot can meet, and
 //           whether a harmful effect lands
+//   server  core/combat.ts with the real pvp plugin: every kind of spell cast at another player
 // plus wiring checks that pin where the engine asks.
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
@@ -14,6 +15,10 @@ import { srcMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Combat } from '../src/core/combat';
+import type { Player, Roster } from '../src/core/players';
+import { pvp } from '../src/plugins/builtin/pvp';
+import type { PluginApi } from '../src/plugins/api';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const APP = join(ROOT, 'openmw', 'apps', 'openmw');
@@ -149,4 +154,92 @@ test('finding 962: no harmful effect passes between two sides that may not fight
   assert.ok(gate < fn.indexOf('Type::REFLECTED'), 'before a Reflect could send it back at its caster');
   assert.ok(gate < fn.indexOf('absorbSpell('), 'before Spell Absorption makes magicka of it');
   assert.ok(gate < fn.indexOf('.onHit(target'), 'before anybody is struck (a stagger, a cry, a fight, a crime)');
+});
+
+// ------------------------------------------------------------------ spells cast at another player
+// Cast by hand at somebody, each of the game's effects is one of these. `flag`: the game's data calls it
+// harmful. WHO may be reached: 'agreed' = only somebody I may harm; 'friend' = my party too (it takes something
+// from them, or moves them about, though nothing calls it harmful); 'anyone' = help; 'nobody' = no player ever.
+type Reach = 'agreed' | 'friend' | 'anyone' | 'nobody';
+const SPELLS: { effect: string; index: number; flag: boolean; reach: Reach }[] = [
+  ...([['Burden', 7], ['FireDamage', 14], ['ShockDamage', 15], ['FrostDamage', 16], ['DrainAttribute', 17], ['DrainHealth', 18],
+    ['DrainMagicka', 19], ['DrainFatigue', 20], ['DrainSkill', 21], ['DamageAttribute', 22], ['DamageHealth', 23], ['DamageMagicka', 24],
+    ['DamageFatigue', 25], ['DamageSkill', 26], ['Poison', 27], ['WeaknessToFire', 28], ['WeaknessToFrost', 29], ['WeaknessToShock', 30],
+    ['WeaknessToMagicka', 31], ['WeaknessToCommonDisease', 32], ['WeaknessToBlightDisease', 33], ['WeaknessToCorprusDisease', 34],
+    ['WeaknessToPoison', 35], ['WeaknessToNormalWeapons', 36], ['DisintegrateWeapon', 37], ['DisintegrateArmor', 38], ['Paralyze', 45],
+    ['Silence', 46], ['Blind', 47], ['Sound', 48], ['AbsorbAttribute', 85], ['AbsorbHealth', 86], ['AbsorbMagicka', 87],
+    ['AbsorbFatigue', 88], ['AbsorbSkill', 89], ['TurnUndead', 101]] as [string, number][])
+    .map(([effect, index]) => ({ effect, index, flag: true, reach: 'agreed' as const })),
+  ...([['Levitate', 10], ['Dispel', 57]] as [string, number][]).map(([effect, index]) => ({ effect, index, flag: false, reach: 'friend' as const })),
+  ...([['WaterBreathing', 0], ['SwiftSwim', 1], ['WaterWalking', 2], ['Shield', 3], ['FireShield', 4], ['LightningShield', 5], ['FrostShield', 6],
+    ['Feather', 8], ['Jump', 9], ['SlowFall', 11], ['Invisibility', 39], ['Chameleon', 40], ['Light', 41], ['Sanctuary', 42], ['NightEye', 43],
+    ['Charm', 44], ['SpellAbsorption', 67], ['Reflect', 68], ['CureCommonDisease', 69], ['CureBlightDisease', 70], ['CureCorprusDisease', 71],
+    ['CurePoison', 72], ['CureParalyzation', 73], ['RestoreAttribute', 74], ['RestoreHealth', 75], ['RestoreMagicka', 76], ['RestoreFatigue', 77],
+    ['RestoreSkill', 78], ['FortifyAttribute', 79], ['FortifyHealth', 80], ['FortifyMagicka', 81], ['FortifyFatigue', 82], ['FortifySkill', 83],
+    ['FortifyMaximumMagicka', 84], ['ResistFire', 90], ['ResistFrost', 91], ['ResistShock', 92], ['ResistMagicka', 93], ['ResistCommonDisease', 94],
+    ['ResistBlightDisease', 95], ['ResistCorprusDisease', 96], ['ResistPoison', 97], ['ResistNormalWeapons', 98], ['ResistParalysis', 99],
+    ['RemoveCurse', 100], ['FortifyAttack', 117]] as [string, number][]).map(([effect, index]) => ({ effect, index, flag: false, reach: 'anyone' as const })),
+  { effect: 'Soultrap', index: 58, flag: true, reach: 'nobody' },
+  ...([['Lock', 12], ['Open', 13], ['CalmHumanoid', 49], ['CalmCreature', 50], ['FrenzyHumanoid', 51], ['FrenzyCreature', 52], ['DemoralizeHumanoid', 53],
+    ['DemoralizeCreature', 54], ['RallyHumanoid', 55], ['RallyCreature', 56], ['Telekinesis', 59], ['Mark', 60], ['Recall', 61], ['DivineIntervention', 62],
+    ['AlmsiviIntervention', 63], ['CommandCreature', 118], ['CommandHumanoid', 119]] as [string, number][])
+    .map(([effect, index]) => ({ effect, index, flag: false, reach: 'nobody' as const })),
+];
+const reaches = (reach: Reach, t: Who): boolean =>
+  reach === 'anyone' || (reach === 'friend' && t === 'friend') || (reach !== 'nobody' && mayHarm('me', t));
+
+type Sent = { name: string; body: Record<string, unknown> };
+/** One cast of mine at `t` on a fresh server: did it go out to them? pvp off and duels on, as we run it. */
+function castReaches(t: Who, record: number[], claim: { id: string; beneficial: boolean }, indexes?: number[]): boolean {
+  const cast = (w: Who): Player => {
+    const sent: Sent[] = [];
+    return { id: PLAYER[w], name: w, accountKey: w, charId: w, inWorld: true, cellKey: '0,0',
+      peer: { sendEvent: (name: string, body: Record<string, unknown>) => sent.push({ name, body }), sent } } as unknown as Player;
+  };
+  const me = cast('me'), them = cast(t);
+  const roster = { get: (id: number) => [me, them].find((p) => p.id === id), inWorld: () => [me, them], interest: { near: () => {} } } as unknown as Roster;
+  const party = (id: number) => (id === PLAYER.me || id === PLAYER.friend ? 7 : undefined);
+  const api = { config: { rules: { pvp: false, duels: true, pvpZone: 'all', safeCells: [] } }, log: () => {}, partyIdOf: party,
+    pvpConsent: (a: number, v: number) => (agreed(a, v) ? 'duel' : undefined), cellOfPlayer: () => '0,0', levelOfPlayer: () => 20 } as unknown as PluginApi;
+  const combat = new Combat({
+    roster, maxHitDamage: 1000, worldPeer: () => undefined, holderOf: () => undefined, epochOf: () => 1, knowsSource: () => 'spell' as const,
+    allowPlayerHit: (a, v, name) => pvp.onPlayerHit!(api, { id: a.id, name: a.name } as never, v, name) !== false,
+    effectsOf: () => record, sameParty: (a, b) => party(a) !== undefined && party(a) === party(b),
+  });
+  me.casts = new Map([['a spell', Date.now()]]);
+  combat.handleEvent(me, 'CombatSpellHit', new Map<string, unknown>([
+    ['target', new Map<string, unknown>([['playerId', them.id]])], ['spellId', 'a spell'], ['casterId', me.id], ['beneficial', claim.beneficial],
+    ['effects', new Map<number, unknown>([[1, new Map<string, unknown>([['id', claim.id], ['magnitude', 10], ['duration', 5], ['beneficial', claim.beneficial]])]])],
+    ...(indexes ? [['indexes', new Map(indexes.map((n, i) => [i + 1, n]))] as [string, unknown]] : []),
+  ]) as never);
+  return (them.peer as unknown as { sent: Sent[] }).sent.some((e) => e.name === 'CombatSpellHit');
+}
+
+test('server: every kind of spell cast at a friend, a stranger and an opponent reaches whom it should', () => {
+  for (const s of SPELLS) for (const t of ['friend', 'stranger', 'rival'] as Who[]) {
+    assert.equal(castReaches(t, [s.index], { id: s.effect.toLowerCase(), beneficial: !s.flag }), reaches(s.reach, t), `my ${s.effect} at the ${t}`);
+  }
+});
+
+test('finding 965: what the spell is decides, not what the client says of it', () => {
+  const heal = { id: 'restorehealth', beneficial: true };
+  assert.equal(castReaches('stranger', [57], heal), false, 'a Dispel called a heal');
+  assert.equal(castReaches('stranger', [75, 57], heal), false, 'a heal with a Dispel beside it');
+  assert.equal(castReaches('stranger', [57, 75], heal, [1]), true, 'only its heal hit them: the Dispel is on the caster');
+  assert.equal(castReaches('stranger', [57, 75], heal, [0]), false);
+  assert.equal(castReaches('friend', [57, 75], heal), true);
+});
+
+test('the spell table above is the whole of what can be cast at somebody, with the flags the game has', srcOpts, () => {
+  const src = readFileSync(join(ROOT, 'openmw', 'components', 'esm3', 'loadmgef.cpp'), 'utf8');
+  const flags = /HardcodedFlags\[NumberOfHardcodedFlags\] = \{([^}]*)\}/.exec(src)![1]!.split(',').map((x) => Number(x.trim()));
+  const names = [...src.slice(src.indexOf('MagicEffect::WaterBreathing,')).matchAll(/MagicEffect::(\w+),/g)].map((m) => m[1]!).slice(0, flags.length);
+  const HARMFUL = 0x10, TOUCH_OR_TARGET = 0x80 | 0x100;
+  for (const s of SPELLS) {
+    assert.equal(names[s.index], s.effect, `effect ${s.index}`);
+    assert.equal((flags[s.index]! & HARMFUL) !== 0, s.flag, `${s.effect}: harmful`);
+  }
+  // Two effects that no spell a player can have carries: ExtraSpell and StuntedMagicka (the Atronach's).
+  const missing = names.filter((n, i) => (flags[i]! & TOUCH_OR_TARGET) !== 0 && !SPELLS.some((s) => s.index === i));
+  assert.deepEqual(missing, ['ExtraSpell', 'StuntedMagicka']);
 });

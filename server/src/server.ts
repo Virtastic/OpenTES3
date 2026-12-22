@@ -1656,6 +1656,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       hooks.playerRevive({ id: healer.id, name: healer.name, rank: healer.rank }, victimId),
     // OT3-584: what a cast's record really does (a revive needs a real Restore Health).
     effectsOf: (id) => (cureCheck.effectsOf?.(id) ?? customEffects(recordStore.get(id)?.data))?.map((e) => e[0]),
+    sameParty: (a, b) => { const party = api.partyIdOf!(a); return party !== undefined && party === api.partyIdOf!(b); }, // finding 965
     isDowned: (id) => downed?.isDowned(id) ?? false, // OT3-294
     untouchable: (id) => downed?.untouchable(id) ?? false,
     pvpShielded: (id) => busy.pvpShielded(id), // OT3-278: busy/away/arriving

@@ -17013,6 +17013,21 @@ do
         local mixed = cast[1]
         land(5, summon, 'viper', { 0 })
         local n3 = #cast
+        -- Finding 965: a Dispel carries no Harmful flag and ends the spells it finds: a party friend's only.
+        env.core.magic.effects.records.dispel = { harmful = false }
+        env.core.magic.spells.records['touch dispel'] = { id = 'touch dispel', effects = { { id = 'dispel' } } }
+        local st, ac = package.loaded['openmw.storage'], package.loaded['scripts.mp.actors']
+        local pt = {}
+        package.loaded['openmw.storage'] = { globalSection = function() return { get = function(_, k) return k == 'parties' and pt or nil end,
+          getCopy = function(_, k) return k == 'parties' and pt or nil end } end }
+        package.loaded['scripts.mp.actors'] = { followersOf = function(pid) return tonumber(pid) == 6 and { k = { obj = summon } } or {} end }
+        cast = {}
+        at_('touch dispel', { 0 })
+        local strangers = #cast
+        pt = { ['5'] = 7, ['6'] = 7 }
+        at_('touch dispel', { 0 })
+        local friends = #cast
+        package.loaded['openmw.storage'], package.loaded['scripts.mp.actors'] = st, ac
         env.mp.sidesMayFight = function() return true end
         cast, said = {}, {}
         at_('fire bite', { 0 })
@@ -17023,6 +17038,8 @@ do
         check('finding 962: of a mixed spell only what helps lands', mixed ~= nil and #mixed.a.effects == 1 and mixed.a.effects[1] == 1,
           mixed and #mixed.a.effects)
         check('finding 962: nor does an enchanted strike', n3 == 1, n3)
+        check('finding 965: a stranger\'s Dispel does not strip my summon', strangers == 0, strangers)
+        check('finding 965: ...a party friend\'s does, as before', friends == 1, friends)
         check('finding 962: in a duel it lands', duel == 1 and wd == 0, duel .. '/' .. wd)
       end)
       print = savedPrint
