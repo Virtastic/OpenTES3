@@ -57,20 +57,35 @@ test('OT3-1115: god rays are on by default on high only (VOLFOG_TIER_DEFAULTS, m
   assert.equal(ppChain('?tier=high&pp=0'), undefined);
 });
 
-test('OT3-1115: the technique ships twice, installs, half resolution, day only, exteriors from the sky, interiors from the windows', engine, () => {
+test('OT3-1115: the technique ships twice, installs, half resolution, day only, from the sky', engine, () => {
   const t = read(tech);
   assert.equal(read(techFs), t, 'the same file in both places');
   srcMatch(read(join(root, 'openmw', 'files', 'data', 'CMakeLists.txt')), /\n {4}shaders\/godrays\.omwfx\n/);
   srcMatch(t, /passes = mask, rays, final;/);
   assert.equal((t.match(/width_ratio = 0\.5;/g) || []).length, 2, 'both targets at half resolution');
   srcMatch(t, /const int GR_TAPS = 24;/);
-  srcMatch(t, /omw\.isInterior \? indoor : outdoor/);
   srcMatch(t, /dist > omw\.far \* 0\.999/, 'outdoors only the sky casts rays');
   srcMatch(t, /grDaylight\(\)/);
   srcMatch(t, /omw\.isUnderwater \? 0\.0 : 1\.0/);
   srcNoMatch(t, /glsl_version\s*=/);
   // no early return before a texture read (WGSL uniform control flow)
   srcNoMatch(t, /\breturn;/);
+});
+
+// Retail windows are dark (133 of 1,340 rooms have one; the brightest pane averages 0.50, against the 0.85 the
+// indoor branch asked for), so indoors the pass streaked flames and lit walls, and cost its three draws.
+test('OT3-2146: no god rays indoors: the passes are left out, not drawn dark; an open-air interior keeps them', engine, () => {
+  for (const f of [tech, techFs]) {
+    const code = read(f).replace(/\/\/.*$/gm, '');
+    srcMatch(code, /technique \{[^}]*\n {4}flags = disable_interiors;/);
+    srcNoMatch(code, /isInterior|uWindowThreshold|indoor/, 'nothing left of the window branch');
+  }
+  const canvas = read(join(root, 'openmw', 'apps', 'openmw', 'mwrender', 'pingpongcanvas.cpp'));
+  // left out before the chain asks which pass is the last, so the picture still reaches the canvas
+  srcMatch(canvas, /if \(mMask & node\.mFlags\)\s*continue;\s*filtered\.push_back\(i\);/);
+  srcMatch(canvas, /pass\.mResolve && index == filtered\.back\(\)/);
+  srcMatch(canvas, /exterior \? Fx::Technique::Flag_Disable_Exteriors : Fx::Technique::Flag_Disable_Interiors/);
+  srcMatch(read(join(root, 'openmw', 'apps', 'openmw', 'mwworld', 'scene.cpp')), /setExteriorFlag\(cell\.getCell\(\)->isQuasiExterior\(\)\)/, 'Mournhold has a sky');
 });
 
 test('OT3-1115 / OT3-1186: s990 measures all the new features off against on, per view, and every switch writes its key', engine, async () => {
