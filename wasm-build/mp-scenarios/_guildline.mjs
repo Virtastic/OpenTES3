@@ -19,6 +19,8 @@
 //   4. B plays every step on its own copy of the world (the NPCs A killed or disabled stand for B,
 //      per spec.before/after), and A's stages must not move.
 //   5. Stored records: both final. Lua errors none. Findings collected, then failed together.
+// Optional: spec.start { cell, rec } (where both begin), spec.prepare(ctx, c), spec.afterRelog({ ctx, a, b, f }), and
+// step.more [{ topic, expectInfo }] (topics asked in the same conversation, after the choices).
 // A hook h = { ctx, who: 'a'|'b', c, other, step, f, i, first } is handed to spec.before(h) and
 // spec.after(h) around every step. Library, not a scenario (leading underscore).
 import assert from 'node:assert/strict';
@@ -187,6 +189,8 @@ async function playStep(ctx, h, spec) {
   const steps = [];
   if (step.topic) steps.push({ topic: step.topic, expectInfo: [step.expectInfo, ...(step.mayAnswerFirst ?? [])] });
   for (const ch of step.choices ?? []) steps.push({ choice: ch.n, expectInfo: ch.expectInfo });
+  // OT3-1039: topics asked in the SAME conversation, for a speaker who talks once (Sinyaramen: s1724).
+  for (const m of step.more ?? []) steps.push({ topic: m.topic, expectInfo: m.expectInfo });
   await converse(ctx, c, step.npc, steps, { side });
   await c.waitFor(atLeast(step.quest, step.stage), STEP, `${c.name}: ${step.npc}'s line did not write ${step.quest} ${step.stage} (journal ${JSON.stringify(await stageOf(c, step.quest))})`);
   await ctx.sleep(1_500);
@@ -210,10 +214,13 @@ export default async function playLine(ctx, spec) {
   if (!ctx.startSimPeer('-3,-2')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const f = findings(ctx);
   const first = spec.steps.find((s) => s.npc);
-  const startCell = spec.cells[first.cell]?.name ?? first.cell;
+  // spec.start { cell, rec }: a quiet room to begin in, when the line's first cell is no place for a new character
+  // (s1722-s1724: a vampire lair, before spec.prepare has made the character one of the clan).
+  const startCell = spec.start?.cell ?? spec.cells[first.cell]?.name ?? first.cell;
+  const startRec = spec.start?.rec ?? first.npc;
   let { a, b, boot } = await pair(ctx, spec.tag, startCell);
   for (const c of [a, b]) {
-    await c.waitFor(standingExpr(first.npc), 180_000, `${c.name} sees ${first.npc} in "${startCell}"`);
+    await c.waitFor(standingExpr(startRec), 180_000, `${c.name} sees ${startRec} in "${startCell}"`);
     for (const m of spec.members ?? []) await applySeam(ctx, c, spec, { k: 'faction', id: m.id, rank: m.rank ?? 1 }, { quest: 'membership', stage: 0, npc: first.npc });
     for (const q of spec.watch) assert.equal(await stageOf(c, q), undefined, `${c.name} already has ${q}`);
   }
