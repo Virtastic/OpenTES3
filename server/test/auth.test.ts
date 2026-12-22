@@ -625,6 +625,12 @@ test('one account, several providers', async (t) => {
     assert.equal((await startFlow(h, 'google')).authorize.searchParams.get('prompt'), null);
   });
 
+  await t.test('1256: after a refusal the player gets to choose the account at the provider', async () => {
+    // Without it a browser with one Google or Discord session is sent straight back with the same account.
+    assert.equal((await startFlow(h, 'google', '?pick=1')).authorize.searchParams.get('prompt'), 'select_account');
+    assert.equal((await startFlow(h, 'discord', '?pick=1')).authorize.searchParams.get('prompt'), 'consent');
+  });
+
   await t.test('OT3-45: a Discord refusal comes back as provider_refused', async () => {
     const { authorize, cookie } = await startFlow(h, 'discord');
     const res = await fetch(`${h.base}/auth/discord/callback?error=access_denied&state=${encodeURIComponent(authorize.searchParams.get('state') ?? '')}`, {

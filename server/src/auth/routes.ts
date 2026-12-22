@@ -146,7 +146,7 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
     if (!oidc.enabled(provider)) return fail(req, res, 'provider_disabled', `provider ${provider} is not enabled`, ip);
     let started;
     try {
-      started = await oidc.start(provider, link, requestOrigin(req), ip); // OT3-96: per-domain callback; OT3-586: per-address cap
+      started = await oidc.start(provider, link, requestOrigin(req), ip, url.searchParams.get('pick') === '1'); // OT3-96: per-domain callback; OT3-586: per-address cap
     } catch (err) {
       // OT3-586: too many round trips in flight from this address: a rate refusal, not an outage.
       if (err instanceof OidcError && err.code === 'busy') {

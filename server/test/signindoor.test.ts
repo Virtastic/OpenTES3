@@ -113,7 +113,7 @@ test('an invite link still asks for nothing', async () => {
 test('1253: the other sign-in is named, with a way to a second account; a refusal without a code says what a returning player did', async () => {
   const d = await refused('other_provider', 'ABCD-EFGH-JKMN', '&mpwith=google&mpfor=discord');
   assert.match(d.note(), /already (play|have an account) here/i); assert.match(d.note(), /Sign in with Google/);
-  assert.match(d.html(), /href="\/auth\/discord\/start\?second=1&amp;invite=ABCD-EFGH-JKMN"/);
+  assert.match(d.html(), /href="\/auth\/discord\/start\?pick=1&amp;second=1&amp;invite=ABCD-EFGH-JKMN"/);
   assert.doesNotMatch((await refused('other_provider', undefined, '&mpwith=evil"><b>&mpfor=javascript:x')).html(), /evil|javascript/);
   assert.doesNotMatch((await refused('other_provider', undefined, '&mpwith=constructor&mpfor=constructor')).html(), /constructor|function/);
   assert.match((await refused('invite_required')).note(), /played here before/i);
@@ -127,4 +127,14 @@ test('1255: a browser that refuses cookies is told so, before the first try and 
   }
   assert.doesNotMatch((await door()).note(), /cookies/i);
   assert.match((await refused('state')).note(), /in this tab/);
+});
+
+test('1256: the try after a refusal lets the player choose another account at the provider', async () => {
+  const pick = (d: Awaited<ReturnType<typeof door>>) => d.links().map((h) => new URL(h).searchParams.get('pick'));
+  for (const code of ['invite_required', 'other_provider&mpwith=google&mpfor=discord', 'email_unverified', 'registration_disabled', 'banned', 'link_conflict'])
+    assert.deepEqual(pick(await refused(code)), ['1', '1'], code);
+  for (const code of ['provider_refused', 'rate', 'network', 'invite_locked']) assert.deepEqual(pick(await refused(code)), [null, null], code);
+  assert.deepEqual(pick(await door()), [null, null], 'one click for everybody else, as before');
+  const d = await refused('invite_required'); d.type('ABCD-EFGH-JKMN');
+  assert.deepEqual([d.sent(), pick(d)], [['ABCD-EFGH-JKMN', 'ABCD-EFGH-JKMN'], ['1', '1']], 'the code and the choice travel together');
 });

@@ -177,6 +177,11 @@
     }
   };
   if (invited) carry(invited.trim());
+  // Finding 1256: refused for WHO they are, so the next try asks the provider to ask which account. One that is
+  // signed in there with a single account was sent straight back with it, and never saw a choice.
+  if (/[#&]mperror=(invite_required|other_provider|email_unverified|registration_disabled|banned|link_conflict)(&|$)/.test(location.hash)) {
+    for (const a of box.querySelectorAll('a.prov')) { const u = new URL(a.href); u.searchParams.set('pick', '1'); a.href = u.href; }
+  }
 
   // WHERE TO GET A CODE: shown on the invite form AND on a refused sign-in (the refusal note
   // replaces the form's note, so it must carry the link too: v1 prod 2026-10-19).
@@ -340,7 +345,7 @@
       account: 'The server could not set up your account. Try again; if it keeps happening, tell whoever runs this server.',
     }[code];
     const secondAccount = code === 'other_provider' && NICE[named('mpfor')]
-      ? ` <a href="/auth/${named('mpfor')}/start?second=1${esc(invited ? '&invite=' + encodeURIComponent(invited.trim()) : '')}">Make a second account with ${NICE[named('mpfor')]} instead.</a>` : '';
+      ? ` <a href="/auth/${named('mpfor')}/start?pick=1&amp;second=1${esc(invited ? '&invite=' + encodeURIComponent(invited.trim()) : '')}">Make a second account with ${NICE[named('mpfor')]} instead.</a>` : '';
     note(said ? esc(said) + (code === 'invite_required' ? helpLink : '') + secondAccount
       : `Sign-in did not finish (${esc(code.replace(/_/g, ' '))}). Try again.`, 'err');
   }
