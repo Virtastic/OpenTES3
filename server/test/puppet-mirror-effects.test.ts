@@ -49,7 +49,8 @@ test('the observer adds the mirror with the puppet as caster (what the predicate
 
 test('the NPC relay adds its mirror with the puppet as caster, from Lua (pass 199)', engine, () => {
   const src = readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'actors.lua'), 'utf8');
-  srcMatch(src, /spells:add\(\{ id = localId, effects = sp\.effects, caster = obj,/);
+  srcMatch(src, /for _, i in ipairs\(sp\.effects\) do put\[#put \+ 1\] = i end/);
+  srcMatch(src, /spells:add\(\{ id = localId, effects = put, magnitudes = none, caster = obj,/); // finding 1374
   // What it relays is what must reach MagicEffects: fade, light, freeze, flight.
   const m = /local ACTOR_VISIBLE_EFFECT = \{([^}]+)\}/.exec(src);
   assert.ok(m, 'ACTOR_VISIBLE_EFFECT moved');

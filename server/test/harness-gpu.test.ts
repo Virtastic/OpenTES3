@@ -40,6 +40,7 @@ function run(o: { gpu?: string; nvidia?: boolean; node?: boolean; renderer?: 'we
       HOST_SRC: '/src',
       HARNESS_DRI_NODE: join(dir, 'dri', 'renderD128'),
       HARNESS_RENDERER: o.renderer ?? 'webgl2',
+      HARNESS_BROWSER: 'chrome', // set far above the block (OT3-2566)
     };
     if (o.gpu !== undefined) env.HARNESS_GPU = o.gpu;
     try {
