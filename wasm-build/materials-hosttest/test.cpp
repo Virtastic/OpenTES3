@@ -89,6 +89,8 @@ int main(int argc, char** argv)
         "M2: painted 0.35 adds 0.15 roughness; ?painted=0 drops both", str(effectiveRoughness(silver, true)));
     const Material hair = t.lookup("textures/tx_b_n_nord_f_hair01.dds");
     check(hair.mClass == "none" && !hair.mWet, "hair and bodies are none, and stay dry", hair.mClass);
+    check(t.lookup("textures/tx_sewer_waterwell00.dds").mClass == "stone" && t.lookup("textures/tx_waterfall_01.dds").mClass == "none",
+        "the wall of a sewer well is stone, water is not");
     check(t.lookup("textures/tx_book_daedric_01.dds").mClass == "paper", "a daedric book is paper, not daedric metal");
     check(t.lookup("textures/tx_a_glass_cuirass.dds").mClass == "glass-armour", "glass armour is its own class");
     check(t.lookup("textures/tx_glass_bottle_green.dds").mGlass, "a bottle is glass (G2)");

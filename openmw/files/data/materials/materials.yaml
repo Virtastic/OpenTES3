@@ -70,6 +70,7 @@ classes:
   lantern-iron: {f0: 0.55, roughness: 0.65, metal: 0.5, wet: false, normal: metal}
 
 rules:
+  - {class: stone, match: ["tx_sewer_waterwell00"]}   # the well's wall, before *water* takes it
   # Exclusions first (the name rules' false positives).
   - {class: none, match: ["tx_b_*", "b_*", "tx_cr_*", "*hair*", "*_fx*", "fx_*", "*sky*", "*cloud*", "*water*"]}
   - {class: paper, match: ["tx_book_*", "*_book_*", "*journal*", "*parchment*", "*paper*", "*scroll*", "*map_*"]}
@@ -88,7 +89,7 @@ rules:
   - {class: terrain, match: ["tx_ai_grass_01", "tx_bc_grass", "tx_bm_grass_0*", "tx_bm_grass_snow_*", "tx_gl_grass_*", "tx_grass_01",
       "tx_mh_grass_01", "tx_land_darkstone_grass", "tx_planter_dirt", "tx_turf00"]}
   - {class: stone, match: ["tx_mh_trim_*", "tx_mh_temple_*", "tx_mh_floor_*", "tx_mh_dome_*", "tx_ma_lavarock", "tx_ma_lavacrust",
-      "tx_cavern_lavawall00", "tx_imp_firebrick", "tx_sewer_waterwell00", "tx_imp_floor_*", "tx_imp_block_*", "tx_imp_step_*",
+      "tx_cavern_lavawall00", "tx_imp_firebrick", "tx_imp_floor_*", "tx_imp_block_*", "tx_imp_step_*",
       "tx_imp_half_01", "tx_imp_full_01", "tx_imp_plaza_*", "tx_imp_foursquares_01", "tx_imp_archtop_01", "tx_v_floor_01",
       "tx_dae_floor_01", "tx_redoran_floor_01", "tx_pit_concretefloor", "tx_shack_foundation", "tx_telv_roof01",
       "tx_m_sewer_floor_*", "tx_strongblock*", "tx_ex_stronghold_block*", "tx_ex_stronghold_plaster00", "tx_dwe_brick00", "tx_dwe_mosaic00"]}
