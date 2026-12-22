@@ -378,8 +378,9 @@ async function deadCount(c, rec) {
 /** The worth of the clothes for a line that asks for costly ones (PcClothingModifier): the ring alone is 240. */
 const COSTLY = { id: 'exquisite_ring_01', slot: 12, worth: 240 };
 const wornNow = async (c) => String(await c.eval('window.omw.state.equippedIds||""')).split(',').map((x) => x.trim()).filter(Boolean);
-/** How often a line behind a roll of Random100 is asked for. */
-const ROLLS = 25;
+/** How often a line behind a roll of Random100 is asked for. The rarest a plan asks for has 9 chances in 100
+ *  (hospitality_papers, 61 to 69): 25 askings missed it one time in ten. */
+export const ROLLS = 75;
 /** True when the wanted line answered, or one that writes the same stage (bm_morale 55: the guards'
  *  thanks for a second bottle). */
 const heard = (r, step) => [step.expectInfo, ...(step.sameInfo ?? [])].some((id) => answered(r, id));

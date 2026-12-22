@@ -1172,3 +1172,8 @@ test('OT3-2483: a speaker near a cell border is met inside their own cell (co_7:
   assert.deepEqual(besideSpot('-25,19', [-197322, 160351, 869], Math.PI), [-197382, 160351], 'away from a border: 60 units to the side, as before');
   assert.deepEqual(besideSpot('raven rock, bar', [10, 20, 30], 0), [70, 20], 'a room has no such border');
 });
+
+test('OT3-2599: a line behind a roll of Random100 is asked for often enough (hospitality_papers comes on 61 to 69 only: 25 askings missed it one time in ten)', { skip }, async () => {
+  const { ROLLS } = await import(join(DIR, 's710-quest-matrix.mjs')) as { ROLLS?: number };
+  assert.ok((1 - 9 / 100) ** (ROLLS ?? 0) < 0.002, `${ROLLS} askings miss it with a chance of ${((1 - 9 / 100) ** (ROLLS ?? 0)).toFixed(4)}`);
+});
