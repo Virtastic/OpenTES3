@@ -2731,6 +2731,21 @@ do
   check('the claws go with the avatar', pup:find('avatarClaws().erase(ref); // finding 596', 1, true) ~= nil)
 end
 
+-- Finding 597: a vampire's sun is the sky of the region it stands in, not of the region the sim
+-- peer's own parked player stands in.
+print('spelleffects.cpp / weather.cpp -- finding 597 sun damage under the sky the vampire sees')
+do
+  local fx = io.open('./openmw/apps/openmw/mwmechanics/spelleffects.cpp'):read('*a')
+  local w = io.open('./openmw/apps/openmw/mwworld/weather.cpp'):read('*a')
+  check('SunDamage asks for the sun over the burning body (its own player keeps the sky on screen)',
+    fx:find('? world->getSunVisibility()', 1, true) ~= nil and fx:find('sunVisible = target == getPlayer()', 1, true) ~= nil
+    and fx:find(': world->getSunVisibilityIn(target.getCell()->getCell()->getRegion());', 1, true) ~= nil
+    and fx:find('std::max(sunVisible * sunRisen, fMagicSunBlockedMult * sunRisen)', 1, true) ~= nil)
+  local _, told = w:gsub('mToldWeather%[', '')
+  check('the last weather each region was given is kept when the region\'s own roll expires',
+    told == 2 and w:find('mToldWeather.find(region)', 1, true) ~= nil and w:find('mToldWeather.clear();', 1, true) ~= nil)
+end
+
 -- OT3-469: the quick keys and map notes are reported on change (keys through global for net
 -- ids), restored from the record, and never read before that restore.
 print('identity.lua -- OT3-469 quick keys and map notes: reported on change, restored at join')

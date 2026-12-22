@@ -3270,6 +3270,11 @@ namespace MWWorld
         return mWeatherManager->getSunVisibility();
     }
 
+    float World::getSunVisibilityIn(const ESM::RefId& region) const
+    {
+        return mWeatherManager->getSunVisibilityIn(region);
+    }
+
     float World::getSunPercentage() const
     {
         return mWeatherManager->getSunPercentage(mTimeManager->getSkyTimeStamp().getHour()); // OT3-1096

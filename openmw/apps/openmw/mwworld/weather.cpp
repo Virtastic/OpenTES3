@@ -718,6 +718,7 @@ namespace MWWorld
             if (rIt != mRegions.end())
             {
                 rIt->second.setWeather(wIt->mScriptId);
+                mToldWeather[regionID] = wIt->mScriptId;
                 regionalWeatherChanged(rIt->first, rIt->second);
             }
         }
@@ -740,6 +741,7 @@ namespace MWWorld
             if (it != mRegions.end())
             {
                 it->second.setWeather(weatherID);
+                mToldWeather[regionID] = static_cast<int>(weatherID);
                 regionalWeatherChanged(it->first, it->second);
             }
         }
@@ -1037,6 +1039,14 @@ namespace MWWorld
         return mWeatherSettings[mCurrentWeather].mGlareView;
     }
 
+    float WeatherManager::getSunVisibilityIn(const ESM::RefId& region) const
+    {
+        const auto it = mToldWeather.find(region);
+        if (it == mToldWeather.end() || it->second < 0 || static_cast<size_t>(it->second) >= mWeatherSettings.size())
+            return getSunVisibility();
+        return mWeatherSettings[it->second].mGlareView;
+    }
+
     void WeatherManager::write(ESM::ESMWriter& writer, Loading::Listener& progress)
     {
         ESM::WeatherState state;
@@ -1103,6 +1113,7 @@ namespace MWWorld
         mWeatherUpdateTime = 0.0f;
         forceWeather(0);
         mRegions.clear();
+        mToldWeather.clear();
         importRegions();
     }
 

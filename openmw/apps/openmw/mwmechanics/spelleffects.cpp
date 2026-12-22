@@ -840,8 +840,13 @@ namespace MWMechanics
                     const float sunRisen = world->getSunPercentage();
                     static float fMagicSunBlockedMult
                         = world->getStore().get<ESM::GameSetting>().find("fMagicSunBlockedMult")->mValue.getFloat();
+                    // Finding 597: the sky on screen is this engine's own player's. The sim peer's is parked in
+                    // one region and burns avatars in all of them, each under its own region's weather.
+                    const float sunVisible = target == getPlayer()
+                        ? world->getSunVisibility()
+                        : world->getSunVisibilityIn(target.getCell()->getCell()->getRegion());
                     const float damageScale = std::clamp(
-                        std::max(world->getSunVisibility() * sunRisen, fMagicSunBlockedMult * sunRisen), 0.f, 1.f);
+                        std::max(sunVisible * sunRisen, fMagicSunBlockedMult * sunRisen), 0.f, 1.f);
                     float damage = effect.mMagnitude * damageScale;
                     adjustDynamicStat(target, 0, -damage);
                     if (damage > 0.f)

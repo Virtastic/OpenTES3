@@ -511,6 +511,7 @@ namespace MWBase
 
         virtual const osg::Vec4f& getSunLightPosition() const = 0;
         virtual float getSunVisibility() const = 0;
+        virtual float getSunVisibilityIn(const ESM::RefId& region) const = 0; // finding 597
         virtual float getSunPercentage() const = 0;
 
         virtual float getPhysicsFrameRateDt() const = 0;

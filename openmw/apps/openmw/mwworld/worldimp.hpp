@@ -600,6 +600,7 @@ namespace MWWorld
 
         const osg::Vec4f& getSunLightPosition() const override;
         float getSunVisibility() const override;
+        float getSunVisibilityIn(const ESM::RefId& region) const override;
         float getSunPercentage() const override;
 
         float getPhysicsFrameRateDt() const override;

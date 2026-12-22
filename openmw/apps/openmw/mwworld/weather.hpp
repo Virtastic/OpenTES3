@@ -359,6 +359,9 @@ namespace MWWorld
         float getSunPercentage(float hour) const;
 
         float getSunVisibility() const;
+        /// Finding 597: the sun over a body in \a region, by the last weather that region was given;
+        /// the current sky's when it was given none. The sim peer burns vampires in many regions.
+        float getSunVisibilityIn(const ESM::RefId& region) const;
 
         void write(ESM::ESMWriter& writer, Loading::Listener& progress);
 
@@ -407,6 +410,7 @@ namespace MWWorld
         int mNextWeather;
         int mQueuedWeather;
         std::map<ESM::RefId, RegionWeather> mRegions;
+        std::map<ESM::RefId, int> mToldWeather; // finding 597: ChangeWeather's, kept when mRegions expires
         MWRender::WeatherResult mResult;
 
         MWBase::Sound* mAmbientSound{ nullptr };
