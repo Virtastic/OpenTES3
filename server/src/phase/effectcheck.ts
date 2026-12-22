@@ -179,13 +179,29 @@ function journalGate(when: unknown): JournalCond[] | undefined {
   return out.some((c) => c.cmp === 'ge' || c.cmp === 'gt' || c.cmp === 'eq') ? out : undefined;
 }
 
+/** OT3-2004 (finding 764): the journal conditions among what an Enable asks beside its `when`
+ *  (scanner `also`), or undefined when it asks for more than the journal can answer: an hour, a
+ *  timer, a distance, a global (a choice; the roll of Carnius's place comes a frame after the
+ *  stage). `atStart`: a global whose start value passes is let through (a script's first run). */
+function journalAlso(also: unknown, atStart = false): JournalCond[] | undefined {
+  if (also === undefined) return [];
+  if (!Array.isArray(also)) return undefined;
+  const out: JournalCond[] = [];
+  for (const c of also as { quest?: unknown; cmp?: unknown; value?: unknown; global?: unknown; start?: unknown }[]) {
+    if (atStart && typeof c?.global === 'string' && c.start === true) continue;
+    if (typeof c?.quest !== 'string' || !CMPS.has(c.cmp as JournalCmp) || typeof c.value !== 'number' || !Number.isFinite(c.value)) return undefined;
+    out.push({ quest: c.quest.toLowerCase(), cmp: c.cmp as JournalCmp, value: c.value });
+  }
+  return out;
+}
+
 /** The scanner ops a capture kind may appear as. */
 const KIND_OPS: Partial<Record<CaptureEvent['kind'], string[]>> = {
   disable: ['disable'], enable: ['enable'], setdelete: ['delete', 'disable'], kill: ['kill'], move: ['move'],
   lock: ['lock'], unlock: ['unlock'], additem: ['additem'], removeitem: ['removeitem'],
 };
 
-type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown; when?: unknown; via?: unknown; character?: unknown; source?: unknown };
+type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown; when?: unknown; also?: unknown; via?: unknown; character?: unknown; source?: unknown };
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
@@ -250,8 +266,10 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     if (op === 'enable' && l.quest !== undefined && l.index !== undefined && e.character !== true && e.unresolved === undefined
       && none(e.via) && typeof e.site === 'string') {
       const m = SITE_SCRIPT.exec(e.site);
-      const gate = m ? journalGate(e.when) : undefined;
-      if (m && gate) {
+      const own = m ? journalGate(e.when) : undefined;
+      const also = own && journalAlso(e.also); // OT3-2004: only when the journal is all the script asks
+      if (m && own && also) {
+        const gate = [...own, ...also];
         const g: GatedEnable = { target: e.target.toLowerCase(), stage: `${l.quest}:${l.index}`, script: m[1]!.toLowerCase(), when: gate };
         const k = `${g.script}|${g.target}|${g.stage}|${JSON.stringify(gate)}`;
         if (!gatedSeen.has(k)) {
@@ -283,7 +301,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     }
     if (e.implicit === true && e.unresolved === undefined && op === 'enable' && none(e.when) && none(e.via) && typeof e.site === 'string') {
       const m = SITE_SCRIPT.exec(e.site);
-      if (m) selfEnable.add(`${m[1]!.toLowerCase()}|${e.target.toLowerCase()}`);
+      if (m && journalAlso(e.also, true)) selfEnable.add(`${m[1]!.toLowerCase()}|${e.target.toLowerCase()}`); // OT3-2004: Gavis Velas waits for his brother's death
     }
     // OT3-665: the same for a script's explicit toggle of ANOTHER ref by name (a controller script
     // enabling its quest's NPC): keyed by the pair, so only that script's toggle of that record.

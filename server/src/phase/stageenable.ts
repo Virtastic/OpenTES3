@@ -47,6 +47,9 @@
 //   gatedEnableRefs()     on each accepted journal write of a quest the gate names;
 //   missedGatedEnables()  at join, as missedStageEnables (no fact of theirs on the ref, nothing
 //                         listed that may have taken it away since).
+// OT3-2004 (finding 764): "journal-only" is the scanner's word now (`also` on the row): an Enable that
+// also waits for an hour, a timer, a distance, a choice or an activation is not here, and a journal
+// test left by an else or an earlier return is part of the gate.
 // Same writer (worldstate.stageEnable): only over a base that holds the ref disabled, or their own
 // `disabled` fact.
 // OT3-717: AND A RUNNING GLOBAL SCRIPT'S. A global script runs only once started, but once it runs

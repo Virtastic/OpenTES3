@@ -859,6 +859,37 @@ function stripComment(line) {
 
 const OPS = { '==': 'eq', '=': 'eq', '>=': 'ge', '>': 'gt', '<=': 'le', '<': 'lt', '!=': 'ne' };
 
+// OT3-2004 (finding 764): WHAT A SCRIPT ASKS BESIDE THE JOURNAL TESTS IT STANDS UNDER. The server
+// makes a script's journal-gated Enable itself (src/phase/stageenable.ts), and `when` lists only the
+// GetJournalIndex tests of the enclosing ifs. Every other condition was dropped without a mark, so
+// both smugglers' partners, all three of Carnius's guards and Gavis Velas's three daedra stood at
+// once. `also` on an effect names the rest: the journal tests an elseif/else or an earlier
+// `if ... return` leaves, the variables compared with a number ({ global }), and whatever else is
+// asked ({ text }), which only the character's own engine can judge.
+const NEGATED = { eq: 'ne', ne: 'eq', ge: 'lt', lt: 'ge', gt: 'le', le: 'gt' };
+const compares = (a, cmp, b) => (cmp === 'eq' ? a === b : cmp === 'ne' ? a !== b : cmp === 'ge' ? a >= b : cmp === 'gt' ? a > b : cmp === 'le' ? a <= b : a < b);
+// True in any script that gets to run: the ref is hidden, the player has just come in, no menu.
+const ALWAYS_ASKED = /\b(?:getdisabled|cellchanged|menumode|getpccell)\b/i;
+function condition(text, holds = true) {
+  const t = text.trim().replace(/^\((.*)\)$/, '$1').trim();
+  const m = /^(?:getjournalindex\s*,?\s*"?([^"\s,)]+)"?|([a-z_]\w*))\s*(==|>=|<=|!=|>|<|=)\s*(-?\d+(?:\.\d+)?)$/i.exec(t);
+  if (!m) return ALWAYS_ASKED.test(t) ? null : { text: holds ? t : `not ${t}` };
+  if (ALWAYS_ASKED.test(t)) return null;
+  const cmp = holds ? OPS[m[3]] : NEGATED[OPS[m[3]]], value = Number(m[4]);
+  return m[1] ? { quest: m[1].toLowerCase(), cmp, value } : { global: m[2].toLowerCase(), cmp, value };
+}
+/** The conditions of `asked` that a script's fresh run does not meet by itself: a local variable
+ *  counts as met when its start value (0) passes, or a `set` the fresh run reaches gives it one
+ *  that does (ajiraReports hides the books on its first frame and waits with doOnce at 1). */
+function alsoAsked(asked, locals, sets) {
+  const fresh = (c) => c === null || (c.global !== undefined && locals.has(c.global) && compares(0, c.cmp, c.value));
+  const met = (c) => fresh(c) || (c.global !== undefined && locals.has(c.global)
+    && sets.some((s) => s.name === c.global && compares(s.value, c.cmp, c.value) && s.asked.every(fresh)));
+  const seen = new Set();
+  return asked.filter((c) => !met(c)).map((c) => (c.global !== undefined && locals.has(c.global) ? { text: `${c.global} ${c.cmp} ${c.value}` } : c))
+    .filter((c) => { const k = JSON.stringify(c); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
 /**
  * Parse a script body into blocks of effects. Returns
  *   { effects: [{ op, ref, args, line, stages: [{quest, index}] }], stagesSet: [{quest,index}],
@@ -879,6 +910,8 @@ export function parseScript(text) {
   // Each if-frame also carries its chain id and the current arm (0 for the `if`, +1 per elseif/else).
   const stack = [{ conds: [], gates: [], chain: -1, arm: 0, block: blocks[0] }];
   let cur = blocks[0];
+  const locals = new Set(), sets = []; // OT3-2004: this script's own variables, and what it sets them to
+  const askedNow = () => stack.flatMap((f) => f.asked ?? []);
   const armsNow = () => stack.slice(1).map((f) => [f.chain, f.arm]);
   const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates, arms: armsNow(), facreps: [] }; blocks.push(cur); };
   const lines = text.split(/\r?\n/);
@@ -896,21 +929,31 @@ export function parseScript(text) {
         gates.push({ quest: m[1].toLowerCase(), cmp: OPS[m[2]], value: n });
         if (['eq', 'ge', 'gt'].includes(OPS[m[2]])) conds.push({ quest: m[1].toLowerCase(), index: OPS[m[2]] === 'gt' ? n + 1 : n });
       }
-      if (head === 'if') stack.push({ conds, gates, chain: chains++, arm: 0 });
-      else if (stack.length > 1) Object.assign(stack[stack.length - 1], { conds, gates, arm: stack[stack.length - 1].arm + 1 });
+      const test = line.slice(head.length); // OT3-2004: this arm asks its own test and none of the arms before it
+      if (head === 'if') stack.push({ conds, gates, chain: chains++, arm: 0, tests: [test], asked: [condition(test)] });
+      else if (stack.length > 1) {
+        const f = stack[stack.length - 1];
+        Object.assign(f, { conds, gates, arm: f.arm + 1, asked: [...f.tests.map((x) => condition(x, false)), condition(test)], tests: [...f.tests, test] });
+      }
       newBlock(conds, gates);
       if (stack.length > 1) stack[stack.length - 1].block = cur;
       return;
     }
     if (head === 'else') {
       const outer = stack[stack.length - 2] ?? { conds: [], gates: [] };
-      if (stack.length > 1) Object.assign(stack[stack.length - 1], { conds: outer.conds, gates: outer.gates, arm: stack[stack.length - 1].arm + 1 });
+      if (stack.length > 1) {
+        const f = stack[stack.length - 1];
+        Object.assign(f, { conds: outer.conds, gates: outer.gates, arm: f.arm + 1, asked: f.tests.map((x) => condition(x, false)) });
+      }
       newBlock(outer.conds, outer.gates);
       if (stack.length > 1) stack[stack.length - 1].block = cur;
       return;
     }
     if (head === 'endif') {
-      if (stack.length > 1) stack.pop();
+      if (stack.length > 1) {
+        const done = stack.pop(), up = stack[stack.length - 1];
+        if (done.returns) up.asked = [...(up.asked ?? []), ...done.returns]; // OT3-2004: past an `if ... return`
+      }
       // OT3-1063 (finding 097): the statements after a nested if run on the same path as the ones
       // before it: the enclosing arm's block goes on (MoonAndStar's AddTopic "Redoran Hortator" and
       // StartScript All_Hortator follow its GetPCRank ifs, and were credited with no stage at all).
@@ -920,6 +963,12 @@ export function parseScript(text) {
       return;
     }
     if (head === 'begin' || head === 'end') return;
+    if (/^(?:short|long|float)\s/.test(low)) { locals.add(low.split(/\s+/)[1]); return; }
+    if (/^return\b/.test(low) && stack.length > 1) {
+      const f = stack[stack.length - 1];
+      if (f.tests.length > f.arm) (f.returns ??= []).push(condition(f.tests[f.arm], false)); // not after an else
+      return;
+    }
     // Statement: [ref->]command args...   ref may be quoted.
     let ref = null, rest = line;
     const arrow = line.match(/^("([^"]*)"|[^\s"]+?)\s*->\s*(.*)$/);
@@ -936,7 +985,8 @@ export function parseScript(text) {
     if (!op || !EFFECTS.has(op)) return;
     const args = w.slice(1).map((a) => a.toLowerCase());
     if (op === 'set' && args[0] === undefined) return;
-    const eff = { op, ref, args: op === 'set' ? [args[0], ...args.slice(2)] : args, line: ln + 1, block: cur, when: cur.gates };
+    const eff = { op, ref, args: op === 'set' ? [args[0], ...args.slice(2)] : args, line: ln + 1, block: cur, when: cur.gates, asked: askedNow() };
+    if (op === 'set' && !ref && args.length === 3 && /^-?\d+$/.test(args[2])) sets.push({ name: args[0], value: Number(args[2]), asked: eff.asked });
     if ((op === 'journal' || op === 'setjournalindex') && args[0] && /^-?\d+$/.test(args[1] ?? '')) {
       cur.journals.push({ quest: args[0], index: Number(args[1]) });
     }
@@ -963,6 +1013,10 @@ export function parseScript(text) {
     const seen = new Set();
     e.stages = st.filter((s) => { const k = `${s.quest}:${s.index}`; if (seen.has(k)) return false; seen.add(k); return true; });
     delete e.block;
+    // The positive journal tests are `when` already.
+    const also = alsoAsked(e.asked, locals, sets).filter((c) => c.quest === undefined || !e.when.some((w) => w.quest === c.quest && w.cmp === c.cmp && w.value === c.value));
+    if (e.op === 'enable' && also.length) e.also = also;
+    delete e.asked;
   }
   for (const b of blocks) stagesSet.push(...b.journals);
   // OT3-1063 (finding 086): per stage written in a block, the faction reputation and the
@@ -3463,13 +3517,19 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
     return r;
   };
 
+  // OT3-2004: a story global stays one, with whether its start value passes; the hour, the weather
+  // and a word that is no global at all (OnActivate, GetHealth) are the engine's to judge.
+  const judged = (also) => also.map((c) => (c.global === undefined ? c
+    : globalNames.has(c.global) && isStoryGlobal(c.global) ? { ...c, start: compares(db.globals.get(c.global) ?? 0, c.cmp, c.value) }
+      : { text: `${c.global} ${c.cmp} ${c.value}` }));
+
   // Every instance: one per (root source, StartScript chain, statement, target id).
   const insts = [];
   for (const s of sources) {
     const root = s.from;
     const rootScript = root.startsWith('script:') ? root.slice(7) : null;
     for (const e of s.parsed.effects) {
-      const list = [{ op: e.op, ref: e.ref, args: e.args, via: [], line: e.line, self: !e.ref, when: e.when }];
+      const list = [{ op: e.op, ref: e.ref, args: e.args, via: [], line: e.line, self: !e.ref, when: e.when, also: e.also }];
       if (e.op === 'startscript' && e.args[0]) {
         const sub = effectsOf(e.args[0], rootScript ? [rootScript] : []);
         if (sub) list.push(...sub.map((x) => startedEffect(x, e.ref)));
@@ -3489,7 +3549,7 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
           }
         }
         const stages = [...e.stages];
-        const base = { op, cmd: x.op, args: x.args, source: root, ...(x.via.length ? { via: x.via } : {}), site, ...(x.when?.length && !x.via.length ? { when: x.when } : {}), ...(implicit ? { implicit: true } : {}) };
+        const base = { op, cmd: x.op, args: x.args, source: root, ...(x.via.length ? { via: x.via } : {}), site, ...(x.when?.length && !x.via.length ? { when: x.when } : {}), ...(x.also && !x.via.length ? { also: judged(x.also) } : {}), ...(implicit ? { implicit: true } : {}) };
         if (reason) { insts.push({ ...base, target: null, unresolved: reason, root, stages }); continue; }
         for (const target of targets) {
           const st = [...stages];
