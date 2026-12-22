@@ -65,6 +65,10 @@ test('OT3-2420: ambient occlusion darkens the sky light only, and is whole where
   assert.ok(share > 0.33 && share < 0.5, `in the sun ${lit}, in shade ${shade}: ${share}`);
   assert.ok(Math.abs(veiled - shade) < 0.005, `no direct sun: ${veiled}`);
   assert.ok(Math.abs(room - shade) < 0.005, `a room: ${room}`);
+  // The effect comes after the fog is in the picture: it may darken what still shows through the fog, not the fog.
+  const thin = (await left([roof], 1, { omw_fogNear: 0, omw_fogFar: 840 }))!, thick = (await left([roof], 1, { omw_fogNear: 0, omw_fogFar: 300 }))!;
+  assert.ok(Math.abs((1 - thin) / (1 - shade) - 0.5) < 0.05, `half in the fog: ${thin}, in clear air ${shade}`);
+  assert.ok(thick > 0.999, `behind the fog: ${thick}`);
 });
 
 test('OT3-2420: both effects ask the shadow map in the same words, and only in the pass that reads it', opts, () => {

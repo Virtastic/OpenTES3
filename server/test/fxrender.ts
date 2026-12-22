@@ -30,6 +30,7 @@ export function cameraUniforms(c: Camera): Record<string, number | number[]> {
     omw_projectionMatrix: [x, 0, 0, 0, 0, y, 0, 0, 0, 0, a, -1, 0, 0, b, 0],
     omw_invProjectionMatrix: [1 / x, 0, 0, 0, 0, 1 / y, 0, 0, 0, 0, 0, 1 / b, 0, 0, -1, a / b],
     omw_eyePos: [...c.eye, 1], omw_near: c.near, omw_far: c.far,
+    omw_fogNear: 1e6, omw_fogFar: 2e6, // clear air
     omw_resolution: [c.width, c.height], omw_rcpResolution: [1 / c.width, 1 / c.height],
   };
 }

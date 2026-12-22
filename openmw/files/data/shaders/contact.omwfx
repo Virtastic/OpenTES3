@@ -202,7 +202,8 @@ fragment final(rt1=RT_Contact) {
         vec4 color = omw_GetLastShader(omw_TexCoord);
         float dist = omw_GetLinearDepth(omw_TexCoord);
         float lit = omw_Texture2D(RT_Contact, omw_TexCoord).r;
-        color.rgb *= mix(1.0, lit, csStrength() * (1.0 - smoothstep(uFadeEnd * 0.6, uFadeEnd, dist)));
+        float clear = 1.0 - omw_EstimateFogCoverageFromUV(omw_TexCoord); // the fog in front of the shade stays as it is
+        color.rgb *= mix(1.0, lit, clear * csStrength() * (1.0 - smoothstep(uFadeEnd * 0.6, uFadeEnd, dist)));
         omw_FragColor = color;
     }
 }

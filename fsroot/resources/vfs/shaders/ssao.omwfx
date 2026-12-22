@@ -351,6 +351,7 @@ fragment final(rt1=RT_AO) {
         float hidden = omw.isInterior ? 0.0 : (1.0 - clamp(omw.sunVis, 0.0, 1.0)) * daylight;
         float strength = uStrength * mix(1.0, uOvercast, hidden);
         strength *= 1.0 - smoothstep(uFadeStart, max(uFadeEnd, uFadeStart + 1.0), dist);
+        strength *= 1.0 - omw_EstimateFogCoverageFromUV(omw_TexCoord); // no dark corners painted on the fog in front of them
 
         float occ = omw_Texture2D(RT_AO, omw_TexCoord).r;
         color.rgb *= sky ? 1.0 : mix(1.0, occ, clamp(strength, 0.0, 1.0));
