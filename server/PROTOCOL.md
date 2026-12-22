@@ -1387,7 +1387,8 @@ names never fall back to the key (`Someone`).
 Server → client:
 
 - `FriendList{friends:[{acct, name, online, playerId?, cellKey?}], blocked:[{acct, name}],
-  muted:[{acct, name}], requests:[{acct, name}], invites:[{acct, name}]}` — full snapshot, sent
+  muted:[{acct, name}], requests:[{acct, name}], invites:[{acct, name}],
+  partyInvites:[{acct, name}]}` — full snapshot, sent
   on join, after any mutation, and on the presence heartbeat (the client rebuilds its panel from
   it; there is no incremental form). `blocked` and `muted` are the player's own lists, so the
   panel can offer the way back.
@@ -1397,6 +1398,9 @@ Server → client:
   is in the sender's world, and two people each in their own game is the ordinary case — so
   without these fields a friend request or an invite sent across worlds was stored and never
   mentioned until the recipient next reconnected. Blocked senders are filtered out of both.
+  `partyInvites` are the party invites that can be answered now (finding 1100): the client drops
+  the card of one that ran out. `PartyInviteReceived{fromAcct, fromName, fresh?}` still brings a
+  new one at once; `fresh` says none stood when it was sent.
 - `PresenceUpdate{acct, online, playerId?}`
 - `FriendRequestReceived{fromAcct, fromName}` · `InviteReceived{fromAcct, fromName}` — both
   are pushed only when the sender is in the RECIPIENT'S world. The `FriendList` snapshot

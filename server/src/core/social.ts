@@ -456,6 +456,14 @@ export class Social {
     }
   }
 
+  /** The party invites this player can answer now: none in creation (finding 589: onCreationDone tells
+   *  them) and none in a party (moot, partyAccept refuses). */
+  private openPartyInvites(player: Player): AccountKey[] {
+    const acct = player.accountKey;
+    if (player.inChargen === true || this.d.store.partyOf(acct)) return [];
+    return this.d.store.partyInvitesFor(acct, this.d.now()).filter((from) => !this.d.store.blockedEitherWay(acct, from));
+  }
+
   /** OT3-632: A PARTY INVITE CROSSES A WORLD OR LAYER ON THE HEARTBEAT. partyInvite pushes
    *  PartyInviteReceived through the local roster only, and drainInvites runs at join, so an
    *  invite to someone playing in another process (another layer of a crowded world, s540) was
@@ -467,8 +475,7 @@ export class Social {
   private pushPendingPartyInvites(player: Player): void {
     if (player.inChargen === true) return; // finding 589: onCreationDone tells them
     const acct = player.accountKey;
-    const pending = this.d.store.partyOf(acct) ? [] // in a party: an invite is moot (partyAccept refuses)
-      : this.d.store.partyInvitesFor(acct, this.d.now()).filter((from) => !this.d.store.blockedEitherWay(acct, from));
+    const pending = this.openPartyInvites(player);
     const was = this.partyInvitePushed.get(acct);
     const now = new Set<AccountKey>();
     for (const from of pending) {
@@ -603,6 +610,9 @@ export class Social {
       invites: this.d.store.invitesFor(acct, this.d.now())
         .filter((inv) => !this.d.store.blockedEitherWay(acct, inv.from))
         .map((inv) => named(inv.from)) as unknown as never,
+      // Finding 1100: the party invites too. Their own event says an invite came; only the snapshot can
+      // say one ended, and without it the card of a dead invite stayed and hid the next one.
+      partyInvites: this.openPartyInvites(player).map(named) as unknown as never,
       // OT3-67: the Novice tab and the mentor switch. Resent with every snapshot, so a sprout
       // crossing the level line loses the tab at the next heartbeat.
       mentor: this.d.store.getMentor(acct) ?? 'off',
@@ -1186,6 +1196,7 @@ export class Social {
         }
         // A decline echoes the inviter so the client can drop that card.
         this.reply(player, name, r === 'ok', name === 'PartyDecline' ? this.wireId(who) : r);
+        if (name === 'PartyAccept' && r === 'no_request') this.sendFriendList(player); // finding 1100: its card goes now
         return true;
       }
       // OT3-650: fellowships. Create/Invite take a name; Accept/Decline the fellowship's id;
@@ -1282,9 +1293,11 @@ export class Social {
     // until they are out (finding 589).
     const here = this.onlinePlayer(targetAcct);
     const creating = here?.inChargen === true;
+    // Finding 1100: the last one ran out (or was declined), so this is news even to a client that still shows it.
+    const fresh = !this.d.store.hasPartyInvite(from, targetAcct, this.d.now());
     this.d.store.addPartyInvite(from, targetAcct, this.d.now(), creating ? CREATION_INVITE_TTL_MS : this.tuning.inviteTtlMs);
     if (here && !creating) {
-      here.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: player.name });
+      here.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: player.name, ...(fresh ? { fresh: true } : {}) });
       this.markPartyInvitePushed(targetAcct, from);
     }
     return 'ok';

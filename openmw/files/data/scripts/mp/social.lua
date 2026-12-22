@@ -56,6 +56,7 @@ local invites = {} -- acct -> {name=} (world invites: come stand next to me)
 local invitesSaid = {} -- acct -> true once toasted; forgotten when the invite leaves the snapshot
 local party = { id = 0, leader = '', members = {} } -- OT3-106: the server's PartyState, verbatim
 local partyInvites = {} -- acct -> name (pending party invites)
+local partyInvitesSaid = {} -- same as invitesSaid
 -- OT3-650: the fellowship (socialchan.fellowship of the server's FellowshipState).
 local fellowship = socialchan.fellowship(nil)
 local fellowshipInvitesSaid = {} -- fellowship id -> true once toasted
@@ -388,6 +389,24 @@ return guard.script({
             for acct in pairs(invitesSaid) do
                 if not invites[acct] then invitesSaid[acct] = nil end -- a fresh invite later toasts again
             end
+            -- Finding 1100: party invites too. They were only ever added (by their event), so one that ran
+            -- out kept its card and the friend's next invite was taken for it and not said.
+            -- nil: a server from before the field; what the events brought stays.
+            if data.partyInvites ~= nil then
+                partyInvites = {}
+                for _, iv in ipairs(data.partyInvites) do
+                    if iv.acct then partyInvites[iv.acct] = iv.name or iv.acct end
+                end
+                for acct in pairs(partyInvitesSaid) do
+                    if not partyInvites[acct] then partyInvitesSaid[acct] = nil end
+                end
+                for acct, name in pairs(partyInvites) do
+                    if not partyInvitesSaid[acct] then
+                        partyInvitesSaid[acct] = true
+                        notice(l10n.msg('cl.party.invite', { name = tostring(name) }))
+                    end
+                end
+            end
             -- Drop any pending request from someone who is now a friend. Clearing it only in
             -- the accept handler left the same person listed as BOTH a friend and a pending
             -- request whenever the accept happened another way — from a second session, or
@@ -547,7 +566,7 @@ return guard.script({
         MP_PartyState = function(data)
             party = { id = data.id or 0, leader = data.leader or '', youLead = data.youLead == true,
                 members = data.members or {}, phase = data.phase }
-            if party.id ~= 0 then partyInvites = {} end -- in a party: other invites are moot
+            if party.id ~= 0 then partyInvites, partyInvitesSaid = {}, {} end -- in a party: other invites are moot
             if party.id == 0 then mp.set('partyFrame', '[]') end -- left or disbanded: frame and compass go
             mirror()
         end,
@@ -629,9 +648,12 @@ return guard.script({
             -- never said in chat: an unprompted notice on a vanilla HUD.
         end,
         MP_PartyInviteReceived = function(data)
-            if data.fromAcct and not partyInvites[data.fromAcct] then
+            if data.fromAcct then
+                -- fresh: none stood when it was sent, so it is news even beside the last one's card (finding 1100).
+                local new = data.fresh == true or not partyInvitesSaid[data.fromAcct]
                 partyInvites[data.fromAcct] = data.fromName or data.fromAcct
-                notice(l10n.msg('cl.party.invite', { name = tostring(partyInvites[data.fromAcct]) }))
+                partyInvitesSaid[data.fromAcct] = true
+                if new then notice(l10n.msg('cl.party.invite', { name = tostring(partyInvites[data.fromAcct]) })) end
                 mirror()
             end
         end,
@@ -731,7 +753,9 @@ return guard.script({
             -- OK and refused alike reach the feed (#32): "Invitation sent." lived only in the
             -- panel's status line, so a player who closed the panel never saw whether it went.
             -- A declined card goes (the server echoes the inviter's acct as the detail).
-            if data.op == 'PartyDecline' and data.ok == true then partyInvites[tostring(data.detail)] = nil end
+            if data.op == 'PartyDecline' and data.ok == true then
+                partyInvites[tostring(data.detail)], partyInvitesSaid[tostring(data.detail)] = nil, nil
+            end
             if not SOCIAL_SILENT[data.op] then notice(status) end
             -- OT3-927: the page's status line shows the SAME sentence, rendered here in the
             -- player's language (its own English table missed most codes and said "Op: code").

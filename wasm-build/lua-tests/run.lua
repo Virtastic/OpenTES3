@@ -27635,6 +27635,57 @@ do
   end
 end
 
+print('social.lua -- OT3-1063 finding 1100: a party invite that ran out goes, and the next one is told')
+do
+  local SO = './openmw/files/data/scripts/mp/social.lua'
+  local src = io.open(SO):read('*a'):gsub('\r\n', '\n')
+  local function body(from, to)
+    local a = src:find(from, 1, true); local b = a and src:find(to, a, true)
+    return a and b and src:sub(a, b - 1) or ''
+  end
+  local notes, last = {}, nil
+  local env = setmetatable({
+    mp = { set = function() end }, json = { encode = function(t) return t end },
+    notice = function(t) notes[#notes + 1] = t.code end, render = function() end,
+    l10n = { msg = function(c, a) return { code = c, args = a } end, render = function(t) return t end },
+    friends = {}, blocked = {}, muted = {}, requests = {}, invites = {}, invitesSaid = {}, requestsSaid = {},
+    partyInvites = {}, partyInvitesSaid = {}, SOCIAL_SILENT = {}, FOLLOW_LATER = {}, status = '',
+    socialText = function(op) return { code = op } end,
+  }, { __index = _G })
+  env.mirror = function() last = {}; for k in pairs(env.partyInvites) do last[#last + 1] = k end end
+  local text = 'return {\n' .. body('        MP_FriendList = function(data)', '        MP_FriendRequestReceived = function(data)')
+    .. body('        MP_PartyInviteReceived = function(data)', '        -- OT3-177: one trade at a time')
+    .. body('        MP_SocialResult = function(data)', '    },\n})') .. '}'
+  local chunk, err = (loadstring or load)(text, 'invites', 't', env)
+  check('finding 1100: the three handlers are where this test expects them', chunk ~= nil, err)
+  if chunk then
+    if setfenv then setfenv(chunk, env) end
+    local h = chunk()
+    local bob = { acct = 'p1', name = 'Bob' }
+    local function said() local n = 0; for _, c in ipairs(notes) do if c == 'cl.party.invite' then n = n + 1 end end; return n end
+    h.MP_PartyInviteReceived({ fromAcct = 'p1', fromName = 'Bob', fresh = true })
+    check('the first invite is told and has a card', said() == 1 and #last == 1)
+    h.MP_FriendList({ partyInvites = { bob } })
+    h.MP_PartyInviteReceived({ fromAcct = 'p1', fromName = 'Bob' })
+    check('the heartbeat and a re-delivery of the same invite say nothing again', said() == 1 and #last == 1, tostring(said()))
+    h.MP_FriendList({ partyInvites = {} })
+    check('an invite that ran out loses its card', #last == 0, tostring(#last))
+    h.MP_PartyInviteReceived({ fromAcct = 'p1', fromName = 'Bob', fresh = true })
+    check('the friend asks again: told again', said() == 2 and #last == 1, tostring(said()))
+    h.MP_PartyInviteReceived({ fromAcct = 'p1', fromName = 'Bob', fresh = true })
+    check('a new invite is told even while the old card is still up (no heartbeat between)', said() == 3 and #last == 1, tostring(said()))
+    h.MP_SocialResult({ op = 'PartyDecline', ok = true, detail = 'p1' })
+    h.MP_PartyInviteReceived({ fromAcct = 'p1', fromName = 'Bob' })
+    check('declined, then one that crossed on the heartbeat: told', said() == 4 and #last == 1, tostring(said()))
+    h.MP_FriendList({ partyInvites = { bob, { acct = 'p2', name = 'Ann' } } })
+    check('one that reaches us in the snapshot first is told once', said() == 5 and #last == 2, tostring(said()))
+    h.MP_PartyInviteReceived({ fromAcct = 'p2', fromName = 'Ann' })
+    check('...and not again by its event', said() == 5, tostring(said()))
+    h.MP_FriendList({})
+    check('a server from before this fix sends no list: the cards stay', #last == 2, tostring(#last))
+  end
+end
+
 print('OT3-650: fellowships -- the client mirrors the roster and invites, and the ops reach the server (socialchan.lua)')
 do
   package.loaded['scripts.mp.socialchan'] = nil
