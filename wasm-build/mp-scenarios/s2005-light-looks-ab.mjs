@@ -21,10 +21,11 @@
 // S2005_QUERY=gputime=0 on an engine without finding 831 (OT3-2457): there the reading of the GPU's time breaks WebGPU frames.
 // WHAT MOONLIGHT COSTS: S2005_LOOKS=moonlight on an idle machine, the "LOOK moonlight <view> [webgpu]" lines: frame p50 and the
 // GPU's own ms, the shadow pass by itself. At balmora-moonless the pass must fall to 0; at the three -moon views it is the
-// same pass from another side. Run it twice: the before boot always comes first.
+// same pass from another side. Run it twice, the second
+// time with S2005_REVERSE=1 (the after boot first): what stays on one side is the look, what moves with the order is not.
 //
 // RETAIL DATA REQUIRED; a TEST_HOOKS engine baked with this branch (contact shadows need its WGSL bake too).
-// WRITTEN, NOT RUN (2026-12-22).
+// Run on e737b718 and fa9f1157 (2026-12-22), WebGPU only, on a loaded machine.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -42,6 +43,7 @@ import { VIEWS, biggestTurn, castsNow, cfgProblems, costNote, lightMinutes, ligh
 
 let PLAN = null, PLAN_ERROR = null;
 try { PLAN = lightPlan((process.env.S2005_LOOKS ?? '').split(',').map((s) => s.trim()).filter(Boolean)); } catch (e) { PLAN_ERROR = errMsg(e); }
+if (PLAN && process.env.S2005_REVERSE === '1') PLAN.boots.reverse(); // the pairs stay before | after
 
 export const windowSize = process.env.S2005_WINDOW || '1920,1080';
 export const managedPeer = true; // the peer follows the client to Balmora and Vivec
@@ -120,7 +122,7 @@ export default async function run(ctx) {
           const first = await stats(c);
           await ctx.sleep(1500);
           const second = await stats(c);
-          (got[boot.name] ??= {})[name] = { file: shot.file, casts: castsNow(first, second), stats: second, frame: shot.frame.p50,
+          (got[boot.name] ??= {})[name] = { file: shot.file, casts: castsNow(first, second), stats: second, frame: shot.frame.p50, p95: shot.frame.p95,
             perf: JSON.parse(String(await c.eval('JSON.stringify(globalThis.__omwWgpuPerf||null)').catch(() => 'null')) || 'null') };
           ctx.log(`  ${boot.name} ${name}: shadow light ${castsNow(first, second) ? `from ${second.elev} degrees up, into (${second.dx}, ${second.dy}, ${second.dz})` : 'none'}`);
           if (boot.name === 'room' && name === 'waistworks') {
@@ -151,7 +153,7 @@ export default async function run(ctx) {
     const cmp = comparePngs(a && join(OUT, a.file), b && join(OUT, b.file), join(OUT, diff));
     const problem = a && b ? shadowProblem(l.shadow, view, a, b) : 'one of the two pictures is missing';
     if (problem) failures.push(`${l.name} at ${view}: ${problem}`);
-    const note = cmp.error ?? `${(cmp.diffShare * 100).toFixed(1)}% of the picture changed, brightness ${cmp.lumShift >= 0 ? '+' : ''}${cmp.lumShift}; frame p50 ${a.frame} -> ${b.frame} ms; ${costNote(a.perf, b.perf)}`;
+    const note = cmp.error ?? `${(cmp.diffShare * 100).toFixed(1)}% of the picture changed, brightness ${cmp.lumShift >= 0 ? '+' : ''}${cmp.lumShift}; frame p50 ${a.frame} -> ${b.frame} ms, p95 ${a.p95} -> ${b.p95}; ${costNote(a.perf, b.perf)}`;
     rows.push({ look: l.name, view, renderer: R, a: a?.file ?? null, b: b?.file ?? null, diff: cmp.error ? null : diff, notes: [note, ...(problem ? [problem] : [])] });
     ctx.log(`LOOK ${l.name} ${view} [${R}]: ${note}${problem ? `; ${problem}` : ''}`);
   }

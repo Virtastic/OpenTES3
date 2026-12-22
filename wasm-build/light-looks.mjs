@@ -43,16 +43,17 @@ export const VIEWS = {
 };
 
 const ROOM = '&lampamb=1&lampshadow=1&skin=1';
-/** One client each. The trees stand still (?wind=0), or every branch would show as a change. `cfg`: the settings lines it must have written ("Section/key" -> value, null = no such line). */
+/** One client each. The trees stand still (?wind=0), or every branch would show as a change. On high the ground stays
+ *  dry (?wet=0): rain before a boot's first picture left it shining, and only on that side of a pair. `cfg`: the settings lines it must have written ("Section/key" -> value, null = no such line). */
 export const BOOTS = {
-  before: { query: '&tier=high&wind=0&moonlight=0&contact=0&lampamb=0&lampshadow=0',
+  before: { query: '&tier=high&wet=0&wind=0&moonlight=0&contact=0&lampamb=0&lampshadow=0',
     cfg: { 'Shaders/web wind sway': null, 'Shaders/web moon light': null, 'Post Processing/web contact shadows': null, 'Shaders/web lamp ambient': null, 'Shaders/web lamp shadow': null } },
-  after: { query: '&tier=high&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0',
+  after: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0',
     cfg: { 'Shaders/web wind sway': null, 'Shaders/web moon light': 'true', 'Post Processing/web contact shadows': 'true', 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': null } },
-  colour: { query: '&tier=high&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&daycolour=1', cfg: { 'Shaders/web wind sway': null, 'Post Processing/web day colour': 'true' } },
-  room: { query: `&tier=high${ROOM}`, cfg: { 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': 'true' } },
-  quada: { query: `&tier=high${ROOM}&lightquad=A`, cfg: { 'Shaders/web lamp shadow': 'true' } },
-  quadb: { query: `&tier=high${ROOM}&lightquad=B`, cfg: { 'Shaders/web lamp shadow': 'true' } },
+  colour: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&daycolour=1', cfg: { 'Shaders/web wind sway': null, 'Post Processing/web day colour': 'true' } },
+  room: { query: `&tier=high&wet=0${ROOM}`, cfg: { 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': 'true' } },
+  quada: { query: `&tier=high&wet=0${ROOM}&lightquad=A`, cfg: { 'Shaders/web lamp shadow': 'true' } },
+  quadb: { query: `&tier=high&wet=0${ROOM}&lightquad=B`, cfg: { 'Shaders/web lamp shadow': 'true' } },
   low: { query: `&tier=low${ROOM}&indoorshadow=1`, cfg: { 'Shadows/enable indoor shadows': null, 'Shaders/actor skin': 'true', 'Shaders/web lamp shadow': 'true' } },
   lowcap: { query: `&tier=low${ROOM}&indoorshadow=1&suncap=1`, cfg: { 'Shaders/web sun cap': 'true' } },
   lowflat: { query: `&tier=low${ROOM}&indoorshadow=0`, cfg: { 'Shadows/enable indoor shadows': 'false', 'Shaders/actor skin': 'true' } },

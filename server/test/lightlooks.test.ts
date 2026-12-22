@@ -26,6 +26,7 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
   for (const l of m.LOOKS) {
     const a = params(l.a), b = params(l.b), name = own[l.name] ?? l.name;
     assert.equal(a.get('tier'), b.get('tier'), l.name);
+    for (const p of [a, b]) assert.equal(p.get('wet'), p.get('tier') === 'high' ? '0' : null, `${l.name}: no rain left on one side's ground`);
     assert.notEqual(a.get(name), b.get(name), `${l.name}: the switch itself`);
     // What else differs acts elsewhere: moonlight outdoors by night, contact outdoors by day, the lamp looks indoors.
     const where = (v: string) => (m.VIEWS[v].interior ? 'in' : m.VIEWS[v].night ? 'night' : 'day');
