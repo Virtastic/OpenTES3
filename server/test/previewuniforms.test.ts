@@ -19,4 +19,9 @@ test('the inventory figure gives every value the scene root gives, and is lit as
   for (const [name, value] of world) assert.equal(figure.get(name), value, name);
   assert.equal(figure.get('sunDirectness'), '1.f');
   assert.equal(figure.get('webDayCap'), '0.f');
+  // OT3-2527: 700 units from its camera, the figure stood in the haze and the fog of the weather outside, and wet in its rain.
+  assert.equal(figure.get('aerialHaze'), 'osg::Vec4f(0.f, 0.f, 1800.f, 0.f)');
+  assert.match(figure.get('pbrState') ?? 'missing', /^osg::Vec4f\([^,]+, 0\.f, /, 'dry');
+  assert.equal(figure.get('osg_Fog_scale'), '0.f');
+  for (const n of ['osg_Fog_start', 'osg_Fog_end']) assert.equal(figure.get(n), '10000000.f', n);
 });
