@@ -656,6 +656,10 @@ capture or a new entry in `permutations.mjs`; the miss path covers the rest at r
 in the checkout the image is built from. Tests: `server/test/webgpu-wgsl.test.ts` (the host
 corpus end to end when the tools are there, ~35 s).
 
+Then `node wasm-build/webgpu/tintcheck.mjs [bake dir]` (OT3-2640) puts every module, and every program as a
+pipeline with the default limits, through Chrome's compiler on its software adapter: the bake asks naga only, and
+Tint refuses some of what naga takes. A few minutes, no game and no GPU.
+
 Capture: `?shaderlog=1` on the page wraps `shaderSource` and `omwShaderDump()` saves
 `omw-shaderlog.json`. `wasm-build/smoke.mjs` saves it without the download, with a WebGPU run's
 `globalThis.__omwWgslMisses`, as `/tmp/omw-<label>-shaders.json` (the one-browser capture,

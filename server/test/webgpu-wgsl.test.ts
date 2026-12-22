@@ -736,7 +736,15 @@ test('OT3-248: fragment modules turn WGSL derivative uniformity off (Tint reject
   assert.equal(b.withDerivativeUniformityOff(w, 'frag'), 'diagnostic(off, derivative_uniformity);\n' + w);
   assert.equal(b.withDerivativeUniformityOff(b.withDerivativeUniformityOff(w, 'frag'), 'frag'), 'diagnostic(off, derivative_uniformity);\n' + w);
   assert.equal(b.withDerivativeUniformityOff(w, 'vert'), w);
-  srcMatch(read('wasm-build', 'webgpu', 'wgsl-bake.mjs'), /writeFileSync\(base \+ '\.wgsl', withDerivativeUniformityOff\(readFileSync\(base \+ '\.wgsl', 'utf8'\), entry\.stage\)\);\n\s+const v = await runTool\(tools\.naga, \[base \+ '\.wgsl'\]/);
+  srcMatch(read('wasm-build', 'webgpu', 'wgsl-bake.mjs'), /writeFileSync\(base \+ '\.wgsl', withDerivativeUniformityOff\(withReturnAfterDiscard\(readFileSync\(base \+ '\.wgsl', 'utf8'\)\), entry\.stage\)\);\n\s+const v = await runTool\(tools\.naga, \[base \+ '\.wgsl'\]/);
+});
+
+test('OT3-2640: a function that ends in discard gets a return (naga\'s own, indented output): naga takes it without one, Chrome refuses the module', opts, async () => {
+  const b = await load();
+  const never = 'fn alphaTest(alpha: ptr<function, f32>, ref_: ptr<function, f32>) -> f32 {\n    discard;\n}\nfn main_1() {\n    if a {\n        discard;\n    }\n    return;\n}\n';
+  assert.equal(b.withReturnAfterDiscard(never), never.replace('-> f32 {\n    discard;\n}', '-> f32 {\n    discard;\nreturn f32();\n}'));
+  assert.equal(b.withReturnAfterDiscard('fn c() -> vec4<f32> {\n    if a {\n        discard;\n    }\n    discard;\n}\n'), 'fn c() -> vec4<f32> {\n    if a {\n        discard;\n    }\n    discard;\nreturn vec4<f32>();\n}\n');
+  for (const fine of ['fn a() {\ndiscard;\n}\n', 'fn a() -> f32 {\n    if x {\n        discard;\n    }\n    return 1f;\n}\n', 'fn a() -> f32 {\nreturn 1f;\n}\nfn b() {\ndiscard;\n}\n']) assert.equal(b.withReturnAfterDiscard(fine), fine);
 });
 
 test('OT3-248 retail: terrain middle layers (blendmap, no normals written), pre-OT3-923 keys at head, depth-stencil sampled by depth, harness capture', opts, async () => {

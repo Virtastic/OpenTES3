@@ -251,6 +251,13 @@ export function withDerivativeUniformityOff(wgsl, stage) {
   return stage === 'frag' && !wgsl.startsWith(DERIVATIVE_UNIFORMITY_OFF) ? DERIVATIVE_UNIFORMITY_OFF + wgsl : wgsl;
 }
 
+// OT3-2640: WGSL's discard does not end a function. naga leaves out what follows one in GLSL and takes its own
+// output; Chrome's Tint refuses it ("missing return at end of function"): alphaTest() of the shadow shader for the
+// alpha function "never". tintcheck.mjs puts a whole bake through Tint.
+export function withReturnAfterDiscard(wgsl) {
+  return wgsl.replace(/^fn [^\n]*\) -> ([^\n{]+) \{\n(?:(?!\})[^\n]*\n)*?[ \t]*discard;\n(?=\})/gm, (m, type) => `${m}return ${type}();\n`);
+}
+
 // One source: preprocess -> WGSL prep (bindings, samplers, varyings) -> glslang (Vulkan SPIR-V)
 // -> naga (SPIR-V -> WGSL) -> naga again (the WGSL front end and validator). `locations` is the
 // varying table of the source's program group (pairLocations) or null. Returns
@@ -269,7 +276,7 @@ export async function translate(entry, tools, work, { pre = null, locations = nu
   if (g.status !== 0) return { step: 'glslang', error: firstLines(g) };
   const n = await runTool(tools.naga, [...NAGA_SPV_ARGS, base + '.spv', base + '.wgsl']);
   if (n.status !== 0) return { step: 'naga spv->wgsl', error: firstLines(n) };
-  writeFileSync(base + '.wgsl', withDerivativeUniformityOff(readFileSync(base + '.wgsl', 'utf8'), entry.stage));
+  writeFileSync(base + '.wgsl', withDerivativeUniformityOff(withReturnAfterDiscard(readFileSync(base + '.wgsl', 'utf8')), entry.stage));
   const v = await runTool(tools.naga, [base + '.wgsl']);
   if (v.status !== 0) return { step: 'naga wgsl validate', error: firstLines(v) };
   const wgsl = readFileSync(base + '.wgsl', 'utf8');
