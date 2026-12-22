@@ -75,6 +75,12 @@ function M.run(opts)
   package.loaded['openmw.core'] = counted('core.', { getRealTime = function() return now end,
     sendGlobalEvent = function(name, d)
       say('event', name, tostring(d.why), num(d.x), num(d.y), num(d.z), d.effects and #d.effects or '')
+      if d.sum then -- a friend's drift summary, every number of it
+        local v = {}
+        for _, k in ipairs({ 'n', 'p50', 'p95', 'max', 'delayMs', 'late', 'resets' }) do v[#v + 1] = string.format('%.17g', d.sum[k]) end
+        for _, x in ipairs(d.sum.samples) do v[#v + 1] = string.format('%.17g', x) end
+        say('drift', table.concat(v, ','))
+      end
       -- the global script's answer: the body is put there
       if name == 'mpSnapRequest' then B.snap = { d.x, d.y, d.z, d.yaw } end
     end,
@@ -186,14 +192,25 @@ function M.firstDiff(a, b)
 end
 
 -- A day in the life: walks, stands, and has everything done to it while it stands. `seed` varies it.
-function M.life(seed)
+-- `tiers`: a friend in a crowd, whose poses come at all three distances.
+function M.life(seed, tiers)
   local r = seed
   local function rnd(n) r = (r * 16807) % 2147483647; return r % n end
   local plan = {}
   for f = 1, 3000 do plan[f] = { rnd(1000), rnd(1000), rnd(1000) } end
   local x, y, yaw, flags, walkUntil, standUntil = 0, 0, 0, 16, 60, 0
+  local tier = nil
   return function(f, now, api)
     local p, B = plan[f] or { 999, 999, 999 }, api.body
+    if tiers and not tier then
+      local pose = api.pose
+      api.pose = function(px, py, pz, pyaw, pflags, more)
+        more = more or {}
+        more.tier = tier
+        pose(px, py, pz, pyaw, pflags, more)
+      end
+    end
+    if tiers and (not tier or p[2] < 8) then tier = p[3] % 3 end
     if f < walkUntil then
       -- a pose every other frame, as the relay sends a mover
       x, y = x + math.sin(yaw) * 5, y + math.cos(yaw) * 5
@@ -240,21 +257,34 @@ function M.checks(check)
       string.format('%.1f', walking))
     check('framecost: ...and one that stands, once', standing <= 1, string.format('%.1f', standing))
   end
-  local rested, differ, threw = 0, nil, nil
-  for seed = 1, 24 do
-    local o = { creature = seed % 3 == 0, frames = 3000, dt = uneven, init = seed % 4 == 0 and { playerId = 7 } or nil }
-    o.script = M.life(seed * 7919)
-    local a = M.run(o)
-    o.script, o.noRest = M.life(seed * 7919), true
-    local b = M.run(o)
-    if not (a.ok and b.ok) then threw = tostring(a.err or b.err) end
-    if a.count(1, 3000) < b.count(1, 3000) then rested = rested + 1 end
-    local d = M.firstDiff(a, b)
-    if d and not differ then differ = 'seed ' .. seed .. ' ' .. d end
+  -- A friend who stands: the same question, and the clock for the drift samples.
+  for _, tier in ipairs({ 0, 1, 2 }) do
+    local s = M.run({ init = { playerId = 7 }, frames = 400, script = function(f, _, api)
+      if f <= 60 and f % 2 == 0 then api.pose(0, f * 3, 0, 0, 16, { tier = tier }) end
+    end })
+    local standing = s.count(200, 400)
+    check('framecost: a friend\'s copy that stands (tier ' .. tier .. ') crosses at most twice a frame', s.ok and standing <= 2.1,
+      tostring(s.err or string.format('%.2f', standing)))
   end
-  check('framecost: a copy that rests ends every frame as one that never does (24 lives: pushes, spells, glows, gear, deaths)',
-    not differ and not threw, tostring(threw or differ))
-  check('framecost: ...and those copies did rest', rested >= 12, rested .. ' of 24')
+  for _, kind in ipairs({ { 'a copy', 24 }, { 'a friend\'s copy (at every distance)', 48, { playerId = 7 } } }) do
+    local rested, differ, threw, summaries = 0, nil, nil, 0
+    for seed = 1, kind[2] do
+      local o = { creature = not kind[3] and seed % 3 == 0, frames = 3000, dt = uneven, init = kind[3] }
+      o.script = M.life(seed * 7919, kind[3] ~= nil)
+      local a = M.run(o)
+      o.script, o.noRest = M.life(seed * 7919, kind[3] ~= nil), true
+      local b = M.run(o)
+      if not (a.ok and b.ok) then threw = tostring(a.err or b.err) end
+      if a.count(1, 3000) < b.count(1, 3000) then rested = rested + 1 end
+      for _, l in ipairs(b.log) do if l:find('drift ', 1, true) then summaries = summaries + 1 end end
+      local d = M.firstDiff(a, b)
+      if d and not differ then differ = 'seed ' .. seed .. ' ' .. d end
+    end
+    check('framecost: ' .. kind[1] .. ' that rests ends every frame as one that never does (' .. kind[2]
+      .. ' lives: pushes, spells, glows, gear, deaths)', not differ and not threw, tostring(threw or differ))
+    check('framecost: ...and those copies did rest', rested >= kind[2] / 2, rested .. ' of ' .. kind[2])
+    if kind[3] then check('framecost: ...with their drift summaries, number for number', summaries > 100, summaries .. ' summaries') end
+  end
 end
 
 -- Finding 713: the combat-music script on every NPC and creature (omw/music/actor.lua), against the one OpenMW

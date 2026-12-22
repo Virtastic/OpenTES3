@@ -802,9 +802,10 @@ end
 -- settling, a glow, an equip, a swing's follow-through), the frames after it only ask the engine
 -- whether the body is still exactly there and no spell has met it. Anything told to this script
 -- (every handler below, onUpdate apart) ends the rest, and so does the body moving by itself: pushed, a lift, a
--- fall. NPC and creature copies only: a friend's keeps its drift samples (OT3-278).
+-- fall. A FRIEND'S COPY RESTS TOO: in a crowd most friends stand, and each cost some seventy times what a
+-- standing NPC's does. Its drift samples (OT3-278) go on at their own times (rest.friendly).
 function rest.park(x, y, z)
-    if actorKey == nil or drift or not hitHandlerRegistered or pressLatch or releaseLatch or followAt
+    if not hitHandlerRegistered or pressLatch or releaseLatch or followAt
         or swingProbes[1] or pendingEquip or glowBook.list[1] ~= nil or next(glowShown) ~= nil then
         rest.n = 0
         return
@@ -814,6 +815,15 @@ function rest.park(x, y, z)
         return
     end
     rest.on = true
+end
+
+-- What a resting friend's copy still does with a frame: the drift sample, when one is due. The body, the
+-- newest pose and the delay in use stand still, so it is the sample the whole frame would have taken.
+function rest.friendly(dt)
+    if dt <= 0 then return end
+    local now = core.getRealTime()
+    interp.lastNow = now
+    if now >= drift.nextAt or now - drift.windowAt >= Drift.WINDOW_S then sampleDrift(now, rest.x, rest.y, rest.z) end
 end
 
 -- A press or a release played, the blow's recovery after it, and the probes of both.
@@ -843,7 +853,10 @@ end
 
 local function onUpdate(dt)
     if rest.on then
-        if mp.puppetAtRest(self, rest.x, rest.y, rest.z) then return end
+        if mp.puppetAtRest(self, rest.x, rest.y, rest.z) then
+            if drift then rest.friendly(dt) end
+            return
+        end
         rest.on, rest.n = false, 0
     end
     -- Everything this frame reads off the body, in one call (luabindings.cpp puppetState).
@@ -891,7 +904,9 @@ local function onUpdate(dt)
     -- Scanned before any early return, so a jump passed while parked, snapped or far-tiered is
     -- dropped (as it always was), never played late.
     local rt, jumped = now - interp:delay(), false
-    for _, s in ipairs(interp.buf) do
+    local buf = interp.buf
+    for i = 1, #buf do
+        local s = buf[i]
         if not s.jumpSeen and s.t <= rt then
             s.jumpSeen = true
             if jumpPrimed and bit(s.flags, 2) then jumped = s end
@@ -930,6 +945,8 @@ local function onUpdate(dt)
         -- Finding 457: one reposition once the friend has come to rest (NPC poses carry no tier).
         if actorKey == nil and friend.settled(now, interp.buf[#interp.buf], dist3d) and requestSnap(target, 'settle') then
             friend.rest.tries = friend.rest.tries + 1
+        elseif idle and interp:settled(now) and (actorKey ~= nil or friend.rest.tries >= 3 or dist3d <= friend.SETTLE_GAP) then
+            rest.park(px, py, pz) -- no reposition is owed any more
         end
         -- The stuck detector only means something for an actor we are steering; leaving it
         -- armed across a tier change makes a promoted puppet fire a bogus snap immediately.
@@ -966,7 +983,8 @@ local function onUpdate(dt)
         mp.puppetControls(self, 0, 0, 0, false, nil, false, bit(target.flags, 1))
         stuckSince = nil
         farSince = nil
-        if interp:settled(now) then rest.park(px, py, pz) end
+        -- (A friend's copy off its floor is still being timed: friend.offFloor.)
+        if interp:settled(now) and (actorKey ~= nil or math.abs(dz) <= friend.FLOOR_GAP) then rest.park(px, py, pz) end
         return
     end
 
