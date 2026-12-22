@@ -21,6 +21,7 @@ Counts: `node tools/scan-quests.mjs --data-dir play/mwdata` (Morrowind + Tribuna
 | 7 | Body state | 110 | a stage written only behind the writer's own PCVampire/PCWerewolf | 58 |
 | 8 | Journey | 111 | a stage every writer of which moves the player (PositionCell, directly or by StartScript) | 10 |
 | 8b | Own engine | **467** | a stage every writer of which starts a quest script credit cannot start for the friend (KarrodMovement), or one waiting on a local the writer's answer set (CO_Estate 40); in the same `journey` list | 14 |
+| 8c | Own day timer | **468** | a stage only a day timer writes, to a member whose character runs that timer | 27 |
 | 9 | Crossing an own stage (rule 'any') | **112** (OT3-1569) | a jump over a stage rules 4, 6, 7 or 8 keep the member's own | the stages after those 198 |
 | 10 | Gap (rule 'adjacent', the default) | OT3-278, OT3-1463 | any stage strictly between member and writer, except the other arm of the same if/else | 63 alternative pairs |
 

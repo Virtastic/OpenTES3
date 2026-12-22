@@ -256,6 +256,8 @@ export interface QuestCtx {
   bodyStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 111, OT3-1568): is `idx` written by a line that also moves the writer elsewhere (TR_SothaSil 20)? */
   journeyStage?(questId: string, idx: number): boolean;
+  /** Finding 468: the global script whose own day counter alone writes this stage (Colony_update by ColonyTimer). */
+  clockStage?(questId: string, idx: number): string | undefined;
   /** OT3-1063 (finding 094): are `a` and `b` different answers to one dialogue Choice of the quest
    *  (phase-quests.json `choices`)? / does finishing stage `a` go on to finishing stage `b` by its own
    *  effects (`chains`: BM_WolfGiver 110 -> 120, so not two endings)? Lowercased quest id. */
@@ -1601,6 +1603,15 @@ export class Quests {
       // journal past the offer and could never make the trip. It stays theirs to take.
       if (this.ctx.journeyStage?.(ql, idx) === true) {
         log('info', 'quest.party_credit_journey', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
+      // Finding 468: a stage a day timer writes (ColonyTimer's Colony_update 20-70) comes from the member's own
+      // timer when their character runs it. The friend's earlier day also carried its ColonyState along, past
+      // the one their open Factor quest asks for (CO_3 starts only at 3), and closed the line for good.
+      const timer = this.ctx.clockStage?.(ql, idx);
+      if (timer !== undefined && (this.ctx.players.getCached(m.charId)?.scripts ?? []).includes(timer)) {
+        log('info', 'quest.party_credit_clock', { questId, index: idx, have, script: timer, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
         continue;
       }

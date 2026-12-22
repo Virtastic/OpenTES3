@@ -11,12 +11,12 @@ import { CellStore } from '../src/persist/cellstore';
 import type { Player, Roster } from '../src/core/players';
 import { tmpDataDir } from './helpers';
 // @ts-expect-error -- an untyped .mjs tool
-import { parseScript, choicesAndChains, sleepStages, bodyStateStages, teleportStages, handOnBlocker, ownEngineStages } from '../tools/scan-quests.mjs';
+import { parseScript, choicesAndChains, sleepStages, bodyStateStages, teleportStages, handOnBlocker, ownEngineStages, clockStages } from '../tools/scan-quests.mjs';
 import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; body?: (q: string, i: number) => boolean; journey?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; body?: (q: string, i: number) => boolean; journey?: (q: string, i: number) => boolean; clock?: (q: string, i: number) => string | undefined; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -67,6 +67,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.dream ? { dreamStage: opts.dream } : {}),
     ...(opts.body ? { bodyStage: opts.body } : {}),
     ...(opts.journey ? { journeyStage: opts.journey } : {}),
+    ...(opts.clock ? { clockStage: opts.clock } : {}),
     ...(opts.between ? { choiceBetween: opts.between } : {}),
     ...(opts.continues ? { endingContinues: opts.continues } : {}),
     ...(opts.spells ? { stageSpells: opts.spells, creditSpells: (m: Player, a: readonly string[], r: readonly string[]) => void spelled.push([m.accountKey, [...a], [...r]]) } : {}),
@@ -959,4 +960,27 @@ test('a stage that starts an engine only its writer can run stays the friend\'s 
   assert.deepEqual(ownEngineStages({ 'tr_champion:20': ['info:a'], 'co_estate:40': ['info:b'], 'co_1:50': ['info:c'], 'x:20': ['info:d'], 'y:20': ['info:a', 'info:e'] },
     scripts, classes, new Set(['karrodfightstart', 'colonystate']), (k: string) => infos.get(k)),
   { tr_champion: [20], co_estate: [40] }, 'not one party credit can start, one that carries nothing on, or a stage another line writes without it');
+});
+
+// Finding 468: ColonyTimer's Colony_update stages. Friend A's fifth day set friend B's ColonyState from 3
+// to 5 while B had not yet opened CO_3 (only at ColonyState 3): the Factor line was closed for good.
+test('a stage the member\'s own running day timer writes is left to it (finding 468)', async () => {
+  const scripts = new Map([
+    ['colonytimer', 'short n\nshort was\nif ( n == 0 )\nset was to day\nset n to 1\nendif\nif ( was != day )\nset n to n + 1\nendif\nif ( n > 3 )\nset ColonyState to 5\nJournal Colony_update 30\nendif'],
+    ['killcheck', 'if ( GetDeadCount "x" >= 5 )\nJournal Q 30\nendif'], ['mixed', 'Journal M 10\nif ( day > 3 )\nJournal M 10\nendif'],
+    ['local', 'if ( day > 3 )\nJournal L 10\nendif'],
+  ]);
+  const rows = clockStages({ 'colony_update:30': ['script:colonytimer'], 'q:30': ['script:killcheck'], 'm:10': ['script:mixed'], 'l:10': ['script:local'], 'i:10': ['info:x'] },
+    scripts, new Map([['local', ['some npc']]]));
+  assert.deepEqual(rows, { colony_update: { 30: 'colonytimer' } }, 'not a kill count, a write outside the clock, a local script, or dialogue');
+  const tables = buildEffectTables({}, { colony_update: { stages: [20, 30, 40], clock: rows.colony_update } });
+  const w = harness({ party: ['lead', 'own', 'none'], rule: 'any', stages: { colony_update: [20, 30, 40] }, clock: (q, i) => tables.clockStages?.get(`${q}:${i}`) });
+  const lead = w.add('lead');
+  for (const a of ['own', 'none']) (w.add(a) as { lastInputAt?: number }).lastInputAt = Date.now();
+  for (const a of ['lead', 'own', 'none']) w.setJournal(a, 'Colony_update', 20);
+  w.players.update('own', (d) => { d.scripts = ['colonytimer']; }, 'now');
+  w.quests.handleEvent(lead, 'JournalEntry', entry('Colony_update', 30));
+  assert.equal(w.journalOf('own').Colony_update, 20, 'their own timer writes it on their own fifth day');
+  assert.equal(w.journalOf('none').Colony_update, 30, 'a member with no timer of their own is credited as before');
+  await w.close();
 });

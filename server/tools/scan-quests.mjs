@@ -1550,6 +1550,58 @@ export function teleportStages(writers, scripts, infoOf = () => undefined) {
   return out;
 }
 
+/** Finding 468 (OT3-1063): the stages a character's own clock writes. Every writer is one global
+ *  script started with StartScript (attached to nothing), and each of its writes of the stage sits
+ *  under a condition on the calendar (day, month, gamehour, dayspassed) or on a local that follows it:
+ *  ColonyTimer's Colony_update 20-70, the stronghold builders, MatchMakerTimer's 118. A member whose
+ *  own character runs that script gets the stage from their own calendar; a friend's early one also
+ *  set their ColonyState past the state their open Factor quest asks for, and closed it for good.
+ *  Returns quest (lowercase) -> { index: script id }. */
+export function clockStages(writers, scripts, attached = new Map()) {
+  const parsed = new Map();
+  const clockWrites = (id) => {
+    if (parsed.has(id)) return parsed.get(id);
+    const lines = String(scripts.get(id) ?? '').split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean);
+    const words = (t) => t.toLowerCase().replace(/"[^"]*"/g, ' ').match(/[a-z_][\w']*/g) ?? [];
+    const clock = new Set(['day', 'month', 'gamehour', 'dayspassed']);
+    let writes;
+    for (let grew = true; grew;) { // a local set from the calendar, or counted up under it, follows the clock
+      grew = false;
+      writes = new Map();
+      const open = [];
+      for (const l of lines) {
+        const c = /^(if|elseif)\b(.*)$/i.exec(l);
+        if (c) {
+          const on = words(c[2]).some((w) => clock.has(w));
+          if (/^if$/i.test(c[1])) open.push(on); else if (open.length) open[open.length - 1] = on;
+          continue;
+        }
+        if (/^else\b/i.test(l)) continue;
+        if (/^endif\b/i.test(l)) { open.pop(); continue; }
+        const under = open.some(Boolean);
+        const set = /^set\s+"?([\w']+)"?\s+to\b(.*)$/i.exec(l);
+        const v = set?.[1].toLowerCase();
+        // `set timerday to Day`, or a day counter: `set daysgoneby to daysgoneby + 1` under `timerday != Day`.
+        if (set && !clock.has(v) && words(set[2]).some((w) => clock.has(w) || (under && w === v))) { clock.add(v); grew = true; }
+        const j = /^(?:journal|setjournalindex)\s*,?\s*"?([\w']+)"?\s*,?\s*(\d+)/i.exec(l);
+        if (j) { const k = `${j[1].toLowerCase()}:${Number(j[2])}`; writes.set(k, (writes.get(k) ?? true) && under); }
+      }
+    }
+    parsed.set(id, writes);
+    return writes;
+  };
+  const out = {};
+  for (const [k, ws] of Object.entries(writers ?? {})) {
+    const at = k.lastIndexOf(':');
+    const quest = k.slice(0, at).toLowerCase(), index = Number(k.slice(at + 1));
+    if (!quest || !Number.isFinite(index) || !Array.isArray(ws) || ws.length !== 1 || !String(ws[0]).startsWith('script:')) continue;
+    const id = ws[0].slice(7).toLowerCase();
+    if ((attached.get(id) ?? []).length > 0 || clockWrites(id).get(`${quest}:${index}`) !== true) continue;
+    (out[quest] ??= {})[index] = id;
+  }
+  return out;
+}
+
 /** OT3-945: blessing-refs.json -- cellKey -> refKey -> [spell ids] for every placed object a
  *  player can activate (an interactable kind: no NPC or creature) whose local script casts at the
  *  player: the temple shrines, Imperial altars, Tribunal and daedric shrines, Bloodmoon's standing
@@ -2763,6 +2815,13 @@ export function scan(files, opts = {}) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.journey = [...new Set([...(row.journey ?? []), ...list])].sort((a, b) => a - b);
   }
+  // Finding 468: the stages a character's own running day timer writes (`clock`: { "<index>": script }).
+  const clock = clockStages(refTables.effects?.writers, db.scripts, db.attached);
+  for (const [q, rows] of Object.entries(clock)) {
+    const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
+    if (row) row.clock = rows;
+  }
+  report.clockStages = Object.values(clock).reduce((n, r) => n + Object.keys(r).length, 0);
   report.ownEngineStages = Object.fromEntries(Object.entries(engine));
   report.journeyStages = Object.values(journey).reduce((n, l) => n + l.length, 0);
   // OT3-359: the blind spots, as counts (docs/KNOWN-LIMITS-V2.md lists what each one means in play).
