@@ -31,7 +31,9 @@ function guards(): string {
 }
 
 const EXPORTS = 'Module["FS_createPath"]=FS_createPath;Module["FS_createDataFile"]=FS_createDataFile;'
-  + 'Module["addRunDependency"]=addRunDependency;Module["removeRunDependency"]=removeRunDependency;';
+  + 'Module["addRunDependency"]=addRunDependency;Module["removeRunDependency"]=removeRunDependency;'
+  // OT3-1502, OT3-1506: the marks of the audio and GL glue overrides the same guard block looks for
+  + 'var omwPlaying,omwIbo0;';
 function runGuards(files: string[], plain = false) {
   const dir = tmpDir('icu-once-');
   const manifest = files.map((f) => plain ? `{"filename": "${f}", "start": 0, "end": 1}` : `{filename:"${f}",start:0,end:1}`).join(',');
