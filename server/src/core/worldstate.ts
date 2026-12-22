@@ -5894,7 +5894,7 @@ export class WorldState {
       && doc.placed[ref.key] === undefined && doc.moved[ref.key] === undefined && ref.kind === 'ref') {
       const at = this.contentRefPos?.(cellKey, ref.key);
       const pose = player.pose;
-      if (at && pose && !this.tradingIn(player, name, cellKey) && (cellKey === player.cellKey || parseExterior(cellKey) !== null)) {
+      if (at && pose && !this.tradingIn(player, name, cellKey) && !this.scriptsHand(name, cellKey, ref.key, body) && (cellKey === player.cellKey || parseExterior(cellKey) !== null)) {
         const d = Math.sqrt((at.x - pose.x) ** 2 + (at.y - pose.y) ** 2 + (at.z - pose.z) ** 2);
         if (d > REACH_NEAR) {
           const refuse = this.reachCheck === 'enforce' && d > REACH_FAR;
@@ -5909,6 +5909,15 @@ export class WorldState {
     if (name !== 'ObjectDelete' && name !== 'ObjectTakeRequest' && doc.deleted.includes(ref.key))
       return undefined; // dead object
     return { doc, ref, cellKey };
+  }
+
+  /** OT3-1063 finding 908: a container a SCRIPT changed, reported by the player's engine wherever the
+   *  player stands (Fargoth fills the stump while they watch from the lighthouse). What it holds and
+   *  what went in cost nobody anything; a take is one only where a quest does move items. */
+  private scriptsHand(name: string, cellKey: string, refKey: string, body: LTable): boolean {
+    if (body.get('script') !== true) return false;
+    return name === 'ContainerOpen' || (name === 'ContainerOpRequest'
+      && (body.get('op') === 'put' || this.phaseCapture?.relevant(cellKey, refKey) === true));
   }
 
   /** OT3-1063 finding 901: a trader sells from their own crates and shelves, wherever the content files

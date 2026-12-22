@@ -2166,7 +2166,7 @@ do
   local c2i = o:match('local function countsToItems%(counts%)(.-)\nend') or ''
   check('ContainerOpen contents / put-take ids go out through worldmp.toNet', c2i:find('worldmp.toNet(id)', 1, true) ~= nil)
   -- OT3-126: a merchant's first open reports which entries restock, in wire form.
-  local ocn = o:match('local function openContainerNow%(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen%)(.-)\nend') or ''
+  local ocn = o:match('local function openContainerNow%(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen, byScript%)(.-)\nend') or ''
   check('ContainerOpen carries the record\'s restockingItems (toNet) for a live merchant',
     ocn:find('.restockingItems', 1, true) ~= nil and ocn:find('worldmp.toNet(id)', 1, true) ~= nil
       and ocn:find('restocking = restocking', 1, true) ~= nil,
@@ -13488,7 +13488,7 @@ do
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('the open records its contents and the deferred arm reads them',
     ob:find('contents = okc and contentsNow or nil }', 1, true) ~= nil
-      and ob:find('pending.pick, pending.contents, pending.gold)', 1, true) ~= nil)
+      and ob:find('pending.pick, pending.contents, pending.gold, pending.script)', 1, true) ~= nil)
 end
 -- OT3-585: the report of a script's item move is marked, and its refusal is never undone on the
 -- pack (the script never touched it): the container is resynced and nothing is said.
@@ -22745,6 +22745,49 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-1063 finding 908: Fargoth's lookout script fills the stump while the player watches from the
+-- lighthouse. The first report of a container a script changed says so; a player's own open does not.
+print('objects.lua -- the first report of a container a script changed is marked as the script\'s (finding 908)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Container = { objectIsInstance = function(o) return o.isBox == true end, record = function() return {} end,
+    content = function(o) return { getAll = function() return o.items end, resolve = function() end } end }
+  ty.Actor.objectIsInstance = function() return false end
+  local function never() return false end
+  ty.Item = { objectIsInstance = never, isCarriable = never }
+  ty.Door = { objectIsInstance = never, isTeleport = never }
+  ty.Lockable = { objectIsInstance = never }
+  local objects = require('scripts.mp.objects')
+  local me = { id = 'me', isValid = function() return true end }
+  objects.init({ playerFn = function() return me end, ownIdFn = function() return 1 end,
+    ownCellKeyFn = function() return '-2,-9' end, noticeFn = function() end })
+  local function box(id)
+    return { id = id, recordId = id, isBox = true, contentFile = 'morrowind.esm', isValid = function() return true end,
+      cell = { isExterior = true, gridX = -2, gridY = -9 }, items = { { recordId = 'gold_001', count = 300 } } }
+  end
+  local function opens()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ContainerOpen' then out[#out + 1] = e.body end end
+    return out
+  end
+  local stump, barrel = box('flora_treestump_unique'), box('barrel_01')
+  objects.onItemTransferred(stump, 'gold_001', 300, true, true)
+  objects.flushScriptItemOps(math.huge)
+  pcall(objects.tick, math.huge)
+  local o = opens()
+  check('the stump is reported once, as the script\'s', #o == 1 and o[1].ref == stump and o[1].script == true, #o)
+  objects.onActivate(barrel, me)
+  pcall(objects.tick, math.huge)
+  o = opens()
+  check('a barrel the player opens is theirs', #o == 2 and o[2].ref == barrel and o[2].script == nil, #o)
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 -- OT3-1063 finding 113: a Barter window sells from the merchant's owned crates and loose items too
 -- (tradewindow.cpp getContainersOwnedBy/getItemsOwnedBy). Those purchases are reported at the close.
 print('objects.lua -- purchases from a merchant\'s crates and shelves are reported (finding 113)')
@@ -27472,7 +27515,7 @@ do
     objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end },
   }
   local dfn = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(', nil, 'return diffContainer', names)
-  local ofn = excerpt(OB, 'local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen)', '\n-- BARTER. A merchant', nil,
+  local ofn = excerpt(OB, 'local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen, byScript)', '\n-- BARTER. A merchant', nil,
     'return openContainerNow', names)
   check('diffContainer and openContainerNow are where this test expects them', dfn ~= nil and ofn ~= nil)
   if dfn and ofn then
@@ -27799,7 +27842,7 @@ do
     objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end },
   }
   local dfn, derr = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(', nil, 'return diffContainer', names)
-  local ofn, oerr = excerpt(OB, 'local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen)', '\n-- BARTER. A merchant', nil,
+  local ofn, oerr = excerpt(OB, 'local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen, byScript)', '\n-- BARTER. A merchant', nil,
     'return openContainerNow', names)
   check('diffContainer and openContainerNow are where this test expects them', dfn ~= nil and ofn ~= nil, tostring(derr) .. ' ' .. tostring(oerr))
   if dfn and ofn then

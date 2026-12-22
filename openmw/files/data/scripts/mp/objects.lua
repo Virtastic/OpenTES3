@@ -1250,7 +1250,7 @@ function objects.preArmContents(snapshot, contentsAtOpen, packAtOpen, packNow)
     return out, moved -- moved: something went between the pack and the container before the arm
 end
 
-local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen)
+local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen, byScript)
     if not (object and object:isValid()) then return end
     local snapSt = {} -- OT3-972: the open's reading by state (the watch's first lastSt)
     local snapshot = snapshotContainer(object, live, snapSt)
@@ -1310,13 +1310,14 @@ local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtO
         local rec = types.Container.record(object)
         isOrganic = rec.isOrganic == true or rec.isRespawning == true
     end)
-    local armed = snapshot and sendAddressed('ContainerOpen', object,
-        { contents = countsToItems(sent), gold = gold, restocking = restocking, organic = isOrganic or nil })
+    -- Finding 908: `script`: a script changed it, wherever the player stands, so the open is no reach.
+    local armed = snapshot and sendAddressed('ContainerOpen', object, { script = byScript,
+        contents = countsToItems(sent), gold = gold, restocking = restocking, organic = isOrganic or nil })
     if not armed then
         local tries = (openRetries[object.id] or 0) + 1
         if object:isValid() and tries <= CONTAINER_OPEN_RETRIES then
             openRetries[object.id] = tries
-            containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, live = live, pack = packAtOpen, pick = pick, contents = contentsAtOpen, gold = goldAtOpen }
+            containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, live = live, pack = packAtOpen, pick = pick, contents = contentsAtOpen, gold = goldAtOpen, script = byScript }
             harvestTaken[object.id] = harvested
         else
             openRetries[object.id] = nil
@@ -1796,7 +1797,7 @@ function objects.flushScriptItemOps(now)
                             end
                         end
                     else
-                        containerOpenPending[id] = { obj = obj, at = now, live = true, once = true }
+                        containerOpenPending[id] = { obj = obj, at = now, live = true, once = true, script = true }
                     end
                 end
             end
@@ -3826,7 +3827,7 @@ function objects.tick(now)
             if now >= pending.at then
                 containerOpenPending[id] = nil
                 local hadWatch = containerWatch[id]
-                openContainerNow(pending.obj, now, pending.live, pending.pack, pending.pick, pending.contents, pending.gold)
+                openContainerNow(pending.obj, now, pending.live, pending.pack, pending.pick, pending.contents, pending.gold, pending.script)
                 -- OT3-72: a script-op first report is a one-shot canonical read, not a window.
                 if pending.once and not hadWatch then containerWatch[id] = nil end
             end
