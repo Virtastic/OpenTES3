@@ -95,6 +95,9 @@ const WORLD_GLOBALS = new Set(['weather', 'nextweather', 'weatherregion', 'curre
 // that sky too (finding 1003): it is handed on (finding 1000), and MournWeather says which sky it is.
 const NOT_CREDITED_GLOBALS = new Set(['pcvampire', 'vampclan', 'vampkills', 'pcwerewolf', 'pcknownwerewolf', 'pcknownreset',
   'werewolfclawmult', 'chargenstate', 'random100', 'mournweather']);
+// Finding 1271: nor what a line asks about the speaker as they stand there: race, purse, the glove or the helm they
+// wear (a script sets both to 0 again), and RedoranMurdered, a charge the councillors lay on the one who killed.
+const ASKER_GLOBALS = new Set(['pcrace', 'pcgold', 'tgglove', 'wearinghelmhhda', 'redoranmurdered']);
 
 // Functions that read or act on the player without naming it. Lowercase. Anything starting
 // pc / getpc / setpc / modpc / onpc is matched by pattern as well (PCRaiseRank, GetPCRank,
@@ -1881,6 +1884,37 @@ export function bodyGatedWrites(text) {
   return out;
 }
 
+/** Finding 1271: the story globals a stage RESTS on (phase-quests.json `globals`: { "<index>": { need: { g: n } } }).
+ *  Helseth's line for TR_Champion 80 asks for KarrodBeaten > 0; it sets nothing, so a friend credited 80 who had not
+ *  seen the end of the duel kept 0, and with KarrodFightStart 3 that bars both doors of the throne room. Named when
+ *  every line that writes the stage asks for at least some value above 0 (the least any asks), and only a global no
+ *  stage hands on: one that a stage does (ColonySide, HelAss) has its own moment, and may be a choice.
+ *  `quests` already holds the `globals` rows (finding 087); `ok` says which globals are a character's story. */
+export function stageNeeds(sources, quests, ok) {
+  const handed = new Set();
+  for (const q of Object.values(quests)) for (const r of Object.values(q.globals ?? {})) for (const g of [...Object.keys(r.set ?? {}), ...Object.keys(r.add ?? {})]) handed.add(g);
+  const rows = new Map();
+  for (const s of sources) {
+    const least = new Map();
+    for (const c of s.conds ?? []) {
+      const g = c.name?.toLowerCase();
+      if (c.type !== '2' || !g || !ok(g) || handed.has(g)) continue;
+      const n = c.cmp === '0' || c.cmp === '3' ? c.value : c.cmp === '2' ? c.value + 1 : 0; // = n, >= n, > n
+      if (n > 0) least.set(g, Math.max(n, least.get(g) ?? 0));
+    }
+    for (const x of new Set(s.parsed.stagesSet.map((y) => `${y.quest}:${y.index}`))) (rows.get(x) ?? rows.set(x, []).get(x)).push(least);
+  }
+  const out = [];
+  for (const [key, all] of rows) {
+    const at = key.lastIndexOf(':'), quest = key.slice(0, at);
+    if (!quests[quest]) continue;
+    const need = {};
+    for (const g of [...all[0].keys()].sort()) if (all.every((r) => r.has(g))) need[g] = Math.min(...all.map((r) => r.get(g)));
+    if (Object.keys(need).length > 0) out.push({ quest, index: key.slice(at + 1), need });
+  }
+  return out;
+}
+
 /** OT3-1063 (finding 110): is a dialogue condition (load()'s INFO `conds`) a test that the player is
  *  in a body state: the PCVampire/PCWerewolf globals (type 2) or the PC Vampire function (type 1, 60)?
  *  Function 72 (Werewolf) tests the speaker, not the player. */
@@ -3266,6 +3300,9 @@ export function scan(files, opts = {}) {
     }
     if (Object.keys(set).length === 0 && Object.keys(add).length === 0) continue;
     (quests[quest].globals ??= {})[index] = { ...(Object.keys(set).length ? { set } : {}), ...(Object.keys(add).length ? { add } : {}) };
+  }
+  for (const { quest, index, need } of stageNeeds(liveSources, quests, (g) => db.globals.has(g) && !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g) && !NOT_CREDITED_GLOBALS.has(g) && !ASKER_GLOBALS.has(g))) {
+    ((quests[quest].globals ??= {})[index] ??= {}).need = need;
   }
   // OT3-1063 (finding 504): can the line a stage is written by be said to a party member who is on the quest and
   // behind the stage? Not when its own test of the quest fails at every stage below (TT_GalomDeus 100's

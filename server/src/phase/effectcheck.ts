@@ -437,8 +437,9 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
       };
       for (const [i, v] of Object.entries(row.globals as Record<string, unknown>)) {
         if (!/^-?\d+$/.test(i) || !v || typeof v !== 'object') continue;
-        const set = nums((v as { set?: unknown }).set), add = nums((v as { add?: unknown }).add);
-        if (Object.keys(set).length > 0 || Object.keys(add).length > 0) stageGlobals.set(`${q.toLowerCase()}:${Number(i)}`, { set, add });
+        const set = nums((v as { set?: unknown }).set), add = nums((v as { add?: unknown }).add), need = nums((v as { need?: unknown }).need);
+        const needs = Object.keys(need).length > 0;
+        if (needs || Object.keys(set).length > 0 || Object.keys(add).length > 0) stageGlobals.set(`${q.toLowerCase()}:${Number(i)}`, { set, add, ...(needs ? { need } : {}) });
       }
     }
     if (row?.items && typeof row.items === 'object' && !Array.isArray(row.items)) {
@@ -583,7 +584,8 @@ export interface StageSky { region: string; chances?: number[]; current?: number
 
 /** OT3-1063 (finding 086): faction id (lowercase) -> reputation added; factions raised one rank. */
 export interface StageStanding { rep: Record<string, number>; raise: string[]; join?: string[] }
-export interface StageGlobals { set: Record<string, number>; add: Record<string, number> }
+/** `need` (finding 1271): what every line that writes the stage asks for, and no stage hands on. */
+export interface StageGlobals { set: Record<string, number>; add: Record<string, number>; need?: Record<string, number> }
 
 export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';
 

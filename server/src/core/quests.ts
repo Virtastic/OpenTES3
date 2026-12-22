@@ -294,7 +294,7 @@ export interface QuestCtx {
   /** Finding 473: are `a` and `b` two different endings the answers to one question lead to (nested questions included)? */
   otherEnding?(questId: string, a: number, b: number): boolean;
   endingContinues?(questId: string, a: number, b: number): boolean;
-  stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>> } | undefined;
+  stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>>; need?: Readonly<Record<string, number>> } | undefined;
   /** OT3-1063 (finding 095): the items (record id -> count) the stage's writer hands the player with it. */
   stageItems?(questId: string, idx: number): Readonly<Record<string, number>> | undefined;
   /** OT3-1063 (finding 109): the spells the stage's writer adds to / removes from the player beside it
@@ -1573,7 +1573,7 @@ export class Quests {
   /** OT3-1063 (finding 087): the [name, value] pairs a credited stage sets in member `m`'s story
    *  globals. Never a time, client, body (CHARACTER_GLOBALS) or world global; an increment counts
    *  from the member's own value (stored, else the content's default, else 0). */
-  private creditGlobals(m: Player, questId: string, idx: number): Array<[string, number]> {
+  private creditGlobals(writer: Player, m: Player, questId: string, idx: number): Array<[string, number]> {
     const st = this.ctx.stageGlobals?.(questId.toLowerCase(), idx);
     if (!st) return [];
     const out: Array<[string, number]> = [];
@@ -1591,6 +1591,13 @@ export class Quests {
         doc.creditedItems = [...(doc.creditedItems ?? []), ...keys].slice(-MAX_CREDITED_ITEMS);
       }, 'now');
       out.push([g, (this.storedGlobal(m.charId, g) ?? this.ctx.globalDefault?.(g) ?? 0) + n]);
+    }
+    // Finding 1271: what the stage RESTS on. Helseth writes TR_Champion 80 only to somebody who beat Karrod; a friend who
+    // was away for the end of the duel kept KarrodBeaten 0, and the throne room's doors stayed barred for them. They take
+    // the writer's own value (KarrodBeaten 2: Karrod has said his piece), never one below what the line asks for.
+    for (const [g, least] of Object.entries(st.need ?? {})) {
+      if (!ok(g) || (this.storedGlobal(m.charId, g) ?? this.ctx.globalDefault?.(g) ?? 0) >= least) continue;
+      out.push([g, Math.max(least, this.storedGlobal(writer.charId, g) ?? 0)]);
     }
     return out;
   }
@@ -1809,7 +1816,7 @@ export class Quests {
       const topics = this.ctx.stageTopics?.(questId.toLowerCase(), idx) ?? [];
       // OT3-1063 (finding 087): the story globals the stage's writer sets with it (BM_Smugglers
       // 30's LuciusChosen, TR_Blade 60's BladeFix): the dialogue after the stage filters on them.
-      const globals = this.creditGlobals(m, questId, idx);
+      const globals = this.creditGlobals(player, m, questId, idx);
       // Finding 558: the places the line marks on the map: the member stood beside it, and is not told again.
       const maps = this.ctx.stageMaps?.(ql, idx) ?? [];
       this.ctx.players.update(m.charId, (doc) => {
