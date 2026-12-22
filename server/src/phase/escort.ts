@@ -29,15 +29,15 @@
 //     an at-rest `moved` fact (no id) for the causer and sharers -> the variant is retired and the
 //     at-rest variant of the destination (worldstate.ts syncArrivalVariants) stands there;
 //   - the quest script gives the NPC a non-follow order (AiWander, AiTravel: "the escort is
-//     over, stay here") -> orderOnEscorted converts the escort at the escort's destination (or
-//     the last crossing point) into an at-rest `moved` fact;
+//     over, stay here") -> orderOnEscorted converts the escort where the copy stands into an
+//     at-rest `moved` fact;
 //   - the copy dies -> `dead` for the members (the escort failed, as in vanilla).
 // No engine signal for "AiEscort completed" reaches the server: only the client's quest script
 // knows, and what it does next (a position or an order) is the signal above.
 //
 // ABANDONMENT. Nobody of the escort online in or beside the copy's cell for ESCORT_GRACE_MS (the
 // player ran off, logged out, died and respawned elsewhere): the escort ends where the copy
-// stands (its last crossing point, the only pose the server holds) as an at-rest `moved` fact --
+// stands as an at-rest `moved` fact --
 // vanilla leaves an abandoned NPC standing where it was left, and a fact is the one thing that
 // survives relog -- unless it never left its home cell, in which case the fork is simply dropped
 // and the NPC is back at its place for them (a same-cell `moved` cannot be held by the peer).
@@ -68,10 +68,10 @@
 // the escort: back in the world they are a member again, with the NPC where it is now (rejoin), and
 // the copy follows its owner again once they are beside it (rebindFollow).
 //
-// GONE FOR A MOMENT (OT3-1063 finding 741). A logout or a dropped connection takes a member out of the
-// escort (their record is not loaded) while the copy walks on with a friend. Their record still names
-// the escort: back in the world they are a member again, with the NPC where it is now (rejoin), and
-// the copy follows its owner again once they are beside it (rebindFollow).
+// WHERE IT STANDS (OT3-1063 finding 745). A crossing is the only place an escort's facts are written at,
+// so "wait here", an abandonment or a relog put the NPC back at the door it last came in by. The sim
+// peer's own stream says where it is (worldstate.ts notes a copy's pose once a second): the end of
+// an escort puts it there, and the waits keep it (`last`, with its bars), for the next start.
 //
 // RESTART. Variants are runtime state: on a restart every escort is gone. The fact sweep then
 //   - clears a `forked` fact no live fork owns (fork.ts sweep, ownsId): the NPC is home again;
@@ -87,7 +87,7 @@ import { randomBytes } from 'node:crypto';
 import { log } from '../log';
 import { metrics } from '../metrics';
 import type { CellFacts, Fact } from './facts';
-import type { ForeignOpts, VariantDeath } from './variants';
+import type { ForeignOpts, Variant, VariantDeath, VariantStats } from './variants';
 import type { ForkPlayer } from './fork';
 
 const sameFact = (a: Fact | undefined, b: Fact | undefined): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -105,8 +105,12 @@ export type EscortOutcome = 'forked' | 'already' | 'capped' | 'refused' | 'not_r
 export interface EscortOrder { x: number; y: number; z: number; duration: number }
 
 /** Finding 414: an NPC that still follows this character (PlayerDoc.escortWaits, by refKey). `at` =
- *  where the server last placed it; absent = it never left its home cell. */
-export interface EscortWait { home: string; at?: { cell: string } & Pose; escortTo?: EscortOrder }
+ *  where the server last placed it; absent = it never left its home cell. `last` (finding 745) = where
+ *  it was last seen since, and its bars. */
+export interface EscortWait { home: string; at?: { cell: string } & Pose; escortTo?: EscortOrder; last?: EscortLast }
+export type EscortLast = { cell: string } & Pose & { stats?: VariantStats };
+/** Finding 745: how far it walks, and how long, before a wait is written again. */
+const LAST_STEP = 200, LAST_EVERY_MS = 10_000;
 
 /** Finding 496: this character only walked along (PlayerDoc.escortGuests, by refKey). `died` = the
  *  cell the copy died in. */
@@ -129,8 +133,11 @@ export interface Escort {
   /** The player whose avatar it follows. */
   playerId: number;
   escortTo?: EscortOrder;
-  /** The last pose the server holds for it (the last crossing point; the start of a relocation). */
+  /** The pose its members' facts name (the last crossing point; the start of a relocation). */
   pose?: Pose;
+  /** Finding 745: where the peer last streamed it in `cellKey`, and its bars; when the waits were told. */
+  last?: EscortLast;
+  lastSaved?: { t: number; x: number; y: number; z: number };
   since: number;
   awaySince?: number;
   /** Finding 296: since when the followed leader is away from the copy (undefined = beside it). */
@@ -158,6 +165,8 @@ export interface EscortDeps {
   /** Re-files a variant under (toCell, toPhase), tells `peerId` (VariantRehome), re-sends both cells. */
   rehomeVariant(peerId: number, fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string, pose?: Pose): boolean;
   variantState(cellKey: string, refKey: string, phase: string): 'live' | 'dead' | undefined;
+  /** Finding 745: the copy's row: where the peer last streamed it, and its bars. */
+  variant?(cellKey: string, refKey: string, phase: string): Variant | undefined;
   /** Who escorts with `p` (PartyPhase.sharers): starts with p.charId. */
   sharers?(p: ForkPlayer): string[];
   /** Is any online session of this character in or beside `cellKey`? */
@@ -206,6 +215,25 @@ export class EscortForks {
     }
   }
 
+  /** Finding 745: reads where the copy stands now; false = no live copy. */
+  private look(e: Escort): boolean {
+    const v = this.deps.variant?.(e.cellKey, e.refKey, e.phase);
+    if (v?.state !== 'live' || !v.seen) return false;
+    e.last = { cell: e.cellKey, ...v.seen, ...(v.stats ? { stats: { ...v.stats } } : {}) };
+    return true;
+  }
+  /** Finding 745: the waits of `charIds` keep where the copy stands. */
+  private keepLast(e: Escort, charIds: string[]): void {
+    for (const c of charIds) {
+      const w = this.deps.waits?.(c)?.[e.refKey];
+      if (w && e.last) this.deps.setWait?.(c, e.refKey, { ...w, last: e.last });
+    }
+  }
+  /** Finding 745: a character is leaving the world; their record is still loaded. */
+  leaving(charId: string): void {
+    for (const e of this.escorts.values()) if (e.members.includes(charId) && this.look(e)) this.keepLast(e, [charId]);
+  }
+
   private dropWait(charId: string, refKey: string): void {
     this.retryAt.delete(`${charId} ${refKey}`);
     if (this.deps.waits?.(charId)?.[refKey]) this.deps.setWait?.(charId, refKey, undefined);
@@ -229,7 +257,7 @@ export class EscortForks {
         const at = w.at?.cell ?? w.home;
         const k = `${p.charId} ${refKey}`;
         if (this.retryAt.has(k) || !this.deps.near(p.charId, at)) continue;
-        if (this.start(p.id, w.home, at, refKey, w.escortTo, true) !== 'forked') { this.retryAt.set(k, now + REATTACH_RETRY_MS); continue; }
+        if (this.start(p.id, w.home, at, refKey, w.escortTo, true, w.last?.cell === at ? w.last : undefined) !== 'forked') { this.retryAt.set(k, now + REATTACH_RETRY_MS); continue; }
         this.count('resumed');
         log('info', 'phase.escort_resumed', { charId: p.charId, home: w.home, refKey, at });
         n++;
@@ -239,8 +267,9 @@ export class EscortForks {
   }
 
   /** A quest script of `playerId` ordered `refKey` (home cell `home`, standing in `cellKey` for
-   *  them) to follow / escort them. `resume`: the sweep's own try (finding 414), nobody is told. */
-  start(playerId: number, home: string, cellKey: string, refKey: string, escortTo?: EscortOrder, resume = false): EscortOutcome {
+   *  them) to follow / escort them. `resume`: the sweep's own try (finding 414), nobody is told; `last`:
+   *  where it stood when they were parted, and its bars (finding 745). */
+  start(playerId: number, home: string, cellKey: string, refKey: string, escortTo?: EscortOrder, resume = false, last?: EscortLast): EscortOutcome {
     const p = this.deps.player(playerId);
     if (!p || p.system === true || p.bot === true || !CONTENT_REF.test(refKey) || !this.deps.isPhaseRef(home, refKey)) return 'not_relevant';
     const running = this.of(p.charId, refKey);
@@ -274,10 +303,11 @@ export class EscortForks {
     if (cur === undefined) {
       if (cellKey !== home) { this.count('refused'); return 'refused'; } // nothing stands there for them
       fact = { t: 'forked', id };
+      if (last) pose = { x: last.x, y: last.y, z: last.z, rotZ: last.rotZ };
     } else if (cur.t === 'moved' && cur.id === undefined && cur.cell === cellKey && cur.cell !== home) {
       // Relocated earlier (or left there by an abandoned escort / a restart): it walks on from there.
-      fact = { ...cur, id };
-      pose = { x: cur.pos[0], y: cur.pos[1], z: cur.pos[2], rotZ: cur.rot[2] };
+      pose = last ? { x: last.x, y: last.y, z: last.z, rotZ: last.rotZ } : { x: cur.pos[0], y: cur.pos[1], z: cur.pos[2], rotZ: cur.rot[2] };
+      fact = { ...cur, pos: [pose.x, pose.y, pose.z], rot: [0, 0, pose.rotZ], id };
     } else {
       this.count('refused'); // dead, disabled, in a fight, or escorted by another fork of theirs
       log('info', 'phase.escort_refused', { charId: p.charId, home, refKey, has: cur.t });
@@ -304,10 +334,10 @@ export class EscortForks {
     const phase = this.deps.keyOf(world, cellKey);
     if (phase === undefined) { this.restore(members, home, refKey, id, cur); return full('not_admitted'); }
     const v = this.deps.requestVariant(cellKey, refKey, phase, { kind: 'escort', follow: p.id,
-      ...(escortTo ? { escortTo } : {}), ...(cellKey !== home ? { from: home } : {}), ...(pose ? { pose } : {}) });
+      ...(escortTo ? { escortTo } : {}), ...(cellKey !== home ? { from: home } : {}), ...(pose ? { pose } : {}), ...(last?.stats ? { stats: last.stats } : {}) });
     if (!v.ok) { this.restore(members, home, refKey, id, cur); return full(v.reason ?? 'variant_refused'); }
     const e: Escort = { id, home, refKey, cellKey, phase, members, owner: p.charId, playerId: p.id, since: this.now(),
-      ...(escortTo ? { escortTo } : {}), ...(pose ? { pose } : {}) };
+      ...(escortTo ? { escortTo } : {}), ...(pose ? { pose } : {}), ...(last ? { last } : {}) };
     this.escorts.set(id, e);
     for (const c of members) {
       const joined = c === world && !listed.includes(c); // finding 683: away from the keyboard: only their world
@@ -315,6 +345,7 @@ export class EscortForks {
       this.mark(c, refKey, c === p.charId || (!joined && this.onQuest(c, home, refKey)) ? undefined : { home, ...(joined ? { joined: true } : {}) });
     }
     this.keepWait(members, home, refKey, cellKey, pose, escortTo);
+    this.keepLast(e, members);
     this.count('forked');
     log('info', 'phase.escort', { id, home, cellKey, refKey, phase, player: p.id, members: members.length, escort: escortTo !== undefined });
     return 'forked';
@@ -424,6 +455,7 @@ export class EscortForks {
     this.deps.writeFacts(holding, e.home, refKey, fact, true);
     this.keepWait(holding, e.home, refKey, toCell, pose, e.escortTo);
     this.gatherAt(e, toCell); // finding 683: the leader may stand there already
+    e.last = e.lastSaved = undefined; // it stands at `pose`
     const lead = this.deps.player(e.playerId)?.charId;
     const toPhase = this.keyIn(e, lead !== undefined && e.members.includes(lead) ? lead : e.members[0]!, toCell);
     if (toPhase === undefined) {
@@ -479,7 +511,7 @@ export class EscortForks {
       return false;
     }
     for (const c of e.members) this.dropWait(c, refKey);
-    if (e.escortTo && e.cellKey !== e.home) e.pose = { x: e.escortTo.x, y: e.escortTo.y, z: e.escortTo.z, rotZ: e.pose?.rotZ ?? 0 };
+    if (!this.look(e) && !e.last && e.escortTo && e.cellKey !== e.home) e.pose = { x: e.escortTo.x, y: e.escortTo.y, z: e.escortTo.z, rotZ: e.pose?.rotZ ?? 0 };
     this.deps.retireVariant(e.cellKey, refKey, e.phase, 'escort_order_end');
     this.end(e, 'order_end', true);
     return true;
@@ -511,10 +543,15 @@ export class EscortForks {
   private end(e: Escort, why: string, keep: boolean): void {
     this.escorts.delete(e.id);
     const holding = e.members.filter((c) => this.holds(c, e.home, e.refKey, e.id));
-    const fact: Fact | undefined = keep && e.cellKey !== e.home && e.pose
-      ? { t: 'moved', cell: e.cellKey, pos: [e.pose.x, e.pose.y, e.pose.z], rot: [0, 0, e.pose.rotZ] }
+    const at = e.last ?? e.pose;
+    const fact: Fact | undefined = keep && e.cellKey !== e.home && at
+      ? { t: 'moved', cell: e.cellKey, pos: [at.x, at.y, at.z], rot: [0, 0, at.rotZ] }
       : undefined;
     if (holding.length) this.deps.writeFacts(holding, e.home, e.refKey, fact, false);
+    for (const c of holding) { // finding 414: it waits where its fact has it now
+      const w = this.deps.waits?.(c)?.[e.refKey];
+      if (w) this.deps.setWait?.(c, e.refKey, { home: w.home, ...(fact && at ? { at: { cell: e.cellKey, x: at.x, y: at.y, z: at.z, rotZ: at.rotZ } } : {}), ...(w.escortTo ? { escortTo: w.escortTo } : {}), ...(e.last ? { last: e.last } : {}) });
+    }
     // Finding 414: a copy that was lost (not left behind) is not stood up again at once.
     if (why !== 'abandoned') for (const c of holding) this.retryAt.set(`${c} ${e.refKey}`, this.now() + REATTACH_RETRY_MS);
     this.count(why);
@@ -578,6 +615,11 @@ export class EscortForks {
       if (st === undefined) { this.end(e, 'variant_gone', true); n++; continue; }
       this.rekey(e);
       this.rebindFollow(e);
+      const said = e.lastSaved;
+      if (this.look(e) && (!said || (now - said.t >= LAST_EVERY_MS && Math.hypot(e.last!.x - said.x, e.last!.y - said.y, e.last!.z - said.z) >= LAST_STEP))) {
+        e.lastSaved = { t: now, x: e.last!.x, y: e.last!.y, z: e.last!.z };
+        this.keepLast(e, e.members);
+      }
       if (e.members.some((c) => this.along(e, c) && this.deps.near(c, e.cellKey))) { e.awaySince = undefined; continue; }
       e.awaySince ??= now;
       if (now - e.awaySince >= ESCORT_GRACE_MS) {
@@ -673,6 +715,7 @@ export class EscortForks {
   staffEnd(id: string, by: string, here: boolean): { cellKey: string; home: string; members: number; at: string } | undefined {
     const e = this.escorts.get(id);
     if (!e) return undefined;
+    this.look(e);
     this.deps.retireVariant(e.cellKey, e.refKey, e.phase, 'staff');
     const members = e.members.length;
     for (const c of e.members) this.dropWait(c, e.refKey);

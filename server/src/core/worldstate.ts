@@ -18,7 +18,7 @@ import { noteUnpaidFee, purseRose, unpaidFee } from './feepair';
 import { cellsVisible, lodStride, parseExterior, MAX_ABS_COORD, type InterestSettings, loadedCells, isChargenCell } from './movement';
 import { MONTH_DAYS } from './worldtime';
 import { cellsAround, CellTraffic, CORPSE_RESPAWN_HOURS, DEFAULT_RESPAWN_RULES, respawnDelayHours, type RespawnRules } from './respawnpace';
-import { peekActorMoveBatchEpoch } from '../proto/movement';
+import { peekActorMoveBatchEpoch, unpackMove, unquantYaw } from '../proto/movement';
 import { MSG_ACTOR_MOVE_BATCH, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
 import { Authority, snapshotEntryKey, snapshotWithHomes, withoutSnapshotActor, type ActorSnapshot } from './authority';
 import { CellQueue } from '../world/cellqueue';
@@ -3791,6 +3791,19 @@ export class WorldState {
   // The four non-holder claims below accept a content ref OR the net id of a runtime actor
   // the holder named: a quest NPC placed by a script is a net actor, and it can be talked
   // to, recruited, taunted and sent walking like any other.
+  /** Finding 745: where the escorts' copies in this batch stand (escort.ts, WHERE IT STANDS). */
+  private noteEscortPoses(cellKey: string, tagKeys: readonly string[], payload: Buffer): void {
+    for (const v of this.variants.inCell(cellKey)) {
+      if (v.follow === undefined || v.state !== 'live' || !tagKeys.includes(v.phase)) continue;
+      const m = /^c:(\d+):(\d+)$/.exec(v.refKey)!;
+      for (let i = 0, off = 5, n = payload.readUInt8(4); i < n; i++, off += 28) {
+        if (payload.readUInt32LE(off) !== Number(m[1]) || payload.readInt32LE(off + 4) !== Number(m[2])) continue;
+        const { x, y, z, yaw } = unpackMove(payload.subarray(off + 8, off + 28));
+        if ([x, y, z].every((c) => Number.isFinite(c) && Math.abs(c) <= MAX_ABS_COORD)) v.seen = { x, y, z, rotZ: unquantYaw(yaw) };
+        break;
+      }
+    }
+  }
   /** OT3-1063 (finding 083): a follow claim about a VARIANT the claimant sees (variantRouteFor set
    *  `vphase`). A dialogue result runs on the talker's client, on the copy's puppet, and only the
    *  claim (companion.lua -> ActorAI) tells the server. The copy is their escort's (escort.ts):
@@ -5164,6 +5177,7 @@ export class WorldState {
         seen.set(contentRefKey(payload.readUInt32LE(off), payload.readInt32LE(off + 4)), nowMs);
       }
       this.actorRefs.set(cellKey, seen);
+      if (tagKeys) this.noteEscortPoses(cellKey, tagKeys, payload); // finding 745
     }
     // Distance is only comparable between exterior cells (same reason as pose interest
     // management); interiors keep the flat cell-granular stream. Measured from the STREAMED

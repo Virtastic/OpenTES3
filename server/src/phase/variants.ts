@@ -71,6 +71,8 @@ export interface Variant {
   from?: string;
   /** OT3-271: where a foreign variant is stood up (the moved fact's pose / the crossing point). */
   pose?: { x: number; y: number; z: number; rotZ: number };
+  /** Finding 745: where the holder last streamed an escort's copy in this cell: stood up there again. */
+  seen?: { x: number; y: number; z: number; rotZ: number };
   /** OT3-271: an escort in progress (escort.ts): the player id it follows, and AiEscort's
    *  destination when the order was an escort. The sweep leaves escort variants to escort.ts. */
   follow?: number;
@@ -248,6 +250,7 @@ export class VariantRegistry {
     v.phase = toPhase;
     if (home !== toCell) v.from = home; else delete v.from;
     if (pose) v.pose = pose;
+    if (fromCell !== toCell) delete v.seen;
     let cell = this.cells.get(toCell);
     if (!cell) this.cells.set(toCell, (cell = new Map()));
     cell.set(slot(refKey, toPhase), v);
@@ -279,11 +282,13 @@ export interface ForeignOpts {
   follow?: number;
   escortTo?: { x: number; y: number; z: number; duration: number };
   kind?: 'rest' | 'escort';
+  stats?: VariantStats; // finding 745: the bars it had
 }
 
 function applyForeign(v: Variant, o: ForeignOpts): void {
   if (o.from !== undefined && o.from !== v.cellKey) v.from = o.from;
   if (o.pose) v.pose = o.pose;
+  if (o.stats) v.stats = { ...o.stats };
   if (o.follow !== undefined) v.follow = o.follow;
   if (o.escortTo) v.escortTo = o.escortTo;
   if (o.kind) v.kind = o.kind;
@@ -345,7 +350,7 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
       inForce.push(v);
       if (v.state === 'live') {
         const pack = packOf?.(v);
-        rows.push({ ref: v.refKey, phase: v.phase, from: v.from, ...(pack ? { pack } : {}), ...(v.pose ? { pose: v.pose } : {}),
+        rows.push({ ref: v.refKey, phase: v.phase, from: v.from, ...(pack ? { pack } : {}), ...(v.seen ?? v.pose ? { pose: v.seen ?? v.pose } : {}),
           ...(v.follow !== undefined ? { follow: v.follow } : {}), ...(v.escortTo ? { escort: v.escortTo } : {}),
           ...(v.stats ? { seed: v.stats } : {}), ...lastSeen(v) });
       }
@@ -365,7 +370,8 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
         ...(v.struck !== undefined ? { struck: v.struck } : {}), ...(v.blow ? { blow: true } : {}), ...(v.blow && v.crime ? { crime: true } : {}),
         ...(v.pose ? { pose: v.pose } : {}), ...lastSeen(v),
         ...(v.stats ? { seed: v.stats } : {}), ...(inv ? { inv } : {}), ...(v.weaken ? { weaken: v.weaken } : {}),
-        ...(v.follow !== undefined ? { follow: v.follow } : {}), ...(v.escortTo ? { escort: v.escortTo } : {}) });
+        ...(v.follow !== undefined ? { follow: v.follow, ...(v.seen ?? v.pose ? { pose: v.seen ?? v.pose } : {}) } : {}), // finding 745: not at its post
+        ...(v.escortTo ? { escort: v.escortTo } : {}) });
     }
   }
   if (inForce.length === 0) return [];

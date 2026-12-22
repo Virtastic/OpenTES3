@@ -2487,6 +2487,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
     },
     onPlayerLeftWorld: (accountKey: string): void => {
+      const charId = roster.activeForAccount(accountKey)?.charId;
+      if (charId) escorts.leaving(charId); // finding 745: before their record is let go
       // Only OUR row: a player who moved to another world has already written a row naming
       // that world, and deleting theirs from the world they left would blink them offline.
       socialStore.clearPresence(accountKey, worldId ?? 'default', Date.now());
@@ -3736,6 +3738,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     retireVariant: (cellKey, refKey, phase, why) => world.retireVariant(cellKey, refKey, phase, why),
     rehomeVariant: (peerId, from, refKey, phase, to, toPhase, pose) => world.rehomeVariant(peerId, from, refKey, phase, to, toPhase, pose),
     variantState: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.state,
+    variant: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase),
     sharers: (p) => partyPhase.sharers(p.charId),
     near: (charId, cellKey) => roster.inWorld().some((p) => p.system !== true && p.charId === charId && cellsVisible(p.cellKey, cellKey)),
     holderOf: (cellKey) => world.holderOf(cellKey), // OT3-1063 finding 342: re-keys a copy
