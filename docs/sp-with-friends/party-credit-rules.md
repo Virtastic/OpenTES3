@@ -7,7 +7,7 @@ not on the quest (journal undefined) is never credited, so credit never STARTS a
 
 The one idea behind the table: a member is moved when they missed nothing the writer did, and never past a step
 that only they can take. Rules 4 to 9 say which steps are a member's own (`ownStage`, and the running day timer).
-Rules 10 and 11 say what counts as missed.
+Rules 10 to 12 say what counts as missed.
 
 Counts: the scanner on Morrowind + Tribunal + Bloodmoon, read through `buildEffectTables` (the server's own reader),
 2026-12-22, 758 quests, 919 finishing stages. `questcredit.test.ts` "the rules table names every refusal in the code's
@@ -28,9 +28,10 @@ order" keeps the Log column and the order true.
 | 8 | Differing reward | `pick` | 504 | a stage whose lines, of those a member can hear, give different items or spells, by answer or by character (IC29_Crusher 50, IC2_Muck 15) | 65 |
 | 9 | Own day timer | `clock` | 468 | a stage only a day timer writes, to a member whose character runs that timer | 27 |
 | 10 | Crossing an own stage (rule 'any') | `crosses_own` | 112 (OT3-1569) | a jump over a stage rules 4 to 8 keep the member's own | the stages after those |
-| 11 | Gap (rule 'adjacent', the default) | `gap` | OT3-278, OT3-1463, 471, 503 | see below | - |
+| 11 | Jump to the writer's own ending | `choice` | 473 | a member in step, when the jump passes a finishing stage that another answer of the same speaker leads to (MS_BattleBots1: 90 for a friend still at 20); paid as a helper, not told to catch up | 21 quests; only MS_BattleBots1 is not already held by rule 4 |
+| 12 | Gap (rule 'adjacent', the default) | `gap` | OT3-278, OT3-1463, 471, 503 | see below | - |
 
-**Rule 11, the gap.** It is measured from where the WRITER stood, not off the stage list (471):
+**Rule 12, the gap.** It is measured from where the WRITER stood, not off the stage list (471):
 
 | Member | Refused when a stage lies between that is |
 |---|---|
@@ -60,10 +61,10 @@ Never "between": the other arm of the same if/else (OT3-1463, 63 pairs), and a s
 
 - **A skipped stage's rewards** (items, standing, globals, topics, spells, scripts) are NOT handed. Right: the
   member plays that line themselves later and the engine gives them natively. Handing them early would double them.
-- **A later stage after a skipped one.** Under 'adjacent' (default, both example configs) rule 11 refuses it (the
+- **A later stage after a skipped one.** Under 'adjacent' (default, both example configs) rule 12 refuses it (the
   skipped stage is in the gap), unless the writer passed that stage by too (471). Under 'any' it was copied over: **finding 112**, fixed by rule 10.
 - **Chains (094) across a skipped stage.** Rule 3 only decides ending-to-ending; each stage is still checked by
-  rules 4 to 11 on its own, so a chain never carries a member over a dream, body or journey stage.
+  rules 4 to 12 on its own, so a chain never carries a member over a dream, body or journey stage.
 - **One line writing several stages where only some are skipped.** 12 writers in retail write a skipped and a
   credited stage. Checked by hand: Hlaalu Hortator (B6_CurioHort 50/60/65 + B6_HlaaluHort 50: HlaaluHort is set
   only by these lines, so a member never has it undefined-then-credited; Curio's own stages are rule 8, so the

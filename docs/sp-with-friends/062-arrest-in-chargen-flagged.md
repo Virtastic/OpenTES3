@@ -52,7 +52,7 @@ after creation still notes `confiscated_not_stolen`. It fails on the old code. c
 
 - `item.unexplained_increase` for a torch and shoes of a character created at 17:13:08 (declared at -2,-9 within 15 s
   of the office door): finding 058's case, fixed unbaked by 60ec12da7.
-- WHEEZYOUTTAHERE's agility 40 -> 65 one second after a death wait ended (17:03:11, again at 17:09:24;
+- Player W's agility 40 -> 65 one second after a death wait ended (17:03:11, again at 17:09:24;
   `state.implausible_gain stat_raise`, `state.progress_implausible attr_no_level` observe): traced in pass 27. Not a
   damaged attribute: The Lover's +25 is on the base, a corpse has it taken off, and the corpse's base was declared and
   stored. Finding 063 (dc64aefc4).

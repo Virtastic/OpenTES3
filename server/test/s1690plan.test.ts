@@ -91,7 +91,7 @@ test('s1690: ColonyTimer, the three refs and the cells on Bloodmoon.esm', { skip
 test('s1690: a script Position of a phase NPC from afar is filed as the runner\'s moved fact (code path)', { skip: existsSync(join(ROOT, 'server', 'src', 'core', 'worldstate.ts')) && existsSync(ENGINE) ? false : 'needs the full repo (server/src and the engine sources)' }, () => {
   const ws = readFileSync(join(ROOT, 'server', 'src', 'core', 'worldstate.ts'), 'utf8');
   // admitted from afar when the game files place the ref in the effect's cell (OT3-1458)
-  srcMatch(ws, /private scriptEffect\([\s\S]*?!cellsVisible\(player\.cellKey, cellKey\) && !this\.cells\.has\(cellKey\)\s*&& this\.contentRefPos\?\.\(cellKey, ref\.key\) === undefined\)/);
+  srcMatch(ws, /private scriptEffect\([\s\S]*?!cellsVisible\(player\.cellKey, cellKey\) && !this\.cells\.has\(cellKey\)\s*&& this\.contentRefPos\?\.\(cellKey, ref\.key\) === undefined && this\.contentRefId\?\.\(cellKey, ref\.key\) === undefined\)/);
   srcMatch(ws, /typeof args\.destCellKey === 'string' \? \{ destCellKey: args\.destCellKey \}/);
   // the parallel cross-cell position claim on a phase ref is the fact's, not the holder's
   srcMatch(ws, /cell !== cellKey\s*&& this\.phaseCapture\?\.relevant\([\s\S]*?position claim on a phase ref \(a fact\)/);

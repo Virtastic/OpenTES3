@@ -166,7 +166,7 @@ local phase2At = 0
 -- (ActiveSpells::update, !isDead). So from the corpse's last frame until a few frames after the
 -- resurrect, the base read 25 lower: snapProgression declared it, the server stored the drop
 -- (a decrease is never budgeted), and the respawn's real base came back as a +25 raise
--- (live 2026-12-01: WHEEZYOUTTAHERE agility 40 -> 65 one second after each respawn,
+-- (live 2026-12-01: Player W agility 40 -> 65 one second after each respawn,
 -- `state.implausible_gain stat_raise`, deferred, then `attr_no_level`). A tab closed during the
 -- 60 s death wait kept the lowered base for good. The attributes and skills are therefore not
 -- declared while dead, nor for ABILITY_SETTLE_TICKS frames after: the last declaration stands.

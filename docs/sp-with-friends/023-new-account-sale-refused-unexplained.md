@@ -26,7 +26,7 @@
     Intervention, a panacea and Icarian Flight, then Divine Intervention again at Ra'Virr's;
   - 11:45 at Ra'Virr's: about 20 items at once (the chargen dagger, plates, cups, soul gems, scrolls), and
     one `world.merchant_gold_refused` (exceeds_sold: the merchant's payment for the refused sale).
-- A second account joined from the same address at 11:39 (WHEEZYOUTTAHERE, in character creation): two friends
+- A second account joined from the same address at 11:39 (Player W, in character creation): two friends
   playing together, which is exactly this ticket's case.
 - Each refusal said only "That cannot be moved directly." The item comes back to the pack (objects.lua, OT3-278),
   so nothing was lost, but nothing explained the rule.
