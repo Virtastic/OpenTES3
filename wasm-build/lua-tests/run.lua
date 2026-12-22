@@ -27050,8 +27050,13 @@ do
     s.ob.send('PlayerItemAcquired', { id = 'wraithguard', n = 1, script = true })
     s.ob.send('PlayerItemAcquired', { id = 'gold_001', n = 200, script = true })
     s = boot()
-    pack = has(fold({ { id = 'Wraithguard', n = 1 }, { id = 'gold_001', n = 40 } }, s.ob, 5, { { id = 'Wraithguard', n = 1, line = true } }))
+    pack = has(fold({ { id = 'Wraithguard', n = 1 }, { id = 'gold_001', n = 40 } }, s.ob, 5, nil, { { id = 'Wraithguard', n = 1, line = true } }))
     check('finding 1381: the item of the last line once, when the record has it already', pack.Wraithguard == 1 and pack.gold_001 == 240,
+      tostring(pack.Wraithguard) .. '/' .. tostring(pack.gold_001))
+    -- With 1416: the same item named by both; the gold of the line, which only `gives` counts, once as well.
+    pack = has(fold({ { id = 'Wraithguard', n = 1 }, { id = 'gold_001', n = 240 } }, s.ob, 5, { 'wraithguard', 'gold_001' },
+      { { id = 'Wraithguard', n = 1, line = true }, { id = 'gold_001', n = 200, line = true } }))
+    check('findings 1381 and 1416 together: the item and the gold of the line once', pack.Wraithguard == 1 and pack.gold_001 == 240,
       tostring(pack.Wraithguard) .. '/' .. tostring(pack.gold_001))
     check('finding 1159: a second drop does not give it again', has(fold({}, s.ob, 5)).wraithguard == nil)
     -- Finding 1416: the stage reached the server and the report of its item did not. The server put the item into the
