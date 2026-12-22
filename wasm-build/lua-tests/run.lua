@@ -34834,6 +34834,81 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- ============================================================ what was made and what it cost (finding 913)
+-- The ingredients are gone and the potion is there in one frame; its server id comes a round trip later (two for
+-- an enchanted item). Declared in between, the server held the cost and not the product: a reload lost it.
+print('finding 913: a brew, an enchantment or a made spell is declared together with what it cost')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local types = package.loaded['openmw.types']
+  local savedArmor, core0 = types.Armor, package.loaded['openmw.core'].getRealTime
+  types.Armor = { records = { ['Generated:0x5'] = { name = 'Made' }, ['Generated:0x6'] = { name = 'Two' },
+    ['Generated:0x7'] = { name = 'Refused' }, ['Generated:0x8'] = { name = 'Slow' }, ['Generated:0x9'] = { name = 'Cut' } } }
+  local ok, worldmp = pcall(require, 'scripts.mp.world')
+  check('world.lua loads under the stubs (finding 913)', ok, tostring(worldmp))
+  if ok then
+    local now, declareNow = 100, 0
+    env.calls.events = {}
+    worldmp.init({ playerFn = function() return nil end, ownIdFn = function() return 1 end, declareNowFn = function() declareNow = declareNow + 1 end })
+    package.loaded['openmw.core'].getRealTime = function() return now end
+    local fn, err = excerpt('./openmw/files/data/scripts/mp/global.lua', 'mpInventoryOut = function(data)',
+      '\n    -- Same pending rule as the inventory', 'local h = {', '} return h', {
+        worldmp = worldmp, mp = env.mp, toPlayer = function() end, core = { getRealTime = function() return now end } })
+    check('finding 913: mpInventoryOut is where this test expects it', fn ~= nil, tostring(err))
+    local out = fn and fn().mpInventoryOut or function() end
+    local function sent(name)
+      local o = {}
+      for _, c in ipairs(env.calls.events) do if c.name == name then o[#o + 1] = c.body end end
+      return o
+    end
+    local function tempOf(n) local c = sent('RecordCreate')[n]; return c and c.tempId end
+    local function made(id) out({ items = { { id = 'gold_001', n = 5 }, { id = id, n = 2 } } }) end
+    worldmp.toNet('Generated:0x5'); worldmp.creditOnRegister('Generated:0x5', 2)
+    made('Generated:0x5')
+    check('the pack waits while the potion has no server id', #sent('PlayerInventory') == 0, #sent('PlayerInventory'))
+    worldmp.handlers.MP_RecordCreateAck({ tempId = tempOf(1), recordNetId = 'mp_potion_1' })
+    check('the answer asks for the pack at once', declareNow == 1, declareNow)
+    check('...and the potion is not credited before its cost is declared', #sent('PlayerItemAcquired') == 0)
+    made('Generated:0x5')
+    local inv = sent('PlayerInventory')
+    check('...which names the potion by its server id', #inv == 1 and inv[1].items[2].id == 'mp_potion_1', #inv)
+    check('...and the credit went with it', #sent('PlayerItemAcquired') == 1 and sent('PlayerItemAcquired')[1].id == 'mp_potion_1')
+    -- the server would not have it: the pack is said all the same, and never waits for that item again
+    worldmp.toNet('Generated:0x7'); made('Generated:0x7')
+    check('a second made item waits too', #sent('PlayerInventory') == 1)
+    worldmp.handlers.MP_RecordCreateRefused({ tempId = tempOf(2), reason = 'x' })
+    check('a refusal asks for the pack', declareNow == 2, declareNow)
+    made('Generated:0x7')
+    check('...and it is said without waiting again', #sent('PlayerInventory') == 2, #sent('PlayerInventory'))
+    -- no answer at all: ten seconds, then the pack is said
+    worldmp.toNet('Generated:0x8'); made('Generated:0x8')
+    now = now + 9; made('Generated:0x8')
+    check('no answer for 9 s: still waiting', #sent('PlayerInventory') == 2, #sent('PlayerInventory'))
+    now = now + 2; made('Generated:0x8')
+    check('no answer for 11 s: the pack is said', #sent('PlayerInventory') == 3, #sent('PlayerInventory'))
+    made('Generated:0x8')
+    check('...and from then on', #sent('PlayerInventory') == 4, #sent('PlayerInventory'))
+    -- a made spell is not in the pack, its fee is
+    local real = worldmp.spellOnRegister
+    worldmp.toNet('Generated:0x6'); real('Generated:0x6')
+    out({ items = { { id = 'gold_001', n = 1 } } })
+    check('the fee waits for the made spell', #sent('PlayerInventory') == 4, #sent('PlayerInventory'))
+    local cr = sent('RecordCreate')
+    worldmp.handlers.MP_RecordCreateAck({ tempId = cr[#cr].tempId, recordNetId = 'mp_spell_1' })
+    out({ items = { { id = 'gold_001', n = 1 } } })
+    check('...and goes out after it', #sent('PlayerInventory') == 5 and #sent('PlayerSpellbook') == 1, #sent('PlayerInventory'))
+    -- a dropped link: the answer never comes, the next connection starts clean
+    worldmp.toNet('Generated:0x9'); made('Generated:0x9')
+    worldmp.reset(); now = now + 1
+    out({ items = { { id = 'gold_001', n = 1 } } })
+    check('a new connection does not wait for the old one', #sent('PlayerInventory') == 6, #sent('PlayerInventory'))
+  end
+  types.Armor = savedArmor
+  package.loaded['openmw.core'].getRealTime = core0
+  package.loaded['scripts.mp.world'] = nil
+end
+
 print('finding 800: a respawn, a Follow or a staff move ordered in the first seconds after a login stands')
 do
   local GL = './openmw/files/data/scripts/mp/global.lua'

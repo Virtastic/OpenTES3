@@ -1667,6 +1667,12 @@ function identity.forgetDeclared(eventName)
     last[kind] = nil
 end
 
+-- Finding 913: the server's id for something just made is here: the pack goes out in the next frame.
+function identity.declarePackNow()
+    last.inventory, forgets.inventory = nil, nil
+    nextAt.inventory = 0
+end
+
 -- Spells whose add went out under a local id (global.lua mpSpellbookOut): diffed again next
 -- tick, by which time the registry answers with the net id.
 function identity.forgetSpells(ids)

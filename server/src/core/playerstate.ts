@@ -2254,6 +2254,9 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     // OT3-629: a conjured bound item is the effect's, never a possession (identity.lua leaves it
     // out): dropped here too, so no client can store a permanent one.
     if (isConjuredBound(id)) continue;
+    // Finding 913: an item under its page's private number names something else on the next page, and on
+    // the sim peer. The client says it again under the server's id as soon as it has one.
+    if (/^(\$|generated:)/i.test(id)) continue;
     // P4: an id no content file defines is an invented item. Drop that entry only: a stale
     // whitelist then costs one modded item, never the whole inventory sync.
     if (ctx.isKnownItem && !ctx.isKnownItem(id)) {

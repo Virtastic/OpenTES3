@@ -1979,6 +1979,7 @@ local function start()
         ownIdFn = function() return net.state == 'Joined' and net.playerId or nil end,
         noticeFn = notice,
         toPlayerFn = toPlayer,
+        declareNowFn = function() toPlayer('MP_DeclareNow', {}) end, -- finding 913
         onCellResetFn = function(cellKey)
             -- Drop our local view of that cell and ask for the (now empty) server truth.
             objects.forgetCell(cellKey)
@@ -4462,6 +4463,8 @@ local eventHandlers = {
     end,
     mpInventoryOut = function(data)
         worldmp.tellRest(core.getRealTime()) -- finding 720: hours rested go out before what they recharged
+        if worldmp.holdPack(data.items, core.getRealTime()) then return end -- finding 913: MP_DeclareNow asks again
+        worldmp.sendReadyCredits()
         local pending = false
         local items = {}
         for i, e in ipairs(data.items or {}) do
