@@ -4156,6 +4156,7 @@ namespace
         const osg::Texture* distortionTex = pp->getTexture(MWRender::PostProcessor::Tex_Distortion, frame % 2).get();
         const TextureSource* distortion
             = distortionMark.holds(distortionTex, frame) ? textureSource(distortionTex) : nullptr;
+        const std::uint64_t skipped = scene.deferredDraws();
         std::size_t k = 0;
         for (std::size_t index : filtered)
         {
@@ -4165,6 +4166,15 @@ namespace
             for (const Fx::DispatchNode::SubPass& p : node.mPasses)
                 recordPostPass(state, p, plan[k++], distortion);
             state.popStateSet();
+        }
+        if (scene.deferredDraws() != skipped)
+        {
+            // OT3-2100: a pass has no pipeline yet (it compiles off the main thread, OT3-1789) and drew
+            // nothing. The last one had cleared the canvas to black, a middle one left the next pass an old
+            // texture. The scene covers both, as for a missing module, until the pipelines are there.
+            logOnce("post:wait", "[gpu] post: a pass is still compiling: the scene is shown without post-processing");
+            scene.presentPostScene();
+            return;
         }
         logOnce("post:chain", "[gpu] post: omwfx chain recorded (" + std::to_string(filtered.size()) + " techniques)");
     }

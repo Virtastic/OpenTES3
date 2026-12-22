@@ -4171,6 +4171,11 @@ namespace OmwWgpu
         return mImpl->pipelineStats.waitingDraws;
     }
 
+    std::uint64_t Scene::deferredDraws() const
+    {
+        return mImpl->pipelineStats.deferredDraws;
+    }
+
     bool Scene::textureUploaded(const TextureSource& src) const
     {
         const auto it = mImpl->textures.find(src.id);
