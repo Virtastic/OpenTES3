@@ -169,6 +169,9 @@ const PERSUADE_PER_S = 40;
 // needed only an addressable ref, which for content objects the server cannot check exists.
 // Two thousand each is far past any honest cell and leaves half the ceiling for the rest.
 const MAX_PLACED_PER_CELL = 2000;
+// OT3-1063 finding 650: what a human may send about a spawned (net) object only in the cell whose
+// doc holds it. A take and the container family answer for themselves ('gone', the seed ask).
+const NET_HERE_ONLY: ReadonlySet<string> = new Set(['ObjectDelete', 'ObjectMove', 'ObjectLock', 'ObjectTrap', 'ObjectEnabled']);
 const MAX_DELETED_PER_CELL = 2000;
 // OT3-167: litter caps. What players drop (not what the world peer places) is bounded per
 // account per cell and per cell; at a cap the OLDEST such drop expires to make room, so a
@@ -5203,6 +5206,17 @@ export class WorldState {
       return undefined;
     }
     const doc = await this.cells.get(cellKey);
+    // OT3-1063 finding 650: A SPAWNED OBJECT IS TOUCHED IN THE CELL THAT HOLDS IT. "Only its placer"
+    // (mayAlter) was asked of the cell the sender named, and an id that cell does not hold passed as
+    // "already gone, nothing to grief". Every client resolves a net id wherever it stands, so naming
+    // a neighbouring cell removed, moved, locked or hid anybody's drop (or a quest's spawned actor)
+    // on every screen around and on the peer; and a row stored for an id not given out yet waited for
+    // that later object. Gone from here = nothing to do: no row, no relay. (A take answers 'gone'.)
+    if (!player.system && ref.kind === 'net' && NET_HERE_ONLY.has(name) && doc.placed[ref.key] === undefined) {
+      metrics.wireChecks.inc({ check: 'net_not_here', result: 'refused' });
+      log('debug', 'object.net_not_here', { from: player.name, name, cellKey, key: ref.key });
+      return undefined;
+    }
     // #364: WHAT A HUMAN MAY TOUCH. An actor the holder streams is not an object (deleting
     // Caius, "taking" a guard); and a loose object the server knows the position of (spawned
     // or moved) must be within reach of the player's last pose -- exterior neighbours
@@ -5516,12 +5530,12 @@ export class WorldState {
   // H3: A HUMAN DELETES OR LOCKS ONLY WHAT IT DROPPED. Both used to accept any object in
   // sight, persisted: a delete tombstoned world content forever, a lock sealed any door at any
   // level. A content ref leaves through take() (reach-checked, first asker wins) and is
-  // relocked by the sim peer, which runs the cell's scripts. A net ref already gone from
-  // placed stays an idempotent no-op -- it carries no tombstone and nothing left to grief.
-  /** A net object this human dropped (or one already gone): theirs to lock and unlock for all. */
+  // relocked by the sim peer, which runs the cell's scripts. A net ref this cell does not hold
+  // is a no-op before it gets here (docAndRef, finding 650).
+  /** A net object this human dropped, in the cell that holds it: theirs to lock and unlock for all.
+   *  (One this cell does not hold never gets here: docAndRef, finding 650.) */
   private ownDrop(player: Player, doc: CellDoc, ref: ObjRef): boolean {
-    const placed = doc.placed[ref.key];
-    return ref.kind === 'net' && (!placed || placed.byAccount === player.accountKey);
+    return ref.kind === 'net' && doc.placed[ref.key]?.byAccount === player.accountKey;
   }
 
   private mayAlter(player: Player, doc: CellDoc, ref: ObjRef, cellKey: string, name: string): boolean {

@@ -240,8 +240,10 @@ test('world objects and containers end to end', async (t) => {
   await t.test('tombstones: delete of placed removes entry, idempotent re-delete', async () => {
     a.sendEvent('ObjectDelete', { net: barrelNetId, cellKey: '0,0' });
     await a.waitEvent('ObjectDelete', (v) => (v as { net?: number }).net === barrelNetId);
-    a.sendEvent('ObjectDelete', { net: barrelNetId, cellKey: '0,0' }); // idempotent
-    await a.waitEvent('ObjectDelete', (v) => (v as { net?: number }).net === barrelNetId);
+    a.inbox.events.length = 0;
+    a.sendEvent('ObjectDelete', { net: barrelNetId, cellKey: '0,0' }); // again: a no-op (finding 650: said to nobody)
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(a.inbox.events.some((e) => e.name === 'ObjectDelete'), false);
     a.inbox.events.length = 0; // entry sent the 3x3's records; only the answer to THIS request counts
     a.sendEvent('ResyncRequest', { cellKey: '0,0' });
     const state = (await a.waitEvent('WorldCellState')).value as { placed: unknown[]; deleted: string[] };
