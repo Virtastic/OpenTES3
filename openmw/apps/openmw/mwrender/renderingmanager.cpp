@@ -1131,11 +1131,14 @@ namespace MWRender
             }
         }
 
-        // The enclosure (share of land within 1.5 cells) only matters where the region can be swamp;
-        // 24 height reads once a second.
+        // The land within 1.5 cells: the swamp's share where the region can be swamp, and how open the water is to the sea,
+        // for the surf (OT3-2528). 24 height reads once a second.
         mWaterEnclosureTimer -= dt;
-        if (swampiness <= 0.f)
+        if (!cell || !cell->isExterior())
+        {
             mWaterSwampTarget = 0.f;
+            mWaterOpen = 0;
+        }
         else if (mWaterEnclosureTimer <= 0.f || !mWaterLookInit)
         {
             mWaterEnclosureTimer = 1.f;
@@ -1150,6 +1153,7 @@ namespace MWRender
                     land[n++] = getTerrainHeightAt(at, cell->getWorldSpace()) > level;
                 }
             mWaterSwampTarget = WaterLook::swampAt(swampiness, land, WaterLook::kEnclosureRings, WaterLook::kEnclosureDirs);
+            mWaterOpen = WaterLook::openDirections(land, WaterLook::kEnclosureRings, WaterLook::kEnclosureDirs);
         }
 
         const WaterLook::Mixed target = WaterLook::waterAt(classId, mWaterSwampTarget);
@@ -1164,6 +1168,7 @@ namespace MWRender
             mWaterDeep[i] = WaterLook::approach(mWaterDeep[i], target.deep[i], t);
         }
         mWaterCaustics = WaterLook::approach(mWaterCaustics, target.caustics, t);
+        mWaterSurf = WaterLook::approach(mWaterSurf, WaterLook::surfFor(mSky->getBaseWindSpeed(), mWaterOpen, interior), t, 4.f);
         mWaterLookInit = true;
 
         // U2: the underwater fog colour (level 1 and up; CPU only).
@@ -1183,7 +1188,7 @@ namespace MWRender
             mFog->setUnderwaterLook(1.f, osg::Vec3f(1.f, 1.f, 1.f));
 
         Water::Look look;
-        look.mLook = osg::Vec4f(caustics ? mWaterCaustics : 0.f, colour >= 2 ? 1.f : 0.f, foam ? 1.f : 0.f,
+        look.mLook = osg::Vec4f(caustics ? mWaterCaustics : 0.f, colour >= 2 ? 1.f : 0.f, foam ? mWaterSurf : 0.f,
             Settings::water().mWebShoreTint && !interior ? 1.f : 0.f);
         look.mAbsorb = osg::Vec3f(mWaterK[0], mWaterK[1], mWaterK[2]) / WaterLook::sUnitsPerMetre;
         look.mDeep = osg::Vec3f(mWaterDeep[0], mWaterDeep[1], mWaterDeep[2]);

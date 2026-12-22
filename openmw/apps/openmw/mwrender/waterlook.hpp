@@ -190,6 +190,14 @@ namespace MWRender::WaterLook
         return std::clamp((wind - 0.2f) / 0.6f, 0.f, 1.f) * (1.f - 0.85f * std::clamp(enclosed, 0.f, 1.f));
     }
 
+    /// OT3-2528: the share of the shore foam that shows (0..1). It is surf: none up to Cloudy's wind, all of it from a
+    /// thunderstorm's 0.5 on; on water with no way out to the sea a fifth, by the pattern above. None under a roof.
+    inline float surfFor(float wind, int openDirs, bool interior)
+    {
+        const float open = openDirs >= 2 ? 1.f : openDirs == 1 ? 0.6f : 0.2f;
+        return smoothstep(0.f, 0.5f, seaStateFor(wind, 0.f, interior)) * open;
+    }
+
     /// The eased state and the wave travel the wind added. The shader's waves move by calm speed x clock
     /// + mExtra, so their speed is always between calm and storm, whatever the clock says.
     struct Sea

@@ -33,6 +33,21 @@ test('the sea state by weather: the original wind speeds, calm water in enclosed
   assert.deepEqual(out.map((l) => l.trim()), ['0.00 0.00 0.00 0.17 0.50 1.00 1.00', '0.15 0.57 0.00']);
 });
 
+test('OT3-2528: the surf follows the wind and the open water: none in calm weather, on a pond next to none, in a storm at the coast all of it', host, () => {
+  const out = runHost(`
+  for (float w : { 0.f, 0.1f, 0.2f, 0.3f, 0.5f, 0.8f, 0.9f }) std::printf("%.2f ", surfFor(w, 2, false));
+  std::printf("\\n"); for (int open : { 0, 1, 2, 3, 8 }) std::printf("%.2f ", surfFor(0.9f, open, false));
+  std::printf("\\n%.2f\\n", surfFor(0.9f, 8, true));`);
+  assert.deepEqual(out.map((l) => l.trim()), ['0.00 0.00 0.00 0.26 1.00 1.00 1.00', '0.20 0.60 1.00 1.00 1.00', '0.00']);
+});
+
+test('OT3-2528: the engine sends the surf, not a constant 1, and looks at the water around the camera in every region', eng, () => {
+  const rm = readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8');
+  srcMatch(rm, /mWaterSurf = WaterLook::approach\(mWaterSurf, WaterLook::surfFor\(mSky->getBaseWindSpeed\(\), mWaterOpen, interior\), t, 4\.f\);/, 'eased as the sea is');
+  srcMatch(rm, /foam \? mWaterSurf : 0\.f,/);
+  srcMatch(rm, /mWaterOpen = WaterLook::openDirections\(land, /);
+});
+
 test('a weather change never makes the water race: the wave travel is added up, not speed times the clock', host, () => {
   // Three hours in, the wind goes from Clear to Ashstorm and back. The travel's rate must stay between
   // the calm speed (0.2) and the storm's (0.6) on every frame, whatever the clock says.

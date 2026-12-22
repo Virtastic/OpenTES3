@@ -39,5 +39,5 @@ test('both parts are behind waterLook.w, before the foam, and the two shader tre
   assert.ok(soft > 0 && foam > soft, 'the waterline is softened before the foam goes on top');
   srcMatch(a!, /if \(cameraPos\.z >= 0\.0 && waterLook\.w > 0\.0\)/);
   const rm = readFileSync(join(ROOT, 'openmw/apps/openmw/mwrender/renderingmanager.cpp'), 'utf8');
-  srcMatch(rm, /foam \? 1\.f : 0\.f,\s*Settings::water\(\)\.mWebShoreTint && !interior \? 1\.f : 0\.f\)/, 'off in caves and pools');
+  srcMatch(rm, /foam \? mWaterSurf : 0\.f,\s*Settings::water\(\)\.mWebShoreTint && !interior \? 1\.f : 0\.f\)/, 'off in caves and pools');
 });

@@ -416,6 +416,8 @@ namespace MWRender
         float mWaterK[3] = { 0.f, 0.f, 0.f };
         float mWaterDeep[3] = { 0.f, 0.f, 0.f };
         float mWaterCaustics = 0.f;
+        int mWaterOpen = 0; // OT3-2528: directions open to the sea around the camera
+        float mWaterSurf = 0.f;
         float mUnderwaterFarCap = 0.f; // OT3-1340: far-plane cap while under water (0 = none)
         unsigned long mUwFrames = 0, mUwFramesUnder = 0; // OT3-1340: frames, and frames under water
         bool mNight = false;
