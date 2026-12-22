@@ -8906,6 +8906,16 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     return at > 0 ? [t.slice(0, at), t.slice(at + 1)] : [t.slice(0, max), t.slice(max)];
   }
   /*END CHATLEN*/
+  /*CHATBACK*/
+  // Finding 1111: a line the server did not deliver (too fast, a mistyped name, no party) comes back with the
+  // refusal. typed = the field now, left = what sending left in it: anything typed since is not touched.
+  function omwChatBack(lines, typed, left){
+    var back = lines.filter(function(l){ return l && l.channel === 'server' && l.refused; }).map(function(l){ return l.refused; });
+    if (!back.length || typed !== left) return typed;
+    return back.join(' ') + (left ? ' ' + left : '');
+  }
+  /*END CHATBACK*/
+  var chatLeft = '';
   function sendChat(){
     var t = tx.value.trim(); if (!t){ closeChat(); return; }
     if (omwStuckLine(t)){ cmd('stuck'); tx.value = ''; return; } // never a chat line
@@ -8919,7 +8929,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       t = rp.text;
     }
     var to = (chChan === 'whisper') ? (chWhisper||'') : '';
-    var parts = omwChatSplit(t, omwChatMax(chChan)); t = parts[0]; tx.value = parts[1];
+    var parts = omwChatSplit(t, omwChatMax(chChan)); t = parts[0]; tx.value = chatLeft = parts[1];
     // OT3-650: a faction tab sends on 'faction' with the faction's id where a whisper names its target.
     if (String(chChan).indexOf('f:') === 0){ cmd('chatx:faction:'+chChan.slice(2)+':'+t); return; }
     cmd('chatx:'+(WIRE[chChan]||chChan)+':'+to+':'+t);
@@ -10861,7 +10871,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         else if (tstep.act === 'open'){ sTab = 'friends'; openSocial(); }
         else if (tstep.act === 'close') closeSocial(); }
     }
-    if (cs > seenChatSeq){ appendFeed(cs - seenChatSeq); seenChatSeq = cs; lastChatAt = Date.now(); feed.classList.remove('idle'); }
+    if (cs > seenChatSeq){
+      var kept = omwChatBack((pj(m.chatLog) || []).slice(seenChatSeq - cs), tx.value, chatLeft); // finding 1111
+      if (kept !== tx.value) tx.value = chatLeft = kept;
+      appendFeed(cs - seenChatSeq); seenChatSeq = cs; lastChatAt = Date.now(); feed.classList.remove('idle'); }
     // The engine mirrors the server's ack for every social action. Surface it: an action that
     // silently does nothing is indistinguishable from a broken server, and a REFUSAL that says
     // nothing is worse — the privacy control was refused on every click and looked fine.

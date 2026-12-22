@@ -22,7 +22,7 @@ import type { ContentGate, EngineGate } from '../core/manifest';
 import type { Player, Peer, Roster } from '../core/players';
 import { INPUT_DRIVING_MS, PEER_POSE_FRESH_MS } from '../core/players';
 import type { HookBus } from '../plugins/loader';
-import { handleChatSend, serverWhisper, type ChatContext } from '../core/chat';
+import { handleChatSend, refuseLine, type ChatContext } from '../core/chat';
 import type { Social } from '../core/social';
 import type { Trades } from '../core/trade';
 import type { Mail } from '../core/mail'; // OT3-650
@@ -1603,7 +1603,8 @@ export class Connection implements Peer {
       // which is the one thing that makes a flood worse.
       if (!this.chatWarned) {
         this.chatWarned = true;
-        serverWhisper(this.player, onProbation ? msg('srv.chat.rate_probation') : msg('srv.chat.rate'));
+        const line = value instanceof Map ? value.get('text') : undefined;
+        refuseLine(this.player, onProbation ? msg('srv.chat.rate_probation') : msg('srv.chat.rate'), typeof line === 'string' ? line : '');
         log('warn', 'chat.rate_limited', { ip: this.ip, player: this.player.name });
         metrics.rateLimited.inc({ budget: 'chat' });
       }

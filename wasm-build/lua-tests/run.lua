@@ -29013,6 +29013,8 @@ do
     push({ channel = 'world', from = 'Ann', text = 'also', at = 31, replay = true })
     check('what was said while we were away is', text() == 'one,psst,two,back,while away,also', text())
     check('the page can tell a replayed line and when it was said', shown[5].replay == true and shown[5].at == 30 and shown[1].replay == nil)
+    push({ channel = 'server', text = 'Wait 5 s.', code = 'srv.chat.global_wait', line = 'hello all' })
+    check('finding 1111: a refused line reaches the page with the refusal', shown[7].refused == 'hello all' and shown[6].refused == nil)
   end
 end
 
