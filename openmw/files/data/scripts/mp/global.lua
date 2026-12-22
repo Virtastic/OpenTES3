@@ -1225,6 +1225,21 @@ local function releaseRestoreHold(why)
     end
 end
 
+-- OT3-1063 finding 809: THE AMULET OF MAGAS VOLAR WORKS ONCE (amuletDaedraScript: doneonce -1), and no
+-- door leads there. A single-player death in there loads a save from before the trip; here the dead come
+-- back in a town with an amulet that says nothing, and Lord Volar's Crescent Blade out of reach. A move the
+-- server orders out of there (a respawn, /stuck, staff) makes it ask again. His own death takes it away.
+function kit.amuletAgain()
+    pcall(function()
+        local player = playerScript()
+        if string.lower(player.cell.name) ~= 'magas volar' then return end
+        for _, item in ipairs(types.Actor.inventory(player):findAll('daedric_special')) do
+            local script = world.mwscript.getLocalScript(item)
+            if script then script.variables.doneonce, script.variables.reset = 0, 0 end
+        end
+    end)
+end
+
 -- OT3-1063 finding 800: A MOVE THE SERVER ORDERS IS WHERE THE PLAYER BELONGS. The hold above and the
 -- login record (queued, or still in net before the Joined transition) both carry the LOGOUT spot, and
 -- only an accepted invite dropped them. A respawn whose wait ran out while the player was away comes
@@ -1235,6 +1250,7 @@ function kit.orderedMove(why)
     releaseRestoreHold(why)
     if pendingRestore then pendingRestore.position = nil end
     if net.playerRecord then net.playerRecord.position = nil end
+    kit.amuletAgain()
     -- Finding 804: a chest or corpse window left open came along, and every take from it was refused.
     toPlayer('MP_OrderedMove', {})
 end

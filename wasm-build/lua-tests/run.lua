@@ -32185,7 +32185,7 @@ do
   local ordered = cut('function kit.orderedMove(', '\nend\n')
   local beside = cut('function kit.landBeside(', '\nend\n')
   local stafffn = g:match('admin%.init%(.-teleportFn = (.-),[^\n]*\n        toLocalRecordFn')
-  local src = 'local kit, restoreTarget, pendingRestore = {}, nil, nil\nlocal RESTORE_EPSILON = 25\n'
+  local src = 'local kit, restoreTarget, pendingRestore = { amuletAgain = function() end }, nil, nil\nlocal RESTORE_EPSILON = 25\n'
     .. fnOf('dist3') .. fnOf('teleportPlayerTo') .. fnOf('placeDone') .. fnOf('releaseRestoreHold') .. fnOf('restorePositionTick')
     .. (ordered ~= '' and ordered .. '\nend\n' or '') .. (beside ~= '' and beside .. '\nend\n' or '')
     .. 'local h = {\n' .. cut('    MP_InviteAccepted = function(data)', '\n    MP_ChatMessage = function(data)')
@@ -32240,6 +32240,45 @@ do
     player.position = { x = 5000, y = 0, z = 0 } -- the engine's late placement
     tick(50)
     check('finding 800: standing up where they lie leaves the login hold on', player.position.x == 10)
+  end
+end
+
+print('finding 809: the amulet of Magas Volar takes a player who died there back in')
+do
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local a = g:find('function kit.orderedMove(', 1, true)
+  local b = a and g:find('\nend\n', a, true)
+  local rule = g:match('\nfunction kit%.amuletAgain%(.-\nend\n') or ''
+  local fn, err = loadstring('local kit, pendingRestore = {}, nil\nlocal function releaseRestoreHold() end\n' .. rule
+    .. g:sub(a or 1, b and b + 4 or 1) .. 'return kit.orderedMove')
+  check('finding 809: the ordered move cut out of global.lua compiles', fn ~= nil, tostring(err))
+  -- amuletDaedraScript: doneonce -1 after the one trip, and nothing in the script ever takes it back.
+  local function after(cellName, broken)
+    local amulet = { recordId = 'daedric_special', vars = { doneonce = -1, reset = 1 } }
+    local ring = { recordId = 'other', vars = { doneonce = -1, reset = 1 } }
+    local pack = { amulet, ring }
+    local player = { cell = { name = cellName } }
+    setfenv(fn, setmetatable({ net = {}, toPlayer = function() end, playerScript = function() return player end,
+      types = { Actor = { inventory = function() return { findAll = function(_, id)
+        local out = {}
+        for _, i in ipairs(pack) do if i.recordId == id then out[#out + 1] = i end end
+        return out
+      end } end } },
+      world = { mwscript = { getLocalScript = function(i)
+        if broken then error('Object is not available') end
+        return { variables = i.vars }
+      end } },
+    }, { __index = function(_, k) return SANDBOX_G[k] end }))
+    local ok, e = pcall(fn(), 'respawn')
+    return amulet.vars, ring.vars, ok, tostring(e)
+  end
+  if fn then
+    local v, other = after('Magas Volar')
+    check('finding 809: after a death in there it asks again', v.doneonce == 0 and v.reset == 0, v.doneonce .. ',' .. v.reset)
+    check('finding 809: ...and no other item is touched', other.doneonce == -1)
+    check('finding 809: a death anywhere else changes nothing', after('Tower of Tel Fyr, Hall of Fyr').doneonce == -1)
+    local _, _, ok, e = after('Magas Volar', true)
+    check('finding 809: an engine that refuses does not stop the respawn', ok, e)
   end
 end
 
