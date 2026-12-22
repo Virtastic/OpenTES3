@@ -2807,7 +2807,8 @@ export class WorldState {
 
   /** Finding 765: a quest effect gave the viewers of a copy at rest another key here. The body they talk to
    *  or fight goes with them, before the holder is told the new keys: with the one it fights, else with
-   *  most of them. Whoever stays behind gets a copy of their own from the next cell state. */
+   *  most of them. Whoever stays behind gets a copy of their own from the next cell state. Finding 769: when
+   *  their quest sets down anew the one they fight, that one goes there, as in a private fight. */
   rekeyRest(cellKey: string): void {
     const holder = this.authority.holderOf(cellKey);
     const peer = holder === undefined ? undefined : this.roster.get(holder);
@@ -2816,14 +2817,14 @@ export class WorldState {
     for (const v of this.variants.inCell(cellKey)) {
       if (v.kind !== 'rest' || v.state !== 'live' || !v.viewers) continue;
       const votes = new Map<string, number>();
-      let to: string | undefined;
+      let to: string | undefined, at: ArrivalRow | undefined;
       for (const p of this.roster.inWorld()) {
         if (p.system === true || !v.viewers.has(p.charId) || !cellsVisible(p.cellKey, cellKey)) continue;
         const k = this.viewerPhaseKey(p, cellKey);
         const row = k === undefined ? undefined : this.arrivalFor?.(cellKey, k, v.refKey);
-        if (k === undefined || !row || row.id !== undefined || row.pos.join() !== v.place) continue;
+        if (k === undefined || !row || row.id !== undefined || (row.pos.join() !== v.place && p.id !== v.foe)) continue;
         votes.set(k, (votes.get(k) ?? 0) + 1);
-        if (p.id === v.foe) to = k;
+        if (p.id === v.foe) { to = k; at = row; }
       }
       to ??= votes.has(v.phase) ? v.phase : [...votes].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
       if (to === undefined || to === v.phase) continue;
@@ -2832,6 +2833,12 @@ export class WorldState {
       const phase = v.phase;
       if (!this.variants.rehome(cellKey, v.refKey, phase, cellKey, to)) continue;
       peer.peer.sendEvent('VariantRehome', { ref: v.refKey, phase, toCellKey: cellKey, toPhase: to });
+      const ref = parseRefKey(v.refKey);
+      if (ref && at && at.pos.join() !== v.place) {
+        const [x, y, z] = at.pos, rotZ = at.rot[2];
+        v.place = at.pos.join(); v.pose = { x, y, z, rotZ }; delete v.seenAt;
+        peer.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, position: { x, y, z, rotZ }, [VARIANT_FIELD]: to });
+      }
       log('info', 'phase.rest_rekeyed', { cellKey, key: v.refKey, phase, toPhase: to });
       moved = true;
     }
