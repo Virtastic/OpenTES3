@@ -28990,6 +28990,35 @@ do
   stubs.install({})
 end
 
+-- OT3-1063 (live log, nine days): the holder printed every weather event it sent, twice a second's
+-- transition and once a minute's re-say: 18,377 lines, a quarter of the peer's output.
+print('world.lua -- the weather holder logs a new sky once, and still sends every beat')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({ system = true })
+  local core = package.loaded['openmw.core']
+  local recs = { { recordId = 'clear' }, { recordId = 'cloudy' } }
+  local sky = { cur = recs[1], nxt = nil, tr = 0 }
+  core.weather = { records = recs, changeWeather = function() end, getCurrent = function() return sky.cur end,
+    getNext = function() return sky.nxt end, getTransition = function() return sky.tr end }
+  local w = require('scripts.mp.world')
+  w.init({ playerFn = function() return { cell = { region = 'bitter coast region' } } end, ownIdFn = function() return 1 end })
+  w.handlers.MP_WorldWeatherAuthority({ region = 'bitter coast region', holderId = 1 })
+  local function sent() local n = 0; for _, e in ipairs(env.calls.events) do if e.name == 'WorldWeather' then n = n + 1 end end; return n end
+  local logged = captureLog(function()
+    for t = 1000, 1240, 2 do w.tick(t) end -- four quiet minutes
+    sky.nxt = recs[2]
+    for t = 1242, 1260, 2 do sky.tr = sky.tr + 0.1; w.tick(t) end -- the front comes in
+    sky.cur, sky.nxt, sky.tr = recs[2], nil, 0
+    w.tick(1262)
+  end)
+  local lines = 0
+  for _, l in ipairs(logged) do if l:find('weather said', 1, true) then lines = lines + 1 end end
+  check('the weather log says each new sky once (clear, clear to cloudy, cloudy)', lines == 3, lines .. ' lines')
+  check('...while every beat still goes out (the re-say, the transition)', sent() >= 14, sent() .. ' sent')
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- OT3-1063 findings 445 and 446: what the sim peer says about a cell it takes again.
 print('findings 445/446: a cell the sim peer takes again: a revive is answered, a named body gone meanwhile is told')
 do

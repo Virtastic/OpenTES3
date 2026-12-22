@@ -396,6 +396,7 @@ local function isHolderOf(region)
 end
 
 local lastWeatherSaidAt = nil
+local lastSkyLogged = nil -- region|current|next of the last 'weather said' line
 local WEATHER_RESAY = 60 -- seconds
 local function isOverridden(region)
     local low = region and string.lower(region)
@@ -437,7 +438,13 @@ local function tickWeather(now)
     lastWeatherSaidAt = now
     lastSaidTarget[string.lower(body.region)] = body.next or body.current
     mp.sendEvent('WorldWeather', body)
-    print('[mp] weather said: ' .. fp) -- s175: which half of a missed sky stalled
+    -- s175: which half of a missed sky stalled. A new sky only: said at every beat (the re-say, each
+    -- step of a transition) it was a quarter of the sim peer's log (18,377 lines in nine days).
+    local sky = fp:match('^(.*)|') -- all but the transition
+    if sky ~= lastSkyLogged then
+        lastSkyLogged = sky
+        print('[mp] weather said: ' .. fp)
+    end
 end
 
 -- OT3-1021: our character's own ChangeWeather (personalWeather) in the region we stand in is
