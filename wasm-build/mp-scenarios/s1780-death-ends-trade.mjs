@@ -55,8 +55,13 @@ export default async function run(ctx) {
 
   // The trade: B asks, A accepts, each offers 1 gold, both lock.
   const seqA = Number((await tradeOf(a)).seq || 0);
-  await b.cmd(`social:TradeRequest:${a.name}`);
-  await a.waitFor(tradeExpr(`t.phase==='ask' && Number(t.seq||0) > ${seqA}`), STEP, 'A is asked to trade');
+  const asked = tradeExpr(`t.phase==='ask' && Number(t.seq||0) > ${seqA}`);
+  for (let i = 0; i < 3 && !(await a.eval(asked)); i++) { // 'busy' (arrival grace) or a cooldown refuses an ask: _journey.mjs trade()
+    if (i > 0) await ctx.sleep(11_000);
+    await b.cmd(`social:TradeRequest:${a.name}`);
+    await a.waitFor(asked, 10_000, 'ask').catch(async () => ctx.log(`  ask ${i + 1} not delivered: ${JSON.stringify(await tradeOf(b))}`));
+  }
+  assert.ok(await a.eval(asked), 'A was never asked to trade');
   await a.cmd(`social:TradeAccept:${String((await tradeOf(a)).from || b.name)}`);
   for (const c of [a, b]) await c.waitFor(tradeExpr(`t.phase==='open'`), STEP, `${c.name}: the trade opened`);
   for (const c of [a, b]) await c.cmd(`social:TradeOffer:${JSON.stringify([{ id: GOLD, n: 1 }])}`);

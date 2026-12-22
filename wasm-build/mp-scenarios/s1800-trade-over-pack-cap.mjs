@@ -48,6 +48,7 @@ export default async function run(ctx) {
     const err = await trade(ctx, a, b, names[0], names[1], [{ id: GOLD, n: 50_000_000 }], []).then(() => null, (e) => e);
     assert.ok(err, 'a trade that lifts B to 110,000,000 gold went through');
     for (const c of [a, b]) {
+      await c.waitFor(`JSON.parse(window.omw.state.trade||'{}').phase === 'end'`, 15_000, `${c.name}: the refused trade ended`);
       const t = await mirror(c, 'trade');
       assert.equal(String(t.why), `too_much:${GOLD}`, `${c.name}: the refused trade's reason: ${JSON.stringify(t)}`);
     }
