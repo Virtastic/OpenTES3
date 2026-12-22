@@ -183,13 +183,14 @@ The 67 plans of the `bloodmoon` slice have never run in the matrix (the coordina
 | The greedy slaver (TG_SS_GreedySlaver) | s460, s810 | PASS, PASS | |
 | Imperial Cult's silver staff (IC18), a personal day counter | s977 | PASS (0ed2) | |
 | The Dwemer puzzle box, the Sixth House notes | s493 (A1_2) | PASS | |
-| The Daedric shrines (DA_Azura ... DA_Sheogorath, 7) | none | | **unassigned** (no domain holds side quests; the misc slice has the plans) |
-| Ahnassi's romance, Umbra, the Arenim tomb | none | | unassigned |
+| The Daedric shrines (DA_Azura ... DA_Sheogorath, 7) | s1260-s1266, one per shrine | PASS x7 (12-04) | |
+| Ahnassi's romance, Umbra, the Arenim tomb | s1268 (the first arc), s1267, s1269 | PASS x3 (12-04) | Ahnassi past the first arc: audit only |
 | The vampire clans' quests (VA_*, 13) | the first contract of each clan: s1722 Quarra, s1723 Berne, s1724 Aundae (written 2026-12-22, OT3-1039); the other 10: none, the planner marks 12 of the 13 unplayable | **never** | systems (s1240-1259), with the vampirism they need |
-| Travelling encounters (MV_*, 30: escorts, pilgrims, traders) | s123, s340 (an escort's follow, generic) | PASS, PASS | unassigned (the misc slice) |
-| Town and house quests (town_*, the 16 settlement lines) | none | | unassigned |
+| Travelling encounters (MV_*, 30: escorts, pilgrims, traders) | s123, s340 (an escort's follow, generic), s1270 (the paralyzed barbarian) | PASS x3 (12-04) | the other 29: audit only, **never played** ([side-quests.md](quest-audit/side-quests.md)) |
+| Town and house quests (town_*, the 16 settlement lines) | none | **never** | audit only ([side-quests.md](quest-audit/side-quests.md)) |
 
-The 105 plans of the `misc` slice, which hold every quest above, have never run in the matrix.
+The 105 plans of the `misc` slice, which hold every quest above, have never run in the matrix. [quest-audit/side-quests.md](quest-audit/side-quests.md) judges the side
+quests one by one from the retail data (2026-12-22). An audit is not a played run.
 
 ## Systems
 
@@ -202,7 +203,7 @@ The 105 plans of the `misc` slice, which hold every quest above, have never run 
 | Travel: boat (Solstheim; Seyda Neen's boat is measured by s905) | s456, s465 | PASS, PASS | |
 | Travel: Mages Guild guide | **none** | | → systems (s1240-1259) |
 | Travel: Mark/Recall, Divine and Almsivi Intervention | s452, s464, s718 (Almsivi held in the Dome), s122 | PASS x4 | |
-| Travel: Propylon chambers, the Vivec gondolas | **none** | | → s1240-1259 |
+| Travel: Propylon chambers, the Vivec gondolas | s1244 (Propylon) | PASS (12-04) | the gondolas → s1240-1259 |
 | Rest and time: a personal clock, no rest mid-fight, sleep heals, spawns on sleep, the next day | s135, s137, s150, s345, s427, s453, s782 | PASS x7 | |
 | Trade and merchants: barter, one stock, fixed stock, rent, 1,000 trades, item states | s108, s442, s443, s161, s401, s831, s472, s461, s463, s466, s1030 | PASS (s831 0ed2); **s1030 FAIL** (OT3-1022) | |
 | Containers and loot: own copy, fresh containers in held cells, levelled lists, stashes, quest items | s31, s320, s913, s201, s591, s690, s770, s429, s127 | PASS (s913 0ed2) | |
@@ -284,7 +285,7 @@ cat quest-matrix/full-<head>/summary.txt quest-matrix/full-<head>-classes/summar
 | Tribunal (s1200-1219) | a passing run of s1741, s1742 (TR_Bamz, TR_Assassins), s1748 (Karrod after a relog), s1569 (TR_MHAttack), s1450 (TR_Blade) and s1452 to s1454 (the Mournhold side quests): all are written. |
 | Bloodmoon (s1220-1239) | a first run of s1743 to s1747, s1462, s1463 and s1465: all are written. Without a scenario: BM_Morale past 20, BM_FrostGiant2, the Bloodskal blade, the Ingmar and Rumors openers. |
 | Systems (s1240-1259) | Mages Guild guide travel; Propylon chambers and the Vivec gondolas; the vampire clans' quests (VA_*); spellmaking, enchanting and repair for two players. Covered but FLAKY: s724 (OT3-1028). |
-| Unassigned (no domain listed) | the Daedric shrine quests (DA_*), Ahnassi, Umbra and other misc side quests, the travelling encounters (MV_*), the town quests (town_*). The misc slice holds all their plans: run it in pair. |
+| Side quests (s1260-1279, s1891-1896) | 29 of the 30 travelling encounters (MV_*), the 16 town quests (town_*), most MS_ quests. The misc slice holds all their plans: run it in pair. |
 
 Acceptance (OT3-1030): the map has no uncovered line or system, and the last release head's
 matrix pair run and sweep have no FAIL on them. Today, 30 rows are uncovered, the matrix's pair
