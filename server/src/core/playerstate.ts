@@ -31,6 +31,7 @@ import { checkRecordStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
 import { fortifiedBy } from './brewlimit';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
+import { barsNews, besides } from './farbars';
 import { blessings } from './blessings';
 import { statRaises } from './statraises';
 import { dialogueSales } from './dialoguesales';
@@ -911,6 +912,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
   const msg = { id: player.id, hp, mp, ft, speed: baseSpeed(ctx, player) };
   // OT3-509: the 1 Hz bar report reaches the 3x3 from the interest index, not a roster walk.
   if (player.cellKey !== undefined) { const ck = player.cellKey; fanOut(msg, (m) => ctx.roster.interest.near(ck, (p) => p.peer.sendEvent('PlayerStatsDynamic', m))); }
+  player.farBars = undefined; // finding 1023: the peer's next report is news to everybody
   return true;
 }
 
@@ -2626,7 +2628,15 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     const blk = typeof blkRaw === 'string' && /^(Light|Medium|Heavy) Armor Hit$/.test(blkRaw) ? { blk: blkRaw } : {};
     const msg = { id: p.id, hp, mp, ft, speed: baseSpeed(ctx, p), ...(e.get('kdb') === true ? { kd: true } : {}), ...blk };
     // OT3-509: per player per peer report (N reports a second): the 3x3 from the interest index.
-    if (p.cellKey !== undefined) { const ck = p.cellKey; fanOut(msg, (m) => ctx.roster.interest.near(ck, (other) => { if (other.id !== p.id) other.peer.sendEvent('PlayerStatsDynamic', m); })); }
+    // Finding 1023: the drift of fatigue and magicka goes to those beside them; the others are told once a second, and
+    // at once of anything that shows. Somebody who has just come has heard nothing yet and is told everything.
+    if (p.cellKey !== undefined) {
+      const ck = p.cellKey, last = p.farBars?.cellKey === ck ? p.farBars : undefined, news = barsNews(last, now, msg);
+      if (news) p.farBars = { ...news, cellKey: ck };
+      fanOut(msg, (m) => ctx.roster.interest.near(ck, (other) => {
+        if (other.id !== p.id && (news || !last || (other.cellStateBurstAt ?? 0) >= last.at || besides(p.pose, other.pose))) other.peer.sendEvent('PlayerStatsDynamic', m);
+      }));
+    }
     // BARE NAME: the engine prefixes MP_ on arrival (mwmp/netmanager.cpp), so sending
     // 'MP_SelfStats' made the client look for a handler named MP_MP_SelfStats and the bars
     // never reached a real player. The unit tests read raw wire names, so they passed.

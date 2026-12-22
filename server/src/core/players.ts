@@ -10,6 +10,7 @@ import type { ObjRef } from '../proto/ref';
 import { log } from '../log';
 import { fanOut } from '../proto/fanout';
 import { Interest } from '../world/interest';
+import type { ShownBars } from './farbars';
 
 export interface Peer {
   sendEvent(name: string, body: JsLike): void;
@@ -171,6 +172,7 @@ export interface Player {
    *  count per record its stateful stacks summed to (AvatarItemStatesBatch, every bucket that
    *  sizes its stacks, layout mismatches included), and its bars (AvatarStatsBatch). */
   peerItemCounts?: { at: number; counts: Record<string, number> };
+  farBars?: ShownBars & { cellKey: string }; // finding 1023: what the players around, but not beside them, were last told
   peerBars?: { at: number; hp: { c: number; b: number }; mp: { c: number; b: number }; ft: { c: number; b: number } };
   /** OT3-1063 (finding 245): the avatar's MODIFIED maximum per bar (base + a Fortify Health/Magicka/
    *  Fatigue, the player's own or a friend's), from the peer's last report. A claim on a fortified
