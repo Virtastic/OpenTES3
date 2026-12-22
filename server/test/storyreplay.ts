@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1063: a story table of _story.mjs (s2057 to s2061) replayed without a browser, for both friends: every click on
+// OT3-1063: a story table of _story.mjs (s2057 to s2064) replayed without a browser, for both friends: every click on
 // the retail dialogue (tools/dialogue-filter.mjs, the engine's INFO order and filters), every journal write through the
 // server's own Quests with the tables scanned from the retail files, so the friend's credit (stage, topics, globals, items,
 // ranks) is the server's, not a copy of its rules. What the replay cannot see is what the browser run is for: the
@@ -108,13 +108,14 @@ export async function rig() {
     for (const [q, i] of e.journal) if (alone) players.update(n, (d) => { (d.journal ??= {})[q] = Math.max(d.journal?.[q] ?? 0, i); }, 'debounced'); else write(n, q, i);
     return e;
   };
-  /** The line `npc` says to `n` (disposition: the record's, 10 lower for a plain newcomer, unless a pre raised it). */
-  const ask = (n: string, npc: string, topic: string, cell: string, choice?: number): Ans => {
+  /** The line `npc` says to `n` (`funcs`: what the engine would say of them, a level say; disposition: the record's,
+   *  10 lower for a plain newcomer, unless a pre raised it). */
+  const ask = (n: string, npc: string, topic: string, cell: string, choice?: number, funcs: Record<string, number> = {}): Ans => {
     const d = doc(n), s = st[n]!;
     return answer(D, { npc, topic, cell, state: { journal: d.journal ?? {}, globals: d.globals ?? {}, items: s.items, dead: s.dead, locals: { nolore: 0, ...localsOf(n, npc) },
       disposition: { [npc]: s.disposition[npc] ?? Math.max(0, (D.npcs.get(npc)?.disposition ?? 50) - 10) },
       factions: Object.fromEntries(Object.entries(d.factions ?? {}).map(([f, r]: [string, any]) => [f, r.rank - 1])),
-      funcs: { PCWerewolf: 0, PCVampire: 0, PCCorprus: 0, PCBlightDisease: 0, PCCommonDisease: 0, PCCrimeLevel: 0, SameSex: 1, PCLevel: 1, PCReputation: 0, 5: 0, 6: 1, 42: 100, 49: 0, 58: 0, TalkedToPC: s.talked.has(npc) ? 1 : 0 },
+      funcs: { PCWerewolf: 0, PCVampire: 0, PCCorprus: 0, PCBlightDisease: 0, PCCommonDisease: 0, PCCrimeLevel: 0, SameSex: 1, PCLevel: 1, PCReputation: 0, 5: 0, 6: 1, 42: 100, 49: 0, 58: 0, TalkedToPC: s.talked.has(npc) ? 1 : 0, ...funcs },
       ...(choice === undefined ? {} : { choice }) } });
   };
   return { db, D, tables: t, st, doc, stage, write, apply, ask, setLocal, localsOf, close: async () => { await (players as any).close?.(); await (cells as any).close?.(); } };
