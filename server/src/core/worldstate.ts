@@ -3799,7 +3799,7 @@ export class WorldState {
       for (let i = 0, off = 5, n = payload.readUInt8(4); i < n; i++, off += 28) {
         if (payload.readUInt32LE(off) !== Number(m[1]) || payload.readInt32LE(off + 4) !== Number(m[2])) continue;
         const { x, y, z, yaw } = unpackMove(payload.subarray(off + 8, off + 28));
-        if ([x, y, z].every((c) => Number.isFinite(c) && Math.abs(c) <= MAX_ABS_COORD)) v.seen = { x, y, z, rotZ: unquantYaw(yaw) };
+        if ([x, y, z].every((c) => Number.isFinite(c) && Math.abs(c) <= MAX_ABS_COORD)) v.seenAt = { x, y, z, rotZ: unquantYaw(yaw) };
         break;
       }
     }

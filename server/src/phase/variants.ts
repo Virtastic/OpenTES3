@@ -72,7 +72,7 @@ export interface Variant {
   /** OT3-271: where a foreign variant is stood up (the moved fact's pose / the crossing point). */
   pose?: { x: number; y: number; z: number; rotZ: number };
   /** Finding 745: where the holder last streamed an escort's copy in this cell: stood up there again. */
-  seen?: { x: number; y: number; z: number; rotZ: number };
+  seenAt?: { x: number; y: number; z: number; rotZ: number };
   /** OT3-271: an escort in progress (escort.ts): the player id it follows, and AiEscort's
    *  destination when the order was an escort. The sweep leaves escort variants to escort.ts. */
   follow?: number;
@@ -250,7 +250,7 @@ export class VariantRegistry {
     v.phase = toPhase;
     if (home !== toCell) v.from = home; else delete v.from;
     if (pose) v.pose = pose;
-    if (fromCell !== toCell) delete v.seen;
+    if (fromCell !== toCell) delete v.seenAt;
     let cell = this.cells.get(toCell);
     if (!cell) this.cells.set(toCell, (cell = new Map()));
     cell.set(slot(refKey, toPhase), v);
@@ -350,7 +350,7 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
       inForce.push(v);
       if (v.state === 'live') {
         const pack = packOf?.(v);
-        rows.push({ ref: v.refKey, phase: v.phase, from: v.from, ...(pack ? { pack } : {}), ...(v.seen ?? v.pose ? { pose: v.seen ?? v.pose } : {}),
+        rows.push({ ref: v.refKey, phase: v.phase, from: v.from, ...(pack ? { pack } : {}), ...(v.seenAt ?? v.pose ? { pose: v.seenAt ?? v.pose } : {}),
           ...(v.follow !== undefined ? { follow: v.follow } : {}), ...(v.escortTo ? { escort: v.escortTo } : {}),
           ...(v.stats ? { seed: v.stats } : {}), ...lastSeen(v) });
       }
@@ -370,7 +370,7 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
         ...(v.struck !== undefined ? { struck: v.struck } : {}), ...(v.blow ? { blow: true } : {}), ...(v.blow && v.crime ? { crime: true } : {}),
         ...(v.pose ? { pose: v.pose } : {}), ...lastSeen(v),
         ...(v.stats ? { seed: v.stats } : {}), ...(inv ? { inv } : {}), ...(v.weaken ? { weaken: v.weaken } : {}),
-        ...(v.follow !== undefined ? { follow: v.follow, ...(v.seen ?? v.pose ? { pose: v.seen ?? v.pose } : {}) } : {}), // finding 745: not at its post
+        ...(v.follow !== undefined ? { follow: v.follow, ...(v.seenAt ?? v.pose ? { pose: v.seenAt ?? v.pose } : {}) } : {}), // finding 745: not at its post
         ...(v.escortTo ? { escort: v.escortTo } : {}) });
     }
   }

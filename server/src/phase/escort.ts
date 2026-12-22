@@ -218,8 +218,8 @@ export class EscortForks {
   /** Finding 745: reads where the copy stands now; false = no live copy. */
   private look(e: Escort): boolean {
     const v = this.deps.variant?.(e.cellKey, e.refKey, e.phase);
-    if (v?.state !== 'live' || !v.seen) return false;
-    e.last = { cell: e.cellKey, ...v.seen, ...(v.stats ? { stats: { ...v.stats } } : {}) };
+    if (v?.state !== 'live' || !v.seenAt) return false;
+    e.last = { cell: e.cellKey, ...v.seenAt, ...(v.stats ? { stats: { ...v.stats } } : {}) };
     return true;
   }
   /** Finding 745: the waits of `charIds` keep where the copy stands. */
