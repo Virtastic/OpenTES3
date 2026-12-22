@@ -95,6 +95,7 @@ import { dialogueSales } from './core/dialoguesales';
 import { progressCheck } from './core/progresscheck';
 import { castCheck } from './core/castcheck';
 import { clansAgainst } from './core/clanout'; // finding 982
+import { CATTLE_SCRIPT, mayFeed } from './core/cattle'; // finding 1262
 import { serverWhisper } from './core/chat';
 import { Binding } from './core/binding';
 import { QuestLoot } from './core/questloot';
@@ -2001,7 +2002,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     send: (cellKey, ref, w) => world.sendWeaken(cellKey, ref, w),
     schedule: (fn, ms) => { const t = guardedTimeout('weaken', fn, ms); t.unref(); return { cancel: () => clearTimeout(t) }; },
   });
-  quests.onFought = (cellKey, ref, vphase) => deathWeakens.onFought(cellKey, ref, vphase);
+  quests.onFought = (cellKey, ref, vphase, fighter, script) => {
+    deathWeakens.onFought(cellKey, ref, vphase);
+    if (script?.toLowerCase() === CATTLE_SCRIPT && mayFeed(playerStore.getCached(fighter.charId))) world.sendSubmission(fighter, cellKey, ref, vphase);
+  };
   world.orderServerComputed = (script) => script.toLowerCase() === WEAKEN_SCRIPT;
   quests.setFineGuardCheck(config.rules.fineGuardCheck);
   quests.contentGuard = (refKey) => contentTable.isGuardRef(refKey); // OT3-780

@@ -842,7 +842,7 @@ export class Quests {
   readonly greetOwners = new GreetOwners();
   /** OT3-900: told after every fighter is noted (server.ts: core/deathweakens.ts weakens the shared
    *  Dagoth Ur to the fight's fighters' ash vampire kills). */
-  onFought?: (cellKey: string, ref: ObjRef, vphase: string | undefined) => void;
+  onFought?: (cellKey: string, ref: ObjRef, vphase: string | undefined, fighter: Player, script: string | undefined) => void;
   private actorFought(player: Player, body: LTable, now = Date.now()): void {
     if (this.notPeer(player)) { this.drop(player, 'ActorFought', 'not a peer'); return; }
     const ref = parseObjRef(body);
@@ -851,16 +851,16 @@ export class Quests {
     const c = countedCauserOf(player, body, this.ctx.roster, 'ActorFought');
     const fighter = c.causerId === undefined ? undefined : this.ctx.roster.get(c.causerId);
     if (!fighter || !fighter.charId) return; // a player gone, a bot, the peer's own dummy: nobody's
-    this.noteFought(fighter, cellKey, ref, str(body.get('vphase'), 64), now);
+    this.noteFought(fighter, cellKey, ref, str(body.get('vphase'), 64), now, str(body.get('script'), 64));
   }
 
   /** OT3-715: `fighter` landed a blow on actor `ref` in `cellKey` (the peer's report, a relayed spell). */
-  noteFought(fighter: Player, cellKey: string, ref: ObjRef, vphase?: string, now = Date.now()): void {
+  noteFought(fighter: Player, cellKey: string, ref: ObjRef, vphase?: string, now = Date.now(), script?: string): void {
     if (fighter.system === true || fighter.bot === true || !fighter.charId) return;
     const { row, changed } = this.greetOwners.note(cellKey, ref, vphase, fighter.charId, now);
     // OT3-803: the phase the fight is in (the first fighter's key; later fighters share the row).
     if (row.phaseKey === undefined) { const k = this.ctx.viewerPhaseKey?.(fighter, cellKey); if (k !== undefined) row.phaseKey = k; }
-    this.onFought?.(cellKey, ref, vphase); // OT3-900
+    this.onFought?.(cellKey, ref, vphase, fighter, script); // OT3-900
     if (!changed) return;
     log('info', 'quest.forced_greeting_owners', { cellKey, ref: ref.key, ...(vphase !== undefined ? { vphase } : {}),
       owners: row.owners.size, by: fighter.name });

@@ -5516,6 +5516,7 @@ do
   check('OT3-715: the peer reports each player fighting a scripted actor once (address, cell, by)',
     #f == 2 and f[1].net == 42 and f[1].cellKey == 'mournhold, hideout' and f[1].by == 3
       and f[2].by == 4, string.format('%d reports', #f))
+  check('finding 1262: ...and names its script', f[1].script == 'dandrasscript' and f[2].script == 'dandrasscript')
   actors.noteHitBy(dandras, { id = 'b3' }, 261)
   check('...and again a minute later (the server\'s memory is refreshed)', #fought() == 3 and fought()[3].by == 3)
   -- Finding 860: every actor's blows are reported (the server keeps the list this engine loses when

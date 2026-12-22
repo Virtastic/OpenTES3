@@ -37,6 +37,7 @@ import { notePickedSoul } from './pickedsouls';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
 import { RecentBlows } from './blows';
+import { CATTLE_SCRIPT, SUBMISSION } from './cattle';
 import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } from '../phase/ghosts';
 import { packCounts, type FollowerPacks, type PackOf } from '../phase/followerpack';
 import { VariantRegistry, type Variant, type BlowOpts, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantPose, type VariantStats } from '../phase/variants';
@@ -2364,6 +2365,7 @@ export class WorldState {
       return true;
     }
     if (this.orderScriptStory?.(script) !== true) return false;
+    if (script.toLowerCase() === CATTLE_SCRIPT) return false; // finding 1262: the one being struck must hold still
     const shared = this.sharedAi.get(refKey)?.[setting];
     if (shared === undefined) return false; // no holder beat seen yet: the shared order, as before
     const views = this.privateAi.get(refKey);
@@ -2400,6 +2402,16 @@ export class WorldState {
     holder.peer.sendEvent('ScriptOrder', { ...objRefToJs(ref), cellKey, kind: 'weaken', script: WEAKEN_SCRIPT,
       args: { steps: w.steps, attributes: { ...w.attributes }, dynamic: { ...w.dynamic } } });
     return true;
+  }
+  /** Finding 1262: the cattle `p` struck holds still for them (core/cattle.ts). */
+  sendSubmission(p: Player, cellKey: string, ref: ObjRef, vphase?: string): void {
+    const id = this.authority.holderOf(cellKey);
+    const holder = id === undefined ? undefined : this.roster.get(id);
+    if (holder?.system !== true) return;
+    for (const { kind, args } of SUBMISSION) {
+      holder.peer.sendEvent('ScriptOrder', { ...objRefToJs(ref), cellKey, kind, args: { ...args }, by: p.id, script: CATTLE_SCRIPT, ...(vphase !== undefined ? { vphase } : {}) });
+    }
+    log('info', 'world.cattle_submits', { charId: p.charId, cellKey, key: ref.key });
   }
   /** OT3-902: the human the holder last said the actor fights (ActorAI combat); undefined = none. */
   combatTargetOf(refKey: string): number | undefined { return this.combatOf.get(refKey); }

@@ -2848,6 +2848,7 @@ function actors.reportFought(actor, key, pid, now)
     local body = struckAddr(actor)
     if not (body and body.cellKey) then return end
     body.by = pid
+    body.script = script.recordId -- finding 1262: the server answers some scripts' OnPCHitMe
     if not last then
         if foughtSent.n >= 4096 then foughtSent.at, foughtSent.n = {}, 0 end
         foughtSent.n = foughtSent.n + 1
