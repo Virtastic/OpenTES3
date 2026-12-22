@@ -260,6 +260,9 @@ async function evening(t: TestContext, tables: Record<string, unknown>): Promise
 
   // 9. Everybody logs out; a day later they come back in another order.
   for (const f of all) await gone(f);
+  // The retail line of stage 50 hands over a key; Brannoc was gone before his page showed it, and has it all the same (finding 737).
+  const KEY = 'key_drarayne_thelas', rat = (tables['phase-quests.json'] as Record<string, { items?: Record<string, Record<string, number>> }>)['fg_rathunt'];
+  if (rat?.items?.['50']?.[KEY]) want.get(brannoc)!.pack[KEY] = 1;
   await server.flush();
   server.api.world.advanceTime(26);
   for (const f of [brannoc, cyra, avis]) await back(f);
