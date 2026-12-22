@@ -109,5 +109,6 @@ test('dead in a party\'s fight and risen by the script: one body again for both,
   w.copyDies(K, 50, c, 'hroldar the strange');
   await until(() => fact(w, a) === 'dead' && fact(w, c) === 'dead', 'and dead again');
   const body = (f: Friend): Body | undefined => eventsOf(f.c, 'WorldKillCount').filter((b) => b['refId'] === 'hroldar the strange').pop();
-  assert.deepEqual([a, c].map((f) => body(f)?.['count']), [2, 2]);
+  // The server knows it first; what it says to each player is still on its way.
+  await until(() => [a, c].every((f) => body(f)?.['count'] === 2), 'the second death counts for both');
 });
