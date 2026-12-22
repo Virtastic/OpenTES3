@@ -35,7 +35,7 @@ function game(files: Record<string, Uint8Array>) {
   const fetched: string[] = [];
   const store = new Map<string, Uint8Array>();
   const caches = { open: async () => ({
-    match: async (k: string) => (store.has(k) ? new Response(store.get(k)! as BodyInit) : undefined),
+    match: async (k: string) => (store.has(k) ? new Response(store.get(k)! as ConstructorParameters<typeof Response>[0]) : undefined),
     put: async (k: string, r: Response) => { store.set(k, new Uint8Array(await r.arrayBuffer())); },
     delete: async (k: string) => store.delete(k),
   }) };
@@ -43,7 +43,7 @@ function game(files: Record<string, Uint8Array>) {
     const path = decodeURIComponent(new URL(url).pathname).slice('/mwdata/'.length);
     const [a, b] = /bytes=(\d+)-(\d+)/.exec(opts.headers.Range!)!.slice(1).map(Number) as [number, number];
     fetched.push(`${path}@${a}`);
-    return new Response(files[path]!.slice(a, b + 1) as BodyInit, { status: 206 });
+    return new Response(files[path]!.slice(a, b + 1) as ConstructorParameters<typeof Response>[0], { status: 206 });
   };
   let page: { onmessage: ((e: { data: Msg }) => void) | null };
   const toWorker = new Function('postMessage', 'fetch', 'caches', 'navigator', `let onmessage;\n${tpl[1]!}\nreturn onmessage;`)(
