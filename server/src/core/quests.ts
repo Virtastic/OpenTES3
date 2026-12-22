@@ -295,7 +295,7 @@ export interface QuestCtx {
   /** Finding 473: are `a` and `b` two different endings the answers to one question lead to (nested questions included)? */
   otherEnding?(questId: string, a: number, b: number): boolean;
   endingContinues?(questId: string, a: number, b: number): boolean;
-  stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>>; need?: Readonly<Record<string, number>> } | undefined;
+  stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>>; need?: Readonly<Record<string, number>>; side?: Readonly<Record<string, readonly number[]>> } | undefined;
   /** OT3-1063 (finding 095): the items (record id -> count) the stage's writer hands the player with it. */
   stageItems?(questId: string, idx: number): Readonly<Record<string, number>> | undefined;
   /** OT3-1063 (finding 109): the spells the stage's writer adds to / removes from the player beside it
@@ -1616,6 +1616,11 @@ export class Quests {
     return out;
   }
 
+  /** Finding 1272: is `m` on the side of the story this stage belongs to (`side`; true when it belongs to none)? */
+  private onSideOf(m: Player, q: string, idx: number): boolean {
+    return Object.entries(this.ctx.stageGlobals?.(q, idx)?.side ?? {}).every(([g, may]) => may.includes(this.storedGlobal(m.charId, g) ?? this.ctx.globalDefault?.(g) ?? 0));
+  }
+
   // OT3-1849 (finding 436): THE MENU GOES WITH THE STAGE. A line that writes a stage and opens a
   // choice menu is said once: at that stage its topic never offers the menu again (EB_Deed 20).
   // The client reports the menu when it opens and when it is answered (cutmenu.lua); it stays on
@@ -1751,6 +1756,14 @@ export class Quests {
       const endToEnd = this.ctx.finishingStage?.(ql, have) === true && this.ctx.finishingStage?.(ql, idx) === true && this.ctx.endingContinues?.(ql, have, idx) !== true;
       if (endToEnd || this.ctx.choiceStage?.(ql, idx) === true || this.ctx.choiceBetween?.(ql, have, idx) === true) {
         log('info', 'quest.party_credit_choice', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
+      // Finding 1272: a stage of one side of the story is not for a friend on the other. Two friends built Raven Rock
+      // side by side, one for Falco and one for Carnius: Carnius's word on the grove (CO_10 110) moved Falco's friend past
+      // the 100 his next line asks for, and their Factor line was over.
+      if (!this.onSideOf(m, ql, idx)) {
+        log('info', 'quest.party_credit_side', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
         continue;
       }

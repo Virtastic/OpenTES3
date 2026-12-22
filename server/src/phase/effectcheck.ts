@@ -439,7 +439,10 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         if (!/^-?\d+$/.test(i) || !v || typeof v !== 'object') continue;
         const set = nums((v as { set?: unknown }).set), add = nums((v as { add?: unknown }).add), need = nums((v as { need?: unknown }).need);
         const needs = Object.keys(need).length > 0;
-        if (needs || Object.keys(set).length > 0 || Object.keys(add).length > 0) stageGlobals.set(`${q.toLowerCase()}:${Number(i)}`, { set, add, ...(needs ? { need } : {}) });
+        const side = Object.fromEntries(Object.entries(((v as { side?: unknown }).side ?? {}) as Record<string, unknown>).slice(0, 8)
+          .map(([g, may]) => [g.toLowerCase(), Array.isArray(may) ? may.filter((n): n is number => typeof n === 'number' && Number.isFinite(n)) : []] as const).filter(([, may]) => may.length > 0));
+        const sided = Object.keys(side).length > 0;
+        if (needs || sided || Object.keys(set).length > 0 || Object.keys(add).length > 0) stageGlobals.set(`${q.toLowerCase()}:${Number(i)}`, { set, add, ...(needs ? { need } : {}), ...(sided ? { side } : {}) });
       }
     }
     if (row?.items && typeof row.items === 'object' && !Array.isArray(row.items)) {
@@ -584,8 +587,9 @@ export interface StageSky { region: string; chances?: number[]; current?: number
 
 /** OT3-1063 (finding 086): faction id (lowercase) -> reputation added; factions raised one rank. */
 export interface StageStanding { rep: Record<string, number>; raise: string[]; join?: string[] }
-/** `need` (finding 1271): what every line that writes the stage asks for, and no stage hands on. */
-export interface StageGlobals { set: Record<string, number>; add: Record<string, number>; need?: Record<string, number> }
+/** `need` (finding 1271): what every line that writes the stage asks for, and no stage hands on.
+ *  `side` (finding 1272): the story's side the stage belongs to, as the values of the global that keeps it. */
+export interface StageGlobals { set: Record<string, number>; add: Record<string, number>; need?: Record<string, number>; side?: Record<string, number[]> }
 
 export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';
 

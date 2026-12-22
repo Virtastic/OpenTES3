@@ -1915,6 +1915,43 @@ export function stageNeeds(sources, quests, ok) {
   return out;
 }
 
+/** Finding 1272: the SIDE a stage belongs to (phase-quests.json `globals`: { "<index>": { side: { g: [values] } } }). A side
+ *  is a global two endings of one quest set differently (093's rule: CO_Choice's ColonySide, 1 for Falco, 2 for Carnius).
+ *  A stage is a side's when every line that writes it asks for a value of it, itself or in the question it answers:
+ *  Carnius's word on the grove (CO_10 110) is said to his own people only, and Falco's next line wants CO_10 at 100. */
+export function stageSides(sources, quests) {
+  const sides = new Map();
+  for (const q of Object.values(quests)) {
+    const seen = new Map();
+    for (const i of q.branches ?? []) for (const [g, v] of Object.entries(q.globals?.[i]?.set ?? {})) (seen.get(g) ?? seen.set(g, new Set()).get(g)).add(v);
+    for (const [g, vs] of seen) if (vs.size > 1) sides.set(g, new Set([...(sides.get(g) ?? []), ...vs]));
+  }
+  const asked = (g, line, dial, been = new Set()) => {
+    if (been.has(line)) return null;
+    been.add(line);
+    const own = (line.conds ?? []).find((c) => c.type === '2' && c.cmp === '0' && c.name?.toLowerCase() === g);
+    if (own) return [own.value];
+    const from = questionsOf(dial, line).map((q) => asked(g, q, dial, been));
+    return from.length > 0 && from.every(Boolean) ? from.flat() : null;
+  };
+  const rows = new Map();
+  for (const s of sources) for (const x of new Set(s.parsed.stagesSet.map((y) => `${y.quest}:${y.index}`))) (rows.get(x) ?? rows.set(x, []).get(x)).push(s);
+  const out = [];
+  for (const [key, all] of rows) {
+    const at = key.lastIndexOf(':'), quest = key.slice(0, at);
+    if (!quests[quest]) continue;
+    const side = {};
+    for (const [g, vs] of sides) {
+      const got = all.map((s) => asked(g, s.info ?? s, s.dial));
+      if (!got.every(Boolean)) continue;
+      const may = [...new Set(got.flat())].sort((a, b) => a - b);
+      if (![...vs].every((v) => may.includes(v))) side[g] = may;
+    }
+    if (Object.keys(side).length > 0) out.push({ quest, index: key.slice(at + 1), side });
+  }
+  return out;
+}
+
 /** OT3-1063 (finding 110): is a dialogue condition (load()'s INFO `conds`) a test that the player is
  *  in a body state: the PCVampire/PCWerewolf globals (type 2) or the PC Vampire function (type 1, 60)?
  *  Function 72 (Werewolf) tests the speaker, not the player. */
@@ -3019,6 +3056,13 @@ export function topicLinks(db, info) {
     return d?.type === 0 && [...d.infos.values()].some((i) => !i.actor || !info.actor || i.actor === info.actor);
   });
 }
+/** The lines of `dial` whose result offers the Choice that `line` answers (the same speaker); [] when it answers none. */
+export function questionsOf(dial, line) {
+  const n = (line.conds ?? []).find((c) => c.type === '1' && c.fn === '50' && c.cmp === '0')?.value;
+  if (!dial || !(n > 0)) return [];
+  return [...dial.infos.values()].filter((q) => q.actor === line.actor
+    && [...String(q.result ?? '').matchAll(/^\s*choice\b(.*)$/gim)].some((m) => m[1].replace(/;.*$/, '').replace(/"[^"]*"/g, ' ').split(/[\s,]+/).includes(String(n))));
+}
 /** Finding 470: what whoever hears `info` under `dial` knows by then: the topic it was asked by, the topics its text
  *  links, and those of the lines whose Choice led to it (the same speaker, up to the question). */
 export function topicsHeard(db, dial, info) {
@@ -3028,13 +3072,7 @@ export function topicsHeard(db, dial, info) {
     if (seen.has(line)) return;
     seen.add(line);
     for (const t of topicLinks(db, line)) out.add(t);
-    const n = line.conds.find((c) => c.type === '1' && c.fn === '50' && c.cmp === '0')?.value;
-    if (!(n > 0)) return;
-    for (const q of dial.infos.values()) {
-      if (q.actor !== line.actor) continue;
-      const offers = [...String(q.result ?? '').matchAll(/^\s*choice\b(.*)$/gim)].some((m) => m[1].replace(/;.*$/, '').replace(/"[^"]*"/g, ' ').split(/[\s,]+/).includes(String(n)));
-      if (offers) read(q);
-    }
+    for (const q of questionsOf(dial, line)) read(q);
   };
   read(info);
   return [...out];
@@ -3321,6 +3359,7 @@ export function scan(files, opts = {}) {
   for (const { quest, index, need } of stageNeeds(liveSources, quests, (g) => db.globals.has(g) && !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g) && !NOT_CREDITED_GLOBALS.has(g) && !ASKER_GLOBALS.has(g))) {
     ((quests[quest].globals ??= {})[index] ??= {}).need = need;
   }
+  for (const { quest, index, side } of stageSides(liveSources, quests)) ((quests[quest].globals ??= {})[index] ??= {}).side = side;
   // OT3-1063 (finding 504): can the line a stage is written by be said to a party member who is on the quest and
   // behind the stage? Not when its own test of the quest fails at every stage below (TT_GalomDeus 100's
   // `Journal TT_GalomDeus = 0`, the target killed before anybody asked). Such a line says nothing about what the
