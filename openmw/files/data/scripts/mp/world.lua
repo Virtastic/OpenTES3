@@ -1160,6 +1160,15 @@ function worldmp.tick(now)
     end
 end
 
+-- OT3-1063 finding 720: A REST IS TOLD BEFORE WHAT IT CHANGED. The jump detector runs every TICK, the
+-- pack is declared on its own 2 s beat: a declaration that fell between the end of a rest (a wait, a trip,
+-- a jail term) and the next tick showed enchanted items recharged by hours the server had not heard of. It
+-- kept the old charge, and the peer's next report took the recharge off the player's own item (live
+-- 2026-12-18: a seven-hour rest arrived 5 ms after the pack). Called before a pack goes out.
+function worldmp.tellRest(now)
+    guard.step('worldmp.tickClock', tickClock, now)
+end
+
 function worldmp.reset()
     target = nil
     targetAbs = nil

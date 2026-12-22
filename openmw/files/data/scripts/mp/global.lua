@@ -4225,6 +4225,7 @@ local eventHandlers = {
         if type(data) == 'table' and type(data.name) == 'string' then net.outbox.send(data.name, data.body or {}) end
     end,
     mpInventoryOut = function(data)
+        worldmp.tellRest(core.getRealTime()) -- finding 720: hours rested go out before what they recharged
         local pending = false
         local items = {}
         for i, e in ipairs(data.items or {}) do

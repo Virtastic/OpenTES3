@@ -31108,6 +31108,47 @@ do
   check('finding 540: wired (the pack is read before the first restore can run)', a ~= nil and b ~= nil and a < b)
 end
 
+-- ============================================================ a rest is told before the pack it recharged (finding 720)
+print('finding 720: a rest is reported before the pack declaration that shows what it recharged')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local g = { gamehour = 12, day = 16, month = 7, year = 427, dayspassed = 1 }
+  local env = stubs.install({ globals = g })
+  local ok, worldmp = pcall(require, 'scripts.mp.world')
+  check('world.lua loads under the stubs (finding 720)', ok, tostring(worldmp))
+  if ok then
+    worldmp.init({ playerFn = function() return nil end, ownIdFn = function() return 1 end })
+    local now = 100
+    local fn, err = excerpt('./openmw/files/data/scripts/mp/global.lua', 'mpInventoryOut = function(data)',
+      '\n    -- Same pending rule as the inventory', 'local h = {', '} return h', {
+        worldmp = worldmp, mp = env.mp, toPlayer = function() end, core = { getRealTime = function() return now end } })
+    check('finding 720: mpInventoryOut is where this test expects it', fn ~= nil, tostring(err))
+    worldmp.handlers.MP_WorldTime({ gameHour = 12, day = 16, month = 8, year = 427, timeScale = 0 })
+    worldmp.tick(now); now = now + 0.3; worldmp.tick(now)
+    local function order()
+      local out = {}
+      for _, c in ipairs(env.calls.events) do
+        if c.name == 'WorldTimeRequest' then out[#out + 1] = string.format('rest%.0f', c.body.advanceHours) end
+        if c.name == 'PlayerInventory' then out[#out + 1] = 'pack' end
+      end
+      return table.concat(out, ' ')
+    end
+    local pack = { items = { { id = 'iron sparksword', n = 1 } }, itemStates = { ['iron sparksword'] = { { n = 1, charge = 10 } } } }
+    env.calls.events = {}
+    now = now + 0.05
+    g.gamehour = 19 -- seven hours rested; the 2 s pack beat falls before the next clock tick
+    if fn then fn().mpInventoryOut(pack) end
+    now = now + 0.3; worldmp.tick(now)
+    check('finding 720: the rest goes out first, once', order() == 'rest7 pack', order())
+    env.calls.events = {}
+    now = now + 0.05
+    if fn then fn().mpInventoryOut(pack) end
+    now = now + 0.3; worldmp.tick(now)
+    check('finding 720: a declaration with no rest before it says no rest', order() == 'pack', order())
+  end
+  package.loaded['scripts.mp.world'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

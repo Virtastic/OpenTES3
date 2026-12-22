@@ -251,3 +251,30 @@ test('an honest driving player loses nothing: a cast, a hammer repair, a smith, 
   assert.equal(got[GEM]?.[0]?.soul, 'dremora', 'the picked-up soul lands');
   assert.equal(await kept(), before, 'nothing an honest player did was counted');
 });
+
+// OT3-1063 finding 720: the client's half (world.lua tellRest) sends the rest first. This pins why it must: the
+// order live on 2026-12-18 kept the old charge, and the peer's next report took the refill off the player's item.
+test('a rest told before the pack keeps what it recharged, on the record and in the player\'s hands; told after, it is lost (finding 720)', async (t) => {
+  const { server, peer, a, charId } = await world(t);
+  const seen = await freshAfterReport(server, peer, a);
+  const refilled = rest({ expensive_ring_01: [{ n: 1, charge: 400 }] });
+  const handed = async (charge: number): Promise<number | undefined> => {
+    a.inbox.events.length = 0;
+    peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, itemStates: { ...REPORTED, expensive_ring_01: [{ n: 1, charge }] } }] });
+    return ((await a.waitEvent('SelfItemStates')).value as { itemStates: States }).itemStates['expensive_ring_01']?.[0]?.charge;
+  };
+  // The old order: the pack, then the rest.
+  let got = await declare(server, peer, a, charId, ITEMS, refilled, seen);
+  a.sendEvent('WorldTimeRequest', { advanceHours: 7, reason: 'rest' });
+  await a.waitEvent('TimeOffset');
+  const kept = got['expensive_ring_01']![0]!.charge!;
+  assert.ok(kept < 100, `the pack first: the refill is not believed (kept ${kept})`);
+  assert.equal(await handed(kept), kept, 'and the old charge goes back to the player');
+  // The new order: the rest, then the pack.
+  a.inbox.events.length = 0;
+  a.sendEvent('WorldTimeRequest', { advanceHours: 7, reason: 'rest' });
+  await a.waitEvent('TimeOffset');
+  got = await declare(server, peer, a, charId, ITEMS, refilled);
+  assert.equal(got['expensive_ring_01']![0]!.charge, 400, 'the rest first: the record holds the refill');
+  assert.equal(await handed(400), 400, 'and so does the player');
+});
