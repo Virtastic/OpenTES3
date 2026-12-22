@@ -19,8 +19,17 @@
 - **Fix:** an object the server's state of the cell names no variables for has none on record, and a script's variables
   start at 0, so 0 is what the first look is compared with. The look waits until that state has arrived; otherwise the
   fresh value would go out over the older one it brings.
+- **Second half (script classes off):** the first fix looks only at scripts the server has named. With `[sharing]
+  scriptClasses` off, the default, that is `ownLocalScripts` (the innkeepers) and the day counters of the `world` class;
+  `expelledMG` was on neither list, so the day was still never filed. The scenario review found this. The server now names
+  every `client`-class script that sits on an object and reads the calendar's Day (`content-table.ts` `dayKeeperScripts`),
+  whatever the config's own list says. In the retail game that adds the ring, Ahnassi, Nibani Maesa, Svenja Snow-Song, Caius
+  Cosades and Raven Rock's smiths Aenar and Hidar. All but the ring lost less: a day passed at once after a login.
+- **Proof of the second half:** `daykeepers1280.test.ts`, on a real server with classes off; its last test reads every
+  `set ... to Day` from the retail scripts and wants each named.
 - **Proof:** Lua runner, `finding 1280`: four visits on days 3, 9, 20 and 29, each on a new page, run the script's own
-  arithmetic; readmitted on the last. Four of the seven checks fail without the fix. Not played.
+  arithmetic, with script classes on and off; readmitted on the last. Four of the seven checks fail without the fix. Not played.
 - **Correction:** SESSION-LOG.md says the script "is attached to nothing". It is on `common_ring_01_mge`, placed four times.
-- **Needs:** an engine rebake. Plane OT3-2430.
-- **Scenario:** s2126 (`wasm-build/mp-scenarios/s2126-mages-guild-takes-you-back.mjs`), not run yet.
+- **Needs:** an engine rebake and a server rebuild. Plane OT3-2430.
+- **Scenario:** s2126 (`wasm-build/mp-scenarios/s2126-mages-guild-takes-you-back.mjs`), not run yet; `s2126plan.test.ts`
+  holds it to a first visit made after the expulsion, or the build before the fix would pass as well.

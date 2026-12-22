@@ -466,6 +466,8 @@ peerClientScripts = ["strong*", "dagothdoordetector", "endgame", "ashvampire", "
 # cell change after the renter's own day turns; unfiled, every later visit replayed the rental
 # and the inn could never be rented again. Needs the tables (script-classes.json); [] = off.
 # With scriptClasses on every client-class script is watched this way and this is not used.
+# Finding 1280: the client-class scripts on an object that read the calendar's Day (the ring that counts the
+# days of an expulsion from the Mages Guild, Ahnassi, Caius Cosades, ...) are always added, whatever this list says.
 ownLocalScripts = ["pub_*", "hessionscript"]
 # OT3-777: the world-only DAY COUNTERS (the scanner's why `day-counter`: WaitOneDay on Yagrum
 # Bagarn, Synnolian Tunifus, Iulus Truptor and Kaye; NarisaAdus; BolsIndalen; BrynjolfrScript)

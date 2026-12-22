@@ -445,6 +445,10 @@ export class ContentTable {
   /** OT3-777: the world-only day counters the scanner marks `day-counter` (WaitOneDay, NarisaAdus,
    *  BolsIndalen, BrynjolfrScript), lowercased, whatever personalDayCounters says. */
   dayCounterScripts: ReadonlySet<string> = new Set();
+  /** Finding 1280: client-class scripts on an object that read the calendar's Day, lowercased. Each notes the day it last
+   *  saw the player (the ring of the Mages Guild's expulsions, Ahnassi, Nibani Maesa, Caius, the innkeepers): with the
+   *  class table off they are filed per character too, or the count starts again at every login. */
+  dayKeeperScripts: ReadonlySet<string> = new Set();
   /** OT3-777: [sharing] personalDayCounters, read at the next setScriptClasses (load sets it first). */
   personalDayCounters = false;
 
@@ -474,6 +478,7 @@ export class ContentTable {
     const storyScripts = new Set<string>();
     const selfKept = new Set<string>();
     const dayCounters = new Set<string>();
+    const dayKeepers = new Set<string>(); // finding 1280
     this.onceHidden = new Map();
     const forgiving = new Set<string>(); // finding 1281
     this.talkGated = new Set();
@@ -491,6 +496,7 @@ export class ContentTable {
       // OT3-681: a LOCAL script (attached to an object): it runs wherever that object's cell is loaded.
       if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) {
         local.add(id.toLowerCase());
+        if (row.run === 'client' && Array.isArray(row.analysis?.globalsRead) && row.analysis.globalsRead.includes('day')) dayKeepers.add(id.toLowerCase());
         carriers.set(id.toLowerCase(), new Set(row.attachedTo.filter((a): a is string => typeof a === 'string').map((a) => a.toLowerCase()))); // OT3-900
       }
       const run = dayCounter && this.personalDayCounters ? 'client' : row?.run;
@@ -569,6 +575,7 @@ export class ContentTable {
     if (onActivate.length > 0) out.worldOnActivate = onActivate;
     this.censusClasses = census;
     this.dayCounterScripts = dayCounters;
+    this.dayKeeperScripts = dayKeepers;
     this.storyGlobalScripts = storyScripts;
     this.selfKeptScripts = selfKept;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;

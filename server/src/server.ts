@@ -1764,7 +1764,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const table = contentTable.scriptClasses;
     // OT3-777: and, with personalDayCounters, the day counters (client class then), so a
     // character's own count and its currentDay survive a cell reload.
-    const patterns = config.sharing.personalDayCounters ? [...config.sharing.ownLocalScripts, ...contentTable.dayCounterScripts] : config.sharing.ownLocalScripts;
+    // Finding 1280: and every client-class script that notes the day, whatever the config's own list says.
+    const patterns = [...config.sharing.ownLocalScripts, ...contentTable.dayKeeperScripts, ...(config.sharing.personalDayCounters ? contentTable.dayCounterScripts : [])];
     if (!ownLocalOf || ownLocalOf.table !== table) ownLocalOf = { table, out: ownLocalScriptIds(table, patterns) };
     return ownLocalOf.out;
   };

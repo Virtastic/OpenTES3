@@ -11498,7 +11498,9 @@ do
 end
 
 print("finding 1280 quests.lua -- the days of an expulsion from the Mages Guild count over a logout: what a script set before the first look is filed")
-do
+-- With the class table on, and off (the default: the server names the scripts, daykeepers1280.test.ts).
+for _, classes in ipairs({ 'on', 'off' }) do
+  local say = ', script classes ' .. classes
   -- expelledMG on the ring in Trebonius's hall, frame by frame as the engine runs it.
   local function ringFrame(vars, g)
     if g.expelled == 0 then return end
@@ -11524,7 +11526,8 @@ do
     cell.getAll = function() return { ring } end
     local vars = { myday = 0, temp = 0 }
     e.world.mwscript.getLocalScript = function(o) return o.id == 'ring' and { recordId = 'expelledMG', variables = vars } or nil end
-    q.handlers.MP_ScriptClasses({ world = {}, client = { 'expelledmg' }, both = {} })
+    if classes == 'on' then q.handlers.MP_ScriptClasses({ world = {}, client = { 'expelledmg' }, both = {} })
+    else q.handlers.MP_OwnScripts({ ids = { 'expelledmg' } }) end
     local function step(dt)
       e.advance(dt); q.tick(e.now())
       for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' then filed[c.body.name] = c.body.value end end
@@ -11537,14 +11540,14 @@ do
     for _ = 1, 10 do ringFrame(vars, g); step(1) end
   end
   visit(3)
-  check('the day of the first visit is filed', filed.myday == 3, tostring(filed.myday))
+  check('the day of the first visit is filed' .. say, filed.myday == 3, tostring(filed.myday))
   visit(9)
-  check('six days later, after a login, the six days count (and two more for the visit)', g.exp == 9, tostring(g.exp))
+  check('six days later, after a login, the six days count (and two more for the visit)' .. say, g.exp == 9, tostring(g.exp))
   visit(20, true)
-  check('nothing goes out before the state of the cell is here', not early)
-  check('and eleven more', g.exp == 22, tostring(g.exp))
+  check('nothing goes out before the state of the cell is here' .. say, not early)
+  check('and eleven more' .. say, g.exp == 22, tostring(g.exp))
   visit(29)
-  check('and the guild takes the player back', g.expelled == 0 and g.exp == 0, g.expelled .. ' ' .. g.exp)
+  check('and the guild takes the player back' .. say, g.expelled == 0 and g.exp == 0, g.expelled .. ' ' .. g.exp)
 end
 
 print("OT3-153 quests.lua -- with the class table off, OwnScripts names the rent scripts; nothing else is watched")
