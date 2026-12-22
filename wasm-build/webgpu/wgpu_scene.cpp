@@ -803,6 +803,9 @@ namespace OmwWgpu
         // (?wgfastbind=0, __omwWgpuFastBind = false), 1 on; and what the last full bind of the scene pass bound.
         int fastBind = -1;
         omw::wg::perf::LastBind lastBind;
+        // Finding 827's off switch: -1 not read yet (beginFrame), 0 off (?wgappear=0, __omwWgpuAppear = false: the
+        // first new pipelines of a frame are made on the spot, whatever they are for), 1 on.
+        int appearLate = -1;
         // OT3-983: views of textures released since the last bind: bind groups naming them are
         // purged once before the next lookup (a texture's release no longer drops every bind group).
         std::unordered_set<std::uintptr_t> releasedViews;
@@ -4413,6 +4416,21 @@ namespace OmwWgpu
                 I.drawTimers ? "on (drawMs/gatherMs/bindMs sampled; ?wgperf=0 to stop)"
                              : "off (drawMs/gatherMs/bindMs not measured; ?wgperf=1 to time draws)");
         }
+        if (I.appearLate < 0)
+        {
+            const int url = EM_ASM_INT({
+                var m = /[?&]wgappear=([01])(&|#|$)/.exec(typeof location !== "undefined" ? location.search : "");
+                return m ? (m[1] === "1" ? 1 : 0) : -1;
+            });
+            const int flag = EM_ASM_INT({
+                var b = globalThis.__omwWgpuAppear;
+                return b === true ? 1 : b === false ? 0 : -1;
+            });
+            I.appearLate = omw::wg::perf::passBatchingWanted(url, flag) ? 1 : 0;
+            std::printf("[gpu] new things: %s\n",
+                I.appearLate ? "appear when their pipeline is ready (?wgappear=0 makes two a frame on the spot)"
+                             : "two pipelines a frame on the spot (?wgappear=0 or __omwWgpuAppear = false)");
+        }
         if (I.fastBind < 0)
         {
             // OT3-1514 (BR1): on unless ?wgfastbind=0 or globalThis.__omwWgpuFastBind === false (every draw asks all).
@@ -5288,7 +5306,8 @@ namespace OmwWgpu
                                           : passSignature(I.passColor.data(), I.passColorCount, I.passOpaqueAlpha, I.passSamples,
                                               I.passDepth, I.passConv.flipY);
         const PipelineNeed need = draw.gui || I.lastTarget.syncPipelines ? PipelineNeed::Now
-            : cached.seen.has(passSig) || draw.fragment.templateName.substr(0, 21) == "compatibility/terrain"
+            : I.appearLate == 0 || cached.seen.has(passSig)
+                || draw.fragment.templateName.substr(0, 21) == "compatibility/terrain"
             ? PipelineNeed::OnScreen
             : PipelineNeed::Appears;
         bool drew = false;

@@ -86,6 +86,7 @@ webgpuFor = []
 # filmic, caustics, foam, uwcolor, pbr, gennormals, bloom, vd24k, grass. Edit, then restart opentes3-mp; no rebake. Empty = all on per tier.
 # Lamps, moon and shadows (OT3-1065): lampamb, lampshadow, moonlight, contact.
 # The outdoor looks (OT3-1065): distland, seastate, shore, stars, grasstint, wind, ownstage.
+# WebGPU's off switches, not looks (docs/WEBGPU.md): wgappear (new things wait off the main thread).
 # off = []
 
 [auth]

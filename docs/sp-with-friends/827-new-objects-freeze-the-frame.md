@@ -13,5 +13,6 @@
 - **Fix (OT3-2249, engine rebake):** the budget of two a frame is for what is on the screen: a mesh this kind of pass
   has drawn before, and the ground, whose pieces replace each other. Everything new waits off the main thread and
   appears when its pipeline lands. The interface and the pictures drawn once are made at once, as before.
+- **Off switch:** `?wgappear=0` or `globalThis.__omwWgpuAppear = false`: two a frame on the spot, whatever they are for.
 - **Proof:** `scene_logic_test.cpp` (failed first), `webgpu-logic.test.ts`, `webgpu-oneshot.test.ts`. Scenarios s2093 and s2094
   count the long frames and the draws left out on a walk and a cell change; they have not run yet.

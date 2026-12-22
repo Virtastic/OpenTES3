@@ -1053,8 +1053,10 @@ export const OUTDOOR_FX = [
   'lampamb', 'lampshadow', 'moonlight', 'contact', // lamps, moon and shadows
   'distland', 'seastate', 'shore', 'stars', 'grasstint', 'wind', 'ownstage',
 ] as const;
+/** Finding 827: not looks, but the WebGPU path's off switches: play/index.html omwGpuSwitches (keep in step). */
+export const WEBGPU_FX = ['wgappear'] as const;
 /** OT3-1743: the look effects [fx] off may name: play/index.html OMW_FX_EFFECTS (keep in step). */
-export const FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass', ...OUTDOOR_FX] as const;
+export const FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass', ...WEBGPU_FX, ...OUTDOOR_FX] as const;
 
 /** OT3-1743: [fx]. Optional table: none = nothing off. */
 function parseFx(t: Tree): Config['fx'] {

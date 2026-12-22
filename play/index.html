@@ -2698,7 +2698,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // OT3-1743: the live per-effect kill list. The server publishes [fx] off on GET /worlds as
  // fx: { off: [...] } (server/src/config.ts FX_EFFECTS, keep in step); an effect listed there is
  // treated exactly like its per-player ?x=0, and a player's explicit ?x=... (QA) still wins.
- var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass'];
+ var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass',
+   'wgappear']; // no look (finding 827): the off switches of the WebGPU path (omwGpuSwitches)
+ // The engine reads its own switches from the address or from these flags (?wgappear=1 in the address wins), so
+ // the kill list reaches it through them.
+ function omwGpuSwitches(search, g){
+   if (/[?&]wgappear=0(?:&|#|$)/.test(search)) g.__omwWgpuAppear = false;
+ }
  // OT3-1065: the looks of the graphics overhaul (lamps, moon and shadows, then the outdoor ones),
  // one line each: q = the page switch (?x=0 off,
  // ?x=1 on, for one boot), tiers = where it is on by default ('' = nowhere until the maintainer has seen
@@ -4682,7 +4688,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // read __fxQ instead of location.search. window.__omwFx records what this boot runs (OT3-1731).
          var __fxOff = omwFxOffNorm({ off: (window.__omwFxOff || []).concat(omwRtFxOff(window.__omwRt && window.__omwRt.mask)) });
          var __fxQ = omwFxSearch(location.search, __fxOff);
-         try { window.__omwFx = { off: __fxOff }; } catch(e){}
+         try { window.__omwFx = { off: __fxOff }; omwGpuSwitches(__fxQ, window); } catch(e){}
          try {
            var __capped = omwTierGpuCap(TIER, __gpuClass, location.search);
            // omwTierGpuCap hands back the same object when it leaves the tier alone.
