@@ -1966,6 +1966,38 @@ function omwBootResourceMarks(entries){
    return { ok: true, renderer: r, software: /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render driver/i.test(r) };
  }
  /*END GLCHECK*/
+ /*GLWAIT*/
+ // Finding 822: a refusal can be a moment's: the browser's GPU process is starting again, or the browser holds
+ // 3D back from a page whose GPU was lost twice (Chromium: 2 minutes, or until the player loads the page).
+ // So the panel asks again behind itself and reloads when WebGL 2 is there, 3 times in 10 minutes at most.
+ var OMW_GL_WAIT_MS = 5 * 60 * 1000;
+ function omwGlRefused(){
+   var t0 = Date.now(), lostAt = 0, back = [];
+   try { lostAt = Number(sessionStorage.getItem('opentes3.gpuReloadAt')) || 0; } catch (e) {}
+   if (t0 - lostAt < OMW_GL_WAIT_MS)
+     omwPreflightFail('no-webgl2', 'The graphics card is not ready yet',
+       'The browser lost the graphics card and has not given it back to this page. The game starts again by '
+       + 'itself as soon as it does. Your game is safe.', { actionLabel: 'Try again' });
+   else
+     omwPreflightFail('no-webgl2', 'Graphics are turned off in this browser',
+       'This game needs WebGL 2, and this browser would not start it. Turn on hardware '
+       + 'acceleration in the browser\'s settings, update your graphics driver, restart the browser, '
+       + 'then open this page again.', { actionLabel: 'Back', actionHref: '/' });
+   var ask = function(){
+     if (!omwGlCheck(function(){ return document.createElement('canvas'); }).ok) {
+       if (Date.now() - t0 < OMW_GL_WAIT_MS) setTimeout(ask, 2000);
+       return;
+     }
+     try { back = JSON.parse(sessionStorage.getItem('opentes3.glBack') || '[]').filter(function(t){ return Date.now() - t < 600000; }); } catch (e) {}
+     if (back.length >= 3) return;
+     try { sessionStorage.setItem('opentes3.glBack', JSON.stringify(back.concat(Date.now()))); } catch (e) { return; }
+     append('[preflight] WebGL 2 is back after ' + Math.round((Date.now() - t0) / 1000) + ' s -- reloading', 'err');
+     window.__omwAllowLeave = true;
+     setTimeout(function(){ location.reload(); }, 300);
+   };
+   setTimeout(ask, 2000);
+ }
+ /*END GLWAIT*/
  // OT3-1110 step 4: the HDR scene's per-tier default. The float scene costs bandwidth (+8 MB at
  // 1080p, ~0.2-0.5 ms on an iGPU), so it belongs on GPUs with their own memory: NVIDIA, discrete
  // AMD Radeon, Intel Arc and Apple M-series; integrated Intel (UHD, Iris), AMD APUs, mobile and
@@ -1991,10 +2023,7 @@ function omwBootResourceMarks(entries){
    // OT3-1499 IG1: the WebGL renderer string, for omwGpuClass when no WebGPU probe ran.
    try { window.__omwGlRenderer = omwGl.renderer || ''; } catch (e) {}
    if (!omwGl.ok) {
-     omwPreflightFail('no-webgl2', 'Graphics are turned off in this browser',
-       'This game needs WebGL 2, and this browser would not start it. Turn on hardware '
-       + 'acceleration in the browser\'s settings, update your graphics driver, restart the browser, '
-       + 'then open this page again.', { actionLabel: 'Back', actionHref: '/' });
+     omwGlRefused();
    } else if (omwGl.software) {
      try { append('[preflight] warn: software renderer ' + omwGl.renderer.slice(0, 120), 'err'); } catch (e) {}
      // Not under automation: the harness renders in software on purpose, and a banner across
@@ -2023,6 +2052,7 @@ function omwBootResourceMarks(entries){
  // dead canvas), and it waits (bounded) for the IndexedDB save flush started a moment earlier.
  window.__omwGpuReload = function(){
    window.__omwAllowLeave = true;
+   try { sessionStorage.setItem('opentes3.gpuReloadAt', String(Date.now())); } catch (e) {} // omwGlRefused
    var go = function(){ location.reload(); };
    try { if (window.__omwSyncIdle) { window.__omwSyncIdle(5000).then(go, go); return; } } catch (e) {}
    go();
