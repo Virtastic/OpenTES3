@@ -64,6 +64,7 @@ import { RecentBlows } from './core/blows';
 import { Social, socialTuning, loadWireSecret } from './core/social';
 import { CombatLinger } from './core/combatlinger';
 import { WorldLine } from './core/worldline';
+import { LoopHold } from './core/loophold';
 import { PeerQuarantine } from './core/peerquarantine';
 import { PeerGuard } from './core/peerguard';
 import { SocialStore, fellowshipScope } from './core/socialstore';
@@ -281,6 +282,8 @@ export interface RunningServer {
   roster: Roster;
   /** OT3-322: the parked resume tickets (tests read size()). */
   resume: ResumeStore;
+  /** Finding 1026: newcomers wait while the loop is behind (tests feed it). */
+  loopHold: LoopHold;
   /** The world's cell state; its phase hooks (OT3-206/207) are wired from `phases` (OT3-263); tests may override them. */
   world: WorldState;
   /** What the content scan decided at boot, including the operator's saved load order. */
@@ -1525,6 +1528,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const loopWatch = new LoopWatch(() => performance.now());
   const loopTick = guardedInterval('loop_watch', () => loopWatch.tick(), LOOP_TICK_MS);
   (loopTick as { unref?: () => void }).unref?.();
+  const loopHold = new LoopHold(config.server.holdJoinsLoopMs), stopLoopHold = loopHold.watch(() => roster.humanCount); // finding 1026
   castCheck.mode = config.limits.castCheck; // casting plausibility, observe only
   castCheck.isPower = (id) => contentTable.spellType(id) === 5;
   progressCheck.mode = config.limits.progressCheck; // OT3-384, observe only
@@ -2509,6 +2513,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     bans,
     resume,
     worldLine: new WorldLine(),
+    loopHold,
     moderation,
     tickets,
     track,
@@ -5170,6 +5175,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     admin,
     roster,
     resume,
+    loopHold,
     world,
     gameData,
     phases,
@@ -5213,6 +5219,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       econStats.close();
       clearInterval(cureTick);
       clearInterval(loopTick);
+      stopLoopHold();
       unhookGauge();
       for (const u of unhooks) u();
       unhookBackupAge();

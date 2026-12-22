@@ -10,6 +10,7 @@ import { inbound, type PeerQuarantine } from '../core/peerquarantine';
 import type { PeerGuard } from '../core/peerguard';
 import type { CombatLinger } from '../core/combatlinger';
 import type { WorldLine } from '../core/worldline';
+import type { LoopHold } from '../core/loophold';
 import { checkDocSize } from '../core/docsize';
 import { Arrivals } from '../core/arrivals';
 import { randomBytes } from 'node:crypto';
@@ -344,6 +345,7 @@ export interface ServerCtx {
   bans: BanStore;
   resume: ResumeStore;
   worldLine: WorldLine; // findings 1257, 1258: who gets the next place in a full world
+  loopHold: LoopHold; // finding 1026: newcomers wait while the loop is behind
   moderation: Moderation; // A4: durable chat log + report inbox
   // Phase B SSO. Both are always present; SSO being disabled just means no ticket is ever
   // minted, so redeeming one always fails.
@@ -3119,7 +3121,7 @@ export class Connection implements Peer {
   /** Findings 1257, 1258: [server] maxPlayers, judged in the same step that takes the place (core/worldline.ts).
    *  A system peer never counts and is never refused: it is the operator's own, and turning it away would be the
    *  server refusing to simulate its own world. A refusal leaves nothing behind: the caller hands the ticket back. */
-  private refuseFull(op: AuthOp, accountKey: string, charKey: string): boolean {
+  private refuseFull(op: AuthOp, accountKey: string, charKey: string, rank: number): boolean {
     if (this.isSystem) return false;
     const { roster, worldLine, resume, config } = this.ctx;
     const max = config.server.maxPlayers, held = resume.seatsHeld();
@@ -3127,11 +3129,18 @@ export class Connection implements Peer {
     const own = roster.activeForChar(charKey) !== undefined;
     const back = held.get(charKey) === accountKey || (this.resumed?.seatUntil ?? 0) > Date.now();
     held.delete(charKey);
-    const place = own || (back && roster.humanCount < max) ? 0 : worldLine.place(accountKey, max - roster.humanCount - held.size);
+    // Finding 1026: while the loop is behind the world is full at the heads it has. Real places are still counted,
+    // for staff and for whoever joins their party inside.
+    const free = max - roster.humanCount - held.size, hold = Math.min(max, this.ctx.loopHold.cap(roster.humanCount) ?? max);
+    const passes = hold < max && free > 0 // the others in line wait for the loop, not for this place
+      && (rank >= 1 || this.ctx.social.partyMembers(accountKey).some((m) => m !== accountKey && roster.activeForAccount(m) !== undefined));
+    const busy = hold < max && free > 0 && !passes;
+    const place = own || passes || (back && roster.humanCount < max) ? 0
+      : worldLine.place(accountKey, busy ? Math.min(free, hold - roster.humanCount - held.size) : free);
     if (place === 0) { worldLine.leave(accountKey); return false; }
     metrics.auth.inc({ op, result: 'full' });
     this.refundQueued(); // finding 658: waiting is not guessing
-    this.disconnect('SERVER_FULL', `The world is full (${max} players). You are number ${place} in line and will be let in when it is your turn. Keep this page open.`);
+    this.disconnect('SERVER_FULL', `${busy ? 'The world is very busy right now, so newcomers wait for a place.' : `The world is full (${max} players).`} You are number ${place} in line and will be let in when it is your turn. Keep this page open.`);
     return true;
   }
 
@@ -3155,7 +3164,7 @@ export class Connection implements Peer {
       else this.disconnect('SUPERSEDED', `this character is playing in another layer of the world (${elsewhere.layer})`);
       return;
     }
-    if (this.refuseFull(op, accountKey, char?.id ?? accountKey)) return;
+    if (this.refuseFull(op, accountKey, char?.id ?? accountKey, account.rank)) return;
     metrics.auth.inc({ op, result: 'success' });
     // One session per character: the newcomer wins and the sitting session is dropped with
     // SUPERSEDED, which the client turns into "this character was opened elsewhere". Per

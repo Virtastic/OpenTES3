@@ -17,6 +17,11 @@ maxPlayers = 256
 # x the number of [[simPeer.regions]] (1 with none) and maxPlayers above is ignored. 0 = not
 # measured yet: the cap stays maxPlayers.
 measuredCapacityPerRegion = 0
+# Finding 1026: newcomers wait in the line of a full world while this server's own loop is behind: its p99 delay
+# over this many ms in three 10 s windows in a row (100 is the mark the alert uses). It lets go at 60 % of it for
+# 30 s, then one more player every 3 s. Players inside stay, a dropped player keeps their place, staff and party
+# members of somebody inside come in, and a world under 100 players is never held. 0 = off.
+holdJoinsLoopMs = 0
 # THE SIM PEER'S CREDENTIAL, and nothing else — it is never checked against a player. `system`
 # is a flag the CLIENT sets in SessionHello, so this is the only thing separating "I am the
 # server's own simulator" from any registered account claiming to be. An EMPTY value refuses

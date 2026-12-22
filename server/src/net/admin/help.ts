@@ -57,6 +57,7 @@ export const HELP: Record<string, FieldHelp> = {
   'server.name': { text: 'Shown in the world browser and on the join screen.' },
   'server.motd': { text: 'Message of the day, shown in chat when a player joins.' },
   'server.maxPlayers': { text: 'Hard cap on simultaneous players. Each one costs memory, so raise it only as far as your box can carry.' },
+  'server.holdJoinsLoopMs': { text: 'Newcomers wait in line while this server falls behind: its delay (p99, ms) over this for 30 seconds. 100 is a good mark. 0 = off.' },
   'server.password': {
     text: 'Not a join password, players never see this. It is the shared secret between the ' +
       'server and its own headless simulator, and it is generated for you on first start ' +
