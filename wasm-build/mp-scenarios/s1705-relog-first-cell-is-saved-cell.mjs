@@ -57,8 +57,11 @@ export default async function run(ctx) {
   await ctx.sleep(3_000);
 
   // 3. Close the tab during the load (Joined, record not yet applied), then rejoin.
-  a = await ctx.launchClient('relog-a', '', BOOT);
-  const id3 = await joined(ctx, a, 'A early-close');
+  // expectStuckLoading: the harness otherwise waits for the loading screen to clear (about 14 s after
+  // Joined), and by then the record is applied: nothing would be closed early.
+  a = await ctx.launchClient('relog-a', '', { ...BOOT, expectStuckLoading: true });
+  await a.waitFor('Number(window.omw.state.playerId||0) > 0', 30_000, 'A early-close: knows its id');
+  const id3 = Number(await a.eval('window.omw.state.playerId'));
   const early = cellChanges(ctx, id3);
   ctx.log(`early-close session ${id3} baselineReady=${await a.eval('window.omw.state.baselineReady')} cell changes: ${early.join(' -> ')}`);
   assert.ok(!early.includes('0,0'), 'the closed-early session announced 0,0');
