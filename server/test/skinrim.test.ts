@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
-// OT3-1736 (OT3-1065 C1): actor skin wrap + rim, mid/high; ?skin=0 off, ?skin=1 on.
+// OT3-1736 (OT3-1065 C1): actor skin wrap + rim, every tier; ?skin=0 off, ?skin=1 on.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -13,9 +13,9 @@ const indexPath = join(root, 'play', 'index.html');
 const page = existsSync(indexPath) ? {} : { skip: 'play/ is not part of the server image' };
 const engine = existsSync(join(root, 'openmw', 'files', 'shaders')) ? {} : { skip: 'openmw/ is not part of the server image' };
 
-test('C1: TIER skin false/true/true and the ?skin switch', page, () => {
+test('C1: TIER skin on every tier and the ?skin switch', page, () => {
   const html = readFileSync(indexPath, 'utf8');
-  for (const [t, v] of [['low', 'false'], ['mid', 'true'], ['high', 'true']]) {
+  for (const [t, v] of [['low', 'true'], ['mid', 'true'], ['high', 'true']]) {
     assert.match(html, new RegExp(`\\b${t}:\\s*\\{[^}]*\\bskin: ${v}\\b`), t);
   }
   const m = /(\(\(function \(\) \{ var m = \/\[\?&\]skin=.*?\}\)\(\)\s*\? 'actor skin = true\\n' : ''\))/s.exec(html);
