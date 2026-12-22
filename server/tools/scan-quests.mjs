@@ -2514,6 +2514,37 @@ export function dialogueSales(dials) {
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
+/** Finding 1005: whom somebody else's line of a quest asks to be alive: [who, quest], for a friend who has not begun it.
+ *  Ten-Tongues speaks of his offers (MS_ScrollSales 10) only while Ahnia lives; dead, a line of his above it answers. Meryn
+ *  sends nobody on the stage (MS_Performers 30) once Dravil is dead. Not where
+ *  any line goes on with the quest because they are dead ("you have done it already": Lorbumol for Rufinus Alleius). */
+export function askedAlive(dials) {
+  const holdsAt = (c, n) => typeof c.value !== 'number' || ({ 0: n === c.value, 1: n !== c.value, 2: n > c.value, 3: n >= c.value, 4: n < c.value, 5: n <= c.value })[c.cmp] !== false;
+  const isOf = (c, quest) => c.type === '4' && c.name?.toLowerCase() === quest;
+  const deadOf = (info, alive) => info.conds.filter((c) => c.type === '6' && c.name && typeof c.value === 'number'
+    && (c.cmp === '4' || c.cmp === '5' || (c.cmp === '0' && c.value === 0)) === alive).map((c) => c.name.toLowerCase());
+  const begins = new Map(), goesOn = new Set();
+  for (const dial of dials.values()) {
+    if (dial.type === 4) continue;
+    const above = new Map(); // speaker -> the lines above this one
+    for (const info of dial.infos.values()) {
+      const by = info.actor?.toLowerCase(), told = by ? above.get(by) ?? above.set(by, []).get(by) : [];
+      const sets = info.result ? [...parseScript(info.result).stagesSet, ...choiceAnswerStages(dial, info)] : [];
+      for (const { quest } of sets) {
+        for (const who of deadOf(info, false)) goesOn.add(`${who}|${quest}`);
+        if (!by || info.conds.some((c) => c.type === '1' && c.fn === CHOICE_FN)) continue;
+        const from = info.conds.reduce((n, c) => (isOf(c, quest) && typeof c.value === 'number' && ['0', '2', '3'].includes(c.cmp) ? Math.max(n, c.value + (c.cmp === '2' ? 1 : 0)) : n), 0); // the first stage it is said at
+        const need = new Set(deadOf(info, true));
+        // A line above that only their death lets through, whatever else is so, takes this one's place.
+        for (const x of told) if (x.conds.every((c) => c.type === '6' || (isOf(c, quest) && holdsAt(c, from)))) for (const who of deadOf(x, false)) need.add(who);
+        for (const who of need) if (who !== by) begins.set(`${who}|${quest}`, [who, quest]);
+      }
+      if (by) told.push(info);
+    }
+  }
+  return [...begins].filter(([k]) => !goesOn.has(k)).map(([, v]) => v);
+}
+
 /** OT3-1063 (finding 1180): story-talk.json -- actor -> [[quest, from, to]]: the stages of `quest` at which that actor
  *  (by name, no line anybody of a class or faction could say) has a line that moves it on, 0 = not begun. A
  *  finished quest is not moved on by a line that does not ask for that very stage (HR_GuardGuarherds 200, "she died", is no
@@ -2544,6 +2575,7 @@ export function storyTalk(dials, quests) {
       }
     }
   }
+  for (const [who, quest] of askedAlive(dials)) (out[who] ??= []).push([quest, 0, 0]);
   for (const [actor, rows] of Object.entries(out)) {
     const uniq = [...new Map(rows.map((r) => [r.join('|'), r])).values()]
       .filter((r, _i, all) => !all.some((o) => o !== r && o[0] === r[0] && o[1] <= r[1] && o[2] >= r[2]))

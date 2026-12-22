@@ -186,3 +186,18 @@ test('finding 1273: a friend whose quest does not ask after the dead yet keeps t
   const alone = ASKED_LATER.filter(([who, q, lead]) => table.storyGoesOnWith(who, { [q]: lead }, [{ [q]: lead }])).map(([who, q, l]) => `${who}: not shared at ${q} ${l}`);
   assert.deepEqual(alone, []);
 });
+
+test('finding 1005: nor from a friend whose own quest nobody can begin once they are dead', { skip }, async () => {
+  const { t, table } = await data();
+  const spared = (who: string, friend: Record<string, number>, leader: Record<string, number>): boolean => table.storyGoesOnWith(who, friend, [leader]);
+  // Ten-Tongues speaks of his offers (10) only while Ahnia lives: the pawnbroker, not she, is who the friend needs.
+  assert.equal(spared('ahnia', {}, { ms_scrollsales: 30 }), true, 'Ahnia is alive for a friend who has not heard of the offers');
+  assert.equal(spared('ahnia', { ms_scrollsales: 30 }, { ms_scrollsales: 30 }), false, 'both on it: she is dead for both');
+  assert.equal(spared('ahnia', { ms_scrollsales: 100 }, { ms_scrollsales: 30 }), false, 'nothing is left for them');
+  assert.equal(spared('dravil indrano', {}, { ms_performers: 30 }), true, 'Meryn sends nobody on the stage once Dravil is dead');
+  assert.equal(spared('dravil indrano', { ms_performers: 30 }, { ms_performers: 30 }), false, 'his death is what both play for');
+  assert.equal(spared('velyna seran', {}, { ms_adulterer: 30 }), true, 'Deldrise asks nobody once Velyna is dead');
+  // Whoever has a line for "they are dead already" that goes on needs nobody spared: the giver sends them to the end.
+  assert.equal(spared('rufinus alleius', {}, { fg_silencemagistrate: 10 }), false, 'Lorbumol takes the deed as done');
+  assert.deepEqual(t.talk['ahnia'], [['ms_scrollsales', 0, 0]]);
+});
