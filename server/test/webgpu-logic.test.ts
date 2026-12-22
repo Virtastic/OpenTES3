@@ -291,9 +291,14 @@ test('WG12 (OT3-254): the thumbnail is the scene before the GUI, and the global 
   srcMatch(scene, /endPass\(\);\s*(?:\/\/[^\n]*\n\s*)+if \(!I\.pendingReads\.empty\(\) && I\.pendingReadsPass != t\.id\)\s*I\.flushReads\(\);/);
   const end = scene.slice(scene.indexOf('void Scene::endFrame()'));
   assert.ok(end.indexOf('I.flushReads();') > 0 && end.indexOf('I.flushReads();') < end.indexOf('runBeforeSubmitHooks('));
-  // globalmap.cpp and the render manager are untouched: the default engine is byte-identical.
+  // globalmap.cpp knows WebGPU only inside #ifdef OMW_WEBGPU (OT3-2084: it waits for a whole tile): the
+  // WebGL2-only engine draws the overlay as before.
   const gm = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'globalmap.cpp');
-  if (existsSync(gm)) srcNoMatch(readFileSync(gm, 'utf8'), /OMW_WEBGPU|webgpu/i);
+  if (existsSync(gm)) {
+    const gl2 = readFileSync(gm, 'utf8').replace(/^#ifdef OMW_WEBGPU\n[\s\S]*?^#endif\n/gm, '');
+    srcNoMatch(gl2, /webgpu/i);
+    srcNoMatch(gl2, /setNodeMask\(MWRender::Mask_UpdateVisitor\)/);
+  }
 });
 
 test('OT3-959: GL formats without alpha sample alpha 1 on WebGPU too (render targets held opaque, uploads forced); WebGL2 untouched', opts, () => {
