@@ -197,6 +197,8 @@ namespace Resource
         }
         t.mPaintedExcept = readNames(root["painted-except"], "painted-except");
         t.mGrit = readNames(root["grit"], "grit");
+        for (std::string& name : readNames(root["grain"], "grain"))
+            t.mGrain.insert(std::move(name));
 
         if (const YAML::Node fb = root["fallback"])
         {

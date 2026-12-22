@@ -30,7 +30,7 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
     assert.notEqual(a.get(name), b.get(name), `${l.name}: the switch itself`);
     // What else differs acts elsewhere: moonlight outdoors by night, contact outdoors by day, the lamp looks indoors.
     const where = (v: string) => (m.VIEWS[v].interior ? 'in' : m.VIEWS[v].night ? 'night' : 'day');
-    const acts: Record<string, string> = { moonlight: 'night', contact: 'day', suncap: 'day', lampamb: 'in', lampshadow: 'in', skin: 'in', indoorshadow: 'in', lightquad: 'in' };
+    const acts: Record<string, string> = { moonlight: 'night', contact: 'day', suncap: 'day', lampamb: 'in', lampshadow: 'in', skin: 'in', grain: 'in', indoorshadow: 'in', lightquad: 'in' };
     for (const k of new Set([...a.keys(), ...b.keys()])) {
       if (k === name || a.get(k) === b.get(k) || (k === 'skin' && !a.has('skin'))) continue; // skin is on by default on high
       for (const v of l.views) assert.notEqual(where(v), acts[k], `${l.name} at ${v}: ?${k}= differs too`);
@@ -39,14 +39,15 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
   }
 });
 
-test('the plan: ten boots for all, only the needed ones for one look, the clock rested forward, rooms last', opts, async () => {
+test('the plan: twelve boots for all, only the needed ones for one look, the clock rested forward, rooms last', opts, async () => {
   const m = await lib();
   const p = m.lightPlan();
-  assert.equal(p.boots.length, 10);
+  assert.equal(p.boots.length, 12);
+  assert.deepEqual(m.lightPlan(['grain']).boots.map((b: Any) => [b.name, b.views]), [['grainoff', ['arrille', 'arrille-wall']], ['grainon', ['arrille', 'arrille-wall']]]);
   assert.deepEqual(p.boots[0].views, ['seyda-morning', 'balmora-afternoon', 'balmora-moonless', 'balmora-moon', 'docks-moon', 'canton-moon', 'arrille', 'mages', 'waistworks']);
   assert.deepEqual(m.lightPlan(['indoorshadow']).boots.map((b: Any) => b.name), ['low', 'lowflat']);
   assert.throws(() => m.lightPlan(['moon']), /unknown look moon/);
-  assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 240, `${m.lightMinutes(p)} min`);
+  assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 280, `${m.lightMinutes(p)} min`);
 });
 
 test('each boot writes the settings the plan expects of it', page, async () => {

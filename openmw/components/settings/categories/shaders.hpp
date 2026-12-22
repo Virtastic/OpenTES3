@@ -99,6 +99,8 @@ namespace Settings
         SettingValue<bool> mWebStarField{ mIndex, "Shaders", "web star field" };
         // OT3-1253: plants bend in the wind (sceneutil/windsway.hpp).
         SettingValue<bool> mWebWindSway{ mIndex, "Shaders", "web wind sway" };
+        // OT3-2213: even materials show their own grain up close (lib/material/grain.glsl). Uniforms, not a define.
+        SettingValue<bool> mWebSelfGrain{ mIndex, "Shaders", "web self grain" };
     };
 }
 

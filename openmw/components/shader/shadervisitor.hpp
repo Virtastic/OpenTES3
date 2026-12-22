@@ -58,6 +58,9 @@ namespace Shader
             mPbrPainted = painted;
         }
 
+        /// OT3-2213: a state set whose diffuse texture is in materials.yaml's `grain` gets selfGrain = 1.
+        void setSelfGrain(bool on) { mSelfGrain = on; }
+
         void apply(osg::Node& node) override;
 
         void apply(osg::Drawable& drawable) override;
@@ -85,6 +88,7 @@ namespace Shader
         bool mWeatherParticleOcclusion = false;
         bool mPbrLite = false;
         bool mPbrPainted = true;
+        bool mSelfGrain = false;
 
         ShaderManager& mShaderManager;
         Resource::ImageManager& mImageManager;
@@ -133,6 +137,8 @@ namespace Shader
             unsigned int mTexMatUnits = 0;
 
             bool mSoftParticles;
+
+            bool mGrain = false; // OT3-2213: what selfGrain is here, set on this node or above it
 
             // the Node that requested these requirements
             osg::Node* mNode;

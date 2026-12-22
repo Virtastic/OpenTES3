@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,6 +71,10 @@ namespace Resource
         std::size_t classCount() const { return mClasses.size(); }
         std::size_t ruleCount() const { return mRules.size(); }
 
+        /// OT3-2213: may this texture repeat itself as grain up close? (`grain`: whole names, no globs)
+        bool hasGrain(std::string_view path) const { return mGrain.contains(baseName(path)); }
+        std::size_t grainCount() const { return mGrain.size(); }
+
         /// '*' matches any run (also empty); everything else literally. Both sides lower case.
         static bool globMatch(std::string_view glob, std::string_view name);
 
@@ -87,6 +92,7 @@ namespace Resource
         std::vector<Rule> mRules;
         std::vector<std::string> mPaintedExcept;
         std::vector<std::string> mGrit;
+        std::set<std::string, std::less<>> mGrain;
         std::map<NormalGen::MaterialClass, std::string> mFallback;
     };
 

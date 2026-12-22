@@ -35,6 +35,7 @@ Order: what everybody sees first, then faults in some weather or place, then wha
 
 | what | commits | state |
 |---|---|---|
+| Own grain up close (row 67, [`textures-sharper-up-close.md`](textures-sharper-up-close.md)) | `CL (OT3-2213)`, 2026-12-22 | in code, on for mid and high; rebake and shader bake; not seen in the game |
 | WebGPU default renderer (row 29) | live config 2026-12-09; OT3-1734 `f13f2f144`, OT3-1730 `9ba6dab1b` | live / hotfix 15 |
 | God rays (high) + aerial haze (row 28) | `355639e45` | hotfix 15 |
 | Real water, HDR + eye adaptation, SSAO (rows 30-32) | `8be17efb2`; FXC loop fix `4b68e5eb0`, test `920933a34` | hotfix 15 |

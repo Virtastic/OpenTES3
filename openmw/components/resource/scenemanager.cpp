@@ -10,6 +10,7 @@
 #include <emscripten.h>
 #endif
 
+#include <osg/Texture2D>
 #include <osg/AlphaFunc>
 #include <osg/Capability>
 #include <osg/ColorMaski>
@@ -625,6 +626,12 @@ namespace Resource
     {
         mPbrLite = on;
         mPbrPainted = painted;
+    }
+
+    bool SceneManager::hasSelfGrain(const osg::Texture2D* diffuse) const
+    {
+        return mSelfGrain && diffuse != nullptr && diffuse->getImage(0) != nullptr
+            && sharedMaterials(mVFS).hasGrain(diffuse->getImage(0)->getFileName());
     }
 
     void SceneManager::setSpecularMapPattern(const std::string& pattern)
@@ -1376,6 +1383,7 @@ namespace Resource
         shaderVisitor->setAutoUseSpecularMaps(mAutoUseSpecularMaps);
         shaderVisitor->setSpecularMapPattern(mSpecularMapPattern);
         shaderVisitor->setPbrLite(mPbrLite, mPbrPainted);
+        shaderVisitor->setSelfGrain(mSelfGrain);
         shaderVisitor->setConvertAlphaTestToAlphaToCoverage(mConvertAlphaTestToAlphaToCoverage);
         shaderVisitor->setAdjustCoverageForAlphaTest(mAdjustCoverageForAlphaTest);
         shaderVisitor->setSupportsNormalsRT(mSupportsNormalsRT);

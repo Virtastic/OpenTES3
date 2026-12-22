@@ -4,7 +4,7 @@
 // it SKIPS unless MEASURE_ON=1. The plan is wasm-build/light-looks.mjs (LOOKS: the pairs, the three that wait for a yes
 // first; VIEWS: exact place, camera, hour; BOOTS: the page switches); server/test/lightlooks.test.ts pins it.
 //
-// Per renderer pass, one retail client per boot (ten for everything): the settings it wrote read back; outdoors the
+// Per renderer pass, one retail client per boot (twelve for everything): the settings it wrote read back; outdoors the
 // clock frozen and rested to the view's hour, Clear forced and arrived; indoors in through the shop's own door; first
 // person, view distance pinned, the scene settled, one shot. Then per look and view before | after | what changed on
 // harness-out/s2005/light-looks.html, both renderers under each other. `index.html` beside it pairs WebGL2 with WebGPU.

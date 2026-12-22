@@ -4,7 +4,7 @@
 // mp-scenarios/s2005-light-looks-ab.mjs, the test server/test/lightlooks.test.ts.
 //
 // A look is a page switch, so one side of a pair is one boot. The looks act in different places (moonlight outdoors by
-// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and ten cover all.
+// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and twelve cover all.
 import { HOURS, placeNamed } from './drawup.mjs';
 
 const outdoors = (place, hour, pitch) => {
@@ -36,6 +36,12 @@ export const VIEWS = {
     interior: placeNamed('balmora-mages').interior, yaw: -16.8, pitch: 8,
     what: 'Balmora Mages Guild, Ranis Athrys 200 units ahead between a candle behind her and the lantern over the camera',
   },
+  // OT3-2213: the same room, in by the same door, turned to the wall in the south-west: from where the door puts one, plaster, a stone foot,
+  // wooden posts and some of the shop are all in the picture.
+  'arrille-wall': {
+    interior: { cell: "Seyda Neen, Arrille's Tradehouse", outsideCell: '-2,-9', outside: { x: -12415, y: -70046, z: 427 } }, yaw: -120, pitch: 5,
+    what: 'a plastered wall with a stone foot, about 150 units from where the door puts one (tx_wall_plaster_interior, tx_stone_plain_01), between wooden posts',
+  },
   waistworks: {
     interior: placeNamed('vivec-waistworks').interior, yaw: 90, pitch: 5,
     what: 'Vivec, Foreign Quarter Upper Waistworks, down the corridor from the door: paper lanterns, the dark between them',
@@ -57,6 +63,8 @@ export const BOOTS = {
   low: { query: `&tier=low${ROOM}&indoorshadow=1`, cfg: { 'Shadows/enable indoor shadows': null, 'Shaders/actor skin': 'true', 'Shaders/web lamp shadow': 'true' } },
   lowcap: { query: `&tier=low${ROOM}&indoorshadow=1&suncap=1`, cfg: { 'Shaders/web sun cap': 'true' } },
   lowflat: { query: `&tier=low${ROOM}&indoorshadow=0`, cfg: { 'Shadows/enable indoor shadows': 'false', 'Shaders/actor skin': 'true' } },
+  grainoff: { query: `&tier=high${ROOM}&grain=0`, cfg: { 'Shaders/web self grain': null } },
+  grainon: { query: `&tier=high${ROOM}&grain=1`, cfg: { 'Shaders/web self grain': 'true' } },
   lowskin: { query: '&tier=low&lampamb=1&lampshadow=1&skin=0&indoorshadow=1', cfg: { 'Shaders/actor skin': null } },
 };
 
@@ -79,6 +87,8 @@ export const LOOKS = [
     what: 'contact shadows (?contact=0|1)', look: 'A short dark line at the foot of things. No halo round people, no dark film on walls.' },
   { name: 'skin', ticket: 'OT3-1736', on: true, a: 'lowskin', b: 'low', views: ['arrille', 'mages'],
     what: 'low tier: soft skin shading (?tier=low&skin=0|1)', look: 'Faces less like clay.' },
+  { name: 'grain', ticket: 'OT3-2213', on: true, a: 'grainoff', b: 'grainon', views: ['arrille-wall', 'arrille'],
+    what: 'wood, plaster and stone stay sharp up close (?grain=0|1)', look: 'A sharper wall. The control is Arrille: his face, hair and clothes must be the same (he breathes, so his outline may differ).' },
   { name: 'lightquad-a', ticket: 'OT3-1169', on: false, a: 'room', b: 'quada', views: ['arrille', 'mages', 'waistworks'],
     what: 'lamp falloff 1/(1 + 3 (d/r)^2) (?lightquad=A)', look: 'Less glare close to a lamp, a slightly darker room.' },
   { name: 'lightquad-b', ticket: 'OT3-1169', on: false, a: 'room', b: 'quadb', views: ['arrille', 'mages', 'waistworks'],

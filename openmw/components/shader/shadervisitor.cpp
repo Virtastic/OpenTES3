@@ -438,6 +438,25 @@ namespace Shader
                 }
             }
 
+            // OT3-2213: an even material shows its own grain up close (0 at the scene root).
+            // Written only where it changes, but in both directions: a uniform reaches everything below its node, so
+            // a part with a texture of its own under a listed one has to take it back.
+            if (mSelfGrain && diffuseMap != nullptr)
+            {
+                const bool grain = diffuseMap->getImage(0)
+                    && Resource::sharedMaterials(mImageManager.getVFS())
+                           .hasGrain(diffuseMap->getImage(0)->getFileName());
+                if (grain != mRequirements.back().mGrain)
+                {
+                    static const osg::ref_ptr<osg::Uniform> sGrainOn = new osg::Uniform("selfGrain", 1.f);
+                    static const osg::ref_ptr<osg::Uniform> sGrainOff = new osg::Uniform("selfGrain", 0.f);
+                    if (!writableStateSet)
+                        writableStateSet = getWritableStateSet(node);
+                    writableStateSet->addUniform(grain ? sGrainOn : sGrainOff);
+                    mRequirements.back().mGrain = grain;
+                }
+            }
+
             if (mAutoUseNormalMaps && diffuseMap != nullptr && normalMap == nullptr && diffuseMap->getImage(0))
             {
                 std::string normalMapFileName = diffuseMap->getImage(0)->getFileName();

@@ -13,7 +13,7 @@
 //   farlamps (?farlamps=)    a town's lamp posts from afar
 //   shore (?shore=)          lighter shallows, a soft waterline
 //   blizzard (?blizzard=)    a blizzard's flakes hold their place while the player runs (`run` scenes)
-// then what ships on: stars, distland, ownstage, plume (and what the plan lists after them). Clients are shared:
+// then what ships on: stars, distland, ownstage, plume, grain (and what the plan lists after them). Clients are shared:
 // one with every look of the run off takes all the before pictures (one more with ?grass=1 for grasstint), an
 // after client has one look on, or two that no scene of the other shows (SHARE in the plan): each row of the
 // page is one look's change. The clock is frozen and rested to the scene's hour, the weather forced, first
@@ -136,8 +136,10 @@ async function shootBoot(ctx, b, n) {
           if (drift) out.problems.push(`${s.name}: ${drift}`);
           const held = await awaitSky(ctx, c, WEATHER[s.weather], { timeoutS: 0 });
           if (sky.arrived && !held.arrived) out.problems.push(`${s.name}: the sky did not hold for the picture: ${held.reason}`);
-          // a night sky is dark and of few colours by itself: there the frame only must not be empty
-          if (!(s.sky ? scene.colours > 60 : scene.scene)) out.problems.push(`${s.name}: not a rendered scene (${scene.colours} colours, ${Math.round(scene.dominant * 100)}% one colour)`);
+          // a night sky is dark and of few colours by itself: there the frame only must not be empty. One wall or floor that
+          // fills the picture (`close`) has 18 to 79 colours by itself (counted on the retail textures): not empty, not black.
+          const drawn = s.sky ? scene.colours > 60 : s.close ? scene.colours > 12 && scene.dominant < 0.85 && scene.meanLum > 8 && scene.meanLum < 245 : scene.scene;
+          if (!drawn) out.problems.push(`${s.name}: not a rendered scene (${scene.colours} colours, ${Math.round(scene.dominant * 100)}% one colour)`);
           out.shots[s.name] = { files, file: files[0], clip, clock: g.clock, pose: at.pose, settled: at.settled, scene, ...await cost(c) };
           const o = out.shots[s.name];
           ctx.log(`  ${b.side} ${b.tier} ${s.name}: ${o.p50} ms p50, ${o.p95} p95, engine ${o.engineMs} ms, draws ${o.draws ?? '?'}${at.settled ? '' : ` NOT SETTLED ${at.reason}`}, sky after ${sky.waitedS} s -> ${files.join(', ')}`);

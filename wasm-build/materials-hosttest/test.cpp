@@ -172,6 +172,14 @@ int main(int argc, char** argv)
         }
     }
     check(near(P::schlick(0.04f, 1.f), 0.04f) && near(P::schlick(0.04f, 0.f), 1.f), "Schlick: f0 head-on, 1 at grazing");
+    // OT3-2213: whole names only, any path and case; what shows a small copy of itself is not in it.
+    check(t.grainCount() > 150 && t.hasGrain("Textures\\Tx_AI_Grass_01.dds") && t.hasGrain("textures/tx_stucco_old00.tga"),
+        "grain: even ground and plaster", std::to_string(t.grainCount()));
+    check(t.hasGrain("textures/tx_wood_wethered.dds") && !t.hasGrain("textures/tx_mh_floor_02.dds"),
+        "grain: the posts of the docks, no floor with letters in it");
+    check(!t.hasGrain("textures/tx_wall_brick_imp_01.dds") && !t.hasGrain("textures/tx_wall_stone_01.dds")
+            && !t.hasGrain("textures/tx_ai_grass_01_new.dds") && !t.hasGrain(""),
+        "grain: no bricks, no rough stone walls, no atlas (it has no name)");
     // The default material is today's look: its highlight under a head-on lamp is under 3% of the light.
     check(P::specular(1.f, 1.f, 1.f, 1.f, 0.85f * 0.85f, 0.04f) < 0.03f, "the default class (0.04, 0.85) adds almost nothing",
         str(P::specular(1.f, 1.f, 1.f, 1.f, 0.85f * 0.85f, 0.04f)));

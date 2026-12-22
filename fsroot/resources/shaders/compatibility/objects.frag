@@ -75,6 +75,7 @@ uniform float near;
 uniform float far;
 uniform float alphaRef;
 uniform float distortionStrength;
+uniform float selfGrain; // OT3-2213: 1 = an even material (ShaderVisitor), 0 at the scene root
 
 #define PER_PIXEL_LIGHTING (@normalMap || @specularMap || @forcePPL)
 
@@ -119,6 +120,7 @@ const float SKIN_RIM = 0.30;               // faint grazing rim from the ambient
 #endif
 #include "lib/material/parallax.glsl"
 #include "lib/material/alpha.glsl"
+#include "lib/material/grain.glsl"
 #include "lib/util/distortion.glsl"
 #include "lib/util/dither.glsl"
 
@@ -173,6 +175,8 @@ vec2 screenCoords = gl_FragCoord.xy / screenRes;
     gl_FragData[0] = applyDistortion(gl_FragData[0], distortionStrength, gl_FragCoord.z, sampleOpaqueDepthTex(screenCoords / @distorionRTRatio).x);
     return;
 #endif
+
+    gl_FragData[0].xyz *= selfGrainScale(diffuseMap, diffuseMapUV + offset, fwidth(diffuseMapUV), selfGrain);
 
 #if @diffuseParallax
     gl_FragData[0].a = 1.0;
