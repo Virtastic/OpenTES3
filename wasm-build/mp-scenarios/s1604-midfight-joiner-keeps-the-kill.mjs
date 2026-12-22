@@ -23,7 +23,7 @@
 // land on the copy (B is credited as a witness only if it sees the copy die).
 // RETAIL DATA + managed peer + TEST_HOOKS (hitn:, social:). Unrun at commit time (node --check only).
 import { PEACEFUL, STEP, hitUntil, killUntil, partyUp, pickShared, seydaPair, srvEvents, standingExpr } from './_phase.mjs';
-import { partySizeExpr } from './_journey.mjs';
+import { partySizeExpr, toughen } from './_journey.mjs';
 import { settledTallyOf } from './_dayone.mjs';
 import { findings, seam, skipped } from './_trib.mjs';
 
@@ -40,6 +40,7 @@ export default async function run(ctx) {
   const [a, b] = await seydaPair(ctx, ['fj-a', 'fj-b']);
   const rec = await pickShared(ctx, [a, b], PEACEFUL);
   ctx.log(`target: ${rec}`);
+  await Promise.all([toughen(ctx, a, 2), toughen(ctx, b, 2)]); // the copy strikes back while the party forms
 
   // --- 2. A's first blow forks the fight for A alone.
   const forks0 = srvEvents(ctx, 'phase.fork').length, wit0 = srvEvents(ctx, 'phase.fork_death_witness').length;
