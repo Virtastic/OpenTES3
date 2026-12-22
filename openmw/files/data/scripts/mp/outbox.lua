@@ -148,7 +148,7 @@ local function restore(character, ackSeq)
         if type(e) == 'table' and type(e.seq) == 'number' and e.seq > ackSeq and DURABLE[e.name]
             and type(e.body) == 'table' and (#queue == 0 or e.seq > queue[#queue].seq) then
             e.body.oseq = e.seq
-            queue[#queue + 1] = { seq = e.seq, name = e.name, body = e.body, bytes = estimate(e.body, 0) + #e.name }
+            queue[#queue + 1] = { seq = e.seq, name = e.name, body = e.body, bytes = estimate(e.body, 0) + #e.name, stored = true }
             bytes = bytes + queue[#queue].bytes
             if nextSeq <= e.seq then nextSeq = e.seq + 1 end
             n = n + 1
@@ -381,6 +381,20 @@ function M.pendingBy(name, field, since)
     end
     return out
 end
+
+-- Every un-acknowledged body of `name` above `since`, oldest first.
+function M.pending(name, since, storedOnly)
+    local out = {}
+    since = type(since) == 'number' and since or 0
+    for _, e in ipairs(queue) do
+        if e.name == name and e.seq > since and (e.stored or not storedOnly) then out[#out + 1] = e.body end
+    end
+    return out
+end
+
+-- Finding 1157: only those that came from storage (restore). This page's engine never ran them, so
+-- "keep mine" is not enough for these: the receiver has to apply them.
+function M.stored(name, since) return M.pending(name, since, true) end
 
 -- Any un-acknowledged event called `name` above `since`?
 function M.hasPending(name, since)

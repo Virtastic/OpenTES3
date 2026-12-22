@@ -269,6 +269,8 @@ local LOCK_OPEN_MIN_FRAMES = 5
 local lastLockMirror = nil
 
 local nextDiffAt = 0
+local storedSince = nil -- finding 1157: the seq the last JournalSync already includes
+local away = nil -- finding 1158: { globals, scripts } of this page's last session, for the rejoin's syncs
 local stageWritten = false -- finding 1156: this engine wrote a stage: the next tick says all its line did
 local lastMirror = 0
 local scriptedCache = {} -- recordId -> first MWScript local name (mirror; slow refresh)
@@ -1343,6 +1345,7 @@ handlers.MP_JournalSync = function(data)
     local epoch = type(data.epoch) == 'string' and data.epoch or nil
     local rejoin = carry ~= nil and epoch ~= nil and carry.epoch == epoch
     local floor = {}
+    away = rejoin and not mp.isSystem() and { globals = carry.globals, unsent = carry.unsent, scripts = carry.scripts } or nil -- finding 1158
     if rejoin then
         for q, i in pairs(carry.journal or {}) do floor[q] = i end
         for q, i in pairs(pendingJournal) do floor[q] = math.max(floor[q] or i, i) end
@@ -1386,6 +1389,15 @@ handlers.MP_JournalSync = function(data)
             end
         end
     end
+    -- Finding 1157: on a reloaded page the tail came out of storage, and this engine never had it: apply it, or
+    -- the step done just before the reload is undone here until the next login (the server has it from the replay).
+    storedSince = data.oseq
+    for _, b in ipairs(outbox.stored('JournalEntry', data.oseq)) do
+        local idx = asInt(b.index)
+        if type(b.questId) == 'string' and idx then
+            guard.entry('JournalSync.stored', applyJournalEntry, b.questId, idx, type(b.actor) == 'string' and { n = b.actor } or nil)
+        end
+    end
     if rejoin then
         for q, i in pairs(floor) do
             if (data.quests or {})[q] == nil and not mine[q] then resend[q] = i end
@@ -1411,6 +1423,7 @@ handlers.MP_JournalSync = function(data)
         end
     end
     if type(data.topics) == 'table' then guard.entry('JournalSync.topics', quests.applyTopics, data.topics) end
+    for _, b in ipairs(outbox.stored('TopicsLearned', data.oseq)) do guard.entry('JournalSync.storedTopics', quests.applyTopics, b.topics) end -- finding 1157
     if type(data.topicLog) == 'table' then guard.entry('JournalSync.topicLog', quests.applyTopicEntries, data.topicLog) end -- OT3-278 (state F4)
     if type(data.factionReactions) == 'table' then guard.entry('JournalSync.factionReactions', quests.applyReactions, data.factionReactions) end -- OT3-278 (state F7)
     journalSynced = true
@@ -1517,6 +1530,24 @@ handlers.MP_GlobalVarSync = function(data)
     for name, pending in pairs(outbox.pendingBy('GlobalVarUpdate', 'name', data.oseq)) do
         if type(name) == 'string' then mine[string.lower(name)] = pending end
     end
+    -- Finding 1158: a rejoin on the same page. The engine's scripts ran on while the link was down and nothing
+    -- looked at the globals: one that moved since is newer than the server's. It stays and is told.
+    local moved = {}
+    if away and away.globals then
+        for engineName, value in pairs(globalStore()) do
+            local key = string.lower(engineName)
+            if not notShared(engineName) and mine[key] == nil and (away.unsent[key] or (away.globals[key] ~= nil and away.globals[key] ~= value)) then
+                moved[key] = true
+                globals[key] = value
+                globalName[key] = globalName[key] or engineName
+                if not globalQueued[key] then
+                    globalQueued[key] = true
+                    globalQueue[#globalQueue + 1] = key
+                end
+            end
+        end
+        away.globals = nil
+    end
     for name, value in pairs(data.globals or {}) do
         local key = type(name) == 'string' and string.lower(name) or name
         -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
@@ -1526,6 +1557,7 @@ handlers.MP_GlobalVarSync = function(data)
             globals[key] = mine[key].value
             -- ...and its next write is stamped above the replay's, or the server refuses it.
             if type(mine[key].seq) == 'number' then globalSeq[key] = math.max(globalSeq[key] or 0, mine[key].seq) end
+        elseif moved[key] then -- finding 1158
         elseif type(name) == 'string' and type(value) == 'number' and not notShared(name) then
             globals[key] = value
             applying = true
@@ -1872,6 +1904,31 @@ handlers.MP_ScriptClasses = function(data)
         #t.refGates > 0 and (', ' .. #t.refGates .. ' ref-gating') or ''))
 end
 
+-- Finding 1157: the rest of a stored tail (see outbox.stored), once the whole restore set is here and before
+-- MWScript is let go (global.lua MP_RestoreDone): the globals the last lines set and the scripts they started.
+function quests.applyStoredTail()
+    if mp.isSystem() then return end
+    for _, b in ipairs(outbox.stored('GlobalVarUpdate', storedSince)) do
+        if type(b.name) == 'string' and type(b.value) == 'number' and not notShared(b.name) then
+            globals[string.lower(b.name)] = b.value
+            applying = true
+            pcall(function() globalStore()[b.name] = b.value end)
+            applying = false
+        end
+    end
+    local want, on = {}, {}
+    for _, b in ipairs(outbox.stored('GlobalScriptsUpdate', storedSince)) do
+        for _, id in ipairs(type(b.stopped) == 'table' and b.stopped or {}) do want[id] = nil end
+        for _, id in ipairs(type(b.started) == 'table' and b.started or {}) do
+            want[id] = true
+            on[id] = type(b.targets) == 'table' and b.targets[id] or nil
+        end
+    end
+    for id in pairs(want) do
+        if type(id) == 'string' and scriptIsCampaign(id) then pcall(mp.startGlobalScript, id, nil, nil, on[id]) end
+    end
+end
+
 handlers.MP_GlobalScriptsSync = function(data)
     if type(data.items) == 'table' and not mp.isSystem() then quests.itemVarsStored(data.items) end -- finding 594
     if type(data.running) ~= 'table' then return end
@@ -1883,8 +1940,31 @@ handlers.MP_GlobalScriptsSync = function(data)
     end
     local n = 0
     local targets = type(data.targets) == 'table' and data.targets or {} -- finding 469
+    -- Finding 1158: a script this page ran to its end is not started again: one whose stop is still in the outbox
+    -- (a reloaded page's too), and one that ended while the link was down, which the next report names as stopped.
+    local ended = {}
+    for _, b in ipairs(outbox.pending('GlobalScriptsUpdate', storedSince)) do
+        for _, id in ipairs(type(b.stopped) == 'table' and b.stopped or {}) do ended[string.lower(id)] = true end
+        for _, id in ipairs(type(b.started) == 'table' and b.started or {}) do ended[string.lower(id)] = nil end
+    end
+    if away and away.scripts then
+        local okR, list = pcall(mp.runningGlobalScripts)
+        if okR and type(list) == 'table' then
+            local on = {}
+            for _, id in ipairs(list) do if type(id) == 'string' then on[string.lower(id)] = true end end
+            for id in pairs(away.scripts) do
+                if not on[id] then
+                    ended[id] = true
+                    reportedScripts = reportedScripts or {}
+                    reportedScripts[id] = true
+                end
+            end
+        end
+        away.scripts = nil
+    end
+    for id in pairs(ended) do pendingScriptVars[id] = nil end
     for _, id in ipairs(data.running) do
-        if type(id) == 'string' and scriptIsCampaign(id) then
+        if type(id) == 'string' and scriptIsCampaign(id) and not ended[string.lower(id)] then
             local ok, err = pcall(mp.startGlobalScript, id, nil, nil, targets[string.lower(id)])
             if ok then n = n + 1
             else print('[mp] global scripts: could not start "' .. id .. '": ' .. tostring(err)) end
@@ -2107,6 +2187,10 @@ function quests.restoreStanding(record, since)
         end
     end
     if record.bounty ~= nil and not outbox.hasPending('CrimeUpdate', since) then handlers.MP_CrimeUpdate({ bounty = record.bounty }) end
+    -- Finding 1157: and one out of a reloaded page's storage is applied here, not only kept.
+    for _, b in ipairs(outbox.stored('FactionUpdate', since)) do handlers.MP_FactionUpdate(b) end
+    local crimes = outbox.stored('CrimeUpdate', since)
+    if #crimes > 0 then handlers.MP_CrimeUpdate({ bounty = crimes[#crimes].bounty }) end
 end
 
 handlers.MP_DialogueLockResult = function(data)
@@ -2507,7 +2591,11 @@ function quests.reset()
     -- OT3-454: what this session's engine had, for the rejoin's sync. Only from a synced
     -- session (reset runs on every non-Joined state; the later ones carry nothing new).
     if journalSynced then
-        carry = { journal = journal, topics = knownTopics, epoch = syncEpoch }
+        -- Finding 1158: a global seen but not sent yet is not known to the server either.
+        for _, name in ipairs(globalQueue) do globals[name] = nil end
+        carry = { journal = journal, topics = knownTopics, epoch = syncEpoch, globals = globalsSeeded and globals or nil,
+            unsent = globalQueued, scripts = reportedScripts }
+        globalQueue, globalQueued = {}, {}
     end
     syncEpoch = nil
     knownTopics = nil -- re-baseline on the next world; never replay a set across a switch

@@ -24460,6 +24460,95 @@ do
     check('finding 405: an object-addressed event (net ids a later session may renumber) is never stored', noEntries(store['c1']), tostring(store['c1']))
   end
 
+  -- Finding 1157: THE RELOADED PAGE HEARS ITS OWN TAIL. 405 replays it to the server; but the page is new, its
+  -- engine holds only the sync, which does not include the tail, and quests.lua only noted "not acknowledged yet, kept".
+  -- The step the player had just done was undone on their screen until the next login.
+  do
+    local store = {}
+    local quest, facs, started, globals = {}, {}, {}, {}
+    local function pre(e)
+      e.mp.setOutboxJournal = function(char, str) store[char] = (str ~= '' and str) or nil end
+      e.mp.getOutboxJournal = function(char) return store[char] or '' end
+      quest, facs, started, globals = { stage = 0 }, {}, {}, {}
+      quest.addJournalEntry = function(_, i) quest.stage = i end
+      e.types.Player.quests = function() return { ms_test = quest } end
+      e.types.Player.addTopic = function(_, id) quest.topic = id end
+      e.types.NPC.joinFaction = function(_, id) facs[id] = facs[id] or 1 end
+      e.types.NPC.setFactionRank = function(_, id, r) facs[id] = r end
+      e.types.NPC.setFactionReputation = function() end
+      e.types.NPC.clearExpelled = function() end
+      e.world.mwscript.getGlobalVariables = function() return globals end
+      e.mp.runningGlobalScripts = function() return started end
+      e.mp.startGlobalScript = function(id) started[#started + 1] = id end
+    end
+    local function boot()
+      local s = session(5, { pre = pre })
+      local q = require('scripts.mp.quests')
+      q.init({ playerFn = function() return { id = 'me' } end })
+      return s, q
+    end
+    local function sync(q)
+      q.restoreStanding({ factions = {} }, 5)
+      q.handlers.MP_JournalSync({ quests = { ms_test = 10 }, oseq = 5 })
+      q.handlers.MP_GlobalVarSync({ globals = { storystep = 1 }, oseq = 5 })
+      if q.applyStoredTail then q.applyStoredTail() end -- RestoreDone
+    end
+    local s, q = boot()
+    s.net.onClose() -- the link is dead; the line still plays
+    s.ob.send('JournalEntry', { questId = 'ms_test', index = 20 })
+    s.ob.send('GlobalVarUpdate', { name = 'storystep', value = 2, seq = 1 })
+    s.ob.send('GlobalVarUpdate', { name = 'firsttime', value = 7, seq = 1 })
+    s.ob.send('FactionUpdate', { factionId = 'blades', rank = 1, reputation = 0, expelled = false })
+    s.ob.send('TopicsLearned', { topics = { 'orders' } })
+    s.ob.send('GlobalScriptsUpdate', { started = { 'sleepers' }, stopped = {} })
+    s, q = boot() -- F5
+    sync(q)
+    check('finding 1157: the reloaded page is at the stage its player had reached', quest.stage == 20, tostring(quest.stage))
+    check('finding 1157: ...with the globals the line set, one the server never had too', globals.storystep == 2 and globals.firsttime == 7,
+      tostring(globals.storystep) .. '/' .. tostring(globals.firsttime))
+    check('finding 1157: ...the faction it joined, the topic it gave, the script it started', facs.blades == 1 and quest.topic == 'orders' and started[1] == 'sleepers',
+      tostring(facs.blades) .. '/' .. tostring(quest.topic) .. '/' .. tostring(started[1]))
+    -- A dropped link on the SAME page: the engine is ahead of what it queued and nothing is put back.
+    store = {}
+    s, q = boot()
+    s.net.onClose()
+    s.ob.send('GlobalVarUpdate', { name = 'storystep', value = 2, seq = 1 })
+    s.welcome(5)
+    globals.storystep = 3
+    sync(q)
+    check('finding 1157: a page that was not reloaded keeps its engine\'s own value', globals.storystep == 3, tostring(globals.storystep))
+    -- Finding 1158: AWAY ON THE SAME PAGE. quests.tick runs only while joined, so what the engine's scripts did
+    -- between the drop and the rejoin was never looked at: the sync put the older globals back over it and
+    -- started a script again that had ended (its last act, a stage or a payment, played twice).
+    store = {}
+    s, q = boot()
+    q.handlers.MP_JournalSync({ quests = {}, epoch = 'c1:' })
+    globals.storystep, globals.other = 1, 5
+    started[1], started[2] = 'strong_build1_h', 'sleepers'
+    q.tick(100.1)
+    s.net.onClose()
+    q.reset() -- global.lua, on every state that is not Joined
+    globals.storystep = 2
+    table.remove(started, 1) -- the builder wrote its stage and stopped
+    s.welcome(5)
+    q.handlers.MP_JournalSync({ quests = {}, epoch = 'c1:', oseq = 5 })
+    q.handlers.MP_GlobalVarSync({ globals = { storystep = 1, other = 6 }, oseq = 5 })
+    q.handlers.MP_GlobalScriptsSync({ running = { 'strong_build1_h', 'sleepers' } })
+    if q.applyStoredTail then q.applyStoredTail() end
+    q.tick(120.1)
+    local gv, su = s.events('GlobalVarUpdate'), s.events('GlobalScriptsUpdate')
+    check('finding 1158: a global a script moved while the link was down stays, and is told', globals.storystep == 2 and #gv == 1
+      and gv[1].name == 'storystep' and gv[1].value == 2, tostring(globals.storystep) .. '/' .. tostring(#gv))
+    check('finding 1158: ...one nothing here moved takes the server\'s value', globals.other == 6, tostring(globals.other))
+    local again = false
+    for _, id in ipairs(started) do if id == 'strong_build1_h' then again = true end end
+    check('finding 1158: a script that ended while the link was down is not started again, and is told', not again
+      and su[#su].stopped[1] == 'strong_build1_h', tostring(again) .. '/' .. tostring(su[#su] and su[#su].stopped[1]))
+    local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    check('finding 1157 wired: RestoreDone applies it before MWScript is let go',
+      gl:find("MP_RestoreDone = function%(%)%s+quests%.applyStoredTail%(%)[^\n]*\n.-MP_ScriptGate") ~= nil)
+  end
+
   -- OT3-1063 finding 406: TWO TABS (OR TWO DEVICES' WORTH OF ONE BROWSER) SHARE THE 405 JOURNAL KEY.
   -- localStorage is per ORIGIN, so 'omwmp:outbox:<character>' is one slot for every tab of the
   -- character. Opening it in tab B supersedes tab A, and B's first Welcome takes A's tail; but A's
