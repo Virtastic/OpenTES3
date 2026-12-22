@@ -1549,6 +1549,7 @@ local function restoreTick()
     if not all and prog.tries < 3 then return end -- the steps still owed run again next frame
     if not all then print('[mp] rejoin restore: a step kept failing, forwarding what applied') end
     record._mpRestore = nil
+    record.sameEngine = (record.liveEngine == true and prog.sameChar == true) or nil -- finding 556
     local okS, errS = pcall(function() player:sendEvent('MP_ApplyRecord', record) end)
     if not okS then
         guard.log('onUpdate tick', 'restore.forward', errS)

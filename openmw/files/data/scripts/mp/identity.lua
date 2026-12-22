@@ -172,6 +172,8 @@ local phase2At = 0
 -- declared while dead, nor for ABILITY_SETTLE_TICKS frames after: the last declaration stands.
 local ABILITY_SETTLE_TICKS = 10
 local progressionHold = 0
+-- finding 556: the broadcasts were open when the link dropped, so this engine's sheet is the character's.
+local sheetOwn = false
 -- OT3-899: a restored werewolf's health bar, put back on the update AFTER its transformation.
 -- NPC.setWerewolf is a deferred action queued behind the restore's own stat writes, and the
 -- transformation refills the bar (setHealth(float): current = the new base), so a bar written
@@ -616,10 +618,12 @@ local function snapProgression()
 end
 
 
+local heldSpells = {} -- finding 556: every spell this engine's book has held for this character (lower case)
 local function snapSpells()
     local set = {}
     for _, spell in pairs(Actor.spells(self)) do
         set[spell.id] = true
+        heldSpells[string.lower(tostring(spell.id))] = true
     end
     return set
 end
@@ -1610,6 +1614,7 @@ function identity.forgetSpells(ids)
 end
 
 function identity.reset()
+    if baselineReady then sheetOwn = progressionHold == 0 end -- finding 556 (the hold: finding 063)
     last = {}
     forgets = {}
     for _, t in pairs(tracked) do t.peer = nil; t.prev = nil; t.delta = 0; t.baseSaid = nil; t.peerB = nil; t.baseClaimAt = nil; t.baseRetries = nil end
@@ -1967,12 +1972,65 @@ function identity.applyServerName(data)
     return ok
 end
 
+-- OT3-1063 (finding 556): WHAT WAS LEARNED WHILE THE SERVER HEARD NOTHING. A dead link is noticed after
+-- 12 s and a restart takes longer; the player trains, levels up and buys spells meanwhile. A resume
+-- into the same engine keeps the pack as it is here (global.lua: the gold is spent), but the sheet was
+-- rebuilt from the server's older record: the skill point, the level and the spell were gone. The sheet
+-- of an engine that already held this character is the newer one, as its pack is. It is kept, and
+-- declared again through the server's normal checks.
+local function liveSheet()
+    if not sheetOwn then return nil end
+    local ok, sheet = pcall(function()
+        if Actor.isDead(self) then return nil end -- finding 063: a corpse's base lacks its abilities' share
+        if NPC.isWerewolf and NPC.isWerewolf(self) then return nil end -- the wolf's numbers over the man's
+        return { prog = snapProgression(), spells = snapSpells(), hpBase = snapDynamic().hp.b }
+    end)
+    return ok and sheet or nil
+end
+-- Writes `live` over the record's sheet. Returns the book the server knows of ({id -> true}, in this
+-- engine's ids), for the diff that follows. A spell of the record this engine never held was given by
+-- the server meanwhile, and is taken; one it held and no longer does was cured or deleted here.
+local function keepLiveSheet(record, live)
+    local prog, stats = live.prog, type(record.stats) == 'table' and record.stats or {}
+    local hp = type(stats.dynamic) == 'table' and stats.dynamic.hp
+    if type(hp) == 'table' and prog.level ~= stats.level then hp.b = live.hpBase end -- a level-up's health
+    stats.attributes, stats.skills, stats.level, stats.skillProgress = prog.attributes, prog.skills, prog.level, prog.skillProgress
+    if type(prog.reputation) == 'number' then stats.reputation = math.max(prog.reputation, tonumber(stats.reputation) or prog.reputation) end
+    if prog.progress ~= nil then
+        stats.levelProgress = { progress = prog.progress, attributes = prog.attributeIncreases,
+            specializations = prog.specializationIncreases }
+    end
+    record.stats = stats
+    if prog.mark then record.mark = nil end -- the engine still has its own
+    local have, theirs, list, told = {}, {}, {}, {}
+    for _, id in pairs(record.spells or {}) do theirs[string.lower(tostring(id))] = true end
+    for id in pairs(live.spells) do
+        local lid = string.lower(tostring(id))
+        have[lid] = true
+        list[#list + 1] = id
+        if theirs[lid] then told[id] = true end
+    end
+    for _, id in pairs(record.spells or {}) do
+        local lid = string.lower(tostring(id))
+        if not have[lid] then
+            told[id] = true
+            if not heldSpells[lid] then list[#list + 1] = id end
+        end
+    end
+    record.spells = list
+    return told
+end
+
 -- Phase 1 (chargen) must fully land before phase 2 (stats): applyChargen is deferred to
 -- synchronizedUpdate and its buildPlayer() RECALCULATES dynamic stats — writing hp first
 -- would be clobbered a frame later. So: chargen now, stats after a short settle delay.
 function identity.applyRecord(record)
     restoring = true
     recordTaken = true -- OT3-987: the look goes out after this restore, with the record's name
+    local live = record.sameEngine and liveSheet() or nil -- finding 556: before the rebuild below
+    if live then record._told = keepLiveSheet(record, live)
+    elseif not record.sameEngine then heldSpells = {} end
+    sheetOwn = false -- until this restore is done the numbers here are nobody's
     if record.appearance then
         pcall(mp.applyChargen, {
             race = record.appearance.race,
@@ -2195,6 +2253,10 @@ local function applyPhase2(record)
         last.mark = prog.mark and fingerprint(prog.mark) or nil
         last.spells = snapSpells()
         last.inventory = fingerprint(snapInventory())
+        if record._told then -- finding 556: the server has not heard what this engine kept
+            last.progression, last.skills, last.level, last.levelExtra, last.mark = nil, nil, nil, nil, nil
+            last.spells = record._told
+        end
     end)
     if not okSeed then
         -- A half-seeded cache is survivable: the next diff tick re-reads and sends whatever

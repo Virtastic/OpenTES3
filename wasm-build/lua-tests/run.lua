@@ -29329,6 +29329,108 @@ do
   check('...a record without spells: written as stored', env.attrs.agility.base == 55, tostring(env.attrs.agility.base))
 end
 
+-- OT3-1063 finding 556: A RECONNECT TOOK BACK WHAT THE PLAYER HAD JUST LEARNED. The link dies silently
+-- (12 s until it is noticed), the player trains a skill, buys a spell, levels up; the resume kept the
+-- pack of this engine (the gold is spent) and wrote the server's older skills, level and book over it.
+print('identity.lua -- a reconnect in the same page keeps what was learned meanwhile (finding 556)')
+do
+  local function boot()
+    fresh()
+    package.loaded['scripts.mp.shared'] = nil
+    env = stubs.install({})
+    local identity = require('scripts.mp.identity')
+    -- buildPlayer: the class's own numbers, the race's spells
+    env.mp.applyChargen = function()
+      env.skills.longblade.base, env.attrs.agility.base, env.level.current = 5, 30, 1
+      env.spellbook:clear()
+    end
+    env.skills.longblade = { base = 30, current = 30, damage = 0, progress = 0 }
+    env.attrs.agility.base, env.level.current, env.level.progress = 40, 4, 10
+    env.dyn.health.base = 52
+    for _, id in ipairs({ 'fireball', 'swamp fever' }) do env.spellbook:add(id) end
+    identity.markBaselineReady()
+    identity.tick(0)
+    return identity
+  end
+  local function record(same)
+    return { sameEngine = same, appearance = { race = 'dark elf', class = 'nightblade' },
+      stats = { attributes = { agility = 40 }, skills = { longblade = 30 }, level = 4,
+        levelProgress = { progress = 10, attributes = {}, specializations = {} }, dynamic = { hp = { c = 40, b = 52 } } },
+      spells = { 'fireball', 'swamp fever', 'quest gift' } }
+  end
+  -- What the player did while the server heard nothing.
+  local function play()
+    env.skills.longblade.base, env.attrs.agility.base = 31, 45
+    env.level.current, env.level.progress, env.dyn.health.base = 5, 0, 57
+    env.spellbook:clear()
+    for _, id in ipairs({ 'fireball', 'bought spell' }) do env.spellbook:add(id) end
+  end
+  local function book()
+    local out = {}
+    for _, sp in ipairs(env.spellbook) do out[#out + 1] = sp.id end
+    table.sort(out)
+    return table.concat(out, ',')
+  end
+  local function sent(name)
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == name then out[#out + 1] = c.body end end
+    return out[#out]
+  end
+
+  local identity = boot()
+  play()
+  identity.reset(); identity.reset() -- every tick while the link is down
+  identity.applyRecord(record(true))
+  identity.equipRetryTick(1.0)
+  check('finding 556: the skill point paid for stays', env.skills.longblade.base == 31, tostring(env.skills.longblade.base))
+  check('finding 556: the level-up stays, with its attributes, health and counters', env.level.current == 5 and env.attrs.agility.base == 45
+    and env.dyn.health.base == 57 and env.level.progress == 0,
+    env.level.current .. '/' .. env.attrs.agility.base .. '/' .. env.dyn.health.base .. '/' .. tostring(env.level.progress))
+  check('finding 556: the bought spell stays, the cured disease stays cured, a spell the server gave meanwhile arrives',
+    book() == 'bought spell,fireball,quest gift', book())
+  env.calls.events = {}
+  identity.tick(5)
+  local sk, at, lv = sent('PlayerSkills'), sent('PlayerAttributes'), sent('PlayerLevel')
+  check('finding 556: the server is told', sk and sk.longblade == 31 and at and at.agility == 45 and lv and lv.level == 5)
+  local said
+  for _, c in ipairs(env.calls.events) do if c.name == 'mpSpellbookOut' then said = c.body end end
+  check('finding 556: ...of the spells too', said ~= nil and table.concat(said.add, ',') == 'bought spell'
+    and table.concat(said.remove, ',') == 'swamp fever', said and (table.concat(said.add, ',') .. ' / ' .. table.concat(said.remove, ',')) or 'nothing')
+
+  identity = boot()
+  play()
+  identity.reset()
+  identity.applyRecord(record(nil))
+  identity.equipRetryTick(1.0)
+  check('finding 556: a fresh page takes the record as it is', env.skills.longblade.base == 30 and env.level.current == 4
+    and book() == 'fireball,quest gift,swamp fever', book())
+
+  -- Dropped again while a restore was rebuilding the character: those numbers are nobody's.
+  identity = boot()
+  identity.reset()
+  identity.applyRecord(record(true))
+  identity.reset()
+  identity.applyRecord(record(true))
+  identity.equipRetryTick(1.0)
+  check('finding 556: a half-restored character is not kept', env.skills.longblade.base == 30 and env.attrs.agility.base == 40,
+    tostring(env.skills.longblade.base))
+
+  -- A corpse's base lacks its abilities' share (finding 063).
+  identity = boot()
+  env.attrs.agility.base = 15
+  local ty = package.loaded['openmw.types']
+  local wasDead = ty.Actor.isDead
+  ty.Actor.isDead = function() return true end
+  identity.reset()
+  identity.applyRecord(record(true))
+  ty.Actor.isDead = wasDead
+  identity.equipRetryTick(1.0)
+  check('finding 556: a corpse\'s numbers are not kept', env.attrs.agility.base == 40, tostring(env.attrs.agility.base))
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('finding 556: global.lua says when this engine already held the character',
+    gl:find('record.sameEngine = (record.liveEngine == true and prog.sameChar == true) or nil', 1, true) ~= nil)
+end
+
 -- OT3-1063 (finding 068): A COMPANION CARRIED OUT OF A CELL ITS HOLDER JUST LEFT. The server revokes
 -- the house the moment the peer's avatar walks out; the follower crosses on the avatar's landing, a
 -- frame later. Its ActorCellChange is still said, for the house, under the house's last epoch, while
