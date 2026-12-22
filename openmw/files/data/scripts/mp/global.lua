@@ -2260,6 +2260,7 @@ local eventHandlers = {
         -- the engine's registry (the player script re-seeds its diff from it).
         if type(data.stolen) == 'table' then player:sendEvent('MP_SelfStolen', { list = data.stolen }) end
         mp.sendEvent('TradeApplied', { id = data.id, short = short })
+        pcall(function() player:sendEvent('MP_PackRedeclare', {}) end) -- finding 1118
     end,
 
     -- Phase 3: the authoritative self pose stream (S->C). Forward OUR OWN entry to the

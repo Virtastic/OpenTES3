@@ -2572,6 +2572,7 @@ local script = {
             mp.set('selfItemStates', tostring(data and data.any == true))
             if data and type(data.seq) == 'number' then identity.statesSeen = data.seq end -- OT3-278
         end,
+        MP_PackRedeclare = function() identity.redeclare = true end, -- finding 1118 (global.lua MP_TradeApply)
         -- Arrest (global.lua MP_PlayerArrest): the guard that reached our avatar, resolved
         -- to our copy of it. UI modes are player-script-only, hence the hop.
         MP_SelfAbsorb = function(data) identity.applyAbsorb(data) end, -- OT3-1063 finding 264

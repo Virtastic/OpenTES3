@@ -1516,6 +1516,13 @@ function identity.packTick(now)
             -- OT3-666: a credit is outstanding: this declaration goes out even if the pack reads
             -- as last declared (the server's ledger is cleared by a declaration, nothing else).
             if declareNow then nextAt.inventory = 0 end
+            -- Finding 1118: after a trade, a letter or a fare the server throws declarations away for 2.5 s
+            -- (trade.ts ACK_GRACE_MS). What was used up in that time was marked as sent and never said again,
+            -- so it was back at the next login: the pack is declared once more when it listens again.
+            if identity.redeclare == true then identity.redeclare = now + 3.5 end
+            if identity.redeclare and now >= identity.redeclare then
+                identity.redeclare, last.inventory, nextAt.inventory = nil, nil, 0
+            end
             -- OT3-669: a use goes out at once, spaced by USED_MIN_GAP.
             if usedNow and (usedAt == nil or now - usedAt >= USED_MIN_GAP or now < usedAt) then
                 nextAt.inventory = 0
@@ -1676,6 +1683,7 @@ function identity.reset()
     forgets = {}
     for _, t in pairs(tracked) do t.peer = nil; t.prev = nil; t.delta = 0; t.baseSaid = nil; t.peerB = nil; t.baseClaimAt = nil; t.baseRetries = nil end
     peerBarsAt = nil
+    identity.redeclare = nil -- finding 1118
     identity.statesSeen = nil -- OT3-278: a new session's server counts its stamps from 0
     -- nil, NOT {}: the next pass must re-seed the baseline rather than treat the whole restored
     -- inventory as newly acquired.

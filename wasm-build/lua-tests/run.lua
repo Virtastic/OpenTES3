@@ -421,6 +421,36 @@ do
   check('after a reset only the session\'s first declaration goes out', #declarations() == dr + 1, (#declarations() - dr) .. ' declarations')
 end
 
+print('identity.lua — what is used right after a trade is declared again (finding 1118)')
+do
+  fresh()
+  env = stubs.install({})
+  local id = require('scripts.mp.identity')
+  local function decls()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'mpInventoryOut' then out[#out + 1] = c.body end end
+    return out
+  end
+  local function pack(n) return { { recordId = 'gold_001', count = 40 }, { recordId = 'p_restore_health_s', count = n, kind = 'Potion' } } end
+  env.setInventory(pack(3))
+  id.markBaselineReady()
+  id.tick(100.0)
+  local d0 = #decls()
+  id.redeclare = true -- player.lua MP_PackRedeclare: a trade, a letter or a fare was applied
+  id.tick(100.1)
+  env.setInventory(pack(1))
+  id.tick(100.6) -- declared at once, inside the 2.5 s the server throws declarations away
+  local d1 = #decls()
+  check('finding 1118: the drink itself is declared as before', d1 == d0 + 1, (d1 - d0) .. ' declarations')
+  for k = 1, 28 do id.tick(100.6 + k * 0.1) end -- to 103.4
+  check('finding 1118: nothing more while the server is not listening', #decls() == d1, (#decls() - d1) .. ' more')
+  for k = 1, 12 do id.tick(103.5 + k * 0.1) end
+  local ds = decls()
+  check('finding 1118: then the pack is declared again, once, though it did not change', #ds == d1 + 1 and ds[#ds].items[2].n == 1, (#ds - d1) .. ' more')
+  local function has(f, text) local h = io.open('./openmw/files/data/scripts/mp/' .. f); local t = h:read('*a'); h:close(); return t:find(text, 1, true) ~= nil end
+  check('finding 1118: a TradeApply asks for it', has('global.lua', "player:sendEvent('MP_PackRedeclare', {})") and has('player.lua', 'MP_PackRedeclare = function() identity.redeclare = true end'))
+end
+
 -- OT3-669: a drink, a read scroll or an eaten ingredient reached the server only through the next
 -- 2 s declaration, and nothing is sent when the tab closes, so a use followed by a disconnect inside
 -- that beat was back at the next login. A used-up kind whose count falls is declared from the next
