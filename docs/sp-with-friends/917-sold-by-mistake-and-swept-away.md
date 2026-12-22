@@ -1,7 +1,7 @@
 # 917: an item sold by mistake at a busy trader could be gone minutes later
 
 - **Where:** `server/src/core/worldstate.ts` (`expireSoldStock`, `noteSoldTaken`), `core/containerstates.ts`,
-  `persist/cellstore.ts` (`soldSeen`).
+  `persist/cellstore.ts` (`soldOver`).
 - **What:** a shop is one for everybody and clears out what players sold in: at a restock (every 24 game hours, 48 minutes)
   it drops what was over its own stock at the restock before too, so a sale can be bought back for at least one whole
   period. It remembered only WHICH items were over, not how many. Where others sell the same thing every day (iron
@@ -22,3 +22,7 @@
   character's own purse at a trader, the shop's own stock and its restock, a haggle, a stolen item bought honestly from
   another trader. A restock set off by one customer is not shown to another whose window is open: a purchase of
   something just cleared is refused and refunded.
+- **After a rollback (OT3-2572):** the counts were first stored under the old name `soldSeen`, which the build before this
+  release (8093645c) reads as a list. Going back to its images, it would have thrown at every restock of a trader with sold
+  goods, each time somebody opened the shop. They are `soldOver` now, which that build does not know. Shown with its own
+  `expireSoldStock`; `buyback917.test.ts` looks at the stored row (failed before).

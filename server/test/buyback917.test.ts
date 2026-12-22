@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { expireSoldStock, noteSoldTaken } from '../src/core/worldstate';
 import { startServer } from '../src/server';
+import type { CellStore } from '../src/persist/cellstore';
 import { TestClient, tmpDataDir } from './helpers';
 
 const REF = { __refnum: { index: 97, contentFile: 0 } };
@@ -43,6 +44,10 @@ test('a sale of a minute ago outlives the restock that clears yesterday\'s; the 
   const b = await join('Visitor');
   assert.equal((await open(b))['steel longsword'], 3, 'one restock leaves them');
   assert.equal(await move(b, 'take', 'steel longsword', 1), true);
+  // The build before this one reads the same rows after a rollback (OPS-RECOVERY 8): it takes `soldSeen` for a list, and
+  // threw at every look into such a shop.
+  const row = Object.values((await (server.world as unknown as { cells: CellStore }).cells.get('0,0')).containers)[0]!;
+  assert.deepEqual([row.soldSeen, row.soldOver], [undefined, { 'steel longsword': 2 }]);
 
   const c = await join('Mistake', [{ id: 'steel longsword', n: 1 }]);
   server.api.world.advanceTime(23.9);
@@ -58,16 +63,14 @@ test('expireSoldStock counts: only what was over at the last restock and has not
   const items: Row[] = [{ id: 'arrow', n: 15 }];
   const first = expireSoldStock(items, origin, undefined);
   assert.deepEqual(first, { removed: 0, seen: { arrow: 5 } });
-  const cont = { items, stateSeq: 1, origin, soldSeen: first.seen };
+  const cont = { items, stateSeq: 1, origin, soldOver: first.seen };
   items[0]!.n -= 4; noteSoldTaken(cont, 'Arrow'); // four bought: one of the old ones is left
-  assert.deepEqual(cont.soldSeen, { arrow: 1 });
+  assert.deepEqual(cont.soldOver, { arrow: 1 });
   items[0]!.n += 6; noteSoldTaken(cont, 'yam');
-  assert.deepEqual(expireSoldStock(items, origin, cont.soldSeen), { removed: 1, seen: { arrow: 6 } });
+  assert.deepEqual(expireSoldStock(items, origin, cont.soldOver), { removed: 1, seen: { arrow: 6 } });
   assert.equal(items[0]!.n, 16);
   items[0]!.n = 9; noteSoldTaken(cont, 'arrow');
-  assert.equal((cont as { soldSeen?: unknown }).soldSeen, undefined, 'none left over: nothing to remember');
-  // A row stored before this rule names the ids only: how many were old is not known, so all of it gets one more period.
-  assert.deepEqual(expireSoldStock([{ id: 'yam', n: 2 }], [], ['yam'] as never), { removed: 0, seen: { yam: 2 } });
+  assert.equal((cont as { soldOver?: unknown }).soldOver, undefined, 'none left over: nothing to remember');
 });
 
 test('a filled gem just sold keeps its soul when an older empty one goes, and an old filled one goes before a new one', () => {

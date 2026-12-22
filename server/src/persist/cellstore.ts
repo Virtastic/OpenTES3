@@ -277,9 +277,11 @@ export interface CellDoc {
     // counts; the 24h restock tops `items` back up to these and nothing else.
     restock?: ContainerItems;
     // OT3-367: record id (lower case) -> how many a merchant held ABOVE its first-seen stock at the
-    // last 24h restock (what players sold in) and still does; at the next one they go. (Stored
-    // before finding 917: a list of ids. No key of it is an id, so it counts as nothing seen.)
-    soldSeen?: Record<string, number>;
+    // last 24h restock (what players sold in) and still does; at the next one they go.
+    soldOver?: Record<string, number>;
+    // The same before finding 917: the ids only. Never written, and never any other shape: the build before reads these
+    // rows again after a rollback and throws on anything but a list.
+    soldSeen?: string[];
     // OT3-640: a merchant's FIXED stock (first-seen `origin`, not a restocking entry) that is
     // below its first-seen count: record id (lower case) -> the ABSOLUTE game hour it was first
     // short. The shortfall comes back [economy] fixedStockRestockHours later (worldstate.ts
@@ -722,7 +724,7 @@ export class CellStore {
           ...(cont.goldRestockAt !== undefined ? { goldRestockAt: cont.goldRestockAt } : {}),
           ...(cont.restock ? { restock: cont.restock.map((i) => ({ ...i })) } : {}),
           ...(cont.levStock ? { levStock: copyLevStock(cont.levStock) } : {}), // OT3-1063 finding 331
-          ...(cont.soldSeen ? { soldSeen: { ...cont.soldSeen } } : {}),
+          ...(cont.soldOver ? { soldOver: { ...cont.soldOver } } : {}),
           ...(cont.stripped ? { stripped: true as const } : {}),
           ...(cont.fixedOutAt ? { fixedOutAt: { ...cont.fixedOutAt } } : {}), // OT3-640: the timers run on
           ...(cont.purses ? { purses: Object.fromEntries(Object.entries(cont.purses).map(([c, v]) => [c, { ...v }])) } : {}),
