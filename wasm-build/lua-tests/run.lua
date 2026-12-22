@@ -20411,6 +20411,20 @@ do
   check('finding 773: that cell does not name it any more: it is not shown there', #home == 0 and mehra.enabled == false)
   objects.handlers.MP_WorldCellState({ cellKey = 'vivec, arena', disabled = {} })
   check('finding 773: and it stands at home at the next visit there', #home == 1 and mehra.enabled == true, #home)
+  -- Finding 776: a frame that replaces a neighbouring cell's view is about that cell, not about the one we stand in.
+  local mine = { id = 'mine', count = 1, enabled = false, isValid = function() return true end, recordId = 'hidden here' }
+  local theirs = { id = 'theirs', count = 1, enabled = false, isValid = function() return true end, recordId = 'hidden there' }
+  local near = { isExterior = true, gridX = 3, gridY = -9, getAll = function() return { mine } end }
+  local far = { isExterior = true, gridX = 3, gridY = -8, getAll = function() return { theirs } end }
+  local hadCell = W.getExteriorCell
+  W.getExteriorCell = function(_, y) return y == -8 and far or near end
+  objects.init({ playerFn = function() return { cell = near } end, ownCellKeyFn = function() return '3,-9' end, noticeFn = function() end })
+  objects.handlers.MP_CellSnapshotReplace({ cellKey = '3,-8', disabled = {} })
+  check('finding 776: a neighbouring cell\'s frame shows nobody a quest hides where we stand', mine.enabled == false)
+  check('finding 776: and brings back what that cell does not hide any more', theirs.enabled == true)
+  objects.handlers.MP_CellSnapshotReplace({ cellKey = '3,-9', disabled = {} })
+  check('finding 776: our own cell\'s frame does so here', mine.enabled == true)
+  W.getExteriorCell = hadCell
   -- Our companion walks with us: the stream places it.
   objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return 'Ebonheart' end, noticeFn = function() end,
     homeFromQuestFn = function() return false end })

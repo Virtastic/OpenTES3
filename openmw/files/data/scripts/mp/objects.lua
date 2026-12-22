@@ -3000,6 +3000,12 @@ handlers.MP_CellSnapshotReplace = function(data)
     for _, refKey in ipairs(data.disabled or {}) do disabled[refKey] = true end
     local player = deps.playerFn()
     local cell = player and player.cell
+    -- Finding 776: the cell the frame is about. A neighbouring one's showed whoever a quest hides where we stand.
+    if cell and type(data.cellKey) == 'string' and shared.cellKeyOf(cell) ~= data.cellKey:lower() then
+        local x, y = data.cellKey:match('^(%-?%d+),(%-?%d+)$')
+        local ok, named = pcall(function() return x and world.getExteriorCell(tonumber(x), tonumber(y)) or world.getCellByName(data.cellKey) end)
+        cell = ok and named or nil
+    end
     if cell then
         for _, obj in ipairs(cell:getAll()) do
             if obj:isValid() and not obj.enabled and not disabled[refKeyOfObj(obj)] then
