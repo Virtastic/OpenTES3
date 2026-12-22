@@ -43,7 +43,7 @@ const data = () => (cached ??= (async () => {
 export function effectsOf(result: string): { journal: [string, number][]; globals: Num; items: [string, number][]; join: string[]; raise: string[]; scripts: string[] } {
   const out = { journal: [] as [string, number][], globals: {} as Num, items: [] as [string, number][], join: [] as string[], raise: [] as string[], scripts: [] as string[] };
   for (const l of code(result).split(/\r?\n/)) {
-    let x = /^\s*journal\s*,?\s*"?([\w']+)"?\s*,?\s*(\d+)/i.exec(l); if (x) out.journal.push([low(x[1]!), Number(x[2])]);
+    let x = /^\s*journal\s*,?\s*"?([\w'-]+)"?\s*,?\s*(\d+)/i.exec(l); if (x) out.journal.push([low(x[1]!), Number(x[2])]);
     x = /^\s*set\s+"?(\w+)"?\s+to\s+\(?\s*(-?\d+)\s*\)?\s*$/i.exec(l); if (x) out.globals[low(x[1]!)] = Number(x[2]);
     x = /^\s*"?player"?\s*->\s*(add|remove)item\s*,?\s*(?:"([^"]+)"|([^\s",]+))\s*,?\s*(\d+)/i.exec(l); if (x) out.items.push([low(x[2] ?? x[3]!).trim(), (low(x[1]!) === 'add' ? 1 : -1) * Number(x[4])]);
     x = /^\s*startscript\s*,?\s*"?([\w']+)"?/i.exec(l); if (x) out.scripts.push(low(x[1]!));
