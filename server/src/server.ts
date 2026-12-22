@@ -2022,10 +2022,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // Finding 637: a hunter a script placed and its character's quest counts (`huntercount`) is counted
     // by that character alone: each friend's script added its own, so each death comes off one count.
     const asker = kill.refKey !== undefined && contentTable.countsForCharacter(kill.recordId) ? world.privateSpawnAsker(kill.refKey) : undefined;
-    const own = kill.refKey === undefined ? owners : owners.filter((p) => (asker === undefined || p.charId === asker) && world.ownWorldAgrees(p, ck, kill.refKey!));
+    // Finding 890: whoever killed it, and also when they are no longer in one party. Not here: it is owed.
+    const own = asker !== undefined ? seen.filter((p) => p.charId === asker)
+      : kill.refKey === undefined ? owners : owners.filter((p) => world.ownWorldAgrees(p, ck, kill.refKey!));
+    if (asker !== undefined && own.length === 0) world.oweCountedKill(ck, kill.refKey!);
     const borrowed = owners.filter((p) => !own.includes(p));
     if (borrowed.length) log('info', 'quest.ondeath_not_own_world', { cellKey: ck, refKey: kill.refKey, recordId: kill.recordId, members: borrowed.map((p) => p.name) });
-    quests.sendOnDeath(ck, ref, own.map((p) => p.id), bystanders.concat(borrowed).map((p) => p.name));
+    quests.sendOnDeath(ck, ref, own.map((p) => p.id), bystanders.concat(borrowed).filter((p) => !own.includes(p)).map((p) => p.name));
   };
   // OT3-672: under enforce a bystander's engine never reads the death's OnDeath (ActorDeath `mute`).
   world.deathBystanders = (kill, viewers) => {

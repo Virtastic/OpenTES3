@@ -3670,7 +3670,7 @@ export class WorldState {
   /** How long a private spawn (alive or a corpse not looted) outlives its request. */
   static PRIVATE_SPAWN_TTL_MS = 15 * 60_000;
   /** OT3-278: net refKey -> the private spawn's owner. */
-  private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number; recordId: string; by?: string; pet?: true }>();
+  private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number; recordId: string; by?: string; pet?: true; owed?: true }>();
   /** Finding 746: this private spawn follows, or has followed, the character it was made for. Kept with
    *  its row, so that it is known after a restart too. */
   private async notePet(cellKey: string, refKey: string): Promise<void> {
@@ -3769,7 +3769,7 @@ export class WorldState {
           for (const [k, pl] of Object.entries(doc.placed)) { // still standing since before a restart
             if (pl.owner && spawnInWorld(pl.owner, world) && pl.recordId.toLowerCase() === recordId && !this.privateSpawns.has(k)) {
               this.privateSpawns.set(k, { cellKey: at.cellKey, charId: pl.owner.charId, ownerId: p.id, at: pl.owner.at, recordId,
-                ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.pet ? { pet: true } : {}) });
+                ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.pet ? { pet: true } : {}), ...(pl.owner.owed ? { owed: true } : {}) });
             }
           }
           if ([...this.privateSpawns.values()].some((s) => spawnInWorld(s, world) && s.recordId === recordId)) return;
@@ -3849,6 +3849,38 @@ export class WorldState {
       x: at.x, y: at.y, z: at.z, ...(to !== undefined ? { to } : {}) });
     this.privateAsks.set(k, list.slice(-16));
   }
+  /** Finding 890: a counted spawn (`huntercount`) died and the character whose script placed it was not there
+   *  to have it come off their count: it is owed to them, with its row, until they are back. */
+  oweCountedKill(cellKey: string, refKey: string): void {
+    const s = this.privateSpawns.get(refKey), owner = this.cells.getCached(cellKey)?.placed[refKey]?.owner;
+    if (!s || !owner) return;
+    s.owed = owner.owed = true;
+    this.cells.markDirty(cellKey);
+    log('info', 'world.counted_spawn_owed', { cellKey, refKey, recordId: s.recordId });
+  }
+  /** Finding 890, every sim-peer pass: the owed one stands again where it was placed, for its character
+   *  alone to count, once they are in sight of the place. */
+  private standAgain(): void {
+    for (const [key, s] of this.privateSpawns) {
+      if (s.owed !== true) continue;
+      const p = this.roster.activeForChar(s.by ?? s.charId);
+      if (p?.inWorld !== true || !cellsVisible(p.cellKey, s.cellKey)) continue;
+      this.enqueue(async () => {
+        const doc = await this.cells.get(s.cellKey), row = doc.placed[key];
+        if (this.privateSpawns.get(key) !== s) return;
+        this.privateSpawns.delete(key);
+        if (!row) return;
+        delete doc.placed[key];
+        delete doc.moved[key];
+        delete doc.actorDeaths?.[key];
+        delete doc.containers[key];
+        this.cells.markDirty(s.cellKey);
+        this.relayActorDelete(s.cellKey, row.netId);
+        this.notePrivateAsk(p, s.cellKey, s.recordId, 1, row); // the next pass asks the holder (finding 889)
+        log('info', 'world.counted_spawn_again', { cellKey: s.cellKey, recordId: s.recordId, by: p.name });
+      }, s.cellKey);
+    }
+  }
   /** Finding 889, every sim-peer pass: AN ACTOR A SCRIPT PLACED WHILE NOBODY SIMULATED THE CELL. The script asks
    *  once. An ask made in an outage, or one its peer had not named when it died, was forgotten: a hunter
    *  `huntercount` already held never stood, and BM_Ceremony2 waits for zero. The next holder is asked for it. */
@@ -3887,7 +3919,7 @@ export class WorldState {
    *  that just left; called on the sim-peer pass with none. */
   sweepPrivateSpawns(gone?: string): number {
     const n = this.sweepPrivateSpawnsOnly(gone);
-    if (gone === undefined) { this.replayPrivateAsks(); this.restoreOwedSpawns(); this.sweepDueResets(); } // findings 481, 483
+    if (gone === undefined) { this.replayPrivateAsks(); this.standAgain(); this.restoreOwedSpawns(); this.sweepDueResets(); } // findings 481, 483
     this.reconcileOwnTags(); // finding 120: also follows party and cell changes, within a pass
     return n;
   }
@@ -3898,7 +3930,7 @@ export class WorldState {
     let n = 0;
     for (const [key, s] of [...this.privateSpawns]) {
       const counted = s.recordId !== undefined && this.countsForCharacter?.(s.recordId) === true
-        && this.cells.getCached(s.cellKey)?.actorDeaths?.[key] === undefined;
+        && (s.owed === true || this.cells.getCached(s.cellKey)?.actorDeaths?.[key] === undefined);
       if (s.pet && this.cells.getCached(s.cellKey)?.placed[key] === undefined && this.cells.getCached(s.cellKey)) { this.privateSpawns.delete(key); continue; } // its body is gone
       const why = privateSpawnSweep(s, gone, online, now, WorldState.PRIVATE_SPAWN_TTL_MS, this.followedBy.get(key)?.charId, counted);
       if (!why) continue;
@@ -8627,7 +8659,7 @@ export class WorldState {
       // OT3-278: private spawns standing from before a server restart are swept like new ones.
       for (const [k, pl] of Object.entries(doc.placed)) {
         if (pl.owner && !this.privateSpawns.has(k)) this.privateSpawns.set(k, { cellKey, charId: pl.owner.charId, ownerId: 0, at: pl.owner.at, recordId: pl.recordId.toLowerCase(),
-          ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.pet ? { pet: true } : {}) });
+          ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.pet ? { pet: true } : {}), ...(pl.owner.owed ? { owed: true } : {}) });
       }
       const withMv = player.inChargen !== true;
       const ownMv = player.system ? undefined : this.charMemberVars?.(player.charId, cellKey);
@@ -8721,6 +8753,7 @@ export class WorldState {
       // once: the actor stands again for everyone; its killer's world keeps it dead only through
       // a fact from now on (a fork's), so nobody's story waits on a shared body any more.
       if (resetsOnly && d.reset !== true) continue; // finding 483: nobody is being sent the cell
+      if (doc.placed[key]?.owner?.owed) continue; // finding 890
       const legacyStory = d.story === true;
       // OT3-10: a content actor stays dead unless it respawns; OT3-270: or it is a unique actor's
       // shared death (`reset`), which the credited characters keep through their own fact.

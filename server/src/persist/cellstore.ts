@@ -190,6 +190,7 @@ interface PlacedObject {
    *  (them and party members following them); never on the wire. */
   owner?: { charId: string; at: number; by?: string; // by (finding 637): the character whose script asked, when it is not charId
     summon?: true; // finding 903: conjured by a private spawn; ends with the engine that ran the spell
+    owed?: true; // finding 890: a counted spawn killed while its character was away stands again for them
     pet?: true }; // finding 746: it follows, or has followed, the character it was made for
   /** OT3-805: a sim peer's summon of a phase-tagged actor: the summoner's phase keys. Listed and
    *  relayed only to viewers in one of them; never on the wire. Absent = every phase. */
