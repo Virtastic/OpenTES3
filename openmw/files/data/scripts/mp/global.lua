@@ -2297,8 +2297,12 @@ local eventHandlers = {
         -- which only the peer ran. Same test as vanilla: a rank in the victim's faction.
         if type(data.faction) == 'string' and data.faction ~= '' then
             pcall(function()
-                if (types.NPC.getFactionRank(player, data.faction) or 0) > 0 then
+                if (types.NPC.getFactionRank(player, data.faction) or 0) > 0
+                    and not types.NPC.isExpelled(player, data.faction) then
                     types.NPC.expel(player, data.faction)
+                    -- Finding 562: vanilla says so in a message box; the Lua expel is the silent one.
+                    toPlayer('MP_ScriptMessage', { text = tostring(core.getGMST('sExpelledMessage'))
+                        .. tostring(core.factions.records[data.faction].name) })
                 end
             end)
         end

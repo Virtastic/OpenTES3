@@ -8932,6 +8932,35 @@ do
     local body = (a and b) and gl:sub(a, b) or ''
     check('finding 201: MP_PlayerCrime sends no chat line', body ~= '' and body:find('notice(', 1, true) == nil
       and body:find('cl.crime.reported', 1, true) == nil)
+    -- Finding 562: vanilla's commitCrime expels with a message box (NpcStats::expell(faction, true));
+    -- the Lua expel is the silent one, so a blow on a guildmate the peer judged threw the player out
+    -- of their guild without a word.
+    local fn = body:match('^MP_PlayerCrime = (function%(data%).-\n    end),')
+    local chunk = fn and loadstring('return ' .. fn)
+    check('finding 562: the MP_PlayerCrime handler is where this test expects it', chunk ~= nil)
+    if chunk then
+      local out, expelled, rank = {}, false, 3
+      local me = { id = 'me' }
+      setfenv(chunk, setmetatable({
+        mp = { isSystem = function() return false end }, playerScript = function() return me end,
+        quests = { levelAfterRaise = function(_, t) return t end },
+        types = { Player = { getCrimeLevel = function() return 0 end, setCrimeLevel = function() end },
+          NPC = { getFactionRank = function() return rank end, isExpelled = function() return expelled end,
+            expel = function() expelled = true end } },
+        core = { getGMST = function(k) return k == 'sExpelledMessage' and 'You have been expelled from ' or nil end,
+          factions = { records = { ['fighters guild'] = { name = 'Fighters Guild' } } } },
+        toPlayer = function(name, data) out[#out + 1] = { name, data } end,
+      }, { __index = _G }))
+      local h = chunk()
+      h({ bounty = 40, total = 40, faction = 'fighters guild' })
+      check('finding 562: the player is told, in the game\'s own words, that the guild threw them out',
+        expelled and #out == 1 and out[1][1] == 'MP_ScriptMessage' and out[1][2].text == 'You have been expelled from Fighters Guild')
+      h({ bounty = 40, total = 80, faction = 'fighters guild' })
+      check('...once, not at every further blow', #out == 1)
+      expelled, rank = false, 0
+      h({ bounty = 40, total = 120, faction = 'fighters guild' })
+      check('...and never for a guild they are not in', #out == 1 and not expelled)
+    end
   end
   check('crime-law F6: a phased victim is witnessed only by actors tagged into its phase',
     mm:find('if (victimMask.any() && !MWMP::phaseMaskOf(actorRef).intersects(victimMask))\n                return false;', 1, true) ~= nil)
