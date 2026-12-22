@@ -18622,6 +18622,18 @@ do
   objects.onScriptEffect({ kind = 'cast', ref = npc, cellKey = '0,0', recordId = 'fireball', target = 'player', order = true })
   e = effects()
   check('SetFight and Cast orders', e[6].args.setting == 'fight' and e[6].args.value == 90 and e[7].args.spell == 'fireball' and e[7].args.target == 'player')
+  do -- Finding 1376: GaenorScript's `Cast, gaenor_spell, "Gaenor"`: on himself, by his own id.
+    local n1376 = #env.calls.events
+    local gaenor = { id = 'gaenor', contentFile = 'tribunal.esm', recordId = 'gaenor' }
+    objects.onScriptEffect({ kind = 'cast', ref = gaenor, cellKey = '0,0', recordId = 'gaenor_spell', target = 'Gaenor', order = true, script = 'gaenorscript' })
+    local f = effects()
+    check('finding 1376: a cast an actor aims at its own id is a cast on itself (the server refuses any other actor)',
+      f[#f].args.spell == 'gaenor_spell' and f[#f].args.target == nil, tostring(f[#f].args.target))
+    objects.onScriptEffect({ kind = 'cast', ref = gaenor, cellKey = '0,0', recordId = 'gaenor_spell', target = 'fargoth', order = true })
+    f = effects()
+    check('finding 1376: ...and one at another actor still names it', f[#f].args.target == 'fargoth')
+    for i = #env.calls.events, n1376 + 1, -1 do table.remove(env.calls.events, i) end -- the checks below count from here
+  end
   check('a near order names no actor; a calm on an actor of an unloaded cell names its record (finding 620)', (function()
     local n = #e
     objects.onScriptEffect({ kind = 'aisetting', ref = { id = 'far1', contentFile = 'morrowind.esm', recordId = 'brerama selas', isValid = function() return true end },
