@@ -49,10 +49,11 @@ export class ResumeStore {
     return this.tickets.size;
   }
 
+  /** `seatUntil`: how long the place in a full world is kept; without it, for a player who dropped just now. */
   park(token: string, ticket: Omit<ResumeTicket, 'expiresAt'>): void {
     if (!this.enabled || !token) return;
     this.sweep();
-    this.tickets.set(token, { ...ticket, expiresAt: Date.now() + this.windowSec * 1000, seatUntil: Date.now() + SEAT_HOLD_MS });
+    this.tickets.set(token, { seatUntil: Date.now() + SEAT_HOLD_MS, ...ticket, expiresAt: Date.now() + this.windowSec * 1000 });
   }
 
   /** Finding 1258: a claimed ticket whose player has to wait in line goes back as it was. */
