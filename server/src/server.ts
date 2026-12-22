@@ -191,6 +191,7 @@ import { avatarPhaseEvent } from './phase/peertags';
 import { PartyPhase, SHIFT_DIFF_CAP, partyAround, type Shift } from './phase/partyphase';
 import { worldMapFor } from './core/worldmap';
 import { storyConflictOf } from './core/scriptorders';
+import { CalledOutFights } from './core/calledout';
 import { DeathWeakens, WEAKEN_SCRIPT, weakenCarriers } from './core/deathweakens';
 /** OT3-902: a blow this recent makes a character a fighter of the shared actor (the peer reports
  *  ActorFought at most once a minute per player and actor). */
@@ -3945,6 +3946,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.onWalkOrder = (p, cellKey, refKey) => forks.request({ cellKey, refKey, playerId: p.id, walk: true });
   world.onWalkEnd = (p, cellKey, refKey) => forks.endWalk(p.charId, cellKey, refKey, 'left_cell') !== undefined;
   world.onCopyOrdered = (cellKey, refKey, phase) => forks.walkOrdered(cellKey, refKey, phase);
+  const calledOut = new CalledOutFights({ // finding 1378
+    online: () => roster.inWorld(), doc: (c) => playerStore.getCached(c), update: (c, fn) => playerStore.update(c, fn),
+    reads: (script) => contentTable.scriptJournalRead.get(script),
+    dead: (c, cellKey, refKey) => layer(factsOf(c)?.[cellKey]?.[refKey], 'dead') !== undefined,
+    order: (p, o) => world.orderAgain(p, o),
+  });
+  world.onQuestFight = calledOut;
   world.onEscortOrderEnd = (p, refKey, spoken) => escorts.orderOnEscorted(p.charId, refKey, spoken);
   world.onVariantCellChange = (from, cellKey, refKey, phase, toCellKey, pose) => escorts.onCellChange(from.id, cellKey, refKey, phase, toCellKey, pose);
   world.onForkRequest = (req) => forks.request(req); // OT3-808: the outcome answers the peer
@@ -4645,7 +4653,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     progress: () => { for (const p of roster.humansInWorld()) progressCheck.sweep(p); },
     awayLeads: () => { social.sweepAwayLeads(); }, mutes: () => { social.sweepMutes(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
     busy: () => { busy.sweep((id) => roster.get(id)); }, variants: () => { forks.readHealth(); world.sweepVariants(); }, privateSpawns: () => { world.sweepPrivateSpawns(); },
-    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); quests.settleGreetings(); }, respawnDead: () => { respawnDead.sweep(); }, skyFall: () => skyFall.sweep(),
+    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); quests.settleGreetings(); }, calledOut: () => { calledOut.sweep(); }, respawnDead: () => { respawnDead.sweep(); }, skyFall: () => skyFall.sweep(),
   }, ['simPeer']), 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.

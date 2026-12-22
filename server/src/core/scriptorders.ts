@@ -250,6 +250,9 @@ export interface ScriptOrderDeps {
   privateAi?(p: Player, cellKey: string, ref: ObjRef, setting: string, value: number, script: string): boolean;
   /** Finding 054: `p`'s script ordered actor `refKey` to fight the actor of record `target`. */
   orderedFight?(p: Player, refKey: string, target: string): void;
+  /** Finding 1378: `p`'s script set him on them, or called him off (core/calledout.ts). */
+  fightBegun?(p: Player, o: OrderInput): void;
+  fightOver?(p: Player, refKey: string): void;
   /** Finding 703: `p`'s script gave the actor (or its phase copy) an AI package (core/aiwaits.ts). */
   aiOrdered?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string): void;
 }
@@ -409,6 +412,7 @@ export class ScriptOrders {
       // target the player). Aimed at another NPC it would be a remote kill of anything nearby.
       return drop('target', { target });
     }
+    if (kind === 'combat' && args.on === false && (target === undefined || toPlayer)) this.deps.fightOver?.(player, ref.key); // finding 1378
     // OT3-902: the shared actor's own condition follows the story of the character fighting it.
     if (SELF_KINDS.has(kind) && vphase === undefined && o.script !== undefined) {
       // Finding 698: a bar the script SETS (Almalexia's SetHealth 3000 through her speech) goes by the
@@ -592,6 +596,7 @@ export class ScriptOrders {
       else if (forked !== 'not_forkable') return drop('fork_refused', { fork: forked });
     }
     this.forward(holder, player, { kind, cellKey, ref, args, script: o.script }, vphase);
+    if (kind === 'combat' && args.on !== false && toPlayer) this.deps.fightBegun?.(player, o); // finding 1378
     return this.count(kind, 'forwarded');
   }
 

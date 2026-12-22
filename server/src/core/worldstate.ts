@@ -49,7 +49,7 @@ import { crossCell, stands, type ArrivalRow } from '../phase/relocate';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
 import { AiWaits } from './aiwaits';
-import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk } from './scriptorders';
+import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk, type OrderInput, type OrderResult } from './scriptorders';
 import { PickpocketRolls } from './pickpocket';
 import { ScriptFx, SCRIPT_FX_EVENTS } from './scriptfx';
 import { isWorldSetupScript } from './worldsetup';
@@ -2455,9 +2455,17 @@ export class WorldState {
       this.aiWaits.ordered(p.charId, ref, vphase);
       if (vphase !== undefined) this.onCopyOrdered?.(cellKey, ref.key, vphase); // finding 1360
     },
+    fightBegun: (p, o) => { if (!p.system && p.charId) this.onQuestFight?.begun(p, o); }, // finding 1378
+    fightOver: (p, refKey) => { if (!p.system && p.charId) this.onQuestFight?.over(p, refKey); },
   });
   /** Finding 703: the walks characters' scripts wait for (core/aiwaits.ts). */
   private readonly aiWaits = new AiWaits();
+  /** Finding 1378 (server.ts): the fights quest scripts ordered against their player (core/calledout.ts). */
+  onQuestFight?: { begun(p: Player, o: OrderInput): void; over(p: Player, refKey: string): void };
+  /** Finding 1378: one of them given again; past the repeat checks, it is not the script's own repeat. */
+  orderAgain(p: Player, o: OrderInput): Promise<OrderResult> {
+    return new Promise((done) => this.enqueue(async () => { done(p.inWorld ? await this.scriptOrders.handle(p, o, true) : 'out_of_reach'); }));
+  }
   /** Finding 1360 (server.ts): a walk of a character's own copy of an NPC (phase/fork.ts): begin, end, go on. */
   onWalkOrder?: (p: Player, cellKey: string, refKey: string) => ForkOutcome;
   onWalkEnd?: (p: Player, cellKey: string, refKey: string) => boolean;
