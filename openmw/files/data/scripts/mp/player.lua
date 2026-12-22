@@ -2871,7 +2871,7 @@ local script = {
         end,
         UiModeChanged = function(data)
             core.sendGlobalEvent('mpItemSourceMode', { mode = data.newMode, arg = data.arg }) -- OT3-314
-            if data.newMode == 'Dialogue' and data.arg then dialogueWith = data.arg.id; dialogueGuard = isGuard(data.arg) -- findings 563, 1305
+            if data.newMode == 'Dialogue' and data.arg then dialogueWith = data.arg.id; dialogueGuard = isGuard(data.arg); mp.set('talkWith', tostring(dialogueWith)) -- findings 563, 1305
             elseif data.newMode ~= 'Dialogue' and not GOLD_SERVICE_MODES[data.newMode or ''] then dialogueWith = nil end
             -- OT3-1435: A CONVERSATION IS THE PLAYER'S OWN ACT. The post-login restore hold
             -- (global.lua restorePositionTick, 8 s) let go only on a movement key or a script's

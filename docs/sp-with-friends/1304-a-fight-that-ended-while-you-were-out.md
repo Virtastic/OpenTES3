@@ -14,5 +14,5 @@
   516). When that is an ordinary package or none, and there is no foe, an old fight comes off the copy. A spell or a
   sidestep in the middle of a fight, and a foe that is named, leave it alone.
 - **Limit:** the fight has to be over on the sim peer. If it is not (the fine is unpaid), it goes on, as it should.
-- **Proof:** Lua runner, the `finding 1304` checks (4 failed first). Read, not played: no scenario leaves in the middle
-  of a fight and comes back. Needs an engine rebake. Plane OT3-2464.
+- **Proof:** Lua runner, the `finding 1304` checks (4 failed first). Not played yet: `s2133` leaves in the middle
+  of a fight and comes back (unrun). Needs an engine rebake. Plane OT3-2464.
