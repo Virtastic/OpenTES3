@@ -249,3 +249,14 @@ test('finding 1288: a death that is somebody\'s failure stays with who caused it
   // Two on the same quest share it still: what one does there is done.
   assert.equal(spared('graring', { co_8: 10 }, { co_8: 10 }), false);
 });
+
+test('finding 1289: two of Carnius\'s people on the same job share Falco\'s death; his own man keeps him', { skip }, async () => {
+  const { t, table } = await data();
+  // His own script ends his life (`sethealth 0`, beside Journal CO_12a 40) once the arrow's poison and blindness are on him.
+  assert.deepEqual(t.storyKills['falco galenus'].filter((k: any) => k.quest === 'co_12a').map((k: any) => [k.index, k.from]), [[40, 10]]);
+  for (const at of [10, 20, 30]) assert.equal(table.storyGoesOnWith('falco galenus', { co_choice: 50, co_12a: at }, [{ co_choice: 50, co_12a: 30 }]), false, `a friend at CO_12a ${at}`);
+  const falcos: Record<string, number>[] = [{ co_choice: 40 }, { co_choice: 40, co_11: 70, co_12: 10 }, { co_choice: 40, co_12: 110 }];
+  for (const his of falcos) {
+    assert.equal(table.storyGoesOnWith('falco galenus', his, [{ co_choice: 50, co_12a: 30 }]), true, `Falco's man at ${JSON.stringify(his)}`);
+  }
+});

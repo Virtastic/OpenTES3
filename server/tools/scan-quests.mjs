@@ -1466,6 +1466,7 @@ export function parseScript(text) {
  * asks for those rows; the stages alone otherwise. Finding 1181: OnDeath is true once, so a stage its block writes only from
  * a stage of the same quest on (`GetJournalIndex Q >= 40`) carries `from: 40`: the death of an actor who falls earlier is lost.
  * So does one behind `if ( GetJournalIndex Q < 40 ) Return endif` (treboniusScript; finding 567).
+ * Finding 1289: so is what follows its own `sethealth 0` in the same branch.
  */
 export function killStages(text, ownActor, rewards = false) {
   const out = [];
@@ -1514,6 +1515,8 @@ export function killStages(text, ownActor, rewards = false) {
       continue;
     }
     if (/^return\b/i.test(line) && early.at(-1) && !early.at(-1).past) early.at(-1).returns = true;
+    // Finding 1289: `sethealth 0` on itself is its death as well (ColonyFalco, once the poisoned arrow is in him: CO_12a 40).
+    if (ownActor && /^sethealth\s*,?\s*0\s*$/i.test(line)) stack[stack.length - 1] = [...stack[stack.length - 1], ownActor];
     const need = stack[stack.length - 1];
     if (!need.length) continue;
     const w = words(line.replace(/^("[^"]*"|[^\s"]+?)\s*->\s*/, ''));
