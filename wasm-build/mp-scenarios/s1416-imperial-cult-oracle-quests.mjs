@@ -18,9 +18,9 @@
 //   Lalatia (Imperial Chapels), "oracle's quests": 113162436914361914 (rank 4) offers 4 / 5 / 6;
 //     choice 5 = 75269684659829701 offers 1 / 2 / 3; choice 1 = 144639881200232761: IC24 1.
 //     "ring in darkness" 1404550722132628406 (IC24 >= 1): IC25_JonHawker 1 and 2 sc_divineintervention,
-//     2 sc_vigor, 2 sc_vitality. The report 25464265042993915866 (holds ring_wind_unique) offers 1;
-//     choice 1 = 17084184652631026127: IC25 50, +10 reputation. Greetings: 1146100011578214580
-//     (IC25 >= 50): IC26_AmaNin 1; 198323177026642626 (holds boots_apostle_unique): IC26 50;
+//     2 sc_vigor, 2 sc_vitality. The report (holds ring_wind_unique, IC25_JonHawker_free >= 5) 186405935283923376
+//     offers 2 / 3; choice 3 = 12934243098927089: IC25 50. Greetings: 1146100011578214580
+//     (IC25 >= 50): IC26_AmaNin 1; 11425140572559723664 (holds boots_apostle_unique, IC26_AmaNin_free >= 5): IC26 60;
 //     844813578620715410 (IC26 >= 50): IC27_Oracle 1; 55971413168782832 (IC27_Oracle_A >= 40):
 //     IC27 50 and Adusamsi's ring; 82235685474427401 (IC27 >= 50): IC28_Urjorad 1; 27787171622323417104
 //     (holds the scroll): IC28 50.
@@ -38,7 +38,7 @@
 // unscrolled first ask comes BEFORE Lalatia hands out scrolls, so A and B hold none); the Disable
 // in a dialogue result is the engine's local one.
 // RETAIL DATA + managed peer + TEST_HOOKS (bot:, faction:, give:, quest:, topic:). Unrun at commit time.
-import { STEP } from './_journey.mjs';
+import { toughen } from './_journey.mjs';
 import { standingExpr } from './_phase.mjs';
 import { runChain } from './_chain2p.mjs';
 
@@ -52,12 +52,13 @@ export const SPEC = {
   start: { cell: 'Ebonheart, Imperial Chapels', npc: LALATIA },
   places: {
     lalatia: { npc: LALATIA, cell: 'Ebonheart, Imperial Chapels', x: 109, y: -376, z: 22 },
-    jon: { npc: JON, cell: 'Nammu', x: -704, y: 4931, z: -56 },
-    ama: { npc: AMA, cell: 'Berandas, Underground', x: -5186, y: 5956, z: -69 },
+    jon: { npc: JON, cell: 'Nammu', x: -704, y: 4931, z: -56, door: 'ex_cave_door_01' },
+    ama: { npc: AMA, cell: 'Berandas, Underground', x: -5186, y: 5956, z: -69, door: 'in_strong_vaultdoor00' },
     adusamsi: { npc: ADU, cell: 'Rotheran, Arena', x: 1089, y: 34, z: -681 },
   },
   quests: ['ic24_oraclequest', 'ic25_jonhawker', 'ic25_jonhawker_free', 'ic26_amanin', 'ic26_amanin_free', 'ic27_oracle', 'ic27_oracle_a', 'ic28_urjorad'],
   joins: [{ faction: 'imperial cult', seam: 4, why: "the oracle's quests are for rank 4; s1144 plays the ranks" }],
+  prepare: (ctx, c) => toughen(ctx, c, 5), // Nammu's smugglers, Berandas and the Rotheran arena are hostile
   steps: [
     { move: 'lalatia' },
     { talk: LALATIA, topic: "oracle's quests", expectInfo: '113162436914361914', choices: [{ n: 5, expectInfo: '75269684659829701' }, { n: 1, expectInfo: '144639881200232761' }], reaches: ['ic24_oraclequest', 1] },
@@ -79,7 +80,7 @@ export const SPEC = {
     // A alone takes the line on: the ring, the boots, Adusamsi, Urjorad.
     { seam: 'item', id: 'ring_wind_unique', n: 1, who: 'a', why: "Adibael's and Arantamo's riddle and the Ring of the Wind's cave are not played" },
     { move: 'lalatia', who: 'a' },
-    { talk: LALATIA, topic: 'ring in darkness', expectInfo: '25464265042993915866', choices: [{ n: 1, expectInfo: '17084184652631026127' }], reaches: ['ic25_jonhawker', 50], who: 'a' },
+    { talk: LALATIA, topic: 'ring in darkness', expectInfo: '186405935283923376', choices: [{ n: 3, expectInfo: '12934243098927089' }], reaches: ['ic25_jonhawker', 50], who: 'a' },
     { talk: LALATIA, expectInfo: '1146100011578214580', reaches: ['ic26_amanin', 1], who: 'a' },
     { move: 'ama', who: 'a' },
     { seam: 'quest', quest: 'ic26_amanin_free', stage: 1, who: 'a', why: "Ama Nin's unscrolled first answer is the one Jon Hawker's played above" },
@@ -87,7 +88,7 @@ export const SPEC = {
       takes: [['sc_divineintervention', 1]], gets: [['maras_skirt', 1], ['maras_blouse', 1]], who: 'a' },
     { seam: 'item', id: 'boots_apostle_unique', n: 1, who: 'a', why: "the boots' tomb is not played" },
     { move: 'lalatia', who: 'a' },
-    { talk: LALATIA, expectInfo: '198323177026642626', reaches: ['ic26_amanin', 50], who: 'a' },
+    { talk: LALATIA, expectInfo: '11425140572559723664', reaches: ['ic26_amanin', 60], who: 'a' },
     { talk: LALATIA, expectInfo: '844813578620715410', reaches: ['ic27_oracle', 1], who: 'a' },
     { move: 'adusamsi', who: 'a' },
     { talk: ADU, expectInfo: '1341589332622117393', reaches: ['ic27_oracle_a', 10], who: 'a' },

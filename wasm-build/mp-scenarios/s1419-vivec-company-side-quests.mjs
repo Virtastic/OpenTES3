@@ -11,23 +11,23 @@
 // chooses, finds the SAME object still there, takes it, and both are paid 700 gold by Bolrin on
 // their own. (2) Out of step: A alone returns the shipment (EB_Shipment 40, 1500 gold), the ring
 // (EB_DeadMen 60, three cure potions) and the price list (EB_TradeSpy 50); B holds each errand at the
-// stage it took (10, 20, 30) and has none of A's gold, potions or Mercantile.
+// stage it took (20, 30, 30) and has none of A's gold, potions or Mercantile.
 // The ids, read from Morrowind.esm (pinned by server/test/s1419plan.test.ts):
 //   EB_Clients: Bolrin (East Empire Company Hall) "further assistance" 9805145802245724869:
 //     EB_Clients 10; "information gathering" 9339268071503329448 offers 1 / 2 and writes 20; choice
 //     1 = 75616167195688800: EB_Clients 30 and bk_clientlist->enable; the hand-in 1169290472039916356
 //     (holds the list, EB_Clients 30): 50, 700 gold.
 //   EB_Shipment: Alarvyne (Vivec St. Delyn Glassworker's Hall) "dwarven limeware"
-//     13414303251953815124 offers 1 / 2: EB_Shipment 10; 249493202032721949 (EB_Shipment 20, 5 bowls
+//     13414303251953815124 offers 1 / 2; choice 1 = 32753167563088719719: EB_Shipment 20; 249493202032721949 (EB_Shipment 20, 5 bowls
 //     and 5 cups): 40, 1500 gold, the pieces taken.
 //   EB_DeadMen: Moroni Uvelas (St. Olms Brewers and Fishmongers Hall) "latest rumors"
 //     20129319702329227564: EB_DeadMen 10; "gone missing" 2442624470239911961: 20 and corprus_stalker_danar
-//     enabled; 1679304871480331162 (EB_DeadMen 50, Danar's ring): 60, three p_cure_common_s.
+//     enabled; choice 1 = 34521107320161656: 30; 1679304871480331162 (EB_DeadMen 50, Danar's ring): 60, three p_cure_common_s.
 //   EB_TradeSpy: Mevure Hlen (St. Olms Tailors and Dyers Hall) "prices are a bit high"
 //     28009251562031024030: EB_TradeSpy 10; "bureaucracy" 2224711222298521084 offers 1 / 2 and writes
 //     20; choice 1 = 17877397124430647: 30; "setting the prices" 21438159911183310319 (holds the
 //     letter): 50, Mercantile +2.
-// SEAMS (logged): Alarvyne's EB_Shipment 20 and the dwarven bowls and cups (the Company ship's cargo
+// SEAMS (logged): the dwarven bowls and cups (the Company ship's cargo
 // hold is not played), Danar's ring and EB_DeadMen 50 (danarscript: the corprus stalker is not
 // fought), Mevure's price list bk_letterfromllaalam2 (Llaalam's chest key is not played).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: "bk_clientlist"->enable is the engine's own local enable
@@ -35,8 +35,9 @@
 // at (559,-276,-52), 60 u from the spot placed here.
 // RETAIL DATA + managed peer + TEST_HOOKS (bot:, takeref:, give:, quest:, topic:). Unrun at commit time.
 import assert from 'node:assert/strict';
-import { STEP, countOf } from './_journey.mjs';
+import { STEP, countOf, toughen } from './_journey.mjs';
 import { bot } from './_dialogue.mjs';
+import { localsOf } from './_mwread.mjs';
 import { runChain } from './_chain2p.mjs';
 
 export const managedPeer = true;
@@ -45,8 +46,11 @@ export const timeoutMs = 60 * 60_000;
 
 const LIST = 'bk_clientlist', BOLRIN = 'bolrin';
 
-/** What `takeref:` finds for the list near `c`: { none } when no enabled copy, else { rec, id }. */
+/** What `takeref:` finds for the list near `c`: { none } when no enabled copy, else { rec, id }.
+ *  takeref: activates a disabled copy too, so the list's own state is read first (lscript:). */
 async function lookFor(c, aim) {
+  const st = await localsOf(c, LIST);
+  if (!st.present || st.enabled !== true) return { none: st.present ? 'disabled' : 'no ref' };
   await c.eval("if (window.omw.state) window.omw.state.takeRef = ''; 1");
   await c.cmd(`takeref:${aim ? `#${aim}` : LIST}`);
   await c.waitFor('(window.omw.state.takeRef||"") !== ""', STEP, `${c.name}: takeref: looked for ${LIST}`);
@@ -76,6 +80,7 @@ export const SPEC = {
     mevure: { npc: 'mevure hlen', cell: 'Vivec, St. Olms Tailors and Dyers Hall', x: 284, y: 192, z: -96 },
   },
   quests: ['eb_clients', 'eb_shipment', 'eb_deadmen', 'eb_tradespy'],
+  prepare: (ctx, c) => toughen(ctx, c, 4), // clientScript: a Hunger attacks whoever picks the list up
   steps: [
     // EB_Clients: the book is enabled for the chooser only.
     { talk: BOLRIN, topic: 'further assistance', expectInfo: '9805145802245724869', reaches: ['eb_clients', 10] },
@@ -104,14 +109,13 @@ export const SPEC = {
     }, log: "B chose, found the SAME object A took still there, and took it" },
     { talk: BOLRIN, topic: 'information gathering', expectInfo: '1169290472039916356', reaches: ['eb_clients', 50], gets: [['gold_001', 700]], who: 'b', at: 'bolrin' },
     // EB_Shipment: both take it, A alone returns it.
-    { talk: 'alarvyne indalas', topic: 'dwarven limeware', expectInfo: '13414303251953815124', choices: [{ n: 1 }], reaches: ['eb_shipment', 10], at: 'alarvyne' },
-    { seam: 'quest', quest: 'eb_shipment', stage: 20, who: 'a', why: "the Company ship's cargo hold is not played" },
+    { talk: 'alarvyne indalas', topic: 'dwarven limeware', expectInfo: '13414303251953815124', choices: [{ n: 1, expectInfo: '32753167563088719719' }], reaches: ['eb_shipment', 20], at: 'alarvyne' },
     { seam: 'item', id: 'misc_lw_bowl', n: 5, who: 'a', why: 'the dwarven limeware from the hold' },
     { seam: 'item', id: 'misc_lw_cup', n: 5, who: 'a', why: 'the dwarven limeware from the hold' },
     { talk: 'alarvyne indalas', topic: 'dwarven limeware', expectInfo: '249493202032721949', reaches: ['eb_shipment', 40], gets: [['gold_001', 1500]], takes: [['misc_lw_bowl', 5], ['misc_lw_cup', 5]], who: 'a' },
     // EB_DeadMen
     { talk: 'moroni uvelas', topic: 'latest rumors', expectInfo: '20129319702329227564', reaches: ['eb_deadmen', 10], at: 'moroni' },
-    { talk: 'moroni uvelas', topic: 'gone missing', expectInfo: '2442624470239911961', choices: [{ n: 1 }], reaches: ['eb_deadmen', 20] },
+    { talk: 'moroni uvelas', topic: 'gone missing', expectInfo: '2442624470239911961', choices: [{ n: 1, expectInfo: '34521107320161656' }], reaches: ['eb_deadmen', 30] },
     { seam: 'quest', quest: 'eb_deadmen', stage: 50, who: 'a', why: 'danarscript writes 50 when the corprus stalker is dead' },
     { seam: 'item', id: 'common_ring_danar', n: 1, who: 'a', why: "Danar's ring" },
     { talk: 'moroni uvelas', topic: 'gone missing', expectInfo: '1679304871480331162', reaches: ['eb_deadmen', 60], gets: [['p_cure_common_s', 3]], who: 'a' },
@@ -119,7 +123,7 @@ export const SPEC = {
     { talk: 'mevure hlen', topic: 'prices are a bit high', expectInfo: '28009251562031024030', reaches: ['eb_tradespy', 10], at: 'mevure' },
     { talk: 'mevure hlen', topic: 'bureaucracy', expectInfo: '2224711222298521084', choices: [{ n: 1, expectInfo: '17877397124430647' }], reaches: ['eb_tradespy', 30] },
     { seam: 'item', id: 'bk_letterfromllaalam2', n: 1, who: 'a', why: "Llaalam's price list from J'Zhirr's chest is not fetched" },
-    { talk: 'mevure hlen', topic: 'setting the prices', expectInfo: '21438159911183310319', reaches: ['eb_tradespy', 50], who: 'a', log: "A returned all three errands; B holds them at 10, 20 and 30" },
+    { talk: 'mevure hlen', topic: 'setting the prices', expectInfo: '21438159911183310319', reaches: ['eb_tradespy', 50], who: 'a', log: "A returned all three errands; B holds them at 20, 30 and 30" },
   ],
   pass: "A and B each had Bolrin's client list enabled by their own choice (B found none before it chose, then the same object), and A alone returned the shipment, Danar's ring and the price list, through the record and a relog",
 };

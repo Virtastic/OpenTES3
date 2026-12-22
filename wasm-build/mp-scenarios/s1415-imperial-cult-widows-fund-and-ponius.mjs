@@ -21,15 +21,15 @@
 //     500 gold, six scrolls, +reputation.
 //   IC14: Iulus's greeting 1819715222267013184 (IC13 >= 50): IC14 1. Ponius (East Empire Company Hall)
 //     "1000-drake pledge" 2582528093292722917 offers 1 / 2; choice 1 = 6155188911816721183: IC14 15.
-//     "embezzled funds" 31925192002227225729: IC14 18. A, with 2500 gold held and IC14 30:
-//     29024120551773714549 offers 1-5; choice 3 = 147051320712081932: IC14 40, takes 1000 gold. "1000-drake
+//     "embezzled funds" 31925192002227225729: IC14 18. A, with 2500 gold held at IC14 18 (at 30 the first
+//     line is 421511149259335146, "Thank you for your help"): 29024120551773714549 offers 1-5; choice 3 = 147051320712081932: IC14 40, takes 1000 gold. "1000-drake
 //     pledge" 24327223743162511959 (IC14 >= 30): IC14 45, +1000 gold. The report 2759312837269722099
 //     (1000 gold held) offers 3; choice 3 = 15148161051608012942: IC14 50, takes 1000 gold,
 //     zenithar_whispers, +5.
-// SEAMS (logged): 100 gold for the join (real), IC12_dinner 50 (s1414's), IC13_slave 1 (the
-// escort of the slave Inorra out of the Caldera mine is not played), 500 gold for the report, IC14
-// 30 (Mossanon's chase through Sadrith Mora is not played) and 2500 gold (what Mossanon's hoard
-// would have been).
+// SEAMS (logged): 100 gold for the join (real), IC_8 to IC12 50 (s1143's and s1414's: Iulus offers the
+// first one not taken, before IC13), IC13_slave 1 (the
+// escort of the slave Inorra out of the Caldera mine is not played), 500 gold for the report and
+// 2500 gold (Mossanon's chase through Sadrith Mora is not played: what his hoard would have been).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Cunius and Ponius stand at their placed spots; at IC14
 // 18 Ponius's first matching line for "embezzled funds" with 2500 gold held is the menu above.
 // RETAIL DATA + managed peer + TEST_HOOKS (bot:, give:, quest:, topic:). Unrun at commit time.
@@ -57,11 +57,12 @@ export const SPEC = {
     cunius: { npc: CUNIUS, cell: "Caldera, Governor's Hall", x: 14, y: 302, z: -116 },
     ponius: { npc: PONIUS, cell: 'Ebonheart, East Empire Company Hall', x: 1151, y: 310, z: 14 },
   },
-  quests: ['ic12_dinner', 'ic13_slave', 'ic13_rich', 'ic14_ponius'],
+  quests: ['ic_8_nord_alms', 'ic9_argonian_alms', 'ic10_buckmoth_alms', 'ic11_shirt', 'ic12_dinner', 'ic13_slave', 'ic13_rich', 'ic14_ponius'],
   joins: [{ faction: 'imperial cult', npc: 'lalatia varian', steps: [{ topic: 'join the imperial cult' }, { choice: 1 }] }],
   prepare,
   steps: [
-    { seam: 'quest', quest: 'ic12_dinner', stage: 50, why: "the dinner's brandy is s1414's" },
+    { seam: 'quest', quest: 'ic_8_nord_alms', stage: 50, why: "the Skyrim Mission's four Nords are s1143's" },
+    ...['ic9_argonian_alms', 'ic10_buckmoth_alms', 'ic11_shirt', 'ic12_dinner'].map((quest) => ({ seam: 'quest', quest, stage: 50, why: "the almoner chain is s1414's" })),
     { move: 'iulus' },
     { talk: IULUS, expectInfo: '2523525199523931301', reaches: ['ic13_rich', 1] },
     { move: 'cunius' },
@@ -80,8 +81,7 @@ export const SPEC = {
     { move: 'ponius' },
     { talk: PONIUS, topic: '1000-drake pledge', expectInfo: '2582528093292722917', choices: [{ n: 1, expectInfo: '6155188911816721183' }], reaches: ['ic14_ponius', 15] },
     { talk: PONIUS, topic: 'embezzled funds', expectInfo: '31925192002227225729', reaches: ['ic14_ponius', 18] },
-    { seam: 'quest', quest: 'ic14_ponius', stage: 30, who: 'a', why: "Mossanon's chase through Sadrith Mora is not played" },
-    { seam: 'item', id: 'gold_001', n: 2500, who: 'a', why: "the hoard Mossanon would have held" },
+    { seam: 'item', id: 'gold_001', n: 2500, who: 'a', why: "the hoard Mossanon would have held (his chase through Sadrith Mora is not played)" },
     { talk: PONIUS, topic: 'embezzled funds', expectInfo: '29024120551773714549', choices: [{ n: 3, expectInfo: '147051320712081932' }], reaches: ['ic14_ponius', 40],
       takes: [['gold_001', 1000]], who: 'a' },
     { talk: PONIUS, topic: '1000-drake pledge', expectInfo: '24327223743162511959', reaches: ['ic14_ponius', 45], gets: [['gold_001', 1000]], who: 'a', log: "Ponius paid A's pledge; B holds IC14 at 18" },

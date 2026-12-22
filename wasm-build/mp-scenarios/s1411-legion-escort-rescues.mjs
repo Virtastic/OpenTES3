@@ -31,6 +31,7 @@
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: each NPC stands where placed in its cell; "get me out"
 // and "travel together" offer the same menu to the second character after the first has said Follow.
 // RETAIL DATA + managed peer + TEST_HOOKS (bot:, faction:, give:, quest:, mwscript:, topic:). Unrun at commit time.
+import { toughen } from './_journey.mjs';
 import { legionDress, runChain } from './_chain2p.mjs';
 
 export const managedPeer = true;
@@ -50,6 +51,7 @@ export const SPEC = {
   quests: ['il_gnisisblight', 'il_rescuepilgrim', 'il_rescueragash'],
   joins: [{ faction: 'imperial legion', seam: 1, why: "Darius's join is s482's" }],
   dress: legionDress,
+  prepare: (ctx, c) => toughen(ctx, c, 2), // Arvs-Drelen's rats and skeletons against a 35-health character
   steps: [
     { seam: 'quest', quest: 'il_gnisisblight', stage: 100, why: "the blight line before the rescues is the matrix's" },
     { talk: 'general darius', topic: 'madura seran', expectInfo: '28202294273180732340', reaches: ['il_rescuepilgrim', 10] },
