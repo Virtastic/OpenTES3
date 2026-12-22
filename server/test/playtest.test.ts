@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-159: the pure half of s995 (the agent-run playtest), wasm-build/playtest.mjs, without a
 // browser. The party layout and knobs; the credit rules it restates REPLAYED THROUGH THE SERVER'S
-// OWN Quests + HelperRewards (wired as server.ts wires them, s198-stage-plan's way), so a rule
-// changed on the server without playtest.mjs changing fails here in a second instead of reading as
-// a playtest finding two hours into a run; the kill, revive and fare rules; the GPU guard; the log
-// classification; the verdict and the report.
+// OWN Quests + HelperRewards (creditserver.ts: every table-backed field server.ts wires), and with the
+// retail data over every quest and every stage a member can stand at, so a rule changed on the server
+// without playtest.mjs changing fails here in a second instead of reading as a playtest finding two
+// hours into a run; the kill, revive and fare rules; the GPU guard; the log classification; the
+// verdict and the report.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,15 +14,12 @@ import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Quests, PARTY_CREDIT_AFK_MS } from '../src/core/quests';
-import { HelperRewards, HELPER_GOLD, MENTOR_BONUS_GOLD, HELPER_DAILY_CAP, REVIVE_GOLD, REVIVE_CREDIT_MS } from '../src/core/helperrewards';
+import { PARTY_CREDIT_AFK_MS } from '../src/core/quests';
+import { HELPER_GOLD, MENTOR_BONUS_GOLD, HELPER_DAILY_CAP, REVIVE_GOLD, REVIVE_CREDIT_MS } from '../src/core/helperrewards';
 import { MENTOR_MIN_LEVEL, NOVICE_MAX_LEVEL } from '../src/core/chat';
 import { cellsVisible as serverCellsVisible } from '../src/core/movement';
 import { buildEffectTables } from '../src/phase/effectcheck';
-import { PlayerStore } from '../src/persist/playerstore';
-import { CellStore } from '../src/persist/cellstore';
-import type { Player, Roster } from '../src/core/players';
-import { tmpDataDir } from './helpers';
+import { creditServer, tableCtx } from './creditserver';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const WB = join(ROOT, 'wasm-build');
@@ -75,69 +73,33 @@ test('playtest: the default layout has every role of the ticket, and the knobs c
 });
 
 // ---------------------------------------------------------------- the credit rules, replayed
-const STAGES: Record<string, number[]> = { fg_rathunt: [10, 50, 100, 105, 110], mg_bcshrooms: [10, 100], ms_lookout: [10, 20, 30, 40, 100] };
-
-/** A party wired as server.ts wires Quests + HelperRewards with the tables loaded. */
-function world(labels: string[], levels: Record<string, number> = {}) {
-  const dir = tmpDataDir();
-  const players = new PlayerStore(dir, 'w1');
-  const cells = new CellStore(dir);
-  const list: Player[] = [];
-  for (const acct of labels) {
-    list.push({ id: list.length + 1, name: acct, accountKey: acct, charId: acct, rank: 0, inWorld: true, cellKey: 'balmora, guild of fighters',
-      lastInputAt: Date.now(), peer: { sendEvent: () => undefined } } as unknown as Player);
-  }
-  const gold: Record<string, number> = Object.fromEntries(labels.map((l) => [l, 0]));
-  const helper = new HelperRewards({
-    now: () => Date.now(), levelOf: (p) => levels[p.name] ?? 1, mentorOk: () => true,
-    give: (p, n) => { gold[p.name] = (gold[p.name] ?? 0) + n; }, ledger: () => undefined,
-  });
-  const stages = buildEffectTables({ stages: {} }, Object.fromEntries(Object.entries(STAGES).map(([q, s]) => [q, { stages: s }]))).questStages;
-  const quests = new Quests({
-    roster: { inWorld: () => list, activeForAccount: (k: string) => list.find((p) => p.accountKey === k) } as unknown as Roster,
-    cells, players, regressAllowed: () => false,
-    partyMembers: () => labels,
-    partyCreditRule: () => 'adjacent',
-    helperReward: (w, h, q, i) => void helper.reward(w, h, q, i),
-    questStages: (q) => stages.get(q) ?? [],
-  });
-  const by = (l: string) => list.find((p) => p.name === l)!;
-  const entry = (questId: string, index: number) => new Map<string, unknown>([['questId', questId], ['index', index]]) as never;
-  return {
-    gold, by,
-    setJournal: (acct: string, q: string, idx: number) => players.update(acct, (d) => { (d.journal ??= {})[q] = idx; }),
-    stageOf: (acct: string, q: string) => players.getCached(acct)?.journal?.[q],
-    /** `writer`'s own client reports `idx`: what each member's journal and gold did. */
-    write(writer: string, q: string, idx: number) {
-      const g0 = { ...gold };
-      quests.handleEvent(by(writer), 'JournalEntry', entry(q, idx));
-      return Object.fromEntries(labels.map((l) => [l, { stage: players.getCached(l)?.journal?.[q], goldDelta: gold[l]! - g0[l]!, told: false }]));
-    },
-    close: async () => { await players.close(); await cells.close(); },
-  };
-}
+/** The two contracts and s198's ms_lookout, as rows of phase-quests.json. */
+const rowsOf = async (): Promise<Any> => ({ ...(await lib()).QUESTS, ms_lookout: { stages: [10, 20, 30, 40, 100] } });
+type World = ReturnType<typeof creditServer>;
+const world = async (labels: string[], levels: Record<string, number> = {}): Promise<World> => creditServer(labels, buildEffectTables({ stages: {} }, await rowsOf()), { levels });
 
 /** The playtest's expectation for one write, from the same world's state, judged against it. */
-async function sameAsServer(w: ReturnType<typeof world>, ledger: Any, writer: string, q: string, idx: number, labels: string[], tag: string, levels: Record<string, number> = {}) {
+async function sameAsServer(w: World, ledger: Any, writer: string, q: string, idx: number, labels: string[], tag: string, levels: Record<string, number> = {}) {
   const { expectWrite, judgeWrite } = await lib();
-  const members = labels.map((l) => ({ label: l, cell: w.by(l).cellKey, stage: w.stageOf(l, q), level: levels[l] ?? 1, inWorld: (w.by(l) as Any).inWorld !== false,
+  const members = labels.map((l) => ({ label: l, cell: w.by(l).cellKey, stage: w.stageOf(l, q), factions: w.factionsOf(l), level: levels[l] ?? 1, inWorld: (w.by(l) as Any).inWorld !== false,
     present: Date.now() - Number((w.by(l) as Any).lastInputAt) <= PARTY_CREDIT_AFK_MS }));
-  const rows = expectWrite({ quest: q, idx, stages: STAGES[q], writer: members.find((m) => m.label === writer), members, ledger });
+  const rows = expectWrite({ quest: q, idx, row: (await rowsOf())[q], writer: members.find((m) => m.label === writer), members, ledger });
   const observed = w.write(writer, q, idx);
-  // Told (the chat line) is the server's ChatMessage, not modelled by this stub: a gap row's told is
-  // checked by its own assertion below; judge the stage and the gold here.
-  for (const r of rows) if (r.told) observed[r.label]!.told = true;
   const checks = judgeWrite(q, idx, rows, observed);
   for (const c of checks) assert.ok(c.ok, `${tag}: ${c.id}: ${c.why}`);
+  for (const r of rows.filter((x: Any) => x.label !== writer)) {
+    assert.deepEqual([observed[r.label]!.items, observed[r.label]!.rep], [r.gives?.items ?? {}, r.gives?.rep ?? {}], `${tag} ${r.label}: the items and the reputation the credit brings`);
+  }
   return rows;
 }
 
 test('playtest: p1\'s Fighters Guild run (lead from 0, ahead at 105, behind at 10, fresh) is what the server credits', opts, async () => {
   const { createLedger } = await lib();
   const L = ['p1-lead', 'p1-ahead', 'p1-behind', 'p1-fresh'];
-  const w = world(L);
+  const w = await world(L);
   w.setJournal('p1-ahead', 'fg_rathunt', 105);
   w.setJournal('p1-behind', 'fg_rathunt', 10);
+  for (const l of L) w.join(l, 'fighters guild');
   const ledger = createLedger();
   const kinds: string[][] = [];
   for (const idx of [10, 50, 100, 105]) kinds.push((await sameAsServer(w, ledger, 'p1-lead', 'fg_rathunt', idx, L, `fg ${idx}`)).map((r: Any) => r.kind));
@@ -154,13 +116,12 @@ test('playtest: p1\'s Fighters Guild run (lead from 0, ahead at 105, behind at 1
   const after = await sameAsServer(w, ledger, 'p1-fresh', 'fg_rathunt', 10, L, 'fresh takes');
   assert.deepEqual(after.map((r: Any) => r.kind), ['writer', 'helper', 'helper', 'helper'], 'everyone else is at or past 10');
   assert.equal(w.stageOf('p1-fresh', 'fg_rathunt'), 10);
-  await w.close();
 });
 
 test('playtest: a member with a gap, one in another cell, one away from the keyboard, and a repeat stage', opts, async () => {
   const { createLedger } = await lib();
   const L = ['a', 'gap', 'far', 'afk', 'next'];
-  const w = world(L);
+  const w = await world(L);
   w.setJournal('gap', 'fg_rathunt', 10);
   w.setJournal('far', 'fg_rathunt', 50);
   w.setJournal('afk', 'fg_rathunt', 50);
@@ -178,38 +139,35 @@ test('playtest: a member with a gap, one in another cell, one away from the keyb
   const again = await sameAsServer(w, ledger, 'a', 'fg_rathunt', 100, L, 'repeat');
   assert.deepEqual([again[1].kind, again[1].gold], ['gap', 0], 'the gap member is not paid twice for one stage');
   assert.deepEqual([again[4].kind, again[4].gold], ['helper', HELPER_GOLD], 'the member credited to 100 is now at it: a helper');
-  await w.close();
 });
 
 test('playtest: a stage the quest does not have is credited to nobody; mentors and the daily cap', opts, async () => {
   const { createLedger, expectWrite } = await lib();
   const L = ['a', 'b'];
-  const w = world(L, { b: 12 });
+  const w = await world(L, { b: 12 });
   const ledger = createLedger();
   const unreal = await sameAsServer(w, ledger, 'a', 'ms_lookout', 50, L, 'unreal');
   assert.equal(unreal[1].kind, 'unreal');
-  await w.close();
-  const w2 = world(L, { b: 12 });
+  const w2 = await world(L, { b: 12 });
   const mentor = await sameAsServer(w2, createLedger(), 'a', 'ms_lookout', 10, L, 'mentor', { b: 12 });
   assert.deepEqual([mentor[1].kind, mentor[1].gold], ['helper-mentor', HELPER_GOLD + MENTOR_BONUS_GOLD], 'a level 12 helping a level 1');
-  await w2.close();
   // The cap, on the pure side: 15 stages at 40 is 600; the 16th pays nothing.
   const cap = createLedger();
   let paid = 0;
   for (let i = 1; i <= 16; i++) {
-    const r = expectWrite({ quest: 'x', idx: i, stages: [], writer: { label: 'w', cell: 'c' }, members: [{ label: 'w', cell: 'c' }, { label: 'h', cell: 'c' }], ledger: cap });
+    const r = expectWrite({ quest: 'x', idx: i, row: {}, writer: { label: 'w', cell: 'c' }, members: [{ label: 'w', cell: 'c' }, { label: 'h', cell: 'c' }], ledger: cap });
     paid += r[1].gold;
     if (i === 16) assert.equal(r[1].kind, 'helper-capped');
   }
   assert.equal(paid, HELPER_DAILY_CAP);
-  const m = expectWrite({ quest: 'x', idx: 1, stages: [], writer: { label: 'w', cell: 'c', level: 1 }, members: [{ label: 'w', cell: 'c' }, { label: 'h', cell: 'c', level: 10 }], ledger: createLedger() });
+  const m = expectWrite({ quest: 'x', idx: 1, row: {}, writer: { label: 'w', cell: 'c', level: 1 }, members: [{ label: 'w', cell: 'c' }, { label: 'h', cell: 'c', level: 10 }], ledger: createLedger() });
   assert.deepEqual([m[1].kind, m[1].gold], ['helper-mentor', HELPER_GOLD + MENTOR_BONUS_GOLD]);
 });
 
 test('playtest: p2\'s Mages Guild run (outside, fresh; then both take it themselves)', opts, async () => {
   const { createLedger } = await lib();
   const L = ['p2-lead', 'p2-outside', 'p2-fresh'];
-  const w = world(L);
+  const w = await world(L);
   const ledger = createLedger();
   for (const idx of [10, 100]) {
     const rows = await sameAsServer(w, ledger, 'p2-lead', 'mg_bcshrooms', idx, L, `mg ${idx}`);
@@ -221,7 +179,104 @@ test('playtest: p2\'s Mages Guild run (outside, fresh; then both take it themsel
   assert.deepEqual(f.map((r: Any) => r.kind), ['writer', 'helper', 'helper'], 'and when fresh takes it, the leader and outside (at 10) are helpers');
   assert.equal(w.stageOf('p2-outside', 'mg_bcshrooms'), 10);
   assert.equal(w.stageOf('p2-fresh', 'mg_bcshrooms'), 10);
-  await w.close();
+});
+
+test('playtest: in step with the writer is credited, really behind is a gap, the other answer is the member\'s own (471, 503, 094)', opts, async () => {
+  const { creditRule, creditGives } = await lib();
+  const row = { stages: [1, 2, 5, 12, 14, 18, 20, 22], branches: [18, 20, 22], unwritten: [20], choices: [[12, 14]], chains: { 18: [22], 20: [22] }, items: { 14: { a: 1, gold_001: 200 } }, standing: { 14: { join: ['blades'] }, 18: { rep: { blades: 5 } } } };
+  const at = (have: number, idx: number, was?: number): string => { const r = creditRule(row, have, idx, was); return [r.kind, ...r.skipped].join(' '); };
+  assert.equal(at(1, 14, 1), 'credit', 'stood where the writer stood: the optional talks between are skipped by neither');
+  assert.equal(at(5, 14, 1), 'credit', 'past where the writer stood');
+  assert.equal(at(1, 14, 5), 'gap 2 5 12', 'the writer had gone on');
+  assert.equal(at(1, 14), 'gap 2 5 12', 'a writer who never had the quest proves nothing');
+  assert.equal(at(12, 14, 1), 'own', 'the other answer of the same choice');
+  assert.equal(at(12, 18, 14), 'gap 14');
+  assert.equal(at(18, 22, 18), 'credit', 'an ending that goes on; nothing in the game writes 20');
+  assert.equal(at(18, 20, 18), 'own', 'one ending is never turned into another');
+  assert.deepEqual(creditGives(row, 14, []), { items: { a: 1 }, join: ['blades'], rep: {} }, 'never gold');
+  assert.deepEqual([creditGives(row, 14, ['blades']).join, creditGives(row, 18, []).rep, creditGives(row, 18, ['blades']).rep], [[], {}, { blades: 5 }], 'reputation for members only');
+});
+
+test('playtest: the test server wires every quest-table field of server.ts\'s Quests', () => {
+  const src = readFileSync(join(import.meta.dirname, '..', 'src', 'server.ts'), 'utf8').split('\n');
+  const from = src.findIndex((l) => /new Quests\(\{/.test(l)), end = src.findIndex((l, i) => i > from && /^ {2}\}\);/.test(l));
+  assert.ok(from > 0 && end > from, 'server.ts builds its Quests');
+  const used = new Set<string>();
+  let field = '';
+  for (const l of src.slice(from + 1, end)) {
+    field = /^ {4}(\w+)[:(,]/.exec(l)?.[1] ?? field;
+    if (l.includes('contentTable.effectTables')) used.add(field);
+  }
+  // Not party credit: the refs a stage enables in the world.
+  for (const f of ['stageReached', 'scriptsStarted', 'journalJoined']) used.delete(f);
+  assert.ok(used.has('choiceBetween') && used.has('unwrittenStage') && used.size >= 20, `the fields read off server.ts: ${[...used].join(' ')}`);
+  const wired = new Set(Object.keys(tableCtx(buildEffectTables({ stages: {} }, {}))));
+  assert.deepEqual([...used].filter((f) => !wired.has(f)), [], 'add these to creditserver.ts tableCtx, and their rule to playtest.mjs creditRule');
+});
+
+// ---------------------------------------------------------------- the retail quests
+const ESMS = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => join(MWDATA, f));
+const retail = existsSync(LIB) && ESMS.every((f) => existsSync(f)) ? {} : { skip: 'no retail data (play/mwdata or MWDATA_DIR)' };
+let scanned: Promise<Any> | undefined;
+const tablesOf = (): Promise<Any> => (scanned ??= import('../tools/scan-quests.mjs' as string).then((m: Any) => { const t = m.scan(ESMS); return { quests: t.quests, tables: buildEffectTables(t.refEffects, t.quests) }; }));
+/** What a write of `idx` by A (at `was`) did to B (at `have`), as the kind the model names. */
+const kindOf = (w: World, q: string, was: number | undefined, have: number, idx: number): { kind: string; seen: Any } => {
+  w.setJournal('A', q, was); w.setJournal('B', q, have);
+  const seen = w.write('A', q, idx).B!;
+  return { kind: seen.stage === idx ? 'credit' : seen.told ? 'gap' : 'own', seen };
+};
+/** `fn` with the server's log lines kept off stdout (one per write). */
+const quiet = <T>(fn: () => T): T => { const write = process.stdout.write; process.stdout.write = (() => true) as never; try { return fn(); } finally { process.stdout.write = write; } };
+
+test('playtest: the restated rule is the server\'s for every quest and every stage a member and the writer can stand at', retail, async () => {
+  const { creditRule, creditGives } = await lib();
+  const { quests, tables } = await tablesOf();
+  const bad: string[] = [], kinds: Record<string, number> = {};
+  let n = 0;
+  quiet(() => {
+    for (const [q, row] of Object.entries(quests) as Array<[string, Any]>) {
+      for (const idx of row.stages) for (const have of row.stages.filter((s: number) => s < idx)) for (const was of [undefined, ...row.stages.filter((s: number) => s < idx)]) {
+        const w = creditServer(['A', 'B'], tables);
+        const want = creditRule({ ...row, stages: tables.questStages.get(q) }, have, idx, was), { kind, seen } = kindOf(w, q, was, have, idx);
+        const gives = want.kind === 'credit' ? creditGives(row, idx, []) : { items: {}, join: [], rep: {} };
+        n++; kinds[want.kind] = (kinds[want.kind] ?? 0) + 1;
+        if (kind !== want.kind) bad.push(`${q} B ${have}, A ${was ?? '-'} -> ${idx}: the server ${kind}, the model ${want.kind}`);
+        else if (JSON.stringify([seen.items, [...seen.factions]]) !== JSON.stringify([gives.items, [...gives.join].sort()])) bad.push(`${q} ${idx}: gives ${JSON.stringify([seen.items, seen.factions])}, the model ${JSON.stringify([gives.items, gives.join])}`);
+      }
+    }
+  });
+  assert.equal(bad.length, 0, `${bad.length} of ${n}: ${bad.slice(0, 6).join('; ')}`);
+  assert.ok(n > 10_000 && kinds.credit! > 0 && kinds.gap! > 0 && kinds.own! > 0, `${n} writes judged: ${JSON.stringify(kinds)}`);
+});
+
+test('playtest: every party scenario expects the credit the server gives', retail, async () => {
+  const { tables } = await tablesOf();
+  // scenario, quest, where A stood (null: never on it), where B stands, what A writes, what the scenario waits for.
+  const rows: Array<[string, string, number | null, number, number, string]> = [
+    ['s198', 'ms_lookout', 20, 30, 40, 'credit'], ['s406', 'ms_lookout', 30, 10, 40, 'gap'], ['s406', 'ms_lookout', 40, 40, 100, 'credit'],
+    ['s437', 'ms_lookout', 10, 10, 20, 'credit'], ['s437', 'fg_rathunt', 50, 10, 100, 'gap'],
+    ['s1162', 'mt_writsaren', 10, 10, 80, 'credit'], ['s1162', 'mt_writsaren', 10, 10, 90, 'credit'],
+    ['s1421', 'mt_writsaren', 80, 10, 100, 'gap'], ['s1421', 'mt_writsaren', 90, 10, 110, 'gap'],
+    ['s1702', 'tr_sothasil', 20, 20, 50, 'credit'], ['s1941', 'tr_sothasil', 50, 50, 70, 'credit'],
+    ['s1747', 'bm_stones', 50, 50, 60, 'credit'], ['s1747', 'bm_water', 70, 70, 100, 'credit'], ['s1749', 'tr_killgoblins', 10, 10, 20, 'credit'],
+  ];
+  const bad = quiet(() => rows.map(([s, q, was, have, idx, want]) => {
+    assert.ok(tables.questStages.get(q)?.includes(idx), `${s}: ${q} has no stage ${idx}`);
+    const { kind } = kindOf(creditServer(['A', 'B'], tables), q, was ?? undefined, have, idx);
+    return kind === want ? '' : `${s} ${q} B ${have}, A ${was ?? '-'} -> ${idx}: the server ${kind}, the scenario waits for ${want}`;
+  }).filter(Boolean));
+  assert.equal(bad.length, 0, bad.join('; '));
+});
+
+test('playtest: the fallback rows of s995 and s996 are the scanner\'s, field by field', retail, async () => {
+  const { QUESTS, CREDIT_FIELDS, questRows } = await lib();
+  const { MQ_QUESTS } = await import(pathToFileURL(join(WB, 'playtest-mq.mjs')).href) as Any;
+  const { quests } = await tablesOf();
+  assert.deepEqual([...questRows(QUESTS, quests).notes, ...questRows(MQ_QUESTS, quests).notes], []);
+  assert.deepEqual(questRows(QUESTS, null).rows.fg_rathunt, QUESTS.fg_rathunt, 'no tables: the restatement');
+  const live = questRows(QUESTS, { ...quests, fg_rathunt: { ...quests.fg_rathunt, stages: [10, 60], chains: undefined } });
+  assert.deepEqual([live.rows.fg_rathunt.stages, live.rows.fg_rathunt.chains, live.notes.length], [[10, 60], undefined, 2], 'the tables win, and it is said');
+  assert.ok(CREDIT_FIELDS.includes('clock') && !Object.keys(QUESTS).concat(Object.keys(MQ_QUESTS)).some((q) => quests[q].clock || quests[q].unlisted), 'no playtest quest has what the model leaves out: a day timer\'s stage (468), an unlisted one');
 });
 
 // ---------------------------------------------------------------- kills, revives, fares

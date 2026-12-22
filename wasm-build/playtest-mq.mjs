@@ -21,7 +21,7 @@
 //   Caius Cosades, "report to caius cosades" (A1_2 < 1, the package carried)
 //       26751152351377319357 "Perhaps you'll let me look at it?" choice 1 ->
 //       43741759216181215 takes the package, choice 3 -> 1987530856903725209: A1_1 14 and
-//       PCJoinFaction "Blades" (the writer's own: a party credit copies a journal, never a faction).
+//       PCJoinFaction "Blades" (a member credited 14 is joined too, finding 088).
 //   Caius, "orders" (A1_1 >= 14, level < 4)            2090431221919117613: A1_1 18 and 200 gold.
 //   Caius, "orders" (A1_1 >= 18)                       16539151961972116834 Choice "Continue" 1 ->
 //       14520215453172227671: A1_2_AntabolisInformant 1 (StartScript Sleepers).
@@ -39,12 +39,16 @@ export const SHROOMS = 'mg_bcshrooms';
 export const BLADES = 'blades';
 export const MAGES = 'mages guild';
 
-/** The stage lists as the scanner reads them from Morrowind.esm (phase-quests.json); the scenario
- *  uses the run's live tables when it has them and these only as the fallback. */
+/** What the scanner reads of the quests from Morrowind.esm (phase-quests.json; pinned field by field by
+ *  playtest-mq.test.ts); the scenario uses the run's live tables when it has them (playtest.mjs
+ *  questRows) and these only as the fallback. */
 export const MQ_QUESTS = Object.freeze({
-  [FIND]: { title: 'Report to Caius Cosades', stages: [1, 2, 5, 10, 11, 12, 14, 18, 20, 22], kind: 'main' },
-  [ANTABOLIS]: { title: 'Antabolis Informant', stages: [1, 5, 7, 10, 15, 20, 25], kind: 'main' },
-  [SHROOMS]: { title: PT_QUESTS[SHROOMS].title, stages: PT_QUESTS[SHROOMS].stages, kind: 'faction', faction: MAGES },
+  [FIND]: { title: 'Report to Caius Cosades', stages: [1, 2, 5, 10, 11, 12, 14, 18, 20, 22], kind: 'main', branches: [18, 20, 22], unwritten: [20],
+    choices: [[12, 14]], chains: { 18: [22], 20: [22] }, standing: { 14: { join: [BLADES] } },
+    items: { 1: { bk_a1_1_caiuspackage: 1, bk_a1_1_directionscaiuscosades: 1 }, 2: { bk_a1_1_elone_to_balmora: 1 } } },
+  [ANTABOLIS]: { title: 'Antabolis Informant', stages: [1, 5, 7, 10, 15, 20, 25], kind: 'main', branches: [20, 25], chains: { 20: [25] }, journey: [1],
+    items: { 15: { bk_a1_2_antabolistocosades: 1 }, 25: { misc_dwrv_ark_key00: 1 } } },
+  [SHROOMS]: { ...PT_QUESTS[SHROOMS], kind: 'faction', faction: MAGES },
 });
 
 export const ITEMS = Object.freeze({
@@ -60,16 +64,18 @@ export const MQ_PARTIES = Object.freeze([
   {
     id: 'm1', title: 'Seyda Neen party: a kill on the Bitter Coast, the captain, Caius, Hasphat, then the Mages Guild',
     start: 'seyda', roles: ['ahead', 'behind', 'outside', 'fresh'],
-    // p1's behind member still carries the package at A1_1 1: Caius's 14 would skip 2 5 10 11 12,
-    // so the leader's delivery is a GAP for it (helper gold, told to catch up); it catches up alone.
+    // m1's behind member stands at A1_1 1 with its own package, where the leader stands before Caius: the
+    // stages between are optional talks neither played, so the leader's 14 is CREDITED to it (finding 471)
+    // with the Blades (088). Its own package stays in its pack. It then takes A1_2 1 itself.
     behindMain: { [FIND]: 1 }, behindCarries: true,
   },
   {
     id: 'm2', title: 'Balmora party: the Mages Guild, a relog, then Caius and Hasphat',
     start: 'Balmora, Guild of Mages', roles: ['behind', 'fresh', 'outside', 'ahead'],
-    // p2's behind member said "No" to Caius after handing the package over (A1_1 12, written by
-    // INFO 2770528437160922231): 12 -> 14 -> 18 are adjacent, so it is CREDITED twice, and then
-    // takes A1_2 1 itself.
+    // m2's behind member said "No" to Caius after handing the package over (A1_1 12, written by
+    // INFO 2770528437160922231). "Yes" (14) is the other answer, its own to give (finding 094): not moved.
+    // The leader goes on to 18 from 14 and it is REALLY BEHIND: a GAP (helper gold, told to catch up).
+    // It then says "Yes" itself: at 12 Caius asks again, with no package to hand over.
     behindMain: { [FIND]: 12 }, behindCarries: false,
   },
 ]);
@@ -77,7 +83,7 @@ export const MQ_PARTIES = Object.freeze([
 export const ROLE_TEXT = Object.freeze({
   lead: 'leads; plays the main quest and the Mages Guild contract by real dialogue',
   ahead: 'ahead on both lines: A1_1 18 + A1_2 5 and a Blade; in the Mages Guild with the mushrooms done (100)',
-  behind: 'behind on both lines: the main quest short of Caius (m1: A1_1 1 with the package; m2: A1_1 12) and the mushrooms taken (MG 10)',
+  behind: 'behind on both lines: the main quest short of Caius (m1: A1_1 1 with the package, in step with its leader; m2: A1_1 12, told Caius No) and the mushrooms taken (MG 10)',
   fresh: 'in the Mages Guild, never started the contract; never on the main quest',
   outside: 'outside the Mages Guild and the Blades, on neither line',
 });
@@ -124,7 +130,7 @@ export function mqRoleState(party, role) {
 
 /** The layout: `parties` parties of `size`. Member 0 leads; the rest take the party's roles in
  *  order. Size 4 (the default): m1 lead + ahead + behind + outside, m2 lead + behind + fresh +
- *  outside: every role of the ticket, the behind role in both (a gap in m1, a credit in m2). */
+ *  outside: every role of the ticket, the behind role in both (a credit in m1, a gap in m2). */
 export function planMq({ parties = 2, size = 4 } = {}) {
   return MQ_PARTIES.slice(0, parties).map((p) => {
     const roles = ['lead', ...p.roles.slice(0, Math.max(1, size - 1))];
@@ -168,11 +174,11 @@ export function mqScript(id, roles = ['lead', ...MQ_PARTIES.find((p) => p.id ===
       { beat: 'kill', kill: true, needs: ['party'] },
       { beat: 'captain', place: 'census', write: W('lead', FIND, 1), gets: { [ITEMS.gold]: 87, [ITEMS.package]: 1, [ITEMS.directions]: 1 }, needs: ['party'] },
       { ...report, needs: ['captain'] },
-      // m1's behind member was a GAP at 14 (it is at 1): it delivers its own package at once, so the
-      // leader's 18 is then credited to it (14 -> 18 are adjacent).
-      ...(has('behind') ? [{ beat: 'catch-up', write: W('behind', FIND, 14), joins: BLADES, takes: { [ITEMS.package]: 1 }, needs: ['report'] }] : []),
       { beat: 'orders', write: W('lead', FIND, 18), gets: { [ITEMS.gold]: 200 }, needs: ['report'] },
       { beat: 'orders2', write: W('lead', ANTABOLIS, 1), needs: ['orders'] },
+      // m1's behind member was credited 14 and 18 (a Blade, without the 200 gold); it asks Caius for
+      // orders itself, so the leader's next Antabolis stage (5) is credited to it.
+      ...(has('behind') ? [{ beat: 'catch-up', write: W('behind', ANTABOLIS, 1), needs: ['orders2'] }] : []),
       { beat: 'hasphat', place: 'fighters', write: W('lead', ANTABOLIS, 5), needs: ['orders2'] },
       { beat: 'mg-hall', place: 'mages', needs: ['party'] },
       ...mg.map((s) => (s.beat === 'mg-join' ? { ...s, needs: ['mg-hall'] } : s)),
@@ -185,10 +191,9 @@ export function mqScript(id, roles = ['lead', ...MQ_PARTIES.find((p) => p.id ===
     ...(has('behind') ? [{ beat: 'relog', relog: true, needs: ['party'] }] : []),
     { ...report, needs: ['party'] },
     { beat: 'orders', write: W('lead', FIND, 18), gets: { [ITEMS.gold]: 200 }, needs: ['report'] },
+    // m2's behind member (12) was a GAP at 18 and told to catch up: it tells Caius "Yes" itself.
+    ...(has('behind') ? [{ beat: 'catch-up', write: W('behind', FIND, 14), joins: BLADES, needs: ['orders'] }] : []),
     { beat: 'orders2', write: W('lead', ANTABOLIS, 1), needs: ['orders'] },
-    // m2's behind member was credited 14 and 18 (journal only: not a Blade, no 200 gold); it asks
-    // Caius for orders itself, so the leader's next Antabolis stage (5) is credited to it.
-    ...(has('behind') ? [{ beat: 'catch-up', write: W('behind', ANTABOLIS, 1), needs: ['orders2'] }] : []),
     { beat: 'hasphat', place: 'fighters', write: W('lead', ANTABOLIS, 5), needs: ['orders2'] },
   ];
 }
@@ -203,6 +208,9 @@ export const TALK = Object.freeze({
     info: '1729913769476329813', writes: [FIND, 1], adds: { [ITEMS.gold]: 87, [ITEMS.package]: 1, [ITEMS.directions]: 1 } },
   report: { npc: 'caius cosades', topic: 'report to caius cosades', steps: [{ topic: 'report to caius cosades' }, { choice: 1 }, { choice: 3, expectInfo: '1987530856903725209' }],
     info: '1987530856903725209', writes: [FIND, 14], joins: BLADES, removedBefore: { info: '43741759216181215', item: ITEMS.package } },
+  // After a "No" (A1_1 12) Caius asks once more, with no package to hand over.
+  agree: { npc: 'caius cosades', topic: 'report to caius cosades', steps: [{ topic: 'report to caius cosades', expectInfo: '196929754891015386' }, { choice: 3, expectInfo: '1987530856903725209' }],
+    info: '1987530856903725209', writes: [FIND, 14], joins: BLADES },
   orders: { npc: 'caius cosades', topic: 'orders', steps: [{ topic: 'orders', expectInfo: '2090431221919117613' }],
     info: '2090431221919117613', writes: [FIND, 18], adds: { [ITEMS.gold]: 200 } },
   orders2: { npc: 'caius cosades', topic: 'orders', steps: [{ topic: 'orders', expectInfo: '16539151961972116834' }, { choice: 1, expectInfo: '14520215453172227671' }],
@@ -218,7 +226,7 @@ export const TALK = Object.freeze({
 
 /** Which conversation a write beat plays. */
 export function talkOf(beat, quest) {
-  if (beat === 'catch-up') return quest === FIND ? TALK.report : TALK.orders2;
+  if (beat === 'catch-up') return quest === FIND ? TALK.agree : TALK.orders2;
   if (beat === 'mg-take' || /^mg-.*-takes$/.test(beat)) return TALK.take;
   if (beat === 'mg-hand') return TALK.hand;
   return TALK[beat] ?? null;
@@ -235,12 +243,12 @@ export function writesOf(plan) {
 /**
  * The whole session through the server's credit rule (playtest.mjs expectWrite), every member
  * co-present and at the keyboard, every write succeeding: what each write does to each member,
- * and where everyone ends up. `stages` quest -> stage list (default MQ_QUESTS). Returns
+ * and where everyone ends up. `quests` quest -> row (default MQ_QUESTS). Returns
  * { steps: [{ party, beat, writer, quest, idx, rows }], journal: { label: { quest: stage } },
  *   gold: { label: helper/credit gold (the writers' own rewards are not in it) },
  *   factions: { label: [faction] } }.
  */
-export function simulate(plan, { stages = Object.fromEntries(Object.entries(MQ_QUESTS).map(([q, d]) => [q, d.stages])) } = {}) {
+export function simulate(plan, { quests = MQ_QUESTS } = {}) {
   const ledger = createLedger();
   const journal = {}, gold = {}, factions = {};
   for (const p of plan) {
@@ -255,11 +263,12 @@ export function simulate(plan, { stages = Object.fromEntries(Object.entries(MQ_Q
       if (!writer) continue;
       if (s.joinFirst && !factions[writer.label].includes(s.joinFirst)) factions[writer.label].push(s.joinFirst);
       const { quest, idx } = s.write;
-      const members = p.members.map((m) => ({ label: m.label, cell: p.id, stage: journal[m.label][quest], level: 1 }));
-      const rows = expectWrite({ quest, idx, stages: stages[quest], writer: members.find((m) => m.label === writer.label), members, ledger });
+      const members = p.members.map((m) => ({ label: m.label, cell: p.id, stage: journal[m.label][quest], factions: factions[m.label], level: 1 }));
+      const rows = expectWrite({ quest, idx, row: quests[quest], writer: members.find((m) => m.label === writer.label), members, ledger });
       for (const r of rows) {
         if (r.stageAfter !== undefined && r.stageAfter !== null) journal[r.label][quest] = r.stageAfter;
         if (r.gold) gold[r.label] += r.gold;
+        factions[r.label].push(...(r.gives?.join ?? []));
       }
       if (s.joins && !factions[writer.label].includes(s.joins)) factions[writer.label].push(s.joins);
       steps.push({ party: p.id, beat: s.beat, writer: writer.label, quest, idx, rows });
@@ -274,19 +283,21 @@ export function inFaction(mirror, faction) {
   return k !== undefined && mirror[k] !== null && String(mirror[k]) !== '';
 }
 
-/** The writer-only rewards of a step, judged: `before`/`after` per label { item: n } (gold and the
- *  step's items). The writer moves by exactly `gets` - `takes` (gold too: its own reward and
- *  nothing else; nobody pays the writer of a stage helper gold for it); every other member's
+/** The rewards of a step, judged: `before`/`after` per label { item: n } (gold and the step's items),
+ *  `rows` the write's expectWrite rows. The writer moves by exactly `gets` - `takes` (gold too: its own
+ *  reward and nothing else; nobody pays the writer of a stage helper gold for it); a credited member by
+ *  exactly the items the credit brings (creditGives: never what the line takes); every other member's
  *  items do not move at all. Their gold is judgeWrite's (helper gold, exact). */
-export function judgeRewards(step, writerLabel, labels, before, after) {
+export function judgeRewards(step, writerLabel, labels, before, after, rows = []) {
   const out = [];
+  const given = Object.fromEntries(rows.filter((r) => r.kind === 'credit').map((r) => [r.label, r.gives?.items ?? {}]));
   const want = (label, item) => {
-    if (label !== writerLabel) return 0;
+    if (label !== writerLabel) return given[label]?.[item] ?? 0;
     return (step.gets?.[item] ?? 0) - (step.takes?.[item] ?? 0);
   };
   // The writer's gold is always judged (exactly: nothing but its own reward), the rest only for
   // the items the step names.
-  const items = [...new Set([ITEMS.gold, ...Object.keys(step.gets ?? {}), ...Object.keys(step.takes ?? {})])];
+  const items = [...new Set([ITEMS.gold, ...Object.keys(step.gets ?? {}), ...Object.keys(step.takes ?? {}), ...Object.values(given).flatMap((g) => Object.keys(g))])];
   for (const label of labels) {
     for (const item of items) {
       if (item === ITEMS.gold && label !== writerLabel) continue; // helper gold: judgeWrite's
@@ -295,7 +306,7 @@ export function judgeRewards(step, writerLabel, labels, before, after) {
       const ok = d === w;
       out.push({
         id: `reward ${step.beat} ${item} ${label}`, label, kind: 'reward', ok, want: w, got: d,
-        why: `${label === writerLabel ? 'the writer' : 'not the writer'}: ${item} ${d >= 0 ? '+' : ''}${d}, want ${w >= 0 ? '+' : ''}${w}`,
+        why: `${label === writerLabel ? 'the writer' : given[label] ? 'credited' : 'not the writer'}: ${item} ${d >= 0 ? '+' : ''}${d}, want ${w >= 0 ? '+' : ''}${w}`,
       });
     }
   }

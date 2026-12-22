@@ -32,13 +32,37 @@ export const RULES = Object.freeze({
   PARTY_CREDIT_AFK_MS: 5 * 60_000, // core/quests.ts
 });
 
-// The two contracts, stage lists as the scanner reads them from Morrowind.esm (phase-quests.json,
-// checked against the tables built from this machine's Data Files on 2026-11-28). The scenario
-// reads the live tables when it can and uses these only as the fallback.
+// The two contracts, with what the scanner reads of them from Morrowind.esm (phase-quests.json; pinned
+// field by field by playtest.test.ts). The scenario reads the live tables when it can (questRows) and
+// uses these only as the fallback.
 export const QUESTS = Object.freeze({
-  fg_rathunt: { title: 'Fighters Guild: Exterminator', stages: [10, 50, 100, 105, 110], done: 105, faction: 'fighters guild' },
-  mg_bcshrooms: { title: 'Mages Guild: Four Types of Mushrooms', stages: [10, 100], done: 100, faction: 'mages guild' },
+  fg_rathunt: { title: 'Fighters Guild: Exterminator', stages: [10, 50, 100, 105, 110], branches: [105, 110], byDeath: [110], chains: { 105: [110] },
+    items: { 50: { key_drarayne_thelas: 1 } }, standing: { 100: { rep: { 'fighters guild': 5 } } }, done: 105, faction: 'fighters guild' },
+  mg_bcshrooms: { title: 'Mages Guild: Four Types of Mushrooms', stages: [10, 100], branches: [100],
+    items: { 100: { p_restore_health_c: 4 } }, standing: { 100: { rep: { 'mages guild': 5 } } }, done: 100, faction: 'mages guild' },
 });
+
+/** The fields of a phase-quests.json row the credit rule reads (creditRule, creditGives). */
+export const CREDIT_FIELDS = Object.freeze(['stages', 'branches', 'choices', 'chains', 'alternatives', 'unwritten', 'endings', 'byDeath', 'dreams', 'body', 'journey', 'pick', 'clock', 'globals', 'items', 'standing']);
+
+/** `defs` (QUESTS, MQ_QUESTS) with the credit fields of the run's own tables, and what to say about it. */
+export function questRows(defs, table, from = 'the tables') {
+  const rows = {}, notes = [];
+  for (const [q, def] of Object.entries(defs)) {
+    const live = table?.[q];
+    if (!Array.isArray(live?.stages) || live.stages.length === 0) {
+      rows[q] = def;
+      notes.push(`no row for ${q} in the run's phase tables (${from}): using ${JSON.stringify(def.stages)}`);
+      continue;
+    }
+    rows[q] = { ...def };
+    for (const f of CREDIT_FIELDS) {
+      if (JSON.stringify(live[f]) !== JSON.stringify(def[f])) notes.push(`${q} ${f}: the tables say ${JSON.stringify(live[f])}, the restatement ${JSON.stringify(def[f])} (the tables are used)`);
+      if (live[f] === undefined) delete rows[q][f]; else rows[q][f] = live[f];
+    }
+  }
+  return { rows, notes };
+}
 
 /** The two parties. `roles` is the order members join beyond the leader (PLAYTEST_SIZE - 1 of them). */
 export const PARTIES = Object.freeze([
@@ -157,16 +181,69 @@ function payHelper(ledger, writer, helper, questId, idx) {
 }
 
 /**
- * What one journal write does to each party member (quests.ts creditParty). `writer` and each of
- * `members`: { label, cell, stage (the member's own journal index on `quest`, undefined = never
- * on it), level?, inWorld?, present? }. Mutates `ledger` the way the server's HelperRewards does.
- * Returns one row per member: { label, kind, stageBefore, stageAfter, gold, told, why }.
- *   kind: writer | credit (journal moved to idx, no gold) | gap (behind with skipped stages: not
- *   moved, paid as a helper, told to catch up) | helper* (not on the quest, or at/past the stage:
+ * What a write of `idx` is to a member of the party at `have` (below idx), the writer having stood at
+ * `writerWas` (undefined: never on the quest). quests.ts creditParty and creditGap under `partyCredit =
+ * "adjacent"`, restated from the quest's row of phase-quests.json:
+ *   own     never handed on: the other answer of a Choice (094), an ending from an ending (093), a dream
+ *           (108), a body stage (110), a journey (111), an ending past another answer's (473), a reward
+ *           that differs by answer or character (504), an ending that needs a death a lower one does not (505)
+ *   gap     behind the writer with stages between that they have not played. A member who stood where the
+ *           writer stood, or past it, skips nothing the writer did not (471); a stage nothing in the game
+ *           writes (503) or the other arm of the same if/else (OT3-1463) is never between
+ *   credit  moved to idx
+ * Not here, and no playtest quest has one (playtest.test.ts): a day timer's stage (468) depends on the
+ * scripts the member runs; a script's stage with no journal text (`unlisted`) counts as a stage between
+ * only when it changes the world, which the row does not say.
+ */
+export function creditRule(row, have, idx, writerWas) {
+  const has = (field, s) => (row[field] ?? []).includes(s);
+  const together = (field, a, b) => (row[field] ?? []).some((g) => g.includes(a) && g.includes(b));
+  const goesOn = (a, b) => {
+    const seen = new Set(), todo = [a];
+    while (todo.length) { const x = todo.pop(); if (seen.has(x)) continue; seen.add(x); for (const y of row.chains?.[x] ?? []) { if (y === b) return true; todo.push(y); } }
+    return false;
+  };
+  // An ending that is a pick: one answer of a Choice, one that hinges on a death, or one of several values
+  // the endings give a story global.
+  const picked = (s) => {
+    if (!has('branches', s)) return false;
+    if (has('byDeath', s) || (row.choices ?? []).some((g) => g.includes(s))) return true;
+    return Object.entries(row.globals?.[s]?.set ?? {}).some(([g, v]) => row.branches.some((o) => (row.globals?.[o]?.set?.[g] ?? v) !== v));
+  };
+  const own = (s) => has('dreams', s) || has('body', s) || has('journey', s) || has('pick', s) || picked(s);
+  if (together('choices', have, idx) || own(idx) || (has('branches', have) && has('branches', idx) && !goesOn(have, idx))) return { kind: 'own', skipped: [] };
+  const between = (row.stages ?? []).filter((s) => s > have && s < idx && !has('unwritten', s) && !together('alternatives', s, idx));
+  const inStep = writerWas !== undefined && writerWas !== null && have >= writerWas;
+  if (inStep && between.some((s) => together('endings', s, idx))) return { kind: 'own', skipped: [] };
+  const skipped = inStep ? between.filter(own) : between;
+  return { kind: skipped.length ? 'gap' : 'credit', skipped };
+}
+
+/** What a credited stage brings besides the journal: the line's items (never gold, 095), the faction it
+ *  joins (088) and, for a member of that faction, its reputation (086). `factions`: the member's own. */
+export function creditGives(row, idx, factions = []) {
+  const st = row.standing?.[idx] ?? {};
+  return {
+    items: Object.fromEntries(Object.entries(row.items?.[idx] ?? {}).filter(([id, n]) => id !== 'gold_001' && n <= 100)), // the server's bounds (effectcheck.ts)
+    join: (st.join ?? []).filter((f) => !factions.includes(f)),
+    rep: Object.fromEntries(Object.entries(st.rep ?? {}).filter(([f]) => factions.includes(f) || (st.join ?? []).includes(f))),
+  };
+}
+
+/**
+ * What one journal write does to each party member (quests.ts creditParty). `row`: the quest's row
+ * (questRows). `writer` and each of `members`: { label, cell, stage (the member's own journal index on
+ * `quest` before the write, undefined = never on it), factions?, level?, inWorld?, present? }. Mutates
+ * `ledger` the way the server's HelperRewards does.
+ * Returns one row per member: { label, kind, stageBefore, stageAfter, gold, told, gives?, why }.
+ *   kind: writer | credit (journal moved to idx, no gold, `gives` with it: creditGives) | gap (behind
+ *   the writer with skipped stages: not moved, paid as a helper, told to catch up) | own (the stage is
+ *   each character's own: not moved, paid, not told) | helper* (not on the quest, or at/past the stage:
  *   paid) | absent (not co-present, not in the world, or away from the keyboard: nothing) |
  *   unreal (a stage the quest does not have: nobody gets anything).
  */
-export function expectWrite({ quest, idx, stages = QUESTS[quest]?.stages, rule = 'adjacent', writer, members, ledger }) {
+export function expectWrite({ quest, idx, row = QUESTS[quest] ?? {}, writer, members, ledger }) {
+  const { stages } = row;
   const rows = [{ label: writer.label, kind: 'writer', stageBefore: writer.stage, stageAfter: idx, gold: null, told: false, why: 'the writer' }];
   const others = members.filter((m) => m.label !== writer.label);
   if (others.length > 0 && Array.isArray(stages) && stages.length > 0 && !stages.includes(idx)) {
@@ -183,13 +260,15 @@ export function expectWrite({ quest, idx, stages = QUESTS[quest]?.stages, rule =
       rows.push({ ...base, kind: p.kind, gold: p.gold, why: m.stage === undefined || m.stage === null ? 'not on the quest: a helper' : `at ${m.stage}, at or past ${idx}: a helper` });
       continue;
     }
-    const gap = rule === 'adjacent' && Array.isArray(stages) ? stages.filter((s) => s > m.stage && s < idx) : [];
-    if (gap.length > 0) {
+    const { kind, skipped } = creditRule(row, m.stage, idx, writer.stage);
+    if (kind !== 'credit') {
       const p = payHelper(ledger, writer, m, quest, idx);
-      rows.push({ ...base, kind: 'gap', gold: p.gold, told: true, why: `at ${m.stage}, would skip ${gap.join(', ')}: not moved, paid, told to catch up` });
+      const why = kind === 'gap' ? `behind the writer at ${m.stage}, would skip ${skipped.join(', ')}: not moved, paid, told to catch up`
+        : `at ${m.stage}, and ${idx} is each character's own to reach: not moved, paid, not told`;
+      rows.push({ ...base, kind, gold: p.gold, told: kind === 'gap', why });
       continue;
     }
-    rows.push({ ...base, kind: 'credit', stageAfter: idx, why: `at ${m.stage}, the stage right before ${idx}: credited` });
+    rows.push({ ...base, kind: 'credit', stageAfter: idx, gives: creditGives(row, idx, m.factions), why: `at ${m.stage}, in step with the writer (at ${writer.stage ?? 'none'}): credited ${idx}` });
   }
   return rows;
 }
@@ -204,11 +283,11 @@ export function judgeWrite(quest, idx, rows, observed) {
     if (!o) { out.push({ id, label: r.label, kind: r.kind, ok: false, want: r, got: null, why: 'no reading of this member' }); continue; }
     const stageOk = (o.stage ?? null) === (r.stageAfter ?? null);
     const goldOk = r.gold === null || o.goldDelta === r.gold;
-    const toldOk = !r.told || o.told === true;
+    const toldOk = r.told === (o.told === true);
     const bits = [];
     if (!stageOk) bits.push(`journal ${o.stage ?? 'none'}, want ${r.stageAfter ?? 'none'}`);
     if (!goldOk) bits.push(`gold ${o.goldDelta >= 0 ? '+' : ''}${o.goldDelta}, want +${r.gold}`);
-    if (!toldOk) bits.push('not told to catch up (the server line in chat)');
+    if (!toldOk) bits.push(r.told ? 'not told to catch up (the server line in chat)' : 'told to catch up (the server line in chat), and is not behind');
     out.push({
       id, label: r.label, kind: r.kind, ok: stageOk && goldOk && toldOk,
       want: { stage: r.stageAfter ?? null, gold: r.gold, told: r.told }, got: { stage: o.stage ?? null, gold: o.goldDelta, told: !!o.told },

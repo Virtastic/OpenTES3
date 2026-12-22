@@ -18,6 +18,11 @@
   presets, 192 endings that no plan plays can now reach a friend in step across a gap: 92 follow a death (the party shares the kill, so the
   friend's target is dead as well), 73 are a speaker's line, 17 an answer, 10 a script. Before, the same endings were shared only from the stage
   just before them. The one case where the writer's pick closed an open choice for the friend is finding 473; ship the two together.
+  Finding 505 has since taken back the endings that need a death a lower ending does not: those stay each character's own again.
+- **The playtests (s995, s996):** their model of the rule still called a friend in step a gap (A1_1_FindSpymaster 1 -> 14 beside a
+  leader who also stood at 1), and knew none of 086, 088, 094 or 095 either, because their tests replayed a server given only stage
+  lists. The model now restates the whole rule (`wasm-build/playtest.mjs creditRule`), and `server/test/playtest.test.ts` holds it to the
+  server's for every quest and every stage. The member who really is behind, and is told so, is m2-behind at A1_1 18.
 - **Not repaired:** characters already refused keep the stage they have.
 - **Proof:** `questcredit.test.ts` "finding 471" (fixture), `questaudit-mq.test.ts` "a friend who stood where the writer stood" (every
   plan, through the real `Quests` class: 202 refusals before, 0 after). Both fail without the fix. No scenario. Server only (peer image rebuild).
