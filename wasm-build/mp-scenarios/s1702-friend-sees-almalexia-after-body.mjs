@@ -64,7 +64,7 @@ export default async function run(ctx) {
   // --- 4. B sees Almalexia and her scene.
   await snapTo(ctx, b, { x: ALMA.at.x + 120, y: ALMA.at.y - 100, z: ALMA.at.z }, { cell: DOME, within: 300, what: 'B where Almalexia appears' });
   if (!(await b.waitFor(standingExpr(ALMA.rec), LONG, 'x').then(() => true, () => false))) f.add(`Almalexia never appeared for ${b.name} after A found the body (finding 394)`);
-  else if (!(await stageWithin(b, QUEST, 70, 3 * STEP))) f.add(`${b.name} saw Almalexia but her speech never moved B to 70 (reads ${await stageNow(b, QUEST)})`);
+  else if (!(await stageWithin(b, QUEST, 70, 240_000)) /* five voiced lines (s718) */) f.add(`${b.name} saw Almalexia but her speech never moved B to 70 (reads ${await stageNow(b, QUEST)})`);
   for (const [c, w] of [[a, 'A'], [b, 'B']]) if (c.luaErrors().length) f.add(`${w} Lua errors:\n${c.luaErrors().join('\n')}`);
   f.check('s1702');
   ctx.log('PASS: B, credited the body\'s stage, saw Almalexia appear and her scene start');

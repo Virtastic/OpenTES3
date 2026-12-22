@@ -41,12 +41,15 @@ export default async function run(ctx) {
   await closeWindows(ctx, a).catch(() => {});
   await toughened(ctx, a, 'A');
   await enterChamber(ctx, a, 'A');
+  // Control: with countHits 0 he holds Fire Shield, and A's puppet must show it, or its absence later proves nothing.
   let before = null;
+  for (const until = Date.now() + 60_000; Date.now() < until && !(before?.fshield > 0); await ctx.sleep(1_000)) before = await probeRec(a, DAGOTH);
+  assert.ok(before?.fshield > 0, `A never saw Dagoth Ur's Fire Shield before the Heart was struck: the probe cannot judge finding 297 (${JSON.stringify(before)})`);
   await destroyHeart(ctx, a, 'A', 0, {
     stay: true,
-    afterWeapon: async (weapon) => { if (weapon === 'sunder') before = await probeRec(a, DAGOTH); },
+    afterWeapon: async (weapon) => { if (weapon === 'sunder') ctx.log(`  Dagoth Ur after Sunder: ${JSON.stringify(await probeRec(a, DAGOTH))}`); },
   });
-  ctx.log(`  Dagoth Ur before Keening: ${JSON.stringify(before)}`);
+  ctx.log(`  Dagoth Ur before the Heart was struck: ${JSON.stringify(before)}`);
   let row = null;
   const t0 = Date.now();
   while (Date.now() - t0 < 20_000) {

@@ -13,13 +13,13 @@
 //   3. C drops an iron dagger and picks it back up (finding 397: before dd9b8919d the guest refusal
 //      ran first and C's own drop was stranded).
 //   4. A picks the trophy back up.
-//   5. A and B step out to the site (-5,9): A sees ex_r_pcfort_01 and ex_r_pcfort_02 standing, B
+//   5. A and B step out to the site (-5,9): A sees ex_r_pcfort_01 and ex_r_pcfort_03 standing, B
 //      sees ex_r_pcfort_01 only, and it holds for 20 s with both there (each their own stage).
 // THE SEAMS: quest:/gvar: set the stages (s635's hook), the start cell is the manor interior,
 // the exit is a PositionCell through the manor door's record.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: "Indarys Manor" is a valid ?start= cell for a character
 // whose own Stronghold is 1 or none (the door is outside; the interior exists in the ESM);
-// Strong2 enables ex_r_pcfort_02 at Stronghold > 2 as Strong2 does ex_h_pcfort_02 (s635).
+// Strong2 (Stronghold > 2) stands ex_r_pcfort_03 up (Redoran's _02 is Strong3, > 4; Hlaalu's _02 is Strong2, s635).
 // RETAIL DATA + managed peer + TEST_HOOKS + the scanner's tables. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { RETAIL, STEP, partyUp, scriptClassesEnv, tablesNote } from './_phase.mjs';
@@ -34,7 +34,7 @@ const MANOR = 'Indarys Manor';
 const BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: MANOR };
 const DOOR = 'in_r_s_door_01';
 const SITE = { cell: '-5,9', line: 'Player->PositionCell -34765 78685 1950 0 ""' };
-const W1 = 'ex_r_pcfort_01', W2 = 'ex_r_pcfort_02';
+const W1 = 'ex_r_pcfort_01', W2 = 'ex_r_pcfort_03';
 const TROPHY = 'iron dagger', NAME = 'Iron Dagger';
 const nets = 'JSON.parse(window.omw.state.netObjects||"{}")';
 
@@ -65,13 +65,15 @@ async function takeBack(ctx, c, id) {
   await ctx.sleep(3_000);
   assert.equal(await countOf(c, NAME), had + 1, `${c.name}'s own drop did not come back to their pack`);
 }
+/** What the client tells a refused taker (strings.lua cl.take.*): the server logs no line for 'guest'. */
+const SAID = { not_yours: 'left here by someone else', guest: 'You are a guest here: look' };
 async function refused(ctx, c, id, reason) {
   const had = await countOf(c, NAME);
   await c.cmd(`takenet:${id}`);
-  await ctx.sleep(5_000);
+  await c.waitFor(`String(window.omw.state.lastChatLine||"").includes(${JSON.stringify(SAID[reason])})`, 15_000, `${c.name}'s take was refused as ${reason}`);
+  await ctx.sleep(3_000);
   assert.ok(await c.eval(`${JSON.stringify(id)} in ${nets}`), `${c.name} took the owner's trophy: their take was granted`);
   assert.equal(await countOf(c, NAME), had, `${c.name} holds the owner's trophy`);
-  assert.ok(new RegExp(reason).test(String(ctx.serverLogTail(400_000))), `the server never refused ${c.name}'s take as ${reason}`);
 }
 async function standing(c, rec) {
   const before = c.logMatches(/mpTestRunScript/).length;
