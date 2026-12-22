@@ -5570,6 +5570,16 @@ do
   owed = false
   q.tick(7001); q.tick(7002); q.tick(7003)
   check('finding 599: a list from a lost connection is dropped with it', #added == 1)
+  -- Finding 608: an answer sent into a dead link is said again (the outbox keeps it until it is acknowledged).
+  topics = { background = { entries = { { id = '333', actor = 'Arrille', text = '' } } } }
+  env.types.Player.journal = function() return { topics = topics, journalTextEntries = {} } end
+  q.handlers.MP_JournalSync({ quests = {}, journalLog = {}, topics = {} })
+  local outbox = require('scripts.mp.outbox')
+  local keepSend, boxed = outbox.send, nil
+  outbox.send = function(name, body) if name == 'TopicsLearned' and body.entries then boxed = body end end
+  q.tick(7010); q.tick(7012)
+  outbox.send = keepSend
+  check('finding 608: what was said goes through the outbox', boxed and boxed.entries[1].i == '333' and #boxed.topics == 0)
   package.loaded['scripts.mp.quests'] = nil
   check('finding 599: global.lua says when the record is still owed',
     globalSrc():find('restoreOwedFn = function() return pendingRestore ~= nil end', 1, true) ~= nil)

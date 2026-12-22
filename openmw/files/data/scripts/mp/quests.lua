@@ -844,7 +844,7 @@ end
 
 local function diffTopics()
     local entries = journalSynced and freshTopicEntries() or nil
-    if entries then mp.sendEvent('TopicsLearned', { topics = {}, entries = entries }) end
+    if entries then outbox.send('TopicsLearned', { topics = {}, entries = entries }) end -- finding 608: said once, so kept until it is acknowledged
     local now = topicSet()
     if not now then return end
     -- FIRST SNAPSHOT IS A BASELINE, never a broadcast. A character logs in already knowing
