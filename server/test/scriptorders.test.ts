@@ -56,7 +56,7 @@ function rig(opts: { holder?: number; absent?: Set<string>; owned?: Map<string, 
   const add = (id: number, name: string, cellKey = '0,0') => { const p = fakePlayer(id, name, cellKey); players.set(id, p); return p; };
   const tick = (ms: number) => { clock += ms; };
   const toPeer = () => peer.sent.filter((s) => s.name === 'ScriptOrder');
-  return { orders, peer, add, tick, toPeer, owned };
+  return { orders, peer, add, tick, toPeer, owned, players };
 }
 const o = (kind: string, args: Record<string, JsLike>, ref: ObjRef = REF, script = 'ambushscript'): OrderInput =>
   ({ kind, cellKey: '0,0', ref, args: { ...args, order: true }, script });
@@ -395,6 +395,46 @@ test('ScriptOrders: OT3-357 travel / wander waits while another character talks 
     r.tick(ScriptOrders.ORDER_DEFER_MAX_MS + 1);
     await new Promise((res) => setTimeout(res, 30));
     assert.equal(r.toPeer().length, 2);
+    r.orders.close();
+  } finally { ScriptOrders.ORDER_DEFER_STEP_MS = step; }
+});
+
+test('ScriptOrders: finding 517: a stranger who ordered the same NPC after you and logged out does not take your waiting order along', async () => {
+  const step = ScriptOrders.ORDER_DEFER_STEP_MS;
+  ScriptOrders.ORDER_DEFER_STEP_MS = 5;
+  try {
+    let talking = true;
+    const r = rig({ extra: { phaseRelevant: () => true, talkedToByOther: () => talking } });
+    const a = r.add(7, 'Avis'), b = r.add(8, 'Bo');
+    const travel = (x: number) => o('ai', { package: 'travel', x, y: 600, z: 0 });
+    const xs = () => r.toPeer().map((e) => (e.body.args as Record<string, JsLike>).x);
+    assert.equal(await r.orders.handle(a, travel(500)), 'deferred');
+    assert.equal(await r.orders.handle(b, travel(700)), 'deferred');
+    r.players.delete(b.id); // Bo logs out while a third player still talks to the NPC
+    talking = false;
+    await new Promise((res) => setTimeout(res, 30));
+    assert.deepEqual(xs(), [500], 'the NPC walks where Avis\'s dialogue sent them');
+
+    // Both still here: one body, so the newest order wins and goes out once.
+    talking = true;
+    r.players.set(b.id, b);
+    r.tick(60_000);
+    assert.equal(await r.orders.handle(a, travel(510)), 'deferred');
+    assert.equal(await r.orders.handle(b, travel(710)), 'deferred');
+    talking = false;
+    await new Promise((res) => setTimeout(res, 30));
+    assert.deepEqual(xs(), [500, 710]);
+
+    // Out of reach for a moment while the conversation lasts: the order still waits.
+    talking = true;
+    r.tick(60_000);
+    assert.equal(await r.orders.handle(a, travel(520)), 'deferred');
+    (a as { cellKey?: string }).cellKey = '9,9';
+    await new Promise((res) => setTimeout(res, 30));
+    (a as { cellKey?: string }).cellKey = '0,0';
+    talking = false;
+    await new Promise((res) => setTimeout(res, 30));
+    assert.deepEqual(xs(), [500, 710, 520]);
     r.orders.close();
   } finally { ScriptOrders.ORDER_DEFER_STEP_MS = step; }
 });

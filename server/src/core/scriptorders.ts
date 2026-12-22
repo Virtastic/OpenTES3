@@ -248,8 +248,10 @@ export class ScriptOrders {
   private ratesSweepAt = ScriptOrders.MAX_REMEMBERED;
   /** OT3-1652: (holder session, phase copy, actor) -> the werewolf state last forwarded. */
   private readonly werewolf = new Map<string, boolean>();
-  /** OT3-357: refKey -> the travel / wander order waiting for another player's conversation. */
-  private readonly deferred = new Map<string, { timer: NodeJS.Timeout; since: number }>();
+  /** OT3-357: refKey -> the travel / wander orders waiting for another player's conversation, by
+   *  player, oldest first. Finding 517: one slot per NPC lost everyone's order when the player who
+   *  ordered last logged out. */
+  private readonly deferred = new Map<string, { timer: NodeJS.Timeout; since: number; orders: Map<number, OrderInput> }>();
 
   constructor(private readonly deps: ScriptOrderDeps) {}
 
@@ -484,34 +486,47 @@ export class ScriptOrders {
     });
   }
 
-  /** OT3-357: hold a travel / wander order until no other character talks to the NPC. */
+  /** OT3-357: hold a travel / wander order until no other character talks to the NPC. There is one
+   *  body, so the newest order whose player is still in reach is the one that goes out. */
   private defer(playerId: number, o: OrderInput): void {
-    const prev = this.deferred.get(o.ref.key);
+    const refKey = o.ref.key;
+    const prev = this.deferred.get(refKey);
     if (prev) clearTimeout(prev.timer);
+    const orders = prev?.orders ?? new Map<number, OrderInput>();
+    orders.delete(playerId); // re-inserted: the newest is last
+    orders.set(playerId, o);
     const since = prev?.since ?? this.now();
+    const wait = (): void => {
+      const timer = setTimeout(step, ScriptOrders.ORDER_DEFER_STEP_MS);
+      timer.unref?.();
+      this.deferred.set(refKey, { timer, since, orders });
+    };
     const step = (): void => {
-      const player = this.deps.player(playerId);
-      if (!player) { this.deferred.delete(o.ref.key); return; } // they left: their order goes with them
-      const waited = this.now() - since;
-      if (this.deps.talkedToByOther?.(player, o.ref.key) === true && waited < ScriptOrders.ORDER_DEFER_MAX_MS) {
-        const t = setTimeout(step, ScriptOrders.ORDER_DEFER_STEP_MS);
-        t.unref?.();
-        this.deferred.set(o.ref.key, { timer: t, since });
+      let next: { player: Player; order: OrderInput } | undefined;
+      let asker: Player | undefined; // out of reach counts only when the conversation is over
+      for (const [id, order] of orders) {
+        const player = this.deps.player(id);
+        if (!player) { orders.delete(id); continue; } // they left: their order goes with them
+        asker = player;
+        if (cellsVisible(player.cellKey, order.cellKey)) next = { player, order };
+      }
+      asker = next?.player ?? asker;
+      if (asker && this.deps.talkedToByOther?.(asker, refKey) === true && this.now() - since < ScriptOrders.ORDER_DEFER_MAX_MS) {
+        wait();
         return;
       }
-      this.deferred.delete(o.ref.key);
-      const holderId = this.deps.holderOf(o.cellKey);
+      this.deferred.delete(refKey);
+      if (orders.size === 0) return;
+      const holderId = next && this.deps.holderOf(next.order.cellKey);
       const holder = holderId === undefined ? undefined : this.deps.player(holderId);
-      if (!holder || holder.id === player.id || !cellsVisible(player.cellKey, o.cellKey)) {
+      if (!next || !holder || holder.id === next.player.id) {
         this.count(o.kind, 'no_holder');
         return;
       }
-      this.forward(holder, player, o, undefined);
-      this.count(o.kind, 'forwarded');
+      this.forward(holder, next.player, next.order, undefined);
+      this.count(next.order.kind, 'forwarded');
     };
-    const t = setTimeout(step, ScriptOrders.ORDER_DEFER_STEP_MS);
-    t.unref?.();
-    this.deferred.set(o.ref.key, { timer: t, since });
+    wait();
   }
 
   /** Finding 124: the actor died (or was reset): its next life takes its scripts' changes again. */
