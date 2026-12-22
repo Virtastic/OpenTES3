@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 // @ts-expect-error plain ESM tool, no types
 import { scan, load, memberWritesOf, talkLocals, analyzeScript } from '../tools/scan-quests.mjs';
+import { ContentTable } from '../src/core/content-table';
 
 const MW = process.env.OMW_MWDATA ?? new URL('../../play/mwdata', import.meta.url).pathname;
 const FILES = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => `${MW}/${f}`);
@@ -107,6 +108,18 @@ test('finding 724 on retail: no world-class script keeps a local that its own ac
     }
   }
   assert.deepEqual([...new Set(acts)], []);
+});
+
+// Finding 727: the one note a script of the peer's makes for its actor's lines, that no line and no other script can
+// set, is Mehra Milo's walk. The server files it for everybody; before, for whoever had just talked to her.
+test('finding 727 on retail: only Mehra Milo\'s script notes something for her lines that nobody\'s word can set', { skip: !FILES.every(existsSync) && 'retail ESMs absent' }, () => {
+  const { scriptClasses: cls } = scan(FILES) as { scriptClasses: Record<string, { run: string; why: string[]; analysis?: object }> };
+  assert.deepEqual(Object.keys(cls).filter((id) => cls[id]!.why.includes('self-kept')), ['mehramiloscript']);
+  assert.equal(cls.mehramiloscript?.run, 'world');
+  const table = ContentTable.defaults();
+  table.setScriptClasses(cls);
+  assert.equal(table.selfKeptScript('MehraMiloScript'), true);
+  assert.equal(table.selfKeptScript('thendasTravel'), false, 'no line asks about her');
 });
 
 test('finding 724: only a script that does nothing else moves, never one that watches the actor itself', () => {

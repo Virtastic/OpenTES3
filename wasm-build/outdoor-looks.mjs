@@ -3,10 +3,11 @@
 // The plan of s2009: the before/after pictures of the outdoor looks (OT3-1065, play/index.html
 // omwOutdoorLooks). Each look has its page switch, the settings.cfg line the switch writes, and the scenes
 // that show it: an absolute camera pose (world x, y; the snap finds z), degrees (yaw 0 = north, 90 = east;
-// pitch > 0 looks down), a game hour and a weather. Two boots a look, `before` (?switch=0) and `after`
-// (?switch=1), everything else as the page ships it. The poses come from the retail LAND, CELL and LTEX
+// pitch > 0 looks down), a game hour and a weather. Clients are shared: a `before` with every look of the run
+// off visits all the scenes, an `after` has one look on, or the looks of a SHARE set, which cannot be seen in
+// each other's scenes. The rest is as the page ships it. The poses come from the retail LAND, CELL and LTEX
 // records. server/test/outdoorplan.test.ts pins the plan and that every switch really writes its line.
-// The first two wait for the maintainer's yes and are off by default: they stand first.
+// The ones with `decides` wait for the maintainer's yes and are off by default: they stand first.
 import { SPOTS, VIEWS, WEATHER } from './look-ab.mjs';
 
 const BC = 'Bitter Coast Region', AI = 'Ascadian Isles Region', GL = 'Grazelands Region', WG = 'West Gash Region', ASH = 'Ashlands Region', MM = 'Molag Mar Region';
@@ -85,30 +86,75 @@ export const LOOKS = {
 };
 export const REGIONS = [BC, AI, GL, WG, ASH, MM];
 
-/** The boots of a run: [{ look, side: 'before' | 'after', tier, query, line, wants, groups: [{ hour, weather, scenes }] }], in LOOKS' order. */
-export function outdoorPlan({ looks = [], tiers = ['high'] } = {}) {
+/**
+ * Looks that may be on in one client, because no scene of one shows the other (read from the retail LAND and
+ * CELL records; look again before a scene is added):
+ *   seastate + wind: the sea scenes have no plant that bends but kelp under water from 3,800 units and one tree
+ *     at 6,300 (it fades out at 6,500); the isles wind scenes have no water, and that of the Bitter Coast ones
+ *     ends 5,400 units away, in clear weather and fog: there the sea is the old one up to 6,000.
+ *   shore + ownstage: no water in the stronghold scenes, no stronghold in the shore scenes.
+ * grasstint has a client pair of its own: its pictures need ?grass=1, the others are taken as the page ships.
+ */
+export const SHARE = [['seastate', 'wind'], ['shore', 'ownstage']];
+/** Where a weather is entered from: a teleport into another region sets that region's weather at once. */
+export const HOP = { ...SPOTS.hill, yaw: 0, pitch: 0, region: AI };
+export const SPAWN_REGION = BC;
+
+/**
+ * The clients of a run: [{ name, side: 'before' | 'after', tier, base, on: [look], query, lines: [{ look, line, wants }],
+ * groups: [{ hour, weather, scenes: [{ ...scene, look }] }] }]. `scenes`: only these (a picture taken again).
+ */
+export function outdoorPlan({ looks = [], tiers = ['high'], scenes = [] } = {}) {
   for (const l of looks) if (!LOOKS[l]) throw new Error(`unknown look "${l}" (${Object.keys(LOOKS).join(', ')})`);
   for (const t of tiers) if (!/^(low|mid|high)$/.test(t)) throw new Error(`unknown tier "${t}"`);
-  const boots = [];
-  for (const [look, l] of Object.entries(LOOKS)) {
-    if (looks.length && !looks.includes(look)) continue;
+  const wanted = Object.entries(LOOKS).filter(([look]) => !looks.length || looks.includes(look))
+    .map(([look, l]) => ({ look, ...l, scenes: l.scenes.filter((s) => !scenes.length || scenes.includes(s.name)).map((s) => ({ ...s, look })) }));
+  for (const n of scenes) if (!wanted.some((l) => l.scenes.some((s) => s.name === n))) throw new Error(`unknown scene "${n}" (${wanted.flatMap((l) => l.scenes.map((s) => s.name)).join(', ')})`);
+  const run = wanted.filter((l) => l.scenes.length);
+  const groupsOf = (ls) => {
     const groups = [];
-    for (const s of l.scenes) {
+    for (const s of ls.flatMap((l) => l.scenes)) {
       if (!(s.weather in WEATHER)) throw new Error(`${s.name}: unknown weather ${s.weather}`);
       let g = groups.find((x) => x.hour === s.hour && x.weather === s.weather);
       if (!g) groups.push(g = { hour: s.hour, weather: s.weather, scenes: [] });
       g.scenes.push(s);
     }
-    for (const tier of tiers) for (const side of ['before', 'after']) {
-      boots.push({ look, side, tier, line: typeof l.line === 'string' ? l.line : l.line[tier], wants: side === 'after',
-        query: `&tier=${tier}${l.base ?? ''}&${look}=${side === 'after' ? 1 : 0}`, groups });
+    // the spawn's region last: its weather is entered from the others' (HOP when there are none)
+    for (const g of groups) g.scenes.sort((x, y) => (x.region === SPAWN_REGION) - (y.region === SPAWN_REGION));
+    return groups;
+  };
+  const clients = [];
+  for (const tier of tiers) for (const base of new Set(run.map((l) => l.base ?? ''))) {
+    const mine = run.filter((l) => (l.base ?? '') === base);
+    const client = (side, on) => clients.push({ name: `${side} ${on.map((l) => l.look).join('+') || mine.map((l) => l.look).join('+')}`, side, tier, base, on: on.map((l) => l.look),
+      query: `&tier=${tier}${base}${run.map((l) => `&${l.look}=${on.includes(l) ? 1 : 0}`).join('')}`,
+      lines: run.map((l) => ({ look: l.look, line: typeof l.line === 'string' ? l.line : l.line[tier], wants: on.includes(l) })),
+      groups: groupsOf(on.length ? on : mine) });
+    client('before', []);
+    const left = [...mine];
+    while (left.length) {
+      const set = SHARE.find((x) => x.includes(left[0].look)) ?? [left[0].look];
+      const on = left.filter((l) => set.includes(l.look));
+      for (const l of on) left.splice(left.indexOf(l), 1);
+      client('after', on);
     }
   }
-  return boots;
+  return clients;
 }
 
-/** Minutes a plan may take: a boot, then per group the rest and the weather, then per scene the way there and the shot. */
-export const outdoorMinutes = (boots) => Math.ceil(boots.reduce((t, b) => t + 7 + b.groups.reduce((u, g) => u + 3.5 + g.scenes.length * 3, 0), 10));
+const minutes = (clients, boot, group, scene) => clients.reduce((t, c) => t + boot + c.groups.reduce((u, g) => u + group + g.scenes.length * scene, 0), 0);
+/** Minutes a plan may take before it is stopped: every wait at its cap. */
+export const outdoorMinutes = (clients) => Math.ceil(10 + minutes(clients, 7, 5, 2.5));
+/** Minutes it should take: a boot 3, an hour and weather 1, a scene 0.8 (15 s of settling, 5 of measuring, the way there). */
+export const outdoorExpected = (clients) => Math.ceil(minutes(clients, 3, 1, 0.8));
+/** The rows of the page: `fresh` in place of the same rows of the last run, which keep theirs when only some scenes were taken again. */
+export function mergeRows(old, fresh) {
+  const key = (r) => `${r.look} ${r.tier} ${r.scene}`, now = new Map(fresh.map((r) => [key(r), r]));
+  const order = Object.entries(LOOKS).flatMap(([look, l]) => l.scenes.map((s) => `${look} ${s.name}`)), at = (r) => order.indexOf(`${r.look} ${r.scene}`);
+  const all = [...old.filter((r) => !now.has(key(r)) && at(r) >= 0), ...fresh];
+  return all.sort((a, b) => at(a) - at(b) || String(a.tier).localeCompare(String(b.tier)));
+}
+/** b: { look, tier, side }. */
 export const shotName = (b, scene, frame = 0) => `${b.look}-${b.tier}-${scene.name}-${b.side}${frame ? `-f${frame + 1}` : ''}.png`;
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

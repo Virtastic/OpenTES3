@@ -19,6 +19,8 @@ namespace MWGui
 
         const ESM::RefId& getBirthId() const { return mCurrentBirthId; }
         void setBirthId(const ESM::RefId& raceId);
+        /// Finding 1213: select the sign chosen before a reload, for the player to confirm. After onOpen().
+        void offer(const ESM::RefId& birthId);
 
         void setNextButtonShow(bool shown);
         void onOpen() override;

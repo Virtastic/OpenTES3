@@ -5,6 +5,8 @@
 
 #include <osg/Vec3f>
 
+#include <functional>
+
 namespace MWWorld
 {
     class Ptr;
@@ -19,8 +21,14 @@ namespace MWMechanics
     bool proximityToDoor(const MWWorld::Ptr& actor, float minDist);
 
     /// Returns door pointer within range. No guarantee is given as to which one
-    /** \return Pointer to the door, or empty pointer if none exists **/
-    const MWWorld::Ptr getNearbyDoor(const MWWorld::Ptr& actor, float minDist);
+    /** \param wanted Finding 523: only a door it accepts (none: any door)
+        \return Pointer to the door, or empty pointer if none exists **/
+    const MWWorld::Ptr getNearbyDoor(
+        const MWWorld::Ptr& actor, float minDist, const std::function<bool(const MWWorld::Ptr&)>& wanted = {});
+
+    /// Finding 528: may a walker take the next frames of this movement (relative to where it faces, as in
+    /// Movement), or is there an edge, deep water or lava?
+    bool isMovementSafe(const MWWorld::Ptr& actor, const osg::Vec3f& movement);
 
     class ObstacleCheck
     {
@@ -32,12 +40,17 @@ namespace MWMechanics
 
         bool isEvading() const;
 
+        // Finding 523: true once after an evasion is over: the plan it was following began somewhere else
+        bool takeSteppedAside();
+
         // Updates internal state, call each frame for moving actor
+        // mayStepTo: finding 523, where the package lets the actor step aside to (none: anywhere)
         void update(const MWWorld::Ptr& actor, const osg::Vec3f& destination, float duration,
-            MWWorld::MovementDirectionFlags supportedMovementDirection);
+            MWWorld::MovementDirectionFlags supportedMovementDirection,
+            const std::function<bool(const osg::Vec3f&)>& mayStepTo = {});
 
         // change direction to try to fix "stuck" actor
-        void takeEvasiveAction(Movement& actorMovement) const;
+        void takeEvasiveAction(const MWWorld::Ptr& actor, Movement& actorMovement) const;
 
     private:
         enum class WalkState
@@ -52,6 +65,8 @@ namespace MWMechanics
         float mStateDuration = 0;
         float mInitialDistance = 0;
         std::size_t mEvadeDirectionIndex;
+        bool mSteppedAside = false;
+        bool mCanEvade = true; // finding 523: false when there is no safe way to step
         osg::Vec3f mPrev;
         osg::Vec3f mDestination;
     };

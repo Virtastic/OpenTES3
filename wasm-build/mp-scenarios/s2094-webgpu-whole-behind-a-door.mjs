@@ -8,6 +8,9 @@
 // did not wait for a file; a WebGPU error, or not on WebGPU. A run where no frame had a hole says so and passes: the
 // GPU was quicker than one frame.
 //
+// S2094_QUERY=wgfadehold=0 lifts the black at once, as before finding 829: holes behind the first door, if the GPU is slow enough.
+//
+// The harness runs in a container: HARNESS_DOCKER_ARGS='-e S2094_QUERY=...' sets it there.
 // Run: HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s2094 ... bash ci/jenkins/run-harness.sh (a TEST_HOOKS engine).
 // WRITTEN, NOT RUN (2026-12-22).
 import assert from 'node:assert/strict';
@@ -19,11 +22,12 @@ import { RECORD, line, mark, smoothProblems, take } from './_smooth.mjs';
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 15 * 60_000;
+const Q = (process.env.S2094_QUERY ?? '').trim().replace(/^[?&]+/, '');
 const MS = Number(process.env.S2094_MS) > 0 ? Number(process.env.S2094_MS) : 1200;
 
 export default async function run(ctx) {
-  if (!webgpuRun()) { ctx.log('NOTE: s2094 needs a WebGPU run (HARNESS_RENDERER=webgpu); nothing was tested'); return; }
-  const c = await ctx.launchClient('door', '&wgprewarm=0', { ...RETAIL, renderer: 'webgpu', newDocScript: RECORD });
+  if (!webgpuRun()) { ctx.log('SKIP: not a WebGPU run (HARNESS_RENDERER=webgpu)'); return; }
+  const c = await ctx.launchClient('door', `&wgprewarm=0${Q ? `&${Q}` : ''}`, { ...RETAIL, renderer: 'webgpu', newDocScript: RECORD });
   await c.waitFor(LOADING_CLEAR, 60_000, 'the loading screen cleared');
   await c.dismissTour?.();
   await snapTo(ctx, c, PLACES.house.outside, { cell: PLACES.house.outsideCell, what: 'Balmora' });

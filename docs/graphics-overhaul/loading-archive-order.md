@@ -92,7 +92,21 @@ times changed.
 | 5 | parse people's clothes ahead on the preload thread (upstream !5772, [`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md)) | the engine's own work at a cell change | port |
 | 6 | count every wait (OT3-2210) | the next ranking | below |
 
-### Step 4: ask for the needed bytes first (P2, page only)
+### Step 4: ask for the needed bytes first (P1 since pass 324, page only)
+
+**Drafted and measured on the bench (pass 324): `~/opentes3-work/gfx-diffs-combined/sfs-bytes-first.diff`, OT3-2209.** The worker asks for the piece from the needed byte on and then for its front; the game goes on
+when its bytes are there, and the rest of the piece still arrives and is kept. At most two unfinished pieces at a time (`?sfsfirst=N`, 0 = off). Chromium 159, 60 ms round trip, a loaded laptop, the retail files, **not the game**:
+
+| line | walking: the middle wait | walking: all waits | loading a place (300 files) |
+|---|---|---|---|
+| 2.5 Mbit/s | 6.8 -> 7.1 s | 166 -> 137 s | not run |
+| 10 Mbit/s | 1.80 -> **0.11 s** | 51-54 -> 19 s | 57 -> 56-60 s |
+| 50 Mbit/s | 0.44 -> **0.07 s** | 13.4-14.8 -> 1.7-3.2 s | 14-16 -> 11.5-13 s |
+| 200 Mbit/s | 0.20 -> **0.08 s** | - | 6.0-6.4 -> 5.2-5.7 s |
+
+(10 and 200 Mbit/s were measured with two benches running at once.) So a step into something new gets short, a loading screen stays as it is, and on a very slow line only the sum gets better. Tests: 18 files of the page's reader pass on
+the merged head, among them the new `streamfs-needfirst.test.ts` (11). Not run: Firefox, `sp-gate`, the game itself. The original plan follows.
+
 
 A blocked read waits for the whole piece although it needs 11 KB of it. In the same session a voice file (21 KB) took 0.36-0.66 s and an
 archive piece 0.45-1.7 s (measured), so 0.1-0.5 s of a typical wait, and over 1 s on a slow line, is the rest of the piece.

@@ -103,9 +103,8 @@ test('OT3-980: an offline member with no handle keeps the name it had in the wor
 
 test('the server ticks pushPartyUpdates every 2 s with the sim-peer pass', () => {
   const src = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
-  // One setInterval body on one line; it may hold inner blocks (OT3-400 added a per-player
-  // sweep loop), so match to the end of the line rather than to the first '}'.
-  const tick = /setInterval\(\(\) => \{([^\n]*)\}, 2_000\)/.exec(src.slice(src.indexOf('const simPeerTick = ')));
+  // Finding 706: the beat's passes by name, each guarded on its own, in this order.
+  const tick = /const simPeerTick = setInterval\(beat\(\{([\s\S]*?)\n  \}\), 2_000\);/.exec(src);
   assert.ok(tick, 'the 2 s sim-peer tick is not where it was');
-  srcMatch(tick[1]!, /simPeerPass\(\); pushStoryLicence\(\); pushCalms\(\); social\.pushPartyUpdates\(\);/);
+  srcMatch(tick[1]!, /simPeer: \(\) => simPeerPass\(\), storyLicence: \(\) => pushStoryLicence\(\),\s*calms: \(\) => pushCalms\(\), partyUpdates: \(\) => \{ social\.pushPartyUpdates\(\); \}/);
 });

@@ -108,3 +108,26 @@ test('two at one stage, one of them goes on: each has a copy, and the fight stay
   assert.ok(row(w, b), 'Bo has one too');
   assert.equal((row(w, b)?.['seed'] as Body | undefined)?.['hp'], undefined, 'a whole one');
 });
+
+test('finding 567: the friend whose kill it was not leads: nobody rises before the killer\'s eyes; the body stays theirs to search until they go', async (t) => {
+  const w = await arena(t);
+  const a = await w.join('Ada'), b = await w.join('Bo');
+  await w.party(b, a);
+  w.server.roster.get(b.id)!.lastInputAt = Date.now() - 3600_000; // Bo is away from the keyboard: it is Ada's kill alone
+  await place(w, a); await place(w, b);
+  assert.equal(phaseOf(w, a), phaseOf(w, b), 'one stage');
+  await hit(w, a);
+  const phase = phaseOf(w, b)!;
+  await falls(w, phase);
+  assert.deepEqual([w.fact(a, NPC)?.t, w.fact(b, NPC)?.t], ['dead', 'moved']);
+  w.peer.sendEvent('ContainerOpen', { ref: R(NPC), cellKey: CELL, vphase: phase, contents: [{ id: 'shirt', n: 1 }] });
+  await settle(4500);
+  assert.deepEqual([evs(a.c, 'ActorRevive').length, evs(b.c, 'ActorRevive').length], [0, 0], 'he stood up again in front of who killed him');
+  a.c.sendEvent('ContainerOpen', { ref: R(NPC), cellKey: CELL });
+  assert.deepEqual(((await a.c.waitEvent('ContainerState')).value as Body)['items'], [{ id: 'shirt', n: 1 }]);
+  a.c.sendCellChange('40,40', 164000, 164000, 0);
+  await settle(5000);
+  assert.equal(evs(b.c, 'ActorRevive').length, 1, 'Ada is gone: he stands there for Bo');
+  await w.reread();
+  assert.ok(row(w, b), 'and the simulator has him');
+});

@@ -16,7 +16,7 @@
 - **The other three lines:**
   - The tree stump in Seyda Neen, twice (2,726 and 3,513 units): Fargoth's lookout script fills it while the player
     watches from the lighthouse. Only the open is checked and the script's items arrive anyway, but under `enforce` it
-    would still leave a note against an honest player. **Not fixed.**
+    would still leave a note against an honest player. Fixed since: finding 908.
   - Galbedir's desk in the Balmora Mages Guild, once (1,266 units): Ajira's dialogue takes the fake soul gem out of it
     while the player stands downstairs talking to them. The fix covers it.
 - **Proof:** `server/test/contentreach.test.ts` "finding 901" with the check on `enforce`: the crate never opened before,

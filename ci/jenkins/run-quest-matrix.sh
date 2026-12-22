@@ -13,6 +13,20 @@
 # whole game, OT3-1030; the default). --estimate generates the plans from play/mwdata and prints
 # each selected slice's plans, steps and solo/pair hours, then exits (docs/FULLGAME-COVERAGE.md).
 #
+# --fast (OT3-2188): the same plans through s2073, about ten plans to a character and six browsers
+# in one world, in slices of --minutes (default 110) that go on where the last one stopped:
+#     run-quest-matrix.sh --fast [--modes "solo pair"] [--tiers "1 2"] [--slices n] [--minutes 110] \
+#       [--presets ...] [--model] [--out <dir inside the checkout>] [--dry-run | --estimate | --merge-only]
+#   --slices n    stop after n slices (default: until nothing is left); the same command goes on
+#   --tiers       1 never played and changed since 2026-12-04, 2 never played, 3 changed, 4 the rest
+#   --model       first play them without an engine (server/bots/questmodel.ts: CPU only, about 15 min),
+#                 so the report can tell a fault of the plan from a defect
+#   --estimate    the hours of what is left, from the pace measured in <out> once there is one
+#   --merge-only  write the reports of what is there and play nothing
+#   Output, by default quest-matrix/fast-<head>/: plans.json, foot.json, <mode>/<plan>.json (one file
+#   per plan), report-<mode>.md, slice logs, summary.txt. Exit 1 when a slice failed or leaked.
+#   QUESTBOT.md "The fast matrix".
+#
 # Run it from the pinned sweep worktree of the baked head (CLAUDE.md "Sweeps"), on a quiet machine:
 # SRC/HOST_SRC default to the checkout this script lives in, as run-harness.sh's do. Every QUEST_*
 # variable passes through (QUEST_FILTER narrows every slice; QUEST_KEEPALIVE=0, QUEST_FRESH=0,
@@ -42,6 +56,11 @@ FORCE=""
 MERGE_ONLY=""
 DRY=""
 ESTIMATE=""
+FAST=""
+MINUTES=110
+SLICES=0
+TIERS=""
+MODEL=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --presets) PRESETS="$2"; shift 2 ;;
@@ -51,7 +70,12 @@ while [ $# -gt 0 ]; do
     --merge-only) MERGE_ONLY=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --estimate) ESTIMATE=1; shift ;;
-    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
+    --fast) FAST=1; shift ;;
+    --minutes) MINUTES="$2"; shift 2 ;;
+    --slices) SLICES="$2"; shift 2 ;;
+    --tiers) TIERS="$2"; shift 2 ;;
+    --model) MODEL=1; shift ;;
+    -h|--help) sed -n '2,/^set -euo/{/^set -euo/!p}' "$0"; exit 0 ;;
     *) echo "run-quest-matrix.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -62,7 +86,8 @@ for p in $PRESETS; do
   case " $ALL_PRESETS " in *" $p "*) ;; *) echo "run-quest-matrix.sh: no preset \"$p\" (presets: $ALL_PRESETS)" >&2; exit 2 ;; esac
 done
 [ -n "$PRESETS" ] || { echo "run-quest-matrix.sh: no preset selected" >&2; exit 2; }
-if [ -n "$ESTIMATE" ]; then
+if [ -z "$FAST" ] && [ -n "$TIERS$MODEL" ]; then echo "run-quest-matrix.sh: --tiers and --model need --fast" >&2; exit 2; fi
+if [ -n "$ESTIMATE" ] && [ -z "$FAST" ]; then
   PLANS_DIR="$(mktemp -d)"
   node server/tools/quest-plans.mjs --out-dir "$PLANS_DIR" --data-dir "${MWDATA_DIR:-play/mwdata}" >/dev/null
   echo "==> quest matrix estimate: presets [$PRESETS] (the f8a771dc fit; _qmrun.mjs soloSeconds, PAIR_FACTOR)"
@@ -73,6 +98,65 @@ fi
 for m in $MODES; do
   case "$m" in solo|pair) ;; *) echo "run-quest-matrix.sh: mode \"$m\" is not solo or pair" >&2; exit 2 ;; esac
 done
+# ---- --fast ---------------------------------------------------------------------------------------
+if [ -n "$FAST" ]; then
+  case "$MINUTES$SLICES" in *[!0-9]*) echo "run-quest-matrix.sh: --minutes and --slices take numbers" >&2; exit 2 ;; esac
+  HEAD_SHA="$(git -C "$SRC" rev-parse --short=8 HEAD 2>/dev/null || echo local)"
+  [ -n "$OUT" ] || OUT="quest-matrix/fast-$HEAD_SHA"
+  case "$OUT" in "$SRC"/*) OUT="${OUT#"$SRC"/}" ;; /*) echo "run-quest-matrix.sh: --out must be inside $SRC (the harness mounts only the checkout)" >&2; exit 2 ;; esac
+  mkdir -p "$OUT"
+  DATA="${MWDATA_DIR:-play/mwdata}"
+  # The plans and who clashes with whom, once per folder: every slice and the model play the same.
+  if [ ! -s "$OUT/plans.json" ] || [ ! -s "$OUT/foot.json" ]; then
+    node server/tools/quest-plans.mjs --out-dir "$OUT" --data-dir "$DATA" >/dev/null
+    node server/tools/quest-foot.mjs --plans "$OUT/plans.json" --out "$OUT/foot.json" --data-dir "$DATA" >/dev/null
+  fi
+  export S2073_DIR="$OUT" S2073_MINUTES="$MINUTES" S2073_HEAD="$HEAD_SHA" S2073_TIERS="$TIERS"
+  # Every plan (the default) needs no preset; a selection of slices goes as one filter of their names.
+  if [ "$PRESETS" != "$ALL_PRESETS" ]; then export S2073_PRESETS="$PRESETS"; fi
+  plansLeft() { local n; n="$(helper left "$1")" || exit 2; case "$n" in ''|*[!0-9]*) echo "run-quest-matrix.sh: cannot tell what is left to play in $OUT ($1): \"$n\"" >&2; exit 2 ;; esac; echo "$n"; }
+  helper() { node wasm-build/mp-scenarios/_qmfastrun.mjs "$1" --dir "$OUT" --mode "$2" --minutes "$MINUTES" --model "$OUT/model"; }
+  if [ -n "$ESTIMATE" ]; then
+    for mode in $MODES; do helper estimate "$mode"; done
+    exit 0
+  fi
+  if [ -n "$MODEL" ] && [ -z "$MERGE_ONLY" ]; then
+    [ -x server/node_modules/.bin/tsx ] || { echo "run-quest-matrix.sh: --model needs npm ci --include=dev in server/" >&2; exit 2; }
+    cmd="ci/capped.sh 4 -- server/node_modules/.bin/tsx server/bots/questmodel.ts --data-dir $DATA --tables $SRC/$OUT/tables --plans $OUT/plans.json --foot $OUT/foot.json --modes '$MODES' --out $OUT/model"
+    if [ -n "$DRY" ]; then echo "MODEL $cmd"; else
+      [ -s "$OUT/tables/tables-stamp.json" ] || sh server/tools/build-tables.sh "$DATA" "$SRC/$OUT/tables" >/dev/null
+      eval "$cmd" > "$OUT/model.log" 2>&1 || { echo "run-quest-matrix.sh: the model failed: $OUT/model.log" >&2; exit 1; }
+      grep '^MODEL ' "$OUT/model.log"
+    fi
+  fi
+  [ -d "$OUT/model" ] && export S2073_MODEL="$OUT/model"
+  fails=0 played=0
+  for mode in $MODES; do
+    while [ -z "$MERGE_ONLY" ]; do
+      left="$(plansLeft "$mode")" || exit 2
+      if [ "$left" -eq 0 ]; then echo "==> $mode: nothing left to play"; break; fi
+      if [ "$SLICES" -gt 0 ] && [ "$played" -ge "$SLICES" ]; then echo "==> $mode: $left plans left; the same command goes on"; break; fi
+      n=$((played + 1)) log="$OUT/slice-$mode-$(date -u +%m%dT%H%M%S)"
+      cmd="QUEST_MATRIX=1 QUEST_MODE=$mode S2073_DIR=$OUT S2073_MINUTES=$MINUTES S2073_TIERS='$TIERS' SCENARIOS=s2073 HARNESS_LANES=1 HARNESS_RETRY=0 LOG=$log.log bash ci/jenkins/run-harness.sh > $log.out 2>&1"
+      if [ -n "$DRY" ]; then echo "RUN $cmd"; played=$n; break; fi
+      echo "==> $mode slice $n: $left plans left, $(date -Is), $(free -g | awk '/^Mem:/ {print $7}') GB available"
+      rc=0
+      QUEST_MATRIX=1 QUEST_MODE="$mode" SCENARIOS=s2073 HARNESS_LANES=1 HARNESS_RETRY=0 LOG="$log.log" bash ci/jenkins/run-harness.sh > "$log.out" 2>&1 || rc=$?
+      played=$n
+      now="$(plansLeft "$mode")" || exit 2
+      echo "==> $mode slice $n: exit $rc $(date -Is), $now plans left"
+      [ "$rc" -eq 0 ] || fails=$((fails + 1))
+      if [ "$now" -ge "$left" ]; then echo "==> $mode: the slice played nothing new, stopped: $log.out" >&2; fails=$((fails + 1)); break; fi
+    done
+  done
+  [ -n "$DRY" ] && exit 0
+  : > "$OUT/summary.txt"
+  for mode in $MODES; do helper report "$mode" | tee -a "$OUT/summary.txt"; done
+  if grep -qv 'leaks 0;' "$OUT/summary.txt"; then fails=$((fails + 1)); fi
+  [ "$fails" -eq 0 ]
+  exit
+fi
+
 CLASSES=""
 case "${HARNESS_SCRIPT_CLASSES:-}" in 1|true|on|yes) CLASSES="-classes" ;; esac
 if [ -z "$OUT" ]; then

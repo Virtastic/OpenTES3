@@ -131,6 +131,16 @@ export async function joinFresh(ctx, label, boot) {
   await ctx.sleep(4_000); // GlobalVarSync, the faction record and the inventory grant land after JournalSync (s203)
   return c2;
 }
+/** The page reloaded as a player's F5 does (the browser keeps what the server had not acknowledged yet), and the
+ *  character back in the world with its journal and globals. */
+export async function reloadPage(c) {
+  await c.eval('window.__omwAllowLeave = true; 1');
+  await c.reload();
+  await c.waitFor('window.omw.state.state === "Joined"', 300_000, `${c.name}: back in the world after the reload`);
+  await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, `${c.name}: the character is there after the reload`);
+  await c.waitFor('window.omw.state.journalSynced === "true"', LONG, `${c.name}: the journal is there after the reload`);
+  await c.waitFor('(window.omw.state.globalVars||"") !== ""', LONG, `${c.name}: the globals are there after the reload`);
+}
 /** The client noticed a server restart, redialled and is Joined again without the fatal modal (s178). */
 export async function rejoinedAfter(ctx, c, before, how) {
   await c.waitFor(`Number(window.omw.state.reconnectTotal || 0) > ${Number(before)}`, LONG, `${c.name}: noticed the ${how} and redialled (reconnectTotal)`);

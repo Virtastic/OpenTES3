@@ -333,6 +333,14 @@ namespace MWGui
 
     void EnchantingDialog::onBuyButtonClicked(MyGUI::Widget* /*sender*/)
     {
+        // Multiplayer (finding 911): the pack can change under this window (a trade closed on the page,
+        // a take the server refused). What has left it is no longer in its slot; it was enchanted here
+        // all the same, and the friend who had got the sword and the player both had one.
+        if (!mEnchanting.soulEmpty() && mEnchanting.getGem().getCellRef().getCount() < 1)
+            setSoulGem(MWWorld::Ptr());
+        if (!mEnchanting.itemEmpty() && mEnchanting.getOldItem().getCellRef().getCount() < 1)
+            setItem(MWWorld::Ptr());
+
         if (mEffects.size() <= 0)
         {
             MWBase::Environment::get().getWindowManager()->messageBox("#{sEnchantmentMenu11}");

@@ -80,3 +80,38 @@ test('finding 901: buying from the trader one talks to is no reach, wherever the
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(c.inbox.events.filter((e) => e.name === 'DoorState').length, 0, 'a door is no trade');
 });
+
+// OT3-1063 finding 908: the live log's two reaches of 2726 and 3513 units at the stump in Seyda Neen.
+// Fargoth's lookout script puts his savings into it while the player watches from the lighthouse; the
+// player's engine reports the container a script changed. That is no hand at all.
+test('finding 908: a script that fills a container far from its player is no reach; a hand still is', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60, reachCheck: 'enforce' } } });
+  t.after(() => server.close());
+  const STUMP = { __refnum: { index: 77, contentFile: 0 } };
+  server.world.contentRefPos = (cell, key) => cell === '0,0' && key === 'c:77:0' ? { x: 0, y: 3513, z: 0 } : undefined;
+  const notes: string[] = [];
+  server.world.setModerationNote((_a, kind) => { notes.push(kind); });
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Watcher');
+  c.sendCellChange('0,0', 0, 0, 0);
+  await c.waitEvent('PlayerCellChange');
+  const me = server.roster.inWorld().find((p) => p.name === 'Watcher')!;
+  me.pose = { ...(me.pose ?? { rotZ: 0 }), x: 0, y: 0, z: 0 } as typeof me.pose;
+  const op = (opId: number, body: Record<string, unknown>) => c.sendEvent('ContainerOpRequest', { ref: STUMP, cellKey: '0,0', opId, ...body } as never);
+  const result = async (opId: number) => ((await c.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean }).ok;
+  // The first report is the container as it stands now, then each change by itself.
+  c.sendEvent('ContainerOpen', { ref: STUMP, cellKey: '0,0', contents: [{ id: 'gold_001', n: 300 }], script: true });
+  await c.waitEvent('ContainerState');
+  op(1, { op: 'put', itemId: 'ring_keley', n: 1, script: true });
+  assert.equal(await result(1), true);
+  assert.deepEqual(notes.filter((k) => k === 'object_reach'), [], 'nothing held against an honest player');
+  // Saying "script" does not lengthen anybody's arm: a take from no quest's container stays a reach.
+  op(2, { op: 'take', itemId: 'gold_001', n: 300, script: true });
+  op(3, { op: 'take', itemId: 'gold_001', n: 300 });
+  c.sendEvent('ContainerOpen', { ref: STUMP, cellKey: '0,0', contents: [] });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(c.inbox.events.filter((e) => e.name === 'ContainerOpResult' && [2, 3].includes((e.value as { opId: number }).opId)).length, 0);
+  assert.equal(notes.filter((k) => k === 'object_reach').length, 3);
+});

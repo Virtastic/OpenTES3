@@ -1323,13 +1323,16 @@ HTTP routes (all `GET`):
   inviteHelpUrl, hostedFiles}` (public, CORS, so a client can render login buttons).
   `hostedFiles` (OT3-1011) says who plays from the server's own game files with no upload:
   `"all"` (`[content] serveToAll`), `"invited"` (`[content] serveToInvited`) or `"none"`.
-- `/auth/:provider/start[?invite=…]` → `302` to the provider. PKCE verifier, `state` and
+- `/auth/:provider/start[?invite=…][&second=1][&pick=1]` → `302` to the provider (`pick`: it asks
+  which account). PKCE verifier, `state` and
   `nonce` are minted server-side; `state` is mirrored into an `httpOnly; SameSite=Lax;
-  Path=/auth` cookie (`omwmp_oauth`) and the callback requires both.
+  Path=/auth` cookie (`omwmp_oauth_<first 12 characters of the state>`, one per round trip) and the callback requires both.
 - `/auth/:provider/callback` → server-side code exchange, ID-token verification (RS256 only,
   against the provider JWKS, checking `iss`/`aud`/`exp`/`nbf`/`nonce`), then `302` back to
   `[auth] returnUrl` with the result in the **URL fragment**:
-  `#mpticket=…` (success) · `#mperror=<code>` · `#mplink=<provider>`.
+  `#mpticket=…` (success) · `#mperror=<code>` · `#mplink=<provider>`. `invite_locked` adds
+  `&mpwait=<seconds>`; `other_provider` (this verified e-mail has an account made with another
+  provider; `second=1` asks for a second one all the same) adds `&mpwith=<theirs>&mpfor=<this>`.
   A fragment is never logged, cached or sent in a `Referer`; a `return` parameter from the
   caller is ignored, so this is not an open redirector.
 - `/auth/link/:provider?session=<sessionToken>` → same round trip, but binds the identity to
@@ -1603,4 +1606,5 @@ silently skipped every one of them.
 - `TradeEnd{ok=false, why="contained"}`: a quarantined/probation account offered items (`[economy] containTrade`).
 - `TradeApply{…, stolen?}` (OT3-505): when the trade moved stolen marks (the giver's `stolen` entries for the given records, per owner at most the count given, become the receiver's in the same commit), each side gets its WHOLE new list `stolen={{item, owner, faction?, count}, …}` and replaces its engine's registry with it (`mp.setStolenItems`); absent on a trade of clean items. Older clients ignore it.
 - `TradeApply{…, states?}` (economy fix 3): `states` = the receiver's whole post-trade item-state bucket (`{recordId: [{n, condition?, charge?, soul?}]}`) for each record it gains that carries state; the client applies it once the adds land (as a restore's states). The server moves the given stacks' entries (from the head of the giver's bucket) in the same commit. Older clients ignore it (fresh copies, as before).
+- `TradeApply{…, remove=[{id, n, st?}]}` (finding 1116): on a swap taken back (an undone trade), `st` = `[{n, condition?, charge?, soul?}]`, the very stacks to remove: the ones that swap handed over, not another copy the player has. The client takes the nearest to each (soul first, then figures, the later in the pack of two alike), worn or not; without `st`, spares first and the worn one last, as before.
 - `CrimeUpdate` bounty drop (economy fix 8): accepted while the player's arrest is open (≤ 2 min after the peer's `PlayerArrest`, cleared by the paid drop), or while the player holds a DialogueLock / within 10 s of its release. Outside an arrest the NPC last talked to must be a known guard (one that arrested someone this boot); `[rules] fineGuardCheck = "enforce"` refuses others (echoing `CrimeUpdate{bounty}`), "observe" (default) logs `quest.crime_drop_nonguard`.

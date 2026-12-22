@@ -69,6 +69,7 @@
 #include "containerstore.hpp"
 #include "esmstore.hpp"
 #include "localscripts.hpp"
+#include "manualref.hpp"
 #include "player.hpp"
 #include "waterplane.hpp"
 #include "worldimp.hpp"
@@ -407,11 +408,119 @@ namespace
     // background, the surroundings of a nearby door's exterior destination (OT3-762; the page
     // drops these under ?pfarea=0, for an A/B on one bake); 3: background, where a trip or a Recall
     // may take the player (OT3-1697; ?pftravel=0 drops these); 4: urgent, the place a returning
-    // character is about to be put in (OT3-2220; Module.__omwArrived says when all of it is here).
+    // character is about to be put in (OT3-2220; Module.__omwArrived says when all of it is here); 5: urgent, a
+    // body about to be shown (Scene::prefetchBodies; Module.__omwBodyHere).
     void postPrefetch(const std::string& files, int mode)
     {
         if (!files.empty())
             EM_ASM({ if (Module.__omwPrefetch) Module.__omwPrefetch(UTF8ToString($0), $1); }, files.c_str(), mode);
+    }
+
+    // What a piece of clothing or armour, a weapon or a torch adds to the body that wears it.
+    void addWornModels(
+        const MWWorld::ESMStore& store, const ESM::RefId& item, bool female, std::vector<std::string_view>& models)
+    {
+        const auto addParts = [&](const std::vector<ESM::PartReference>& parts) {
+            for (const ESM::PartReference& partRef : parts)
+            {
+                const bool useFemale = (female && !partRef.mFemale.empty()) || (!female && partRef.mMale.empty());
+                const ESM::RefId& name = useFemale ? partRef.mFemale : partRef.mMale;
+                if (const ESM::BodyPart* part = store.get<ESM::BodyPart>().search(name))
+                    models.push_back(part->mModel.getOriginal());
+            }
+        };
+        if (const ESM::Clothing* c = store.get<ESM::Clothing>().search(item))
+            addParts(c->mParts.mParts);
+        else if (const ESM::Armor* a = store.get<ESM::Armor>().search(item))
+            addParts(a->mParts.mParts);
+        else if (const ESM::Weapon* w = store.get<ESM::Weapon>().search(item))
+            models.push_back(w->mModel.getOriginal());
+        else if (const ESM::Light* l = store.get<ESM::Light>().search(item))
+            models.push_back(l->mModel.getOriginal());
+    }
+
+    // The models one reference loads when it is put into the scene.
+    void collectRefModels(
+        const MWWorld::ESMStore& store, const MWWorld::ConstPtr& ptr, std::vector<std::string_view>& models)
+    {
+        ptr.getClass().getModelsToPreload(ptr, models);
+        // OT3-1089: A LEVELLED CREATURE REF HAS NO MODEL until the cell loads and the roll picks
+        // one (on the sim peer, then on every client as its puppet), so the creatures of the
+        // 132 levelled refs around Seyda Neen were blocking misses on arrival, never named.
+        // Every creature the list can roll is named (mwmp/levelledprefetch.hpp).
+        if (ptr.getType() == ESM::CreatureLevList::sRecordId)
+        {
+            const auto& lists = store.get<ESM::CreatureLevList>();
+            const auto& creatures = store.get<ESM::Creature>();
+            MWMP::forEachLevelledLeaf(
+                ptr.getCellRef().getRefId(),
+                [&](const ESM::RefId& id, const auto& visit) {
+                    const ESM::CreatureLevList* list = lists.search(id);
+                    if (list == nullptr)
+                        return false;
+                    for (const auto& item : list->mList)
+                        visit(item.mId);
+                    return true;
+                },
+                [&](const ESM::RefId& id) {
+                    if (const ESM::Creature* creature = creatures.search(id))
+                        models.push_back(creature->mModel.getOriginal());
+                });
+        }
+        // OT3-1697: getModelsToPreload names the skeleton of a man for every race that is not a beast, and never
+        // the swimming animation every Argonian loads (npcanimation.cpp).
+        if (ptr.getType() == ESM::NPC::sRecordId)
+        {
+            const ESM::NPC* npc = ptr.get<ESM::NPC>()->mBase;
+            const ESM::Race* race = store.get<ESM::Race>().search(npc->mRace);
+            const bool beast = race != nullptr && (race->mData.mFlags & ESM::Race::Beast);
+            // The settings carry the folder, the records' models do not.
+            if (!beast && (npc->mFlags & ESM::NPC::Female))
+                models.push_back(
+                    Misc::ResourceHelpers::meshPathForESM3(Settings::models().mBaseanimfemale.get().value()));
+            else if (beast && npc->mRace.contains("argonian"))
+                models.push_back(
+                    Misc::ResourceHelpers::meshPathForESM3(Settings::models().mXargonianswimkna.get().value()));
+        }
+        // AN NPC IN A CELL NEVER VISITED HAS NO INVENTORY YET, so getModelsToPreload names no
+        // worn parts. Its base inventory's clothing, armour and weapons are what it will wear.
+        if (ptr.getType() == ESM::NPC::sRecordId && !ptr.getRefData().getCustomData())
+        {
+            const ESM::NPC* npc = ptr.get<ESM::NPC>()->mBase;
+            const bool female = npc->mFlags & ESM::NPC::Female;
+            for (const ESM::ContItem& item : npc->mInventory.mList)
+                addWornModels(store, item.mItem, female, models);
+        }
+    }
+
+    // Their files, one a line, for the page; an actor's animation beside its model.
+    void nameModels(const std::vector<std::string_view>& models, std::set<std::string>& seen, std::string& out)
+    {
+        const VFS::Manager* vfs = MWBase::Environment::get().getResourceSystem()->getVFS();
+        for (std::string_view model : models)
+        {
+            if (model.empty())
+                continue;
+            VFS::Path::Normalized mesh = Misc::ResourceHelpers::correctMeshPath(VFS::Path::Normalized(model));
+            mesh = Misc::ResourceHelpers::correctActorModelPath(mesh, vfs);
+            if (!seen.insert(mesh.value()).second)
+                continue;
+            out += mesh.value();
+            out += '\n';
+            // OT3-1089: an actor's animated model (r/xrust rat.nif) loads its keyframes beside it
+            // (r/xrust rat.kf), often from another chunk; no mesh scan names a .kf.
+            const std::string_view value = mesh.value();
+            if (value.size() > 4 && value.ends_with(".nif"))
+            {
+                std::string kf(value.substr(0, value.size() - 4));
+                kf += ".kf";
+                if (vfs->exists(VFS::Path::Normalized(kf)) && seen.insert(kf).second)
+                {
+                    out += kf;
+                    out += '\n';
+                }
+            }
+        }
     }
 #endif
 
@@ -980,7 +1089,7 @@ namespace MWWorld
         // nothing changed, which is the common case (the server resends the same list).
         // changeEvent=true is what changeCellGrid passes to loadCell as `respawn` (same reason
         // as the interior load above); its other effect, one frame of mCellChanged, only
-        // makes MWScript `CellChanged` read 1 on the peer for that frame.
+        // makes MWScript `CellChanged` read 1 on the peer for that frame, outdoors (finding 729).
         if (exteriorsChanged && mCurrentCell != nullptr && mCurrentCell->getCell()->isExterior())
             requestChangeCellGrid(mLastPlayerPos, mCurrentGridCenter, true);
     }
@@ -1430,6 +1539,15 @@ namespace MWWorld
         return mCellChanged;
     }
 
+    bool Scene::hasCellChangedFor(const CellStore* cell) const
+    {
+        // Outdoors the peer's own flag is near enough: it is 1 whenever the exteriors it holds change, which
+        // is when somebody out there walks into another cell.
+        if (!MWMP::isSimPeer() || cell == nullptr || cell->getCell()->isExterior())
+            return mCellChanged;
+        return mRoomEntry.entered(cell->getCell()->getId());
+    }
+
     const Scene::CellStoreCollection& Scene::getActiveCells() const
     {
         return mActiveCells;
@@ -1549,6 +1667,20 @@ namespace MWWorld
     void Scene::markCellAsUnchanged()
     {
         mCellChanged = false;
+        if (!MWMP::isSimPeer())
+            return;
+        // Finding 729. A body can be in a room that is not loaded yet: the visit begins when it is, or
+        // the frame would pass before there is a script to see it.
+        std::set<ESM::RefId> occupied;
+        for (const ESM::RefNum& ref : MWMP::avatarRefs())
+        {
+            const Ptr body = mWorld.getWorldModel().getPtr(ref);
+            if (body.isEmpty() || !body.isInCell() || body.getCell()->getCell()->isExterior())
+                continue;
+            if (mActiveCells.find(body.getCell()) != mActiveCells.end())
+                occupied.insert(body.getCell()->getCell()->getId());
+        }
+        mRoomEntry.update(std::move(occupied));
     }
 
     void Scene::insertCell(
@@ -1865,6 +1997,36 @@ namespace MWWorld
                 ESM::isEsm4Ext(record.getWorldSpace()) ? Constants::ESM4CellGridRadius : Constants::CellGridRadius, 4);
     }
 
+    void Scene::prefetchBodies(
+        const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn, const std::string& key)
+    {
+        const MWWorld::ESMStore& store = mWorld.getStore();
+        std::vector<std::string_view> models;
+        for (const ESM::RefId& id : records)
+        {
+            try
+            {
+                const ManualRef ref(store, id);
+                collectRefModels(store, ref.getPtr(), models);
+            }
+            catch (const std::exception&)
+            {
+                continue; // a record this load order does not have
+            }
+            const ESM::NPC* npc = store.get<ESM::NPC>().search(id);
+            for (const ESM::RefId& item : worn)
+                addWornModels(store, item, npc != nullptr && (npc->mFlags & ESM::NPC::Female), models);
+        }
+        std::set<std::string> seen;
+        std::string out;
+        nameModels(models, seen, out);
+        if (key.empty())
+            postPrefetch(out, 0);
+        else if (!out.empty())
+            EM_ASM({ if (Module.__omwPrefetch) Module.__omwPrefetch(UTF8ToString($0), 5, UTF8ToString($1)); },
+                out.c_str(), key.c_str());
+    }
+
     void Scene::prefetchRecallMark()
     {
         const Ptr player = mWorld.getPlayerPtr();
@@ -1978,100 +2140,13 @@ namespace MWWorld
             if (pagedOnly && ptr.getType() != ESM::Static::sRecordId && ptr.getType() != ESM::Activator::sRecordId
                 && ptr.getType() != ESM::Door::sRecordId && ptr.getType() != ESM::Container::sRecordId)
                 return true;
-            ptr.getClass().getModelsToPreload(ptr, models);
-            // OT3-1089: A LEVELLED CREATURE REF HAS NO MODEL until the cell loads and the roll picks
-            // one (on the sim peer, then on every client as its puppet), so the creatures of the
-            // 132 levelled refs around Seyda Neen were blocking misses on arrival, never named.
-            // Every creature the list can roll is named (mwmp/levelledprefetch.hpp).
-            if (ptr.getType() == ESM::CreatureLevList::sRecordId)
-            {
-                const auto& lists = store.get<ESM::CreatureLevList>();
-                const auto& creatures = store.get<ESM::Creature>();
-                MWMP::forEachLevelledLeaf(
-                    ptr.getCellRef().getRefId(),
-                    [&](const ESM::RefId& id, const auto& visit) {
-                        const ESM::CreatureLevList* list = lists.search(id);
-                        if (list == nullptr)
-                            return false;
-                        for (const auto& item : list->mList)
-                            visit(item.mId);
-                        return true;
-                    },
-                    [&](const ESM::RefId& id) {
-                        if (const ESM::Creature* creature = creatures.search(id))
-                            models.push_back(creature->mModel.getOriginal());
-                    });
-            }
-            // OT3-1697: getModelsToPreload names the skeleton of a man for every race that is not a beast, and never
-            // the swimming animation every Argonian loads (npcanimation.cpp).
-            if (ptr.getType() == ESM::NPC::sRecordId)
-            {
-                const ESM::NPC* npc = ptr.get<ESM::NPC>()->mBase;
-                const ESM::Race* race = store.get<ESM::Race>().search(npc->mRace);
-                const bool beast = race != nullptr && (race->mData.mFlags & ESM::Race::Beast);
-                // The settings carry the folder, the records' models do not.
-                if (!beast && (npc->mFlags & ESM::NPC::Female))
-                    models.push_back(
-                        Misc::ResourceHelpers::meshPathForESM3(Settings::models().mBaseanimfemale.get().value()));
-                else if (beast && npc->mRace.contains("argonian"))
-                    models.push_back(
-                        Misc::ResourceHelpers::meshPathForESM3(Settings::models().mXargonianswimkna.get().value()));
-            }
-            // AN NPC IN A CELL NEVER VISITED HAS NO INVENTORY YET, so getModelsToPreload names no
-            // worn parts. Its base inventory's clothing, armour and weapons are what it will wear.
-            if (ptr.getType() == ESM::NPC::sRecordId && !ptr.getRefData().getCustomData())
-            {
-                const ESM::NPC* npc = ptr.get<ESM::NPC>()->mBase;
-                const bool female = npc->mFlags & ESM::NPC::Female;
-                const auto addParts = [&](const std::vector<ESM::PartReference>& parts) {
-                    for (const ESM::PartReference& partRef : parts)
-                    {
-                        const bool useFemale
-                            = (female && !partRef.mFemale.empty()) || (!female && partRef.mMale.empty());
-                        const ESM::RefId& name = useFemale ? partRef.mFemale : partRef.mMale;
-                        if (const ESM::BodyPart* part = store.get<ESM::BodyPart>().search(name))
-                            models.push_back(part->mModel.getOriginal());
-                    }
-                };
-                for (const ESM::ContItem& item : npc->mInventory.mList)
-                {
-                    if (const ESM::Clothing* c = store.get<ESM::Clothing>().search(item.mItem))
-                        addParts(c->mParts.mParts);
-                    else if (const ESM::Armor* a = store.get<ESM::Armor>().search(item.mItem))
-                        addParts(a->mParts.mParts);
-                    else if (const ESM::Weapon* w = store.get<ESM::Weapon>().search(item.mItem))
-                        models.push_back(w->mModel.getOriginal());
-                }
-            }
+            collectRefModels(store, ptr, models);
             return true;
         });
-        const VFS::Manager* vfs = MWBase::Environment::get().getResourceSystem()->getVFS();
-        for (std::string_view model : models)
-        {
-            if (model.empty())
-                continue;
-            VFS::Path::Normalized mesh = Misc::ResourceHelpers::correctMeshPath(VFS::Path::Normalized(model));
-            mesh = Misc::ResourceHelpers::correctActorModelPath(mesh, vfs);
-            if (!seen.insert(mesh.value()).second)
-                continue;
-            out += mesh.value();
-            out += '\n';
-            // OT3-1089: an actor's animated model (r/xrust rat.nif) loads its keyframes beside it
-            // (r/xrust rat.kf), often from another chunk; no mesh scan names a .kf.
-            const std::string_view value = mesh.value();
-            if (value.size() > 4 && value.ends_with(".nif"))
-            {
-                std::string kf(value.substr(0, value.size() - 4));
-                kf += ".kf";
-                if (vfs->exists(VFS::Path::Normalized(kf)) && seen.insert(kf).second)
-                {
-                    out += kf;
-                    out += '\n';
-                }
-            }
-        }
+        nameModels(models, seen, out);
         // THE GROUND'S TEXTURES (exterior cells): the land record's VTEX indices, resolved the way
         // ESMTerrain::Storage::getTextureName does. The model scan never finds these: no mesh names them.
+        const VFS::Manager* vfs = MWBase::Environment::get().getResourceSystem()->getVFS();
         const MWWorld::Cell& cellVariant = *cell.getCell();
         if (cellVariant.isExterior() && !ESM::isEsm4Ext(cellVariant.getWorldSpace()))
         {

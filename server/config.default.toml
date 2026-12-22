@@ -152,7 +152,8 @@ webgpuFor = []
 # still wins: QA and support). Names: ssao, godrays, volfog (aerial haze), hdr (float scene,
 # filmic and eye adaptation), adapt, filmic, caustics, foam, uwcolor (full underwater colour),
 # pbr (PBR-lite materials), gennormals (generated normal + gloss maps), bloom, vd24k (high's 24576
-# view distance back to 16384).
+# view distance back to 16384). Not looks, but WebGPU's own off switches (docs/WEBGPU.md): wgappear,
+# wgfadehold.
 # Published on GET /worlds as fx = { off }; a change needs a restart of the server, never a rebake.
 off = []
 

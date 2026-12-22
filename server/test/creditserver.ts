@@ -8,9 +8,25 @@
 // the same tables; playtest.test.ts fails when server.ts has one this file does not.
 // Not a test file (no .test.ts): imported by them.
 import { Quests, type QuestCtx } from '../src/core/quests';
+import { ContentTable } from '../src/core/content-table';
 import { HelperRewards } from '../src/core/helperrewards';
 import type { EffectTables } from '../src/phase/effectcheck';
 import type { Player, Roster } from '../src/core/players';
+
+/** Finding 1002: these tables as a live world holds them. The scanner numbers the masters alone, a world's content list
+ *  starts with builtin.omwscripts, so an object the scanner calls c:5:1 is c:5:2 in every message of a client. A test
+ *  that writes the scanner's key into the message cannot see a credit that never matches. */
+export function inWorldOrder(t: EffectTables): EffectTables {
+  const c = ContentTable.defaults();
+  c.effectTables = { ...t };
+  c.adoptContentList(['builtin.omwscripts', 'Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']);
+  return c.effectTables;
+}
+/** The scanner's key of a placed object (`c:index:file`) as the ref a client names it by. */
+export const clientRef = (scanned: string): { __refnum: { index: number; contentFile: number } } => {
+  const [, index, file] = scanned.split(':').map(Number);
+  return { __refnum: { index: index!, contentFile: file! + 1 } };
+};
 
 /** The fields of the server's Quests context that read the quest tables, as server.ts reads them. */
 export function tableCtx(t: EffectTables): Partial<QuestCtx> {
@@ -50,7 +66,7 @@ export function creditServer(labels: string[], tables: EffectTables, opts: { cel
   const helper = new HelperRewards({ now: () => Date.now(), levelOf: (p) => opts.levels?.[p.name] ?? 1, mentorOk: () => true,
     give: (p, n) => { gold[p.name]! += n; }, ledger: () => undefined });
   const quests = new Quests({
-    ...tableCtx(tables),
+    ...tableCtx(inWorldOrder(tables)),
     roster: { inWorld: () => list, activeForAccount: (k: string) => list.find((p) => p.accountKey === k) } as unknown as Roster,
     cells: { worldM7: () => ({ time: { day: 1, month: 1, year: 427, hour: 9 } }) },
     players: { getCached: (id: string) => docs.get(id), update: (id: string, fn: (d: Doc) => void) => fn(docs.get(id)!) },

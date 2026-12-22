@@ -1074,6 +1074,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-650: a fellowship's channel is replayed to its members (scope 'fellowship:<id>'),
     // which is what lets friends in different time zones read what was said while they slept.
     history: (player, channel, text, factionScopeKey, at) => {
+      // Finding 1114: a line said under a staff mute reached nobody. Kept, the replay (which asks who is muted
+      // at that moment) handed it to everybody who joined after the mute had ended.
+      if (socialRef?.isMuted(SocialStore.SERVER_MUTER, player.accountKey) === true) return;
       let scope: string = channel;
       if (channel === 'faction') { // OT3-650: one scope per faction, replayed to its members
         if (factionScopeKey === undefined) return;
@@ -1568,6 +1571,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     knownRace: (id) => contentTable.knownRace(id), // OT3-278 (wire F5)
     knownClass: (id) => contentTable.knownClass(id),
     spellType: (id) => contentTable.spellType(id), // OT3-322: what a client may drop from its book
+    spellMag: (id) => contentTable.spellBounds(id)?.mag, // finding 989: an ability's own points
     itemMax: (id) => contentTable.itemMax(id), // OT3-322 (M1): condition/charge clamped to the record
     itemValue: (id) => world.itemValue?.(id), // finding 156: a purse rise explains bought units
     itemEffects: (id) => contentTable.effectsOf(id), // finding 157: a brew's ingredients
@@ -1905,6 +1909,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     scriptClasses: () => (config.sharing.scriptClasses ? contentTable.scriptClasses : undefined), // OT3-282
     peerScriptClasses: () => peerScriptClasses(), // OT3-350
     scriptCensusClass: (id) => contentTable.censusClassOf(id), // OT3-451 (#13)
+    selfKeptScript: (id) => contentTable.selfKeptScript(id), // finding 727
     refPresentFor: (p, cellKey, refKey) => world.refPresentFor(p, cellKey, refKey), // OT3-715 (s718)
     viewerPhaseKey: (p, cellKey) => world.avatarPhaseKey(p, cellKey), // OT3-803
     refInBase: (cellKey, refKey) => world.refInBase(cellKey, refKey), // OT3-803
@@ -3858,7 +3863,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     forkCorpse(d);
     const walked = escorts.walkersOf(d);
     const walk = walked && { owner: walked.owner, home: walked.home, refKey: d.refKey, members: walked.chars };
-    if (walk && !world.followerPacks!.bury(walk, d.cellKey)) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, walk.members, d.recordId, walk);
+    const fell = world.variants.get(d.cellKey, d.refKey, d.phase)?.pose; // finding 1142
+    if (walk && !world.followerPacks!.bury(walk, d.cellKey, undefined, fell)) world.seedForkCorpse(d.cellKey, d.refKey, d.phase, walk.members, d.recordId, walk);
     if (forks.onDeath(d)) return;
     if (escorts.onDeath(d)) questLoot.onDead(walk?.members ?? [], d.cellKey, d.refKey, d.recordId, 'fork', { hide: false }); // the body stays to be searched
     else relocatedDeath(d);
@@ -4493,7 +4499,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     calms: () => pushCalms(), partyUpdates: () => { social.pushPartyUpdates(); }, pvpPairs: () => pushPvpPairs(undefined, true),
     casts: () => { for (const p of roster.humansInWorld()) castCheck.sweep(p); },
     progress: () => { for (const p of roster.humansInWorld()) progressCheck.sweep(p); },
-    awayLeads: () => { social.sweepAwayLeads(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
+    awayLeads: () => { social.sweepAwayLeads(); }, mutes: () => { social.sweepMutes(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
     busy: () => { busy.sweep((id) => roster.get(id)); }, variants: () => { forks.readHealth(); world.sweepVariants(); }, privateSpawns: () => { world.sweepPrivateSpawns(); },
     escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); }, respawnDead: () => { respawnDead.sweep(); },
   }), 2_000);

@@ -910,7 +910,13 @@ return guard.script({
                         -- it landed right after the doc's own attributes had re-derived the right
                         -- one (s446: the endgame attributes never became fatigue). Only a SEEDING
                         -- doc (a new body, a handover) writes it; everything else, never.
-                        if d.b and not (k == 'ft' and not (stats.doc and docSeeds)) then stat.base = d.b end
+                        if d.b and not (k == 'ft' and not (stats.doc and docSeeds)) then
+                            -- Finding 1129: a new magicka maximum keeps the share of the bar, as this engine's
+                            -- own change of it does (recalculateMagicka), whichever of the two comes first.
+                            local was = stat.base
+                            stat.base = d.b
+                            if k == 'mp' and was ~= d.b then stat.current = shared.barScaled(stat.current, was, d.b) end
+                        end
                         -- A restore carries its change (`g`, playerstate.ts): added to what the
                         -- body holds NOW, so a bite or a report in between is not undone (s165).
                         -- By the engine's rules (finding 1125): a Fortify's points stay on top.
@@ -967,10 +973,14 @@ return guard.script({
                     pcall(function()
                         local d = types.Actor.stats.dynamic
                         local hp, ft = d.health(self), d.fatigue(self)
-                        if ev.full then for _, s in ipairs({ hp, d.magicka(self), ft }) do s.current = s.base end end -- finding 426
-                        -- OT3-175: a repeat death within minutes: half of each base, as on the client.
-                        if ev.weakened then
-                            for _, s in ipairs({ hp, d.magicka(self), ft }) do s.current = math.max(1, math.floor(s.base / 2)) end
+                        -- Finding 426: every bar full. OT3-175: a repeat death within minutes: half of each
+                        -- base, as on the client. Finding 1128: under the effects back on this body by now.
+                        if ev.full or ev.weakened then
+                            for _, name in ipairs({ 'health', 'magicka', 'fatigue' }) do
+                                local s = d[name](self)
+                                local to = ev.weakened and math.max(1, math.floor(s.base / 2)) or s.base
+                                s.current = shared.barOnBody(types.Actor, self, name, to, s.base)
+                            end
                         end
                         if ev.hp then hp.current = math.max(1, math.min(ev.hp, hp.base + shared.barEffects(types.Actor, self, 'health'))) end
                         if ev.fatigueFraction then ft.current = ft.base * math.max(0, math.min(1, ev.fatigueFraction)) end

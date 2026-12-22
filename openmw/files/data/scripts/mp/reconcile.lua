@@ -223,6 +223,35 @@ function R.wornStacks(equipment, itemData, toNet)
     return out
 end
 
+-- Finding 1116: the server names the stacks a trade that fell through takes back (`named`, {n, condition,
+-- charge, soul}): of `stacks`, all of one record, the nearest to each, the same soul before any figure and
+-- the later in the pack of two alike (what just arrived is at the end). Returns {item, n} in that order.
+function R.pickNamed(stacks, named, itemData)
+    local out, left = {}, {}
+    for i, item in ipairs(stacks) do left[i] = item.count or 1 end
+    for _, st in ipairs(named or {}) do
+        local need = st.n or 1
+        while need > 0 do
+            local best, bestD
+            for i, item in ipairs(stacks) do
+                if left[i] > 0 then
+                    local c = R.readState(item, itemData)
+                    local d = string.lower(tostring(st.soul or '')) == string.lower(tostring(c.soul or '')) and 0 or 1e9
+                    for _, f in ipairs({ 'condition', 'charge' }) do
+                        if st[f] ~= nil then d = d + (c[f] == nil and 1e6 or math.abs(st[f] - c[f])) end
+                    end
+                    if best == nil or d <= bestD then best, bestD = i, d end
+                end
+            end
+            if not best then return out end
+            local n = math.min(need, left[best])
+            left[best], need = left[best] - n, need - n
+            out[#out + 1] = { item = stacks[best], n = n }
+        end
+    end
+    return out
+end
+
 -- Units of `localId` in `inventory` whose gem holds a soul (finding 051: MP_SelfItemStates says
 -- "soul captured" when the peer's report raises it).
 function R.soulUnits(inventory, localId, itemData)

@@ -154,6 +154,11 @@ namespace MWGui
 
         // repair
         MWWorld::Ptr item = *sender->getUserData<MWWorld::Ptr>();
+        if (item.getCellRef().getCount() < 1) // Multiplayer (finding 911): it left the pack meanwhile
+        {
+            setPtr(mActor);
+            return;
+        }
         item.getCellRef().setCharge(item.getClass().getItemMaxHealth(item));
 
         player.getClass().getContainerStore(player).restack(item);

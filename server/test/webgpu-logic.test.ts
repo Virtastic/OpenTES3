@@ -549,6 +549,10 @@ test('OT3-1789: first-sight pipelines past the per-frame sync budget compile wit
   // interface never waits.
   srcMatch(scene, /cached\.seen\.has\(passSig\)[^;]*PipelineNeed::OnScreen\s*: PipelineNeed::Appears;/);
   srcMatch(scene, /if \(!rec && !pipelinePending\)\s*cached\.seen\.add\(passSig\);/);
+  // Its off switch (?wgappear=0): the first two of a frame on the spot, whatever they are, as before 827.
+  srcMatch(scene, /PipelineNeed::Now\s*: I\.appearLate == 0 \|\| cached\.seen\.has\(passSig\)/);
+  const begin = scene.slice(scene.indexOf('bool Scene::beginFrame('), scene.indexOf('void Scene::endFrame()'));
+  srcMatch(begin, /\[\?&\]wgappear=\(\[01\]\)[^]*?globalThis\.__omwWgpuAppear;[^]*?I\.appearLate = omw::wg::perf::passBatchingWanted\(url, flag\) \? 1 : 0;/);
   srcMatch(readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8'), /d\.geometryId = &gGuiGeometryId;[^}]*d\.gui = true;/);
   const sa = scene.slice(scene.indexOf('void startAsync('), scene.indexOf('struct PendingPipeline'));
   srcMatch(sa, /cb\.mode = WGPUCallbackMode_AllowSpontaneous;/);

@@ -9,7 +9,7 @@
 //
 // A repaired record no longer matches its rule, so each runs once. [persist] stuckRepair: "apply" (the default),
 // "report" (log only) or "off". One log line per repaired login, players.stuck_repair, by character id.
-import type { PlayerDoc } from '../persist/playerstore';
+import { repairBases, type PlayerDoc } from '../persist/playerstore';
 import { RESPAWN_DEAD_HOURS } from '../phase/respawndead';
 import { putDocGlobal } from './quests';
 
@@ -55,6 +55,37 @@ const RUNS_WHILE: readonly { finding: number; script: string; quest: string; at(
   // KarrodFightStart leaves 0 on the script's first pass outside the throne room, and 70 needs it past 0.
   { finding: 467, script: 'karrodmovement', quest: 'tr_champion', at: (i, g) => i >= 20 && i < 70 && g('karrodfightstart') === 0 },
 ];
+
+/** Finding 987: what Vampire_<Clan>_PC gives (each beside `set PCVampire to 1`) and Vampire_Cure_PC takes (beside -1). */
+export const VAMPIRE_COMMON = ['vampire attributes', 'vampire skills', 'vampire immunities', 'vampire sun damage', 'vampire touch'] as const;
+/** VampClan -> the clan's own ability. */
+export const VAMPIRE_CLANS: Readonly<Record<number, string>> = { 1: 'vampire aundae specials', 2: 'vampire berne specials', 3: 'vampire quarra specials' };
+/** The points each of them adds to the base numbers. The stored numbers hold the points of every ability in the stored
+ *  book (identity.abilityRestoreShift relies on it), so a spell put in or taken out here takes its points along. */
+export const VAMPIRE_POINTS: Readonly<Record<string, { attributes?: Record<string, number>; skills?: Record<string, number> }>> = {
+  'vampire attributes': { attributes: { strength: 20, willpower: 20, speed: 20 } },
+  'vampire skills': { skills: { sneak: 30, athletics: 30, acrobatics: 30, handtohand: 30, unarmored: 30, illusion: 30, mysticism: 30, destruction: 30 } },
+  'vampire aundae specials': { attributes: { willpower: 20 }, skills: { mysticism: 20, destruction: 20, shortblade: 20 } },
+  'vampire berne specials': { attributes: { agility: 20 }, skills: { sneak: 20, unarmored: 20, handtohand: 20 } },
+  'vampire quarra specials': { attributes: { strength: 20 }, skills: { handtohand: 20, bluntweapon: 20, heavyarmor: 20 } },
+};
+/** What Divayth Fyr's line gives as it takes Corprus and writes A2_3_CorprusCure 50. */
+export const CORPRUS_IMMUNITIES = ['common disease immunity', 'blight disease immunity', 'corprus immunity'] as const;
+
+/** Puts spells in the book and takes others out, with the vampire abilities' points. */
+function editBook(doc: PlayerDoc, add: readonly string[], drop: readonly string[]): void {
+  const out = new Set(drop), src: Record<string, 'c' | 'p'> = { ...doc.spellSrc };
+  doc.spells = (doc.spells ?? []).filter((s) => !out.has(s.toLowerCase()));
+  for (const k of Object.keys(src)) if (out.has(k.toLowerCase())) delete src[k];
+  for (const id of add) { doc.spells.push(id); src[id] = 'c'; }
+  doc.spellSrc = src;
+  for (const [ids, sign] of [[add, 1], [drop, -1]] as const) for (const id of ids) for (const field of ['attributes', 'skills'] as const) {
+    const stored = doc.stats?.[field];
+    for (const [stat, n] of Object.entries(VAMPIRE_POINTS[id]?.[field] ?? {})) {
+      if (typeof stored?.[stat] === 'number') stored[stat] = Math.max(0, stored[stat] + sign * n);
+    }
+  }
+}
 
 /** A map's value under a key of any case (names come as the engine spells them). */
 function ci<T>(map: Record<string, T> | undefined, name: string): T | undefined {
@@ -127,6 +158,32 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
       (doc.owedSpawns ??= {})['ranes ienith'] = { cellKey: NAVIL.cellKey, x: NAVIL.x, y: NAVIL.y, z: NAVIL.z };
       out.push({ finding: 481, what: 'ranes ienith is owed' });
     }
+  }
+
+  // Finding 987: the stage and PCVampire were stored, the spells of the same script were not.
+  const book = new Set((doc.spells ?? []).map((s) => s.toLowerCase())), vampire = ci(doc.globals, 'pcvampire') ?? 0;
+  if (vampire === -1) {
+    // Only the cure sets -1, and nobody cured can be made a vampire again. The blood disease of a new bite stays.
+    const left = [...VAMPIRE_COMMON, ...Object.values(VAMPIRE_CLANS)].filter((s) => book.has(s));
+    if (left.length > 0) {
+      editBook(doc, [], left);
+      delete doc.appearance?.vampireSpell;
+      repairBases(doc);
+      out.push({ finding: 987, what: `cured: ${left.length} vampire spells taken` });
+    }
+  } else if (vampire === 1) {
+    // Touch alone says nothing: it is a spell, and its owner can delete it. An ability cannot be deleted.
+    const clan = VAMPIRE_CLANS[ci(doc.globals, 'vampclan') ?? 0], gifts = clan ? [...VAMPIRE_COMMON, clan] : [];
+    if (clan && doc.spells && !gifts.some((s) => s !== 'vampire touch' && book.has(s))) {
+      editBook(doc, gifts.filter((s) => !book.has(s)), [`vampire blood ${clan.split(' ')[1]}`]);
+      repairBases(doc);
+      out.push({ finding: 987, what: `a vampire again: ${clan}` });
+    }
+  }
+  if (stage('a2_3_corpruscure') >= 50 && book.has('corprus')) {
+    editBook(doc, CORPRUS_IMMUNITIES.filter((s) => !book.has(s)), ['corprus']);
+    delete doc.corprus; // how far it had worsened
+    out.push({ finding: 987, what: 'cured: corprus taken' });
   }
 
   if (doc.topics?.length) {

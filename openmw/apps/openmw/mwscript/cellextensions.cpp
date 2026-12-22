@@ -37,7 +37,11 @@ namespace MWScript
         public:
             void execute(Interpreter::Runtime& runtime) override
             {
-                runtime.push(MWBase::Environment::get().getWorldScene()->hasCellChanged() ? 1 : 0);
+                // Finding 729: on the sim peer the answer is the script's own room's.
+                const MWWorld::Ptr ref
+                    = static_cast<MWScript::InterpreterContext&>(runtime.getContext()).getReference(false);
+                const MWWorld::CellStore* cell = !ref.isEmpty() && ref.isInCell() ? ref.getCell() : nullptr;
+                runtime.push(MWBase::Environment::get().getWorldScene()->hasCellChangedFor(cell) ? 1 : 0);
             }
         };
 
@@ -193,6 +197,9 @@ namespace MWScript
             MWWorld::CellStore* own = (!self.isEmpty() && self.isInCell()) ? self.getCell() : nullptr;
             const MWWorld::Ptr player = MWMechanics::getPlayer();
             MWWorld::CellStore* players = player.isInCell() ? player.getCell() : nullptr;
+            // Finding 1092: a script may run on in a cell the player has left; the original moves the player's.
+            if (!MWMP::isSimPeer() && !MWMP::isClient())
+                return players;
             return MWWorld::scriptWaterCell(own, players);
         }
 

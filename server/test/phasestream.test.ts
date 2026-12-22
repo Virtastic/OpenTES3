@@ -354,3 +354,25 @@ test('wired: dialogue, take, container and hits on an actor absent from the requ
   await settle();
   assert.equal(a.c.inbox.events.some((e) => e.name === 'ActorAI'), false);
 });
+
+test('wired (finding 1060): a character whose phase just changed is judged by their own facts until the peer is sent the new phase', async (t) => {
+  const { server, join, peerResync } = await world(t);
+  const a = await join('Avis'), b = await join('Brannoc');
+  // B's own world has 43 dead and 45 turned on: both are tagged with the phases that have them.
+  server.phaseFacts.set(b.charId, CELL, 'c:43:0', { t: 'dead' });
+  server.phaseFacts.set(b.charId, CELL, 'c:45:0', { t: 'enabled' });
+  await settle();
+  await peerResync();
+  const pa = server.roster.inWorld().find((p) => p.name === 'Avis')!;
+  const sees = (i: number) => server.world.refPresentFor(pa, CELL, `c:${i}:0`);
+  assert.deepEqual([43, 45].map(sees), [true, false], 'before: the base world, without what B turned on');
+  // A's quest turns 44 off and 46 on. The peer has not been sent A's new phase yet.
+  server.phaseFacts.set(a.charId, CELL, 'c:44:0', { t: 'disabled' });
+  server.phaseFacts.set(a.charId, CELL, 'c:46:0', { t: 'enabled' });
+  assert.deepEqual([43, 45, 46].map(sees), [true, false, true], 'at once: 43 stands in A\'s world as before');
+  a.c.sendEvent('DialogueLock', { ref: R(43), cellKey: CELL, want: true });
+  assert.deepEqual((await a.c.waitEvent('DialogueLockResult')).value, { ref: R(43), granted: true });
+  await settle();
+  await peerResync();
+  assert.deepEqual([43, 44, 45, 46].map(sees), [true, false, false, true], 'and the same once the peer has it');
+});

@@ -4,6 +4,7 @@
 
 // Unconditional: the native sim peer needs MWMP::isAvatarUnharmed (OT3-294); the other MWMP
 // uses below stay inside their __EMSCRIPTEN__ blocks.
+#include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
 #include "threat.hpp" // OT3-1077: the sim peer's threat table
 
@@ -345,7 +346,13 @@ namespace
         // body's script, but magic never asks it: the blast of an enchanted blade or of a summoned
         // creature's spell burned a friend for a frame, staggered them, and killed their summon or their
         // companion. Before Reflect and Spell Absorption: what may not land is not sent back either.
-        if (target != caster && !caster.isEmpty() && isHarmful && !MWMechanics::playerSidesMayFight(caster, target))
+        // Finding 974: a stranger's Dispel and Levitate too, which the game does not flag as harmful.
+        const bool takesAway
+            = effect.mEffectId == ESM::MagicEffect::Dispel || effect.mEffectId == ESM::MagicEffect::Levitate;
+        if (target != caster && !caster.isEmpty() && MWMechanics::magicRefused(caster, target, isHarmful, takesAway))
+            return MWMechanics::MagicApplicationResult::Type::REMOVED;
+        // Finding 972: nor does a summon's or companion's area spell hurt a peaceful bystander everybody shares.
+        if (target != caster && isHarmful && MWMechanics::strayMagicSpares(caster, target))
             return MWMechanics::MagicApplicationResult::Type::REMOVED;
         // Apply reflect and spell absorption
         if (target != caster && spellParams.hasFlag(ESM::ActiveSpells::Flag_Temporary))
@@ -409,6 +416,32 @@ namespace
             }
         }
         return MWMechanics::MagicApplicationResult::Type::APPLIED;
+    }
+
+    // Finding 973 (sim peer): HARM ENDS WITH THE PERMISSION TO DO IT. applyProtections asks once, when an
+    // effect lands. A poison put on somebody, or on their summon or companion, in a duel went on after the
+    // duel was over, and killed. Asked again at every tick. The caster may be gone by then: logging out ends a duel.
+    bool harmOutlivedItsFight(const MWWorld::Ptr& target, const MWMechanics::ActiveSpells::ActiveSpellParams& spellParams,
+        const ESM::ActiveEffect& effect)
+    {
+        if (!MWMP::isSimPeer() || !(effect.mFlags & ESM::ActiveEffect::Flag_Applied)
+            || !spellParams.hasFlag(ESM::ActiveSpells::Flag_Temporary) || target.isEmpty()
+            || !target.getClass().isActor() || spellParams.getCaster() == target.getCellRef().getRefNum())
+            return false;
+        const auto* record
+            = MWBase::Environment::get().getESMStore()->get<ESM::MagicEffect>().search(effect.mEffectId);
+        if (record == nullptr || !(record->mData.mFlags & ESM::MagicEffect::Harmful))
+            return false;
+        int side = MWMP::avatarPlayerOnce(spellParams.getCaster());
+        if (side <= 0)
+        {
+            const MWWorld::Ptr caster = MWBase::Environment::get().getWorldModel()->getPtr(spellParams.getCaster());
+            if (caster.isEmpty())
+                return false;
+            side = MWMechanics::playerSide(caster);
+        }
+        const int targetSide = side > 0 ? MWMechanics::playerSide(target) : 0;
+        return !MWMP::playerSidesMayFight(side, targetSide, MWMP::pvpPairAllowed(side, targetSide));
     }
 
     const std::unordered_map<ESM::RefId, std::string_view>& getBoundItemsMap()
@@ -1336,7 +1369,7 @@ namespace MWMechanics
                 MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicCorprusWorsens}");
             return { MagicApplicationResult::Type::APPLIED, receivedMagicDamage, affectedHealth };
         }
-        else if (shouldRemoveEffect(target, effect))
+        else if (shouldRemoveEffect(target, effect) || harmOutlivedItsFight(target, spellParams, effect))
         {
             onMagicEffectRemoved(target, spellParams, effect);
             return { MagicApplicationResult::Type::REMOVED, receivedMagicDamage, affectedHealth };

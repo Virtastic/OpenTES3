@@ -7,6 +7,7 @@
 
 #include "positioncellgrid.hpp"
 #include "simanchorgrid.hpp"
+#include "roomentry.hpp"
 #include "simanchorqueue.hpp"
 #include "ptr.hpp"
 
@@ -88,6 +89,8 @@ namespace MWWorld
         // OT3-1697: see MWBase::World::prefetchDestination.
         void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole);
         void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos);
+        void prefetchBodies(
+            const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn, const std::string& key);
         /// The player waits in MWMP::kBootRoom, until the next cell load: nothing around it is worth fetching.
         void setBootRoom() { mBootRoom = true; }
 #endif
@@ -103,6 +106,7 @@ namespace MWWorld
         CellStore* mCurrentCell; // the cell the player is in
         CellStoreCollection mActiveCells;
         bool mCellChanged;
+        RoomEntry<ESM::RefId> mRoomEntry; // sim peer only
         bool mCellLoaded = false;
         MWWorld::World& mWorld;
         MWPhysics::PhysicsSystem* mPhysics;
@@ -286,6 +290,10 @@ namespace MWWorld
 
         bool hasCellChanged() const;
         ///< Has the set of active cells changed, since the last frame?
+
+        /// MWScript's CellChanged for a script on something in \a cell (nullptr: a global script).
+        /// On the sim peer a room answers for itself (roomentry.hpp); everything else is hasCellChanged.
+        bool hasCellChangedFor(const CellStore* cell) const;
 
         bool hasCellLoaded() const { return mCellLoaded; }
 

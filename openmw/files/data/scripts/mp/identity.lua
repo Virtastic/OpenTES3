@@ -535,7 +535,10 @@ trackLocalChange = function()
         local fort, drain
         if ok and cur and (resting or not t.restOnly) then fort, drain = shared.barEffects(Actor, self, t.stat) end
         if fort and t.prev then
-            local d = cur - shared.barAfterEffects(t.prev, base, t.fort or fort, t.drain or drain, fort, drain)
+            -- Finding 1129: nor is the scaling of magicka (or fatigue) to a new maximum, which the avatar's
+            -- engine does as well.
+            local was = t.stat == 'health' and t.prev or shared.barScaled(t.prev, t.base or base, base)
+            local d = cur - shared.barAfterEffects(was, base, t.fort or fort, t.drain or drain, fort, drain)
             if t.restoreId and t.at then
                 local r = equipRestoreRate(simNow)[t.restoreId]
                 if r and r > 0 then d = d - r * math.max(0, simNow - t.at) end
@@ -543,7 +546,7 @@ trackLocalChange = function()
             if d > 0 or not t.gainsOnly then t.delta = t.delta + d end
             if resting and d > 0 and t == tracked.hp then restHeal.n, restHeal.at = restHeal.n + d, core.getRealTime() end
         end
-        if ok and cur then t.prev = cur; t.fort = fort; t.drain = drain; t.at = simNow end
+        if ok and cur then t.prev = cur; t.base = base; t.fort = fort; t.drain = drain; t.at = simNow end
     end
 end
 
@@ -1403,6 +1406,14 @@ function identity.tick(now)
         end
     end)
 
+    identity.packTick(now)
+    identity.effectsTick(now)
+end
+
+-- The rest of identity.tick, in its order. Three functions, since a function may use 60 of this file's locals
+-- (LuaJIT, the sim peer) and the one used 59: a step added to it with one local more and the file does not load.
+function identity.packTick(now)
+    local step = guard.step
     -- Report COUNT INCREASES as they happen. Only increases: a decrease is a drop, a sale or a
     -- use, and the server learns about those from the snapshot — this exists solely to stop the
     -- server's picture being stale in the direction that matters for conservation.
@@ -1526,6 +1537,10 @@ function identity.tick(now)
         end
     end)
 
+end
+
+function identity.effectsTick(now)
+    local step = guard.step
     -- Behind the baseline like the book and the inventory it is judged against (#359: an add
     -- needs a spell or item the server knows). Ungated, a chargen cast or Fargoth's ring used
     -- in the census office went out before either had been declared: refused as
@@ -2159,7 +2174,8 @@ function identity.abilityRestoreShift(record)
         local out = {}
         for _, e in ipairs(list or {}) do
             local id = string.lower(tostring(e.id))
-            local stat = (id == 'fortifyattribute' and e.affectedAttribute) or (id == 'fortifyskill' and e.affectedSkill) or nil
+            local stat = (id == 'fortifyattribute' and e.affectedAttribute) or (id == 'fortifyskill' and e.affectedSkill)
+                or (id == 'fortifyhealth' and 'health') or nil -- finding 1127: Almalexia's blessing
             if type(stat) == 'string' and stat ~= '' then out[#out + 1] = { stat = string.lower(stat), mag = magOf(e) } end
         end
         return out
@@ -2252,10 +2268,12 @@ local function applyPhase2(record)
                 -- hears "X has fallen" a second time and the respawn plugin runs again --
                 -- at the spot they died, so a bad spot became a loop across rejoins. They
                 -- already paid for that death. Back at a sliver of health, where they fell.
-                d.health(self).base = dyn.hp.b
+                -- Finding 1127: less an ability's points, which the engine puts on both again.
+                local up = shift.health or 0
+                d.health(self).base = math.max(1, dyn.hp.b + up)
                 -- Finding 1126: what runs on this body already (a reconnect without a reload) is on top.
                 d.health(self).current = shared.barOnBody(Actor, self, 'health',
-                    (dyn.hp.c > 0) and dyn.hp.c or math.max(1, math.floor(dyn.hp.b * 0.1)), dyn.hp.b)
+                    math.max(1, ((dyn.hp.c > 0) and dyn.hp.c or math.max(1, math.floor(dyn.hp.b * 0.1))) + up), d.health(self).base)
             end
             if dyn.mp then d.magicka(self).base = dyn.mp.b; d.magicka(self).current = shared.barOnBody(Actor, self, 'magicka', dyn.mp.c, dyn.mp.b) end
             if dyn.ft then d.fatigue(self).base = dyn.ft.b; d.fatigue(self).current = shared.barOnBody(Actor, self, 'fatigue', dyn.ft.c, dyn.ft.b) end

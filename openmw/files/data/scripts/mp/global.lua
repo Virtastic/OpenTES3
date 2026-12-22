@@ -628,6 +628,7 @@ local function pushEquipmentToPuppet(id)
     local p = puppets[id]
     local eq = remoteIdentity[id] and remoteIdentity[id].equipment
     if not p or not p.obj:isValid() or not eq then return end
+    if not kit.bodyHere(id, p.rec, 'gear') then return end -- finding 927: what they have on stays until then
     local inventory = types.Actor.inventory(p.obj)
     local effective = {}
     for slot, recordId in pairs(eq.slots or {}) do
@@ -836,6 +837,7 @@ local function spawnPuppet(id, pose)
     local name = rosterName(id) or string.format('player %d', math.floor(tonumber(id) or 0))
     local recordId = puppetRecordId(id, name)
     if not recordId then return end
+    if not kit.bodyHere(id, recordId, 'spawn') then return end -- finding 927: bodyTick spawns it
     local obj = world.createObject(recordId)
     -- OT3-278: THE CELL NAME CAME OFF THE WIRE. An unknown interior (or a malformed pose) threw
     -- here, before the row below existed: the rest of MP_MoveBatch was lost for every later
@@ -860,7 +862,7 @@ local function spawnPuppet(id, pose)
         retry.remove(obj)
         return
     end
-    puppets[id] = { obj = obj, name = name }
+    puppets[id] = { obj = obj, name = name, rec = recordId }
     puppetBodies[obj.id] = id
     plateState.dirty = true -- OT3-1066: the plate follows the NEW body (pushNameplates signs it)
     -- OT3-283: the engine maps this body to its player, so a kill or hit it lands hands that
@@ -897,6 +899,8 @@ end
 local function rebuildPuppet(id)
     local p = puppets[id]
     if not p or not p.obj:isValid() then return end
+    local look = not mp.isSystem() and puppetRecordId(id, rosterName(id) or p.name) -- as spawnPuppet names it
+    if look and not kit.bodyHere(id, look, 'look') then return end -- finding 927: the old body stands until then
     -- WHERE IT IS GOING, not where it stood: obj.position lags a teleport still in flight (or
     -- queued in retry.lua), and the owner's last pose is newer than the body. Read before the
     -- despawn, which drops the queued move.
@@ -922,6 +926,28 @@ local function rebuildPuppet(id)
         print(string.format('[mp] avatar #%s rebuilt: carried hp=%.0f mp=%.0f ft=%.0f damage=%s at %.0f,%.0f,%.0f', tostring(id),
             (d.hp and d.hp.c) or -1, (d.mp and d.mp.c) or -1, (d.ft and d.ft.c) or -1,
             #dmg > 0 and table.concat(dmg, ',') or 'none', pos.x, pos.y, pos.z))
+    end
+end
+
+-- finding 927 (bodywait.lua): may this player be shown so, wearing what they wear? The peer never waits: its
+-- avatar is the simulation, not a picture.
+kit.bodywait = require('scripts.mp.bodywait')
+function kit.bodyHere(id, look, what)
+    if mp.isSystem() or not mp.prefetchBody then return true end
+    local worn = {}
+    local eq = remoteIdentity[id] and remoteIdentity[id].equipment
+    for _, rec in pairs(eq and eq.slots or {}) do worn[#worn + 1] = tostring(worldmp.toLocal(rec)) end
+    return kit.bodywait.here(mp, core.getRealTime(), id, look, worn, what)
+end
+
+function kit.bodyTick()
+    for _, w in ipairs(kit.bodywait.due(mp, core.getRealTime())) do
+        print(string.format('[mp] player #%s: %s read ahead for %.1f s', guard.int(w.id), w.what, w.waited))
+        if puppets[w.id] then
+            if w.what == 'gear' then pushEquipmentToPuppet(w.id) else rebuildPuppet(w.id) end
+        elseif lastPose[w.id] then
+            spawnPuppet(w.id, lastPose[w.id])
+        end
     end
 end
 
@@ -1140,6 +1166,7 @@ local function mirrorDoor(now)
     if door then
         mp.set('doorOpen', tostring(not types.Door.isClosed(door)))
         mp.set('doorLocked', tostring(types.Lockable.isLocked(door)))
+        mp.set('doorTurning', tostring(types.Door.getDoorState(door) ~= types.Door.STATE.Idle)) -- s2084
     end
 end
 -- @testhook end
@@ -1212,6 +1239,7 @@ end
 -- mpSession.placePending is armed with recordPending (Joined with a record) and cleared here once
 -- the record's placement is done: arrived, applied in place, the hold let go, or no spot to go to.
 local function placeDone(why)
+    if kit.ordered then return end -- finding 1241: the server's own move has not landed yet; bootRoomTick says when
     pcall(function()
         local sec = require('openmw.storage').globalSection('mpSession')
         if sec:get('placePending') == true then
@@ -1242,8 +1270,8 @@ end
 local function releaseRestoreHold(why)
     if restoreTarget and restoreTarget.homeSince then
         -- finding 924: a key pressed behind the loading screen, or a correction of the pose in this room, is no
-        -- reason to stay in it.
-        if why == 'controls' or why == 'snap' then return end
+        -- reason to stay in it. Finding 1241: nor is its own door (finding 811), which leads nowhere they know.
+        if why == 'controls' or why == 'snap' or why == 'door' then return end
         mp.set('homeWait', '0')
     end
     placeDone('hold released: ' .. tostring(why))
@@ -1276,6 +1304,7 @@ end
 -- 2026-12-22). A Follow took the fare and brought them back; so did a staff move and /stuck. Every
 -- ordered move calls this first.
 function kit.orderedMove(why)
+    kit.ordered = true -- finding 1241
     releaseRestoreHold(why)
     if pendingRestore then pendingRestore.position = nil end
     if net.playerRecord then net.playerRecord.position = nil end
@@ -1397,13 +1426,14 @@ function kit.bootRoomTick()
     local player = playerScript()
     if not player then return end
     local what = bootRoom.step(bootRoomState, { system = mp.isSystem(), cellKey = shared.cellKeyOf(player.cell), now = core.getRealTime(),
-        joined = net.state == 'Joined', recordPending = pendingRestore ~= nil, positionPending = restoreTarget ~= nil })
+        joined = net.state == 'Joined', recordPending = pendingRestore ~= nil, positionPending = restoreTarget ~= nil, ordered = kit.ordered })
+    kit.ordered = nil
     if what == 'leave' then
         mp.set('homeWait', '1')
         player:teleport('', util.vector3(bootRoom.DEFAULT_START.x, bootRoom.DEFAULT_START.y, 0), { onGround = true })
     elseif what == 'left' then
         mp.set('homeWait', '0')
-        placeDone('default start')
+        placeDone('out of the boot room')
     end
 end
 
@@ -1784,6 +1814,10 @@ local function start()
         netActorHeldFn = function(obj, netId, cellKey) actors.trackNamed(obj, netId, cellKey) end, -- finding 445
         heldCellsFn = function() return actors.heldCells() end,
         memberVarFn = function(data) quests.handlers.MP_MemberVarUpdate(data) end,
+        avatarOfFn = function(id) -- finding 524
+            local p = puppets[id]
+            return p and p.obj and p.obj:isValid() and p.obj or nil
+        end,
         allAvatarsFn = function()
             local out = {}
             for _, p in pairs(puppets) do
@@ -2190,6 +2224,14 @@ local eventHandlers = {
             local order = {}
             for _, item in ipairs(inv:getAll()) do if not worn[item] then order[#order + 1] = item end end
             for _, item in ipairs(inv:getAll()) do if worn[item] then order[#order + 1] = item end end
+            if type(r.st) == 'table' then -- finding 1116: these very stacks, worn or not
+                local mine = {}
+                for _, item in ipairs(order) do if item.recordId == rid then mine[#mine + 1] = item end end
+                for _, pick in ipairs(reconcile.pickNamed(mine, r.st, types.Item.itemData)) do
+                    local take = math.min(left, pick.n)
+                    if take > 0 and pcall(function() pick.item:remove(take) end) then left = left - take end
+                end
+            end
             for _, item in ipairs(order) do
                 if left <= 0 then break end
                 if item.recordId == rid then
@@ -4933,6 +4975,7 @@ return guard.script({
             tickStep('restoreTick', restoreTick)
             tickStep('restorePositionTick', function() restorePositionTick(core.getRealTime()) end)
             tickStep('bootRoomTick', kit.bootRoomTick) -- finding 924
+            tickStep('bodyTick', kit.bodyTick) -- finding 927
             tickStep('landingTick', kit.landingTick) -- finding 803
             tickStep('bootQuietTick', function() bootQuietTick(core.getRealTime()) end) -- finding 400
             tickStep('puppetTick', puppetTick)
@@ -4948,6 +4991,10 @@ return guard.script({
                 tickStep('av.stuckArrowTick', av.stuckArrowTick) -- OT3-1063 finding 294
                 tickStep('objects.tick', function() objects.tick(now) end)
                 tickStep('actors.tick', function() actors.tick(now) end)
+                if now - (av.duelTagsAt or 0) >= 1 then -- finding 976
+                    av.duelTagsAt = now
+                    tickStep('actors.tagDuelCompanions', function() actors.tagDuelCompanions(av.pvpAble) end)
+                end
                 tickStep('actors.knockoutTick', actors.knockoutTick) -- OT3-451: OnKnockout for the fighters only
                 tickStep('quests.tick', function() quests.tick(now) end)
                 tickStep('combat.pollLaunches', function() combat.pollLaunches(now) end) -- OT3-517: our shots, for the others' screens

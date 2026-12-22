@@ -3,7 +3,8 @@
 // s1941: FINDING 696 (OT3-1063, OT3-2031): TWO FRIENDS HEAR ALMALEXIA OUT TOGETHER, AND BOTH CAN MOVE WHEN SHE ATTACKS.
 // Sotha_Alma takes the player's controls within 240 units, gives them back after her speech and writes TR_SothaSil 70;
 // at 70 or more it returns before either. The first friend's 70 is credited to the other, whose speech then never ends.
-//   1. A and B in the dome, partied, both at TR_SothaSil 20; A finds Sotha Sil's body: both at 50.
+//   1. A and B in the dome, partied, both at TR_SothaSil 20; A finds Sotha Sil's body and reads its box for 8 s: both at
+//      50, and the body's `state` is B's too, else Almalexia never comes for B (findings 1002 and 885).
 //   2. both stand within 240 of her spot, B about 8 s after A: neither can walk (her speech holds them).
 //   3. both read 70 (A by the script, B by credit). Each then walks with a held W key: both must move.
 // SEAMS (logged): journal: hook for 20, activate:, msgbox bot, snapTo, 300 more health each and topped up from the speech
@@ -31,6 +32,7 @@ const BODY = { rec: 'in_sotha_sil00', at: { x: 4032, y: 4096, z: 12288 } };
 const ALMA = { rec: 'almalexia_warrior', at: { x: 4048, y: 3358, z: 12287 } };
 const QUEST = 'tr_sothasil';
 const SPEECH_MS = 4 * 60_000;
+const READ_MS = 8_000; // finding 885: more than the 5 s a credit once waited for the local
 
 /** How far 3 s of a held W key takes this player, facing the middle of the dome. */
 async function strides(ctx, c) {
@@ -65,7 +67,10 @@ export default async function run(ctx) {
   await a.cmd(`activate:${BODY.rec}`);
   for (const until = Date.now() + STEP; Date.now() < until; await ctx.sleep(1_000)) {
     const r = await bot(a, 'msgbox', { allowFail: true });
-    if (r.msgbox) { await bot(a, 'msgbox:0', { what: "Ok on the body's box" }); break; }
+    if (r.msgbox) {
+      await ctx.sleep(READ_MS); // A reads it: the body's `state` is set once it is answered, and B is credited with that too
+      await bot(a, 'msgbox:0', { what: "Ok on the body's box" }); break;
+    }
   }
   for (const c of [a, b]) if (!(await stageWithin(c, QUEST, 50, STEP))) throw new Error(`${c.name} never reached 50 (reads ${await stageNow(c, QUEST)}): not finding 696's scene`);
 

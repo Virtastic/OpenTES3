@@ -172,6 +172,10 @@ test('finding 924: the page says when home is here: at the worker\'s last answer
   p.reply({ store: 'file' });
   assert.equal(p.M.__omwArrived(), 0, 'the file store keeps it');
   p.reply({ prefetched: p.sent.filter((x) => x.prefetch).at(-1)!.id, fetched: 1, tex: [], named: [], lost: [] });
+  p.M.__omwPrefetch('meshes/x/hut.nif', 4);
+  assert.equal(p.M.__omwArrived(), 0);
+  p.reply({ full: 1 });
+  assert.equal(p.M.__omwArrived(), 1, 'nor does a store that takes no more (finding 1088)');
   p.M.__omwPrefetch('meshes/x/unknown.nif', 4);
   assert.equal(p.M.__omwArrived(), 1, 'files this page does not stream are not waited for');
 });

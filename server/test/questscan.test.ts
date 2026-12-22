@@ -220,6 +220,25 @@ test('story kills: Dead filters, GetDeadCount conditions and OnDeath blocks that
   assert.deepEqual(k['nibani maesa']?.map((x) => [x.quest, x.index]), [['q_fail', 1]], "OnDeath in the actor's own script");
 });
 
+// OT3-1063 finding 1181: an OnDeath block that asks for a stage (aeslipscript: BM_Draugr >= 40) is worth nothing to who is not
+// there yet. The row says from where on (`from`); a count anybody can read later (GetDeadCount, a Dead filter) has none.
+test('story kills: from which stage on an OnDeath block writes', () => {
+  const t = run([[
+    dial('Q_Hunt', 4), info({ id: 'j10', index: 10 }), info({ id: 'j40', index: 40 }), info({ id: 'j90', index: 90 }), info({ id: 'j95', index: 95 }),
+    dial('some topic', 0), info({ id: 't1', result: 'Journal "Q_Hunt" 95', conds: [['16003draugr', 1]] }),
+    scpt('draugrscript', 'begin draugrscript\nif ( OnDeath == 1 )\n  if ( GetJournalIndex Q_Hunt < 90 )\n    if ( GetJournalIndex "Q_Hunt" >= 40 )\n      Journal Q_Hunt 90\n    endif\n  endif\n  if ( GetJournalIndex Q_Hunt > 10 )\n    Journal Q_Hunt 95\n  endif\nendif\nend'),
+    record('CREA', [['NAME', z('draugr')], ['SCRI', z('draugrscript')]]),
+    scpt('bearscript', 'begin bearscript\nif ( GetJournalIndex Q_Hunt == 40 )\n  if ( OnDeath == 1 )\n    Journal Q_Hunt 90\n  endif\nelse\n  if ( OnDeath == 1 )\n    Journal Q_Hunt 95\n  endif\nendif\nend'),
+    record('CREA', [['NAME', z('bear')], ['SCRI', z('bearscript')]]),
+    scpt('watcher2', 'begin watcher2\nif ( GetJournalIndex Q_Hunt >= 40 )\n  if ( GetDeadCount "wolf" >= 1 )\n    Journal Q_Hunt 90\n  endif\nendif\nend'),
+  ]]);
+  const k = t.storyKills as Record<string, { quest: string; index: number; from?: number }[]>;
+  const rows = (a: string) => k[a]?.map((x) => [x.index, x.from]);
+  assert.deepEqual(rows('draugr'), [[90, 40], [95, undefined]], 'the filter of another road to 95 asks for no stage');
+  assert.deepEqual(rows('bear'), [[90, 40], [95, undefined]], 'a stage before the OnDeath counts, its else does not');
+  assert.deepEqual(rows('wolf'), [[90, undefined]], 'a dead count is still there later');
+});
+
 // OT3-1063 finding 230: a Dead-gated INFO that sets no stage itself but offers a Choice: the
 // answers (same topic, same speaker, Choice filter) set the stage (HR_GuardGuarHerds: Drulene Falen's
 // "trouble with bandits" needs both hrggh bandits dead and asks "Accept some Hackle-lo?", and either

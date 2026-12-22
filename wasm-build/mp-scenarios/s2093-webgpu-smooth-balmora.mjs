@@ -10,8 +10,10 @@
 // error, or not on WebGPU; the player did not get anywhere.
 //
 // S2093_QUERY=wgrealgl=1 compiles every shader for the hidden WebGL2 context as before finding 826: run it once beside the
-// plain run to see what that cost ("first" line). S2093_WORST, S2093_OVER100: other limits.
+// plain run to see what that cost ("first" line). S2093_QUERY=wgappear=0 makes two new pipelines a frame on the spot, as
+// before finding 827: more frames over 100 ms, fewer draws left out. S2093_WORST, S2093_OVER100: other limits.
 //
+// The harness runs in a container: HARNESS_DOCKER_ARGS='-e S2093_QUERY=...' sets it there.
 // Run: HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s2093 ... bash ci/jenkins/run-harness.sh (a TEST_HOOKS engine).
 // WRITTEN, NOT RUN (2026-12-22).
 import assert from 'node:assert/strict';
@@ -37,7 +39,7 @@ async function look(ctx, c) {
 }
 
 export default async function run(ctx) {
-  if (!webgpuRun()) { ctx.log('NOTE: s2093 needs a WebGPU run (HARNESS_RENDERER=webgpu); nothing was tested'); return; }
+  if (!webgpuRun()) { ctx.log('SKIP: not a WebGPU run (HARNESS_RENDERER=webgpu)'); return; }
   const c = await ctx.launchClient('smooth', `&wgprewarm=0${Q ? `&${Q}` : ''}`, { ...RETAIL, renderer: 'webgpu', newDocScript: RECORD });
   await c.waitFor(LOADING_CLEAR, 60_000, 'the loading screen cleared');
   await ctx.sleep(10_000);

@@ -815,6 +815,32 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     }
     return null;
   }
+  /** The greeting `npc` answers with, once every one that ends the talk or opens a choice has been
+   *  stopped where a seam can stop it (added to `seams`, applied to `sim`): a filter of it failed by
+   *  a later stage of ANOTHER quest (Felvan Ienith's "journal MS_Warlords < 50" Goodbye) or an item
+   *  it wants none of, or an earlier line made to answer. */
+  function clearGreeting(npc, sim, seams, chain, questId) {
+    let g = greetingFor(npc, sim);
+    for (let tries = 0; g?.info && tries < 6; tries++) {
+      if (!endsTalk(g.info.result)) break;
+      // OT3-2308: "You're out of uniform" (and Goodbye) hangs on the ranks, which the plan cannot
+      // judge, and on a global the uniform sets, which it can.
+      const neg = wearingNegation(g.info, chain, sim) ?? (g.uncertain ? null : journalNegation(g.info, chain, sim, questId, npc) ?? itemNegation(g.info, chain, sim));
+      const more = neg ? [neg] : g.uncertain ? null : promotion(g.info, npc, sim, chain, questId);
+      if (!more) break;
+      for (const m of more) { if (!seams.some((o) => JSON.stringify(o) === JSON.stringify(m))) seams.push(m); applySeam(sim, m); }
+      g = greetingFor(npc, sim);
+    }
+    return g;
+  }
+  /** The global a worn uniform sets (WearingLegionUni, WearingOrdinatorUni), when INFO `x` wants it 0. */
+  function wearingNegation(x, chain, state) {
+    for (const c of x.conds.map(decodeCond)) {
+      if (c.kind !== 'global' || !/^wearing/.test(c.name) || !compare(state.globals.get(c.name) ?? 0, c.cmp, c.value) || compare(1, c.cmp, c.value)) continue;
+      if (!chain.some((l) => l.info.conds.map(decodeCond).some((d) => d.kind === 'global' && d.name === c.name && !compare(1, d.cmp, d.value)))) return { k: 'global', name: c.name, value: 1 };
+    }
+    return null;
+  }
   /** True when INFO `x`, before `info` in its dialogue, answers whenever `info` could (OT3-882):
    *  it fits `npc`, asks no choice, wants no higher PC rank in the same faction nor a higher
    *  disposition, and each of its conditions is one of `info`'s own. Duldrar Saren's "low rank"
@@ -899,9 +925,13 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
           // item seam stops it; a chain without one is preferred (OT3-871: A2_6_Incarnate 15 took
           // the opener "journal >= 5", which "journal >= 10" answers first once stage 10 is set,
           // over the one wanting the three relics, which comes before it).
-          for (const xid of shadows(dial, link.info, npc, sim)) {
-            const neg = itemNegation(infoById.get(xid), chain, sim);
-            if (neg) { seams.push(neg); applySeam(sim, neg); }
+          // Another quest's line is stopped by a later stage of that quest (OT3-2308: "latest rumors"
+          // is BM_Rumors' for everybody until it reads 50, so EB_Pest and seven more never began).
+          for (let tries = 0; tries < 8; tries++) {
+            const neg = shadows(dial, link.info, npc, sim).map((xid) => itemNegation(infoById.get(xid), chain, sim) ?? journalNegation(infoById.get(xid), chain, sim, questId, npc)).find(Boolean);
+            if (!neg) break;
+            seams.push(neg);
+            applySeam(sim, neg);
           }
           first = shadows(dial, link.info, npc, sim);
           if (kind === 'topic') {
@@ -910,18 +940,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
             // disposition-40 Hortator line needs a seam (b7_drathahort 30); Divayth Fyr's greeting
             // to a character holding the Dwemer piece opens a choice, so "dwemer piece" cannot be
             // asked at all and stage 15 is that greeting's choice 1 (a2_3_corpruscure, in-choice).
-            let g = greetingFor(npc, sim);
-            for (let tries = 0; g?.info && !g.uncertain && tries < 4; tries++) {
-              // A greeting that ends the talk or opens a choice is stopped, when it can be, by a seam
-              // that fails one of its filters: a later stage of ANOTHER quest (Felvan Ienith's
-              // "journal MS_Warlords < 50" Goodbye), or an item it wants none of.
-              if (!endsTalk(g.info.result)) break;
-              const neg = journalNegation(g.info, chain, sim, questId, npc) ?? itemNegation(g.info, chain, sim);
-              const more = neg ? [neg] : promotion(g.info, npc, sim, chain, questId);
-              if (!more) break;
-              for (const m of more) { if (!seams.some((o) => JSON.stringify(o) === JSON.stringify(m))) seams.push(m); applySeam(sim, m); }
-              g = greetingFor(npc, sim);
-            }
+            const g = clearGreeting(npc, sim, seams, chain, questId);
             if (g?.info && !g.uncertain && g.info !== link.info) {
               const res = String(g.info.result ?? '');
               if (endsTalk(res)) {
@@ -935,7 +954,15 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
             }
           } else {
             // A greeting step: a line of an earlier greeting dialogue may answer first.
-            const g = greetingFor(npc, sim, link.info);
+            let g = greetingFor(npc, sim, link.info);
+            for (let tries = 0; g?.info && !g.uncertain && tries < 8; tries++) {
+              const neg = itemNegation(g.info, chain, sim) ?? journalNegation(g.info, chain, sim, questId, npc);
+              if (!neg) break;
+              seams.push(neg);
+              applySeam(sim, neg);
+              g = greetingFor(npc, sim, link.info);
+            }
+            first = shadows(dial, link.info, npc, sim);
             if (g?.info && !g.uncertain && !first.includes(g.info.id)) first.unshift(g.info.id);
           }
         } else {
@@ -1198,6 +1225,9 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       { k: 'attribute', id: ATTRIBUTES[f.attributes[0]], value: need.attr1 }, { k: 'attribute', id: ATTRIBUTES[f.attributes[1]], value: need.attr2 },
       ...f.skills.slice(0, 3).map((s, i) => ({ k: 'skill', id: SKILLS[s], value: i === 0 ? need.primary : need.favoured })),
       { k: 'reputation', faction: f.id, value: need.reputation }];
+    const sim = newState(db);
+    sim.faction.set(f.id, 1);
+    clearGreeting(npc, sim, seams, [{ info }], null); // OT3-2308: the legion's uniform
     const at = placedAt.get(npc.id);
     plans.push({ kind: 'rank', id: `rank:${f.id}`, faction: f.id, exp: 'any', line: f.id, class: 'seams',
       steps: [{ act: 'talk', expectRank: 2, npc: npc.id, cell: at.cell, pos: at.pos, topic: 'advancement', expectInfo: info.id, choices: [], seams }] });
@@ -1208,15 +1238,28 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     if (d.type !== 0) continue;
     for (const info of d.infos.values()) {
       if (!/^\s*pcclearexpelled/im.test(info.result ?? '') || !info.faction || plans.some((p) => p.kind === 'readmit' && p.faction === info.faction)) continue;
-      const npc = speakerFor(info);
-      if (!npc || npc.creature) continue;
-      const chain = choicePaths(d, info)[0];
-      if (!chain) continue;
-      const sim = newState(db);
-      sim.faction.set(info.faction, 1);
-      sim.expelled.add(info.faction);
-      const seams = [{ k: 'faction', id: info.faction, rank: 1 }, { k: 'expel', faction: info.faction }];
-      for (const link of chain) { const s = seamsFor(link.info, sim, npc) ?? [{ k: 'unsupported', what: `INFO ${link.info.id}` }]; for (const x of s) { seams.push(x); applySeam(sim, x); } applyResult(sim, link.info.result, npc, ex.npcs); }
+      const base = speakerFor(info);
+      if (!base || base.creature) continue;
+      // OT3-2308: the opener must be this speaker's own (the Morag Tong's "make amends" is not the
+      // Thieves Guild's), and the speaker one whose greeting lets us ask (Adusamsi Assurnarairan of
+      // the Imperial Cult says Goodbye until IC27_Oracle_A is over).
+      let best = null;
+      for (const chain of choicePaths(d, info)) {
+        for (const npc of [base, ...chainSpeakers(chain, placedAt.get(base.id)?.cell)]) {
+          if (best?.talks || !chain.every((l) => speakerFits(npc, l.info, ex.infos.get(l.info.id)))) continue;
+          const sim = newState(db);
+          sim.faction.set(info.faction, 1);
+          sim.expelled.add(info.faction);
+          const seams = [{ k: 'faction', id: info.faction, rank: 1 }, { k: 'expel', faction: info.faction }];
+          const g = clearGreeting(npc, sim, seams, chain, null);
+          const talks = (!g?.info || g.uncertain || !endsTalk(g.info.result)) && !shadows(d, chain[0].info, npc, sim).length;
+          if (best && !talks) continue;
+          for (const link of chain) { const more = seamsFor(link.info, sim, npc) ?? [{ k: 'unsupported', what: `INFO ${link.info.id}` }]; for (const x of more) { seams.push(x); applySeam(sim, x); } applyResult(sim, link.info.result, npc, ex.npcs); }
+          best = { chain, npc, seams, talks };
+        }
+      }
+      if (!best) continue;
+      const { chain, npc, seams } = best;
       const at = placedAt.get(npc.id);
       plans.push({ kind: 'readmit', id: `readmit:${info.faction}`, faction: info.faction, exp: 'any', line: info.faction, class: 'seams',
         steps: [{ act: 'talk', expectReadmit: true, npc: npc.id, cell: at.cell, pos: at.pos, topic: d.id, expectInfo: chain[0].info.id, choices: chain.slice(1).map((l) => ({ n: l.n, expectInfo: l.info.id })), seams }] });

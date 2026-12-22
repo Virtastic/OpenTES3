@@ -343,7 +343,9 @@ before the timer ends is not doubled. Three things never return:
 - anything players sold in (it is not first-seen stock; OT3-367 still expires it);
 - gold (the purse keeps its own per-character rule, OT3-411).
 
-The record's restocking entries keep vanilla's 24 game hours (OT3-126). `0` turns the rule off.
+The record's restocking entries come back after 24 game hours (OT3-126). That is this server's rule, not
+vanilla's: there only the merchant's gold waits 24 hours (`fBarterGoldResetDelay`), and a sale never uses up
+a restocking entry (`containeritemmodel.cpp`). `0` turns the fixed-stock rule off.
 
 **Why.** Vanilla sells fixed stock once because every player has a private world. Morrowind.esm has
 351 bartering NPCs, 236 of them with more than three fixed-count entries in their own pack (1,725

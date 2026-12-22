@@ -7,6 +7,8 @@
 
 #include <algorithm>
 
+#include "phasefilter.hpp"
+
 namespace MWPhysics
 {
     // https://developer.mozilla.org/en-US/docs/Games/Techniques/3D_collision_detection
@@ -36,6 +38,9 @@ namespace MWPhysics
             if (mResult)
                 return false;
             const auto collisionObject = static_cast<btCollisionObject*>(proxy->m_clientObject);
+            // Finding 527: who stands in another held room (sim peer) takes no place in this one.
+            if (mIgnore != nullptr && !sameRoom(mIgnore, collisionObject))
+                return true;
             if (mIgnore == collisionObject || !needsCollision(*proxy)
                 || !testAabbAgainstSphere(proxy->m_aabbMin, proxy->m_aabbMax, mPosition, mRadius))
                 return true;

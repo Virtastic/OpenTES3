@@ -201,7 +201,7 @@ done
 # its baseline), OMW_ALLOW_SKIP, OMW_HARNESS_WINDOW, OMW_CHAT_BUDGET_MS, OMW_STEP_TIMEOUT_MS and the
 # per-scenario OMW_S<id>_* never reached the container. Named one by one on purpose: OMW_SIM_PEER_BIN
 # and OMW_FRESH_DATA carry container paths set above / by run-fresh-install.sh, never the host's.
-for v in $(compgen -e | grep -E '^(MEASURE_[A-Z0-9_]+|PLAYTEST_[A-Z0-9_]+|DRAWUP_[A-Z0-9_]+|PERF_MACHINE|S[0-9]+_[A-Z0-9_]+|OMW_PERF_REBASELINE|OMW_ALLOW_SKIP|OMW_HARNESS_WINDOW|OMW_CHAT_BUDGET_MS|OMW_STEP_TIMEOUT_MS|OMW_S[0-9]+_[A-Z0-9_]+)$' || true); do
+for v in $(compgen -e | grep -E '^(MEASURE_[A-Z0-9_]+|PLAYTEST_[A-Z0-9_]+|DRAWUP_[A-Z0-9_]+|(OUTDOOR|ACCEPT|EDGEAA|LAMPWALK|HOUSES|NETIND|OT3)_[A-Z0-9_]+|JOIN_TIMEOUT_MS|LOADING_CLEAR_MS|OMW_BOOTSET_OUT|OMW_TRY_UNREACHABLE|PERF_MACHINE|S[0-9]+_[A-Z0-9_]+|OMW_PERF_REBASELINE|OMW_ALLOW_SKIP|OMW_HARNESS_WINDOW|OMW_CHAT_BUDGET_MS|OMW_STEP_TIMEOUT_MS|OMW_S[0-9]+_[A-Z0-9_]+)$' || true); do
   case " $PASS_ENV " in *" -e $v "*) ;; *) PASS_ENV="$PASS_ENV -e $v" ;; esac
 done
 PEER_RES=/usr/local/share/openmw/resources/vfs

@@ -4,9 +4,26 @@
 #include <MyGUI_ImageBox.h>
 
 #ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+
 // Finding 829: did the last WebGPU frame leave a draw out whose pipeline still compiles
 // (wasm-build/webgpu/wgpu_scene.cpp)? Weak: a build without that scene never waits.
 extern "C" int omw_wgpu_picture_waiting() __attribute__((weak));
+
+namespace
+{
+    /// On unless the page says ?wgfadehold=0 or globalThis.__omwFadeHold = false (the address wins): to compare.
+    bool fadeHoldWanted()
+    {
+        // clang-format off
+        static const bool wanted = EM_ASM_INT({
+            var m = /[?&]wgfadehold=([01])(&|#|$)/.exec(typeof location !== "undefined" ? location.search : "");
+            return m ? (m[1] === "1" ? 1 : 0) : globalThis.__omwFadeHold === false ? 0 : 1;
+        }) != 0;
+        // clang-format on
+        return wanted;
+    }
+}
 #endif
 
 namespace MWGui
@@ -126,7 +143,7 @@ namespace MWGui
         if (!mQueue.empty())
         {
 #ifdef __EMSCRIPTEN__
-            const bool lifting = mWaitsForPicture && mQueue.front()->targetAlpha() < mCurrentAlpha;
+            const bool lifting = fadeHoldWanted() && mWaitsForPicture && mQueue.front()->targetAlpha() < mCurrentAlpha;
             if ((lifting && mUnderLoadingScreen)
                 || mHold.holds(lifting, omw_wgpu_picture_waiting && omw_wgpu_picture_waiting(), dt))
                 return;

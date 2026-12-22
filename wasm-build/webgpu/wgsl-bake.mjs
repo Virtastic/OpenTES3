@@ -42,9 +42,9 @@
 // The default build never runs this and never reads its output (docs/WEBGPU.md "WG5").
 
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 import { clipDistancesReflect, clipDistancesVariant, declaredVaryings, needsClipFlip, pairLocations, prepareForWgsl, reflectText } from './wgsl-prep.mjs';
 import { dirname, join, relative } from 'node:path';
@@ -202,14 +202,39 @@ export const NAGA_SPV_ARGS = ['--keep-coordinate-space'];
 
 const firstLines = (r) => `${r.stderr || ''}${r.stdout || ''}`.trim().split('\n').filter((l) => l.trim() && !/^\S+\.(glsl|vert|frag|comp)$/.test(l.trim())).slice(0, 6).join('\n');
 
+// How many translators run at once: half the threads (other work runs on this machine too), 16 at most;
+// OMW_WGSL_JOBS sets it.
+export const bakeJobs = (env = process.env) => Number(env.OMW_WGSL_JOBS) > 0 ? Math.floor(Number(env.OMW_WGSL_JOBS)) : Math.max(1, Math.min(16, availableParallelism() >> 1));
+// The bake is bounded by its progress: one tool run (well under a second) that gives no answer in this time
+// fails its shader by name. The whole takes as long as the machine needs.
+export const TOOL_TIMEOUT_MS = 300_000;
+
+/** One tool run: { status, stdout, stderr }, as spawnSync gives it. */
+export const runTool = (bin, args, timeout = TOOL_TIMEOUT_MS) => new Promise((done) => {
+  execFile(bin, args, { encoding: 'utf8', maxBuffer: 64 << 20, timeout, killSignal: 'SIGKILL' }, (err, stdout, stderr) => {
+    const why = !err ? '' : err.killed ? `no answer in ${timeout / 1000} s` : typeof err.code === 'number' ? '' : err.message;
+    done({ status: !err ? 0 : typeof err.code === 'number' ? err.code : -1, stdout, stderr: why ? `${why}\n${stderr}` : stderr });
+  });
+});
+
+/** fn over items, at most `jobs` at once; the results in the items' order. */
+export async function inParallel(items, fn, jobs = bakeJobs()) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(jobs, items.length) }, async () => {
+    for (let i = next++; i < items.length; i = next++) out[i] = await fn(items[i]);
+  }));
+  return out;
+}
+
 // glslang -E: the source as the GLSL preprocessor leaves it (#if branches resolved), which the
 // WGSL prep (wgsl-prep.mjs) works on. Returns { pre } or { step, error }.
-export function preprocess(entry, tools, work) {
+export async function preprocess(entry, tools, work) {
   const base = join(work, entry.hash + '.' + entry.stage);
   let src;
   try { src = prepForGlslang(entry.source); } catch (e) { return { step: 'prep', error: e.message }; }
   writeFileSync(base + '.in.glsl', src);
-  const g = spawnSync(tools.glslang, ['-E', '-S', entry.stage, base + '.in.glsl'], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  const g = await runTool(tools.glslang, ['-E', '-S', entry.stage, base + '.in.glsl']);
   if (g.status !== 0) return { step: 'glslang -E', error: firstLines(g) };
   return { pre: g.stdout };
 }
@@ -230,22 +255,22 @@ export function withDerivativeUniformityOff(wgsl, stage) {
 // -> naga (SPIR-V -> WGSL) -> naga again (the WGSL front end and validator). `locations` is the
 // varying table of the source's program group (pairLocations) or null. Returns
 // { wgsl, reflect, meta } or { step, error }.
-export function translate(entry, tools, work, { pre = null, locations = null } = {}) {
+export async function translate(entry, tools, work, { pre = null, locations = null } = {}) {
   const base = join(work, entry.hash + '.' + entry.stage);
   if (pre === null) {
-    const p = preprocess(entry, tools, work);
+    const p = await preprocess(entry, tools, work);
     if (p.pre === undefined) return p;
     pre = p.pre;
   }
   let prepared;
   try { prepared = prepareForWgsl(pre, entry.stage, locations, { clipFlip: needsClipFlip(entry) }); } catch (e) { return { step: 'wgsl prep', error: e.message }; }
   writeFileSync(base + '.glsl', prepared.glsl);
-  const g = spawnSync(tools.glslang, ['-V', '--aml', '-S', entry.stage, '-o', base + '.spv', base + '.glsl'], { encoding: 'utf8' });
+  const g = await runTool(tools.glslang, ['-V', '--aml', '-S', entry.stage, '-o', base + '.spv', base + '.glsl']);
   if (g.status !== 0) return { step: 'glslang', error: firstLines(g) };
-  const n = spawnSync(tools.naga, [...NAGA_SPV_ARGS, base + '.spv', base + '.wgsl'], { encoding: 'utf8' });
+  const n = await runTool(tools.naga, [...NAGA_SPV_ARGS, base + '.spv', base + '.wgsl']);
   if (n.status !== 0) return { step: 'naga spv->wgsl', error: firstLines(n) };
   writeFileSync(base + '.wgsl', withDerivativeUniformityOff(readFileSync(base + '.wgsl', 'utf8'), entry.stage));
-  const v = spawnSync(tools.naga, [base + '.wgsl'], { encoding: 'utf8' });
+  const v = await runTool(tools.naga, [base + '.wgsl']);
   if (v.status !== 0) return { step: 'naga wgsl validate', error: firstLines(v) };
   const wgsl = readFileSync(base + '.wgsl', 'utf8');
   const reflect = reflectText(prepared.meta, wgsl, entry.template || '');
@@ -256,7 +281,7 @@ export function translate(entry, tools, work, { pre = null, locations = null } =
     try { cw = clipDistancesVariant(wgsl); } catch (e) { return { step: 'clip variant', error: e.message }; }
     if (cw) {
       writeFileSync(base + '.clip.wgsl', cw);
-      const c = spawnSync(tools.naga, [base + '.clip.wgsl'], { encoding: 'utf8' });
+      const c = await runTool(tools.naga, [base + '.clip.wgsl']);
       if (c.status !== 0) return { step: 'naga wgsl validate (clip variant)', error: firstLines(c) };
       clip = { wgsl: cw, reflect: clipDistancesReflect(reflect) };
     }
@@ -436,13 +461,14 @@ export const fxcCheckMode = (env = process.env) => (env.OMW_WGSL_FXC_CHECK === '
 // OT3-1865: naga's indentation is a seventh of the bytes the page keeps in memory, and means nothing to WGSL.
 export const compactWgsl = (wgsl) => wgsl.replace(/^[ \t]+/gm, '').replace(/\n{2,}/g, '\n');
 
-export function bake(corpus, tools, outDir) {
+export async function bake(corpus, tools, outDir) {
   const work = mkdtempSync(join(tmpdir(), 'omw-wgsl-'));
   const ok = [], failed = [];
   try {
     const pre = new Map();
-    for (const e of corpus.sources) {
-      const p = preprocess(e, tools, work);
+    const texts = await inParallel(corpus.sources, (e) => preprocess(e, tools, work));
+    for (const [i, e] of corpus.sources.entries()) {
+      const p = texts[i];
       if (p.pre === undefined) failed.push({ hash: e.hash, stage: e.stage, step: p.step, error: p.error });
       else pre.set(e.hash, p.pre);
     }
@@ -455,9 +481,11 @@ export function bake(corpus, tools, outDir) {
     } catch (err) {
       for (const [v, f] of corpus.programs || []) failed.push({ hash: f, stage: 'frag', step: 'varying locations', error: err.message });
     }
-    for (const e of corpus.sources) {
-      if (!pre.has(e.hash)) continue;
-      const r = translate(e, tools, work, { pre: pre.get(e.hash), locations: tables.get(e.hash) || null });
+    const modules = await inParallel(corpus.sources, (e) => (pre.has(e.hash)
+      ? translate(e, tools, work, { pre: pre.get(e.hash), locations: tables.get(e.hash) || null }) : null));
+    for (const [i, e] of corpus.sources.entries()) {
+      const r = modules[i];
+      if (!r) continue;
       if (r.wgsl === undefined) { failed.push({ hash: e.hash, stage: e.stage, step: r.step, error: r.error }); continue; }
       if (outDir) {
         writeFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl`), compactWgsl(r.wgsl));
@@ -524,7 +552,7 @@ export function fallbackIndexText(keyIndex = [], ok = []) {
   return lines.join('\n') + (lines.length ? '\n' : '');
 }
 
-function main(argv) {
+async function main(argv) {
   const arg = (name, dflt) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : dflt; };
   // A browser capture (corpus.json) when there is one, else the host permutations
   // (permutations.mjs writes corpus.host.json).
@@ -551,7 +579,7 @@ function main(argv) {
     for (const f of readdirSync(outDir)) { // no module of an older bake survives
       if (/\.wgsl(\.reflect)?$|^manifest\.json$|^fallback\.idx$|^content\.hash$/.test(f)) rmSync(join(outDir, f));
     }
-    const r = bake(corpus, tools, outDir);
+    const r = await bake(corpus, tools, outDir);
     failed = r.failed;
     for (const f of failed) console.log(`UNTRANSLATABLE ${f.hash}.${f.stage} at ${f.step}:\n  ${f.error.replaceAll('\n', '\n  ')}`);
     const size = downloadCost(outDir, r.ok);
@@ -568,4 +596,4 @@ function main(argv) {
   return failed.length || cov.missingTemplates.length || cov.missingPasses.length ? 1 : 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv.slice(2)).then((code) => { process.exitCode = code; });

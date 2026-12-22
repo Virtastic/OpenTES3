@@ -48,9 +48,9 @@ test('OT3-1611: AiPackage::pathTo cuts both straight legs for a walker (the fall
   srcMatch(s, /MWMP::LedgeGuard::clampLeg\(/, 'clampWalk uses the guard');
   srcMatch(s, /getDistToNearestRayHit\([^;]*depth, true\)/, 'the water surface is a floor (a walker still wades after its target)');
   // The straight fallback (a single-point "straight" plan) is cut from the walker's position.
-  srcMatch(s, /getLastPathSource\(\), "straight"\) == 0\);\s*if \(straight && !actorCanMoveByZ && !mLegYield\)\s*\{\s*if \(rebuilt\)\s*\{\s*const osg::Vec3f end = clampWalk\(position, lastPos, mLegDrop\);/);
+  srcMatch(s, /getLastPathSource\(\), "straight"\) == 0\);\s*if \(straight && !actorCanMoveByZ && !mLegYield\)\s*\{\s*if \(rebuilt\)\s*\{\s*const osg::Vec3f end = clampWalk\(actor, position, lastPos, mLegDrop\);/);
   // The leg added from a partial plan's end to the destination is cut, except for flyers and swimmers.
-  srcMatch(s, /if \(actorCanMoveByZ\)\s*mPathFinder\.addPointToPath\(dest\);\s*else if \(!mLegCut && !mLegYield\)\s*\{\s*const osg::Vec3f end = clampWalk\(lastPos, dest, mLegDrop\);/);
+  srcMatch(s, /if \(actorCanMoveByZ\)\s*mPathFinder\.addPointToPath\(dest\);\s*else if \(!mLegCut && !mLegYield\)\s*\{\s*const osg::Vec3f end = clampWalk\(actor, lastPos, dest, mLegDrop\);/);
   // And the old unguarded append is gone.
   srcNoMatch(s, /if \(distance\(dest, lastPos\) > 100\)[^\n]*\n\s*mPathFinder\.addPointToPath\(\s*dest\)/);
 });
@@ -78,11 +78,11 @@ test('OT3-1611 review: a walk cut at a cliff is never reported as an arrival', s
 test('OT3-1611 review: the guard casts its rays once per plan, not on every reaction tick', src, () => {
   const s = readFileSync(PKG, 'utf8');
   srcMatch(s, /mRotateOnTheRunChecks = 3;\s*rebuilt = true;\s*mLegCut = false;/, 'a rebuild marks the plan new');
-  srcMatch(s, /if \(straight && !actorCanMoveByZ && !mLegYield\)\s*\{\s*if \(rebuilt\)\s*\{\s*const osg::Vec3f end = clampWalk\(position, lastPos, mLegDrop\);/);
+  srcMatch(s, /if \(straight && !actorCanMoveByZ && !mLegYield\)\s*\{\s*if \(rebuilt\)\s*\{\s*const osg::Vec3f end = clampWalk\(actor, position, lastPos, mLegDrop\);/);
   // The straight leg to a destination in sight is guarded as well (a player across a chasm is in sight).
   srcMatch(s, /mPathFinder\.addPointToPath\(dest\);\s*losStraight = true;/);
   srcMatch(s, /\(losStraight \|\| std::strcmp\(mPathFinder\.getLastPathSource\(\), "straight"\) == 0\)/);
-  srcMatch(s, /else if \(!mLegCut && !mLegYield\)\s*\{\s*const osg::Vec3f end = clampWalk\(lastPos, dest, mLegDrop\);/);
+  srcMatch(s, /else if \(!mLegCut && !mLegYield\)\s*\{\s*const osg::Vec3f end = clampWalk\(actor, lastPos, dest, mLegDrop\);/);
 });
 
 test('OT3-1611 review: AiCombat never side-steps a walker off a cliff', src, () => {
@@ -109,4 +109,21 @@ test('OT3-1611 give-up: a walker stood at a cut edge gets the vanilla leg back, 
   srcMatch(s, /mCutStand\.clear\(\);\s*mCutWait\.clear\(\);\s*mLegYield = false;/, 'reset() forgets the yield');
   const g = readFileSync(HDR, 'utf8');
   srcMatch(g, /bool mayYield\(float drop\) const \{ return drop >= 0\.f && drop <= maxYieldDrop; \}/);
+});
+
+// Finding 1091: the guard and its wait also ran in the browser's single-player game, where the original walks on.
+// Both probes are the server's simulator's only: elsewhere a leg comes back whole and a side is never a cliff.
+test('finding 1091: single player walks as on the desktop: neither probe runs outside the sim peer', src, () => {
+  const clamp = readFileSync(PKG, 'utf8').split('osg::Vec3f clampWalk(')[1]!.split('LedgeGuard::clampLeg(')[0]!;
+  srcMatch(clamp, /^[^{]*\{(\s*\/\/[^\n]*)*\s*if \(!MWMP::isSimPeer\(\)\)\s*return to;/);
+  const side = readFileSync(COMBAT, 'utf8').split('static bool isCliffToSide(const MWWorld::Ptr& actor, float side)\n')[1]!.split('castRay(')[0]!;
+  srcMatch(side, /^\s*\{(\s*\/\/[^\n]*)*\s*if \(!MWMP::isSimPeer\(\)\)\s*return false;/);
+});
+
+// The straight line for a spot the navmesh has no way to (upstream has it only where there is no navmesh at all) was
+// for the seconds in which the browser still builds the tiles. A wanderer took it at any time: through a wall, off a ledge.
+test('finding 1091: a single-player wanderer with no way to its spot takes no straight line there', src, () => {
+  const nav = readFileSync(join(ROOT, 'openmw/apps/openmw/mwmechanics/pathfinding.cpp'), 'utf8')
+    .split('void PathFinder::buildPathByNavMesh(')[1]!.split('void PathFinder::buildPath(')[0]!.replace(/\/\/[^\n]*/g, '');
+  srcMatch(nav, /case DetourNavigator::Status::FindPathOverPolygonsFailed:\s*if \(!MWMP::isSimPeer\(\)\s*&& !MWBase::Environment::get\(\)\.getWorld\(\)->getNavigator\(\)->hasPendingTiles\(\s*agentBounds, startPoint, endPoint\)\)\s*break;\s*\[\[fallthrough\]\];\s*case DetourNavigator::Status::NavMeshNotFound:\s*mPath\.push_back\(endPoint\);/);
 });

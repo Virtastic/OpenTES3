@@ -210,6 +210,26 @@ namespace MWGui
         updateSpellPowers();
     }
 
+    void RaceDialog::offer(const ESM::RefId& race, bool male, const ESM::RefId& head, const ESM::RefId& hair)
+    {
+        const ESM::RefId shown = mCurrentRaceId;
+        setRaceId(race);
+        if (mRaceList->getIndexSelected() == MyGUI::ITEM_NONE) // not a race of this game
+        {
+            setRaceId(shown);
+            return;
+        }
+        setGender(male ? GM_Male : GM_Female);
+        recountParts();
+        for (size_t i = 0; i < mAvailableHeads.size(); ++i)
+            if (mAvailableHeads[i] == head)
+                mFaceIndex = i;
+        for (size_t i = 0; i < mAvailableHairs.size(); ++i)
+            if (mAvailableHairs[i] == hair)
+                mHairIndex = i;
+        updatePreview();
+    }
+
     void RaceDialog::onClose()
     {
         WindowModal::onClose();

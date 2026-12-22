@@ -4,7 +4,9 @@
 #include "deferredorders.hpp"
 #include "playersides.hpp"
 #include "itemscript.hpp"
+#include "openeddoors.hpp" // finding 524
 #include "personaldisposition.hpp"
+#include "roomexit.hpp"
 #include "viewhold.hpp"
 
 #include <algorithm>
@@ -15,6 +17,8 @@
 #include <map>
 
 #include <components/debug/debuglog.hpp>
+#include <components/esm/esm3exteriorcellrefid.hpp>
+#include <components/esm3/loaddoor.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/settings/values.hpp>
@@ -38,6 +42,7 @@
 
 #include <unordered_map>
 #include <unordered_set>
+#include <deque>
 #include <utility>
 
 namespace
@@ -613,6 +618,11 @@ namespace MWMP
             static PersonalDispositions<ESM::RefNum> sDreads;
             return sDreads;
         }
+        OpenedDoors<ESM::RefNum>& openedDoors() // finding 524
+        {
+            static OpenedDoors<ESM::RefNum> sOpened;
+            return sOpened;
+        }
         std::string keyOf(ESM::RefNum avatar)
         {
             const auto it = avatarKeys().find(avatar);
@@ -620,6 +630,16 @@ namespace MWMP
                 return it->second;
             return "#" + std::to_string(avatar.mContentFile) + ":" + std::to_string(avatar.mIndex);
         }
+    }
+
+    void noteDoorOpened(ESM::RefNum door, ESM::RefNum avatar, int lockLevel)
+    {
+        openedDoors().note(door, keyOf(avatar), lockLevel);
+    }
+
+    bool doorOpenedBy(ESM::RefNum door, ESM::RefNum actor, int lockLevel)
+    {
+        return !openedDoors().empty() && isAvatar(actor) && openedDoors().opened(door, keyOf(actor), lockLevel);
     }
 
     void setAvatarKey(ESM::RefNum avatar, const std::string& character)
@@ -636,6 +656,7 @@ namespace MWMP
         keyBodies().erase(old);
         personalDispositions().rename(old, character);
         avatarDreads().rename(old, character);
+        openedDoors().rename(old, character);
         if (const auto m = crimeMarks().find(old); m != crimeMarks().end())
         {
             const CrimeMarks moved = m->second;
@@ -893,6 +914,7 @@ namespace MWMP
         witnessCrimes().clear();
         personalDispositions().clear();
         avatarDreads().clear();
+        openedDoors().clear();
     }
 
     void recordMagicHit(const MagicHit& hit)
@@ -1415,6 +1437,30 @@ namespace MWMP
         return viewHolds().own(ptr.getCellRef().getRefNum());
     }
 
+    bool keepsWayOut(const MWWorld::Ptr& ptr)
+    {
+        if (!isClient() || ptr.isEmpty() || !ptr.isInCell() || ptr.getType() != ESM::Door::sRecordId)
+            return false;
+        const MWWorld::CellStore* const cell = ptr.getCell();
+        const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        if (cell->isExterior() || !player.isInCell() || player.getCell() != cell)
+            return false;
+        std::vector<RoomDoor> doors;
+        std::size_t which = static_cast<std::size_t>(-1);
+        for (const MWWorld::LiveCellRef<ESM::Door>& door : cell->getReadOnlyDoors().mList)
+        {
+            if (!door.mRef.getTeleport() || door.isDeleted())
+                continue;
+            const ESM::RefNum ref = door.mRef.getRefNum();
+            if (ref == ptr.getCellRef().getRefNum())
+                which = doors.size();
+            const bool* const own = viewHolds().own(ref);
+            doors.push_back({ door.mRef.getDestCell().is<ESM::ESM3ExteriorCellRefId>(),
+                own != nullptr ? *own : door.mData.isEnabled() });
+        }
+        return lastWayOut(doors, which);
+    }
+
     namespace
     {
         // OT3-875: the interior a ptr stands in, nullptr for the exterior's one room (and a ptr in
@@ -1793,6 +1839,12 @@ namespace MWMP
             return v;
         }
 
+        std::deque<std::pair<ESM::RefNum, int>>& formerAvatars()
+        {
+            static std::deque<std::pair<ESM::RefNum, int>> v;
+            return v;
+        }
+
         std::unordered_map<std::string, int>& globalCausers()
         {
             static std::unordered_map<std::string, int> v;
@@ -1906,9 +1958,30 @@ namespace MWMP
     void setAvatarPlayer(ESM::RefNum ref, int playerId)
     {
         if (playerId > 0)
+        {
             avatarPlayers()[ref] = playerId;
-        else
-            avatarPlayers().erase(ref);
+            return;
+        }
+        const auto it = avatarPlayers().find(ref);
+        if (it == avatarPlayers().end())
+            return;
+        // Finding 973: bodies of the last while; a RefNum is never given out twice in a session.
+        constexpr std::size_t sMaxFormer = 256;
+        formerAvatars().emplace_back(ref, it->second);
+        if (formerAvatars().size() > sMaxFormer)
+            formerAvatars().pop_front();
+        avatarPlayers().erase(it);
+    }
+
+    int avatarPlayerOnce(ESM::RefNum ref)
+    {
+        if (const int player = avatarPlayer(ref); player > 0)
+            return player;
+        const auto& former = formerAvatars();
+        for (auto it = former.rbegin(); it != former.rend(); ++it)
+            if (it->first == ref)
+                return it->second;
+        return 0;
     }
 
     int avatarPlayer(ESM::RefNum ref)
@@ -2415,6 +2488,22 @@ namespace MWMP
             return scriptClassOf(script) == ScriptClass::Client;
         return MWBase::Environment::get().getScriptManager()->getGlobalScripts().isRunning(
             ESM::RefId::stringRefId(script));
+    }
+
+    bool lineSwaysAnother(const MWWorld::Ptr& target)
+    {
+        if (scriptCalmsFarActor(target))
+            return true;
+        if (!isClient() || target.isEmpty() || !target.isInCell())
+            return false;
+        const ESM::RefNum ref = target.getCellRef().getRefNum();
+        if (!ref.hasContentFile() || isPlayerPuppet(ref))
+            return false;
+        constexpr std::string_view line = "@dialogue:";
+        const std::string& script = runningScript();
+        return script.rfind(line, 0) == 0
+            && !Misc::StringUtils::ciEqual(
+                std::string_view(script).substr(line.size()), target.getCellRef().getRefId().toString());
     }
 
     std::vector<std::string> takeUnclassifiedScripts()

@@ -73,7 +73,7 @@ server test that runs it; `/facts … clearquest` was the one without, now in fa
 ## Characters stuck since before the Christmas release (finding 942)
 
 The server repairs what a record proves, at the player's next login (`players.stuck_repair` in the log names the findings:
-465, 466, 467, 469, 470, 481, 497, 640, 642), and shows hidden freed slaves again (941). Ask the player to log in once
+465, 466, 467, 469, 470, 481, 497, 640, 642, 987), and shows hidden freed slaves again (941). Ask the player to log in once
 first. The cases below look the same as healthy play in the record, so they need the player's own account of what happened.
 Look first (`/quest <player> <questId>`, `/facts <player>`), then act. `/quest set` without `live` disconnects the player. A
 `/restore` reaches back 7 days, and takes back everything since. All rows are **R**: stages and commands checked, not played.
@@ -93,6 +93,8 @@ Look first (`/quest <player> <questId>`, `/facts <player>`), then act. `/quest s
 | The people of Shishi or Odirniran attack on sight (620) | have the line that calmed them said again; staff cannot set a calm |
 | A friend lacks a kill the leader has (631) | they still have the actor in their own world: party off, kill it there |
 | Things handed to Calvus or the bear are gone (740); made gear lost after a dropped connection (554) | `/restoreitem <player> <recordId> <count> live <reason>` |
+| Skills or attributes dropped after they became a vampire or were cured (989) | `/restore` to before the logout, within 7 days. Else search the log for `state.stat_deferred` with their name: the last line before the logout holds the numbers they had. Give back only the difference, once: `/console <player> Player->ModMysticism 35` (a base stops at 100). They stay in the game two minutes: the record takes big rises slowly |
+| Cured by Molag Bal in the journal, MS_VampireCure 50, and still a vampire (110, 987) | first a new login. No change: `/quest set <player> MS_VampireCure 40`, then activate Molag Bal's statue in Bal Ur again |
 | Still a wolf after the Ring of Hircine (594); half the health since then (595); a stat above 110 cut (360) | `/restore` to before it, within 7 days. After that nothing puts it back |
 | The colony moved past an open job (468); a creature merchant was led away (881) | no command. Write it down for the maintainer |
 
@@ -152,6 +154,33 @@ only. Both are recorded as follow-ups under OT3-389.
 | `omwmp_backpressure_dropped_total`, `omwmp_lossy_coalesced_total`, `omwmp_outbound_buffered_bytes` | drops (really lost poses) or coalesced (superseded poses) growing: a client or the box cannot keep up |
 | `omwmp_persist_flush_failed_total` | anything > 0: characters are not being saved |
 | `omwmp_event_loop_delay_max_seconds` | > 0.1 s again and again |
+
+## Was the tab closed, or killed? (finding 1211)
+
+A page says once, at its next start, how each of its runs ended, online and in single player
+(`play/index.html` LASTRUN; log event `client.log`, metric `omwmp_client_last_runs_total{end,doing,hidden}`):
+
+`[boot] last run end=killed doing=world hidden=0 ran=1840s ago=12s blockMs=3494 fps=41 usedMb=640 jsMb=455 gpuMb=930 renderer=webgpu tier=high online=1 crossings=22 cell=... engine=... tab=same`
+
+| `end` | what happened |
+|---|---|
+| `exit` | Exit in the game's menu |
+| `gpu` | the page reloaded itself after losing the graphics card |
+| `page` | another reload or way out of the page's own: an update, a renderer change, a retry, the button of an error panel |
+| `player` | the tab was closed, reloaded or sent elsewhere by the player |
+| `discarded` | the browser put a hidden tab out of memory (Chrome and Edge say so) |
+| `killed` | the page never got to say anything: out of memory, "page unresponsive" and closed, a crash of the browser or the graphics driver, or the computer switched off. `hidden=1`: mostly a phone or a sleeping tab |
+
+- `doing`: `start` (before the first frame), `loading` (the loading screen is up), `menu` (no cell entered yet), `crossing` (within 10 s
+  after a cell change), `world`, `stopped` (an error panel was up).
+- `blockMs`: the longest time the page stood still in its last 5 to 10 s. The numbers are at most 5 s old when the page ends; a
+  stand-still the page never came out of is not in them.
+- **Hung or sudden?** Online, take the `conn.close` of the same place at the time `now - ago`: `silentMs` over about 5000 means the page had
+  stopped before it went (unresponsive), a few ms means it went from full speed (memory, a crash).
+- Chrome and Edge also say why themselves (finding 1212), within a minute or so, also when the player never comes back:
+  `[crash] reason=oom hidden=0 ago=66s browser=Chrome/159`, metric `omwmp_client_crash_reports_total{reason,hidden}`. `oom`: the tab ran out of
+  memory; `unresponsive`: it hung and was closed; `crash`: anything else. No memory figures: those are in the `last run` line.
+- Not told by the `last run` line: a player who never comes back, private windows, a browser whose storage was cleared, `?clientlog=0`.
 
 ## `/admin` two-factor (OT3-638)
 

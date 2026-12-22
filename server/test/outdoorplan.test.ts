@@ -25,26 +25,54 @@ test('the outdoor looks have their pairs, and the ones waiting for a yes stand f
   for (const [name, l] of Object.entries<Any>(m.LOOKS)) if (l.decides) assert.equal(page[name]?.tiers, '', `${name} is off by default`);
 });
 
-test('each boot\'s switch writes the line the scenario reads back, and only the after has it', opts, async () => {
+test('each client\'s switches write the lines the scenario reads back: every look of the run off but its own', opts, async () => {
   const m = await plan();
-  for (const b of m.outdoorPlan({ tiers: ['low', 'mid', 'high'] })) {
-    const lines = bootPage(`?stream${b.query}`).text.split('\n');
-    assert.equal(lines.includes(b.line), b.wants, `${b.look} ${b.tier} ${b.side}: ${b.line}`);
+  for (const c of m.outdoorPlan({ tiers: ['low', 'mid', 'high'] })) {
+    const lines = bootPage(`?stream${c.query}`).text.split('\n');
+    for (const l of c.lines) assert.equal(lines.includes(l.line), l.wants, `${c.name} ${c.tier}: ${l.line}`);
+    assert.deepEqual(c.lines.filter((l: Any) => l.wants).map((l: Any) => l.look), c.on, c.name);
   }
 });
 
-test('the plan: two boots a look, each scene once in its hour and weather, a budget that covers it', opts, async () => {
-  const m = await plan(), names = Object.keys(m.LOOKS), boots = m.outdoorPlan();
-  assert.deepEqual(boots.map((b: Any) => `${b.look} ${b.side}`), names.flatMap((n) => [`${n} before`, `${n} after`]));
-  assert.throws(() => m.outdoorPlan({ looks: ['nope'] }), /unknown look/);
-  assert.equal(m.outdoorPlan({ looks: ['seastate'], tiers: ['high', 'low'] }).length, 4);
-  const files = new Set<string>();
-  for (const b of boots) for (const g of b.groups) for (const s of g.scenes) {
+test('the plan: shared clients, yet every picture has its pair and differs in one look only', opts, async () => {
+  const m = await plan(), names = Object.keys(m.LOOKS), clients = m.outdoorPlan();
+  const shown = (c: Any) => c.groups.flatMap((g: Any) => g.scenes);
+  for (const [look, l] of Object.entries<Any>(m.LOOKS)) for (const s of l.scenes) {
+    const [before, ...more] = clients.filter((c: Any) => c.side === 'before' && shown(c).some((x: Any) => x.name === s.name));
+    const [after, ...rest] = clients.filter((c: Any) => c.side === 'after' && shown(c).some((x: Any) => x.name === s.name));
+    assert.ok(before && after && !more.length && !rest.length, `${s.name}: one before, one after`);
+    assert.deepEqual([before.base, before.on], [after.base, []], `${s.name}: the before has everything off`);
+    assert.ok(after.on.includes(look), s.name);
+    for (const other of after.on) assert.ok(other === look || m.SHARE.some((x: string[]) => x.includes(look) && x.includes(other)), `${s.name}: ${other} may be on beside ${look}`);
     assert.ok(m.REGIONS.includes(s.region), `${s.name}: region`);
     assert.ok(Math.abs(s.pitch) <= 60 && s.hour >= 0 && s.hour < 24 && s.what.length > 20, s.name);
-    const f = m.shotName(b, s);
-    assert.ok(!files.has(f), `${f} twice`);
-    files.add(f);
   }
-  assert.ok(m.outdoorMinutes(boots) > boots.length * 10);
+  assert.deepEqual([...new Set(clients.flatMap((c: Any) => c.on))].sort(), [...names].sort());
+  const files = clients.flatMap((c: Any) => shown(c).map((s: Any) => m.shotName({ ...c, look: s.look }, s)));
+  assert.equal(new Set(files).size, files.length, 'no picture written twice');
+  assert.throws(() => m.outdoorPlan({ looks: ['nope'] }), /unknown look/);
+  // the spawn's region is entered from another one, whose weather a teleport sets at once
+  for (const c of clients) for (const g of c.groups) {
+    const r = g.scenes.map((s: Any) => s.region === m.SPAWN_REGION);
+    assert.ok(r.lastIndexOf(false) < (r.indexOf(true) < 0 ? r.length : r.indexOf(true)), `${c.name} ${g.weather}`);
+  }
+  assert.notEqual(m.HOP.region, m.SPAWN_REGION);
+});
+
+test('the three looks to judge: four clients, well under an hour, and stopped only long after', opts, async () => {
+  const m = await plan(), three = m.outdoorPlan({ looks: ['seastate', 'grasstint', 'wind'] });
+  assert.deepEqual(three.map((c: Any) => c.name), ['before seastate+wind', 'after seastate+wind', 'before grasstint', 'after grasstint']);
+  assert.ok(m.outdoorExpected(three) < 50, String(m.outdoorExpected(three)));
+  assert.ok(m.outdoorMinutes(three) > 2 * m.outdoorExpected(three));
+});
+
+test('OUTDOOR_SCENES: only the pictures asked for are taken again, and the page keeps the others', opts, async () => {
+  const m = await plan(), again = m.outdoorPlan({ scenes: ['sea-fog', 'wind-fog'] });
+  assert.deepEqual(again.map((c: Any) => c.name), ['before seastate+wind', 'after seastate+wind']);
+  assert.deepEqual(again[0].groups.map((g: Any) => g.scenes.map((s: Any) => s.name)), [['sea-fog', 'wind-fog']]);
+  assert.throws(() => m.outdoorPlan({ scenes: ['nope'] }), /unknown scene/);
+  assert.throws(() => m.outdoorPlan({ looks: ['wind'], scenes: ['sea-fog'] }), /unknown scene/);
+  const row = (look: string, scene: string, n: number) => ({ look, scene, tier: 'high', n });
+  assert.deepEqual(m.mergeRows([row('wind', 'wind-fog', 1), row('seastate', 'sea-storm', 1), row('seastate', 'sea-fog', 1), row('gone', 'x', 1)], [row('seastate', 'sea-fog', 2)]),
+    [row('seastate', 'sea-storm', 1), row('seastate', 'sea-fog', 2), row('wind', 'wind-fog', 1)]);
 });

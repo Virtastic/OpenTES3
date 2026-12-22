@@ -33,6 +33,8 @@ import { wireItems } from '../core/containerstates';
 export type FollowerPack = CellDoc['containers'][string] & { home: string;
   /** Finding 743: its body fell in this cell. The pack counts while the character's fact says `dead`. */
   dead?: string;
+  /** Finding 1142: and at this place there. */
+  fell?: { x: number; y: number; z: number; rotZ: number };
   /** What its own death script put on the body, each item once (finding 482). */
   gifts?: string[];
   /** The holder read this body after the death: with script classes off it ran the death script too. */
@@ -141,7 +143,7 @@ export class FollowerPacks {
 
   /** The walk's copy died in `at`: what each of its members finds on the body. Called before their `dead`
    *  facts are written. False = nobody ever looked into it: its holder has to be asked (then `read`). */
-  bury(e: Pick<Escort, 'owner' | 'home' | 'refKey' | 'members'>, at: string, read?: FollowerPack['items']): boolean {
+  bury(e: Pick<Escort, 'owner' | 'home' | 'refKey' | 'members'>, at: string, read?: FollowerPack['items'], fell?: FollowerPack['fell']): boolean {
     if (!read) this.settle({ owner: e.owner, home: e.home }, e.refKey);
     const had = read ? undefined : this.row(e.owner, e.refKey);
     const items = read ?? had?.items, own = read ?? had?.origin;
@@ -158,7 +160,7 @@ export class FollowerPacks {
     for (const c of new Set(e.members)) {
       const mine = (c === e.owner ? body : gear).map((i) => ({ ...i }));
       this.deps.update(c, (doc) => { if (doc.followerPacks) delete doc.followerPacks[e.refKey]; });
-      this.seed(c, e.refKey, { home: e.home, dead: at, items: mine, stateSeq: (had?.stateSeq ?? 0) + 1, origin: mine.map((i) => ({ ...i })), ...(read ? { read: true } : {}) });
+      this.seed(c, e.refKey, { home: e.home, dead: at, ...(fell ? { fell: { ...fell } } : {}), items: mine, stateSeq: (had?.stateSeq ?? 0) + 1, origin: mine.map((i) => ({ ...i })), ...(read ? { read: true } : {}) });
     }
     return true;
   }
@@ -220,6 +222,28 @@ export class FollowerPacks {
     return out;
   }
 
+  /** Finding 1142: the bodies of those who walked with `p` and fell in this cell, while something is left on them. */
+  fallen(p: PackViewer, cellKey: string): { refKey: string; home: string; fell: NonNullable<FollowerPack['fell']> }[] {
+    if (p.system === true || !p.charId) return [];
+    const out: { refKey: string; home: string; fell: NonNullable<FollowerPack['fell']> }[] = [];
+    for (const [refKey, pack] of Object.entries(this.deps.doc(p.charId)?.followerPacks ?? {})) {
+      if (pack.dead !== cellKey || !pack.fell || pack.items.length === 0) continue;
+      const v = this.of(p, cellKey, refKey);
+      if (v?.owner === p.charId && v.phase === undefined) out.push({ refKey, home: pack.home, fell: pack.fell });
+    }
+    return out;
+  }
+
+  /** Finding 1142: a frame of `cellKey` with the bodies that belong to another cell laid in it (`foreign`, as an NPC a
+   *  quest moved there, and dead). One at home is worldstate.ts corpseFor's. */
+  withFallen<T extends Record<string, unknown>>(p: PackViewer, cellKey: string, body: T): T {
+    const here = this.fallen(p, cellKey).filter((b) => b.home !== cellKey);
+    if (here.length === 0) return body;
+    const foreign = { ...(body['foreign'] as Record<string, unknown> | undefined) }, deaths = new Set(body['deaths'] as string[] | undefined);
+    for (const b of here) { foreign[b.refKey] = { from: b.home, ...b.fell }; deaths.add(b.refKey); }
+    return { ...body, foreign, deaths: [...deaths] };
+  }
+
   /** A viewer's cell state: every engine lays a container row on the actor it names wherever that actor
    *  stands, so the shared row of an NPC who walks with them is left out and its own pack is named in
    *  the cell it stands in. The body may be shared between viewers: a copy when anything changes. */
@@ -233,7 +257,7 @@ export class FollowerPacks {
       if (at === cellKey) next[refKey] = { items: wireItems(pack.items), stateSeq: pack.stateSeq };
       else delete next[refKey];
     }
-    return next ? { ...body, containers: next } : body;
+    return this.withFallen(p, cellKey, next ? { ...body, containers: next } : body);
   }
 }
 

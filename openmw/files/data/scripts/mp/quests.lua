@@ -1770,6 +1770,9 @@ local function restoreScriptVars(now)
         if okR and running then
             local applied = {}
             for k, v in pairs(vars) do
+                -- Finding 728: "the moon is red" (bloodmoonScript, TurnMoonRed once). The colour is the engine's
+                -- alone and white on every new page: left at 0, the script paints it again. 2 = it is over.
+                if id == 'bloodmoonscript' and k == 'doonce' and v == 1 then v = 0 end
                 if type(k) == 'string' and type(v) == 'number' then
                     local ok = pcall(function() script.variables[k] = v end)
                     if ok then applied[k] = v end

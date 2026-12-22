@@ -16,7 +16,8 @@
 - **Root cause:** who was there owned the death (OT3-269, OT3-319). Nobody asked whether their own story needed the dead.
 - **Fix (OT3-2240):** a member is *spared* the death when all of this holds:
   - they struck no blow and did not begin the fight;
-  - the dead still has a line that moves a quest of theirs on, begun or not (`story-talk.json`);
+  - the dead still has a line that moves a quest of theirs on, begun or not (`story-talk.json`; at a later step
+    too since [1181](1181-friend-a-step-behind-lost-the-quarry.md));
   - no quest of theirs under way wants this death. It does when a fighter is on that same quest. On another quest it does only
     if the dead had nothing left to say to them in it: a stage written by somebody's death is as often the failure
     (Krish, a pilgrim on the road) as the goal. A friend spared by mistake can still kill them; one who takes the death by mistake

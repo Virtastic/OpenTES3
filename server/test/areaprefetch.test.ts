@@ -100,7 +100,7 @@ test('OT3-1697: a trip\'s names go to the page as such to the last cell, or ?pft
 });
 
 test('OT3-1697: an NPC\'s skeleton is named for its sex and race: only the common one was', here, () => {
-  const cell = between(read('mwworld', 'scene.cpp'), 'void Scene::collectCellFiles(', '#endif');
+  const cell = between(read('mwworld', 'scene.cpp'), 'void collectRefModels(', 'bool removeFromSorted(');
   // The setting is meshes/base_anim_female.nif, and the list puts meshes/ before every name.
   srcMatch(cell, /meshPathForESM3\(Settings::models\(\)\.mBaseanimfemale/);
   srcMatch(cell, /meshPathForESM3\(Settings::models\(\)\.mXargonianswimkna/);
@@ -112,7 +112,7 @@ test('OT3-1697: an NPC\'s skeleton is named for its sex and race: only the commo
 
 test('OT3-1697: the page tells a trip from a door', { skip: existsSync(join(ROOT, 'play', 'index.html')) ? false : 'play/ is not here' }, () => {
   const page = readFileSync(join(ROOT, 'play', 'index.html'), 'utf8');
-  const src = between(page, '__omwPrefetch: function(text, mode){', '\n   },').replace('__omwPrefetch: ', '') + '\n}';
+  const src = between(page, '__omwPrefetch: function(text, mode, who){', '\n   },').replace('__omwPrefetch: ', '') + '\n}';
   const run = (search: string, mode: number) => {
     const got: unknown[][] = [];
     const StreamFS = { prefetchPaths: (...a: unknown[]) => got.push(a) };

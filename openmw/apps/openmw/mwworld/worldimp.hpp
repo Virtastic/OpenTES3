@@ -525,8 +525,8 @@ namespace MWWorld
         bool getLOS(const MWWorld::ConstPtr& actor, const MWWorld::ConstPtr& targetActor) override;
         ///< get Line of Sight (morrowind stupid implementation)
 
-        float getDistToNearestRayHit(
-            const osg::Vec3f& from, const osg::Vec3f& dir, float maxDist, bool includeWater = false) override;
+        float getDistToNearestRayHit(const MWWorld::ConstPtr& caster, const osg::Vec3f& from, const osg::Vec3f& dir,
+            float maxDist, bool includeWater = false) override;
 
         void enableActorCollision(const MWWorld::Ptr& actor, bool enable) override;
 
@@ -618,6 +618,8 @@ namespace MWWorld
         void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole) override;
 
         void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos) override;
+        void prefetchBodies(const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn,
+            const std::string& key) override;
 
         /// List all references (filtered by \a type) detected by \a ptr. The range
         /// is determined by the current magnitude of the "Detect X" magic effect belonging to \a type.

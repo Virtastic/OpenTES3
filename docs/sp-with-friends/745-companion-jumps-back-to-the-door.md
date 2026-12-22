@@ -22,3 +22,4 @@
   peer cannot hold "moved within its own cell" for one character only.
 - **Proof:** `server/test/escortpose745.test.ts`, five tests on a real server with a sim peer's stream, all five fail
   before. Not run with an engine. Server rebuild. OT3-2224.
+- **In a browser:** `s1981` (two strangers hire Calvus Horatius) plays this with real clients and the real sim peer. Written, not run yet.

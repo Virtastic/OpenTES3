@@ -1,6 +1,7 @@
 #include "waitdialog.hpp"
 
 #include <cmath>
+#include <vector>
 
 #include <MyGUI_InputManager.h>
 #include <MyGUI_ProgressBar.h>
@@ -9,6 +10,7 @@
 #include <components/misc/rng.hpp>
 
 #include <components/esm3/loadlevlist.hpp>
+#include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadregn.hpp>
 #include <components/misc/strings/format.hpp>
 #include <components/settings/values.hpp>
@@ -35,6 +37,26 @@
 
 namespace MWGui
 {
+    namespace
+    {
+        // OT3-2279 (finding 927): WHO MAY COME AT A SLEEPER: the region's creatures (startWaiting rolls one) and the
+        // Dark Brotherhood (Tribunal's dbAttackScript places one). No cell's list names them, so each was read with
+        // the game stopped as it attacked; the browser build has them fetched when the window opens.
+        std::vector<ESM::RefId> sleepersVisitors()
+        {
+            std::vector<ESM::RefId> out;
+            const MWWorld::ESMStore& store = MWBase::Environment::get().getWorld()->getStore();
+            const MWWorld::CellStore* cell = MWMechanics::getPlayer().getCell();
+            if (cell->isExterior())
+                if (const ESM::Region* region = store.get<ESM::Region>().search(cell->getCell()->getRegion()))
+                    if (!region->mSleepList.empty())
+                        out.push_back(region->mSleepList);
+            for (const ESM::NPC& npc : store.get<ESM::NPC>())
+                if (npc.mId.startsWith("db_assassin"))
+                    out.push_back(npc.mId);
+            return out;
+        }
+    }
 
     WaitDialogProgressBar::WaitDialogProgressBar()
         : WindowBase("openmw_wait_dialog_progressbar.layout")
@@ -160,6 +182,8 @@ namespace MWGui
         {
             MWBase::Environment::get().getWindowManager()->popGuiMode();
         }
+
+        MWBase::Environment::get().getWorld()->prefetchBodies(sleepersVisitors(), {}, {});
 
         onHourSliderChangedPosition(mHourSlider, 0);
         mHourSlider->setScrollPosition(0);

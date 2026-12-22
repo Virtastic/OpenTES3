@@ -72,6 +72,7 @@
 #include "hitattempt.hpp"
 #include "movement.hpp"
 #include "npcstats.hpp"
+#include "obstacle.hpp"
 #include "steering.hpp"
 #include "summoning.hpp"
 
@@ -1836,6 +1837,10 @@ namespace MWMechanics
                 newMovement.normalize();
                 if (isMoving)
                     newMovement *= origMovement.length(); // Keep the original speed.
+                // Finding 528: not over an edge, into deep water or onto lava. A player who walked at somebody
+                // on a bridge walked them off it. Then it keeps to its own way, or stands.
+                if (MWMP::isSimPeer() && !isMovementSafe(ptr, osg::Vec3f(newMovement.x(), newMovement.y(), 0.f)))
+                    continue;
                 movement.mPosition[0] = newMovement.x();
                 movement.mPosition[1] = newMovement.y();
                 if (shouldTurnToApproachingActor)

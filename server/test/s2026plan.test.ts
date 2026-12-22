@@ -18,8 +18,9 @@ test('s2026: the room must save two thirds of the standing still, and stay betwe
   assert.ok(readFileSync(LUA, 'utf8').includes(`M.KEY = '${m.ROOM}'`));
   const rows = [[10, 300, 'https://h/mwdata/Morrowind.bsa?v=1', 0, 9, 0], [20, 250.4, 'https://h/mods/openmw-web-assets.bsa', 0, 9, 1], [30, 900, 'https://h/mwdata/Morrowind.esm', 0, 9, 0], [99, 700, 'https://h/mwdata/Morrowind.bsa', 0, 9, 0]];
   assert.deepEqual(m.archiveReads(rows, 50), { n: 2, ms: 550 });
-  const log = [{ event: 'player.cell_change', id: 7, cellKey: '-2,-9' }, { event: 'player.cell_change', id: 8, cellKey: '0,0' }].map((e) => JSON.stringify(e));
+  const log = [{ event: 'player.cell_change', id: 7, cellKey: '-2,-9' }, { event: 'player.cell_change', id: 8, cellKey: '0,0' }].map((e, i) => (i ? 'mp  | ' : '') + JSON.stringify(e));
   assert.deepEqual(m.cellsOf([...log, 'not json'], 7), ['-2,-9']);
+  assert.deepEqual(m.cellsOf(log, 8), ['0,0'], 'a line with a prefix');
   const room = { pass: 'room', away: 10, cells: ['-2,-9'], waited: true, reads: { n: 4, ms: 1500 } }, def = { pass: 'default', away: 12, cells: ['-2,-9'], waited: false, reads: { n: 80, ms: 40_000 } };
   assert.equal(m.verdict(room, def), null);
   assert.match(m.verdict({ ...room, away: 9000 }, def), /9000 units from the saved spot/);

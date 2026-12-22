@@ -638,7 +638,8 @@ local function actorTagId(ps, tracked, obj, now)
         -- held back for good: frozen on its owner's screen. Streamed by its phase keys alone.
         local sorted = {}
         for _, k in ipairs(keys) do
-            if type(k) ~= 'string' or k:sub(1, 4) ~= 'own:' then sorted[#sorted + 1] = k end
+            -- Finding 976: 'pvp' (tagDuelCompanions below) is a collision key too.
+            if type(k) ~= 'string' or (k:sub(1, 4) ~= 'own:' and k ~= 'pvp') then sorted[#sorted + 1] = k end
         end
         if #sorted > 0 then
             table.sort(sorted)
@@ -1894,6 +1895,10 @@ local personalFor = {} -- holder only: refKey -> { [playerId] = modifier } (for 
 -- write, a conversation's end). Kept across reset like dispApplied: the engine still holds it.
 local dispWritten = {}
 local function clampDisp(v) return math.max(0, math.min(100, math.floor(v + 0.5))) end
+-- Finding 909: the ENGINE's value is not 0 to 100. It leaves out race, Personality, faction, disease
+-- and crime; whoever these count against (the Nerevarine with a Temple priest: -24) is liked by 100
+-- at a base of 124. Written back as 100 the priest thought less of them after every new visit.
+local function engineDisp(v) return math.floor(v + 0.5) end
 
 function actors.appliedModOf(obj)
     return dispApplied[refKeyOf(obj)] or 0
@@ -1922,7 +1927,7 @@ local function applyPersonal(obj)
     if base == nil or not (ownPlayer and ownPlayer:isValid()) then return end
     dispBase[key] = base
     local mod = dispMod[key] or 0
-    local v = clampDisp(base + mod)
+    local v = engineDisp(base + mod)
     local ok = pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, v) end)
     if ok then dispApplied[key], dispWritten[key] = mod, v end
 end
@@ -2129,7 +2134,7 @@ function actors.noteDisposition(obj, disposition, ai, before)
         mod = math.max(-100, math.min(100, math.floor(disposition - base + 0.5)))
         dispBase[key], dispMod[key], dispApplied[key] = base, mod, mod
     end
-    dispWritten[key] = clampDisp(disposition) -- OT3-883: recorded now (the engine holds it)
+    dispWritten[key] = engineDisp(disposition) -- OT3-883: recorded now (the engine holds it)
     local body = withAddr({
         cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0,
         disposition = clampDisp(disposition), -- absolute: what an older server stores
@@ -2161,10 +2166,13 @@ function actors.noteScriptDisposition(n)
     if base == nil then base = before - (dispApplied[key] or 0) end
     local now = (n.recordId == 'set') and value or (before + value)
     local mod = math.max(-100, math.min(100, math.floor(now - base + 0.5)))
+    -- Finding 730: somebody this session has not met (Arrille in his shop, swayed by Fargoth's line). The server
+    -- may hold what they thought of us before, and tells us on entering only: it adds the change itself.
+    local add = n.recordId == 'mod' and dispMod[key] == nil and value or nil
     dispBase[key], dispMod[key] = base, mod
     applyPersonal(obj)
     local cellKey = n.cellKey or actors.cellKeyOfObj(obj)
-    local body = cellKey and withAddr({ cellKey = cellKey, mod = mod, script = n.script }, obj)
+    local body = cellKey and withAddr({ cellKey = cellKey, mod = mod, add = add, script = n.script }, obj)
     if body then outbox.send('ScriptDisposition', body) end
 end
 
@@ -2588,6 +2596,45 @@ local followersOf = {}
 
 function actors.followersOf(playerId)
     return followersOf[playerId] or {}
+end
+
+-- Finding 976: A DUEL ACROSS TWO WORLDS IS THE COMPANION'S TOO. The two players carry one shared key while
+-- they may fight (finding 970, global.lua applyAvatarPhase); a quest companion who stands in its leader's
+-- version of the place only had none, so it and the opponent walked through each other's blows. `able`
+-- = avatars.lua pvpAble, {[player id string] = true}. Again each second: a cell's tags are set whole
+-- (objects.lua applyPhaseRefs), and companions come and go. An untagged one meets everybody already.
+local duelTagged = {} -- obj.id -> the actor
+function actors.tagDuelCompanions(able)
+    if not (mp.isSystem() and mp.refPhases and mp.setRefPhases) then return end
+    if next(able) == nil and next(duelTagged) == nil then return end
+    local now = {}
+    for pid in pairs(able) do
+        for _, f in pairs(actors.followersOf(tonumber(pid))) do
+            pcall(function()
+                if not f.obj:isValid() then return end
+                local keys, out = mp.refPhases(f.obj), {}
+                if type(keys) ~= 'table' or #keys == 0 then return end
+                now[f.obj.id] = f.obj
+                for _, k in ipairs(keys) do
+                    if k == 'pvp' then return end
+                    out[#out + 1] = k
+                end
+                out[#out + 1] = 'pvp'
+                mp.setRefPhases(f.obj, out)
+            end)
+        end
+    end
+    for id, obj in pairs(duelTagged) do
+        if not now[id] then
+            pcall(function()
+                if not obj:isValid() then return end
+                local out = {}
+                for _, k in ipairs(mp.refPhases(obj)) do if k ~= 'pvp' then out[#out + 1] = k end end
+                mp.setRefPhases(obj, out)
+            end)
+        end
+    end
+    duelTagged = now
 end
 
 -- OT3-1063 (finding 200): object id -> the player id each tracked companion follows or escorts.
@@ -4159,7 +4206,8 @@ function actors.tick(now)
         for cellKey in pairs(held) do actors.snapQueue[#actors.snapQueue + 1] = cellKey end
         actors.snapsPerFrame = math.max(8, math.ceil(#actors.snapQueue / 40)) -- finding 612: all within 2 s
     end
-    for _ = 1, actors.snapQueue and actors.snapsPerFrame or 0 do
+    -- OT3-2337: no scan, no snapshot. One with nobody in it would take the place of the cell's last one on the server.
+    for _ = 1, okB and actors.snapQueue and actors.snapsPerFrame or 0 do
         local cellKey = table.remove(actors.snapQueue)
         if not cellKey then actors.snapQueue = nil; break end
         local cell = held[cellKey] -- nil: let go since

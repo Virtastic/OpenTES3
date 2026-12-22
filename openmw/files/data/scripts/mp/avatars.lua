@@ -1213,8 +1213,12 @@ local function avatarEffectsTick(now)
                 -- An owner record that was on the avatar and is gone before the owner said
                 -- so: dispelled (or absorbed) here. The owner's own expiry also lands here a
                 -- tick before its removal arrives; the client-side remove is idempotent.
+                -- OT3-2347: a replay (global.lua activesReplayTick) puts a new instance in the old one's place. That
+                -- read as gone, and a friend's Shield, given back after a restart, ended on the owner at the next door.
+                local still = {}
+                for _, rid in pairs(ownerSeen) do still[rid] = true end
                 for aid, rid in pairs(ownerReported) do
-                    if not ownerSeen[aid] and known[rid] then
+                    if not ownerSeen[aid] and known[rid] and not still[rid] then
                         entry.effectsRemove = entry.effectsRemove or {}
                         entry.effectsRemove[#entry.effectsRemove + 1] = { id = worldmp.toNet(rid) }
                         any = true

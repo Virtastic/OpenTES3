@@ -139,6 +139,9 @@ namespace MWMechanics
             mStoredInitialActorPosition = true;
         }
 
+        /// Finding 523: a step aside does not take a wanderer out of where it wanders.
+        bool mayStepAsideTo(const osg::Vec3f& from, const osg::Vec3f& to) const override;
+
     private:
         void stopWalking(const MWWorld::Ptr& actor);
 

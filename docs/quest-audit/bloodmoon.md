@@ -42,12 +42,12 @@ another lane.
 | bm_bearhunt1 | 10-105 | fixed 634, 636 (relog) | fixed 471, 637, 704 | read | s1221; unrun s1462 | - |
 | bm_bearhunt2 | 10-100 | fixed 636 (relog) | fixed 637, 704 | read | unrun s1462 | - |
 | bm_frostgiant1 | 10-100 | read | fixed 471 | fixed 632 (the ice trolls) | unrun s1744 | - |
-| bm_frostgiant2 | 10-100 | read | fixed 471 | fixed 632 | none | no scenario |
+| bm_frostgiant2 | 10-100 | read | fixed 471 | fixed 632 | unrun s1885 | - |
 | bm_wildhunt | 10-100 | read, relog during Hircine's speeches included | fixed 466, 471; read (066) | rules | s725, s726, s1578 | the maze's gates after a relog |
 | bm_wolfgiver, bm_wolfgiver_a | 10-120; 10 | fixed 630 (the innocent) | fixed 467 | rules | unrun s1463, s1465 | - |
 | bm_meadhall | 10-120 | fixed 469 (relog) | rules | rules | unrun s1746 | 110, 120 (Svenja's death); Thirsk's doubles |
 | bm_meadhall_a, _b, _c | 10; 10, 20; 10, 20 | rules | rules | rules | unrun s1746 (a, b) | seven days of _b |
-| bm_ingmar | 10-100 | fixed 469, 633; lines (10, 20, 30) | rules | rules | unrun s1882 (to 30) | the duel itself (a reload during it: fixed 639) |
+| bm_ingmar | 10-100 | fixed 469, 633; lines (10, 20, 30) | rules | rules | unrun s1882 (to 30), s1884 (30-100) | the duel itself, until s1884 has run (a reload during it: fixed 639) |
 | bm_bloodskal01 | 10 | read; lines | rules | rules | unrun s1882 | - |
 | bm_furarmor | 5-10 | rules | rules | rules | none | - |
 | bm_missionary | 10-130 | rules | fixed 466 | rules | none | - |
@@ -75,8 +75,10 @@ another lane.
 
 ## Open questions
 
-- **Two sides in one party** (CO_Choice 40 and 50): a follower sees the leader's colony (the rule of finding 066). Not tested.
-- **A werewolf and a human in one party:** the hunts are tested for two hunters (637). The mixed party was not tested.
+- **Two sides in one party** (CO_Choice 40 and 50): a follower sees the leader's colony (the rule of finding 066). Falco and Carnius
+  stay alive for whom they still have work (1180); the rest is decision B of [opposite-sides.md](opposite-sides.md).
+- **A werewolf and a human in one party:** the hunts are tested for two hunters (637). The mixed party was only
+  read; at Castle Karstaag the human keeps Krish (1180; unrun s1885).
 - **A server restart in the middle of a hunt:** the store keeps the hunters (636); that half was read, not tested.
 - **Actors a script kills** (`SetHealth 0`: the Greathall's guard, Thirsk's dead, the two trackers, Falco Galenus): checked over the
   retail tables, every one dies a story death, so a stranger still finds them alive.

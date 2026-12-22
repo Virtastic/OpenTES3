@@ -341,7 +341,7 @@ export class ContentTable {
   readonly killedOnce: ReadonlySet<string>;
   readonly keyItems: ReadonlySet<string>;
   // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
-  private storyKills = new Map<string, { quest: string; index: number }[]>();
+  private storyKills = new Map<string, { quest: string; index: number; from?: number }[]>();
   // Finding 500: actors whose kill only an item of a script asks for (story-kills.json rows with `reward`).
   private rewardKills: ReadonlySet<string> = new Set();
   readonly stashes: ReadonlySet<string>;
@@ -434,6 +434,10 @@ export class ContentTable {
    *  (`why` names story-global): their outcome is one character's (MournWeather, ...). */
   storyGlobalScript(id: string): boolean { return this.storyGlobalScripts.has(id.toLowerCase()); }
   private storyGlobalScripts = new Set<string>();
+  /** OT3-1063 finding 727: world-class scripts whose locals nobody's word can set (`why` names self-kept: Mehra
+   *  Milo's `travelDone`): what the peer notes in them is the world's, never one character's. */
+  selfKeptScript(id: string): boolean { return this.selfKeptScripts.has(id.toLowerCase()); }
+  private selfKeptScripts = new Set<string>();
 
   /** OT3-777: the world-only day counters the scanner marks `day-counter` (WaitOneDay, NarisaAdus,
    *  BolsIndalen, BrynjolfrScript), lowercased, whatever personalDayCounters says. */
@@ -465,6 +469,7 @@ export class ContentTable {
     const local = new Set<string>();
     const carriers = new Map<string, Set<string>>();
     const storyScripts = new Set<string>();
+    const selfKept = new Set<string>();
     const dayCounters = new Set<string>();
     this.talkGated = new Set();
     for (const [id, row] of Object.entries(table)) {
@@ -475,6 +480,7 @@ export class ContentTable {
       const dayCounter = row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('day-counter');
       if (dayCounter) dayCounters.add(id.toLowerCase());
       if (row?.run === 'client' && Array.isArray(row?.why) && row.why.includes('story-global')) storyScripts.add(id.toLowerCase());
+      if (row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('self-kept')) selfKept.add(id.toLowerCase()); // finding 727
       // OT3-681: a LOCAL script (attached to an object): it runs wherever that object's cell is loaded.
       if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) {
         local.add(id.toLowerCase());
@@ -556,6 +562,7 @@ export class ContentTable {
     this.censusClasses = census;
     this.dayCounterScripts = dayCounters;
     this.storyGlobalScripts = storyScripts;
+    this.selfKeptScripts = selfKept;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
     this.moveScripts = this.scriptClasses ? moves : undefined;
     this.combatScripts = this.scriptClasses ? combats : new Set();
@@ -1021,18 +1028,23 @@ export class ContentTable {
    *  death writes is as often the failure (Krish, a pilgrim, `deathEndings`) as the goal: a friend spared by mistake can still
    *  kill them, one who took the death by mistake has lost the quest. A kill no quest of the fighters asked for stays
    *  shared, as before, between friends on one quest with the actor, or on any quest when the body carries a quest item
-   *  (it may be what they came for). Journals keyed lower case. */
+   *  (it may be what they came for). Finding 1181: a friend may not be there yet. A line of a later step counts too, and a
+   *  death that writes their stage only `from` a later one on (OnDeath is true once) is no use to them now; of a quest they
+   *  have not begun only when the kill was asked for. Journals keyed lower case. */
   storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[]): boolean {
-    const id = actor.toLowerCase();
-    const lines = (this.storyTalkRows.get(id) ?? []).filter(([q, lo, hi]) => { const at = journal[q] ?? 0; return at >= lo && at <= hi; });
-    if (lines.length === 0) return false;
+    const id = actor.toLowerCase(), kills = this.storyKills.get(id) ?? [], endings = this.effectTables?.deathEndings;
+    const at = (q: string): number => journal[q] ?? 0;
     const on = (j: Readonly<Record<string, number>>, q: string): boolean => j[q] !== undefined && this.effectTables?.questFinishing?.get(q)?.has(j[q]!) !== true;
-    const orders = (j: Readonly<Record<string, number>>) => (this.storyKills.get(id) ?? []).filter((k) => on(j, k.quest) && j[k.quest]! < k.index);
+    const orders = (j: Readonly<Record<string, number>>) => kills.filter((k) => on(j, k.quest) && j[k.quest]! < k.index && j[k.quest]! >= (k.from ?? 0));
+    const asked = fighters.some((f) => orders(f).length > 0);
+    const lines = (this.storyTalkRows.get(id) ?? []).filter(([q, lo, hi]) => at(q) <= hi && (at(q) >= lo || on(journal, q) || (asked && journal[q] === undefined)));
+    const tooSoon = kills.some((k) => on(journal, k.quest) && at(k.quest) < (k.from ?? 0) && endings?.get(k.quest)?.has(k.index) !== true);
+    if (lines.length === 0 && !tooSoon) return false;
     if (orders(journal).some((k) => fighters.some((f) => on(f, k.quest))
-      || (this.effectTables?.deathEndings?.get(k.quest)?.has(k.index) !== true && !lines.some(([q]) => q === k.quest)))) return false;
-    if (fighters.some((f) => orders(f).length > 0)) return true;
+      || (endings?.get(k.quest)?.has(k.index) !== true && !lines.some(([q, lo]) => q === k.quest && at(q) >= lo)))) return false;
+    if (asked) return true;
     const together = (q: string): boolean => on(journal, q) && fighters.some((f) => on(f, q));
-    return !lines.some(([q]) => together(q)) && !(this.questItemsCarriedBy(id).length > 0 && Object.keys(journal).some(together));
+    return (tooSoon || !lines.some(([q]) => together(q))) && !(this.questItemsCarriedBy(id).length > 0 && Object.keys(journal).some(together));
   }
 
   /** OT3-951: speaker-refs.json -- cellKey -> refKey -> record id of every placed NPC whose own
@@ -1138,6 +1150,8 @@ export class ContentTable {
   private rawPhaseLocks: Record<string, Record<string, { level?: unknown; key?: unknown; trap?: unknown }>> = {};
   /** The scanner's content file names in its index order (phase-load-order.json); undefined = old tables. */
   scanOrder: string[] | undefined = undefined;
+  /** effectTables.stageLocals as scanned (finding 1002). */
+  private rawStageLocals: ReadonlyMap<string, string[]> | undefined = undefined;
   /** scanner file index -> the world's contentFile index; undefined = no list yet (keys as scanned). */
   private scanIdxMap: Map<number, number> | undefined = undefined;
 
@@ -1166,6 +1180,11 @@ export class ContentTable {
     if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
     if (this.rawRefSouls) this.setRefSouls(this.rawRefSouls); // OT3-974
     if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
+    // Finding 1002: the credited locals name their object too (`state@c:14127:1`, finding 395).
+    if (this.effectTables?.stageLocals) {
+      this.rawStageLocals ??= this.effectTables.stageLocals;
+      this.effectTables.stageLocals = remapStageLocals(this.rawStageLocals, map);
+    }
     if (this.phaseRefCount > 0 || this.phaseLockCount > 0) {
       log('info', 'content_table.phase_rekeyed', { map: Object.fromEntries(map), byName: this.scanOrder !== undefined, refs: this.phaseRefCount });
     }
@@ -1208,11 +1227,11 @@ export class ContentTable {
   }
 
   /** OT3-164: the game data's kill stages (tools/scan-quests.mjs story-kills.json). */
-  setStoryKills(table: Record<string, { quest?: string; index?: number; reward?: string }[]>): void {
+  setStoryKills(table: Record<string, { quest?: string; index?: number; from?: number; reward?: string }[]>): void {
     this.rewardKills = new Set(Object.entries(table).filter(([, ks]) => ks.some((k) => typeof k?.reward === 'string')).map(([a]) => a.toLowerCase()));
     this.storyKills = new Map(Object.entries(table).map(([a, ks]) =>
       [a.toLowerCase(), ks.flatMap((k) => (typeof k?.quest === 'string' && typeof k.index === 'number' && Number.isFinite(k.index)
-        ? [{ quest: k.quest.toLowerCase(), index: k.index }] : []))]));
+        ? [{ quest: k.quest.toLowerCase(), index: k.index, ...(typeof k.from === 'number' ? { from: k.from } : {}) }] : []))]));
   }
 
   /** OT3-511: does the game data reach any quest stage through `actor`'s death (a Dead filter, a
@@ -1840,6 +1859,21 @@ function remapTableKeys<T>(table: Record<string, Record<string, T>>, map: Map<nu
       if (r !== null) o[r] = row;
     }
     out[cell] = o;
+  }
+  return out;
+}
+
+/** Finding 1002: `<local>@<refKey>` with the key re-indexed through `map`; a bare local as it is. */
+function remapStageLocals(raw: ReadonlyMap<string, string[]>, map: Map<number, number>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [stage, names] of raw) {
+    const to = names.flatMap((n) => {
+      const at = n.indexOf('@');
+      if (at < 0) return [n];
+      const key = remapRefKey(n.slice(at + 1), map);
+      return key === null ? [] : [`${n.slice(0, at)}@${key}`];
+    });
+    if (to.length > 0) out.set(stage, to);
   }
   return out;
 }

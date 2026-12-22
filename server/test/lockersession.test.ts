@@ -45,19 +45,22 @@ test('a locker session survives a restart, and expiry/revocation still hold', as
 
 // OT3-1485: a token in use slides. Prod 2026-12-03: tabs past the 24 h life streamed /mwdata
 // with a dead token, so every read was a 404 (voices lost, meshes marker_error).
-test('a locker session that keeps being used does not expire under the player', async () => {
+test('a locker session that keeps being used does not expire under the player', (t) => {
+  // Its own clock: with real 60 ms waits a stall of 200 ms on a busy machine ended the token (2026-12-22).
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const wait = (ms: number): void => t.mock.timers.tick(ms);
   const dir = tmpDataDir();
   const ttl = 200;
   const s = new LockerSessionStore(ttl, dir);
   const token = s.mint('dana');
   // Used every 60 ms for well past one TTL.
   for (let i = 0; i < 8; i++) {
-    await new Promise((r) => setTimeout(r, 60));
+    wait(60);
     assert.equal(s.resolve(token), 'dana', `the token died mid-session after ${(i + 1) * 60} ms`);
   }
   // The renewal is persisted: a restart keeps it.
   assert.equal(new LockerSessionStore(ttl, dir).resolve(token), 'dana');
   // An idle token still expires.
-  await new Promise((r) => setTimeout(r, ttl + 20));
+  wait(ttl + 20);
   assert.equal(new LockerSessionStore(ttl, dir).resolve(token), undefined, 'an idle token outlived its TTL');
 });

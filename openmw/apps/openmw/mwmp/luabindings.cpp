@@ -1084,6 +1084,16 @@ namespace MWMP
                 return;
             setAvatarKey(obj.as<MWLua::Object>().id(), std::string(character));
         };
+        // Finding 524: this avatar's character has opened a door that is locked or trapped here.
+        api["noteDoorOpened"] = [](const sol::object& door, const sol::object& avatar) {
+            if (!door.is<MWLua::Object>() || !avatar.is<MWLua::Object>())
+                return;
+            const MWWorld::Ptr ptr = door.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty())
+                return;
+            const MWWorld::CellRef& ref = ptr.getCellRef();
+            noteDoorOpened(ref.getRefNum(), avatar.as<MWLua::Object>().id(), ref.isLocked() ? ref.getLockLevel() : 0);
+        };
         // Finding 564: how this NPC feels about this avatar's character, over the shared value.
         api["setPersonalDisposition"] = [](const sol::object& npc, const sol::object& avatar, int modifier) {
             if (!npc.is<MWLua::Object>() || !avatar.is<MWLua::Object>())
@@ -1302,6 +1312,22 @@ namespace MWMP
         api["arrived"] = [] {
 #ifdef __EMSCRIPTEN__
             return EM_ASM_INT({ return Module.__omwArrived ? Module.__omwArrived() : 1; }) != 0;
+#else
+            return true;
+#endif
+        };
+        // OT3-2279 (bodywait.lua): name the files of a player's body, or of new gear on it, to the page; bodyHere(key):
+        // are they here? Always, where no page streams the game files.
+        api["prefetchBody"] = [](const std::string& key, std::string_view look, const sol::table& worn) {
+            std::vector<ESM::RefId> items;
+            for (const auto& [_, v] : worn)
+                if (v.is<std::string>())
+                    items.push_back(ESM::RefId::deserializeText(v.as<std::string>()));
+            MWBase::Environment::get().getWorld()->prefetchBodies({ ESM::RefId::deserializeText(look) }, items, key);
+        };
+        api["bodyHere"] = []([[maybe_unused]] const std::string& key) {
+#ifdef __EMSCRIPTEN__
+            return EM_ASM_INT({ return Module.__omwBodyHere ? Module.__omwBodyHere(UTF8ToString($0)) : 1; }, key.c_str()) != 0;
 #else
             return true;
 #endif

@@ -10,6 +10,9 @@
     effect the simulator runs;
   - a cast from a fortified pool cost more than its price (the bar fell to the base as well).
 - **Reproduce:** drink a Fortify Health potion at full health, pick something up, wait for the end of the potion.
+- **Every Orc and Redguard:** Berserk is Fortify Health 20 and Fortify Fatigue 200, Adrenaline Rush is Fortify Health 25. An
+  Orc with 160 fatigue was cut from 360 to 160 and stood at -40, on the ground, when Berserk ended (worked out from the
+  rules, not seen in a game).
 - **Who:** anybody with a Fortify or Drain of a bar, alone or with friends. **Severity:** high. Not seen in the live log, which
   has no line for it.
 - **Cause:** the scripts asked the bar's `modifier`. This engine never sets it: `spelleffects.cpp` (`adjustDynamicStat`) moves

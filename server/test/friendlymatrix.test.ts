@@ -64,6 +64,9 @@ const ROWS = WHO.flatMap((attacker) => WHO.filter((t) => t !== 'trap').map((targ
 // hireling, a pack animal or a commanded creature, of whom there is no copy. My party never fights either.
 const PARTY: Record<number, number> = { 1: 7, 2: 7 };
 const sameParty = (a: Who, t: Who): boolean => PARTY[sideOf(a)] !== undefined && PARTY[sideOf(a)] === PARTY[sideOf(t)];
+// Finding 972. The people everybody shares, who live in peace until somebody starts a fight with them.
+const PEACEFUL: Who[] = ['npc', 'guard', 'merchant', 'questNpc'];
+const isCreatureOf = (w: Who): boolean => OWNER[w] !== undefined;
 const BLOWS = ROWS.flatMap((r) => (r.target.endsWith('Companion') ? [true, false] : [false]).map((copy) => ({ ...r, copy })));
 
 function driver(): string {
@@ -81,9 +84,9 @@ static int side(int body)
         body, [](int b) { const auto it = players.find(b); return it == players.end() ? 0 : it->second; },
         [](int b) { const auto it = masters.find(b); return it == masters.end() ? std::vector<int>{} : it->second; });
 }
-struct Row { int attacker, target; bool canBecomeCopy, sameParty; };
+struct Row { int attacker, target; bool canBecomeCopy, sameParty, attackerIsPlayer, targetPeaceful; };
 static const Row rows[] = {
-${BLOWS.map((r) => `    { ${idx(r.attacker)}, ${idx(r.target)}, ${r.copy}, ${sameParty(r.attacker, r.target)} },`).join('\n')}
+${BLOWS.map((r) => `    { ${idx(r.attacker)}, ${idx(r.target)}, ${r.copy}, ${sameParty(r.attacker, r.target)}, ${PLAYER[r.attacker] !== undefined}, ${PEACEFUL.includes(r.target)} },`).join('\n')}
 };
 int main()
 {
@@ -93,7 +96,10 @@ int main()
     {
         const int a = side(r.attacker), t = side(r.target);
         const bool may = MWMP::playerSidesMayFight(a, t, pairs.allowed(a, t));
-        std::printf("%d %d\\n", may ? 1 : 0, MWMP::strikePassesBy(may, r.canBecomeCopy, r.sameParty) ? 1 : 0);
+        std::printf("%d %d %d %d %d %d\\n", may ? 1 : 0, MWMP::strikePassesBy(may, r.canBecomeCopy, r.sameParty) ? 1 : 0,
+            MWMP::strayMagicSpares(a, r.attackerIsPlayer, t, r.targetPeaceful, false) ? 1 : 0,
+            MWMP::strayMagicSpares(a, r.attackerIsPlayer, t, r.targetPeaceful, true) ? 1 : 0,
+            MWMP::magicRefused(may, true, false, r.sameParty) ? 1 : 0, MWMP::magicRefused(may, false, true, r.sameParty) ? 1 : 0);
     }
 }
 `;
@@ -124,6 +130,14 @@ test('engine: whom a swing or a shot can meet, and whether harm lands, for every
       // Finding 971: a friend's is not, nor is a hireling: that blow is refused, and it is lost to the enemy.
       const passes = !r.harm && (!r.copy || sameParty(r.attacker, r.target));
       assert.equal(got[i]![1] === 1, passes, `${r.attacker} -> ${r.target}${r.copy ? ' (unique)' : ''}: a blow passes by`);
+      // Finding 972: an area spell of a player's creature spares the peaceful people it is not fighting. The world's
+      // own (an enemy mage, a trap) and a player's (who gets a private fight for it) are as ever.
+      const stray = isCreatureOf(r.attacker) && PEACEFUL.includes(r.target);
+      assert.equal(got[i]![2] === 1, stray, `${r.attacker} -> ${r.target}: a stray area spell does nothing`);
+      assert.equal(got[i]![3], 0, `${r.attacker} -> ${r.target}: whoever fights us is hit`);
+      assert.equal(got[i]![4] === 1, !r.harm, `${r.attacker} -> ${r.target}: a harmful effect is refused`);
+      // Finding 974: Dispel and Levitate, which the game does not call harmful: a friend's lands, a stranger's does not.
+      assert.equal(got[i]![5] === 1, !r.harm && !sameParty(r.attacker, r.target), `${r.attacker} -> ${r.target}: a Dispel is refused`);
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -134,7 +148,7 @@ test('finding 961: the sim peer asks before a player\'s swing, arrow or thrown w
   const util = fnOf(read('mwmechanics', 'actorutil.cpp'), 'bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target)');
   srcMatch(util, /if \(!MWMP::isSimPeer\(\)/, 'clients and single player: vanilla');
   srcMatch(util, /const bool copy = !MWMP::isAvatar\(body\) && !MWMP::summonerOf\(body\)\.isSet\(\) && forksForStriker\(target\);/);
-  srcMatch(util, /MWMP::strikePassesBy\(false, copy, party > 0 && party == MWMP::partyOfPlayer\(playerSide\(target\)\)\);/);
+  srcMatch(util, /MWMP::strikePassesBy\(false, copy, sameParty\(attacker, target\)\);/);
   const contact = fnOf(read('mwmechanics', 'combat.cpp'), 'std::pair<MWWorld::Ptr, osg::Vec3f> getHitContact(');
   const skip = contact.search(/if \(whyNot && strikePassesBy\(actor, target\)\)/);
   assert.ok(skip > 0 && skip < contact.indexOf('MWMP::meleeContactBetter('), 'before the nearest body is chosen');
@@ -156,11 +170,39 @@ test('finding 962: no harmful effect passes between two sides that may not fight
   // companion's area spell, a reflected spell, a spell relayed from the caster's own game.
   const src = read('mwmechanics', 'spelleffects.cpp');
   const fn = fnOf(src, 'MWMechanics::MagicApplicationResult::Type applyProtections(');
-  const gate = fn.search(/if \(target != caster && !caster\.isEmpty\(\) && isHarmful && !MWMechanics::playerSidesMayFight\(caster, target\)\)\s*return MWMechanics::MagicApplicationResult::Type::REMOVED;/);
+  srcMatch(fn, /const bool takesAway\s*= effect\.mEffectId == ESM::MagicEffect::Dispel \|\| effect\.mEffectId == ESM::MagicEffect::Levitate;/, 'finding 974: as combat.ts FRIENDS_ONLY');
+  const gate = fn.search(/if \(target != caster && !caster\.isEmpty\(\) && MWMechanics::magicRefused\(caster, target, isHarmful, takesAway\)\)\s*return MWMechanics::MagicApplicationResult::Type::REMOVED;/);
+  srcMatch(fnOf(read('mwmechanics', 'actorutil.cpp'), 'bool magicRefused('),
+    /MWMP::magicRefused\(playerSidesMayFight\(caster, target\), harmful, takesAway, sameParty\(caster, target\)\)/);
   assert.ok(gate > 0, 'refused');
   assert.ok(gate < fn.indexOf('Type::REFLECTED'), 'before a Reflect could send it back at its caster');
   assert.ok(gate < fn.indexOf('absorbSpell('), 'before Spell Absorption makes magicka of it');
   assert.ok(gate < fn.indexOf('.onHit(target'), 'before anybody is struck (a stagger, a cry, a fight, a crime)');
+});
+
+test('finding 972: the area spell of a summon or companion asks before it lands on somebody peaceful', srcOpts, () => {
+  const fn = fnOf(read('mwmechanics', 'spelleffects.cpp'), 'MWMechanics::MagicApplicationResult::Type applyProtections(');
+  const gate = fn.search(/if \(target != caster && isHarmful && MWMechanics::strayMagicSpares\(caster, target\)\)\s*return MWMechanics::MagicApplicationResult::Type::REMOVED;/);
+  assert.ok(gate > 0 && gate < fn.indexOf('.onHit(target') && gate < fn.indexOf('Type::REFLECTED'), 'before a hit, a crime or a Reflect');
+  const util = fnOf(read('mwmechanics', 'actorutil.cpp'), 'bool strayMagicSpares(const MWWorld::Ptr& caster, const MWWorld::Ptr& target)');
+  srcMatch(util, /if \(!MWMP::isSimPeer\(\)/, 'clients and single player: vanilla');
+  srcMatch(util, /victim\.placed && !victim\.dead && victim\.fight < MWMP::kHostileFight/);
+  srcMatch(util, /isInCombat\(target\)/, 'it fights them');
+  srcMatch(util, /getCombatTargets\(foes\)/, 'or they fight somebody of ours');
+});
+
+test('finding 973: harm that was allowed when it landed ends with the permission, also when its caster has left', srcOpts, () => {
+  const src = read('mwmechanics', 'spelleffects.cpp');
+  const apply = fnOf(src, 'MagicApplicationResult applyMagicEffect(');
+  const gate = apply.search(/else if \(shouldRemoveEffect\(target, effect\) \|\| harmOutlivedItsFight\(target, spellParams, effect\)\)\s*\{\s*onMagicEffectRemoved\(target, spellParams, effect\);/);
+  assert.ok(gate > 0, 'asked at every tick, and what it did to the stats is given back');
+  assert.ok(gate < apply.indexOf('applied |= applyActorMagicEffect('), 'before this tick hurts');
+  const over = fnOf(src, 'bool harmOutlivedItsFight(');
+  srcMatch(over, /if \(!MWMP::isSimPeer\(\)/, 'clients and single player: vanilla');
+  srcMatch(over, /Flag_Applied/, 'what is still landing is the gate of finding 962');
+  srcMatch(over, /Flag_Temporary/, 'a disease or a curse is not a blow');
+  srcMatch(over, /ESM::MagicEffect::Harmful/, 'a heal stays');
+  srcMatch(over, /MWMP::avatarPlayerOnce\(spellParams\.getCaster\(\)\)/, 'a caster who logged out');
 });
 
 test('finding 966: the blast of an enchanted strike goes the way of its blow, for whoever stands in it', srcOpts, () => {

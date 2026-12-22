@@ -35,3 +35,17 @@ export function questPlaceEntry(cellKey: string | undefined, journal: Record<str
   for (const [q, i] of Object.entries(journal)) if (q.toLowerCase() === place.quest && i > at) at = i;
   return at >= place.from && at < place.done ? { ...place.entry } : undefined;
 }
+
+/** OT3-1063 finding 814: these two and Magas Volar: only a script leads in, and no door leads out. */
+const SEALED: readonly string[] = [...QUEST_PLACES.map((q) => q.prefix), 'magas volar'];
+const sealedIn = (cellKey: string | undefined): string | undefined => {
+  const cell = cellKey?.toLowerCase();
+  return cell === undefined ? undefined : SEALED.find((p) => cell.startsWith(p));
+};
+
+/** The move takes the player into one of them. Whoever follows the player stays where they stand, as in the
+ *  original: an escort brought along could die in there, or be out of reach for good. */
+export function entersSealedPlace(from: string | undefined, to: string): boolean {
+  const place = sealedIn(to);
+  return place !== undefined && sealedIn(from) !== place;
+}

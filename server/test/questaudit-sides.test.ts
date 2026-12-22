@@ -59,13 +59,34 @@ test('finding 1180: who has to kill for their quest does not take the dead from 
   assert.deepEqual(bad, []);
 });
 
+// Finding 1181: the friend is not there yet. [who dies, the killer's quest and stage, the friend's quest and stage]
+const LATER: Row[] = [
+  // the dead speaks only at a later step of the friend's quest
+  ['falco galenus', 'co_12', 100, 'co_10', 20], ['im_kilaya', 'mv_slavemule', 10, 'mv_runawayslave', 10], ['neminda', 'hh_disguisedarmor', 10, 'hr_courier', 20],
+  ['sonummu zabamat', 'b3_zainabkill', 0, 'mg_wisewoman', 0], ['raxle berne', 'tt_galomdeus', 10, 'va_vampcountess', 30],
+  // one quest, a step behind: the death's own script asks for a later stage, so it would write nothing for the friend
+  ['draramu hloran', 'il_knightshield', 60, 'il_knightshield', 30], ['velyna seran', 'ms_adulterer', 30, 'ms_adulterer', 20], ['uncle sweetshare', 'bm_moonsugar', 30, 'bm_moonsugar', 10],
+  ['erna the quiet', 'bm_womanscorned', 30, 'bm_womanscorned', 10],
+];
+test('finding 1181: nor from a friend who needs them only at a later step', { skip }, async () => {
+  const { t, table } = await data();
+  const bad: string[] = [];
+  for (const [who, kq, ks, fq, fs] of LATER) {
+    if (!(t.storyKills[who] ?? []).some((k: any) => k.quest === kq && k.index > ks)) bad.push(`${who}: ${kq} does not want the death (${JSON.stringify(t.storyKills[who])})`);
+    else if (!table.storyGoesOnWith(who, fs ? { [fq]: fs } : {}, [ks ? { [kq]: ks } : { [kq]: 1 }])) bad.push(`${who}: lost to ${fq} ${fs}`);
+  }
+  assert.deepEqual(bad, []);
+  assert.equal(table.storyGoesOnWith('draramu hloran', { il_knightshield: 60 }, [{ il_knightshield: 60 }]), false, 'at the step the death counts for, it is shared');
+  assert.equal(table.storyGoesOnWith('draugr_aesliip', { bm_draugr: 30 }, [{ bm_draugr: 80 }]), false, 'nor kept where the death writes the stage whatever the friend\'s is');
+});
+
 test('finding 1180: friends on the same quest still share its kill', { skip }, async () => {
   const { t, table } = await data();
   const bad: string[] = [];
   for (const [who, kills] of Object.entries<any>(t.storyKills)) {
     for (const k of kills) {
       const at = Math.max(...[1, ...(t.quests[k.quest]?.stages ?? [])].filter((s: number) => s < k.index && !t.quests[k.quest]?.branches?.includes(s)));
-      if (Number.isFinite(at) && table.storyGoesOnWith(who, { [k.quest]: at }, [{ [k.quest]: at }])) bad.push(`${who} ${k.quest}:${k.index} at ${at}`);
+      if (Number.isFinite(at) && at >= (k.from ?? 0) && table.storyGoesOnWith(who, { [k.quest]: at }, [{ [k.quest]: at }])) bad.push(`${who} ${k.quest}:${k.index} at ${at}`);
     }
   }
   assert.equal(bad.length, 0, `${bad.length}: ${bad.slice(0, 8).join('; ')}`);
@@ -83,4 +104,5 @@ test('finding 1180: Krish, whom one hunts for Karstaag and the other needs to op
   const krish = 'bm_riekling_krish_uniqu', wolf = { bm_frostgiant2: 50 };
   assert.equal(table.storyGoesOnWith(krish, { bm_frostgiant1: 50 }, [wolf]), true, 'the human keeps him, though his death writes a stage of theirs (85, the failure)');
   assert.equal(table.storyGoesOnWith(krish, { bm_frostgiant2: 50 }, [wolf]), false, 'a second wolf shares him: his death is counted');
+  assert.equal(table.storyGoesOnWith(krish, { bm_frostgiant1: 10 }, [wolf]), true, 'the human on the way there (finding 1181)');
 });

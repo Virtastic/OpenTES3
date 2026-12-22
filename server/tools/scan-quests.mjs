@@ -904,6 +904,30 @@ export function talkLocals(text, a) {
   return [...new Set(lines.map((l) => /^set\s+"?([a-z_]\w*)"?\s+to\b/i.exec(l)?.[1].toLowerCase()).filter(Boolean))];
 }
 
+/** Finding 727: WHAT AN ACTOR'S SCRIPT NOTES BY ITSELF AND ITS LINES ASK ABOUT. Mehra Milo's script, on the sim
+ *  peer, sees her walk end and sets `travelDone`, once. No line and no other script sets a local of hers, so the
+ *  note cannot be the peer's answer to one character's word (OT3-319): it is the world's, whoever touched her just
+ *  before. `why` gets `self-kept`; the server then files the peer's value for everybody. */
+function selfKept(text, actors, asked, setElsewhere) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim());
+  const own = lines.map((l) => /^(?:short|long|float)\s+"?([a-z_]\w*)/i.exec(l)?.[1].toLowerCase()).filter(Boolean);
+  const by = (map, v) => map.has(v) && (map.get(v).has(undefined) || actors.some((o) => map.get(v).has(o)));
+  if (own.some((v) => by(setElsewhere, v))) return false;
+  return lines.some((l) => { const v = /^set\s+"?([a-z_]\w*)"?\s+to\b/i.exec(l)?.[1].toLowerCase(); return v !== undefined && own.includes(v) && by(asked, v); });
+}
+/** local -> the objects whose local a line or another object's script sets (undefined: whoever speaks the line). */
+function localsSetElsewhere(db) {
+  const out = new Map();
+  const add = (v, who) => (out.get(v.toLowerCase()) ?? out.set(v.toLowerCase(), new Set()).get(v.toLowerCase())).add(who);
+  const dotted = (t) => { for (const m of t.matchAll(/(?:^|\n)[ \t]*set\s+(?:"([^"\n]+)"|([a-z_][\w']*))\.([a-z_]\w*)\s+to\b/gi)) add(m[3], (m[1] ?? m[2]).toLowerCase()); };
+  for (const t of db.scripts.values()) dotted(t);
+  for (const dial of db.dials.values()) for (const info of dial.infos.values()) if (info.result) {
+    dotted(info.result);
+    for (const m of info.result.matchAll(/(?:^|\n)[ \t]*set\s+"?([a-z_]\w*)"?\s+to\b/gi)) add(m[1], info.actor?.toLowerCase() || undefined);
+  }
+  return out;
+}
+
 /** OT3-616: a GLOB's value as the engine loads it (components/esm3/variantimp.cpp, Format_Global):
  *  FLTV is always a float; a short ('s') or long ('l') is that float truncated, and the retail
  *  files hold junk there for many of them (denormals, NaN, 7.7e34). A NaN or a value outside
@@ -1225,12 +1249,20 @@ export function parseScript(text) {
  * needs that actor dead. Returns [{ actor, quest, index }]. Finding 500 (OT3-1063): an item such a
  * branch gives the player is a row too, [{ actor, reward }]: the kill is worth something to that
  * character though it writes no stage (shrineKoalCave: the Dreugh Warlord's cuirass). `rewards`
- * asks for those rows; the stages alone otherwise.
+ * asks for those rows; the stages alone otherwise. Finding 1181: OnDeath is true once, so a stage its block writes only from
+ * a stage of the same quest on (`GetJournalIndex Q >= 40`) carries `from: 40`: the death of an actor who falls earlier is lost.
  */
 export function killStages(text, ownActor, rewards = false) {
   const out = [];
   const stack = [[]]; // per if-frame: the actors whose death the current branch requires
+  const froms = [{}]; // per if-frame: quest -> the lowest stage the branch asks for
   const lines = text.split(/\r?\n/);
+  const fromIn = (line) => {
+    const lows = {};
+    for (const m of line.matchAll(/getjournalindex\s*,?\s*"?(\w+)"?\s*\)?\s*(==|>=|>|=)\s*(\d+)/gi)) lows[m[1].toLowerCase()] = Number(m[3]) + (m[2] === '>' ? 1 : 0);
+    return lows;
+  };
+  const merge = (a, b) => { const out = { ...a }; for (const [q, n] of Object.entries(b)) out[q] = Math.max(out[q] ?? 0, n); return out; };
   const deadIn = (line) => {
     const actors = [];
     const re = /getdeadcount\s*,?\s*"?([^"\s,)]+(?:\s[^"\s,)]+)*?)"?\s*\)?\s*(==|>=|<=|!=|>|<|=)\s*(-?\d+)/gi;
@@ -1250,16 +1282,17 @@ export function killStages(text, ownActor, rewards = false) {
     if (!line) continue;
     const head = line.toLowerCase().match(/^(if|elseif|else|endif)\b/)?.[1];
     const outer = () => stack[stack.length - 2] ?? [];
-    if (head === 'if') { stack.push([...stack[stack.length - 1], ...deadIn(line)]); continue; }
-    if (head === 'elseif') { stack[stack.length - 1] = [...outer(), ...deadIn(line)]; continue; }
-    if (head === 'else') { stack[stack.length - 1] = [...outer()]; continue; }
-    if (head === 'endif') { if (stack.length > 1) stack.pop(); continue; }
+    if (head === 'if') { stack.push([...stack[stack.length - 1], ...deadIn(line)]); froms.push(merge(froms[froms.length - 1], fromIn(line))); continue; }
+    if (head === 'elseif') { stack[stack.length - 1] = [...outer(), ...deadIn(line)]; froms[froms.length - 1] = merge(froms[froms.length - 2] ?? {}, fromIn(line)); continue; }
+    if (head === 'else') { stack[stack.length - 1] = [...outer()]; froms[froms.length - 1] = { ...froms[froms.length - 2] }; continue; }
+    if (head === 'endif') { if (stack.length > 1) { stack.pop(); froms.pop(); } continue; }
     const need = stack[stack.length - 1];
     if (!need.length) continue;
     const w = words(line.replace(/^("[^"]*"|[^\s"]+?)\s*->\s*/, ''));
     const op = w[0]?.toLowerCase();
     if ((op === 'journal' || op === 'setjournalindex') && w[1] && /^-?\d+$/.test(w[2] ?? '')) {
-      for (const actor of new Set(need)) out.push({ actor, quest: w[1].toLowerCase(), index: Number(w[2]) });
+      const from = froms[froms.length - 1][w[1].toLowerCase()];
+      for (const actor of new Set(need)) out.push({ actor, quest: w[1].toLowerCase(), index: Number(w[2]), ...(from > 0 && actor === ownActor ? { from } : {}) });
     }
     const gift = rewards && line.match(/^"?player"?\s*->\s*additem\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/i);
     if (gift) for (const actor of new Set(need)) out.push({ actor, reward: (gift[1] ?? gift[2]).toLowerCase() });
@@ -2501,6 +2534,7 @@ function classifyScripts(db, classes, overrides, analysis) {
   for (const dial of db.dials.values()) for (const info of dial.infos.values()) for (const c of info.conds) {
     if (c.type === '3' || c.type === 'C') (asked.get(c.name) ?? asked.set(c.name, new Set()).get(c.name)).add(info.actor);
   }
+  const setElsewhere = localsSetElsewhere(db); // finding 727
   for (const [id, e] of Object.entries(classes)) {
     const a = analysis.get(id) ?? analyzeScript('', names);
     const story = [...a.globalsRead, ...a.globalsWritten].filter(isStoryGlobal);
@@ -2526,6 +2560,7 @@ function classifyScripts(db, classes, overrides, analysis) {
         if (a.onActivate) why.push('on-activate');
         if (a.onDeath) why.push('on-death');
         if (isDayCounter(a)) why.push('day-counter'); // OT3-777
+        if (db.actorAttached.has(id) && !a.onActivate && selfKept(db.scripts.get(id) ?? '', e.attachedTo, asked, setElsewhere)) why.push('self-kept'); // finding 727
       }
     }
     // OT3-278 (tables): a hash of the script's text (never the text), so a patch mod that
@@ -2716,6 +2751,22 @@ export function choiceAnswerStages(dial, info) {
     const st = parseScript(a.result).stagesSet;
     if (!own.size || journals(a).some((q) => own.has(q))) out.push(...st);
     else out.push(...st.filter((s) => own.has(s.quest)));
+  }
+  return out;
+}
+/** Finding 789: the locals `info`'s result sets to a value that another line of the same speaker and topic asks for: from
+ *  then on that line answers and `info` is not said again (Crassius Curio's `givenDocuments`, set where he pays for
+ *  Odral's deed). An answer to a Choice does not count, nor a line that also holds before the Set. */
+export function localsAnsweredAbove(dial, info) {
+  const holds = (c, v) => [v === c.value, v !== c.value, v > c.value, v >= c.value, v < c.value, v <= c.value][Number(c.cmp)] === true;
+  const who = info.actor?.toLowerCase();
+  if (!who) return [];
+  const out = [];
+  for (const m of (info.result ?? '').matchAll(/^\s*set\s+"?([a-z_]\w*)"?\s+to\s+(-?\d+)\s*(?:;.*)?$/gim)) {
+    const name = m[1].toLowerCase();
+    const shut = [...dial.infos.values()].some((e) => e !== info && e.actor?.toLowerCase() === who && !e.conds.some((c) => c.type === '1' && c.fn === CHOICE_FN)
+      && e.conds.some((c) => c.type === '3' && c.name?.toLowerCase() === name && holds(c, Number(m[2])) && !holds(c, 0)));
+    if (shut && !out.includes(name)) out.push(name);
   }
   return out;
 }
@@ -2919,7 +2970,7 @@ export function scan(files, opts = {}) {
   for (const id of db.scripts.keys()) sources.push({ from: `script:${id}`, parsed: parse(id) });
   for (const dial of db.dials.values()) {
     for (const info of dial.infos.values()) {
-      if (info.result) sources.push({ from: `info:${dial.id}:${info.id}`, parsed: parseScript(info.result), actor: info.actor, faction: info.faction, result: info.result, conds: info.conds });
+      if (info.result) sources.push({ from: `info:${dial.id}:${info.id}`, parsed: parseScript(info.result), actor: info.actor, faction: info.faction, result: info.result, conds: info.conds, dial, info });
     }
   }
   const unresolvedSeen = new Set(), targets = new Set();
@@ -3276,9 +3327,10 @@ export function scan(files, opts = {}) {
   // party credit mirrors the writer's own write of them onto the credited member.
   for (const s of sources) {
     if (!s.conds || !s.result) continue;
+    if (!s.parsed.itemGives?.length) continue;
     const locals = s.conds.filter((c) => c.type === '3' && c.name).map((c) => c.name);
-    if (locals.length === 0) continue;
     const setters = locals.filter((n) => new RegExp(`\\bset\\s+"?${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?\\s+to\\b`, 'i').test(s.result));
+    for (const n of localsAnsweredAbove(s.dial, s.info)) if (!setters.some((x) => x.toLowerCase() === n)) setters.push(n); // finding 789
     if (setters.length === 0) continue;
     for (const st of s.parsed.itemGives ?? []) {
       if (!quests[st.quest] || st.items.length === 0 || !quests[st.quest].items?.[st.index]) continue;
@@ -3457,9 +3509,11 @@ export function scan(files, opts = {}) {
   // `Dead <actor>` at least one and whose result sets a stage; a script whose GetDeadCount
   // condition encloses a Journal call; and an actor's own local script's OnDeath block.
   const storyKills = {};
-  const addKill = (actor, quest, index, source) => {
+  const addKill = (actor, quest, index, source, from) => {
     const list = (storyKills[actor] ??= []);
-    if (!list.some((k) => k.quest === quest && k.index === index)) list.push({ quest, index, source });
+    const had = list.find((k) => k.quest === quest && k.index === index);
+    if (!had) list.push({ quest, index, source, ...(from !== undefined ? { from } : {}) });
+    else if (had.from !== undefined && !(from >= had.from)) { if (from === undefined) delete had.from; else had.from = from; } // the easiest road to the stage
   };
   for (const dial of db.dials.values()) {
     for (const info of dial.infos.values()) {
@@ -3481,7 +3535,7 @@ export function scan(files, opts = {}) {
   for (const [id, text] of db.scripts) {
     for (const k of killStages(text)) addKill(k.actor, k.quest, k.index, `script:${id}`);
     for (const obj of db.attached.get(id) ?? []) {
-      for (const k of killStages(text, obj)) if (k.actor === obj) addKill(k.actor, k.quest, k.index, `script:${id}`);
+      for (const k of killStages(text, obj)) if (k.actor === obj) addKill(k.actor, k.quest, k.index, `script:${id}`, k.from);
     }
   }
   for (const list of Object.values(storyKills)) list.sort((a, b) => a.quest.localeCompare(b.quest) || a.index - b.index);

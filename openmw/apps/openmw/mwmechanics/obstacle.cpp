@@ -1,16 +1,29 @@
 #include "obstacle.hpp"
 
+#include <algorithm>
 #include <array>
+#include <functional>
+#include <limits>
+#include <map>
 #include <span>
+#include <utility>
 
 #include <components/detournavigator/agentbounds.hpp>
 #include <components/esm3/loaddoor.hpp>
+#include <components/esm3/loadscpt.hpp>
+#include <components/misc/strings/algorithm.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
+
+#include "../mwworld/esmstore.hpp"
+
+#include "../mwphysics/raycasting.hpp"
+
+#include "../mwmp/blockedwalk.hpp"
 
 #include "movement.hpp"
 
@@ -39,6 +52,68 @@ namespace MWMechanics
             { -1.0f, 0.0f, MWWorld::MovementDirectionFlag_Left }, // move to left
             { -1.0f, 1.0f, MWWorld::MovementDirectionFlag_Forward }, // move to left and forward
         };
+
+        /// Finding 523: does whoever stands on it get hurt (lava, hot oil)? By its script, looked at once.
+        bool hurtsToStandOn(const MWWorld::Ptr& object)
+        {
+            if (object.isEmpty())
+                return false;
+            const ESM::RefId script = object.getClass().getScript(object);
+            if (script.empty())
+                return false;
+            static std::map<ESM::RefId, bool> known;
+            const auto [found, added] = known.try_emplace(script, false);
+            if (added)
+                if (const ESM::Script* record
+                    = MWBase::Environment::get().getESMStore()->get<ESM::Script>().search(script))
+                    found->second = Misc::StringUtils::ciFind(record->mScriptText, "HurtStandingActor") != std::string_view::npos;
+            return found->second;
+        }
+
+        /// Finding 523: may a walker step that way (any length) for the next `reach` units? The rules are
+        /// mwmp/blockedwalk.hpp's.
+        bool isSafeAside(const MWWorld::Ptr& actor, const osg::Vec3f& step, float reach)
+        {
+            const MWBase::World* world = MWBase::Environment::get().getWorld();
+            if (world->isFlying(actor) || world->isSwimming(MWWorld::ConstPtr(actor)))
+                return true;
+            const MWWorld::CellStore* cell = actor.getCell();
+            const bool wet = cell->getCell()->hasWater();
+            const float water = wet ? cell->getWaterLevel() : 0.f;
+            const auto ground = [&](float x, float y, float zTop, float depth) -> MWMP::StepGround {
+                // OT3-875: cast for the actor, so the ray stays in its own room on the sim peer
+                const MWPhysics::RayCastingResult hit
+                    = world->getRayCasting()->castRay(osg::Vec3f(x, y, zTop), osg::Vec3f(x, y, zTop - depth), { actor },
+                        {}, MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap);
+                if (!hit.mHit)
+                    return { std::numeric_limits<float>::quiet_NaN() };
+                return { hit.mHitPos.z(), wet ? std::max(0.f, water - hit.mHitPos.z()) : 0.f,
+                    hurtsToStandOn(hit.mHitObject) };
+            };
+            const osg::Vec3f at = actor.getRefData().getPosition().asVec3();
+            const float waist = world->getHalfExtents(actor).z();
+            return MWMP::isBesideSafe(at.x(), at.y(), at.z(), step.x(), step.y(), reach, waist, ground);
+        }
+
+        /// How far it gets in two frames, and a little: what a step has to know to stop in time.
+        float nextReach(const MWWorld::Ptr& actor)
+        {
+            return 4.f + 2.f * actor.getClass().getMaxSpeed(actor) * MWBase::Environment::get().getFrameDuration();
+        }
+
+        /// A direction relative to where the actor faces, in the world, `length` units long.
+        osg::Vec3f towards(const MWWorld::Ptr& actor, const EvadeDirection& direction, float length)
+        {
+            osg::Vec3f way(direction.mMovementX, direction.mMovementY, 0.f);
+            way.normalize();
+            return osg::Quat(actor.getRefData().getPosition().rot[2], -osg::Z_AXIS) * way * length;
+        }
+    }
+
+    bool isMovementSafe(const MWWorld::Ptr& actor, const osg::Vec3f& movement)
+    {
+        return isSafeAside(
+            actor, osg::Quat(actor.getRefData().getPosition().rot[2], -osg::Z_AXIS) * movement, nextReach(actor));
     }
 
     bool proximityToDoor(const MWWorld::Ptr& actor, float minDist)
@@ -53,8 +128,10 @@ namespace MWMechanics
     {
         MWWorld::Ptr mResult;
 
-        GetNearbyDoorVisitor(const MWWorld::Ptr& actor, const float minDist)
-            : mPos(actor.getRefData().getPosition().asVec3())
+        GetNearbyDoorVisitor(
+            const MWWorld::Ptr& actor, const float minDist, const std::function<bool(const MWWorld::Ptr&)>& wanted)
+            : mWanted(wanted)
+            , mPos(actor.getRefData().getPosition().asVec3())
             , mDir(actor.getRefData().getBaseNode()->getAttitude() * osg::Vec3f(0, 1, 0))
             , mMinDist(minDist)
         {
@@ -90,18 +167,23 @@ namespace MWMechanics
             if (angle < -osg::PI / 3 || angle > osg::PI / 3)
                 return true;
 
+            if (mWanted && !mWanted(ptr))
+                return true;
+
             mResult = ptr;
             return false; // found, stop searching
         }
 
     private:
+        const std::function<bool(const MWWorld::Ptr&)>& mWanted;
         osg::Vec3f mPos, mDir;
         float mMinDist;
     };
 
-    const MWWorld::Ptr getNearbyDoor(const MWWorld::Ptr& actor, float minDist)
+    const MWWorld::Ptr getNearbyDoor(
+        const MWWorld::Ptr& actor, float minDist, const std::function<bool(const MWWorld::Ptr&)>& wanted)
     {
-        GetNearbyDoorVisitor visitor(actor, minDist);
+        GetNearbyDoorVisitor visitor(actor, minDist, wanted);
         actor.getCell()->forEachType<ESM::Door>(visitor);
         return visitor.mResult;
     }
@@ -114,6 +196,12 @@ namespace MWMechanics
     void ObstacleCheck::clear()
     {
         mWalkState = WalkState::Initial;
+        mSteppedAside = false;
+    }
+
+    bool ObstacleCheck::takeSteppedAside()
+    {
+        return std::exchange(mSteppedAside, false);
     }
 
     bool ObstacleCheck::isEvading() const
@@ -140,7 +228,8 @@ namespace MWMechanics
      *
      */
     void ObstacleCheck::update(const MWWorld::Ptr& actor, const osg::Vec3f& destination, float duration,
-        MWWorld::MovementDirectionFlags supportedMovementDirection)
+        MWWorld::MovementDirectionFlags supportedMovementDirection,
+        const std::function<bool(const osg::Vec3f&)>& mayStepTo)
     {
         const auto position = actor.getRefData().getPosition().asVec3();
 
@@ -193,15 +282,20 @@ namespace MWMechanics
 
             mWalkState = WalkState::Evade;
             mStateDuration = 0;
-            std::size_t newEvadeDirectionIndex = mEvadeDirectionIndex;
-            do
-            {
-                ++newEvadeDirectionIndex;
-                if (newEvadeDirectionIndex == std::size(evadeDirections))
-                    newEvadeDirectionIndex = 0;
-                if ((evadeDirections[newEvadeDirectionIndex].mRequiredAnimation & supportedMovementDirection) != 0)
-                    break;
-            } while (mEvadeDirectionIndex != newEvadeDirectionIndex);
+            // Finding 523: the direction found here was never kept, so every walker only ever stepped left and
+            // forward. A step over an edge, into deep water, onto lava or away from home is no way round.
+            // The whole step need not be free: it stops at a brink (takeEvasiveAction), which may be far enough.
+            const float length = actor.getClass().getMaxSpeed(actor) * durationToEvade;
+            const std::size_t next
+                = MWMP::nextEvadeDirection(mEvadeDirectionIndex, std::size(evadeDirections), [&](std::size_t i) {
+                      if ((evadeDirections[i].mRequiredAnimation & supportedMovementDirection) == 0)
+                          return false;
+                      const osg::Vec3f step = towards(actor, evadeDirections[i], length);
+                      return (!mayStepTo || mayStepTo(position + step)) && isSafeAside(actor, step, nextReach(actor));
+                  });
+            mCanEvade = next != std::size(evadeDirections);
+            if (mCanEvade)
+                mEvadeDirectionIndex = next;
             return;
         }
 
@@ -209,15 +303,22 @@ namespace MWMechanics
         if (mStateDuration >= durationToEvade)
         {
             // tried to evade, assume all is ok and start again
+            mSteppedAside = true;
             mWalkState = WalkState::Norm;
             mStateDuration = 0;
             mPrev = position;
         }
     }
 
-    void ObstacleCheck::takeEvasiveAction(MWMechanics::Movement& actorMovement) const
+    void ObstacleCheck::takeEvasiveAction(const MWWorld::Ptr& actor, MWMechanics::Movement& actorMovement) const
     {
-        actorMovement.mPosition[0] = evadeDirections[mEvadeDirectionIndex].mMovementX;
-        actorMovement.mPosition[1] = evadeDirections[mEvadeDirectionIndex].mMovementY;
+        if (!mCanEvade)
+            return;
+        const EvadeDirection& direction = evadeDirections[mEvadeDirectionIndex];
+        // It turns with its path and slides along what it meets, so the way that was safe when it was picked is
+        // looked at again in every frame. At a brink it stands until the step is over.
+        const bool safe = isSafeAside(actor, towards(actor, direction, 1.f), nextReach(actor));
+        actorMovement.mPosition[0] = safe ? direction.mMovementX : 0.f;
+        actorMovement.mPosition[1] = safe ? direction.mMovementY : 0.f;
     }
 }

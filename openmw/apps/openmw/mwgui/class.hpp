@@ -11,6 +11,7 @@
 #include <components/esm3/loadclas.hpp>
 
 #include "widgets.hpp"
+#include "chargenanswers.hpp"
 #include "windowbase.hpp"
 
 namespace MWGui
@@ -113,6 +114,8 @@ namespace MWGui
 
         const ESM::RefId& getClassId() const { return mCurrentClassId; }
         void setClassId(const ESM::RefId& classId);
+        /// Finding 1213: select the class chosen before a reload, for the player to confirm. After onOpen().
+        void offer(const ESM::RefId& classId);
 
         void setNextButtonShow(bool shown);
         void onOpen() override;
@@ -298,6 +301,9 @@ namespace MWGui
         std::vector<ESM::RefId> getFavoriteAttributes() const;
         std::vector<ESM::RefId> getMajorSkills() const;
         std::vector<ESM::RefId> getMinorSkills() const;
+
+        /// Finding 1213: show the class made before a reload, for the player to confirm.
+        void offer(const OwnClass& own);
 
         void setNextButtonShow(bool shown);
 

@@ -36,4 +36,4 @@ after. `server/test/curecauses.test.ts`, "finding 987 wire": failed before, pass
 who was not cured still gets the spells back. Not run in a browser.
 
 Needs an engine rebake (client Lua) and a server rebuild. About three frames are still open between a stage and its
-spells. Characters who are already stuck are not repaired.
+spells. Characters who are already stuck are repaired at their next login: finding 1260.

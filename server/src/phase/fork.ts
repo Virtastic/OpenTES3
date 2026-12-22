@@ -127,7 +127,7 @@ export interface ForkRequest {
   allyOf?: string;
 }
 
-export interface ForkPlayer { id: number; charId: string; cellKey?: string; system?: boolean; bot?: boolean; accountKey?: string }
+export interface ForkPlayer { id: number; charId: string; cellKey?: string; system?: boolean; bot?: boolean; accountKey?: string; pose?: { x: number; y: number; z: number } }
 
 /** live: its variant fights; dead: it died in the fork (the fact waits for the fork's end);
  *  gone: its variant was retired without a death (it goes back to the world). */
@@ -529,7 +529,11 @@ export class PhaseForks {
     const a = this.find(cellKey, refKey, phase)?.actors.get(refKey);
     if (!a || a.state !== 'dead') return false;
     a.state = 'live';
+    // Finding 1240: nothing of the death it rose from, or who was spared then (1180) or away (693) still
+    // is at the next one, although they struck: the kill counted for them and the actor stood again.
     delete a.witnesses;
+    delete a.there;
+    delete a.spared;
     return true;
   }
 

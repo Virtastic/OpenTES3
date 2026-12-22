@@ -17,6 +17,8 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "../mwphysics/raycasting.hpp"
 
 #include "../mwworld/cellstore.hpp"
@@ -128,7 +130,8 @@ namespace MWMechanics
         return distanceIgnoreZ(lhs, rhs);
     }
 
-    bool checkWayIsClear(const osg::Vec3f& from, const osg::Vec3f& to, float offsetXY)
+    bool checkWayIsClear(
+        const MWWorld::ConstPtr& actor, const osg::Vec3f& from, const osg::Vec3f& to, float offsetXY)
     {
         osg::Vec3f dir = to - from;
         dir.z() = 0;
@@ -139,7 +142,7 @@ namespace MWMechanics
         // cast up-down ray and find height of hit in world space
         float h = adjustedFrom.z()
             - MWBase::Environment::get().getWorld()->getDistToNearestRayHit(
-                adjustedFrom, -osg::Z_AXIS, verticalOffset + PATHFIND_Z_REACH + 1);
+                actor, adjustedFrom, -osg::Z_AXIS, verticalOffset + PATHFIND_Z_REACH + 1);
 
         return (std::abs(from.z() - h) <= PATHFIND_Z_REACH);
     }
@@ -402,10 +405,17 @@ namespace MWMechanics
         // existing NavMeshNotFound handling (buildPath keeps a pathgrid fallback, but buildPathByNavMesh does not).
         switch (status)
         {
-            case DetourNavigator::Status::NavMeshNotFound:
             case DetourNavigator::Status::StartPolygonNotFound:
             case DetourNavigator::Status::EndPolygonNotFound:
             case DetourNavigator::Status::FindPathOverPolygonsFailed:
+                // Finding 1091: in single player only while those tiles are still being built. With the navmesh
+                // there, no way means no way: the original stays where it is and picks another spot later.
+                if (!MWMP::isSimPeer()
+                    && !MWBase::Environment::get().getWorld()->getNavigator()->hasPendingTiles(
+                        agentBounds, startPoint, endPoint))
+                    break;
+                [[fallthrough]];
+            case DetourNavigator::Status::NavMeshNotFound:
                 mPath.push_back(endPoint);
                 mLastSource = "straight";
                 break;

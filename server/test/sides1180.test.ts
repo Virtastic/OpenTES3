@@ -121,3 +121,58 @@ test('finding 1180: a kill no quest asked for: a body with a quest item is share
   assert.equal(counted(b), false, 'Brannoc still works for him');
   assert.equal(counted(c), true, 'Cyra came for the same thing');
 });
+
+// OT3-1063 finding 1240: findings 630, 693 and 1180 on one body. The thug's fight of the same fork runs on, so the first
+// death is only noted, not written; the boss's own script stands him up again and Brannoc strikes this time.
+test('finding 1240: who stood by at the first death and struck at the second has killed him for good', async (t) => {
+  const w = await groupWorld(t, {}, {}, TABLES);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.party(a, b);
+  await journal(a, 'fg_kill', 10);
+  await journal(b, 'tg_job', 10);
+  w.blow(a, 50, 'boss');
+  await until(() => w.server.forks.size === 1, 'the fight started');
+  w.blow(a, 51, 'thug');
+  await until(() => w.server.forks.all()[0]?.actors.size === 2, 'the thug joined it');
+  const sys = w.server.roster.inWorld().find((p) => p.system === true)!.id;
+  const dies = (index: number, recordId: string, deathNo: number, hitters: Friend[]) => w.peer.sendEvent('ActorDeath', { cellKey: CELL, epoch: w.epoch, ref: contentRef(index),
+    vphase: w.server.forks.all()[0]!.phase, deathNo, killerPlayerId: sys, killedRecordId: recordId, hitters: hitters.map((h) => h.id) });
+  dies(50, 'boss', 1, [a]);
+  await until(() => counted(a), 'the first death');
+  assert.equal(counted(b), false, 'not Brannoc\'s');
+  assert.equal(w.server.forks.size, 1, 'the thug still fights');
+  w.peer.sendEvent('ActorRevive', { cellKey: CELL, epoch: w.epoch, ref: contentRef(50), vphase: w.server.forks.all()[0]!.phase });
+  await until(() => w.server.forks.all()[0]?.actors.get(X)?.state === 'live', 'his script stands him up');
+  dies(50, 'boss', 2, [a, b]);
+  await until(() => counted(b), 'the second death is Brannoc\'s too');
+  dies(51, 'thug', 1, [a]);
+  await until(() => w.server.forks.size === 0, 'the fight is over');
+  assert.deepEqual(fact(w, b), { t: 'dead' });
+  await w.walk(b, FAR);
+  await settle(4500); // two sweeps
+  assert.deepEqual(fact(w, b), { t: 'dead' }, 'for good: the kill counts for Brannoc');
+});
+
+for (const who of ['boss', 'thug'] as const) {
+  test(`finding 1181: a friend a step behind keeps ${who === 'boss' ? 'whom they have still to meet' : 'the quarry their quest cannot count yet'}`, async (t) => {
+    const w = await groupWorld(t, {}, {}, { ...TABLES,
+      // the death writes hunt 90, but only for who is at 40 or later (the OnDeath script's own guard)
+      'story-kills.json': { [who]: [{ quest: 'hunt', index: 90, from: 40, source: 't' }] },
+      'story-talk.json': { boss: [['hunt', 40, 80], ['errand', 20, 29]] },
+      'phase-quests.json': { hunt: { name: 'h', kind: 'side', stages: [10, 30, 40, 90], branches: [90] }, errand: { name: 'e', kind: 'side', stages: [10, 20, 100], branches: [100] } } });
+    const a = await w.join('Avis'), b = await w.join('Brannoc'), c = await w.join('Cyra'), d = await w.join('Dralas');
+    w.party(a, b, c, d);
+    await journal(a, 'hunt', 40);
+    await journal(c, 'hunt', 40); // as far as Avis
+    await journal(b, 'hunt', 30); // a step behind (last: the others' 40 would have been credited)
+    await journal(d, 'errand', 10); // another story, where the boss speaks at 20
+    await kill(w, a, who);
+    assert.equal(counted(a, who), true);
+    assert.equal(counted(c, who), true, 'Cyra is as far as Avis');
+    assert.equal(counted(b, who), false, 'Brannoc\'s quest is not there yet');
+    assert.equal(counted(d, who), who === 'thug', 'Dralas has still to meet the boss, and has no story with the thug');
+    await w.walk(b, FAR);
+    await until(() => fact(w, b) === undefined, 'he stands again in Brannoc\'s story');
+    assert.deepEqual(fact(w, c), { t: 'dead' });
+  });
+}

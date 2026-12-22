@@ -1015,6 +1015,11 @@ local function onItemActivate(object, actor)
             before = packSnapshot()[object.recordId] or 0, at = core.getRealTime() }
         return nil
     end
+    -- Finding 912: a second click while the answer is on its way. Asked again, the server says "gone"
+    -- (this character took it a moment ago) and the player read "Someone got there first".
+    for _, op in pairs(pendingTakes) do
+        if op.obj and op.obj.id == object.id then return false end
+    end
     opCounter = opCounter + 1
     pendingTakes[opCounter] = { obj = object, at = core.getRealTime() }
     local body = objects.takeBody(object, opCounter, ck, addr)
@@ -1250,7 +1255,7 @@ function objects.preArmContents(snapshot, contentsAtOpen, packAtOpen, packNow)
     return out, moved -- moved: something went between the pack and the container before the arm
 end
 
-local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen)
+local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen, byScript)
     if not (object and object:isValid()) then return end
     local snapSt = {} -- OT3-972: the open's reading by state (the watch's first lastSt)
     local snapshot = snapshotContainer(object, live, snapSt)
@@ -1310,13 +1315,14 @@ local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtO
         local rec = types.Container.record(object)
         isOrganic = rec.isOrganic == true or rec.isRespawning == true
     end)
-    local armed = snapshot and sendAddressed('ContainerOpen', object,
-        { contents = countsToItems(sent), gold = gold, restocking = restocking, organic = isOrganic or nil })
+    -- Finding 908: `script`: a script changed it, wherever the player stands, so the open is no reach.
+    local armed = snapshot and sendAddressed('ContainerOpen', object, { script = byScript,
+        contents = countsToItems(sent), gold = gold, restocking = restocking, organic = isOrganic or nil })
     if not armed then
         local tries = (openRetries[object.id] or 0) + 1
         if object:isValid() and tries <= CONTAINER_OPEN_RETRIES then
             openRetries[object.id] = tries
-            containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, live = live, pack = packAtOpen, pick = pick, contents = contentsAtOpen, gold = goldAtOpen }
+            containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, live = live, pack = packAtOpen, pick = pick, contents = contentsAtOpen, gold = goldAtOpen, script = byScript }
             harvestTaken[object.id] = harvested
         else
             openRetries[object.id] = nil
@@ -1796,7 +1802,7 @@ function objects.flushScriptItemOps(now)
                             end
                         end
                     else
-                        containerOpenPending[id] = { obj = obj, at = now, live = true, once = true }
+                        containerOpenPending[id] = { obj = obj, at = now, live = true, once = true, script = true }
                     end
                 end
             end
@@ -2535,6 +2541,14 @@ function objects.doorOpens(obj)
     return st ~= types.Door.STATE.Closing and types.Door.isOpen(obj)
 end
 
+-- Finding 524: locked or trapped in this engine.
+function objects.isShutToOthers(obj)
+    local ok, shut = pcall(function()
+        return types.Lockable.isLocked(obj) or types.Lockable.getTrapSpell(obj) ~= nil
+    end)
+    return ok and shut == true
+end
+
 handlers.MP_DoorState = function(data)
     local obj = resolveBody(data)
     if isOwnEcho(data) then
@@ -2548,6 +2562,12 @@ handlers.MP_DoorState = function(data)
     -- Network wins over a pending local read -- except the stale-open race: a DoorState
     -- for a door WE just activated that contradicts what we already sent is the other
     -- side's echo of the state before our touch (#199); keep ours.
+    -- Finding 524: opened by a player though it is locked (or trapped) here: their own unlock. Whoever walks
+    -- with them opens it too (AiPackage::openDoors).
+    if data.open == true and mp.isSystem() and objects.isShutToOthers(obj) and mp.noteDoorOpened then
+        local body = deps.avatarOfFn and deps.avatarOfFn(data.byId)
+        if body then pcall(mp.noteDoorOpened, obj, body) end
+    end
     local pending = doorPending[obj.id]
     if pending and pending.sent ~= nil and pending.sent ~= data.open and not pending.heard
         and core.getRealTime() - (pending.activatedAt or 0) < 1.5 then
@@ -3115,6 +3135,14 @@ handlers.MP_WorldCellState = function(data)
     if type(data.foreign) == 'table' then
         for refKey, m in pairs(data.foreign) do
             guard.entry('WorldCellState.foreign', relocate, refKey, type(m) == 'table' and m.from or nil, data.cellKey, m)
+        end
+        -- Finding 1142: one of them may be dead (the body of a companion who fell here). At a login its ref
+        -- resolves only now that its home is loaded, so the dead are named once more.
+        for _, refKey in ipairs(sectionOf(data.deaths)) do
+            if data.foreign[refKey] and deps.cellDeathsFn then
+                guard.entry('WorldCellState.deaths', deps.cellDeathsFn, data.cellKey, data.deaths)
+                break
+            end
         end
     end
     for refKey, cont in pairs(sectionOf(data.containers)) do
@@ -3770,7 +3798,10 @@ function objects.tick(now)
                                             doorStateWatch[obj.id] = open
                                         elseif had ~= open then
                                             doorStateWatch[obj.id] = open
-                                            sendAddressed('DoorState', obj, { open = open })
+                                            -- Finding 524: a walker opened a door that is still locked here:
+                                            -- it goes with somebody who may. Heard, not kept for the world.
+                                            sendAddressed('DoorState', obj, { open = open,
+                                                own = open and objects.isShutToOthers(obj) or nil })
                                         end
                                     end
                                 end
@@ -3801,7 +3832,7 @@ function objects.tick(now)
             if now >= pending.at then
                 containerOpenPending[id] = nil
                 local hadWatch = containerWatch[id]
-                openContainerNow(pending.obj, now, pending.live, pending.pack, pending.pick, pending.contents, pending.gold)
+                openContainerNow(pending.obj, now, pending.live, pending.pack, pending.pick, pending.contents, pending.gold, pending.script)
                 -- OT3-72: a script-op first report is a one-shot canonical read, not a window.
                 if pending.once and not hadWatch then containerWatch[id] = nil end
             end

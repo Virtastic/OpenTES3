@@ -556,8 +556,10 @@ const liveSpecOn = (root: string): Record<string, unknown> => liveSpec(root, liv
 const placedIn = (root: string, cell = SN): CellDoc['placed'] => cells(root).get(cell)!.placed;
 /** Sent on a server tick, so whether one falls inside the short visit is chance. */
 const ON_A_TICK = ['PlayerTitles', 'FactionChannels', 'PlayerBusyMarks', 'WorldTime'];
-const settledView = (s: Seen): Seen => ({ ...s, record: noFights(s.record), told: Object.fromEntries(Object.entries(s.told).filter(([k]) => !ON_A_TICK.includes(k))) });
-/** A private fight ends with its server, on both builds: a sweep on a timer clears its mark, inside a short visit or after it. */
+const settledView = (s: Seen): Seen => ({ ...s, record: noFights(s.record), told: Object.fromEntries(Object.entries(s.told)
+  .filter(([k, v]) => !ON_A_TICK.includes(k) && !(k === 'ObjectEnabled' && JSON.stringify(v).includes('"index":9401'))) ) }); // 9401: noFights
+/** A private fight ends with its server, on both builds: a sweep on a timer clears its mark and
+ *  tells the player that the original stands there again, inside a short visit or after it. */
 function noFights(r: Seen['record']): Seen['record'] {
   if (!r) return r;
   const facts = Object.fromEntries(Object.entries((r['facts'] ?? {}) as NonNullable<PlayerDoc['facts']>)
@@ -651,6 +653,12 @@ test('live build -> this one: everybody is told exactly what the live build tell
       const added = Object.keys(friends).filter((k) => !(k in before));
       assert.deepEqual(Object.fromEntries(added.map((k) => [k, friends[k]])), { availability: 'online', partyInvites: [], presence: 'friends' }, `${a}: the friend list`);
       for (const k of added) delete friends[k];
+    }
+    if (a === 'ava') { // Finding 1140: the body of her own fight lies there with its loot; the live build hid it at the next load.
+      const mine = now.seen[a]!.cell as { deaths: string[]; disabled: string[] }, body = 'c:100:1';
+      assert.ok(mine.deaths.includes(body) && !mine.disabled.includes(body) && (old.seen[a]!.cell['disabled'] as string[]).includes(body), 'her kill lies there');
+      now.seen[a]!.cell = { ...mine, deaths: mine.deaths.filter((k) => k !== body), disabled: old.seen[a]!.cell['disabled'] };
+      assert.deepEqual([...mine.disabled, body].sort(), [...(old.seen[a]!.cell['disabled'] as string[])].sort(), 'and nothing else that was hidden shows');
     }
     // Finding 1121: when the login works out the maximum again, magicka and fatigue keep their share of it. The live build kept the number.
     const bars = (r: Seen['record']) => (r as unknown as PlayerDoc).stats?.dynamic as Record<string, { c: number; b: number }> | undefined;

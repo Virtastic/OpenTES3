@@ -136,6 +136,20 @@ namespace MWMechanics
             }
             return masters;
         }
+
+        // The part of forkrule.lua the engine can read (mwmp/strikehold.hpp). `target` is an actor.
+        MWMP::StrikeVictim strikeVictimOf(const MWWorld::Ptr& target)
+        {
+            MWMP::StrikeVictim victim;
+            victim.placed = target.getCellRef().getRefNum().hasContentFile();
+            const CreatureStats& stats = target.getClass().getCreatureStats(target);
+            victim.dead = stats.isDead();
+            victim.respawning = target.getClass().isNpc()
+                ? (target.get<ESM::NPC>()->mBase->mFlags & ESM::NPC::Respawn) != 0
+                : (target.get<ESM::Creature>()->mBase->mFlags & ESM::Creature::Respawn) != 0;
+            victim.fight = static_cast<int>(stats.getAiSetting(AiSetting::Fight).getModified());
+            return victim;
+        }
     }
 
     int playerSide(const MWWorld::Ptr& actor)
@@ -156,6 +170,15 @@ namespace MWMechanics
         return MWMP::playerSidesMayFight(actorSide, targetSide, MWMP::pvpPairAllowed(actorSide, targetSide));
     }
 
+    namespace
+    {
+        bool sameParty(const MWWorld::Ptr& a, const MWWorld::Ptr& b)
+        {
+            const int party = MWMP::partyOfPlayer(playerSide(a));
+            return party > 0 && party == MWMP::partyOfPlayer(playerSide(b));
+        }
+    }
+
     bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target)
     {
         if (!MWMP::isSimPeer() || attacker.isEmpty() || target.isEmpty())
@@ -164,23 +187,42 @@ namespace MWMechanics
             return false;
         const ESM::RefNum body = target.getCellRef().getRefNum();
         const bool copy = !MWMP::isAvatar(body) && !MWMP::summonerOf(body).isSet() && forksForStriker(target);
-        const int party = MWMP::partyOfPlayer(playerSide(attacker));
-        return MWMP::strikePassesBy(false, copy, party > 0 && party == MWMP::partyOfPlayer(playerSide(target)));
+        return MWMP::strikePassesBy(false, copy, sameParty(attacker, target));
+    }
+
+    bool magicRefused(const MWWorld::Ptr& caster, const MWWorld::Ptr& target, bool harmful, bool takesAway)
+    {
+        if (!harmful && !takesAway)
+            return false;
+        return MWMP::magicRefused(playerSidesMayFight(caster, target), harmful, takesAway, sameParty(caster, target));
+    }
+
+    bool strayMagicSpares(const MWWorld::Ptr& caster, const MWWorld::Ptr& target)
+    {
+        if (!MWMP::isSimPeer() || caster.isEmpty() || !caster.getClass().isActor() || target.isEmpty()
+            || !target.getClass().isActor() || MWMP::isAvatar(caster.getCellRef().getRefNum()))
+            return false;
+        const int side = playerSide(caster);
+        if (side <= 0)
+            return false;
+        const MWMP::StrikeVictim victim = strikeVictimOf(target);
+        const bool peaceful = victim.placed && !victim.dead && victim.fight < MWMP::kHostileFight;
+        bool fighting = caster.getClass().getCreatureStats(caster).getAiSequence().isInCombat(target);
+        if (!fighting)
+        {
+            std::vector<MWWorld::Ptr> foes;
+            target.getClass().getCreatureStats(target).getAiSequence().getCombatTargets(foes);
+            fighting = std::any_of(
+                foes.begin(), foes.end(), [side](const MWWorld::Ptr& foe) { return playerSide(foe) == side; });
+        }
+        return MWMP::strayMagicSpares(side, false, playerSide(target), peaceful, fighting);
     }
 
     bool forksForStriker(const MWWorld::Ptr& target)
     {
         if (target.isEmpty() || !target.getClass().isActor())
             return false;
-        MWMP::StrikeVictim victim;
-        victim.placed = target.getCellRef().getRefNum().hasContentFile();
-        const CreatureStats& stats = target.getClass().getCreatureStats(target);
-        victim.dead = stats.isDead();
-        victim.respawning = target.getClass().isNpc()
-            ? (target.get<ESM::NPC>()->mBase->mFlags & ESM::NPC::Respawn) != 0
-            : (target.get<ESM::Creature>()->mBase->mFlags & ESM::Creature::Respawn) != 0;
-        victim.fight = static_cast<int>(stats.getAiSetting(AiSetting::Fight).getModified());
-        return MWMP::holdsStrike(true, true, victim);
+        return MWMP::holdsStrike(true, true, strikeVictimOf(target));
     }
 
     MWWorld::Ptr nearestAvatarTo(const MWWorld::Ptr& ptr)

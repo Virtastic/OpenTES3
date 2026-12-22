@@ -21,8 +21,8 @@ right when they next join. Inside the pit nothing changes, because the death scr
 nothing at 0. The fifth pair, Rothis Nethan against Brethas Deras, is set up again in the same way.
 
 **Proof.** `server/test/arenaretry697.test.ts`: both cases failed before, both pass after. That the returning opponent
-is calm was read from the code that builds his copy, not seen in a game. Not played in a harness. Needs a peer (server)
-rebuild only.
+is calm was read from the code that builds his copy, not seen in a game. Scenario s1942 plays a lost duel and the second
+try; it has not been run. Needs a peer (server) rebuild only.
 
 **Still open.** A player whose connection breaks in the pit and who reloads the page there finds a calm opponent until
 they step out and in again.

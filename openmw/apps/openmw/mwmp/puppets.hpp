@@ -205,6 +205,13 @@ namespace MWMP
     /** Record an avatar's bounty, mirrored from the owning player's CrimeUpdate. */
     void setAvatarBounty(ESM::RefNum ref, int bounty);
 
+    /** Finding 524, SIM PEER: this avatar's character has opened a door that is locked or trapped here (their
+     *  own unlock, OT3-381). doorOpenedBy: has the character of `actor` (an avatar) opened it, with the lock it
+     *  has now? 0 = not locked, only trapped. Set from `mp.noteDoorOpened` (objects.lua MP_DoorState), read by
+     *  AiPackage::openDoors for whoever follows, escorts or chases them. */
+    void noteDoorOpened(ESM::RefNum door, ESM::RefNum avatar, int lockLevel);
+    bool doorOpenedBy(ESM::RefNum door, ESM::RefNum actor, int lockLevel);
+
     /** Forget every avatar — session loss, world switch. */
     void clearAvatars();
 
@@ -500,6 +507,10 @@ namespace MWMP
     /** What the character's scripts read of a held ref: true = enabled. nullptr = not held. */
     const bool* viewHeldState(const MWWorld::Ptr& ptr);
 
+    /** Finding 813 (roomexit.hpp): `ptr` is the last door to the outside of the room the player stands in, in
+     *  their own world: their scripts do not hide it. Clients only. */
+    bool keepsWayOut(const MWWorld::Ptr& ptr);
+
     /** OT3-875: ONE ROOM, ONE WORLD, for the mechanics too (OT3-874 did physics: mwphysics/
      *  phasefilter.hpp sameRoom). The sim peer holds every occupied interior at once and interiors
      *  share coordinates, so a distance test alone let an NPC in one held room pick, detect or hear
@@ -640,6 +651,11 @@ namespace MWMP
      *  awake, so there is no puppet to order through: the caller notes the change with the actor's
      *  record id (mTarget), and the server keeps a content calm on the character's own record. */
     bool scriptCalmsFarActor(const MWWorld::Ptr& target);
+    /** Finding 730: a dialogue result changes what somebody OTHER than its speaker thinks of the player
+     *  (Fargoth's `"arrille"->ModDisposition 40`), here or in a cell not loaded, or a dialogue-started
+     *  script does it far away. The speaker's own change is read when the conversation ends (quests.lua);
+     *  this one was noted by nobody. */
+    bool lineSwaysAnother(const MWWorld::Ptr& target);
     /** OT3-307: this is the sim peer and the script executing now is a WORLD-class one (never a
      *  dialogue result or "@activate", never with an empty class table): what it shows or plays
      *  here reaches nobody unless it is noted. Both-class scripts run on every client too and
@@ -719,6 +735,9 @@ namespace MWMP
     /** The player id an avatar belongs to (mp.setAvatarPlayer), 0 when it is not an avatar. */
     void setAvatarPlayer(ESM::RefNum ref, int playerId);
     int avatarPlayer(ESM::RefNum ref);
+    /** Finding 973: the same for a body that is gone (its player logged out, or has a new one). A spell it
+     *  cast still runs, and still is that player's. */
+    int avatarPlayerOnce(ESM::RefNum ref);
     /** OT3-1063 (finding 018), SIM PEER: the server's party id of each player in a party
      *  (mp.setPlayerParties, from PvpPairs pt), the whole table each time. partyOfPlayer: 0 = none.
      *  A blow of a member of a follower's leader's party is a friendly hit (mwmp/friendlyfire.hpp).

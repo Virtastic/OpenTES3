@@ -33,3 +33,8 @@ A character with nothing made is restored at once, as before. One with a made sp
 Lua runner, on the real `restoreTick`: six of the eight checks failed before the fix (the record went out at once with
 `mp_spell_3` in the book, on the quick key, readied and running). That the engine drops the unknown id is from reading
 `identity.lua`; scenario s2053 covers it in the browser and has not been run.
+
+s1721 (finding 312) failed on `2e333f582`, a build without this fix: a made Levitate that still ran at the logout was in
+the record and was dropped by the reloaded page. The other two things a player makes are tested as well: a brewed potion
+that still runs after the last bottle was drunk, and a worn ring the player enchanted (Lua runner; on the server
+`heldrecords.test.ts`: each record is sent once before the join is done, the enchantment before the ring).

@@ -285,3 +285,21 @@ test('finding 566: what a quest handed him goes with him: his copy has it in the
   await kill(b, his.epoch, his.row.phase, 2, [{ id: SHIRT, n: 1 }]);
   assert.deepEqual((await open(b)).map((i) => i.id), [SHIRT], 'B finds A\'s sword');
 });
+
+test('finding 567: who only saw him fall takes nothing from the body: he stands there again for them in a moment', async (t) => {
+  const { server, peer, join, relocate, enter, take } = await world(t);
+  const a = await join('gs-a'), b = await join('gs-b');
+  await relocate(a); await relocate(b);
+  await enter(b, DEST);
+  const { epoch, row } = await enter(a, DEST);
+  assert.ok(row);
+  peer.sendEvent('ActorHitBy', { ref: R(INDEX), cellKey: DEST, epoch, vphase: row.phase, by: a.id });
+  await settle(100);
+  peer.sendEvent('ActorDeath', { ref: R(INDEX), cellKey: DEST, epoch, vphase: row.phase, deathNo: 1, killedRecordId: 'brallion' });
+  await peer.waitEvent('ContainerSeedAsk');
+  peer.sendEvent('ContainerOpen', { ref: R(INDEX), cellKey: DEST, vphase: row.phase, contents: [{ id: RING, n: 1 }] });
+  await settle(200);
+  assert.equal(server.world.viewerFacts?.(b.charId, HOME)?.[BRALLION]?.t, 'moved', 'B did not kill him');
+  assert.equal((await take(b, 1, RING)).ok, false, 'B took the ring from A\'s kill');
+  assert.equal((await take(a, 1, RING)).ok, true);
+});

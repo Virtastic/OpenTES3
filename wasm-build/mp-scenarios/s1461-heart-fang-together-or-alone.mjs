@@ -20,41 +20,49 @@
 // player and fights the other, in the same cell, at the same time.
 //
 // What it proves (A and B in the Inner Ring at BM_WildHunt 30: SEAM for s725/s1222):
-//   1. A kills the Hounds nearest Heart-Fang, hears his greeting (60), asks "fight through" and
+//   1. A kills the ring's Hounds below stage 30, hears his greeting (60), asks "fight through" and
 //      goes together (62) by real clicks. B has no 60 and no Heart-Fang talk yet.
 //   2. Heart-Fang follows A on A's screen; on B's he stands at his place, not hostile.
-//   3. B kills B's Hounds, hears the same greeting and answers alone (64): on B's screen he turns
-//      hostile (Fight 100); on A's he is still A's companion (Fight below 100) unless his own
-//      betrayal (65) came first (logged).
+//   3. B hears the same greeting and answers alone (64): his script's StartCombat splits off B's own
+//      copy (phase.fork naming B; the puppet's AI Fight on B's screen stays the shared 30, as s1222
+//      found of Carius); on A's he is still A's companion (Fight below 100) unless his own betrayal
+//      (65) came first (logged).
 //   4. B kills B's Heart-Fang: 69 and B's ring; on A's screen he still stands; A's journal is
 //      unmoved; the server holds a `dead` fact of B's on his ref and none for A.
 //   5. A, in turn, kills A's Heart-Fang: 69 and A's own ring; B holds exactly one ring.
 //   6. The stored records agree (both 69, one ring each); both relog and keep them.
-// THE HOOKS, plainly: quest: for the SEAM; snapto: inside the ring; hitn: for the blows on the
+// [sharing] scriptClasses is on, as production will have it: his BecomeWerewolf and StartCombat are orders of
+// a client class script, which the server drops with the switch off (finding 184).
+// THE HOOKS, plainly: quest: for the SEAM; mwscript: PositionCell into the ring (as s1222: ?start= has no
+// door back in to find, so it would land on the maze's first static among the Hounds); snapto: inside the ring; hitn: for the blows on the
 // Hounds and on Heart-Fang; sethpbase:/sethp: (toughen, keepFull).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
-//   - ?start="Solstheim, Mortrag Glacier: Inner Ring" lands in the ring and snapto:
-//     (854+-,-1485,-244) is on the floor beside Heart-Fang's place;
-//   - the three Hounds nearest him (BM_werewolf_maze1) die to 900-point blows;
+//   - snapto: (854+-,-1485,-244) is on the floor beside Heart-Fang's place;
+//   - the ring's fourteen Hounds (BM_werewolf_maze1) die to 900-point blows;
 //   - the peer runs Heart-Fang once per phase, so A's AiFollow and B's StartCombat are each their own;
 //   - hitn: on a following companion is not a crime for A.
 // SKIPS without Bloodmoon.esm or the phase tables. RETAIL DATA + managed peer + TEST_HOOKS.
 // Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, killUntil, ownerToken, probeAll, realTables, standingExpr } from './_phase.mjs';
+import { BOOT, SCRIPT_CLASSES_RULES, killUntil, ownerToken, probeAll, realTables, srvEvents, standingExpr, waitClasses } from './_phase.mjs';
 import { countOf, relogFresh, toughen } from './_journey.mjs';
+import { seam } from './_contract.mjs';
 import { snapTo } from './_dayone.mjs';
 import { distTo, keepFull, linesOf, maxHp, noDeath, stage0 } from './_bm2.mjs';
 import {
-  factSet, noLuaErrors, pairIn, refsOf, seamStage, skipWithoutBloodmoon, stageIs, storedStage, storedUntil, tablesEnv, talkLines,
+  factSet, goInto, noLuaErrors, pairIn, refsOf, seamStage, skipWithoutBloodmoon, stageIs, storedStage, storedUntil, tablesEnv, talkLines,
 } from './_solstheim.mjs';
 
 export const managedPeer = true;
 export const serverEnv = tablesEnv;
+export const serverRules = SCRIPT_CLASSES_RULES;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 45 * 60_000;
 
-export const INNER = 'Solstheim, Mortrag Glacier: Inner Ring';
+export const INNER = 'Solstheim, Mortrag Glacier: Inner Ring', OUTER = 'Solstheim, Mortrag Glacier: Outer Ring';
+export const HUT = "Skaal Village, Shaman's Hut", HUT_VIA = 'furn_com_cauldron_02';
+/** Where the Outer Ring's gate puts a player. */
+export const ARRIVE = { x: 382, y: -1712, z: -208 };
 export const FANG = 'tharsten heart-fang2', HOUND = 'bm_werewolf_maze1', RING = 'bm_ring_hircine';
 const HUNT = 'bm_wildhunt';
 export const FANG_AT = { x: 854, y: -1485, z: -244 };
@@ -71,14 +79,13 @@ export const LINES = [
 const L = linesOf('s1461', LINES);
 const fang = async (c) => (await probeAll(c))[FANG] ?? null;
 
-/** The Hounds beside him (they hunt every player; alive they would break his talk): killed by `c`'s blows. */
+/** The ring's Hounds (they hunt every player; alive they would break his talks) by `c`'s blows: hitn: takes the nearest
+ *  living one wherever it stands. The kills are counted by the server: the probe's one row per record is a corpse after the first. */
 async function clearHounds(ctx, c, n) {
-  await snapTo(ctx, c, BY_FANG, { cell: INNER, within: 300, what: 'beside Heart-Fang' });
-  for (let i = 0; i < n; i++) {
-    const k = await killUntil(ctx, c, HOUND, { dmg: 900, every: 1_000, budgetMs: 60_000 });
-    ctx.log(`  ${c.name}: Hound ${i + 1}: ${k.n >= 0 ? `${k.n} blows (${k.how})` : `not killed (${k.why ?? k.how})`}`);
-  }
-  noDeath(ctx, c.name, 'fighting the Hounds');
+  const dead = () => srvEvents(ctx, 'world.kill').filter((e) => String(e.refId).toLowerCase() === HOUND).length;
+  const d0 = dead();
+  for (const until = Date.now() + 150_000; dead() - d0 < n && Date.now() < until; await ctx.sleep(1_000)) await c.cmd(`hitn:${HOUND}:900`);
+  ctx.log(`  ${c.name} killed ${dead() - d0} of the ring's ${n} Hounds`);
 }
 /** His ForceGreeting is adopted (or an ordinary talk greets with the same line), then "fight through" and the choice. */
 async function hear(ctx, c, who, choice, side) {
@@ -94,16 +101,25 @@ export default async function run(ctx) {
   if (!ctx.startSimPeer('-26,26')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const keys = refsOf(INNER, FANG);
   assert.equal(keys.length, 1, `the phase tables list ${keys.length} ${FANG} refs in the Inner Ring, not 1`);
-  let [a, b] = await pairIn(ctx, INNER, 'hf', MARKS);
+  let [a, b] = await pairIn(ctx, HUT, 'hf', MARKS);
+  for (const c of [a, b]) await waitClasses(c);
   const token = await ownerToken(ctx);
   [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, 8), toughen(ctx, b, 8)]);
   const stops = [keepFull(ctx, a), keepFull(ctx, b)];
   try {
+    for (const [c, at, what] of [[a, BY_FANG, 'beside Heart-Fang'], [b, FAR, 'away from Heart-Fang']]) {
+      seam(ctx, c, "into the Inner Ring where the Outer Ring's gate puts a player (the gate asks for a key or a wolf)");
+      await goInto(ctx, c, HUT_VIA, INNER, ARRIVE);
+      await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 180_000, `${c.name}: the ring is simulated (puppetedActors)`);
+      await snapTo(ctx, c, at, { cell: INNER, within: 300, what });
+    }
+    // Below stage 30 his script returns at once: no ForceGreeting in the middle of the fight (s1222).
+    await clearHounds(ctx, a, 14);
+    for (const c of [a, b]) noDeath(ctx, c.name, 'among the Hounds');
     for (const c of [a, b]) await seamStage(ctx, c, HUNT, 30, "s725's abduction and s1222's Outer Ring (Carius) are not played here");
 
     // --- 1. A goes together.
-    await snapTo(ctx, b, FAR, { cell: INNER, within: 300, what: 'away from Heart-Fang' });
-    await clearHounds(ctx, a, 3);
+    await snapTo(ctx, a, BY_FANG, { cell: INNER, within: 300, what: 'beside Heart-Fang' });
     await hear(ctx, a, 'a', 1, SIDES[0]);
     await stageIs(a, HUNT, 62, 'A chose to go together');
     assert.ok(![60, 62, 64, 65].includes(await stage0(b, HUNT)), "A's talk wrote B's journal");
@@ -120,16 +136,19 @@ export default async function run(ctx) {
     ctx.log(`ok 2: Heart-Fang follows A on A's screen; on B's he stands ${Math.round(distTo(fb, FANG_AT))} u from his place`);
 
     // --- 3. B goes alone.
-    await clearHounds(ctx, b, 3);
+    const idB = Number(await b.eval('window.omw.state.playerId||0'));
+    await snapTo(ctx, b, BY_FANG, { cell: INNER, within: 300, what: 'beside Heart-Fang' });
     await hear(ctx, b, 'b', 2, SIDES[1]);
     await stageIs(b, HUNT, 64, 'B said only one may survive');
-    await b.waitFor(`(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(FANG)}]||{}).fight >= 100`, 30_000, `B's Heart-Fang did not turn hostile: ${JSON.stringify(await fang(b))}`);
+    let own = null;
+    for (const until = Date.now() + 30_000; Date.now() < until && !own; await ctx.sleep(1_000)) own = srvEvents(ctx, 'phase.fork').find((e) => e.refKey === keys[0] && e.attacker === idB) ?? null;
+    assert.ok(own, `B's answer did not turn B's Heart-Fang on B (no phase.fork of ${keys[0]} for player ${idB}: heartfanghuntScript's StartCombat; B's puppet ${JSON.stringify(await fang(b))})`);
     const aStage = await stage0(a, HUNT), fa = await fang(a);
     assert.ok(fa && fa.dead !== true, `A's Heart-Fang is gone after B's refusal: ${JSON.stringify(fa)}`);
     if (aStage === 62) assert.ok(!(Number(fa.fight) >= 100), `B's refusal turned A's companion (fight ${fa.fight})`);
     else ctx.log(`  (A reached ${aStage} meanwhile: his own betrayal, 65; A's Heart-Fang fight ${fa.fight})`);
     assert.notEqual(aStage, 64, "B's answer moved A's journal");
-    ctx.log(`ok 3: B said alone (64): hostile on B's screen; A at ${aStage}`);
+    ctx.log(`ok 3: B said alone (64): B's own copy fights B; A at ${aStage}`);
 
     // --- 4. B kills B's Heart-Fang.
     const kb = await killUntil(ctx, b, FANG, { dmg: 900, every: 1_000, budgetMs: 120_000 });
@@ -166,8 +185,8 @@ export default async function run(ctx) {
     const d = await storedUntil(ctx, m, (x) => storedStage(x, HUNT) === 69);
     assert.equal(storedStage(d, HUNT), 69, `the stored record marked ${m} does not hold BM_WildHunt 69`);
   }
-  a = await relogFresh(ctx, a, 'hf-a', { ...BOOT, startCell: INNER });
-  b = await relogFresh(ctx, b, 'hf-b', { ...BOOT, startCell: INNER });
+  a = await relogFresh(ctx, a, 'hf-a', { ...BOOT, startCell: HUT });
+  b = await relogFresh(ctx, b, 'hf-b', { ...BOOT, startCell: HUT });
   await stageIs(a, HUNT, 69, 'after the relog');
   await stageIs(b, HUNT, 69, 'after the relog');
   assert.deepEqual([await countOf(a, RING), await countOf(b, RING)], [1, 1], 'a ring was lost or doubled across the relogs');

@@ -1403,18 +1403,20 @@ namespace MWWorld
     {
         const ESM::Position& pos = reference.getRefData().getPosition();
         const bool multiplayer = MWMP::isClient() || MWMP::isSimPeer();
-        // OT3-875: tested in the reference object's room (PhysicsSystem::castRay).
+        // OT3-875: tested in the reference object's room (PhysicsSystem::castRay). Finding 1092: in single player
+        // the object itself is a wall like any other, as in the original.
+        const std::vector<ConstPtr> own = multiplayer ? std::vector<ConstPtr>{ reference } : std::vector<ConstPtr>{};
         const auto wall = [&](const MWMP::SpotPoint& at, const MWMP::SpotPoint& to) {
             const osg::Vec3f from(at.x, at.y, at.z);
             if (mPhysics
-                    ->castRay(from, osg::Vec3f(to.x, to.y, to.z), { reference }, {},
+                    ->castRay(from, osg::Vec3f(to.x, to.y, to.z), own, {},
                         MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door)
                     .mHit)
                 return true;
             // Past a gap between two wall pieces the way is free and there is nothing to stand on.
             return multiplayer
                 && !mPhysics
-                        ->castRay(from, from - osg::Vec3f(0.f, 0.f, 8192.f), { reference }, {},
+                        ->castRay(from, from - osg::Vec3f(0.f, 0.f, 8192.f), own, {},
                             MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap)
                         .mHit;
         };
@@ -1508,6 +1510,21 @@ namespace MWWorld
         return mPhysics.get();
     }
 
+    namespace
+    {
+        // OT3-1063 finding 1113: PLAYERS DO NOT BLOCK PLAYERS, nor the doors for each other. We walk through
+        // another player's copy (mwphysics/phasefilter.hpp avatarBodiesPass), but a door that opened towards
+        // one stopped on it on every screen but theirs, for as long as they stood there. Our own body still
+        // holds a door on our own screen, as in the original, and so does an NPC, who steps aside.
+        bool doorPassesPlayersCopy(const MWWorld::Ptr& ptr, const MWWorld::Ptr& player)
+        {
+            if (ptr == player || MWMP::playerCollision())
+                return false;
+            const ESM::RefNum ref = ptr.getCellRef().getRefNum();
+            return MWMP::isAvatar(ref) || MWMP::isPlayerPuppet(ref);
+        }
+    }
+
     bool World::rotateDoor(const Ptr door, MWWorld::DoorState state, float duration)
     {
         const ESM::Position& objPos = door.getRefData().getPosition();
@@ -1532,6 +1549,9 @@ namespace MWWorld
 
             if (ptr.getClass().isActor())
             {
+                if (doorPassesPlayersCopy(ptr, getPlayerPtr()))
+                    continue;
+
                 auto localPoint = objPos.asVec3() - point;
                 osg::Vec3f direction = osg::Quat(diff, osg::Vec3f(0, 0, 1)) * localPoint - localPoint;
                 direction.normalize();
@@ -2664,7 +2684,8 @@ namespace MWWorld
         return mPhysics->getLineOfSight(actor, targetActor);
     }
 
-    float World::getDistToNearestRayHit(const osg::Vec3f& from, const osg::Vec3f& dir, float maxDist, bool includeWater)
+    float World::getDistToNearestRayHit(const MWWorld::ConstPtr& caster, const osg::Vec3f& from,
+        const osg::Vec3f& dir, float maxDist, bool includeWater)
     {
         osg::Vec3f to(dir);
         to.normalize();
@@ -2677,7 +2698,7 @@ namespace MWWorld
             collisionTypes |= MWPhysics::CollisionType_Water;
         }
         MWPhysics::RayCastingResult result
-            = mPhysics->castRay(from, to, { MWWorld::Ptr() }, std::vector<MWWorld::Ptr>(), collisionTypes);
+            = mPhysics->castRay(from, to, { caster }, std::vector<MWWorld::Ptr>(), collisionTypes);
 
         if (!result.mHit)
             return maxDist;
@@ -3533,6 +3554,14 @@ namespace MWWorld
     {
 #ifdef __EMSCRIPTEN__
         mWorldScene->prefetchArrival(cellId, pos);
+#endif
+    }
+
+    void World::prefetchBodies([[maybe_unused]] const std::vector<ESM::RefId>& records,
+        [[maybe_unused]] const std::vector<ESM::RefId>& worn, [[maybe_unused]] const std::string& key)
+    {
+#ifdef __EMSCRIPTEN__
+        mWorldScene->prefetchBodies(records, worn, key);
 #endif
     }
 

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const gui = join(root, 'openmw', 'apps', 'openmw', 'mwgui');
@@ -50,11 +51,22 @@ int main(){
   assert.equal(spawnSync(out, { encoding: 'utf8' }).stdout, '1 0 0 1 0 1 10');
 });
 
+test('829: ?wgfadehold=0 and __omwFadeHold = false turn the wait off, nothing else does', opts, () => {
+  const fader = readFileSync(join(gui, 'screenfader.cpp'), 'utf8');
+  const js = /static const bool wanted = EM_ASM_INT\(\{([^]*?)\}\) != 0;\s*(?:\/\/[^\n]*\s*)?return wanted;/.exec(body(fader, 'bool fadeHoldWanted()'));
+  assert.ok(js, 'asked once');
+  const ask = (search: string | undefined, flag?: unknown): unknown => vm.runInNewContext(`(function(){${js[1]}})()`,
+    { ...(search === undefined ? {} : { location: { search } }), ...(flag === undefined ? {} : { __omwFadeHold: flag }) });
+  assert.deepEqual([ask(''), ask(undefined), ask('?a=1&wgfadehold=1'), ask('?wgfadehold=00'), ask('', true)], [1, 1, 1, 1, 1]);
+  assert.deepEqual([ask('?wgfadehold=0'), ask('?a=1&wgfadehold=0&b=2'), ask('', false), ask('?wgfadehold=1', false)], [0, 0, 0, 1]);
+});
+
 test('829: only the black screen waits, and asks what the last frame left out', opts, () => {
   const fader = readFileSync(join(gui, 'screenfader.cpp'), 'utf8');
   srcMatch(fader, /extern "C" int omw_wgpu_picture_waiting\(\) __attribute__\(\(weak\)\);/);
   const start = body(fader, 'void ScreenFader::onFrameStart(float dt)');
-  srcMatch(start, /const bool lifting = mWaitsForPicture && mQueue\.front\(\)->targetAlpha\(\) < mCurrentAlpha;/);
+  // The off switch is asked first, so that ?wgfadehold=0 is the fade as it was.
+  srcMatch(start, /const bool lifting = fadeHoldWanted\(\) && mWaitsForPicture && mQueue\.front\(\)->targetAlpha\(\) < mCurrentAlpha;/);
   const hold = start.search(/if \(\(lifting && mUnderLoadingScreen\)\s*\|\| mHold\.holds\(lifting, omw_wgpu_picture_waiting && omw_wgpu_picture_waiting\(\), dt\)\)\s*return;/);
   assert.ok(hold > 0 && hold < start.indexOf('->start()'), 'asked before the fade starts or goes on');
   srcMatch(body(fader, 'void ScreenFader::queue(float time, float targetAlpha, float delay)'), /mHold\.reset\(\);/);

@@ -5,6 +5,17 @@
 > stood still **448 s in 9.7 visible hours**, in 6,859 reads; the named ones explain about 170 s of it. The "unexplained 0.4 s" is not a sleeping connection
 > (checked). V1 and V2 have landed (`50cbf9048`, `99acc249a`). What removes the rest: [`loading-archive-order.md`](loading-archive-order.md).
 
+> **Pass 324: what a long frame waits for.** 6,602 five-second windows of 216 h, WebGPU, by the worst frame in the window (measured):
+>
+> | worst frame | windows | the game waited for a file (50 ms or more) | a new shader, no wait | neither |
+> |---|---|---|---|---|
+> | 0.2 s or more | 739 | **75%** | 6% | 19% |
+> | 0.4 s or more | 432 | 81% | 5% | 14% |
+> | 1 s or more | 98 | 80% | 10% | 10% |
+>
+> With no wait at all 2% of windows have a frame of 0.2 s; with 50-100 ms of waiting 48%; above 250 ms nearly all (98.5-100%). The voices and music that led
+> the list are fixed in this release. What helps the rest is [`loading-archive-order.md`](loading-archive-order.md), step 4 (drafted) and step 1 (row 66).
+
 OT3-1065, notes only. Live telemetry 2026-12-13..22, hotfix 13: 6346 five-second windows, 24 sessions, 8.8 hours, tab
 visible, more than 2 minutes after load. A hitch is a window whose worst frame is >= 100 ms: 947 windows (15%).
 
@@ -49,7 +60,7 @@ hitches at most. Voice and music were in the backlog as OT3-1124 and OT3-1657 wi
 | 3 | meshes in the archives | 27 | 32.2 s | 0.90 / 2.61 / 7.94 s | OT3-1922 and 1951 (on the branch), then t012 |
 | 4 | **music** | 20 | 17.7 s | 0.45 / 2.74 / 3.29 s | V2 below; 15 of the 20 are battle tracks |
 | 5 | meshes in our asset pack | 13 | 16.7 s | 0.79 / 1.91 / 5.80 s | as 3 |
-| 6 | loose sound effects (`.wav`) | 7 | 3.9 s | | nothing yet; V1's way would fit, small |
+| 6 | loose sound effects (`.wav`) | 7 | 3.9 s | | finding 926: weather, doors, spells and items come right behind the boot's data |
 | 7 | book art, pack textures, game file | 6 | 2.9 s | | nothing; rare |
 
 **How sure the kinds are.** Voices, music, sounds and splashes are loose files, so the line names the file itself. For an archive it named three
@@ -58,13 +69,14 @@ those neighbours. In all 82 such reads they were of one kind, so the kind is a g
 **All archive reads together are more: 82 reads, 95 s.** Rank them again from the first live logs with OT3-2053.
 
 With no cell yet (loading, so no frozen play): archive textures 74 s, splash screens 55 s (worst 7.7 s), game files 36 s, pack meshes
-28 s, archive meshes 23 s, voices 16 s, archive directories 27 s. The splash is a picture nobody needs to wait for: fixed on the branch the same day (OT3-1231, `96957270c`), not live.
+28 s, archive meshes 23 s, voices 16 s, archive directories 27 s. 94.8 s of these archive reads are returning players' starts at cell 0,0 (finding 924) and
+the 36 s of game files one low-memory start (finding 925): both fixed, not live. The splash is a picture nobody needs to wait for: fixed on the branch the same day (OT3-1231, `96957270c`), not live.
 
 Counted by file name, 132 reads were voices, in 16 of the 43 sessions that sent streaming telemetry. The time hardly depends on the
 file: it is a round trip, not size. The edge answers this machine in 0.10-0.15 s, so some 0.4 s of each wait is unexplained and was not
 looked into.
 
-## Fix V1: never block on a voice line (P1, OT3-1124, drafted)
+## Fix V1: never block on a voice line (P1, OT3-1124, landed `50cbf9048`)
 
 `~/opentes3-work/gfx-diffs-combined/v1-voice-no-block-r2.diff` replaces `v1-voice-no-block.diff`. The line waits for its bytes; the
 game does not. `?voicewait=0` gives the old behaviour on the same bake.
@@ -90,7 +102,7 @@ New telemetry: `sfsSoon=<files>/<mean ms>`.
 
 Cost: 0 ms, no extra download. A first line starts late by the time it used to freeze the game.
 
-## Fix V2: never block on music (P2, OT3-1657, drafted)
+## Fix V2: never block on music (P2, OT3-1657, landed `99acc249a`)
 
 `v2-music-no-block.diff`, after V1. A track waits the same way, the old one goes on or there is silence, and a track that cannot be fetched is skipped.
 The playlist script is told that music plays while one waits, or it would start another every frame. This replaces the first draft's

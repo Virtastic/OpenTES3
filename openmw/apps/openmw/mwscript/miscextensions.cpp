@@ -363,6 +363,8 @@ namespace MWScript
                     if (peerPhaseGated(ptr))
                         return;
                 }
+                if (MWMP::keepsWayOut(ptr)) // finding 813: the last door out of the room they stand in
+                    return;
                 if (MWMP::viewHeldToggle(ptr, false)) // finding 812: the server holds it
                     return;
                 MWBase::Environment::get().getWorld()->disable(ptr);

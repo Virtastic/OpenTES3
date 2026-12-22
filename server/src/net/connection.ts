@@ -231,6 +231,7 @@ import { metrics } from '../metrics';
 import { refusals } from '../core/refusals';
 import type { CellWater } from '../core/cellwater';
 import type { DoorLinks } from '../core/doorlinks';
+import { entersSealedPlace } from '../core/questplace';
 import sameCellDoorTable from '../core/same-cell-doors.json';
 import interiorEntryTable from '../core/interior-entries.json';
 
@@ -2379,7 +2380,7 @@ export class Connection implements Peer {
       if (p.id !== player.id && p.system !== true && !cellsVisible(p.cellKey, cellKey) && !cellsVisible(p.cellKey, oldCell)) continue;
       // OT3-207: the peer tags the avatar with the mover's phase for the new cell.
       const phase = p.system === true && player.system !== true ? this.ctx.world.avatarPhaseKey(player, cellKey) : undefined; // OT3-273: the world they see there
-      const lone = alone && p.system === true ? { alone: true } : {}; // finding 025: the peer's carry
+      const lone = p.system === true && (alone || entersSealedPlace(oldCell, cellKey)) ? { alone: true } : {}; // findings 025, 814: the peer's carry
       p.peer.sendEvent('PlayerCellChange', phase === undefined ? { id: player.id, cellKey, x, y, z, ...lone } : { id: player.id, cellKey, x, y, z, phase, ...lone });
       // OT3-59: whoever the mover has just come into view of learns how they look now (looks
       // are not broadcast world-wide).

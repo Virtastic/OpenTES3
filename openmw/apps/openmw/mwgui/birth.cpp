@@ -122,6 +122,16 @@ namespace MWGui
         updateSpells();
     }
 
+    void BirthDialog::offer(const ESM::RefId& birthId)
+    {
+        if (birthId.empty())
+            return;
+        const ESM::RefId shown = mCurrentBirthId;
+        setBirthId(birthId);
+        if (mBirthList->getIndexSelected() == MyGUI::ITEM_NONE) // not a sign of this game
+            setBirthId(shown);
+    }
+
     // widget controls
 
     void BirthDialog::onOkClicked(MyGUI::Widget* /*sender*/)
